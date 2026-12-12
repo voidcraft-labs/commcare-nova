@@ -12,6 +12,7 @@ import { BuilderLocalizationProvider } from "@/components/builder/localization/B
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { BlueprintDocProvider } from "@/lib/doc/provider";
 import { NEW_APP_SETTINGS, type Platform } from "@/lib/domain";
+import { runtimeMessage } from "@/lib/preview/runtimeMessages";
 import { useSetPreviewing } from "@/lib/session/hooks";
 import { BuilderSessionProvider } from "@/lib/session/provider";
 import { SelectMultiField } from "../SelectMultiField";
@@ -67,24 +68,31 @@ function show(
 	function Visit({
 		visit,
 		excludeClinic,
+		refused,
 	}: {
 		visit: number;
 		excludeClinic: boolean;
+		refused?: string;
 	}) {
 		const [value, setValue] = useState("");
 		const setPreviewing = useSetPreviewing();
 		useEffect(() => setPreviewing(true), [setPreviewing]);
 		const field = Object.values(doc.fields)[0];
+		const isRefused = refused !== undefined;
 		const props = {
 			key: visit,
 			state: {
 				path: "/data/service",
-				value,
+				value: refused ?? value,
 				choices: excludeClinic ? rows.slice(1) : rows,
 				visible: true,
-				valid: true,
+				valid: !isRefused,
 				required: false,
-				touched: false,
+				touched: isRefused,
+				...(isRefused && {
+					webChoiceRefused: true as const,
+					errorMessage: runtimeMessage("eng", "selectionUnavailable"),
+				}),
 			},
 			onChange: async (next: string) => {
 				written(next);
@@ -115,11 +123,15 @@ function show(
 			);
 		throw new Error("Expected a choice question");
 	}
-	const surface = (visit: number, excludeClinic: boolean) => (
+	const surface = (visit: number, excludeClinic: boolean, refused?: string) => (
 		<BuilderSessionProvider>
 			<BlueprintDocProvider initialDoc={doc} appId="visits">
 				<BuilderLocalizationProvider>
-					<Visit visit={visit} excludeClinic={excludeClinic} />
+					<Visit
+						visit={visit}
+						excludeClinic={excludeClinic}
+						refused={refused}
+					/>
 				</BuilderLocalizationProvider>
 			</BlueprintDocProvider>
 		</BuilderSessionProvider>
@@ -132,6 +144,7 @@ function show(
 	return {
 		written,
 		control,
+		setRefused: (value?: string) => rerender(surface(0, false, value)),
 		setRows: (excludeClinic: boolean) => rerender(surface(0, excludeClinic)),
 		reopen: () => rerender(surface(1, false)),
 		pick: async (name: string) => {
@@ -141,6 +154,37 @@ function show(
 		},
 	};
 }
+
+it.each([
+	{ multiple: false, dropdown: false, refused: "A" },
+	{ multiple: true, dropdown: false, refused: "" },
+	{ multiple: true, dropdown: true, refused: "" },
+])(
+	"sends an explicit clear for a refused Web Apps choice (multiple $multiple, dropdown $dropdown)",
+	async ({ multiple, dropdown, refused }) => {
+		const widget = show(
+			"web-apps",
+			multiple,
+			multiple ? [] : [choices[0]],
+			dropdown,
+		);
+		const clear = () =>
+			screen.queryByRole("button", { name: "Clear selection" });
+		expect(clear()).toBeNull();
+		widget.setRefused(refused);
+		if (!multiple) expect(widget.control("Clinic").checked).toBe(true);
+		expect(widget.written).not.toHaveBeenCalled();
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+		});
+		expect(widget.written.mock.calls).toEqual([[""]]);
+		// Only the engine's new verdict can remove the recovery action.
+		expect(clear()).not.toBeNull();
+		widget.setRefused(undefined);
+		expect(clear()).toBeNull();
+	},
+);
+
 it("submits individual Android checkboxes, including both rows with the same stored code", async () => {
 	const widget = show("android", true);
 	await widget.pick("Outreach");
@@ -244,7 +288,7 @@ it.each([true, false])(
 	async (multiple) => {
 		const widget = show("web-apps", multiple);
 		await widget.pick("Outreach");
-		expect(widget.written).toHaveBeenLastCalledWith("A");
+		expect(widget.written).toHaveBeenLastCalledWith("A", [1]);
 		expect(widget.control("Clinic").checked).toBe(true);
 		expect(widget.control("Outreach").checked).toBe(false);
 		await widget.pick("Other");

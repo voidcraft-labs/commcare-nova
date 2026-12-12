@@ -3045,22 +3045,28 @@ export class EngineController {
 	/** Set a value at a concrete engine path — the interactive renderer's
 	 *  entry point, where repeat children carry per-instance indexed paths
 	 *  the uuid map can't address. */
-	setValueAt(path: string, value: string): void {
-		if (this.rebuilding) return;
+	setValueAt(
+		path: string,
+		value: string,
+		choicePositions?: readonly number[],
+	): boolean {
+		if (this.rebuilding) return false;
 		if (
 			!this.engine?.workerRelevantPaths().has(path) ||
 			this.caseDatabaseWait() !== undefined
 		)
-			return;
+			return false;
 		const formUuid = this.activeFormUuid;
-		if (formUuid === undefined) return;
-		this.contain("value-change", formUuid, undefined, () => {
-			this.engine?.setValue(path, value);
+		if (formUuid === undefined) return false;
+		return this.contain("value-change", formUuid, false, () => {
+			const stored = this.engine?.setValue(path, value, { choicePositions });
+			if (choicePositions && !stored) return false;
 			const affectedPaths = [
 				path,
 				...(this.engine?.getAffectedPaths(path) ?? []),
 			];
 			this.syncPathsToStore(affectedPaths);
+			return true;
 		});
 	}
 
@@ -3117,7 +3123,7 @@ export class EngineController {
 					? write.value
 					: (captures.get(write.path) ?? "");
 			// The device writes the returned data directly to the form instance.
-			if (engine.setValue(write.path, value, "android-app", path)) {
+			if (engine.setValue(write.path, value, { androidApp: path })) {
 				changed.add(write.path);
 				if (this.xpathRuntime) this.pendingValuePaths.add(write.path);
 			}
@@ -3142,15 +3148,17 @@ export class EngineController {
 		return path === undefined ? false : this.setValueAtAsync(path, value);
 	}
 
-	async setValueAtAsync(path: string, value: string): Promise<boolean> {
+	async setValueAtAsync(
+		path: string,
+		value: string,
+		choicePositions?: readonly number[],
+	): Promise<boolean> {
 		if (this.rebuilding || !this.engine?.workerRelevantPaths().has(path))
 			return false;
 		if (this.caseDatabaseWait() !== undefined) return false;
-		if (this.xpathRuntime === undefined) {
-			this.setValueAt(path, value);
-			return this.engine !== undefined;
-		}
-		return this.beginValueChangeAt(path, value) ?? false;
+		if (this.xpathRuntime === undefined)
+			return this.setValueAt(path, value, choicePositions);
+		return this.beginValueChangeAt(path, value, choicePositions) ?? false;
 	}
 
 	/** An acknowledgement exists only after the answer has actually staged.
@@ -3158,6 +3166,7 @@ export class EngineController {
 	private beginValueChangeAt(
 		path: string,
 		value: string,
+		choicePositions?: readonly number[],
 	): Promise<boolean> | undefined {
 		const engine = this.engine;
 		const formUuid = this.activeFormUuid;
@@ -3176,7 +3185,8 @@ export class EngineController {
 		 * different instance. FormScreen also makes controls inert for this
 		 * window; this imperative guard closes the event/render race. */
 		if (this.atomicRevisionsPending > 0) return undefined;
-		const stored = engine.setValue(path, value);
+		const stored = engine.setValue(path, value, { choicePositions });
+		if (choicePositions && !stored) return undefined;
 		/* An answer the platform's number keypad refused is shown with its
 		 * message and changes nothing the form reads, so it stages nothing and
 		 * opens no request (Web Apps' `PhoneEntry` sends Formplayer nothing). */

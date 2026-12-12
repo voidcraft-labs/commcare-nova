@@ -5,9 +5,14 @@ import { EditGuardProvider } from "@/components/builder/contexts/EditGuardContex
 import { ScrollRegistryProvider } from "@/components/builder/contexts/ScrollRegistryContext";
 import { BuilderLocalizationProvider } from "@/components/builder/localization/BuilderLocalizationProvider";
 import { FormScreen } from "@/components/preview/screens/FormScreen";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+} from "@/lib/__tests__/docHelpers";
 import { BlueprintDocContext } from "@/lib/doc/provider";
 import { createBlueprintDocStore } from "@/lib/doc/store";
+import { count, eq, literal, term } from "@/lib/domain/expression";
 import {
 	admittedControllerDoc,
 	applyControllerEdit,
@@ -30,6 +35,53 @@ const options = [
 	{ value: "yes", label: "Yes" },
 	{ value: "no", label: "No" },
 ];
+const params = new URLSearchParams(location.search);
+const stage: FieldSpec = {
+	uuid: FIELD,
+	id: "stage",
+	kind: "single_select",
+	label: "Stage",
+	options,
+	default_value: "#patient/stage",
+};
+// The caption reads the missing flag on Old record. Only Zoe still has
+// no flag node. Before this read on a fresh request, Old record is first.
+const selected =
+	"instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]";
+const positionFields: FieldSpec[] = [
+	{
+		kind: "text",
+		id: "caption",
+		label: {
+			parts: [
+				{ kind: "value", expression: `count(${selected}[flag = 'yes'])` },
+			],
+		},
+	},
+	{
+		uuid: FIELD,
+		id: "patient",
+		kind: "single_select",
+		label: "Patient",
+		default_value: "'patient-2'",
+		optionsSource: {
+			kind: "query",
+			rows: {
+				kind: "cases",
+				source: "casedb",
+				where: [
+					eq(
+						count(term({ kind: "restored-property", name: "flag" })),
+						literal(0),
+					),
+				],
+			},
+			rowValue: term({ kind: "prop", property: "case_id" }),
+			rowLabel: term({ kind: "prop", property: "case_name" }),
+			rowSort: term({ kind: "prop", property: "case_name" }),
+		},
+	},
+];
 const doc = admittedControllerDoc(
 	buildDoc({
 		appId: "choice-check",
@@ -37,6 +89,7 @@ const doc = admittedControllerDoc(
 			{
 				name: "patient",
 				properties: [
+					{ name: "flag", label: "Flag" },
 					{
 						name: "stage",
 						label: "Stage",
@@ -59,16 +112,7 @@ const doc = admittedControllerDoc(
 						uuid: FORM,
 						name: "Visit",
 						type: "followup",
-						fields: [
-							{
-								uuid: FIELD,
-								id: "stage",
-								kind: "single_select",
-								label: "Stage",
-								options,
-								default_value: "#patient/stage",
-							},
-						],
+						fields: params.has("position") ? positionFields : [stage],
 					},
 				],
 			},
@@ -85,8 +129,7 @@ const session = createBuilderSessionStore({
 	canEdit: true,
 });
 session.getState().setPreviewing(true);
-if (new URLSearchParams(location.search).has("android"))
-	session.getState().setPreviewPlatform("android");
+if (params.has("android")) session.getState().setPreviewPlatform("android");
 let controller: EngineController | undefined;
 function Capture() {
 	const current = useBuilderFormEngine();

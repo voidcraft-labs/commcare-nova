@@ -45,7 +45,7 @@ interface FieldRendererProps {
 	questionLabelledBy?: string | undefined;
 	questionDescriptionIds?: string | undefined;
 	questionLabel?: string | undefined;
-	onChange: (value: string) => Promise<boolean>;
+	onChange: (value: string, positions?: readonly number[]) => Promise<boolean>;
 	onBlur: () => void;
 	onChangeAt?: ((path: string, value: string) => void) | undefined;
 	onBlurAt?: ((path: string) => void) | undefined;

@@ -12,6 +12,9 @@ const answer = z.strictObject({
 	keepSuffix: z.int().positive().optional(),
 	androidApp: path.optional(),
 	widgetTime: z.int().min(0).optional(),
+	// Zero-based displayed rows in answer order, when a Web Apps case
+	// selection cannot be reconstructed from its codes alone.
+	choicePositions: z.array(z.int().nonnegative()).min(1).optional(),
 });
 
 const action = z.discriminatedUnion("kind", [

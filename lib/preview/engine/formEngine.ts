@@ -10,6 +10,7 @@ import {
 	capturesDeviceLocation,
 	type DeviceLocation,
 } from "@/lib/domain/locationCapture";
+import { usesWebCaseChoices } from "../choiceWidgetAnswer";
 import { workerChoiceProse, workerFieldProseSlot } from "../workerProse";
 import { type ChoiceProjection, projectChoices } from "../xpath/choiceRows";
 import type {
@@ -128,10 +129,7 @@ import type {
 	ProseSlotRef,
 } from "@/lib/domain/expression/types";
 import { fieldHasWorkerControl } from "@/lib/domain/fieldForm";
-import {
-	choiceSourceExpressions,
-	isDeviceCaseOptionsSource,
-} from "@/lib/domain/fields";
+import { choiceSourceExpressions } from "@/lib/domain/fields";
 import { choiceTableColumns } from "@/lib/domain/fields/selectOptionsSource";
 import { formRootName } from "@/lib/domain/formAnswerRoot";
 import type { FormBehaviorRole } from "@/lib/domain/forms";
@@ -1731,7 +1729,12 @@ export class FormEngine {
 			if (value === undefined) continue;
 			if (
 				this.webAnswerReadsChoices(path, value) &&
-				(await this.webChoiceMovedAsync(path, value, evaluateAsync))
+				(await this.webChoiceMovedAsync(
+					path,
+					value,
+					evaluateAsync,
+					answer?.choicePositions,
+				))
 			)
 				updates[path] = this.refusedWebChoice(this.store.getState()[path]);
 			this.instance.set(path, value);
@@ -1814,16 +1817,26 @@ export class FormEngine {
 		);
 	}
 
-	private webChoiceMoved(path: string, value: string): boolean {
+	private webChoiceMoved(
+		path: string,
+		value: string,
+		positions?: readonly number[],
+	): boolean {
 		const refreshed: EngineStoreState = {};
 		this.evaluateAndCollect(path, refreshed, new Set(), "compare-choices");
-		return this.changedWebPosition(path, value, refreshed[path]?.choices);
+		return this.changedWebPosition(
+			path,
+			value,
+			refreshed[path]?.choices,
+			positions,
+		);
 	}
 
 	private async webChoiceMovedAsync(
 		path: string,
 		value: string,
 		evaluate: FormEngineAsyncEvaluator,
+		positions?: readonly number[],
 	): Promise<boolean> {
 		const refreshed: EngineStoreState = {};
 		await this.evaluateAndCollectAsync(
@@ -1833,7 +1846,12 @@ export class FormEngine {
 			new Set(),
 			"compare-choices",
 		);
-		return this.changedWebPosition(path, value, refreshed[path]?.choices);
+		return this.changedWebPosition(
+			path,
+			value,
+			refreshed[path]?.choices,
+			positions,
+		);
 	}
 
 	/** Web Apps posts positions in the displayed itemset. Formplayer
@@ -1845,18 +1863,49 @@ export class FormEngine {
 		path: string,
 		value: string,
 		refreshed: readonly LookupChoice[] | undefined,
+		positions?: readonly number[],
 	): boolean {
 		const displayed = this.store.getState()[path]?.choices;
+		if (positions)
+			return !this.webPositionsMatch(
+				path,
+				value,
+				positions,
+				refreshed ?? displayed,
+			);
 		if (!refreshed || !displayed) return false;
-		const field = this.webCaseChoiceField(path);
-		if (!field) return false;
-		const chosen = new Set(
-			field.kind === "multi_select" ? selectAnswerTokens(value) : [value],
-		);
+		const codes = this.webChoiceCodes(path, value);
+		if (!codes) return false;
+		// Core's FormEntryPrompt.getAnswerValue maps each held code to
+		// the first matching row, even when several choices share a code.
+		const chosen = new Set(codes);
 		return displayed.some(
 			(row, index) =>
-				chosen.has(row.value) && refreshed[index]?.value !== row.value,
+				chosen.delete(row.value) && refreshed[index]?.value !== row.value,
 		);
+	}
+
+	private webPositionsMatch(
+		path: string,
+		value: string,
+		positions: readonly number[],
+		choices: readonly LookupChoice[] | undefined,
+	): boolean {
+		const codes = this.webChoiceCodes(path, value);
+		return (
+			codes !== undefined &&
+			choices !== undefined &&
+			positions.length > 0 &&
+			positions.length === codes.length &&
+			codes.every((code, i) => choices[positions[i]]?.value === code)
+		);
+	}
+
+	private webChoiceCodes(path: string, value: string) {
+		if (!value) return;
+		const field = this.webCaseChoiceField(path);
+		if (!field) return;
+		return field.kind === "multi_select" ? selectAnswerTokens(value) : [value];
 	}
 
 	private webCaseChoiceField(path: string) {
@@ -1864,12 +1913,7 @@ export class FormEngine {
 		const field = this.findField(path);
 		if (field?.kind !== "single_select" && field?.kind !== "multi_select")
 			return;
-		const source = field.optionsSource;
-		if (isDeviceCaseOptionsSource(source)) return field;
-		if (source.kind !== "query") return;
-		let rows = source.rows;
-		while (rows.kind === "filtered-nodes") rows = rows.of;
-		if (rows.kind === "cases" && rows.source === "casedb") return field;
+		if (usesWebCaseChoices(field.optionsSource)) return field;
 	}
 
 	private refusedWebChoice(state: FieldState): FieldState {
@@ -2046,24 +2090,35 @@ export class FormEngine {
 	 *  are written to the store — Zustand's shallow merge keeps unchanged
 	 *  paths' references stable, so their subscribers skip re-rendering.
 	 *  Returns whether the instance takes the answer: false for one the
-	 *  platform's number keypad refused, which changes nothing the form reads
-	 *  and so opens no request. */
+	 *  platform's number keypad refused or a case selection that doesn't
+	 *  match the displayed rows. Neither opens a request. */
 	setValue(
 		path: string,
 		typed: string,
-		source: "worker-input" | "android-app" = "worker-input",
-		androidApp?: string,
-		replayedWidgetTime?: number,
+		{
+			androidApp,
+			widgetTime: replayedWidgetTime,
+			choicePositions,
+		}: {
+			androidApp?: string;
+			widgetTime?: number;
+			choicePositions?: readonly number[];
+		} = {},
 	): boolean {
 		const current = this.store.getState()[path];
 		if (current === undefined || current === DEFAULT_ENGINE_STATE) return false;
+		if (
+			choicePositions &&
+			!this.webPositionsMatch(path, typed, choicePositions, current.choices)
+		)
+			return false;
 		/* A Text question with a number keypad plays the platform's keypad:
 		 * Android's box holds only the keys it offers, and Web Apps keeps the
 		 * earlier answer in the instance when its pattern refuses the typed one,
 		 * sends nothing, and shows its message (`answerShapeError`). */
 		const field = this.findField(path);
 		const { shown: value, stores } =
-			source === "android-app"
+			androidApp !== undefined
 				? { shown: typed, stores: true }
 				: this.keypadAnswer(path, typed, field);
 		const isCapture = field !== undefined && isCaptureFieldKind(field.kind);
@@ -2088,23 +2143,25 @@ export class FormEngine {
 			// the control and the native wall time in the instance, where a
 			// form calculation or case key reads it.
 			const clock =
-				source === "worker-input" && field?.kind === "time" && value !== ""
+				androidApp === undefined && field?.kind === "time" && value !== ""
 					? castAnswerText("time", value, this.castZone)
 					: undefined;
 			const answer = clock?.ok ? clock.text : value;
 			if (this.asyncRuntime) {
 				this.stagedValues.set(path, answer);
-				if (this.workerHistory)
+				if (this.workerHistory || choicePositions)
 					this.stagedWorkerAnswers.set(path, {
 						path,
 						value: typed,
 						androidApp,
 						widgetTime,
+						...(choicePositions && { choicePositions: [...choicePositions] }),
 					});
+				else this.stagedWorkerAnswers.delete(path);
 			} else {
 				this.beginRequest();
 				if (this.webAnswerReadsChoices(path, answer))
-					movedChoice = this.webChoiceMoved(path, answer);
+					movedChoice = this.webChoiceMoved(path, answer, choicePositions);
 				this.instance.set(path, answer);
 				if (isCapture) this.setCaptureName(path, value);
 			}
@@ -3120,8 +3177,7 @@ export class FormEngine {
 			if (
 				submitting &&
 				this.webAnswerReadsChoices(path, state.value) &&
-				this.webChoiceMoved(path, state.value) &&
-				state.edited
+				this.webChoiceMoved(path, state.value)
 			) {
 				updates[path] = this.refusedWebChoice(state);
 				valid = false;
@@ -4675,7 +4731,7 @@ export class FormEngine {
 						encoded,
 					);
 					if (!decoded) throw invalidAction();
-					const { path, value, androidApp, widgetTime } = decoded;
+					const { path, value, androidApp } = decoded;
 					this.workerHistoryInputs.set(path, value);
 					const field = this.findField(path);
 					const launch =
@@ -4691,13 +4747,7 @@ export class FormEngine {
 								isContainer(field)
 							: path !== androidApp &&
 								!launch.destinations.some((result) => result.path === path)) ||
-						!this.setValue(
-							path,
-							value,
-							launch ? "android-app" : "worker-input",
-							androidApp,
-							widgetTime,
-						)
+						!this.setValue(path, value, decoded)
 					)
 						throw invalidAction();
 					changed.push(path);
@@ -6946,8 +6996,7 @@ export class FormEngine {
 			if (
 				submitting &&
 				this.webAnswerReadsChoices(path, state.value) &&
-				(await this.webChoiceMovedAsync(path, state.value, evaluateAsync)) &&
-				state.edited
+				(await this.webChoiceMovedAsync(path, state.value, evaluateAsync))
 			) {
 				updates[path] = this.refusedWebChoice(state);
 				valid = false;
