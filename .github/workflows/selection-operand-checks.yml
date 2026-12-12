@@ -30,17 +30,17 @@ jobs:
         run: npm test -- --maxWorkers=2 lib/agent/authoring/__tests__/queryExpressions.test.ts lib/commcare/reader/expressions/__tests__/comparedPeers.test.ts lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/case-store/sql/__tests__/compilePredicate.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/domain/expression/__tests__/typeChecker.test.ts lib/domain/expression/__tests__/recordCoercions.test.ts lib/case-store/sql/__tests__/compileTerm.test.ts
       - name: Submit signed forms
         if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts -t 'signed selected-|signed multi-select|keeps the server and local opened dates of a signed update|nonbreaking|non-breaking|draws a calculated selection|lookup-backed|membership|selection|select token|select answer'
-      - name: Compare conditional choices with the previous compiler
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts -t 'signed relative selected-|signed selected-|signed multi-select|keeps the server and local opened dates of a signed update|nonbreaking|non-breaking|draws a calculated selection|lookup-backed|membership|selection|select token|select answer'
+      - name: Compare unanswered choices and repeat reads with the previous compiler
         if: ${{ !cancelled() }}
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=028a26fec7dce79db11e349ea26a03e3fbe4ace0 --worktree -- lib/case-store/sql/compileExpression.ts
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'signed multi-select with a conditional' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Error:|Tests  |operator does not|rejected' "$RUNNER_TEMP/old" |cut -c1-340|head -26
-          grep -q ' FAIL .*signed multi-select with a conditional' "$RUNNER_TEMP/old"
+          git restore --source=a33932d88db37807a19a3d6479657541840a1440 --worktree -- lib/case-store/sql/compileExpression.ts lib/case-store/sql/compilePredicate.ts lib/case-store/sql/compileTerm.ts
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'signed multi-select with a (typed code|conditional)|signed relative selected-' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Error:|Tests  |operator does not|rejected|invalid input' "$RUNNER_TEMP/old" |cut -c1-340|head -26
+          grep -q ' FAIL .*signed multi-select' "$RUNNER_TEMP/old"
       - if: ${{ !cancelled() }}
         run: |
-          git restore --worktree -- lib/case-store/sql/compileExpression.ts
+          git restore --worktree -- lib/case-store/sql/compileExpression.ts lib/case-store/sql/compilePredicate.ts lib/case-store/sql/compileTerm.ts
           npm run typecheck

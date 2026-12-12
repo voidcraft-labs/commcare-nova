@@ -151,6 +151,7 @@ import {
 import { compileCoreDistance } from "./compileCaseDistance";
 import {
 	type CompilePredicateThunk,
+	canReturnMultiSelect,
 	canReturnNumericCaseText,
 	caseScalarEquality,
 	compileCaseScalar,
@@ -849,6 +850,21 @@ function compileEquality(
 		return compileEquality(coerced.number, coerced.literal, ctx);
 	if (coerced?.kind === "text-number")
 		return compileTextAsNumberEquality(coerced.text, coerced.number, ctx);
+	// A missing choice answer is the empty string. Compile the other
+	// operand as choice text too, before the generic blank shortcut can
+	// read a quoted choice code as JSON or a Boolean.
+	if (ctx.reading !== "search") {
+		const context = expressionContextFor(ctx);
+		if (
+			canReturnMultiSelect(left, context) ||
+			canReturnMultiSelect(right, context)
+		)
+			return eb(
+				deviceSelectionText(left, context),
+				"=",
+				deviceSelectionText(right, context),
+			);
+	}
 	const leftConstant = constantComparand(left, ctx);
 	const rightConstant = constantComparand(right, ctx);
 	if (rightConstant?.blank) return compileAbsenceCheck(left, ctx);
