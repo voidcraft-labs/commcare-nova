@@ -8,7 +8,10 @@ import { Kysely, PostgresDialect } from "kysely";
 import { Pool } from "pg";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { rowsMatchingFilterText } from "@/components/preview/shared/listFilter";
+import {
+	readFilteredPage,
+	rowsMatchingFilterText,
+} from "@/components/preview/shared/listFilter";
 import { buildDoc, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
@@ -37,6 +40,7 @@ import {
 	eq,
 	ifExpr,
 	literal,
+	or,
 	prop,
 	term,
 } from "@/lib/domain/expression/builders";
@@ -52,6 +56,7 @@ import {
 	LIST_ORDER,
 	pickCaseListSort,
 } from "../../caseListSortMenu";
+import { groupedPageRows, tileGroupCards } from "../../caseTileGrouping";
 import type { ColumnDisplayContext } from "../../columnDisplay";
 import { previewPlatformRules } from "../../platform";
 import { readCaseData, readCases } from "../caseDataBindingHelpers";
@@ -1001,20 +1006,77 @@ it("compares only folded name ties in deferred Search before paging the results"
 	expect((await page(2)).ids).toEqual(["c"]);
 });
 
-it("keeps an unused calculation deferred when Web Apps groups Search results", async () => {
-	const { read } = await memberSearch(
-		{ a: "Zora", b: "Ana" },
-		{ ...negativeWait, priority: 1 },
+function searchDisplay(doc: BlueprintDoc): ColumnDisplayContext {
+	return {
+		reading: "results",
+		calculatedTemporalTypes: new Map(),
+		caseProperties: [],
+		today: new Date("2026-05-06T12:00:00Z"),
+		projectProse: (template) => projectProseTemplate(template, doc).text,
+	};
+}
+
+it("keeps deferred waits with their cases across batches in one Web Apps Search tile group", async () => {
+	const id = term(prop(CASE_TYPE, "case_id"));
+	const { read, doc } = await memberSearch(
+		{},
+		{
+			...negativeWait,
+			priority: 1,
+			expression: ifExpr(
+				or(eq(id, literal("member-2")), eq(id, literal("member-1"))),
+				negativeWait.expression,
+				{ kind: "call", fn: "sleep", args: [term(literal(0)), id] },
+			),
+		},
 		columnSort("asc", 0),
 		{ grouped: true },
 	);
-	// Both records lack a parent. The first group contains both names.
-	const { grouped, ids } = await read("web-apps", "defer", LIST_ORDER, {
+	// All 101 cases lack a parent. Name orders them by descending number,
+	// with failed waits in the last slot of one batch and the first of the next.
+	await dbHandle.pool.query(
+		`insert into cases
+			(case_id, case_name, case_type, app_id, project_id, owner_id, status,
+			 opened_on, modified_on, properties)
+		select 'member-' || n,
+			case when n = 1 then 'South Clinic'
+				else 'North Clinic ' || lpad((101 - n)::text, 3, '0') end,
+			$1, $2, $3, 'owner-a', 'open', now(), now(), '{}'
+		from generate_series(1, 101) n`,
+		[CASE_TYPE, APP_ID, PROJECT_ID],
+	);
+	const { grouped, list, plan } = await read("web-apps", "defer", LIST_ORDER, {
 		offset: 0,
 		limit: 1,
 	});
-	expect(grouped?.totalGroupCount).toBe(1);
-	expect(ids).toEqual(["b", "a"]);
+	if (!grouped) throw new Error("Expected grouped Search results.");
+	expect(grouped.totalGroupCount).toBe(1);
+	const { rows, keyOf } = groupedPageRows(grouped);
+	expect(rows).toHaveLength(101);
+	for (const [index, row] of rows.entries()) {
+		const failed = index >= 99;
+		expect(row.case_id).toBe(`member-${101 - index}`);
+		expect(row.invalidWaits ?? []).toEqual(failed ? [negativeWait.uuid] : []);
+		expect(row.calculated[negativeWait.uuid]).toBe(failed ? null : row.case_id);
+	}
+	const display = searchDisplay(doc);
+	const filter = (text: string) =>
+		readFilteredPage(list.columns, rows, text, display, plan, {
+			optimizations: true,
+			fuzzy: false,
+			rules: previewPlatformRules("web-apps").listFilter,
+			edited: true,
+			imageReference: () => undefined,
+		});
+	// Only South Clinic reaches the failed wait. Clear restores the whole card.
+	expect(filter("Clinic").rows).toEqual(rows);
+	expect(filter("North")).toMatchObject({
+		rows: [],
+		refusal: { reason: { kind: "negative-sort-wait" } },
+	});
+	const cleared = filter("");
+	expect(cleared.refusal).toBeUndefined();
+	expect(tileGroupCards(cleared.rows, keyOf)).toEqual(grouped.groups);
 });
 
 it("fails a deferred Web Apps Search when a tie beyond the first page needs the calculation", async () => {
@@ -1074,13 +1136,7 @@ it("normalizes Search sort values only when the platform loads asynchronous enti
 		list.columns,
 		rows,
 		"emile",
-		{
-			reading: "results",
-			calculatedTemporalTypes: new Map(),
-			caseProperties: [],
-			today: new Date("2026-05-06T12:00:00Z"),
-			projectProse: (template) => projectProseTemplate(template, doc).text,
-		},
+		searchDisplay(doc),
 		plan,
 		{
 			optimizations: true,
