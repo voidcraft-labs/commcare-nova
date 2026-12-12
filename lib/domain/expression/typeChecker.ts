@@ -7624,7 +7624,7 @@ function checkSelectionOperand(
 	path: CheckPath,
 	errors: CheckError[],
 ): void {
-	const seen = new Set<Expression>();
+	const seen = new Set<ExpressionContext>();
 	function nonText(output: Expression, scope: TypingContext = ctx): boolean {
 		const literal = directLiteral(output);
 		// wireLiteral quotes Booleans but never numbers, even annotated ones.
@@ -7635,12 +7635,26 @@ function checkSelectionOperand(
 				output.term,
 				scope.lookupTables,
 			);
-			if (source && !seen.has(source.value)) {
-				seen.add(source.value);
+			if (source && !seen.has(source.context)) {
+				seen.add(source.context);
 				let unsafe = false;
-				visitSelectionOutputs(source.value, [], (result) => {
+				const check = (result: Expression) => {
 					unsafe ||= nonText(result, source.context);
-				});
+				};
+				if (source.formatsInstant) {
+					// storedDatetimeValue converts each typed leaf to text.
+					// A copied case node of unknown type passes through unchanged.
+					for (const leaf of instantLeaves(
+						instantOperand(source.value, source.context),
+					)) {
+						if (
+							leaf.class === "text" ||
+							leaf.class === "not-instant" ||
+							(leaf.class === "unknown" && leaf.held !== "date")
+						)
+							visitSelectionOutputs(leaf.value, [], check);
+					}
+				} else visitSelectionOutputs(source.value, [], check);
 				if (unsafe) return true;
 			}
 		}
