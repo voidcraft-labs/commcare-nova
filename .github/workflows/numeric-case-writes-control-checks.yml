@@ -25,7 +25,7 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Focused checks
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/domain/expression/__tests__/typeChecker.test.ts lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/domain/expression/__tests__/typeChecker.test.ts lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.roundTrip.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Compare new reader regressions with the previous implementation
@@ -35,10 +35,11 @@ jobs:
           git restore -s "$base" -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/domain/expression/__tests__/typeChecker.test.ts lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 -t 'keeps answer conversions|keeps each operand|replays signed answers|ambiguous Hidden Value|replays a Hidden Value holding|checks the whole-number answer|clears a shared calculated|keeps the later block|reads back as the form|assigns a sum alongside' lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/domain/expression/__tests__/typeChecker.test.ts lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.roundTrip.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
           grep -Eq " FAIL .*saveToCase.hqShapes.test.ts" "$RUNNER_TEMP/controls"
           grep -Eq " FAIL .*typeChecker.test.ts" "$RUNNER_TEMP/controls"
           grep -Eq " FAIL .*formOpeningAction.postgres.test.ts" "$RUNNER_TEMP/controls"
+
 
 
