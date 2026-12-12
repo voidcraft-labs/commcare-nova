@@ -316,11 +316,18 @@ it.each(["android", "web-apps"] as const)(
 	15_000,
 );
 
-async function orderedPeople(platform: "android" | "web-apps") {
+async function orderedPeople(
+	platform: "android" | "web-apps" | "android-roster",
+) {
 	const web = platform === "web-apps";
 	const name = prop("person", "case_name");
 	const prompt = testUuid("sort-prompt");
 	const answer = term(input(prompt));
+	const hits = {
+		kind: "cases" as const,
+		source: "search-results" as const,
+		where: [],
+	};
 	const expression = web
 		? ifExpr(
 				gt(count(answer), literal(0)),
@@ -331,11 +338,30 @@ async function orderedPeople(platform: "android" | "web-apps") {
 				),
 				term(name),
 			)
-		: ifExpr(
-				eq(name, literal("Ada")),
-				concat(term(literal("ZZZ")), answer),
-				term(name),
-			);
+		: platform === "android-roster"
+			? ifExpr(
+					eq(name, literal("Ada")),
+					term(literal("Z plain")),
+					concat(
+						term(name),
+						term(literal(" / ")),
+						count(hits),
+						term(literal(" / ")),
+						{
+							kind: "call",
+							fn: "join",
+							args: [
+								term(literal(" | ")),
+								{ kind: "project", of: hits, value: name },
+							],
+						},
+					),
+				)
+			: ifExpr(
+					eq(name, literal("Ada")),
+					concat(term(literal("ZZZ")), answer),
+					term(name),
+				);
 	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
 	const fixture = buildDoc({
 		appId,
@@ -488,4 +514,25 @@ it("checks the Android sort on every eligible case before paging and only follow
 		totalCount: 1,
 		rows: [{ case_name: "Zoe", calculated: { [status]: "Zoe" } }],
 	});
+});
+
+it("orders Android cells with joined roster text and returns the exact field used for sorting", async () => {
+	const request = await orderedPeople("android-roster");
+	const result = await loadCasesAction({
+		...request,
+		page: { offset: 50, limit: 50 },
+		search: true,
+		inputValues: {},
+	});
+	if (result.kind !== "rows") throw new Error(JSON.stringify(result));
+	// Ada's literal sorts before Zoe's full string. Every B name is
+	// earlier, on the first page.
+	expect(result.rows.map((row) => row.case_name)).toEqual(["Ada", "Zoe"]);
+	expect(result.rows[0].calculated[status]).toBe("Z plain");
+	const cell = String(result.rows[1].calculated[status]);
+	const [name, countText, roster] = cell.split(" / ");
+	expect([name, countText]).toEqual(["Zoe", "52"]);
+	expect(roster.split(" | ").sort()).toEqual(
+		["Ada", "Zoe", ...Array.from({ length: 50 }, (_, i) => `B${i + 3}`)].sort(),
+	);
 });

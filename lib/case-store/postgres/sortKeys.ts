@@ -27,7 +27,24 @@ import { bindOnce } from "../sql/bindOnce";
 import { compileCaseDistance } from "../sql/compileCaseDistance";
 import { coreSortNumber } from "../sql/coreSortNumber";
 import type { Database } from "../sql/database";
-import type { SearchSortValues, SortKey } from "../store";
+import type { SearchSortColumn, SearchSortValues, SortKey } from "../store";
+
+/** Reassemble each cell before using the normal sort terms. A plain string
+ * becomes one piece, and numeric pieces refer to the shared text by index.
+ * No worker-controlled text is interpreted as a delimiter or a reference. */
+function projectedText({ cells, shared }: SearchSortColumn) {
+	const data = JSON.stringify(cells);
+	if (!shared.length) return sql<string>`${data}::jsonb ->> c.case_id`;
+	return sql<string>`(
+		select string_agg(
+			case when jsonb_typeof(piece) = 'number'
+				then ${JSON.stringify(shared)}::jsonb ->> (piece::integer)
+				else piece #>> '{}' end,
+			'' order by ordinal)
+		from jsonb_array_elements('[]'::jsonb || (${data}::jsonb -> c.case_id))
+			with ordinality as pieces(piece, ordinal)
+	)`;
+}
 
 /**
  * The index of the first of `values` that `deviceText` holds as a token, as
@@ -146,7 +163,7 @@ function compileSortKey(
 			? projected?.get(key.resultColumnUuid)
 			: undefined;
 	const rawValue = deviceValues
-		? sql<string>`${JSON.stringify(deviceValues)}::jsonb ->> c.case_id`
+		? projectedText(deviceValues)
 		: key.kind === "case-mapping"
 			? compileCaseMapping(key, exprCtx)
 			: key.kind === "interval-text"

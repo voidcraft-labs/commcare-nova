@@ -313,6 +313,14 @@ function evalNode(
 
 	// ── Function invocation ──
 	if (type === T.Invoke) {
+		const shared =
+			ctx.originalContextNode === undefined
+				? ctx.sharedResultCalls?.get(source.slice(node.from, node.to))
+				: undefined;
+		if (shared) {
+			shared.value ??= evalInvoke(node, source, ctx);
+			return shared.value;
+		}
 		return evalInvoke(node, source, ctx);
 	}
 

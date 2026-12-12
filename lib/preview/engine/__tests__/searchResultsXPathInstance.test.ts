@@ -1,9 +1,20 @@
 import { describe, expect, it } from "vitest";
+import { w } from "@/lib/commcare/xpath/wire/builders";
+import {
+	resultsInstance,
+	searchInputInstance,
+} from "@/lib/commcare/xpath/wire/instances";
+import { caseNodes } from "@/lib/commcare/xpath/wire/rowScope";
 import type { CaseType } from "@/lib/domain";
 import { proseText } from "@/lib/domain";
 import { evaluate } from "../../xpath/evaluator";
-import type { XPathInstance, XPathNode } from "../../xpath/runtimeValues";
+import {
+	type XPathInstance,
+	XPathInvalidPathError,
+	type XPathNode,
+} from "../../xpath/runtimeValues";
 import { isXPathDate } from "../../xpath/types";
+import { planAndroidResultColumn } from "../androidSearchResultColumns";
 import {
 	caseDatabaseXPathInstance,
 	type SearchResultRow,
@@ -93,6 +104,125 @@ function caseNode(instance: XPathInstance, caseId: string): XPathNode {
 	if (node === undefined) throw new Error(`No case ${caseId}.`);
 	return node;
 }
+
+describe("Android Results calculations over one response", () => {
+	const id = "results:inline";
+	const name = w.context([w.step("case_name")]);
+	const cases = caseNodes(id, [
+		w.not(
+			w.eq(w.context([w.step("commcare_is_related_case")]), w.call("true")),
+		),
+	]);
+	const hits = w.call("count", [cases]);
+	const names = w.instance(resultsInstance(id), [
+		...cases.steps,
+		w.step("case_name"),
+	]);
+
+	it("reads the roster once for each invariant aggregate and binds fresh values to the next response", () => {
+		const plan = planAndroidResultColumn(
+			w.call("concat", [
+				name,
+				w.str(": "),
+				hits,
+				w.str(" / "),
+				w.call("join", [w.str(", "), names]),
+			]),
+			id,
+		);
+		for (const size of [30, 3]) {
+			const records = Array.from({ length: size }, (_, i) =>
+				result({ case_id: `p-${i}`, case_name: `Case ${i}` }),
+			);
+			const instance = searchResultsXPathInstance(records, [patient]);
+			const joined = records.map(({ case_name }) => case_name).join(", ");
+			const nodes = instance.root().children("results")[0].children("case");
+			let reads = 0;
+			const field = plan.bind(new Map(), (key) => ({
+				...context(instance),
+				contextNode: nodes[Number(key)],
+				resolveXPathInstance(requested) {
+					if (requested !== instance.id) return undefined;
+					reads++;
+					return instance;
+				},
+			}));
+			const values = field.sortValues(
+				nodes.map((node) => String(node.multiplicity)),
+			);
+			if (size === 30) {
+				// One joined string crosses to the store, even though the
+				// prefix is different in every cell.
+				expect(JSON.stringify(values).split(joined)).toHaveLength(2);
+			}
+			for (let i = 0; i < size; i++)
+				expect(field.read(String(i))).toBe(`Case ${i}: ${size} / ${joined}`);
+			expect(reads).toBe(2);
+		}
+	});
+
+	it("keeps the current row, contextual paths and volatile calls distinct", () => {
+		const instance = searchResultsXPathInstance(rows, [patient]);
+		const sameName = caseNodes(id, [
+			w.eq(name, w.current([w.step("case_name")])),
+		]);
+		const plan = planAndroidResultColumn(
+			w.call("concat", [
+				w.call("join", [
+					w.str("|"),
+					w.instance(resultsInstance(id), [
+						...sameName.steps,
+						w.step("case_name"),
+					]),
+				]),
+				w.str("/"),
+				w.call("join", [
+					w.str("|"),
+					w.instance(resultsInstance(id), [
+						...caseNodes(id).steps,
+						w.step("case_name"),
+					]),
+				]),
+				w.str("/"),
+				hits,
+				w.str("/"),
+				w.call("random"),
+			]),
+			id,
+		);
+		let draws = 0;
+		const { read } = plan.bind(new Map(), (caseId) => ({
+			...context(instance),
+			contextNode: caseNode(instance, caseId),
+			observeVolatile: () => ++draws / 4,
+		}));
+		expect(read("p-1")).toBe("Ada/Ada/2/0.25");
+		expect(read("p-2")).toBe("Grace/Grace/2/0.5");
+	});
+
+	it("does not read missing answers until a row reaches that branch", () => {
+		const instance = searchResultsXPathInstance(rows, [patient]);
+		const plan = planAndroidResultColumn(
+			w.call("if", [
+				w.eq(name, w.str("Ada")),
+				hits,
+				w.call("count", [
+					w.instance(searchInputInstance("search-input:results:inline"), [
+						w.step("input"),
+						w.step("field"),
+					]),
+				]),
+			]),
+			id,
+		);
+		const { read } = plan.bind(new Map(), (caseId) => ({
+			...context(instance),
+			contextNode: caseNode(instance, caseId),
+		}));
+		expect(read("p-1")).toBe("2");
+		expect(() => read("p-2")).toThrow(XPathInvalidPathError);
+	});
+});
 
 describe("searchResultsXPathInstance", () => {
 	const instance = searchResultsXPathInstance(rows, [patient]);

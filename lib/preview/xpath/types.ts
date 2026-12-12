@@ -264,6 +264,9 @@ export interface XPathFormText {
 /** Context for evaluating XPath expressions within a form. */
 export interface EvalContext {
 	observeVolatile?: ObserveVolatile;
+	/** Calls proven invariant over one immutable result instance. Entries
+	 * start empty and fill only when that branch actually runs. */
+	sharedResultCalls?: ReadonlyMap<string, { value?: XPathRuntimeValue }>;
 	/** The form's own text, for `jr:itext` and `jr:choice-name`. Absent
 	 * outside a form, where Core installs neither handler. */
 	formText?: XPathFormText;

@@ -1677,7 +1677,11 @@ answers for both the order and the cell, including the distinction between
 an absent answer and an explicitly blank one. Android evaluates that field
 on each eligible case against the same response. A reached answer read
 stops the list even on a case beyond the current page. Other fields still
-evaluate only for the page.
+evaluate only for the page. Android reuses a deterministic calculation over
+the same roster once a row reaches it. The values live only for that Search
+response. A filtered case step can read the whole roster, while an unfiltered
+step can bind to the current case. Calls that depend on that case, its
+position, a missing answer or the clock still run in the row's own context.
 A multi select's raw value is its tokens joined
 by one space. The rule is
 Core's entity filter, ported in `lib/preview/listFilterMatch.ts`

@@ -24,6 +24,9 @@ to a synchronous device calculation. The worker's world loads before the
 transaction. Postgres orders the returned field values, applies the page
 window and returns the same values in the calculated cells. Supporting
 records remain available to the calculation without becoming list entries.
+Long text shared by the sort cells, such as a joined list of results, travels
+once per field. Postgres reassembles the pieces before comparing each value,
+so blank placement, collation and ties use the ordinary sort rules.
 
 ## Public surface — barrel
 
