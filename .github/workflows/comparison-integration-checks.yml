@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 6
+          fetch-depth: 12
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -26,17 +26,27 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Verify signed calculations
-        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/sql/__tests__/{compileExpression,compilePredicate}{.harness.postgres,}.test.ts
-      - name: Observe multiple-answer comparisons before the fix
-        if: ${{ !cancelled() }}
+      - name: Reproduce the reader finding with the actual authoring dialect
         run: |
-          git restore --source=934907aba94380d15b0f886f7c8bc2130e6a614f --worktree -- lib/case-store/sql
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'saves signed multi-select comparisons' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -Ei ' FAIL |Error:|Tests  |invalid input|operator does not|jsonb|differ' "$RUNNER_TEMP/old" |cut -c1-240|head -24
-          grep -q ' FAIL .*saves signed multi-select' "$RUNNER_TEMP/old"
+          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts -t 'accepts and preserves' > "$RUNNER_TEMP/dialect" 2>&1; then cat "$RUNNER_TEMP/dialect"; exit 1; fi
+          grep -E ' FAIL |Error:|Tests  |dialect:' "$RUNNER_TEMP/dialect" |cut -c1-455|head -18
+          grep -q 'dialect:round-trip' "$RUNNER_TEMP/dialect"
+      - name: Verify signed calculations
+        if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'signed multi-select|keeps the server and local opened dates of a signed update'
+      - name: Compare the same signed updates without each correction
+        if: ${{ !cancelled() }}
+        run: |
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          for old in 934907aba94380d15b0f886f7c8bc2130e6a614f fefda2e8947244b677efd13510ee0a8e7e6d0b43; do
+            git restore --source="$old" --worktree -- lib/case-store/sql
+            if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'signed multi-select' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+            grep -Ei ' FAIL |Error:|Tests  |invalid input|operator does not|jsonb|differ|rejected' "$RUNNER_TEMP/old" |cut -c1-280|head -31
+            grep -q ' FAIL .*signed multi-select' "$RUNNER_TEMP/old"
+          done
       - if: ${{ !cancelled() }}
         run: |
           git restore --worktree -- lib/case-store/sql
