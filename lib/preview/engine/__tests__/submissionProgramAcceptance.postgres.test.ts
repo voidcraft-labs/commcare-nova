@@ -107,6 +107,7 @@ import {
 	neq,
 	or,
 	prop,
+	qualifiedLiteral,
 	relationStep,
 	switchCase,
 	switchExpr,
@@ -1478,6 +1479,13 @@ describe("engine → builder → executor acceptance", () => {
 			const text = (value: string) => term(literal(value));
 			const flag = (condition: Expression) =>
 				ifExpr(condition, text("yes"), text("no"));
+			// The first branch gives this result Text type. The other holds
+			// all choices in answer order, even beside a numeric literal.
+			const mixed = ifExpr(
+				eq(read("quantity"), literal(0)),
+				text("none"),
+				choices,
+			);
 			// The signed program resolves the choice UUIDs from the committed
 			// form. Each switch case is an equality in the emitted if chain.
 			const values = {
@@ -1497,11 +1505,16 @@ describe("engine → builder → executor acceptance", () => {
 					quantifier: "any",
 				}),
 				ordered_pair: flag(eq(choices, choice("choices", "1", "2"))),
+				as_number: ifExpr(
+					eq(mixed, literal(1)),
+					text("A"),
+					ifExpr(eq(mixed, literal(2)), text("B"), text("C")),
+				),
 				quantity_branch: ifExpr(
 					eq(read("quantity"), literal("1")),
 					text("A"),
 					ifExpr(
-						eq(read("quantity"), literal("")),
+						eq(read("quantity"), literal(null)),
 						text("B"),
 						ifExpr(eq(read("quantity"), literal(2)), text("C"), text("D")),
 					),
@@ -1589,7 +1602,76 @@ describe("engine → builder → executor acceptance", () => {
 				member,
 				has_one: hasOne,
 				ordered_pair: pair,
+				as_number: answer === "01" ? "A" : branch,
 				quantity_branch: amount,
+			});
+		},
+	);
+
+	// A record literal keeps its spelling on the wire (wireLiteral writes
+	// the Boolean primitive as 'true'). Neither operand names a choice UUID.
+	it.each([
+		["Boolean", "true", literal(true), "match"],
+		["Boolean", "true 1", literal(true), "other"],
+		["typed", "1", qualifiedLiteral("1", "multi_select"), "match"],
+		["typed", "true 1", qualifiedLiteral("1", "multi_select"), "other"],
+	] as const)(
+		"compares a signed multi-select with a %s record literal for %j",
+		async (_kind, answer, operand, expected) => {
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				extraRoot: [
+					f({
+						id: "choices",
+						kind: "multi_select",
+						optionsSource: {
+							kind: "inline",
+							options: ["true", "1"].map((value) => ({
+								uuid: OPT(value),
+								value,
+								label: value,
+							})),
+						},
+					}),
+				],
+			});
+			doc.forms[formUuid].caseOperations = [
+				own(),
+				{
+					action: "update",
+					uuid: OP_ROOT,
+					id: "record_match",
+					caseType: "patient",
+					target: { kind: "expression", expr: chosen(moduleUuid) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_match"],
+					},
+					writes: [
+						{
+							property: "outcome",
+							value: ifExpr(
+								eq(read("choices"), operand),
+								term(literal("match")),
+								term(literal("other")),
+							),
+						},
+					],
+				},
+			];
+			assertAdmittedPreviewDoc(doc);
+			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			expect(engine.setValue("/data/choices", answer)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, opening);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+				outcome: expected,
 			});
 		},
 	);

@@ -1068,9 +1068,11 @@ function compileTextAsNumberEquality(
 ): Expression<SqlBool> {
 	// The text and, where it spells a decimal, its number are each read once
 	// (`bindOnce`): the number only behind the shape that makes it one.
+	const context = expressionContextFor(ctx);
 	const trimmed = eb.fn<string>("btrim", [
 		eb.cast<string>(
-			compileDeviceTextExpression(text, expressionContextFor(ctx)),
+			multiSelectComparisonText(text, context) ??
+				compileDeviceTextExpression(text, context),
 			"text",
 		),
 		eb.val(JAVA_TRIMMED_CHARACTERS),

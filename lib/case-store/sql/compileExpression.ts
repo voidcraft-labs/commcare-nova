@@ -3121,8 +3121,11 @@ export function compileComparisonValues(
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown>[] {
 	const promotions = temporalBranchPromotions(values, ctx);
+	const choices =
+		ctx.reading !== "search" &&
+		values.some((value) => canReturnMultiSelect(value, ctx));
 	return values.map((value, index) =>
-		compileComparisonValue(value, ctx, promotions[index]),
+		compileComparisonValue(value, ctx, promotions[index], choices),
 	);
 }
 
@@ -3130,7 +3133,18 @@ function compileComparisonValue(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
 	promoteDate: boolean,
+	choices: boolean,
 ) {
+	// A device compares the code(s) with the spelling of the literal.
+	// Even a Boolean literal prints as quoted text (wireLiteral).
+	if (
+		choices &&
+		value.kind === "term" &&
+		value.term.kind === "literal" &&
+		typeof value.term.value !== "number" &&
+		value.term.value !== null
+	)
+		return eb.cast(eb.val(String(value.term.value)), "text");
 	return (
 		multiSelectComparisonText(value, ctx) ??
 		compileBranchValue(value, ctx, promoteDate)
@@ -3500,9 +3514,15 @@ function switchDispatch(
 		// Each test compiles its own draw of the subject, typed as the whole
 		// list types it.
 		const promotions = temporalBranchPromotions(compared, ctx);
+		const choices = ctx.reading !== "search" && canReturnMultiSelect(on, ctx);
 		const clauses = compared.slice(1).map((value, index) => {
-			const subject = compileComparisonValue(on, ctx, promotions[0]);
-			const match = compileComparisonValue(value, ctx, promotions[index + 1]);
+			const subject = compileComparisonValue(on, ctx, promotions[0], choices);
+			const match = compileComparisonValue(
+				value,
+				ctx,
+				promotions[index + 1],
+				choices,
+			);
 			return sql`when ${eb(subject, "=", match)} then ${eb.lit(index)}`;
 		});
 		return sql`(case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end)`;
