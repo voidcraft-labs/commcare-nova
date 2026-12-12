@@ -132,6 +132,7 @@ import {
 	placementTargetKey,
 	type Uuid,
 } from "@/lib/doc/types";
+import { registerFileInverses } from "@/lib/doc/unusedRegisterFiles";
 import {
 	updatePersonaMutations,
 	updateUserTypeMutations,
@@ -160,6 +161,7 @@ import {
 	caseSearchConfigHasAuthoredSettings,
 	convertNeedsLabelSeed,
 	convertNeedsOptionSeed,
+	dormantRegistrationMedia,
 	effectiveAppLocalization,
 	emptyCaseListConfig,
 	fieldKindDeclaresKey,
@@ -739,11 +741,15 @@ export function* diffDocsToMutationsSteps(
 	if (provenance !== undefined) {
 		if (isRecordedNonRenameProvenance(provenance)) {
 			proveRecordedNonRenameForward(prev, next, provenance);
-		} else {
-			return renameFromProvenance(prev, next, provenance);
+			return yield* diffGranularSteps(
+				prev,
+				next,
+				registerFileInverses(prev, next, provenance.recordedNonRenameForward),
+			);
 		}
+		return renameFromProvenance(prev, next, provenance);
 	}
-	if (provenance === undefined && renameShapedDelta) {
+	if (renameShapedDelta) {
 		throw new CasePropertySemanticProvenanceRequiredError();
 	}
 	return yield* diffGranularSteps(prev, next);
@@ -758,6 +764,7 @@ export function* diffDocsToMutationsSteps(
 function* diffGranularSteps(
 	prev: BlueprintDoc,
 	next: BlueprintDoc,
+	registerInverses?: ReturnType<typeof registerFileInverses>,
 ): Generator<void, Mutation[], void> {
 	const beforeLanguages = effectiveAppLocalization(prev.localization);
 	const afterLanguages = effectiveAppLocalization(next.localization);
@@ -808,7 +815,10 @@ function* diffGranularSteps(
 		)
 			throw new LocalizationEndpointNotRepresentableError();
 		yield;
-		return [...prefix, ...(yield* diffGranularSteps(rebased, next))];
+		return [
+			...prefix,
+			...(yield* diffGranularSteps(rebased, next, registerInverses)),
+		];
 	}
 	const appLevel: Mutation[] = [];
 	const removes: Mutation[] = [];
@@ -823,6 +833,7 @@ function* diffGranularSteps(
 	const updates: Mutation[] = [];
 	const listedFormLinkRemoves: Mutation[] = [];
 	const media: Mutation[] = [];
+	const deferredRegisterFiles: Mutation[] = [];
 	const orders: Mutation[] = [];
 	// A form that starts keeping its own opening choices takes them first,
 	// from `prev`: its derived choices follow its menu, its type and its case
@@ -1094,6 +1105,15 @@ function* diffGranularSteps(
 			renames.push({ kind: "renameModule", uuid, newId: n.name as string });
 		}
 		const patch = propertyPatch(p, n, MODULE_PATCH_SKIP);
+		const inverse = registerInverses?.get(uuid);
+		if (inverse) {
+			delete patch.dormantRegistrationMedia;
+			// Undo while the setting is unused. If the same group enabled it
+			// after the removal, first undo its menu and list changes.
+			if (dormantRegistrationMedia(prevModule, prev.forms))
+				deferredRegisterFiles.push(inverse);
+			else updates.push(inverse);
+		}
 		const oldRegister = prevModule.caseListRegistrationForm,
 			newRegister = nextModule.caseListRegistrationForm;
 		if (
@@ -1445,6 +1465,7 @@ function* diffGranularSteps(
 		...sharedEntryArriving,
 		...media,
 		...collections,
+		...deferredRegisterFiles,
 		...orders,
 	].filter((mutation) => {
 		if (

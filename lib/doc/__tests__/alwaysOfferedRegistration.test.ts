@@ -20,6 +20,8 @@ import {
 	stopOfferingDependentsMutations,
 } from "@/lib/doc/caseListRegistrationDependents";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { setModuleFormsInMenuAboveMutation } from "@/lib/doc/displayConditionMutations";
+import { planConflictReplay } from "@/lib/doc/identityMoves";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import { referencingCarrierUuids } from "@/lib/doc/referenceIndex";
@@ -131,7 +133,10 @@ function reduced(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
 	});
 }
 
-function committed(doc: BlueprintDoc, mutations: Mutation[]): BlueprintDoc {
+function committed(
+	doc: BlueprintDoc,
+	mutations: readonly Mutation[],
+): BlueprintDoc {
 	const verdict = mutationCommitVerdict(
 		doc,
 		mutations,
@@ -215,7 +220,7 @@ describe("alwaysOfferedRegistrationMutations", () => {
 	});
 });
 
-it("Undo never restores saved Register files over a peer's new return setting", () => {
+function savedRegisterDoc() {
 	const doc = patientsDoc();
 	doc.modules[PATIENTS].dormantRegistrationMedia = {
 		formUuid: REGISTER,
@@ -223,6 +228,11 @@ it("Undo never restores saved Register files over a peer's new return setting", 
 		filesByCode: { en: { icon: builtinIconRef("register") } },
 	};
 	assertAdmittedDoc(doc);
+	return doc;
+}
+
+it("Undo lets the author remove the files again and refuses a peer's changed return setting", () => {
+	const doc = savedRegisterDoc();
 	const store = createBlueprintDocStore();
 	store.getState().load(doc);
 	store.getState().startTracking();
@@ -238,8 +248,12 @@ it("Undo never restores saved Register files over a peer's new return setting", 
 	const undo = store.getState().undoBatch();
 	assert(undo);
 	const cleared = store.getState();
-	expect(committed(cleared, [...undo]).modules[PATIENTS]).toEqual(
-		doc.modules[PATIENTS],
+	const restored = committed(cleared, undo);
+	expect(restored.modules[PATIENTS]).toEqual(doc.modules[PATIENTS]);
+	const again = removeUnusedRegisterFiles(restored, PATIENTS);
+	assert(again);
+	expect(committed(restored, [again]).modules[PATIENTS]).toEqual(
+		cleared.modules[PATIENTS],
 	);
 	const changed = committed(cleared, [
 		{
@@ -260,6 +274,86 @@ it("Undo never restores saved Register files over a peer's new return setting", 
 		ok: false,
 		findings: [{ code: "MUTATION_TARGET_INVALID" }],
 	});
+});
+
+it("a grouped Undo refuses a reactivated setting or a removed form without undoing the other edit", () => {
+	const doc = savedRegisterDoc();
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	const edit = removeUnusedRegisterFiles(doc, PATIENTS);
+	assert(edit);
+	// A conflict joins the queued removal and an earlier edit on the same
+	// menu. Both changes belong to one Undo, with separate preconditions.
+	const replay = planConflictReplay(
+		doc,
+		[
+			[
+				{
+					kind: "updateModule",
+					uuid: PATIENTS,
+					patch: { purpose: "Follow-up visits" },
+				},
+			],
+			[edit],
+		],
+		store.getState().recordedHolds,
+	);
+	const verdict = mutationCommitVerdict(
+		doc,
+		replay.batch,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	assert(verdict.ok);
+	store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
+	const cleared = store.getState();
+	const undo = cleared.undoBatch();
+	assert(undo);
+	expect(cleared.modules[PATIENTS].purpose).toBe("Follow-up visits");
+	expect(
+		cleared.modules[PATIENTS].dormantRegistrationMedia?.filesByCode,
+	).toEqual({});
+	expect(committed(cleared, undo).modules[PATIENTS]).toEqual(
+		doc.modules[PATIENTS],
+	);
+	for (const changed of [
+		committed(cleared, [setModuleFormsInMenuAboveMutation(PATIENTS, true)]),
+		committed(cleared, [{ kind: "removeForm", uuid: REGISTER }]),
+	]) {
+		const refused = mutationCommitVerdict(
+			changed,
+			undo,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(refused).toMatchObject({
+			ok: false,
+			findings: [{ code: "MUTATION_TARGET_INVALID" }],
+		});
+		expect(refused.nextDoc).toBe(changed);
+	}
+});
+
+it("Undo first turns off a setting the removal's own batch reactivated", () => {
+	const doc = savedRegisterDoc();
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	const edit = removeUnusedRegisterFiles(doc, PATIENTS);
+	assert(edit);
+	const verdict = mutationCommitVerdict(
+		doc,
+		[edit, setModuleFormsInMenuAboveMutation(PATIENTS, true)],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	assert(verdict.ok);
+	store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
+	const changed = store.getState();
+	expect(changed.modules[PATIENTS].formsInMenuAbove).toBe(true);
+	const undo = changed.undoBatch();
+	assert(undo);
+	expect(committed(changed, undo).modules[PATIENTS]).toEqual(
+		doc.modules[PATIENTS],
+	);
 });
 
 describe("alwaysOfferedRegistrationChoices", () => {

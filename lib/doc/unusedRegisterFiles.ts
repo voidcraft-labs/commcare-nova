@@ -59,3 +59,43 @@ export function registerFilesAfterChange(
 	if (!deepEqual(current, expected)) return;
 	return remove ? {} : saved.filesByCode;
 }
+
+/** Conflict replay can join a removal to other edits in one history step.
+ * Keep the guard on each net change the recorded command accounts for.
+ * A removed form's cascade, or a removal and restore that cancel, has no
+ * such change. The inverse enters fresh admission without the original
+ * batch's non-enumerable serialization protectors. */
+export function registerFileInverses(
+	from: Source,
+	to: Source,
+	forward: readonly Mutation[],
+): ReadonlyMap<Uuid, Update> {
+	const inverses = new Map<Uuid, Update>();
+	for (const edit of forward) {
+		if (edit.kind !== "updateModule" || !edit.unusedRegisterFiles) continue;
+		const { operation, saved } = edit.unusedRegisterFiles;
+		const empty = { ...saved, filesByCode: {} };
+		const restore = operation === "remove";
+		if (
+			!deepEqual(
+				from.modules[edit.uuid]?.dormantRegistrationMedia,
+				restore ? empty : saved,
+			) ||
+			!deepEqual(
+				to.modules[edit.uuid]?.dormantRegistrationMedia,
+				restore ? saved : empty,
+			)
+		)
+			continue;
+		inverses.set(edit.uuid, {
+			kind: "updateModule",
+			uuid: edit.uuid,
+			patch: {},
+			unusedRegisterFiles: {
+				operation: restore ? "restore" : "remove",
+				saved: structuredClone(saved),
+			},
+		});
+	}
+	return inverses;
+}

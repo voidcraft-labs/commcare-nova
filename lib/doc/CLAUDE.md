@@ -69,8 +69,9 @@ The public `Mutation` union has one strict `mutationSchema`, used identically by
 of a menu brought in from CommCare HQ. It carries the original form, return
 and files and takes an empty patch. Admission and replay both check that
 the menu still leaves the setting out of the build and matches the expected
-state. The store inverts that operation for Undo so a later form removal,
-file replacement or reactivation cannot be overwritten by a whole-slot patch.
+state. The history diff inverts each recorded file change separately, even
+when conflict replay groups it with other edits. Undo cannot overwrite a
+later form removal, file replacement or reactivation with a whole-slot patch.
 
 Localization uses that same replayable dialect: `relabelSourceLanguage`,
 `addLanguage`, `removeLanguage`, `rebindLanguageCodes`, `setProjectLanguageDirection`,
