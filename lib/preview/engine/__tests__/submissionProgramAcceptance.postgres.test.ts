@@ -5406,6 +5406,26 @@ describe("engine → builder → executor acceptance", () => {
 					value: asString(leaf("fraction", readCase)),
 				},
 				{
+					property: "zero",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						leaf("fraction", readCase),
+						term(literal("0")),
+					),
+				},
+				{
+					property: "zero_test",
+					value: {
+						kind: "call",
+						fn: "cond",
+						args: [
+							leaf("zero", readCase),
+							term(literal("Yes")),
+							term(literal("No")),
+						],
+					},
+				},
+				{
 					property: "scaled",
 					value: arith("*", leaf("fraction", readCase), scale),
 				},
@@ -5605,6 +5625,8 @@ describe("engine → builder → executor acceptance", () => {
 				unit: "1",
 				fraction: "0",
 				seen_fraction: "0",
+				zero: "0",
+				zero_test: answer === "yes" ? "No" : "Yes",
 				scaled: "0",
 				mixed: "3000000000",
 				seen_mixed: seenChosen,

@@ -24,19 +24,19 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check Save only if changed against original worker answers
+      - name: Check conditional and Boolean comparison of generated numbers
         run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{formWorkerHistory,submissionProgramAcceptance.postgres}.test.ts -t 'reads the generated .* rename|counts the generated .* update with Save only if changed|reads the trimmed shared'
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'reads a generated numeric case property|compares a signed .* Hidden Value with a generated case number|counts generated case updates with each repeat row|counts the generated .* update with Save only if changed'
       - name: Compare the same generated reads without the sibling conversion
         if: ${{ !cancelled() }}
         run: |
           before=cfec87b04fcb084a34f2349e3b42f18c0d172fbc
           git fetch --no-tags --depth=1 origin "$before"
-          git restore -s "$before" --worktree -- lib/case-store/postgres/submissionEnvelope.ts
+          git restore -s "$before" --worktree -- lib/case-store/sql
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'counts the generated .* update with Save only if changed' > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Error:|Expected:|Received:|Tests  |amount|outcome|updates|external_id' "$RUNNER_TEMP/before" | cut -c1-240 | sed -n '1,60p'
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'reads a generated numeric case property|compares a signed .* Hidden Value with a generated case number' > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Error:|Expected:|Received:|Tests  |matched|zero_test|different|same|expected' "$RUNNER_TEMP/before" | cut -c1-240 | sed -n '1,60p'
           grep -q 'failed' "$RUNNER_TEMP/before"
       - if: ${{ !cancelled() }}
         run: |

@@ -158,6 +158,7 @@ import {
 	compileExpression,
 	compileHeldComparison,
 	compileReadingText,
+	compileScalarTest,
 	compileTemporalValues,
 	deviceNumbersEqual,
 	type ExpressionCompileContext,
@@ -478,6 +479,8 @@ function compileBareRead(
 		return eb.lit(
 			heldTruth(term.value, literalHeld(term.value), term),
 		) as Expression<SqlBool>;
+	if (term.kind === "form-node")
+		return compileScalarTest({ kind: "term", term }, expressionContextFor(ctx));
 	const bound = boundComparandValue(term, ctx);
 	// A form answer with no binding is `compileTerm`'s missing-binding refusal.
 	if (term.kind === "field" && bound === undefined) compileTerm(term, ctx);

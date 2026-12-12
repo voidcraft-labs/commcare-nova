@@ -4361,6 +4361,84 @@ it.each([
 );
 
 it.each([
+	["boolean", "2", "same"],
+	["number", "2", "different"],
+	["boolean", "0", "different"],
+] as const)(
+	"compares a signed %s Hidden Value with a generated case number of %s",
+	async (held, amount, comparison) => {
+		const source = testUuid("amount-source");
+		const flag = testUuid("amount-flag");
+		const mixed = testUuid("amount-mixed");
+		const save = testUuid("save-amount");
+		const generated = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: save,
+				facet: { role: "property", name: "amount" },
+			},
+			spelling: "absolute",
+		});
+		// Both branches submit "1". Core compares true() with the truth of
+		// the generated number, but compares numeric 1 with its magnitude.
+		await checkSignedCaseArithmetic({
+			fields: [
+				{ uuid: source, kind: "text", id: "source" },
+				{ uuid: flag, kind: "text", id: "flag" },
+				{
+					uuid: mixed,
+					kind: "hidden",
+					id: "mixed",
+					calculate: ifExpr(
+						eq(formField(flag), literal("number")),
+						term(literal(1)),
+						matchAll(),
+					),
+				},
+			],
+			producer: {
+				uuid: save,
+				id: "save_amount",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "amount",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(source))],
+						},
+					},
+				],
+			},
+			writes: [
+				{
+					property: "comparison",
+					value: ifExpr(
+						eq(generated, formField(mixed)),
+						term(literal("same")),
+						term(literal("different")),
+					),
+				},
+			],
+			entered: { source: amount, flag: held },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== mixed) return answer;
+				expect(answer).toMatchObject({ value: "1", calculatedClass: held });
+				return {
+					...answer,
+					calculatedClass: held === "boolean" ? "number" : "boolean",
+				};
+			},
+			expected: { amount, comparison },
+		});
+	},
+);
+
+it.each([
 	["blue", "direct save"],
 	["01", "direct save"],
 	["01", "filter only"],
