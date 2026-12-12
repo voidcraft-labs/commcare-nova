@@ -18,7 +18,7 @@ import { sql } from "kysely";
 import { Client } from "pg";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { setModuleDisplayConditionMutation } from "@/lib/doc/displayConditionMutations";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
@@ -606,11 +606,19 @@ it("saves an opening day with its typed edit and replays the exact history row",
 	const operation = testUuid("visit-own");
 	const doc = buildDoc(
 		{
-			caseTypes: [{ name: "patient", properties: [] }],
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [{ name: "case_name", label: proseText("Name") }],
+				},
+			],
 			modules: [
 				{
 					name: "Patients",
 					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
 					forms: [
 						{
 							uuid: form,
