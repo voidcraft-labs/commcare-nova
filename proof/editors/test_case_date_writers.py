@@ -29,6 +29,7 @@ from proof.observe.sessions import admitted, unmarked_submission
 CASE = "{http://commcarehq.org/case/transaction/v2}"
 HOUSEHOLD = "selected-household"
 INITIAL = "2022-07-01T08:00:00.000000Z"
+LITERAL_TIMESTAMP = "2025-04-05T12:34:56.000000Z"
 SEED = casedata.CaseDatabase(
     casedata.USER_ID, casedata.USERNAME, (),
     (casedata.CaseRecord(HOUSEHOLD, "household", "Selected household", casedata.USER_ID, INITIAL, INITIAL, None, ()),),
@@ -151,7 +152,11 @@ def _additional_writer(_root, form):
     ]
     hidden = form.id == 3
     anchor = "<ending />" if hidden else "<visit_day />"
-    writes = [(key, f"/data/{field if hidden else 'visit_day'}") for key, field, _ in calculations]
+    writes = [
+        (key, f"'{LITERAL_TIMESTAMP}'" if form.id == 5 and key == "last_modified"
+         else f"/data/{field if hidden else 'visit_day'}")
+        for key, field, _ in calculations
+    ]
     if hidden:
         # Read the generated update before the device replaces last_modified
         # with the transaction date. The prefix keeps HQ from parsing this copy.
@@ -269,11 +274,12 @@ def test_numeric_text_and_hidden_case_dates_survive_republishing(hq, core_runner
                     ("reference", "Reference", "int"), ("stage", "Stage", "string")),
             _source(("ending", "Date without the century", "string")),
             _source(("visit_day", "Opening day", "date")),
+            _source(("visit_day", "Opening day with a saved note", "date")),
         )
         registry.named_change("save_to_case_date_opened_from_a_number_and_text")(author, app_id)
         for index in (1, 2):
             ops.set_form_source(author, app_id, 0, index, _metadata_writes, what="metadata beside the opening day")
-        for index in (3, 4):
+        for index in (3, 4, 5):
             ops.set_form_source(author, app_id, 0, index, _additional_writer, what="hidden and date writers")
         forms = operations.held_app(unit, app_id).get_module(0).forms
         restore = casedata.restore(SEED, unit.domain)
@@ -290,12 +296,14 @@ def test_numeric_text_and_hidden_case_dates_survive_republishing(hq, core_runner
             (3, "ending", "19-06-14", "2025-04-06", "2019-06-14", "2019-06-14T00:00:00Z"),
             (3, "ending", "19-06-15", NEXT_CLOCK, "2019-06-15", "2019-06-15T00:00:00Z"),
             (4, "visit_day", "2020-12-31", "2020-12-31", "2020-12-31", "2020-12-31T00:00:00Z"),
+            (5, "visit_day", "2020-12-31", LITERAL_TIMESTAMP, "2020-12-31", "2020-12-31T00:00:00Z"),
         ]
         companions = {
             1: {"reference": "007", "stage": "5"},
             2: {"reference": "26", "stage": "closed"},
             3: {"reference": "local-ref", "stage": "reviewed"},
             4: {"reference": "2020-12-31", "stage": "2020-12-31"},
+            5: {"reference": "2020-12-31", "stage": "2020-12-31"},
         }
 
         def observe(stage):
@@ -343,9 +351,17 @@ def test_numeric_text_and_hidden_case_dates_survive_republishing(hq, core_runner
             assert node["facet"] == {"role": "property", "name": "last_modified"}
             for name in ("date_opened", "last_modified", "case_id", "status"):
                 rows = [write for write in writes if write["property"] == name]
+                if name == "last_modified":
+                    # A marked update holds the literal as submitted text, even though
+                    # six fractional digits also match HQ's storage format for a clock.
+                    [literal] = [row for row in rows if row["value"]["term"]["kind"] == "literal"]
+                    assert literal["reservedName"] and literal["value"]["term"] == {
+                        "kind": "literal", "value": LITERAL_TIMESTAMP,
+                    }
+                    rows.remove(literal)
                 # Only the Date question's opening-day write could be authored directly in Nova.
                 kinds = [doc["fields"][row["value"]["term"]["uuid"]]["kind"] for row in rows]
-                assert sorted(kinds) == ["date", "hidden", "int", "text"]
+                assert sorted(kinds) == ["date"] * (1 if name == "last_modified" else 2) + ["hidden", "int", "text"]
                 for kind, row in zip(kinds, rows, strict=True):
                     assert row.get("reservedName", False) == (name != "date_opened" or kind != "date"), row
 

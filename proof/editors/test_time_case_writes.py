@@ -29,7 +29,7 @@ NOTE = "Before sunrise"
 PROPERTY = "arrival"
 
 
-def _save_in_vellum(root, _form, calculation):
+def _save_in_vellum(root, _form, calculation, *, before="clock"):
     """The Save to Case row writes its calculation through an untyped bind."""
     from proof.matrix.variants.questions import MENU_CASE, _block
 
@@ -46,7 +46,7 @@ def _save_in_vellum(root, _form, calculation):
     holder = etree.fromstring(
         f'<nova_operations xmlns="{namespace}" xmlns:vellum="{vellum}">{block}</nova_operations>'.encode()
     )
-    data.insert(list(data).index(data.find(f"{{{namespace}}}clock")), holder)
+    data.insert(list(data).index(data.find(f"{{{namespace}}}{before}")), holder)
     model.insert(1, etree.Element(f"{{{xf}}}instance", id="commcaresession", src="jr://instance/session"))
     parsed = etree.fromstring(f'<binds xmlns="{xf}">{binds}</binds>'.encode())
     for bind in list(parsed):
@@ -474,15 +474,18 @@ def test_a_linked_calendar_day_and_direct_text_share_the_property(
         review()
 
 
+@pytest.mark.parametrize("writer", ["case-management", "conditional-save-to-case"])
 def test_later_hq_writer_can_join_a_previously_declared_case_property(
-    hq, core_runner, editor_driver, tmp_path,
+    hq, core_runner, editor_driver, tmp_path, writer,
 ):
-    """The prior Nova type must not stop a valid new HQ writer."""
+    """Only the Hidden Value changes in HQ. The same writers now save both a number and text."""
     from corehq import privileges
     from proof.matrix.bases.hq_case_management import _source
 
     base = registry.base("hq-case-management")
-    with hq_check(Configuration()) as (unit, record):
+    conditional = writer == "conditional-save-to-case"
+    configuration = Configuration(privileges={"VELLUM_SAVE_TO_CASE"}) if conditional else Configuration()
+    with hq_check(configuration) as (unit, record):
         author = Authoring(unit, {}, base.id, operation=unit.operation, driver=editor_driver)
         app_id = _pages.new_app(author)
         _pages.rename_app(author, app_id, "Visit counts")
@@ -497,23 +500,19 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
         _pages.save_case_actions(author, app_id, 0, 0, name_path="/data/name")
         _pages.save_case_actions(author, app_id, 0, 1, updates={PROPERTY: "/data/visits"})
 
-        def calculation(value):
-            def set_value(root, _form):
-                [model] = root.xpath("//*[local-name()='model']")
-                [data] = model.xpath("./*[local-name()='instance'][1]/*")
-                namespace = etree.QName(data).namespace
-                xf = etree.QName(model).namespace
-                field = data.find(f"{{{namespace}}}recorded")
-                if field is None:
-                    etree.SubElement(data, f"{{{namespace}}}recorded")
-                [bind] = model.xpath("./*[local-name()='bind' and @nodeset='/data/recorded']") or [
-                    etree.SubElement(model, f"{{{xf}}}bind", {"nodeset": "/data/recorded"}),
-                ]
-                bind.set("calculate", value)
-            return set_value
+        def initial_count(root, form):
+            [model] = root.xpath("//*[local-name()='model']")
+            [data] = model.xpath("./*[local-name()='instance'][1]/*")
+            etree.SubElement(data, f"{{{etree.QName(data).namespace}}}recorded")
+            etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
+                "nodeset": "/data/recorded", "calculate": "7",
+            })
+            if conditional:
+                _save_in_vellum(root, form, "if(/data/note != 'override', /data/recorded, 9)", before="note")
 
-        ops.set_form_source(author, app_id, 0, 2, calculation("7"), what="initial hidden count")
-        _pages.save_case_actions(author, app_id, 0, 2, updates={PROPERTY: "/data/recorded"})
+        ops.set_form_source(author, app_id, 0, 2, initial_count, what="initial hidden count")
+        if not conditional:
+            _pages.save_case_actions(author, app_id, 0, 2, updates={PROPERTY: "/data/recorded"})
         for position in range(3):
             saved = ops.builder_save(author, app_id, 0, position)
             assert saved.loaded and saved.saved and not saved.form_errors, saved
@@ -559,7 +558,21 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
         with author.step("publish-declared-number"):
             sent = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
         assert sent.status == 200 and sent.response["success"], sent
-        assert label in ops.builder_save(author, app_id, 0, 2).stored_source
+
+        def save_count_form(edit=None):
+            saved = ops.builder_save(author, app_id, 0, 2, edit=edit)
+            assert saved.loaded and saved.saved and not saved.form_errors, saved
+            assert label in saved.stored_source
+            source = etree.fromstring(saved.stored_source.encode())
+            binds = {bind.get("nodeset"): bind.get("calculate") for bind in source.findall(".//{*}bind")}
+            if conditional:
+                assert 'vellum:role="SaveToCase"' in saved.stored_source
+                case = "/data/nova_operations/record_arrival/case"
+                assert binds[f"{case}/@case_id"]
+                assert "/data/recorded" in binds[f"{case}/update/{PROPERTY}"]
+            return binds["/data/recorded"]
+
+        assert save_count_form() == "7"
         assert identities() == original
         property_definition["data_type"] = explicit_number["data_type"]
         note["label"] = label_parts
@@ -578,10 +591,11 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
             "expected": baseline, "canon": True,
         }])
         assert unchanged["kind"] == "read" and unchanged["differences"] == [], unchanged
-        ops.set_form_source(author, app_id, 0, 2, calculation("'not applicable'"), what="later hidden note")
-        saved = ops.builder_save(author, app_id, 0, 2)
-        assert saved.loaded and saved.saved and not saved.form_errors, saved
-        assert "not applicable" in saved.stored_source
+        calculation = "if(/data/note = 'counted', 7, 'not applicable')" if conditional else "'not applicable'"
+        changed = save_count_form({
+            "way": "builder-model", "path": "/data/recorded", "property": "calculateAttr", "value": calculation,
+        })
+        assert "not applicable" in changed
         assert identities() == original
 
         def observe(stage):
@@ -589,25 +603,39 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
             assert not built.errors, built.errors
             table = load_answer_table()
             table["novaKinds"]["visit-count-answer"] = ["25"]
+            table["novaKinds"]["visit-note"] = ["missed"]
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as installed:
                 assert installed["admitted"], installed["problems"]
                 trace = core_runner.session(
                     installed["app"], restore=person_cases(TEMPLATE_RESTORE.read_bytes(), [PERSON]),
-                    answer_table=table, question_kinds={"/data/visits": "visit-count-answer"},
+                    answer_table=table,
+                    question_kinds={"/data/visits": "visit-count-answer", "/data/note": "visit-note"},
                 )
             outcomes = {}
             for index, expected_value in ((1, "25"), (2, "not applicable")):
                 [_walk] = [walk for walk in trace["runs"] if (step := form_step(walk))
                            and step.get("xmlns") == original[1][index][1]]
                 assert _walk["end"] == "submitted", _walk
-                instance, _ = unmarked_submission(_walk)
-                assert etree.fromstring(instance).findtext(f".//{CASE}update/{CASE}{PROPERTY}") == expected_value
+                instance, tokens = unmarked_submission(_walk)
+                root = etree.fromstring(instance)
+                if index == 2:
+                    assert root.findtext("{*}note") == "missed"
+                    assert root.findtext("{*}recorded") == expected_value
+                writes = root.findall(f".//{CASE}case[@case_id='{PERSON}']/{CASE}update/{CASE}{PROPERTY}")
+                assert [write.text for write in writes] == [expected_value]
+                snapshot = etree.fromstring(form_step(_walk)["caseDb"].encode())
+                device = snapshot.findtext(f"case[@case_id='{PERSON}']/{PROPERTY}")
+                assert tokens.get(device, device) == expected_value
                 seed = operations.process_case_blocks(unit, _submission(_case(PERSON, _create("person", "Person"))))
                 assert seed.refusal is None
                 stored = operations.process_case_blocks(unit, instance, cases=[seed.touched[PERSON].case])
                 assert stored.refusal is None and stored.touched[PERSON].case.case_json[PROPERTY] == expected_value, stored
-                outcomes[index] = expected_value
-            write_evidence(f"mixed-numeric-and-hidden-text-{stage}", outcomes)
+                outcomes[index] = {
+                    "submitted": writes[0].text,
+                    "device": tokens.get(device, device),
+                    "hq": stored.touched[PERSON].case.case_json[PROPERTY],
+                }
+            write_evidence(f"mixed-numeric-and-hidden-text-{writer}-{stage}", outcomes)
 
         observe("later-HQ-edit")
         [compared] = retain.run_bundle([{
@@ -618,12 +646,21 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
         review = compared["review"]
         [joined] = [prop for case_type in review["target"]["caseTypes"] if case_type["name"] == "person"
                     for prop in case_type["properties"] if prop["name"] == PROPERTY]
-        assert joined.get("data_type") != "int", joined
+        assert joined.get("data_type") == "text", joined
+        if conditional:
+            [hidden] = [field for field in review["target"]["fields"].values() if field["id"] == "recorded"]
+            assert hidden["calculate"]["kind"] == "if"
+            form_uuid = baseline["formOrder"][menu_uuid][2]
+            [before] = [op for op in baseline["forms"][form_uuid]["caseOperations"] if op.get("writes")]
+            [after] = [op for op in review["target"]["forms"][form_uuid]["caseOperations"] if op.get("writes")]
+            assert after["placement"]["kind"] == "save-to-case"
+            assert after["writes"][0]["value"]["kind"] == "if"
+            assert after["uuid"] == before["uuid"] and after["writes"] == before["writes"]
         with author.step("publish-the-reviewed-writer"):
             approved = review["application"]
             sent = operations.apply_upload(unit, nova_shaped_upload(approved, approved["name"], app_id=app_id))
         assert sent.status == 200 and sent.response["success"], sent
-        assert "not applicable" in ops.builder_save(author, app_id, 0, 2).stored_source
+        assert "not applicable" in save_count_form()
         assert identities() == original
         observe("review-published-and-reopened")
 
