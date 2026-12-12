@@ -1021,6 +1021,100 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		expect(await verdicts({ ...doc }, table, sparse)).toMatchObject(clean);
 	});
 
+	function constrainedChoices(two = false) {
+		const { table, source } = localizedFilter(["X", "Y", "Z"]);
+		const [code, alias, label] = table.columns;
+		const language = testUuid("constrained-language");
+		const [first, second] = [
+			testUuid("first-site"),
+			testUuid("second-site"),
+		].sort();
+		const question = (id: string, uuid: typeof first, where: Expression[]) =>
+			f({
+				kind: "single_select",
+				id,
+				uuid,
+				optionsSource: {
+					kind: "query",
+					rows: { kind: "table-rows", tableId: table.id, where },
+					rowValue: term(tableColumn(table.id, code.id)),
+					rowLabel: term(tableColumn(table.id, label.id)),
+				},
+			});
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [
+								f({
+									kind: "text",
+									uuid: language,
+									id: "language",
+									validate: "string-length(.) = 4",
+								}),
+								...(two ? [question("site", first, [])] : []),
+								question("village", second, [
+									eq(tableColumn(table.id, alias.id), formField(language)),
+								]),
+							],
+						},
+					],
+				},
+			],
+		});
+		const field = doc.fields[second];
+		if (
+			field.kind !== "single_select" ||
+			field.optionsSource.kind !== "query" ||
+			field.optionsSource.rows.kind !== "table-rows"
+		)
+			throw new Error("Expected the village query.");
+		return {
+			doc,
+			source,
+			table,
+			code,
+			query: field.optionsSource.rows,
+			answer: formField(language),
+		};
+	}
+
+	it("reports the first question's blank before a later question's uncertain filter on the same rows", async () => {
+		const { doc, table, source, code } = constrainedChoices(true);
+		source[0].values[code.id] = "";
+		const result = await verdicts(doc, table, source);
+		expect(result.ordinary[0][0]).toBe("LOOKUP_SELECT_SOURCE_VALUE_BLANK");
+		expect(result.streamed[0]).toBe("blank");
+		for (const details of [result.details, result.workerDetails])
+			expect(details[1]).toMatchObject({ role: "filter" });
+	});
+
+	it("checks the fixture prefix even when a validated answer cannot be enumerated", async () => {
+		const { doc, table, source, query, answer } = constrainedChoices();
+		const pattern = eq(
+			{
+				kind: "call",
+				fn: "replace",
+				args: [term(answer), term(literal("x")), term(literal("y"))],
+			},
+			literal("y"),
+		);
+		query.where = [term(literal(4)), pattern];
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+		query.where = [term(literal(2)), pattern];
+		const second = await verdicts({ ...doc }, table, source);
+		expect(second).toMatchObject(unverified);
+		for (const details of [second.details[0], second.workerDetails[0]])
+			expect(details).toMatchObject({
+				role: "filter",
+				offendingRowPositions: "2",
+			});
+	});
+
 	it("reports a free-text pattern only on rows that reach it", async () => {
 		const { doc, table, source, query, answer } = localizedFilter([
 			"X",
@@ -1174,10 +1268,15 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			),
 		];
 		const compare = eq(tableColumn(table.id, alias), literal("C"));
-		const first = eq({ kind: "call", fn: "position", args: [] }, literal(1));
+		const position: Expression = { kind: "call", fn: "position", args: [] };
+		const first = eq(position, literal(1));
 		const excluded = eq(literal("no"), literal("yes"));
-		for (const last of [excluded, term(literal(1))]) {
-			query.where = [...prefix, and(compare, first), last];
+		for (const predicates of [
+			[and(compare, first), excluded],
+			[and(compare, first), term(literal(1))],
+			[ifExpr(lt(position, literal(4)), compare, excluded), excluded],
+		]) {
+			query.where = [...prefix, ...predicates];
 			const result = await verdicts({ ...doc }, table, rows);
 			expect(result).toMatchObject({
 				ordinary: [["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined]],
@@ -1191,17 +1290,113 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		}
 		// Either remaining row can be second. The comparison can now
 		// be skipped, so the same refusal is only possible.
-		const second = eq({ kind: "call", fn: "position", args: [] }, literal(2));
-		query.where = [...prefix, and(second, compare), excluded];
-		const possible = await verdicts({ ...doc }, table, rows);
-		expect(possible).toMatchObject(unverified);
-		for (const details of [possible.details[0], possible.workerDetails[0]])
+		const second = eq(position, literal(2));
+		for (const [guard, expected] of [
+			[and(second, compare), "2,3"],
+			[ifExpr(second, compare, excluded), "2,3"],
+			[and(first, compare), "2"],
+		] as const) {
+			query.where = [...prefix, guard, excluded];
+			const possible = await verdicts({ ...doc }, table, rows);
+			expect(possible).toMatchObject(unverified);
+			for (const details of [possible.details[0], possible.workerDetails[0]])
+				expect(details).toMatchObject({
+					role: "filter",
+					offendingRowPositions: expected,
+				});
+		}
+		const fourth = eq(position, literal(4));
+		for (const predicates of [
+			[and(excluded, compare, first)],
+			[and(fourth, compare), excluded],
+			[ifExpr(fourth, compare, excluded), excluded],
+			[and(first, second, compare)],
+			// A numeric result is tested against the same position read
+			// in that branch. Neither branch can match its own rank.
+			[ifExpr(second, term(literal(1)), term(literal(2))), compare],
+		]) {
+			query.where = [...prefix, ...predicates];
+			expect(await verdicts({ ...doc }, table, rows)).toMatchObject(clean);
+		}
+	});
+
+	it("keeps alternatives for a single explicit position from colliding", async () => {
+		const { doc, table, source, query, answer, device, district } =
+			localizedFilter(["X", "X", "X"]);
+		const italian = eq(answer, literal("it"));
+		const prefix = [
+			italian,
+			ifExpr(
+				eq(tableColumn(table.id, district.id), literal("IT")),
+				device,
+				italian,
+			),
+		];
+		const position: Expression = { kind: "call", fn: "position", args: [] };
+		for (const guard of [
+			eq(position, literal(2)),
+			and(italian, eq(literal(2), position)),
+		]) {
+			query.where = [...prefix, guard];
+			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+		}
+		query.where = [...prefix, lt(position, literal(4))];
+		const result = await verdicts({ ...doc }, table, source);
+		expect(result).toMatchObject({
+			ordinary: [...duplicateValue.ordinary, ...unverified.ordinary],
+			streamed: [...duplicateValue.streamed, ...unverified.streamed],
+		});
+	});
+
+	it("bounds work across a wide rank interval without hiding a possible failure", async () => {
+		const { doc, table, source, query, answer, device, district, code } =
+			localizedFilter(["X", "Y", "Z"]);
+		const alias = table.columns[1].id;
+		const count = 128;
+		const rows = Array.from({ length: count }, (_, i) => ({
+			...source[0],
+			id: wireRow(table, `uncertain-rank-${i}`, { value: String(i) }).id,
+			values: {
+				...source[0].values,
+				[code.id]: String(i),
+				[district.id]: i && i < count - 1 ? "IT" : "fixed",
+			},
+			occurrences: {
+				...source[0].occurrences,
+				[alias]:
+					source[0].occurrences?.[alias]?.slice(0, i === count - 1 ? 2 : 1) ??
+					[],
+			},
+		}));
+		const italian = eq(answer, literal("it"));
+		// When the middle rows disappear, the last row is second.
+		query.where = [
+			italian,
+			ifExpr(
+				eq(tableColumn(table.id, district.id), literal("IT")),
+				device,
+				italian,
+			),
+			and(
+				eq({ kind: "call", fn: "position", args: [] }, literal(2)),
+				eq(tableColumn(table.id, alias), literal("C")),
+			),
+		];
+		const result = await verdicts(doc, table, rows);
+		expect(result).toMatchObject(unverified);
+		for (const details of [result.details[0], result.workerDetails[0]])
 			expect(details).toMatchObject({
 				role: "filter",
-				offendingRowPositions: "2,3",
+				offendingRowPositions: String(count),
 			});
-		query.where = [...prefix, and(excluded, compare, first)];
-		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(clean);
+		const meter = new WorkMeter({ limit: Number.POSITIVE_INFINITY });
+		underMeter(meter, () =>
+			lookupSelectSourceRowFindings(doc, {
+				...context(table),
+				rowsByTable: new Map([[table.id, rows]]),
+			}),
+		);
+		expect(meter.byKind.visit).toBeLessThan(count * 16);
 	});
 
 	it.each(["search", "repeat"])(

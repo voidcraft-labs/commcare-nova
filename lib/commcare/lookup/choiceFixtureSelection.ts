@@ -35,6 +35,7 @@ import {
 	wirePatternHandler,
 } from "@/lib/preview/xpath/wirePatterns";
 import { lookupOptionsNodeset } from "../lookupOptions";
+import { chargeWork } from "../workMeter";
 import type { FormNodeProjection } from "../xpath/formNodeProjection";
 
 import { toWireNodes } from "../xpath/wire/fromExpression";
@@ -256,6 +257,7 @@ export function fixtureChoiceFilter(
 	/** Only a full filter can start with a storage query. An isolated
 	 * clause retains the conversion used in its original expression. */
 	mode: "filter" | "predicate" | "conjunct" = "filter",
+	positionRetries = 0,
 ) {
 	const { source, owner } = carrier;
 	const queried =
@@ -368,6 +370,7 @@ export function fixtureChoiceFilter(
 				resolveFixture(id) ?? entry.resolveXPathInstance?.(id),
 		};
 		let eligible = mode === "filter";
+		let retries = positionRetries;
 		return steps.every(({ source, predicate, clauses, guardPattern }, i) => {
 			const index = counts[i] ?? 0;
 			counts[i] = index + 1;
@@ -380,13 +383,11 @@ export function fixtureChoiceFilter(
 				? { ...outer, invokeGeneratedFunction: guardPattern }
 				: outer;
 			const context = xpathPredicateContext(caller, row, index);
-			// Earlier uncertain exclusions affect only this rank. Evaluate
-			// every reached operand, including scalar reads before position()
-			// and independent predicates in a nested nodeset.
-			if (sequence && minimum !== index)
-				context.checkPosition = unknownPosition;
+			const span = index - minimum;
+			let readRank = false;
+			let proof = sequence;
 			const unresolved = (error: unknown, clause?: number) => {
-				if (!sequence) throw error;
+				if (!proof) throw error;
 				if (unknownFilterOperand(error)) {
 					// An indexed comparison runs its right side in the caller
 					// and reads a storage key, not the row's full nodeset.
@@ -398,19 +399,19 @@ export function fixtureChoiceFilter(
 								context,
 							);
 						} catch (failure) {
-							if (!sequence.possible || !fixtureFilterRefused(failure))
+							if (!proof.possible || !fixtureFilterRefused(failure))
 								throw failure;
-							sequence.mayFail = true;
+							proof.mayFail = true;
 						}
 					}
-					sequence.possible = true;
-					sequence.variable ||= !sequence.shared(i, clause, clauses.length);
-					sequence.mayFail ||= sequence.unsafe(i, clause, clauses.length);
+					proof.possible = true;
+					proof.variable ||= !proof.shared(i, clause, clauses.length);
+					proof.mayFail ||= proof.unsafe(i, clause, clauses.length);
 					return true;
 				}
-				if (!sequence.possible || !fixtureFilterRefused(error)) throw error;
-				sequence.mayFail = true;
-				sequence.variable = true;
+				if (!proof.possible || !fixtureFilterRefused(error)) throw error;
+				proof.mayFail = true;
+				proof.variable = true;
 				return true;
 			};
 			try {
@@ -423,7 +424,11 @@ export function fixtureChoiceFilter(
 				);
 				if (batch) return batch.size !== 0;
 				eligible = false;
-				if (sequence && clauses.length)
+			} catch (error) {
+				return unresolved(error);
+			}
+			const evaluate = () => {
+				if (proof && clauses.length)
 					return clauses.every((clause, at) => {
 						try {
 							return toBoolean(evaluateSyntaxNode(clause, source, context));
@@ -431,18 +436,61 @@ export function fixtureChoiceFilter(
 							return unresolved(error, at);
 						}
 					});
-				const value = evaluateSyntaxNode(predicate, source, context);
-				if (mode === "conjunct") return toBoolean(value);
-				const test = xpathPredicateTest(value);
-				if (typeof test === "boolean") return test;
-				if (!sequence || minimum === index) return test === index + 1;
-				if (test <= minimum || test > index + 1) return false;
-				sequence.possible = true;
-				sequence.variable = true;
-				return true;
-			} catch (error) {
-				return unresolved(error);
+				try {
+					const value = evaluateSyntaxNode(predicate, source, context);
+					if (mode === "conjunct") return toBoolean(value);
+					const test = xpathPredicateTest(value);
+					if (typeof test === "boolean") return test;
+					if (!proof || !span || readRank) return test === context.position;
+					if (test <= minimum || test > index + 1) return false;
+					proof.possible = true;
+					proof.variable = true;
+					return true;
+				} catch (error) {
+					return unresolved(error);
+				}
+			};
+			if (!sequence || !span) return evaluate();
+			if (span > retries) {
+				// Refuse to guess only when the predicate actually reads
+				// this rank. A nested predicate has its own position.
+				context.checkPosition = unknownPosition;
+				return evaluate();
 			}
+			// Keep one rank throughout the predicate, including every
+			// comparison, lazy branch and numeric result. Only a reached
+			// position() requires a replay at the other possible ranks.
+			context.checkPosition = () => {
+				if (readRank) return;
+				readRank = true;
+				retries -= span;
+				chargeWork("visit", span);
+			};
+			const combined = { ...sequence };
+			let selected = false;
+			let excluded = false;
+			let refusal: unknown;
+			for (let rank = index; rank >= minimum; rank--) {
+				proof = { ...sequence };
+				context.position = rank + 1;
+				try {
+					if (evaluate()) selected = true;
+					else excluded = true;
+				} catch (error) {
+					if (!fixtureFilterRefused(error)) throw error;
+					refusal = error;
+				}
+				combined.possible ||= proof.possible;
+				combined.variable ||= proof.variable;
+				combined.mayFail ||= proof.mayFail;
+				if (!readRank) break;
+			}
+			if (!selected && !excluded) throw refusal;
+			const mixed = (selected && excluded) || !!refusal;
+			sequence.possible = combined.possible || mixed;
+			sequence.variable = combined.variable || mixed;
+			sequence.mayFail = combined.mayFail || !!refusal;
+			return selected;
 		});
 	};
 }

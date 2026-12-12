@@ -783,6 +783,11 @@ function choiceFindingsForEntry(
 									),
 								);
 					if (reached) {
+						if (
+							population.kind === "fixture-filter" &&
+							population.uncheckedPattern
+						)
+							possibleFailures.add(i);
 						const keys = selected.get(i) ?? [];
 						for (const key of reached) keys.push(`${strategy}:${key}`);
 						selected.set(i, keys);

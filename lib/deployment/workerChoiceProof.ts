@@ -446,6 +446,22 @@ export async function verifyWorkerChoices(
 	const sources = collectLookupOptionsSourceCarriers(doc).filter(
 		(c) => c.source.tableId === table.id,
 	);
+	// Projected answers, ordinary questions and alternative indexes can
+	// complete in different passes. Preserve the snapshot's question order
+	// before choosing the first repair to show for the table.
+	const ownerOrder = new Map<string, number>(
+		sources.map(
+			({ owner }, index) =>
+				[
+					owner.kind === "field" ? owner.fieldUuid : owner.inputUuid,
+					index,
+				] as const,
+		),
+	);
+	const inSourceOrder = (issues: Finding[]) =>
+		issues.sort(
+			(a, b) => (ownerOrder.get(a.owner) ?? 0) - (ownerOrder.get(b.owner) ?? 0),
+		);
 	const [first, ...others] = possibleChoiceFixtures(table, sources);
 	const initial = await checkWorkerFixture(
 		doc,
@@ -454,7 +470,8 @@ export async function verifyWorkerChoices(
 		options,
 		first.coveringField,
 	);
-	if (!others.length) return initial;
+	if (!others.length)
+		return { ...initial, issues: inSourceOrder(initial.issues) };
 	const differs = new Set<string>();
 	const digests = [initial.digest];
 	for (const other of others) {
@@ -489,7 +506,11 @@ export async function verifyWorkerChoices(
 			count: 1,
 			firstPositions: [],
 		});
-	return { rows: initial.rows, digest: canonicalJsonDigest(digests), issues };
+	return {
+		rows: initial.rows,
+		digest: canonicalJsonDigest(digests),
+		issues: inSourceOrder(issues),
+	};
 }
 
 type WorkerFixtureProofOptions = {
@@ -893,7 +914,9 @@ async function checkWorkerChoicePass(
 				: undefined;
 		return orders.flatMap((orderField) => {
 			const staticFilter =
-				!entries &&
+				(!entries ||
+					(population.kind === "fixture-filter" &&
+						population.uncheckedPattern)) &&
 				fixtureMembershipTest(
 					doc,
 					carrier,
@@ -1096,6 +1119,12 @@ async function checkWorkerChoicePass(
 				let fallbackMembership:
 					| Promise<ChoiceMembership | undefined>
 					| undefined;
+				// A static prefix has one ordinal per row, even if several
+				// assignments project different labels or saved values.
+				const prefixes = new Map<
+					ChoicePopulation,
+					ChoiceMembership | undefined
+				>();
 				for (let assignment = 0; assignment < count; assignment++) {
 					const result = sequence?.result(position - 1, assignment);
 					const uncertainFilter = (result ?? 0) & FILTER_POSSIBLE;
@@ -1120,9 +1149,32 @@ async function checkWorkerChoicePass(
 								rowIssue(owner, "filter", "filter-unverified", position);
 							try {
 								if (result === undefined) {
-									membership = selector.fixtureFilter
-										? await selector.fixtureFilter(row, template)
-										: await selector.workerMembership(row, ordinal, template);
+									if (
+										selector.population.kind === "fixture-filter" &&
+										selector.population.uncheckedPattern &&
+										selector.fixtureFilter
+									) {
+										if (!prefixes.has(selector.population)) {
+											prefixes.set(selector.population, undefined);
+											prefixes.set(
+												selector.population,
+												await selector.fixtureFilter(row, template),
+											);
+										}
+										membership = prefixes.get(selector.population);
+										if (membership)
+											rowIssue(
+												owner,
+												"filter",
+												"filter-unverified",
+												position,
+												true,
+											);
+									} else {
+										membership = selector.fixtureFilter
+											? await selector.fixtureFilter(row, template)
+											: await selector.workerMembership(row, ordinal, template);
+									}
 								} else {
 									if (result & FILTER_FAILED) {
 										rowIssue(owner, "filter", "invalid-filter-path", position);

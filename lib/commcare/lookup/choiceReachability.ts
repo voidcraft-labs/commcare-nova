@@ -111,6 +111,9 @@ type ChoiceRowSelection =
 			/** Substituting a blank prefix can widen the final result,
 			 * but each real prefix still evaluates that column path. */
 			widenedResult?: boolean;
+			/** Only these leading predicates can be checked. A row that
+			 * survives them can still reach an authored pattern. */
+			uncheckedPattern?: true;
 	  }
 	| {
 			kind: "closed-answers";
@@ -304,10 +307,30 @@ function uncheckedFilter(
 	carrier: LookupOptionsSourceCarrier,
 	limit = false,
 ): ChoicePopulation {
+	const pattern = carrier.predicates.some(usesAuthoredPattern);
+	// Even when no closed answer domain exists, earlier predicate steps
+	// run in the fixture's own context. A step after the first unresolved
+	// one cannot be moved forward: its position and reachability can change.
+	if (pattern) {
+		const prefix: Expression[] = [];
+		for (const predicate of carrier.predicates) {
+			if (!fixtureDeterminesChoices({ ...carrier, predicates: [predicate] }))
+				break;
+			prefix.push(predicate);
+		}
+		if (prefix.length && prefix.length < carrier.predicates.length)
+			return {
+				kind: "fixture-filter",
+				predicates: prefix,
+				uncheckedPattern: true,
+				widenedResult: true,
+				...(limit && { answerCombinations: true }),
+			};
+	}
 	return {
 		kind: "during-entry",
 		...(limit && { answerCombinations: true }),
-		...(carrier.predicates.some(usesAuthoredPattern) && { mayFail: true }),
+		...(pattern && { mayFail: true }),
 	};
 }
 
@@ -1070,6 +1093,7 @@ export type ProjectedChoiceAnswers =
 			kind: "listed";
 			questions: readonly (readonly [Uuid, readonly ChoiceAnswer[]])[];
 			combinations: number;
+			positionRetries?: number;
 			possibleOnly?: "unverified" | "limit";
 			discardedWork?: number;
 			skipFilter?: boolean;
@@ -1271,9 +1295,18 @@ export function projectedChoiceAnswers(
 		...(unresolved.size && { unresolved }),
 		skipFilter,
 	};
-	if (!projectedAnswersWithinLimit(listed, rowCount))
-		return { kind: projected.size ? "limit" : "none" };
-	return listed;
+	const remaining =
+		CHOICE_ANSWER_CHECK_LIMIT -
+		(listed.discardedWork ?? 0) -
+		projectedWork(known, listed.combinations, rowCount) -
+		known.reduce((work, gate) => work + gate.work, 0);
+	if (remaining < 0) return { kind: projected.size ? "limit" : "none" };
+	// Both traversal orders give each (answer, row) the same share of
+	// the unused work. Try at most eight ranks including the first one.
+	const visits = listed.combinations * rowCount;
+	const positionRetries =
+		visits > 0 ? Math.min(7, Math.floor(remaining / visits)) : 0;
+	return { ...listed, positionRetries };
 }
 
 /** Count the rows each assignment has to check and the alternatives
@@ -1291,21 +1324,6 @@ function projectedWork(
 		work += alternatives;
 	}
 	return work * combinations;
-}
-
-/** Whether one check can evaluate each row under every listed combination
- * of answers, within `CHOICE_ANSWER_CHECK_LIMIT`. */
-function projectedAnswersWithinLimit(
-	answers: Extract<ProjectedChoiceAnswers, { kind: "listed" }>,
-	rowCount: number,
-) {
-	const gates = answers.gates ?? [];
-	return (
-		(answers.discardedWork ?? 0) +
-			projectedWork(gates, answers.combinations, rowCount) +
-			gates.reduce((work, gate) => work + gate.work, 0) <=
-		CHOICE_ANSWER_CHECK_LIMIT
-	);
 }
 
 /** One byte per row and finite assignment. A later path can fail on
@@ -1380,6 +1398,8 @@ export function prepareProjectedChoices(
 					carrier.predicates,
 					entry?.projection,
 					fixtures,
+					"filter",
+					answers.positionRetries,
 				)
 			: undefined;
 	const predicates = carrier.source.filter
@@ -1388,11 +1408,26 @@ export function prepareProjectedChoices(
 	const ordered = predicatesReadFixtureOrder(predicates);
 	// A literal ordinal can admit only one row, even when the rank
 	// depends on which candidates survived an earlier device conversion.
+	// In an AND only an explicit equality to position() constrains the
+	// rank. A bare number there is just a boolean.
+	function requiresPosition(test: Expression): boolean {
+		if (test.kind === "and") return test.clauses.some(requiresPosition);
+		if (test.kind !== "eq") return false;
+		const at = (position: Expression, value: Expression) =>
+			position.kind === "call" &&
+			position.fn === "position" &&
+			!position.args.length &&
+			value.kind === "term" &&
+			value.term.kind === "literal" &&
+			typeof value.term.value === "number";
+		return at(test.left, test.right) || at(test.right, test.left);
+	}
 	const singleton = predicates.some(
 		(predicate) =>
-			predicate.kind === "term" &&
-			predicate.term.kind === "literal" &&
-			typeof predicate.term.value === "number",
+			requiresPosition(predicate) ||
+			(predicate.kind === "term" &&
+				predicate.term.kind === "literal" &&
+				typeof predicate.term.value === "number"),
 	);
 	const risks = new Map<Expression, boolean>();
 	const sharedConditions = new Map<Expression, boolean>();
@@ -1559,7 +1594,11 @@ export function fixtureMembershipTest(
 	entries?: ProjectedChoices,
 	fixtures?: ChoiceProjectionFixtures,
 ) {
-	if (entries && population.kind === "fixture-filter") {
+	if (
+		entries &&
+		population.kind === "fixture-filter" &&
+		!population.uncheckedPattern
+	) {
 		if (entries.scan) return;
 		return () => {
 			chargeWork("visit", 1);
