@@ -8,23 +8,28 @@ import {
 	mixedClock,
 	typedClockFilter,
 } from "@/lib/commcare/__tests__/instantDraws";
+import type { CaseType } from "@/lib/domain";
 import {
 	between,
 	coalesce,
+	concat,
 	dateCoerce,
 	dateLiteral,
 	datetimeCoerce,
 	datetimeLiteral,
 	eq,
 	formatDate,
+	ifExpr,
 	isIn,
 	literal,
 	lt,
+	prop,
 	switchCase,
 	switchExpr,
 	term,
 } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
+import { proseText } from "@/lib/domain/prose";
 import {
 	compileCaseDatumNodeTest,
 	compileDeviceTextExpression,
@@ -54,7 +59,27 @@ async function fixture() {
 		projectId: "project-test",
 		anchorAlias: "c",
 		currentCaseType: "visit",
-		caseTypeSchemas: new Map([["visit", { name: "visit", properties: [] }]]),
+		caseTypeSchemas: new Map<string, CaseType>([
+			[
+				"visit",
+				{
+					name: "visit",
+					properties: [
+						{
+							name: "stamp",
+							label: proseText("Visit time"),
+							data_type: "datetime",
+						},
+						{
+							name: "raw_text",
+							label: proseText("Reported time"),
+							data_type: "text",
+						},
+					],
+				},
+			],
+		]),
+		devicePropertyTypes: { visit: { stamp: "datetime", raw_text: "text" } },
 		bindings: { viewerTimeZone: "UTC" },
 	});
 	const reset = () => sql`select setseed(0.476)`.execute(db);
@@ -161,7 +186,49 @@ test("a branch reads a numeric test once and coalesce runs both passes", async (
 	await check("typed clock in UTC", typedClockFilter, 2 * 23, true, "bracket");
 });
 
-test("even an unselected date fallback must evaluate before coalesce chooses", async () => {
+test("a bracket compares a stored moment by its instant and formats only the selected text", async () => {
+	const { db, ctx } = await fixture();
+	const early = datetimeLiteral("2026-01-15T05:00:00Z");
+	const later = datetimeLiteral("2027-01-15T05:00:00Z");
+	const same = eq(prop("visit", "stamp"), early);
+	const year = (value: Expression) =>
+		eq(formatDate(value, "%Y"), literal("2026"));
+	const bracket = (expression: Expression) =>
+		compileCaseDatumNodeTest(expression, {
+			...ctx,
+			caseDatumPosition: sql<number>`1`,
+		});
+	const selected = coalesce(
+		term(early),
+		datetimeCoerce(term(prop("visit", "raw_text"))),
+	);
+	const local = coalesce(
+		datetimeCoerce(
+			concat(term(literal("2026-01-15T")), term(literal("05:00:00"))),
+		),
+		datetimeCoerce(term(prop("visit", "raw_text"))),
+	);
+	const rows = [
+		"2026-01-15T05:00:00.000000Z",
+		"2027-01-15T05:00:00.000000Z",
+	].map((stamp) => ({
+		case_type: "visit",
+		properties: { stamp, raw_text: "pending" },
+	}));
+	const result = await sql`select
+		${bracket(year(ifExpr(same, term(early), term(later))))} as matches,
+		${bracket(year(selected))} as formatted,
+		${compileExpression(eq(selected, early), ctx)} as compared,
+		${compileExpression(formatDate(local, "%H:%M"), { ...ctx, bindings: { viewerTimeZone: "America/New_York" } })} as local_time
+		from jsonb_populate_recordset(null::cases, ${JSON.stringify(rows)}::jsonb) as c
+		order by c.properties->>'stamp'`.execute(db);
+	expect(result.rows).toEqual([
+		{ matches: true, formatted: true, compared: true, local_time: "05:00" },
+		{ matches: false, formatted: true, compared: true, local_time: "05:00" },
+	]);
+});
+
+test("a selected timestamp and any explicit date call must parse", async () => {
 	const { db, ctx, baseline, reset } = await fixture();
 	for (const { clock, filter, draws } of failingInstantFilters) {
 		const value = compileCaseDatumNodeTest(filter, {

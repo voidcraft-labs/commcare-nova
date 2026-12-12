@@ -1085,10 +1085,8 @@ function instantText(
 					(instantIteration) =>
 						text(spelling.value, { ...ctx, instantIteration }),
 				);
-			return textOrMidnight(
-				instantOperations(ctx),
-				text(spelling.value),
-				suffix,
+			return readOnce("instant_text", text(spelling.value), (source) =>
+				textOrMidnight(instantOperations(ctx), source, suffix),
 			);
 		case "midnight": {
 			const value = (inner: ExpressionCompileContext) =>
@@ -1165,6 +1163,10 @@ function deviceTemporalText(
 			return compileSwitch(value.on, value.cases, value.fallback, ctx, branch);
 		case "coalesce":
 			return compileCoalesce(value.values, ctx, branch);
+		case "call":
+			if (value.fn === "cond") return compileCond(value.args, ctx, branch);
+			if (value.fn === "sleep") return compileSleep(value.args, ctx, branch);
+			break;
 	}
 	const held = heldTypeOf(value, recordQueryContextFor(ctx));
 	if ((typeof held === "object" ? held.nodes : held) === "date") {
@@ -1324,16 +1326,19 @@ function compileCaseNodeTestValue(
 	if ("heldCoreComparison" in expr && expr.heldCoreComparison)
 		return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
 	if (expr.kind === "eq" || expr.kind === "neq") {
-		const instant = compileDrawnInstantComparison(
-			expr.left,
-			"=",
-			expr.right,
-			ctx,
-		);
-		if (instant !== undefined)
-			return expr.kind === "eq"
-				? sql`to_jsonb(${instant})`
-				: sql`to_jsonb(not (${instant}))`;
+		// A bracket still compares moments when that is what the printer
+		// lowered. The predicate compiler uses typed equality for stable
+		// operands and reads each field for a draw. Comparing the bracket's
+		// held strings here would separate equivalent timestamp spellings.
+		const types = recordQueryContextFor(ctx);
+		if (
+			comparisonPlan(
+				expr.kind,
+				instantOperand(expr.left, types),
+				instantOperand(expr.right, types),
+			) === "lowered"
+		)
+			return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
 		const left = compileCaseNodeTestValue(expr.left, ctx);
 		const right = compileCaseNodeTestValue(expr.right, ctx);
 		const equals = caseNodeTestEquality(left, right, ctx);
@@ -3452,6 +3457,17 @@ function compileBranchValue(
 	return compileTemporalBranch(value, ctx, promoteDate);
 }
 
+/** A datetime conversion can supply text, even text that names no moment.
+ * A date() inside the conversion must still run. A cast for the surrounding
+ * operation belongs after selection (datetimeCoerceValue in the printer). */
+function suppliesDatetimeConversion(value: DomainExpression): boolean {
+	let converts = false;
+	visitAssignmentOutputs(value, [], (output) => {
+		if (output.kind === "datetime-coerce") converts = true;
+	});
+	return converts;
+}
+
 /** Skip blank values while preserving the result's SQL type. Casting only
  * the blank check avoids comparing numbers, dates or booleans with `''`. */
 function compileCoalesce(
@@ -3460,6 +3476,24 @@ function compileCoalesce(
 	branch: BranchCompiler = compileResultBranchValue,
 	heldValue = branch === compileCaseScalar,
 ): AliasableExpression<unknown> {
+	if (
+		ctx.reading !== "search" &&
+		(branch === compileResultBranchValue ||
+			branch === compileDateFormattingInstant) &&
+		values.some(suppliesDatetimeConversion)
+	) {
+		const selected = compileCoalesce(values, ctx, (value, inner) =>
+			deviceTemporalText(value, inner, true),
+		);
+		// With no offset the formatter reads a wall clock in the worker's
+		// zone. An instant comparison reads the same spelling at UTC.
+		return compilePinnedInstant(
+			selected,
+			branch === compileDateFormattingInstant
+				? sqlViewerTimeZone(ctx.bindings.viewerTimeZone)
+				: "UTC",
+		);
+	}
 	// XPathFuncExpr evaluates every argument. XpathCoalesceFunc then
 	// starts over and evaluates through the first present argument. The
 	// first pass must reach even an unselected fallback that can fail.
