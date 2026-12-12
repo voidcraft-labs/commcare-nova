@@ -19,8 +19,10 @@ import {
 	xpathPredicateContext,
 	xpathPredicateMatches,
 } from "@/lib/preview/xpath/evaluator";
+import { isXPathBinaryOperation } from "@/lib/preview/xpath/operatorSemantics";
 import {
 	isXPathFunctionInputError,
+	unpackXPathRuntimeValue,
 	XPathFixtureIndexTypeError,
 	XPathInvalidPathError,
 	type XPathNode,
@@ -118,15 +120,37 @@ const fixtureFunctions = new Set<CallFunction>([
 	"weighted-checklist",
 ]);
 
+export function authoredPattern(node: Expression) {
+	return (
+		node.kind === "matches-pattern" ||
+		(node.kind === "call" && node.fn === "replace")
+	);
+}
+
+export function usesAuthoredPattern(predicate: Expression) {
+	let found = false;
+	walkExpression(predicate, {
+		visitExpression(node) {
+			if (authoredPattern(node)) found = true;
+		},
+	});
+	return found;
+}
+
 export function fixtureDeterminesChoices(
 	carrier: LookupOptionsSourceCarrier,
 	closedQuestions?: ReadonlyMap<Uuid, readonly string[] | { column: string }>,
+	guardPatterns = false,
 ): boolean {
 	let local = true;
 	for (const predicate of carrier.predicates) {
-		if (choiceNeedsWorker(predicate)) return false;
+		// Only the ordered scan can stop at a pattern and continue with
+		// conditional results. Its arguments still need a closed context.
+		const guarded = guardPatterns && usesAuthoredPattern(predicate);
+		if (!guarded && choiceNeedsWorker(predicate)) return false;
 		walkExpression(predicate, {
 			visitExpression(node) {
+				if (guarded && authoredPattern(node)) return;
 				if (
 					!fixtureOperators.has(node.kind) ||
 					(node.kind === "call" && !fixtureFunctions.has(node.fn))
@@ -177,11 +201,49 @@ function isQueriedFormChoice(
  * might have passed an earlier step can change a later step's rank. */
 export interface ChoiceFilterSequence {
 	possible: boolean;
+	variable: boolean;
 	mayFail: boolean;
 	certainCounts: number[];
 	ordered: readonly boolean[];
 	ordinals: readonly (number | undefined)[];
 	unsafe: (step: number, clause?: number, length?: number) => boolean;
+	shared: (step: number, clause?: number, length?: number) => boolean;
+}
+
+class UnknownChoicePattern extends Error {}
+
+function unknownFilterOperand(error: unknown) {
+	return error instanceof UnknownChoicePattern || unknownChoiceContext(error);
+}
+
+// A pattern can run only in the async worker. Intercept the call after
+// its arguments have been read, without entering a skipped lazy branch.
+const guardPattern: NonNullable<EvalContext["invokeGeneratedFunction"]> = (
+	name,
+	args,
+) => {
+	if (name === "regex" || name === "replace") throw new UnknownChoicePattern();
+	return choiceEvaluation.invokeGeneratedFunction(name, args);
+};
+
+/** Core scalarizes both operands of every eager binary operator. A
+ * device conversion can interrupt Preview before the other operand is
+ * unpacked. Check it at this step, even if a later predicate, including
+ * an ordinal, excludes this row. Never enter a skipped lazy branch. */
+function checkScalarOperands(
+	node: Parameters<typeof evaluateSyntaxNode>[0],
+	source: string,
+	context: EvalContext,
+) {
+	if (!isXPathBinaryOperation(node.name)) return;
+	for (const operand of directExpressionChildren(node)) {
+		try {
+			unpackXPathRuntimeValue(evaluateSyntaxNode(operand, source, context));
+		} catch (error) {
+			if (!unknownFilterOperand(error)) throw error;
+			checkScalarOperands(operand, source, context);
+		}
+	}
 }
 
 export function fixtureChoiceFilter(
@@ -191,9 +253,9 @@ export function fixtureChoiceFilter(
 	predicatesToCheck = carrier.predicates,
 	form?: FormNodeProjection,
 	fixtures?: ChoiceProjectionFixtures,
-	/** Whether a leading comparison of an indexed column runs as the device's
-	 * storage query. Off for part of a filter checked on its own. */
-	storageQuery = true,
+	/** Only a full filter can start with a storage query. An isolated
+	 * clause retains the conversion used in its original expression. */
+	mode: "filter" | "predicate" | "conjunct" = "filter",
 ) {
 	const { source, owner } = carrier;
 	const queried =
@@ -266,6 +328,7 @@ export function fixtureChoiceFilter(
 		needed,
 		fixtures,
 	);
+	const guarded = predicatesToCheck.map(usesAuthoredPattern);
 	const steps = predicates.map(({ text: source }) => {
 		const [predicate] = directExpressionChildren(
 			parseAdmittedXPath(source).topNode,
@@ -303,23 +366,46 @@ export function fixtureChoiceFilter(
 			resolveXPathInstance: (id: string) =>
 				resolveFixture(id) ?? entry.resolveXPathInstance?.(id),
 		};
-		let eligible = storageQuery;
+		let eligible = mode === "filter";
 		return steps.every(({ source, predicate, clauses }, i) => {
 			const index = counts[i] ?? 0;
 			counts[i] = index + 1;
 			const minimum = sequence?.certainCounts[i] ?? 0;
-			if (sequence && !sequence.possible)
+			// A shared form condition keeps the whole sequence or none
+			// of it. Only row-varying uncertainty can alter later ranks.
+			if (sequence && !sequence.variable)
 				sequence.certainCounts[i] = minimum + 1;
-			const context = xpathPredicateContext(outer, row, index);
+			const caller =
+				sequence && guarded[i]
+					? { ...outer, invokeGeneratedFunction: guardPattern }
+					: outer;
+			const context = xpathPredicateContext(caller, row, index);
 			const unresolved = (error: unknown, clause?: number) => {
 				if (!sequence) throw error;
-				if (unknownChoiceContext(error)) {
+				if (unknownFilterOperand(error)) {
+					// An indexed comparison runs its right side in the caller
+					// and reads a storage key, not the row's full nodeset.
+					if (!eligible) {
+						try {
+							checkScalarOperands(
+								clause === undefined ? predicate : clauses[clause],
+								source,
+								context,
+							);
+						} catch (failure) {
+							if (!sequence.possible || !fixtureFilterRefused(failure))
+								throw failure;
+							sequence.mayFail = true;
+						}
+					}
 					sequence.possible = true;
+					sequence.variable ||= !sequence.shared(i, clause, clauses.length);
 					sequence.mayFail ||= sequence.unsafe(i, clause, clauses.length);
 					return true;
 				}
 				if (!sequence.possible || !fixtureFilterRefused(error)) throw error;
 				sequence.mayFail = true;
+				sequence.variable = true;
 				return true;
 			};
 			try {
@@ -328,7 +414,7 @@ export function fixtureChoiceFilter(
 					eligible,
 					predicate,
 					source,
-					outer,
+					caller,
 				);
 				if (batch) return batch.size !== 0;
 				eligible = false;
@@ -340,6 +426,7 @@ export function fixtureChoiceFilter(
 					)
 						return false;
 					sequence.possible = true;
+					sequence.variable = true;
 					sequence.mayFail ||= sequence.unsafe(i);
 					return true;
 				}
@@ -351,10 +438,10 @@ export function fixtureChoiceFilter(
 							return unresolved(error, at);
 						}
 					});
-				return xpathPredicateMatches(
-					evaluateSyntaxNode(predicate, source, context),
-					index,
-				);
+				const value = evaluateSyntaxNode(predicate, source, context);
+				return mode === "conjunct"
+					? toBoolean(value)
+					: xpathPredicateMatches(value, index);
 			} catch (error) {
 				return unresolved(error);
 			}

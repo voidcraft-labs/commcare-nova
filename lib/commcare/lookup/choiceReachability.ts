@@ -43,10 +43,12 @@ import {
 	unknownChoiceContext,
 } from "./choiceDisplay";
 import {
+	authoredPattern,
 	type ChoiceFilterSequence,
 	fixtureChoiceFilter,
 	fixtureDeterminesChoices,
 	fixtureFilterRefused,
+	usesAuthoredPattern,
 } from "./choiceFixtureSelection";
 import type { ChoiceProjectionFixtures } from "./choiceProjection";
 import { coveringFixtureColumn, fixtureUsesIdSpans } from "./fixtureIteration";
@@ -296,14 +298,25 @@ export function choiceFilterFallback(
 		};
 }
 
+/** When a filter cannot run at all, checking every row can settle
+ * uniqueness but cannot prove that an authored pattern will succeed. */
+function uncheckedFilter(
+	carrier: LookupOptionsSourceCarrier,
+	limit = false,
+): ChoicePopulation {
+	return {
+		kind: "during-entry",
+		...(limit && { answerCombinations: true }),
+		...(carrier.predicates.some(usesAuthoredPattern) && { mayFail: true }),
+	};
+}
+
 export function projectedPopulation(
 	carrier: LookupOptionsSourceCarrier,
-	entry: ChoiceFormEntry,
+	entry: Pick<ChoiceFormEntry, "possibleOnly" | "skipFilter">,
 ): ChoicePopulation {
 	if (entry.skipFilter)
-		return entry.possibleOnly === "limit"
-			? ANSWER_COMBINATIONS_EXCEEDED
-			: { kind: "during-entry" };
+		return uncheckedFilter(carrier, entry.possibleOnly === "limit");
 	return {
 		kind: "fixture-filter",
 		predicates: carrier.predicates,
@@ -802,7 +815,7 @@ export function choicePopulation(
 				kind: "fixture-filter",
 				predicates: carrier.predicates,
 			});
-		return { kind: "during-entry" };
+		return uncheckedFilter(carrier);
 	}
 	return conditions.length
 		? gatedFiltered(doc, carrier, conditions, limitedAnswer)
@@ -865,13 +878,17 @@ function independentAnswerGroups(
 		predicatesReadFixtureOrder(predicates)
 	)
 		return;
+	// Keep the original operator. A term extracted from an AND is
+	// converted to a boolean even when it is alone in its group.
 	const clauses = predicates.flatMap((p) =>
-		p.kind === "and" ? p.clauses : [p],
+		p.kind === "and"
+			? p.clauses.map((expression) => ({ expression, conjunct: true }))
+			: [{ expression: p, conjunct: false }],
 	);
 	const index = new Map(questions.map((uuid, i) => [uuid, i]));
-	const reads = clauses.map((clause) => {
+	const reads = clauses.map(({ expression }) => {
 		const read = new Set<number>();
-		walkExpressionTerms(clause, (term) => {
+		walkExpressionTerms(expression, (term) => {
 			const i = term.kind === "field" ? index.get(term.uuid) : undefined;
 			if (i !== undefined) read.add(i);
 		});
@@ -894,7 +911,7 @@ function independentAnswerGroups(
 		for (const other of rest) parent[root(other)] = root(first);
 	const groups = new Map<
 		number,
-		{ clauses: Expression[]; answers: number[] }
+		{ clauses: typeof clauses; answers: number[] }
 	>();
 	for (const [i, clause] of clauses.entries()) {
 		const key = reads[i].length ? root(reads[i][0]) : -1;
@@ -910,12 +927,7 @@ function independentAnswerGroups(
 		covered.size !== questions.length
 	)
 		return;
-	return [...groups.values()].map(({ clauses: [first, ...rest], answers }) => {
-		const predicate: Expression = rest.length
-			? { kind: "and", clauses: [first, ...rest] }
-			: first;
-		return { predicate, answers };
-	});
+	return [...groups.values()];
 }
 
 /** The column that orders the row sequence for each declared reader. A
@@ -972,9 +984,7 @@ export function choiceTraversalColumns(
 export function choiceFilterNeedsEntry(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
-): "filter" | "display" | false {
-	if (carrier.owner.kind !== "field" || !carrier.location.formUuid)
-		return false;
+): "filter" | "display" | "fixture" | false {
 	const [first] = carrier.predicates;
 	if (
 		carrier.predicates.length === 1 &&
@@ -988,7 +998,7 @@ export function choiceFilterNeedsEntry(
 	// coerce a value to a day number even without an explicit number().
 	const reads = new Set<Uuid>();
 	let plain = true;
-	let deviceConversion = false;
+	let guarded = false;
 	for (const predicate of carrier.predicates) {
 		walkExpression(predicate, {
 			visitTerm(term) {
@@ -1001,10 +1011,11 @@ export function choiceFilterNeedsEntry(
 			},
 			visitExpression(node) {
 				if (
-					node.kind === "call" &&
-					["upper-case", "lower-case", "number", "int"].includes(node.fn)
+					authoredPattern(node) ||
+					(node.kind === "call" &&
+						["upper-case", "lower-case", "number", "int"].includes(node.fn))
 				)
-					deviceConversion = true;
+					guarded = true;
 				if (
 					node.kind === "call" &&
 					TEXT_TRANSFORMS.has(node.fn) &&
@@ -1017,9 +1028,14 @@ export function choiceFilterNeedsEntry(
 			},
 		});
 	}
-	// A fixture-only conversion can also depend on the locale or day
-	// epoch. It has one assignment, with the same positional semantics.
-	if (!reads.size) return deviceConversion ? "filter" : false;
+	// A fixture-only filter can need a device conversion or a worker
+	// pattern. It has one assignment, with the same positional semantics.
+	if (!reads.size)
+		return guarded && fixtureDeterminesChoices(carrier, undefined, true)
+			? "fixture"
+			: false;
+	if (carrier.owner.kind !== "field" || !carrier.location.formUuid)
+		return false;
 	if (!plain || [...reads].some((id) => doc.fields[id]?.kind === "hidden"))
 		return "filter";
 	// A display condition can need the device only for some assignments.
@@ -1078,6 +1094,21 @@ export function projectedChoiceAnswers(
 		? "projection"
 		: choiceFilterNeedsEntry(doc, carrier);
 	if (!reason) return { kind: "none" };
+	if (reason === "fixture") {
+		// Search prompts and repeated fields have no single form instance.
+		// A fixture-only filter needs only its row and the device order.
+		if (rowCount > CHOICE_ANSWER_CHECK_LIMIT) return { kind: "none" };
+		const gates = choiceDisplayGates(doc, carrier, new Map());
+		return {
+			kind: "listed",
+			questions: [],
+			combinations:
+				typeof gates !== "string" && gates.some((gate) => !gate.hidden.size)
+					? 0
+					: 1,
+			possibleOnly: typeof gates === "string" ? gates : undefined,
+		};
+	}
 	if (carrier.owner.kind !== "field" || !carrier.location.formUuid)
 		return { kind: "unlisted" };
 	const facts = formExpressionFacts(doc, carrier.location.formUuid)?.fields;
@@ -1147,7 +1178,11 @@ export function projectedChoiceAnswers(
 	}
 	// An uncertain filter must not discard finite saved values. Its
 	// unfiltered rows are an upper bound for each assignment.
-	const skipFilter = !fixtureDeterminesChoices(carrier, new Map(questions));
+	const skipFilter = !fixtureDeterminesChoices(
+		carrier,
+		new Map(questions),
+		true,
+	);
 	// Preserve the grouped filter path when separate passes cannot run.
 	if (
 		!projected.size &&
@@ -1285,8 +1320,8 @@ export function prepareProjectedChoices(
 	fixtures?: ChoiceProjectionFixtures,
 ) {
 	const { questions } = answers;
-	const entry = {
-		...choiceFormEntry(doc, carrier),
+	const entry = questions.length ? choiceFormEntry(doc, carrier) : undefined;
+	const status = {
 		possibleOnly: answers.possibleOnly,
 		skipFilter: answers.skipFilter,
 	};
@@ -1296,22 +1331,24 @@ export function prepareProjectedChoices(
 		undefined,
 		true,
 		() => {
-			entry.possibleOnly ??= "unverified";
+			status.possibleOnly ??= "unverified";
 		},
 	);
-	const write = questions.map(([uuid]) =>
-		choiceAnswerWriter(entry, answers.gates ?? [], uuid),
-	);
+	const write = entry
+		? questions.map(([uuid]) =>
+				choiceAnswerWriter(entry, answers.gates ?? [], uuid),
+			)
+		: [];
 	const assignment = new Map<Uuid, ChoiceAnswer>();
 	const ordinals = new Uint32Array(answers.combinations);
 	const uncertain = new Uint8Array(answers.combinations);
 	let count = 0;
 	function add(i: number, ordinal: number) {
 		if (i === questions.length) {
-			entry.possibleOnly = answers.possibleOnly;
+			status.possibleOnly = answers.possibleOnly;
 			if (displayed((uuid) => assignment.get(uuid))) {
 				ordinals[count] = ordinal;
-				uncertain[count++] = Number(!!entry.possibleOnly);
+				uncertain[count++] = Number(!!status.possibleOnly);
 			}
 			return;
 		}
@@ -1323,13 +1360,13 @@ export function prepareProjectedChoices(
 	}
 	if (answers.combinations) add(0, 0);
 	const matches =
-		count && !entry.skipFilter && carrier.predicates.length
+		count && !status.skipFilter && carrier.predicates.length
 			? fixtureChoiceFilter(
 					doc,
 					carrier,
 					table,
 					carrier.predicates,
-					entry.projection,
+					entry?.projection,
 					fixtures,
 				)
 			: undefined;
@@ -1350,6 +1387,7 @@ export function prepareProjectedChoices(
 	);
 	const singleton = ranks.some((rank) => rank !== undefined);
 	const risks = new Map<Expression, boolean>();
+	const sharedConditions = new Map<Expression, boolean>();
 	const conjunctions = predicates.map((predicate) => {
 		const clauses: Expression[] = [];
 		function collect(node: Expression) {
@@ -1360,12 +1398,42 @@ export function prepareProjectedChoices(
 		collect(predicate);
 		return clauses;
 	});
-	function unsafe(step: number, clause?: number, length?: number) {
+	function condition(step: number, clause?: number, length?: number) {
 		const clauses = conjunctions[step];
-		const predicate =
-			clause !== undefined && clauses && clauses.length === length
-				? clauses[clause]
-				: predicates[step];
+		return clause !== undefined && clauses && clauses.length === length
+			? clauses[clause]
+			: predicates[step];
+	}
+	function shared(step: number, clause?: number, length?: number) {
+		const predicate = condition(step, clause, length);
+		if (!predicate) return false;
+		const known = sharedConditions.get(predicate);
+		if (known !== undefined) return known;
+		let uniform = !predicatesReadFixtureOrder([predicate]);
+		walkExpression(predicate, {
+			visitExpression(node) {
+				if (
+					node.kind === "table-rows" ||
+					node.kind === "table-lookup" ||
+					node.kind === "filtered-nodes" ||
+					(node.kind === "call" && !node.args.length)
+				)
+					uniform = false;
+			},
+			visitTerm(term) {
+				if (
+					term.kind !== "literal" &&
+					term.kind !== "choice" &&
+					!(term.kind === "field" && !term.filters && !term.role)
+				)
+					uniform = false;
+			},
+		});
+		sharedConditions.set(predicate, uniform);
+		return uniform;
+	}
+	function unsafe(step: number, clause?: number, length?: number) {
+		const predicate = condition(step, clause, length);
 		if (!predicate) return true;
 		const known = risks.get(predicate);
 		if (known !== undefined) return known;
@@ -1401,11 +1469,13 @@ export function prepareProjectedChoices(
 				const state = sequences[slot] ?? {
 					proof: {
 						possible: false,
+						variable: false,
 						mayFail: false,
 						certainCounts: [],
 						ordered,
 						ordinals: ranks,
 						unsafe,
+						shared,
 					},
 					counts: [],
 				};
@@ -1416,11 +1486,12 @@ export function prepareProjectedChoices(
 					proof.certainCounts.length = 0;
 				}
 				proof.possible = false;
+				proof.variable = false;
 				proof.mayFail = false;
 				chargeWork("visit", 1);
 				let result = 0;
 				try {
-					if (!matches || matches(row, entry.context, counts, proof))
+					if (!matches || matches(row, entry?.context, counts, proof))
 						result |= FILTER_SELECTED;
 					if (proof.mayFail) result |= FILTER_FAILED;
 					if (proof.possible && result) {
@@ -1448,6 +1519,7 @@ export function prepareProjectedChoices(
 	return {
 		count,
 		entry,
+		status,
 		singleton,
 		scan: matches ? scan : undefined,
 		fallback() {
@@ -1461,10 +1533,10 @@ export function prepareProjectedChoices(
 				write[i](values[ordinal % values.length]);
 				ordinal = Math.floor(ordinal / values.length);
 			}
-			entry.possibleOnly = uncertain[index]
+			status.possibleOnly = uncertain[index]
 				? (answers.possibleOnly ?? "unverified")
 				: undefined;
-			return entry;
+			return status;
 		},
 	};
 }
@@ -1606,17 +1678,19 @@ export function fixtureMembershipTest(
 	if (!groups) return together;
 	// Each group's clauses run as their own conjunction, never as a storage
 	// query: in the whole filter they follow another clause.
-	const parts = groups.map(({ predicate, answers }) => ({
+	const parts = groups.map(({ clauses, answers }) => ({
 		answers,
 		displayed: displayedFor(answers),
-		matches: fixtureChoiceFilter(
-			doc,
-			carrier,
-			table,
-			[predicate],
-			projection,
-			fixtures,
-			false,
+		tests: clauses.map(({ expression, conjunct }) =>
+			fixtureChoiceFilter(
+				doc,
+				carrier,
+				table,
+				[expression],
+				projection,
+				fixtures,
+				conjunct ? "conjunct" : "predicate",
+			),
 		),
 	}));
 	return (row: XPathNode) => {
@@ -1630,7 +1704,8 @@ export function fixtureMembershipTest(
 						charge(1);
 						chargeWork("visit", 1);
 						if (!part.displayed((i) => values[part.answers.indexOf(i)])) return;
-						if (part.matches(row, context)) found.push([...values]);
+						if (part.tests.every((test) => test(row, context)))
+							found.push([...values]);
 						return;
 					}
 					const i = part.answers[k];
@@ -1872,7 +1947,9 @@ export function choiceMemberships(
 
 /** A boolean or nodeset predicate has no implicit numeric position. A
  * nested position() can still distinguish two possible full-scan orders. */
-export function predicatesReadFixtureOrder(predicates: readonly Expression[]) {
+export function predicatesReadFixtureOrder(
+	predicates: readonly Expression[],
+): boolean {
 	return predicates.some((p) => {
 		let explicit = false;
 		walkExpression(p, {

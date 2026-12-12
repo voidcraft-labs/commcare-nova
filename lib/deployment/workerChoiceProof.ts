@@ -506,14 +506,23 @@ const REPRESENTATIVES_PER_PASS = 262_144;
 
 class ChoiceOffences {
 	private readonly findings = new Map<string, Finding>();
-	private readonly firstAssignment = new Map<string, number>();
+	private readonly firstOrder = new Map<string, number>();
 	assignment = 0;
 	private readonly positions = new Map<string, Map<number, Uint32Array>>();
 
-	add(owner: string, role: Finding["role"], kind: Issue, position: number) {
+	add(
+		owner: string,
+		role: Finding["role"],
+		kind: Issue,
+		position: number,
+		conditional = false,
+	) {
 		const key = JSON.stringify([owner, role, kind]);
-		if (this.assignment < (this.firstAssignment.get(key) ?? Infinity))
-			this.firstAssignment.set(key, this.assignment);
+		// Snapshot checks consider the definite rows first within each
+		// answer. A possible row can reach the worker before all of them.
+		const order = this.assignment * 2 + Number(conditional);
+		if (order < (this.firstOrder.get(key) ?? Infinity))
+			this.firstOrder.set(key, order);
 		let chunks = this.positions.get(key);
 		if (!chunks) {
 			chunks = new Map();
@@ -551,8 +560,7 @@ class ChoiceOffences {
 		return [...this.findings.entries()]
 			.sort(
 				([a], [b]) =>
-					(this.firstAssignment.get(a) ?? 0) -
-					(this.firstAssignment.get(b) ?? 0),
+					(this.firstOrder.get(a) ?? 0) - (this.firstOrder.get(b) ?? 0),
 			)
 			.map(([, finding]) => finding);
 	}
@@ -817,7 +825,7 @@ async function checkWorkerChoicePass(
 				possibleOnly === "limit" || combinations.has(owner)
 					? "answer-combinations"
 					: "filter-unverified";
-		offences.add(owner, role, kind, position);
+		offences.add(owner, role, kind, position, conditional);
 	}
 	const declaredCount = options.rowCount;
 	const selectors = sources.flatMap((carrier) => {
@@ -828,8 +836,8 @@ async function checkWorkerChoicePass(
 			fallbacks.get(id) ??
 			(planned && planned !== "limit"
 				? planned
-				: entry
-					? projectedPopulation(carrier, entry)
+				: entries
+					? projectedPopulation(carrier, entries.status)
 					: choicePopulation(doc, carrier, table));
 		const membership = prepareWorkerMembership(population, table);
 		const retryFilter = (error: unknown): never => {
@@ -1061,6 +1069,10 @@ async function checkWorkerChoicePass(
 			const count = entries?.count ?? 1;
 			const savedSlots =
 				entries && new Uint32Array(count * (declaredCount ?? 0));
+			// If the first possible collision arrives late, its witness
+			// includes every definite row already proven byte-identical
+			// in this group. Link their positions, without reopening them.
+			let priorMatches: Uint32Array | undefined;
 			let ordinal = 0;
 			for await (const { position, row } of orderedWorkerRows(
 				db,
@@ -1228,9 +1240,10 @@ async function checkWorkerChoicePass(
 									(sequence?.result(prior - 1, assignment) ?? 0) &
 									FILTER_POSSIBLE
 								);
-								// Keep a definite representative even if a possible
-								// row was the first to use this code.
-								const represents = !priorPossible || !!uncertainFilter;
+								// Later rows can collide with both groups, so retain
+								// one representative of each certainty.
+								const represents = priorPossible === !!uncertainFilter;
+								let identical = typeof group === "string";
 								const priorId = savedSlots?.[(prior - 1) * count + assignment];
 								const pair =
 									priorId && value.id ? `${priorId}:${value.id}` : undefined;
@@ -1280,23 +1293,38 @@ async function checkWorkerChoicePass(
 											)
 										)
 											continue;
-										if (
-											represents &&
-											previous.prefixes.every((p, i) => p === group.prefixes[i])
-										)
-											represented = true;
+										identical = previous.prefixes.every(
+											(p, i) => p === group.prefixes[i],
+										);
 									}
 								}
-								if (represents && typeof group === "string") represented = true;
+								if (represents && identical) represented = true;
+								const duplicate = selector.androidSpinner
+									? "android-spinner-duplicate"
+									: "duplicate";
+								if (grouped && !priorPossible && savedSlots) {
+									const head = (prior - 1) * count + assignment;
+									if (uncertainFilter && priorMatches) {
+										let at = priorMatches[head];
+										while (at) {
+											rowIssue(owner, role, duplicate, at, true);
+											at = priorMatches[(at - 1) * count + assignment];
+										}
+										priorMatches[head] = 0;
+									} else if (!uncertainFilter && identical) {
+										priorMatches ??= new Uint32Array(savedSlots.length);
+										priorMatches[(position - 1) * count + assignment] =
+											priorMatches[head];
+										priorMatches[head] = position;
+									}
+								}
 								for (const at of [prior, position])
 									rowIssue(
 										owner,
 										role,
-										selector.androidSpinner
-											? "android-spinner-duplicate"
-											: "duplicate",
+										duplicate,
 										at,
-										priorPossible,
+										priorPossible || !!uncertainFilter,
 									);
 							}
 						}
