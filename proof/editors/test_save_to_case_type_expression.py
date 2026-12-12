@@ -853,6 +853,9 @@ def _numeric_writes(text_field):
         "converted_copy": "/data/make_case/case/update/converted",
         "copy_text": "string(/data/make_case/case/update/converted_copy)",
         "converted_text": "string(/data/make_case/case/update/converted)",
+        "converted_label": "concat('ID-', /data/make_case/case/update/converted)",
+        "chosen": f"if(/data/weight = 1, ../converted, {text})",
+        "chosen_text": "string(/data/make_case/case/update/chosen)",
         "adjustment": f"-number({text})",
         "held_total": f"{text} + number(/data/hidden_count)",
         "guarded": f"/data/weight + {text}",
@@ -901,6 +904,10 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
             "3000000012", "2999999988", "-2999999988", "12", "0", "3000000000", "-3000000000",
             "3000000014", "3000000001",
         ), "3.0E9"),
+        ("3000000000", "2.0", (
+            "3000000012", "2999999988", "-5999999976", "6", "0", "3000000000", "-3000000000",
+            "3000000014", "3000000002",
+        ), "3.0E9"),
         ("1970-01-02", "2.5", ("13", "-11", "27.5", "4.8", "1", "1", "-1", "15", "3.5"), "1"),
         ("1e2", "2.5", ("", "", "", "4.8", "", "", "", "", ""), ""),
         ("Alice", "2.5", ("", "", "", "4.8", "", "", "", "", ""), ""),
@@ -922,6 +929,11 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
         properties = dict(zip(columns, values, strict=True), converted_text=converted_text, note="Reviewed")
         properties["converted_copy"] = properties["converted"]
         properties["copy_text"] = converted_text
+        properties["converted_label"] = "ID-" + converted_text
+        # XPathIfFunc returns the selected node. Both branches can submit 3000000000 while a
+        # subsequent string() reads 3.0E9 from the number and 3000000000 from the Text answer.
+        properties["chosen"] = properties["converted"] if weight == "1.0" else text
+        properties["chosen_text"] = converted_text if weight == "1.0" else text
         expected = {key: value for key, value in properties.items() if value is not None}
         assert sorted((leaf.tag, leaf.text or "") for leaf in update) == sorted(
             (f"{{{CASE}}}{key}", value) for key, value in expected.items()
@@ -1007,18 +1019,35 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
         writes = {row["property"]: row["value"] for row in operation["writes"]}
         [field] = [field for field in doc["fields"].values() if field["id"] == "full_name"]
         text_term = {"kind": "term", "term": {"kind": "field", "uuid": field["uuid"]}}
-        converted_node = {
-            "kind": "form-case-effect", "operation": operation["uuid"],
-            "facet": {"role": "property", "name": "converted"},
-        }
-        converted_term = {"kind": "term", "term": {
-            "kind": "form-node", "spelling": "absolute", "node": converted_node,
-        }}
+        [weight] = [item for item in doc["fields"].values() if item["id"] == "weight"]
+
+        def case_property(name, spelling="absolute"):
+            node = {
+                "kind": "form-case-effect", "operation": operation["uuid"],
+                "facet": {"role": "property", "name": name},
+            }
+            return {"kind": "term", "term": {"kind": "form-node", "spelling": spelling, "node": node}}
+
+        converted_term = case_property("converted")
         assert writes["backwards"]["left"] == text_term
         assert writes["head"]["right"] == {"kind": "call", "fn": "number", "args": [text_term]}
         assert writes["converted"] == writes["head"]["right"]
         assert writes["converted_copy"] == converted_term
         assert writes["converted_text"] == {"kind": "call", "fn": "string", "args": [converted_term]}
+        assert writes["converted_label"] == {
+            "kind": "concat", "parts": [{"kind": "term", "term": {"kind": "literal", "value": "ID-"}}, converted_term],
+        }
+        assert writes["chosen"] == {
+            "kind": "if",
+            "cond": {
+                "kind": "eq",
+                "left": {"kind": "term", "term": {"kind": "field", "uuid": weight["uuid"]}},
+                "right": {"kind": "term", "term": {"kind": "literal", "value": 1}},
+            },
+            "then": case_property("converted", "relative"),
+            "else": text_term,
+        }
+        assert writes["chosen_text"] == {"kind": "call", "fn": "string", "args": [case_property("chosen")]}
         identity = [
             {"entityKind": "module", "novaEntityUuid": module_uuid, "uniqueId": menu.unique_id, "xmlns": None},
             {"entityKind": "form", "novaEntityUuid": form_uuid, "uniqueId": form.unique_id, "xmlns": form.xmlns},

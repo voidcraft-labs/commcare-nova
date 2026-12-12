@@ -109,6 +109,7 @@ import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { readLookupDefinitionsInTransaction } from "@/lib/lookup/definitionSnapshot";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
 import {
 	androidDevice,
 	webAppsDevice,
@@ -5033,135 +5034,191 @@ describe("engine → builder → executor acceptance", () => {
 			expect(await loadCase(store, SESSION_CASE)).toMatchObject(saved);
 		},
 	);
-	it("reads a generated numeric case property as a wrapped number in a later Save to Case block", async () => {
-		const formUuid = testUuid("read-numeric-case-property");
-		const quantity = testUuid("quantity");
-		const tiny = testUuid("tiny");
-		const note = testUuid("note");
-		const asNumber = (field: Uuid): Expression => ({
-			kind: "call",
-			fn: "number",
-			args: [term(formField(field))],
-		});
-		const writes = [
-			{ property: "total", value: asNumber(quantity) },
-			{ property: "original", value: term(formField(quantity)) },
-			{ property: "rounded", value: asNumber(tiny) },
-			{ property: "invalid", value: asNumber(note) },
-		];
-		// /data/nova_operations/make_case/case/update/<name> in the primary instance.
-		const leaf = (name: string, operation: Uuid = OP_ROOT) =>
-			term({
-				kind: "form-node",
-				node: {
-					kind: "form-case-effect",
-					operation,
-					facet: { role: "property", name },
-				},
-				spelling: "absolute",
+	it.each([
+		["yes", "3.0E9"],
+		["no", "3000000000"],
+	] as const)(
+		"reads a generated numeric case property as a wrapped number in a later Save to Case block (note = %s)",
+		async (answer, seenChosen) => {
+			const formUuid = testUuid("read-numeric-case-property");
+			const quantity = testUuid("quantity");
+			const tiny = testUuid("tiny");
+			const note = testUuid("note");
+			const asNumber = (field: Uuid): Expression => ({
+				kind: "call",
+				fn: "number",
+				args: [term(formField(field))],
 			});
-		const reads = writes.map<CaseOperationWrite>(({ property }) => ({
-			property: `seen_${property}`,
-			value: { kind: "call", fn: "string", args: [leaf(property)] },
-		}));
-		reads.push({ property: "copy_total", value: leaf("total") });
-		reads.push({
-			property: "seen_copy",
-			value: {
+			const writes = [
+				{ property: "total", value: asNumber(quantity) },
+				{ property: "original", value: term(formField(quantity)) },
+				{ property: "rounded", value: asNumber(tiny) },
+				{ property: "invalid", value: asNumber(note) },
+			];
+			// /data/nova_operations/make_case/case/update/<name> by default.
+			const leaf = (name: string, operation: Uuid = OP_ROOT) =>
+				term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation,
+						facet: { role: "property", name },
+					},
+					spelling: "absolute",
+				});
+			const readCase = testUuid("read-case-properties");
+			const asString = (value: Expression): Expression => ({
 				kind: "call",
 				fn: "string",
-				args: [leaf("copy_total", testUuid("read-case-properties"))],
-			},
-		});
-		const doc = buildDoc({
-			caseTypes: [
+				args: [value],
+			});
+			const reads: CaseOperationWrite[] = [
+				...writes.map(({ property }) => ({
+					property: `seen_${property}`,
+					value: asString(leaf(property)),
+				})),
+				{ property: "copy_total", value: leaf("total") },
 				{
-					name: "patient",
-					properties: [
-						...[...writes, ...reads].map(({ property }) => ({
-							name: property,
-							label: property,
-							data_type: "text" as const,
-						})),
-						{ name: "invalid_count", label: "Invalid count", data_type: "int" },
-					],
+					property: "seen_copy",
+					value: asString(leaf("copy_total", readCase)),
 				},
-			],
-			modules: [
 				{
-					name: "Patients",
-					caseType: "patient",
-					caseListConfig: caseListConfig([
-						{ field: "case_name", header: "Name" },
-					]),
-					forms: [
-						{
-							uuid: formUuid,
-							type: "followup",
-							name: "Visit",
-							fields: [
-								f({ uuid: quantity, id: "quantity", kind: "text" }),
-								f({ uuid: tiny, id: "tiny", kind: "text" }),
-								f({ uuid: note, id: "note", kind: "text" }),
-							],
-						},
-					],
+					property: "chosen",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						leaf("total"),
+						leaf("original"),
+					),
 				},
-			],
-		});
-		doc.forms[formUuid].caseOperations = [
-			...(doc.forms[formUuid].caseOperations ?? []),
-			{
-				uuid: OP_ROOT,
-				id: "make_case",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				placement: {
-					kind: "save-to-case",
-					path: ["nova_operations", "make_case"],
+				{ property: "seen_chosen", value: asString(leaf("chosen", readCase)) },
+				{
+					property: "label",
+					value: concat(term(literal("ID-")), leaf("total")),
 				},
-				writes,
-			},
-			{
-				uuid: testUuid("read-case-properties"),
-				id: "read_case",
-				action: "update",
-				caseType: "patient",
-				target: { kind: "session" },
-				placement: {
-					kind: "save-to-case",
-					path: ["nova_operations", "read_case"],
-				},
-				writes: [
-					...reads,
-					{ property: "invalid_count", value: count(leaf("invalid")) },
+			];
+			const doc = buildDoc({
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							...[...writes, ...reads].map(({ property }) => ({
+								name: property,
+								label: property,
+								data_type: "text" as const,
+							})),
+							{
+								name: "invalid_count",
+								label: "Invalid count",
+								data_type: "int",
+							},
+						],
+					},
 				],
-			},
-		];
-		const engine = engineFor(doc, formUuid);
-		const store = makeStore();
-		await seedSessionCase(store, doc);
-		engine.setValue("/data/quantity", "3000000000");
-		engine.setValue("/data/tiny", "0.0000000001");
-		engine.setValue("/data/note", "unknown");
-		await submit(doc, engine, store);
-		// LongData submits and copies digits but unpacks to Double for string(). The
-		// tiny number rounds before the read, and NaN leaves one blank node.
-		expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
-			total: "3000000000",
-			copy_total: "3000000000",
-			seen_copy: "3.0E9",
-			seen_total: "3.0E9",
-			original: "3000000000",
-			seen_original: "3000000000",
-			rounded: "0",
-			seen_rounded: "0",
-			invalid: "",
-			seen_invalid: "",
-			invalid_count: 1,
-		});
-	});
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: formUuid,
+								type: "followup",
+								name: "Visit",
+								fields: [
+									f({ uuid: quantity, id: "quantity", kind: "text" }),
+									f({ uuid: tiny, id: "tiny", kind: "text" }),
+									f({ uuid: note, id: "note", kind: "text" }),
+								],
+							},
+						],
+					},
+				],
+			});
+			doc.forms[formUuid].caseOperations = [
+				...(doc.forms[formUuid].caseOperations ?? []),
+				{
+					uuid: OP_ROOT,
+					id: "make_case",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "make_case"],
+					},
+					writes,
+				},
+				{
+					uuid: readCase,
+					id: "read_case",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "read_case"],
+					},
+					writes: [
+						...reads,
+						{ property: "external_id", value: leaf("total") },
+						{ property: "invalid_count", value: count(leaf("invalid")) },
+					],
+				},
+			];
+			assertAdmittedPreviewDoc(doc);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const entry = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Ada" }],
+				menuSelections: {},
+			});
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the visit form.");
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device: webAppsDevice(), sessionData: entry.data },
+			);
+			engine.setValue("/data/quantity", "3000000000");
+			engine.setValue("/data/tiny", "0.0000000001");
+			engine.setValue("/data/note", answer);
+			await submit(doc, engine, store);
+			const saved = await loadCase(store, SESSION_CASE);
+			expect(saved?.external_id).toBe("3.0E9");
+			// Both branches submit the same digits. Only the numeric branch
+			// unpacks LongData to Double when a later calculation reads it.
+			expect(saved?.properties).toEqual({
+				total: "3000000000",
+				copy_total: "3000000000",
+				seen_copy: "3.0E9",
+				chosen: "3000000000",
+				seen_chosen: seenChosen,
+				label: "ID-3.0E9",
+				seen_total: "3.0E9",
+				original: "3000000000",
+				seen_original: "3000000000",
+				rounded: "0",
+				seen_rounded: "0",
+				invalid: "",
+				seen_invalid: "",
+				invalid_count: 1,
+			});
+		},
+	);
 
 	it("creates a registration's case and its children from the committed form, each named case under the id its entry minted", async () => {
 		const { doc, formUuid } = ordinaryAuthorityDoc();
