@@ -25,7 +25,7 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Focused checks
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/search/__tests__ lib/agent/authoring/__tests__/queryExpressions.test.ts components/builder/shared/__tests__/countDefault.test.ts lib/preview/engine/__tests__/emptyInstanceParity.test.ts lib/preview/engine/__tests__/searchInputConstraints.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts components/preview/shared/__tests__/SearchOpeningChecks.test.tsx lib/preview/engine/__tests__/evaluateSearch.test.ts
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/search/__tests__ lib/agent/authoring/__tests__/queryExpressions.test.ts components/builder/shared/__tests__/countDefault.test.ts lib/preview/engine/__tests__/emptyInstanceParity.test.ts lib/preview/engine/__tests__/searchInputConstraints.test.ts lib/preview/engine/__tests__/searchRunState.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts components/preview/shared/__tests__/SearchOpeningChecks.test.tsx lib/preview/engine/__tests__/evaluateSearch.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Compare new reader regressions with the previous implementation
@@ -35,9 +35,10 @@ jobs:
           git restore -s "$base" -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/search/__tests__ lib/agent/authoring/__tests__/queryExpressions.test.ts components/builder/shared/__tests__/countDefault.test.ts lib/preview/engine/__tests__/emptyInstanceParity.test.ts lib/preview/engine/__tests__/searchInputConstraints.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts components/preview/shared/__tests__/SearchOpeningChecks.test.tsx lib/preview/engine/__tests__/evaluateSearch.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/commcare/reader/search/__tests__ lib/agent/authoring/__tests__/queryExpressions.test.ts components/builder/shared/__tests__/countDefault.test.ts lib/preview/engine/__tests__/emptyInstanceParity.test.ts lib/preview/engine/__tests__/searchInputConstraints.test.ts lib/preview/engine/__tests__/searchRunState.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts components/preview/shared/__tests__/SearchOpeningChecks.test.tsx lib/preview/engine/__tests__/evaluateSearch.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
           grep -Eq " FAIL .*toldGuardChecks.test.ts" "$RUNNER_TEMP/controls"
+
 
 
 
