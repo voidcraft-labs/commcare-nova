@@ -220,6 +220,7 @@ def app(
     reopen: bool = False,
     reopen_restore: bytes | None = None,
     searches=None,
+    synchronous_filter_terms: tuple[str, ...] | None = None,
     search_answers=None,
     checkbox_sequence=None,
 ) -> dict:
@@ -247,6 +248,9 @@ def app(
     from home's incomplete forms and completed; and ``searches``,
     terms each list the walk opens is searched for beside the words its rows show (``Lists.java::searched``),
     what each finds held under the list's ``searches`` with fuzzy search as installed, on and off.
+    For a filter that crashes Android's background thread, ``synchronous_filter_terms`` asks Core's filter
+    directly about the first list's loaded entities on one command. Its matches and exceptions are recorded
+    under ``synchronousFilters`` without starting the list's interactive searches.
     ``case_lookup_returns`` exercises the installed Android lookup action and records the list after each
     controlled companion reply. ``case_lookup_returns_by_detail`` sends replies once to each named short
     detail in a native walk. ``case_lookup_legacy_mode`` overrides the reporting-domain preference only during
@@ -316,6 +320,10 @@ def app(
         options["searchAnswers"] = search_answers
     if searches is not None:
         options["searches"] = list(searches)
+    if synchronous_filter_terms is not None:
+        if searches is not None or len(options.get("commands", [])) != 1 or not synchronous_filter_terms:
+            raise ValueError("Synchronous filtering needs one command, filter terms and no interactive searches.")
+        options["synchronousFilterTerms"] = list(synchronous_filter_terms)
     return _read(
         served,
         blobs,

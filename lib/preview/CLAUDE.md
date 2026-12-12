@@ -1685,10 +1685,18 @@ rows. An automatic selection with no list reads no screen fields.
 A visible Results column with caching or deferred loading selects
 `AsyncEntity` for the whole list (`Detail.shouldOptimize`). Then
 `AsyncEntity.evaluateField` and `evaluateSortData` put the unloaded
-answer's error text in that cell and its sort key. Details still use the
+answer's error text in that cell and its sort key. A failed sort does
+not set the word array that Android's fuzzy filter iterates. A term
+that needs those words stops filtering, even if a later field matches it.
+Keep the failing column identities with the page, since a successful
+formula can show identical text. Details still use the
 ordinary reader. Only the case store orders the rows. It returns the sort
-fields with the page. Other ordinary fields keep their compact pieces
-until Preview expands the page's cells.
+fields with the page. Preview then checks the remaining ordinary fields
+once on the same eligible cases and keeps only the page's cells. Even a
+formula that transforms a whole roster differently for each case drops
+each off-page value as it goes. An optimized field's translated error
+text can name a table used only in the ordinary formula. The list's lookup
+catalog supplies those names without evaluating that formula.
 
 Android reuses a deterministic calculation over
 the same roster once a row reaches it. The values live only for that Search

@@ -20,6 +20,9 @@
 //     `filterRaw.split("\\s+")` (`adapters/EntityListAdapter.java::filterByString`),
 //     each with Java's `String.split` rules, each term normalized.
 
+import type { CaseListFilterField } from "./engine/caseListFilterFields";
+import { PreviewDataRefusal } from "./engine/dataRefusal";
+
 /** The edit distance `StringUtils.fuzzyMatch(source, target)` allows. */
 const FUZZY_DISTANCE_THRESHOLD = 2;
 
@@ -129,20 +132,23 @@ export function filterTerms(
  *  terms pass every row. */
 export function rowFilterScore(
 	terms: readonly string[],
-	fields: readonly {
-		readonly text: string;
-		readonly sortText: string | null;
-	}[],
+	fields: readonly CaseListFilterField[],
 	fuzzy: boolean,
 ): { readonly matches: boolean; readonly score: number } {
 	let score = 0;
-	const normalized = fields.map((field) => ({
-		text: normalizeForFilter(field.text),
-		pieces:
-			field.sortText === null
-				? []
-				: javaSplit(normalizeForFilter(field.sortText), JAVA_WHITESPACE_RUN),
-	}));
+	const normalized = fields.map((field) => {
+		// AsyncEntity.getNormalizedField returns the failed sort's diagnostic
+		// as written. Only EntitySortUtil lowercases it, without folding accents.
+		if ("failedSort" in field)
+			return { text: field.failedSort.toLowerCase(), pieces: null };
+		return {
+			text: normalizeForFilter(field.text),
+			pieces:
+				field.sortText === null
+					? []
+					: javaSplit(normalizeForFilter(field.sortText), JAVA_WHITESPACE_RUN),
+		};
+	});
 	for (const rawTerm of terms) {
 		const term = normalizeForFilter(rawTerm);
 		const distance = termDistance(term, normalized, fuzzy);
@@ -158,13 +164,17 @@ function termDistance(
 	term: string,
 	fields: readonly {
 		readonly text: string;
-		readonly pieces: readonly string[];
+		readonly pieces: readonly string[] | null;
 	}[],
 	fuzzy: boolean,
 ): number | undefined {
 	for (const field of fields) {
 		if (field.text !== "" && field.text.includes(term)) return 0;
 		if (!fuzzy) continue;
+		// Core iterates the missing pieces before testing even a short term.
+		// No matches, including those from prior rows, reach the list.
+		if (field.pieces === null)
+			throw new PreviewDataRefusal({ kind: "search-answers-not-loaded" });
 		for (const piece of field.pieces) {
 			const match = fuzzyMatch(term, piece);
 			if (match.matches) return match.distance;

@@ -1,11 +1,11 @@
 import type {
-	CaseRowWithCalculated,
 	CaseStore,
 	ProjectSearchSort,
 	SearchSortCell,
 	SearchSortColumn,
 } from "@/lib/case-store/store";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
+import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import {
 	bindCaseTextVariables,
 	caseTextKeyVariants,
@@ -48,6 +48,7 @@ import {
 	caseCalculation,
 	loadExpressionLookupData,
 } from "./caseDataBindingHelpers";
+import type { CaseRowWithCalculated } from "./caseDataBindingTypes";
 import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
 import type { CaseListOrderLocale } from "./caseListOrder";
 import { expressionReadsPlaces } from "./expressionCaseReads";
@@ -70,6 +71,7 @@ type ResultColumns = {
 	doc: BlueprintDoc;
 	menu: Module;
 	columns: readonly Calculated[];
+	templateNaming?: LookupWireNaming;
 	locale?: CaseListOrderLocale;
 	timeZone?: string;
 };
@@ -172,32 +174,39 @@ export async function prepareAndroidSearchResultPage(
 			column.visibleInList !== false &&
 			columnLoadBehavior(config, column) !== undefined,
 	);
-	const bind = await prepareResultFields(args, optimized);
-	const display = new Map<string, ResultReader>();
+	const failures = optimized ? new Map<string, string[]>() : undefined;
+	const bind = await prepareResultFields(args, failures);
+	const display = new Map<string, ResultField>();
+	let eligible: readonly string[] | undefined;
 	const projectSort: ProjectSearchSort = (instance, ids) => {
 		const fields = bind(
 			searchResultsSnapshotFromInstance(instance, false, args.indexed),
 		);
+		if (!optimized) eligible = ids;
 		const columns = new Map<string, SearchSortColumn>();
 		for (const [uuid, field] of fields) {
 			if (args.sorted.has(uuid)) columns.set(uuid, field.sortValues(ids));
-			else if (optimized) display.set(uuid, field);
-			else display.set(uuid, loadedField(field.sortValues(ids)));
+			else display.set(uuid, field);
 		}
 		return columns;
 	};
 	return {
 		projectSort,
 		projectRows(rows: readonly CaseRowWithCalculated[]) {
-			return display.size ? displayedRows(rows, display) : [...rows];
+			const page = display.size
+				? displayedRows(rows, display, eligible)
+				: [...rows];
+			if (!failures?.size) return page;
+			return page.map((row) => {
+				const errors = failures.get(row.case_id);
+				return errors ? { ...row, androidSearchCellErrors: errors } : row;
+			});
 		},
 	};
 }
 
-type ResultReader = {
+type ResultField = {
 	read: (id: string) => string;
-};
-type ResultField = ResultReader & {
 	sortValues: (ids: readonly string[]) => SearchSortColumn;
 };
 type ResultFields = ReadonlyMap<string, ResultField>;
@@ -241,31 +250,32 @@ function sortColumn(
 	return { cells, shared };
 }
 
-/** The store returns the sort fields with each row. Keep the other fields
- * in the same compact form and expand their shared joins only on the page. */
-function loadedField({ cells, shared }: SearchSortColumn): ResultReader {
-	return {
-		read(id) {
-			const cell = cells[id];
-			return typeof cell === "string"
-				? cell
-				: cell
-						.map((part) => (typeof part === "number" ? shared[part] : part))
-						.join("");
-		},
-	};
-}
-
+/** The store returns the sort fields with the page. Only then do we know
+ * which other cells to keep. A transformed roster can produce a different
+ * long string on every case, so check each eligible case once and discard
+ * off-page text immediately. All fields share the same captured response. */
 function displayedRows(
 	rows: readonly CaseRowWithCalculated[],
-	fields: ReadonlyMap<string, ResultReader>,
+	fields: ResultFields,
+	eligible?: readonly string[],
 ) {
-	return rows.map((row) => {
-		const calculated = { ...row.calculated };
-		for (const [uuid, field] of fields)
-			calculated[uuid] = field.read(row.case_id);
-		return { ...row, calculated };
-	});
+	const page = rows.map((row) => ({
+		...row,
+		calculated: { ...row.calculated },
+	}));
+	const read = (id: string, row?: (typeof page)[number]) => {
+		for (const [uuid, field] of fields) {
+			const value = field.read(id);
+			if (row) row.calculated[uuid] = value;
+		}
+	};
+	if (eligible) {
+		const byId = new Map(page.map((row) => [row.case_id, row]));
+		for (const id of eligible) read(id, byId.get(id));
+	} else {
+		for (const row of page) read(row.case_id, row);
+	}
+	return page;
 }
 
 /** Evaluate the native Results branch over the captured query. Android has
@@ -352,7 +362,7 @@ export function planAndroidResultColumn(wire: WireExpr, instance: string) {
 			slots: ResultCalls,
 			context: (id: string) => EvalContext,
 			timeZone?: string,
-			optimizedSource?: () => string,
+			optimizedSource?: (id: string) => string,
 		): ResultField {
 			const shared: ResultCalls = new Map();
 			for (const call of calls) {
@@ -367,7 +377,7 @@ export function planAndroidResultColumn(wire: WireExpr, instance: string) {
 			// AsyncEntity.evaluateField and evaluateSortData use the same
 			// diagnostic as text. Only a reached, unloaded Search instance
 			// takes this path. Ordinary lists and Details propagate the error.
-			const fieldValue = <T>(run: () => T): T | string => {
+			const fieldValue = <T>(id: string, run: () => T): T | string => {
 				try {
 					return evaluateInDeviceZone(timeZone, run);
 				} catch (error) {
@@ -377,14 +387,14 @@ export function planAndroidResultColumn(wire: WireExpr, instance: string) {
 						!error.missingReference
 					)
 						throw error;
-					return `<invalid xpath: The problem was located in ${optimizedSource()}:\nInstance referenced by ${error.missingReference} has not been loaded>`;
+					return `<invalid xpath: The problem was located in ${optimizedSource(id)}:\nInstance referenced by ${error.missingReference} has not been loaded>`;
 				}
 			};
 			const read = (id: string) =>
-				fieldValue(() => xpathToString(evaluate(text, rowContext(id))));
+				fieldValue(id, () => xpathToString(evaluate(text, rowContext(id))));
 			const pieces = (id: string) => {
 				if (!shared.size) return [read(id)];
-				const value = fieldValue(() =>
+				const value = fieldValue(id, () =>
 					evaluateResultTextParts(text, rowContext(id)),
 				);
 				return typeof value === "string" ? [value] : value;
@@ -396,7 +406,7 @@ export function planAndroidResultColumn(wire: WireExpr, instance: string) {
 
 async function prepareResultFields(
 	args: ResultColumns & LoadResultWorld,
-	optimized = false,
+	failures?: Map<string, string[]>,
 ) {
 	const { doc, menu, columns, locale } = args;
 	const calculations = columns.flatMap((column) => {
@@ -421,27 +431,21 @@ async function prepareResultFields(
 		inlineSearch: moduleFormsReadSearch(menu),
 		resultsName: menu.searchResultsName,
 	});
-	const moduleContexts = moduleExpressionContexts(
-		doc,
-		menu.uuid,
-		lookup?.naming,
-	);
-	const bindings = {
-		...detailBindings(doc, menu),
-		...(lookup && {
-			lookup: { naming: lookup.naming, instanceScope: "suite" as const },
-		}),
-	};
+	const bindings = detailBindings(doc, menu);
+	const optionsFor = (naming?: LookupWireNaming) => ({
+		menu,
+		expressions: moduleExpressionContexts(doc, menu.uuid, naming),
+		bindings: {
+			...bindings,
+			...(naming && { lookup: { naming, instanceScope: "suite" as const } }),
+		},
+		target: "suite" as const,
+	});
+	const runtime = optionsFor(lookup?.naming);
 	const sources = calculations.map(({ column, value, expression }) => {
-		const options = {
-			columnUuid: column.uuid,
-			menu,
-			expressions: moduleContexts,
-			bindings,
-			target: "suite" as const,
-		};
 		const wire = resultCalculationExpressionWire(expression, {
-			...options,
+			...runtime,
+			columnUuid: column.uuid,
 			branch: "search-result",
 		});
 		// Text.evaluate names the outer template, including its translated
@@ -451,6 +455,13 @@ async function prepareResultFields(
 			if (column.texts === undefined || column.visibleInList === false)
 				return "$calculated_property";
 			if (source !== undefined) return source;
+			// The printed template can name a table used only by the ordinary
+			// calculation. Reuse the list's complete naming snapshot (App Test
+			// already has it) without loading rows or evaluating that branch.
+			const options = {
+				...(args.templateNaming ? optionsFor(args.templateNaming) : runtime),
+				columnUuid: column.uuid,
+			};
 			const result = resultCalculationExpressionWire(value.expression, {
 				...options,
 				branch: "search-result",
@@ -472,7 +483,14 @@ async function prepareResultFields(
 		};
 		return {
 			uuid: column.uuid,
-			optimizedSource: optimized ? template : undefined,
+			optimizedSource: failures
+				? (id: string) => {
+						const columns = failures.get(id);
+						if (columns) columns.push(column.uuid);
+						else failures.set(id, [column.uuid]);
+						return template();
+					}
+				: undefined,
 			...planAndroidResultColumn(wire, searchResultsInstance),
 		};
 	});

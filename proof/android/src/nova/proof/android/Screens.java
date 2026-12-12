@@ -156,9 +156,14 @@ final class Screens {
         if (commands != null) {
             // The named commands alone, each set on a new session as the project's own tests set one
             // (ActivityLaunchUtils.addCommandToSession), for a request that asks about one form.
-            for (int i = 0; i < commands.length(); i++) {
-                String command = commands.getString(i);
-                walks.put(command, guarded(command, command, new ArrayList<>(), null, Forms::read));
+            Lists.synchronousFilterTerms = request.optJSONArray("synchronousFilterTerms");
+            try {
+                for (int i = 0; i < commands.length(); i++) {
+                    String command = commands.getString(i);
+                    walks.put(command, guarded(command, command, new ArrayList<>(), null, Forms::read));
+                }
+            } finally {
+                Lists.synchronousFilterTerms = null;
             }
         } else {
             // The walks in the language the app starts in, then each other language's (the request's), each

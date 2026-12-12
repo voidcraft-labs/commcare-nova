@@ -77,7 +77,7 @@ import { CaseTileGroup } from "@/components/preview/shared/CaseTileGroup";
 import { HiddenItemsReveal } from "@/components/preview/shared/HiddenItemsReveal";
 import {
 	ListFilterBox,
-	rowsMatchingFilterText,
+	readFilteredPage,
 } from "@/components/preview/shared/listFilter";
 import {
 	PinnedCaseTile,
@@ -248,7 +248,10 @@ import {
 	type CaseRowWithCalculated,
 	isPreviewUnavailable,
 } from "@/lib/preview/engine/caseDataBindingTypes";
-import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
+import {
+	type PreviewDataRefusal,
+	readPreviewScreen,
+} from "@/lib/preview/engine/dataRefusal";
 import {
 	formDisplayVisibility,
 	navigationSelectedCase,
@@ -3030,7 +3033,7 @@ export function CaseListScreen({
 			groupedResult === undefined ? undefined : groupedPageRows(groupedResult),
 		[groupedResult],
 	);
-	const matchedRows = useMemo(() => {
+	const { rows: matchedRows, refusal: filterRefusal } = useMemo(() => {
 		const allRows = groupedRows?.rows ?? loadedRows;
 		// Web Apps refreshes the current list after a stopped icon action and
 		// suppresses the rejected row during that visit.
@@ -3038,8 +3041,8 @@ export function CaseListScreen({
 			iconHiddenRows?.scope === selectionScopeKey
 				? allRows.filter((row) => !iconHiddenRows.ids.has(row.case_id))
 				: allRows;
-		if (activeLookup) return rows;
-		return rowsMatchingFilterText(
+		if (activeLookup) return { rows, refusal: undefined };
+		return readFilteredPage(
 			visibleColumns,
 			rows,
 			filterText,
@@ -3159,6 +3162,8 @@ export function CaseListScreen({
 					})
 				: caseCount(totalMatchingCases);
 	const pagerSummary = message("showingResults", { count: range });
+	const showPager =
+		state.kind === "rows" && !filterRefusal && pagedUnitTotal > settledPageSize;
 	const announcedResultCount = filterActive
 		? visibleResultCount
 		: message(pageLocalFilter ? "showingResults" : "resultsFound", {
@@ -5039,7 +5044,7 @@ export function CaseListScreen({
 				>
 					{mod.name}
 				</h1>
-				{state.kind === "rows" && (
+				{state.kind === "rows" && !filterRefusal && (
 					<>
 						<span
 							data-results-count
@@ -5292,10 +5297,12 @@ export function CaseListScreen({
 							if (text !== filterText && sortAfter !== sortChoice)
 								chooseSort(sortAfter);
 						}}
-						resultCount={filterActive ? matchingFilterCount : undefined}
+						resultCount={
+							filterActive && !filterRefusal ? matchingFilterCount : undefined
+						}
 						scope={pageLocalFilter ? "page" : "results"}
 					/>
-					{pageLocalFilter && (
+					{pageLocalFilter && !filterRefusal && (
 						<p className="mt-2 text-xs leading-relaxed text-nova-text-muted">
 							{message("pageFilterScope", {
 								count: caseCount(loadedRows.length),
@@ -5332,6 +5339,7 @@ export function CaseListScreen({
 			)}
 			{config &&
 				state.kind === "rows" &&
+				!filterRefusal &&
 				deviceValues.kind !== "unavailable" && (
 					<CaseMap
 						config={config}
@@ -5343,6 +5351,7 @@ export function CaseListScreen({
 					/>
 				)}
 			<ResultsBody
+				filterRefusal={filterRefusal}
 				state={
 					/* The device's cases the search reads didn't load: the
 					 * Results can't be read until they do. */
@@ -5402,7 +5411,7 @@ export function CaseListScreen({
 				}
 				busy={fetching || validatingSelection}
 			/>
-			{manualMultipleSelection && (
+			{manualMultipleSelection && !filterRefusal && (
 				<MultiSelectionTray
 					choices={selectedChoices}
 					maximum={selectionMaximum}
@@ -5454,7 +5463,7 @@ export function CaseListScreen({
 						})}
 				</p>
 			)}
-			{state.kind === "rows" && pagedUnitTotal > settledPageSize && (
+			{showPager && (
 				<nav
 					aria-label={message("resultsPages")}
 					className="mt-4 flex flex-wrap items-center justify-between gap-3"
@@ -5669,10 +5678,16 @@ function CasesLoading() {
  *  and the author's notice stays beneath it. */
 function ResultsBody({
 	workerEmptyText,
+	filterRefusal,
 	...props
 }: Parameters<typeof ResultsContent>[0] & {
 	readonly workerEmptyText?: string;
+	readonly filterRefusal?: PreviewDataRefusal;
 }) {
+	if (filterRefusal && props.state.kind === "rows")
+		return (
+			<PreviewDataRefusalPanel surface="filter" reason={filterRefusal.reason} />
+		);
 	const content = <ResultsContent {...props} />;
 	if (
 		workerEmptyText === undefined ||

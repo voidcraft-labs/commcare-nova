@@ -580,11 +580,16 @@ export interface PreviewPlatformRules {
 	 * (`adapters/EntityStringFilterer.java::buildMatchList`), and runs every
 	 * change once the worker has typed, an emptied box included, which is one
 	 * empty term (`adapters/EntityStringFilterer.java`, `isFilterEmpty`).
+	 * Android's optimized `AsyncEntity.evaluateSortData` can leave a sort
+	 * error without word pieces. `EntitySortUtil.sortEntities` stops if a
+	 * fuzzy comparison reaches those pieces. Formplayer's ordinary
+	 * `Entity.getSortFieldPieces` always returns an array.
 	 */
 	readonly listFilter: {
 		readonly terms: "single-spaces" | "whitespace-runs";
 		readonly fuzzyOrder: "closest-among-ties" | "closest-first";
 		readonly emptyText: "skipped" | "runs-once-edited";
+		readonly failedSortStopsFuzzyMatch: boolean;
 	};
 	/**
 	 * Whether a required question carries the asterisk. Web Apps marks every one
@@ -830,6 +835,7 @@ export const PREVIEW_PLATFORM_RULES = {
 			terms: "single-spaces",
 			fuzzyOrder: "closest-among-ties",
 			emptyText: "skipped",
+			failedSortStopsFuzzyMatch: false,
 		}),
 		requiredMark: "always",
 		sortMenu: Object.freeze({
@@ -964,6 +970,7 @@ export const PREVIEW_PLATFORM_RULES = {
 			terms: "whitespace-runs",
 			fuzzyOrder: "closest-first",
 			emptyText: "runs-once-edited",
+			failedSortStopsFuzzyMatch: true,
 		}),
 		requiredMark: "by-setting",
 		sortMenu: Object.freeze({

@@ -1,9 +1,14 @@
+import { findAll } from "domutils";
+import { parseDocument } from "htmlparser2";
 import { sql } from "kysely";
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { compileCczParts } from "@/lib/commcare/compileParts";
+import { expandDoc } from "@/lib/commcare/expander";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { setPreviewSearchSettings } from "@/lib/deployment/previewSearchSettings";
+import { columnContentSnapshot } from "@/lib/doc/caseListColumnMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
@@ -23,6 +28,7 @@ import {
 	prop,
 	term,
 } from "@/lib/domain/expression";
+import { createLookupTable, getLookupDefinitions } from "@/lib/lookup/service";
 import { continueAppTest, startAppTest } from "../../app-tests/service";
 import type { AppTestAction } from "../../app-tests/types";
 import { resolvePreviewSearchFacts } from "../../searchSettings";
@@ -319,6 +325,7 @@ it.each(["android", "web-apps"] as const)(
 async function orderedPeople(
 	scenario: "android" | "web-apps" | "android-roster" | "android-name-first",
 	loading?: "cache" | "defer" | "defer-sibling",
+	spelling: "bare" | "string" = "bare",
 ) {
 	const web = scenario === "web-apps";
 	const nameFirst = scenario === "android-name-first";
@@ -362,7 +369,12 @@ async function orderedPeople(
 				)
 			: ifExpr(
 					eq(name, literal(branchName)),
-					concat(term(literal("ZZZ")), answer),
+					concat(
+						term(literal("ZZZ")),
+						spelling === "string"
+							? { kind: "call", fn: "string", args: [answer] }
+							: answer,
+					),
 					nameFirst ? term(literal("Ready")) : term(name),
 				);
 	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
@@ -380,6 +392,19 @@ async function orderedPeople(
 		columns.push({
 			...calculatedColumn(ordinary, "Note", term(literal("Open"))),
 			loadBehavior: "defer",
+		});
+	if (scenario === "android-roster")
+		columns.push({
+			...calculatedColumn(extra, "Roster", term(name), {
+				visibleInDetail: false,
+			}),
+			searchResultCalculation: {
+				expression: {
+					kind: "call",
+					fn: "translate",
+					args: [expression, term(literal("Z")), term(literal("X"))],
+				},
+			},
 		});
 	const order = columns.map(({ uuid }) => uuid);
 	const fixture = buildDoc({
@@ -558,7 +583,9 @@ it("checks a non-sort Android Search column on eligible cases beyond the first p
 	});
 });
 
-const missingAnswerCell =
+const missingGuardCell =
+	"<invalid xpath: The problem was located in $calculated_property:\nInstance referenced by instance(search-input:results)/input/field has not been loaded>";
+const missingNamedAnswerCell =
 	"<invalid xpath: The problem was located in $calculated_property:\nInstance referenced by instance(search-input:results)/input/field[@name = 'person_name'] has not been loaded>";
 
 it("sorts and displays the Android cached field's error text on the affected row", async () => {
@@ -576,16 +603,63 @@ it("sorts and displays the Android cached field's error text on the affected row
 		kind: "rows",
 		totalCount: 52,
 		rows: [
-			{ case_name: "Zulu", calculated: { [status]: missingAnswerCell } },
+			{
+				case_name: "Zulu",
+				calculated: { [status]: missingGuardCell },
+				androidSearchCellErrors: [status],
+			},
 			{ case_name: "B10", calculated: { [status]: "B10" } },
 		],
 	});
 });
 
-it.each(["defer", "defer-sibling"] as const)(
-	"keeps the Android list open when one cell reads an unavailable answer with %s",
-	async (loading) => {
-		const request = await orderedPeople("android-name-first", loading);
+it.each([
+	{ loading: "defer", spelling: "bare" },
+	{ loading: "defer", spelling: "string" },
+	{ loading: "defer-sibling", spelling: "bare" },
+] as const)(
+	"keeps the Android list open for an unavailable $spelling answer with $loading",
+	async ({ loading, spelling }) => {
+		const request = await orderedPeople(
+			"android-name-first",
+			loading,
+			spelling,
+		);
+		// Android reports the first read of the missing instance. A bare
+		// answer checks for any fields before it reads the named one.
+		const doc = request.blueprint;
+		const runtimeTarget = {
+			server: "production",
+			domain: "search-branch",
+			appId,
+		} as const;
+		const archive = compileCczParts(
+			expandDoc(doc, { runtimeTarget }),
+			doc.appName,
+			doc,
+			{ runtimeTarget },
+		);
+		const suite = parseDocument(archive.files["suite.xml"], { xmlMode: true });
+		const details = findAll(
+			(node) => node.name === "detail" && node.attribs.id === "m0_search_short",
+			suite.children,
+		);
+		expect(details).toHaveLength(1);
+		const formulas = findAll(
+			(node) => node.name === "xpath",
+			details[0].children,
+		).map((node) => node.attribs.function);
+		const named =
+			"instance('search-input:results')/input/field[@name = 'person_name']";
+		expect(formulas).toContainEqual(
+			expect.stringContaining(
+				spelling === "bare"
+					? `concat('ZZZ', if(count(instance('search-input:results')/input/field) > 0, ${named}, ''))`
+					: `concat('ZZZ', string(${named}))`,
+			),
+		);
+		const cell =
+			spelling === "bare" ? missingGuardCell : missingNamedAnswerCell;
 		const search = { ...request, search: true, inputValues: {} };
 		expect(
 			await loadCasesAction({ ...search, page: { offset: 0, limit: 1 } }),
@@ -601,11 +675,70 @@ it.each(["defer", "defer-sibling"] as const)(
 			totalCount: 52,
 			rows: [
 				{ case_name: "Zoe", calculated: { [status]: "Ready" } },
-				{ case_name: "Zulu", calculated: { [status]: missingAnswerCell } },
+				{ case_name: "Zulu", calculated: { [status]: cell } },
 			],
 		});
 	},
 );
+
+it("names a table used only by the ordinary formula in an optimized Android Search cell error", async () => {
+	const request = await orderedPeople(
+		"android-name-first",
+		"defer-sibling",
+		"string",
+	);
+	await sql`INSERT INTO auth_session (id, token, "userId", "expiresAt", "createdAt", "updatedAt")
+		VALUES (${sessionId}, ${sessionId}, ${actorUserId}, now()+interval '1 hour', now(), now())`.execute(
+		h.db(),
+	);
+	const owner = { projectId, actorId: actorUserId, role: "owner" as const };
+	const table = await createLookupTable(owner, {
+		name: "Districts",
+		tag: "districts",
+		columns: [{ wireName: "code", label: "Code", dataType: "text" }],
+	});
+	const column = request.caseListConfig?.columns.find((c) => c.uuid === status);
+	if (column?.kind !== "calculated") throw new Error("Missing Status column.");
+	const word = { uuid: testUuid("district-count"), label: "Districts" };
+	const verdict = mutationCommitVerdict(
+		request.blueprint,
+		[
+			{
+				kind: "updateColumn",
+				moduleUuid: request.moduleUuid,
+				uuid: status,
+				column: columnContentSnapshot({
+					...column,
+					texts: [word],
+					expression: concat(
+						{ kind: "case-text", textUuid: word.uuid },
+						count({ kind: "table-rows", tableId: table.id, where: [] }),
+					),
+				}),
+			},
+		],
+		{ kind: "available", ...(await getLookupDefinitions(owner, [table.id])) },
+	);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	const doc = verdict.nextDoc;
+	const result = await loadCasesAction({
+		...request,
+		blueprint: toRscSerializableDoc(doc),
+		caseListConfig: doc.modules[request.moduleUuid].caseListConfig,
+		page: { offset: 50, limit: 50 },
+		search: true,
+		inputValues: {},
+	});
+	if (result.kind !== "rows") throw new Error(JSON.stringify(result));
+	expect(result.rows[0].calculated[status]).toBe("Ready");
+	const error = result.rows[1].calculated[status];
+	expect(error).toContain(
+		"count(instance('item-list:districts')/districts_list/districts)",
+	);
+	expect(error).toContain(
+		"instance(search-input:results)/input/field[@name = 'person_name'] has not been loaded>",
+	);
+});
 
 it("orders Android cells with joined roster text and returns the exact field used for sorting", async () => {
 	const request = await orderedPeople("android-roster");
@@ -621,6 +754,10 @@ it("orders Android cells with joined roster text and returns the exact field use
 	expect(result.rows.map((row) => row.case_name)).toEqual(["Ada", "Zoe"]);
 	expect(result.rows[0].calculated[status]).toBe("Z plain");
 	const cell = String(result.rows[1].calculated[status]);
+	// The non-sort field transforms the joined names separately for each
+	// row. It still sees the complete roster when we keep just this page.
+	expect(result.rows[0].calculated[extra]).toBe("X plain");
+	expect(result.rows[1].calculated[extra]).toBe(cell.replaceAll("Z", "X"));
 	const [name, countText, roster] = cell.split(" / ");
 	expect([name, countText]).toEqual(["Zoe", "52"]);
 	expect(roster.split(" | ").sort()).toEqual(
