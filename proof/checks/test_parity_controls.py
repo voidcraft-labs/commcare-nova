@@ -1003,6 +1003,25 @@ def test_opening_date_restoration_in_an_optional_group(monkeypatch, scope, paire
     _check_opening_pair_after(monkeypatch, [*outside, transfer], paired, controls)
 
 
+def _opening_date_create(target, case_type, retype=None):
+    from proof.matrix.variants.questions import STC_CREATE, _block
+
+    rows = [
+        ("create/case_type", f"calculate=\"'{case_type}'\""),
+        ("create/case_name", 'calculate="/data/visit_note"'),
+        ("create/owner_id", 'calculate="/data/meta/userID"'),
+    ]
+    if retype:
+        rows.append(("update/case_type", retype))
+    inner = STC_CREATE + ("<update><case_type/></update>" if retype else "")
+    data, binds = _block("make", case_type, inner, target, rows, group="/data")
+    # A root create receives its ID at form opening.
+    bind = f'<bind nodeset="/data/make/case/@case_id" calculate="{target}"/>'
+    assert bind in binds
+    initial = f'<setvalue event="xforms-ready" ref="/data/make/case/@case_id" value="{target}"/>'
+    return data, binds.replace(bind, initial)
+
+
 @pytest.mark.parametrize("target, restore, paired", [
     pytest.param("instance('commcaresession')/session/data/case_id", None, False, id="selected-id"),
     pytest.param("instance('commcaresession')/session/data/case_id", "later", True, id="selected-id-restored"),
@@ -1011,27 +1030,64 @@ def test_opening_date_restoration_in_an_optional_group(monkeypatch, scope, paire
     pytest.param("uuid()", None, True, id="fresh-id"),
 ])
 def test_opening_date_after_a_create_that_can_replace_the_selected_case(monkeypatch, target, restore, paired):
-    from proof.matrix.variants.questions import STC_CREATE, _block
+    from proof.matrix.variants.questions import _block
 
-    rows = [
-        ("create/case_type", "calculate=\"'member'\""),
-        ("create/case_name", 'calculate="/data/visit_note"'),
-        ("create/owner_id", 'calculate="/data/meta/userID"'),
-    ]
-    if restore == "same":
-        rows.append(("update/case_type", "calculate=\"'household'\""))
-    inner = STC_CREATE + ("<update><case_type/></update>" if restore == "same" else "")
-    data, binds = _block("make", "member", inner, target, rows, group="/data")
-    # A root create receives its ID at form opening.
-    bind = f'<bind nodeset="/data/make/case/@case_id" calculate="{target}"/>'
-    assert bind in binds
-    initial = f'<setvalue event="xforms-ready" ref="/data/make/case/@case_id" value="{target}"/>'
-    blocks = [(data, binds.replace(bind, initial))]
+    retype = "calculate=\"'household'\"" if restore == "same" else None
+    blocks = [_opening_date_create(target, "member", retype)]
     if restore == "later":
         blocks.append(_block("again", "member", "<update><case_type/></update>",
                              "current()/../../../make/case/@case_id",
                              [("update/case_type", "calculate=\"'household'\"")], group="/data"))
     _check_opening_pair_after(monkeypatch, blocks, paired)
+
+
+@pytest.mark.parametrize("condition, paired", [("false()", True), ("true()", False)])
+def test_opening_date_after_a_guard_copies_the_created_type(monkeypatch, condition, paired):
+    """The guard restores the create's type only when its update was skipped."""
+    from proof.matrix.variants.questions import MENU_CASE, _block
+
+    create = _opening_date_create(MENU_CASE, "household", f"calculate=\"'member'\" relevant=\"{condition}\"")
+    case = "current()/../../../make/case"
+    check = " and ".join(f"string-length({case}/create/{name}) > 0 and string-length({case}/create/{name}) &lt;= 255"
+                         for name in ("case_name", "owner_id"))
+    value = f"if({condition}, 'member', current()/../../../../make/case/create/case_type)"
+    guard = _block("nova_guard_make_text", "member", "<update><case_type/></update>",
+                   f"if({check}, {case}/@case_id, '')", [("update/case_type", f'calculate="{value}"')], group="/data")
+    _check_opening_pair_after(monkeypatch, [create, guard], paired)
+
+
+@pytest.mark.parametrize("condition, calculation, guard_type, paired", [
+    pytest.param("false()", "'member'", "if(false(), 'member', 'household')", True, id="skipped-retype"),
+    pytest.param("true()", "'member'", "if(true(), 'member', 'household')", False, id="active-retype"),
+    pytest.param("false()", "'household'", "if(false(), 'household', 'member')", False, id="different-fallback"),
+    pytest.param("true()", "concat('house', 'hold')", "if(true(), {copy}, 'member')", True, id="active-copy"),
+    pytest.param("false()", "/data/visit_note", "if(false(), {copy}, 'household')", True, id="skipped-unknown"),
+    pytest.param("/data/members > 0", "concat('house', 'hold')", "if(/data/members > 0, {copy}, 'household')",
+                 True, id="both-paths-restore"),
+    pytest.param("/data/members > 0", "concat('mem', 'ber')", "if(/data/members > 0, {copy}, 'household')",
+                 False, id="possible-retype"),
+    pytest.param("/data/members > 0", "/data/visit_note", "if(/data/members > 0, {copy}, 'household')",
+                 False, id="unknown-copy"),
+    pytest.param("false()", "'member'", "if(/data/members > 0, 'member', 'household')",
+                 False, id="independent-condition"),
+    pytest.param("false()", "'member'", "if(false(), 'visit', 'household')", False, id="independent-type"),
+    pytest.param("false()", "concat('mem', 'ber')", "if(false(), /data/visit_note, 'household')",
+                 False, id="independent-read"),
+])
+def test_opening_date_after_a_conditional_retype_guard(monkeypatch, condition, calculation, guard_type, paired):
+    """The guard's final type controls the pair, even when the original type update is skipped."""
+    from proof.matrix.variants.questions import MENU_CASE, _block
+
+    inner = "<update><case_type/></update>"
+    change = _block("change", "household", inner, MENU_CASE,
+                    [("update/case_type", f'calculate="{calculation}" relevant="{condition}"')], group="/data")
+    case_id = "current()/../../../change/case/@case_id"
+    target = f"if(not(starts-with({case_id}, 'nova-case-v1:')) or not({condition}), {case_id}, '')"
+    final_type = guard_type.format(copy="current()/../../../../change/case/update/case_type")
+    label = "member" if calculation == "'member'" else "household"
+    guard = _block("nova_guard_change_retype", label, inner, target,
+                   [("update/case_type", f'calculate="{final_type}"')], group="/data")
+    _check_opening_pair_after(monkeypatch, [change, guard], paired)
 
 
 @pytest.mark.parametrize("guard_type, paired", [("member", False), ("household", True)])

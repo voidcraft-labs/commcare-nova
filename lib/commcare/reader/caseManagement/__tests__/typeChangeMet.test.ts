@@ -594,21 +594,15 @@ describe("a Save to Case calculation that copies a Hidden Value", () => {
 			const property = draft.caseTypes?.[0].properties[0];
 			if (!property) throw new Error("Missing score");
 			property.data_type = "single_select";
-			draft.forms[FORM].caseOperations = [
-				later({
-					writes: [
-						{
-							property: "score",
-							value: ifExpr(
-								useResult,
-								term(formField(result)),
-								term(literal("blue")),
-							),
-						},
-						writes[1],
-					],
-				}),
-			];
+			const score = draft.forms[FORM].caseOperations
+				?.find(({ uuid }) => uuid === LATER)
+				?.writes?.find((write) => write.property === "score");
+			if (!score) throw new Error("Missing score update");
+			score.value = ifExpr(
+				useResult,
+				term(formField(result)),
+				term(literal("blue")),
+			);
 		});
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const read = await readBack(doc);

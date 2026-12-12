@@ -41,3 +41,7 @@ jobs:
           grep -Eq ' FAIL .*selected case opening date claims' "$RUNNER_TEMP/previous"
           grep -Eq ' FAIL .*checks a returned Hidden Value as one answer' "$RUNNER_TEMP/previous"
 
+          git restore --source=4b013ea14f906ad2b6499eb34b9047865c30a598 --worktree -- lib/deployment/hqChanges/plan.ts lib/commcare/reader/caseManagement/{catalog,saveToCase}.ts lib/domain/expression/inference.ts
+          if npm test -- --maxWorkers=1 lib/deployment/hqChanges/__tests__/plan.test.ts -t 'datetime .* saved through the parent link' > "$RUNNER_TEMP/moment" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |expected|actual' "$RUNNER_TEMP/moment" |cut -c1-324 |head -15
+          grep -Eq ' FAIL .*datetime moment saved through the parent link' "$RUNNER_TEMP/moment"

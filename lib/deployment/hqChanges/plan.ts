@@ -701,11 +701,13 @@ function narrowed(
 				// an omitted type where the new writers supply it by inference.
 				const incoming = catalogProperty(T, type.name, property.name);
 				// A linked answer alone can leave the property out of the
-				// reader's catalog altogether. Keep a compatible annotation,
-				// including decimal storage for a whole number.
+				// reader's catalog. Keep a compatible annotation only if it
+				// preserves the value HQ saves. A date declaration would turn
+				// a full moment into a day. A day already reads as date.
 				if (
 					incoming === undefined &&
 					!joined &&
+					!(property.data_type === "datetime" && held.data_type === "date") &&
 					declaredTypeHolds(property.data_type, held.data_type)
 				)
 					continue;

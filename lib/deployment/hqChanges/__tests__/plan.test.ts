@@ -2380,12 +2380,14 @@ describe("the case catalog a change reaches", () => {
 	);
 
 	it.each([
-		["decimal", "int", "decimal"],
-		["text", "text", "text"],
-		["text", "int", undefined],
+		["decimal", "int", "answer", "decimal"],
+		["text", "text", "answer", "text"],
+		["text", "int", "answer", undefined],
+		["date", "datetime", "moment", undefined],
+		["date", "datetime", "day", "date"],
 	] as const)(
-		"checks an unused %s declaration against the first %s answer saved through the parent link",
-		async (declared, answer, kept) => {
+		"checks an unused %s declaration against the first %s %s saved through the parent link",
+		async (declared, answer, save, kept) => {
 			const ref = buildDoc({
 				appId: APP_ID,
 				caseTypes: [
@@ -2439,7 +2441,9 @@ describe("the case catalog a change reaches", () => {
 				);
 				const own = draft.forms[id(VISIT)].caseOperations?.[0];
 				if (!household || !own) throw new Error("Missing visit or household.");
-				household.properties = [];
+				// A date destination saves the question's day directly.
+				// Without that declaration a datetime saves the full moment.
+				if (save !== "day") household.properties = [];
 				own.writes = [
 					{
 						property: "district",
@@ -2454,6 +2458,7 @@ describe("the case catalog a change reaches", () => {
 			const verdict = admitted(ref, plan.batch);
 			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 			const doc = verdict.nextDoc;
+			const field = term(formField(DISTRICT));
 			expect(doc.forms[id(VISIT)].caseOperations).toMatchObject([
 				{
 					action: "own",
@@ -2461,7 +2466,7 @@ describe("the case catalog a change reaches", () => {
 						{
 							property: "district",
 							via: [{ identifier: "parent" }],
-							value: term(formField(DISTRICT)),
+							value: save === "day" ? dateCoerce(field) : field,
 						},
 					],
 				},
@@ -2478,9 +2483,17 @@ describe("the case catalog a change reaches", () => {
 					.propertyTypes.get("household")
 					?.get("district"),
 			).toMatchObject({
-				type: kept ?? "int",
+				type: kept ?? answer,
 				origin: { kind: kept === undefined ? "field" : "declared" },
 			});
+			if (answer === "datetime") {
+				expect(doc.appSettings.runsOnlyOn).toBe("android");
+				for (const app of [theirs, doc])
+					expect(servedExport(app).body).toHaveProperty(
+						"modules.0.forms.0.actions.update_case.update.parent/district.question_path",
+						save === "day" ? "/data/district" : "/data/nova_datetime_district",
+					);
+			}
 		},
 	);
 
