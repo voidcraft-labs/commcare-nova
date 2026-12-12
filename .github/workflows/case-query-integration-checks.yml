@@ -31,14 +31,14 @@ jobs:
       - name: Contrast prior case bindings and answer order
         if: ${{ !cancelled() }}
         run: |
-          base=fae7ab2cf2d2b2e1d841134dc9ac14cc65504fde
+          base=c510f893f4810ec2a52f809236c642afd7968b2d
           git fetch --no-tags --depth=1 origin "$base"
           git restore -s "$base" -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
           if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/workerHistoryReplay.test.ts lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/xpath/__tests__/formSyntax.test.ts > "$RUNNER_TEMP/regressions" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/regressions" | cut -c1-250 | sed -n '1,60p'
-          grep -Eq " FAIL .*grouping the ID" "$RUNNER_TEMP/regressions"
-          grep -Eq " FAIL .*both saved queries" "$RUNNER_TEMP/regressions"
-          grep -Eq " FAIL .*required blank" "$RUNNER_TEMP/regressions"
-          grep -Eq " FAIL .*Web Apps" "$RUNNER_TEMP/regressions"
+          grep -Eq " FAIL .*grouping consecutive" "$RUNNER_TEMP/regressions"
+          grep -Eq " FAIL .*skips an irrelevant Web Apps" "$RUNNER_TEMP/regressions"
+          grep -Eq " FAIL .*verdict through blur" "$RUNNER_TEMP/regressions"
+          grep -Eq " FAIL .*position that would change Bea" "$RUNNER_TEMP/regressions"
