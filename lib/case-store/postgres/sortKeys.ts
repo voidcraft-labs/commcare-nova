@@ -169,7 +169,15 @@ function compileSortKey(
 			? key.comparator
 			: "text";
 	const termsOver = (rows: string): SortTerm[] => {
-		const value = sql.ref(`${rows}.${alias}`);
+		// AsyncEntity.evaluateSortData calls StringUtils.normalize before
+		// EntitySorter tests for blanks and applies the type. Strip only the
+		// Combining Diacritical Marks block after NFD. The text comparator
+		// already lowercases. Read the selected value so draws stay shared
+		// with the quick filter and its projection retains the original text.
+		const raw = sql.ref(`${rows}.${alias}`);
+		const value = key.normalizeSort
+			? sql<string>`regexp_replace(normalize((${raw})::text, NFD) collate "C", '[\u0300-\u036f]+', '', 'g')`
+			: raw;
 		const blanks = {
 			expression: sql<unknown>`(nullif((${value})::text, '') is null)`,
 			direction: key.blanks === "first" ? ("desc" as const) : ("asc" as const),

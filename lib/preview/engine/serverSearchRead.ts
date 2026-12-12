@@ -327,6 +327,7 @@ export async function serverRecordsRead(
 							world.language,
 							undefined,
 							searched && !search.formsReadSearch ? "search" : "case",
+							world.device.platform,
 						),
 					}),
 					parentCase: request.formEntry

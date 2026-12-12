@@ -1629,6 +1629,16 @@ store compares text lowercased by code point, a number only where its trimmed
 text is a plain decimal, and places blanks by the rule's `blanks` whatever its
 direction (`lib/case-store/postgres/store.ts`).
 
+The list's order and quick filter share the platform's choice of entity
+loader (`caseListFilterLoading`). On a deferred list in Web Apps or a
+list with an optimized field on Android, Core's
+`AsyncEntity.evaluateSortData` applies `StringUtils.normalize` to each
+sort expression, including an uncached independent rule. Preview strips
+U+0300 through U+036F after NFD before deciding blanks and comparing keys.
+The quick filter uses the same comparison for ties. A Sort by pick with
+no sort expression still reads the field's original template. Ordinary
+loading keeps accents, as does caching alone in Web Apps.
+
 A column read through a relation (`Column.via`) reads the related case's value
 as the device holds it, which the case store projects beside the row under the
 column's uuid in `row.calculated` (`QueryArgs.related`,

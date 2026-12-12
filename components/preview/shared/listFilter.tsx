@@ -117,6 +117,7 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 			context,
 			plan,
 			options.sortChoice,
+			loading,
 		);
 		if (run.length > 0 && !orderTermsTie(runTerms, matchTerms)) {
 			for (const tied of run.sort(byScore)) ordered.push(tied.row);

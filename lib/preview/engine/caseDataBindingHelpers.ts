@@ -157,6 +157,7 @@ import {
 	type CaseListComparator,
 	type CaseListConfig,
 	type CaseListOrderPlan,
+	type CaseListSingleFieldOrder,
 	type CaseListSortKey,
 	type CaseOperation,
 	type CaseOperationWrite,
@@ -1567,6 +1568,8 @@ export async function readFilterPreview(
  *  worker-language text its sort keys read. */
 export interface CaseStoreOrder {
 	readonly plan: CaseListOrderPlan;
+	/** This platform loads the list with Core's AsyncEntity. */
+	readonly normalizeSort?: true;
 	/** Android evaluates independent sort values once per list load. */
 	readonly drawLoad?: string;
 	readonly caseProperties: readonly CaseProperty[];
@@ -1658,8 +1661,15 @@ function buildCaseStoreSortKeys(
 	const columns = new Map<string, Column>(
 		available.map(({ column }) => [column.uuid, column]),
 	);
-	const listOrder = rules.flatMap(({ rule, key, comparator }) =>
-		sortKeysForRule(
+	const sortKeys = (
+		key: CaseListSortKey,
+		comparator: CaseListComparator,
+		rule: Pick<
+			CaseListSingleFieldOrder,
+			"direction" | "blanks" | "templateFallback"
+		>,
+	): CaseStoreSortKey[] => {
+		const keys = sortKeysForRule(
 			key,
 			comparator,
 			rule.direction,
@@ -1667,7 +1677,13 @@ function buildCaseStoreSortKeys(
 			caseType,
 			columns,
 			order,
-		),
+		);
+		return order.normalizeSort && !rule.templateFallback
+			? keys.map((key) => ({ ...key, normalizeSort: true as const }))
+			: keys;
+	};
+	const listOrder = rules.flatMap(({ rule, key, comparator }) =>
+		sortKeys(key, comparator, rule),
 	);
 	const picked = (order.choice?.picks ?? []).flatMap((pick) => {
 		const { column } = caseListSortPick(order.plan, pick.column);
@@ -1679,15 +1695,7 @@ function buildCaseStoreSortKeys(
 		);
 		return alone === undefined
 			? []
-			: sortKeysForRule(
-					alone.key,
-					alone.comparator,
-					alone.direction,
-					alone.blanks,
-					caseType,
-					columns,
-					order,
-				);
+			: sortKeys(alone.key, alone.comparator, alone);
 	});
 	if (picked.length === 0) return [...listOrder, stablePageTieBreaker];
 	return [

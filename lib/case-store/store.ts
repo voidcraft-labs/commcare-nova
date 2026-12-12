@@ -327,7 +327,12 @@ export type CaseUpdateArgs = {
  * holds as a token, as text, `""` when it holds none. Neither can be stated
  * as a `DomainExpression`.
  */
-export type SortKey = { readonly showOwner?: "name" } & (
+export type SortKey = {
+	readonly showOwner?: "name";
+	/** Core's AsyncEntity normalizes a sort value before testing for a
+	 * blank or applying the comparator. Template fallbacks stay raw. */
+	readonly normalizeSort?: true;
+} & (
 	| {
 			readonly kind: "expression";
 			readonly expression: DomainExpression;
@@ -344,8 +349,7 @@ export type SortKey = { readonly showOwner?: "name" } & (
 			readonly comparator: "text" | "integer" | "decimal";
 			readonly direction: "asc" | "desc";
 			readonly blanks: "first" | "last";
-	  } & // A named slot can sort by its kilometres label, already in
-	  // RelatedRead. Only the metres key projects a separate value.
+	  } & // RelatedRead. Only the metres key projects a separate value. // A named slot can sort by its kilometres label, already in
 	  (
 			| { readonly mode: "display" }
 			| { readonly mode?: "sort"; readonly valueId: string }

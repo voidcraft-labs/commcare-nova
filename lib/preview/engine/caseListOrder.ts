@@ -35,8 +35,11 @@ import {
 } from "@/lib/domain";
 import { caseMappingTextUnit } from "@/lib/domain/caseMappingRows";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { declaredPlatforms, type Platform } from "@/lib/domain/platforms";
 import type { CaseListSortChoice } from "../caseListSortMenu";
+import { effectivePreviewPlatform, previewPlatformRules } from "../platform";
 import type { CaseStoreOrder } from "./caseDataBindingHelpers";
+import { caseListFilterLoading } from "./caseListFilterFields";
 
 /**
  * The plan of `mod`'s list over the module's effective case type catalog,
@@ -181,7 +184,8 @@ export function previewCaseListOrderLocale(
  * `caseListConfig`, the case type's catalog, and the text its sort keys read
  * in `language`. The Results list's server read and the app test runtime
  * both read their cases in this order, the Results list with the worker's
- * picks in its Sort by (`choice`) first.
+ * picks in its Sort by (`choice`) first. The worker's platform chooses
+ * the entity loader for both ordering and the quick filter.
  */
 export function previewCaseStoreOrder(
 	mod: Module & { readonly caseType: string },
@@ -190,10 +194,21 @@ export function previewCaseStoreOrder(
 	language: LanguageTag,
 	choice?: CaseListSortChoice,
 	target?: "case" | "search",
+	platform: Platform = effectivePreviewPlatform(
+		declaredPlatforms(doc),
+		undefined,
+	),
 ): CaseStoreOrder {
 	const caseTypes = effectiveCaseTypes(doc);
+	const plan = previewWorkerCaseListOrderPlan(mod, doc, caseListConfig, target);
+	const loading = caseListFilterLoading(
+		plan,
+		caseListConfig,
+		previewPlatformRules(platform).listFilter.sortTextWhen,
+	);
 	return {
-		plan: previewWorkerCaseListOrderPlan(mod, doc, caseListConfig, target),
+		plan,
+		...(loading && { normalizeSort: true as const }),
 		caseProperties:
 			caseTypes.find((type) => type.name === mod.caseType)?.properties ?? [],
 		caseTypes,

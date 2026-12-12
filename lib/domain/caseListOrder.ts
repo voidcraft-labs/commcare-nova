@@ -1277,6 +1277,9 @@ export function caseListSortPick(
 /** How a list orders by one of its fields alone (rule 11). */
 export interface CaseListSingleFieldOrder {
 	readonly key: CaseListSortKey;
+	/** Without a sort value, Core skips accent folding on the field's
+	 * template even when an asynchronous list normalizes its other keys. */
+	readonly templateFallback?: true;
 	readonly comparator: CaseListComparator;
 	readonly direction: SortDirection;
 	readonly blanks: SortBlanks;
@@ -1365,6 +1368,7 @@ export function caseListSingleFieldOrder(
 	else key = propertyKey("property", shown);
 	return {
 		key,
+		templateFallback: true,
 		comparator: "text",
 		direction: turn("asc"),
 		blanks: "first",

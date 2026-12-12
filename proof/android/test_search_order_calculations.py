@@ -16,8 +16,8 @@ from proof.android.client import AndroidReaderError
 from proof.android.test_case_lists import _texts
 from proof.matrix.search_order_calculations import (
     EDITED_LABEL, FILTER_ORDER, FILTER_TERMS, LIMIT, LOADING, MATCHES, NEGATIVE_WAIT, ORDERS, REQUEST_ORDER,
-    SOURCE_LABEL, check_searches, publish_search_order, returned_cases, save_search_order, search_order_cases,
-    search_order_project, visit_quick_filter,
+    SOURCE_LABEL, case_name_order, check_searches, publish_search_order, returned_cases, save_search_order,
+    search_order_cases, search_order_project, visit_quick_filter,
 )
 from proof.observe import services
 from proof.observe.record import Blobs
@@ -58,8 +58,7 @@ def test_android_quick_filter_reads_the_hidden_order_when_code_is_cached_or_defe
 
     monkeypatch.setattr(case_search, "CASE_SEARCH_MAX_RESULTS", LIMIT)
 
-    def visit(release, database, stage):
-        label = SOURCE_LABEL if stage == "source" else EDITED_LABEL
+    def visit(release, database, stage, label):
         _visit(release, database, False, FILTER_ORDER, "sleep", android_evidence, stage, label, loading=loading)
 
     visit_quick_filter(android_documents["hq-search"], editor_driver, services.formplayer(),
@@ -131,23 +130,30 @@ def _visit(release, database, inline, calculation, fn, android_evidence, stage, 
     assert parse_qs(urlsplit(request["url"]).query)["commcare_sort"] == [REQUEST_ORDER], request
 
     listing = next(step["list"] for step in walk["steps"] if step.get("list"))
-    names = {row.case_id: row.name for row in database.cases}
+    names = {row.case_id: dict(row.properties)["client_name"] if loading else row.name for row in database.cases}
     assert sorted(listing["order"]) == MATCHES, listing
     opened = [names[key] for key in listing["order"]]
     if loading:
-        assert listing["order"] == MATCHES, listing
+        # EntityLoaderHelper uses AsyncEntity for both cached and deferred Code.
+        order = case_name_order(normalized=loading != "ordinary")
+        assert listing["order"] == order, listing
         assert [_texts(row) for row in listing["rows"]] == [
-            [names[key], f"code{key[-2:]}"] for key in MATCHES
+            [names[key], f"code{key[-2:]}"] for key in order
         ], listing
+        # The last Sort by choice restores the calculation after the Code pick.
+        by_calculation = listing["sorted"][-1]
+        assert by_calculation["option"] == f"(^) {label}", by_calculation
+        assert by_calculation["before"] == [names[key] for key in MATCHES], by_calculation
+        assert by_calculation["rows"] == opened, by_calculation
         # AsyncEntity reads the sort text of every field. Only a cache-enabled
         # detail falls back to the template for an uncached field without a sort.
-        # The fourth ID and Code identify the same row. result-00 missed HQ's cut.
+        # Émile and Code identify the same row. Amina missed HQ's cut.
         matches = listing["searches"]["fuzzyOff"]
         target = [names["result-04"]]
-        assert matches["result-04"] == ([] if loading == "ordinary" else target), matches
+        assert matches["emile"] == ([] if loading == "ordinary" else target), matches
         assert matches["code04"] == (target if loading == "ordinary" else []), matches
         assert matches["Clinic"] == ([] if loading == "lazy_load" else opened), matches
-        assert matches["result-00"] == [], matches
+        assert matches["Amina"] == [], matches
         return
     assert [_texts(row) for row in listing["rows"]] == [[name] for name in opened], listing
     # Lists.sorted opens a second list with fresh keys. Switching back from

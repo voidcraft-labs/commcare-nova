@@ -397,6 +397,7 @@ describe("how the list orders by one field alone", () => {
 	it("orders a field with no sort key by the text it shows, ascending with blanks first", () => {
 		expect(caseListSingleFieldOrder(plan(list), VILLAGE, false)).toEqual({
 			key: { kind: "property", property: "village" },
+			templateFallback: true,
 			comparator: "text",
 			direction: "asc",
 			blanks: "first",
