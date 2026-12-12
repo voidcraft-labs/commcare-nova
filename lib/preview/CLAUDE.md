@@ -213,9 +213,13 @@ changes after an unrelated answer, and the response that made rows shows them
 narrowed while the next shows every row current. A worker-backed answer is
 applied to the instance after that opening pass (`stagedValues`). Wording,
 choices and validation run after the triggerables in every row the cascade
-reaches, as Core evaluates them when it shows a question. When a choice list
-removes an answer, its dependents recalculate. Signed replay evaluates each
-selected row's label, value and sort expression in the same case tree.
+reaches, as Core evaluates them when it shows a question. Android waits to
+read cases for a prompt until that control is relevant on the current screen
+(`FormEntryController`, `FormEntryPrompt`). This includes questions revealed
+by another answer on that screen. When a choice list removes an answer,
+its dependent calculations settle before the next list decides whether to
+keep its own answer. Signed replay evaluates each selected row's label,
+value and sort expression in the same case tree.
 Android keeps what earlier changes left.
 **Day numbers**: below.
 

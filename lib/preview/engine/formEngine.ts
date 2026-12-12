@@ -3533,6 +3533,40 @@ export class FormEngine {
 		);
 	}
 
+	private get deferCasePresentation(): boolean {
+		return this.device.platform === "android" && this.dag.hasCasePresentation;
+	}
+
+	/** FormEntryController skips irrelevant indexes. FormEntryPrompt
+	 * requests itemsets and wording only when the question is drawn. */
+	private screenCaseWork(): ExpressionEvaluationPaths | undefined {
+		if (!this.deferCasePresentation || !this.activeScreenPath) return;
+		return {
+			values: [],
+			required: [],
+			presentation: this.dag.casePresentationPaths(this.repeatCounts),
+		};
+	}
+
+	private drawScreen(path: string | undefined): void {
+		this.activeScreenPath = path;
+		const work = this.screenCaseWork();
+		if (work) this.evaluateWork(work);
+		this.drawAndroidCalendarPickers(path);
+		this.drawAndroidApps();
+	}
+
+	private async drawScreenAsync(
+		path: string | undefined,
+		evaluateAsync: FormEngineAsyncEvaluator,
+	): Promise<void> {
+		this.activeScreenPath = path;
+		const work = this.screenCaseWork();
+		if (work) await this.evaluateWorkAsync(work, evaluateAsync);
+		this.drawAndroidCalendarPickers(path);
+		await this.drawAndroidAppsAsync(evaluateAsync);
+	}
+
 	/** Enter a screen: a whole-form screen enters every section in order, a
 	 *  section screen enters its section, and an Android group or question
 	 *  screen initializes nothing (an unsectioned form defers no rows). */
@@ -3541,9 +3575,7 @@ export class FormEngine {
 			throw new Error("Screen entry requires the asynchronous evaluator.");
 		if (path === this.rootPath) {
 			this.enterAllSections();
-			this.activeScreenPath = path;
-			this.drawAndroidCalendarPickers(path);
-			this.drawAndroidApps();
+			this.drawScreen(path);
 			return;
 		}
 		const section = this.sectionAtScreenPath(path);
@@ -3551,9 +3583,7 @@ export class FormEngine {
 			this.enterSection(section);
 			return;
 		}
-		this.activeScreenPath = path;
-		this.drawAndroidCalendarPickers(path);
-		this.drawAndroidApps();
+		this.drawScreen(path);
 	}
 
 	async enterScreenAsync(
@@ -3562,9 +3592,7 @@ export class FormEngine {
 	): Promise<void> {
 		if (path === this.rootPath) {
 			await this.enterAllSectionsAsync(evaluateAsync);
-			this.activeScreenPath = path;
-			this.drawAndroidCalendarPickers(path);
-			await this.drawAndroidAppsAsync(evaluateAsync);
+			await this.drawScreenAsync(path, evaluateAsync);
 			return;
 		}
 		const section = this.sectionAtScreenPath(path);
@@ -3572,9 +3600,7 @@ export class FormEngine {
 			await this.enterSectionAsync(section, evaluateAsync);
 			return;
 		}
-		this.activeScreenPath = path;
-		this.drawAndroidCalendarPickers(path);
-		await this.drawAndroidAppsAsync(evaluateAsync);
+		await this.drawScreenAsync(path, evaluateAsync);
 	}
 
 	private sectionAtScreenPath(path: string): Uuid | undefined {
@@ -4855,8 +4881,11 @@ export class FormEngine {
 		let batch = work;
 		const state = (path: string) =>
 			updates[path] ?? this.store.getState()[path];
+		const screen = this.activeScreenPath;
+		const defer = this.deferCasePresentation;
+		let visible = defer && screen ? this.workerRelevantPaths() : undefined;
+		const presentation = new Set<string>();
 		for (;;) {
-			const presentation = new Set<string>();
 			for (const path of batch.values) {
 				const current = state(path);
 				if (
@@ -4870,14 +4899,40 @@ export class FormEngine {
 			}
 			for (const path of batch.required) yield [path, "required"];
 			for (const path of batch.presentation ?? []) presentation.add(path);
-			const changes: CascadeChange[] = [];
+			if (visible && batch.values.length && Object.keys(updates).length) {
+				// A question can appear under a group whose relevance changed
+				// without any change to the question's own expression.
+				const next = this.workerRelevantPaths({
+					...this.store.getState(),
+					...updates,
+				});
+				for (const path of next)
+					if (!visible.has(path) && this.dag.presentsCases(path))
+						presentation.add(path);
+				visible = next;
+			}
+			let cleared: string | undefined;
 			for (const path of presentation) {
+				presentation.delete(path);
+				if (
+					defer &&
+					this.dag.presentsCases(path) &&
+					(!screen ||
+						!visible?.has(path) ||
+						!this.containsControl(screen, path))
+				)
+					continue;
 				const before = state(path)?.value;
 				yield [path, "presentation"];
-				if (before !== state(path)?.value) changes.push({ anchor: path });
+				if (before !== state(path)?.value) {
+					cleared = path;
+					break;
+				}
 			}
-			if (!changes.length) return;
-			batch = this.cascadeWork(changes);
+			if (!cleared) return;
+			// Finish this unselection's calculations before another list
+			// reads them. Leave later lists in dependency order.
+			batch = this.cascadeWork([{ anchor: cleared }]);
 		}
 	}
 
@@ -7865,10 +7920,11 @@ export class FormEngine {
 			pageUuid,
 		);
 		if (!resolved) this.activeSectionUuid = undefined;
-		else if (resolved.uuid !== sectionUuid) this.enterSection(resolved.uuid);
-		else this.activeScreenPath = resolved.path;
-		this.drawAndroidCalendarPickers(resolved?.path);
-		this.drawAndroidApps();
+		else if (resolved.uuid !== sectionUuid) {
+			this.enterSection(resolved.uuid);
+			return;
+		}
+		this.drawScreen(resolved?.path);
 	}
 
 	async enterSectionAsync(
@@ -7891,10 +7947,8 @@ export class FormEngine {
 		);
 		if (!resolved) this.activeSectionUuid = undefined;
 		else if (resolved.uuid !== sectionUuid)
-			await this.enterSectionAsync(resolved.uuid, evaluateAsync);
-		else this.activeScreenPath = resolved.path;
-		this.drawAndroidCalendarPickers(resolved?.path);
-		await this.drawAndroidAppsAsync(evaluateAsync);
+			return this.enterSectionAsync(resolved.uuid, evaluateAsync);
+		await this.drawScreenAsync(resolved?.path, evaluateAsync);
 	}
 
 	/** Nova context recovery re-evaluates untouched defaults with retained row

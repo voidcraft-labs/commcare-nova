@@ -18,6 +18,7 @@ import {
 	FIELD_PROSE_SLOTS,
 	type Field,
 	fieldProseTemplate,
+	isDeviceCaseOptionsSource,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -41,6 +42,7 @@ import {
 	deviceFormProgram,
 	needsDevicePrimaryTree,
 } from "./deviceInstanceTemplate";
+import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import type { FieldTreeNode } from "./fieldTree";
 import type { FormExpressionRuntime } from "./formExpressionRuntime";
 import { stripIndices } from "./instancePaths";
@@ -242,6 +244,7 @@ export class TriggerDag {
 	/** Query repeats, whose condition belongs to each row: a cascade
 	 * narrowed to one row evaluates that row's condition alone. */
 	private queryRepeatPaths = new Set<string>();
+	private casePresentation = new Set<string>();
 	/** The nodes the engine writes for a query repeat's result
 	 * (`registerQueryWrapper`), each with what it follows. They hold no
 	 * expression, so an initialization reaches past them by these. */
@@ -272,6 +275,7 @@ export class TriggerDag {
 		this.dependedOnBy.clear();
 		this.repeatPaths.clear();
 		this.queryRepeatPaths.clear();
+		this.casePresentation.clear();
 		this.derivedNodes.clear();
 		this.narrowStops.clear();
 		this.settleFreeEdges = [];
@@ -573,6 +577,24 @@ export class TriggerDag {
 				presentation.push(...concretes);
 		}
 		return { values: [], required, presentation };
+	}
+
+	/** Reading these controls can materialize a missing property in the
+	 * open form's case tree. Android creates their prompts on screen entry. */
+	get hasCasePresentation(): boolean {
+		return this.casePresentation.size > 0;
+	}
+
+	presentsCases(path: string): boolean {
+		return this.casePresentation.has(stripIndices(path));
+	}
+
+	casePresentationPaths(repeatCount: RepeatCountResolver): string[] {
+		return this.sortedPaths.flatMap((path) =>
+			this.casePresentation.has(path)
+				? this.materialize(path, repeatCount)
+				: [],
+		);
 	}
 
 	/** A node's concrete instances once narrowed to an anchor
@@ -984,6 +1006,11 @@ export class TriggerDag {
 			const ref = { entity: "field", uuid: field.uuid, slot } as const;
 			const expression = expressionAt(runtime.doc, ref);
 			if (expression === undefined) return;
+			if (
+				type === "validation" &&
+				expressionReadsCaseDatabase(expression, runtime.doc)
+			)
+				this.casePresentation.add(path);
 			const dependencies = formReadPaths(
 				expression,
 				runtime.projection,
@@ -1057,6 +1084,12 @@ export class TriggerDag {
 		if (wording.length > 0) {
 			expressions.push({ type: "output", expr: "" });
 			for (const part of wording) {
+				if (
+					part.kind === "case-ref" ||
+					(part.kind === "value" &&
+						expressionReadsCaseDatabase(part.expression, runtime.doc))
+				)
+					this.casePresentation.add(path);
 				// A calculated value redraws its text when anything it reads
 				// changes, as a reference does when its answer does.
 				if (part.kind === "value") {
@@ -1081,7 +1114,15 @@ export class TriggerDag {
 			field.optionsSource.kind !== "inline"
 		) {
 			expressions.push({ type: "choices", expr: "" });
-			for (const expression of choiceSourceExpressions(field.optionsSource))
+			const sources = choiceSourceExpressions(field.optionsSource);
+			if (
+				isDeviceCaseOptionsSource(field.optionsSource) ||
+				sources.some((expression) =>
+					expressionReadsCaseDatabase(expression, runtime.doc),
+				)
+			)
+				this.casePresentation.add(path);
+			for (const expression of sources)
 				for (const dependency of formReadPaths(
 					expression,
 					runtime.projection,
