@@ -26,6 +26,17 @@ jobs:
       - name: Read form writes, list conditions and lowered operands
         run: |
           npm test -- --maxWorkers=3 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/reader/expressions/__tests__/{recordSlotReadBack,readExpression.record,folds.withdrawal,temporalLiteralsWork,printCollisions,csqlRead,splitDatetimeComparison.readBack}.test.ts lib/domain/expression/__tests__/recordCoercions.test.ts lib/commcare/xpath/__tests__/expressionAst{,.roundtrip}.test.ts
+      - name: Guard the blank and concatenation regressions
+        if: ${{ !cancelled() }}
+        run: |
+          before=76a6938ca801644804092b9e2a5fd4bc1286e55f
+          git fetch --no-tags --depth=1 origin "$before"
+          git restore -s "$before" --worktree -- lib/commcare/reader/expressions/{canonical,folds,comparedTypes}.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=2 lib/commcare/reader/expressions/__tests__/{folds.withdrawal,recordSlotReadBack}.test.ts -t "withdraws the literal joins|keeps unwritten case codes" > "$RUNNER_TEMP/blank" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Expected:|Received:|Error:|Tests  ' "$RUNNER_TEMP/blank" | cut -c1-400 | sed -n '1,24p'
+          grep -q '2 failed' "$RUNNER_TEMP/blank"
       - name: Check the two choice links against the earlier fold
         if: ${{ !cancelled() }}
         run: |
