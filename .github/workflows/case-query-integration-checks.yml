@@ -30,13 +30,13 @@ jobs:
       - name: Check the queued selection on the earlier engine
         if: ${{ !cancelled() }}
         run: |
-          prior=7e7ce7afc2af4f14d39d45092d1a32a6395db436
+          prior=cff98ebaa49e634b9ac031a7982cee165c762d73
           git fetch --no-tags --depth=1 origin "$prior"
-          git restore -s "$prior" -- lib/preview/engine ':!**/__tests__/**' lib/preview/choiceWidgetAnswer.ts
+          git restore -s "$prior" -- lib/preview/engine ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
           if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/workerHistoryReplay.test.ts -t 'while an earlier answer changes' > "$RUNNER_TEMP/positions" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |Error:' "$RUNNER_TEMP/positions" | cut -c1-250 | sed -n '1,35p'
           grep -Eq " FAIL .*choices clicked for Bea" "$RUNNER_TEMP/positions"
-          grep -Eq " FAIL .*choices clicked for Cora" "$RUNNER_TEMP/positions"
+          test "$(grep -Ec ' FAIL .*choices clicked for Bea' "$RUNNER_TEMP/positions")" -ge 2
 
