@@ -2112,8 +2112,14 @@ export async function createSmokeBuilders(
 				seed.appName,
 				buildMixedColumnBlueprint,
 			);
-			for (const patient of seed.patients)
-				await caseStore.insert({
+			const otherCases = await withProjectContext(
+				seedProjectId,
+				SEED.userId,
+				SEED.viewerUserId,
+			);
+			for (const patient of seed.patients) {
+				const store = "anotherWorker" in patient ? otherCases : caseStore;
+				await store.insert({
 					appId,
 					row: {
 						case_type: seed.caseType,
@@ -2122,6 +2128,7 @@ export async function createSmokeBuilders(
 						properties: { booking: patient.booking },
 					},
 				});
+			}
 			return { appId };
 		},
 		"sort-by": async () => {

@@ -1247,13 +1247,13 @@ export function CaseListScreen({
 		if (moduleUuid !== undefined)
 			setPreviewSearchState(moduleUuid, manualSearch());
 	}, [searchRun, moduleUuid, setPreviewSearchState]);
-	/* A retained flipbook submission belongs to the Search action. If a live
-	 * session/config edit makes that action irrelevant, show the ordinary case
-	 * list instead of silently keeping an inaccessible remote-search query. The
-	 * retained draft/submission resumes if the action becomes relevant again. */
-	const activeSearchInputValues = searchActionIsRelevant
-		? searchRun.submitted
-		: undefined;
+	/* The answers can be empty both before Search and after a blank Search.
+	 * Only a submission switches the worker's list to Search results. If an
+	 * edit hides Search, its submission waits until the action returns. */
+	const activeSearchInputValues =
+		searchActionIsRelevant && searchRun.hasSubmitted
+			? searchRun.submitted
+			: undefined;
 	/* Registration can return to a list containing only the new case.
 	 * Formplayer can also return to an empty list after failing to select
 	 * a supplied case from a link, even when the Search itself found rows. */
