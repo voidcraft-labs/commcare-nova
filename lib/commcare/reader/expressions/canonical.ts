@@ -163,7 +163,7 @@ function isComparison(node: Expression): node is Comparison {
 	return COMPARISON_KINDS.has(node.kind);
 }
 
-/** `node`, an `if` that tests one subject against a literal at two or more
+/** `node`, an `if` that tests one subject against a literal or choice at two or more
  *  levels of its `else` chain (a `switch` on that subject at the end of the
  *  chain among them), as that one `switch`: a device and CSQL print each case
  *  of a `switch` as the `if` of its test, so both print the same. The one
@@ -179,7 +179,7 @@ export function switchOfIfChain(node: Expression): Expression {
 		!at.cond.heldCoreComparison
 	) {
 		const when = termOf(at.cond.right);
-		if (when?.kind !== "literal") break;
+		if (when?.kind !== "literal" && when?.kind !== "choice") break;
 		if (on === undefined) on = at.cond.left;
 		else if (!sameJson(on, at.cond.left)) break;
 		// biome-ignore lint/suspicious/noThenProperty: The persisted branch is data, not a callable thenable.
@@ -326,14 +326,14 @@ function joinedSelection(node: Expression): Selection | undefined {
 			};
 }
 
-/** `node`, an `or` of two or more equalities of one operand with a literal,
- *  as the membership of those literals. */
+/** `node`, an `or` of two or more equalities of one operand with a fixed
+ *  value, as the membership of those values. */
 function joinedMembership(node: Expression): Expression | undefined {
 	if (node.kind !== "or" || node.clauses.length < 2) return undefined;
 	const first = node.clauses[0];
 	if (first?.kind !== "eq") return undefined;
 
-	const values: Literal[] = [];
+	const values: SwitchCase["when"][] = [];
 	for (const clause of node.clauses) {
 		if (
 			clause.kind !== "eq" ||
@@ -341,9 +341,9 @@ function joinedMembership(node: Expression): Expression | undefined {
 			!sameJson(clause.left, first.left)
 		)
 			return undefined;
-		const literal = termOf(clause.right);
-		if (literal?.kind !== "literal") return undefined;
-		values.push(literal);
+		const value = termOf(clause.right);
+		if (value?.kind !== "literal" && value?.kind !== "choice") return undefined;
+		values.push(value);
 	}
 	const [head, ...rest] = values;
 	return head === undefined
@@ -2561,6 +2561,32 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 			}
 			if (node.kind === "multi-select-contains")
 				return choiceSelection(node, context);
+			if (node.kind === "in" || node.kind === "switch") {
+				const subject = node.kind === "in" ? node.left : node.on;
+				const named = (value: SwitchCase["when"]) => {
+					const result = choiceOf(
+						{ kind: "term", term: value },
+						subject,
+						context,
+					);
+					return result?.kind === "term" && result.term.kind === "choice"
+						? result.term
+						: undefined;
+				};
+				if (node.kind === "in") {
+					const values = node.values.map((value) => named(value) ?? value);
+					return values.some((value, index) => value !== node.values[index])
+						? { ...node, values: values as typeof node.values }
+						: undefined;
+				}
+				const cases = node.cases.map((entry) => {
+					const when = named(entry.when);
+					return when === undefined ? entry : { ...entry, when };
+				});
+				return cases.some((entry, index) => entry !== node.cases[index])
+					? { ...node, cases: cases as typeof node.cases }
+					: undefined;
+			}
 			const slot = context.slot;
 			if (at.root && slot.entity === "field" && slot.slot === "default_value")
 				return choiceOf(
