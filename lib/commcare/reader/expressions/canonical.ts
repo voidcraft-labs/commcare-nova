@@ -84,8 +84,7 @@ import {
 } from "./folds";
 
 /** What the emitter's print of the slot binds beside its context: the
- *  questions whose read prints as the path the emitter binds it to, whatever
- *  its spelling, where `xform/caseOps.ts` prints the slot from a Save to Case
+ *  questions with a bound path where `xform/caseOps.ts` prints the slot from a Save to Case
  *  block's node, and every question of the form in a select's choices from a
  *  table or from cases (`bindLookupFilterFieldPaths`;
  *  `readExpression.ts::slotPrintUnder`). */
@@ -452,13 +451,13 @@ function relocationSite(
 		: undefined;
 }
 
-/** Whether a read prints as the path the slot's print binds its question to,
- *  whatever its spelling: a question read with no role and no filter
- *  (`fromExpression.ts` prints such a read as its binding). */
+/** A relative read prints from its actual node even when the slot binds
+ * the same question to another path (`fromExpression.ts`). */
 function boundRead(read: FormRead, print: SlotPrint): boolean {
 	return (
 		read.kind === "field" &&
 		read.role === undefined &&
+		read.spelling !== "relative" &&
 		read.filters === undefined &&
 		print.boundFields?.has(read.uuid) === true
 	);

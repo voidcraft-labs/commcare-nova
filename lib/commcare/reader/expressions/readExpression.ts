@@ -1010,8 +1010,8 @@ function operationPlaceReads(
 }
 
 /** What the emitter's print of a slot binds beside its context: where a
- *  Save to Case block's node holds the slot, the questions its place binds,
- *  each read of which prints as that binding whatever its spelling. */
+ *  Save to Case block's node holds the slot, the questions its place binds.
+ *  A relative read keeps its own path. */
 export function slotPrint(
 	doc: BlueprintDoc,
 	ref: SlotContextRef,
@@ -1029,8 +1029,8 @@ export function slotPrintUnder(
 	naming: LookupWireNaming,
 ): SlotPrint {
 	// A select's choices from a table or from cases print every question of
-	// the form through `bindLookupFilterFieldPaths` (the slot's print above),
-	// so a read of any of them prints its binding whatever its spelling.
+	// the form through `bindLookupFilterFieldPaths` (the slot's print above)
+	// unless the read supplies its own path.
 	if (ref.entity === "field" && ref.slot === "lookup_options_source") {
 		const formUuid = slotForm(doc, ref);
 		return formUuid === undefined
