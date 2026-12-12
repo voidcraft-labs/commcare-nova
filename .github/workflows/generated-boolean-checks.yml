@@ -27,17 +27,17 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Verify signed entries and generated values
-        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'compares a signed .* Hidden Value with a generated case number|stamps a signed shared update|clears a shared calculated property'
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'compares a signed .* Hidden Value with a generated case number|stamps a signed shared update|counts a blank shared update|clears a shared calculated property'
       - name: Observe copied values and update timestamps before the fix
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=08b86f79b0fe451583c1abc5de5879731f19769d --worktree -- lib/case-store
+          git restore --source=eebbd11038e8a104a2e6602fe0ef2093312da9a5 --worktree -- lib/case-store
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'compares a signed .* Hidden Value with a generated case number|stamps a signed shared update' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -Ei ' FAIL |Error:|Tests  |expected|Received|copied|stamp|truth' "$RUNNER_TEMP/old" |cut -c1-230|head -49
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'compares a signed .* Hidden Value with a generated case number|stamps a signed shared update|counts a blank shared update' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -Ei ' FAIL |Error:|Tests  |expected|Received|copied_twice|compared_blank|22P02|Error|truth:' "$RUNNER_TEMP/old" |cut -c1-230|tail -35
           grep -q ' FAIL .*compares a signed' "$RUNNER_TEMP/old"
-          grep -q ' FAIL .*stamps a signed' "$RUNNER_TEMP/old"
+          grep -q ' FAIL .*counts a blank shared' "$RUNNER_TEMP/old"
       - if: ${{ !cancelled() }}
         run: |
           git restore --worktree -- lib/case-store

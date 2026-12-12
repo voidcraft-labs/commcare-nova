@@ -805,8 +805,14 @@ function compileEquality(
 			(ctx.reading === "casedb" &&
 				(readsRestoredCaseCount(left) || readsRestoredCaseCount(right)))
 		) {
+			// The untyped blank prints as ''. A Boolean operand therefore
+			// compares with false, even when its submitted spelling is "0".
 			const operand = (value: DomainExpression) =>
-				scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
+				value.kind === "term" &&
+				value.term.kind === "literal" &&
+				value.term.value === null
+					? ("text" as const)
+					: scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
 			const supported = (type: ReturnType<typeof operand>) =>
 				type === "int" ||
 				type === "decimal" ||

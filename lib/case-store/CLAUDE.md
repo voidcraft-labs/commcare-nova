@@ -375,7 +375,9 @@ tests each source independently of its write condition (`blankSavesNothing`).
 A link always includes the group. Otherwise the group needs at least one
 present source. Empty text, an empty multi-select and a blank trimmed name
 or external ID leave their rows out. Zero and false still count as present.
-So does `number()` of a blank Text answer, because `string(NaN)` is `NaN`.
+So do `number()` of a blank Text answer, division by a blank number and
+`0 div 0`, because `string(NaN)` is `NaN`. A later calculation counts a
+present row whose value wrapped to blank as one leaf and a missing row as zero.
 When every write condition is false, a present group still submits an empty
 update. Core's `CaseXmlParser.parse` and HQ's
 `SqlCaseUpdateStrategy._apply_case_update` advance the modification time

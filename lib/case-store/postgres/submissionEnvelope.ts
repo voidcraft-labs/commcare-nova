@@ -1407,11 +1407,10 @@ async function evaluateBatch(
 										{
 											...expressionContextFor(ctx),
 											submissionDateTimeBinding: request.dateTimeBinding,
-											// A trim guard and a shared group's relevance read
-											// the source before wrapData can blank numeric NaN.
+											// Read the source before the generated bind wraps
+											// it. A shared row also tests this value for presence.
 											deviceCaseCalculation:
-												request.generatedReading === "xpathString" ||
-												request.generatedReading === "shared"
+												request.generatedReading !== undefined
 													? true
 													: undefined,
 										},
@@ -1549,8 +1548,12 @@ async function evaluateBatch(
 			if (reading === "xpathString" && typeof result === "number")
 				result = xpathToString(result);
 			else if (isGeneratedScalar(result)) {
-				if (reading === "shared")
-					result = result.xpathString === "NaN" ? Number.NaN : result.submitted;
+				if (
+					(reading === "shared" || reading === "binding") &&
+					result.xpathString === "NaN"
+				)
+					result = Number.NaN;
+				else if (reading === "shared") result = result.submitted;
 				else if (reading !== "binding") result = result[reading ?? "submitted"];
 			}
 			results[start + offset] = result;
@@ -2970,6 +2973,7 @@ interface GeneratedCaseLeaf {
 	readonly guards: readonly EvalRequest[];
 	readonly value: EvalRequest;
 	readonly trimmed: boolean;
+	readonly sharedProperty?: string;
 	/** A typed case selector holds an empty value when no restored row matches. */
 	readonly linkTargetType?: string;
 	readonly changed?: {
@@ -3431,6 +3435,18 @@ function generatedFormNodeBindings(
 					(typeof task.changed.target === "string"
 						? task.changed.target
 						: evaluatedText(valuesRead[valueIndex++]));
+				if (
+					task.sharedProperty !== undefined &&
+					!sharedSourcePresent(
+						instances[task.value.instance].envelope,
+						task.sharedProperty,
+						task.value,
+						raw,
+					)
+				) {
+					done.set(key, null);
+					continue;
+				}
 				if (task.changed && target !== undefined) {
 					const { via } = task.changed;
 					const reached =
@@ -3665,6 +3681,8 @@ function generatedCaseLeaf(
 	const source = caseWriteValueField(expression);
 	return {
 		linkTargetType,
+		...(update &&
+			producer.envelope.blankSavesNothing && { sharedProperty: facet.name }),
 		...(changedProperty !== undefined && {
 			changed: {
 				property: changedProperty,
@@ -4503,9 +4521,13 @@ async function resolveOperationProgram(
 			// group and its row use the former for presence.
 			const present =
 				!step.blankSavesNothing ||
-				valueRequests[slotIndex].numberCalculation !== undefined ||
 				(write !== undefined &&
-					sharedAnswerPresent(step, write.property, write.value, value));
+					sharedSourcePresent(
+						step,
+						write.property,
+						valueRequests[slotIndex],
+						value,
+					));
 			bag.writes.set(slot.kind.write, {
 				value: step.blankSavesNothing && Number.isNaN(value) ? "" : value,
 				present,
@@ -7753,6 +7775,20 @@ export async function applyLinkEffect(
 // ---------------------------------------------------------------
 
 /** The shared group's and row's presence test uses its emitted source. */
+function sharedSourcePresent(
+	envelope: ProgramStep,
+	property: string,
+	request: EvalRequest,
+	value: unknown,
+): boolean {
+	// An answer calculation can already be wrapped as blank here. The
+	// source of a numeric calculation, even NaN, always has a string.
+	return (
+		request.numberCalculation !== undefined ||
+		sharedAnswerPresent(envelope, property, request.expression, value)
+	);
+}
+
 function sharedAnswerPresent(
 	envelope: ProgramStep,
 	property: string,
