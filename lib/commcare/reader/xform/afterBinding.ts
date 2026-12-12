@@ -1194,9 +1194,9 @@ function emittedHiddenBind(
 	);
 }
 
-/** A calculated clock may read another Hidden Value which has no write
- * of its own. Its bind then depends only on its calculation, so it can
- * settle as soon as expressions are bound, before judging any writer. */
+/** An intermediate clock can also supply a name or an owner. These
+ * facets have fixed storage. Only a property writer can depend on a
+ * catalog type that case management still has to settle. */
 export function settleIntermediateClocks(ctx: ReadContext): void {
 	const doc = ctx.doc;
 	if (doc === undefined) return;
@@ -1232,7 +1232,16 @@ function settleHiddenAnswerTypes(
 			if (stored?.kind !== "hidden" || stored.answerType !== undefined)
 				continue;
 			const writes = fieldCaseWriteViews(doc, field.uuid);
-			if (stage === "intermediate-clocks" && writes.length !== 0) continue;
+			if (
+				stage === "intermediate-clocks" &&
+				writes.some(
+					(write) =>
+						write.slot === "write" &&
+						!write.fromLinkedRecord &&
+						!write.savedMetadata,
+				)
+			)
+				continue;
 			if (hiddenAnswerTypeOf(emittedHiddenBind(doc, stored, writes)) !== source)
 				chosen.set(field.uuid, source);
 		}

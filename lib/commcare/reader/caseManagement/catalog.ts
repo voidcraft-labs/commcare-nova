@@ -23,6 +23,7 @@ import {
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
+import { entryOperationCaseType } from "@/lib/domain/advancedEntryDatums";
 import { caseChoiceRelations } from "@/lib/domain/appCaseRelations";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { casePropertyShowsOptionLabels } from "@/lib/domain/caseListOrder";
@@ -96,6 +97,7 @@ import {
 	comparedTypes,
 } from "../expressions/comparedTypes";
 import { appPlace } from "../place";
+import { provisionalDocument } from "../provisional";
 import type { ReaderKnownCaseTypes } from "../types";
 import type { DraftField } from "../xform";
 import { advancedCaseReading } from "./advancedActions";
@@ -421,6 +423,74 @@ interface CatalogWrite {
 	readonly severalTypes?: readonly string[];
 }
 
+/** A shadow replaces the selection for a parent tag, retaining that
+ * load's case_properties (HQ ShadowForm._merge_actions). Resolve the
+ * inherited operations by the same entry identities as writer inference.
+ * Group by the physical form and operation so reading another entry
+ * neither duplicates the operation nor changes its original destination. */
+function replacementTypes(doc: BlueprintDoc) {
+	const result = new Map<Uuid, Map<Uuid, Set<string>>>();
+	for (const entry of Object.values(doc.forms)) {
+		if (!entry.shadowOf) continue;
+		const parent = doc.forms[entry.shadowOf.form];
+		if (!parent || parent.shadowOf) continue;
+		for (const op of parent.caseOperations ?? []) {
+			chargeWork("visit", 1);
+			if (op.action === "create" || op.action === "close" || !op.writes?.length)
+				continue;
+			const target = entryOperationCaseType(doc, entry.uuid, op);
+			if (
+				target === undefined ||
+				NOT_CATALOGUED.has(target) ||
+				target === entryOperationCaseType(doc, parent.uuid, op)
+			)
+				continue;
+			const byOperation =
+				result.get(parent.uuid) ?? new Map<Uuid, Set<string>>();
+			const types = byOperation.get(op.uuid) ?? new Set<string>();
+			types.add(target);
+			byOperation.set(op.uuid, types);
+			result.set(parent.uuid, byOperation);
+		}
+	}
+	return result;
+}
+
+/** All entries share the physical question and operation, including
+ * any day projection. Writes through a link already name the reached
+ * type and do not write directly to the replaced selection. */
+function noteEntryWrite(
+	writes: CatalogWrite[],
+	write: CatalogWrite,
+	replacements: ReadonlySet<string> | undefined,
+): void {
+	writes.push(write);
+	if (write.linked || !replacements) return;
+	for (const caseType of replacements) {
+		chargeWork("visit", 1);
+		writes.push({ ...write, caseType });
+	}
+}
+
+/** Each entry has its own starting type. Only alternatives within that
+ * entry's block count as types a single change can reach. */
+function* entryBlocks(
+	form: DraftForm,
+	menuType: string | undefined,
+	replacements: ReadonlyMap<Uuid, ReadonlySet<string>> | undefined,
+) {
+	for (const block of saveToCaseReading(form)?.proposals ?? []) {
+		yield {
+			block,
+			caseType: block.action === "own" ? menuType : block.caseType,
+		};
+		for (const caseType of replacements?.get(block.uuid) ?? []) {
+			chargeWork("visit", 1);
+			yield { block: { ...block, directTargetTypes: [caseType] }, caseType };
+		}
+	}
+}
+
 /** The writers of `write`'s property, preloads left out. */
 function writersOf(
 	writes: readonly CatalogWrite[],
@@ -475,9 +545,14 @@ function retainMixedDays(
 	writes: readonly CatalogWrite[],
 ): ReadonlySet<CatalogWrite> {
 	const converted = new Set<CatalogWrite>();
+	const projected = new Set<CalendarDayWriter>();
 	for (const write of writes) {
 		const day = write.retainedDay;
 		if (day === undefined) continue;
+		if (projected.has(day)) {
+			converted.add(write);
+			continue;
+		}
 		const others = writersOf(writes, write);
 		if (others.every((other) => other.day === true)) continue;
 		const operation = day.form.form.caseOperations?.find(
@@ -500,6 +575,7 @@ function retainMixedDays(
 		ctx.writeDraft(() => {
 			row.value = dateCoerce(term(formField(day.field)));
 		});
+		projected.add(day);
 		converted.add(write);
 	}
 	return converted;
@@ -986,7 +1062,12 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 	// catalog gives them.
 	const told = ctx.input.held?.caseTypes;
 	const isTold = (type: string) => told?.hasType?.(type) === true;
-	const first = collectCatalogFacts(app, isTold);
+	const replacements = app.modules.some((module) =>
+		module.forms.some((form) => form.form.shadowOf !== undefined),
+	)
+		? replacementTypes(provisionalDocument(ctx))
+		: undefined;
+	const first = collectCatalogFacts(app, isTold, replacements);
 	const held = new Set([
 		...first.caseTypes.map(({ name }) => name),
 		...first.links.map(({ parent }) => parent),
@@ -994,7 +1075,11 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 	const { caseTypes, links, writes, linkedWrites } = [
 		...first.unheldNamed,
 	].some((type) => held.has(type))
-		? collectCatalogFacts(app, (type) => isTold(type) || held.has(type))
+		? collectCatalogFacts(
+				app,
+				(type) => isTold(type) || held.has(type),
+				replacements,
+			)
 		: first;
 	finishCaseCatalog(ctx, app, caseTypes, links, writes, linkedWrites);
 }
@@ -1006,6 +1091,7 @@ export function readCaseCatalog(ctx: ReadContext, app: DraftApp): void {
 function collectCatalogFacts(
 	app: DraftApp,
 	heldNamed: (type: string) => boolean,
+	replacements: ReturnType<typeof replacementTypes> | undefined,
 ): {
 	readonly caseTypes: Catalog;
 	readonly links: ReadLink[];
@@ -1028,6 +1114,7 @@ function collectCatalogFacts(
 	for (const module of app.modules) {
 		const menuType = module.module.caseType;
 		for (const form of module.forms) {
+			const inherited = replacements?.get(form.uuid);
 			for (const op of basicCaseReading(form)?.operations ?? []) {
 				const caseType = op.action === "own" ? menuType : op.caseType;
 				if (caseType === undefined) continue;
@@ -1076,34 +1163,43 @@ function collectCatalogFacts(
 				const caseType = op.action === "own" ? menuType : op.caseType;
 				if (caseType === undefined) continue;
 				noteType(caseTypes, caseType);
+				const additional = inherited?.get(op.uuid);
+				for (const type of additional ?? []) noteType(caseTypes, type);
 				for (const write of op.writes) {
 					if (write.fromLinkedRecord) continue;
 					const reached = write.via?.at(-1)?.throughCaseType;
 					const collection = reached === undefined ? writes : linkedWrites;
-					collection.push({
-						caseType: reached ?? caseType,
-						property: write.property,
-						field: write.value.field,
-						...(!write.value.untypedAnswer &&
-							boundDateTime(form, write.value.field) && { dateTime: true }),
-						...(write.value.day === true && { day: true }),
-						...(write.value.day === true &&
-							(write.via !== undefined ||
-								write.value.field.kind === "hidden" ||
-								op.target?.kind === "worker-record") && { explicitDay: true }),
-						...(write.value.day === true &&
-							write.value.field.uuid !== undefined && {
-								retainedDay: {
-									form,
-									operation: op.uuid,
-									field: write.value.field.uuid,
-									path:
-										write.via?.map(({ identifier }) => identifier).join("/") ??
-										"",
-								},
-							}),
-						...(reached !== undefined && { linked: true }),
-					});
+					noteEntryWrite(
+						collection,
+						{
+							caseType: reached ?? caseType,
+							property: write.property,
+							field: write.value.field,
+							...(!write.value.untypedAnswer &&
+								boundDateTime(form, write.value.field) && { dateTime: true }),
+							...(write.value.day === true && { day: true }),
+							...(write.value.day === true &&
+								(write.via !== undefined ||
+									write.value.field.kind === "hidden" ||
+									op.target?.kind === "worker-record") && {
+									explicitDay: true,
+								}),
+							...(write.value.day === true &&
+								write.value.field.uuid !== undefined && {
+									retainedDay: {
+										form,
+										operation: op.uuid,
+										field: write.value.field.uuid,
+										path:
+											write.via
+												?.map(({ identifier }) => identifier)
+												.join("/") ?? "",
+									},
+								}),
+							...(reached !== undefined && { linked: true }),
+						},
+						additional,
+					);
 				}
 				for (const link of op.links) {
 					const relationships =
@@ -1119,8 +1215,11 @@ function collectCatalogFacts(
 						});
 				}
 			}
-			for (const block of saveToCaseReading(form)?.proposals ?? []) {
-				const caseType = block.action === "own" ? menuType : block.caseType;
+			for (const { block, caseType } of entryBlocks(
+				form,
+				menuType,
+				inherited,
+			)) {
 				noteType(caseTypes, caseType);
 				noteType(caseTypes, block.fixedRetypeGuardType);
 				for (const type of Object.values(block.fixedGuardTypes ?? {}))
@@ -1736,6 +1835,7 @@ function recordComparedTypes(
 export function catalogAsRead(
 	doc: BlueprintDoc,
 ): NonNullable<BlueprintDoc["caseTypes"]> {
+	const replacements = replacementTypes(doc);
 	const caseTypes: Catalog = [];
 	const links: ReadLink[] = [];
 	const writes: {
@@ -1782,11 +1882,19 @@ export function catalogAsRead(
 				const calculatesType =
 					(op.action === "create" && op.typeExpression !== undefined) ||
 					op.retypeExpression !== undefined;
+				const additional = replacements.get(formUuid)?.get(op.uuid);
+				const original = directTargetTypes.get(op.uuid) ?? caseType;
+				const starting =
+					additional === undefined
+						? original
+						: new Set([
+								...(typeof original === "string"
+									? [original]
+									: (original ?? [])),
+								...additional,
+							]);
 				const destinations = [
-					...(possibleCaseOperationWriteTypes(
-						op,
-						directTargetTypes.get(op.uuid) ?? caseType,
-					) ?? []),
+					...(possibleCaseOperationWriteTypes(op, starting) ?? []),
 				].filter(
 					(type) =>
 						!calculatesType || doc.caseTypes?.some(({ name }) => name === type),
