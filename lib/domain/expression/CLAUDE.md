@@ -349,7 +349,9 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   read gets text. The same applies to formatted date and time answers,
   including those saved through a parent link. A timestamp formatter
   leaves a copied value of unknown type alone. A raw name, owner or
-  linked case ID also keeps its original class. Each source uses one
+  linked case ID also keeps its original class. Case Management reads
+  the answer directly for an owner, including a parent's owner. The
+  ordinary Save to Case owner calculation gives text. Each source uses one
   context so a cycle reaches the checker's existing recursion guard.
   A record Boolean
   literal prints as quoted text, while a Boolean calculation does not.

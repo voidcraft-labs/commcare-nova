@@ -7866,6 +7866,91 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});
 
+	it("keeps the signed parent owner answer intact for a later case update", async () => {
+		const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+		const patient = doc.caseTypes?.[0];
+		if (!patient) throw new Error("Expected the patient case type");
+		patient.parent_type = "patient";
+		const text = (value: string) => term(literal(value));
+		addFixtureField(doc, formUuid, {
+			uuid: U("next_owner"),
+			id: "next_owner",
+			kind: "hidden",
+			calculate: concat(text("  "), term(formField(uuids.note)), text("  ")),
+		});
+		const owner = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: OWN,
+				via: ["parent"],
+				facet: { role: "property", name: "owner_id" },
+			},
+			spelling: "absolute",
+		});
+		doc.forms[formUuid].caseOperations = [
+			own({
+				writes: [
+					{
+						property: "owner_id",
+						via: [{ identifier: "parent" }],
+						value: read("next_owner"),
+					},
+				],
+			}),
+			{
+				uuid: OP_ROOT,
+				id: "read_owner",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "op_status",
+						value: ifExpr(
+							eq(owner, literal("  worker-2  ")),
+							text("original"),
+							ifExpr(
+								eq(owner, literal("worker-2")),
+								text("trimmed"),
+								text("other"),
+							),
+						),
+					},
+					{
+						property: "visit_note",
+						value: concat(text("["), owner, text("]")),
+					},
+				],
+			},
+		];
+		assertAdmittedPreviewDoc(doc);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		await seedSecondSessionCase(store);
+		await store.update({
+			appId: APP_ID,
+			caseId: SESSION_CASE,
+			patch: { parent_case_id: SECOND_SESSION_CASE },
+			parentRelationship: "child",
+		});
+		const { engine, opening } = await openSignedPatientForm(
+			store,
+			doc,
+			formUuid,
+		);
+		expect(engine.setValue("/data/note", "worker-2")).toBe(true);
+		expect(engine.validateAll()).toBe(true);
+		await submit(doc, engine, store, undefined, undefined, opening);
+		expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+			op_status: "original",
+			visit_note: "[  worker-2  ]",
+		});
+		expect((await loadCase(store, SECOND_SESSION_CASE))?.owner_id).toBe(
+			"worker-2",
+		);
+	});
+
 	// The own change's write through the selected case's `parent` link is a
 	// block of its own under `/data/parents`, which HQ's build appends after
 	// the authored content (`app_manager/xform.py::XForm._add_case_updates`).

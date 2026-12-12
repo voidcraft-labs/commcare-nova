@@ -202,6 +202,9 @@ equals true but differs from 1. Ordering reads true as 1. A number held as
 `1.0E-4` equals `0.0001`. The string with that spelling fails Core’s text
 conversion to a number. A blank numeric question matches a blank switch
 case. A numeric NaN in a calculation matches neither blank nor itself.
+When a form updates a parent, a later calculation sees the trimmed case
+name and the original answer for the owner. A managed owner update
+reads the question directly. Storage normalization happens afterward.
 
 A read standing where a condition belongs is Core's `toBoolean` of the value it
 unpacks to (`compilePredicate.ts::compileBareRead`): a form answer's truth is

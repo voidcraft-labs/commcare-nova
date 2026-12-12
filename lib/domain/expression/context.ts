@@ -1,6 +1,16 @@
-import { formCaseSelections } from "../advancedEntryDatums";
+import {
+	advancedEntryActions,
+	advancedLoadOf,
+	formCaseSelections,
+	loadClause,
+	menuEntriesAreAdvanced,
+} from "../advancedEntryDatums";
 import { ancestorWalk } from "../advancedModule";
-import { registrationMintsOwnCaseId } from "../basicCaseSlots";
+import {
+	basicCaseSlots,
+	caseSlotFacts,
+	registrationMintsOwnCaseId,
+} from "../basicCaseSlots";
 import type { BlueprintDoc, CaseType } from "../blueprint";
 import { caseListLookupCountSource } from "../caseListLookupCount";
 import type { CasePropertyDataType } from "../casePropertyTypes";
@@ -38,6 +48,7 @@ import { fieldValueType, writesMoment } from "../fieldValueType";
 import { resolveFormLinkTarget } from "../formLinkTargets";
 import {
 	CASE_LOADING_FORM_TYPES,
+	type CaseOperation,
 	caseOperationRunsPerSelectedCase,
 	caseWriteKeyOf,
 	operationCaseType,
@@ -853,6 +864,33 @@ function readableCaseTypesOf(
 	byKey.set(key, result);
 	return result;
 }
+/** Case Management names the answer itself for an owner update. In a
+ * Save to Case block the ordinary owner calculation converts it to text.
+ * Before first publish, use the same action eligibility as the planner. */
+function managedOwnerUpdate(
+	doc: BlueprintDoc,
+	form: FormStructure,
+	operation: CaseOperation,
+): boolean {
+	if (!operation.owner) return false;
+	if (operation.placement) return operation.placement.kind !== "save-to-case";
+	const id = form.formUuid;
+	if (menuEntriesAreAdvanced(doc, form.moduleUuid)) {
+		const facts = caseSlotFacts(doc, id);
+		const load = advancedLoadOf(facts, operation);
+		return load
+			? loadClause(facts, operation, load) === undefined
+			: advancedEntryActions(doc, id).opens.some(
+					(open) => open.operationUuid === operation.uuid,
+				);
+	}
+	if (operation.action === "own") return basicCaseSlots(doc, id).ownBasic;
+	return (
+		operation.action === "create" &&
+		basicCaseSlots(doc, id).creates.get(operation.uuid)?.kind === "basic"
+	);
+}
+
 /** A case node can be read by a later calculation in the same form.
  * Follow the original expression only where the writer leaves its
  * result on that node. A text guard or timestamp formatter takes over
@@ -943,7 +981,8 @@ function caseCalculationSlot(
 				return { slot: { ...base, slot: "case_operation_later_owner" } };
 			if (
 				placement?.nativeOwnerUpdate?.raw ||
-				(shared && caseWriteValueField(source.owner) === undefined)
+				shared ||
+				managedOwnerUpdate(doc, form, source)
 			)
 				return { slot: { ...base, slot: "case_operation_owner" } };
 		}
@@ -963,7 +1002,12 @@ function caseCalculationSlot(
 		(shared ? answer?.link === false : write.nativeScalar !== "raw")
 	)
 		return;
-	if (isFacetWriteThroughIndex(write) && write.nativeScalar !== "raw") return;
+	if (
+		isFacetWriteThroughIndex(write) &&
+		write.property === "case_name" &&
+		write.nativeScalar !== "raw"
+	)
+		return;
 	const slot: FormExpressionSlotRef = {
 		entity: "form",
 		uuid,
