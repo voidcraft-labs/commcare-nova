@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { testUuid } from "../../../__tests__/helpers/uuid";
 import type {} from "../../lib/choice-answer-client";
 import { componentPeer } from "../../lib/componentPeer";
 import { expect, test } from "../../lib/fixtures";
@@ -22,6 +23,66 @@ async function choicePeer() {
 		Object.fromEntries(BOUNDARY_MODULES.map((name) => [name, boundary])),
 	);
 }
+
+test("Web Apps keeps an ambiguous starting case visible until the worker clears it", async ({
+	page,
+}) => {
+	const peer = await choicePeer();
+	try {
+		const submissions: unknown[] = [];
+		await page.route(`${peer.origin}/submission`, async (route) => {
+			submissions.push(route.request().postDataJSON()[0]);
+			await route.fulfill({
+				json: { kind: "error", message: "Transport unavailable. Try again." },
+			});
+		});
+		await page.goto(`${peer.origin}/?position`);
+		const zoe = page.getByRole("radio", { name: "Zoe", exact: true });
+		const submit = page.getByRole("button", { name: "Submit", exact: true });
+		const clear = page.getByRole("button", { name: "Clear selection" });
+		const warning = page.getByText(
+			"The selected cases could not be confirmed.",
+		);
+		await expect(page.getByRole("radio")).toHaveCount(1);
+		await expect(zoe).toBeChecked();
+		await expect(clear).toHaveCount(0);
+
+		await submit.click();
+		await expect(warning).toBeVisible();
+		await expect(zoe).toBeChecked();
+		expect(submissions).toHaveLength(0);
+
+		await clear.click();
+		await expect(zoe).not.toBeChecked();
+		await expect(warning).toHaveCount(0);
+		await expect(clear).toHaveCount(0);
+		await submit.click();
+		await expect(page.getByRole("alert")).toHaveText(
+			"Transport unavailable. Try again.",
+		);
+		expect(submissions).toMatchObject([
+			{
+				kind: "followup",
+				caseIds: ["old-record"],
+				operationAnswers: {
+					root: expect.arrayContaining([
+						expect.objectContaining({
+							fieldUuid: testUuid("choice-check-field"),
+							value: "",
+						}),
+					]),
+				},
+			},
+		]);
+	} finally {
+		try {
+			if (!page.isClosed())
+				await page.evaluate(() => window.choiceCheckAudit?.dispose());
+		} finally {
+			await peer.close();
+		}
+	}
+});
 
 test("stale choice diagnostic and repair routes on web", async ({ page }) => {
 	const peer = await choicePeer();

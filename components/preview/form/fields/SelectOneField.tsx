@@ -12,6 +12,7 @@ import {
 	webChoiceWidgetUsesLabels,
 } from "@/lib/domain/questionDisplay";
 import { PREVIEW_LABEL_RENDERING, PreviewMarkdown } from "@/lib/markdown";
+import { usesWebCaseChoices } from "@/lib/preview/choiceWidgetAnswer";
 import type { FieldState } from "@/lib/preview/engine/types";
 import { workerChoiceProse } from "@/lib/preview/workerProse";
 import {
@@ -20,11 +21,10 @@ import {
 	usePreviewPlatformRules,
 } from "@/lib/session/hooks";
 import { AndroidChoiceGrid } from "./AndroidChoiceGrid";
-import { ChoicePresentation } from "./ChoicePresentation";
+import { ChoicePresentation, ChoiceValidation } from "./ChoicePresentation";
 import { focusChosenChoice, retainChoiceFocus } from "./choiceLabelActivation";
 import { LookupChoicesEmpty, LookupChoicesLoading } from "./LookupChoiceStates";
 import { useChoiceWidgetValues } from "./useChoiceWidgetValues";
-import { ValidationError } from "./ValidationError";
 
 interface SelectOneFieldProps {
 	/** A single-select field; `options` is required on this kind. */
@@ -32,7 +32,7 @@ interface SelectOneFieldProps {
 	state: FieldState;
 	/** Visible question label rendered by InteractiveFormRenderer. */
 	labelledBy?: string;
-	onChange: (value: string) => Promise<boolean>;
+	onChange: (value: string, positions?: readonly number[]) => Promise<boolean>;
 	onBlur: () => void;
 }
 
@@ -95,6 +95,9 @@ export function SelectOneField({
 		!isEditMode &&
 			rules.choiceWidgetsCanBindByLabel &&
 			webChoiceWidgetUsesLabels(field),
+		!isEditMode &&
+			platform === "web-apps" &&
+			usesWebCaseChoices(field.optionsSource),
 	);
 	const hint = field.extended_hint ?? field.hint;
 	const showError = state.touched && !state.valid;
@@ -113,6 +116,15 @@ export function SelectOneField({
 		return <LookupChoicesLoading />;
 	}
 	const layout = choiceLayoutForPlatform(field, platform);
+	const validation = (
+		<ChoiceValidation
+			state={state}
+			labelledBy={labelledBy}
+			onClear={
+				isEditMode || layout?.kind === "headings" ? undefined : () => change("")
+			}
+		/>
+	);
 
 	if (layout?.kind === "grid")
 		return (
@@ -129,9 +141,7 @@ export function SelectOneField({
 					onBlur={onBlur}
 				/>
 				{dynamicChoices && options.length === 0 && <LookupChoicesEmpty />}
-				{showError && state.errorMessage && (
-					<ValidationError message={state.errorMessage} />
-				)}
+				{validation}
 			</div>
 		);
 	const row = layout?.kind === "row-without-label" || layout?.kind === "row";
@@ -160,9 +170,7 @@ export function SelectOneField({
 					onBlur={onBlur}
 					onChange={change}
 				/>
-				{showError && state.errorMessage && (
-					<ValidationError message={state.errorMessage} />
-				)}
+				{validation}
 			</div>
 		);
 	}
@@ -249,9 +257,7 @@ export function SelectOneField({
 					);
 				})}
 			</div>
-			{showError && state.errorMessage && (
-				<ValidationError message={state.errorMessage} />
-			)}
+			{validation}
 		</fieldset>
 	);
 }

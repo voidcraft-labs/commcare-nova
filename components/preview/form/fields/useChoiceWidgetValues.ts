@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import type { Platform } from "@/lib/domain/platforms";
 import {
+	caseChoicePositions,
 	choiceWidgetAnswer,
 	toggleChoiceWidgetLabel,
 } from "@/lib/preview/choiceWidgetAnswer";
@@ -19,8 +20,9 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 	saved: string,
 	multiple: boolean,
 	platform: Platform,
-	onChange: (value: string) => Promise<boolean>,
+	onChange: (value: string, positions?: readonly number[]) => Promise<boolean>,
 	byLabel: boolean,
+	casePositions: boolean,
 ) {
 	const { retainCheckedChoiceRows } = previewPlatformRules(platform);
 	const update = useRef(0);
@@ -92,6 +94,17 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 	const value = restored.length
 		? restored.map((row) => row.value).join(" ")
 		: saved;
+	const send = (chosen: readonly LookupChoice[]) => {
+		const text = choiceWidgetAnswer(rows, chosen, byLabel);
+		const positions =
+			casePositions && values.size !== rows.length
+				? caseChoicePositions(rows, chosen, byLabel)
+				: undefined;
+		return {
+			text,
+			applied: positions ? onChange(text, positions) : onChange(text),
+		};
+	};
 	const change = async (widgetValue: string) => {
 		const revision = ++update.current;
 		const tokens = new Set(
@@ -108,8 +121,8 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 			keys.add(option.key);
 			chosen.push(rows[i]);
 		}
-		const text = choiceWidgetAnswer(rows, chosen, byLabel);
-		const accepted = await onChange(text);
+		const { text, applied } = send(chosen);
+		const accepted = await applied;
 		if (accepted && retainCheckedChoiceRows && update.current === revision)
 			setAndroid({ rows, keys, saved: text });
 		return accepted;
@@ -117,6 +130,6 @@ export function useChoiceWidgetValues<T extends LookupChoice>(
 	const toggleLabel =
 		chosenLabels === undefined
 			? undefined
-			: (row: T) => onChange(toggleChoiceWidgetLabel(rows, answers, row));
+			: (row: T) => send(toggleChoiceWidgetLabel(rows, answers, row)).applied;
 	return { options, value, change, toggleLabel };
 }

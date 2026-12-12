@@ -3131,7 +3131,12 @@ it("skips an irrelevant Web Apps label until the question appears", async () => 
 	const visit = flagVisit([
 		// Its own check puts show in the dependency graph before caption.
 		// The independent total still appears after caption in the form.
-		{ kind: "text", id: "show", required: true },
+		{
+			kind: "text",
+			id: "show",
+			validate: ". != 'never'",
+			validate_msg: "Choose another value",
+		},
 		{
 			kind: "text",
 			id: "caption",
@@ -3337,7 +3342,11 @@ it("keeps a Web Apps refusal when its warning reads the missing flag", async () 
 const webPatient = testUuid("web-patient-position");
 const webPatientPath = "/data/patient";
 
-function webPatientVisit(kind: "single_select" | "multi_select") {
+function webPatientVisit(
+	kind: "single_select" | "multi_select",
+	preselected = false,
+	code: "case_id" | "service_code" = "case_id",
+) {
 	const filter = testUuid("web-patient-filter");
 	return flagVisit([
 		{ kind: "text", id: "filter", uuid: filter },
@@ -3356,10 +3365,12 @@ function webPatientVisit(kind: "single_select" | "multi_select") {
 			kind,
 			id: "patient",
 			label: "Patient",
-			...(kind === "single_select" && {
-				validate: ". = 'patient-2'",
-				validate_msg: "Check the patient",
-			}),
+			...(preselected && { default_value: "'patient-2'" }),
+			...(kind === "single_select" &&
+				code === "case_id" && {
+					validate: ". = 'patient-2'",
+					validate_msg: "Check the patient",
+				}),
 			optionsSource: {
 				kind: "query",
 				rows: {
@@ -3373,7 +3384,10 @@ function webPatientVisit(kind: "single_select" | "multi_select") {
 						),
 					],
 				},
-				rowValue: term({ kind: "prop", property: "case_id" }),
+				rowValue:
+					code === "case_id"
+						? term({ kind: "prop", property: code })
+						: term({ kind: "restored-property", name: code }),
 				rowLabel: term({ kind: "prop", property: "case_name" }),
 				rowSort: term({ kind: "prop", property: "case_name" }),
 			},
@@ -3381,6 +3395,61 @@ function webPatientVisit(kind: "single_select" | "multi_select") {
 		scoreField,
 	]);
 }
+
+it.each(["single_select", "multi_select"] as const)(
+	"checks a preselected Web Apps %s position on Submit without an edit",
+	async (kind) => {
+		const visit = webPatientVisit(kind, true);
+		const device = webAppsDevice();
+		const cases = restoreOpeningCases(twoPatients.cases);
+		const input = buildEngineInput(visit, form, null);
+		if (!input) throw new Error("The visit is missing.");
+		const engine = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			identity,
+			null,
+			cases,
+			{
+				device,
+				sessionData: twoPatients.sessionData,
+			},
+		);
+		expect(engine.getState(webPatientPath).value).toBe("patient-2");
+		expect(engine.getState(webPatientPath).edited).toBeFalsy();
+		engine.prepareSubmit();
+		expect(engine.validateAll()).toBe(false);
+		expect(engine.getState(webPatientPath)).toMatchObject({
+			webChoiceRefused: true,
+			value: "patient-2",
+		});
+		engine.setValue(webPatientPath, "");
+		engine.prepareSubmit();
+		expect(engine.validateAll()).toBe(true);
+		const result = await evaluateForm(
+			visit,
+			{
+				formUuid: form,
+				caseIds: ["patient-1"],
+				answers: [],
+			},
+			{
+				identity,
+				device,
+				cases: restoreOpeningCases(twoPatients.cases),
+				lookup: {
+					projectRevision: "0",
+					definitions: [],
+					rowsByTable: new Map(),
+				},
+				captureEntry: true,
+				submitEntry: true,
+			},
+		);
+		expect(result.valid).toBe(false);
+	},
+);
 
 it("refuses a Web Apps position that would change Bea to Ada until the worker chooses again", async () => {
 	const visit = webPatientVisit("single_select");
@@ -3538,4 +3607,175 @@ it("keeps an unconfirmed Web Apps selection through automatic removal until an e
 	expect(unchanged.fields.find(({ path }) => path === "patient")?.value).toBe(
 		"patient-1",
 	);
+});
+
+// The caption reads Bea's flag. Ada and Cora both offer A on the screen,
+// but a fresh request sees Ada A, Bea B, Cora A before reading the caption.
+const sharedCodes: FormOpeningProjection = {
+	...twoPatients,
+	primaryCaseIds: ["patient-2"],
+	sessionData: { case_id: "patient-2" },
+	cases: {
+		...twoPatients.cases,
+		rows: [
+			{ ...twoPatients.cases.rows[0], properties: { service_code: "A" } },
+			{ ...twoPatients.cases.rows[1], properties: { service_code: "B" } },
+			{
+				...twoPatients.cases.rows[0],
+				case_id: "patient-3",
+				case_name: "Cora",
+				properties: { service_code: "A" },
+			},
+		],
+	},
+};
+
+it.each([
+	["single_select", "A", [1]],
+	["multi_select", "A A", [0, 1]],
+] as const)(
+	"uses the first displayed match for each held Web Apps %s code and checks a clicked duplicate separately",
+	async (kind, value, positions) => {
+		const visit = webPatientVisit(kind, false, "service_code");
+		expect(runValidation(visit, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const device = webAppsDevice();
+		const input = buildEngineInput(visit, form, null);
+		if (!input) throw new Error("The visit is missing.");
+		const cases = restoreOpeningCases(sharedCodes.cases);
+		const engine = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			identity,
+			null,
+			cases,
+			{ device, sessionData: sharedCodes.sessionData },
+		);
+		engine.setValue(webPatientPath, value);
+		expect(engine.getState(webPatientPath)).toMatchObject({
+			value,
+			valid: true,
+		});
+		engine.prepareSubmit();
+		expect(engine.validateAll()).toBe(true);
+		engine.setValue(webPatientPath, value, { choicePositions: positions });
+		expect(engine.getState(webPatientPath)).toMatchObject({
+			value,
+			valid: false,
+			webChoiceRefused: true,
+		});
+		engine.prepareSubmit();
+		expect(engine.validateAll()).toBe(false);
+
+		// Once all three are displayed, Cora at index 2 is safe. A receipt
+		// must still carry one matching position per code, in answer order.
+		engine.setValue("/data/filter", "both");
+		const corrected = kind === "single_select" ? "A" : "B A";
+		expect(
+			engine.setValue(webPatientPath, corrected, {
+				choicePositions: kind === "single_select" ? [1] : [2, 1],
+			}),
+		).toBe(false);
+		expect(
+			engine.setValue(webPatientPath, corrected, {
+				choicePositions: kind === "single_select" ? [2] : [1, 2],
+			}),
+		).toBe(true);
+		expect(engine.getState(webPatientPath)).toMatchObject({
+			value: corrected,
+			valid: true,
+		});
+		const result = await evaluateForm(
+			visit,
+			{
+				formUuid: form,
+				caseIds: ["patient-2"],
+				answers: [{ path: "patient", value }],
+			},
+			{
+				identity,
+				device,
+				cases,
+				lookup: {
+					projectRevision: "0",
+					definitions: [],
+					rowsByTable: new Map(),
+				},
+				captureEntry: true,
+				submitEntry: true,
+			},
+		);
+		expect(result.valid).toBe(true);
+		expect(result.fields.find(({ path }) => path === "patient")?.value).toBe(
+			value,
+		);
+	},
+);
+
+it("replays the clicked case row even when a later correction has exactly the same code", async () => {
+	const visit = webPatientVisit("single_select", false, "service_code");
+	const device = webAppsDevice();
+	const mutation = await recordEntry(
+		device,
+		async (controller) => {
+			const patient = () => controller.store.getState()[webPatient];
+			expect(patient().choices?.map(({ label }) => label)).toEqual([
+				"Ada",
+				"Cora",
+			]);
+			expect(await controller.setValueAtAsync(webPatientPath, "A", [1])).toBe(
+				true,
+			);
+			expect(patient()).toMatchObject({
+				value: "A",
+				valid: false,
+				webChoiceRefused: true,
+			});
+			expect((await controller.validateAllAsync()).kind).toBe("invalid");
+			expect(await controller.setValueAtAsync(webPatientPath, "A")).toBe(true);
+			expect(patient()).toMatchObject({ value: "A", valid: true });
+		},
+		visit,
+		form,
+		undefined,
+		undefined,
+		sharedCodes,
+	);
+	const replay = (submission: SubmissionMutation) =>
+		buildCaseOperationProgramWithRuntime({
+			blueprint: visit,
+			opening: sharedCodes,
+			mutation: submission,
+			projection: validateCaptureSubmissionProjection(submission),
+			identity,
+			device,
+		});
+	expect((await replay(mutation)).program).toBeDefined();
+	const stale = withHistory(mutation, (history) => {
+		const attempts = history.actions.filter(
+			(action) => action.kind === "answers",
+		);
+		expect(attempts.map(({ answers }) => answers[0].choicePositions)).toEqual([
+			[1],
+			undefined,
+		]);
+		return {
+			...history,
+			actions: history.actions.filter((action) => action !== attempts[1]),
+		};
+	});
+	await expect(replay(stale)).rejects.toThrow(CALCULATED);
+	// Cora is third on the request, but the worker never saw a third row.
+	const impossible = withHistory(mutation, (history) => ({
+		...history,
+		actions: history.actions.map((action) =>
+			action.kind === "answers" && action.answers[0].choicePositions
+				? {
+						...action,
+						answers: [{ ...action.answers[0], choicePositions: [2] }],
+					}
+				: action,
+		),
+	}));
+	await expect(replay(impossible)).rejects.toThrow(UNREACHABLE);
 });

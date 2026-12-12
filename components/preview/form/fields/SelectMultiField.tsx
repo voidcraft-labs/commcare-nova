@@ -12,6 +12,7 @@ import {
 	webChoiceWidgetUsesLabels,
 } from "@/lib/domain/questionDisplay";
 import { PREVIEW_LABEL_RENDERING, PreviewMarkdown } from "@/lib/markdown";
+import { usesWebCaseChoices } from "@/lib/preview/choiceWidgetAnswer";
 import type { FieldState } from "@/lib/preview/engine/types";
 import { workerChoiceProse } from "@/lib/preview/workerProse";
 import {
@@ -20,11 +21,10 @@ import {
 	usePreviewPlatformRules,
 } from "@/lib/session/hooks";
 import { AndroidChoiceGrid } from "./AndroidChoiceGrid";
-import { ChoicePresentation } from "./ChoicePresentation";
+import { ChoicePresentation, ChoiceValidation } from "./ChoicePresentation";
 import { focusChosenChoice, retainChoiceFocus } from "./choiceLabelActivation";
 import { LookupChoicesEmpty, LookupChoicesLoading } from "./LookupChoiceStates";
 import { useChoiceWidgetValues } from "./useChoiceWidgetValues";
-import { ValidationError } from "./ValidationError";
 
 interface SelectMultiFieldProps {
 	/** Multi-select field: options are required on this kind. */
@@ -32,7 +32,7 @@ interface SelectMultiFieldProps {
 	state: FieldState;
 	/** Visible question label rendered by InteractiveFormRenderer. */
 	labelledBy?: string;
-	onChange: (value: string) => Promise<boolean>;
+	onChange: (value: string, positions?: readonly number[]) => Promise<boolean>;
 	onBlur: () => void;
 }
 
@@ -92,6 +92,9 @@ export function SelectMultiField({
 		platform,
 		onChange,
 		byLabel,
+		!isEditMode &&
+			platform === "web-apps" &&
+			usesWebCaseChoices(field.optionsSource),
 	);
 	const selected = new Set(value ? value.split(" ") : []);
 	const hint = field.extended_hint ?? field.hint;
@@ -127,6 +130,15 @@ export function SelectMultiField({
 		return <LookupChoicesLoading />;
 	}
 	const layout = choiceLayoutForPlatform(field, platform);
+	const validation = (
+		<ChoiceValidation
+			state={state}
+			labelledBy={labelledBy}
+			onClear={
+				isEditMode || layout?.kind === "headings" ? undefined : () => change("")
+			}
+		/>
+	);
 
 	if (layout?.kind === "grid")
 		return (
@@ -144,9 +156,7 @@ export function SelectMultiField({
 					onBlur={onBlur}
 				/>
 				{dynamicChoices && options.length === 0 && <LookupChoicesEmpty />}
-				{showError && state.errorMessage && (
-					<ValidationError message={state.errorMessage} />
-				)}
+				{validation}
 			</div>
 		);
 	const row = layout?.kind === "row-without-label" || layout?.kind === "row";
@@ -170,9 +180,7 @@ export function SelectMultiField({
 					onChange={change}
 					multiple
 				/>
-				{showError && state.errorMessage && (
-					<ValidationError message={state.errorMessage} />
-				)}
+				{validation}
 			</div>
 		);
 	}
@@ -274,9 +282,7 @@ export function SelectMultiField({
 					);
 				})}
 			</div>
-			{showError && state.errorMessage && (
-				<ValidationError message={state.errorMessage} />
-			)}
+			{validation}
 		</fieldset>
 	);
 }
