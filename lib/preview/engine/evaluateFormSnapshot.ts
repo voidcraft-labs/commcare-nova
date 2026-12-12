@@ -471,6 +471,7 @@ async function runFormSnapshot(
 				code: result.error.code,
 				...(result.error.reason ? { reason: result.error.reason } : {}),
 			});
+		engine.recordCaseBlanks(result.newCaseBlanks);
 		if (result.choices !== undefined) return result.choices;
 		return result.nodesetValues === undefined
 			? deserializeXPathWorkerValue(result.value)

@@ -201,6 +201,7 @@ function fixedWorldEvaluator(engine: FormEngine, worldKey: string) {
 			instances: engine.workerInstances(path, world, stateOverrides),
 		});
 		if (!result.ok) throw new Error(result.error.code);
+		engine.recordCaseBlanks(result.newCaseBlanks);
 		if (result.nodesetValues !== undefined) {
 			return {
 				kind: "nodeset-values" as const,

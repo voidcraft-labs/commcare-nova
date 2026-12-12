@@ -11,6 +11,7 @@ import {
 } from "./asyncEvaluator";
 import { projectChoices } from "./choiceRows";
 import { xpathToString } from "./coerce";
+import { type CaseBlank, setCasePropertyBlanks } from "./evaluator";
 import { initializationContextNode } from "./initializationContext";
 import { javaRosaSleep } from "./javaRosaSleep";
 import {
@@ -43,6 +44,7 @@ import {
 } from "./workerProtocol";
 
 export interface XPathWorkerEvaluationTools {
+	readonly newCaseBlanks?: CaseBlank[];
 	readonly observeVolatile?: ObserveVolatile;
 	readonly signal: AbortSignal;
 	/** Worker-owned timer boundary used by async functions such as sleep(). */
@@ -491,6 +493,13 @@ export async function evaluateXPathWorkerRequest(
 			requestedWorldKey === undefined
 				? workerSecondaryInstances(request.instances.secondary)
 				: (world?.secondary ?? new Map());
+		const caseRoot = secondary.get("casedb")?.root();
+		if (caseRoot)
+			setCasePropertyBlanks(
+				caseRoot,
+				request.instances.caseBlanks,
+				tools.newCaseBlanks,
+			);
 		const pathValues = new Map(
 			(request.instances.pathValues ?? []).map(({ path, value }) => [
 				path,
@@ -675,12 +684,14 @@ export function createXPathWorkerDispatcher(args: {
 			}
 			const controller = new AbortController();
 			const observations: VolatileObservation[] = [];
+			const newCaseBlanks: CaseBlank[] = [];
 			active.set(request.requestId, controller);
 			requestById.set(request.requestId, request);
 			void Promise.resolve()
 				.then(() =>
 					evaluateRequest(request, {
 						signal: controller.signal,
+						newCaseBlanks,
 						...(request.observeVolatile && {
 							observeVolatile: ((name, _args, read) => {
 								const value = read();
@@ -741,6 +752,7 @@ export function createXPathWorkerDispatcher(args: {
 							? { nodesetValues: value.values }
 							: {}),
 						...(observations.length > 0 && { observations }),
+						...(newCaseBlanks.length > 0 && { newCaseBlanks }),
 					});
 				})
 				.catch((error: unknown) => {

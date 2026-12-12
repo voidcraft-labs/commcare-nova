@@ -1,6 +1,7 @@
 import type { LookupChoice } from "../engine/types";
 import type { ChoiceProjection } from "./choiceRows";
 import type { DayNumberEpoch } from "./coreDays";
+import type { CaseBlank, CaseBlanks } from "./evaluator";
 import type { XPathInitializationContext } from "./initializationContext";
 import type { XPathFormText } from "./types";
 import type { VolatileObservation } from "./volatileValues";
@@ -13,7 +14,7 @@ import type { VolatileObservation } from "./volatileValues";
  * not add request payloads to diagnostics.
  */
 
-export const XPATH_WORKER_PROTOCOL_VERSION = 13 as const;
+export const XPATH_WORKER_PROTOCOL_VERSION = 14 as const;
 
 /** Build identity shared by the host chunk and the independently bundled
  * public Worker. Production receives Cloud Build's immutable UUID; local and
@@ -97,6 +98,8 @@ export interface XPathWorkerInstances {
 	 * carry only changed main-instance values plus per-expression context. */
 	readonly worldKey?: string;
 	readonly initializeWorld?: boolean;
+	/** Initial or reset case tree for the current platform request. */
+	readonly caseBlanks?: CaseBlanks;
 	readonly locale?: string;
 	/** The form's own text for `jr:itext` and `jr:choice-name`; part of the
 	 * world, so it travels with the world's first request. */
@@ -208,6 +211,7 @@ export interface XPathRuntimeError {
 
 export interface XPathRuntimeSuccess {
 	readonly ok: true;
+	readonly newCaseBlanks?: readonly CaseBlank[];
 	readonly entryKey: string;
 	readonly revision: number;
 	readonly profile: XPathWorkerProfile;
@@ -239,6 +243,7 @@ export type XPathRuntimeResult = XPathRuntimeSuccess | XPathRuntimeFailure;
 export interface XPathWorkerEvaluateSuccess extends XPathWorkerMessageIdentity {
 	readonly operation: "evaluate";
 	readonly ok: true;
+	readonly newCaseBlanks?: readonly CaseBlank[];
 	readonly value: SerializedXPathValue;
 	readonly nodesetValues?: readonly string[];
 	readonly choices?: readonly LookupChoice[];

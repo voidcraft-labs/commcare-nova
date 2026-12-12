@@ -42,20 +42,22 @@ export function isXPathBinaryOperation(
 /** Core's XPathEqExpr and XPathArithExpr read the left scalar before the
  * right expression runs. A count on the right can see that read. XPathCmpExpr
  * instead evaluates both sides before unpacking either. */
+export function isOrderedComparison(type: XPathBinaryOperation): boolean {
+	return (
+		type === "LessThanExpr" ||
+		type === "LessEqualExpr" ||
+		type === "GreaterThanExpr" ||
+		type === "GreaterEqualExpr"
+	);
+}
+
 export function prepareXPathLeftOperand(
 	type: XPathBinaryOperation,
 	left: XPathRuntimeValue,
 ): XPathRuntimeValue {
-	if (!isXPathNodeSet(left)) return left;
-	switch (type) {
-		case "LessThanExpr":
-		case "LessEqualExpr":
-		case "GreaterThanExpr":
-		case "GreaterEqualExpr":
-			return left;
-		default:
-			return unpackXPathRuntimeValue(left);
-	}
+	return isXPathNodeSet(left) && !isOrderedComparison(type)
+		? unpackXPathRuntimeValue(left)
+		: left;
 }
 
 /** Shared by synchronous and asynchronous traversal so awaiting an operand

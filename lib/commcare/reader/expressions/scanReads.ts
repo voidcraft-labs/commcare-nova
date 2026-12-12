@@ -13,6 +13,7 @@ import {
 	type ExpressionContext,
 	slotContext,
 } from "@/lib/domain/expression/context";
+import { caseIndexTarget } from "@/lib/domain/expression/relationDestination";
 import {
 	caseQueryKeyType,
 	expressionRowScope,
@@ -49,9 +50,10 @@ import {
 	ownCaseWalk,
 	type PathStep,
 	presenceShape,
+	projectedIndex,
 	rowProperty,
+	sessionDatumRead,
 	siblingCaseRow,
-	walkDatum,
 } from "./folds";
 import type { ExpressionReadEnv } from "./index";
 import { nativeInstancePaths } from "./nativeInstancePaths";
@@ -717,19 +719,23 @@ function readsScanner(
 			const path = flat(key, true);
 			if (!path?.root) return undefined;
 			const nested = casedbRow(key);
-			if (nested && projectsId(nested.rest))
-				return rowIdentity(key, nested.row.where)?.type;
-			const hops = keyWalk(key);
-			const start = hops && walkDatum(key);
+			if (nested) {
+				const source = rowIdentity(key, nested.row.where)?.type;
+				if (projectsId(nested.rest)) return source;
+				const identifier = projectedIndex(nested.rest);
+				return identifier === undefined
+					? undefined
+					: caseIndexTarget(source, identifier, context.facts.caseTypes);
+			}
 			const leaf = path.steps.at(-1);
 			if (
-				!start &&
+				!sessionDatumRead(key) &&
 				instanceId(path) !== undefined &&
 				!(leaf?.attribute && leaf.name === "case_id")
 			)
 				return undefined;
 			scope ??= readingScope(doc, registration, env, new Set(), native);
-			const bound = bindFormSyntax(registration.text, scope, start ?? key);
+			const bound = bindFormSyntax(registration.text, scope, key);
 			if (!bound.ok || !bound.expression) return undefined;
 			const term =
 				bound.expression.kind === "term" ? bound.expression.term : undefined;
@@ -739,16 +745,7 @@ function readsScanner(
 				repeatTypes.has(term.repeat)
 			)
 				return repeatTypes.get(term.repeat);
-			const type = caseQueryKeyType(bound.expression, context, "casedb");
-			if (!hops?.length) return type;
-			// Only a walk from the form's own case can use its ancestor map.
-			if (
-				type !== moduleType ||
-				bound.expression.kind !== "term" ||
-				bound.expression.term.kind !== "form-case"
-			)
-				return undefined;
-			return reachable.find(([, via]) => sameJson(via, hops))?.[0];
+			return caseQueryKeyType(bound.expression, context, "casedb");
 		};
 		notePresence(rowType ?? moduleType, native.syntax);
 		const nodes = nodesOf(native.syntax);

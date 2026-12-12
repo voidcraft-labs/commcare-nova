@@ -1432,6 +1432,7 @@ export class EngineController {
 				throw new Error("The XPath evaluation revision was retired.");
 			}
 			if (!result.ok) throw workerFailureError(result);
+			engine.recordCaseBlanks(result.newCaseBlanks);
 			if (recordWorkerReadings)
 				engine.recordWorkerReading(path, source, result.observations);
 			if (result.choices !== undefined) return result.choices;

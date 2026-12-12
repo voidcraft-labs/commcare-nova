@@ -3,16 +3,16 @@ import { toBoolean, toNumber, xpathToString } from "./coerce";
 import { type DayNumberEpoch, evaluateInDeviceZone } from "./coreDays";
 import {
 	applyContextualPathStep,
+	deferCasePath,
 	directExpressionChildren,
 	evaluateSyntaxNode,
+	filterCandidates,
+	filterSteps,
 	fixtureComparisonFallback,
 	getBinaryOperands,
 	isInstanceRootFilter,
 	parseAdmittedXPath,
 	planFixtureComparison,
-	xpathPredicateCandidates,
-	xpathPredicateContext,
-	xpathPredicateMatches,
 } from "./evaluator";
 import { invokeFormTextFunction, invokeFunction } from "./functions";
 import { prepareOpenJdk17Pattern } from "./javaPatternNamedCharacters";
@@ -165,11 +165,15 @@ async function evaluateAsyncNode(
 	if (isXPathBinaryOperation(type)) {
 		const [left, right] = getBinaryOperands(node);
 		if (!left || !right) return missingXPathBinaryOperand(type);
+		const first = deferCasePath(type, left, right, source, context)
+			? await evaluateAsyncNode(right, source, context, tools)
+			: undefined;
 		const leftValue = prepareXPathLeftOperand(
 			type,
 			await evaluateAsyncNode(left, source, context, tools),
 		);
-		const rightValue = await evaluateAsyncNode(right, source, context, tools);
+		const rightValue =
+			first ?? (await evaluateAsyncNode(right, source, context, tools));
 		return evaluateInDeviceZone(tools.deviceTimeZone, () =>
 			applyXPathBinaryOperation(
 				type,
@@ -396,9 +400,8 @@ async function evaluateAsyncFilter(
 	context: EvalContext,
 	tools: XPathAsyncEvaluationTools,
 ): Promise<XPathNodeSet> {
-	const expressions = directExpressionChildren(node);
-	const baseNode = expressions[0];
-	const predicate = expressions[1];
+	const [baseNode, ...predicates] = filterSteps(node, source, context);
+	const predicate = predicates[0];
 	if (!baseNode || !predicate) return new XPathNodeSet([]);
 	const base = await evaluateAsyncNode(baseNode, source, context, tools);
 	if (!isXPathNodeSet(base)) {
@@ -425,17 +428,18 @@ async function evaluateAsyncFilter(
 				throw error;
 		}
 	}
-	const selected = [];
-	for (const [candidate, index] of xpathPredicateCandidates(base)) {
-		const value = await evaluateAsyncNode(
-			predicate,
-			source,
-			xpathPredicateContext(context, candidate, index),
-			tools,
+	const walk = filterCandidates(base, predicates, context);
+	let step = walk.next();
+	while (!step.done)
+		step = walk.next(
+			await evaluateAsyncNode(
+				step.value.test,
+				source,
+				step.value.context,
+				tools,
+			),
 		);
-		if (xpathPredicateMatches(value, index)) selected.push(candidate);
-	}
-	return new XPathNodeSet(selected, base.validity, base.schemaNodes);
+	return step.value;
 }
 
 function containsAsyncFunction(node: SyntaxNode, source: string): boolean {
