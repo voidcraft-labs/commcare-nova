@@ -1826,6 +1826,24 @@ describe("engine → builder → executor acceptance", () => {
 									)
 								: term(formField(extra)),
 						},
+						{
+							property: "seen_copy",
+							value: {
+								kind: "concat",
+								parts: [
+									term(literal("seen=")),
+									term({
+										kind: "form-node",
+										spelling: "absolute",
+										node: {
+											kind: "form-case-effect",
+											operation: OP_ROOT,
+											facet: { role: "property", name: "last_modified" },
+										},
+									}),
+								],
+							},
+						},
 					],
 				},
 			]);
@@ -1932,6 +1950,9 @@ describe("engine → builder → executor acceptance", () => {
 			const localStamp = clock ? day : instant;
 			const serverStamp = clock ? day : received;
 			const other = answer === "other";
+			// The next bind reads the submitted leaf, before HQ normalizes
+			// a timestamp or Core replaces the built-in modification date.
+			const seen = `seen=${other ? "fallback" : localStamp}`;
 			const [localStatus, serverStatus] =
 				other || (!branches && !clock)
 					? [prior, prior]
@@ -1944,7 +1965,7 @@ describe("engine → builder → executor acceptance", () => {
 				),
 			).toMatchObject({
 				status: "open",
-				properties: { case_id: instant },
+				properties: { case_id: instant, seen_copy: seen },
 				saved_case_properties: {
 					status: localStatus,
 					last_modified: other ? "fallback" : localStamp,
@@ -1953,6 +1974,7 @@ describe("engine → builder → executor acceptance", () => {
 			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
 				case_id: SESSION_CASE,
 				status: "open",
+				properties: { seen_copy: seen },
 				saved_case_properties: {
 					status: serverStatus,
 					last_modified: other ? "fallback" : serverStamp,
