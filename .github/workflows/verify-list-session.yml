@@ -1,78 +1,28 @@
-name: Targeted verify-list-session tests
+name: Retained lookup publish evidence
 on:
   push:
     branches: [step7/verify-list-session]
 permissions:
   contents: read
+  actions: read
 jobs:
-  targeted:
-    runs-on: ubuntu-latest
-    timeout-minutes: 22
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - uses: actions/cache/restore@v6
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-${{ runner.os }}-
-      - run: |
-          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
-          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
-          npm ci
-      - uses: ./.github/actions/pull-test-image
-      - run: npm test -- --maxWorkers=2 app/api/commcare/upload/__tests__/route.test.ts lib/deployment/__tests__/publishSequence.postgres.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
-      - name: Exercise the earlier application head
-        if: ${{ !cancelled() }}
-        run: |
-          before=6aa69e0f444b1a7084303d5c52e27ea7b5381332
-          git fetch --depth=1 --no-tags origin "$before"
-          git restore -s "$before" -- app/api/commcare/upload/route.ts lib/deployment/service.ts
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/deployment/__tests__/publishSequence.postgres.test.ts -t 'restored case lookup' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |Error:' "$RUNNER_TEMP/old" | cut -c1-230 | head -27
-          grep -Eq ' FAIL .*restored case lookup' "$RUNNER_TEMP/old"
-  browser:
+  inspect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
-    env:
-      SMOKE_LANE: browser
-      SMOKE_WORKERS: 1
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/download-artifact@v8
         with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - uses: actions/cache/restore@v6
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-${{ runner.os }}-
-      - run: |
-          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
-          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
-          npm ci
-      - uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-      - name: Verify the browser interaction
-        run: npm run test:smoke -- --project=browser --fail-on-flaky-tests e2e/tests/browser/publishing.spec.ts
+          name: proof-slice-1
+          run-id: 48961355708
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/evidence
+      - name: Generate the rows from the comparison
+        run: |
+          python3 -m proof.checks.changes rows "$RUNNER_TEMP/evidence" hq-legacy-related-case-text | tee "$RUNNER_TEMP/rows"
+          test -s "$RUNNER_TEMP/rows"
       - uses: actions/upload-artifact@v7
-        if: failure()
         with:
-          name: browser-report
-          path: |
-            e2e/playwright-report
-            e2e/test-results
-          if-no-files-found: ignore
-
+          name: lookup-rows
+          path: ${{ runner.temp }}/rows
+          if-no-files-found: error
