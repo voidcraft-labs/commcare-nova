@@ -54,6 +54,11 @@ function read(filter: string, column: string, columnFirst = false) {
 
 it.each([
 	{
+		filter: "code = backup and backup = 1",
+		column: "if(backup > 1.5, 'high', if(code = '1', 'one', 'other'))",
+		types: { code: "int", backup: "decimal" },
+	},
+	{
 		filter: "code = 1 and code > backup",
 		column: "if(backup = '1', 'First', 'Other')",
 		types: { code: "int", backup: "int" },

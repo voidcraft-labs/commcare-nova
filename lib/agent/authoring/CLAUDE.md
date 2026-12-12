@@ -104,6 +104,12 @@ and question behavior separately.
 `quotient()` stores a distinct integer-division operation and rejects decimal operands.
 `-x` on a non-literal stores `negate`; a literal opposite a static-choice answer
 stores a `choice`.
+For `selected-any` and `selected-all`, a record property stays a bare reference
+and a multi-select answer is a field expression. Fixed values that name inline
+choices bind to their UUIDs only when the choices print back as the exact text,
+including spaces. Calculated values keep their expression. The checker enforces
+the answer type. Server Search still needs a property on the left, including
+for `search-selected-all`.
 Explicit numeric types and literal punctuation survive printing and editing.
 
 Form logic uses `parseFormExpression` through the actual `ExpressionSlotRef`.
