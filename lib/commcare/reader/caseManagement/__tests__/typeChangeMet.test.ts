@@ -266,6 +266,132 @@ function plainCatalog(catalog: BlueprintDoc["caseTypes"] | null | undefined) {
 	}));
 }
 
+describe("a Save to Case calculation that copies a Hidden Value", () => {
+	const entry = testUuid("score-entry");
+	const entered = testUuid("score-answer");
+	const flag = testUuid("score-flag");
+	const use = testUuid("score-use");
+	const result = testUuid("score-result");
+	const calculate = ifExpr(
+		eq(formField(flag), literal("yes")),
+		term(literal(7)),
+		term(literal("blue")),
+	);
+	const useResult = eq(formField(use), literal("yes"));
+	const entryWrite = { property: "score", value: term(formField(entered)) };
+	const writes = [
+		{
+			property: "score",
+			value: ifExpr(useResult, term(formField(result)), term(literal(9))),
+		},
+		{
+			property: "count",
+			value: ifExpr(useResult, term(literal(8)), term(literal(9))),
+		},
+	];
+
+	function scores(first: "number" | "calculation", declared?: "int") {
+		const number = {
+			uuid: entry,
+			name: "Enter score",
+			type: "followup" as const,
+			fields: [f({ kind: "int", id: "score", uuid: entered })],
+		};
+		const calculation = {
+			uuid: FORM,
+			name: "Calculate score",
+			type: "followup" as const,
+			fields: [
+				f({ kind: "text", id: "flag", uuid: flag }),
+				f({ kind: "text", id: "use", uuid: use }),
+				f({ kind: "hidden", id: "result", uuid: result, calculate }),
+			],
+		};
+		const forms =
+			first === "number" ? [number, calculation] : [calculation, number];
+		return buildDoc(
+			{
+				appId: "app-1",
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "score", label: "Score", data_type: declared },
+							{ name: "count", label: "Count" },
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms,
+					},
+				],
+			},
+			(doc) => {
+				doc.forms[entry].caseOperations = [{ ...own, writes: [entryWrite] }];
+				doc.forms[FORM].caseOperations = [later({ writes })];
+			},
+		);
+	}
+
+	it.each(["number", "calculation"] as const)(
+		"reads every result of the conditional write with the %s form first",
+		async (first) => {
+			const doc = scores(first);
+			// Keep the field identities but give the reader no previous catalog.
+			const reading = readHqApp(
+				await inputFor(exportedBody(doc), {
+					resolver: matchingResolver(
+						doc.appId,
+						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+					),
+				}),
+			);
+			if (reading.kind !== "read")
+				throw new Error(JSON.stringify(reading.findings));
+			expect(reading.defects).toEqual([]);
+			const read = reading.draft.doc;
+			const patient = effectiveCaseTypes(read).find(
+				({ name }) => name === "patient",
+			);
+			const typeOf = (name: string) =>
+				patient?.properties.find((one) => one.name === name)?.data_type;
+			expect(typeOf("score")).toBe("text");
+			expect(typeOf("count")).toBe("int");
+			expect(read.forms[entry].caseOperations?.[0]).toMatchObject({
+				action: "own",
+				writes: [entryWrite],
+			});
+			expect(read.fields[result]).toMatchObject({ calculate });
+			expect(
+				read.forms[FORM].caseOperations?.find((op) => op.action === "update"),
+			).toMatchObject({
+				placement: { kind: "save-to-case" },
+				writes,
+			});
+		},
+	);
+
+	it("refuses the conditional text result on a declared whole number", () => {
+		expect(
+			runValidation(scores("number", "int"), LOOKUP_CONTEXT_UNAVAILABLE),
+		).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				details: expect.objectContaining({ operationUuid: LATER }),
+				message: expect.stringContaining(
+					"'text', which cannot be stored as 'int'",
+				),
+			}),
+		);
+	});
+});
+
 describe("a change of the chosen case after a create that may name it as another type", () => {
 	it.each(["keyed", "answer"] as const)(
 		"holds the later update with both types after a create whose id is %s",

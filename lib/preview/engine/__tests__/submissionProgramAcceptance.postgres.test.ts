@@ -368,7 +368,7 @@ async function recordWorkerSubmission(args: {
 	}
 }
 
-async function signedTimestampVisit(
+async function signedVisit(
 	store: CaseStore,
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -402,7 +402,7 @@ async function signedTimestampVisit(
 		revision: 0,
 		blueprintDigest: "0".repeat(64),
 	};
-	const secret = "synthetic signed timestamp";
+	const secret = "synthetic signed visit";
 	const signed = await signFormOpening(secret, audience, {
 		cases: openingCaseData(snapshot),
 		lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
@@ -1612,7 +1612,7 @@ describe("engine → builder → executor acceptance", () => {
 				.where("project_id", "=", PROJECT)
 				.where("case_id", "=", SESSION_CASE)
 				.execute();
-			const { snapshot, device, ready, opening } = await signedTimestampVisit(
+			const { snapshot, device, ready, opening } = await signedVisit(
 				store,
 				doc,
 				formUuid,
@@ -1650,6 +1650,123 @@ describe("engine → builder → executor acceptance", () => {
 				),
 			).toMatchObject(expected);
 			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
+		},
+	);
+
+	it.each([
+		["yes", 1],
+		["no", 0],
+	] as const)(
+		"saves a Boolean Hidden Value and its copy on a signed visit (%s)",
+		async (answer, digit) => {
+			const form = testUuid("visit-confirmation");
+			const saved = (id: string, calculate: string) =>
+				f({
+					kind: "hidden",
+					id,
+					calculate,
+					caseWrite: { caseType: "patient", property: id },
+				});
+			const doc = buildDoc({
+				appId: APP_ID,
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "confirmed", label: "Confirmed" },
+							{ name: "copied", label: "Copied" },
+							{ name: "spelling", label: "Spelling" },
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: form,
+								name: "Visit",
+								type: "followup",
+								fields: [
+									f({ kind: "text", id: "flag" }),
+									saved("confirmed", "#form/flag = 'yes'"),
+									saved("copied", "#form/confirmed"),
+									saved("spelling", "if(#form/flag = 'yes', '1', '0')"),
+								],
+							},
+						],
+					},
+				],
+			});
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			expect(buildCaseTypeMap(doc).get("patient")?.properties).toMatchObject([
+				{ name: "confirmed", data_type: "int" },
+				{ name: "copied", data_type: "int" },
+				{ name: "spelling", data_type: "text" },
+			]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { snapshot, device, boundCases, ready, audience, opening } =
+				await signedVisit(store, doc, form);
+			const mutation = await recordWorkerSubmission({
+				doc,
+				form,
+				entry: ENTRY_KEY,
+				device,
+				caseDatabase: snapshot,
+				caseId: SESSION_CASE,
+				boundCases,
+				entryChoices: [],
+				heldEntryValues: ready.resolvedEntryValues,
+				answer: { path: "/data/flag", value: answer },
+			});
+			// All three answers reach submission with the same spelling.
+			const text = String(digit);
+			const answers = mutation.operationAnswers?.root ?? [];
+			expect(
+				Object.fromEntries(
+					answers.map(({ fieldUuid, value }) => [
+						doc.fields[fieldUuid].id,
+						value,
+					]),
+				),
+			).toMatchObject({ confirmed: text, copied: text, spelling: text });
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = await buildCaseOperationProgramWithRuntime({
+				device,
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening,
+			});
+			const result = await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			const properties = { confirmed: digit, copied: digit, spelling: text };
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				)?.properties,
+			).toEqual(properties);
+			const savedCase = await loadCase(store, SESSION_CASE);
+			expect(savedCase?.properties).toEqual(properties);
 		},
 	);
 
@@ -1737,7 +1854,7 @@ describe("engine → builder → executor acceptance", () => {
 			const store = makeStore(true);
 			await seedSessionCase(store, doc, { prior_moment: prior });
 			const { snapshot, device, boundCases, ready, audience, opening } =
-				await signedTimestampVisit(store, doc, formUuid);
+				await signedVisit(store, doc, formUuid);
 			const mutation = await recordWorkerSubmission({
 				doc,
 				form: formUuid,

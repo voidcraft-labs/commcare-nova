@@ -25,19 +25,20 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Focused checks
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/domain/expression/__tests__/inference.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts lib/commcare/reader/__tests__/defects.test.ts lib/commcare/reader/__tests__/claimsBindManifest.test.ts lib/commcare/surface/__tests__ lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/commcare/reader/caseManagement/__tests__/sharedWriters.test.ts lib/commcare/validator/__tests__/hiddenValueWriterAgreement.test.ts
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/domain/expression/__tests__/inference.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts lib/commcare/reader/__tests__/defects.test.ts lib/commcare/reader/__tests__/claimsBindManifest.test.ts lib/commcare/surface/__tests__ lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/commcare/reader/caseManagement/__tests__/sharedWriters.test.ts lib/commcare/validator/__tests__/hiddenValueWriterAgreement.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Compare new reader regressions with the previous implementation
+      - name: Compare both orders before following conditional answers
+        if: ${{ !cancelled() }}
         run: |
-          base=ce63cc32e1ce8c34448a61455c862b783a5c3062
-          git fetch --no-tags --depth=1 origin "$base"
-          git restore -s "$base" -- lib ':!**/__tests__/**'
+          before=9aff47b83b6e8938d57a3300b40480e01a81c6be
+          git fetch --no-tags --depth=1 origin "$before"
+          git restore -s "$before" --worktree -- lib/domain/expression/inference.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/sharedWriters.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
-          grep -Eq " FAIL .*sharedWriters.test.ts.*checks the shared update" "$RUNNER_TEMP/controls"
-
-          grep -Eq " FAIL .*typeChangeMet.test.ts" "$RUNNER_TEMP/controls"
-
+          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts -t 'a Save to Case calculation that copies a Hidden Value' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Error:|Tests  |incompatible|Expected:|Received:' "$RUNNER_TEMP/old" |cut -c1-255|head -38
+          grep -Eq ' FAIL .*a Save to Case calculation that copies a Hidden Value' "$RUNNER_TEMP/old"
+      - name: Exercise signed Boolean case updates on the original calculation replay
+        if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'saves a Boolean Hidden Value and its copy on a signed visit'
