@@ -153,6 +153,11 @@ import {
 	questionChannelScope,
 	receivedAnswer,
 } from "../displayMessages";
+import {
+	JAVA_INT_MAX,
+	JAVA_INT_MIN,
+	readNumericAnswer,
+} from "../numericAnswer";
 import { type PreviewPlatformRules, previewPlatformRules } from "../platform";
 import { runtimeMessage } from "../runtimeMessages";
 import {
@@ -323,9 +328,6 @@ function optionProseSlot(
 		member: { optionUuid },
 	};
 }
-
-const JAVA_INT_MIN = BigInt("-2147483648");
-const JAVA_INT_MAX = BigInt("2147483647");
 
 function javaIntegerLexical(
 	lexical: string,
@@ -8511,38 +8513,6 @@ function datetimeShapeMessage(value: string, language?: LanguageTag): string {
 	if (clock === "") return runtimeMessage(language, "missingTime");
 	if (datePart === "") return runtimeMessage(language, "missingDate");
 	return runtimeMessage(language, "dateTime", { value });
-}
-
-/** Numeric answers use decimal text, never JavaScript's prefix parsing. */
-function readNumericAnswer(
-	kind: "int" | "decimal",
-	raw: string,
-	language?: LanguageTag,
-): { ok: true; value: number } | { ok: false; error: string } {
-	if (kind === "int" && !/^[+-]?\d+$/.test(raw)) {
-		return { ok: false, error: runtimeMessage(language, "wholeNumber") };
-	}
-	if (
-		kind === "decimal" &&
-		!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)
-	) {
-		return { ok: false, error: runtimeMessage(language, "number") };
-	}
-	const value = Number(raw);
-	// IntegerData.cast reads a signed 32-bit integer on CommCare devices.
-	if (
-		kind === "int" &&
-		(value < Number(JAVA_INT_MIN) || value > Number(JAVA_INT_MAX))
-	) {
-		return {
-			ok: false,
-			error: runtimeMessage(language, "integerRange"),
-		};
-	}
-	if (!Number.isFinite(value)) {
-		return { ok: false, error: runtimeMessage(language, "numberTooLarge") };
-	}
-	return { ok: true, value: value === 0 ? 0 : value };
 }
 
 /** A repeat's state carrying exactly the given insert refusal. */

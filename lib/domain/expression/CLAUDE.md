@@ -496,6 +496,15 @@ Python or Postgres.
 
 ## Record rules worth knowing
 
+- A whole Save to Case property calculation can use the form's numeric
+  conversion on its own answers. `caseWriteNumberText.ts` recognizes only
+  direct answers typed as whole numbers, decimals or text, numeric literals,
+  unary minus, the five form arithmetic operators and one-argument `number()`.
+  A calculation that uses a Text answer or an explicit conversion takes
+  Core's form rules in that slot, including the normal single-answer check
+  through every nested call. Its number is submitted as untyped text. Plain
+  numeric arithmetic keeps its numeric writer type. A guard, case ID, record
+  query or branch of a different expression gets no extra calls or coercions.
 - Record slots keep condition and value positions as a rule: a value where a
   condition belongs, or a condition where a value belongs, is `record-position`
   (reasons `condition-expected` and `value-expected`). Form logic takes Core's

@@ -79,6 +79,7 @@ import {
 } from "../standardCaseProperties";
 import { USERCASE_CASE_TYPE, usercaseCaseType } from "../usercase";
 import type { Uuid } from "../uuid";
+import { caseWriteNumberText } from "./caseWriteNumberText";
 import {
 	type ExpressionFacts,
 	type LookupTypeIndex,
@@ -1407,6 +1408,12 @@ class Inference {
 			formFieldHeld: this.operationHeld,
 			operationIds: write.operationIds,
 		});
+		if (
+			caseWriteNumberText(write.property, write.value, (uuid) =>
+				context.bindings.formFieldTypes.get(uuid),
+			)
+		)
+			return "text";
 		const outcome = inferRecordQuery(
 			write.value,
 			context,

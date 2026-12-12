@@ -37,8 +37,9 @@ import { appendChild } from "domutils";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
-import { formField, term } from "@/lib/domain/expression";
+import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { type BlueprintDoc, effectiveCaseTypes, type Uuid } from "@/lib/domain";
+import { arith, formField, literal, term } from "@/lib/domain/expression";
 import { saveToCaseShapesApp } from "@/proof/targeted/documents/saveToCaseShapes";
 import { serializeXml } from "../../../serializeXml";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
@@ -251,6 +252,162 @@ it.each([
 		);
 	},
 );
+
+describe("a Save to Case calculation over form answers", () => {
+	const calculations = {
+		total: "/data/age + /data/amount",
+		converted: "number(/data/amount)",
+		explicit: "/data/age + number(/data/amount)",
+		backwards: "/data/amount - /data/age",
+		adjusted: "-number(/data/amount)",
+		remainder: "/data/amount mod /data/weight",
+		weighted: "(/data/age - number(/data/amount)) * /data/weight",
+		ratio: "/data/age div /data/weight",
+		adjustment: "number(/data/weight) - (/data/amount + 0.25)",
+		from_hidden: "/data/amount + number(/data/hidden_count)",
+		from_text: "number(/data/amount * (/data/extra + /data/amount))",
+	};
+
+	// Supply the formulas as stored source. No Nova expression or property
+	// type from a held document can tell the reader how to bind them.
+	function source(unknownAttribute = false) {
+		const doc = buildDoc(
+			{
+				appName: "Visit totals",
+				caseTypes: [
+					{
+						name: "visit",
+						properties: Object.keys(calculations).map((name) => ({
+							name,
+							label: name,
+						})),
+					},
+				],
+				modules: [
+					{
+						name: "Visits",
+						forms: [
+							{
+								uuid: FORM,
+								name: "Visit",
+								type: "survey",
+								fields: [
+									f({ id: "age", kind: "int" }),
+									f({ id: "amount", kind: "text" }),
+									f({ id: "extra", kind: "text" }),
+									f({ id: "weight", kind: "decimal" }),
+									f({
+										id: "hidden_count",
+										kind: "hidden",
+										calculate: "#form/age + 2",
+									}),
+								],
+							},
+						],
+					},
+				],
+			},
+			(built) => {
+				built.forms[FORM].caseOperations = [
+					{
+						uuid: MAKE,
+						id: "make_visit",
+						action: "create",
+						caseType: "visit",
+						target: { kind: "new" },
+						name: term(literal("Visit")),
+						writes: Object.keys(calculations).map((property) => ({
+							property,
+							value: term(literal("pending")),
+						})),
+					},
+				];
+			},
+		);
+		return exportedBody(doc, {
+			xml(original) {
+				const xml = parseXml(original);
+				const elements = elementsOf(xml);
+				for (const [property, calculate] of Object.entries(calculations)) {
+					const bind = elements.find(
+						(node) =>
+							node.name === "bind" &&
+							node.attribs.nodeset?.endsWith(`/case/update/${property}`),
+					);
+					if (!bind) throw new Error(`Missing ${property} bind.`);
+					bind.attribs.calculate = calculate;
+					if (unknownAttribute && property === "weighted")
+						bind.attribs.unexpected = "true()";
+				}
+				return serializeXml(xml);
+			},
+		});
+	}
+
+	it("keeps each operand, conversion and group on the accepted document and its next export", async () => {
+		const outcome = readHqApp(
+			await inputFor(source(), { recordDialect: recordDialectRoundTrip }),
+		);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const doc = outcome.draft.doc;
+		const [form] = Object.values(doc.forms);
+		const [operation] = form.caseOperations ?? [];
+		expect(operation.action).toBe("create");
+		const field = (name: string) => {
+			const found = Object.values(doc.fields).find((one) => one.id === name);
+			if (!found) throw new Error(`Missing ${name} question.`);
+			return term(formField(found.uuid));
+		};
+		expect(
+			operation.writes?.find((write) => write.property === "weighted")?.value,
+		).toEqual(
+			arith(
+				"*",
+				arith("-", field("age"), {
+					kind: "call",
+					fn: "number",
+					args: [field("amount")],
+				}),
+				field("weight"),
+			),
+		);
+		const visit = effectiveCaseTypes(doc).find((type) => type.name === "visit");
+		const printed = exportedBody(doc);
+		for (const [property, calculate] of Object.entries(calculations)) {
+			const bind = valueBind(printed, `/case/update/${property}`);
+			expect(bind.calculate, property).toBe(calculate);
+			expect(bind.type, property).toBeUndefined();
+			expect(
+				visit?.properties.find((item) => item.name === property)?.data_type,
+				property,
+			).toBe(property === "ratio" ? "decimal" : "text");
+		}
+		const again = readHqApp(
+			await inputFor(printed, { recordDialect: recordDialectRoundTrip }),
+		);
+		expect(again.defects).toEqual([]);
+		if (again.kind !== "read") throw new Error(JSON.stringify(again.findings));
+		const second = exportedBody(again.draft.doc);
+		for (const [property, calculate] of Object.entries(calculations))
+			expect(valueBind(second, `/case/update/${property}`).calculate).toBe(
+				calculate,
+			);
+	});
+
+	it("still reports an unknown setting on a calculated property bind", async () => {
+		const outcome = readHqApp(
+			await inputFor(source(true), { recordDialect: recordDialectRoundTrip }),
+		);
+		expect(outcome.defects).toEqual([]);
+		if (outcome.kind !== "account")
+			throw new Error("The unknown setting was lost.");
+		expect(outcome.findings.map((finding) => finding.code)).toContain(
+			"unrecognized",
+		);
+	});
+});
 
 describe("a Save to Case block the form builder wrote inside a repeat", () => {
 	it("reads a value read by its absolute path into the same repeat as the block's own read", async () => {

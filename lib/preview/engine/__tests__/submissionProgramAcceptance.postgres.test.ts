@@ -29,6 +29,7 @@ import type { CaseStore, LookupTableSchemas } from "@/lib/case-store";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import {
+	CaptureSubmissionRejectedError,
 	SchemaNotSyncedError,
 	SubmissionRejectedError,
 } from "@/lib/case-store/errors";
@@ -4917,12 +4918,13 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 	it.each([
-		["7", "19"],
-		["3.5", "15.5"],
-		["Alice", ""],
+		["12", "7", "19"],
+		["12", "3.5", "15.5"],
+		["12", "Alice", ""],
+		["12x", "7", null],
 	] as const)(
-		"saves the case field using explicit number conversion from %s",
-		async (answer, expected) => {
+		"checks the whole-number answer %s independently of number() on Text %s",
+		async (whole, answer, expected) => {
 			const formUuid = testUuid("case-write-number-form");
 			const age = testUuid("case-write-number-age");
 			const name = testUuid("case-write-number-name");
@@ -4977,8 +4979,17 @@ describe("engine → builder → executor acceptance", () => {
 			const store = makeStore();
 			await seedSessionCase(store, doc);
 			const engine = engineFor(doc, formUuid);
-			engine.setValue("/data/age", "12");
+			engine.setValue("/data/age", whole);
 			engine.setValue("/data/full_name", answer);
+			if (expected === null) {
+				// Bypass client validation. An invalid whole-number operand must
+				// reject even on a form with no Hidden Value to trigger replay.
+				await expect(submit(doc, engine, store)).rejects.toThrow(
+					CaptureSubmissionRejectedError,
+				);
+				expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({});
+				return;
+			}
 			await submit(doc, engine, store);
 			expect((await loadCase(store, SESSION_CASE))?.properties.head).toBe(
 				expected,

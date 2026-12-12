@@ -122,7 +122,7 @@ import {
 	literal,
 	term,
 } from "@/lib/domain/expression/builders";
-import { wholeNumberAndTextSum } from "@/lib/domain/expression/caseWriteNumberText";
+import { caseWriteNumberText } from "@/lib/domain/expression/caseWriteNumberText";
 import { copiesRestoredCalendarDay } from "@/lib/domain/expression/chosenCase";
 import {
 	compilerBugMessage,
@@ -151,6 +151,7 @@ import {
 	storageDatetimeValue,
 	wireTimeOfDay,
 } from "@/lib/domain/temporalValues";
+import { readNumericAnswer } from "@/lib/preview/numericAnswer";
 import {
 	compareEqual,
 	toNumber,
@@ -1101,6 +1102,8 @@ interface EvalRequest {
 	/** A value saved to a text property, whose number reads back as a
 	 * double (`compileSubmissionValue`). */
 	readonly savedAsText?: true;
+	/** Present on a property write, including when a later block reads it. */
+	readonly writeProperty?: string;
 	readonly keepsCaseLeaf?: boolean;
 	readonly dateTimeBinding?: true;
 }
@@ -1239,36 +1242,44 @@ async function evaluateBatch(
 					formNodes: formNodes?.get(request),
 				},
 			};
-			const mixedSum =
-				request.savedAsText === true && request.expression !== undefined
-					? wholeNumberAndTextSum(request.expression, (uuid) =>
-							program.formFieldTypes?.get(uuid),
+			const calculate =
+				request.writeProperty !== undefined && request.expression !== undefined
+					? caseWriteNumberText(
+							request.writeProperty,
+							request.expression,
+							(uuid) => program.formFieldTypes?.get(uuid),
 						)
 					: undefined;
-			const submittedSum =
-				mixedSum === undefined
-					? undefined
-					: evaluateInDeviceZone(
-							resolveViewerTimeZone(program.viewerTimeZone),
-							() => {
-								const number = (uuid: Uuid) => {
-									const answer = ctx.bindings.formFields?.get(uuid);
-									const scalar =
-										typeof answer === "string" || typeof answer === "number"
-											? answer
-											: "";
-									return toNumber(scalar, program.dayNumberEpoch ?? "utc");
-								};
-								return (
-									submittedNumberText(
-										number(mixedSum[0]) + number(mixedSum[1]),
-									) ?? ""
+			const submittedNumber =
+				calculate &&
+				evaluateInDeviceZone(
+					resolveViewerTimeZone(program.viewerTimeZone),
+					() =>
+						calculate((uuid, type) => {
+							const answer = ctx.bindings.formFields?.get(uuid);
+							if (answer === "") return Number.NaN;
+							if (typeof answer !== "string" && typeof answer !== "number")
+								throw new CaptureSubmissionRejectedError(
+									"A case calculation needs one answer from each question. You can reopen the form and try again.",
 								);
-							},
-						);
+							// The replayed class of a Hidden Value can differ from its
+							// inferred type, especially when reading stored case text.
+							if (
+								program.formFieldKinds?.get(uuid) === "hidden" &&
+								formFieldHeld?.get(uuid) === "number"
+							)
+								return Number(answer);
+							if (type === "text" || formFieldHeld?.get(uuid) === "string")
+								return toNumber(answer, program.dayNumberEpoch ?? "utc");
+							const parsed = readNumericAnswer(type, String(answer));
+							if (!parsed.ok)
+								throw new CaptureSubmissionRejectedError(parsed.error);
+							return parsed.value;
+						}),
+				);
 			const projection =
-				submittedSum !== undefined
-					? eb.val(submittedSum)
+				submittedNumber !== undefined
+					? eb.val(submittedNumberText(submittedNumber) ?? "")
 					: request.bracket && request.expression !== undefined
 						? compileCaseDatumNodeTest(request.expression, {
 								...expressionContextFor(ctx),
@@ -3511,6 +3522,7 @@ function generatedCaseLeaf(
 		value: {
 			...request,
 			expression,
+			writeProperty: write?.property,
 			...(facet.role === "modified-at"
 				? { dateTimeBinding: true as const }
 				: { savedAsText: true as const, keepsCaseLeaf: true }),
@@ -4117,6 +4129,7 @@ async function resolveOperationProgram(
 			expression?: DomainExpression;
 			predicate?: DomainExpression;
 			savedAsText?: true;
+			writeProperty?: string;
 			keepsCaseLeaf?: boolean;
 			dateTimeBinding?: true;
 		},
@@ -4208,6 +4221,7 @@ async function resolveOperationProgram(
 				index,
 				{ write: writeIndex },
 				{
+					writeProperty: write.property,
 					expression:
 						captureLink === undefined
 							? write.value

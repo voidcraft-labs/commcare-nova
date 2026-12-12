@@ -841,55 +841,191 @@ def test_bare_create_name_and_guard_match_the_native_case_writes(
             assert outcomes[" " + "N" * 254 + " "] == {"end": "submission-refused"}, outcomes
 
 
+def _numeric_writes(text_field):
+    text = f"/data/{text_field}"
+    return {
+        "head": f"/data/age + number({text})",
+        "backwards": f"{text} - /data/age",
+        "weighted": f"(/data/age - number({text})) * /data/weight",
+        "ratio": "/data/age div /data/weight",
+        "remainder": f"{text} mod /data/weight",
+        "converted": f"number({text})",
+        "adjustment": f"-number({text})",
+        "held_total": f"{text} + number(/data/hidden_count)",
+        "guarded": f"/data/weight + {text}",
+        "note": "'Reviewed'",
+    }
+
+
+def _numeric_case_source(xmlns):
+    source = etree.fromstring(_source(xmlns, "'visit'").replace("selection", "full_name").encode())
+    [data] = source.xpath("//*[local-name()='instance']/*[local-name()='data']")
+    [model] = source.xpath("//*[local-name()='model']")
+    [body] = source.xpath("//*[local-name()='body']")
+    for field, kind in (("age", "int"), ("weight", "double")):
+        data.insert(-1, etree.Element(f"{{{xmlns}}}{field}"))
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"/data/{field}", type=f"xsd:{kind}")
+        question = etree.SubElement(body, f"{{{XFORMS}}}input", ref=f"/data/{field}")
+        etree.SubElement(question, f"{{{XFORMS}}}label").text = field.title()
+    data.insert(-1, etree.Element(f"{{{xmlns}}}hidden_count"))
+    etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/hidden_count",
+                     type="xsd:int", calculate="/data/age + 2")
+    [case] = data.xpath("./*[local-name()='make_case']/*[local-name()='case']")
+    update = etree.SubElement(case, f"{{{CASE}}}update")
+    for key, calculation in _numeric_writes("full_name").items():
+        etree.SubElement(update, f"{{{CASE}}}{key}")
+        bind = etree.SubElement(model, f"{{{XFORMS}}}bind",
+                                nodeset=f"/data/make_case/case/update/{key}", calculate=calculation)
+        if key == "guarded":
+            bind.set("relevant", "/data/full_name != ''")
+    return etree.tostring(source, encoding="unicode")
+
+
+def _check_numeric_case_writes(state, core_runner, app, form, text_field):
+    from proof.editors.test_remaining_save_to_case import _survey_run
+
+    # FunctionUtils.toNumeric rejects exponent text and tries a calendar day after a failed decimal.
+    # Recalculate.wrapData leaves a NaN empty. Only a false relevance condition omits the leaf (None).
+    columns = ("head", "backwards", "weighted", "ratio", "remainder", "converted", "adjustment", "held_total", "guarded")
+    for text, weight, values in (
+        ("7", "2.5", ("19", "-5", "12.5", "4.8", "2", "7", "-7", "21", "9.5")),
+        ("3.5", "2.5", ("15.5", "-8.5", "21.25", "4.8", "1", "3.5", "-3.5", "17.5", "6")),
+        ("-3.5", "2.5", ("8.5", "-15.5", "38.75", "4.8", "-1", "-3.5", "3.5", "10.5", "-1")),
+        ("1970-01-02", "2.5", ("13", "-11", "27.5", "4.8", "1", "1", "-1", "15", "3.5")),
+        ("1e2", "2.5", ("", "", "", "4.8", "", "", "", "", "")),
+        ("Alice", "2.5", ("", "", "", "4.8", "", "", "", "", "")),
+        ("", "2.5", ("", "", "", "4.8", "", "", "", "", None)),
+        ("7", "", ("19", "-5", "", "", "", "7", "-7", "21", "")),
+        ("007", "0.0", ("19", "-5", "0", "Infinity", "", "7", "-7", "21", "7")),
+    ):
+        answers = {"/data/age": "12", "/data/weight": weight, f"/data/{text_field}": text}
+        run = _survey_run(core_runner, app, form, answers)
+        assert run["end"] == "submitted", (answers, run)
+        step = form_step(run)
+        root = etree.fromstring(step["submission"].encode())
+        assert [root.findtext(f"{{*}}{key}") for key in ("age", "weight", text_field)] == ["12", weight, text]
+        assert root.findtext("{*}hidden_count") == "14"
+        [case] = root.findall(f"{{*}}make_case/{{{CASE}}}case")
+        case_id = case.attrib["case_id"]
+        [update] = case.findall(f"{{{CASE}}}update")
+        properties = dict(zip(columns, values, strict=True), note="Reviewed")
+        expected = {key: value for key, value in properties.items() if value is not None}
+        assert sorted((leaf.tag, leaf.text or "") for leaf in update) == sorted(
+            (f"{{{CASE}}}{key}", value) for key, value in expected.items()
+        ), answers
+
+        [device] = etree.fromstring(step["caseDb"].encode()).xpath("case[@case_id=$id]", id=case_id)
+        assert device.get("case_type") == "visit"
+        assert {key: device.findtext(key) for key in properties} == properties, answers
+        submission, generated = unmarked_submission(run)
+        applied = operations.process_case_blocks(state, submission)
+        assert applied.refusal is None, applied.refusal
+        assert list(applied.touched) == [generated.get(case_id, case_id)]
+        server = applied.touched[generated.get(case_id, case_id)].case
+        assert server.type == "visit" and server.case_json == expected, (answers, server.case_json)
+
+
 def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
     hq, core_runner, editor_driver, tmp_path,
 ):
-    calculation = "/data/age + number(/data/full_name)"
-    destination = "/data/make_case/case/update/head"
-    with hq_check(CONFIGURATION) as (state, record):
-        app_id = publish_hq_app(state, TWO_LANGUAGE_APP)
-        form = operations.held_app(state, app_id).modules[0].forms[0]
-        source = etree.fromstring(_source(form.xmlns, "'visit'").replace("selection", "full_name").encode())
-        data, = source.xpath("//*[local-name()='instance']/*[local-name()='data']")
-        data.insert(0, etree.Element(f"{{{form.xmlns}}}age"))
-        case, = source.xpath("//*[local-name()='make_case']/*[local-name()='case']")
-        update = etree.SubElement(case, f"{{{CASE}}}update")
-        etree.SubElement(update, f"{{{CASE}}}head")
-        model, = source.xpath("//*[local-name()='model']")
-        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/age", type="xsd:int")
-        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=destination, calculate=calculation)
-        body, = source.xpath("//*[local-name()='body']")
-        question = etree.SubElement(body, f"{{{XFORMS}}}input", ref="/data/age")
-        etree.SubElement(question, f"{{{XFORMS}}}label").text = "Age"
-        _patched(state, app_id, form.unique_id, etree.tostring(source, encoding="unicode"), "explicit number case write")
-        saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
-        assert saved.loaded and saved.saved and saved.stored_source, (saved.load_error, saved.save_refusal)
-        stored = etree.fromstring(saved.stored_source.encode())
-        assert stored.xpath("//*[local-name()='bind'][@nodeset=$path]/@calculate", path=destination) == [calculation]
+    """Save, publish unchanged, then rename the Text question used both directly and through number()."""
+    from corehq import privileges
+    from proof.hq import redis as hq_redis
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.seams import also_granted, api_rate_limits
+    from proof.matrix import ops, retain
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.hq_case_management import BASE
 
-        with admitted(core_runner, _built_archive(state, app_id, record, tmp_path)) as admission:
-            assert admission["admitted"], admission["problems"]
-            for answer, expected in (("7", "19"), ("3.5", "15.5"), ("Alice", "")):
-                table = load_answer_table()
-                table["novaKinds"]["case-number-age"] = ["12"]
-                table["novaKinds"]["case-number-name"] = [answer]
-                trace = core_runner.session(
-                    admission["app"], restore=TEMPLATE_RESTORE.read_bytes(), answer_table=table,
-                    question_kinds={"/data/age": "case-number-age", "/data/full_name": "case-number-name"},
-                )
-                run, = [
-                    run for run in trace["runs"]
-                    if (step := form_step(run)) and step.get("xmlns") == form.xmlns
-                ]
-                assert run["end"] == "submitted", run
-                payload, _ = unmarked_submission(run)
-                root = etree.fromstring(payload)
-                assert root.findtext("{*}age") == "12" and root.findtext("{*}full_name") == answer
-                effect, = root.xpath("//*[local-name()='make_case']/*[local-name()='case']")
-                assert effect.findtext(f"{{{CASE}}}update/{{{CASE}}}head") == expected
-                result = operations.process_case_blocks(state, payload)
-                assert result.refusal is None
-                assert result.touched[effect.get("case_id")].case.case_json.get("head", "") == expected
+    with hq_check(CONFIGURATION) as (state, record):
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
+        app_id = _pages.new_app(author)
+        _pages.rename_app(author, app_id, "Visit calculations")
+        _pages.new_survey_module(author, app_id, name="Visits")
+        menu = operations.held_app(state, app_id).get_module(0)
+        form = menu.get_form(0)
+        original = menu.unique_id, form.unique_id, form.xmlns
+        _patched(state, app_id, form.unique_id, _numeric_case_source(form.xmlns), "numeric case writes")
+
+        def check(stage, text_field):
+            saved = ops.builder_save(author, app_id, 0, 0)
+            assert saved.loaded and saved.saved and not saved.page_errors, saved
+            current = operations.held_app(state, app_id).get_module(0)
+            held = current.get_form(0)
+            assert (current.unique_id, held.unique_id, held.xmlns) == original
+            formulas = _numeric_writes(text_field)
+            assert set(formulas) <= held.get_save_to_case_updates()["visit"]
+            stored = etree.fromstring(saved.stored_source.encode())
+            for key, calculation in formulas.items():
+                path = f"/data/make_case/case/update/{key}"
+                [bind] = stored.xpath("//*[local-name()='bind' and @nodeset=$path]", path=path)
+                assert bind.get("type") is None and bind.get("calculate") == calculation, (stage, key, bind.attrib)
+                condition = f"/data/{text_field} != ''" if key == "guarded" else None
+                assert bind.get("relevant") == condition, (stage, key, bind.attrib)
+            with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as admission:
+                assert admission["admitted"], admission["problems"]
+                _check_numeric_case_writes(state, core_runner, admission["app"], held, text_field)
+
+        check("hq-source", "full_name")
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            with author.step("numeric-case-reader"):
+                credential = operations.seed_api_user(state, "numeric-case@example.invalid", edit_locations=True)
+
+        def capture():
+            with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+                answers = retain.app_reads(author, app_id, credential)
+                project, media = retain.project_data_reads(author, app_id, credential)
+            return retain.reading_input(answers, project, media, BASE, claims="full")
+
+        source = capture()
+        target = {"appId": app_id, "domain": state.domain}
+        request = {"mode": "first-read", "holds": [{"key": "app", "pointer": "", "value": None}]}
+        [first] = retain.run_bundle([{
+            **request, "id": "numeric-case-first", "input": source, "emitApplication": target,
+        }])
+        assert first["kind"] == "read", first.get("findings")
+        assert first["firstPublish"][0] == "forms-and-settings-rewritten"
+        assert first["firstPublishPlaces"][0] == {"id": "forms-and-settings-rewritten", "places": [""]}
+        doc = {k: v for k, v in first["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
+        [module_uuid] = doc["moduleOrder"]
+        [form_uuid] = doc["formOrder"][module_uuid]
+        [operation] = doc["forms"][form_uuid]["caseOperations"]
+        writes = {row["property"]: row["value"] for row in operation["writes"]}
+        [field] = [field for field in doc["fields"].values() if field["id"] == "full_name"]
+        text_term = {"kind": "term", "term": {"kind": "field", "uuid": field["uuid"]}}
+        assert writes["backwards"]["left"] == text_term
+        assert writes["head"]["right"] == {"kind": "call", "fn": "number", "args": [text_term]}
+        identity = [
+            {"entityKind": "module", "novaEntityUuid": module_uuid, "uniqueId": menu.unique_id, "xmlns": None},
+            {"entityKind": "form", "novaEntityUuid": form_uuid, "uniqueId": form.unique_id, "xmlns": form.xmlns},
+        ]
+
+        def publish_and_read(publication, stage):
+            application = publication["application"]
+            with author.step(stage):
+                sent = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert sent.status == 200 and sent.response["success"], sent
+            check(stage, field["id"])
+            fresh = capture()
+            [matched] = retain.run_bundle([{
+                "id": f"{stage}-read-back", "mode": "read-back", "expected": doc, "canon": True,
+                "input": {**fresh, "appId": doc["appId"], "identity": "match",
+                          "document": {"doc": doc, "identity": identity}},
+            }])
+            assert matched["kind"] == "read" and matched["differences"] == [], matched
+            return fresh
+
+        published = publish_and_read(first, "numeric-case-unchanged")
+        [edited] = retain.run_bundle([{
+            **request, "id": "numeric-case-rename", "input": published,
+            "emitApplication": {**target, "mutations": [{
+                "kind": "updateField", "targetKind": "text", "uuid": field["uuid"], "patch": {"id": "score"},
+            }]},
+        }])
+        assert edited["kind"] == "read", edited.get("findings")
+        field["id"] = "score"
+        publish_and_read(edited, "numeric-case-edited")
 
 
 def test_hq_keeps_a_calculated_retype_and_preserves_the_previous_case_value(
