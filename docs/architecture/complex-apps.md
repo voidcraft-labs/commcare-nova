@@ -4716,12 +4716,21 @@ submission expressions in the evaluator's process timezone and include that
 clock in observations. This is not a geographic timezone inferred from a place.
 The Postgres regression uses independent Intl calendar projections in zones
 25 hours apart and non-UTC connection settings, so it exposes the midnight
-disagreement at any test execution time. A comparison of two dates and times
+disagreement at any test execution time. A Nova-authored comparison of two dates and times
 compares the moments on every device: Nova lowers each operand to zone-free
 integer microseconds wherever a device evaluates it, Preview evaluates that
 same text, and Postgres compares instants. A person who opens such a form in
 HQ's form builder sees the longer lowered formula in the logic field; it keeps
 its meaning.
+
+An incoming bare comparison that would otherwise turn into an instant
+comparison carries `heldCoreComparison` on the comparison itself. Core's
+ordering converts Dates to local day numbers and timestamp text to NaN.
+Equality follows the Boolean, number and text conversions of `XPathEqExpr`.
+Preview evaluates the preserved operator. Case queries keep that distinction
+between stored text, typed values and quoted literals. Reading Nova's
+generated instant formula recovers its original instant comparison. Server
+Search uses HQ's own query rules.
 
 ### Live counted repeats
 

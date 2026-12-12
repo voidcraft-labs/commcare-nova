@@ -34,6 +34,7 @@ import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import {
 	type Choice,
+	type Expression,
 	type FormNodeRef,
 	type Literal,
 	type RelationPath,
@@ -237,6 +238,8 @@ export function readScopeOptions(
 
 export interface AuthoringScopeOptions {
 	doc: BlueprintDoc;
+	/** Only the existing record expression at the addressed edit. */
+	currentRecordExpression?: Expression;
 	formUuid?: Uuid;
 	moduleUuid?: Uuid;
 	currentCaseType?: string;
@@ -273,6 +276,9 @@ function one<T>(
 /** One invocation's names and types. This is a view over the canonical document
  * and prepared declarations, never another document or mutation engine. */
 export class AuthoringScope implements QueryBindings, QueryPrintContext {
+	get currentRecordExpression() {
+		return this.options.currentRecordExpression;
+	}
 	get formUuid() {
 		return this.options.formUuid;
 	}

@@ -215,19 +215,21 @@ describe("a print under a rewrite control", () => {
 		);
 	});
 
-	it("prints a withheld instant comparison as the bare comparison", () => {
+	it("prints an incoming bare comparison independently of rewrite controls", () => {
 		const doc = app();
-		const { withheld } = both(
+		const { text, reached } = printed(
 			doc,
 			fieldRef(doc, "q1", "relevant"),
 			{
 				kind: "lt",
+				heldCoreComparison: true,
 				left: field(fieldNamed(doc, "start")),
 				right: field(fieldNamed(doc, "end")),
 			},
-			"instant-comparison",
+			[],
 		);
-		expectSyntax(withheld, "/data/start < /data/end");
+		expectSyntax(text, "/data/start < /data/end");
+		expect(reached).toEqual([]);
 	});
 
 	describe("empty-rows-guard", () => {

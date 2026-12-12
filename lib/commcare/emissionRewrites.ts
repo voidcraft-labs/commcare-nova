@@ -1,3 +1,5 @@
+import type { WireExpr } from "./xpath/wire/tree";
+
 /**
  * The places Nova's emitter spells an expression otherwise than its stored
  * tree reads, which a reader of CommCare HQ's apps must print without (an HQ
@@ -9,7 +11,6 @@
  * it printed before the rewrite existed.
  */
 export const EMISSION_REWRITE_IDS = [
-	"instant-comparison",
 	"empty-rows-guard",
 	"absent-session-value-guard",
 	"lookup-count-singleton-index",
@@ -29,8 +30,6 @@ export interface EmissionRewrite {
 export const EMISSION_REWRITES: Readonly<
 	Record<EmissionRewriteId, EmissionRewrite>
 > = {
-	/** `fromExpression.ts::compareSides`, plan `lowered`: two dates and times compare as moments. */
-	"instant-comparison": { behavior: "changes" },
 	/** `fromExpression.ts::emitExpression`, `::operand` and `::emitCall`, through
 	 *  `emptyRows.ts`: a read of rows that may be empty reads blank where there are none. */
 	"empty-rows-guard": { behavior: "changes" },
@@ -75,6 +74,9 @@ export interface RewriteControl {
 	 *  The reader's level for a source that spells a rewrite at some of a slot's sites and not at
 	 *  others. */
 	readonly withholdSite?: (id: EmissionRewriteId) => boolean;
+	/** An adoption review can observe the resolved comparisons of instants
+	 * actually emitted in this slot. It cannot withhold their lowering. */
+	readonly instantComparison?: (comparison: WireExpr) => void;
 }
 
 /** A site whose rewrite applies to this print: reports it to the control

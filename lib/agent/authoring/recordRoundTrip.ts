@@ -18,11 +18,13 @@ import {
 	type Expression,
 	type ExpressionSlotRef,
 	isExpression,
+	isProseSlotRef,
 	type SlotContextRef,
 	type Term,
 } from "@/lib/domain/expression/types";
 import { caseWriteKeyOf, sameCaseWriteKey } from "@/lib/domain/forms";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
+import { expressionSlotValue } from "@/lib/domain/referenceSlots";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
 import {
 	type AuthoringScope,
@@ -334,7 +336,12 @@ export function recordSlotScope(
 	return site === undefined
 		? undefined
 		: authoringValueScope(
-				site.options,
+				{
+					...site.options,
+					currentRecordExpression: isProseSlotRef(ref)
+						? undefined
+						: expressionSlotValue(doc, ref),
+				},
 				site.source,
 				site.path,
 				site.searchValidation,

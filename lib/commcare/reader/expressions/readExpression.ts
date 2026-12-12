@@ -435,6 +435,9 @@ interface FoldSites {
 	readonly used: Set<string>;
 	readonly spans: Map<string, { readonly from: number; readonly to: number }>;
 	readonly plain: Set<FormSyntax>;
+	/** A recognized instant operation is still an instant operation when
+	 * typing a literal in one of its operands changes the bound tree. */
+	readonly lowered: WeakSet<Expression>;
 	/** Set where the bind read the listed case inside another query of cases. */
 	listedCaseInQuery?: true;
 }
@@ -621,6 +624,7 @@ export function readingScope(
 		used: new Set(),
 		spans: new Map(),
 		plain: new Set(),
+		lowered: new WeakSet(),
 	});
 }
 
@@ -781,6 +785,7 @@ function proposeFold(
 			throw error;
 		}
 		if (proposal === undefined) continue;
+		if (fold.id === "instant-comparison") options.sites.lowered.add(proposal);
 		if (context.ruleSet === "form" && recordOnlyArm(proposal))
 			throw new Error(
 				`The fold ${fold.id} proposed a tree in a ${context.ruleSet} slot it isn't offered to. Check \`EXPRESSION_FOLDS\`: a fold names the rule sets whose slots can hold its arm.`,
@@ -1228,6 +1233,33 @@ export function printSlotUnder(
 	}
 }
 
+/** The same slot print, with each instant test captured after resolving its
+ * operands in context. A range, membership and switch each emit their tests
+ * there too. Only an earlier adoption's review needs this extra work. */
+export function printSlotWithInstantTests(
+	doc: BlueprintDoc,
+	ref: SlotContextRef,
+	expression: Expression,
+	naming: LookupWireNaming,
+): { readonly text: string; readonly tests: readonly string[] } | undefined {
+	const tests: string[] = [];
+	const mode = slotReadMode(doc, ref);
+	try {
+		const text = printSlotWith(doc, ref, expression, naming, NO_OPERATION_IDS, {
+			rewrites: {
+				withhold: new Set(),
+				instantComparison(wire) {
+					tests.push(serializeWire(wire, mode).text);
+				},
+			},
+		});
+		return { text, tests };
+	} catch (error) {
+		rethrowWorkStop(error);
+		return undefined;
+	}
+}
+
 const NO_OPERATION_IDS: ExpressionReadEnv["operationIdPaths"] = new Map();
 
 function printSlotWith(
@@ -1417,6 +1449,7 @@ function printSlotWith(
 						searchInstanceOf(mod),
 						naming,
 						caseListStepDatumId(doc, ref.uuid),
+						rewrites?.instantComparison ? rewrites : undefined,
 					),
 				);
 			case "device_lookup_extra_value":
@@ -1602,6 +1635,8 @@ function printSlotWith(
 					expression,
 					datumId,
 					naming,
+					undefined,
+					print.rewrites?.instantComparison ? print.rewrites : undefined,
 				),
 			);
 		}
@@ -2214,6 +2249,7 @@ export function bindSlot(
 		used: new Set(),
 		spans: new Map(),
 		plain: new Set(),
+		lowered: new WeakSet(),
 	};
 	const instanceSources = instanceSourcesOf(doc, pending, env);
 	const native = nativeInstancePaths(prepared.syntax, instanceSources);
@@ -2305,7 +2341,9 @@ export function bindSlot(
 	const typed =
 		context === undefined
 			? parsed.expression
-			: typedWhereRequired(parsed.expression, context);
+			: typedWhereRequired(parsed.expression, context, {
+					lowered: sites.lowered,
+				});
 	const candidate = retainDeviceDatetimeDefault(
 		doc,
 		pending,

@@ -166,13 +166,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   `proof/android/lookup_names/probe.py`), where "not yet" would be truer for
   a name newer Android reads. Left: the name tables from Android API 29 and
   35, recorded by the same probe.
-- **Comparing dates and times as CommCare does.** Today Nova lowers a
-  comparison of two dates and times to instants
-  (`lib/commcare/xpath/wire/instant.ts`), and a brought-in app's first
-  publish names that change as `instant-comparison`
-  (`lib/deployment/reading/firstPublishChanges.ts`,
-  `proof/first-publish-changes.json`). Left: compare as CommCare does, so the
-  change goes away.
 - **Android lookup on a physical device.** The hosted Android Preview workflow
   runs `e2e/tests/app/preview-android-device-lookup.spec.ts` on an API 35
   emulator. The same journey still needs a physical device to verify launch,

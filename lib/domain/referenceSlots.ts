@@ -1747,7 +1747,6 @@ function expressionRefForEntry(
 	const form = ownRecordValue(doc.forms, uuid);
 	if (form === undefined) return undefined;
 	switch (entry.slot) {
-		case "form_badge":
 		case "form_entry_value":
 		case "form_selection_source": {
 			const row = (
@@ -1768,6 +1767,7 @@ function expressionRefForEntry(
 					}
 				: undefined;
 		}
+		case "form_badge":
 		case "form_display_condition":
 		case "form_open_condition":
 		case "form_close_condition":

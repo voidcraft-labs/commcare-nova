@@ -1341,8 +1341,8 @@ function refuseTabChildTypesNoFormAdds(
  * Each calculated lookup value's saved spelling as the publish leaves it in CommCare HQ. Nova
  * writes the saved spelling as the value's protocol text only while its own print of the value
  * is that text (`deviceLookup.ts::deviceLookupArgumentRows`), and its own print otherwise: where
- * the publish prints the value otherwise (a rewrite the reading withheld and recorded, such as a
- * comparison of moments, `instant-comparison`), CommCare HQ holds Nova's print afterwards. A
+ * the publish prints the value otherwise (a rewrite the reading withheld and recorded),
+ * CommCare HQ holds Nova's print afterwards. A
  * spelling that is Nova's print byte for byte says nothing the value does not, so the reading
  * holds a spelling only where it is another spelling of Nova's print, as for a fixed or a worker
  * value (`details.ts::textDeviceLookup`): a value Nova wrote reads back with none, and the

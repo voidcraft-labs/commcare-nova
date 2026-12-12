@@ -13,7 +13,8 @@
  * a device holds (a form rule set types `if(c, now(), #form/dt)` as nothing,
  * since `now()` is a scalar and the read a node).
  */
-import type { ExpressionContext } from "./context";
+import type { ExpressionContext, TypingContext } from "./context";
+import { readsSearchRow } from "./csqlPositions";
 import {
 	ANY_TYPE,
 	literalShape,
@@ -22,6 +23,7 @@ import {
 } from "./ruleSets";
 import {
 	formLiteralsShaped,
+	inferRecordQuery,
 	type NodeType,
 	type ScalarType,
 	scalarDataType,
@@ -412,11 +414,14 @@ function heldOf(
 /** A form question's held class when its read has no type of its own. */
 function fieldHeld(
 	expression: Expression,
-	ctx: ExpressionContext,
+	ctx: TypingContext,
 ): "boolean" | "number" | "string" | "date" | undefined {
 	if (expression.kind !== "term" || expression.term.kind !== "field")
 		return undefined;
-	const held = ctx.form?.fields.get(expression.term.uuid)?.held;
+	const held =
+		"bindings" in ctx
+			? ctx.bindings.formFieldHeld.get(expression.term.uuid)
+			: ctx.form?.fields.get(expression.term.uuid)?.held;
 	return held === undefined || typeof held === "object" || held === "sequence"
 		? undefined
 		: held;
@@ -491,7 +496,7 @@ export type InstantOperandMemo = WeakMap<
 function byType(
 	value: Expression,
 	type: NodeType | undefined,
-	ctx: ExpressionContext,
+	ctx: TypingContext,
 ): InstantLeaf {
 	const data = scalarDataType(type?.data);
 	const held = heldOf(type) ?? fieldHeld(value, ctx);
@@ -551,7 +556,7 @@ function literalLeafType(
 /** The leaves a `datetime-coerce` of `inner` holds. */
 function coerced(
 	inner: Expression,
-	ctx: ExpressionContext,
+	ctx: TypingContext,
 	typeOfLeaf: (expression: Expression) => NodeType | undefined,
 ): InstantOperand {
 	switch (inner.kind) {
@@ -641,7 +646,7 @@ function coerced(
  */
 export function instantOperand(
 	expression: Expression,
-	ctx: ExpressionContext,
+	ctx: TypingContext,
 	typing: InstantOperandTyping = {},
 ): InstantOperand {
 	const slot = typing.literals ?? "record";
@@ -657,11 +662,13 @@ export function instantOperand(
 }
 function classifyOperand(
 	expression: Expression,
-	ctx: ExpressionContext,
+	ctx: TypingContext,
 	typing: InstantOperandTyping,
 ): InstantOperand {
 	const typeOfLeaf =
-		typing.typeOf ?? ((value: Expression) => typeOf(value, ctx));
+		typing.typeOf ??
+		((value: Expression) =>
+			"kind" in ctx ? inferRecordQuery(value, ctx).type : typeOf(value, ctx));
 	const branch = (value: Expression): InstantOperand =>
 		instantOperand(value, ctx, { ...typing, typeOf: typeOfLeaf });
 	switch (expression.kind) {
@@ -833,6 +840,50 @@ export function comparisonPlan(
 	)
 		return "day";
 	return "lowered";
+}
+
+/** A bare device test that a typed comparison would turn into an instant
+ * comparison. The operator is significant even between two Dates (Core
+ * compares their days) or two texts (Core compares their exact spellings).
+ * Record comparisons of a day with a moment also need this distinction:
+ * only a device's own test can compare them directly. A form's mixed
+ * ordering already has its own rule (`coreNumericOrdering`). */
+export function readingHoldsCoreComparison(
+	expression: Extract<Expression, { kind: InstantComparisonKind }>,
+	ctx: ExpressionContext,
+): boolean {
+	if (
+		ctx.profile.targets.has("CS") &&
+		!ctx.profile.targets.has("SU") &&
+		!ctx.runsOnDevice &&
+		readsSearchRow(expression)
+	)
+		return false;
+	// The record reader types the literals of two literal-only sides after
+	// binding (`typedWhereRequired`). An ordering gives them their calendar
+	// types, while equality of two quoted literals stays a text comparison.
+	const { left, right } =
+		ctx.ruleSet === "record" &&
+		expression.kind !== "eq" &&
+		expression.kind !== "neq"
+			? {
+					left: instantOperand(expression.left, ctx, { literals: "shaped" }),
+					right: instantOperand(expression.right, ctx, { literals: "shaped" }),
+				}
+			: comparisonOperands(expression, ctx);
+	const plan = comparisonPlan(expression.kind, left, right);
+	if (plan === "day") return false;
+	const moment = (side: InstantOperand) =>
+		holdsInstant(side) || holdsUnknown(side);
+	if (plan === "lowered" && moment(left) && moment(right)) return true;
+	if (ctx.ruleSet !== "record") return false;
+	const date = (side: InstantOperand) =>
+		instantLeaves(side).some(
+			(leaf) => leaf.class === "not-instant" && leaf.data === "date",
+		);
+	return (
+		(holdsInstant(left) && date(right)) || (holdsInstant(right) && date(left))
+	);
 }
 
 /** A literal of a known kind other than a date and time that is not blank

@@ -1087,11 +1087,7 @@ function compareSides(
 	right: ComparisonSide,
 	ctx: Context,
 ): WireExpr {
-	const lowered = comparisonPlan(kind, left.operand, right.operand);
-	const plan =
-		lowered === "lowered" && rewriteWithheld(ctx.rewrites, "instant-comparison")
-			? "bare"
-			: lowered;
+	const plan = comparisonPlan(kind, left.operand, right.operand);
 	const wire = (side: ComparisonSide): WireExpr => {
 		switch (plan) {
 			case "lowered":
@@ -1108,7 +1104,9 @@ function compareSides(
 				return side.bare;
 		}
 	};
-	return w.cmp(comparison[kind], wire(left), wire(right));
+	const result = w.cmp(comparison[kind], wire(left), wire(right));
+	if (plan === "lowered") ctx.rewrites?.instantComparison?.(result);
+	return result;
 }
 /** A `datetime-coerce` printed as a value (`instant.ts::datetimeCoerceValue`),
  * where `instantOperand.ts::coercedValueRefusal`, the checker's own test,
@@ -1745,14 +1743,8 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		case "lte":
 		case "gt":
 		case "gte": {
-			if (
-				expr.kind !== "eq" &&
-				expr.kind !== "neq" &&
-				coreNumericOrdering(expr, ctx.types)
-			) {
-				const operator = { lt: "<", lte: "<=", gt: ">", gte: ">=" } as const;
-				return w.cmp(operator[expr.kind], val(expr.left), val(expr.right));
-			}
+			if (expr.heldCoreComparison || coreNumericOrdering(expr, ctx.types))
+				return w.cmp(comparison[expr.kind], val(expr.left), val(expr.right));
 			const { left, right } = comparisonOperands(expr, ctx.types, {
 				memo: instantMemo(ctx),
 			});

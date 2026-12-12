@@ -14,6 +14,7 @@ import {
 } from "@/lib/commcare/__tests__/endpointWireFixture";
 import {
 	ROUTE,
+	SOURCE,
 	twoMenus,
 	VISIT,
 } from "@/lib/commcare/__tests__/menuFormRoutesFixture";
@@ -1007,6 +1008,99 @@ it("adds a deep link to a form a menu lists from another menu, through that list
 		h.currentDoc().modules[ROUTE].formsFromMenu?.entryPoints,
 	).toMatchObject([{ formUuid: VISIT, entryPoint: { id: "clinic-visit" } }]);
 });
+
+async function importedDateFilter() {
+	const doc = twoMenus();
+	const list = doc.modules[SOURCE].caseListConfig;
+	if (!list) throw new Error("Missing patient list");
+	const comparison = {
+		kind: "gt",
+		left: { kind: "now" },
+		right: {
+			kind: "term",
+			term: {
+				kind: "literal",
+				value: "2020-01-01T00:00:00.000Z",
+				data_type: "datetime",
+			},
+		},
+	} as const;
+	list.filter = { ...comparison, heldCoreComparison: true };
+	const h = authoring({}, expectAdmittedDoc(doc));
+	const read = (await h.call("getModule", { moduleUuid: SOURCE })) as {
+		case_list_config: { filter: string };
+	};
+	return { h, comparison, text: read.case_list_config.filter };
+}
+
+it("keeps an imported date comparison through a record edit only in the original filter", async () => {
+	const { h, comparison, text } = await importedDateFilter();
+	await h.call("setCaseListFilter", {
+		moduleUuid: SOURCE,
+		filter: `(${text}) or (${text})`,
+	});
+	expect(h.currentDoc().modules[SOURCE].caseListConfig?.filter).toEqual({
+		kind: "or",
+		clauses: [{ ...comparison, heldCoreComparison: true }, comparison],
+	});
+	// Replacing the imported copy cannot transfer its semantics to the
+	// ordinary comparison that is still in its original position.
+	await h.call("setCaseListFilter", {
+		moduleUuid: SOURCE,
+		filter: `(${text.replace("2020", "2999")}) or (${text})`,
+	});
+	expect(h.currentDoc().modules[SOURCE].caseListConfig?.filter).toEqual({
+		kind: "or",
+		clauses: [
+			{
+				...comparison,
+				right: {
+					kind: "term",
+					term: { ...comparison.right.term, value: "2999-01-01T00:00:00.000Z" },
+				},
+			},
+			comparison,
+		],
+	});
+	await h.call("setCaseListFilter", { moduleUuid: ROUTE, filter: text });
+	expect(h.currentDoc().modules[ROUTE].caseListConfig?.filter).toEqual(
+		comparison,
+	);
+});
+
+it.each(["deleting", "moving"])(
+	"keeps a record comparison with its group when %s the first group",
+	async (edit) => {
+		const { h, comparison, text } = await importedDateFilter();
+		const first = `(${text} and #case/case_name = 'Ada')`;
+		const second = `(${text} and #case/case_name = 'Bea')`;
+		const set = async (filter: string) => {
+			await h.call("setCaseListFilter", { moduleUuid: SOURCE, filter });
+			return h.currentDoc().modules[SOURCE].caseListConfig?.filter;
+		};
+		const imported = {
+			kind: "and",
+			clauses: [
+				{ ...comparison, heldCoreComparison: true },
+				eq(prop("patient", "case_name"), literal("Ada")),
+			],
+		};
+		const authored = {
+			kind: "and",
+			clauses: [comparison, eq(prop("patient", "case_name"), literal("Bea"))],
+		};
+		expect(await set(`${first} or ${second}`)).toEqual({
+			kind: "or",
+			clauses: [imported, authored],
+		});
+		if (edit === "deleting") expect(await set(second)).toEqual(authored);
+		else
+			expect(await set(`${second} or ${first}`)).toEqual({
+				kind: "or",
+				clauses: [authored, imported],
+			});
+	},
+);
 
 it("reads and writes #case on a menu that lists another menu's forms as that menu's case type", async () => {
 	const h = authoring({}, expectAdmittedDoc(twoMenus()));

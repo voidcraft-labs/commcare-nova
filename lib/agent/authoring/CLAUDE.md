@@ -206,6 +206,11 @@ slot's scope: parsing a print gives back the stored tree, and printing a parse
 is canonical, so a read sent back as an edit stores the same tree. A form-logic
 re-parse of an edited slot takes its stored tree as its binding hint. Instance
 and current()-rooted paths bind to typed identities in their actual slot.
+The record parser also uses the saved expression at the addressed slot.
+An unchanged comparison that came from a bare device test keeps its
+`heldCoreComparison` flag. The operator and both resolved operands must
+match, and each saved occurrence can supply the flag only once. A new test
+or a test copied into another slot uses Nova's comparison of moments.
 Connect expressions resolve from their generated evaluation node through the same form graph as field expressions.
 `list(<value>, …)` is `value-list`: several values a case value is compared
 with by `=` or `!=`. The parser adds no rule about where one stands: the

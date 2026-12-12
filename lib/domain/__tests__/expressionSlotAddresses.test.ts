@@ -69,6 +69,27 @@ function fixture() {
 }
 
 describe("expression slot addresses", () => {
+	it("reads a form's badge calculation by form identity without a selection or datum", () => {
+		const doc = fixture();
+		const ref: ExpressionSlotRef = {
+			entity: "form",
+			uuid: FORM,
+			slot: "form_badge",
+		};
+		const expression = term(literal(3));
+		doc.forms[FORM].badge = { kind: "calculation", expression };
+		expect(
+			expressionSlotValues(doc, { entity: "form", uuid: FORM }),
+		).toContainEqual({
+			ref,
+			expression,
+			path: ["badge", "expression"],
+		});
+		expect(expressionSlotValue(doc, ref)).toEqual(expression);
+		doc.forms[FORM].badge = { kind: "text", text: "Ready" };
+		expect(expressionSlotValue(doc, ref)).toBeUndefined();
+	});
+
 	it("names nested members by identity and reads the same value after reordering", () => {
 		const doc = fixture();
 		const first: ExpressionSlotRef = {

@@ -74,12 +74,24 @@ import type {
 } from "@/lib/domain";
 import { advancedSearchInputDef } from "@/lib/domain";
 import {
+	and,
+	between,
 	dateAdd,
 	dateCoerce,
+	datetimeLiteral,
 	double,
 	eq,
+	gte,
+	ifExpr,
 	input,
+	isIn,
+	literal,
+	lt,
+	now as momentNow,
+	or,
 	prop,
+	switchCase,
+	switchExpr,
 	term,
 	today,
 	whenInput,
@@ -95,7 +107,7 @@ import {
 	makeTranslationUnitId,
 	translationSourceFingerprint,
 } from "@/lib/domain/localization";
-import { plainColumn } from "@/lib/domain/modules";
+import { plainColumn, simpleSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import {
 	localizeTranslationUnit,
@@ -123,6 +135,7 @@ import {
 import {
 	planFromDocuments,
 	planHqChanges,
+	stillLowersCoreComparison,
 	stillOmitsHiddenStartingAnswer,
 	touchedBy,
 } from "../plan";
@@ -428,6 +441,9 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 	async function readings(
 		body: (raw: Record<string, unknown>) => Record<string, unknown> = (one) =>
 			one,
+		initial: (raw: Record<string, unknown>) => Record<string, unknown> = (
+			one,
+		) => one,
 	): Promise<{ readonly ref: BlueprintDoc; readonly read: HqChangeReadings }> {
 		const document = publishedCorpus().find(
 			(one) => one.id === "navigation-base",
@@ -441,7 +457,7 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 			media: mediaIndex(served.assetOfPath),
 		};
 		const stored = normalizeHqAppSource(
-			retainedSourceBody("navigation-base/app-source"),
+			initial(retainedSourceBody("navigation-base/app-source")),
 		);
 		if ("malformed" in stored)
 			throw new Error("The retained source is malformed.");
@@ -484,7 +500,9 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 			modules,
 			resolver: resolver(),
 		};
-		const reading = await navigationBaseRead({ body });
+		const reading = await navigationBaseRead({
+			body: (raw) => body(initial(raw)),
+		});
 		const now = {
 			...shared,
 			source: inStoredKeyOrder(reading.source),
@@ -557,6 +575,70 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 				accepted: accepted(read),
 			}),
 		).toEqual({ kind: "nothing", publishChanges: [] });
+	});
+
+	it("keeps a reviewed comparison of moments through an unrelated HQ save and a local edit", async () => {
+		const { ref: current, read } = await readings(
+			menuNamed("Outreach"),
+			(raw) => {
+				const [menu] = raw.modules as Record<string, unknown>[];
+				menu.module_filter = "now() > '2020-01-01T00:00:00.000Z'";
+				return raw;
+			},
+		);
+		const menu = current.moduleOrder[0];
+		// An earlier adoption stored the typed comparison. The same HQ source
+		// now reads with Core's own coercion and no first-publish change.
+		const prior = produce(current, (draft) => {
+			const condition = draft.modules[menu].displayCondition;
+			if (condition?.kind !== "gt" || !condition.heldCoreComparison)
+				throw new Error("The menu needs its original comparison.");
+			delete condition.heldCoreComparison;
+		});
+		const local = committed(prior, [
+			{ kind: "setAppName", name: "Unpublished title" },
+		]);
+		const plan = planHqChanges({
+			hasInstantComparisonWarning: true,
+			baseMediaFiles: [],
+			reference: reference(prior),
+			now: local,
+			readings: read,
+			accepted: accepted(read),
+		});
+		if (plan.kind !== "changes") throw new Error(JSON.stringify(plan));
+		expect(plan.appliedTo).toBe("published");
+		expect(plan.target.modules[menu].name).toBe("Outreach");
+		expect(plan.target.modules[menu].displayCondition).toEqual(
+			prior.modules[menu].displayCondition,
+		);
+		expect(plan.stillLowersCoreComparison).toBe(true);
+		expect(plan.publishChanges).not.toContain("instant-comparison");
+		if (read.now.kind !== "read") throw new Error("Missing HQ reading.");
+		const now = read.now.draft.doc;
+		expect(stillLowersCoreComparison(current, prior, now, local)).toBe(true);
+		expect(stillLowersCoreComparison(current, prior, now, now)).toBe(false);
+		expect(stillLowersCoreComparison(current, current, now, local)).toBe(false);
+		const edit = (keepOriginal: boolean) =>
+			produce(local, (draft) => {
+				const condition = draft.modules[menu].displayCondition;
+				if (condition?.kind !== "gt") throw new Error("Missing condition.");
+				const added = { ...condition, kind: "lt" as const };
+				draft.modules[menu].displayCondition = keepOriginal
+					? { kind: "or", clauses: [condition, added] }
+					: added;
+			});
+		expect(stillLowersCoreComparison(current, prior, now, edit(true))).toBe(
+			true,
+		);
+		expect(stillLowersCoreComparison(current, prior, now, edit(false))).toBe(
+			false,
+		);
+		// A published lowering reads back unmarked, even at that same slot.
+		const published = await readingOf(prior, prior);
+		expect(stillLowersCoreComparison(current, prior, published, local)).toBe(
+			false,
+		);
 	});
 
 	it("offers old listed Submit wording for review without overwriting a later Nova edit", async () => {
@@ -2747,6 +2829,163 @@ function nearLowering(doc: BlueprintDoc, fieldId: string) {
 }
 
 describe("a condition that prints near a lowering", () => {
+	it.each(["search filter", "opening value"])(
+		"tracks an instant comparison when a %s changes one branch",
+		(slot) => {
+			const doc = visits();
+			const uuid = testUuid("time-check");
+			const holding = (condition: Expression, label: string) => {
+				const value = ifExpr(
+					condition,
+					term(literal(label)),
+					term(literal("later")),
+				);
+				return committed(
+					produce(doc, (draft) => {
+						if (slot === "opening value") {
+							draft.forms[id(VISIT)].computedDatums = [
+								{ uuid, key: "timing", value },
+							];
+							return;
+						}
+						const menu = draft.modules[id(PATIENTS)];
+						const list = menu.caseListConfig;
+						if (!list) throw new Error("Missing patient list.");
+						menu.caseSearchConfig = {};
+						list.searchInputs = [
+							simpleSearchInputDef(
+								testUuid("name-input"),
+								"name",
+								"Name",
+								"text",
+								"case_name",
+							),
+						];
+						list.searchFilters = [
+							{
+								uuid,
+								target: { kind: "property", property: "visit_note" },
+								value,
+							},
+						];
+					}),
+					[],
+				);
+			};
+			const test = lt(momentNow(), datetimeLiteral("2020-01-01T00:00:00.000Z"));
+			const source = holding({ ...test, heldCoreComparison: true }, "early");
+			const prior = holding(test, "early");
+			const edited = holding(test, "earlier");
+			expect(stillLowersCoreComparison(source, prior, source, edited)).toBe(
+				true,
+			);
+		},
+	);
+
+	it.each(["between", "in", "switch"] as const)(
+		"keeps the notice for a %s after a sibling edit and reserves implicit tests already in HQ",
+		(kind) => {
+			const doc = visits();
+			const holding = (filter: Expression) =>
+				committed(
+					produce(doc, (draft) => {
+						const list = draft.modules[id(PATIENTS)].caseListConfig;
+						if (!list) throw new Error("Missing patient list.");
+						list.filter = filter;
+					}),
+					[],
+				);
+			const left = momentNow();
+			const first = datetimeLiteral("2020-01-01T00:00:00.000Z");
+			const last = datetimeLiteral("2020-01-02T00:00:00.000Z");
+			const held = { heldCoreComparison: true as const };
+			const a = { ...eq(left, first), ...held };
+			const b = { ...eq(left, last), ...held };
+			const one = term(literal("one"));
+			const two = term(literal("two"));
+			const other = term(literal("other"));
+			const pairs = {
+				between: {
+					bare: and(
+						{ ...gte(left, first), ...held },
+						{ ...lt(left, last), ...held },
+					),
+					folded: between(left, {
+						lower: first,
+						upper: last,
+						upperInclusive: false,
+					}),
+				},
+				in: { bare: or(a, b), folded: isIn(left, first, last) },
+				switch: {
+					bare: eq(ifExpr(a, one, ifExpr(b, two, other)), one),
+					folded: eq(
+						switchExpr(
+							left,
+							[switchCase(first, one), switchCase(last, two)],
+							other,
+						),
+						one,
+					),
+				},
+			};
+			const { bare, folded } = pairs[kind];
+			const urgent = eq(prop("patient", "visit_note"), literal("urgent"));
+			const source = holding(bare);
+			const prior = holding(folded);
+			const edited = holding(or(folded, urgent));
+			expect(stillLowersCoreComparison(source, prior, source, edited)).toBe(
+				true,
+			);
+			expect(
+				stillLowersCoreComparison(source, prior, source, holding(urgent)),
+			).toBe(false);
+
+			const mixed = holding(or(bare, folded));
+			const both = holding(or(folded, folded));
+			expect(stillLowersCoreComparison(mixed, both, mixed, edited)).toBe(false);
+		},
+	);
+
+	it("recognizes the same moment in another offset and retires the notice after an arithmetic edit", () => {
+		const { comparison, near, holding } = nearLowering(visits(), "comment");
+		if (comparison.kind !== "gt") throw new Error("Missing time comparison.");
+		const prior = holding(comparison);
+		const held: Expression = {
+			...comparison,
+			heldCoreComparison: true,
+			right: {
+				kind: "term",
+				term: { kind: "literal", value: "2025-12-31T19:00:00.000-05:00" },
+			},
+		};
+		const source = holding(held);
+		const alongside = (first: Expression, second: Expression) =>
+			holding({ kind: "or", clauses: [first, second] });
+		const other = { ...comparison, kind: "lt" as const };
+		expect(stillLowersCoreComparison(source, prior, source, prior)).toBe(true);
+		expect(
+			stillLowersCoreComparison(
+				source,
+				prior,
+				source,
+				alongside(comparison, other),
+			),
+		).toBe(true);
+		expect(
+			stillLowersCoreComparison(source, prior, source, holding(near)),
+		).toBe(false);
+		expect(
+			stillLowersCoreComparison(source, prior, source, alongside(near, other)),
+		).toBe(false);
+		// HQ already held the second test as instant arithmetic. Keeping
+		// only that test is no longer a change from the earlier reader.
+		const mixed = alongside(held, comparison);
+		const both = alongside(comparison, comparison);
+		expect(stillLowersCoreComparison(mixed, both, mixed, both)).toBe(true);
+		expect(stillLowersCoreComparison(mixed, both, mixed, prior)).toBe(false);
+	});
+
 	it("is an unpublished change of Nova's against the comparison it was published as", async () => {
 		const base = visits();
 		const { comparison, near, holding } = nearLowering(base, "comment");

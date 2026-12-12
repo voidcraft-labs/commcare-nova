@@ -31,6 +31,7 @@ import {
 	instantTextOfMicros,
 	literalInstantMicros,
 	literalStoredInstantText,
+	readingHoldsCoreComparison,
 } from "@/lib/domain/expression/instantOperand";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import type { RuleSet } from "@/lib/domain/expression/profiles";
@@ -628,6 +629,17 @@ function slotLiteral(
 	);
 }
 
+/** A typed literal keeps the source test's operator. The separate
+ * `instantComparison` fold recognizes an already lowered comparison. */
+function typedComparison(
+	test: Extract<Expression, { kind: ComparisonKind }>,
+	context: ExpressionContext,
+): Expression {
+	return readingHoldsCoreComparison(test, context)
+		? { ...test, heldCoreComparison: true }
+		: test;
+}
+
 const typedLiteral: Fold = {
 	id: "typed-literal",
 	ruleSets: ["record"],
@@ -657,9 +669,12 @@ const typedLiteral: Fold = {
 			literalSide === "left" ? test.left : test.right,
 		);
 		return api.remember(
-			literalSide === "left"
-				? { kind, left: typed, right: other }
-				: { kind, left: other, right: typed },
+			typedComparison(
+				literalSide === "left"
+					? { kind, left: typed, right: other }
+					: { kind, left: other, right: typed },
+				context,
+			),
 			node,
 		);
 	},
@@ -731,9 +746,12 @@ function typedBranchesCompared(
 	if (typed === bound) return undefined;
 	const kind = COMPARISONS.get(test.op) as ComparisonKind;
 	return api.remember(
-		leftGives
-			? { kind, left: typed, right: other }
-			: { kind, left: other, right: typed },
+		typedComparison(
+			leftGives
+				? { kind, left: typed, right: other }
+				: { kind, left: other, right: typed },
+			context,
+		),
 		node,
 	);
 }
@@ -1991,31 +2009,37 @@ function instantOperandProposal(
 		const chain = record ? switchChain(text) : undefined;
 		if (chain !== undefined) {
 			// A record `switch` prints its cases' tests as written and each
-			// result as an operand text, as `if` does.
+			// result as an operand text, as `if` does. As in switchFold,
+			// bare date equalities need their own comparison nodes.
 			const on = api.bind(chain.subject, context);
-			const cases = chain.tests.map(
-				(test): SwitchCase => ({
-					when: caseLiteral(test.value, on, context),
-					// biome-ignore lint/suspicious/noThenProperty: The persisted branch is data, not a callable thenable.
-					then: instantOperandProposal(test.then, context, api, opposite),
-				}),
-			);
-			const [head, ...rest] = cases;
-			if (head !== undefined)
-				return api.remember(
-					{
-						kind: "switch",
-						on,
-						cases: [head, ...rest],
-						fallback: instantOperandProposal(
-							chain.fallback,
-							context,
-							api,
-							opposite,
-						),
-					},
-					text,
+			const tests = chain.tests.map((test) => ({
+				when: caseLiteral(test.value, on, context),
+				result: test.then,
+			}));
+			if (!tests.some((test) => holdsBareEquality(on, test.when, context))) {
+				const [head, ...rest] = tests.map(
+					(test): SwitchCase => ({
+						when: test.when,
+						// biome-ignore lint/suspicious/noThenProperty: The persisted branch is data, not a callable thenable.
+						then: instantOperandProposal(test.result, context, api, opposite),
+					}),
 				);
+				if (head !== undefined)
+					return api.remember(
+						{
+							kind: "switch",
+							on,
+							cases: [head, ...rest],
+							fallback: instantOperandProposal(
+								chain.fallback,
+								context,
+								api,
+								opposite,
+							),
+						},
+						text,
+					);
+			}
 		}
 		return api.remember(
 			{
@@ -2460,6 +2484,19 @@ function caseLiteral(
 		: { kind: "literal", value };
 }
 
+/** A membership or switch has no individual operator on which to keep a
+ * bare source equality. Leave such tests as the original clauses. */
+function holdsBareEquality(
+	left: Expression,
+	value: SwitchCase["when"],
+	context: ExpressionContext,
+): boolean {
+	return readingHoldsCoreComparison(
+		{ kind: "eq", left, right: { kind: "term", term: value } },
+		context,
+	);
+}
+
 const inFold: Fold = {
 	id: "in",
 	ruleSets: ["record"],
@@ -2477,7 +2514,10 @@ const inFold: Fold = {
 			if (
 				head?.kind !== "eq" ||
 				!equalities.every(
-					(one) => one.kind === "eq" && sameJson(one.left, head.left),
+					(one) =>
+						one.kind === "eq" &&
+						!one.heldCoreComparison &&
+						sameJson(one.left, head.left),
 				)
 			)
 				return undefined;
@@ -2506,6 +2546,8 @@ const inFold: Fold = {
 		}
 		const left = api.bind(first.left, context);
 		const literals = values.map((value) => caseLiteral(value, left, context));
+		if (literals.some((value) => holdsBareEquality(left, value, context)))
+			return undefined;
 		const [head, ...rest] = literals;
 		if (head === undefined) return undefined;
 		return api.remember({ kind: "in", left, values: [head, ...rest] }, node);
@@ -2583,6 +2625,8 @@ function betweenOf(
 		if (
 			(lower.kind !== "gte" && lower.kind !== "gt") ||
 			(upper.kind !== "lte" && upper.kind !== "lt") ||
+			lower.heldCoreComparison ||
+			upper.heldCoreComparison ||
 			!sameJson(lower.left, upper.left)
 		)
 			return undefined;
@@ -2602,11 +2646,18 @@ function betweenOf(
 			? api.bind(side, context)
 			: api.term(shapedLiteral(text, left, context, true), side);
 	};
+	const lower = bound(lowerTest.right);
+	const upper = bound(upperTest.right);
+	if (
+		readingHoldsCoreComparison({ kind: "gte", left, right: lower }, context) ||
+		readingHoldsCoreComparison({ kind: "lte", left, right: upper }, context)
+	)
+		return undefined;
 	return {
 		kind: "between",
 		left,
-		lower: bound(lowerTest.right),
-		upper: bound(upperTest.right),
+		lower,
+		upper,
 		lowerInclusive: lowerTest.op === ">=",
 		upperInclusive: upperTest.op === "<=",
 	};
@@ -2869,6 +2920,7 @@ const switchFold: Fold = {
 			!lowered.every(
 				(one) =>
 					one.kind === "eq" &&
+					!one.heldCoreComparison &&
 					sameJson(one.left, on) &&
 					termOf(one.right)?.kind === "literal",
 			)
@@ -2894,6 +2946,11 @@ const switchFold: Fold = {
 		);
 		const [head, ...rest] = cases;
 		if (head === undefined) return undefined;
+		if (
+			lowered === undefined &&
+			cases.some((test) => holdsBareEquality(on, test.when, context))
+		)
+			return undefined;
 		return api.remember(
 			{
 				kind: "switch",

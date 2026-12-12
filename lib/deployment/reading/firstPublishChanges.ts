@@ -1210,7 +1210,10 @@ function datetimeNodePlaces(
  */
 export const FIRST_PUBLISH_CHANGES: Readonly<
 	Record<
-		Exclude<FirstPublishChangeId, "hidden-value-defaults-dropped">,
+		Exclude<
+			FirstPublishChangeId,
+			"hidden-value-defaults-dropped" | "instant-comparison"
+		>,
 		FirstPublishChange
 	>
 > = {
@@ -1355,17 +1358,6 @@ export const FIRST_PUBLISH_CHANGES: Readonly<
 				),
 		},
 		paths: ["/_attachments/*"],
-	},
-	/** The rewrite `instant-comparison` (`xpath/wire/fromExpression.ts::compareSides`). */
-	"instant-comparison": {
-		touchesWorkers: true,
-		scope: "reading",
-		applies: rewriteReported("instant-comparison"),
-		at: {
-			kinds: ["form-node", "form", "form-part", "menu", "app"],
-			places: (facts) => rewritePlaces(facts, "instant-comparison"),
-		},
-		paths: EXPRESSION_PATHS,
 	},
 	/** The rewrite `empty-rows-guard` (`xpath/wire/emptyRows.ts`). */
 	"empty-rows-guard": {

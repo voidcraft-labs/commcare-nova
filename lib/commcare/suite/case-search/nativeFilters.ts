@@ -1,3 +1,4 @@
+import type { RewriteControl } from "@/lib/commcare/emissionRewrites";
 import type { ModuleExpressionContexts } from "@/lib/commcare/expressionContext";
 import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import { w } from "@/lib/commcare/xpath/wire/builders";
@@ -268,9 +269,11 @@ export function emitSearchFilterValue(
 	searchInputInstanceId: `search-input:${string}` | undefined,
 	lookupNaming: LookupWireNaming | undefined,
 	datumId: ((ref: DatumRef) => string | undefined) | undefined,
+	rewrites?: RewriteControl,
 ) {
 	return toWire(value, {
 		target: "suite",
+		rewrites,
 		types: expressions({ slot: "search_filter_value", member: { filterUuid } }),
 		anchor: { kind: "unaddressable" },
 		bindings: {

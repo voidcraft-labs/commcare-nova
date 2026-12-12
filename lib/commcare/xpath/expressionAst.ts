@@ -5,6 +5,8 @@ import {
 	type ExpressionContext,
 	withProjectedNode,
 } from "@/lib/domain/expression/context";
+import { keepDeviceComparisons } from "@/lib/domain/expression/heldComparisons";
+import { readingHoldsCoreComparison } from "@/lib/domain/expression/instantOperand";
 import { printFormExpression } from "@/lib/domain/expression/print";
 import { type ExpressionSpans, spanKey } from "@/lib/domain/expression/spans";
 import { xpathLiteralParts } from "@/lib/domain/expression/stringLiteral";
@@ -19,7 +21,6 @@ import {
 	type Expression,
 	type Term,
 } from "@/lib/domain/expression/types";
-import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import {
 	FUNCTION_REGISTRY,
 	functionArityIssue,
@@ -140,11 +141,6 @@ export function bindFormSyntax(
 		};
 	const positions = new WeakMap<object, Bounds>();
 	const hints = new Map<object, Expression | Term>();
-	// The text of each ordering the slot holds as Core's own from a reading
-	// (`heldCoreOrdering`), the one fact the text cannot restate: an edit
-	// that keeps that ordering's text keeps its ordering, wherever the edit
-	// moves it.
-	const heldOrderings = new Set<string>();
 	const printed =
 		scope.current === undefined
 			? undefined
@@ -175,14 +171,6 @@ export function bindFormSyntax(
 					if (child.kind !== "relation") collect(child.value, child.path);
 			};
 			collect(scope.current, []);
-			walkExpressionNodes(scope.current, (node, path) => {
-				if (!("heldCoreOrdering" in node) || !node.heldCoreOrdering) return;
-				const span = printed.spans.get(spanKey(path));
-				if (span === undefined) return;
-				const text = readFormSyntax(printed.text.slice(span.from, span.to));
-				if (text.ok && text.node !== undefined)
-					heldOrderings.add(formSyntaxKey(text.node));
-			});
 			matchFormSyntax(before.node, rootNode, (oldNode, newNode) => {
 				if (formSyntaxKey(oldNode) !== formSyntaxKey(newNode)) return;
 				const hint = byBounds.get(`${oldNode.from}:${oldNode.to}`);
@@ -877,6 +865,14 @@ export function bindFormSyntax(
 				const left = choiceFor(rawLeft, rawRight, ctx);
 				const right = choiceFor(rawRight, rawLeft, ctx);
 				const comparison = { kind, left, right };
+				if (
+					scope.reading !== undefined &&
+					readingHoldsCoreComparison(comparison, ctx)
+				)
+					return remember(
+						{ ...comparison, heldCoreComparison: true as const },
+						node,
+					);
 				if (ctx.ruleSet !== "form" || kind === "eq" || kind === "neq")
 					return remember(comparison, node);
 				// Whether the ordering is Core's own is worked out from its
@@ -885,8 +881,7 @@ export function bindFormSyntax(
 				// HQ's source keeps Core's ordering wherever Core orders numbers,
 				// and stores only what an author's same text would not bind.
 				const held =
-					(scope.reading !== undefined ||
-						heldOrderings.has(formSyntaxKey(node))) &&
+					scope.reading !== undefined &&
 					readingHoldsCoreOrdering(
 						{ kind, left, right },
 						typeOf(left, ctx),
@@ -971,6 +966,8 @@ export function bindFormSyntax(
 				if (child.kind !== "relation") visit(child.value, child.path, bounds);
 		};
 		visit(expression, [], rootNode);
+		if (scope.reading === undefined)
+			expression = keepDeviceComparisons(expression, scope.current);
 		return { ok: true, expression, spans };
 	} catch (error) {
 		if (!(error instanceof FormParseRefusal)) throw error;

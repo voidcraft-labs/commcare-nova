@@ -97,6 +97,7 @@ import {
 	instantLeaves,
 	instantOperand,
 	literalInstantMicros,
+	readingHoldsCoreComparison,
 	unlowerableLeaves,
 } from "./instantOperand";
 import { numericAnswerText } from "./numberLiteral";
@@ -1561,6 +1562,16 @@ function admission(
 ): CheckError | undefined {
 	if (!("profile" in ctx)) return undefined;
 	const profile = ctx.profile;
+	if (
+		"heldCoreComparison" in expression &&
+		expression.heldCoreComparison &&
+		!readingHoldsCoreComparison(expression, ctx)
+	)
+		return refusal(
+			"arm-unavailable",
+			"This comparison keeps the way CommCare reads dates and times. You can edit it to compare the current values.",
+			"held-core-comparison",
+		);
 	// Core's own numeric ordering is the form runtime's; a record slot has no
 	// such ordering, so a reading never stores one there.
 	if (
@@ -4422,6 +4433,7 @@ function checkConditionNode(
 				errors,
 				[],
 				operands,
+				expression.heldCoreComparison,
 			);
 			return;
 		case "and":
@@ -5916,6 +5928,7 @@ function checkComparison(
 	errors: CheckError[],
 	path: CheckPath,
 	position: RecordPosition = "value",
+	heldCoreComparison = false,
 ): void {
 	const before = errors.length;
 	const serverCompares =
@@ -5990,6 +6003,9 @@ function checkComparison(
 		}
 	}
 
+	// Admission checked the operand classes of a bare temporal comparison.
+	// It requires neither matching calendar types nor an instant spelling.
+	if (heldCoreComparison) return;
 	if (!typesCompatible(leftType, rightType)) {
 		const coerced =
 			kind === "eq" || kind === "neq"
@@ -6501,6 +6517,8 @@ function csqlFindings(
 					},
 					found,
 					path,
+					"value",
+					node.heldCoreComparison,
 				);
 			}
 		}
@@ -6881,6 +6899,7 @@ function checkFormComparison(
 		datetimeLiteralPrecision(expression.left, ["left"], errors, true);
 	if (right === "datetime")
 		datetimeLiteralPrecision(expression.right, ["right"], errors, true);
+	if (expression.heldCoreComparison) return;
 	if (ordering && (left === "time" || right === "time")) {
 		errors.push(refusal("time-ordering", TIME_ORDERING_MESSAGE));
 		return;

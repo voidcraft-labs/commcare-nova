@@ -890,12 +890,13 @@ describe("recordHqChangesTaken", () => {
 
 	describe("keeps the next publish's list by one rule", () => {
 		it.each(["first-publish", "next-publish"] as const)(
-			"keeps an older %s notice through an unrelated save and clears it after recovery",
+			"keeps older %s notices through an unrelated save and clears them after recovery",
 			async (of) => {
 				const birth = await born();
 				const original: StoredFirstPublish = {
 					ids: [
 						"forms-and-settings-rewritten",
+						"instant-comparison",
 						"hidden-value-defaults-dropped",
 					],
 					of,
@@ -907,7 +908,12 @@ describe("recordHqChangesTaken", () => {
 					.set({ first_publish_changes: JSON.stringify(original) })
 					.where("deployment_id", "=", birth.deployment.deployment.id)
 					.executeTakeFirstOrThrow();
+				expect(await readAppBaseline(birth.scope, TARGET)).toMatchObject({
+					hasInstantComparisonWarning: true,
+					firstPublishReview: "required",
+				});
 				const firstPublish = {
+					removedFiles: { compared: [], accepted: [] },
 					accepted: {
 						ids: ["forms-and-settings-rewritten"],
 						touchesWorkers: false,
@@ -922,6 +928,7 @@ describe("recordHqChangesTaken", () => {
 						firstPublish: {
 							...firstPublish,
 							stillOmitsHiddenStartingAnswer: true,
+							stillLowersCoreComparison: true,
 						},
 					}),
 				);
@@ -930,7 +937,11 @@ describe("recordHqChangesTaken", () => {
 				expect((await baselineRow()).first_publish_changes).toEqual({
 					...original,
 					...reviewed,
+					reviewedInputs: 1,
 				});
+				const carried = await readAppBaseline(birth.scope, TARGET);
+				expect(carried).toMatchObject({ hasInstantComparisonWarning: true });
+				expect(carried?.firstPublishReview).not.toBe("required");
 				const refreshed = await recordRefreshedAppBaseline(
 					birth.scope,
 					TARGET,
@@ -948,10 +959,14 @@ describe("recordHqChangesTaken", () => {
 						nextPublish: {
 							...firstPublish,
 							stillOmitsHiddenStartingAnswer: false,
+							stillLowersCoreComparison: false,
 						},
 					},
 				);
 				expect(refreshed.outcome).toBe("current");
+				expect(await readAppBaseline(birth.scope, TARGET)).not.toHaveProperty(
+					"hasInstantComparisonWarning",
+				);
 				expect((await baselineRow()).first_publish_changes).toEqual({
 					...original,
 					...reviewed,
@@ -976,6 +991,7 @@ describe("recordHqChangesTaken", () => {
 							of: "first-publish",
 						},
 						publishChanges: ["case-settings-respelled"],
+						stillLowersCoreComparison: true,
 						webAppsOnInHq: false,
 					},
 				}),

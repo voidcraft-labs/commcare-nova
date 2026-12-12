@@ -7,21 +7,8 @@
  * condition (`hq-menus`), and the line above a case's forms and a calculated
  * lookup value (`hq-case-lists`).
  *
- * Contract: each slot holds the comparison as the case list's own slots do
- * (`momentComparison.retained.test.ts`): as Nova's comparison of moments,
- * with the first publish's `instant-comparison` change named at the slot,
- * alone and beside a condition with no moment in it, and the same slot
- * reads clean with that neutral condition alone. A calculated lookup value
- * keeps the text Nova's publish leaves in CommCare HQ as its saved spelling,
- * which is what a reading of the published app saves.
- *
- * The plausible failures: a slot whose print takes no rewrite control, so
- * the reading compares Nova's printed moments with HQ's text and stops
- * (`unrecognized` at the slot's key: the row filter, the badge, the line
- * above the forms, the list action's condition, which the menus' settle
- * compares with the app's expansion); and a lookup value whose saved
- * spelling is HQ's text while a re-read of Nova's publish saves Nova's
- * print (`read-back-differs`, fixed-point).
+ * The bare operator compares the day number with NaN in Core. It stays
+ * false after a read and publish, even beside another condition.
  */
 import { describe, expect, it } from "vitest";
 import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
@@ -36,6 +23,7 @@ const MOMENT = "now() > '2020-01-01T00:00:00.000Z'";
 
 /** The comparison every slot holds for `MOMENT`. */
 const HELD = {
+	heldCoreComparison: true,
 	kind: "gt",
 	left: { kind: "now" },
 	right: {
@@ -98,7 +86,7 @@ interface Slot {
 	/** A condition with no moment in it, which the slot reads clean. */
 	readonly neutral: string;
 	readonly save: (condition: string) => (app: App) => void;
-	/** Where the first publish changes the slot. */
+	/** The slot where a change would need a notice. */
 	readonly place: string;
 	/** The comparison the reading holds for the slot's condition, or the
 	 *  condition itself where the slot holds a value built over it. */
@@ -306,7 +294,7 @@ describe("a moment ordered against a moment in the other record slots", () => {
 			).not.toContain(slot.place);
 		}, 180_000);
 		for (const [shape, condition, moment] of SHAPES)
-			it(`holds it ${shape} in ${slot.name}, naming the first publish's change there`, async () => {
+			it(`holds it ${shape} in ${slot.name}, keeping Core’s comparison`, async () => {
 				const reading = expectRead(
 					await readWith(slot.base, slot.save(condition(slot.neutral))),
 				);
@@ -314,8 +302,8 @@ describe("a moment ordered against a moment in the other record slots", () => {
 				expect(
 					reading.firstPublishPlaces.find(
 						(one) => one.id === "instant-comparison",
-					)?.places,
-				).toContain(slot.place);
+					)?.places ?? [],
+				).not.toContain(slot.place);
 			}, 180_000);
 	}
 
@@ -345,7 +333,7 @@ describe("a moment ordered against a moment in the other record slots", () => {
 		// equal to it would only repeat.
 		expect(extra).toMatchObject({ name: "mode" });
 		expect(extra).not.toHaveProperty("savedSpelling");
-		// That print writes the two moments in microseconds.
+		// The original ISO text must still reach Core as text.
 		const written = pick(
 			expandDoc(reading.doc).modules[0],
 			"case_details",
@@ -355,7 +343,7 @@ describe("a moment ordered against a moment in the other record slots", () => {
 			"value",
 		);
 		expect(typeof written).toBe("string");
-		expect(written).not.toBe(value);
-		expect(written as string).toContain("format-date(coalesce(now(), '')");
+		expect(written).toContain(MOMENT);
+		expect(written).not.toContain("format-date");
 	}, 180_000);
 });

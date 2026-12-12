@@ -8,6 +8,7 @@ import {
 	DISTANCE_UNITS,
 	type DistanceUnit,
 } from "@/lib/domain/expression/distance";
+import { keepDeviceComparisons } from "@/lib/domain/expression/heldComparisons";
 import {
 	parseSearchJson,
 	searchJsonLiteral,
@@ -72,6 +73,7 @@ export interface CaseChangePathStep {
 }
 export interface QueryBindings {
 	typeContext: RecordQueryContext;
+	readonly currentRecordExpression?: Expression;
 	caseChangePath?(
 		node: CaseChangePathStep["node"],
 	): readonly CaseChangePathStep[];
@@ -1655,8 +1657,11 @@ export function parseQueryCaseNodeTest(
 	source: string | number | boolean,
 	bindings: QueryBindings,
 ): Expression {
-	return caseNodeTestSchema.parse(
-		compiler(bindings, true).nodeTest(parseAuthoringExpression(source)),
+	return keepDeviceComparisons(
+		caseNodeTestSchema.parse(
+			compiler(bindings, true).nodeTest(parseAuthoringExpression(source)),
+		),
+		bindings.currentRecordExpression,
 	);
 }
 
@@ -1664,8 +1669,11 @@ export function parseQueryValue(
 	source: string | number | boolean,
 	bindings: QueryBindings,
 ): Expression {
-	return valueSchema.parse(
-		compiler(bindings).value(parseAuthoringExpression(source)),
+	return keepDeviceComparisons(
+		valueSchema.parse(
+			compiler(bindings).value(parseAuthoringExpression(source)),
+		),
+		bindings.currentRecordExpression,
 	);
 }
 
@@ -1686,7 +1694,10 @@ export function parseQueryPredicate(
 	source: string | boolean,
 	bindings: QueryBindings,
 ): Expression {
-	return conditionSchema.parse(
-		compiler(bindings).predicate(parseAuthoringExpression(source)),
+	return keepDeviceComparisons(
+		conditionSchema.parse(
+			compiler(bindings).predicate(parseAuthoringExpression(source)),
+		),
+		bindings.currentRecordExpression,
 	);
 }

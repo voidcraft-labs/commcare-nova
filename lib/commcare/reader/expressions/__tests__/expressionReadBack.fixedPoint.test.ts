@@ -5,13 +5,12 @@
  * the tree it reads is canonical (`canonicalExpression` leaves it as it is),
  * and writing the read app back with the production emitter and reading that
  * gives the same tree: `read(emit(read(A))) = read(A)`. The texts are each a
- * spelling Nova itself writes another way, one for each of the emitter's nine
- * rewrites: an absolute read in a starting value, an absolute read in a row
+ * spelling the reader must recognize: an absolute read in a starting value, an absolute read in a row
  * predicate inside a repeat, a bare comparison of two dates and times, an
  * unguarded read of a table, a bare read of the screen width, a case list
  * filter opening with `true() and`, a validation holding a count, and two
  * search rows, one hand-written with fixed quotes around a Search field's
- * answer and one calling `today()`. Each text reaches its own rewrite: the
+ * answer and one calling `today()`. The bare comparison stays bare. For each rewrite the
  * reading reports it exactly where a worker meets the change, and Nova's
  * print of the tree read reaches it, but for the two relocations into
  * `current()`, whose tree read is spelled from `current()` already.
@@ -187,14 +186,14 @@ function setAttribute(
  *  rewrite Nova's print of it reaches. */
 const AUTHORED: readonly {
 	readonly text: string;
-	readonly rewrite: EmissionRewriteId;
+	readonly rewrite?: EmissionRewriteId;
 }[] = [
 	{ text: "/data/q1", rewrite: "default-reads-current" },
 	{
 		text: "count(instance('casedb')/casedb/case[@case_type = 'patient'][p = /data/r/k])",
 		rewrite: "row-predicate-current",
 	},
-	{ text: "/data/dt1 > /data/dt1", rewrite: "instant-comparison" },
+	{ text: "/data/dt1 > /data/dt1" },
 	{
 		text: "instance('districts')/districts_list/districts[name = /data/q1]/weight",
 		rewrite: "empty-rows-guard",
@@ -308,7 +307,7 @@ function reported(id: EmissionRewriteId): EmissionRewriteId[] {
 }
 
 describe("a reading of an HQ author's text, written back and read again", () => {
-	it("gives the same canonical tree in every slot, each reaching its own rewrite", async () => {
+	it("gives the same canonical tree in every slot and reports only changed behavior", async () => {
 		const doc = app();
 		const first = await readBody(
 			authoredBody(doc),
@@ -332,7 +331,10 @@ describe("a reading of an HQ author's text, written back and read again", () => 
 			printSlot(read, ref, tree, first.env, {
 				rewrites: { withhold: new Set(), reached: (id) => reached.add(id) },
 			});
-			if (RELOCATIONS.has(rewrite)) {
+			if (rewrite === undefined) {
+				expect(tree).toMatchObject({ heldCoreComparison: true });
+				expect([...reached]).toEqual([]);
+			} else if (RELOCATIONS.has(rewrite)) {
 				// The tree read is spelled from `current()` already, as Nova's print
 				// writes it, so nothing relocates it again.
 				expect(JSON.stringify(tree), text).toContain('"spelling":"current"');
@@ -347,7 +349,7 @@ describe("a reading of an HQ author's text, written back and read again", () => 
 					)
 					.map((one) => one.id),
 				text,
-			).toEqual(reported(rewrite));
+			).toEqual(rewrite === undefined ? [] : reported(rewrite));
 		}
 	});
 });

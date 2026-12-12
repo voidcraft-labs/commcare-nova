@@ -70,6 +70,7 @@ import {
 } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { entryPointByUuid } from "@/lib/domain/entryPoints";
+import { isProseSlotRef } from "@/lib/domain/expression/types";
 import { CONNECT_ROLES } from "@/lib/domain/fields/connectActivity";
 import { resolvedLanguageDisplayLabel } from "@/lib/domain/languageRegistry/names";
 import {
@@ -84,6 +85,12 @@ import {
 	ownRecordValue,
 	recordFromEntries,
 } from "@/lib/domain/records";
+import {
+	type ExpressionCarrierRef,
+	type ExpressionSlotValue,
+	expressionSlotKey,
+	expressionSlotValues,
+} from "@/lib/domain/referenceSlots";
 import {
 	calculatedSortForLabel,
 	hasGeneratedWording,
@@ -118,6 +125,7 @@ import {
 	readBackDifferences,
 } from "../reading/readBack";
 import { differenceSignature, documentPathKinds } from "../reading/signature";
+import { earlierComparison, loweredTests } from "./instantComparisons";
 import type { HqChangeReadings } from "./readings";
 import type { ReferenceDocument } from "./reference";
 
@@ -136,6 +144,7 @@ export type HqChangePlan =
 	/** The readings are one document. */
 	| {
 			readonly kind: "nothing";
+			readonly stillLowersCoreComparison?: true;
 			readonly publishChanges: readonly FirstPublishChangeId[];
 			readonly changedPublishSubjects?: readonly FirstPublishChangeId[];
 			readonly changedPublishForms?: readonly string[];
@@ -164,6 +173,7 @@ export type HqChangePlan =
 			readonly removedCaseTypes: readonly string[];
 			/** Case property renames made in Nova since the reference. Not empty: no batch. */
 			readonly renamedInNova: readonly CasePropertyRename[];
+			readonly stillLowersCoreComparison?: true;
 			readonly publishChanges: readonly FirstPublishChangeId[];
 			readonly changedPublishSubjects?: readonly FirstPublishChangeId[];
 			readonly changedPublishForms?: readonly string[];
@@ -1319,6 +1329,70 @@ export function stillOmitsHiddenStartingAnswer(
 	});
 }
 
+/** Keep the old notice only for the same incoming value at the same slot,
+ * when both the adopted revision and the app to publish actually print its
+ * former lowering. Compare prints in the respective Nova documents so a
+ * renamed field or an equivalent spelling of an instant doesn't lose the
+ * notice. Other comparisons in the same form are no evidence. */
+export function stillLowersCoreComparison(
+	base: BlueprintDoc,
+	reference: BlueprintDoc,
+	now: BlueprintDoc,
+	candidate: BlueprintDoc,
+): boolean {
+	const naming = identityLookupWireNaming();
+	const key = ({ ref, path }: ExpressionSlotValue) =>
+		isProseSlotRef(ref)
+			? JSON.stringify([expressionSlotKey(ref), path])
+			: expressionSlotKey(ref);
+	const at = (owner: ExpressionCarrierRef) => {
+		const comparisons = expressionSlotValues(base, owner).flatMap((slot) => {
+			const earlier = earlierComparison(slot.expression);
+			return earlier === slot.expression ? [] : [{ slot, earlier }];
+		});
+		if (!comparisons.length) return false;
+		const slots = (doc: BlueprintDoc) =>
+			new Map(
+				expressionSlotValues(doc, owner).map((slot) => [
+					key(slot),
+					slot.expression,
+				]),
+			);
+		const prior = slots(reference);
+		const incoming = slots(now);
+		const outgoing = slots(candidate);
+		for (const { slot, earlier } of comparisons) {
+			const address = key(slot);
+			if (!deepEqual(incoming.get(address), slot.expression)) continue;
+			const previous = loweredTests(
+				reference,
+				slot,
+				earlier,
+				prior.get(address),
+				naming,
+			);
+			if (!previous.size) continue;
+			if (candidate === reference) return true;
+			const taken = loweredTests(
+				candidate,
+				slot,
+				earlier,
+				outgoing.get(address),
+				naming,
+			);
+			for (const test of previous) if (taken.has(test)) return true;
+		}
+		return false;
+	};
+	return (
+		base.moduleOrder.some((uuid) => at({ entity: "module", uuid })) ||
+		Object.values(base.forms).some(({ uuid }) =>
+			at({ entity: "form", uuid }),
+		) ||
+		Object.values(base.fields).some(({ uuid }) => at({ entity: "field", uuid }))
+	);
+}
+
 /** Steps 4 to 12, over four documents. What the fuzz test drives. */
 export function planFromDocuments(
 	input: DocumentsInput,
@@ -1631,6 +1705,7 @@ function formsOf(draft: ReadDraft): readonly { readonly uuid: Uuid }[] {
 
 interface PlanInput {
 	readonly baseMediaFiles: readonly AdoptedMediaFile[];
+	readonly hasInstantComparisonWarning?: boolean;
 	readonly legacyProfileKeys?: readonly string[];
 	readonly reference: Extract<ReferenceDocument, { readonly kind: "ok" }>;
 	/** The app at the head. */
@@ -1923,6 +1998,13 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 		? {
 				...plan,
 				publishChanges,
+				...(input.hasInstantComparisonWarning &&
+					stillLowersCoreComparison(
+						B,
+						ref,
+						T,
+						plan.kind === "changes" ? plan.target : input.now,
+					) && { stillLowersCoreComparison: true as const }),
 				...(changedPublishSubjects.length
 					? {
 							changedPublishSubjects,

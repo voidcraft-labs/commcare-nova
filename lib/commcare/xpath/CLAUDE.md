@@ -148,6 +148,11 @@ regex.
 
 ## The instant lowering
 
+An imported bare comparison with `heldCoreComparison` keeps the source
+operator. The form binder retains this distinction when the comparison's
+syntax survives an edit. The instant lowering applies to Nova comparisons
+of moments, including those read back from the lowered wire.
+
 `instant.ts::instantMicros` builds, for an operand printed `T`, the zone-free
 parse of `T` into integer microseconds: days from the civil date (era
 arithmetic) times 86,400, plus the clock, minus the written offset, then

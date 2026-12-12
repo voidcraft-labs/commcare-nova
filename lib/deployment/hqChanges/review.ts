@@ -1893,6 +1893,7 @@ function readingsWith(
 			domain: fetched.target.domain,
 		},
 		baselineSource: fetched.comparisonSource ?? fetched.baseline.source,
+		hasInstantComparisonWarning: fetched.baseline.hasInstantComparisonWarning,
 		baselineCustomProperties:
 			fetched.baseline.ownership.profileCustomProperties,
 		now: { source: fetched.source, modules: fetched.modules },
@@ -2159,6 +2160,8 @@ export async function checkHqChanges(
 	try {
 		plan = await pieces.at("the plan").steps(
 			planHqChangesSteps({
+				hasInstantComparisonWarning:
+					fetched.baseline.hasInstantComparisonWarning,
 				legacyProfileKeys: unboundInstallationKeys(
 					readings.inputs.base.source.buildProfiles,
 					fetched.targetIdentity,
@@ -2349,6 +2352,7 @@ export async function checkHqChanges(
 				: [];
 		const reviewDigest = hqChangesReviewDigest({
 			identity: receipt,
+			stillLowersCoreComparison: plan.stillLowersCoreComparison,
 			choiceFixtures: readingFixtureDigest(data),
 			approvedRemovals: approved,
 			removedFiles: unused.map((file) => file.digest),
@@ -2475,14 +2479,17 @@ export async function checkHqChanges(
 		plan.kind === "changes" ? plan.target : fetched.head.doc,
 		fetched.baseline.answeredPublishChanges ?? [],
 	).ids;
+	const reviewed = plan.stillLowersCoreComparison
+		? [...listed, "instant-comparison" as const]
+		: listed;
 	const publishChanges = [
 		...publishChangeSentences(
 			priorNext
-				? listed.filter(
+				? reviewed.filter(
 						(id) => priorNext.includes(id) || plan.publishChanges.includes(id),
 					)
 				: legacy
-					? listed
+					? reviewed
 					: plan.publishChanges,
 		),
 	];

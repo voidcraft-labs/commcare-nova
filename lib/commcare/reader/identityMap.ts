@@ -276,7 +276,7 @@ export function mappingRowKeys(
  * row keyed as `externalIdentityMap` keys it in `doc`, the reading's own
  * document. Both keys hold an expression's text, which the reading took from
  * HQ's source; Nova's publish prints the tree the reading held, which can be
- * spelled otherwise (a comparison of moments, `instant-comparison`), and a
+ * spelled otherwise, and a
  * re-read of that print keys the same sort or row by the printed text. Keyed
  * by it here, the reading names each sort and row by what Nova writes, as
  * every later reading of the app does (`externalIdentityMap`).

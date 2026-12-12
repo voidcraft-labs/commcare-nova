@@ -25,11 +25,9 @@
    saved on the Case List tab (``edit_module_detail_screens``), shows the
    name and a calculated column comparing two dates and times bare,
    ``if(registered_at < now(), ...)``, which the reading types a date and
-   time by its comparison with ``now()`` and Nova's publish compares as
-   moments (``instant-comparison``), on the list the search's results show.
+   time by its comparison with ``now()``. Publishing keeps that bare comparison.
    No case the walks start from holds ``registered_at``, so the column shows
-   its second branch on every state; ``hq-expressions`` shows the change on
-   a value. Its Search, saved on the Case List page
+   its second branch on every state. ``hq-expressions`` exercises two populated values. Its Search, saved on the Case List page
    (``edit_module_detail_screens``, ``search_properties``): search first
    (``auto_launch``), with no title, and a field of each kind HQ's page
    offers that Nova holds: ``client_name``, which HQ does not match itself

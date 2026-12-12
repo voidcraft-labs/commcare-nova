@@ -1,5 +1,5 @@
-// Postgres orders and equates stored date-and-time values by the instants
-// they name, in every zone, over the operand and pair table Core's
+// Nova-authored comparisons order and equate date-and-time values by the
+// instants they name, in every zone, over the operand and pair table Core's
 // `InstantOrderingRuntimeTest` and Preview's lowering read. The table holds
 // no expected value: as the native reader computes each verdict from
 // `java.time`, this test computes it from each operand's instant, in integer
@@ -28,6 +28,7 @@
 // coverage in compileTerm.harness.postgres.test.ts and test_csql_payload.py.
 import { sql } from "kysely";
 import { describe } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	type InstantOperand,
 	type InstantOperator,
@@ -38,21 +39,37 @@ import {
 } from "@/lib/commcare/__tests__/instantOrderingTable";
 import type { CaseType, Expression } from "@/lib/domain";
 import {
+	arith,
+	coalesce,
+	dateCoerce,
+	dateLiteral,
 	datetimeCoerce,
+	datetimeLiteral,
 	eq,
+	formField,
 	gt,
 	gte,
+	ifExpr,
+	literal,
 	lt,
 	lte,
 	neq,
+	not,
 	now,
 	prop,
 	term,
+	today,
 } from "@/lib/domain/expression/builders";
 import type { CaseReading } from "@/lib/domain/expression/temporalType";
+import type { ComparisonKind } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import {
+	compileCaseDatumNodeTest,
+	compileExpression,
+} from "../compileExpression";
+import {
 	compilePredicate,
+	expressionContextFor,
 	type PredicateCompileContext,
 } from "../compilePredicate";
 import { expect, makeCaseRow, test } from "./setup";
@@ -336,6 +353,252 @@ async function seedPairs(
 	return seeded;
 }
 
+function held(
+	comparison: Extract<Expression, { kind: ComparisonKind }>,
+): Expression {
+	return { ...comparison, heldCoreComparison: true };
+}
+
+function deviceContext(
+	db: PredicateCompileContext["db"],
+	reading: CaseReading,
+	viewerTimeZone: string,
+): PredicateCompileContext {
+	return {
+		reading,
+		db,
+		appId: APP,
+		projectId: PROJECT,
+		anchorAlias: "c",
+		currentCaseType: TYPE,
+		caseTypeSchemas: SCHEMAS,
+		bindings: { viewerTimeZone },
+	};
+}
+
+describe("bare device comparisons brought in from CommCare HQ", () => {
+	test("now is a Date but an explicit date and time conversion supplies timestamp text", async ({
+		db,
+	}) => {
+		await sql`set local time zone 'America/New_York'`.execute(db);
+		const answer = testUuid("appointment");
+		const visit = term(formField(answer));
+		const ctx = expressionContextFor({
+			...deviceContext(db, "casedb", "UTC"),
+			formFieldTypes: new Map([[answer, "datetime"]]),
+			bindings: {
+				viewerTimeZone: "UTC",
+				formFields: new Map([[answer, "2026-01-02T02:00:00Z"]]),
+			},
+		});
+		const stamp = datetimeLiteral("2026-01-02T02:00:00.000Z");
+		const converted = datetimeCoerce(visit);
+		const midnight = datetimeCoerce(term(dateLiteral("2026-01-02")));
+		const matches = (condition: Parameters<typeof held>[0]) =>
+			compileExpression(held(condition), ctx);
+		expect(
+			await db
+				.selectNoFrom([
+					matches(eq(now(), today())).as("today"),
+					matches(eq(visit, stamp)).as("dateMatchesText"),
+					matches(eq(converted, stamp)).as("convertedMatchesText"),
+					matches(lt(midnight, converted)).as("ordered"),
+					matches(eq(midnight, datetimeLiteral("2026-01-02T00:00:00.000Z"))).as(
+						"midnight",
+					),
+				])
+				.executeTakeFirstOrThrow(),
+		).toEqual({
+			today: true,
+			dateMatchesText: false,
+			convertedMatchesText: true,
+			ordered: false,
+			midnight: true,
+		});
+	});
+
+	test("ISO text is unordered and equality keeps the spelling on the device", async ({
+		db,
+	}) => {
+		const utc = "2026-01-02T02:00:00.000000Z";
+		const offset = "2026-01-01T21:00:00-05:00";
+		await db
+			.insertInto("cases")
+			.values(
+				[
+					{ id: "same", l: utc, r: utc },
+					{ id: "offset", l: offset, r: utc },
+					{ id: "earlier", l: "2026-01-01T03:00:00Z", r: utc },
+					{ id: "absent-temporal" },
+				].map(({ id, ...properties }) =>
+					makeCaseRow({
+						case_id: id,
+						case_type: TYPE,
+						app_id: APP,
+						project_id: PROJECT,
+						opened_on: new Date("2026-01-01T00:00:00Z"),
+						modified_on: new Date(utc),
+						properties: JSON.stringify(properties),
+					}),
+				),
+			)
+			.execute();
+		const l = prop(TYPE, "l");
+		const r = prop(TYPE, "r");
+		const zero = term(literal(0));
+		const nan = arith("div", zero, zero);
+		const noDay = dateCoerce(nan);
+		const fallbackDay = dateCoerce(coalesce(nan, zero));
+		for (const reading of READINGS) {
+			const ctx = deviceContext(db, reading, "America/New_York");
+			const kept = async (predicate: Expression) => {
+				const rows = await db
+					.selectFrom("cases as c")
+					.where("c.app_id", "=", APP)
+					.where("c.project_id", "=", PROJECT)
+					.where(compilePredicate(predicate, ctx))
+					.orderBy("c.case_id")
+					.select("c.case_id")
+					.execute();
+				return rows.map((row) => row.case_id);
+			};
+			for (const order of [lt, lte, gt, gte])
+				expect(await kept(held(order(l, r)))).toEqual([]);
+			const all = ["absent-temporal", "earlier", "offset", "same"];
+			expect(await kept(not(held(lt(l, r))))).toEqual(all);
+			// date(0 div 0) stays numeric NaN, even in an ordinary WHERE.
+			// It never equals the absent value. Coalesce skips it.
+			expect(await kept(held(eq(l, noDay)))).toEqual([]);
+			expect(await kept(held(neq(noDay, l)))).toEqual(all);
+			// A restored custom property retains its case text. The results
+			// instance supplies HQ's UTC text. Neither rewrites the literal.
+			const restored = reading === "casedb";
+			expect(await kept(held(eq(l, r)))).toEqual(
+				restored
+					? ["absent-temporal", "same"]
+					: ["absent-temporal", "offset", "same"],
+			);
+			expect(await kept(held(neq(l, r)))).toEqual(
+				restored ? ["earlier", "offset"] : ["earlier"],
+			);
+			expect(await kept(held(eq(datetimeLiteral(offset), l)))).toEqual(
+				restored ? ["offset"] : [],
+			);
+			// The same stored modification time reaches a restored case as a
+			// DateData day and an inline result as a timestamp string.
+			const modified = prop(TYPE, "last_modified");
+			expect(await kept(held(lt(fallbackDay, modified)))).toEqual(
+				restored ? all : [],
+			);
+			expect(await kept(held(eq(modified, datetimeLiteral(utc))))).toEqual(
+				restored ? [] : all,
+			);
+			expect(
+				await kept(held(lte(modified, dateLiteral("2026-01-02")))),
+			).toEqual(restored ? all : []);
+			expect(await kept(lt(l, r))).toEqual(["earlier"]);
+			expect(await kept(eq(l, r))).toEqual(["offset", "same"]);
+		}
+	});
+
+	test("a selected Date compares by viewer day, a selected timestamp stays text, even inside a case bracket", async ({
+		db,
+	}) => {
+		await sql`set local time zone 'Asia/Kolkata'`.execute(db);
+		const stamp = "2026-01-02T02:00:00Z";
+		const answer = testUuid("visit");
+		const visit = term(formField(answer));
+		const prior = testUuid("prior");
+		const earlier = term(formField(prior));
+		const day = dateLiteral("2026-01-01");
+		await db
+			.insertInto("cases")
+			.values(
+				[
+					{ shape: "answer", l: stamp },
+					{ shape: "empty" },
+					{ shape: "text", l: stamp },
+				].map((properties) =>
+					makeCaseRow({
+						app_id: APP,
+						project_id: PROJECT,
+						case_type: TYPE,
+						case_id: properties.shape,
+						properties: JSON.stringify(properties),
+					}),
+				),
+			)
+			.execute();
+		const selected = ifExpr(
+			eq(prop(TYPE, "shape"), literal("answer")),
+			visit,
+			coalesce(term(prop(TYPE, "l")), visit),
+		);
+		for (const zone of ["America/New_York", "UTC"]) {
+			const ctx = expressionContextFor({
+				...deviceContext(db, "casedb", zone),
+				formFieldTypes: new Map([
+					[answer, "datetime"],
+					[prior, "datetime"],
+				]),
+				bindings: {
+					viewerTimeZone: zone,
+					formFields: new Map([
+						[answer, stamp],
+						[prior, "2026-01-01T20:00:00Z"],
+					]),
+				},
+			});
+			const onDay = held(eq(selected, day));
+			const rows = await db
+				.selectFrom("cases as c")
+				.where("c.app_id", "=", APP)
+				.where("c.project_id", "=", PROJECT)
+				.select([
+					"c.case_id",
+					compileExpression(onDay, ctx).as("day"),
+					compileCaseDatumNodeTest(onDay, {
+						...ctx,
+						caseDatumPosition: sql<number>`1`,
+					}).as("bracket"),
+					compileExpression(held(eq(selected, earlier)), ctx).as("equal"),
+					compileExpression(held(gt(selected, earlier)), ctx).as("later"),
+					compileExpression(held(gte(selected, earlier)), ctx).as("atLeast"),
+					compileExpression(held(lt(earlier, selected)), ctx).as("before"),
+					compileExpression(held(eq(selected, datetimeLiteral(stamp))), ctx).as(
+						"exact",
+					),
+				])
+				.orderBy("c.case_id")
+				.execute();
+			const sameDay = zone === "America/New_York";
+			const date = {
+				day: sameDay,
+				bracket: sameDay,
+				equal: sameDay,
+				later: !sameDay,
+				atLeast: true,
+				before: !sameDay,
+				exact: false,
+			};
+			expect(rows).toEqual([
+				{ case_id: "answer", ...date },
+				{ case_id: "empty", ...date },
+				{
+					case_id: "text",
+					day: false,
+					bracket: false,
+					equal: false,
+					later: false,
+					atLeast: false,
+					before: false,
+					exact: true,
+				},
+			]);
+		}
+	});
+});
+
 describe("instant ordering over the shared operand table", () => {
 	test.for(ZONES)(
 		"viewer %s, session %s: every pair orders and equates by its instants on restored and returned rows",
@@ -350,16 +613,7 @@ describe("instant ordering over the shared operand table", () => {
 			for (const pair of seeded)
 				shapes.set(pair.shape, [...(shapes.get(pair.shape) ?? []), pair]);
 			for (const reading of READINGS) {
-				const ctx: PredicateCompileContext = {
-					reading,
-					db,
-					appId: APP,
-					projectId: PROJECT,
-					anchorAlias: "c",
-					currentCaseType: TYPE,
-					caseTypeSchemas: SCHEMAS,
-					bindings: { viewerTimeZone: viewerZone },
-				};
+				const ctx = deviceContext(db, reading, viewerZone);
 				for (const [shape, pairs] of shapes) {
 					const [{ left, right }] = pairs;
 					const leftExpr = operandExpression(left, "left");

@@ -219,7 +219,10 @@ legacy table lookups explicitly capture their containing case row. Projection
 appends typed leaf steps, including the two-step case-index path. Choice UUIDs
 resolve to saved values from the held document's option catalog.
 
-A comparison goes through `fromExpression.ts::compareSides`, which asks
+A comparison marked `heldCoreComparison` prints the source operator directly.
+Core applies numeric conversion to ordering and its own equality conversion
+to `=` and `!=`. The form's `coreNumericOrdering` also prints directly.
+Other comparisons go through `fromExpression.ts::compareSides`, which asks
 `lib/domain/expression/instantOperand.ts::comparisonPlan` whether a device runs
 it between two moments, by day, or as written, and builds each side once per
 spelling so `in`, `between` and `switch` share it. A lowered side is
