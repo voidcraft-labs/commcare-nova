@@ -133,58 +133,38 @@ export interface RestoreScopeQuery {
 }
 
 /**
- * One direction of a round's walk. Availability reads hosts, liveness
- * reads all ancestors and open extensions (openness is tested at the far
- * case). Only the id at the other end leaves the read.
+ * The edges of the cases in one round, by the case's own id (`from`, the
+ * edge's `case_id`) or by the id the edges point to (`to`, its `ancestor_id`).
  *
- * Postgres costs a join against unnest(round.frontier) as ten lookups.
- * On a chain that needs just one per round, that makes scanning a small
- * edge table look cheaper every round. Up to that estimate, keep the read
- * correlated with each key (`OFFSET 0` prevents flattening and skips no
- * edges). Above it, keep the set join. A host may hold every extension,
- * in which case a scan per key would read the whole table for each member.
- * The two guards depend only on the round, so only one arm runs.
+ * Postgres estimates ten keys for unnest(round.frontier). That makes a
+ * scan of a small edge table look cheaper than ten probes, even for a
+ * chain that needs just one probe every round. State the upper bound on
+ * each key's position explicitly. It keeps every key (ordinality starts
+ * at one) and Postgres estimates three keys for the bounded scan. The
+ * join still lets it read all the edges once for a round where one host
+ * holds every extension. A forced lookup per key there would scan the
+ * whole table for each member.
  *
  * The submitted-device overlay already has a keyed read in both sources,
  * the table's index and the patch's JSON. Keep it for every round size.
  */
 function frontierEdges(
 	keys: DeviceCaseKeys | undefined,
-	walk: "hosts" | "ancestors" | "extensions",
+	alias: string,
+	direction: "from" | "to",
 ): RawBuilder<unknown> {
-	const down = walk === "extensions";
-	const alias = walk === "hosts" ? "ci" : down ? "down" : "up";
-	const edge = sql.id(alias);
-	const key = sql.ref(`${alias}.${down ? "ancestor_id" : "case_id"}`);
-	const next = sql.ref(`${alias}.${down ? "case_id" : "ancestor_id"}`);
-	const direct = sql`${edge}.depth = 1`;
-	const eligible =
-		walk === "ancestors"
-			? direct
-			: sql`${direct} AND ${edge}.relationship = 'extension'`;
 	const id = sql.ref<string>("k.id");
-	if (keys !== undefined)
-		return sql`
-			SELECT ${next} AS next_id
-			FROM unnest(round.frontier) AS k(id)
-			CROSS JOIN LATERAL ${down ? keys.edgesTo(id) : keys.edgesFrom(id)} AS ${edge}
-			WHERE ${eligible}`;
-	const narrow = sql`cardinality(round.frontier) <= 10`;
-	return sql`
-		SELECT found.next_id
-		FROM unnest(round.frontier) AS k(id)
-		CROSS JOIN LATERAL (
-			SELECT ${next} AS next_id
-			FROM case_indices AS ${edge}
-			WHERE ${key} = ${id} AND ${eligible}
-			OFFSET 0
-		) AS found
-		WHERE ${narrow}
-		UNION ALL
-		SELECT ${next} AS next_id
-		FROM unnest(round.frontier) AS k(id)
-		JOIN case_indices AS ${edge} ON ${key} = ${id}
-		WHERE NOT (${narrow}) AND ${eligible}`;
+	if (keys === undefined) {
+		const key = sql.ref(
+			`${alias}.${direction === "from" ? "case_id" : "ancestor_id"}`,
+		);
+		return sql`FROM unnest(round.frontier) WITH ORDINALITY AS k(id, position)
+			JOIN case_indices AS ${sql.id(alias)} ON ${key} = ${id}
+				AND k.position <= cardinality(round.frontier)`;
+	}
+	const keyed = direction === "from" ? keys.edgesFrom(id) : keys.edgesTo(id);
+	return sql`FROM unnest(round.frontier) AS k(id)
+		CROSS JOIN LATERAL ${keyed} AS ${sql.id(alias)}`;
 }
 
 /**
@@ -359,8 +339,9 @@ function buildLiveCaseScope(
 				SELECT host.case_id, ${isOpen("host")}
 				${previousRound("avail_walk", sql`walk.open`)}
 				CROSS JOIN LATERAL (
-					SELECT DISTINCT hosts.next_id AS ancestor_id
-					FROM (${frontierEdges(keys, "hosts")}) AS hosts
+					SELECT DISTINCT ci.ancestor_id
+					${frontierEdges(keys, "ci", "from")}
+					WHERE ci.depth = 1 AND ci.relationship = 'extension'
 				) AS edge
 				${caseNamed("host", sql.ref("edge.ancestor_id"))}
 				WHERE round.position = 1
@@ -420,11 +401,13 @@ function buildLiveCaseScope(
 				CROSS JOIN LATERAL (
 					SELECT step.next_id, bool_or(step.upward) AS upward
 					FROM (
-						SELECT ancestors.next_id, true AS upward
-						FROM (${frontierEdges(keys, "ancestors")}) AS ancestors
+						SELECT up.ancestor_id AS next_id, true AS upward
+						${frontierEdges(keys, "up", "from")}
+						WHERE up.depth = 1
 						UNION ALL
-						SELECT extensions.next_id, false AS upward
-						FROM (${frontierEdges(keys, "extensions")}) AS extensions
+						SELECT down.case_id AS next_id, false AS upward
+						${frontierEdges(keys, "down", "to")}
+						WHERE down.depth = 1 AND down.relationship = 'extension'
 					) AS step
 					GROUP BY step.next_id
 				) AS hop

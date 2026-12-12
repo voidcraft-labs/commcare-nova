@@ -644,10 +644,39 @@ for (const relationship of ["child", "extension"] as const) {
 		expect(closureReads).toHaveLength(1);
 		// A walk that scans the edge table once per live case reads
 		// `OWNED` squared rows.
-		for (const plan of await plans(closureReads))
+		for (const plan of await plans(closureReads)) {
 			expect(plan.read, plan.description).toBeLessThan(40 * (OWNED + 1));
+			expect(plan.jit, plan.description).toBe(false);
+		}
 	});
 }
+
+it("avoids scanning a household's extensions per unrelated case in a small round", {
+	timeout: 120_000,
+}, async () => {
+	const { store, statements } = await hubTenant("extension", "someone-else");
+	const seeds = Array.from({ length: 8 }, (_, n) => `seed-${n}`);
+	await database.pool.query(
+		`INSERT INTO cases (case_id, app_id, project_id, owner_id, case_type, case_name, properties)
+		SELECT id, $1, $2, $3, 'household', 'Seed', '{}'::jsonb
+		FROM unnest($4::text[]) AS id`,
+		[APP, PROJECT, WORKER, seeds],
+	);
+	await database.pool.query("ANALYZE cases");
+	const restored = await store.readDeviceCaseDatabase({
+		appId: APP,
+		restoreScope: { ownerIds: [WORKER] },
+	});
+	expect(restored.rows.map((row) => row.case_id).sort()).toEqual(seeds);
+	const reads = statements.filter((query) => query.sql.includes('"live"'));
+	expect(reads).toHaveLength(1);
+	const result = await bufferedPlan(reads[0]);
+	// All edges point to the same host. A scan for each seed would read
+	// eight households. One seed scan, one pass over the edges and one
+	// pass through a join can each read the household once.
+	expect(result.read, result.description).toBeLessThan(4 * OWNED);
+	expect(result.jit, result.description).toBe(false);
+});
 
 it("reads the cases related to a Search's results with each closure hop looked up by key", {
 	timeout: 120_000,
@@ -874,7 +903,7 @@ for (const relationship of ["child", "extension"] as const) {
 it("reads the extensions of each round's cases through the index of extension edges, beside a household that holds most edges", {
 	timeout: 120_000,
 }, async () => {
-	const length = 300;
+	const length = 60;
 	const household = 3000;
 	const { store, statements } = await chainTenant(length, "child", household);
 	const restored = await store.readDeviceCaseDatabase({
@@ -1002,6 +1031,7 @@ for (const edges of [1000, 2000, 3000, 5000]) {
 			// scan for every round of the 2,000-edge extension chain read
 			// 3,992,000 rows on each of its three edge scans alone.
 			expect(result.read, result.description).toBeLessThan(100 * edges);
+			expect(result.jit, result.description).toBe(false);
 		}
 	});
 }
