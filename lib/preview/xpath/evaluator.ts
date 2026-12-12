@@ -7,6 +7,7 @@ import {
 import { parser } from "@/lib/commcare/xpath/parser";
 import { compareEqual, toBoolean, toNumber, xpathToString } from "./coerce";
 import { invokeFormTextFunction, invokeFunction } from "./functions";
+import { expandJoinOperands } from "./nodeSetJavaRosaFunctions";
 import {
 	applyXPathBinaryOperation,
 	isXPathBinaryOperation,
@@ -515,20 +516,22 @@ function evalInvoke(
 		return fallback ? resultOf(fallback, source, ctx) : "";
 	}
 
-	// Multi-argument concat and join stringify their operands after all
-	// have evaluated. The single collection forms must instead expand the
-	// nodeset or sequence, so they go through the usual registry below.
+	// The chosen branch determines whether a single operand is a collection
+	// or a scalar. Evaluate it once, keeping a scalar's text boundaries.
 	if (
 		keepTextParts &&
-		((fnName === "concat" && argNodes.length > 1) ||
-			(fnName === "join" && argNodes.length > 2) ||
+		(fnName === "concat" ||
+			fnName === "join" ||
 			(fnName === "string" && argNodes.length === 1))
 	) {
 		const values = argNodes.map((arg) => evalTextOperand(arg, source, ctx));
-		if (fnName !== "join") return values.flatMap(textParts);
-		const [separator, ...tail] = values;
-		const between = textParts(separator);
-		return tail.flatMap((value, i) =>
+		if (fnName === "string") return textParts(values[0]);
+		const operands = expandJoinOperands(
+			fnName,
+			fnName === "join" ? values.slice(1) : values,
+		);
+		const between = fnName === "join" ? textParts(values[0] ?? "") : [];
+		return operands.flatMap((value, i) =>
 			i === 0 ? textParts(value) : [...between, ...textParts(value)],
 		);
 	}

@@ -70,20 +70,27 @@ function joinChunkedValues(
 	return output;
 }
 
+/** XPathConcatFunc expands a lone nodeset. XPathJoinFunc also expands a
+ * lone Object[] after the separator. A scalar stays one value even when
+ * Results carries its text in pieces. */
+export function expandJoinOperands<T>(
+	name: "concat" | "join",
+	values: readonly T[],
+): readonly (T | XPathValue)[] {
+	if (values.length === 1) {
+		const value = values[0];
+		if (isXPathNodeSet(value)) return requireNodeSetValues(value);
+		if (name === "join" && isXPathSequence(value)) return value.values;
+	}
+	return values;
+}
+
 function concat(args: readonly XPathRuntimeValue[]): string {
-	const values =
-		args.length === 1 && isXPathNodeSet(args[0])
-			? requireNodeSetValues(args[0])
-			: args;
-	return joinValues("", values);
+	return joinValues("", expandJoinOperands("concat", args));
 }
 
 function join(args: readonly XPathRuntimeValue[]): string {
-	const tail =
-		args.length === 2 && (isXPathNodeSet(args[1]) || isXPathSequence(args[1]))
-			? sequenceValues(args[1])
-			: args.slice(1);
-	return joinValues(args[0] ?? "", tail);
+	return joinValues(args[0] ?? "", expandJoinOperands("join", args.slice(1)));
 }
 
 function joinChunked(

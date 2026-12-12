@@ -119,6 +119,76 @@ describe("Android Results calculations over one response", () => {
 		w.step("case_name"),
 	]);
 
+	it.each(["concat", "join"] as const)(
+		"keeps a selected scalar roster shared through single-value %s",
+		(fn) => {
+			const rowNames = [
+				"Ada",
+				...Array.from({ length: 32 }, (_, i) => `Case ${i}`),
+			];
+			const instance = searchResultsXPathInstance(
+				rowNames.map((case_name, i) =>
+					result({ case_id: `p-${i}`, case_name }),
+				),
+				[patient],
+			);
+			const nodes = instance.root().children("results")[0].children("case");
+			const selected = w.call("if", [
+				w.eq(name, w.str("Ada")),
+				w.str("plain"),
+				w.call("join", [w.str("|"), names]),
+			]);
+			const plan = planAndroidResultColumn(
+				w.call(fn, fn === "concat" ? [selected] : [w.str(""), selected]),
+				id,
+			);
+			const field = plan.bind(new Map(), (key) => ({
+				...context(instance),
+				contextNode: nodes[Number(key)],
+			}));
+			const { cells, shared } = field.sortValues(
+				rowNames.map((_, i) => String(i)),
+			);
+			expect(shared).toEqual([rowNames.join("|")]);
+			expect(cells["0"]).toBe("plain");
+			for (let i = 1; i < rowNames.length; i++)
+				expect(cells[String(i)]).toEqual([0]);
+		},
+	);
+
+	it("expands a selected nodeset in concat and join, and a sequence only in join", () => {
+		const instance = searchResultsXPathInstance(rows, [patient]);
+		function column(fn: "concat" | "join", sequence: boolean) {
+			const selected = w.call("if", [
+				w.eq(name, w.str("Ada")),
+				sequence ? w.call("distinct-values", [names]) : names,
+				hits,
+			]);
+			return planAndroidResultColumn(
+				w.call(fn, fn === "concat" ? [selected] : [w.str("|"), selected]),
+				id,
+			).bind(new Map(), (key) => ({
+				...context(instance),
+				contextNode: caseNode(instance, key),
+			}));
+		}
+		const ids = ["p-1", "p-2"];
+		for (const field of [column("join", false), column("join", true)]) {
+			expect(field.sortValues(ids).cells).toEqual({
+				"p-1": "Ada|Grace",
+				"p-2": "2",
+			});
+			expect(field.read("p-1")).toBe("Ada|Grace");
+		}
+		expect(column("concat", false).sortValues(ids).cells).toEqual({
+			"p-1": "AdaGrace",
+			"p-2": "2",
+		});
+		expect(() => column("concat", true).sortValues(ids)).toThrow(
+			"sequence cannot be converted",
+		);
+	});
+
 	it("reads the roster once for each invariant aggregate and binds fresh values to the next response", () => {
 		const plan = planAndroidResultColumn(
 			w.call("concat", [
@@ -202,7 +272,7 @@ describe("Android Results calculations over one response", () => {
 			const text = cell
 				.map((piece) => (typeof piece === "number" ? shared[piece] : piece))
 				.join("");
-			expect(text).toBe(firstName + rowName + (i === 0 ? "!" : roster));
+			expect(text).toBe(`${firstName}${rowName}${i === 0 ? "!" : roster}`);
 			const literals = cell
 				.filter((piece) => typeof piece === "string")
 				.join("");
@@ -259,10 +329,10 @@ describe("Android Results calculations over one response", () => {
 			);
 			const primaryText = rowNames.join(separator);
 			expect(reads).toBe(2);
-			expect(shared).toEqual([primaryText, primaryText + separator + "A"]);
+			expect(shared).toEqual([primaryText, `${primaryText}${separator}A`]);
 			for (const [i, rowName] of rowNames.entries())
 				expect(cells[String(i)]).toEqual(
-					repetitive ? [0, 1, rowName] : [0, "|", 1, "|" + rowName],
+					repetitive ? [0, 1, rowName] : [0, "|", 1, `|${rowName}`],
 				);
 		},
 	);
