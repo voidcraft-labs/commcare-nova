@@ -548,6 +548,17 @@ describe("a Save to Case calculation that tests one answer repeatedly", () => {
 			"if",
 		],
 		["multi_select", quoted, "switch"],
+		["multi_select", "if(selected(/data/selection, '1'), 'yes', 'no')", "if"],
+		[
+			"multi_select",
+			"if(selected(/data/selection, '1'), 'A', if(selected(/data/selection, '2'), 'B', 'C'))",
+			"if",
+		],
+		[
+			"int",
+			"if(/data/selection = 1, 'A', if(/data/selection = 0, 'B', if(/data/selection = 2, 'C', 'D')))",
+			"switch",
+		],
 		[
 			"text",
 			`if(/data/selection = '01', ${numeric}, if(/data/selection = 2, 'B', 'C'))`,
