@@ -346,8 +346,6 @@ it("compares a whole multi-select answer by its quoted codes even through branch
 		`switch(#form/codes, literal(${code}, 'multi_select'), 'yes', 'no') = 'yes'`,
 		`#form/codes != if(#form/note = 'x', '0', literal(${code}, 'text'))`,
 		`if(#form/note = 'x', '0', #form/codes) = literal(${code}, 'text')`,
-		`${code} = if(#form/note = 'x', '0', #form/codes)`,
-		`in(if(#form/note = 'x', '0', #form/codes), ${code})`,
 		`in(if(#form/note = 'x', #form/codes, literal(${code}, 'text')), '1', '0')`,
 		`switch(coalesce(#form/codes, literal(${code}, 'text')), '1', 'yes', 'no') = 'yes'`,
 	];
@@ -359,6 +357,8 @@ it("compares a whole multi-select answer by its quoted codes even through branch
 		]);
 	expect(check("#form/note = 1")).toEqual([]);
 	expect(check("1 != #form/choice")).toEqual([]);
+	expect(check("1 = if(#form/note = 'x', '0', #form/codes)")).toEqual([]);
+	expect(check("in(if(#form/note = 'x', '0', #form/codes), 1)")).toEqual([]);
 });
 
 it("keeps server Search comparisons on the indexed value", () => {

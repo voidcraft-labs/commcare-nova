@@ -1619,11 +1619,25 @@ describe("engine → builder → executor acceptance", () => {
 
 	// A record literal keeps its spelling on the wire (wireLiteral writes
 	// the Boolean primitive as 'true'). Neither operand names a choice UUID.
+	const conditionalChoice = (value: Expression) =>
+		ifExpr(eq(read("choices"), literal("true 1")), term(literal("0")), value);
 	it.each([
-		["Boolean", "true", literal(true), "match"],
-		["Boolean", "true 1", literal(true), "other"],
-		["typed", "1", qualifiedLiteral("1", "multi_select"), "match"],
-		["typed", "true 1", qualifiedLiteral("1", "multi_select"), "other"],
+		["Boolean", "true", term(literal(true)), "match"],
+		["Boolean", "true 1", term(literal(true)), "other"],
+		["typed", "1", term(qualifiedLiteral("1", "multi_select")), "match"],
+		["typed", "true 1", term(qualifiedLiteral("1", "multi_select")), "other"],
+		[
+			"conditional Boolean",
+			"true",
+			conditionalChoice(term(literal(true))),
+			"match",
+		],
+		[
+			"conditional choice",
+			"1",
+			conditionalChoice(term(qualifiedLiteral("1", "multi_select"))),
+			"match",
+		],
 	] as const)(
 		"compares a signed multi-select with a %s record literal for %j",
 		async (_kind, answer, operand, expected) => {
