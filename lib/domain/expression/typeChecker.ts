@@ -3140,26 +3140,43 @@ export function expressionRowScope(
 					caseType = right.term.caseType;
 			}
 		}
-	if (caseType === undefined)
+	if (caseType === undefined) {
+		let selectionType: string | undefined;
 		for (const predicate of conjuncts) {
+			if (caseType !== undefined) break;
 			if (predicate.kind !== "eq") continue;
 			for (const [left, right] of [
 				[predicate.left, predicate.right],
 				[predicate.right, predicate.left],
 			]) {
 				if (
-					left.kind === "term" &&
-					left.term.kind === "prop" &&
-					left.term.property === "case_id"
+					left.kind !== "term" ||
+					left.term.kind !== "prop" ||
+					left.term.property !== "case_id"
 				)
-					caseType ??= caseQueryKeyType(
-						right,
-						ctx,
-						expression.source,
-						unboundIds?.has(predicate) ? undefined : left.term,
-					);
+					continue;
+				const bound = unboundIds?.has(predicate) ? undefined : left.term;
+				const type = caseQueryKeyType(right, ctx, expression.source, bound);
+				if (type === undefined) continue;
+				// A second equality could have supplied the saved qualifier
+				// before an opening record carried a type. Let that ID prove
+				// the row. Without it the mismatched qualifier still fails.
+				if (
+					bound !== undefined &&
+					bound.caseType !== type &&
+					right.kind === "term" &&
+					right.term.kind === "session-datum" &&
+					right.term.datum.kind === "form-selection"
+				) {
+					selectionType ??= type;
+					continue;
+				}
+				caseType = type;
+				break;
 			}
 		}
+		caseType ??= selectionType;
+	}
 	if ("kind" in ctx)
 		return { kind: "case", ...(caseType === undefined ? {} : { caseType }) };
 	return {

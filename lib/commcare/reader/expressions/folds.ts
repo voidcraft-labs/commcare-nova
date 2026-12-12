@@ -1090,20 +1090,22 @@ function isOwnSelection(
 	);
 }
 
-/** A form's own ID has the same supplier alone and at the start of a
- * case walk. An unbound ID leaves the walk to the ordinary path binder,
- * which reports the missing datum even if the property is already known. */
+/** An explicit opening record keeps its identity when read alone, even
+ * where a link prints it like the form's own ID. It can still start an
+ * own-case walk. Binding first rejects missing and non-scalar datums. */
 function ownCaseDatum(
 	datum: FormSyntax,
 	context: ExpressionContext,
 	env: FoldEnv,
+	use: "id" | "walk",
 ): boolean {
 	const term = termOf(env.bindPlain(datum, context));
 	return (
 		term?.kind === "session-datum" &&
 		((term.datum.kind === "selected-case" &&
 			term.datum.module === context.form?.moduleUuid) ||
-			(term.datum.kind === "form-selection" &&
+			(use === "walk" &&
+				term.datum.kind === "form-selection" &&
 				isOwnSelection(term.datum.selection, context, env.doc)) ||
 			term.datum.kind === "new-case")
 	);
@@ -1161,7 +1163,10 @@ const ownCaseRead: Fold = {
 			const form = context.form;
 			const own =
 				form === undefined ? undefined : env.doc.modules[form.moduleUuid];
-			if (own?.caseType === undefined || !ownCaseDatum(node, context, env))
+			if (
+				own?.caseType === undefined ||
+				!ownCaseDatum(node, context, env, "id")
+			)
 				return undefined;
 			return api.term(
 				{ kind: "form-case", caseType: own.caseType, property: "case_id" },
@@ -1181,7 +1186,7 @@ const ownCaseRead: Fold = {
 		if (
 			datum === undefined ||
 			(context.ruleSet === "form"
-				? !ownCaseDatum(datum, context, env)
+				? !ownCaseDatum(datum, context, env, "walk")
 				: choseElsewhere(datum, context, env))
 		)
 			return undefined;
