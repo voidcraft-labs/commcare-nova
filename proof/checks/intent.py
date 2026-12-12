@@ -144,7 +144,7 @@ an element of the form's data, and a query-bound repeat's rows are its
 ``item`` children, CommCare's model iteration).
 
 On a targeted document (one with ``expected.json``), value-level checks run
-too: each expectation names an export (``local``, or ``A`` or ``B`` for HQ's
+too: each expectation names an export (``local``, or ``A``, ``B`` or ``B-edit`` for HQ's
 build under a configuration, ``minimum`` unless it names one), a form of the
 document by its Nova uuid, the request Core's ``evaluate`` op runs there
 (answers, constraint checks, expressions, instances, a session and a
@@ -1685,8 +1685,8 @@ def formplayer_session_values(document, records) -> list:
     return found
 
 
-def _form_position(document, form_uuid):
-    position = form_position(document.wire_modules, form_uuid)
+def _form_position(document, form_uuid, *, edited=False):
+    position = form_position(document.edit_wire_modules if edited else document.wire_modules, form_uuid)
     if position is None:
         raise CorpusLayoutError(
             f"{document.root / 'expected.json'} names the form {form_uuid}, which the wire layout does not place."
@@ -1737,13 +1737,13 @@ def value_differences(document, records) -> list:
     """Each expectation of a targeted document's ``expected.json``, as Core's evaluate gave it where its export is.
 
     A form check ran in the form's own bytes (Nova's local export's, or the
-    one HQ built for A or B); a case list ran in the installed suite of that
+    one HQ built for A, B or B-edit); a case list ran in the installed suite of that
     same export.
     """
     blobs = records.blobs
     found = []
     for entry in expectations(document):
-        name = form_file(*_form_position(document, entry["form"]))
+        name = form_file(*_form_position(document, entry["form"], edited=entry["export"] == "B-edit"))
         artifact = f"evaluate:{entry['id']}@{entry['export']}"
         opens_list = "caseList" in entry["request"]
         if entry["export"] == "local":
@@ -1771,7 +1771,10 @@ def value_differences(document, records) -> list:
                     " which the document is not exported under."
                 )
             held = _configuration_records(document, records, configuration)
-            record = held.part("a" if entry["export"] == "A" else "b") or {}
+            part = {"A": "a", "B": "b", "B-edit": "b_edit"}[entry["export"]]
+            record = held.part(part)
+            if record is None:
+                raise CorpusLayoutError(f"Missing {entry['export']} observation for {document.id} under {configuration}.")
             state = record.get("state")
             build = outcome_from_record(state["build"], blobs, entry["export"]) if state else None
             files = build.files if build is not None else None

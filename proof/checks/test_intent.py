@@ -1222,12 +1222,13 @@ def test_the_restore_an_expectation_names_is_read_and_declared(tmp_path, core_ru
 @pytest.mark.parametrize(
     ("change", "refusal"),
     [
-        ({"export": "C"}, "export is local, A or B"),
+        ({"export": "C"}, "export is local, A, B or B-edit"),
+        ({"export": "B-edit"}, "needs an edited publish"),
         ({"request": {"appHandle": "x"}}, "which Core's evaluate does not take"),
         ({"expect": [{"pointer": "constraints", "value": 1}]}, "a JSON Pointer each"),
         ({"surprise": 1}, "which no expectation reads"),
     ],
-    ids=["unknown-export", "unknown-request-key", "relative-pointer", "unknown-key"],
+    ids=["unknown-export", "missing-edit", "unknown-request-key", "relative-pointer", "unknown-key"],
 )
 def test_an_expectation_the_check_cannot_run_is_refused(tmp_path, core_runner, change, refusal):
     accepted = _targeted(tmp_path / "accepted", b'constraint=". &gt; 10"', EXPECTED)

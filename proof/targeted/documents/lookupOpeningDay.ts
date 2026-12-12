@@ -134,8 +134,8 @@ export function openingDayExample() {
 			}),
 		},
 		expected: {
-			intent: (["A", "B"] as const).map((mode) => ({
-				id: mode === "A" ? "held-text" : "typed-day",
+			intent: (["A", "B", "B-edit"] as const).map((mode) => ({
+				id: mode === "B-edit" ? "typed-day" : `held-text-${mode}`,
 				export: mode,
 				form,
 				restore: "restore.xml",
@@ -148,7 +148,7 @@ export function openingDayExample() {
 				expect: [
 					{
 						pointer: "/values/0/value",
-						value: mode === "A" ? visit.note : visit.day,
+						value: mode === "B-edit" ? visit.day : visit.note,
 					},
 				],
 			})),
