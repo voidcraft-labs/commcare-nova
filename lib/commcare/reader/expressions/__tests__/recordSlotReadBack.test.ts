@@ -39,9 +39,19 @@ import { mintingResolver } from "@/lib/commcare/reader/identity";
 import { readHqApp } from "@/lib/commcare/reader/index";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import {
+	acceptanceInput,
+	readClean,
+	readingInput,
+} from "@/lib/deployment/reading/__tests__/acceptanceInput";
+import {
 	readBackInput,
 	servedExport,
 } from "@/lib/deployment/reading/__tests__/novaReading";
+import {
+	servedSource,
+	unsummarized,
+} from "@/lib/deployment/reading/__tests__/servedReading";
+import { acceptReading } from "@/lib/deployment/reading/acceptance";
 import { readBackDifferences } from "@/lib/deployment/reading/readBack";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -50,8 +60,10 @@ import {
 	type SearchInputDef,
 	simpleSearchInputDef,
 } from "@/lib/domain";
+import { effectiveDataType } from "@/lib/domain/casePropertyTypes";
 import { type Expression, prop, term } from "@/lib/domain/expression";
-import { eq, ifExpr, literal } from "@/lib/domain/expression/builders";
+import { and, eq, gt, ifExpr, literal } from "@/lib/domain/expression/builders";
+import { calculatedColumn } from "@/lib/domain/modules";
 import { uuid } from "../../caseList/__tests__/fixtures";
 
 /** A follow-up of `visit` cases (`visit_time` a time, `seen` a date,
@@ -485,6 +497,91 @@ const CASES: readonly { readonly name: string; readonly doc: BlueprintDoc }[] =
 			}),
 		},
 	];
+
+it("keeps unwritten case codes as Text across numeric and exact comparisons", async () => {
+	const code = prop("visit", "visit_code");
+	const route = prop("visit", "route");
+	const count = prop("visit", "visit_count");
+	const label = ifExpr(
+		eq(code, literal(1)),
+		term(literal("Booked")),
+		ifExpr(
+			eq(code, literal("waiting")),
+			term(literal("Pending")),
+			term(literal("Other")),
+		),
+	);
+	// Both 1 and 01 pass the route test. Only 01 takes the first route.
+	const destination = ifExpr(
+		eq(route, literal("01")),
+		term(literal("North")),
+		term(literal("South")),
+	);
+	// A quoted whole number is compatible with the numeric ordering.
+	const filter = and(eq(route, literal(1)), gt(count, literal(0)));
+	const displayCondition = eq(count, literal("1"));
+	const doc = buildDoc({
+		caseTypes: [
+			{
+				name: "visit",
+				properties: [
+					{ name: "visit_code", label: "Visit code" },
+					{ name: "route", label: "Route" },
+					{ name: "visit_count", label: "Visit count", data_type: "int" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Visits",
+				caseType: "visit",
+				caseListConfig: {
+					columns: [
+						calculatedColumn(uuid(1), "Booking", label),
+						calculatedColumn(uuid(2), "Destination", destination),
+					],
+					filter,
+					searchInputs: [],
+				},
+				forms: [
+					{
+						name: "Check",
+						type: "followup",
+						displayCondition,
+						fields: [f({ kind: "text", id: "answer" })],
+					},
+				],
+			},
+		],
+	});
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const source = await servedSource(doc);
+	const reader = readingInput(source, unsummarized(source));
+	const first = readClean(reader);
+	expect(first.defects).toEqual([]);
+	const accepted = acceptReading(acceptanceInput(reader, first));
+	if (!accepted.ok) throw new Error(JSON.stringify(accepted.differences));
+	const broughtIn = accepted.declarations.find((one) => one.preselected)?.doc;
+	if (!broughtIn) throw new Error("No accepted document.");
+	const visit = broughtIn.caseTypes?.find((type) => type.name === "visit");
+	const types = new Map(
+		visit?.properties.map((property) => [
+			property.name,
+			effectiveDataType(property),
+		]),
+	);
+	expect(types.get("visit_code")).toBe("text");
+	expect(types.get("route")).toBe("text");
+	expect(types.get("visit_count")).toBe("int");
+	const [menu] = Object.values(broughtIn.modules);
+	expect(menu?.caseListConfig?.filter).toEqual(filter);
+	expect(menu?.caseListConfig?.columns).toMatchObject([
+		{ kind: "calculated", expression: label },
+		{ kind: "calculated", expression: destination },
+	]);
+	const [form] = Object.values(broughtIn.forms);
+	expect(form?.displayCondition).toEqual(displayCondition);
+});
 
 describe("record slots whose values print alike in two spellings", () => {
 	for (const one of CASES)

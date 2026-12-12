@@ -3,7 +3,9 @@
  * compare. A record slot compares a property with a value of its own type:
  * the emitter prints `age = 18` for a whole-number property and
  * `age = '18'` for text, so a property the catalog holds untyped, compared
- * in a record slot with a value of a known type, is a property of that type.
+ * in a record slot with a value of a known type, usually takes that type.
+ * A device can also compare Text to a number literal. A second equality
+ * that needs the exact text can rule out the inferred numeric type.
  * Text is not ordered, so an ordering against a literal spelled as a date
  * or a date and time, or against a branch node whose values are all such
  * literals of one type, orders that type; a distance measured from a property
@@ -26,7 +28,10 @@
 import type { CasePropertyDataType } from "@/lib/domain/casePropertyTypes";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
-import { literalShape } from "@/lib/domain/expression/ruleSets";
+import {
+	canonicalIntegerText,
+	literalShape,
+} from "@/lib/domain/expression/ruleSets";
 import {
 	scalarDataType,
 	typeOf,
@@ -49,6 +54,8 @@ export interface ComparedType {
 	readonly caseType: string;
 	readonly property: string;
 	readonly dataType: CasePropertyDataType;
+	/** Evidence from a device equality, discarded when the types agree. */
+	readonly equality?: "number" | "quoted-integer" | "quoted-text";
 }
 
 /** Every value `expression` can end with: each branch of a value-giving
@@ -200,7 +207,8 @@ function scanComparedTypes(
 		ordering: boolean,
 	): void => {
 		if (side === undefined) return;
-		for (const output of outputsOf(side)) noteOne(output, other, ordering);
+		for (const output of outputsOf(side))
+			noteOne(output, other, ordering, !ordering && output === side);
 	};
 	/** A property whose type the checker reads, for a branch beside it. */
 	const untypedProperty = (expression: Expression): boolean => {
@@ -215,6 +223,7 @@ function scanComparedTypes(
 		side: Expression | undefined,
 		other: Expression | undefined,
 		ordering: boolean,
+		equality = false,
 	): void => {
 		const term = comparedProperty(side);
 		if (term?.kind !== "prop" || term.caseType === undefined) return;
@@ -231,11 +240,35 @@ function scanComparedTypes(
 		// spelled as that one type, orders that type.
 		const shape = ordering ? literalShapeGiven(other) : undefined;
 		if (shape !== undefined) type = shape;
-		if (type === undefined || !COMPARED_TYPES.has(type)) return;
+		// These tests can be in separate slots. Do not take an equality
+		// with a number as proof of a numeric property when another test
+		// compares its exact text. Branch results and ordering still tell
+		// us their actual required type.
+		let evidence: ComparedType["equality"];
+		if (
+			equality &&
+			!context.profile.targets.has("CS") &&
+			other.kind === "term" &&
+			other.term.kind === "literal"
+		) {
+			const value = other.term.value;
+			if (typeof value === "number") evidence = "number";
+			if (typeof value === "string" && other.term.data_type === undefined)
+				evidence =
+					canonicalIntegerText(value) === undefined
+						? "quoted-text"
+						: "quoted-integer";
+		}
+		if (
+			type === undefined ||
+			(!COMPARED_TYPES.has(type) && !(type === "text" && evidence))
+		)
+			return;
 		found.push({
 			caseType: term.caseType,
 			property: term.property,
 			dataType: type as CasePropertyDataType,
+			...(evidence === undefined ? {} : { equality: evidence }),
 		});
 	};
 	const noteKind = (side: Expression, dataType: CasePropertyDataType): void => {
@@ -519,15 +552,25 @@ export function valueProperties(
 export function agreedComparedTypes(
 	found: readonly ComparedType[],
 ): ComparedType[] {
-	const byProperty = new Map<string, Set<CasePropertyDataType>>();
+	const byProperty = new Map<string, ComparedType[]>();
 	for (const one of found) {
 		const key = JSON.stringify([one.caseType, one.property]);
-		const set = byProperty.get(key) ?? new Set<CasePropertyDataType>();
-		set.add(one.dataType);
-		byProperty.set(key, set);
+		const entries = byProperty.get(key) ?? [];
+		entries.push(one);
+		byProperty.set(key, entries);
 	}
 	const out: ComparedType[] = [];
-	for (const [key, set] of byProperty) {
+	for (const [key, entries] of byProperty) {
+		const set = new Set(entries.map((one) => one.dataType));
+		// Quoted text alone gives no type. Preserve an existing numeric
+		// inference if it can admit all the quoted values too.
+		if (
+			set.delete("text") &&
+			entries.every((one) => one.equality !== undefined) &&
+			(set.has("decimal") ||
+				entries.some((one) => one.equality === "quoted-text"))
+		)
+			continue;
 		const [caseType, property] = JSON.parse(key) as [string, string];
 		const dataType =
 			set.size === 1
