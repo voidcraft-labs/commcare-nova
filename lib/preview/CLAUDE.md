@@ -221,9 +221,15 @@ Web Apps runs conditions before calculations (`FormDef.readExternal` via
 `FormLoaderTask` opening the XML in document order. A phone reopening the
 cached definition can instead use the serialized order. Web Apps resolves
 an answered choice against its list before checking the constraint, including
-on Submit. The check precedes the answer's cascade. Reading a warning
-cannot turn a rejected answer into a valid one. The response draws only
-relevant prompts, including after a repeat insertion or removal. Android waits to
+on Submit. The check precedes the answer's cascade. Blur and App Test
+inspection keep the verdict for that answer even if rendering a warning
+or another question created blank properties. Formplayer's Walker draws
+relevant prompts in control order, including after a repeat insertion or
+removal. For a case choice, Formplayer resolves the displayed position
+before that walk. If the position now means a different case, Preview
+keeps the worker's selection unconfirmed until the worker clears or
+confirms it. A rebuild of the choices cannot confirm it for the worker.
+Android waits to
 read cases for a prompt until that control is relevant on the current screen
 (`FormEntryController`, `FormEntryPrompt`). This includes questions revealed
 by another answer on that screen and the enclosing group and repeat titles

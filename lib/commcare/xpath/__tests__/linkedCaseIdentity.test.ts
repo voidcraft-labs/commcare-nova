@@ -235,6 +235,26 @@ it.each(reads)(
 	},
 );
 
+it("keeps the saved ID when grouping consecutive row conditions", () => {
+	const doc = savedApp();
+	const slot = calculation("direct");
+	const field = doc.fields[slot.uuid];
+	if (field.kind !== "hidden") throw new Error("Missing calculation");
+	const id = eq(prop("patient", "case_id"), parent);
+	const place = eq(prop("patient", "village"), literal("north"));
+	const open = eq(prop("patient", "status"), literal("open"));
+	field.calculate = count(cases(and(id, place, open)));
+	const edited = parseFormExpressionForSlot(
+		doc,
+		slot,
+		`count(${CASES}[(@case_id = ${PARENT} and village = 'north') and @status = 'open'])`,
+		new Map(),
+	);
+	expect(edited.ok && edited.expression).toEqual(
+		count(cases(and(and(id, place), open))),
+	);
+});
+
 it("keeps both saved queries in place while editing an if condition", () => {
 	const doc = savedApp();
 	const slot = calculation("direct");
