@@ -31,6 +31,7 @@ import {
 } from "@/lib/domain/expression";
 import { readHqApp } from "../reader";
 import { exportedBody, inputFor } from "../reader/__tests__/novaExport";
+import { sameXPathText } from "../reader/syntaxCompare";
 import { checkCompilerEvidence } from "./compilerEvidence";
 import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
 import {
@@ -186,20 +187,27 @@ describe("a form's display condition comparing a date-and-time property with now
 		expect(command?.attributes.relevant).toBeTruthy();
 	});
 
-	/** The condition a reading of `body` holds on the form `Check`. */
+	/** Both the condition Nova keeps and the one a publish sends to HQ. */
 	async function readCondition(body: Record<string, unknown>) {
 		const outcome = readHqApp(await inputFor(body));
 		if (outcome.kind !== "read")
 			throw new Error(
 				`The reading is an account: ${JSON.stringify(outcome.findings.map((one) => one.code))}`,
 			);
-		return Object.values(outcome.draft.doc.forms).find(
+		const held = Object.values(outcome.draft.doc.forms).find(
 			(form) => form.name === "Check",
 		)?.displayCondition;
+		const printed = expandDoc(outcome.draft.doc).modules[0]?.forms[0]
+			?.form_filter;
+		if (!printed)
+			throw new Error("The publish lost Check’s display condition.");
+		return { held, printed };
 	}
 
 	it("reads back from Nova's own lowered print", async () => {
-		expect(await readCondition(exportedBody(doc))).toEqual(SEEN_LATER_THAN_NOW);
+		const { held, printed } = await readCondition(exportedBody(doc));
+		expect(held).toEqual(SEEN_LATER_THAN_NOW);
+		expect(printed).toBe(expandDoc(doc).modules[0]?.forms[0]?.form_filter);
 	});
 
 	it("reads back from the bare comparison a person writes in CommCare HQ", async () => {
@@ -213,6 +221,8 @@ describe("a form's display condition comparing a date-and-time property with now
 					})),
 				})),
 		});
-		expect(await readCondition(body)).toEqual(SEEN_LATER_THAN_NOW);
+		const { held, printed } = await readCondition(body);
+		expect(held).toEqual({ ...SEEN_LATER_THAN_NOW, heldCoreComparison: true });
+		expect(sameXPathText(printed, "#case/seen > now()")).toBe(true);
 	});
 });
