@@ -67,12 +67,15 @@ export interface SearchRunState {
 	/** Hidden inputs' system-generated values, resolved when the worker searched. */
 	readonly submittedHidden: SearchInputValues;
 	readonly hasSubmitted: boolean;
+	/** The worker has edited, cleared or submitted this screen. Several
+	 * changes can coalesce into a draft identical to the opening widgets. */
+	readonly responseReplaced: boolean;
 	readonly touched: ReadonlySet<string>;
 }
 
 /** A field change or a completed Search replaces the opening response. */
 export function untouchedSearchAnswers(run: SearchRunState) {
-	return run.touched.size === 0 && !run.hasSubmitted ? run.defaults : undefined;
+	return run.responseReplaced ? undefined : run.defaults;
 }
 
 /** Web Apps query.js decodes the manager's opening value when it creates a
@@ -318,15 +321,13 @@ export function applySearchAddressMessage(
 	return { answers: next, changedField };
 }
 
-/** Draft commands own search answers independently of their React adapter. */
-export function changeSearchRunDraft(
-	previous: SearchRunState,
-	desired: SearchRunState,
+/** Admit the widget values and retain whether they replaced the opening
+ * response. App Test restores both facts when resuming the same screen. */
+export function withSearchRunDraft(
+	base: SearchRunState,
 	next: SearchInputValues,
-	submit: boolean,
-	automatic = false,
+	responseReplaced: boolean,
 ): SearchRunState {
-	const base = reconcileSearchRunState(previous, desired);
 	const admitted = retainAllowed(next, base.allowedKeys);
 	// SearchInputForm recognizes its controlled acknowledgement by identity.
 	// Copy only when admission actually removes a key, or an earlier echo can
@@ -335,12 +336,31 @@ export function changeSearchRunDraft(
 	return {
 		...base,
 		draft,
-		submitted: submit ? visibleSubmittedAnswers(base, draft) : base.submitted,
-		submittedHidden: submit
-			? desired.resolveHidden(automatic, draft)
-			: base.submittedHidden,
-		hasSubmitted: submit ? true : base.hasSubmitted,
+		responseReplaced: base.responseReplaced || responseReplaced,
 		touched: changedKeys(base.draft, draft, base.touched, base.keyShapes),
+	};
+}
+
+/** Every field change refreshes Web Apps' checks (query.js::notifyFieldChange).
+ * An edit followed by its reversal within the debounce is still an edit. */
+export function changeSearchRunDraft(
+	previous: SearchRunState,
+	desired: SearchRunState,
+	next: SearchInputValues,
+	submit: boolean,
+	automatic = false,
+): SearchRunState {
+	const changed = withSearchRunDraft(
+		reconcileSearchRunState(previous, desired),
+		next,
+		true,
+	);
+	if (!submit) return changed;
+	return {
+		...changed,
+		submitted: visibleSubmittedAnswers(changed, changed.draft),
+		submittedHidden: desired.resolveHidden(automatic, changed.draft),
+		hasSubmitted: true,
 	};
 }
 
@@ -375,6 +395,7 @@ export function restoreSearchRun(
 			),
 		),
 		hasSubmitted: true,
+		responseReplaced: true,
 		touched: changedKeys(base.draft, draft, base.touched, base.keyShapes),
 	};
 }
@@ -390,6 +411,7 @@ export function clearSearchRun(
 		submitted: new Map(),
 		submittedHidden: new Map(),
 		hasSubmitted: false,
+		responseReplaced: true,
 		// An intentional clear must survive later default refreshes.
 		touched: new Set(base.allowedKeys),
 	};
@@ -460,6 +482,7 @@ export function buildSearchRunState(
 		submitted: new Map(),
 		submittedHidden: new Map(),
 		hasSubmitted: false,
+		responseReplaced: false,
 		touched: new Set(),
 	};
 }
@@ -846,6 +869,7 @@ export function reconcileSearchRunState(
 				? desired.resolveHidden()
 				: previous.submittedHidden,
 		hasSubmitted: previous.hasSubmitted,
+		responseReplaced: previous.responseReplaced,
 		touched,
 	};
 }

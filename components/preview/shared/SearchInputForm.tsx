@@ -527,8 +527,9 @@ export function SearchInputForm({
 		[platformRules.searchRangeStartingValue, searchInputs, sourceDraft],
 	);
 	const draft = displayed.draft;
-	// A press blocked by Web Apps leaves the opening response in place.
-	// Only an edit or a posted validation replaces it.
+	// A local edit replaces the opening response before the debounce fires.
+	// When the parent acknowledges it, the run retires openingAnswers even
+	// if the worker has already returned every widget to its initial value.
 	const opening =
 		sourceDraft === value &&
 		(!validationAttempted || validationState.openingBlocked)
