@@ -114,7 +114,10 @@ import {
 	submissionCaseLeafOperand,
 	submittedAnswerOperand,
 } from "@/lib/domain/expression/types";
-import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
+import {
+	drawsPerCaseRowCheck,
+	pausesPerCaseRow,
+} from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { PREVIEW_UUID_LENGTH_LIMIT } from "@/lib/domain/expression/vocabulary/uuidLength";
 import {
 	CASE_BOOLEAN_CALLS,
@@ -197,6 +200,10 @@ export interface ExpressionCompileContext extends TermCompileContext {
 	/** Android's per-list independent sort. Each evaluation site receives
 	 * a new salt before Postgres evaluates it for the listed case. */
 	nextSortDraw?: () => string;
+	/** Only when filling a quick filter field skipped by the sort. Records a
+	 * reached negative wait against the outer page row and returns the non-null
+	 * bitmap, even inside a related case or lookup row's predicate. */
+	readonly markNegativeWait?: Expression<string>;
 	/** A calculated column: a device number keeps Core's NaN as a value
 	 * (`deviceNumber`). Every device reading computes on binary64. */
 	deviceCaseCalculation?: true;
@@ -1419,7 +1426,6 @@ function compileSleep(
 		value: DomainExpression,
 		ctx: ExpressionCompileContext,
 	) => AliasableExpression<unknown>,
-	onNegative: "fail" | "return-null" = "fail",
 ): AliasableExpression<unknown> {
 	const [wait, value] = args;
 	if (wait === undefined || value === undefined || args.length !== 2)
@@ -1434,29 +1440,14 @@ function compileSleep(
 		);
 	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
 	const negative = sql<boolean>`${caseNodeTestJavaInt32(wait, ctx)} < 0`;
-	const accepted =
-		onNegative === "return-null"
-			? sql<boolean>`not (${negative})`
-			: sql<boolean>`((case when ${negative}
+	// Only the negative arm may mark the row. Its non-null result rejects
+	// the wait, leaving the value unevaluated. The bit survives a caller
+	// turning that NULL into ordinary text (for example, concat).
+	const accepted = ctx.markNegativeWait
+		? sql<boolean>`(case when ${negative} then ${ctx.markNegativeWait} is null else true end)`
+		: sql<boolean>`((case when ${negative}
 				then (${SLEEP_NEGATIVE}::text || left(${row}, 0))::int else 0 end) = 0)`;
 	return sql`(case when ${accepted} then (${compileValue(value, ctx)}) end)`;
-}
-
-/**
- * A wait the list order skipped, projected for a possible quick filter.
- * A direct wait can signal failure as NULL because a valid blank is ''.
- * Nested waits still throw at their point of use. A NULL inside a larger
- * expression could turn into a successful value, for example in coalesce.
- */
-export function compileDeferredWaitFilterValue(
-	expr: DomainExpression,
-	ctx: ExpressionCompileContext,
-): RawBuilder<string | null> {
-	const text = (value: DomainExpression, inner: ExpressionCompileContext) =>
-		sql<string>`coalesce((${compileDeviceTextExpression(value, inner)})::text, '')`;
-	return expr.kind === "call" && expr.fn === "sleep"
-		? sql<string | null>`${compileSleep(expr.args, ctx, text, "return-null")}`
-		: text(expr, ctx);
 }
 
 /**
@@ -3204,33 +3195,60 @@ function compileCoalesce(
 	const valueExprs: AliasableExpression<unknown>[] = [];
 	let valueContext = ctx;
 	let query: DynamicBranchQuery | undefined;
+	const project = (
+		compiled: AliasableExpression<unknown>,
+		alias: string,
+	): DynamicBranchQuery => {
+		const projection = projectBranchValue(compiled, alias, ctx);
+		return query
+			? query.crossJoinLateral(projection)
+			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
+	};
 	for (let index = 0; index < values.length; index++) {
 		const v = values[index];
 		// A standalone SELECT resolves an untyped NULL to text. Omit literal
 		// nulls instead, retaining the original positions for blank handling.
 		if (v.kind === "term" && v.term.kind === "literal" && v.term.value === null)
 			continue;
-		let compiled = branch(v, valueContext, promotions[index]);
+		// XpathCoalesceFunc requests an eager pass over every argument before
+		// looking for the first nonblank one. Even the fallback can fail a
+		// wait. A stable value serves both passes. A draw can take a different
+		// branch on the second pass, which runs only if this value is needed.
+		const waits = pausesPerCaseRow(v);
+		const redraw = waits && drawsPerCaseRowCheck(v);
+		if (redraw) {
+			const alias = branchAlias(ctx, `eager_${index}`);
+			const eager = branchValueRef(alias);
+			// Demand the value even when NULL. OFFSET 0 holds the evaluation
+			// inside the projection, ahead of the lazy selection below.
+			query = project(branch(v, ctx, promotions[index]), alias).where(
+				sql<SqlBool>`coalesce(octet_length((${eager})::text), 0) >= 0`,
+			);
+		}
+		const reuse = waits && !redraw;
+		const scope = reuse ? ctx : valueContext;
+		let compiled = branch(v, scope, promotions[index]);
 		// Nothing after the fallback consumes it as a guard. Keep it inside
 		// COALESCE so an unknown bound parameter inherits the preceding type.
-		if (index === values.length - 1) {
+		if (index === values.length - 1 && !reuse) {
 			valueExprs.push(compiled);
 			break;
 		}
-		if (valueContext.numericBranchCondition !== undefined) {
+		if (scope.numericBranchCondition !== undefined) {
 			compiled = eb
 				.case()
-				.when(valueContext.numericBranchCondition)
+				.when(scope.numericBranchCondition)
 				.then(compiled)
 				.else(eb.val(null))
 				.end();
 		}
 		const alias = branchAlias(ctx, `coalesce_${index}`);
-		const projection = projectBranchValue(compiled, alias, ctx);
-		query = query
-			? query.crossJoinLateral(projection)
-			: (eb.selectFrom(projection) as unknown as DynamicBranchQuery);
+		query = project(compiled, alias);
 		const value = branchValueRef(alias);
+		if (index === values.length - 1) {
+			valueExprs.push(value);
+			break;
+		}
 		const blank = heldValue
 			? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
 				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
@@ -4012,6 +4030,7 @@ interface DynamicCountQuery {
 
 /** Runtime aliases are private, depth-scoped, single-value projections. */
 interface DynamicBranchQuery {
+	where: (predicate: Expression<SqlBool>) => DynamicBranchQuery;
 	crossJoinLateral: (
 		table: AliasedExpression<{ value: unknown }, string>,
 	) => DynamicBranchQuery;

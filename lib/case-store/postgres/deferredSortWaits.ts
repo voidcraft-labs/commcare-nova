@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { type Kysely, sql } from "kysely";
 import {
-	compileDeferredWaitFilterValue,
+	compileDeviceTextExpression,
 	type Database,
 	type ExpressionCompileContext,
 } from "../sql";
-import { SLEEP_NEGATIVE } from "../sql/sleepWait";
 import type { CaseRowWithCalculated, QueryArgs } from "../store";
 
 type Projection = NonNullable<QueryArgs["calculated"]>[number];
+
+const BATCH_SIZE = 100;
+const WAIT_FLAGS = "nova.list_filter_waits";
 
 export function isDeferredWait(column: Projection): column is Extract<
 	Projection,
@@ -44,64 +46,52 @@ export async function withDeferredFilterValues(
 		...row,
 		calculated: { ...row.calculated },
 	}));
-	await sql`savepoint list_filter_wait`.execute(context.db);
 	for (const { uuid, expression } of missing) {
-		// A failed batch may need smaller reads. Give each printed draw a
-		// fresh seed for this page so retrying a cell never changes its value.
-		const value = compileDeferredWaitFilterValue(expression, {
+		// One bit per listed case, even when a nested predicate changes
+		// which row supplies its values. Repeated marks are idempotent.
+		const value = compileDeviceTextExpression(expression, {
 			...context,
 			nextSortDraw: () => `${randomUUID()}:`,
+			markNegativeWait: sql<string>`set_config(${WAIT_FLAGS},
+				set_bit(current_setting(${WAIT_FLAGS})::varbit, wait_page.slot, 1)::text, true)`,
 		});
-		const record = (row: (typeof page)[number], text: string | null) => {
-			row.calculated[uuid] = text;
-			if (text === null) row.invalidWaits = [...(row.invalidWaits ?? []), uuid];
-		};
-		const fill = async (batch: typeof page): Promise<void> => {
-			try {
-				const result = await statement
-					.selectFrom("cases as c")
-					.where("c.app_id", "=", context.appId)
-					.where("c.project_id", "=", context.projectId)
-					.where(
-						"c.case_id",
-						"in",
-						batch.map((row) => row.case_id),
-					)
-					.select("c.case_id")
-					.select(value.as("value"))
-					.execute();
-				const values = new Map(result.map((row) => [row.case_id, row.value]));
-				for (const row of batch) {
-					const text = values.get(row.case_id);
-					if (text === undefined)
-						throw new Error("A listed case disappeared from its snapshot.");
-					record(row, text);
-				}
-			} catch (error) {
-				if (
-					!(error instanceof Error) ||
-					!("code" in error) ||
-					error.code !== "22P02" ||
-					!error.message.endsWith(`"${SLEEP_NEGATIVE}"`)
-				)
-					throw error;
-				// Isolate the cells with negative nested waits. The filter fails
-				// only if a term must read one of them to decide the match.
-				await sql`rollback to savepoint list_filter_wait`.execute(context.db);
-				if (batch.length === 1) {
-					record(batch[0], null);
-					return;
-				}
-				const half = Math.floor(batch.length / 2);
-				await fill(batch.slice(0, half));
-				await fill(batch.slice(half));
-			}
-		};
 		const needed = page.filter((row) => row.calculated[uuid] == null);
 		// A single tile group can contain more cases than a whole flat page.
-		for (let start = 0; start < needed.length; start += 100)
-			await fill(needed.slice(start, start + 100));
+		for (let start = 0; start < needed.length; start += BATCH_SIZE) {
+			const batch = needed.slice(start, start + BATCH_SIZE);
+			const ids = batch.map((row) => row.case_id);
+			const slots = sql<{ id: string; slot: number }>`(
+				select id, ordinal::int - 1 as slot
+				from unnest(${ids}::text[]) with ordinality as listed(id, ordinal)
+			)`.as("wait_page");
+			await sql`select set_config(${WAIT_FLAGS},
+				${"0".repeat(batch.length)}, true)`.execute(context.db);
+			const result = await statement
+				.selectFrom("cases as c")
+				.innerJoin(slots, "wait_page.id", "c.case_id")
+				.where("c.app_id", "=", context.appId)
+				.where("c.project_id", "=", context.projectId)
+				.select("c.case_id")
+				.select(sql<string>`coalesce((${value})::text, '')`.as("value"))
+				.orderBy("wait_page.slot")
+				.execute();
+			// Read only after every value has been evaluated. No SELECT-list
+			// evaluation order or physical scan order is required.
+			const {
+				rows: [state],
+			} = await sql<{ flags: string }>`
+				select current_setting(${WAIT_FLAGS}) as flags`.execute(context.db);
+			if (state.flags.length !== batch.length || result.length !== batch.length)
+				throw new Error("The deferred filter batch did not match its page.");
+			for (const [slot, row] of batch.entries()) {
+				if (result[slot].case_id !== row.case_id)
+					throw new Error("A listed case disappeared from its snapshot.");
+				const failed = state.flags[slot] === "1";
+				row.calculated[uuid] = failed ? null : result[slot].value;
+				if (failed) row.invalidWaits = [...(row.invalidWaits ?? []), uuid];
+			}
+		}
 	}
-	await sql`release savepoint list_filter_wait`.execute(context.db);
+	await sql`select set_config(${WAIT_FLAGS}, '', true)`.execute(context.db);
 	return page;
 }

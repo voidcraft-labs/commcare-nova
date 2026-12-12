@@ -102,7 +102,11 @@ export function caseListScreenStep(
 
 /**
  * Whether the list's Results query runs on this step. The Search screen and
- * a waiting screen have no list. Results with nothing submitted are the menu
+ * a waiting screen have no list. Browse opens the worker's list unless a
+ * Search still stands on the history entry. Then it waits for the action's
+ * condition and, when relevant, for the screen to take back the answers
+ * (`previewSearchRunFollows`), even if every answer was blank.
+ * Results with nothing submitted are the menu
  * opening on its default search (skip to results), which has not launched
  * yet: their rows are the default search's, carrying its hidden values, so
  * nothing is read before it runs. Results of a case a registration just
@@ -113,11 +117,17 @@ export function caseListReadsResults(
 	run: {
 		readonly hasSubmitted: boolean;
 		readonly readsRegisteredCase: boolean;
+		readonly standingSearch: boolean;
+		readonly searchRelevant: boolean | "undecided";
 	},
 ): boolean {
-	if (step === "browse") return true;
-	if (step === "results") return run.hasSubmitted || run.readsRegisteredCase;
-	return false;
+	if (step === "search" || step === "waiting") return false;
+	if (run.readsRegisteredCase) return true;
+	if (step === "browse") {
+		if (!run.standingSearch || run.searchRelevant === false) return true;
+		if (run.searchRelevant === "undecided") return false;
+	}
+	return run.hasSubmitted;
 }
 
 /**

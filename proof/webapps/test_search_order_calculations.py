@@ -9,8 +9,9 @@ for the list, or keeping the first draw across requests each changes a control.
 import pytest
 
 from proof.matrix.search_order_calculations import (
-    FILTER_TERMS, LIMIT, LOADING, MATCHES, NEGATIVE_WAIT, ORDERS, case_name_order, check_searches, publish_search_order,
-    returned_cases, save_search_order, search_order_cases, search_order_project, visit_loaded_order, visit_quick_filter,
+    COALESCE_WAIT, FILTER_TERMS, LIMIT, LOADING, MATCHES, NEGATIVE_WAIT, ORDERS, case_name_order, check_searches,
+    publish_search_order, returned_cases, save_search_order, search_order_cases, search_order_project,
+    visit_loaded_order, visit_quick_filter,
 )
 from proof.webapps import hq as webapps_hq
 from proof.webapps import steps
@@ -92,15 +93,18 @@ def test_web_apps_quick_filter_reads_the_hidden_order_only_when_code_is_deferred
                        loading, visit, web=True)
 
 
-@pytest.mark.parametrize(("loading", "names", "expected"), [
+@pytest.mark.parametrize(("loading", "names", "calculation", "expected"), [
     # Name wraps from Clinic Visit 11 to Clinic Visit 00 at result-08.
-    pytest.param("lazy_load", "distinct", MATCHES[7:] + MATCHES[:7], id="deferred-distinct"),
-    pytest.param("lazy_load", "single", ["result-10"], id="deferred-single"),
-    pytest.param("lazy_load", "tied", None, id="deferred-tied"),
-    pytest.param("ordinary", "distinct", None, id="ordinary-distinct"),
+    pytest.param("lazy_load", "distinct", NEGATIVE_WAIT, MATCHES[7:] + MATCHES[:7], id="deferred-distinct"),
+    pytest.param("lazy_load", "single", NEGATIVE_WAIT, ["result-10"], id="deferred-single"),
+    pytest.param("lazy_load", "tied", NEGATIVE_WAIT, None, id="deferred-tied"),
+    pytest.param("ordinary", "distinct", NEGATIVE_WAIT, None, id="ordinary-distinct"),
+    # The tie reaches the calculation. A short-circuiting coalesce would show the list.
+    pytest.param("lazy_load", "tied", COALESCE_WAIT, None, id="eager-coalesce"),
 ])
 def test_web_apps_reads_only_the_deferred_sort_keys_needed_to_open_search_results(
-    hq, formplayer_runner, editor_driver, webapps_documents, evidence, monkeypatch, loading, names, expected,
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, monkeypatch,
+    loading, names, calculation, expected,
 ):
     """EntitySorter stops at the first difference. A lone hit needs no comparison at all.
     The ordinary factory evaluates the same hidden sort while creating each entity.
@@ -165,8 +169,9 @@ def test_web_apps_reads_only_the_deferred_sort_keys_needed_to_open_search_result
 
     visit_loaded_order(
         document, editor_driver, formplayer_runner, evidence, loading, visit, web=True,
-        database=search_order_cases(document, tie_names=names == "tied"), calculation=NEGATIVE_WAIT,
-        name_first=names != "single", source_only=expected is None or names == "single",
+        database=search_order_cases(document, tie_names=names == "tied"), calculation=calculation,
+        name_first=names != "single",
+        source_only=calculation == NEGATIVE_WAIT and (expected is None or names == "single"),
     )
 
 

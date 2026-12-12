@@ -26,6 +26,10 @@ REQUEST_ORDER = "-client_code:exact"
 LIMIT = 10
 MATCHES = [f"result-{index:02}" for index in range(1, LIMIT + 1)]
 NEGATIVE_WAIT = "sleep(-1, @case_id)"
+# Every returned case has an ID. XpathCoalesceFunc enables XPathFuncExpr's
+# eager argument pass, so the wait fails before selection can keep that ID.
+COALESCE_WAIT = f"coalesce(@case_id, {NEGATIVE_WAIT})"
+FAILING_WAITS = (NEGATIVE_WAIT, COALESCE_WAIT)
 FILTER_ORDER = "sleep(0, case_name)"
 FILTER_NAMES = ("Amina", "Mina", "Ben", "Zora", "Émile", "Dina", "Kora", "Nora", "Tara", "Yara", "Fran", "Uma")
 FILTER_TERMS = ("emile", "code04", "Clinic", "Amina")
@@ -207,6 +211,11 @@ def _check_source(rule, calculation, fn, *, name_first):
     # from the default comparison of the value the expression gives.
     assert rule.get("comparator") == ("text" if fn == "random" else None), rule
     expression = rule["expression"]
+    if calculation == COALESCE_WAIT:
+        assert expression["kind"] == "coalesce", expression
+        first, expression = expression["values"]
+        # Both branches must still reference the same case ID after bring-in.
+        assert first == expression["args"][1], rule
     if fn is not None:
         assert expression["kind"] == "call" and expression["fn"] == fn, expression
         if fn == "random":
@@ -217,7 +226,7 @@ def _check_source(rule, calculation, fn, *, name_first):
             assert length["term"]["value"] == 12, length
             return
         wait, expression = expression["args"]
-        assert wait["term"]["value"] == (-1 if calculation == NEGATIVE_WAIT else 0), wait
+        assert wait["term"]["value"] == (-1 if calculation in FAILING_WAITS else 0), wait
     assert expression["kind"] == "term", expression
     prop = "case_name" if calculation == FILTER_ORDER else "case_id"
     assert expression["term"]["kind"] == "prop" and expression["term"]["property"] == prop, expression

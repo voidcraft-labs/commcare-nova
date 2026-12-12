@@ -236,11 +236,39 @@ describe("caseListReadsResults", () => {
 	const run = (hasSubmitted: boolean, readsRegisteredCase = false) => ({
 		hasSubmitted,
 		readsRegisteredCase,
+		standingSearch: false,
+		searchRelevant: true,
 	});
 
-	it("reads the worker's list whatever has been searched", () => {
+	it("reads a fresh browse page even while the Search condition is undecided", () => {
 		expect(caseListReadsResults("browse", run(false))).toBe(true);
 		expect(caseListReadsResults("browse", run(true))).toBe(true);
+		expect(
+			caseListReadsResults("browse", {
+				...run(false),
+				searchRelevant: "undecided",
+			}),
+		).toBe(true);
+	});
+
+	it("waits for a standing Search when Back rebuilds the Android list", () => {
+		const page = step({ workflow: "searchFirst", rules: ANDROID_RULES });
+		expect(page).toBe("browse");
+		// The session has the Search. The rebuilt screen takes its answers
+		// back only once the prompts open, which can require a retry.
+		const restoring = { ...run(false), standingSearch: true };
+		expect(caseListReadsResults(page, restoring)).toBe(false);
+		const restored = { ...restoring, hasSubmitted: true };
+		expect(caseListReadsResults(page, restored)).toBe(true);
+		expect(
+			caseListReadsResults(page, { ...restored, searchRelevant: "undecided" }),
+		).toBe(false);
+		expect(
+			caseListReadsResults(page, { ...restoring, searchRelevant: false }),
+		).toBe(true);
+		expect(
+			caseListReadsResults(page, { ...restoring, readsRegisteredCase: true }),
+		).toBe(true);
 	});
 
 	it("reads no Results before the menu's default search has run", () => {
