@@ -627,9 +627,9 @@ A new expression link requires a successful match. A direct ID with
 A removal or a lookup miss clears an identifier on the child regardless
 of the parent type or relationship in the formula. An ancestor read with
 several possible connections therefore cannot rely on that identifier.
-The possible types after the change determine which child cases can
-receive the connection or lose it. A conditional retype can do either
-under its original and its new type.
+The possible types after the change and its last saved guard determine
+which child cases can receive the connection or lose it. A conditional
+retype can do either under its original and its new type.
 Only a connection with a target can supply an Advanced menu's index name.
 The own change on a form that opens several cases also uses a lookup
 for a calculated connection without a direct ID. `caseLinkUsesLookup`

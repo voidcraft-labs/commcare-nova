@@ -12,7 +12,7 @@
 
 import type { BlueprintDoc } from "./blueprint";
 import { caseLinkUsesLookup } from "./caseOperationLinks";
-import { possibleCaseOperationWriteTypes } from "./caseTypeFormula";
+import { possibleCaseOperationResultTypes } from "./caseTypeFormula";
 import { rootSelectionAlignment } from "./entryDatumSupplies";
 import { effectiveFilterForEmission } from "./expression/simplify";
 import { substituteUnansweredSearchInputs } from "./expression/walk";
@@ -195,9 +195,9 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 			for (const operation of form.caseOperations ?? []) {
 				const source = operationCaseType(doc, formUuid, operation);
 				if (source === undefined) continue;
-				// A case change can set the type before assigning its links.
-				// A conditional change can leave either type with those links.
-				for (const childType of possibleCaseOperationWriteTypes(
+				// A later read sees the type left by the full change,
+				// including a saved guard that assigns a type again.
+				for (const childType of possibleCaseOperationResultTypes(
 					operation,
 					source,
 				) ?? [source]) {

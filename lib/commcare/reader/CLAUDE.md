@@ -1236,7 +1236,12 @@ A change that holds one removes its line.
   answers inside a formula. When identifiers have the same selector the reader keeps
   the previous operation's guarded names if they still match the ordered checks.
   Otherwise it takes the matches in index order. The full block comparison still
-  checks every active bind, attribute and guard.
+  checks every active bind, attribute and guard. A shared update of several
+  selected cases always prints its typed lookup without a guard. The
+  `shared-case-lookups-are-explicit` row compares older saved links with the
+  explicit `nativeIndex: "lookup"` the reader returns. It leaves the saved
+  document untouched. A separate update of each selected case can still
+  require a match.
 - **A Save to Case update, close or link that names its case by a type the case does not hold**,
   with no change of its type before it (a link's `case_type` other than the menu's case type, an
   update of a case a create of the form makes as another type): one finding at the block under

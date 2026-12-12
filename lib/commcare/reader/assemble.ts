@@ -153,6 +153,7 @@ import { caseManagementOperationsAsRead } from "./caseManagement/operationOrder"
 import {
 	keyedCreatesRead,
 	selectedCaseRowLayoutsAsRead,
+	sharedLookupsAsRead,
 	updateBesideBareOwnAsOwnArm,
 } from "./caseManagement/saveToCase";
 import { account, defineClaims, derived, refuse, take } from "./claims";
@@ -1506,6 +1507,15 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 						delete field.rowTiming;
 			});
 		},
+	},
+	{
+		/** A calculated connection on the shared update of several selected
+		 *  cases prints the same lookup without a guard with or without the
+		 *  explicit marker. The reader keeps the marker
+		 *  (`caseManagement/saveToCase.ts::sharedLookupsAsRead`). */
+		id: "shared-case-lookups-are-explicit",
+		kind: "one-wire",
+		apply: sharedLookupsAsRead,
 	},
 	{
 		/** A several-case form whose selected-case row holds no layout, and the form holding the

@@ -63,7 +63,7 @@ interface Link {
 interface Options {
 	readonly extension?: boolean;
 	readonly update?: number;
-	readonly retypeApplicant?: true;
+	readonly retypeApplicant?: true | "saved-guard";
 	/** Holds the members menu advanced, its load chained to the household's. */
 	readonly advanced?: boolean;
 }
@@ -149,6 +149,14 @@ function members(
 									...(options.retypeApplicant && {
 										caseType: "applicant",
 										retype: "member",
+									}),
+									...(options.retypeApplicant === "saved-guard" && {
+										rename: term(formField(remark)),
+										placement: {
+											kind: "save-to-case",
+											path: ["nova_operations", `member${index}`],
+											fixedGuardTypes: { text: "applicant" },
+										},
 									}),
 									target: {
 										kind: "expression",
@@ -390,6 +398,22 @@ describe("a read no one name walks for every member", () => {
 			identifier: "parent",
 		});
 		expect(codes(changed)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
+	});
+
+	it("follows the link on the type a saved text guard restores", () => {
+		const changed = members([[{ identifier: "home" }]], {
+			update: 0,
+			retypeApplicant: "saved-guard",
+		});
+		expect(ancestorWalk(changed, "applicant", "household")).toEqual({
+			kind: "one",
+			identifier: "home",
+			relationship: "child",
+		});
+		expect(ancestorWalk(changed, "member", "household")).toMatchObject({
+			kind: "one",
+			identifier: "parent",
+		});
 	});
 
 	it("is refused at the read, in the checker's words and the builder's", () => {

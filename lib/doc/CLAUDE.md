@@ -51,7 +51,11 @@ document. A saved shared update can hold a calculated connection with
 no lookup marker. The same connection can keep its calculation or edit
 it. New calculations that need a guard belong on a separate case change.
 Changing menu selection cannot silently switch how the form responds
-to a missing case.
+to a missing case. When Undo restores a removed lookup or its whole
+form, the recorded inverse gives that connection its explicit
+`nativeIndex: "lookup"` marker. A peer and the server can replay the
+same batch through the ordinary gate without the author's history.
+The forward replay proof compares the original stored spelling first.
 
 **Every reducer is deterministic.** A mutation carries the identities it installs rather than minting them on the way past, so applying a batch twice reaches the same document. That is what lets a batch be persisted, replayed, and folded onto a peer's state; a kind that minted identity inside the reducer could never be any of those, which is why there is no `duplicateField` kind: `duplicateFieldMutations` plans the clone's uuids at the gesture and the batch is ordinary `addField`s. A language's CommCare wire code is one of those identities: `addLanguage` and `relabelSourceLanguage` carry a required `wireCode`, which every producer computes when it builds the mutation, through the one planner `languageMutations.ts`, and the reducer stores what the mutation carries and refuses a code another language holds. The reducer never computes one: the function that does reads the language catalog, and a code computed at replay could change with the catalog.
 

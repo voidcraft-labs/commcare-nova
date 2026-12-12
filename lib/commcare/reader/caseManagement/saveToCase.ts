@@ -43,6 +43,7 @@ import {
 	isSavedCasePropertySharingMetadata,
 	isSavedFormReservedCaseUpdateProperty,
 	MAX_AUTHORED_CASE_KEY_LENGTH,
+	operationWithSharedLookups,
 	ownCaseOperationId,
 	prepareCaseScalarTextValue,
 	USERCASE_CASE_TYPE,
@@ -7044,6 +7045,29 @@ function caseChangeGroupPositions(xform: ReadXForm) {
 		];
 	});
 	return placements.length ? placements : undefined;
+}
+
+/** The shared update prints a typed selector without a guard whether or
+ *  not a saved link names that lookup. `markIndexLookups` and `sharedOwn`
+ *  return the explicit spelling. Use the same projection as guard allocation
+ *  for this comparison, leaving the saved form and other operations alone. */
+export function sharedLookupsAsRead(doc: BlueprintDoc): BlueprintDoc {
+	const changes: { form: Uuid; index: number; links: CaseOperationLink[] }[] =
+		[];
+	for (const form of Object.values(doc.forms)) {
+		for (const [index, operation] of (form.caseOperations ?? []).entries()) {
+			const read = operationWithSharedLookups(doc, form.uuid, operation);
+			if (read !== operation && read.links)
+				changes.push({ form: form.uuid, index, links: read.links });
+		}
+	}
+	if (changes.length === 0) return doc;
+	return withCandidate(doc, (draft) => {
+		for (const { form, index, links } of changes) {
+			const operation = draft.forms[form]?.caseOperations?.[index];
+			if (operation) operation.links = links as typeof operation.links;
+		}
+	});
 }
 
 /**
