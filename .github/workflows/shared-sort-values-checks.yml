@@ -25,7 +25,7 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Focused checks
-        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/searchColumnBranches.postgres.test.ts lib/preview/engine/__tests__/searchResultsXPathInstance.test.ts
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/searchColumnBranches.postgres.test.ts lib/preview/engine/__tests__/searchResultsXPathInstance.test.ts lib/preview/xpath/__tests__
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Compare new reader regressions with the previous implementation
