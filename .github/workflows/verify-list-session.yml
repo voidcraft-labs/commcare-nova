@@ -1,0 +1,101 @@
+name: Targeted verify-list-session tests
+on:
+  push:
+    branches: [step7/verify-list-session]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Check the reader, review, and retained apps
+        run: npm test -- --maxWorkers=3 lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts lib/commcare/reader/caseList/__tests__/columns.hqFormats.test.ts lib/deployment/reading/projectData/__tests__/read.test.ts lib/commcare/validator/rules/case-list/__tests__/caseListDeviceLookupSession.test.ts lib/deployment/reading/__tests__/firstPublishChanges.test.ts lib/publish/__tests__/firstPublish lib/commcare/reader/__tests__/bases.retained.test.ts lib/deployment/__tests__/firstPublishBaseline.postgres.test.ts proof/ci/__tests__/firstPublishChanges.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Exercise the same lookup controls before the change
+        if: ${{ !cancelled() }}
+        run: |
+          base=5f4d3ee2d52e656ab13b0913bbc61b5c94272e85
+          git fetch --no-tags --depth=1 origin "$base"
+          git restore -s "$base" -- lib ':!**/__tests__/**'
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 lib/commcare/reader/caseList/__tests__/lookupSessionColumn.test.ts > "$RUNNER_TEMP/regressions" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/regressions" | cut -c1-220 | sed -n '1,36p'
+          grep -Eq " FAIL .*discloses exactly one hidden column" "$RUNNER_TEMP/regressions"
+          grep -Eq " FAIL .*unloaded custom tile" "$RUNNER_TEMP/regressions"
+  witness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    env:
+      PROOF_READERS: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - name: Capture the editor saves and compare retained variants
+        id: capture
+        continue-on-error: true
+        run: |
+          PROOF_OUT_DIR=.proof/capture node proof/run.mjs --workers 1 proof/matrix/test_retained.py -k 'hq-legacy-related-case-text or hq-case-lists or hq-plain'
+      - name: Inspect retained changes with a newly built reader
+        run: |
+          node proof/reader/build.mjs --out "$RUNNER_TEMP/corpus/native/reader"
+          python3 -m proof.matrix.adopt .proof/capture --report --corpus "$RUNNER_TEMP/corpus"
+          git status --short
+          git add --intent-to-add proof/hq-apps/hq-legacy-related-case-text
+          git diff --binary -- proof/hq-apps/hq-legacy-related-case-text > "$RUNNER_TEMP/retained.patch"
+          test -s "$RUNNER_TEMP/retained.patch"
+          git diff --exit-code -- proof/hq-apps ':!proof/hq-apps/hq-legacy-related-case-text'
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: session-reviewed-base
+          path: ${{ runner.temp }}/retained.patch
+          if-no-files-found: error
+      - name: Inspect the stored application and first publish
+        id: observe
+        run: |
+          PROOF_OUT_DIR=.proof/observed node proof/run.mjs --workers 1 proof/checks/test_first_publish_changes.py proof/checks/test_parity.py -k 'hq-legacy-related-case-text'
+      - name: Extract register evidence
+        if: ${{ !cancelled() && steps.observe.outcome != 'skipped' }}
+        run: python3 -m proof.checks.changes rows .proof/observed hq-legacy-related-case-text | tee "$RUNNER_TEMP/rows"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: session-publish-evidence
+          path: |
+            ${{ runner.temp }}/rows
+            .proof/observed/blocks/*/checks/**/changes*.json
+            .proof/capture/blocks/*/hq-apps-unread/**
+      - name: Report the initial capture result
+        if: ${{ !cancelled() }}
+        run: test "${{ steps.capture.outcome }}" = success
+
