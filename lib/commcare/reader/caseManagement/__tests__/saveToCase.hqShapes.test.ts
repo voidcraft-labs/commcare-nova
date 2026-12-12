@@ -38,7 +38,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc, CaseOperationLink, Uuid } from "@/lib/domain";
-import { formField, term } from "@/lib/domain/expression";
+import { concat, formField, literal, term } from "@/lib/domain/expression";
 import { saveToCaseShapesApp } from "@/proof/targeted/documents/saveToCaseShapes";
 import { serializeXml } from "../../../serializeXml";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
@@ -346,15 +346,23 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 		},
 	);
 
-	it.each([false, true])(
+	it.each(["alone", "mixed", "identical"])(
 		"keeps a lookup that can remove a connection beside a guarded lookup (%s)",
-		async (mixed) => {
+		async (shape) => {
+			const mixed = shape !== "alone";
+			const guarded = concat(
+				term(literal("prefix-")),
+				term(formField(id("k"))),
+			);
 			const links: CaseOperationLink[] = [
 				{
 					identifier: "contact",
 					relationship: "child",
 					targetType: "clinic",
-					target: { kind: "expression", expr: term(formField(id("j"))) },
+					target: {
+						kind: "expression",
+						expr: shape === "identical" ? guarded : term(formField(id("j"))),
+					},
 					nativeIndex: "lookup",
 				},
 			];
@@ -363,7 +371,7 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 					identifier: "alternate",
 					relationship: "extension",
 					targetType: "clinic",
-					target: { kind: "expression", expr: term(formField(id("k"))) },
+					target: { kind: "expression", expr: guarded },
 				});
 			const doc = clinicsInARepeat(links);
 			const body = exportedBody(doc);
@@ -377,11 +385,13 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 				(node) =>
 					node.name === "bind" &&
 					node.attribs.nodeset?.endsWith("/case/@case_id") &&
+					node.attribs.calculate?.includes("@case_type") &&
 					node.attribs.calculate?.includes("count("),
 			);
 			expect(guards).toHaveLength(mixed ? 1 : 0);
 			if (mixed) {
 				expect(guards[0].attribs.calculate).toContain("/k");
+				expect(guards[0].attribs.calculate).toContain("prefix-");
 				expect(guards[0].attribs.calculate).not.toContain("/j");
 			}
 			const result = await readBody(doc, body);

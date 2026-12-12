@@ -701,6 +701,11 @@ The Lezer grammar emits TWO distinct `Child` node types (one from the root-step 
 
 ## Form engine lifecycle rules
 
+A typed case connection checks the case ID and type in the signed opening
+even when a Text answer supplies the entire ID. `linkReadsOpeningCases`
+keeps this dependency in Preview and in App Test submissions. A case
+added later cannot turn a missing connection into a match.
+
 A form with explicit opening choices visits each entry datum in wire order,
 and so does a form that keeps its menu's choices where one of its datums
 opens its single match automatically (`entrySessionData.ts::entryWalksChoices`,

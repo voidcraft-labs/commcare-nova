@@ -38,7 +38,10 @@ import {
 import { evaluateForm, evaluatePostSubmission } from "../engine/evaluateForm";
 import type { FormEvaluationContext } from "../engine/formEvaluationTypes";
 import { submittedEntryPath } from "../engine/formLinkEvaluation";
-import { formReadsStartingTime } from "../engine/formOpeningSnapshot";
+import {
+	formReadsStartingTime,
+	linkReadsOpeningCases,
+} from "../engine/formOpeningSnapshot";
 import {
 	firstMenuSelections,
 	linkedFirstMenuCases,
@@ -132,9 +135,7 @@ export async function submitAppTest(
 			(operation) =>
 				operation.ownerAfterCreate !== undefined ||
 				operationSavesOnlyChanged(operation) ||
-				operation.links?.some(
-					(link) => link.target?.kind === "worker-record",
-				) ||
+				operation.links?.some(linkReadsOpeningCases) ||
 				(operation.action === "create" &&
 					operation.target.kind === "new" &&
 					operation.target.expr !== undefined) ||

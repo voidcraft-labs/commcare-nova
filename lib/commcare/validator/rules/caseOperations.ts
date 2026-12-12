@@ -79,6 +79,7 @@ import {
 	isWritableStandardCaseProperty,
 	laterOwnerIneligibility,
 	linkKeepsNativeIndex,
+	linkRequiresTypeGuard,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
 	type Module,
 	operationCanReadFormField,
@@ -243,6 +244,7 @@ export type LinkInvalidReason =
 	| "duplicate"
 	| "name"
 	| "target-kind"
+	| "shared-lookup"
 	| "relationship-question"
 	| "self-link";
 
@@ -1335,6 +1337,26 @@ function validateLinks(
 			);
 		}
 		linkIds.add(link.identifier);
+		// The form's own shared update has no place for a per-case
+		// lookup guard. A missing ID would silently remove the link.
+		if (
+			operation.action === "own" &&
+			CASE_LOADING_FORM_TYPES.has(ctx.form.type) &&
+			caseSelectionCardinality(ctx.module) === "multiple" &&
+			linkRequiresTypeGuard(link)
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_LINK_INVALID",
+					"To check a calculated connection for each selected case, you can add a separate case change for the cases this form opened.",
+					{
+						linkIdentifier: link.identifier,
+						reason: "shared-lookup" satisfies LinkInvalidReason,
+					},
+				),
+			);
 		const savedUnlink =
 			link.target === null && operation.placement?.kind === "save-to-case";
 		// A connection references the worker's record without writing to it.

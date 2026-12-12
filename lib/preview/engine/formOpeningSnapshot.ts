@@ -3,6 +3,7 @@ import { withSnapshotDecimals } from "@/lib/case-store/restoredCaseValue";
 import type { CaseRow } from "@/lib/case-store/store";
 import {
 	type BlueprintDoc,
+	type CaseOperationLink,
 	formContentUuid,
 	operationSavesOnlyChanged,
 	type Uuid,
@@ -294,6 +295,15 @@ export function formNeedsOpeningEvidence(
 	);
 }
 
+/** The form reads these IDs from the opening case database, even when
+ * the expression supplying the candidate ID reads only a Text answer. */
+export function linkReadsOpeningCases(link: CaseOperationLink): boolean {
+	return (
+		link.target?.kind === "worker-record" ||
+		(link.target?.kind === "expression" && !link.keepTargetId)
+	);
+}
+
 /** The entry's own choices, records, lookups and session values the opening
  * signs, apart from the worker history a numeric Hidden Value needs. */
 export function formOpeningHoldsEntryInputs(
@@ -317,9 +327,7 @@ export function formOpeningHoldsEntryInputs(
 		operations.some(
 			(operation) =>
 				operation.ownerAfterCreate !== undefined ||
-				operation.links?.some(
-					(link) => link.target?.kind === "worker-record",
-				) ||
+				operation.links?.some(linkReadsOpeningCases) ||
 				operation.writes?.some((write) => write.via) ||
 				operationSavesOnlyChanged(operation) ||
 				(operation.action !== "own" &&

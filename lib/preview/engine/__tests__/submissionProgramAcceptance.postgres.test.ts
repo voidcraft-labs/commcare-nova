@@ -1278,16 +1278,27 @@ describe("engine → builder → executor acceptance", () => {
 		).toMatchObject(expected);
 	});
 
-	it("still rejects a missing parent when the lookup is guarded", async () => {
-		const { doc, formUuid } = acceptanceDoc(({ note }) => [
+	it("rejects a guarded lookup missing at opening beside a saved lookup", async () => {
+		const { doc, formUuid } = acceptanceDoc(({ note, extra }) => [
 			{
 				action: "update",
 				uuid: OP_ROOT,
 				id: "connections",
 				caseType: "patient",
 				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "connections"],
+				},
 				writes: [{ property: "op_status", value: term(literal("checked")) }],
 				links: [
+					{
+						identifier: "other",
+						relationship: "child",
+						targetType: "patient",
+						target: { kind: "expression", expr: term(formField(extra)) },
+						nativeIndex: "lookup",
+					},
 					{
 						identifier: "contact",
 						relationship: "child",
@@ -1300,10 +1311,18 @@ describe("engine → builder → executor acceptance", () => {
 		const store = makeStore(true);
 		await seedSessionCase(store, doc);
 		const { engine, opening } = await openPatientForm(doc, formUuid, store);
-		engine.setValue("/data/note", "absent");
+		await seedSecondSessionCase(store);
+		engine.setValue("/data/note", SECOND_SESSION_CASE);
+		engine.setValue("/data/extra", "absent");
 		await expect(
 			submit(doc, engine, store, undefined, undefined, opening),
-		).rejects.toBeInstanceOf(SubmissionRejectedError);
+		).rejects.toMatchObject({
+			rejection: {
+				kind: "target",
+				slot: "link:contact",
+				reason: "not-found-or-out-of-scope",
+			},
+		});
 		expect(
 			(await loadCase(store, SESSION_CASE))?.properties.op_status,
 		).toBeUndefined();

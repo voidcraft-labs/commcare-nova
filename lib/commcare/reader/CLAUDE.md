@@ -1231,9 +1231,12 @@ A change that holds one removes its line.
   an explicit empty string. Both forms require the `case_type` attribute and a supported
   relationship. Only a removal may keep an empty type. A typed case ID selector with no
   matching check in the sibling guard keeps the selector and removes the connection on
-  a miss. `saveToCase.ts::retainIndexLookups` pairs a partial guard's checks with their
-  selectors, accounting for the different positions of a repeated answer. The full block
-  comparison still checks every active bind, attribute and guard.
+  a miss. `saveToCase.ts::retainMixedIndexLookups` matches each check to the entire
+  selector at the original bind, including the type at form opening and repeated
+  answers inside a formula. When identifiers have the same selector the reader keeps
+  the previous operation's guarded names if they still match the ordered checks.
+  Otherwise it takes the matches in index order. The full block comparison still
+  checks every active bind, attribute and guard.
 - **A Save to Case update, close or link that names its case by a type the case does not hold**,
   with no change of its type before it (a link's `case_type` other than the menu's case type, an
   update of a case a create of the form makes as another type): one finding at the block under

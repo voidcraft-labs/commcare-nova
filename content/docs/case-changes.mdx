@@ -682,10 +682,14 @@ brings that case's current type along in the same edit, including a type changed
 by an earlier operation, so the target and type cannot get temporarily out of
 sync.
 
-In Preview, a calculation that produces no case id or names a case that is no
-longer available is refused beside the running form. The whole submission is
-atomic: no case is created, changed, linked, or unlinked until every target can
-be resolved.
+When a connection requires a matching case, an empty or unavailable case ID
+stops the whole submission. Preview shows the reason beside the form.
+
+A Save to Case change brought in from CommCare HQ can look up a case without
+requiring a match. If the worker has no matching case of that type when the
+form opens, submitting the form removes that connection. Other changes can
+still go through. A form that removes a connection by name can also keep a
+blank case type on that removal.
 
 To calculate a second type within the same create, use **Choose the type after
 creating the case**. For either a create or an update, use **When the type

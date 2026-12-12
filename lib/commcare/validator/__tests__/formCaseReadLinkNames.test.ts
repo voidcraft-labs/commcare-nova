@@ -55,8 +55,9 @@ const householdRemark: Expression = {
 interface Link {
 	readonly identifier: string;
 	readonly relationship?: "child" | "extension";
+	readonly targetType?: string;
 	/** A removal, or a lookup that can clear the index on a miss. */
-	readonly removes?: true | "untyped" | "lookup";
+	readonly removes?: true | "lookup";
 }
 
 interface Options {
@@ -91,6 +92,13 @@ function members(
 			},
 		],
 		configure: (doc) => {
+			if (
+				linkings.some((links) => links.some((l) => l.targetType === "clinic"))
+			)
+				doc.caseTypes = [
+					...(doc.caseTypes ?? []),
+					{ name: "clinic", properties: [] },
+				];
 			const remark = doc.fieldOrder[HOUSEHOLD_VISIT]?.[0] as Uuid;
 			doc.forms[HOUSEHOLD_VISIT] = {
 				...doc.forms[HOUSEHOLD_VISIT],
@@ -106,7 +114,7 @@ function members(
 							uuid: OP(`member${index}`),
 							id: `member${index}`,
 							caseType: "member",
-							...(links.some((link) => typeof link.removes === "string") && {
+							...(links.some((link) => link.removes) && {
 								placement: {
 									kind: "save-to-case",
 									path: ["nova_operations", `member${index}`],
@@ -115,12 +123,12 @@ function members(
 							...(links.length > 0 && {
 								links: links.map((link) => ({
 									identifier: link.identifier,
-									targetType: link.removes === "untyped" ? "" : "household",
+									targetType: link.targetType ?? "household",
 									target: link.removes ? null : { kind: "session" },
 									...(link.removes === "lookup" && {
 										target: {
 											kind: "expression",
-											expr: term(literal("another-household")),
+											expr: term(literal("absent-case")),
 										},
 										nativeIndex: "lookup",
 									}),
@@ -328,13 +336,22 @@ describe("a read no one name walks for every member", () => {
 		expect(codes(assigned)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
 	});
 
-	it.each([true, "untyped", "lookup"] as const)(
-		"has several names when an update can remove the common name (%s)",
-		(removes) => {
+	it.each([
+		[true, "household"],
+		[true, ""],
+		[true, "clinic"],
+		["lookup", "household"],
+		["lookup", "clinic"],
+	] as const)(
+		"has several names when an update can remove the common name (%s, '%s')",
+		(removes, targetType) => {
 			const removed = members(
 				[
 					[{ identifier: "home" }],
-					[{ identifier: "home", removes }, { identifier: "guardian" }],
+					[
+						{ identifier: "home", removes, targetType },
+						{ identifier: "guardian" },
+					],
 				],
 				{ update: 1 },
 			);

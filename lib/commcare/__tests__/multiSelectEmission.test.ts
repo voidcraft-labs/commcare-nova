@@ -14,6 +14,8 @@ import {
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { runValidation } from "@/lib/commcare/validator/runner";
+import { retargetCaseOperationLink } from "@/lib/doc/caseOperationIntents";
+import { caseOperationEditVerdict } from "@/lib/doc/caseOperationMutations";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { blueprintDocSchema, type Form, proseText } from "@/lib/domain";
@@ -167,6 +169,38 @@ function artifacts(doc: ReturnType<typeof buildDoc>, published = true) {
 		],
 	};
 }
+it("keeps shared link calculations and refuses a new lookup guard on the shared change", () => {
+	const key = testUuid("shared-contact");
+	const doc = fixture("followup", [
+		f({ uuid: key, kind: "text", id: "contact" }),
+	]);
+	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+	const own = doc.forms[formUuid].caseOperations?.[0];
+	if (own?.action !== "own") throw new Error("Missing the shared change.");
+	const target = { kind: "expression" as const, expr: term(formField(key)) };
+	const link = { relationship: "child" as const, targetType: "patient" };
+	own.links = [
+		{ ...link, identifier: "former", target: null, nativeIndex: "empty" },
+		{ ...link, identifier: "direct", target, keepTargetId: true },
+		{ ...link, identifier: "filtered", target, nativeIndex: "lookup" },
+	];
+	for (const form of artifacts(doc).forms) {
+		const index = `${scope}/${UPDATE}/case/index`;
+		expect(form.bind(`${index}/former`).calculate).toBe("''");
+		expect(form.bind(`${index}/direct`).calculate).toBe("/data/contact");
+		expect(form.bind(`${index}/filtered`).calculate).toContain("@case_type");
+	}
+	const [removal, ...other] = own.links;
+	const replacement = retargetCaseOperationLink(removal, target, [], "patient");
+	expect(replacement.nativeIndex).toBeUndefined();
+	expect(
+		caseOperationEditVerdict(doc, formUuid, {
+			...own,
+			links: [replacement, ...other],
+		}),
+	).toMatchObject({ ok: false });
+});
+
 const TRIMMED_ANSWER = "replace(., '^[\\x00-\\x20]+|[\\x00-\\x20]+$', '')";
 const EXTERNAL_ID_CHECK = `string-length(${TRIMMED_ANSWER}) <= 255`;
 const NAME_CHECK = `string-length(${TRIMMED_ANSWER}) > 0 and ${EXTERNAL_ID_CHECK}`;

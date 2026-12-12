@@ -624,6 +624,10 @@ keeps a type-filtered expression whose missing result removes the connection.
 A new expression link requires a successful match. A direct ID with
 `keepTargetId` has no type filter. Only a removal can carry an empty
 `targetType`, which adds no case type or relationship to the catalog.
+A removal or a lookup miss clears an identifier on the child regardless
+of the parent type or relationship in the formula. An ancestor read with
+several possible connections therefore cannot rely on that identifier.
+Only a connection with a target can supply an Advanced menu's index name.
 
 A survey's standalone fresh root create may carry `ownerAfterCreate`, and so may any create
 that carries its `nativeUpdate` place, which only reading an HQ app sets

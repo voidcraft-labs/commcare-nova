@@ -2108,20 +2108,18 @@ export function buildCaseOperations(
 						{
 							xpath: {
 								nodeset: linkPath.toWire(),
-								calculate:
-									link.keepTargetId && link.target.kind === "expression"
-										? linkExpression(link.target.expr, linkPath)
-										: emitTarget(
-												link.target,
-												linkPath,
-												repeat,
-												fields,
-												priorCreates,
-												basicCreateIds,
-												linkExpression,
-												linkSnapshotType,
-												selectedCaseRef(linkPath),
-											),
+								calculate: emitTarget(
+									link.target,
+									linkPath,
+									repeat,
+									fields,
+									priorCreates,
+									basicCreateIds,
+									linkExpression,
+									linkSnapshotType,
+									selectedCaseRef(linkPath),
+									link.keepTargetId,
+								),
 							},
 						},
 						context,
@@ -2618,6 +2616,7 @@ export function buildCaseOperations(
 									),
 								link.targetType,
 								selectedRef(linkPath),
+								link.keepTargetId,
 							),
 						},
 					},
@@ -3677,6 +3676,7 @@ function emitTarget(
 	emitExpression: (expression: Expression, targetPath: FormPath) => WireExpr,
 	expectedCaseType: string,
 	selectedCaseIdRef: WireExpr,
+	keepTargetId = false,
 ): WireExpr {
 	switch (target.kind) {
 		case "new":
@@ -3688,7 +3688,7 @@ function emitTarget(
 		case "expression": {
 			const id = emitExpression(target.expr, targetPath);
 
-			return typedRuntimeCaseId(id, expectedCaseType);
+			return keepTargetId ? id : typedRuntimeCaseId(id, expectedCaseType);
 		}
 		case "worker-record":
 			// A Save to Case block reads the worker's record from the case

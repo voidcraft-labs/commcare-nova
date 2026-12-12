@@ -5,7 +5,11 @@
  * never a chosen subset of its facts, so no re-read can read the app as Nova
  * holds it in one respect and as a stranger's in another.
  */
-import type { BlueprintDoc } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	linkRequiresTypeGuard,
+	type Uuid,
+} from "@/lib/domain";
 import { knownFormEntryChoicesOf } from "@/lib/domain/formEntryCases";
 import { knownCaseTypesOf } from "./caseManagement/knownCaseTypes";
 import { knownPositionedCaseOperationIdsOf } from "./caseManagement/operationOrder";
@@ -18,8 +22,19 @@ import { knownLanguageCodesOf } from "./languages";
 import type { ReaderHeldApp } from "./types";
 
 export function heldAppOf(doc: BlueprintDoc): ReaderHeldApp {
+	const guardedIndexLinks = new Map<Uuid, ReadonlySet<string>>();
+	for (const form of Object.values(doc.forms))
+		for (const operation of form.caseOperations ?? []) {
+			const guarded = operation.links?.filter(linkRequiresTypeGuard);
+			if (guarded?.length)
+				guardedIndexLinks.set(
+					operation.uuid,
+					new Set(guarded.map((link) => link.identifier)),
+				);
+		}
 	return {
 		caseTypes: knownCaseTypesOf(doc),
+		guardedIndexLinks,
 		positionedCaseOperationIds: knownPositionedCaseOperationIdsOf(doc),
 		formEntryChoices: knownFormEntryChoicesOf(doc),
 		explicitSearchRows: knownExplicitSearchRowsOf(doc),
