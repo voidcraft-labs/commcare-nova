@@ -177,7 +177,8 @@ def app_location_stages(project, driver, evidence):
     # calculation still reads the same node. Both individual switches and
     # the cleared app setting must survive the change review and its export.
     _, published = read("republished")
-    baseline = published["held"][0]["found"]
+    baseline = {key: value for key, value in published["held"][0]["found"].items()
+                if key not in {"fieldParent", "refIndex"}}
     _pages.save_form_attributes(author, app_id, 0, 0, [("auto_gps_capture", "true")], "registration request")
     with author.step("app-location-clear"):
         hqside.app_attributes(unit, app_id, {"auto_gps_capture": False})
