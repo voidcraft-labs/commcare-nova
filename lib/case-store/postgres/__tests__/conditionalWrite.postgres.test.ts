@@ -1125,7 +1125,7 @@ describe("numeric answer branches", () => {
 	});
 });
 
-describe("a yes or no answer as a case change's condition", () => {
+describe("the class of a calculated answer in a case condition or write", () => {
 	// Core holds a Hidden Value calculated by a condition as `BooleanData`
 	// and reads it back as its truth (`Recalculate.wrapData`,
 	// `XPathPathExpr.unpackValue`), so the referral opens exactly when the
@@ -1180,45 +1180,14 @@ describe("a yes or no answer as a case change's condition", () => {
 				condition: term(formField(flag)),
 			},
 		];
-		const engine = engineFor(doc, FORM_UUID);
-		engine.setValue("/data/note", note);
-		const mutation = engine.computeSubmissionMutation({
-			caseIds: [],
-			entryKey: "22222222-2222-4222-8222-222222222222",
-		});
-		const built = buildCaseOperationProgramFromDoc({
-			device: webAppsDevice(),
-			blueprint: doc,
-			mutation,
-			projection: validateCaptureSubmissionProjection(mutation),
-			identity: {
-				actorUserId: ACTOR,
-				ownerId: ACTOR,
-				session: {
-					context: { userid: ACTOR, username: "worker" },
-					user: {},
-					userPropertySlugs: {},
-				},
-				usercase: {},
-			},
-		});
-		if (!built.program) throw new Error("Expected a submission program");
-		expect(built.program.formFieldHeld?.get(flag)).toBe("boolean");
-		expect(built.program.scopes[0]?.iterations[0]?.formFields.get(flag)).toBe(
-			note === "" ? "0" : "1",
-		);
-		const store = makeStore();
-		await submit(store, built.program);
-		const rows = await store.query({
-			reading: SEARCH_READING,
-			appId: APP_ID,
-			caseType: INSPECTION.name,
-		});
+		const { program, rows } = await submitSurvey(doc, note ? { note } : {});
+		expect(program.formFieldHeld?.get(flag)).toBe("boolean");
+		const answers = program.scopes[0]?.iterations[0];
+		expect(answers?.calculatedClasses?.get(flag)).toBe("boolean");
+		expect(answers?.formFields.get(flag)).toBe(note === "" ? "0" : "1");
 		expect(rows).toHaveLength(opened);
 	});
-});
 
-describe("a number or a date saved to a text property", () => {
 	// A device computes a number as a Java double and submits the text
 	// `Recalculate.wrapData` holds for it: `IntegerData` for a whole number in
 	// `int`'s range, `LongData` past it, else `DecimalData`'s
@@ -1272,7 +1241,7 @@ describe("a number or a date saved to a text property", () => {
 
 	// These surveys have no opening cases or lookup tables. Record the edits
 	// so submission can check which class the calculated answer actually held.
-	async function saveEstimate(
+	async function submitSurvey(
 		doc: BlueprintDoc,
 		entered: Record<string, string>,
 	) {
@@ -1324,7 +1293,7 @@ describe("a number or a date saved to a text property", () => {
 				checked,
 			);
 			if (!ready?.mutation.operationAnswers?.workerHistory)
-				throw new Error("Expected the estimate's worker history.");
+				throw new Error("Expected the survey's worker history.");
 			const { mutation } = ready;
 			const built = await buildCaseOperationProgramWithRuntime({
 				device,
@@ -1352,7 +1321,7 @@ describe("a number or a date saved to a text property", () => {
 				appId: APP_ID,
 				caseType: INSPECTION.name,
 			});
-			return rows.map((row) => row.properties.note);
+			return { program: built.program, rows };
 		} finally {
 			controller.dispose();
 			await controller.awaitSettled();
@@ -1429,9 +1398,11 @@ describe("a number or a date saved to a text property", () => {
 				writes: [{ property: "note", value: term(formField(estimate)) }],
 			},
 		];
-		expect(
-			await saveEstimate(doc, { year: "2024", estimate_kind: kind }),
-		).toEqual([text]);
+		const { rows } = await submitSurvey(doc, {
+			year: "2024",
+			estimate_kind: kind,
+		});
+		expect(rows.map((row) => row.properties.note)).toEqual([text]);
 	});
 
 	// The same Hidden Value with a number branch the form works out: the
@@ -1502,9 +1473,11 @@ describe("a number or a date saved to a text property", () => {
 				writes: [{ property: "note", value: term(formField(estimate)) }],
 			},
 		];
-		expect(
-			await saveEstimate(doc, { estimate_kind: "amount", amount }),
-		).toEqual([text]);
+		const { rows } = await submitSurvey(doc, {
+			estimate_kind: "amount",
+			amount,
+		});
+		expect(rows.map((row) => row.properties.note)).toEqual([text]);
 	});
 });
 

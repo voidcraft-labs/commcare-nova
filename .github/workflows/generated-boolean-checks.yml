@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 10
+          fetch-depth: 6
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -26,19 +26,7 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Verify signed entries and generated values
-        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'compares a signed .* Hidden Value with a generated case number|stamps a signed shared update|counts a blank shared update|clears a shared calculated property'
-      - name: Observe copied values and update timestamps before replaying Boolean alternatives
-        if: ${{ !cancelled() }}
-        run: |
-          git restore --source=3cbc69a8f8fcc84657c63f365608d2e9e188a7d8 --worktree -- lib/preview/engine/formWorkerHistory.ts
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'compares a signed .* Hidden Value with a generated case number' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -Ei ' FAIL |Error:|Tests  |expected|Received|copied_twice|compared_blank|22P02|Error|truth:' "$RUNNER_TEMP/old" |cut -c1-230|tail -35
-          grep -q ' FAIL .*compares a signed' "$RUNNER_TEMP/old"
+      - name: Save and skip a referral after replaying the worker's answers
+        run: npm test -- --maxWorkers=2 lib/case-store/postgres/__tests__/conditionalWrite.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAuthority.test.ts
       - if: ${{ !cancelled() }}
-        run: |
-          git restore --worktree -- lib/preview/engine/formWorkerHistory.ts
-          npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formWorkerHistory.test.ts
-          npm run typecheck
+        run: npm run typecheck
