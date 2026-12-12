@@ -194,6 +194,13 @@ describe("renameCaseProperties shared SA/MCP tool", () => {
 
 	it("requires a complete nonempty canonical relation at the callable boundary", () => {
 		expect(
+			renameCasePropertiesInputSchema.safeParse({
+				renames: [
+					{ caseType: "patient", from: "first.name", to: "first_name" },
+				],
+			}).success,
+		).toBe(true);
+		expect(
 			renameCasePropertiesInputSchema.safeParse({ renames: [] }).success,
 		).toBe(false);
 		expect(

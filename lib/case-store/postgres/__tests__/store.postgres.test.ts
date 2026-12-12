@@ -455,6 +455,46 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 	// Diff shapes — the verb-by-verb mutation paths
 	// -----------------------------------------------------------
 
+	it("stores and filters each restored property as one literal JSON key", async () => {
+		const store = makeStore(OWNER_A);
+		const properties = {
+			"first.name": "Ana",
+			first_name: "other",
+			Ωprobe: "Greek",
+			_probe: "underscore",
+			["__proto__"]: "own",
+		};
+		const caseTypeSchemas = buildSchemaMap({
+			name: "patient",
+			properties: Object.keys(properties).map((name) => ({
+				name,
+				label: proseText(name),
+			})),
+		});
+		const args = { appId: APP_ID, caseType: "patient", caseTypeSchemas };
+		await store.applySchemaChange(args);
+		await store.insert({
+			appId: APP_ID,
+			row: { case_type: "patient", case_name: "Ana", properties },
+		});
+		await store.insert({
+			appId: APP_ID,
+			row: { case_type: "patient", case_name: "Missing", properties: {} },
+		});
+		for (const [key, value] of Object.entries(properties)) {
+			const rows = await store.query({
+				...args,
+				reading: CASEDB_READING,
+				predicate: eq(prop("patient", key), literal(value)),
+			});
+			expect(
+				rows.map((row) => row.case_name),
+				key,
+			).toEqual(["Ana"]);
+			expect(rows[0]?.properties).toEqual(properties);
+		}
+	});
+
 	it("keeps explicit canonical scalars in the catalog while excluding them from JSONB schema and indexes", async () => {
 		const store = makeStore(OWNER_A);
 		const caseType: CaseType = {

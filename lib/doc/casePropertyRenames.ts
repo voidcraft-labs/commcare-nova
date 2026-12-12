@@ -53,6 +53,7 @@ export type CasePropertyRenamePlanIssueReason =
 	| "source-missing"
 	| "occupied-destination"
 	| "related-read-changes-meaning"
+	| "incompatible-property-name"
 	| "shared-write-changes-meaning"
 	| "shared-menu-property";
 

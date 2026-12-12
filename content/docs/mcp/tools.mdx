@@ -1407,6 +1407,12 @@ operation UUID to address the change. Conditions and values are expressions, inc
 Reads return the same editable expressions; subsequent calls keep targeting the
 operation by `operationUuid`.
 
+For a property whose name doesn't fit a hashtag, a form can read
+`record-property('first.name', 'patient', 'form')` from the patient it opens.
+A calculated column reads its row with `property('patient', 'first.name')`.
+Keep the exact name when you edit a formula. Changing the property a formula
+reads leaves the values stored in CommCare HQ in place.
+
 Operation `writes` may save custom case properties or the standard
 `external_id` and `location_id` scalars. They may not write `case_name`; create, rename, and
 retype operations expose their dedicated naming fields instead. Commcare Nova keeps

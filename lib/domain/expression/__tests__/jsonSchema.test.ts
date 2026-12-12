@@ -9,14 +9,32 @@ import {
 	caseTypeSchema,
 } from "@/lib/domain";
 import { proseText } from "@/lib/domain/prose";
-import { createCasePropertyValidator } from "../casePropertyValidator";
+import {
+	compileCasePropertyValidator,
+	createCasePropertyValidator,
+} from "../casePropertyValidator";
 import { caseTypeToJsonSchema } from "../jsonSchema";
 
 function validator(caseType: CaseType) {
 	const admitted = caseTypeSchema.parse(caseType);
 	const ajv = createCasePropertyValidator();
-	return ajv.compile(caseTypeToJsonSchema(admitted));
+	return compileCasePropertyValidator(ajv, caseTypeToJsonSchema(admitted));
 }
+
+it("validates restored keys as exact own properties, even a prototype name", () => {
+	const names = ["__proto__", "constructor", "_probe", "Ωprobe", "first.name"];
+	const validate = validator({
+		name: "patient",
+		properties: names.map((name) => ({ name, label: proseText(name) })),
+	});
+	expect(validate({})).toBe(true);
+	expect(validate(Object.fromEntries(names.map((name) => [name, "yes"])))).toBe(
+		true,
+	);
+	expect(validate({ ["__proto__"]: 32 })).toBe(false);
+	expect(validate({ first: { name: "wrong key" } })).toBe(false);
+	expect(validate({ firstXname: "wrong key" })).toBe(false);
+});
 
 const shapes: Array<{
 	kind: CasePropertyDataType | undefined;

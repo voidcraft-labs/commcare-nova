@@ -57,6 +57,42 @@ async function fixture() {
 }
 
 describe("record property authoring", () => {
+	it("edits an existing read-only name and keeps new declarations and rename targets narrow", async () => {
+		const name = "first.name";
+		const h = makeAuthoringHarness(
+			{},
+			buildDoc({
+				caseTypes: [{ name: "patient", properties: [{ name, label: "Name" }] }],
+				modules: [],
+			}),
+		);
+		const address = { caseType: "patient", property: name };
+		expect(
+			await h.call("updateCaseProperty", {
+				...address,
+				updates: { label: "First name" },
+			}),
+		).toMatchObject({ ok: true });
+		expect(await h.call("getCaseProperty", address)).toMatchObject({
+			property: { name, label: "First name" },
+		});
+		await expect(
+			h.call("generateSchema", {
+				caseTypes: [{ name: "other", properties: [{ name, label: "Name" }] }],
+			}),
+		).rejects.toThrow();
+		await expect(
+			h.call("renameCaseProperties", {
+				renames: [{ caseType: "patient", from: name, to: "other.name" }],
+			}),
+		).rejects.toThrow();
+		expect(
+			await h.call("removeCaseProperties", {
+				properties: [address],
+			}),
+		).toMatchObject({ ok: true });
+	});
+
 	it("removes unused definitions together but refuses an app writer or built-in metadata without a partial edit", async () => {
 		const h = await fixture();
 		const before = structuredClone(h.currentDoc());

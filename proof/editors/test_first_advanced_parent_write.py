@@ -283,7 +283,7 @@ def test_shared_advanced_entry_uses_a_primary_case_of_another_type(
 def republish_linked_form(
     authoring, base, app_id, menu, form, question, journey,
     *, capture_source=None, capture_application=None, capture_later_source=None,
-    extra_mutations=None, module_order=None, first_edit=None,
+    extra_mutations=None, module_order=None, first_edit=None, reader_username="linked-write-reader@example.com",
 ):
     from corehq import privileges
     from proof.editors import vellum
@@ -305,7 +305,7 @@ def republish_linked_form(
     published_menu = menu if module_order is None else module_order.index(menu)
     with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
         with authoring.step("linked-write-reader"):
-            credential = operations.seed_api_user(unit, "linked-write-reader@example.com", edit_locations=True)
+            credential = operations.seed_api_user(unit, reader_username, edit_locations=True)
 
     def read(stage, **extra):
         with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):

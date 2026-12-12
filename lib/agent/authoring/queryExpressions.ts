@@ -691,6 +691,21 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			if (name === "result-field")
 				return { kind: "search-result-field", name: string(args[0]) };
 			if (name === "record-id") return { kind: "prop", property: "case_id" };
+			if (name === "record-property" && args.length === 3) {
+				if (string(args[2]) !== "form")
+					throw new AuthoringInputError(
+						"Use 'form' as the third argument to read a record this form opens.",
+					);
+				const read = bindings.reference("record", [
+					string(args[1]),
+					string(args[0]),
+				]);
+				if (read.kind !== "form-case")
+					throw new AuthoringInputError(
+						"This form has no selected record of that type.",
+					);
+				return read;
+			}
 			if (name === "record-property" || name === "listed-case-property")
 				return propertyRefSchema.parse({
 					kind: "prop",

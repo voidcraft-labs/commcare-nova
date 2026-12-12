@@ -74,6 +74,7 @@ import {
 	type CasePropertyRenamePlanIssue,
 	planCasePropertyRenames,
 } from "@/lib/doc/casePropertyRenames";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { incrementalValidationScope } from "@/lib/doc/incrementalValidationScope";
 import {
 	type LookupValidationContext,
@@ -102,7 +103,9 @@ import type {
 } from "@/lib/doc/types";
 import { offeredChoiceRefusal } from "@/lib/doc/userFacingErrors";
 import {
+	authoredCasePropertyNameSchema,
 	type BlueprintDoc,
+	blueprintDocSchema,
 	type Column,
 	MODULE_REFERENCE_SLOTS,
 	orderedColumns,
@@ -638,6 +641,29 @@ export function* prepareMutationCandidateSteps(
 	const nextDoc = produce(prevDoc, (draft) => {
 		results = applyMutations(draft, mutations);
 	});
+	// An inverse can restore a name that only expressions can read. A peer
+	// may have added a write, native column or preload since the rename.
+	// Recheck the rewritten carriers before validators or emitters use them.
+	if (renameMutation) {
+		const renameIndex = renameMutation.renames.findIndex(
+			({ to }) => !authoredCasePropertyNameSchema.safeParse(to).success,
+		);
+		if (
+			renameIndex !== -1 &&
+			!blueprintDocSchema.safeParse(toPersistableDoc(nextDoc)).success
+		)
+			return {
+				mutations,
+				nextDoc: prevDoc,
+				results: [],
+				renamePlanIssue: {
+					...renameMutation.renames[renameIndex],
+					mutationIndex: 0,
+					renameIndex,
+					reason: "incompatible-property-name",
+				},
+			};
+	}
 	const refusedAt = results.findIndex((result) => result !== undefined);
 	const refusal = results[refusedAt];
 	if (refusal !== undefined)

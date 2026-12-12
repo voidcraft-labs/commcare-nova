@@ -345,6 +345,25 @@ export function bindFormSyntax(
 		node: Extract<FormSyntax, { kind: "call" }>,
 		ctx: ExpressionContext,
 	): Expression {
+		if (!scope.reading && node.name === "record-property") {
+			const [property, type, source] = node.args;
+			if (
+				node.args.length !== 3 ||
+				property?.kind !== "string" ||
+				type?.kind !== "string" ||
+				source?.kind !== "string" ||
+				source.value !== "form"
+			)
+				refuse(
+					"arity",
+					node,
+					"Use record-property('property', 'record type', 'form') to read a record this form opens.",
+				);
+			return term(
+				{ kind: "form-case", caseType: type.value, property: property.value },
+				node,
+			);
+		}
 		if (!scope.reading && node.name === "detail-language") {
 			const arity = functionArityIssue(node.name, node.args.length, {
 				minArgs: 0,

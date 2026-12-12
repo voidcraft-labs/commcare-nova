@@ -2,10 +2,10 @@ import { z } from "zod";
 import { deepEqual } from "@/lib/doc/deepEqual";
 import { unusedCasePropertyError } from "@/lib/doc/unusedCaseProperty";
 import {
-	authoredCasePropertyNameSchema,
 	casePropertySchema,
 	effectiveCaseTypes,
 	isStandardCaseListProperty,
+	readCasePropertyNameSchema,
 	STANDARD_CASE_PROPERTY_DESCRIPTIONS,
 } from "@/lib/domain";
 import { casePropertyInputSchema } from "../planningSchemas";
@@ -19,10 +19,16 @@ import type { MutationSuccess } from "./shared/toolCallSummary";
 
 const address = {
 	caseType: z.string().min(1),
-	property: authoredCasePropertyNameSchema,
+	property: readCasePropertyNameSchema,
 };
 
 export const getCasePropertyInputSchema = z.strictObject(address);
+
+// An edit keeps the catalog key. Preserve the declaration's option rules
+// without requiring the existing key to be a new write destination.
+const existingCasePropertySchema = casePropertyInputSchema.safeExtend({
+	name: readCasePropertyNameSchema,
+});
 
 const {
 	name: _name,
@@ -116,7 +122,7 @@ export const updateCasePropertyTool = {
 				?.properties.find(
 					(candidate) => candidate.name === input.property,
 				)?.data_type;
-			casePropertyInputSchema.parse({
+			existingCasePropertySchema.parse({
 				...property,
 				...(property.data_type === undefined &&
 					effectiveType !== undefined && { data_type: effectiveType }),

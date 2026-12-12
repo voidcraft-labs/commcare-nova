@@ -300,8 +300,11 @@ Formplayer decodes the instance as ASCII. Save to Case changes use the ASCII
 link grammar.
 A native property column reads through `PropertyRef.readReached`: the walk
 prints and compiles with no case-type predicate, and its value is text unless
-every known destination agrees on a type and no hop is open. Property names
-preserve exact portable name units after the ASCII initial required by HQ.
+every known destination agrees on a type and no hop is open. A catalog or
+formula can name any restored case property a supported worker reads as a
+single path step. The slot and platform checks apply at the read. A name
+only Formplayer's JVM accepts needs Web Apps. The native property pickers,
+Case Management preloads and writes keep the ASCII initial required by HQ.
 The HQ Data Dictionary has a 255-character limit on the names it can catalog.
 The form editor and case transaction can keep longer keys. Save to Case
 uses its ASCII editor grammar. Advanced Case Management can keep

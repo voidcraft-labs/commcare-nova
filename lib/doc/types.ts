@@ -25,7 +25,6 @@ import { z } from "zod";
 import {
 	appLanguageIdentitySchema,
 	appSettingsPatchSchema,
-	authoredCasePropertyNameSchema,
 	automationAlertCriterionSchema,
 	automationCaseUpdateCriterionSchema,
 	automationCaseUpdateSchema,
@@ -1567,10 +1566,10 @@ function createMutationSchema({
 				.array(
 					z.strictObject({
 						caseType: z.string().min(1),
-						// A brought-in name past the authored bound can be renamed
-						// away from; the new name keeps the authored grammar.
+						// Undo reverses the relation. Both endpoints are catalog keys.
+						// Writers still have to pass their own schema after rewriting.
 						from: readCasePropertyNameSchema,
-						to: authoredCasePropertyNameSchema,
+						to: readCasePropertyNameSchema,
 					}),
 				)
 				.min(1),

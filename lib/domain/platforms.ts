@@ -21,6 +21,7 @@
 import type { BlueprintDoc } from "./blueprint";
 import type { Expression } from "./expression/types";
 import type { FieldKind } from "./fields";
+import { nameNeedsWebApps } from "./portableName";
 import {
 	questionDisplayPlatformIds,
 	questionDisplayPlatforms,
@@ -222,6 +223,8 @@ export const PLATFORM_FEATURE_IDS = [
 	"answer-root-name-requires-android",
 	"advanced-index-name-requires-android",
 	"advanced-case-property-name-requires-android",
+	"web-case-property-read",
+	"web-case-preload",
 	"web-apps-form-behavior",
 	"case-list-android-lookup",
 	"case-list-icon-actions",
@@ -334,6 +337,8 @@ export const REFUSABLE_PLATFORM_FEATURE_IDS = [
 	"answer-root-name-requires-android",
 	"advanced-index-name-requires-android",
 	"advanced-case-property-name-requires-android",
+	"web-case-property-read",
+	"web-case-preload",
 	"case-list-icon-actions",
 	"case-list-here",
 	"worker-distance",
@@ -419,6 +424,34 @@ export const PLATFORM_FEATURES: Readonly<
 			what: "writes a case property name with non-ASCII characters",
 			why: "Web Apps cannot open a form that writes this property.",
 			alternative: "run the app on Android",
+		},
+	},
+	"web-case-property-read": {
+		label: "A case property name only Web Apps can read",
+		channel: "expression",
+		webApps: { reading: "runs" },
+		android: {
+			reading: "unavailable",
+			note: "some supported Android devices cannot read this property name",
+		},
+		refusal: {
+			what: "reads a case property by a name that needs Web Apps",
+			why: "Some supported Android devices cannot read the name in a calculation or condition.",
+			alternative: "choose a property Android can read",
+		},
+	},
+	"web-case-preload": {
+		label: "A starting value only Web Apps can read",
+		channel: "structure",
+		webApps: { reading: "runs" },
+		android: {
+			reading: "unavailable",
+			note: "some supported Android devices cannot read this property name",
+		},
+		refusal: {
+			what: "opens a form with a case property that needs Web Apps",
+			why: "Some supported Android devices cannot read the name in a starting value.",
+			alternative: "choose a property Android can read",
 		},
 	},
 	"datetime-question": {
@@ -1649,6 +1682,13 @@ export function featureForFieldKind(
 export function expressionLeafFeature(
 	expression: Expression,
 ): PlatformFeatureId | undefined {
+	if (
+		expression.kind === "term" &&
+		(expression.term.kind === "form-case" ||
+			(expression.term.kind === "prop" && !expression.term.searchIndexKey)) &&
+		nameNeedsWebApps(expression.term.property)
+	)
+		return "web-case-property-read";
 	if (expression.kind === "here") return "case-list-here";
 	if (
 		expression.kind === "term" &&

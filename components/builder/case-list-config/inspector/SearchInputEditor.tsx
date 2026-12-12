@@ -169,6 +169,7 @@ import {
 	type Uuid,
 	type VisibleSearchInputDef,
 } from "@/lib/domain";
+import { hasAuthoredCasePropertyName } from "@/lib/domain/casePropertyName";
 import {
 	ancestorPath,
 	type Expression,
@@ -2549,14 +2550,18 @@ function BindingPicker({
 	const thisCaseProperties = useMemo(
 		() =>
 			(ct?.properties ?? []).filter(
-				(property) => !isDeviceOnlyCaseProperty(property.name),
+				(property) =>
+					hasAuthoredCasePropertyName(property) &&
+					!isDeviceOnlyCaseProperty(property.name),
 			),
 		[ct],
 	);
 	const parentCaseProperties = useMemo(
 		() =>
 			(parentCt?.properties ?? []).filter(
-				(property) => !isDeviceOnlyCaseProperty(property.name),
+				(property) =>
+					hasAuthoredCasePropertyName(property) &&
+					!isDeviceOnlyCaseProperty(property.name),
 			),
 		[parentCt],
 	);

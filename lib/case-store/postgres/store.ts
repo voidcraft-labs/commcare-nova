@@ -90,13 +90,19 @@ import {
 	USERCASE_CASE_TYPE,
 	usercaseChangedFields,
 } from "@/lib/domain";
-import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
+import {
+	isCaseWritePropertyName,
+	readCasePropertyNameSchema,
+} from "@/lib/domain/casePropertyName";
 import {
 	acceptsRetainedCaseText,
 	casePropertyDataTypeSchema,
 } from "@/lib/domain/casePropertyTypes";
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
-import { createCasePropertyValidator } from "@/lib/domain/expression/casePropertyValidator";
+import {
+	compileCasePropertyValidator,
+	createCasePropertyValidator,
+} from "@/lib/domain/expression/casePropertyValidator";
 import {
 	compilerBugMessage,
 	unhandledKindMessage,
@@ -107,6 +113,7 @@ import {
 	schemaForDataType,
 } from "@/lib/domain/expression/jsonSchema";
 import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
+import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
 import {
 	caseDatetimeValue,
 	paddedTimeOfDay,
@@ -4575,6 +4582,10 @@ export class PostgresCaseStore implements CaseStore {
 		effect: "lookup" | "save",
 	): Promise<CasePropertyDataType> {
 		const { appId, caseType, property, answerType, catalog } = write;
+		if (!isCaseWritePropertyName(property))
+			throw new CaptureSubmissionRejectedError(
+				"The linked record's property cannot receive answers from this form.",
+			);
 		const row = await trx
 			.selectFrom("case_type_schemas")
 			.select(["schema", "is_active", "linked_properties"])
@@ -4607,7 +4618,6 @@ export class PostgresCaseStore implements CaseStore {
 			return existing;
 		}
 		if (effect === "lookup") return answerType;
-		assertSafeIdentifierFragment(property);
 		const validate = castConformance(answerType);
 		const candidates = trx
 			.selectFrom("cases")
@@ -5201,7 +5211,7 @@ export class PostgresCaseStore implements CaseStore {
 				});
 				mergedProperties = { ...existing.properties, ...incoming };
 			} else if (validator !== undefined) {
-				const inherited: Record<string, unknown> = {};
+				const inherited = recordFromEntries<unknown>([]);
 				for (const [key, value] of Object.entries(existing.properties)) {
 					if (validator.declared.has(key)) inherited[key] = value;
 				}
@@ -6142,8 +6152,8 @@ export class PostgresCaseStore implements CaseStore {
 				continue;
 			}
 			const sources = new Set(renames.map((rename) => rename.from));
-			const properties: JsonObject = {};
-			const legacyTimeTags = Object.fromEntries(
+			const properties: JsonObject = recordFromEntries<JsonValue>([]);
+			const legacyTimeTags = recordFromEntries(
 				Object.entries(row.legacy_time_tags).filter(
 					([key]) => !sources.has(key),
 				),
@@ -7304,7 +7314,7 @@ export class PostgresCaseStore implements CaseStore {
 		): { readonly value: unknown } | undefined => {
 			let validate = validators.get(property);
 			if (validate === undefined) {
-				const propSchema = args.schema.properties[property];
+				const propSchema = ownRecordValue(args.schema.properties, property);
 				validate = propSchema !== undefined ? ajv.compile(propSchema) : null;
 				validators.set(property, validate);
 			}
@@ -7846,8 +7856,10 @@ export class PostgresCaseStore implements CaseStore {
 			const key = `${caseType}\u0000${property}`;
 			let validate = cache.get(key);
 			if (validate === undefined) {
-				const propSchema =
-					schemasByType.get(caseType)?.schema.properties[property];
+				const propSchema = ownRecordValue(
+					schemasByType.get(caseType)?.schema.properties,
+					property,
+				);
 				validate = propSchema === undefined ? null : ajv.compile(propSchema);
 				cache.set(key, validate);
 			}
@@ -8037,7 +8049,7 @@ export class PostgresCaseStore implements CaseStore {
 		}
 
 		const decoded = decodeStoredCaseSchema(appId, caseType, row.schema);
-		const validate = this.ajv.compile(decoded.schema);
+		const validate = compileCasePropertyValidator(this.ajv, decoded.schema);
 		const entry: ValidatorCacheEntry = {
 			schemaJson,
 			linkedOnly: row.linked_only,
@@ -9310,7 +9322,7 @@ function strictStoredDataType(
  * key, holds the catalog's property grammar. Case types take a wider grammar
  * (one may start with a digit, `_` or `-`) and are not checked here. */
 function assertSafeIdentifierFragment(fragment: string): void {
-	if (!isReadableCasePropertyName(fragment))
+	if (!readCasePropertyNameSchema.safeParse(fragment).success)
 		throw new Error(
 			compilerBugMessage({
 				where: "case-store.assertSafeIdentifierFragment",

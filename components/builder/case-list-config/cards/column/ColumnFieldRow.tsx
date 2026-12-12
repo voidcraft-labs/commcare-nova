@@ -50,7 +50,10 @@ import {
 } from "@/components/shadcn/select";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
 import { type CaseProperty, type ColumnVia, sameColumnVia } from "@/lib/domain";
-import { readCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
+import {
+	authoredCasePropertyNameSchema,
+	hasAuthoredCasePropertyName,
+} from "@/lib/domain/casePropertyName";
 import { CASE_LIST_LINK_NAME_PATTERN } from "@/lib/domain/caseRelations";
 import { propertiesReachedByColumn } from "@/lib/domain/columnRelation";
 import { propertyDisplayLabelForName } from "@/lib/domain/propertyDisplay";
@@ -125,7 +128,12 @@ export function ColumnFieldRow({
 	const sourceProperties = (one: (typeof sources)[number]) =>
 		one.readFrom === "worker-record"
 			? (caseTypes.find((type) => type.name === one.caseType)?.properties ?? [])
-			: propertiesReachedByColumn(one, currentCaseType, caseTypes, field);
+			: propertiesReachedByColumn(
+					one,
+					currentCaseType,
+					caseTypes,
+					field,
+				).filter(hasAuthoredCasePropertyName);
 	const properties = sourceProperties(source);
 	const chooseSource = (key: string | null) => {
 		if (key === "add-link") {
@@ -273,7 +281,8 @@ export function ColumnFieldRow({
 						<div className="flex gap-2">
 							<Button
 								disabled={
-									!readCasePropertyNameSchema.safeParse(propertyName).success
+									!authoredCasePropertyNameSchema.safeParse(propertyName)
+										.success
 								}
 								onClick={() => {
 									onFieldChange(propertyName);

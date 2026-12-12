@@ -13,7 +13,7 @@
 
 import {
 	AUTHORED_CASE_PROPERTY_NAME_PATTERN,
-	isReadableCasePropertyName,
+	isCaseWritePropertyName,
 } from "./casePropertyName";
 import { suffixUntilFree } from "./idSlug";
 import { isPortableName } from "./portableName";
@@ -26,7 +26,7 @@ import { XML_NCNAME_PATTERN } from "./xmlName";
 
 export const CASE_OPERATION_IDENTIFIER_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const CASE_OPERATION_LINK_IDENTIFIER_REGEX = /^[A-Za-z_][A-Za-z0-9_-]*$/;
-/** A written property's name: the catalog's grammar. */
+/** A written property's name. A restored case can supply other names. */
 export const CASE_OPERATION_PROPERTY_REGEX =
 	AUTHORED_CASE_PROPERTY_NAME_PATTERN;
 
@@ -76,7 +76,7 @@ export function advancedCaseIndexNeedsAndroid(value: string): boolean {
 }
 
 export function isCaseOperationProperty(value: string): boolean {
-	return isReadableCasePropertyName(value);
+	return isCaseWritePropertyName(value);
 }
 
 /**

@@ -45,6 +45,7 @@ import {
 	type CaseProperty,
 	type CaseSearchConfig,
 	type CaseType,
+	hasAuthoredCasePropertyName,
 	isStandardCaseListProperty,
 	type SearchInputDef,
 	type SearchInputGroup,
@@ -166,8 +167,9 @@ export function SearchCanvas({
 			(searchConfig !== undefined && !("searchActionEnabled" in searchConfig)));
 	const properties = useMemo(
 		() =>
-			caseTypes.find((caseType) => caseType.name === currentCaseType)
-				?.properties ?? [],
+			caseTypes
+				.find((caseType) => caseType.name === currentCaseType)
+				?.properties.filter(hasAuthoredCasePropertyName) ?? [],
 		[caseTypes, currentCaseType],
 	);
 

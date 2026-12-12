@@ -19,7 +19,6 @@ import {
 import { authoredCasePropertyNameSchema } from "@/lib/domain/casePropertyName";
 import { term } from "@/lib/domain/expression/builders";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
-import { isPortableName } from "@/lib/domain/portableName";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { USERCASE_BUILT_IN_KEYS } from "@/lib/domain/usercase";
 import type { FindingDetail, HqPlace } from "@/lib/publish/hqFindings";
@@ -175,15 +174,8 @@ export const PRELOAD_CLAIMS = defineClaims("caseManagement.preloads", {
 export const UNNAMED_PRELOAD =
 	EXPRESSION_CLAIMS["a-form-expression-outside-what-nova-types"];
 
-/** The refusal of a preloaded property Nova's case-property grammar cannot
- *  hold though HQ's admits it (`validate_property` takes any Unicode letter),
- *  as the expression stage refuses a form expression reading one
- *  (`findings.ts::nameGrammarEntry`); `undefined` for a name Nova holds.
- *  HQ's build reads the property by name in the preload's XPath
- *  (`xform.py::XForm.add_case_preloads`), so a name past ASCII that
- *  Formplayer's lexer reads is a read CommCare runs, waiting for Nova's
- *  property names, and one Formplayer's lexer does not read, nor Android's
- *  narrower API 23 one, is the read no worker can run. */
+/** After validate_property has required an ASCII initial, a Unicode
+ * suffix still has to be readable in XForm.add_case_preloads' XPath. */
 export function preloadNameRefusal(
 	name: string | undefined,
 ): typeof UNNAMED_PRELOAD | undefined {
@@ -192,9 +184,7 @@ export function preloadNameRefusal(
 	for (let index = 0; index < name.length; index++)
 		if (name.charCodeAt(index) > 0x7f)
 			return EXPRESSION_CLAIMS[
-				isPortableName(name, ["web-apps"])
-					? "case-property-read-by-a-name-outside-nova-s-property-names"
-					: "update-key-holding-a-non-ascii-core-name-character"
+				"update-key-holding-a-non-ascii-core-name-character"
 			];
 	return UNNAMED_PRELOAD;
 }

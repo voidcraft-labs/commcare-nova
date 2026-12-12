@@ -61,3 +61,42 @@ export function isPortableName(
 export function hasInterpolatedNamePeriod(name: string): boolean {
 	return /(?<!\p{Nd})\.(?!\p{Nd})/u.test(name);
 }
+
+/** API 23 has a smaller character table than Formplayer's JVM. */
+export function nameNeedsWebApps(name: string): boolean {
+	return (
+		!isPortableName(name, ["android"]) && isPortableName(name, ["web-apps"])
+	);
+}
+
+/** HQ saves Search options and builds form and menu conditions through
+ * js-xpath's NCName lexer (helpers/validators.py and views/modules.py). */
+const CHECKED_CONDITIONS: ReadonlySet<string> = new Set([
+	"module_display_condition",
+	"form_display_condition",
+	"search_button_display_condition",
+	"excluded_owner_ids",
+]);
+
+export function isFormBuilderXPathName(name: string): boolean {
+	return /^[A-Za-z_][A-Za-z0-9._-]*$/.test(name);
+}
+
+const DOT_INTERPOLATED_SLOTS: ReadonlySet<string> = new Set([
+	"module_display_condition",
+	"form_display_condition",
+	"case_list_filter",
+	"excluded_owner_ids",
+	"search_input_required_when",
+	"case_list_mapping_condition",
+]);
+
+/** Conditions go through HQ's own parser or path interpolation before the
+ * worker reads them. In a form bind the same path goes straight to Core. */
+export function pathStepIssue(name: string, slot: string) {
+	if (CHECKED_CONDITIONS.has(slot) && !isFormBuilderXPathName(name))
+		return "hq-unreadable-name";
+	if (DOT_INTERPOLATED_SLOTS.has(slot) && hasInterpolatedNamePeriod(name))
+		return "interpolated-period";
+	return undefined;
+}

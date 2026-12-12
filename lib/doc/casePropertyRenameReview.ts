@@ -33,6 +33,8 @@ function issueReason(reason: CasePropertyRenamePlanIssue): string {
 			return "Two properties cannot end with the same name.";
 		case "standard-scalar-property":
 			return "Nova-managed case properties cannot be renamed.";
+		case "incompatible-property-name":
+			return "A setting that now uses this property cannot use its earlier name. You can review that setting first.";
 		case "source-missing":
 			return "This property is no longer in the app. Refresh the list.";
 		case "shared-write-changes-meaning":

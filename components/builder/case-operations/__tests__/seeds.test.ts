@@ -627,7 +627,15 @@ describe("updating the worker's record", () => {
 
 describe("the properties the write picker offers", () => {
 	const caseType = {
-		properties: ["status", "closed", "case_type", "village"].map((name) => ({
+		properties: [
+			"status",
+			"closed",
+			"case_type",
+			"village",
+			"Ωprobe",
+			"first.name",
+			"_probe",
+		].map((name) => ({
 			name,
 			label: proseText(name),
 			data_type: "text" as const,
@@ -635,7 +643,7 @@ describe("the properties the write picker offers", () => {
 	};
 	// Only a write brought in from CommCare HQ saves a reserved name, and
 	// the picker adds a new write, so it offers none on any change.
-	it("leaves the reserved names out of every change", () => {
+	it("leaves reserved names and names only a formula can read out of every change", () => {
 		expect(
 			writePickerProperties(caseType, false).map(({ name }) => name),
 		).toEqual(["village", "date_opened"]);

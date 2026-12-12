@@ -45,7 +45,7 @@ import { uniqueCaseMappingRows } from "./caseMappingRows";
 import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
 import {
 	authoredCasePropertyNameSchema,
-	readCasePropertyNameSchema,
+	caseWritePropertyNameSchema,
 } from "./casePropertyName";
 import type { CasePropertyDataType } from "./casePropertyTypes";
 import { CASE_SELECTION_MAXIMUM } from "./caseSelectionLimits";
@@ -4505,7 +4505,7 @@ const deviceLookupExtraSchema = z.union([
 ]);
 export type DeviceLookupExtra = z.infer<typeof deviceLookupExtraSchema>;
 export const caseListLookupResultPropertySchema =
-	readCasePropertyNameSchema.refine(
+	caseWritePropertyNameSchema.refine(
 		(name) =>
 			name === "case_name" ||
 			(!Object.hasOwn(STANDARD_CASE_LIST_PROPERTY_DATA_TYPES, name) &&

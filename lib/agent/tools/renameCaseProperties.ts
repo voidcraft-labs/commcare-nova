@@ -16,6 +16,7 @@ import type { Mutation } from "@/lib/doc/types";
 import {
 	authoredCasePropertyNameSchema,
 	type BlueprintDoc,
+	readCasePropertyNameSchema,
 } from "@/lib/domain";
 import type { ToolInvocationContext } from "../workspace/types";
 import {
@@ -30,7 +31,7 @@ import type {
 
 const renameCasePropertyEntrySchema = z.strictObject({
 	caseType: z.string().min(1).describe("Case type that owns the property."),
-	from: authoredCasePropertyNameSchema.describe(
+	from: readCasePropertyNameSchema.describe(
 		"Current property name. It must exist on this case type.",
 	),
 	to: authoredCasePropertyNameSchema.describe(

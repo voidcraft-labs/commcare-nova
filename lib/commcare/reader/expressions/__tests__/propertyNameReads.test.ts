@@ -1,19 +1,15 @@
-/**
- * A read of a case property by a name a worker's XPath lexer reads and Nova's
- * case property names leave out (`Ωprobe`, whose Greek initial both pinned
- * lexer tables hold; `_probe`, which Core's lexer starts a name with), read
- * by the whole expression stage in the slots that hold one. CommCare runs the
- * read, so it waits for Nova's property names in every slot. The failure this
- * catches: the read sent to a slot's own refused row, which for a display
- * condition, a badge or a repeat count is a permanent refusal whose reason
- * (the worker's menu cannot use the value, the count is not a whole number)
- * is false for it.
- */
+/** Bind the actual source path, discover its catalog entry, and check
+ * its editor spelling. HQ checks some suite conditions before Core sees
+ * them. The same name can work directly in a question or a list filter. */
 import { describe, expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import {
+	parseFormExpressionForSlot,
+	projectFormExpression,
+} from "@/lib/doc/expressionText";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
-import { inventoryIndex } from "../../../surface/inventory";
-import { nameGrammarEntry, type SlotName } from "../findings";
+import { nameGrammarEntry } from "../findings";
 import { readExpressions } from "../index";
 import { fieldNamed, readEnv, registration } from "./expressionReadFixture";
 
@@ -35,7 +31,10 @@ const doc = buildDoc({
 				{
 					name: "Visit",
 					type: "followup",
-					fields: [f({ kind: "text", id: "q", label: "Q" })],
+					fields: [
+						f({ kind: "text", id: "q", label: "Q" }),
+						f({ kind: "hidden", id: "calc" }),
+					],
 				},
 			],
 		},
@@ -44,20 +43,12 @@ const doc = buildDoc({
 const MENU = doc.moduleOrder[0] as string;
 const FORM = (doc.formOrder[MENU as never] ?? [])[0] as string;
 
-/** The claims the stage makes of a slot's own text for a property's name. */
-function nameClaims(ref: SlotContextRef, text: string) {
-	const reading = readExpressions(
+function read(ref: SlotContextRef, text: string) {
+	return readExpressions(
 		doc,
 		[registration(doc, ref, text)],
-		readEnv(),
+		readEnv({ recordDialect: recordDialectRoundTrip }),
 	);
-	expect(reading.bound[0]).toBeUndefined();
-	return reading.claims
-		.filter(
-			(claim) =>
-				claim.source === 0 && claim.detail.reason === "name:case-property",
-		)
-		.map((claim) => claim.entryId);
 }
 
 const restored = (name: string) =>
@@ -89,49 +80,106 @@ const SLOTS: ReadonlyArray<
 	],
 ];
 
-describe("a read of a case property by a name a worker reads and Nova's names leave out", () => {
-	it("is a not-yet row of its own", () => {
-		expect(inventoryIndex().entry(NAME_ROW)?.standing).toBe("not-yet");
-	});
-
+describe("a property read by its restored case name", () => {
 	it.each(
 		SLOTS.flatMap(([slot, ref, text]) =>
-			["Ωprobe", "_probe"].map(
+			["_probe", "part.1", "Ωprobe"].map(
 				(name) => [slot, name, ref, text(name)] as const,
 			),
 		),
 	)(
-		"waits in %s reading %s, not under the slot's refused row",
-		(_slot, _name, ref, text) => {
-			expect(nameClaims(ref, text)).toEqual([NAME_ROW]);
+		"checks %s reading %s at the slot that holds it",
+		(_slot, name, ref, text) => {
+			const reading = read(ref, text);
+			if (
+				name === "Ωprobe" &&
+				(ref.slot === "form_display_condition" ||
+					ref.slot === "module_display_condition")
+			) {
+				expect(reading.bound[0]).toBeUndefined();
+				expect(reading.claims).toContainEqual(
+					expect.objectContaining({
+						entryId: NAME_ROW,
+						detail: expect.objectContaining({ reason: "name:case-property" }),
+					}),
+				);
+				return;
+			}
+			expect(reading.bound[0], JSON.stringify(reading.claims)).toBeDefined();
+			expect(reading.declaredProperties).toEqual([
+				{ caseType: "patient", property: name },
+			]);
 		},
 	);
 
-	it("waits in a question's display condition reading a name with a period", () => {
-		const [, ref, text] = SLOTS[0];
-		expect(nameClaims(ref, text("first.name"))).toEqual([NAME_ROW]);
+	it.each(["Ωprobe", "_probe", "first.name", "aΩprobe", "ⅣΩ", "__proto__"])(
+		"keeps %s as one property from a calculation through the form editor",
+		(property) => {
+			const ref = {
+				entity: "field",
+				uuid: fieldNamed(doc, "calc"),
+				slot: "calculate",
+			} as const;
+			const reading = read(
+				ref,
+				`instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]/${property}`,
+			);
+			const expected: Expression = {
+				kind: "term",
+				term: { kind: "form-case", caseType: "patient", property },
+			};
+			expect(reading.bound[0], JSON.stringify(reading.claims)).toEqual(
+				expected,
+			);
+			expect(reading.declaredProperties).toEqual([
+				{ caseType: "patient", property },
+			]);
+			const { text } = projectFormExpression(
+				reading.doc,
+				ref,
+				expected,
+				"unavailable",
+			);
+			expect(text).toBe(
+				property.startsWith("_")
+					? `#patient/${property}`
+					: `record-property('${property}', 'patient', 'form')`,
+			);
+			const back = parseFormExpressionForSlot(
+				reading.doc,
+				ref,
+				text,
+				"unavailable",
+			);
+			expect(back.ok && back.expression).toEqual(expected);
+		},
+	);
+
+	it.each([
+		"record-property('first.name', 'patient')",
+		"record-property('first.name', 'patient', 'row')",
+		"record-property('first.name', 'patient', 'form', 'extra')",
+	])("rejects an ambiguous or malformed form reference %s", (text) => {
+		const parsed = parseFormExpressionForSlot(
+			doc,
+			{ entity: "field", uuid: fieldNamed(doc, "calc"), slot: "calculate" },
+			text,
+			"unavailable",
+		);
+		expect(parsed.ok).toBe(false);
 	});
 
-	const slots: readonly SlotName[] = [
-		"form_badge",
-		"module_badge",
-		"repeat_count",
-		"form_display_condition",
-		"module_display_condition",
-		"case_list_filter",
-		"relevant",
-	];
-	it.each(slots)(
-		"claims the name's own entry whatever the slot: %s",
-		(slot) => {
-			const prop = (property: string): Expression => ({
-				kind: "term",
-				term: { kind: "prop", caseType: "patient", property },
-			});
-			for (const name of ["Ωprobe", "_probe", "first.name", "ⅣΩ"])
-				expect(nameGrammarEntry(prop(name), slot)?.entryId).toBe(NAME_ROW);
-			expect(nameGrammarEntry(prop("a名字"), slot)?.entryId).toBe(NO_WORKER);
-			expect(nameGrammarEntry(prop("prénom!"), slot)?.entryId).toBe(NO_WORKER);
-		},
-	);
+	it("keeps a replaced period out of suite conditions and refuses names outside both lexers", () => {
+		const prop = (property: string): Expression => ({
+			kind: "term",
+			term: { kind: "prop", caseType: "patient", property },
+		});
+		expect(
+			nameGrammarEntry(prop("first.name"), "case_list_filter")?.entryId,
+		).toBe(NAME_ROW);
+		expect(nameGrammarEntry(prop("first.name"), "form_badge")).toBeUndefined();
+		expect(nameGrammarEntry(prop("a名字"), "repeat_count")?.entryId).toBe(
+			NO_WORKER,
+		);
+	});
 });

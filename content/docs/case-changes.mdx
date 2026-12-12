@@ -754,6 +754,17 @@ unowned. If several connections use answers, the last such connection sets
 the starting owner. A separate owner update on the same case change can set
 its final owner, including in an app that shares cases.
 
+## Reading an existing property
+
+A form can read a case property such as `_district` or `first.name` even
+when Case Management can't save an answer to that name. The spelling
+matters. For example, `first.name` and `first_name` can hold different
+answers on the same case. A missing value reads as blank.
+
+Changing which property a form reads leaves the original case data in place.
+For a new property that Case Management fills in or saves, start the name
+with a letter from A to Z. You can include digits, underscores and hyphens.
+
 ## Removing a change
 
 Removing is offered only when nothing depends on the change. When something

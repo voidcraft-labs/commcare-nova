@@ -42,6 +42,7 @@ import {
 	caseReferenceNamespaceType,
 	caseReferencePrefix,
 	caseReferenceText,
+	isCaseHashtagProperty,
 } from "@/lib/domain";
 import { quoteXPathLiteral } from "@/lib/domain/expression/stringLiteral";
 import { FUNCTION_ROWS } from "@/lib/domain/expression/vocabulary/functions";
@@ -369,15 +370,21 @@ export function hashtagSource(
 				caseType === undefined
 					? undefined
 					: reference?.reachableCaseTypes?.get(caseType);
-			options = [...(accepted ?? [])].map((prop) => ({
-				// In the spelling the person typed, so the typed text filters it.
-				label:
-					longSpelling && caseType !== undefined
-						? `#record/${caseType}/${prop}`
-						: caseReferenceText(caseType ?? namespace, prop),
-				detail: typeEntry?.properties.get(prop)?.label,
-				type: "property",
-			}));
+			options = [...(accepted ?? [])].map((prop) => {
+				const type = caseType ?? namespace;
+				const prefix = longSpelling
+					? `#record/${type}/`
+					: caseReferencePrefix(type);
+				return {
+					// Match the typed prefix even when the full name needs quotes.
+					label: prefix + prop,
+					...(!isCaseHashtagProperty(prop) && {
+						apply: caseReferenceText(type, prop),
+					}),
+					detail: typeEntry?.properties.get(prop)?.label,
+					type: "property",
+				};
+			});
 		}
 
 		if (options.length === 0) return null;

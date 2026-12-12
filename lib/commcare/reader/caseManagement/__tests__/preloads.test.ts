@@ -352,9 +352,17 @@ describe("case values assigned when a form opens", () => {
 		const webOnly = await preloaded([f({ kind: "text", id: "q", uuid: Q })], {
 			"/data/q": "nა",
 		});
-		expect(webOnly.findings.map((one) => one.code)).not.toContain(
-			"forms-and-case-writes/update-key-holding-a-non-ascii-core-name-character",
-		);
+		expect(openingRows(importedDoc(webOnly), "q")).toMatchObject([
+			{ property: "nა" },
+		]);
+		const declaration =
+			webOnly.whole?.kind === "read"
+				? webOnly.whole.draft.declaration
+				: undefined;
+		expect(
+			declaration?.kind === "choices" &&
+				declaration.choices.map((choice) => choice.runsOnlyOn),
+		).toEqual(["web-apps"]);
 	});
 
 	it("retains an opening assignment through a restored named connection", async () => {
@@ -966,6 +974,9 @@ describe("case values assigned when a form opens", () => {
 			"parent/date_opened",
 			"date-opened",
 			"dob+1",
+			"Ωprobe",
+			"_probe",
+			"first.name",
 		]) {
 			const reading = await preloaded([f({ kind: "text", id: "q", uuid: Q })], {
 				"/data/q": property,

@@ -91,6 +91,7 @@ import {
 	TARGET_CONDITIONED_FEATURES,
 	unavailablePlatform,
 } from "./platforms";
+import { nameNeedsWebApps } from "./portableName";
 import { firstMenuCaseRead } from "./postSubmit";
 import { expressionSlotValues } from "./referenceSlots";
 import { searchResultAlwaysReadsAnswer } from "./searchResultDetail";
@@ -582,6 +583,17 @@ export function platformFeatureUses(
 									`caseOperations[${operation.uuid}].writes[${index}]`,
 								),
 							);
+
+			if (wanted("web-case-preload"))
+				for (const row of form.openingAssignments ?? [])
+					if (nameNeedsWebApps(row.property))
+						formUses.push(
+							slotUse(
+								"web-case-preload",
+								formOwner,
+								`openingAssignments[${row.uuid}]`,
+							),
+						);
 
 			if (wanted("after-submit-home") && afterSubmitCanGoHome(doc, formUuid))
 				formUses.push(

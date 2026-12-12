@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	CasePropertyRenamePlanError,
+	invertCasePropertyRenameMutation,
 	planCasePropertyRenames,
 	type RenameCasePropertiesMutation,
 } from "@/lib/doc/casePropertyRenames";
@@ -206,6 +207,50 @@ function expectRoundTrip(prev: BlueprintDoc, next: BlueprintDoc): Mutation[] {
 }
 
 describe("explicit app-wide case-property rename", () => {
+	it.each(["first.name", "Ωprobe", "_probe"])(
+		"renames a read of %s and admits its exact inverse after serialization",
+		(property) => {
+			const start = fixture();
+			start.caseTypes?.[0].properties.push({
+				name: property,
+				label: proseText("Earlier"),
+			});
+			const field = start.fields[FIELD_A];
+			if (field.kind !== "text") throw new Error("Expected a text question.");
+			field.default_value = term({
+				kind: "form-case",
+				caseType: "patient",
+				property,
+			});
+			const command = rename({
+				caseType: "patient",
+				from: property,
+				to: "current_value",
+			});
+			const changed = apply(start, [command]);
+			expect(changed.fields[FIELD_A]).toMatchObject({
+				default_value: { term: { property: "current_value" } },
+			});
+			expect(caseWriteProperty(changed, FIELD_A)).toBe("a");
+			const inverse = invertCasePropertyRenameMutation(command, start, changed);
+			const restored = apply(changed, [inverse]);
+			expect(toPersistableDoc(restored)).toEqual(toPersistableDoc(start));
+			expect(restored.refIndex).toEqual(buildReferenceIndex(restored));
+		},
+	);
+
+	it("refuses to turn an existing write into a restored-only property name", () => {
+		const start = fixture();
+		const batch = admittedRename({
+			caseType: "patient",
+			from: "a",
+			to: "first.name",
+		});
+		expect(
+			mutationCommitVerdict(start, batch, LOOKUP_CONTEXT_UNAVAILABLE).ok,
+		).toBe(false);
+	});
+
 	it("keeps a grouped tile's case property attached when the property is renamed", () => {
 		const start = fixture();
 		const config = start.modules[MODULE]?.caseListConfig;

@@ -25,6 +25,7 @@ import {
 	caseSelectionCardinality,
 	type Form,
 	formOpensWithOneCase,
+	hasAuthoredCasePropertyName,
 	type Module,
 	reachableCaseTypes,
 	type UserProperty,
@@ -75,6 +76,7 @@ export function CaseOptionsEditor({
 	const labelId = useId();
 	const sortId = useId();
 	const type = caseTypes.find((type) => type.name === source.caseType);
+	const choices = type?.properties.filter(hasAuthoredCasePropertyName);
 	const labelProperty = type?.properties.find(
 		(property) => property.name === source.labelProperty,
 	);
@@ -157,7 +159,7 @@ export function CaseOptionsEditor({
 						</SelectValue>
 					</SelectTrigger>
 					<SelectContent>
-						{type?.properties.map((property) => (
+						{choices?.map((property) => (
 							<SelectItem key={property.name} value={property.name}>
 								{propertyDisplayLabel(property, project)}
 							</SelectItem>
@@ -195,7 +197,7 @@ export function CaseOptionsEditor({
 					</SelectTrigger>
 					<SelectContent>
 						<SelectItem value="-">Device record order</SelectItem>
-						{type?.properties.map((property) => (
+						{choices?.map((property) => (
 							<SelectItem key={property.name} value={property.name}>
 								{propertyDisplayLabel(property, project)}
 							</SelectItem>

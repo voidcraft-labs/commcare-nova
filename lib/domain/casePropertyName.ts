@@ -30,10 +30,20 @@ export function casePropertyNameFitsHqSubmission(name: string): boolean {
 	);
 }
 
+/** A child of a restored case is named by one unqualified Core path step.
+ * The expression checker also checks the app's actual worker platforms. */
 export function isReadableCasePropertyName(value: string): boolean {
 	return (
+		isPortableName(value, ["web-apps"]) || isPortableName(value, ["android"])
+	);
+}
+
+/** HQ's validate_property checks every part of a Case Management path.
+ * Keep the same boundary on a saved write, including a held reserved key. */
+export function isCaseWritePropertyName(value: string): boolean {
+	return (
 		/^[A-Za-z][\p{L}\p{N}_-]*$/u.test(value) &&
-		(isPortableName(value, ["web-apps"]) || isPortableName(value, ["android"]))
+		isReadableCasePropertyName(value)
 	);
 }
 
@@ -42,25 +52,33 @@ export function isReadableCasePropertyName(value: string): boolean {
 export function advancedCasePropertyNeedsAndroid(value: string): boolean {
 	return (
 		submittedElementNameNeedsAndroid(value) &&
-		isReadableCasePropertyName(value) &&
+		isCaseWritePropertyName(value) &&
 		isPortableName(value, ["android"])
 	);
 }
-export const readCasePropertyNameSchema = z
+
+const casePropertyNameSchema = z
 	.string()
 	.min(1, "Case property name must not be empty.")
+	.refine((value) => value !== "date-opened" && value !== "external-id", {
+		error:
+			"Use Nova's canonical standard property name: date_opened or external_id.",
+	});
+
+export const readCasePropertyNameSchema = casePropertyNameSchema.refine(
+	isReadableCasePropertyName,
+	"Use a case property name that CommCare can read.",
+);
+
+export const caseWritePropertyNameSchema = casePropertyNameSchema
 	.regex(
 		AUTHORED_CASE_PROPERTY_NAME_PATTERN,
 		"Case property name must start with a letter and contain only letters, digits, underscores, or hyphens.",
 	)
 	.refine(
-		isReadableCasePropertyName,
+		isCaseWritePropertyName,
 		"Use a case property name that CommCare can read.",
-	)
-	.refine((value) => value !== "date-opened" && value !== "external-id", {
-		error:
-			"Use Nova's canonical standard property name: date_opened or external_id.",
-	});
+	);
 /** Why an authored property can't be called `name`: CommCare HQ saves an
  * update of `name` as the case's name (`update_strategy.py::_apply_update_action`)
  * and reads `name` in a column, a sort and its search as the case's name
@@ -69,10 +87,22 @@ export const readCasePropertyNameSchema = z
  * name reaches HQ. Nova names the case's name `case_name` everywhere. */
 export const AUTHORED_NAME_PROPERTY_REFUSAL =
 	"CommCare HQ saves a property called name as the case's name, which Nova calls case_name. You can use case_name for the case's name, or choose another name for a property of your own.";
-export const authoredCasePropertyNameSchema = readCasePropertyNameSchema.refine(
+export const authoredCasePropertyNameSchema =
+	caseWritePropertyNameSchema.refine((value) => value !== "name", {
+		error: AUTHORED_NAME_PROPERTY_REFUSAL,
+	});
+export const formCasePropertyNameSchema = readCasePropertyNameSchema.refine(
 	(value) => value !== "name",
 	{ error: AUTHORED_NAME_PROPERTY_REFUSAL },
 );
+
+/** The pickers for writes, native columns, choices and simple Search
+ * targets share the authored name schema. Formula pickers see every read. */
+export function hasAuthoredCasePropertyName(property: {
+	readonly name: string;
+}): boolean {
+	return authoredCasePropertyNameSchema.safeParse(property.name).success;
+}
 
 export type AuthoredCasePropertyName = z.infer<
 	typeof authoredCasePropertyNameSchema

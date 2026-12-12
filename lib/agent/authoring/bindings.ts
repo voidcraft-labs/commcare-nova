@@ -827,7 +827,8 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 				term.datum,
 			);
 		if (term.kind === "form-case")
-			return term.caseType === this.options.selectedCaseType
+			return term.caseType === this.options.selectedCaseType &&
+				hashtagSegment.test(term.property)
 				? `#case/${term.property}`
 				: caseReferenceText(term.caseType, term.property);
 		if (term.kind === "field") {
@@ -862,6 +863,7 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 		if (
 			term.kind === "prop" &&
 			!term.via &&
+			hashtagSegment.test(term.property) &&
 			term.caseType === this.currentCaseType
 		)
 			return this.options.candidateCaseType && this.options.tableId

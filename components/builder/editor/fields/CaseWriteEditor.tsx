@@ -104,6 +104,7 @@ import {
 	type Form,
 	fieldCaseWriteViewKey,
 	getModuleCaseTypes,
+	hasAuthoredCasePropertyName,
 	humanizeId,
 	isAdvancedWriteConnection,
 	isCaptureField,
@@ -435,7 +436,15 @@ function DestinationRow({
 	readonly autoFocus: boolean | undefined;
 }) {
 	const projectProse = useProseProjection();
-	const effectiveCaseTypes = useEffectiveCaseTypes();
+	const allTypes = useEffectiveCaseTypes();
+	const effectiveCaseTypes = useMemo(
+		() =>
+			allTypes.map((type) => ({
+				...type,
+				properties: type.properties.filter(hasAuthoredCasePropertyName),
+			})),
+		[allTypes],
+	);
 	const workerProperties = useUserProperties();
 	const {
 		inline: { commitMany },

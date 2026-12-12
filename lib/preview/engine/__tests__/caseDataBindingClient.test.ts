@@ -51,6 +51,25 @@ function buildSyntheticRow(properties: JsonObject): CaseRow {
 }
 
 describe("caseRowToFormPreload", () => {
+	it("reads exact case keys without falling through to inherited values", () => {
+		const properties = {
+			"first.name": "Ana",
+			first_name: "other",
+			Ωprobe: "Greek",
+			_probe: "underscore",
+			["__proto__"]: "own",
+		};
+		const row = buildSyntheticRow(properties);
+		const preload = caseRowToFormPreload(row);
+		for (const [key, value] of Object.entries(properties)) {
+			expect(preload.get(key)).toBe(value);
+			expect(caseRowDisplayValue(row, key, "casedb")).toBe(value);
+		}
+		expect(
+			caseRowDisplayValue(buildSyntheticRow({}), "__proto__", "casedb"),
+		).toBe("");
+	});
+
 	it("coerces every JsonValue branch to its string form", () => {
 		const row = buildSyntheticRow({
 			str_prop: "hello",

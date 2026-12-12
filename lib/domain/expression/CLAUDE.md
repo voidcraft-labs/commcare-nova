@@ -34,6 +34,11 @@ standard property and has no case-type/property rename edge. A custom property
 always stores its resolved type. Worker sources distinguish session data from
 the worker record. `datumRefKey` is the sole domain identity key for a datum.
 
+Read names use the worker path grammar in `casePropertyName.ts`.
+`pathStepIssue` checks the additional restrictions on a condition that HQ
+parses or interpolates before a worker runs it. Web-only letters constrain
+the app at each read. A catalog entry alone makes no platform claim.
+
 `FieldSpelling` keeps hashtag (absent), absolute, relative, or current spelling.
 There is no stored climb: Core contextualizes paths through repeats, and filtered
 steps are what suppress that contextualization. `FormNodeRef` identifies logical

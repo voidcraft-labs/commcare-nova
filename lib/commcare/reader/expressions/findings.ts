@@ -9,7 +9,10 @@
 
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
-import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
+import {
+	isCaseWritePropertyName,
+	isReadableCasePropertyName,
+} from "@/lib/domain/casePropertyName";
 import { directHostTextEquality } from "@/lib/domain/expression/directHostTextEquality";
 import {
 	formFieldPath,
@@ -43,7 +46,7 @@ import { isCaptureFieldKind } from "@/lib/domain/fields";
 import { menuScreenOf, screenChoosesCaseFirst } from "@/lib/domain/menuScreens";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { expressionLeafFeature } from "@/lib/domain/platforms";
-import { isPortableName } from "@/lib/domain/portableName";
+import { pathStepIssue } from "@/lib/domain/portableName";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { canonicalProseAtom } from "@/lib/domain/proseExpression";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
@@ -3521,15 +3524,10 @@ const NAME_REASONS = {
 	index: "name:index-identifier",
 } as const;
 
-/** Where a case property name outside Nova's readable grammar belongs: a
- *  name a pinned worker's XPath lexer reads (`Ωprobe`, `first.name`) is a
- *  read CommCare runs, which waits for Nova's property names in every slot;
- *  a name past ASCII neither lexer reads claims the entry no worker can run
- *  (Android's API 23 name table is a subset of Formplayer's, so a name
- *  outside Formplayer's is outside both); any other name, the slot's
- *  default. */
+/** A name the worker reads can still fail a condition's separate HQ
+ * check. Other non-ASCII failures are outside both worker lexers. */
 function propertyNameEntry(name: string): string | "slot-default" {
-	if (isPortableName(name, ["web-apps"]) || isPortableName(name, ["android"]))
+	if (isReadableCasePropertyName(name))
 		return C["case-property-read-by-a-name-outside-nova-s-property-names"]
 			.entry;
 	for (let index = 0; index < name.length; index++)
@@ -3567,7 +3565,16 @@ export function nameGrammarEntry(
 			if (term.kind !== "prop" && term.kind !== "form-case") return;
 			if (term.kind === "prop" && term.via?.kind === "ancestor")
 				for (const step of term.via.via) index(step.identifier);
-			if (found === undefined && !isReadableCasePropertyName(term.property))
+			// A raw Search index key never becomes a restored property step.
+			// Its admission stays on the existing property grammar.
+			const indexKey = term.kind === "prop" && term.searchIndexKey;
+			if (
+				found === undefined &&
+				(indexKey
+					? !isCaseWritePropertyName(term.property)
+					: !isReadableCasePropertyName(term.property) ||
+						(slot !== undefined && pathStepIssue(term.property, slot)))
+			)
 				found = {
 					entryId: propertyNameEntry(term.property),
 					reason: NAME_REASONS.property,

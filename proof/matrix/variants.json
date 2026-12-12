@@ -24721,14 +24721,24 @@
 	{
 		"id": "hq-case-lists/filter-reading-a-property-nova-s-names-leave-out",
 		"base": "hq-case-lists",
-		"entry": "expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
-		"standing": "not-yet",
-		"place": { "kind": "case-list", "menu": 0, "name": "Patients" },
+		"entry": "menus-and-case-lists/detail-filter-value-lifts-into-predicate",
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/case_details/short/filter",
 			"value": "Ωprobe = 'x'"
-		}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 0
+					}
+				],
+				"pointer": "/caseListConfig/filter/left/term/property",
+				"value": "Ωprobe"
+			}
+		]
 	},
 	{
 		"id": "hq-case-management/update-key-with-a-fraction",

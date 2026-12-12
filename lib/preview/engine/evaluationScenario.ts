@@ -2,7 +2,10 @@ import { z } from "zod";
 import type { CaseRow } from "@/lib/case-store";
 import { type BlueprintDoc, entryCaseTypes } from "@/lib/domain";
 import { ancestorLink } from "@/lib/domain/advancedModule";
-import { createCasePropertyValidator } from "@/lib/domain/expression/casePropertyValidator";
+import {
+	compileCasePropertyValidator,
+	createCasePropertyValidator,
+} from "@/lib/domain/expression/casePropertyValidator";
 import { caseTypeToJsonSchema } from "@/lib/domain/expression/jsonSchema";
 import { FormEvaluationInputError } from "@/lib/preview/engine/formEvaluationTypes";
 import type { CaseDatabaseSnapshot } from "@/lib/preview/engine/xpathInstances";
@@ -66,7 +69,7 @@ export function evaluationScenarioCases(
 	const validators = new Map(
 		[...types].map(([name, type]) => [
 			name,
-			ajv.compile(caseTypeToJsonSchema(type)),
+			compileCasePropertyValidator(ajv, caseTypeToJsonSchema(type)),
 		]),
 	);
 	const records = new Map(

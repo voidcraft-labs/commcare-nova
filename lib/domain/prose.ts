@@ -8,7 +8,7 @@
 // shown where the part stands.
 
 import { z } from "zod";
-import { authoredCasePropertyNameSchema } from "./casePropertyName";
+import { formCasePropertyNameSchema } from "./casePropertyName";
 import { type Expression, formLogicSchema } from "./expression/types";
 import { externalUserPropertyNameSchema } from "./externalUserProperty";
 import { caseReferenceText } from "./hashtagSegments";
@@ -29,7 +29,7 @@ export const proseFieldRefPartSchema = z.strictObject({
 export const proseCaseRefPartSchema = z.strictObject({
 	kind: z.literal("case-ref"),
 	caseType: z.string().min(1),
-	property: authoredCasePropertyNameSchema,
+	property: formCasePropertyNameSchema,
 });
 
 export const proseUserPropertyRefPartSchema = z.strictObject({

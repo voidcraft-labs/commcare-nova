@@ -14,8 +14,7 @@ import { literal, term } from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
 
 const RETIRED = ["name", "external-id", "date-opened"] as const;
-/** The carriers a saved form's case change and the catalog read it through
- *  (`readCasePropertyNameSchema`). A saved Save to Case change can write a
+/** The carriers that keep a historical custom key. A saved Save to Case change can write a
  *  `name` leaf, which HQ saves as the case's name and the device keeps as a
  *  custom property (03a16f7e), so these carriers read `name`; the authoring
  *  verdicts refuse a new write of it (6bf1c341). */
@@ -100,6 +99,24 @@ const carriers = [
 ];
 
 describe("authored case-property names across domain carriers", () => {
+	it.each(carriers)(
+		"keeps restored path steps separate from Case Management in $name",
+		({ name, schema, input }) => {
+			const reads = [
+				"catalog",
+				"record expression",
+				"form expression",
+				"prose",
+			];
+			for (const property of ["Ωprobe", "_probe", "first.name", "__proto__"])
+				expect(schema.safeParse(input(property)).success, property).toBe(
+					reads.includes(name),
+				);
+			for (const property of ["a名字", "name/path", "1name", "a:b", "a'", "."])
+				expect(schema.safeParse(input(property)).success, property).toBe(false);
+		},
+	);
+
 	it.each(carriers)(
 		"isolates retired-name refusal in $name",
 		({ name, schema, input }) => {

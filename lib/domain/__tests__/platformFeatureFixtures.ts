@@ -1201,6 +1201,52 @@ export const PLATFORM_FEATURE_FIXTURES = {
 			"dataRootName",
 		),
 	},
+	"web-case-property-read": {
+		with: () => {
+			const doc = followupCalculated("#patient/website");
+			const field = doc.fields[FIXTURE_FIELD];
+			if (field.kind !== "hidden") throw new Error("Expected a hidden value");
+			doc.caseTypes?.[0].properties.push({
+				name: "Ა",
+				label: proseText("Region"),
+			});
+			field.calculate = {
+				kind: "term",
+				term: { kind: "form-case", caseType: "patient", property: "Ა" },
+			};
+			return doc;
+		},
+		without: () => followupCalculated("#patient/website"),
+		use: calculateUse("web-case-property-read"),
+	},
+	"web-case-preload": {
+		with: () => {
+			const doc = caseApp({
+				fields: [
+					f({ kind: "text", id: "note", uuid: FIXTURE_FIELD, label: "Note" }),
+				],
+			});
+			doc.caseTypes?.[0].properties.push({
+				name: "nᲐ",
+				label: proseText("Region"),
+			});
+			doc.forms[FIXTURE_FORM].openingAssignments = [
+				{
+					uuid: FIXTURE_OPEN,
+					field: FIXTURE_FIELD,
+					source: { kind: "own" },
+					property: "nᲐ",
+				},
+			];
+			return doc;
+		},
+		without: () => caseApp(),
+		use: slotUse(
+			"web-case-preload",
+			FORM_OWNER,
+			`openingAssignments[${FIXTURE_OPEN}]`,
+		),
+	},
 	"advanced-case-property-name-requires-android": {
 		with: () => advancedPropertyProducer("aЖ١"),
 		without: () => advancedPropertyProducer("aZ1"),

@@ -26,6 +26,7 @@ import {
 	effectiveDataType,
 	fuzzyMode,
 	type HiddenSearchInputDef,
+	hasAuthoredCasePropertyName,
 	hiddenSearchInputDef,
 	plainColumn,
 	SEARCH_MODE_PROPERTY_TYPES,
@@ -106,7 +107,7 @@ export function pickSeedProperty(
 	caseType: CaseType | undefined,
 	used: ReadonlySet<string>,
 ): CaseProperty | undefined {
-	const props = caseType?.properties ?? [];
+	const props = caseType?.properties.filter(hasAuthoredCasePropertyName) ?? [];
 	if (props.length === 0) return undefined;
 	const unused = props.filter((p) => !used.has(p.name));
 	const textUnused = unused.filter((p) => effectiveDataType(p) === "text");
@@ -229,7 +230,8 @@ export function unrepresentedColumnProperties(
 		),
 	);
 	return (caseType?.properties ?? []).filter(
-		(property) => !represented.has(property.name),
+		(property) =>
+			hasAuthoredCasePropertyName(property) && !represented.has(property.name),
 	);
 }
 

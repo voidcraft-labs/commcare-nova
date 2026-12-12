@@ -3181,7 +3181,7 @@
 			"record-property",
 			{
 				"minArgs": 1,
-				"maxArgs": 2,
+				"maxArgs": 3,
 				"argumentStep": null
 			}
 		],

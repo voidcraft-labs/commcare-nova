@@ -193,7 +193,12 @@ Search-answer rename resolves both its original and proposed paths during that
 operation; ambiguous paths reject. Other resources resolve against the current
 catalog, including before a batch renames a data column. No name becomes a
 stored alias. `#case/property` requires a
-known selected case type and stores the actual type. Unbound bare names reject
+known selected case type and stores the actual type. When a name falls
+outside the hashtag alphabet, `record-property('first.name', 'patient', 'form')`
+keeps a read of the form's selected case distinct from
+`property('patient', 'first.name')` on a record row. The third argument
+must be the literal `'form'`. Wording puts such a read in a calculated
+insertion. Unbound bare names reject
 rather than becoming opaque text that renames cannot maintain.
 
 Wording is Markdown. Answer interpolation is parsed at this boundary and printed

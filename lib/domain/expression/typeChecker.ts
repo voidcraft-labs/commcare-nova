@@ -35,7 +35,11 @@ import {
 	platformRefusalMessage,
 	unavailablePlatform,
 } from "../platforms";
-import { hasInterpolatedNamePeriod, isPortableName } from "../portableName";
+import {
+	hasInterpolatedNamePeriod,
+	isPortableName,
+	pathStepIssue,
+} from "../portableName";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
 	isDeviceOnlyCaseProperty,
@@ -2273,6 +2277,20 @@ function termAdmission(
 	ctx: ExpressionContext,
 ): CheckError | undefined {
 	const profile = ctx.profile;
+	if (
+		term.kind === "form-case" ||
+		(term.kind === "prop" && !term.searchIndexKey)
+	) {
+		const issue = pathStepIssue(term.property, ctx.slot.slot);
+		if (issue)
+			return refusal(
+				"arm-unavailable",
+				issue === "interpolated-period"
+					? "CommCare HQ replaces the period in this property name when it builds this condition. You can choose another property."
+					: "CommCare HQ can only read unaccented letters, digits, underscores, periods and hyphens in a property name here. You can choose another property.",
+				issue,
+			);
+	}
 	if (
 		ctx.ruleSet === "form" &&
 		term.kind === "prop" &&
