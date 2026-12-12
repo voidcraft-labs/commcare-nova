@@ -1,0 +1,42 @@
+name: Targeted worker-search-conditions-control-checks tests
+on:
+  push:
+    branches: [step7/worker-search-conditions-control-checks]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Focused checks
+        run: npm test -- --maxWorkers=2 lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/domain/expression/vocabulary/__tests__ lib/commcare/reader/expressions/__tests__/csqlRead.test.ts lib/agent/authoring/__tests__/queryExpressions.test.ts lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/engine/__tests__/searchCsqlRuntime.test.ts components/builder/shared/__tests__/patternAndMatchSources.test.ts lib/preview/app-tests/__tests__/records.test.ts components/builder/shared/__tests__/editorProfileParity.test.ts lib/commcare/csql/__tests__/representability.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Compare new reader regressions with the previous implementation
+        run: |
+          base=3144606fa5762a5f672b111e601c9c57dd66aebd
+          git fetch --no-tags --depth=1 origin "$base"
+          git restore -s "$base" -- lib components ':!**/__tests__/**'
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=2 lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/domain/expression/vocabulary/__tests__ lib/commcare/reader/expressions/__tests__/csqlRead.test.ts lib/agent/authoring/__tests__/queryExpressions.test.ts lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/engine/__tests__/searchCsqlRuntime.test.ts components/builder/shared/__tests__/patternAndMatchSources.test.ts lib/preview/app-tests/__tests__/records.test.ts components/builder/shared/__tests__/editorProfileParity.test.ts lib/commcare/csql/__tests__/representability.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
+          grep -Eq " FAIL .*csqlRead.test.ts" "$RUNNER_TEMP/controls"
+          grep -Eq " FAIL .*typeCheckerCsql.test.ts" "$RUNNER_TEMP/controls"
+
