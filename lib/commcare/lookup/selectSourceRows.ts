@@ -51,6 +51,9 @@ import {
 	choiceProjectionMode,
 	choiceTraversalColumns,
 	compatibleChoicePrefixes,
+	FILTER_FAILED,
+	FILTER_POSSIBLE,
+	FILTER_SELECTED,
 	fixtureMembershipTest,
 	ordinalMembership,
 	type ProjectedChoices,
@@ -150,6 +153,9 @@ export function lookupChoiceBaseFindings(args: {
 	/** Zero-based fixture positions that the question offers together. */
 	readonly positions?: Iterable<number>;
 	readonly memberships?: ReadonlyMap<number, ChoiceMembership>;
+	/** In a check of uncertain rows, an already checked definite row is
+	 * only a witness to a collision with an uncertain one. */
+	readonly possibleRows?: ReadonlySet<number>;
 	/** Search prompt views key their options by the saved answer. */
 	readonly searchPrompt?: boolean;
 	readonly androidSpinner?: boolean;
@@ -185,6 +191,7 @@ export function lookupChoiceBaseFindings(args: {
 				`The selected lookup row ${index + 1} is outside its fixture.`,
 			);
 		const offence = { position: index + 1, rowId: row.id };
+		const witness = args.possibleRows && !args.possibleRows.has(index);
 		const scalar = (
 			read: LookupOptionsSourceCarrier["source"]["valueColumnId"],
 			resolved: ResolvedLookupRead,
@@ -205,6 +212,7 @@ export function lookupChoiceBaseFindings(args: {
 			if (args.unread?.has(role)) return null;
 			const selected = args.projections?.[role];
 			const report = (issues: ReadOffences) => {
+				if (witness) return;
 				const group = issues.get(role);
 				if (!group) issues.set(role, { column: resolved, rows: [offence] });
 				else group.rows.push(offence);
@@ -220,16 +228,18 @@ export function lookupChoiceBaseFindings(args: {
 			return null;
 		};
 		const value = project("value", source.valueColumnId, valueColumn);
-		const label = project("label", source.labelColumnId, labelColumn);
+		const label = witness
+			? null
+			: project("label", source.labelColumnId, labelColumn);
 		const sort = source.sortColumnId;
 		const sortResolved = sort && resolveLookupRead(table, sort);
-		if (sort && sortResolved) project("sort", sort, sortResolved);
+		if (!witness && sort && sortResolved) project("sort", sort, sortResolved);
 		if (value === null) {
 			// Unknown without the answer.
 		} else if (value === "") {
-			blankValues.push(offence);
+			if (!witness) blankValues.push(offence);
 		} else if (XML_WHITESPACE.test(value)) {
-			whitespaceValues.push(offence);
+			if (!witness) whitespaceValues.push(offence);
 		} else if (!args.searchPrompt || args.androidSpinner) {
 			const seen = positionsByValue.get(value);
 			if (seen === undefined) positionsByValue.set(value, [offence]);
@@ -257,6 +267,9 @@ export function lookupChoiceBaseFindings(args: {
 			{ prefixes: readonly string[]; offence: RowOffence }[]
 		>();
 		const conflicts = new Set<RowOffence>();
+		const possible = args.possibleRows;
+		const relevant = (a: RowOffence, b: RowOffence) =>
+			!possible || possible.has(a.position - 1) || possible.has(b.position - 1);
 		for (const offence of offences) {
 			const membership = args.memberships.get(offence.position - 1);
 			if (!membership) continue;
@@ -266,6 +279,7 @@ export function lookupChoiceBaseFindings(args: {
 					const peers = prefixGroups.get(key) ?? [];
 					let identical = false;
 					for (const peer of peers) {
+						if (!relevant(peer.offence, offence)) continue;
 						if (!compatibleChoicePrefixes(peer.prefixes, group.prefixes))
 							continue;
 						conflicts.add(peer.offence);
@@ -279,6 +293,7 @@ export function lookupChoiceBaseFindings(args: {
 				}
 				const prior = representatives.get(key);
 				if (prior) {
+					if (!relevant(prior, offence)) continue;
 					conflicts.add(prior);
 					conflicts.add(offence);
 				} else representatives.set(key, offence);
@@ -290,6 +305,8 @@ export function lookupChoiceBaseFindings(args: {
 				if (conflicts.has(offence)) duplicateOffences.push(offence);
 		}
 	}
+	if (args.possibleRows)
+		duplicateOffences.sort((a, b) => a.position - b.position);
 
 	const managedInDomain = lookupTableManagedInDomain(table);
 	const baseDetails = {
@@ -646,7 +663,7 @@ function choiceFindingsForEntry(
 	const fixture = { ...table, rowElementName: table.tag };
 	const needsShape =
 		testRow ||
-		entries?.matches ||
+		entries?.scan ||
 		carrier.projections ||
 		population.kind === "filtered";
 	const shape = new LookupFixtureShape(indexed.length !== 0);
@@ -660,25 +677,11 @@ function choiceFindingsForEntry(
 				)
 			: undefined;
 	let positions: Iterable<number> | undefined = memberships?.keys();
-	if (
-		entries?.matches &&
-		(population.kind === "filtered" || population.kind === "during-entry")
-	) {
-		const plain = table.columns.every((c) => c.index === undefined);
-		const possible = [];
-		for (const i of positions ?? rows.keys()) {
-			const node = deviceLookupRowNode(
-				workerFixtureRow(fixture, rows[i]),
-				template,
-				plain,
-				indexed,
-			);
-			if (entries.possible(node)) possible.push(i);
-		}
-		positions = possible;
-	}
+	const possibleRows = new Set<number>();
+	const possibleMemberships = new Map<number, ChoiceMembership>();
+	const possibleFailures = new Set<number>();
 	if (population.kind === "none") positions = [];
-	else if (population.kind === "ordinal" || testRow) {
+	else if (population.kind === "ordinal" || testRow || entries?.scan) {
 		const selected = new Map<number, string[]>();
 		const failed = new Set<number>();
 		const plain = table.columns.every((c) => c.index === undefined);
@@ -702,6 +705,59 @@ function choiceFindingsForEntry(
 							),
 						)
 					: original;
+			if (entries?.scan) {
+				const sequence = entries.scan(rows.length, 1);
+				for (const i of ordered)
+					sequence.test(
+						deviceLookupRowNode(
+							workerFixtureRow(fixture, rows[i]),
+							template,
+							plain,
+							indexed,
+						),
+						i,
+					);
+				const mixed = sequence.hasPossibleRows();
+				const fallback =
+					mixed && !entries.singleton ? entries.fallback() : undefined;
+				const groups =
+					fallback?.kind === "filtered"
+						? choiceMemberships(
+								fallback,
+								table,
+								rows,
+								template,
+								(i) => possibleFailures.add(i),
+								(i) => !!(sequence.result(i) & FILTER_SELECTED),
+							)
+						: undefined;
+				for (const i of original) {
+					const outcome = sequence.result(i);
+					const possible = outcome & FILTER_POSSIBLE;
+					if (outcome & FILTER_FAILED)
+						(possible ? possibleFailures : failed).add(i);
+					if (!(outcome & FILTER_SELECTED)) continue;
+					const key = entries.singleton ? String(i) : "all";
+					if (!possible) {
+						const keys = selected.get(i) ?? [];
+						keys.push(`${strategy}:${key}`);
+						selected.set(i, keys);
+					}
+					if (!mixed) continue;
+					const reached = groups ? groups.get(i) : [key];
+					if (!reached) continue;
+					if (possible) possibleRows.add(i);
+					const keys = [...(possibleMemberships.get(i) ?? [])];
+					for (const group of reached) {
+						const partition = `${strategy}:${choicePartition(group)}`;
+						keys.push(
+							typeof group === "string" ? partition : { ...group, partition },
+						);
+					}
+					possibleMemberships.set(i, keys);
+				}
+				continue;
+			}
 			const test =
 				strategy === 0
 					? testRow
@@ -762,24 +818,41 @@ function choiceFindingsForEntry(
 			},
 		);
 	};
+	const filterIssues: ValidationError[] = [];
 	if (refused.length) {
 		if (population.possibleOnly)
-			return [qualify({ role: "filter", ...offenceDetails(refused) })];
-		return [
-			validationError(
-				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
-				carrier.location.scope,
-				`The filter on “${table.name}” can’t run on the rows the worker receives. You can check the values each calculation uses, whether each reference supplies a single value and whether each indexed comparison uses text.`,
-				carrier.location,
-				{
-					tableId: table.id,
-					tableName: table.name,
-					role: "filter",
-					...offenceDetails(refused),
-				},
-			),
-		];
+			filterIssues.push(
+				qualify({ role: "filter", ...offenceDetails(refused) }),
+			);
+		else
+			filterIssues.push(
+				validationError(
+					"LOOKUP_CHOICE_FILTER_INVALID_PATH",
+					carrier.location.scope,
+					`The filter on “${table.name}” can’t run on the rows the worker receives. You can check the values each calculation uses, whether each reference supplies a single value and whether each indexed comparison uses text.`,
+					carrier.location,
+					{
+						tableId: table.id,
+						tableName: table.name,
+						role: "filter",
+						...offenceDetails(refused),
+					},
+				),
+			);
 	}
+	if (possibleFailures.size)
+		filterIssues.push(
+			qualify({
+				role: "filter",
+				...offenceDetails(
+					[...possibleFailures].map((i) => ({
+						position: i + 1,
+						rowId: rows[i].id,
+					})),
+				),
+			}),
+		);
+	if (refused.length && !entries?.scan) return filterIssues;
 	const projections: Partial<
 		Record<ChoiceRole, (row: LookupFixtureRow) => string | undefined | null>
 	> = {};
@@ -844,7 +917,7 @@ function choiceFindingsForEntry(
 		(population.kind === "during-entry" && !testRow) ||
 		population.possibleOnly ||
 		(population.kind === "fixture-filter" && population.widenedResult);
-	const findings = lookupChoiceBaseFindings({
+	const source = {
 		source: carrier.source,
 		location: carrier.location,
 		searchPrompt: carrier.owner.kind === "search-input",
@@ -858,9 +931,26 @@ function choiceFindingsForEntry(
 		memberships,
 		valueColumn,
 		labelColumn,
-	});
-	const result =
-		unverified && findings.length ? [qualify(findings[0].details)] : findings;
+	};
+	const findings = lookupChoiceBaseFindings(source);
+	const result = [
+		...filterIssues,
+		...(unverified && findings.length
+			? [qualify(findings[0].details)]
+			: findings),
+	];
+	if (possibleRows.size) {
+		const witnesses = [...possibleMemberships.keys()].filter(
+			(i) => !possibleRows.has(i),
+		);
+		const possible = lookupChoiceBaseFindings({
+			...source,
+			positions: [...possibleRows, ...witnesses],
+			memberships: possibleMemberships,
+			possibleRows,
+		});
+		for (const finding of possible) result.push(qualify(finding.details));
+	}
 	if (population.kind === "during-entry" && population.mayFail && rows.length)
 		result.unshift(
 			qualify({

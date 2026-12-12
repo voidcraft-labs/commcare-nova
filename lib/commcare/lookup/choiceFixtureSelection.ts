@@ -10,6 +10,7 @@ import {
 import { walkExpression } from "@/lib/domain/expression/walk";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
+import { toBoolean } from "@/lib/preview/xpath/coerce";
 import {
 	batchFixtureComparison,
 	directExpressionChildren,
@@ -32,7 +33,11 @@ import type { FormNodeProjection } from "../xpath/formNodeProjection";
 
 import { toWireNodes } from "../xpath/wire/fromExpression";
 import { serializeWire } from "../xpath/wire/serialize";
-import { choiceEvaluation, choiceNeedsWorker } from "./choiceDisplay";
+import {
+	choiceEvaluation,
+	choiceNeedsWorker,
+	unknownChoiceContext,
+} from "./choiceDisplay";
 import {
 	type ChoiceProjectionFixtures,
 	choiceFixtureResolver,
@@ -168,6 +173,17 @@ function isQueriedFormChoice(
 	);
 }
 
+/** Per-answer state for a sequence of fixture rows. Only a row that
+ * might have passed an earlier step can change a later step's rank. */
+export interface ChoiceFilterSequence {
+	possible: boolean;
+	mayFail: boolean;
+	certainCounts: number[];
+	ordered: readonly boolean[];
+	ordinals: readonly (number | undefined)[];
+	unsafe: (step: number, clause?: number, length?: number) => boolean;
+}
+
 export function fixtureChoiceFilter(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
@@ -255,7 +271,17 @@ export function fixtureChoiceFilter(
 			parseAdmittedXPath(source).topNode,
 		);
 		if (!predicate) throw new Error("The lookup row predicate is empty.");
-		return { source, predicate };
+		// Conjunctions convert their operands to booleans. Evaluating a
+		// child as a standalone predicate would turn a number into a rank
+		// and reject a nonempty string or a question's nodeset.
+		const clauses: (typeof predicate)[] = [];
+		function collect(node: typeof predicate) {
+			if (node.name === "AndExpr") {
+				for (const clause of directExpressionChildren(node)) collect(clause);
+			} else clauses.push(node);
+		}
+		if (predicate.name === "AndExpr") collect(predicate);
+		return { source, predicate, clauses };
 	});
 	const counter = steps.map(() => 0);
 	const empty: EvalContext = {
@@ -266,30 +292,72 @@ export function fixtureChoiceFilter(
 			throw new XPathInvalidPathError(null);
 		},
 	};
-	return (row: XPathNode, entry: EvalContext = empty, counts = counter) => {
+	return (
+		row: XPathNode,
+		entry: EvalContext = empty,
+		counts = counter,
+		sequence?: ChoiceFilterSequence,
+	) => {
 		const outer = {
 			...entry,
 			resolveXPathInstance: (id: string) =>
 				resolveFixture(id) ?? entry.resolveXPathInstance?.(id),
 		};
 		let eligible = storageQuery;
-		return steps.every(({ source, predicate }, i) => {
+		return steps.every(({ source, predicate, clauses }, i) => {
 			const index = counts[i] ?? 0;
 			counts[i] = index + 1;
+			const minimum = sequence?.certainCounts[i] ?? 0;
+			if (sequence && !sequence.possible)
+				sequence.certainCounts[i] = minimum + 1;
 			const context = xpathPredicateContext(outer, row, index);
-			const batch = batchFixtureComparison(
-				new XPathNodeSet([row]),
-				eligible,
-				predicate,
-				source,
-				outer,
-			);
-			if (batch) return batch.size !== 0;
-			eligible = false;
-			return xpathPredicateMatches(
-				evaluateSyntaxNode(predicate, source, context),
-				index,
-			);
+			const unresolved = (error: unknown, clause?: number) => {
+				if (!sequence) throw error;
+				if (unknownChoiceContext(error)) {
+					sequence.possible = true;
+					sequence.mayFail ||= sequence.unsafe(i, clause, clauses.length);
+					return true;
+				}
+				if (!sequence.possible || !fixtureFilterRefused(error)) throw error;
+				sequence.mayFail = true;
+				return true;
+			};
+			try {
+				const batch = batchFixtureComparison(
+					new XPathNodeSet([row]),
+					eligible,
+					predicate,
+					source,
+					outer,
+				);
+				if (batch) return batch.size !== 0;
+				eligible = false;
+				if (minimum !== index && sequence?.ordered[i]) {
+					const ordinal = sequence.ordinals[i];
+					if (
+						ordinal !== undefined &&
+						(ordinal < minimum + 1 || ordinal > index + 1)
+					)
+						return false;
+					sequence.possible = true;
+					sequence.mayFail ||= sequence.unsafe(i);
+					return true;
+				}
+				if (sequence && clauses.length)
+					return clauses.every((clause, at) => {
+						try {
+							return toBoolean(evaluateSyntaxNode(clause, source, context));
+						} catch (error) {
+							return unresolved(error, at);
+						}
+					});
+				return xpathPredicateMatches(
+					evaluateSyntaxNode(predicate, source, context),
+					index,
+				);
+			} catch (error) {
+				return unresolved(error);
+			}
 		});
 	};
 }

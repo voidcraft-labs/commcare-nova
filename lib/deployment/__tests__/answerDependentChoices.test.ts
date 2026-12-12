@@ -786,8 +786,8 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		expect(await verdicts(doc, table, source)).toMatchObject(duplicateValue);
 	});
 
-	it("keeps a scalar equality's row groups when only the device knows its text", async () => {
-		const { doc, table, rows } = aliases(undefined, "label", ["X", "X", "Y"]);
+	function localizedFilter(codes: readonly string[]) {
+		const { doc, table, rows } = aliases(undefined, "label", codes);
 		const language = doc.fields[testUuid("unlisted-language")];
 		const village = Object.values(doc.fields).find(
 			(field) => field.id === "village",
@@ -820,6 +820,20 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			...row,
 			values: { ...row.values, [district.id]: ["IT", "İT", "FR"][i] },
 		}));
+		const answer = formField(language.uuid);
+		const device = eq(
+			{ kind: "call", fn: "upper-case", args: [term(answer)] },
+			literal("IT"),
+		);
+		const query = village.optionsSource.rows;
+		if (query.kind !== "table-rows")
+			throw new Error("Missing the village query.");
+		return { doc, table, source, code, district, answer, device, query };
+	}
+
+	it("keeps a scalar equality's row groups when only the device knows its text", async () => {
+		const { doc, table, source, code, district, answer, device, query } =
+			localizedFilter(["X", "X", "Y"]);
 		expect(await verdicts(doc, table, source)).toMatchObject(clean);
 		source[1].values[district.id] = "IT";
 		expect(await verdicts(doc, table, source)).toMatchObject(unverified);
@@ -829,27 +843,153 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		// Only Italian reaches the uncertain comparison. French rows
 		// cannot be admitted by replaying the equality with a different
 		// language. This holds in either evaluation order.
-		const answer = formField(language.uuid);
-		const device = eq(
-			{ kind: "call", fn: "upper-case", args: [term(answer)] },
-			literal("IT"),
-		);
 		const matching = eq(tableColumn(table.id, district.id), answer);
-		const query = village.optionsSource.rows;
-		if (query.kind !== "table-rows")
-			throw new Error("Missing the village query.");
 		source[1].values[code.id] = "X";
-		for (const predicate of [and(matching, device), and(device, matching)]) {
-			query.where = [predicate];
+		const fixtures = [
+			table,
+			...[code, district].map((index) => ({
+				...table,
+				columns: table.columns.map((column) =>
+					column === index ? { ...column, index: "indexed" as const } : column,
+				),
+			})),
+		];
+		for (const predicates of [
+			[and(matching, device)],
+			[and(device, matching)],
+			[device, matching],
+			[matching, device],
+		]) {
+			query.where = predicates;
 			for (const [i, row] of source.entries())
 				row.values[district.id] = i < 2 ? "fr" : "it";
-			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+			for (const fixture of fixtures)
+				expect(await verdicts({ ...doc }, fixture, source)).toMatchObject(
+					clean,
+				);
 			for (const row of source) row.values[district.id] = "it";
-			expect(await verdicts({ ...doc }, table, source)).toMatchObject(
-				unverified,
-			);
+			for (const fixture of fixtures)
+				expect(await verdicts({ ...doc }, fixture, source)).toMatchObject(
+					unverified,
+				);
 		}
 	});
+
+	it("converts a question to a boolean inside an uncertain conjunction", async () => {
+		const { doc, table, source, answer, device, query } = localizedFilter([
+			"X",
+			"X",
+			"Y",
+		]);
+		query.where = [and(device, term(answer))];
+		expect(await verdicts(doc, table, source)).toMatchObject(unverified);
+		query.where = [and(device, eq(answer, literal("")), term(answer))];
+		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+	});
+
+	it("keeps the exact ordinal before a device-sensitive step on every later row", async () => {
+		const { doc, table, source, code, district, device, query } =
+			localizedFilter(["X", "X", "Y"]);
+		query.where = [term(literal(2)), device];
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+		source[1].values[code.id] = "Y";
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+		source[0].values[code.id] = "";
+		source[2].values[code.id] = "";
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+		// The second candidate alone can still expose a bad saved value.
+		source[1].values[code.id] = "";
+		const result = await verdicts(doc, table, source);
+		expect(result).toMatchObject(unverified);
+		for (const details of [result.details[0], result.workerDetails[0]])
+			expect(details).toMatchObject({
+				columnId: code.id,
+				offendingRowPositions: "2",
+			});
+		// The same ordinal counts only survivors of a preceding predicate.
+		query.where = [
+			neq(tableColumn(table.id, district.id), literal("IT")),
+			term(literal(2)),
+			device,
+		];
+		const narrowed = await verdicts({ ...doc }, table, source);
+		expect(narrowed).toMatchObject(unverified);
+		for (const details of [narrowed.details[0], narrowed.workerDetails[0]])
+			expect(details).toMatchObject({
+				columnId: code.id,
+				offendingRowPositions: "3",
+			});
+		// An uncertain literal conversion has the same rank semantics
+		// even when no predicate reads an answer from the form.
+		source[1].values[code.id] = "safe";
+		query.where = [
+			term(literal(2)),
+			eq(
+				{ kind: "call", fn: "upper-case", args: [term(literal("i"))] },
+				literal("I"),
+			),
+		];
+		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+	});
+
+	it("keeps definite and conditional filter errors at the rank that reached them", async () => {
+		const { doc, table, source, device, answer, query } = localizedFilter([
+			"X",
+			"X",
+			"Y",
+		]);
+		const invalid = eq(
+			{
+				kind: "call",
+				fn: "selected-at",
+				args: [term(answer), term(literal(1))],
+			},
+			literal("fr"),
+		);
+		const italian = eq(answer, literal("it"));
+		const second = term(literal(2));
+		for (const [first, last, expected] of [
+			[
+				invalid,
+				device,
+				{
+					ordinary: [["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined]],
+					streamed: ["invalid-filter-path"],
+				},
+			],
+			[device, invalid, unverified],
+		] as const) {
+			query.where = [italian, second, first, last];
+			const result = await verdicts({ ...doc }, table, source);
+			expect(result).toMatchObject(expected);
+			for (const details of [result.details[0], result.workerDetails[0]])
+				expect(details).toMatchObject({
+					role: "filter",
+					offendingRowPositions: "2",
+				});
+		}
+		query.where = [italian, term(literal(4)), device, invalid];
+		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+	});
+
+	it.each([0, 2])(
+		"keeps a definite collision when a different row at index %i depends on the device",
+		async (at) => {
+			const { doc, table, source, code, district, device, answer, query } =
+				localizedFilter(["X", "X", "X"]);
+			source[at].values[code.id] = "Y";
+			const italian = eq(answer, literal("it"));
+			const here = eq(
+				tableColumn(table.id, district.id),
+				literal(at === 0 ? "IT" : "FR"),
+			);
+			query.where = [italian, ifExpr(here, device, italian)];
+			expect(await verdicts(doc, table, source)).toMatchObject(duplicateValue);
+			// A collision involving the uncertain row still needs the device.
+			source[1].values[code.id] = "Y";
+			expect(await verdicts(doc, table, source)).toMatchObject(unverified);
+		},
+	);
 
 	it("reads each alternating external alias and verifies each colliding pair a bounded number of times", async () => {
 		const before = ["first", "second"].map((id) =>

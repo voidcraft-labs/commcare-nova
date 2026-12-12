@@ -22,12 +22,14 @@ import {
 	choiceTraversalColumns,
 	comparisonPathPresent,
 	compatibleChoicePrefixes,
+	FILTER_FAILED,
+	FILTER_POSSIBLE,
+	FILTER_SELECTED,
 	type FixtureTemplate,
 	fixtureMembershipTest,
 	ordinalMembership,
 	type ProjectedChoices,
 	possibleChoiceFixtures,
-	predicatesReadFixtureOrder,
 	prepareChoiceMembership,
 	prepareProjectedChoices,
 	projectedChoiceAnswers,
@@ -711,12 +713,10 @@ async function checkWorkerFixture(
 	}
 }
 
-/** Evaluate the filter once per assignment and row, in each device order.
- * A later row can make the entire assignment depend on the device. Resolve
- * that before checking any of its saved values. The answer budget bounds
- * these byte arrays by rows × assignments. No row or cell is retained. */
+/** Capture each answer's predicate sequence before checking collisions.
+ * If some rows require the device, the definite rows must also be compared
+ * with them in the same equality groups. Keep no streamed cell bodies. */
 async function scanChoiceAssignments(
-	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
 	table: LookupTableDefinition,
 	rows: () => AsyncIterable<WorkerChoiceRow>,
@@ -726,18 +726,18 @@ async function scanChoiceAssignments(
 	fields: ReadonlySet<string | undefined>,
 	template: FixtureTemplate | undefined,
 ) {
-	const { matches, count } = entries;
-	if (!matches) return;
+	const { scan, count } = entries;
+	if (!scan) return;
 	const size = options.rowCount;
 	if (size === undefined) throw new Error("Missing the choice row count.");
 	const node = streamedFixtureNode(table, carrier.predicates);
-	const unknown = new Uint8Array(count);
-	const byOrder = new Map<string | undefined, Uint8Array>();
-	const ordered = predicatesReadFixtureOrder(carrier.predicates);
+	const byOrder = new Map<
+		string | undefined,
+		ReturnType<NonNullable<ProjectedChoices["scan"]>>
+	>();
 	for (const field of fields) {
-		const outcomes = new Uint8Array(count * size);
-		byOrder.set(field, outcomes);
-		const sequences: number[][] = [];
+		const sequence = scan(size);
+		byOrder.set(field, sequence);
 		let seen = 0;
 		for await (const { position, row } of orderedWorkerRows(
 			db,
@@ -750,38 +750,19 @@ async function scanChoiceAssignments(
 			const candidate = await node(row, template);
 			for (let i = 0; i < count; i++) {
 				entries.set(i);
-				const offset = (position - 1) * count + i;
-				if (unknown[i]) {
-					if (entries.possible(candidate)) outcomes[offset] = 1;
-					continue;
-				}
-				try {
-					const counts = sequences[i] ?? [];
-					if (ordered) sequences[i] = counts;
-					if (matches(candidate, counts)) outcomes[offset] = 1;
-				} catch (error) {
-					if (unknownChoiceContext(error)) {
-						unknown[i] = 1;
-						if (entries.possible(candidate)) outcomes[offset] = 1;
-					} else if (fixtureFilterRefused(error)) outcomes[offset] = 2;
-					else throw error;
-				}
+				sequence.test(candidate, position - 1, i);
 			}
 		}
 		if (seen !== size)
 			throw new Error("The worker’s lookup rows changed during verification.");
+		sequence.finish();
 	}
-	const fallback = unknown.includes(1)
-		? choicePopulation(doc, carrier, table, "uncertain")
-		: undefined;
-	const mayFail = fallback?.kind === "during-entry" && fallback.mayFail;
+	let fallback: ReturnType<typeof prepareWorkerMembership> | undefined;
 	return {
-		fallback: fallback && prepareWorkerMembership(fallback, table),
-		mayFail,
-		result(field: string | undefined, position: number, index: number) {
-			const outcome = byOrder.get(field)?.[(position - 1) * count + index];
-			if (unknown[index]) return outcome ? "uncertain" : "uncertain-excluded";
-			return outcome === 2 ? "invalid" : outcome ? "selected" : "excluded";
+		byOrder,
+		fallback() {
+			fallback ??= prepareWorkerMembership(entries.fallback(), table);
+			return fallback;
 		},
 	};
 }
@@ -824,8 +805,10 @@ async function checkWorkerChoicePass(
 		role: Finding["role"],
 		kind: Issue,
 		position: number,
+		conditional = false,
 	) {
 		if (
+			conditional ||
 			possibleOnly ||
 			unverified.has(owner) ||
 			(role !== "filter" && widenedResults.has(owner))
@@ -1000,7 +983,7 @@ async function checkWorkerChoicePass(
 		const add = db.prepare("INSERT INTO seen VALUES(?,?)");
 		let template: ReturnType<LookupFixtureShape["template"]> | undefined;
 		if (
-			entries?.matches ||
+			entries?.scan ||
 			selectors.some(
 				(selector) =>
 					selector.fixtureFilter ||
@@ -1020,7 +1003,6 @@ async function checkWorkerChoicePass(
 		const scan =
 			entries &&
 			(await scanChoiceAssignments(
-				doc,
 				sources[0],
 				table,
 				rows,
@@ -1072,6 +1054,7 @@ async function checkWorkerChoicePass(
 		};
 		for (const field of orderFields) {
 			const orderedSelectors = selectors.filter((s) => s.orderField === field);
+			const sequence = scan?.byOrder.get(field);
 			// One finite owner and one saved value per row and assignment.
 			// These identities let us reuse an exact byte comparison even
 			// when the next assignment collides with a different prior row.
@@ -1100,9 +1083,10 @@ async function checkWorkerChoicePass(
 					| Promise<ChoiceMembership | undefined>
 					| undefined;
 				for (let assignment = 0; assignment < count; assignment++) {
-					const result = scan?.result(field, position, assignment);
-					const uncertainFilter =
-						result === "uncertain" || result === "uncertain-excluded";
+					const result = sequence?.result(position - 1, assignment);
+					const uncertainFilter = (result ?? 0) & FILTER_POSSIBLE;
+					const grouped =
+						sequence?.hasPossibleRows(assignment) && !entries?.singleton;
 					offences.assignment = assignment;
 					possibleOnly = entries?.set(assignment).possibleOnly;
 					if (uncertainFilter) possibleOnly ??= "unverified";
@@ -1120,23 +1104,29 @@ async function checkWorkerChoicePass(
 							)
 								rowIssue(owner, "filter", "filter-unverified", position);
 							try {
-								if (result === "invalid") {
-									rowIssue(owner, "filter", "invalid-filter-path", position);
-									receipt.update("invalid-filter-path");
-								} else if (uncertainFilter && scan?.fallback) {
-									if (scan.mayFail)
-										rowIssue(owner, "filter", "filter-unverified", position);
-									fallbackMembership ??= scan.fallback(row, position, template);
-									// A row excluded by a later condition can still
-									// fail an earlier path read.
-									const reached = await fallbackMembership;
-									if (result === "uncertain") membership = reached;
-								} else if (result === "selected") {
-									membership = ["all"];
-								} else if (result !== "excluded") {
+								if (result === undefined) {
 									membership = selector.fixtureFilter
 										? await selector.fixtureFilter(row, template)
 										: await selector.workerMembership(row, ordinal, template);
+								} else {
+									if (result & FILTER_FAILED) {
+										rowIssue(owner, "filter", "invalid-filter-path", position);
+										receipt.update("invalid-filter-path");
+									}
+									if (result & FILTER_SELECTED) {
+										if (grouped && scan) {
+											fallbackMembership ??= scan.fallback()(
+												row,
+												position,
+												template,
+											);
+											membership = await fallbackMembership;
+										} else {
+											membership = entries?.singleton
+												? [String(position)]
+												: ["all"];
+										}
+									}
 								}
 							} catch (error) {
 								if (!fixtureFilterRefused(error)) throw error;
@@ -1234,6 +1224,13 @@ async function checkWorkerChoicePass(
 									break;
 								}
 								prior = Number(hit.position);
+								const priorPossible = !!(
+									(sequence?.result(prior - 1, assignment) ?? 0) &
+									FILTER_POSSIBLE
+								);
+								// Keep a definite representative even if a possible
+								// row was the first to use this code.
+								const represents = !priorPossible || !!uncertainFilter;
 								const priorId = savedSlots?.[(prior - 1) * count + assignment];
 								const pair =
 									priorId && value.id ? `${priorId}:${value.id}` : undefined;
@@ -1264,8 +1261,8 @@ async function checkWorkerChoicePass(
 									if (pair) confirmed?.add(pair);
 									if (typeof group !== "string") {
 										const [previous] =
-											(await (result === "uncertain" && scan?.fallback
-												? scan.fallback
+											(await (grouped && scan
+												? scan.fallback()
 												: selector.workerMembership)(
 												earlier,
 												prior,
@@ -1284,12 +1281,13 @@ async function checkWorkerChoicePass(
 										)
 											continue;
 										if (
+											represents &&
 											previous.prefixes.every((p, i) => p === group.prefixes[i])
 										)
 											represented = true;
 									}
 								}
-								if (typeof group === "string") represented = true;
+								if (represents && typeof group === "string") represented = true;
 								for (const at of [prior, position])
 									rowIssue(
 										owner,
@@ -1298,6 +1296,7 @@ async function checkWorkerChoicePass(
 											? "android-spinner-duplicate"
 											: "duplicate",
 										at,
+										priorPossible,
 									);
 							}
 						}
