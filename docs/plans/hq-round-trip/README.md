@@ -175,11 +175,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   because it estimates that cheaper (`lib/case-store/sql/compileRestoreScope.ts`;
   the measurements are in `lib/case-store/CLAUDE.md`, "The restore closure
   walks round by round").
-- **A held opening day that reads a table's day column.** The reducer judges
-  a mark without the Project's table types, so it keeps the mark where only a
-  column's type decides it, and the reading of that publish holds the write
-  unmarked (`lib/domain/CLAUDE.md` names the exception). Left: drop the mark
-  on the commit path, which holds the table snapshot.
 - **Nova's quote check on a Search field Nova does not guard.** Web Apps runs
   it and Android ignores it; a reading places it as "not yet"
   (`lib/commcare/reader/search/index.ts::readToldCheck`). Left: hold it with a

@@ -281,6 +281,14 @@ sort, composite key, encoding and canonical timestamp must match the emitted
 shape. Invalid cursors throw `AppPaginationError`; MCP reports `invalid_input`
 with a restart instruction rather than an operational failure.
 
+**A table-dependent edit must replay from its own commands.** When the
+Project column's type makes a held opening day an ordinary date write, the
+editor's commit gate includes the clearing patch. The kernel checks the
+batch against the locked definitions. A stale or raw batch that still needs
+the patch gets a conflict before any write. Recording a different batch
+would break exact retries, and recording only the changed document would
+leave peers and the history fold with a different app.
+
 **`app_changes` is permanent history.** It is the durable edit log and realtime
 catch-up source; there is no TTL or prune. Its closed kind set is `autosave`,
 `mcp`, `chat`, `publish-placement`, `blueprint-migration`, `hq-changes`,

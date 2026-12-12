@@ -67,6 +67,7 @@ import type { CanonicalMutationHost } from "./canonicalHost";
 import {
 	identityMoveReports,
 	plannedStageSlices,
+	settledStageSlices,
 	withIdentityMovesInResult,
 } from "./identityMoveResults";
 import type {
@@ -453,12 +454,11 @@ export class CanonicalMutationWorkspace implements ToolWorkspace {
 			return wireCanonicalityOutcome(prevDoc, error);
 		}
 		const plan = planIdentityMoves(prevDoc, admitted.batch);
-		const planned =
-			plan.batch === admitted.batch
-				? admitted
-				: restagePlannedBatch(admitted, plan.batch);
 		return this.gateThenPersist(prevDoc, plan, (prepared) =>
-			this.host.recordMutationStages(prepared, planned),
+			this.host.recordMutationStages(
+				prepared,
+				restagePlannedBatch(admitted, plan.batch, prepared.mutations),
+			),
 		);
 	}
 }
@@ -496,20 +496,24 @@ function planIdentityMoves(
 	};
 }
 
-/** The staged sequence of a planned batch: the original stages, with the
- *  appended hold change in the last one. */
+/** The original stages, with hold changes and opening-day clears in the last. */
 function restagePlannedBatch(
 	admitted: AdmittedMutationStages,
 	planned: AdmittedMutationBatch,
+	settled: AdmittedMutationBatch,
 ): AdmittedMutationStages {
-	const slices = plannedStageSlices(admitted.batch, admitted.slices, planned);
+	if (settled === admitted.batch) return admitted;
+	const slices = settledStageSlices(
+		plannedStageSlices(admitted.batch, admitted.slices, planned),
+		settled,
+	);
 	// Cloned before admission: admitted values carry internal markers a
 	// fresh admission refuses.
 	return admitMutationStages(
 		structuredClone(
 			slices.map((slice) => ({
 				stage: slice.stage,
-				mutations: planned.slice(slice.start, slice.end),
+				mutations: settled.slice(slice.start, slice.end),
 			})),
 		),
 	);

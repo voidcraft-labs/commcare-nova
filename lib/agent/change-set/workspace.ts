@@ -15,6 +15,7 @@ import { authoringToolSchema } from "@/lib/agent/authoring/toolSchema";
 import {
 	identityMoveReports,
 	plannedStageSlices,
+	settledStageSlices,
 } from "@/lib/agent/workspace/identityMoveResults";
 import type {
 	ConversionImpactFn,
@@ -33,6 +34,7 @@ import {
 	exportReadinessFindings,
 	type PreparedMutationCandidate,
 	prepareMutationCandidate,
+	settleLookupCaseWrites,
 } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
@@ -51,6 +53,7 @@ import {
 	type AdmittedMutationStageSlice,
 	admitMutationBatch,
 	admitMutationStages,
+	concatAdmittedMutationBatches,
 	encodeAdmittedMutationEnvelope,
 	MutationWireCanonicalityError,
 } from "@/lib/doc/mutationAdmission";
@@ -597,7 +600,7 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 				return {
 					ok: true,
 					newDoc: outcome.doc,
-					mutations: staged.mutations,
+					mutations: outcome.mutations,
 					identityMoves: outcome.identityMoves,
 				};
 			}
@@ -822,6 +825,7 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 		| {
 				kind: "prepared";
 				doc: BlueprintDoc;
+				mutations: AdmittedMutationBatch;
 				identityMoves: readonly IdentityMoveReport[];
 				persist: (result: MutationReplayResult) => Promise<StageRequestReceipt>;
 		  }
@@ -932,6 +936,18 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 			prepared.nextDoc,
 		);
 
+		// The whole pending batch decides which marks it needs. Its clear
+		// patches belong to this step, so reopening and saving replay exactly
+		// the same decision without borrowing a later Project snapshot.
+		prepared = settleLookupCaseWrites(prepared, lookupContext);
+		const mutations =
+			prepared.caseWriteClears === undefined
+				? args.mutations
+				: concatAdmittedMutationBatches(
+						args.mutations,
+						prepared.caseWriteClears,
+					);
+		const slices = settledStageSlices(args.slices, mutations);
 		const nextSnapshot = toPersistableDoc(prepared.nextDoc);
 		const nextSteps: ChangeSetStep[] = [
 			...this.steps,
@@ -939,9 +955,9 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 				ordinal: this.changeSet.nextOrdinal,
 				requestId: args.requestId,
 				toolName: args.toolName,
-				mutations: args.mutations,
-				mutationDigest: canonicalJsonDigest(args.mutations),
-				stages: args.slices.map((slice, index) => ({
+				mutations,
+				mutationDigest: canonicalJsonDigest(mutations),
+				stages: slices.map((slice, index) => ({
 					stageOrdinal: index,
 					stageName: slice.stage,
 					mutationStart: slice.start,
@@ -976,6 +992,7 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 		return {
 			kind: "prepared",
 			doc: prepared.nextDoc,
+			mutations,
 			identityMoves,
 			persist: async (replayResult) => {
 				const { replayed, receipt } = await stageChangeSetRequest({
@@ -990,8 +1007,8 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 					...(args.deadlineAt !== undefined && { deadlineAt: args.deadlineAt }),
 					outcome: {
 						kind: "stage",
-						mutations: args.mutations,
-						stageSlices: args.slices,
+						mutations,
+						stageSlices: slices,
 						exclusiveKind: exclusive,
 						diagnostics: summary,
 						replayResult,

@@ -435,13 +435,12 @@ by it, and the reducer settles every batch by it
 the write be admitted unmarked (its value, or the question it saves, now
 gives a day) drops the mark in the same batch, whichever editor made it, and
 undo puts it back with the edit. An edit that leaves the mark needed, its
-value's included, keeps it. The document never holds a mark the reading of
-its own publish would not, with one exception: a data table's column types
-are the Project's, not the document's, so the reducer keeps the mark of a
-write whose verdict rests on one (its value reads a table), while the
-reader, which holds the reading's tables, judges it exactly, as the gate
-does. A held value edited to read a day column of a table keeps its mark,
-and the reading of its publish holds that write unmarked.
+value's included, keeps it. When a data table's column type decides, the
+commit gate finishes the judgment against the Project's definitions
+(`doc/commitVerdicts.ts::settleLookupCaseWrites`). Changing the value from a
+text column to a date column removes the mark in that edit. A text column
+still needs the mark even when every row happens to spell a date. The
+reader uses the same rule with the table definitions of the reading.
 
 `date_opened` and `last_modified` retain datetime storage and server-search
 semantics. Native casedb exposes them as calendar-only DateData, so form and

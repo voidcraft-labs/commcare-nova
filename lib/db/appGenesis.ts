@@ -263,6 +263,15 @@ export async function writePreparedGenesisInTransaction(
 			},
 		);
 	}
+	// The first snapshot and its receipt already promise the exact app
+	// the reader or workspace prepared. Never persist that snapshot after
+	// validating a different one against the locked Project definitions.
+	if (verdict.prepared.caseWriteClears !== undefined) {
+		throw new GenesisGateRejectedError(
+			"The data tables changed how this form saves the case opening day. You can review the form and try again.",
+			{ check: "gate", findingCodes: [] },
+		);
+	}
 	const { realIds, builtinSlugs } = partitionAssetRefs([
 		...collectAssetRefs(verdict.nextDoc),
 	]);

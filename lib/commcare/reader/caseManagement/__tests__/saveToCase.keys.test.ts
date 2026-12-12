@@ -18,7 +18,10 @@ import {
 } from "@/lib/deployment/reading/__tests__/novaReading";
 import { readBackDifferences } from "@/lib/deployment/reading/readBack";
 import { planCaseOperationUpdate } from "@/lib/doc/caseOperationMutations";
-import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import {
+	mutationCommitVerdict,
+	mutationCommitVerdictWithPrevalidation,
+} from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { planKindConversion } from "@/lib/doc/kindConversionCascade";
 import {
@@ -26,6 +29,7 @@ import {
 	type LookupValidationContext,
 } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+import { registerMutationPrevalidation } from "@/lib/doc/mutationPrevalidation";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
 import {
@@ -42,6 +46,7 @@ import {
 	eq,
 	formField,
 	literal,
+	tableColumn,
 	tableLookup,
 	term,
 	today,
@@ -56,7 +61,8 @@ import type { ClaimRecord } from "../../accounting";
 import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
-import { readHqApp } from "./heldReading";
+import { readHqApp as readWithLookup } from "../../index";
+import { gateRefusal, readHqApp } from "./heldReading";
 
 const FORM = testUuid("block-keys-form");
 const NOTE = testUuid("block-keys-note");
@@ -719,7 +725,7 @@ describe("a held opening day after an edit", () => {
 		"10000000-0000-7000-8000-0000000000b2",
 	);
 	/** A Project whose table "visits" holds a text and a date column. */
-	const TABLES: LookupValidationContext = {
+	const TABLES = {
 		kind: "available",
 		projectId: "project",
 		projectRevision: parseLookupRevision("1"),
@@ -745,32 +751,109 @@ describe("a held opening day after an edit", () => {
 				],
 			},
 		],
-	};
+	} satisfies LookupValidationContext;
 	const readOf = (column: typeof TEXT_COLUMN) =>
-		tableLookup(TABLE, column, eq(formField(NAME), literal("visit")));
+		tableLookup(
+			TABLE,
+			column,
+			eq(tableColumn(TABLE, TEXT_COLUMN), formField(NAME)),
+		);
 
-	// The reducer holds no Project's tables: a value that reads a column it
-	// can't type keeps its mark, which the gate, typing the column as text,
-	// still needs.
-	it("keeps the mark when its value becomes a read of a table's text column", async () => {
+	it.each([
+		["date", DAY_COLUMN, false],
+		["text", TEXT_COLUMN, true],
+	] as const)(
+		"commits a %s column as its publish reads back, including undo and redo",
+		async (_kind, column, held) => {
+			const doc = await heldTime();
+			const batch = admitMutationBatch(
+				structuredClone(valueEdit(doc, readOf(column))),
+			);
+			const verdict = mutationCommitVerdict(doc, batch, TABLES);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			const [write] = openingDays(verdict.nextDoc);
+			expect(write?.value).toEqual(readOf(column));
+			expect(write?.reservedName).toBe(held ? true : undefined);
+			expect(verdict.results).toHaveLength(verdict.mutations.length);
+			registerMutationPrevalidation(doc, TABLES, batch);
+			const builder = mutationCommitVerdictWithPrevalidation(
+				doc,
+				batch,
+				TABLES,
+			);
+			if (!builder.ok) throw new Error(JSON.stringify(builder.findings));
+			expect(builder.mutations).toEqual(verdict.mutations);
+			expect(openingDays(builder.nextDoc)).toEqual([write]);
+
+			const lookup = { ...TABLES, rowsByTable: new Map([[TABLE, []]]) };
+			const served = servedExport(builder.nextDoc, { lookup });
+			const back = readWithLookup(
+				await readBackInput(builder.nextDoc, served, { lookup }),
+			);
+			expect(back.defects).toEqual([]);
+			if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+			expect(gateRefusal(back, TABLES)).toEqual([]);
+			expect(openingDays(back.draft.doc)).toEqual([write]);
+			expect(
+				readBackDifferences(builder.nextDoc, {
+					doc: back.draft.doc,
+					choices: null,
+				}),
+			).toEqual([]);
+
+			const store = createBlueprintDocStore();
+			store.getState().load(doc);
+			store.getState().startTracking();
+			store.getState().commitDoc(builder.nextDoc, builder.mutations);
+			store.getState().undo();
+			expect(openingDays(store.getState())).toEqual(openingDays(doc));
+			store.getState().redo();
+			expect(openingDays(store.getState())).toEqual([write]);
+		},
+	);
+
+	it("judges the completed edit and never grants a new exception", async () => {
 		const doc = await heldTime();
-		const verdict = mutationCommitVerdict(
+		const day = valueEdit(doc, readOf(DAY_COLUMN));
+		const text = valueEdit(doc, readOf(TEXT_COLUMN));
+		const together = mutationCommitVerdict(
 			doc,
-			admitMutationBatch(
-				JSON.parse(JSON.stringify(valueEdit(doc, readOf(TEXT_COLUMN)))),
-			),
+			structuredClone([...day, ...text]),
 			TABLES,
 		);
-		expect(verdict.ok ? [] : verdict.findings.map((one) => one.code)).toEqual(
-			[],
+		if (!together.ok) throw new Error(JSON.stringify(together.findings));
+		expect(openingDays(together.nextDoc)[0]?.reservedName).toBe(true);
+		const first = mutationCommitVerdict(doc, structuredClone(day), TABLES);
+		if (!first.ok) throw new Error(JSON.stringify(first.findings));
+		const next = mutationCommitVerdict(
+			first.nextDoc,
+			structuredClone(text),
+			TABLES,
 		);
-		if (!verdict.ok) return;
-		expect(openingDays(verdict.nextDoc)).toEqual([
-			expect.objectContaining({
-				value: readOf(TEXT_COLUMN),
-				reservedName: true,
-			}),
-		]);
+		expect(next.ok).toBe(false);
+		const missing = mutationCommitVerdict(doc, structuredClone(day), {
+			...TABLES,
+			definitions: [],
+		});
+		expect(missing.ok).toBe(false);
+		expect(openingDays(missing.nextDoc)[0]?.reservedName).toBe(true);
+	});
+
+	it("leaves an older redundant mark alone on an unrelated edit", async () => {
+		const doc = await heldTime();
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		// Replay the old, untyped commands as the permanent log does.
+		store
+			.getState()
+			.applyMany(structuredClone(valueEdit(doc, readOf(DAY_COLUMN))));
+		const prior = store.getState();
+		expect(openingDays(prior)[0]?.reservedName).toBe(true);
+		const rename = [{ kind: "setAppName", name: "Renamed visits" }];
+		const verdict = mutationCommitVerdict(prior, rename, TABLES);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		expect(verdict.mutations).toEqual(rename);
+		expect(openingDays(verdict.nextDoc)).toEqual(openingDays(prior));
 	});
 
 	// The reader holds the reading's tables, so it judges the column's type

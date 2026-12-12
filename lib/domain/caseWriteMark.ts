@@ -141,8 +141,9 @@ export function openingDayWriteNeedsMark(
 		);
 		if (typeContext === undefined) return 0;
 		const outcome = checkExpression(write.value, typeContext);
+		// An incomplete snapshot is no evidence that the value gives a day.
+		// The structural gate reports the missing table or column itself.
 		if (
-			lookupTables === undefined &&
 			outcome.errors.some(({ code }) => STRUCTURAL_LOOKUP_CHECK_CODES.has(code))
 		)
 			return undefined;
@@ -194,15 +195,15 @@ export interface CaseWriteMarkFlip {
  * `mayMark` says a change's writes may take one (the reading of a Save to
  * Case block, never an editor), a write that needs it gains it. The reader
  * gives the reading's data table types (`lookupTables`), so its verdict is
- * exact; the reducer holds no Project's tables, so a write whose verdict
- * rests on a column type keeps the mark it has, which is never one the
- * commit gate needs and finds gone.
+ * exact. The reducer leaves a mark it cannot judge in place and tells
+ * preparation which forms to finish with the commit's Project types.
  */
 export function caseWriteMarkFlips(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	mayMark: (operation: CaseOperation) => boolean,
 	lookupTables?: LookupTypeIndex,
+	onUntyped?: (formUuid: Uuid) => void,
 ): readonly CaseWriteMarkFlip[] {
 	let facts: ExpressionFacts | undefined;
 	const documentFacts = () => {
@@ -228,6 +229,7 @@ export function caseWriteMarkFlips(
 				documentFacts,
 				lookupTables,
 			);
+			if (held === undefined) onUntyped?.(formUuid);
 			return held === undefined || held === marked
 				? []
 				: [{ operation: operation.uuid, key: caseWriteKeyOf(write), held }];

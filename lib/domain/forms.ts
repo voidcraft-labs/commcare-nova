@@ -676,7 +676,7 @@ export const caseOperationWriteSchema = z.strictObject({
 	 * holds as the block saves it. Only the reading sets it, and no editor
 	 * states it; a write keeps it only while it needs it (`caseWriteMark.ts::
 	 * caseWriteMarkFlips`, which the reader settles a reading by and the
-	 * reducer settles every batch by).
+	 * reducer and commit gate settle every batch by).
 	 */
 	reservedName: z.literal(true).optional(),
 });

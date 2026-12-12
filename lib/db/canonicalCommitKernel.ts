@@ -1184,6 +1184,15 @@ export async function commitCanonicalBatch(
 				},
 			);
 		}
+		// The editor records a typed opening-day clear in the commands it
+		// sends. If only the fresh base or locked table types require one,
+		// neither rewrite the batch's retry identity nor store a document
+		// peers cannot reach by replaying it.
+		if (verdict.prepared.caseWriteClears !== undefined) {
+			throw new BlueprintCommitRejectedError(
+				"We need to check the case opening day against the latest data tables. You can reload the app and try the edit again.",
+			);
+		}
 		const seq = nextPersistedSequence(
 			fresh.mutation_seq,
 			`apps.mutation_seq for app ${appId}`,

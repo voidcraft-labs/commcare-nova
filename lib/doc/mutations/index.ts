@@ -302,13 +302,14 @@ function dropUncheckedGuardTypeExpressions(
  * with the edit, and the document never holds a mark the reading of its own
  * publish would not. The settle adds no mark. Judged on the batch's end
  * state, so a batch that takes the need away and puts it back keeps the
- * mark. The reducer holds no Project's data tables, so a write whose verdict
- * rests on a column's type keeps the mark it has: the gate, which types the
- * column, never finds a mark it needs gone.
+ * mark. Where a Project column's type decides, leave the mark in place
+ * and name the form for the commit gate. A saved batch carries the gate's
+ * clear as an ordinary write patch, so replay needs no Project snapshot.
  */
 function dropUnneededCaseWriteMarks(
 	draft: Draft<BlueprintDoc>,
 	muts: readonly Mutation[],
+	onUntyped?: (formUuid: Uuid) => void,
 ): void {
 	// Only a form that held a mark before the batch, or one the batch edits
 	// or an undone rename gives a mark back to (where a mark can arrive), can
@@ -334,7 +335,13 @@ function dropUnneededCaseWriteMarks(
 	const doc = (isDraft(draft) ? draftState(draft) : draft) as BlueprintDoc;
 	for (const formUuid of candidates) {
 		if (ownRecordValue(doc.forms, formUuid) === undefined) continue;
-		const flips = caseWriteMarkFlips(doc, formUuid, () => false);
+		const flips = caseWriteMarkFlips(
+			doc,
+			formUuid,
+			() => false,
+			undefined,
+			onUntyped,
+		);
 		if (flips.length > 0)
 			applyCaseWriteMarkFlips(
 				ownRecordValue(draft.forms, formUuid)?.caseOperations,
@@ -400,6 +407,7 @@ function rebaseCaseChangeGroupAnchor(
 export function applyMutations(
 	draft: Draft<BlueprintDoc>,
 	muts: readonly Mutation[],
+	onUntypedCaseWrite?: (formUuid: Uuid) => void,
 ): MutationResult[] {
 	const fieldTopologyChanged = muts.some((mutation) => {
 		switch (mutation.kind) {
@@ -596,7 +604,7 @@ export function applyMutations(
 	if (fieldTopologyChanged) {
 		rebuildFieldParent(draft as unknown as BlueprintDoc);
 	}
-	dropUnneededCaseWriteMarks(draft, muts);
+	dropUnneededCaseWriteMarks(draft, muts, onUntypedCaseWrite);
 	devAssertReferenceIndexParity(draft as unknown as BlueprintDoc);
 	return results;
 }

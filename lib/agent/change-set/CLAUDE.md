@@ -69,6 +69,10 @@ appending a stage. An identity removed by an earlier private edit stays reserved
 until that batch commits; a replacement needs a new identity. Staging, reopening, and
 checkpoint commits reduce the same combined batch, including translation cleanup.
 This matches both first-save and later-checkpoint admission.
+When the Project's column types let an opening day lose the exception it
+needed in the form brought in from CommCare HQ, the step records the write
+patch in its last stage. Its receipt, the reopened workspace and the saved
+app all replay that patch. A later table snapshot cannot rewrite the step.
 `applyBatch` and `applyStages` run `withIdentityMoves` before the verdict
 (`stagedIdentityMoves.ts`) and report the moves; the change set persists them
 in the stage receipt, so a recovered request answers with them. A step whose

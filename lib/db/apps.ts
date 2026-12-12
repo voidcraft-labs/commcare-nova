@@ -688,6 +688,11 @@ async function commitPreparedSyntheticBatch(
 			},
 		);
 	}
+	if (verdict.prepared.caseWriteClears !== undefined) {
+		throw new BlueprintCommitRejectedError(
+			"The requested repair keeps an opening day mark that the Project's data tables make unnecessary.",
+		);
+	}
 	const persistable = toPersistableDoc(verdict.nextDoc);
 	const seq = nextPersistedSequence(
 		fresh.mutation_seq,
