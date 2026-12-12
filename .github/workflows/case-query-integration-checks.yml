@@ -1,0 +1,31 @@
+name: Targeted case-query-integration-checks tests
+on:
+  push:
+    branches: [step7/case-query-integration-checks]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - name: Trace a multi-select reading
+        run: |
+          spec=lib/commcare/reader/menus/__tests__/unreadSettings.test.ts
+          sed -i '170s/codesOf(reading)/reading.findings/' "$spec"
+          npm test -- --maxWorkers=1 "$spec" -t 'drops a child case'
+
