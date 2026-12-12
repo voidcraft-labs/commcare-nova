@@ -5095,6 +5095,16 @@ describe("engine → builder → executor acceptance", () => {
 					property: "label",
 					value: concat(term(literal("ID-")), leaf("total")),
 				},
+				{
+					property: "total_match",
+					condition: eq(leaf("total"), literal("3000000000")),
+					value: term(literal("yes")),
+				},
+				{
+					property: "chosen_match",
+					condition: eq(leaf("chosen", readCase), literal("03000000000")),
+					value: term(literal("yes")),
+				},
 			];
 			const doc = buildDoc({
 				caseTypes: [
@@ -5111,6 +5121,7 @@ describe("engine → builder → executor acceptance", () => {
 								label: "Invalid count",
 								data_type: "int",
 							},
+							{ name: "ratio", label: "Ratio", data_type: "decimal" },
 						],
 					},
 				],
@@ -5164,6 +5175,10 @@ describe("engine → builder → executor acceptance", () => {
 						...reads,
 						{ property: "external_id", value: leaf("total") },
 						{ property: "invalid_count", value: count(leaf("invalid")) },
+						{
+							property: "ratio",
+							value: arith("div", leaf("total"), term(literal(1_000_000_000))),
+						},
 					],
 				},
 			];
@@ -5207,6 +5222,10 @@ describe("engine → builder → executor acceptance", () => {
 				seen_copy: "3.0E9",
 				chosen: "3000000000",
 				seen_chosen: seenChosen,
+				total_match: "yes",
+				// Only a numeric comparison ignores the extra leading zero.
+				...(answer === "yes" && { chosen_match: "yes" }),
+				ratio: 3,
 				label: "ID-3.0E9",
 				seen_total: "3.0E9",
 				original: "3000000000",

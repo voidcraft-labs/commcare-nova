@@ -342,8 +342,11 @@ raw column has no such conversion.
 When another operation reads a generated numeric update, Core reads the
 wrapped value as a Double. Its XPath spelling can differ from the text
 submitted for that update. For example, an untyped leaf can submit
-`3000000000` and a later `string()` can return `3.0E9`. An empty leaf
-still counts as one node, and an omitted update as none.
+`3000000000` and a later `string()` can return `3.0E9`. A bare copy keeps
+the digits. Keep a generated number distinct from Text even when both
+submit the same digits. A conditional returns the selected value, so a
+later comparison or calculation still uses its type. An empty leaf counts
+as one node, and an omitted update as none.
 
 For a several-case form's own arm, the envelope independently drops blank
 shared answers before touching any row (`blankSavesNothing`): normalized blank `case_name` and
