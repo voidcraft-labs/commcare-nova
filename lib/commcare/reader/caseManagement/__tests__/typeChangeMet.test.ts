@@ -62,6 +62,7 @@ import {
 	formField,
 	ifExpr,
 	literal,
+	prop,
 	term,
 	today,
 } from "@/lib/domain/expression";
@@ -1054,8 +1055,9 @@ describe("a change of a case that may hold several types, beyond the met types",
 		ifExpr(eq(answer, literal("x")), formatDate(today(), "%Y-%m-%d"), other);
 
 	function nestedWrite(
-		inner: Expression,
+		inner: Expression | undefined,
 		type: CasePropertyDataType | "date_opened",
+		source: "calculate" | "default_value" = "calculate",
 	) {
 		const uuid = testUuid("inner-result");
 		const doc = separateWrite(isoOr(term(formField(uuid))), type);
@@ -1064,10 +1066,36 @@ describe("a change of a case that may hold several types, beyond the met types",
 				kind: "hidden",
 				uuid,
 				id: "inner_result",
-				calculate: inner,
+				...(inner === undefined ? {} : { [source]: inner }),
 			});
 		});
 	}
+
+	function dayOrUntypedAnswer(type: "date" | "date_opened") {
+		const previous = term(prop("patient", "previous"));
+		return produce(nestedWrite(previous, type, "default_value"), (draft) => {
+			const patient = draft.caseTypes?.find(({ name }) => name === "patient");
+			if (!patient) throw new Error("Expected the patient case type.");
+			patient.properties.push({
+				name: "previous",
+				label: proseText("Previous"),
+			});
+		});
+	}
+
+	it("checks untyped case text beside a formatted day", () => {
+		expect(
+			runValidation(dayOrUntypedAnswer("date"), LOOKUP_CONTEXT_UNAVAILABLE),
+		).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				details: expect.objectContaining({ operationUuid: fresh.uuid }),
+				message: expect.stringContaining(
+					"'text', which cannot be stored as 'date'",
+				),
+			}),
+		);
+	});
 
 	it.each(["date", "datetime", "time", "geopoint", "multi_select"] as const)(
 		"checks a yes or no result and a copied result against %s",
@@ -1076,6 +1104,8 @@ describe("a change of a case that may hold several types, beyond the met types",
 				separateWrite(yesNo, type),
 				separateWrite(isoOr(yesNo), type),
 				nestedWrite(mixed, type),
+				nestedWrite(mixed, type, "default_value"),
+				nestedWrite(yesNo, type, "default_value"),
 			])
 				expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
 					expect.objectContaining({
@@ -1120,6 +1150,15 @@ describe("a change of a case that may hold several types, beyond the met types",
 		["yes or no", () => separateWrite(yesNo, "date_opened")],
 		["ISO day or yes or no", () => separateWrite(isoOr(yesNo), "date_opened")],
 		["ISO day or copied answer", () => nestedWrite(mixed, "date_opened")],
+		["ISO day or untyped case text", () => dayOrUntypedAnswer("date_opened")],
+		[
+			"ISO day or copied starting answer",
+			() => nestedWrite(mixed, "date_opened", "default_value"),
+		],
+		[
+			"ISO day or yes or no starting answer",
+			() => nestedWrite(yesNo, "date_opened", "default_value"),
+		],
 	] as const)("keeps the opening day mark for %s", (_, build) => {
 		const opening = build();
 		expect(caseWriteMarkFlips(opening, FORM, () => true)).toEqual([
@@ -1151,6 +1190,8 @@ describe("a change of a case that may hold several types, beyond the met types",
 		for (const unmarked of [
 			separateWrite(day, "date_opened"),
 			nestedWrite(day, "date_opened"),
+			nestedWrite(day, "date_opened", "default_value"),
+			nestedWrite(undefined, "date_opened"),
 		]) {
 			expect(caseWriteMarkFlips(unmarked, FORM, () => true)).toEqual([]);
 			expect(runValidation(unmarked, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
@@ -1164,6 +1205,27 @@ describe("a change of a case that may hold several types, beyond the met types",
 			});
 		});
 		expect(runValidation(dates, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	});
+
+	it("joins a second mixed answer with an inferred date", () => {
+		const built = produce(separateWrite(mixed, "date"), (draft) => {
+			const visit = draft.caseTypes?.find(({ name }) => name === "visit");
+			const result = visit?.properties.find(({ name }) => name === "result");
+			if (!result) throw new Error("Expected a result property.");
+			delete result.data_type;
+			draft.forms[FORM].caseOperations?.push({
+				...fresh,
+				uuid: LATER,
+				id: "observed",
+				writes: [{ property: "result", value: today() }],
+			});
+		});
+		expect(
+			effectiveCaseTypes(built)
+				.find(({ name }) => name === "visit")
+				?.properties.find(({ name }) => name === "result")?.data_type,
+		).toBe("text");
+		expect(runValidation(built, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 	});
 
 	it("still refuses an ordinary text writer beside the declared number", () => {

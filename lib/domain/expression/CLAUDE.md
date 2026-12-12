@@ -183,13 +183,18 @@ type. Each property that casts a saved answer or holds several choices
 checks the individual results in `ExpressionFacts.submittedOutputs`, including
 the ISO day format and blanks. A calculated yes or no still acts as a
 condition in the form. Core submits its value as `1` or `0`, which a
-number or text can hold. A direct copy of another calculation
-carries its individual results. Each different result travels over a copy
-once, even when several branches use it or the calculations form a cycle.
+number or text can hold. Direct copies carry the results of calculations
+and starting answers through the receiving answer's cast. Each different
+result travels over a copy once, even when several branches use it or
+the calculations form a cycle. A field with no source stays blank. A
+nonblank result of unknown type cannot certify text as an ISO day.
+Writer agreement uses those same results. A date question and a yes
+or no answer, for example, share a text property where its declaration
+leaves the type open. A declared date still requires a day.
 Text and a single choice check the whole answer. A later whole number
 assignment can accept integers even when the first destination stores
-decimals. A Basic follow-up can save the day of
-one typed clock to several day properties. The opening day of a case uses
+decimals. A Basic follow-up can save the day of one typed clock to
+several day properties. The opening day of a case uses
 the same branch check when deciding whether a write from HQ needs its mark.
 
 Form positions keep Core's coercions. An equality prints as the bare

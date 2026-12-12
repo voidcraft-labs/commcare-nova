@@ -313,14 +313,17 @@ def test_numeric_text_and_hidden_case_dates_survive_republishing(hq, core_runner
                     assert row.get("reservedName", False) == (name != "date_opened" or kind != "date"), row
 
 
-def _clock(name):
+def _clock(name, **calculations):
     def add_clock(root, _form):
         [model] = root.xpath("//*[local-name()='model']")
         [data] = model.xpath("./*[local-name()='instance'][1]/*")
-        etree.SubElement(data, f"{{{etree.QName(data).namespace}}}{name}")
-        etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
-            "nodeset": f"/data/{name}", "type": "xsd:dateTime", "calculate": "now()",
-        })
+        for field, expression in {name: "now()", **calculations}.items():
+            etree.SubElement(data, f"{{{etree.QName(data).namespace}}}{field}")
+            bind = etree.SubElement(model, f"{{{etree.QName(model).namespace}}}bind", {
+                "nodeset": f"/data/{field}", "calculate": expression,
+            })
+            if field == name:
+                bind.set("type", "xsd:dateTime")
 
     return add_clock
 
@@ -426,23 +429,26 @@ def _followups(unit, core_runner, built, directory, forms, database, **answers):
         yield run
 
 
-def _saved_value(unit, core_runner, run, database, key, expected, case_id=HOUSEHOLD):
-    """The submitted value must agree with local storage, HQ processing and a fresh sync."""
+def _saved_values(unit, core_runner, run, database, expected, case_id=HOUSEHOLD):
+    """Each submitted value must agree with local storage, HQ processing and a fresh sync."""
     submission, tokens = unmarked_submission(run)
     payload = etree.fromstring(submission)
-    [block] = [case for case in payload.iter(f"{CASE}case") if case.find(f"{CASE}update/{CASE}{key}") is not None]
-    assert block.get("case_id") == case_id
-    assert block.findtext(f"{CASE}update/{CASE}{key}") == expected
     local = form_step(run)["caseDb"]
     [device] = etree.fromstring(local.encode()).findall(f"case[@case_id='{case_id}']")
-    value = device.findtext(key)
-    assert tokens.get(value, value) == expected
+    for key, value in expected.items():
+        [block] = [case for case in payload.iter(f"{CASE}case") if case.find(f"{CASE}update/{CASE}{key}") is not None]
+        assert block.get("case_id") == case_id
+        [leaf] = block.findall(f"{CASE}update/{CASE}{key}")
+        assert leaf.text == value
+        stored = device.findtext(key)
+        assert tokens.get(stored, stored) == value
     applied = operations.process_case_blocks(unit, submission, cases=casedata.hq_cases(database, unit.domain))
     assert applied.refusal is None, applied.refusal
     assert set(applied.touched) == {case_id}
     server = applied.touched[case_id].case
     sent, restored, evidence = _fresh_restore(unit, core_runner, server, case_id)
-    assert sent.findtext(f"{CASE}update/{CASE}{key}") == restored.findtext(key) == expected
+    for key, value in expected.items():
+        assert sent.findtext(f"{CASE}update/{CASE}{key}") == restored.findtext(key) == value
     evidence.update({"submission": submission.decode(), "device": local, "opened": server.opened_on,
                      "properties": server.case_json})
     return payload, server, restored, evidence
@@ -520,7 +526,9 @@ def test_shared_visit_saves_a_day_beside_a_household_timestamp(hq, core_runner, 
             ):
                 [run] = [one for one in runs if command in commands(one)]
                 assert run["end"] == "submitted" and form_step(run)["xmlns"] == form.xmlns, run
-                payload, server, _, row = _saved_value(unit, core_runner, run, database, "seen_on", expected, case.case_id)
+                payload, server, _, row = _saved_values(
+                    unit, core_runner, run, database, {"seen_on": expected}, case.case_id,
+                )
                 assert datetime.fromisoformat(payload.findtext(f"{{*}}{question}")) == datetime.fromisoformat(moment)
                 assert server.type == case.case_type and server.case_json == {"seen_on": expected}
                 evidence.append({"command": command, "script": run["script"], **row})
@@ -574,7 +582,7 @@ def test_calculated_and_formatted_opening_days_stay_unmarked(hq, core_runner, ed
             [calculated, formatted] = _followups(unit, core_runner, built, tmp_path / stage, forms, SEED)
             evidence = []
             for run in (calculated, formatted):
-                _, server, _, row = _saved_value(unit, core_runner, run, SEED, "date_opened", DAY)
+                _, server, _, row = _saved_values(unit, core_runner, run, SEED, {"date_opened": DAY})
                 assert server.opened_on == datetime.fromisoformat(f"{DAY}T00:00:00Z")
                 assert server.case_json == {}
                 evidence.append(row)
@@ -588,7 +596,7 @@ def test_calculated_and_formatted_opening_days_stay_unmarked(hq, core_runner, ed
 
 
 def test_preloaded_hidden_clock_and_datetime_question_each_save_their_day(hq, core_runner, editor_driver, tmp_path):
-    """Core applies the opening value before recalculating now(). The other form saves the worker's day."""
+    """Core recalculates the preloaded clock. Beside its day, dates share properties with a Boolean and its copy."""
     from corehq.apps.app_manager.models import PreloadAction
 
     def load_previous(app):
@@ -600,19 +608,29 @@ def test_preloaded_hidden_clock_and_datetime_question_each_save_their_day(hq, co
     with hq_check(Configuration()) as (unit, record):
         author = Authoring(unit, {}, "loaded-clock-days", editor_driver, unit.operation)
         app_id = _households(
-            author, _source(("note", "Visit note", "string")), _source(("entered", "Visit time", "dateTime")),
+            author,
+            _source(("note", "Visit note", "string"), ("flag", "Was the visit confirmed?", "string")),
+            _source(("entered", "Visit time", "dateTime"), ("planned", "Planned day", "date"),
+                    ("completed", "Actual day", "date")),
         )
-        ops.set_form_source(author, app_id, 0, 1, _clock("seen"), what="hidden visit clock")
-        for index, question in ((1, "seen"), (2, "entered")):
-            _pages.save_case_actions(author, app_id, 0, index, updates={"seen_on": f"/data/{question}"})
+        ops.set_form_source(
+            author, app_id, 0, 1, _clock("seen", confirmed="/data/flag = 'yes'", copied="/data/confirmed"),
+            what="hidden visit clock and confirmation",
+        )
+        # Each mixed destination needs its own evidence from the Hidden Value that writes it.
+        mappings = [
+            {"seen_on": "/data/seen", "visit_plan": "/data/confirmed", "visit_result": "/data/copied"},
+            {"seen_on": "/data/entered", "visit_plan": "/data/planned", "visit_result": "/data/completed"},
+        ]
+        for index, updates in enumerate(mappings, start=1):
+            _pages.save_case_actions(author, app_id, 0, index, updates=updates)
         _pages.change_app_model(author, app_id, "prior-moment-preload", load_previous)
 
         def observe(stage):
             forms = operations.held_app(unit, app_id).get_module(0).forms
             assert forms[1].actions.case_preload.preload["/data/seen"] == "prior_moment"
-            assert [form.actions.update_case.update["seen_on"].question_path for form in forms[1:]] == [
-                "/data/seen", "/data/entered",
-            ]
+            assert [{key: update.question_path for key, update in form.actions.update_case.update.items()}
+                    for form in forms[1:]] == mappings
             built = compare.build(unit, app_id, record)
             assert not built.errors, built.errors
             xml = etree.fromstring(built.files["modules-0/forms-1.xml"])
@@ -620,15 +638,31 @@ def test_preloaded_hidden_clock_and_datetime_question_each_save_their_day(hq, co
             assert opening.get("event") == "xforms-ready"
             [bind] = xml.xpath("//*[local-name()='bind' and @nodeset='/data/seen']")
             assert bind.get("type") == "xsd:dateTime" and bind.get("calculate") == "now()"
-            runs = _followups(unit, core_runner, built, tmp_path / stage, forms, database, entered=entered)
             evidence = []
-            for run, (field, instant) in zip(runs, (("seen", CLOCK), ("entered", entered)), strict=True):
-                day = instant.split("T", 1)[0]
-                payload, server, restored, row = _saved_value(unit, core_runner, run, database, "seen_on", day)
-                assert datetime.fromisoformat(payload.findtext(f"{{*}}{field}")) == datetime.fromisoformat(instant)
-                assert server.case_json == {"prior_moment": prior, "seen_on": day}
-                assert restored.findtext("prior_moment") == prior
-                evidence.append(row)
+            for flag, digit, planned, completed in (
+                ("yes", "1", "2024-02-29", "2024-03-01"),
+                ("no", "0", "2023-12-31", "2024-01-01"),
+            ):
+                hidden, dated = _followups(
+                    unit, core_runner, built, tmp_path / stage / flag, forms, database,
+                    entered=entered, flag=flag, planned=planned, completed=completed,
+                )
+                for run, field, instant, plan, result in (
+                    (hidden, "seen", CLOCK, digit, digit),
+                    (dated, "entered", entered, planned, completed),
+                ):
+                    expected = {"seen_on": instant[:10], "visit_plan": plan, "visit_result": result}
+                    payload, server, restored, row = _saved_values(unit, core_runner, run, database, expected)
+                    assert datetime.fromisoformat(payload.findtext(f"{{*}}{field}")) == datetime.fromisoformat(instant)
+                    if field == "seen":
+                        assert payload.findtext("{*}flag") == flag
+                        assert payload.findtext("{*}confirmed") == payload.findtext("{*}copied") == digit
+                    else:
+                        assert payload.findtext("{*}planned") == planned
+                        assert payload.findtext("{*}completed") == completed
+                    assert server.case_json == {"prior_moment": prior, **expected}
+                    assert restored.findtext("prior_moment") == prior
+                    evidence.append(row)
             write_evidence(f"loaded-clock-days-{stage}-worker", evidence)
 
         for doc in _round_trip(author, app_id, "note", observe, case_management=True):
@@ -636,3 +670,14 @@ def test_preloaded_hidden_clock_and_datetime_question_each_save_their_day(hq, co
             assert clock["kind"] == "hidden" and clock["answerType"] == "datetime"
             [opening] = [row for form in doc["forms"].values() for row in form.get("openingAssignments", [])]
             assert opening["field"] == clock["uuid"] and opening["property"] == "prior_moment"
+            [household] = [case for case in doc["caseTypes"] if case["name"] == "household"]
+            types = {prop["name"]: prop.get("data_type", "text") for prop in household["properties"]}
+            assert types["seen_on"] == "date"
+            assert types["visit_plan"] == types["visit_result"] == "text"
+            fields = {field["id"]: field for field in doc["fields"].values()}
+            assert fields["planned"]["kind"] == fields["completed"]["kind"] == "date"
+            assert fields["confirmed"]["kind"] == fields["copied"]["kind"] == "hidden"
+            assert fields["confirmed"]["calculate"]["kind"] == "eq"
+            assert fields["copied"]["calculate"] == {
+                "kind": "term", "term": {"kind": "field", "uuid": fields["confirmed"]["uuid"]},
+            }
