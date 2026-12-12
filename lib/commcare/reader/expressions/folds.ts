@@ -384,7 +384,7 @@ export function siblingCaseRow(
 }
 
 /** Whether a node reads a session datum, `instance('commcaresession')/session/data/<id>`. */
-function sessionDatumRead(node: FormSyntax): boolean {
+export function sessionDatumRead(node: FormSyntax): boolean {
 	const path = flat(node);
 	return (
 		instanceId(path) === "commcaresession" &&
@@ -1037,6 +1037,22 @@ const formRead: Fold = {
 	},
 };
 
+/** The unfiltered `index/<identifier>` projection from a case row. */
+export function projectedIndex(rest: readonly PathStep[]): string | undefined {
+	const [index, identifier, ...more] = rest;
+	if (
+		more.length > 0 ||
+		index?.name !== "index" ||
+		index.attribute ||
+		index.where.length > 0 ||
+		identifier === undefined ||
+		identifier.attribute ||
+		identifier.where.length > 0
+	)
+		return undefined;
+	return identifier.name;
+}
+
 /** The indices an own-case walk keyed at `key` follows, from the own case
  *  up: none where the key reads a session datum, one more for each
  *  `…/index/<identifier>` hop around it. A `form-case` read walks the indices
@@ -1048,19 +1064,10 @@ export function ownCaseWalk(
 	if (sessionDatumRead(key)) return [];
 	const hop = casedbRow(key);
 	if (hop === undefined || hop.row.where.length !== 1) return undefined;
-	const [index, identifier, ...more] = hop.rest;
-	if (
-		more.length > 0 ||
-		index?.name !== "index" ||
-		index.attribute ||
-		index.where.length > 0 ||
-		identifier === undefined ||
-		identifier.attribute ||
-		identifier.where.length > 0
-	)
-		return undefined;
+	const identifier = projectedIndex(hop.rest);
+	if (identifier === undefined) return undefined;
 	const inner = ownCaseWalk(caseIdKey(hop.row.where[0]));
-	return inner === undefined ? undefined : [...inner, identifier.name];
+	return inner === undefined ? undefined : [...inner, identifier];
 }
 
 /** Another menu's choice or a separate create has its own identity even
@@ -1087,7 +1094,7 @@ function choseElsewhere(
 
 /** The session value an own-case walk starts from: the key's innermost
  *  `instance('commcaresession')/session/data/<id>`. */
-export function walkDatum(key: FormSyntax | undefined): FormSyntax | undefined {
+function walkDatum(key: FormSyntax | undefined): FormSyntax | undefined {
 	if (key === undefined) return undefined;
 	if (sessionDatumRead(key)) return key;
 	const hop = casedbRow(key);

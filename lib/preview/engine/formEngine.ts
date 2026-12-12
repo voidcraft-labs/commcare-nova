@@ -160,7 +160,15 @@ import {
 	androidDatetimePickerValue,
 } from "../workerCalendar";
 import { toBoolean, xpathToString } from "../xpath/coerce";
-import { evaluate, evaluateRuntime } from "../xpath/evaluator";
+import {
+	type CaseBlank,
+	type CaseBlanks,
+	cacheBlank,
+	casePropertyBlanks,
+	evaluate,
+	evaluateRuntime,
+	setCasePropertyBlanks,
+} from "../xpath/evaluator";
 import { invokeGeneratedJavaRosaFunction } from "../xpath/generatedJavaRosaFunctions";
 import {
 	initializationContextNode,
@@ -665,6 +673,7 @@ export interface FormEngineEntryCheckpoint {
 export interface FormEngineWorkerWorld {
 	readonly key: string;
 	initialized: boolean;
+	caseBlanks?: CaseBlanks;
 	/** The form text the worker world holds, sent again when it changes. */
 	formText?: XPathFormText;
 	deviceTemplate?: NonNullable<
@@ -1310,6 +1319,10 @@ export class FormEngine {
 							)?.path ?? this.initializationContext.parentPath,
 					};
 		const sendSecondary = world === undefined || initializeWorld;
+		const caseRoot = this.secondaryInstances.get("casedb")?.root();
+		const caseBlanks = caseRoot && casePropertyBlanks(caseRoot);
+		const sendCaseBlanks = sendSecondary || world?.caseBlanks !== caseBlanks;
+		if (world) world.caseBlanks = caseBlanks;
 		if (sendSecondary)
 			this.secondaryWorkerSnapshots ??= [
 				...this.secondaryInstances.values(),
@@ -1323,6 +1336,7 @@ export class FormEngine {
 				? {}
 				: { main: snapshotXPathWorkerInstance(context.mainInstance) }),
 			...(sendSecondary && { secondary: this.secondaryWorkerSnapshots }),
+			...(sendCaseBlanks && caseBlanks && { caseBlanks }),
 			...(changedValues.length === 0 ? {} : { pathValues: changedValues }),
 			...(changedRelevance.length === 0
 				? {}
@@ -1343,6 +1357,20 @@ export class FormEngine {
 			relevance: new Map(),
 			repeatCounts: new Map(),
 		};
+	}
+
+	/** Keep a case tree through changes to the main form's topology and
+	 * worker revisions. Formplayer reloads that tree on its next request.
+	 * Android retains it as long as this form stays open. */
+	recordCaseBlanks(reads?: readonly CaseBlank[]): void {
+		if (!reads) return;
+		const root = this.secondaryInstances.get("casedb")?.root();
+		if (root) for (const [row, name] of reads) cacheBlank(root, row, name);
+	}
+
+	private resetCaseBlanks(): void {
+		const root = this.secondaryInstances.get("casedb")?.root();
+		if (root) setCasePropertyBlanks(root, new Map());
 	}
 
 	/** Ready values belong to this entry even when its document is reprojected. */
@@ -1501,6 +1529,7 @@ export class FormEngine {
 	 * pinned blueprint and identity. Controller-owned context rebuilds explicitly
 	 * heal untouched defaults afterward; this is never a client submission input. */
 	restoreEntryCheckpoint(checkpoint: FormEngineEntryCheckpoint): void {
+		this.resetCaseBlanks();
 		this.startedAt = checkpoint.startedAt ?? this.startedAt;
 		if (checkpoint.locationFix !== undefined)
 			this.locationFix = checkpoint.locationFix;
@@ -2138,6 +2167,7 @@ export class FormEngine {
 	 */
 	private beginRequest(): void {
 		if (this.rules.recalculation !== "every-request") return;
+		this.resetCaseBlanks();
 		this.evaluateWork(this.dag.getAllWork(this.repeatCounts));
 	}
 
@@ -2145,6 +2175,7 @@ export class FormEngine {
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<void> {
 		if (this.rules.recalculation !== "every-request") return;
+		this.resetCaseBlanks();
 		await this.evaluateWorkAsync(
 			this.dag.getAllWork(this.repeatCounts),
 			evaluateAsync,
@@ -2206,8 +2237,7 @@ export class FormEngine {
 	 * on Web Apps every triggerable runs once more; on Android nothing does.
 	 */
 	prepareSubmit(): void {
-		if (this.rules.recalculation !== "every-request") return;
-		this.evaluateWork(this.dag.getAllWork(this.repeatCounts));
+		this.beginRequest();
 	}
 
 	/** Worker-backed `prepareSubmit`. */
@@ -2215,6 +2245,7 @@ export class FormEngine {
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<void> {
 		if (this.rules.recalculation !== "every-request") return;
+		this.resetCaseBlanks();
 		const work = this.dag.getAllWork(this.repeatCounts);
 		await this.evaluatePathsIntoAsync(
 			work.values,

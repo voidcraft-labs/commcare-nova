@@ -458,9 +458,9 @@ as printed references.
 
 Each controller revision owns one worker evaluation world. Its first request
 copies the main structure plus the engine-lifetime secondary snapshots; later
-expressions reuse that world and carry only changed main-instance scalar
+expressions reuse that world and carry changed main-instance scalar
 values and their expression-local context. No request carries hashtag values,
-because no printed source holds a hashtag (worker protocol 8). A topology change reinitializes the
+because no printed source holds a hashtag. A topology change reinitializes the
 world. Repeat cardinality participates explicitly in that topology signature;
 a zero-row bound repeat retains one dormant template subtree whose value keys
 alone cannot distinguish it from a live row. Never restore recursive
@@ -483,8 +483,15 @@ the child at position zero. Core caches one blank child on that case
 (`XPathLazyNodeset.unpack`, `StorageBackedChildElement.getChild` and
 `CaseChildElement`). A later `count(.../flag)` sees one node. A count alone
 or a scalar path that includes a predicate expands the existing nodes and
-leaves a missing child absent. Preview holds those blanks in the current
-casedb instance only. They never change stored rows or create missing cases.
+leaves a missing child absent. Preview applies this rule to direct case
+properties. Index lookups can be satisfied by Core's storage index without
+reading a child. A blank property never changes a stored row or creates a case.
+Web Apps starts with a fresh case tree on each Formplayer request, including
+submission. Android retains the tree while the form stays open. Worker
+protocol 14 returns newly read blanks by restore position and property name.
+The engine supplies them again when a worker revision or a repeat rebuilds
+the world. Signed replay and the non-writing evaluator use the same request
+boundaries. Each case reaches all its predicates before the next case starts.
 Equality and arithmetic read the left scalar before evaluating the right
 side. Ordered comparisons evaluate both sides before reading their scalars.
 Device reads trim element text using Core’s Java boundary-space rule. A numeric Decimal value reads as the text the untyped case update

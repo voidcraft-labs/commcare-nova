@@ -489,6 +489,9 @@ menu chose and each new child keep their own identities, even if their type matc
 An allocated ID identifies a query key without asserting that the device already holds a case
 with that ID. An unknown key or conflicting types establish no declaration. Nested predicates
 read their own rows. Only properties still read by a held expression survive the final pass.
+For a query keyed on `index/<name>`, the scanner and checker use `caseIndexTarget`
+to follow the named link from the source row. Only one declared destination can
+supply the type of the outer row.
 For a query-bound repeat, the scan resolves its row ID by repeat UUID. A nested
 `/@case_id` projection follows the inner query's guaranteed equalities before any
 property in its filters needs a declaration. The scan and full binding each process

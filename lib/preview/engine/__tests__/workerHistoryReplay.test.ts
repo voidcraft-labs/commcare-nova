@@ -45,7 +45,10 @@ import {
 	EvaluationDeadlineError,
 	withEvaluationDeadline,
 } from "../evaluationDeadline";
-import type { FormOpeningProjection } from "../formOpeningSnapshot";
+import {
+	type FormOpeningProjection,
+	restoreOpeningCases,
+} from "../formOpeningSnapshot";
 import type { FormWorkerHistory } from "../formWorkerHistory";
 import { previewAsMe } from "../identity";
 import type { PreviewDevice } from "../previewDevice";
@@ -205,6 +208,7 @@ async function recordEntry(
 	entryForm = form,
 	workerFactory: XPathWorkerFactory = createInProcessXPathWorkerFactory(),
 	locationFix?: DeviceLocation,
+	entryOpening: FormOpeningProjection = opening,
 ): Promise<SubmissionMutation> {
 	const store = createBlueprintDocStore();
 	store.getState().load(entryDoc);
@@ -222,11 +226,11 @@ async function recordEntry(
 			await controller.activateFormAsync(
 				entryForm,
 				undefined,
-				{ rows: [], indices: [] },
+				restoreOpeningCases(entryOpening.cases),
 				undefined,
 				{
 					appId: "worker-history-replay",
-					boundCases: [],
+					boundCases: entryOpening.primaryCaseIds.map((caseId) => ({ caseId })),
 					menuSelections: {},
 					openedEntryKey: ENTRY,
 				},
@@ -236,7 +240,9 @@ async function recordEntry(
 		const checked = await controller.validateAllAsync();
 		expect(checked.kind).toBe("valid");
 		const submitted = await controller.computeSubmissionMutationAsync(
-			{},
+			entryOpening.primaryCaseIds.length
+				? { caseIds: entryOpening.primaryCaseIds }
+				: {},
 			ENTRY,
 			checked,
 		);
@@ -344,6 +350,146 @@ function heldWorker() {
 		},
 	};
 }
+
+it.each([
+	["Web Apps", webAppsDevice()],
+	["Android", androidDevice()],
+] as const)(
+	"replays a blank case read at the same request boundary on %s",
+	async (_, device) => {
+		const selected =
+			"instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]";
+		const flags = `count(${selected}[@status = 'open']/flag)`;
+		const visits = testUuid("replay-flag-visits");
+		const rowCount = testUuid("replay-flag-row-count");
+		const visit = buildDoc({
+			appId: "worker-history-replay",
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "flag", label: "Flag" },
+						{ name: "score", label: "Score", data_type: "int" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Visits",
+					caseType: "patient",
+					forms: [
+						{
+							uuid: form,
+							name: "Follow up",
+							type: "followup",
+							fields: [
+								{
+									uuid: score,
+									kind: "hidden",
+									id: "score",
+									calculate: flags,
+									caseWrite: { caseType: "patient", property: "score" },
+								},
+								{ kind: "text", id: "note" },
+								{
+									kind: "text",
+									id: "reason",
+									relevant: `count(${selected}[flag = 'yes']) > 0`,
+								},
+								{
+									uuid: amount,
+									kind: "hidden",
+									id: "after",
+									calculate: `if(/data/note = 'Visited', ${flags}, 0)`,
+								},
+								{
+									uuid: visits,
+									kind: "repeat",
+									id: "visits",
+									repeat_mode: "user_controlled",
+									children: [
+										{ kind: "text", id: "details" },
+										{
+											uuid: rowCount,
+											kind: "hidden",
+											id: "seen",
+											calculate: flags,
+										},
+									],
+								},
+							],
+						},
+					],
+				},
+			],
+		});
+		const selectedOpening: FormOpeningProjection = {
+			...opening,
+			primaryCaseIds: ["patient-1"],
+			sessionData: { case_id: "patient-1" },
+			cases: {
+				rows: [
+					{
+						case_id: "patient-1",
+						app_id: "worker-history-replay",
+						case_type: "patient",
+						owner_id: identity.ownerId,
+						status: "open",
+						opened_on: null,
+						modified_on: null,
+						closed_on: null,
+						case_name: "Ada",
+						external_id: null,
+						parent_case_id: null,
+						properties: {},
+					},
+				],
+				indices: [],
+			},
+		};
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
+					true,
+				);
+				await controller.addRepeatAsync(visits);
+				if (device.platform === "android")
+					expect(
+						await controller.enterScreenAsync("/data/visits[0]/details"),
+					).toBe(true);
+			},
+			visit,
+			form,
+			undefined,
+			undefined,
+			selectedOpening,
+		);
+		const answers = mutation.operationAnswers?.root;
+		expect(answers?.find(({ fieldUuid }) => fieldUuid === score)?.value).toBe(
+			"0",
+		);
+		expect(answers?.find(({ fieldUuid }) => fieldUuid === amount)?.value).toBe(
+			"1",
+		);
+		const added = mutation.operationAnswers?.repeats.find(
+			({ repeat }) => repeat === visits,
+		);
+		expect(
+			added?.iterations[0]?.find(({ fieldUuid }) => fieldUuid === rowCount)
+				?.value,
+		).toBe("1");
+		const result = await buildCaseOperationProgramWithRuntime({
+			blueprint: visit,
+			opening: selectedOpening,
+			mutation,
+			projection: validateCaptureSubmissionProjection(mutation),
+			identity,
+			device,
+		});
+		expect(result.program).toBeDefined();
+	},
+);
 
 it("matches each recorded random() reading to the evaluation that ran it, past an earlier pass that read none", async () => {
 	const mutation = await recordEntry(webAppsDevice(), async (controller) => {

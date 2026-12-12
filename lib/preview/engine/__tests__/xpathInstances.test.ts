@@ -16,6 +16,7 @@ import {
 	androidDevice,
 	webAppsDevice,
 } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { evaluateAsync } from "../../xpath/asyncEvaluator";
 import { evaluateInDeviceZone } from "../../xpath/coreDays";
 import { evaluate } from "../../xpath/evaluator";
 import type { XPathInstance } from "../../xpath/runtimeValues";
@@ -108,9 +109,13 @@ it("caches a missing case child only after a direct scalar read in that instance
 	expect(evaluate(count, ctx)).toBe(0);
 	expect(evaluate(`${cases}/flag`, ctx)).toBe("");
 	expect(evaluate(count, ctx)).toBe(1);
-	expect(evaluate(`count(${cases}/index/parent)`, ctx)).toBe(0);
-	expect(evaluate(`${cases}/index/parent`, ctx)).toBe("");
-	expect(evaluate(`count(${selected}/index/parent/@case_type)`, ctx)).toBe(1);
+	const patients = `${cases}[@case_type = 'patient']`;
+	expect(
+		evaluate(
+			`count(${patients}[index/parent = 'house']) + count(${patients}/index/parent)`,
+			ctx,
+		),
+	).toBe(0);
 	expect(evaluate(count, open())).toBe(0);
 	expect(saved.properties).toEqual({ district: "north" });
 });
@@ -126,6 +131,42 @@ it("reads the left case property before the right branch only for eager operator
 	expect(evaluate(`count(${cases}[score < ${branch("score")}])`, ctx)).toBe(0);
 	expect(evaluate(`count(${cases}/late)`, ctx)).toBe(1);
 });
+
+it.each([false, true])(
+	"expands case predicates in operand and row order (async: %s)",
+	async (asyncPath) => {
+		const first = row({ properties: { score: "1" } });
+		const second = row({ case_id: "case-2", properties: {} });
+		const read = (source: string, rows: CaseRow[]) => {
+			const instance = caseDatabaseXPathInstance({ rows, indices: [] });
+			const ctx = context(new Map([["casedb", instance]]));
+			return asyncPath ? evaluateAsync(source, ctx, {}) : evaluate(source, ctx);
+		};
+		const cases = "instance('casedb')/casedb/case";
+		const patients = `${cases}[@case_type = 'patient']`;
+		const test = asyncPath
+			? "regex('a', 'a') and flag != 'yes'"
+			: "flag != 'yes'";
+		expect(
+			await read(
+				`${patients}[${test}]/score > count(${cases}[@status = 'open']/flag)`,
+				[first],
+			),
+		).toBe(true);
+		expect(
+			await read(`count(${patients}[${test}][count(${patients}/flag) = 2])`, [
+				first,
+				second,
+			]),
+		).toBe(1);
+		expect(
+			await read(
+				`${patients}[${test}][count(${patients}/flag) = 2][1]/@case_id`,
+				[first, second],
+			),
+		).toBe("case-2");
+	},
+);
 
 it("reads Android's completed Search results and stops only when the form reaches the missing answers", () => {
 	const results = {

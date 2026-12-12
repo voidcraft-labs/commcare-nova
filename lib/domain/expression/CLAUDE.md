@@ -152,6 +152,9 @@ record identity `caseIdOf`. `scalarDataType` projects scalar data for consumers
 that need it; row nodes and sequences have no scalar projection. Case-query row
 typing follows an explicit record-type predicate or identity-bearing case-id
 comparison. A custom property's qualifier never invents the query's row type.
+A form's `case-index` term retains the case type that owns the link. Its
+`caseIdOf` is the unique declared destination of that index on the device
+case row. A missing or ambiguous link supplies no type to another query.
 In a record rule `sleep(ms, value)` types as `value`, which Core returns as it
 evaluated (`XPathSleepFunc.evalBody`); the list filter and the calculated sort
 of a menu without Search hold it (`vocabulary/caseRowDraws.ts`), and the case

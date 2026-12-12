@@ -106,7 +106,10 @@ import {
 	isSearchPromptDeviceExpression,
 	serverOnlySearchSlot,
 } from "./profiles";
-import { resolveRelationDestination } from "./relationDestination";
+import {
+	caseIndexTarget,
+	resolveRelationDestination,
+} from "./relationDestination";
 import {
 	ANY_TYPE,
 	accumulateBranchType,
@@ -5322,14 +5325,35 @@ function inferTerm(
 						"A record-type read needs a record row in scope.",
 						"case",
 					);
-		case "case-index":
-			return activeRowScope(ctx)?.kind === "case"
-				? nodes("text", "string", "one", term.caseType)
-				: fail(
-						"row-scope",
-						"A record relationship needs a record row in scope.",
-						"case",
-					);
+		case "case-index": {
+			const row = activeRowScope(ctx);
+			if (row?.kind !== "case")
+				return fail(
+					"row-scope",
+					"A record relationship needs a record row in scope.",
+					"case",
+				);
+			// The term retains the index's owner. A form querying cases
+			// by that ID reads the type reached through the named link.
+			if (
+				ctx.ruleSet === "form" &&
+				"form" in ctx &&
+				ctx.form &&
+				"root" in row &&
+				row.root === "casedb"
+			) {
+				const target =
+					term.caseType === undefined || term.caseType === row.caseType
+						? caseIndexTarget(
+								row.caseType,
+								term.identifier,
+								ctx.facts.caseTypes,
+							)
+						: undefined;
+				return nodes("text", "string", "one", target);
+			}
+			return nodes("text", "string", "one", term.caseType);
+		}
 		case "selected-case-row-id": {
 			if (!("profile" in ctx)) return nodes("text", "string");
 			const type = ctx.profile.selectedCaseRowType;

@@ -23,7 +23,7 @@ import {
 } from "@/lib/commcare/__tests__/placementFixture";
 import { parseFormExpression } from "@/lib/commcare/xpath/expressionAst";
 import { slotContext } from "@/lib/domain/expression/context";
-import { checkExpression } from "@/lib/domain/expression/typeChecker";
+import { checkExpression, typeOf } from "@/lib/domain/expression/typeChecker";
 import type { Expression, SlotContextRef } from "@/lib/domain/expression/types";
 import { calculatedColumn } from "@/lib/domain/modules";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
@@ -81,6 +81,219 @@ const CASES = "instance('casedb')/casedb/case";
 const SESSION = "instance('commcaresession')/session/data";
 
 describe("the scan of an app's expressions", () => {
+	it("imports a patient query of the household named by its parent ID", async () => {
+		const app = buildDoc({
+			caseTypes: [
+				{ name: "household", properties: [] },
+				{ name: "patient", parent_type: "household", properties: [] },
+			],
+			modules: [
+				{
+					uuid: "index-households",
+					name: "Households",
+					caseType: "household",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							name: "Check",
+							type: "followup",
+							fields: [f({ kind: "text", id: "summary", label: "Summary" })],
+						},
+					],
+				},
+				{
+					name: "Patients",
+					caseType: "patient",
+					parentCaseModuleUuid: "index-households",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({
+									kind: "hidden",
+									id: "patient_name",
+									calculate: {
+										kind: "term",
+										term: {
+											kind: "form-case",
+											caseType: "patient",
+											property: "case_name",
+										},
+									},
+								}),
+								f({ kind: "hidden", id: "joined", calculate: "424242" }),
+								f({ kind: "hidden", id: "separate", calculate: "424243" }),
+								f({ kind: "text", id: "notes", label: "Notes" }),
+							],
+						},
+					],
+				},
+			],
+		});
+		const key = `${OWN}/index/parent`;
+		const source = exportedBody(app, {
+			xml: (xml) =>
+				xml
+					.replace(
+						'calculate="424242"',
+						`calculate="count(${CASES}[@case_id = ${key} and village = 'north'])"`,
+					)
+					.replace(
+						'calculate="424243"',
+						`calculate="count(${CASES}[village = 'north'][(${key}) = (@case_id)]/village)"`,
+					),
+		});
+		const reading = readHqApp(await inputFor(source));
+		if (reading.kind !== "read")
+			throw new Error(JSON.stringify(reading.findings));
+		expect(reading.defects).toEqual([]);
+		const result = reading.draft.doc;
+		const parent = {
+			kind: "project",
+			value: { kind: "case-index", caseType: "patient", identifier: "parent" },
+		};
+		const village = {
+			kind: "prop",
+			caseType: "household",
+			property: "village",
+		};
+		expect(result.fields[fieldNamed(result, "joined")]).toMatchObject({
+			calculate: {
+				kind: "count",
+				via: {
+					kind: "cases",
+					where: [
+						{
+							kind: "and",
+							clauses: [{ right: parent }, { left: { term: village } }],
+						},
+					],
+				},
+			},
+		});
+		expect(result.fields[fieldNamed(result, "separate")]).toMatchObject({
+			calculate: {
+				kind: "count",
+				via: {
+					kind: "project",
+					value: village,
+					of: {
+						where: [{ left: { term: village } }, { left: parent }],
+					},
+				},
+			},
+		});
+		expect(
+			result.caseTypes?.find((type) => type.name === "patient")?.properties,
+		).not.toContainEqual(expect.objectContaining({ name: "village" }));
+	});
+
+	it("keeps a standalone parent ID's owner and returns the ID of the reached type", () => {
+		const app = doc();
+		const slot: SlotContextRef = {
+			entity: "field",
+			uuid: fieldNamed(app, "total"),
+			slot: "calculate",
+		};
+		const reading = readExpressions(
+			app,
+			[registration(app, slot, `${OWN}/index/parent`)],
+			readEnv(),
+		);
+		const value = reading.bound[0];
+		const context = slotContext(reading.doc, slot, new Map());
+		if (!context || !value) throw new Error("Missing parent ID");
+		expect(value).toMatchObject({
+			kind: "project",
+			value: { kind: "case-index", identifier: "parent", caseType: "patient" },
+		});
+		expect(typeOf(value, context)?.caseIdOf).toBe("household");
+		expect(reading.declaredProperties).toEqual([]);
+	});
+
+	it.each(["unknown", "ambiguous"])(
+		"leaves an %s parent destination untyped",
+		(kind) => {
+			const app = {
+				...doc(),
+				caseTypes: [
+					{ name: "household", properties: [] },
+					{ name: "office", properties: [] },
+					{
+						name: "patient",
+						properties: [],
+						relations:
+							kind === "unknown"
+								? []
+								: [
+										{ identifier: "parent", targetType: "household" },
+										{ identifier: "parent", targetType: "office" },
+									],
+					},
+				],
+			};
+			const slot: SlotContextRef = {
+				entity: "field",
+				uuid: fieldNamed(app, "q1"),
+				slot: "relevant",
+			};
+			const key = `${OWN}/index/parent`;
+			const pending = registration(
+				app,
+				slot,
+				`count(${CASES}[@case_id = ${key} and village = 'north']) > 0`,
+			);
+			expect(scanReads([pending], app, readEnv()).caseProperties).toEqual([]);
+			const context = slotContext(app, slot, new Map());
+			const parsed = parseFormExpression(key, {
+				doc: app,
+				slot,
+				lookup: new Map(),
+			});
+			if (!context || !parsed.ok || !parsed.expression)
+				throw new Error("Missing parent ID");
+			expect(typeOf(parsed.expression, context)?.caseIdOf).toBeUndefined();
+			expect(
+				readExpressions(app, [pending], readEnv()).bound[0],
+			).toBeUndefined();
+		},
+	);
+
+	it("follows a named index from an explicitly typed query and declares the projected property at its destination", () => {
+		const app = {
+			...doc(),
+			caseTypes: [
+				{ name: "household", properties: [] },
+				{
+					name: "patient",
+					properties: [],
+					relations: [{ identifier: "home", targetType: "household" }],
+				},
+			],
+		};
+		const slot: SlotContextRef = {
+			entity: "field",
+			uuid: fieldNamed(app, "q1"),
+			slot: "relevant",
+		};
+		const key = `${CASES}[@case_type = 'patient']/index/home`;
+		const pending = registration(
+			app,
+			slot,
+			`count(${CASES}[@case_id = ${key}]/village) > 0`,
+		);
+		const reading = readExpressions(app, [pending], readEnv());
+		expect(reading.bound[0]).toBeDefined();
+		expect(reading.declaredProperties).toEqual([
+			{ caseType: "household", property: "village" },
+		]);
+	});
 	it.each(["direct", "nested repeat", "projected ID"])(
 		"reads a pending repeat's row ID in a calculation (%s)",
 		async (shape) => {
@@ -154,7 +367,11 @@ describe("the scan of an app's expressions", () => {
 					},
 				],
 			});
-			const rowId = "current()/../@id";
+			// Nested repeats use the count placement's generated ID element.
+			// The outer repeat uses model iteration's ID attribute.
+			const rowId = nested
+				? "current()/../nova_query_id_matches"
+				: "current()/../@id";
 			const key = shape === "projected ID" ? filteredIds(rowId) : rowId;
 			const source = exportedBody(app, {
 				xml: (xml) =>
