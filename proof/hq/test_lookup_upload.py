@@ -361,6 +361,110 @@ def test_indexed_workbook_reupload_keeps_flags_that_the_api_omits(hq, core_runne
         assert _held(state) == held
 
 
+def test_index_change_replaces_a_shared_table_even_with_every_row_uid(hq, documents):
+    """A successful upload and unchanged worker values can hide the loss of every native ID.
+
+    Two saved apps read the same fixture by tag. Replay the complete workbook with HQ's own row
+    UIDs before each index edit so that neither the upload mode nor missing rows explain a replacement.
+    """
+    import json
+    from urllib.parse import urlencode
+
+    from corehq import privileges
+    from corehq.apps.fixtures.models import LookupTable, LookupTableRow, LookupTableRowOwner, OwnerType
+    from lxml import etree
+
+    from proof.hq import redis as hq_redis
+    from proof.hq.seams import also_granted, api_rate_limits
+
+    export = documents["targeted-indexed-lookup"].exports["minimum"]
+    tag = "service_sites"
+    sites = [("west", "West clinic"), ("east", "East clinic")]
+    with (
+        hq_check(export.configuration.hq()) as (state, _),
+        hq_redis.shared(None),
+        state.committing(),
+        api_rate_limits(state),
+        also_granted(privileges.API_ACCESS),
+    ):
+        with state.operation("seed the site owners", b"west and east"):
+            editor = operations.seed_api_user(
+                state, "site-editor@example.org", edit_data=True, mobile_access=True,
+                edit_commcare_users=True, view_commcare_users=True,
+            )
+            workers = {code: operations.seed_mobile_worker(state, code, f"worker-{code}") for code, _ in sites}
+
+        def upload(indexed, replace, uids):
+            book = workbook([
+                ("types", ("Delete(Y/N)", "table_id", "is_global?", "field 1", "field 1: is_indexed?", "field 2"),
+                 [("N", tag, "no", "code", "yes" if indexed else "no", "name")]),
+                (tag, ("UID", "Delete(Y/N)", "field: code", "field: name", "user 1"),
+                 [(uid, "N", code, name, code) for uid, (code, name) in zip(uids, sites, strict=True)]),
+            ])
+            body, content_type = _multipart([
+                ("replace", "", b"true" if replace else b"false"),
+                ("file-to-upload", '; filename="sites.xlsx"\r\nContent-Type: application/octet-stream', book),
+            ])
+            with state.operation("upload the shared sites", f"{indexed} {replace} {uids}".encode()):
+                answer = operations.api_request(
+                    state, "POST", f"/a/{state.domain}/fixtures/fixapi/",
+                    credential=editor, body=body, content_type=content_type,
+                )
+            assert answer.status == 200 and json.loads(answer.body)["code"] == 200, answer.retained()
+            table = LookupTable.objects.get(domain=state.domain, tag=tag)
+            assert not table.is_global
+            assert [(field.name, field.is_indexed) for field in table.fields] == [("code", indexed), ("name", False)]
+            rows = list(LookupTableRow.objects.iter_rows(state.domain, table_id=table.id))
+            assert [(row.fields["code"][0].value, row.fields["name"][0].value) for row in rows] == sites
+            assert [row.sort_key for row in rows] == [0, 1]
+            owners = LookupTableRowOwner.objects.filter(domain=state.domain)
+            assert sorted(owners.values_list("row_id", "owner_type", "owner_id")) == sorted(
+                (row.id, OwnerType.User, workers[code]["_id"]) for row, (code, _) in zip(rows, sites, strict=True)
+            )
+            return table.id, [row.id.hex for row in rows]
+
+        def check_restores(indexed):
+            for code, name in sites:
+                query = urlencode({"as": workers[code]["username"], "overwrite_cache": "true"})
+                path = f"/a/{state.domain}/phone/restore/?{query}"
+                with state.operation("restore the worker's sites", path.encode()):
+                    answer = operations.api_request(state, "GET", path, credential=editor)
+                assert answer.status == 200, answer.retained()
+                root = etree.fromstring(answer.body.encode())
+                indexes = root.findall(f"./{{*}}schema[@id='item-list:{tag}']/{{*}}indices/{{*}}index")
+                assert [node.text for node in indexes] == (["code"] if indexed else [])
+                fixture, = root.findall(f"./{{*}}fixture[@id='item-list:{tag}']")
+                assert fixture.get("indexed") == ("true" if indexed else None)
+                row, = fixture.findall(f"./{{*}}{tag}_list/{{*}}{tag}")
+                assert (row.findtext("{*}code"), row.findtext("{*}name")) == (code, name)
+
+        current = upload(True, True, [None, None])
+        apps = {}
+        for role in ("publisher", "sibling"):
+            with state.operation("publish an app that reads the sites", role.encode()):
+                app_id, _ = operations.publish(state, [export.create.upload(), export.content.upload()])
+                app = operations.held_app(state, app_id)
+                source = app.get_module(0).get_form(0).source
+                assert etree.fromstring(source.encode()).find(
+                    f".//{{*}}instance[@src='jr://fixture/item-list:{tag}']"
+                ) is not None
+                apps[app_id] = (app.version, source)
+        assert len(apps) == 2
+        check_restores(True)
+        for replace, indexed in ((False, False), (True, True)):
+            table_id, uids = current
+            assert upload(not indexed, replace, uids) == current
+            current = upload(indexed, replace, uids)
+            assert current[0] != table_id
+            assert set(current[1]).isdisjoint(uids)
+            assert not LookupTable.objects.filter(id=table_id).exists()
+            assert not LookupTableRow.objects.filter(id__in=uids).exists()
+            for app_id, saved in apps.items():
+                app = operations.held_app(state, app_id)
+                assert (app.version, app.get_module(0).get_form(0).source) == saved
+            check_restores(indexed)
+
+
 def test_hq_workbook_publishes_unicode_fields_and_their_literal_index_names(hq, core_runner):
     from corehq.apps.fixtures.fixturegenerators import ItemListsProvider
     from corehq.apps.fixtures.models import LookupTable
