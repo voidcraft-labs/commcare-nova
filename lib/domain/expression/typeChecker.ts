@@ -2312,6 +2312,22 @@ function termAdmission(
 ): CheckError | undefined {
 	const profile = ctx.profile;
 	if (
+		profile.scope === "submission" &&
+		(term.kind === "field" ||
+			term.kind === "form-node" ||
+			term.kind === "repeat-row") &&
+		term.spelling === "relative" &&
+		!ctx.inFormStepTest &&
+		(ctx.inCaseSelector ||
+			ctx.rows.length > 1 ||
+			ctx.projectedNode !== undefined)
+	)
+		return refusal(
+			"arm-unavailable",
+			"A relative path here starts at the record being checked. You can use the full path to the value in the form.",
+			"relative-form-read-in-record",
+		);
+	if (
 		ctx.ruleSet === "form" &&
 		term.kind === "prop" &&
 		term.via !== undefined &&

@@ -468,6 +468,8 @@ export interface ExpressionContext {
 	readonly sourceNode?: FormNodeRef;
 	readonly contextNode?: FormNodeRef;
 	readonly inFormStepTest?: true;
+	/** An ID matched against candidate cases instead of calculated directly. */
+	readonly inCaseSelector?: true;
 	readonly rows: readonly RowScope[];
 	readonly lookupTables: LookupTypeIndex;
 	readonly supplies: EntryDatumSupplies;
@@ -1366,6 +1368,7 @@ function resolveSlotContext(
 	let projectedNode: ExpressionContext["projectedNode"];
 	let projectedLookupColumn: ExpressionContext["projectedLookupColumn"];
 	let sourceNode: FormNodeRef | undefined;
+	let inCaseSelector = false;
 	let supplies: EntryDatumSupplies = { refs: [] };
 	let targetSupplies: EntryDatumSupplies | undefined;
 	if (slot.entity === "field") {
@@ -1700,6 +1703,19 @@ function resolveSlotContext(
 				(slot.slot === "case_operation_target_expression" &&
 					operation.target?.kind !== "new") ||
 				slot.slot === "case_operation_link_target_expression";
+			// A case selected by its type and ID evaluates the ID inside
+			// a candidate predicate. A retained direct ID stays at the bind.
+			if (slot.slot === "case_operation_link_target_expression")
+				inCaseSelector = !operation.links?.some(
+					(link) =>
+						link.identifier === slot.member.identifier && link.keepTargetId,
+				);
+			else if (target)
+				inCaseSelector = !(
+					operation.placement?.kind === "save-to-case" &&
+					(operation.placement.directSelectionId ||
+						operation.placement.keepTargetId)
+				);
 			// A write lands on the operation's case after any retype, or through
 			// `via` on the case above it; the form's own change saves to its
 			// module's case.
@@ -2344,6 +2360,7 @@ function resolveSlotContext(
 		...(sourceNode === undefined
 			? {}
 			: { sourceNode, contextNode: sourceNode }),
+		...(inCaseSelector && { inCaseSelector: true as const }),
 		rows,
 		lookupTables,
 		supplies,

@@ -853,7 +853,7 @@ def _numeric_writes(text_field, spelling):
         "weighted": f"(/data/age - number({text})) * /data/weight",
         "ratio": "/data/age div /data/weight",
         "remainder": f"{text} mod /data/weight",
-        "converted": f"number({text})",
+        "converted": f"number(../../../../{text_field})" if spelling == "relative" else f"number({text})",
         "converted_copy": "/data/make_case/case/update/converted",
         "repeated": "/data/make_case/case/update/converted * 1",
         "seen_repeated": "string(/data/make_case/case/update/repeated)",
@@ -1083,7 +1083,9 @@ def test_case_write_keeps_an_explicit_number_call_over_a_text_answer(
         converted_term = case_property("converted")
         assert writes["backwards"]["left"] == text_term
         assert writes["head"]["right"] == {"kind": "call", "fn": "number", "args": [text_term]}
-        assert writes["converted"] == writes["head"]["right"]
+        operand = ({"kind": "term", "term": {**text_term["term"], "spelling": "relative"}}
+                   if spelling == "relative" else text_term)
+        assert writes["converted"] == {"kind": "call", "fn": "number", "args": [operand]}
         assert writes["converted_copy"] == converted_term
         assert writes["repeated"]["left"] == converted_term
         assert writes["seen_repeated"] == {"kind": "call", "fn": "string", "args": [case_property("repeated")]}

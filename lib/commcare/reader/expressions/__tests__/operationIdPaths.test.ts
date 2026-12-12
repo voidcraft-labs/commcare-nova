@@ -433,6 +433,83 @@ describe("relative reads from a Save to Case bind", () => {
 		});
 	});
 
+	it.each([
+		{ question: "note", uuid: NOTE, repeat: undefined },
+		{ question: "kid", uuid: KID, repeat: KIDS },
+	])(
+		"reads a numeric conversion of the relative $question answer",
+		async ({ question, uuid, repeat }) => {
+			const value: Expression = {
+				kind: "call",
+				fn: "number",
+				args: [term({ kind: "field", uuid, spelling: "relative" })],
+			};
+			const doc = app([
+				own,
+				create({
+					...(repeat && { forEach: { repeat } }),
+					writes: [{ property: "echo", value }],
+				}),
+			]);
+			expect(gateCodes(doc)).toEqual([]);
+			expect(
+				recordDialectRoundTrip(doc, slot, value, new Map()),
+			).toBeUndefined();
+			const result = await readBack(doc, {
+				xml(source) {
+					expect(source).toContain(
+						`calculate="number(../../../../../${question})"`,
+					);
+					return source;
+				},
+			});
+			expect(result.defects).toEqual([]);
+			expect(
+				operationsOf(result).find((op) => op.uuid === VISIT)?.writes,
+			).toEqual([{ property: "echo", value }]);
+		},
+	);
+
+	it.each(["case", "link"])(
+		"rejects a relative answer inside the generated %s selector",
+		(kind) => {
+			const select = (expr: Expression) => {
+				const target = { kind: "expression", expr } as const;
+				return app([
+					own,
+					kind === "case"
+						? {
+								uuid: testUuid("select-visit"),
+								id: "select_visit",
+								action: "update",
+								caseType: "visit",
+								target,
+								writes: [{ property: "outcome", value: answer }],
+							}
+						: create({
+								links: [
+									{
+										identifier: "parent",
+										relationship: "child",
+										targetType: "patient",
+										target,
+									},
+								],
+							}),
+				]);
+			};
+			expect(gateCodes(select(answer))).toEqual([]);
+			const relative = term({
+				kind: "field",
+				uuid: NOTE,
+				spelling: "relative",
+			});
+			expect(gateCodes(select(relative))).toEqual([
+				"CASE_OPERATION_EXPRESSION_TYPE",
+			]);
+		},
+	);
+
 	it("keeps a generated case selector scoped to its candidate when the reader extracts the ID", () => {
 		const update = testUuid("select-visit");
 		const doc = app([

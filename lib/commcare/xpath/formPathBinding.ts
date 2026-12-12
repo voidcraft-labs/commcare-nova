@@ -1616,37 +1616,14 @@ function climbsFromCaseBind(
 		scope.sourceNode?.kind !== "form-case-effect" ||
 		context.contextNode !== scope.sourceNode ||
 		context.inFormStepTest ||
+		context.inCaseSelector ||
 		context.projectedNode !== undefined ||
 		context.rows.length !== 1 ||
 		context.rows[0]?.kind !== "case"
 	)
 		return false;
 	const first = steps.find(({ node }) => contextStep(node) !== "self");
-	if (!first || contextStep(first.node) !== "parent") return false;
-
-	// readTarget extracts the ID from a generated casedb predicate. Only
-	// a direct ID calculation still runs at the form node (caseOps.ts).
-	if (
-		slot.slot !== "case_operation_target_expression" &&
-		slot.slot !== "case_operation_link_target_expression"
-	)
-		return true;
-	const operation = scope.doc.forms[slot.uuid]?.caseOperations?.find(
-		({ uuid }) => uuid === slot.member.operationUuid,
-	);
-	if (slot.slot === "case_operation_link_target_expression")
-		return (
-			operation?.links?.some(
-				(link) =>
-					link.identifier === slot.member.identifier && link.keepTargetId,
-			) === true
-		);
-	if (operation?.target?.kind === "new") return true;
-	const placement = operation?.placement;
-	return (
-		placement?.kind === "save-to-case" &&
-		Boolean(placement.directSelectionId || placement.keepTargetId)
-	);
+	return first !== undefined && contextStep(first.node) === "parent";
 }
 
 function bindFormNodePath(
