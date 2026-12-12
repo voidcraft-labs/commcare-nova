@@ -5583,14 +5583,26 @@ async function resolveOperationProgram(
 						: undefined,
 			);
 		}
-		// An owner saved only when changed (`CaseFacetOnlyIfChanged`) is
-		// compared with the case's `owner_id` leaf, which a case holds as an
-		// attribute, so the comparison reads "". It compares the answer
-		// before the case processor trims its text. On a case the form creates,
-		// CommCare HQ's build then leaves
-		// the create block's own owner `-` (`autoset_owner_id_for_*`).
+		// HQ compares the missing owner_id child with the answer before
+		// trimming. Boolean false equals that empty child, but the text "0"
+		// differs. A skipped edit leaves a new case's create owner intact.
+		const ownerAnswer = caseWriteValueField(operation.owner);
 		const ownerKept =
-			operation.ownerOnlyIfChanged === true && evaluatedText(bag?.owner) === "";
+			operation.ownerOnlyIfChanged === true &&
+			caseUpdateIsUnchanged(
+				undefined,
+				{
+					property: "owner_id",
+					sourceAnswer:
+						ownerAnswer?.link === false ? ownerAnswer.field : undefined,
+				},
+				false,
+				instance,
+				program,
+				viewerZone(),
+				bag?.owner,
+				evaluatedText(bag?.owner),
+			);
 		let preparedOwner: string | undefined;
 		const omittedCreateOwner =
 			operation.action === "create" &&
