@@ -49,7 +49,10 @@ proof in an open action's index bind and form. Android 10 and Android 15 read
 `CasePropertyNameDeviceTest` on Android API 23, with its own receipt
 (`case-property-name-device.sh`): a case update's bind and a preload's casedb
 read naming `status_note`, `aΩprobe`, `aაprobe` and `a名字`, and whether the
-installed parser opens the form that holds each.
+installed parser opens the form that holds each. Separate calculation
+forms read `aΩprobe`, `Ωprobe`, `_probe` and `first.name` with `აprobe` and
+`名字` as refusal controls. This checks the installed parser. HQ applies
+its own narrower rules to the property in a Case Management preload.
 
 ## What it reads
 

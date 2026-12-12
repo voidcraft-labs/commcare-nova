@@ -14,12 +14,31 @@ import static org.junit.Assert.*;
  *  setvalue's casedb read (`XForm.add_case_preloads`). Its own receipt,
  *  `case-property-name-device.sh`, apart from the connection name proof. */
 public class CasePropertyNameDeviceTest {
-    @Test public void parsesThePropertyNameInItsCaseUpdateAndPreload() throws Exception {
+    @Test public void parsesCasePropertyPathsOnApi23() throws Exception {
         assertEquals(23, Build.VERSION.SDK_INT);
         checkProperty("status_note", true);
         checkProperty("aΩprobe", true);
         checkProperty("aაprobe", false);
         checkProperty("a名字", false);
+        // HQ checks a preload's name separately. A calculation can read
+        // these case children without a preload or an update of that key.
+        checkCalculation("aΩprobe", true);
+        checkCalculation("Ωprobe", true);
+        checkCalculation("_probe", true);
+        checkCalculation("first.name", true);
+        checkCalculation("აprobe", false);
+        checkCalculation("名字", false);
+    }
+
+    private static void checkCalculation(String name, boolean expected) {
+        String read = "instance(\"casedb\")/casedb/case[@case_id=\"c\"]/" + name;
+        String form = "<h:html xmlns:h='http://www.w3.org/1999/xhtml' xmlns='http://www.w3.org/2002/xforms'>"
+            + "<h:head><h:title>Visit</h:title><model><instance><data xmlns='http://example.test/case-property'>"
+            + "<note/><observed/></data></instance><instance id='casedb' src='jr://instance/casedb'/>"
+            + "<bind nodeset='/data/observed' calculate='" + read + "'/></model></h:head>"
+            + "<h:body><input ref='/data/note'><label>Visit note</label></input></h:body></h:html>";
+        assertEquals("calculation " + read, expected, parses(name, "calculation", read));
+        assertEquals("opened form calculating " + name, expected, opens(name, "calculation form", form));
     }
 
     private static void checkProperty(String name, boolean expected) throws Exception {
