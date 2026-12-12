@@ -176,6 +176,10 @@ describe("each line is its template, from closed slots", () => {
 				`Nova's commit gate refuses a case change Nova read from CommCare HQ under another-code, at ${key}, and the reading names no entry for it. Check the case the reading reached in \`caseManagement/index.ts::settleCaseChanges\`, which names each such refusal's entry by the change the gate names, and the order the reading holds its changes in (\`holdWireScopeOrder\`, \`saveToCase.ts::withTargetOrder\`).`,
 			],
 			[
+				readerDefect.unsettledCaseWriters(place),
+				`Nova read a case change without settling its writers at ${key}. Check the calendar day projections and storage types in caseManagement/catalog.ts.`,
+			],
+			[
 				readerDefect.advancedKindUnplaced(place, MARKER),
 				`Nova read an advanced menu from CommCare HQ that its writer would send back as an ordinary menu, because another-blocker keeps it from being advanced, at ${key}, and the reading names no entry for it. Each blocker a reading meets is refused under its own entry first; check which stage gave the document this blocker after that entry's reading (\`caseManagement/advancedActions.ts::guardAdvancedKind\`, \`lib/domain/advancedModule.ts::advancedKindBlockers\`).`,
 			],
@@ -261,8 +265,8 @@ describe("each line is its template, from closed slots", () => {
 			);
 	});
 
-	it("names seventeen codes", () => {
-		expect(READER_DEFECT_CODES).toHaveLength(17);
+	it("names eighteen codes", () => {
+		expect(READER_DEFECT_CODES).toHaveLength(18);
 	});
 });
 

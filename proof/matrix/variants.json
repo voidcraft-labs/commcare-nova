@@ -59320,7 +59320,7 @@
 	{
 		"id": "hq-case-management/save-to-case-date-opened-from-a-number-and-text",
 		"base": "hq-case-management",
-		"entry": "questions/savetocase-update-case-id-xpath",
+		"entry": "forms-and-case-writes/any-other-mixed-writer-pair",
 		"change": {
 			"op": "named",
 			"name": "save_to_case_date_opened_from_a_number_and_text"

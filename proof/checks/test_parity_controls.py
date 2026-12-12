@@ -795,7 +795,9 @@ def _retained_variant_sources(root, row, monkeypatch):
     return base, variant
 
 
-@pytest.mark.parametrize("control", [None, "same-kind", "other-case", "other-property", "multiple-choice"])
+@pytest.mark.parametrize("control", [
+    None, "same-kind", "other-case", "other-case-type", "other-property", "multiple-choice",
+])
 def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, control):
     """One changed answer or target must stop the two forms from proving the mixed pair."""
     root = Path(__file__).resolve().parents[1]
@@ -816,6 +818,14 @@ def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, contr
         elif control == "other-case":
             [target] = xml.xpath("//*[@nodeset=$path]", path=f"{path}/@case_id")
             target.set("calculate", "'other'")
+        elif control == "other-case-type":
+            # Keep both selected-case paths valid, but put the number on a separate type.
+            [block] = xml.xpath("//*[local-name()='opened']")
+            block.set(f"{{{manifest_usage.VELLUM}}}case_type", "member")
+            menu = variant["modules"][0]
+            variant["modules"].append({
+                **menu, "unique_id": "other", "case_type": "member", "forms": [menu["forms"].pop(index)],
+            })
         else:
             [leaf] = xml.xpath("//*[local-name()='date_opened']")
             leaf.tag = "{http://commcarehq.org/case/transaction/v2}visit_day"
@@ -824,15 +834,34 @@ def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, contr
         variant["_attachments"][filename] = etree.tostring(xml, encoding="unicode")
 
     entry = row["entry"]
+    assert entry == "forms-and-case-writes/any-other-mixed-writer-pair"
     uses, differences = parity.variant_differences(base, variant, [], [entry])
     if control:
         assert uses == differences == []
         return
-    assert sorted(one.use.artifact for one in uses) == ["form:0.1", "form:0.2"]
-    assert _whats(differences) == ["unclaimed", "unclaimed"]
-    claims = [parity.Record(one.use.artifact, one.use.where, one.use.key, entry, "held") for one in uses]
+
+    update = "questions/savetocase-update-case-id-xpath"
+    role = "vellum-markup:model/instance//*@vellum:role"
+    assert sorted((one.use.artifact, one.use.key, tuple(e.id for e in one.entries)) for one in uses) == sorted(
+        (form, role, (claim,)) for form in ("form:0.1", "form:0.2") for claim in (entry, update)
+    )
+    assert all(one.use.where.endswith("/@vellum:role") for one in uses)
+    assert _whats(differences) == ["unclaimed"] * 4
+    claims = [parity.Record(one.use.artifact, one.use.where, role, one.entries[0].id, "held") for one in uses]
     assert parity.join(uses, claims) == []
-    assert _whats(parity.join(uses, claims[:1])) == ["unclaimed"]
+    for missing in (entry, update):
+        remaining = [claim for claim in claims if claim.entry != missing]
+        _, differences = parity.variant_differences(base, variant, remaining, [entry])
+        assert _whats(differences) == ["entry", "entry"]
+        assert all(one.before["entries"] == [missing] for one in differences)
+    for missing in claims:
+        remaining = [claim for claim in claims if claim != missing]
+        [difference] = parity.join(uses, remaining)
+        assert _whats([difference]) == ["entry"]
+        assert difference.before["entries"] == [missing.entry]
+        assert difference.at.endswith(f"@{missing.artifact}{missing.where}")
+        unkeyed = parity.Record(missing.artifact, missing.where, None, missing.entry, "held")
+        assert _whats(parity.join(uses, [*remaining, unkeyed])) == ["entry"]
 
 
 @pytest.mark.parametrize("control", [

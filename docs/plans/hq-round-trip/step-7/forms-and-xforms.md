@@ -878,7 +878,6 @@ above keep explicit negative controls. The parent plan owns the shared release r
 | `forms-and-case-writes` | `case-preload-from-any-other-index-path-host-user-a-mixed-path` | F3 |
 | `forms-and-case-writes` | `a-child-case-or-advanced-action-condition-boolean-true-on-a` | F3 |
 | `forms-and-case-writes` | `writers-single-select-multi-select` | F3 |
-| `forms-and-case-writes` | `any-other-mixed-writer-pair` | F3 |
 | `forms-and-case-writes` | `a-datetime-question-saved-straight-to-a-case` | F3 |
 | `forms-and-case-writes` | `a-date-and-time-saved-straight-in-no-shape-nova-keeps` | F3 |
 | `forms-and-case-writes` | `update-mode-edit-on-a-case-s-name-or-owner` | F3 |
