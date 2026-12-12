@@ -6575,6 +6575,8 @@ describe("engine → builder → executor acceptance", () => {
 						properties: [
 							{ name: "outcome", label: "Outcome", data_type: "text" },
 							{ name: "ratio", label: "Ratio", data_type: "decimal" },
+							{ name: "seen", label: "Seen", data_type: "text" },
+							{ name: "updates", label: "Updates", data_type: "int" },
 						],
 					},
 				],
@@ -6612,20 +6614,24 @@ describe("engine → builder → executor acceptance", () => {
 		return { doc, form };
 	}
 
-	it("reads the trimmed shared external ID in a later Save to Case update", async () => {
-		// Both blocks run inside the same selected row. Read that row's
-		// first external_id leaf with string(.../update/external_id[1]).
+	// Both blocks run inside one selected row. Read that row's first
+	// matching leaf, as in .../update/ratio[1].
+	function firstSharedUpdate(property: string) {
 		const leaf = {
 			kind: "form-case-effect",
 			operation: sharedOwn,
-			facet: { role: "property", name: "external_id" },
+			facet: { role: "property", name: property },
 		} as const;
-		const externalId = term({
+		return term({
 			kind: "form-node",
 			spelling: "absolute",
 			node: leaf,
 			filters: [{ step: leaf, where: [term(literal(1))] }],
 		});
+	}
+
+	it("reads the trimmed shared external ID in a later Save to Case update", async () => {
+		const externalId = firstSharedUpdate("external_id");
 		const { doc, form } = sharedCalculationDoc(
 			[{ property: "external_id", value: term(formField(sharedText)) }],
 			{
@@ -6819,6 +6825,76 @@ describe("engine → builder → executor acceptance", () => {
 				modified_on: before,
 				properties: priorValues,
 			});
+		},
+	);
+
+	it.each([
+		["ratio", { text: "approved", age: "12", weight: "" }, 1, ""],
+		["ratio", { text: "approved", age: "0", weight: "0" }, 1, ""],
+		["ratio", { text: "pending", age: "0", weight: "0" }, 0, ""],
+		["outcome", { text: "" }, 0, ""],
+		["outcome", { text: "ready" }, 1, "ready"],
+	] as const)(
+		"counts a blank shared update separately from an omitted leaf in a later Save to Case update (%s, %j)",
+		async (property, answers, updates, seen) => {
+			const leaf = firstSharedUpdate(property);
+			const reader = testUuid("read-shared-update");
+			const { doc, form } = sharedCalculationDoc(
+				[
+					property === "ratio"
+						? sharedWrites.division
+						: { property, value: sharedAnswer },
+				],
+				{
+					uuid: reader,
+					id: "read_update",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{ property: "updates", value: count(leaf) },
+						{
+							property: "seen",
+							value: { kind: "call", fn: "string", args: [leaf] },
+						},
+					],
+				},
+			);
+			const engine = engineFor(doc, form);
+			const { placements } = planPlacements(doc, form);
+			expect(placements.get(reader)?.placement.kind).toBe("save-to-case");
+			const store = makeStore();
+			const { selected, neighbor } = await seedSharedSelection(
+				store,
+				doc,
+				priorValues,
+			);
+			for (const [id, answer] of Object.entries<string>(answers))
+				if (answer) expect(engine.setValue(`/data/${id}`, answer)).toBe(true);
+			const result = await submitMutation(
+				doc,
+				store,
+				engine.computeSubmissionMutation({
+					caseIds: selected,
+					entryKey: ENTRY_KEY,
+				}),
+			);
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			for (const caseId of selected) {
+				const stored = rows.find((row) => row.case_id === caseId);
+				const local = result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === caseId,
+				);
+				expect(stored?.properties).toMatchObject({ updates, seen });
+				expect(local?.properties).toMatchObject({ updates, seen });
+			}
+			expect(rows.find((row) => row.case_id === neighbor)?.properties).toEqual(
+				priorValues,
+			);
 		},
 	);
 

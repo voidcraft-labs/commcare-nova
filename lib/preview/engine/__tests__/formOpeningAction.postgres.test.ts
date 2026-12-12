@@ -4391,8 +4391,7 @@ it.each([
 			kind: "concat",
 			parts: [term(literal("flag=")), value],
 		});
-		const flagLabel =
-			"flag=" + (held === "boolean" ? String(spelling === "1") : spelling);
+		const flagLabel = `flag=${held === "boolean" ? String(spelling === "1") : spelling}`;
 		const compare = (left: Expression, right: Expression) =>
 			ifExpr(
 				eq(left, right),
@@ -4444,6 +4443,14 @@ it.each([
 				{ property: "label", value: label(hidden) },
 				{ property: "copied_label", value: label(secondCopy) },
 				{
+					property: "compared_blank",
+					value: compare(secondCopy, term(literal(null))),
+				},
+				{
+					property: "compared_empty",
+					value: compare(term(literal("")), secondCopy),
+				},
+				{
 					property: "truth",
 					value: {
 						kind: "call",
@@ -4474,6 +4481,8 @@ it.each([
 				matches_original: "same",
 				label: flagLabel,
 				copied_label: flagLabel,
+				compared_blank: spelling === "0" ? "same" : "different",
+				compared_empty: spelling === "0" ? "same" : "different",
 				truth: spelling === "1" ? "yes" : "no",
 			},
 		});
