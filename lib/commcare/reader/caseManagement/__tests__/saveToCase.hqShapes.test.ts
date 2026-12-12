@@ -38,6 +38,16 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { committed } from "@/lib/deployment/hqChanges/__tests__/hqChangeReadings";
+import {
+	acceptanceInput,
+	readingInput,
+} from "@/lib/deployment/reading/__tests__/acceptanceInput";
+import {
+	servedSource,
+	unsummarized,
+} from "@/lib/deployment/reading/__tests__/servedReading";
+import { acceptReading } from "@/lib/deployment/reading/acceptance";
 import { type BlueprintDoc, effectiveCaseTypes, type Uuid } from "@/lib/domain";
 import { arith, formField, literal, term } from "@/lib/domain/expression";
 import { saveToCaseShapesApp } from "@/proof/targeted/documents/saveToCaseShapes";
@@ -149,20 +159,22 @@ function writtenByTheBuilder(
 	};
 }
 
+function blockBind(document: ReturnType<typeof parseXml>, nodeset: string) {
+	const bind = elementsOf(document).find(
+		(one) => one.name === "bind" && one.attribs.nodeset?.endsWith(nodeset),
+	);
+	if (bind === undefined)
+		throw new Error(`The form's source has no bind on ${nodeset}.`);
+	return bind.attribs;
+}
+
 /** The value's bind of the one form of an export. */
 function valueBind(
 	body: Record<string, unknown>,
 	nodeset = UPDATE,
 ): Record<string, string> {
 	const [xml] = Object.values(body._attachments as Record<string, string>);
-	const bind = elementsOf(
-		parseXml(xml as string) as { children?: unknown[] },
-	).find(
-		(one) => one.name === "bind" && one.attribs.nodeset?.endsWith(nodeset),
-	);
-	if (bind === undefined)
-		throw new Error("The export has no bind on the block's value.");
-	return bind.attribs;
+	return blockBind(parseXml(xml as string), nodeset);
 }
 
 async function readBody(doc: BlueprintDoc, body: Record<string, unknown>) {
@@ -224,13 +236,7 @@ it.each([
 		const storedBody = exportedBody(doc, {
 			xml(source) {
 				const xml = parseXml(source);
-				const bind = elementsOf(xml as { children?: unknown[] }).find(
-					(node) =>
-						node.name === "bind" && node.attribs.nodeset?.endsWith(NAME),
-				);
-				if (bind === undefined)
-					throw new Error("The form has no case name bind.");
-				bind.attribs.calculate = calculate;
+				blockBind(xml, NAME).calculate = calculate;
 				return serializeXml(xml);
 			},
 		});
@@ -442,6 +448,188 @@ describe("a Save to Case calculation over form answers", () => {
 		expect(outcome.findings.map((finding) => finding.code)).toContain(
 			"unrecognized",
 		);
+	});
+});
+
+type AnswerKind = "text" | "single_select" | "int";
+
+/** Start with HQ's calculation on a property row, before Nova has assigned
+ *  identities or inferred a type for the saved property. */
+async function calculatedWrite(kind: AnswerKind, calculate: string) {
+	const selection = f({
+		kind,
+		id: "selection",
+		...(kind === "single_select" && {
+			options: [
+				{ value: "1", label: "One" },
+				{ value: "2", label: "Two" },
+				{ value: "3", label: "Three" },
+			],
+		}),
+	});
+	const name = f({ kind: "text", uuid: id("k"), id: "k", label: "Name" });
+	const doc = buildDoc(
+		{
+			caseTypes: [
+				{
+					name: "clinic",
+					properties: [{ name: "clinic_name", label: "Clinic name" }],
+				},
+			],
+			modules: [
+				{
+					name: "Survey",
+					forms: [
+						{
+							uuid: FORM,
+							name: "Survey",
+							type: "survey",
+							fields: [name, selection],
+						},
+					],
+				},
+			],
+		},
+		(built) => {
+			const form = built.forms[FORM];
+			if (form === undefined) throw new Error("Missing survey.");
+			form.caseOperations = [
+				{
+					uuid: MAKE,
+					id: "make_clinic",
+					action: "create",
+					caseType: "clinic",
+					target: { kind: "new" },
+					name: term(formField(id("k"))),
+					writes: [
+						{ property: "clinic_name", value: term(formField(id("k"))) },
+					],
+				},
+			];
+		},
+	);
+	const source = await servedSource(doc, (xml) => {
+		const document = parseXml(xml);
+		blockBind(document, UPDATE).calculate = calculate;
+		return serializeXml(document);
+	});
+	return readingInput(source, unsummarized(source));
+}
+
+async function acceptedWrite(kind: AnswerKind, calculate: string) {
+	const reader = await calculatedWrite(kind, calculate);
+	const first = readHqApp(reader);
+	expect(first.defects).toEqual([]);
+	if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+
+	// Acceptance rebuilds the document and reads its export back under the
+	// original identities. The wire also has to retain each literal's type.
+	const accepted = acceptReading(acceptanceInput(reader, first));
+	if (!accepted.ok) throw new Error(JSON.stringify(accepted.differences));
+	const doc = accepted.declarations.find((one) => one.preselected)?.doc;
+	if (!doc) throw new Error("No accepted document.");
+	expect(valueBind(exportedBody(doc)).calculate).toBe(calculate);
+	return doc;
+}
+
+describe("a Save to Case calculation that tests one answer repeatedly", () => {
+	const numeric =
+		"if(/data/selection = 1, 'A', if(/data/selection = 2, 'B', 'C'))";
+	const quoted =
+		"if(/data/selection = '1', 'A', if(/data/selection = '2', 'B', 'C'))";
+
+	it.each<[AnswerKind, string, "if" | "switch"]>([
+		["text", numeric, "if"],
+		["single_select", numeric, "if"],
+		["int", quoted, "if"],
+		[
+			"text",
+			`if(/data/selection = '01', ${numeric}, if(/data/selection = 2, 'B', 'C'))`,
+			"if",
+		],
+		[
+			"text",
+			"if(/data/selection = '1', 'A', if(/data/selection = 2, 'B', 'C'))",
+			"if",
+		],
+		[
+			"int",
+			"if(/data/selection = '1', 'A', if(/data/selection = 2, 'B', if(/data/selection = 3, 'C', 'D')))",
+			"if",
+		],
+		["text", quoted, "switch"],
+	])(
+		"accepts and preserves a %s answer in %s",
+		async (kind, calculate, expected) => {
+			const doc = await acceptedWrite(kind, calculate);
+			const [form] = Object.values(doc.forms);
+			expect(form?.caseOperations?.[0]?.writes).toMatchObject([
+				{ property: "clinic_name", value: { kind: expected } },
+			]);
+		},
+	);
+
+	it.each([
+		[
+			"if(/data/selection = 1, 'A', if(/data/selection = '2', 'B', if(/data/selection = '3', 'C', 'D')))",
+			`if(/data/selection = 1, 'A', if(/data/selection = concat('it', "'", 's"two"'), 'B', if(/data/selection = 'code_3', 'C', 'D')))`,
+		],
+		[
+			"if(/data/selection = 1 or /data/selection = '2' or /data/selection = '3', 'A', 'B')",
+			`if(/data/selection = 1 or /data/selection = concat('it', "'", 's"two"') or /data/selection = 'code_3', 'A', 'B')`,
+		],
+	])(
+		"follows edits to quoted choices and keeps the number in %s",
+		async (calculate, expected) => {
+			const doc = await acceptedWrite("single_select", calculate);
+			const field = Object.values(doc.fields).find(
+				(one) => one.id === "selection",
+			);
+			if (
+				field?.kind !== "single_select" ||
+				field.optionsSource?.kind !== "inline"
+			)
+				throw new Error("Missing the question's inline choices.");
+			const edited = committed(
+				doc,
+				field.optionsSource.options.map((option) => ({
+					kind: "updateOption" as const,
+					fieldUuid: field.uuid,
+					uuid: option.uuid,
+					option: {
+						...option,
+						value: option.value === "2" ? `it's"two"` : `code_${option.value}`,
+					},
+				})),
+			);
+			const published = exportedBody(edited);
+			expect(valueBind(published).calculate).toBe(expected);
+			const again = await readBody(edited, published);
+			if (again.kind !== "read")
+				throw new Error(JSON.stringify(again.findings));
+			const [form] = Object.values(edited.forms);
+			if (!form) throw new Error("Missing edited survey.");
+			expect(again.draft.doc.forms[form.uuid]?.caseOperations).toEqual(
+				form.caseOperations,
+			);
+		},
+	);
+
+	it("still refuses a Whole Number compared with '01'", async () => {
+		const result = readHqApp(
+			await calculatedWrite(
+				"int",
+				"if(/data/selection = '1', 'A', if(/data/selection = '01', 'B', 'C'))",
+			),
+		);
+		expect(result.defects).toEqual([]);
+		const findings = result.kind === "account" ? result.findings : [];
+		expect(findings).toMatchObject([
+			{
+				code: "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
+				detail: { reason: "incompatible-values" },
+			},
+		]);
 	});
 });
 

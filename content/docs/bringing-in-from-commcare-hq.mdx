@@ -128,6 +128,11 @@ keeps the answer visible and asks you to check it. You can use **Clear
 selection** even if the list is now empty. A filter that checks the
 property’s value directly can keep the list consistent.
 
+When a calculation checks the same answer against several numbers, Nova
+keeps the way CommCare compares each value. For example, if a Save to Case
+calculation compares the text answer `01` with the number `1`, they match.
+If it compares that answer with the text `'1'`, they differ.
+
 A form can read a calculated repeat count or use a wildcard to read the
 questions in a group. Nova keeps those calculations and the order they read.
 If a worker enters a smaller repeat count after opening rows, Preview and

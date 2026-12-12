@@ -603,6 +603,20 @@ those places (`coerced-instant-literal`). A search's condition prints as CSQL, w
 shape (`coerced-literal-type`). Form logic holds no typed literal: the checker refuses one
 (`literal-not-spellable`).
 
+**Repeated comparisons in a condition.** A chain of `if` values that compares
+the same subject to literals can read as a `switch` only where each test
+keeps its meaning. A Text or single-choice answer compared with a number,
+or a whole number compared with its canonical text, relies on the conversion
+of that individual equality. Keep those comparisons in the original branches,
+including inside a lowered moment. A membership already checks each equality.
+In either shape, quoted codes that name inline choices keep the choices'
+identities, including in the rest of a chain after a numeric comparison.
+For an unwritten property, a device test against a number literal alone
+suggests a number. Leave it as Text if another test needs its exact text
+and no ordering, writer or other position requires a number.
+The same distinction applies when comparing the accepted document with its
+export. Search still refuses conversions that only a device can perform.
+
 **What a lowered comparison reads back as.** A comparison a device lowers to microseconds prints
 each leaf of each side, through any nesting of `if`, `coalesce`, `switch` and `datetime-coerce`, by
 one function, `lib/domain/expression/instantOperand.ts::instantLeafSpelling`: the emitter prints the
