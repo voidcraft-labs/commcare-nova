@@ -38,6 +38,9 @@ def _source(title):
     patient = f"{rows}[@case_id = {selected}][@status = 'open']"
     form = XFormBuilder(title)
     form.new_question("visit_note", NOTE)
+    # Keep this calculation distinct from flags. In a serialized form the
+    # display condition runs first even for a calculation above its question.
+    form.new_question("early_count", None, None, calculate=f"count({patient}/flag) + 0")
     form.new_question("reason", ACTION)
     [bind] = form._model.xpath("./*[local-name()='bind'][@nodeset='/data/reason']")
     bind.set("relevant", f"count({rows}[{selected} = (@case_id)][flag = 'yes']) > 0")
@@ -105,6 +108,7 @@ def _check_submission(root, xmlns, database):
     assert properties.get("flag") == properties.get("backup_flag") == flag
     assert root.findtext("{*}visit_note") == case.findtext("{*}update/{*}visit_note") == ANSWERS["/data/visit_note"]
     assert (root.findtext("{*}reason") or "") == (ANSWERS["/data/reason"] if shown else "")
+    assert root.findtext("{*}early_count") == "1"
     assert root.findtext("{*}flags") == "1"
     assert root.findtext("{*}backup_flags") == ("1" if "backup_flag" in properties else "0")
     assert root.findtext("{*}observed") == f"flag={properties.get('flag', '')}"
