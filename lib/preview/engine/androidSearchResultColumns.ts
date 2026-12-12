@@ -26,7 +26,11 @@ import { columnRunsOnResults } from "@/lib/domain/expression/detailRowScope";
 import { searchResultCalculationCanRun } from "@/lib/domain/searchResultDetail";
 import { xpathToString } from "../xpath/coerce";
 import { evaluateInDeviceZone } from "../xpath/coreDays";
-import { evaluate } from "../xpath/evaluator";
+import {
+	evaluate,
+	evaluateResultTextParts,
+	type XPathTextPart,
+} from "../xpath/evaluator";
 import { invokeGeneratedJavaRosaFunction } from "../xpath/generatedJavaRosaFunctions";
 import type { XPathRuntimeValue } from "../xpath/runtimeValues";
 import { dayNumberEpochOf, type EvalContext } from "../xpath/types";
@@ -190,51 +194,40 @@ type ResultField = {
 type ResultFields = ReadonlyMap<string, ResultField>;
 type ResultCalls = Map<string, { value?: XPathRuntimeValue }>;
 
-/** Keep a joined roster out of each row's payload, even when a different
- * name precedes or follows it. Splitting exact substrings leaves comparison,
- * including Unicode folding and blank placement, entirely to Postgres. */
+/** The evaluator keeps each aggregate's actual boundaries. A roster can
+ * overlap another roster or a case name in the rendered text, so searching
+ * that text cannot recover the original pieces. Keep comparison, including
+ * Unicode folding and blank placement, entirely in Postgres. */
 function sortColumn(
-	read: ResultField["read"],
-	calls: ResultCalls,
+	read: (id: string) => readonly XPathTextPart[],
 	ids: readonly string[],
 ): SearchSortColumn {
 	const cells: Record<string, SearchSortCell> = Object.create(null);
 	const shared: string[] = [];
-	const longestFirst: number[] = [];
+	const indices = new Map<string, number>();
 	for (const id of ids) {
-		const value = read(id);
-		// A lazy branch may reach a new aggregate in a later row. Keep
-		// short values on the ordinary JSON lookup path.
-		for (const slot of calls.values())
-			if (
-				typeof slot.value === "string" &&
-				slot.value.length >= 128 &&
-				!shared.includes(slot.value) &&
-				value.includes(slot.value)
-			) {
-				// A shorter join may occur inside the roster or across the
-				// boundary with a case's own text. Match the whole roster first.
-				// Only reorder the indices: earlier cells already refer to them.
-				longestFirst.push(shared.length);
-				shared.push(slot.value);
-				longestFirst.sort((a, b) => shared[b].length - shared[a].length);
+		const parts: (number | string)[] = [];
+		let literal = "";
+		for (const piece of read(id)) {
+			if (typeof piece === "string" || piece.shared.length < 128) {
+				literal += typeof piece === "string" ? piece : piece.shared;
+				continue;
 			}
-		if (!shared.length) {
-			cells[id] = value;
-			continue;
+			if (literal) parts.push(literal);
+			literal = "";
+			let index = indices.get(piece.shared);
+			if (index === undefined) {
+				index = shared.length;
+				indices.set(piece.shared, index);
+				shared.push(piece.shared);
+			}
+			parts.push(index);
 		}
-		let parts: (number | string)[] = [value];
-		for (const index of longestFirst) {
-			const text = shared[index];
-			parts = parts.flatMap((part): (number | string)[] =>
-				typeof part === "number" || !part.includes(text)
-					? [part]
-					: part
-							.split(text)
-							.flatMap((piece, i) => (i === 0 ? [piece] : [index, piece])),
-			);
+		if (!parts.length) cells[id] = literal;
+		else {
+			if (literal) parts.push(literal);
+			cells[id] = parts;
 		}
-		cells[id] = parts.length === 1 ? value : parts;
 	}
 	return { cells, shared };
 }
@@ -343,16 +336,21 @@ export function planAndroidResultColumn(wire: WireExpr, instance: string) {
 				slots.set(call, slot);
 				shared.set(call, slot);
 			}
+			const rowContext = (id: string): EvalContext => ({
+				...context(id),
+				sharedResultCalls: shared.size ? shared : undefined,
+			});
 			const read = (id: string) =>
 				evaluateInDeviceZone(timeZone, () =>
-					xpathToString(
-						evaluate(text, {
-							...context(id),
-							sharedResultCalls: shared.size ? shared : undefined,
-						}),
-					),
+					xpathToString(evaluate(text, rowContext(id))),
 				);
-			return { read, sortValues: (ids) => sortColumn(read, shared, ids) };
+			const pieces = (id: string) =>
+				shared.size
+					? evaluateInDeviceZone(timeZone, () =>
+							evaluateResultTextParts(text, rowContext(id)),
+						)
+					: [read(id)];
+			return { read, sortValues: (ids) => sortColumn(pieces, ids) };
 		},
 	};
 }

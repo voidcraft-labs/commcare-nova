@@ -1682,6 +1682,9 @@ the same roster once a row reaches it. The values live only for that Search
 response. A filtered case step can read the whole roster, while an unfiltered
 step can bind to the current case. Calls that depend on that case, its
 position, a missing answer or the clock still run in the row's own context.
+During sorting, the evaluator keeps shared text at the boundaries of the
+arguments that produced it. A join of primary cases may overlap a join that
+includes supporting cases. Both travel intact as references in each cell.
 A multi select's raw value is its tokens joined
 by one space. The rule is
 Core's entity filter, ported in `lib/preview/listFilterMatch.ts`

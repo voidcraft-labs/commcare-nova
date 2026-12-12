@@ -210,6 +210,63 @@ describe("Android Results calculations over one response", () => {
 		}
 	});
 
+	it.each(["crossing", "repetitive"])(
+		"keeps primary and full roster boundaries for %s text",
+		(pattern) => {
+			const repetitive = pattern === "repetitive";
+			const separator = repetitive ? "" : "|";
+			const rowNames = Array.from({ length: 64 }, (_, i) =>
+				repetitive ? "A".repeat(150) : i === 0 ? "Ada" : `Person ${i}`,
+			);
+			const records = rowNames.map((case_name, i) =>
+				result({ case_id: `p-${i}`, case_name }),
+			);
+			records.push(
+				result({
+					case_id: "related",
+					case_name: "A",
+					properties: { commcare_is_related_case: "true" },
+				}),
+			);
+			// The first occurrence of the full roster ends inside the
+			// second join. With repeated A's it starts at every offset.
+			const all = w.instance(resultsInstance(id), [
+				...caseNodes(id, [w.call("true")]).steps,
+				w.step("case_name"),
+			]);
+			const primary = w.call("join", [w.str(separator), names]);
+			const full = w.call("join", [w.str(separator), all]);
+			const plan = planAndroidResultColumn(
+				repetitive
+					? w.call("join", [w.str(""), w.call("string", [primary]), full, name])
+					: w.call("concat", [primary, w.str("|"), full, w.str("|"), name]),
+				id,
+			);
+			const instance = searchResultsXPathInstance(records, [patient]);
+			const nodes = instance.root().children("results")[0].children("case");
+			let reads = 0;
+			const field = plan.bind(new Map(), (key) => ({
+				...context(instance),
+				contextNode: nodes[Number(key)],
+				resolveXPathInstance(requested) {
+					if (requested !== id) return undefined;
+					reads++;
+					return instance;
+				},
+			}));
+			const { cells, shared } = field.sortValues(
+				rowNames.map((_, i) => String(i)),
+			);
+			const primaryText = rowNames.join(separator);
+			expect(reads).toBe(2);
+			expect(shared).toEqual([primaryText, primaryText + separator + "A"]);
+			for (const [i, rowName] of rowNames.entries())
+				expect(cells[String(i)]).toEqual(
+					repetitive ? [0, 1, rowName] : [0, "|", 1, "|" + rowName],
+				);
+		},
+	);
+
 	it("keeps the current row, contextual paths and volatile calls distinct", () => {
 		const instance = searchResultsXPathInstance(rows, [patient]);
 		const sameName = caseNodes(id, [
@@ -240,13 +297,19 @@ describe("Android Results calculations over one response", () => {
 			id,
 		);
 		let draws = 0;
-		const { read } = plan.bind(new Map(), (caseId) => ({
+		const { read, sortValues } = plan.bind(new Map(), (caseId) => ({
 			...context(instance),
 			contextNode: caseNode(instance, caseId),
 			observeVolatile: () => ++draws / 4,
 		}));
 		expect(read("p-1")).toBe("Ada/Ada/2/0.25");
 		expect(read("p-2")).toBe("Grace/Grace/2/0.5");
+		draws = 0;
+		expect(sortValues(["p-1", "p-2"]).cells).toEqual({
+			"p-1": "Ada/Ada/2/0.25",
+			"p-2": "Grace/Grace/2/0.5",
+		});
+		expect(draws).toBe(2);
 	});
 
 	it("does not read missing answers until a row reaches that branch", () => {
@@ -264,12 +327,14 @@ describe("Android Results calculations over one response", () => {
 			]),
 			id,
 		);
-		const { read } = plan.bind(new Map(), (caseId) => ({
+		const { read, sortValues } = plan.bind(new Map(), (caseId) => ({
 			...context(instance),
 			contextNode: caseNode(instance, caseId),
 		}));
 		expect(read("p-1")).toBe("2");
 		expect(() => read("p-2")).toThrow(XPathInvalidPathError);
+		expect(sortValues(["p-1"]).cells["p-1"]).toBe("2");
+		expect(() => sortValues(["p-1", "p-2"])).toThrow(XPathInvalidPathError);
 	});
 });
 
