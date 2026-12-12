@@ -367,8 +367,10 @@ shared calculation still reads the original value.
 
 Save only if changed compares the original answer before rounding the
 generated update. A Decimal can therefore differ from the stored number
-even if both submit the same digits. A trimmed external ID compares as
-text, so changing `007` to `7` still emits the update.
+even if both submit the same digits. A saved property and a later read
+of its update use the same comparison. A Hidden Value holding the number
+7 leaves `007` unchanged, while the text `7` replaces it. A trimmed external
+ID compares as text, so changing `007` to `7` still emits the update.
 
 For a form that updates several selected cases, the shared update group
 tests each source independently of its write condition (`blankSavesNothing`).

@@ -1115,6 +1115,13 @@ function fixedTextGuard(step: ProgramStep, write: CaseOperationWrite) {
 	);
 }
 
+function usesTrimmedUpdate(step: ProgramStep, write: CaseOperationWrite) {
+	return (
+		fixedTextGuard(step, write) ||
+		(isFacetWriteThroughIndex(write) && write.nativeScalar !== "raw")
+	);
+}
+
 /** A managed case name reads a trimmed sibling. Save to Case normally
  * applies replace() on the value itself. Both give a later bind text. */
 function guardedFacet(
@@ -3013,6 +3020,7 @@ function generatedFormNodeBindings(
 	program: CaseOperationProgram,
 	actor: string,
 	allocations: ReadonlyMap<number, CreateAllocation>,
+	viewerZone: () => string,
 ): NonNullable<SubmissionBindings["formNodes"]> {
 	const coordinates = (instance: PhysicalInstance): FormReadCoordinates => ({
 		repeatPositions:
@@ -3488,12 +3496,13 @@ function generatedFormNodeBindings(
 					const current =
 						reached === undefined ? undefined : restored.get(reached);
 					if (
-						generatedCaseLeafIsUnchanged(
+						caseUpdateIsUnchanged(
 							current,
 							task.changed,
 							task.trimmed,
 							instances[task.value.instance],
 							program,
+							viewerZone(),
 							raw,
 							value,
 						)
@@ -3595,9 +3604,7 @@ function generatedCaseLeaf(
 			: submittedCaptureLink(args, producer, capture);
 	let condition = write?.condition;
 	let trimmed =
-		write !== undefined &&
-		(fixedTextGuard(producer.envelope, write) ||
-			(isFacetWriteThroughIndex(write) && write.nativeScalar !== "raw"));
+		write !== undefined && usesTrimmedUpdate(producer.envelope, write);
 	let requiresAnswer = write?.requiresPresentAnswer === true;
 	let changedProperty = write?.onlyIfChanged ? write.property : undefined;
 	let linkTargetType: string | undefined;
@@ -3763,17 +3770,19 @@ function generatedCaseLeaf(
 /** HQ tests Save only if changed against the source question, before
  * wrapData can round a Decimal in the update. A trimmed sibling is itself
  * the source, so its comparison uses text even for a numeric answer. */
-function generatedCaseLeafIsUnchanged(
-	row: CaseRow | undefined,
-	{ property, sourceAnswer }: NonNullable<GeneratedCaseLeaf["changed"]>,
+function caseUpdateIsUnchanged(
+	row: StoredCaseValues | undefined,
+	{ property, sourceAnswer }: { property: string; sourceAnswer?: Uuid },
 	trimmed: boolean,
 	instance: PhysicalInstance,
 	program: CaseOperationProgram,
+	zone: string,
 	raw: unknown,
 	value: string,
 ): boolean {
-	const zone = resolveViewerTimeZone(program.viewerTimeZone);
 	const beforeValue = row && caseWriteComparisonValue(row, property, zone);
+	// The update names the child owner_id, not the @owner_id attribute.
+	// An absent child unpacks to the empty string in Core.
 	const before = storedText(
 		row &&
 			(property === "owner_id"
@@ -3788,7 +3797,8 @@ function generatedCaseLeafIsUnchanged(
 		sourceAnswer === undefined
 			? undefined
 			: (instance.untypedAnswerClasses?.get(sourceAnswer) ??
-				instance.calculatedClasses?.get(sourceAnswer));
+				instance.calculatedClasses?.get(sourceAnswer) ??
+				program.formFieldHeld?.get(sourceAnswer));
 	const dataType =
 		sourceAnswer === undefined
 			? undefined
@@ -3796,7 +3806,7 @@ function generatedCaseLeafIsUnchanged(
 	const number = typeof raw === "number" ? raw : Number(value);
 	const typed =
 		kind === "boolean"
-			? value === "1"
+			? raw === true || value === "1"
 			: kind === "number" ||
 					(kind === undefined &&
 						!isScalarColumnWrite(property) &&
@@ -3992,6 +4002,7 @@ async function resolveOperationProgram(
 			program,
 			host.actingUserId,
 			allocations,
+			viewerZone,
 		),
 	});
 
@@ -4747,7 +4758,6 @@ async function resolveOperationProgram(
 	);
 	const caseTypesAfterEffects = new Map<string, string>();
 	const deviceCreates = new Set<string>();
-	let numericComparisonZone: string | undefined;
 	for (const [index, openedInstance] of instances.entries()) {
 		if (openedInstance.absent) continue;
 		let instance = openedInstance;
@@ -6188,56 +6198,24 @@ async function resolveOperationProgram(
 			// form opened, as HQ's `case/update` relevance compares the casedb
 			// value with the answer. Core converts the retained direct datetime
 			// to its calendar day for this comparison and for the untyped write.
-			if (write.onlyIfChanged === true) {
-				const stored = await storedValuesOf(destinationCaseId);
-				// CommCare Core unpacks each side of `!=` to one value, and an
-				// empty node set unpacks to "" (`XPathNodeset.unpack`). So a case
-				// the opening never held, or a leaf it never saved, compares as
-				// "", and a non-blank answer is saved, as on a device.
-				const storedValue =
-					stored &&
-					caseWriteComparisonValue(stored, write.property, viewerZone());
-				const before = storedText(
-					// HQ compares the update element's child name, including
-					// owner_id. Only @owner_id reads the restored case owner.
-					stored &&
-						(write.property === "owner_id"
-							? storedValue
-							: restoredCaseValue(stored, write.property, storedValue)),
-				);
-
-				// Ordinary numeric questions compare as typed nodes. The case
-				// name, owner, external ID and location guards instead give
-				// Case Management a trimmed text sibling to compare and save.
-				const numericComparison =
-					!isScalarColumnWrite(write.property) &&
-					!isFacetWriteThroughIndex(write) &&
-					(answerField === undefined || numericQuestion) &&
-					typeof numericAnswer === "number";
-				const compareAs =
-					untypedClass === "number"
-						? Number(evaluated)
-						: untypedClass === "boolean"
-							? evaluated === "1"
-							: numericComparison
-								? numericAnswer
-								: undefined;
-				if (typeof compareAs === "number" || typeof compareAs === "boolean") {
-					numericComparisonZone ??= resolveViewerTimeZone(
-						program.viewerTimeZone,
-					);
-					if (
-						evaluateInDeviceZone(numericComparisonZone, () =>
-							compareEqual(before, compareAs, program.dayNumberEpoch ?? "utc"),
-						)
-					)
-						continue;
-				} else if (
-					before === (deviceOpenedDate?.slice(0, 10) ?? storedText(value))
-				) {
-					continue;
-				}
-			}
+			if (
+				write.onlyIfChanged === true &&
+				caseUpdateIsUnchanged(
+					await storedValuesOf(destinationCaseId),
+					{
+						property: write.property,
+						sourceAnswer:
+							answerField?.link === false ? answerField.field : undefined,
+					},
+					usesTrimmedUpdate(instance.envelope, write),
+					instance,
+					program,
+					viewerZone(),
+					numericAnswer,
+					deviceOpenedDate?.slice(0, 10) ?? storedText(value),
+				)
+			)
+				continue;
 			if (linkedWrite) await host.linkedPropertyType(trx, linkedWrite, "save");
 			const lexical =
 				typeof value === "string"
