@@ -74,6 +74,9 @@ the setting in use at both ends of the step. Undo and Redo check each file
 change against the state at the start of that direction, before changing
 any menus or lists. Redo uses the inverse of the grouped Undo so replaying
 a temporary switch cannot hide a peer's change from the check.
+Changing which saved Register files the build includes takes the whole-app
+gate. A translated icon or spoken label on another menu or form can rely
+on the file the change would take out.
 
 Localization uses that same replayable dialect: `relabelSourceLanguage`,
 `addLanguage`, `removeLanguage`, `rebindLanguageCodes`, `setProjectLanguageDirection`,
