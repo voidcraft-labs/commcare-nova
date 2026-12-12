@@ -106,7 +106,10 @@ import {
 	isSearchPromptDeviceExpression,
 	serverOnlySearchSlot,
 } from "./profiles";
-import { resolveRelationDestination } from "./relationDestination";
+import {
+	caseIndexTarget,
+	resolveRelationDestination,
+} from "./relationDestination";
 import {
 	ANY_TYPE,
 	accumulateBranchType,
@@ -2941,6 +2944,48 @@ const ORDERED_NODESET_FUNCTIONS: ReadonlySet<string> = new Set([
 	"index-of",
 ]);
 
+// Only the type of the key matters during row discovery. This private
+// context marker travels through nested scopes. It gives provisional
+// inference its own cache so it cannot suppress validation of the actual
+// predicates in the normal walk.
+const discoveringCaseId = Symbol("discoveringCaseId");
+
+/** The ID supplied to a query. A relative @case_id belongs to the
+ * candidate and cannot supply the surrounding row's type. Full checks
+ * always run on the original expression in its actual row. */
+export function caseQueryKeyType(
+	key: Expression,
+	ctx: TypingContext,
+	source: "casedb" | "search-results",
+): string | undefined {
+	if (discoveringCaseId in ctx) return infer(key, ctx).type?.caseIdOf;
+	const scope =
+		ctx.ruleSet === "form" && source === "casedb"
+			? rebind(ctx, { kind: "case", root: "casedb" })
+			: ctx;
+	const probe = { ...scope, [discoveringCaseId]: true };
+	return infer(key, probe).type?.caseIdOf;
+}
+
+/** An index projection supplies the same ID to a repeat as it does
+ * directly to a case query. Its source row still owns the index. */
+function repeatRowIdType(
+	query: Expression | undefined,
+	ctx: ExpressionContext,
+): string | undefined {
+	if (!query) return undefined;
+	if (
+		ctx.ruleSet === "form" &&
+		query.kind === "project" &&
+		query.value.kind === "case-index" &&
+		query.of.kind === "cases" &&
+		query.of.source === "casedb"
+	)
+		return caseQueryKeyType(query, ctx, "casedb");
+	const row = expressionRowScope(query, ctx);
+	return row?.kind === "case" ? row.caseType : undefined;
+}
+
 /** A query's row type comes from its type predicate or an identity-bearing id
  * comparison. Property qualifiers never invent a query's result type. A
  * search's rows are the searched module's case type whatever a predicate
@@ -3041,7 +3086,7 @@ export function expressionRowScope(
 					left.term.kind === "prop" &&
 					left.term.property === "case_id"
 				)
-					caseType ??= infer(right, ctx).type?.caseIdOf;
+					caseType ??= caseQueryKeyType(right, ctx, expression.source);
 			}
 		}
 	if ("kind" in ctx)
@@ -3846,7 +3891,11 @@ function inferNode(
 		case "table-rows":
 		case "worker-groups":
 		case "locations": {
-			const row = expressionRowScope(expression, ctx);
+			// A projection needs its own row type, which the projection
+			// resolves below. Rechecking every inner predicate here as
+			// well would double the work at each nested case ID.
+			const probe = expression.kind === "cases" && discoveringCaseId in ctx;
+			const row = probe ? undefined : expressionRowScope(expression, ctx);
 			const root =
 				(expression.kind === "worker-groups" ||
 					expression.kind === "locations") &&
@@ -3877,7 +3926,7 @@ function inferNode(
 				searchDevicePredicates && "profile" in scoped
 					? { ...scoped, ruleSet: "form" as const, runsOnDevice: true as const }
 					: scoped;
-			const whereTypes = expression.where.map((where, index) => {
+			const whereTypes = (probe ? [] : expression.where).map((where, index) => {
 				const path = [expression.kind, "where", index] as const;
 				const type = inferAt(
 					where,
@@ -5032,20 +5081,8 @@ function inferTerm(
 					uuid: term.repeat,
 					slot: "ids_query",
 				});
-				const row =
-					query === undefined
-						? undefined
-						: expressionRowScope(
-								query.kind === "project" ? query.of : query,
-								ctx,
-							);
 				return severalNodes(
-					nodes(
-						"text",
-						"string",
-						"one",
-						row?.kind === "case" ? row.caseType : undefined,
-					),
+					nodes("text", "string", "one", repeatRowIdType(query, ctx)),
 					several,
 				);
 			}
@@ -5295,14 +5332,35 @@ function inferTerm(
 						"A record-type read needs a record row in scope.",
 						"case",
 					);
-		case "case-index":
-			return activeRowScope(ctx)?.kind === "case"
-				? nodes("text", "string", "one", term.caseType)
-				: fail(
-						"row-scope",
-						"A record relationship needs a record row in scope.",
-						"case",
-					);
+		case "case-index": {
+			const row = activeRowScope(ctx);
+			if (row?.kind !== "case")
+				return fail(
+					"row-scope",
+					"A record relationship needs a record row in scope.",
+					"case",
+				);
+			// The term retains the index's owner. A form querying cases
+			// by that ID reads the type reached through the named link.
+			if (
+				ctx.ruleSet === "form" &&
+				"form" in ctx &&
+				ctx.form &&
+				"root" in row &&
+				row.root === "casedb"
+			) {
+				const target =
+					term.caseType === undefined || term.caseType === row.caseType
+						? caseIndexTarget(
+								row.caseType,
+								term.identifier,
+								ctx.facts.caseTypes,
+							)
+						: undefined;
+				return nodes("text", "string", "one", target);
+			}
+			return nodes("text", "string", "one", term.caseType);
+		}
 		case "selected-case-row-id": {
 			if (!("profile" in ctx)) return nodes("text", "string");
 			const type = ctx.profile.selectedCaseRowType;

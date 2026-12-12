@@ -1432,8 +1432,13 @@ export class EngineController {
 				throw new Error("The XPath evaluation revision was retired.");
 			}
 			if (!result.ok) throw workerFailureError(result);
-			if (recordWorkerReadings)
+			// Blur checks, saved-form descriptions and editor refreshes run in
+			// their own worker world. Only actions replayed by the device can
+			// change which blank properties a later calculation sees.
+			if (recordWorkerReadings) {
+				engine.recordCaseBlanks(result.newCaseBlanks);
 				engine.recordWorkerReading(path, source, result.observations);
+			}
 			if (result.choices !== undefined) return result.choices;
 			if (
 				resultMode === "nodeset-values-or-scalar" &&
@@ -3068,16 +3073,7 @@ export class EngineController {
 			entryKey !== this.currentEntryKey
 		)
 			return undefined;
-		const evaluator =
-			this.xpathRuntime &&
-			this.evaluatorFor(
-				engine,
-				entryKey,
-				this.runtimeRevision,
-				this.lifecycleGeneration,
-				signal,
-			);
-		return engine.openAndroidApp(path, evaluator);
+		return engine.openAndroidApp(path);
 	}
 
 	androidAppResult(
@@ -3771,9 +3767,25 @@ export class EngineController {
 		return this.changeScreen(path, "leave");
 	}
 
+	needsRepeatPromptPresentation(point: RepeatPromptPoint): boolean {
+		return (
+			this.engine?.needsRepeatPromptPresentation(point.repeatPath) ?? false
+		);
+	}
+
+	presentRepeatPromptAsync(
+		point: RepeatPromptPoint,
+		current: () => boolean,
+	): Promise<boolean> {
+		return this.changeScreen(point.repeatPath, { point, current });
+	}
+
 	private async changeScreen(
 		path: string,
-		action: "enter" | "leave",
+		action:
+			| "enter"
+			| "leave"
+			| { point: RepeatPromptPoint; current: () => boolean },
 	): Promise<boolean> {
 		if (this.rebuilding) return false;
 		const engine = this.engine;
@@ -3782,7 +3794,9 @@ export class EngineController {
 		if (!engine || !formUuid || !entryKey) return false;
 		await this.pendingWork;
 		const onScreens = () =>
-			engine.formScreens().some((page) => page.path === path);
+			typeof action === "object"
+				? action.current() && engine.canPresentRepeatPrompt(path, action.point)
+				: engine.formScreens().some((page) => page.path === path);
 		if (
 			engine !== this.engine ||
 			entryKey !== this.currentEntryKey ||
@@ -3790,6 +3804,15 @@ export class EngineController {
 			!onScreens()
 		)
 			return false;
+		// The pager also enters a page on mount and before validating Next.
+		// Neither operation redraws an already displayed Android question.
+		if (
+			action === "enter" &&
+			engine.currentScreenPath() === path &&
+			path !== engine.rootPath &&
+			engine.currentSectionUuid() === undefined
+		)
+			return true;
 		if (
 			action === "leave" &&
 			(engine.currentScreenPath() !== path || !engine.hasScreenAnswersToSave())
@@ -3797,7 +3820,8 @@ export class EngineController {
 			return true;
 		if (this.xpathRuntime === undefined)
 			return this.contain("repeat-change", formUuid, false, () => {
-				if (action === "enter") engine.enterScreen(path);
+				if (typeof action === "object") engine.presentRepeatPrompt(path);
+				else if (action === "enter") engine.enterScreen(path);
 				else engine.saveScreenAnswers();
 				this.syncAllPathsSelectively();
 				return true;
@@ -3815,7 +3839,10 @@ export class EngineController {
 					signal,
 					true,
 				);
-				if (action === "enter") {
+				if (typeof action === "object") {
+					engine.recordWorkerAction({ kind: "repeat-prompt-opened", path });
+					await engine.presentRepeatPromptAsync(path, evaluate);
+				} else if (action === "enter") {
 					engine.recordWorkerAction({ kind: "screen-opened", path });
 					await engine.enterScreenAsync(path, evaluate);
 				} else if (engine.currentScreenPath() === path) {
@@ -4796,6 +4823,19 @@ export class EngineController {
 					this.caseWriteProjectionDirty = false;
 				}
 			}
+			if (
+				engine.previewDevice.platform === "android" &&
+				activeFormRuntimeChanged(
+					documentState,
+					previousDocumentState,
+					formUuid,
+					this.trackedUuids,
+					this.presentationLanguage,
+				)
+			)
+				this.contain("document-update", formUuid, undefined, () =>
+					engine.refreshAndroidAppsAfterEdit(),
+				);
 			this.reconciledDocumentState = documentState;
 			return;
 		}

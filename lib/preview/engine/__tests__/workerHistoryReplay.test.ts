@@ -6,7 +6,7 @@
  * submitted as recorded or with actions added. */
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, type FieldSpec } from "@/lib/__tests__/docHelpers";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import {
 	exportedBody,
@@ -46,11 +46,17 @@ import { validateCaptureSubmissionProjection } from "../captureSubmissionValidat
 import { buildCaseOperationProgramWithRuntime } from "../caseDataBindingHelpers";
 import type { SubmissionMutation } from "../caseDataBindingTypes";
 import { EngineController } from "../engineController";
+import { buildEngineInput } from "../engineInput";
+import { evaluateForm } from "../evaluateForm";
 import {
 	EvaluationDeadlineError,
 	withEvaluationDeadline,
 } from "../evaluationDeadline";
-import type { FormOpeningProjection } from "../formOpeningSnapshot";
+import { FormEngine } from "../formEngine";
+import {
+	type FormOpeningProjection,
+	restoreOpeningCases,
+} from "../formOpeningSnapshot";
 import type { FormWorkerHistory } from "../formWorkerHistory";
 import { previewAsMe } from "../identity";
 import type { PreviewDevice } from "../previewDevice";
@@ -210,6 +216,7 @@ async function recordEntry(
 	entryForm = form,
 	workerFactory: XPathWorkerFactory = createInProcessXPathWorkerFactory(),
 	locationFix?: DeviceLocation,
+	entryOpening: FormOpeningProjection = opening,
 ): Promise<SubmissionMutation> {
 	const store = createBlueprintDocStore();
 	store.getState().load(entryDoc);
@@ -227,11 +234,11 @@ async function recordEntry(
 			await controller.activateFormAsync(
 				entryForm,
 				undefined,
-				{ rows: [], indices: [] },
+				restoreOpeningCases(entryOpening.cases),
 				undefined,
 				{
 					appId: "worker-history-replay",
-					boundCases: [],
+					boundCases: entryOpening.primaryCaseIds.map((caseId) => ({ caseId })),
 					menuSelections: {},
 					openedEntryKey: ENTRY,
 				},
@@ -241,7 +248,9 @@ async function recordEntry(
 		const checked = await controller.validateAllAsync();
 		expect(checked.kind).toBe("valid");
 		const submitted = await controller.computeSubmissionMutationAsync(
-			{},
+			entryOpening.primaryCaseIds.length
+				? { caseIds: entryOpening.primaryCaseIds }
+				: {},
 			ENTRY,
 			checked,
 		);
@@ -349,6 +358,572 @@ function heldWorker() {
 		},
 	};
 }
+
+const selected =
+	"instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]";
+const flags = `count(${selected}[@status = 'open']/flag)`;
+
+function flagVisit(fields: FieldSpec[]) {
+	return buildDoc({
+		appId: "worker-history-replay",
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [
+					{ name: "flag", label: "Flag" },
+					{ name: "score", label: "Score", data_type: "int" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Visits",
+				caseType: "patient",
+				forms: [
+					{
+						uuid: form,
+						name: "Follow up",
+						type: "followup",
+						fields,
+					},
+				],
+			},
+		],
+	});
+}
+
+const selectedOpening: FormOpeningProjection = {
+	...opening,
+	primaryCaseIds: ["patient-1"],
+	sessionData: { case_id: "patient-1" },
+	cases: {
+		rows: [
+			{
+				case_id: "patient-1",
+				app_id: "worker-history-replay",
+				case_type: "patient",
+				owner_id: identity.ownerId,
+				status: "open",
+				opened_on: null,
+				modified_on: null,
+				closed_on: null,
+				case_name: "Ada",
+				external_id: null,
+				parent_case_id: null,
+				properties: {},
+			},
+		],
+		indices: [],
+	},
+};
+const scoreField: FieldSpec = {
+	uuid: score,
+	kind: "hidden",
+	id: "score",
+	calculate: flags,
+	caseWrite: { caseType: "patient", property: "score" },
+};
+const noteFields: FieldSpec[] = [
+	scoreField,
+	{ kind: "text", id: "note" },
+	{
+		kind: "text",
+		id: "reason",
+		relevant: `count(${selected}[flag = 'yes']) > 0`,
+	},
+	{
+		uuid: amount,
+		kind: "hidden",
+		id: "after",
+		calculate: `if(/data/note = 'Visited', ${flags}, 0)`,
+	},
+];
+
+it("keeps Android's blank child across serialized App Test turns of the same entry", async () => {
+	const visit = flagVisit(noteFields);
+	const context = {
+		identity,
+		device: androidDevice(),
+		cases: restoreOpeningCases(selectedOpening.cases),
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		captureEntry: true,
+	};
+	const input = { formUuid: form, caseIds: ["patient-1"], answers: [] };
+	const opened = await evaluateForm(visit, input, context);
+	if (!opened.entry) throw new Error("Missing App Test entry.");
+	const resumed = await evaluateForm(
+		visit,
+		{ ...input, answers: [{ path: "note", value: "Visited" }] },
+		{ ...context, entry: JSON.parse(JSON.stringify(opened.entry)) },
+	);
+	expect(resumed.fields.find(({ path }) => path === "after")?.value).toBe("1");
+	const fresh = await evaluateForm(visit, input, context);
+	expect(fresh.fields.find(({ path }) => path === "score")?.value).toBe("0");
+});
+
+it.each(["opening", "between", "trailing", "blocked"])(
+	"respects the %s Android invitation when App Test requests no rows",
+	async (where) => {
+		const title = (expression: string) => ({
+			parts: [{ kind: "value" as const, expression }],
+		});
+		const warm = `count(${selected}[flag = 'yes'])`;
+		const prompt: FieldSpec = {
+			kind: "repeat",
+			id: "visit",
+			repeat_mode: "user_controlled",
+			addFirstLabel: title(where === "opening" ? flags : warm),
+			children: [{ kind: "text", id: "detail" }],
+		};
+		const fields: FieldSpec[] = [];
+		if (where !== "opening")
+			fields.push({
+				kind: "text",
+				id: "start",
+				...(where === "blocked" && { required: "true()" }),
+			});
+		fields.push(prompt);
+		const last = where === "trailing" || where === "blocked";
+		if (!last)
+			fields.push({
+				kind: "text",
+				id: "note",
+				label: title(where === "opening" ? warm : flags),
+			});
+		const visit = flagVisit([...fields, scoreField]);
+		const context = {
+			identity,
+			device: androidDevice(),
+			cases: restoreOpeningCases(selectedOpening.cases),
+			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+			captureEntry: true,
+		};
+		const input = { formUuid: form, caseIds: ["patient-1"], answers: [] };
+		const opened = await evaluateForm(visit, input, context);
+		const caption = (result: typeof opened) =>
+			result.entry?.checkpoint.state["/data/visit"].resolvedAddFirstLabel;
+		expect(caption(opened)).toBe(where === "opening" ? "0" : undefined);
+		const moved = await evaluateForm(
+			visit,
+			where === "between" ? { ...input, screenPath: "/data/note" } : input,
+			{ ...context, entry: opened.entry, submitEntry: last },
+		);
+		expect(caption(moved)).toBe(where === "blocked" ? undefined : "0");
+		if (where === "between")
+			expect(moved.fields.find(({ path }) => path === "note")?.label).toBe("1");
+	},
+);
+
+const flagChoice: FieldSpec = {
+	kind: "single_select",
+	id: "patient",
+	label: "Patient",
+	optionsSource: {
+		kind: "query",
+		rows: { kind: "cases", source: "casedb", where: [] },
+		rowValue: term({ kind: "prop", property: "case_id" }),
+		rowLabel: term({ kind: "prop", property: "case_name" }),
+		rowSort: term({ kind: "restored-property", name: "flag" }),
+	},
+};
+
+it.each(["constraint", "label", "choice list"])(
+	"runs Web Apps triggerables before a %s reads a missing property on submit",
+	async (kind) => {
+		const read = `count(${selected}[flag = 'yes'])`;
+		const visit = flagVisit([
+			{
+				kind: "text",
+				id: "note",
+				...(kind === "constraint" && {
+					validate: `${read} = 0`,
+					validate_msg: "Check the flag",
+				}),
+				...(kind === "label" && {
+					label: { parts: [{ kind: "value" as const, expression: read }] },
+				}),
+			},
+			...(kind === "choice list" ? [flagChoice] : []),
+			scoreField,
+		]);
+		const input = buildEngineInput(visit, form, null);
+		if (!input) throw new Error("The visit is missing.");
+		const device = webAppsDevice();
+		const engine = new FormEngine(
+			input,
+			"patient",
+			undefined,
+			identity,
+			null,
+			restoreOpeningCases(selectedOpening.cases),
+			{ device, sessionData: selectedOpening.sessionData },
+		);
+		engine.setValue("/data/note", "Visited");
+		engine.prepareSubmit();
+		expect(engine.getState("/data/score").value).toBe("0");
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
+					true,
+				);
+			},
+			visit,
+			form,
+			undefined,
+			undefined,
+			selectedOpening,
+		);
+		expect(
+			mutation.operationAnswers?.root.find(
+				({ fieldUuid }) => fieldUuid === score,
+			)?.value,
+		).toBe("0");
+		const result = await buildCaseOperationProgramWithRuntime({
+			blueprint: visit,
+			opening: selectedOpening,
+			mutation,
+			projection: validateCaptureSubmissionProjection(mutation),
+			identity,
+			device,
+		});
+		expect(result.program).toBeDefined();
+	},
+);
+
+it.each([
+	["visible choice", "1"],
+	["irrelevant choice", "0"],
+	["revealed choice", "1"],
+	["unvisited label", "0"],
+	["visited label", "1"],
+] as const)(
+	"replays the case reads of an Android %s before a later calculation",
+	async (scenario, expected) => {
+		const note: FieldSpec = { kind: "text", id: "note" };
+		const caption: FieldSpec = {
+			kind: "text",
+			id: "caption",
+			label: {
+				parts: [
+					{ kind: "value", expression: `count(${selected}[flag = 'yes'])` },
+				],
+			},
+		};
+		const controls: FieldSpec[] = [];
+		if (scenario === "visible choice") controls.push(flagChoice);
+		if (scenario === "irrelevant choice")
+			controls.push({ ...flagChoice, relevant: "false()" });
+		if (scenario === "revealed choice")
+			controls.push({
+				kind: "group",
+				id: "visit",
+				fieldList: true,
+				children: [
+					{ kind: "text", id: "show" },
+					{ ...flagChoice, relevant: "/data/visit/show = 'yes'" },
+				],
+			});
+		controls.push(note);
+		if (scenario === "unvisited label" || scenario === "visited label")
+			controls.push(caption);
+		const visit = flagVisit([
+			...controls,
+			{ ...scoreField, calculate: `if(/data/note = 'Visited', ${flags}, 0)` },
+		]);
+		const device = androidDevice();
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				if (scenario === "revealed choice")
+					expect(
+						await controller.setValueAtAsync("/data/visit/show", "yes"),
+					).toBe(true);
+				if (scenario === "visited label")
+					expect(await controller.enterScreenAsync("/data/caption")).toBe(true);
+				expect(await controller.enterScreenAsync("/data/note")).toBe(true);
+				expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
+					true,
+				);
+			},
+			visit,
+			form,
+			undefined,
+			undefined,
+			selectedOpening,
+		);
+		expect(
+			mutation.operationAnswers?.root.find(
+				({ fieldUuid }) => fieldUuid === score,
+			)?.value,
+		).toBe(expected);
+		const result = await buildCaseOperationProgramWithRuntime({
+			blueprint: visit,
+			opening: selectedOpening,
+			mutation,
+			projection: validateCaptureSubmissionProjection(mutation),
+			identity,
+			device,
+		});
+		expect(result.program).toBeDefined();
+	},
+);
+
+it.each([
+	["group header", "1"],
+	["repeat header", "1"],
+	["first invitation", "1"],
+	["before the next question", "1"],
+	["later invitation", "1"],
+	["unopened invitation", "0"],
+] as const)(
+	"replays the displayed Android %s without reading other captions",
+	async (scenario, expected) => {
+		const container = testUuid("caption-container");
+		const caption = {
+			parts: [
+				{
+					kind: "value" as const,
+					expression: `count(${selected}[flag = 'yes'])`,
+				},
+			],
+		};
+		const children: FieldSpec[] = [{ kind: "text", id: "detail" }];
+		const group = scenario === "group header";
+		const header = group || scenario === "repeat header";
+		const beforeQuestion = scenario === "before the next question";
+		const field: FieldSpec = group
+			? {
+					kind: "group",
+					uuid: container,
+					id: "visit",
+					label: caption,
+					children,
+				}
+			: {
+					kind: "repeat",
+					uuid: container,
+					id: "visit",
+					repeat_mode: "user_controlled",
+					label: header ? caption : "Visit",
+					addFirstLabel: beforeQuestion
+						? { parts: [{ kind: "value", expression: flags }] }
+						: scenario === "first invitation"
+							? caption
+							: { parts: [{ kind: "text", text: "First" }] },
+					addLabel: caption,
+					children,
+				};
+		const visit = flagVisit([
+			field,
+			{ kind: "text", id: "note", ...(beforeQuestion && { label: caption }) },
+			{ ...scoreField, calculate: `if(/data/note = 'Visited', ${flags}, 0)` },
+		]);
+		const device = androidDevice();
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				const present = async () => {
+					const [point] = controller.repeatPromptPoints();
+					expect(
+						await controller.presentRepeatPromptAsync(point, () => false),
+					).toBe(false);
+					expect(
+						await controller.presentRepeatPromptAsync(point, () => true),
+					).toBe(true);
+				};
+				if (!group) {
+					if (!header) await present();
+					if (scenario !== "first invitation" && !beforeQuestion) {
+						await controller.addRepeatAsync(container);
+						expect(
+							await controller.enterScreenAsync("/data/visit[0]/detail"),
+						).toBe(true);
+						if (scenario === "later invitation") await present();
+					}
+				}
+				const state = controller.store.getState()[container];
+				if (header) expect(state.resolvedLabel).toBe("0");
+				if (scenario === "first invitation" || beforeQuestion)
+					expect(state.resolvedAddFirstLabel).toBe("0");
+				if (scenario === "later invitation")
+					expect(state.resolvedAddLabel).toBe("0");
+				expect(await controller.enterScreenAsync("/data/note")).toBe(true);
+				expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
+					true,
+				);
+			},
+			visit,
+			form,
+			undefined,
+			undefined,
+			selectedOpening,
+		);
+		expect(
+			mutation.operationAnswers?.workerHistory?.actions.filter(
+				({ kind }) => kind === "repeat-prompt-opened",
+			),
+		).toHaveLength(header ? 0 : scenario === "later invitation" ? 2 : 1);
+		expect(
+			mutation.operationAnswers?.root.find(
+				({ fieldUuid }) => fieldUuid === score,
+			)?.value,
+		).toBe(expected);
+		const result = await buildCaseOperationProgramWithRuntime({
+			blueprint: visit,
+			opening: selectedOpening,
+			mutation,
+			projection: validateCaptureSubmissionProjection(mutation),
+			identity,
+			device,
+		});
+		expect(result.program).toBeDefined();
+	},
+);
+
+it.each(["read", "cancel", "skip", "unvisited"])(
+	"replays Android widget case reads with a %s interaction",
+	async (action) => {
+		const meter: FieldSpec = {
+			kind: "text",
+			id: "meter",
+			androidApp: {
+				kind: "open-app",
+				action: "org.example.meter.READ",
+				send: [{ name: "flagged", value: `count(${selected}[flag = 'yes'])` }],
+				receive: [{ name: "reading", question: amount }],
+			},
+		};
+		const reading: FieldSpec = { kind: "text", uuid: amount, id: "reading" };
+		const visit = flagVisit([
+			...(action === "unvisited" ? [reading, meter] : [meter, reading]),
+			{ ...scoreField, calculate: `if(/data/reading != '', ${flags}, 0)` },
+		]);
+		const device = androidDevice();
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				const path = "/data/meter";
+				if (action === "read" || action === "cancel") {
+					const launch = await controller.openAndroidApp(
+						ENTRY,
+						path,
+						new AbortController().signal,
+					);
+					if (!launch) throw new Error("The meter did not open.");
+					expect(launch.parameters.get("flagged")).toBe("0");
+					if (action === "read") {
+						expect(
+							await controller.commitAndroidAppResult(
+								ENTRY,
+								path,
+								launch.signature,
+								{ extras: new Map([["reading", { value: "4" }]]) },
+								new Map(),
+								() => {},
+							),
+						).toBe(true);
+						return;
+					}
+				}
+				if (action !== "unvisited")
+					expect(await controller.enterScreenAsync("/data/reading")).toBe(true);
+				expect(await controller.setValueAtAsync("/data/reading", "4")).toBe(
+					true,
+				);
+			},
+			visit,
+			form,
+			undefined,
+			undefined,
+			selectedOpening,
+		);
+		expect(
+			mutation.operationAnswers?.root.find(
+				({ fieldUuid }) => fieldUuid === score,
+			)?.value,
+		).toBe(action === "unvisited" ? "0" : "1");
+		const result = await buildCaseOperationProgramWithRuntime({
+			blueprint: visit,
+			opening: selectedOpening,
+			mutation,
+			projection: validateCaptureSubmissionProjection(mutation),
+			identity,
+			device,
+		});
+		expect(result.program).toBeDefined();
+	},
+);
+
+it.each([
+	["Web Apps", webAppsDevice()],
+	["Android", androidDevice()],
+] as const)(
+	"replays a blank case read at the same request boundary on %s",
+	async (_, device) => {
+		const visits = testUuid("replay-flag-visits");
+		const rowCount = testUuid("replay-flag-row-count");
+		const visit = flagVisit([
+			...noteFields,
+			{
+				uuid: visits,
+				kind: "repeat",
+				id: "visits",
+				repeat_mode: "user_controlled",
+				children: [
+					{ kind: "text", id: "details" },
+					{
+						uuid: rowCount,
+						kind: "hidden",
+						id: "seen",
+						calculate: flags,
+					},
+				],
+			},
+		]);
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
+					true,
+				);
+				await controller.addRepeatAsync(visits);
+				if (device.platform === "android")
+					expect(
+						await controller.enterScreenAsync("/data/visits[0]/details"),
+					).toBe(true);
+			},
+			visit,
+			form,
+			undefined,
+			undefined,
+			selectedOpening,
+		);
+		const answers = mutation.operationAnswers?.root;
+		expect(answers?.find(({ fieldUuid }) => fieldUuid === score)?.value).toBe(
+			"0",
+		);
+		expect(answers?.find(({ fieldUuid }) => fieldUuid === amount)?.value).toBe(
+			"1",
+		);
+		const added = mutation.operationAnswers?.repeats.find(
+			({ repeat }) => repeat === visits,
+		);
+		expect(
+			added?.iterations[0]?.find(({ fieldUuid }) => fieldUuid === rowCount)
+				?.value,
+		).toBe("1");
+		const result = await buildCaseOperationProgramWithRuntime({
+			blueprint: visit,
+			opening: selectedOpening,
+			mutation,
+			projection: validateCaptureSubmissionProjection(mutation),
+			identity,
+			device,
+		});
+		expect(result.program).toBeDefined();
+	},
+);
 
 it("matches each recorded random() reading to the evaluation that ran it, past an earlier pass that read none", async () => {
 	const mutation = await recordEntry(webAppsDevice(), async (controller) => {

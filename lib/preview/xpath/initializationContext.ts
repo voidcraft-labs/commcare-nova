@@ -14,11 +14,25 @@ export function initializationContextNode(
 	parent: XPathNode,
 	carrier: XPathInitializationContext,
 ): XPathNode {
+	const element = blankXPathElement(parent, carrier.name, carrier.attributes);
+	if (carrier.attribute === undefined) return element;
+	const target = element.attributes(carrier.attribute)[0];
+	if (target === undefined)
+		throw new Error("Missing initialization attribute.");
+	return target;
+}
+
+/** A blank element with the given parent, independent of the stored data. */
+export function blankXPathElement(
+	parent: XPathNode,
+	elementName: string,
+	values?: Readonly<Record<string, string>>,
+): XPathNode {
 	const attributes: XPathNode[] = [];
 	const element: XPathNode = {
 		instanceId: parent.instanceId,
-		path: `${parent.path}/${carrier.name}`,
-		name: carrier.name,
+		path: `${parent.path}/${elementName}`,
+		name: elementName,
 		kind: "element",
 		multiplicity: 0,
 		value: () => "",
@@ -31,7 +45,7 @@ export function initializationContextNode(
 			attributes.some((node) => name === undefined || node.name === name),
 		isRelevant: () => parent.isRelevant(),
 	};
-	for (const [name, value] of Object.entries(carrier.attributes ?? {})) {
+	for (const [name, value] of Object.entries(values ?? {})) {
 		attributes.push({
 			instanceId: parent.instanceId,
 			path: `${element.path}/@${name}`,
@@ -47,9 +61,5 @@ export function initializationContextNode(
 			isRelevant: () => parent.isRelevant(),
 		});
 	}
-	if (carrier.attribute === undefined) return element;
-	const target = attributes.find((node) => node.name === carrier.attribute);
-	if (target === undefined)
-		throw new Error("Missing initialization attribute.");
-	return target;
+	return element;
 }

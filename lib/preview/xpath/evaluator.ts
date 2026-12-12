@@ -7,10 +7,14 @@ import {
 import { parser } from "@/lib/commcare/xpath/parser";
 import { compareEqual, toBoolean, toNumber, xpathToString } from "./coerce";
 import { invokeFormTextFunction, invokeFunction } from "./functions";
+import { blankXPathElement } from "./initializationContext";
 import {
 	applyXPathBinaryOperation,
+	isOrderedComparison,
 	isXPathBinaryOperation,
 	missingXPathBinaryOperand,
+	prepareXPathLeftOperand,
+	type XPathBinaryOperation,
 } from "./operatorSemantics";
 import {
 	isXPathCoreNull,
@@ -288,10 +292,12 @@ function evalNode(
 	if (isXPathBinaryOperation(type.name)) {
 		const [left, right] = getBinaryOperands(node);
 		if (!left || !right) return missingXPathBinaryOperand(type.name);
+		const walk = binaryOperands(type.name, left, right, source, ctx);
+		let step = walk.next();
+		while (!step.done) step = walk.next(evalNode(step.value, source, ctx));
 		return applyXPathBinaryOperation(
 			type.name,
-			evalNode(left, source, ctx),
-			evalNode(right, source, ctx),
+			...step.value,
 			dayNumberEpochOf(ctx),
 		);
 	}
@@ -560,19 +566,98 @@ function evalStructuralPath(
 	return step ? applyContextualPathStep(base, node, step, source, ctx) : base;
 }
 
-function pathRoot(node: SyntaxNode): SyntaxNode | undefined {
+function pathRoot(node: SyntaxNode) {
 	let root: SyntaxNode | undefined = node;
+	let filtered = false;
 	while (root !== undefined) {
+		if (root.type === T.Filtered) filtered = true;
 		if (
 			!T.Children.has(root.type) &&
 			root.type !== T.Filtered &&
 			root.firstChild?.type !== T.OpenParen
 		)
-			return root;
-		if (root.firstChild?.type === T.Slash) return root;
+			break;
+		if (root.firstChild?.type === T.Slash) break;
 		root = directExpressionChildren(root)[0];
 	}
-	return undefined;
+	return { root, filtered };
+}
+
+function isPath(node: SyntaxNode) {
+	return (
+		T.Children.has(node.type) ||
+		node.type === T.Filtered ||
+		node.type === T.NameTest
+	);
+}
+
+function casePath(node: SyntaxNode, source: string, context: EvalContext) {
+	if (!isPath(node)) return false;
+	const { root } = pathRoot(node);
+	if (!root || root.firstChild?.type === T.Slash) return false;
+	if (root.type !== T.Invoke)
+		return context.contextNode?.instanceId === "casedb";
+	const fn = root.getChild(T.FunctionName.id);
+	if (!fn) return false;
+	const name = source.slice(fn.from, fn.to);
+	return name === "current"
+		? (context.originalContextNode ?? context.contextNode)?.instanceId ===
+				"casedb"
+		: name === "instance" &&
+				pathInitializerStringArgument(root, source) === "casedb";
+}
+
+/** XPathIfFunc and XPathCondFunc evaluate guards immediately but return
+ * the selected expression's result, which can itself be a lazy path. */
+function* comparisonArm(
+	node: SyntaxNode,
+	source: string,
+): Generator<SyntaxNode, SyntaxNode, XPathRuntimeValue> {
+	let arm = node;
+	while (arm.type === T.Invoke) {
+		const fn = arm.getChild(T.FunctionName.id);
+		const list = arm.getChild(T.ArgumentList.id);
+		if (!fn || !list) break;
+		const name = source.slice(fn.from, fn.to);
+		if (name !== "if" && name !== "cond") break;
+		const args = argumentNodes(list);
+		let selected = args.at(-1);
+		for (let i = 0; i < args.length - 2; i += 2) {
+			if (toBoolean(yield args[i])) {
+				selected = args[i + 1];
+				break;
+			}
+		}
+		if (!selected) break;
+		arm = selected;
+	}
+	return arm;
+}
+
+/** XPathCmpExpr evaluates its right expression before unpacking the left.
+ * Core expands a path's predicates only on unpack. If both are paths,
+ * their expansions still run left to right. */
+export function* binaryOperands(
+	type: XPathBinaryOperation,
+	left: SyntaxNode,
+	right: SyntaxNode,
+	source: string,
+	context: EvalContext,
+): Generator<
+	SyntaxNode,
+	[XPathRuntimeValue, XPathRuntimeValue],
+	XPathRuntimeValue
+> {
+	if (!isOrderedComparison(type))
+		return [prepareXPathLeftOperand(yield left), yield right];
+	const lhs = yield* comparisonArm(left, source);
+	if (!casePath(lhs, source, context)) return [yield lhs, yield right];
+	const rhs = yield* comparisonArm(right, source);
+	// Unpacking a direct child can create a blank that the right path's
+	// predicates count. Selecting the left nodes alone doesn't read it.
+	if (isPath(rhs)) return [prepareXPathLeftOperand(yield lhs), yield rhs];
+	const first = yield rhs;
+	return [yield lhs, first];
 }
 
 /** Core fills in a wildcard from the evaluating reference while their named
@@ -595,7 +680,8 @@ export function applyContextualPathStep(
 				? source.slice(step.getChild(T.NameTest.id)?.from ?? step.to, step.to)
 				: undefined;
 	if (childName === undefined) return applyStructuralStep(base, step, source);
-	const rootName = pathRoot(path)?.getChild(T.FunctionName.id);
+	const { root, filtered } = pathRoot(path);
+	const rootName = root?.getChild(T.FunctionName.id);
 	const contextualNode =
 		rootName && source.slice(rootName.from, rootName.to) === "current"
 			? (context.originalContextNode ?? context.contextNode)
@@ -606,7 +692,7 @@ export function applyContextualPathStep(
 		!contextualNode ||
 		contextualNode.instanceId !== parent.instanceId
 	)
-		return selectChildren(base, childName);
+		return selectChildren(base, childName, filtered);
 	const prefix = indexedPathSegments(parent.path);
 	const coordinates = indexedPathSegments(contextualNode.path);
 	const child = coordinates[prefix.length];
@@ -614,12 +700,12 @@ export function applyContextualPathStep(
 		!child ||
 		!prefix.every((segment, index) => segment.name === coordinates[index]?.name)
 	)
-		return selectChildren(base, childName);
+		return selectChildren(base, childName, filtered);
 	const localName = child.name.startsWith("@")
 		? child.name.slice(1)
 		: child.name;
 	const selectedName = childName === "*" ? localName : childName;
-	const selected = selectChildren(base, selectedName);
+	const selected = selectChildren(base, selectedName, filtered);
 	return path.parent?.type === T.Filtered || selectedName !== child.name
 		? selected
 		: selectMultiplicity(selected, child.multiplicity ?? 0);
@@ -714,23 +800,95 @@ function selectParents(base: XPathNodeSet): XPathNodeSet {
 	);
 }
 
-function selectChildren(base: XPathNodeSet, name: string): XPathNodeSet {
+/** Row positions refer to the immutable restore. Only names of absent
+ * properties cross the worker boundary, never synthesized nodes or values. */
+export type CaseBlank = readonly [row: number, name: string];
+export type CaseBlanks = Map<number, Set<string>>;
+const caseBlanks = new WeakMap<XPathNode, CaseBlanks>();
+const observedBlanks = new WeakMap<XPathNode, CaseBlank[]>();
+
+export function casePropertyBlanks(root: XPathNode): CaseBlanks {
+	let rows = caseBlanks.get(root);
+	if (!rows) {
+		rows = new Map();
+		caseBlanks.set(root, rows);
+	}
+	return rows;
+}
+
+export function setCasePropertyBlanks(
+	root: XPathNode,
+	rows?: CaseBlanks,
+	changes?: CaseBlank[],
+) {
+	if (rows) caseBlanks.set(root, rows);
+	if (changes) observedBlanks.set(root, changes);
+	else observedBlanks.delete(root);
+}
+
+function caseRoot(parent: XPathNode): XPathNode | undefined {
+	if (parent.instanceId !== "casedb" || parent.name !== "case") return;
+	const database = parent.parent();
+	return database?.name === "casedb" ? database.parent() : undefined;
+}
+
+export function cacheBlank(root: XPathNode, row: number, name: string) {
+	const rows = casePropertyBlanks(root);
+	const blanks = rows.get(row) ?? new Set<string>();
+	if (blanks.has(name)) return;
+	blanks.add(name);
+	rows.set(row, blanks);
+	observedBlanks.get(root)?.push([row, name]);
+}
+
+function selectChildren(
+	base: XPathNodeSet,
+	name: string,
+	filtered = false,
+): XPathNodeSet {
 	// Core materializes a case's children together. Checking the schema or a
 	// case's id through an indexed predicate does not read the opening date.
 	if (base.candidates.some((node) => node.invalidCaseOpenedDate))
 		throw new XPathInvalidCaseOpenedDateError();
-	const nodes = base.candidates.flatMap((node) => [...node.children(name)]);
+	const nodes = base.candidates.flatMap((node) => {
+		const children = node.children(name);
+		const root = caseRoot(node);
+		const blanks = root && caseBlanks.get(root)?.get(node.multiplicity);
+		if (!blanks) return children;
+		if (name === "*")
+			return [
+				...children,
+				...Array.from(blanks, (key) => blankXPathElement(node, key)),
+			];
+		return blanks.has(name) ? [blankXPathElement(node, name)] : children;
+	});
 	const schemaNodes = base.schemaNodes.flatMap((node) => [
 		...(node.templateChildren?.(name) ?? node.children(name)),
 	]);
 	const templateExists = base.schemaNodes.some((node) =>
 		node.hasChildTemplate(name),
 	);
-	return new XPathNodeSet(
+	const selection = new XPathNodeSet(
 		nodes,
 		stepValidity(base, templateExists),
 		schemaNodes,
 	);
+	// XPathLazyNodeset.unpack resolves an unambiguous, predicate-free path
+	// through getChild(name, 0), even at zero multiplicity. Expansion alone
+	// (including count) asks for multiplicity first and leaves the row alone.
+	if (
+		!filtered &&
+		nodes.length === 0 &&
+		base.candidates.length === 1 &&
+		name !== "*"
+	) {
+		const parent = base.candidates[0];
+		const root = caseRoot(parent);
+		if (root)
+			selection.onEmptyScalar = () =>
+				cacheBlank(root, parent.multiplicity, name);
+	}
+	return selection;
 }
 
 function selectAttributes(base: XPathNodeSet, name: string): XPathNodeSet {
@@ -954,9 +1112,8 @@ function evalStructuralFilter(
 	source: string,
 	ctx: EvalContext,
 ): XPathNodeSet {
-	const expressions = directExpressionChildren(node);
-	const baseNode = expressions[0];
-	const predicate = expressions[1];
+	const [baseNode, ...predicates] = filterSteps(node, source, ctx);
+	const predicate = predicates[0];
 	if (!baseNode || !predicate) return new XPathNodeSet([]);
 	const base = evalNode(baseNode, source, ctx);
 	if (!isXPathNodeSet(base)) {
@@ -973,30 +1130,67 @@ function evalStructuralFilter(
 		ctx,
 	);
 	if (batch) return batch;
-	const selected: XPathNode[] = [];
-	for (const [candidate, index] of xpathPredicateCandidates(base)) {
-		const value = evalNode(
-			predicate,
-			source,
-			xpathPredicateContext(ctx, candidate, index),
-		);
-		if (xpathPredicateMatches(value, index)) selected.push(candidate);
-	}
-	return new XPathNodeSet(selected, base.validity, base.schemaNodes);
+	const walk = filterCandidates(base, predicates, ctx);
+	let step = walk.next();
+	while (!step.done)
+		step = walk.next(evalNode(step.value.test, source, step.value.context));
+	return step.value;
 }
 
-/** Core expands a filtered child step separately for each parent. Each
- * predicate gets its own counters over the preceding predicate's survivors. */
-export function* xpathPredicateCandidates(
+/** Adjacent case predicates belong to one step. Keep the existing indexed
+ * fixture batch planning for other instances. */
+export function filterSteps(
+	node: SyntaxNode,
+	source: string,
+	ctx: EvalContext,
+) {
+	const [base, test] = directExpressionChildren(node);
+	if (base?.type !== T.Filtered || !casePath(base, source, ctx))
+		return [base, test];
+	const tests = [test];
+	let path = base;
+	while (path.type === T.Filtered) {
+		const [parent, predicate] = directExpressionChildren(path);
+		tests.push(predicate);
+		path = parent;
+	}
+	return [path, ...tests.reverse()];
+}
+
+/** EvaluationContext.expandReferenceAccumulator finishes a row before
+ * starting the next one. Each predicate counts only the rows reaching it
+ * under the current parent. An inner query can see the reads so far. */
+export function* filterCandidates(
 	base: XPathNodeSet,
-): IterableIterator<readonly [XPathNode, number]> {
-	const positions = new Map<string | undefined, number>();
+	predicates: readonly SyntaxNode[],
+	ctx: EvalContext,
+): Generator<
+	{ test: SyntaxNode; context: EvalContext },
+	XPathNodeSet,
+	XPathRuntimeValue
+> {
+	const selected: XPathNode[] = [];
+	const positions = new Map<string | undefined, number[]>();
 	for (const candidate of base.candidates) {
 		const parent = candidate.parent()?.path;
-		const index = positions.get(parent) ?? 0;
-		positions.set(parent, index + 1);
-		yield [candidate, index];
+		const counts = positions.get(parent) ?? [];
+		positions.set(parent, counts);
+		let passed = true;
+		for (const [i, test] of predicates.entries()) {
+			const index = counts[i] ?? 0;
+			counts[i] = index + 1;
+			const value = yield {
+				test,
+				context: xpathPredicateContext(ctx, candidate, index),
+			};
+			if (!xpathPredicateMatches(value, index)) {
+				passed = false;
+				break;
+			}
+		}
+		if (passed) selected.push(candidate);
 	}
+	return new XPathNodeSet(selected, base.validity, base.schemaNodes);
 }
 
 export function directExpressionChildren(node: SyntaxNode): SyntaxNode[] {

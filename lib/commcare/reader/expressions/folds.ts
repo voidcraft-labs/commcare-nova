@@ -384,7 +384,7 @@ export function siblingCaseRow(
 }
 
 /** Whether a node reads a session datum, `instance('commcaresession')/session/data/<id>`. */
-function sessionDatumRead(node: FormSyntax): boolean {
+export function sessionDatumRead(node: FormSyntax): boolean {
 	const path = flat(node);
 	return (
 		instanceId(path) === "commcaresession" &&
@@ -1037,6 +1037,22 @@ const formRead: Fold = {
 	},
 };
 
+/** The unfiltered `index/<identifier>` projection from a case row. */
+export function projectedIndex(rest: readonly PathStep[]): string | undefined {
+	const [index, identifier, ...more] = rest;
+	if (
+		more.length > 0 ||
+		index?.name !== "index" ||
+		index.attribute ||
+		index.where.length > 0 ||
+		identifier === undefined ||
+		identifier.attribute ||
+		identifier.where.length > 0
+	)
+		return undefined;
+	return identifier.name;
+}
+
 /** The indices an own-case walk keyed at `key` follows, from the own case
  *  up: none where the key reads a session datum, one more for each
  *  `…/index/<identifier>` hop around it. A `form-case` read walks the indices
@@ -1048,24 +1064,14 @@ export function ownCaseWalk(
 	if (sessionDatumRead(key)) return [];
 	const hop = casedbRow(key);
 	if (hop === undefined || hop.row.where.length !== 1) return undefined;
-	const [index, identifier, ...more] = hop.rest;
-	if (
-		more.length > 0 ||
-		index?.name !== "index" ||
-		index.attribute ||
-		index.where.length > 0 ||
-		identifier === undefined ||
-		identifier.attribute ||
-		identifier.where.length > 0
-	)
-		return undefined;
+	const identifier = projectedIndex(hop.rest);
+	if (identifier === undefined) return undefined;
 	const inner = ownCaseWalk(caseIdKey(hop.row.where[0]));
-	return inner === undefined ? undefined : [...inner, identifier.name];
+	return inner === undefined ? undefined : [...inner, identifier];
 }
 
-/** Whether `datum`, a session value, binds to the case a menu other than the
- *  form's own chose. A value the form's entry does not supply binds to no
- *  case, which the slot's own reading refuses. */
+/** Another menu's choice or a separate create has its own identity even
+ * when its case type is the form's. */
 function choseElsewhere(
 	datum: FormSyntax,
 	context: ExpressionContext,
@@ -1080,8 +1086,9 @@ function choseElsewhere(
 	}
 	return (
 		start?.kind === "session-datum" &&
-		start.datum.kind === "selected-case" &&
-		start.datum.module !== context.form?.moduleUuid
+		((start.datum.kind === "selected-case" &&
+			start.datum.module !== context.form?.moduleUuid) ||
+			(context.ruleSet === "form" && start.datum.kind === "new-child-case"))
 	);
 }
 
@@ -1140,13 +1147,9 @@ const ownCaseRead: Fold = {
 		if (property === undefined || more.length > 0) return undefined;
 		const walk = ownCaseWalk(caseIdKey(read.row.where[0]));
 		if (walk === undefined) return undefined;
-		// In a record slot of a form (its display condition, its case
-		// changes) the walk starts from the form's own case, but where its
-		// session value is the case another menu chose, which is that menu's.
-		const datum =
-			context.ruleSet === "record"
-				? walkDatum(caseIdKey(read.row.where[0]))
-				: undefined;
+		// Another selection or a child the form creates can have the same
+		// type as the form's case. Its session value still names that case.
+		const datum = walkDatum(caseIdKey(read.row.where[0]));
 		if (datum !== undefined && choseElsewhere(datum, context, env))
 			return undefined;
 		const moduleUuid = context.form?.moduleUuid;

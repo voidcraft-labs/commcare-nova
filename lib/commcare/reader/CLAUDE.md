@@ -485,6 +485,30 @@ deployment ledger, not of the held document), the Search result mode the publish
 which a source still holding no key reads as. A first reading is told none of them. A test builds the input through
 `__tests__/readerInput.ts` and `__tests__/novaExport.ts`, never by hand.
 
+For a form's case query, `expressions/scanReads.ts` discovers the row's case type before declaring
+the properties read by its predicates and projection. It uses the XPath binder's
+`caseRowIdentities` for equalities across consecutive predicates and conjunctions. Either
+operand can be grouped or come first. An explicit type takes priority. For an ID, bind the key
+in the form's source context and use the checker’s case type for that value. The case another
+menu chose and each new child keep their own identities, even if their type matches the form's.
+An allocated ID identifies a query key without asserting that the device already holds a case
+with that ID. An unknown key or conflicting types establish no declaration. Nested predicates
+read their own rows. Only properties still read by a held expression survive the final pass.
+For a query keyed on `index/<name>`, the scanner and checker use `caseIndexTarget`
+to follow the named link from the source row. Only one declared destination can
+supply the type of the outer row.
+For a query-bound repeat, the scan resolves its row ID by repeat UUID. A query
+ending in `/@case_id` carries the source case's ID, while one ending in
+`/index/<name>` carries the linked case's ID. In both, filters on the query
+read the source case. A nested
+`/@case_id` projection follows the inner query's guaranteed equalities before any
+property in its filters needs a declaration. The scan and full binding each process
+enclosing repeats first, one pass per nesting level, then bind the other row sources
+and the repeat's calculations and conditions.
+Questions can also read a Save to Case create's physical ID path directly, by an absolute or
+relative path or from `current()`. Such a read binds to the operation's `form-case-effect`
+node with facet `case-id` and keeps its original spelling. The checker types that node as text.
+
 A first reading is told no property's type, so a property no writer types takes the type the
 record slots that compare it give (`expressions/comparedTypes.ts`): a comparison with a value of a
 known type, through each branch of an `if`, `coalesce`, `switch` or `cond` the property stands in
@@ -985,12 +1009,6 @@ A change that holds one removes its line.
   absolute path to each shared repeat row, and Nova emits a reference to that
   same row. Positioned case changes keep the order of the source controls,
   including a create in an enclosing row before a nested repeat reads its ID.
-- **A question's own logic (a calculate, a display condition) that reads a Save to Case create's
-  id by the create block's path** (absolute, relative or from `current()`, the last two read from
-  the question as Core reads them): one finding at the question under
-  `expressions-and-data/a-form-expression-outside-what-nova-types`, reason
-  `operation-id-outside-case-operation` (`expressions/findings.ts::readsOperationId`). Core reads
-  the path, but Nova holds the read of a create's id only in a case operation's slots.
 - **A read of a case property by a name a worker's XPath reads and Nova's property names leave
   out** (`Ωprobe`, `_x`, `first.name`), in any slot or a case preload: one not-yet finding under
   `expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names`, reason

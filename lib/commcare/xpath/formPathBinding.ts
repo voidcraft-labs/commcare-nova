@@ -64,6 +64,7 @@ import { FormParseRefusal, refuse } from "./formParseIssues";
 import type { FormParseScope } from "./formParseScope";
 import {
 	anyNameTest,
+	caseRowIdentities,
 	type FormSyntax,
 	literalInstanceId,
 	readFormSyntax,
@@ -72,6 +73,7 @@ import {
 export interface FormPathBinder {
 	readonly scope: FormParseScope;
 	readonly projection?: FormNodeProjection;
+	readonly caseQueries: WeakMap<FormSyntax, Expression>;
 	bind(node: FormSyntax, context: ExpressionContext): Expression;
 	term(
 		value: Term,
@@ -1161,31 +1163,14 @@ function instancePath(
 			kind: "case",
 			root: id === "casedb" ? "casedb" : "results:inline",
 		});
-		const identityPredicates: Expression[] = [];
-		const collect = (node: FormSyntax): void => {
-			if (node.kind === "group") {
-				collect(node.value);
-				return;
-			}
-			if (node.kind === "binary" && node.op === "and") {
-				collect(node.left);
-				collect(node.right);
-				return;
-			}
-			if (node.kind !== "binary" || node.op !== "=") return;
-			for (const [target, value] of [
-				[node.left, node.right],
-				[node.right, node.left],
-			] as const) {
-				const n = name(target);
-				if (!n?.attribute || (n.name !== "case_type" && n.name !== "case_id"))
-					continue;
-				if (n.name === "case_type" && value.kind !== "string") continue;
-				identityPredicates.push(identityKey(binder.bind(node, neutral)));
-				return;
-			}
-		};
-		predicates.forEach(collect);
+		const groupedOperands =
+			id === "casedb" &&
+			context.form !== undefined &&
+			context.ruleSet === "form";
+		const identityPredicates = caseRowIdentities(
+			predicates,
+			groupedOperands,
+		).map(({ test }) => identityKey(binder.bind(test, neutral)));
 		const inferred = expressionRowScope(
 			{ ...base, where: identityPredicates },
 			context,
@@ -1408,8 +1393,21 @@ export function bindFormPath(
 	const reading = binder.scope.reading;
 	if (reading !== undefined && path.steps[0]?.node.kind === "hashtag")
 		refuseReadHashtag(path.steps[0].node);
-	if (path.root?.kind === "call" && path.root.name === "instance")
-		return instancePath(binder, path, context, whole);
+	if (path.root?.kind === "call" && path.root.name === "instance") {
+		// An ID test binds first against a neutral row, then against the
+		// inferred one. A nested case instance supplies its own row in both
+		// passes. Reuse only that complete query at this exact syntax site,
+		// never a relative step, predicate or lookup capturing the outer row.
+		const prior = binder.caseQueries.get(whole);
+		if (prior !== undefined) return prior;
+		const result = instancePath(binder, path, context, whole);
+		if (
+			result.kind === "cases" ||
+			(result.kind === "project" && result.of.kind === "cases")
+		)
+			binder.caseQueries.set(whole, result);
+		return result;
+	}
 	// HQ writes `current()` for the listed case in a slot that has no form and
 	// lists cases (`EntriesHelper.get_filter_xpath`): its steps are that row's.
 	// Core keeps the first row a predicate rescopes to as `current()` through

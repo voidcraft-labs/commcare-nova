@@ -72,7 +72,11 @@ import { openingRecordChoices } from "./namedFormOpeningRecords";
 import { openingCaseAssignments } from "./openingCaseAssignments";
 import { openingSearchAnswers } from "./openingSearchAnswers";
 import { searchInputInstanceValues } from "./runtimeBindings";
-import { availablePages, pagesToValidate } from "./sectionPaging";
+import {
+	availablePages,
+	pagesToValidate,
+	repeatPromptsBetween,
+} from "./sectionPaging";
 import { formSearchReads } from "./xpathInstances";
 
 /** Let FormEngine apply its narrowly scoped wording policy before an uncaught
@@ -471,6 +475,7 @@ async function runFormSnapshot(
 				code: result.error.code,
 				...(result.error.reason ? { reason: result.error.reason } : {}),
 			});
+		engine.recordCaseBlanks(result.newCaseBlanks);
 		if (result.choices !== undefined) return result.choices;
 		return result.nodesetValues === undefined
 			? deserializeXPathWorkerValue(result.value)
@@ -547,18 +552,82 @@ async function runFormSnapshot(
 			if (target !== engine.currentScreenPath())
 				await engine.saveScreenAnswersAsync(evaluate);
 		};
+		// A page turn in an App Test declines the invitations it passes.
+		// An explicit Add stops at that invitation instead. The standalone
+		// submission walk can pass an already visited screen a second time.
+		const presented = new Map<string, number>();
+		const presentInvitations = async (target?: string, add?: string) => {
+			const points = engine.repeatPromptPoints();
+			if (!points.length) return;
+			const pages = engine.formScreens();
+			const current = engine.currentScreenPath();
+			const from = pages.findIndex(({ path }) => path === current);
+			const to =
+				target === undefined
+					? pages.length
+					: pages.findIndex(({ path }) => path === target);
+			const queue = repeatPromptsBetween(points, from, to);
+			if (
+				!queue.length ||
+				(add && !queue.some(({ repeatPath }) => repeatPath === add))
+			)
+				return;
+			// Submitting on the last question also crosses any trailing
+			// invitations, but only if the worker can leave that question.
+			if (
+				current &&
+				!target &&
+				!add &&
+				queue.some(({ repeatPath }) =>
+					engine.needsRepeatPromptPresentation(repeatPath),
+				) &&
+				!(await engine.validateScreenAsync(current, evaluate))
+			)
+				return;
+			for (const { repeatPath, entryCount } of queue) {
+				if (
+					engine.needsRepeatPromptPresentation(repeatPath) &&
+					presented.get(repeatPath) !== entryCount
+				) {
+					await engine.presentRepeatPromptAsync(repeatPath, evaluate);
+					presented.set(repeatPath, entryCount);
+				}
+				if (repeatPath === add) break;
+			}
+		};
+		const enterPage = async (target: string) => {
+			if (
+				target === engine.currentScreenPath() &&
+				!oneScreen &&
+				engine.currentSectionUuid() === undefined
+			)
+				return;
+			await presentInvitations(target);
+			await engine.enterScreenAsync(target, evaluate);
+		};
+		const enterFirstPage = async () => {
+			if (
+				engine.currentScreenPath() !== undefined ||
+				!engine.repeatPromptPoints().length
+			)
+				return;
+			const first = availablePages(engine.formScreens())[0];
+			if (first) await enterPage(first.path);
+			else if (!context.entry) await presentInvitations();
+		};
 		const moveForwardTo = async (target: string): Promise<boolean> => {
+			await enterFirstPage();
 			await leaveFor(target);
 			for (const screen of pagesToValidate(
-				availablePages(engine.formScreens()),
+				engine.formScreens(),
 				engine.currentScreenPath() ?? "",
 				target,
 			)) {
-				await engine.enterScreenAsync(screen.path, evaluate);
+				await enterPage(screen.path);
 				if (!(await engine.validateScreenAsync(screen.path, evaluate)))
 					return false;
 			}
-			await engine.enterScreenAsync(target, evaluate);
+			await enterPage(target);
 			return true;
 		};
 		if (input.sectionUuid) {
@@ -631,6 +700,7 @@ async function runFormSnapshot(
 			};
 			while (engine.getRepeatCount(path) < repeat.count) {
 				await checkAccess("add");
+				await presentInvitations(undefined, path);
 				if ((await engine.addRepeatAsync(path, evaluate)) === undefined) {
 					const refusal = engine.getState(path).insertRefusal;
 					if (refusal) throw new SetvalueRefusal(refusal);
@@ -648,6 +718,7 @@ async function runFormSnapshot(
 				);
 			}
 		}
+		await enterFirstPage();
 		for (const answer of input.answers) {
 			checkChoiceAnswers();
 			const path = normalizePath(answer.path);
@@ -667,7 +738,7 @@ async function runFormSnapshot(
 						);
 				} else {
 					await leaveFor(screen.path);
-					await engine.enterScreenAsync(screen.path, evaluate);
+					await enterPage(screen.path);
 				}
 			}
 			const field = fieldAt(path);
@@ -717,7 +788,7 @@ async function runFormSnapshot(
 		if (!context.captureEntry)
 			for (const screen of availablePages(engine.formScreens())) {
 				await leaveFor(screen.path);
-				await engine.enterScreenAsync(screen.path, evaluate);
+				await enterPage(screen.path);
 			}
 		const currentScreenPath = engine.currentScreenPath();
 		const screens = engine.formScreens().map((screen) => ({
@@ -751,6 +822,7 @@ async function runFormSnapshot(
 		let valid: boolean;
 		if (submitting) {
 			await engine.saveScreenAnswersAsync(evaluate);
+			if (currentScreenPath !== undefined) await presentInvitations();
 			await engine.prepareSubmitAsync(evaluate);
 			checkChoiceAnswers();
 			valid = await engine.validateAllAsync(evaluate);
@@ -884,7 +956,7 @@ async function runFormSnapshot(
 						entry: {
 							entryKey,
 							language: engineInput.language,
-							checkpoint: engine.entryCheckpoint(),
+							checkpoint: engine.entryCheckpoint("same-entry"),
 						},
 					}
 				: {}),

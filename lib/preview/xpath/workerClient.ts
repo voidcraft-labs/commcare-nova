@@ -306,6 +306,9 @@ export class XPathRuntime {
 						revision: response.revision,
 						profile: response.profile,
 						value: response.value,
+						...(response.newCaseBlanks && {
+							newCaseBlanks: response.newCaseBlanks,
+						}),
 						...(response.observations === undefined
 							? {}
 							: { observations: response.observations }),

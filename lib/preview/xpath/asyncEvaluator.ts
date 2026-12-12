@@ -1,18 +1,19 @@
 import type { SyntaxNode } from "@lezer/common";
+import { type ChoiceProjection, projectChoices } from "./choiceRows";
 import { toBoolean, toNumber, xpathToString } from "./coerce";
 import { type DayNumberEpoch, evaluateInDeviceZone } from "./coreDays";
 import {
 	applyContextualPathStep,
+	binaryOperands,
 	directExpressionChildren,
 	evaluateSyntaxNode,
+	filterCandidates,
+	filterSteps,
 	fixtureComparisonFallback,
 	getBinaryOperands,
 	isInstanceRootFilter,
 	parseAdmittedXPath,
 	planFixtureComparison,
-	xpathPredicateCandidates,
-	xpathPredicateContext,
-	xpathPredicateMatches,
 } from "./evaluator";
 import { invokeFormTextFunction, invokeFunction } from "./functions";
 import { prepareOpenJdk17Pattern } from "./javaPatternNamedCharacters";
@@ -73,6 +74,29 @@ export async function evaluateRuntimeAsync(
 		context,
 		tools,
 	);
+}
+
+/** Evaluate every itemset reference in the requesting form's case tree.
+ * The worker and signed replay must observe the very same row reads. */
+export async function evaluateChoiceProjection(
+	source: string,
+	context: EvalContext,
+	projection: ChoiceProjection,
+	tools: XPathAsyncEvaluationTools,
+) {
+	const nodes = await evaluateRuntimeAsync(source, context, tools);
+	const reads = projectChoices(nodes, context, projection);
+	let step = reads.next();
+	while (!step.done) {
+		throwIfAborted(tools.signal);
+		const value = await evaluateRuntimeAsync(
+			step.value.source,
+			step.value.context,
+			tools,
+		);
+		step = reads.next(xpathToString(value));
+	}
+	return step.value;
 }
 
 export async function evaluateAsync(
@@ -164,8 +188,13 @@ async function evaluateAsyncNode(
 	if (isXPathBinaryOperation(type)) {
 		const [left, right] = getBinaryOperands(node);
 		if (!left || !right) return missingXPathBinaryOperand(type);
-		const leftValue = await evaluateAsyncNode(left, source, context, tools);
-		const rightValue = await evaluateAsyncNode(right, source, context, tools);
+		const walk = binaryOperands(type, left, right, source, context);
+		let step = walk.next();
+		while (!step.done)
+			step = walk.next(
+				await evaluateAsyncNode(step.value, source, context, tools),
+			);
+		const [leftValue, rightValue] = step.value;
 		return evaluateInDeviceZone(tools.deviceTimeZone, () =>
 			applyXPathBinaryOperation(
 				type,
@@ -394,9 +423,8 @@ async function evaluateAsyncFilter(
 	context: EvalContext,
 	tools: XPathAsyncEvaluationTools,
 ): Promise<XPathNodeSet> {
-	const expressions = directExpressionChildren(node);
-	const baseNode = expressions[0];
-	const predicate = expressions[1];
+	const [baseNode, ...predicates] = filterSteps(node, source, context);
+	const predicate = predicates[0];
 	if (!baseNode || !predicate) return new XPathNodeSet([]);
 	const base = await evaluateAsyncNode(baseNode, source, context, tools);
 	if (!isXPathNodeSet(base)) {
@@ -423,17 +451,18 @@ async function evaluateAsyncFilter(
 				throw error;
 		}
 	}
-	const selected = [];
-	for (const [candidate, index] of xpathPredicateCandidates(base)) {
-		const value = await evaluateAsyncNode(
-			predicate,
-			source,
-			xpathPredicateContext(context, candidate, index),
-			tools,
+	const walk = filterCandidates(base, predicates, context);
+	let step = walk.next();
+	while (!step.done)
+		step = walk.next(
+			await evaluateAsyncNode(
+				step.value.test,
+				source,
+				step.value.context,
+				tools,
+			),
 		);
-		if (xpathPredicateMatches(value, index)) selected.push(candidate);
-	}
-	return new XPathNodeSet(selected, base.validity, base.schemaNodes);
+	return step.value;
 }
 
 function containsAsyncFunction(node: SyntaxNode, source: string): boolean {

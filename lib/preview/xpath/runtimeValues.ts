@@ -63,6 +63,9 @@ export class XPathNodeSet {
 	/** Schema representatives that survive an empty live selection. */
 	readonly schemaNodes: readonly XPathNode[];
 	readonly validity: XPathPathValidity;
+	/** A lazy direct read can cache a blank case child. Expanding the
+	 * nodeset (count, predicates, etc.) alone never performs that read. */
+	onEmptyScalar?: () => void;
 
 	constructor(
 		candidates: readonly XPathNode[],
@@ -216,7 +219,10 @@ export function unpackXPathRuntimeValue(value: XPathRuntimeValue): XPathValue {
 	if (isXPathCoreNull(value)) throw new CoreUnroundableDateError(value.what);
 	if (!isXPathNodeSet(value)) return value;
 	if (!value.validPath) throw invalidPathError(value);
-	if (value.nodes.length === 0) return "";
+	if (value.nodes.length === 0) {
+		value.onEmptyScalar?.();
+		return "";
+	}
 	if (value.nodes.length > 1) {
 		throw new XPathNodesetCardinalityError(
 			value.nodes.map((node) => node.path),

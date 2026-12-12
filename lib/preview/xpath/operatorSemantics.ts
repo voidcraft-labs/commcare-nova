@@ -1,6 +1,10 @@
 import { compareEqual, compareRelational, toNumber } from "./coerce";
 import type { DayNumberEpoch } from "./coreDays";
-import type { XPathRuntimeValue } from "./runtimeValues";
+import {
+	isXPathNodeSet,
+	unpackXPathRuntimeValue,
+	type XPathRuntimeValue,
+} from "./runtimeValues";
 
 const XPATH_BINARY_OPERATIONS = new Set([
 	"AddExpr",
@@ -33,6 +37,24 @@ export function isXPathBinaryOperation(
 	type: string,
 ): type is XPathBinaryOperation {
 	return XPATH_BINARY_OPERATIONS.has(type);
+}
+
+/** Core's XPathEqExpr and XPathArithExpr read the left scalar before the
+ * right expression runs. A count on the right can see that read. XPathCmpExpr
+ * instead evaluates both sides before unpacking either. */
+export function isOrderedComparison(type: XPathBinaryOperation): boolean {
+	return (
+		type === "LessThanExpr" ||
+		type === "LessEqualExpr" ||
+		type === "GreaterThanExpr" ||
+		type === "GreaterEqualExpr"
+	);
+}
+
+export function prepareXPathLeftOperand(
+	left: XPathRuntimeValue,
+): XPathRuntimeValue {
+	return isXPathNodeSet(left) ? unpackXPathRuntimeValue(left) : left;
 }
 
 /** Shared by synchronous and asynchronous traversal so awaiting an operand

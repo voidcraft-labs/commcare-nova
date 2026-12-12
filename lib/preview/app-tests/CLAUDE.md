@@ -142,7 +142,10 @@ screen of `FormEngine.formScreens()` at a time. Every observation names its
 `platform`. Older journeys remain readable but require a fresh test to execute. Search,
 FormEngine and after-submit expression evaluation use bounded workers. Form
 checkpoints retain answers, defaults, repeat identities and captured entry data
-between calls. Form and journey observations share the question participation
+between calls. Version 23 also retains the missing case properties Android has
+read as blank nodes during this entry. These are positions in the pinned case
+snapshot and property names. A new entry or a new Web Apps request starts
+with a fresh case tree. Form and journey observations share the question participation
 projection. A non-relevant question reports its retained
 answer separately and has no participating value; an included hidden calculation
 has a value despite not being visible. This prevents display visibility from
@@ -301,7 +304,11 @@ The bounded 101-case close is tested in the same isolated namespace as other cas
 Form observations return only the current page’s questions, available sections,
 the canonical presentation hierarchy and whether Submit is offered. Presentation
 nodes preserve containers and repeat-instance boundaries in worker order.
-`pageNext`/`pagePrevious` follow the production available-page projection;
+`pageNext`/`pagePrevious` follow the production available-page projection.
+On Android a forward turn declines each visible repeat invitation it passes.
+The same applies on the way to the first question and from the last question
+to Submit. Each dialog reads its caption before the following page opens.
+Adding a row stops at its invitation, and Back passes dialogs without opening them.
 `routeBack`/`routeContinue` navigate screens and Details. Existing `back` and
 `continue` remain route aliases. A `section` action validates forward pages before
 entering the target; Back retains existing rows and answers. Future-page answers
