@@ -138,17 +138,22 @@ export interface HiddenWriterOutput {
 	readonly clockLost: boolean;
 }
 
-/** An unresolved calculation cannot replace the answer's inferred type.
- * A calculation known to give only blanks fits every destination. */
-export function knownHiddenOutputs(
-	writer: { readonly outputs: readonly HiddenWriterOutput[] } | undefined,
-): readonly HiddenWriterOutput[] | undefined {
-	const outputs = writer?.outputs;
-	return outputs?.length &&
-		(outputs.some(({ type }) => type !== undefined) ||
-			outputs.every(({ blank }) => blank))
-		? outputs
-		: undefined;
+/** The original storage results of a calculated answer. A yes or no keeps
+ * its native truth in the form and submits the digits 1 or 0. */
+interface SubmittedOutput extends HiddenWriterOutput {
+	readonly held: ScalarHeld | undefined;
+}
+
+type SubmittedOutputs = ReadonlyMap<Uuid, readonly SubmittedOutput[]>;
+
+/** A calculated truth value has no case type of its own. For a write of
+ * the whole answer, use the digit Core submits even if the first property
+ * has given the field a different type. */
+export function submitsBoolean(outputs: readonly SubmittedOutput[]): boolean {
+	return (
+		outputs.some(({ held, blank }) => !blank && held === "boolean") &&
+		outputs.every(({ held, blank }) => blank || held === "boolean")
+	);
 }
 
 /** A Hidden Value that writes a case property, as its writer. */
@@ -252,6 +257,8 @@ export interface ExpressionInference {
 	>;
 	/** Every Hidden Value that writes a case property. */
 	readonly hiddenOpinions: ReadonlyMap<Uuid, HiddenOpinion>;
+	/** Includes calculations used only as branches of other writes. */
+	readonly submittedOutputs: SubmittedOutputs;
 }
 
 /** Why a Hidden Value writer disagrees with the property it writes. */
@@ -496,13 +503,16 @@ export function hiddenWriterVerdicts(
 			const fitted = FITTED_PROPERTY_TYPES.has(property.type);
 			const writesDay =
 				property.type === "date" && directHiddenDayWriter(doc, writer);
+			const outputs = inference.submittedOutputs.get(writer.field);
+			const whole =
+				outputs && submitsBoolean(outputs) ? "int" : writer.wholeType;
 			if (
 				!fitted &&
-				writer.wholeType !== undefined &&
-				!isWriteAssignable(writer.wholeType, property.type, false)
+				whole !== undefined &&
+				!isWriteAssignable(whole, property.type, false)
 			)
-				findings.push({ reason: "type", path: [], type: writer.wholeType });
-			for (const output of writer.outputs) {
+				findings.push({ reason: "type", path: [], type: whole });
+			for (const output of outputs ?? writer.outputs) {
 				if (
 					fitted &&
 					output.type !== undefined &&
@@ -629,7 +639,16 @@ function hiddenAssignmentType(
 		if (bind === "file" || bind === "barcode") return "text";
 		return bind;
 	}
-	const held = scalarHeldOf(node);
+	return calculatedAssignmentType(bind, value, scalarHeldOf(node), forStorage);
+}
+
+function calculatedAssignmentType(
+	bind: HiddenField["answerType"],
+	value: CasePropertyDataType | undefined,
+	held: ScalarHeld | undefined,
+	forStorage: boolean,
+): CasePropertyDataType | undefined {
+	if (bind === undefined) return value;
 	if (held === "number" && bind === "int") return "int";
 	// A property’s whole number fits int4. A 64-bit answer is a number
 	// in expressions, and its submitted digits fit a text property.
@@ -723,13 +742,85 @@ interface OperationWrite {
 }
 /** One Hidden Value typed over one set of provisional facts. */
 interface HiddenAnalysis {
+	readonly bind?: HiddenField["answerType"];
 	readonly expressionType: CasePropertyDataType | undefined;
 	readonly whole: NodeType | undefined;
 	readonly outputs: readonly (HiddenWriterOutput & {
 		readonly node: NodeType | undefined;
+		readonly copy?: Uuid;
+		readonly held: ScalarHeld | undefined;
 	})[];
 	readonly opinion: CasePropertyDataType | undefined;
 	readonly outputsDisagree: boolean;
+}
+
+/** A direct copy can hide several concrete results behind one unknown or
+ * widened field type. Carry each distinct storage result over each copy
+ * once. This also bounds diamonds and cycles without following the stack.
+ * Keep each local path so a field finding names the branch the author sees. */
+function submittedOutputs(
+	analyses: ReadonlyMap<Uuid, HiddenAnalysis>,
+): SubmittedOutputs {
+	const results = new Map<Uuid, SubmittedOutput[]>();
+	const copies = new Map<
+		Uuid,
+		{ field: Uuid; path: CheckPath; clockLost: boolean }[]
+	>();
+	const pending: [Uuid, SubmittedOutput][] = [];
+	const seen = new Map<Uuid, Set<string>>();
+	const add = (field: Uuid, result: SubmittedOutput) => {
+		const values = results.get(field) ?? [];
+		values.push(result);
+		results.set(field, values);
+		if (!copies.has(field)) return;
+		const known = seen.get(field) ?? new Set<string>();
+		const key = JSON.stringify([
+			result.type,
+			result.blank,
+			result.isoDateText,
+			result.clockLost,
+			result.held,
+		]);
+		if (known.has(key)) return;
+		known.add(key);
+		seen.set(field, known);
+		pending.push([field, result]);
+	};
+	for (const [field, analysis] of analyses) {
+		for (const { copy, path, clockLost } of analysis.outputs) {
+			if (copy === undefined) continue;
+			const uses = copies.get(copy) ?? [];
+			uses.push({ field, path, clockLost });
+			copies.set(copy, uses);
+		}
+	}
+	for (const [field, analysis] of analyses) {
+		for (const { node: _node, copy, ...output } of analysis.outputs) {
+			if (copy !== undefined) continue;
+			// Recalculate.wrapData keeps BooleanData even on a string bind.
+			// XFormAnswerDataSerializer submits it as one integer digit.
+			add(
+				field,
+				!output.blank && output.held === "boolean"
+					? { ...output, type: "int", isoDateText: false }
+					: output,
+			);
+		}
+	}
+	for (const [source, result] of pending)
+		for (const { field, path, clockLost } of copies.get(source) ?? []) {
+			const bind = analyses.get(field)?.bind;
+			add(field, {
+				...result,
+				path,
+				held: calculatedHeld(bind, result.held),
+				type: result.blank
+					? undefined
+					: calculatedAssignmentType(bind, result.type, result.held, true),
+				clockLost: result.clockLost || clockLost,
+			});
+		}
+	return results;
 }
 
 function holdsCalendarValues(analysis: HiddenAnalysis): boolean {
@@ -1138,8 +1229,17 @@ class Inference {
 				this.hiddenDataType(site, analyses.get(site.field.uuid), properties),
 			);
 		const nextCatalog = this.concreteCatalogOf(properties);
+		const submitted = this.operationsReadHidden
+			? submittedOutputs(analyses)
+			: undefined;
 		const operations = this.operationWrites.map((write) =>
-			this.operationOpinion(write, nextCatalog, hidden, hiddenOpinions),
+			this.operationOpinion(
+				write,
+				nextCatalog,
+				hidden,
+				hiddenOpinions,
+				submitted,
+			),
 		);
 		return { hidden, properties, operations };
 	}
@@ -1251,6 +1351,7 @@ class Inference {
 			writerOpinions: this.writerOpinions(state, hiddenOpinions),
 			propertyTypes: this.propertyTypes(state.properties),
 			hiddenOpinions,
+			submittedOutputs: submittedOutputs(analyses),
 		};
 	}
 
@@ -1403,21 +1504,41 @@ class Inference {
 				: undefined;
 		const calculatedClock =
 			site.source === "calculate" && site.field.answerType === "datetime";
-		const outputs: (HiddenWriterOutput & { node: NodeType | undefined })[] = [];
+		const outputs: HiddenAnalysis["outputs"][number][] = [];
 		const recordOutput = (output: Expression, path: CheckPath) => {
 			const node = typeOf(output, ctx);
 			const blank = calculatedClock
 				? this.blankClockOutput(output)
 				: isBlankLiteral(output);
+			const copiedNumber =
+				numericDestination &&
+				copiedNumericOutput(output, ctx, numericDestination);
+			const source =
+				site.source === "calculate" &&
+				!blank &&
+				!copiedNumber &&
+				site.field.answerType !== "boolean"
+					? writerOfValue(this.doc, output)
+					: undefined;
+			const copy =
+				source?.kind === "hidden" &&
+				isExpression(source.calculate) &&
+				formOfField(this.doc, source.uuid) === site.form
+					? source.uuid
+					: undefined;
 			outputs.push({
 				path,
 				node,
+				held:
+					site.source === "calculate"
+						? calculatedHeld(site.field.answerType, scalarHeldOf(node))
+						: heldOf(site, undefined, false),
+				...(copy !== undefined && { copy }),
 				blank,
 				isoDateText: isIsoDateText(output),
 				type: blank
 					? undefined
-					: numericDestination &&
-							copiedNumericOutput(output, ctx, numericDestination)
+					: copiedNumber
 						? numericDestination
 						: hiddenAssignmentType(site, node, true),
 				clockLost: node?.clockLost === true,
@@ -1458,6 +1579,7 @@ class Inference {
 			opinion === "datetime" &&
 			outputs.every(({ blank, type }) => blank || type === "datetime");
 		return {
+			bind: site.field.answerType,
 			expressionType: clockType
 				? "datetime"
 				: hiddenAssignmentType(site, whole, false),
@@ -1510,6 +1632,7 @@ class Inference {
 		caseTypes: readonly CaseType[],
 		hidden: ReadonlyMap<Uuid, CasePropertyDataType | undefined>,
 		writers: ReadonlyMap<Uuid, HiddenAnalysis>,
+		submitted: SubmittedOutputs | undefined,
 	): CasePropertyDataType | undefined {
 		// An opening-day slot accepts a day, including ISO-formatted
 		// text. A later reader sees datetime metadata.
@@ -1551,18 +1674,22 @@ class Inference {
 			return undefined;
 		// A later write receives the original results, including ISO days and
 		// whole numbers the first property widened to decimals for readers.
-		if (destination !== undefined && FITTED_PROPERTY_TYPES.has(destination)) {
+		if (destination !== undefined && submitted) {
 			const field = writerOfValue(this.doc, write.value);
+			const results = field && submitted.get(field.uuid);
+			if (
+				results?.length &&
+				FITTED_PROPERTY_TYPES.has(destination) &&
+				results.every(
+					({ type, blank, isoDateText }) =>
+						blank ||
+						(type !== undefined &&
+							isWriteAssignable(type, destination, isoDateText)),
+				)
+			)
+				return destination;
 			const writer = field && writers.get(field.uuid);
 			if (field && writer?.outputs.length) {
-				if (
-					knownHiddenOutputs(writer)?.every(
-						({ type, isoDateText }) =>
-							type === undefined ||
-							isWriteAssignable(type, destination, isoDateText),
-					)
-				)
-					return destination;
 				if (
 					destination === "date" &&
 					directHiddenDayWriter(
@@ -2086,16 +2213,25 @@ function heldOf(
 				return dateTimeBind ? "date" : "string";
 		}
 	}
+	return (
+		calculatedHeld(site.field.answerType, scalarHeldOf(analysis?.whole)) ??
+		"string"
+	);
+}
+
+function calculatedHeld(
+	bind: HiddenField["answerType"],
+	held: ScalarHeld | undefined,
+): ScalarHeld | undefined {
+	if (bind === "boolean") return "boolean";
 	if (
-		scalarHeldOf(analysis?.whole) === "date" &&
-		(site.field.answerType === "time" ||
-			site.field.answerType === "single_select" ||
-			site.field.answerType === "multi_select")
+		held === "date" &&
+		(bind === "time" || bind === "single_select" || bind === "multi_select")
 	)
 		return "string";
 	// Recalculate.wrapData: the result's own class decides, the bind only
 	// whether a Date keeps its clock.
-	return scalarHeldOf(analysis?.whole) ?? "string";
+	return held;
 }
 
 function clockIsLost(

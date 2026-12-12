@@ -180,10 +180,15 @@ entry, `slotContext` keeps the parent's expression and questions and uses
 `sharedEntryUuid` to resolve the record the entry selects before any type
 change or linked write. A mixed Hidden Value can have no single inferred
 type. Each property that casts a saved answer or holds several choices
-checks the individual results in `ExpressionFacts.hiddenOpinions`, including
-the ISO day format and blanks. Text and a single choice check the whole
-answer. A later whole number assignment can accept integers even when the
-first destination stores decimals. A Basic follow-up can save the day of
+checks the individual results in `ExpressionFacts.submittedOutputs`, including
+the ISO day format and blanks. A calculated yes or no still acts as a
+condition in the form. Core submits its value as `1` or `0`, which a
+number or text can hold. A direct copy of another calculation
+carries its individual results. Each different result travels over a copy
+once, even when several branches use it or the calculations form a cycle.
+Text and a single choice check the whole answer. A later whole number
+assignment can accept integers even when the first destination stores
+decimals. A Basic follow-up can save the day of
 one typed clock to several day properties. The opening day of a case uses
 the same branch check when deciding whether a write from HQ needs its mark.
 

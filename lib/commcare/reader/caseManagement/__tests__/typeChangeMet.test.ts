@@ -29,7 +29,12 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	caseListConfig,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	changesHeldAcrossUnlikeDeclarations,
 	validateCaseOperations,
@@ -1001,7 +1006,7 @@ describe("a change of a case that may hold several types, beyond the met types",
 	}
 
 	const mixed = ifExpr(
-		eq(answer, literal("x")),
+		eq(answer, literal("a")),
 		term(literal(7)),
 		term(literal("blue")),
 	);
@@ -1044,8 +1049,79 @@ describe("a change of a case that may hold several types, beyond the met types",
 		);
 	});
 
-	it("keeps the opening day mark for a mixed Hidden Value", () => {
-		const opening = separateWrite(mixed, "date_opened");
+	const yesNo = eq(answer, literal("blue"));
+	const isoOr = (other: Expression) =>
+		ifExpr(eq(answer, literal("x")), formatDate(today(), "%Y-%m-%d"), other);
+
+	function nestedWrite(
+		inner: Expression,
+		type: CasePropertyDataType | "date_opened",
+	) {
+		const uuid = testUuid("inner-result");
+		const doc = separateWrite(isoOr(term(formField(uuid))), type);
+		return produce(doc, (draft) => {
+			addFixtureField(draft, FORM, {
+				kind: "hidden",
+				uuid,
+				id: "inner_result",
+				calculate: inner,
+			});
+		});
+	}
+
+	it.each(["date", "datetime", "time", "geopoint", "multi_select"] as const)(
+		"checks a yes or no result and a copied result against %s",
+		(type) => {
+			for (const doc of [
+				separateWrite(yesNo, type),
+				separateWrite(isoOr(yesNo), type),
+				nestedWrite(mixed, type),
+			])
+				expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+					expect.objectContaining({
+						code: "CASE_OPERATION_EXPRESSION_TYPE",
+						details: expect.objectContaining({ operationUuid: fresh.uuid }),
+						message: expect.stringContaining(
+							`'int', which cannot be stored as '${type}'`,
+						),
+					}),
+				);
+		},
+	);
+
+	it("keeps a submitted yes or no digit distinct from a single choice", () => {
+		expect(
+			runValidation(
+				separateWrite(yesNo, "single_select"),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			),
+		).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				details: expect.objectContaining({ operationUuid: fresh.uuid }),
+				message: expect.stringContaining(
+					"'int', which cannot be stored as 'single_select'",
+				),
+			}),
+		);
+	});
+
+	it.each(["int", "decimal", "text"] as const)(
+		"keeps the submitted yes or no digit on a %s property",
+		(type) => {
+			expect(
+				runValidation(separateWrite(yesNo, type), LOOKUP_CONTEXT_UNAVAILABLE),
+			).toEqual([]);
+		},
+	);
+
+	it.each([
+		["number or text", () => separateWrite(mixed, "date_opened")],
+		["yes or no", () => separateWrite(yesNo, "date_opened")],
+		["ISO day or yes or no", () => separateWrite(isoOr(yesNo), "date_opened")],
+		["ISO day or copied answer", () => nestedWrite(mixed, "date_opened")],
+	] as const)("keeps the opening day mark for %s", (_, build) => {
+		const opening = build();
 		expect(caseWriteMarkFlips(opening, FORM, () => true)).toEqual([
 			{
 				operation: fresh.uuid,
@@ -1071,14 +1147,14 @@ describe("a change of a case that may hold several types, beyond the met types",
 	});
 
 	it("accepts ISO days and blanks beside another date writer", () => {
-		const day = ifExpr(
-			eq(answer, literal("x")),
-			formatDate(today(), "%Y-%m-%d"),
-			term(literal("")),
-		);
-		const unmarked = separateWrite(day, "date_opened");
-		expect(caseWriteMarkFlips(unmarked, FORM, () => true)).toEqual([]);
-		expect(runValidation(unmarked, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const day = isoOr(term(literal("")));
+		for (const unmarked of [
+			separateWrite(day, "date_opened"),
+			nestedWrite(day, "date_opened"),
+		]) {
+			expect(caseWriteMarkFlips(unmarked, FORM, () => true)).toEqual([]);
+			expect(runValidation(unmarked, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		}
 		const dates = produce(separateWrite(day, "date"), (draft) => {
 			draft.forms[FORM].caseOperations?.push({
 				...fresh,

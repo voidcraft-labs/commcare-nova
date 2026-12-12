@@ -89,7 +89,7 @@ import { formNodeGraph } from "./formNodes";
 import {
 	FITTED_PROPERTY_TYPES,
 	isBlankLiteral,
-	knownHiddenOutputs,
+	submitsBoolean,
 } from "./inference";
 import {
 	branchesMixCoercedDays,
@@ -908,28 +908,44 @@ function visitCalculatedOutputs(
 	calculation: (id: Uuid) => Expression | undefined,
 	visit: (output: Expression) => void,
 ) {
+	// The same calculation can supply many branches. Inspect it once,
+	// retaining a cycle's unresolved read as an output.
 	const visiting = new Set<Uuid>();
-	function inspect(value: Expression) {
-		visitAssignmentOutputs(value, [], (output) => {
-			if (
-				output.kind === "term" &&
-				output.term.kind === "field" &&
-				!output.term.role &&
-				!output.term.filters
-			) {
-				const id = output.term.uuid;
-				const nested = calculation(id);
-				if (nested && !visiting.has(id)) {
-					visiting.add(id);
-					inspect(nested);
-					visiting.delete(id);
-					return;
-				}
+	const done = new Set<Uuid>();
+	const frame = (value: Expression, field?: Uuid) => {
+		const outputs: Expression[] = [];
+		visitAssignmentOutputs(value, [], (output) => outputs.push(output));
+		return { field, outputs: outputs.reverse() };
+	};
+	const stack = [frame(expression)];
+	while (stack.length) {
+		const current = stack[stack.length - 1];
+		const output = current.outputs.pop();
+		if (!output) {
+			stack.pop();
+			if (current.field !== undefined) {
+				visiting.delete(current.field);
+				done.add(current.field);
 			}
-			visit(output);
-		});
+			continue;
+		}
+		if (
+			output.kind === "term" &&
+			output.term.kind === "field" &&
+			!output.term.role &&
+			!output.term.filters
+		) {
+			const id = output.term.uuid;
+			if (done.has(id)) continue;
+			const nested = calculation(id);
+			if (nested && !visiting.has(id)) {
+				visiting.add(id);
+				stack.push(frame(nested, id));
+				continue;
+			}
+		}
+		visit(output);
 	}
-	inspect(expression);
 }
 
 export function hasCaseCopyOutput(
@@ -5778,16 +5794,21 @@ function assignmentValues(
 }[] {
 	if (
 		ctx.slot.slot === "case_operation_write_value" &&
-		FITTED_PROPERTY_TYPES.has(destination) &&
 		output.kind === "term" &&
 		output.term.kind === "field" &&
 		output.term.role === undefined &&
 		output.term.filters === undefined
 	) {
-		const results = knownHiddenOutputs(
-			ctx.facts.hiddenOpinions?.get(output.term.uuid),
-		);
-		if (results) return results;
+		const results = ctx.facts.submittedOutputs?.get(output.term.uuid);
+		if (results?.length) {
+			if (submitsBoolean(results)) return [{ type: "int", isoDateText: false }];
+			if (
+				FITTED_PROPERTY_TYPES.has(destination) &&
+				(results.some((result) => result.type !== undefined) ||
+					results.every((result) => result.blank))
+			)
+				return results;
+		}
 	}
 	return type === undefined || type === ANY_TYPE
 		? []
