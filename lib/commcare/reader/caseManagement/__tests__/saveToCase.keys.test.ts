@@ -275,7 +275,19 @@ it.each<[WrittenKind, boolean]>([
 		expect(result.defects).toEqual([]);
 		if (result.kind !== "read")
 			throw new Error(JSON.stringify(result.findings));
-		const doc = result.draft.doc;
+		const { declaration } = result.draft;
+		const platform = kind === "datetime" ? "android" : undefined;
+		const choice =
+			declaration.kind === "choices" &&
+			declaration.choices.find((one) => one.runsOnlyOn === platform);
+		if (!choice) throw new Error("Missing platform for the saved question.");
+		const verdict = mutationCommitVerdict(
+			result.draft.doc,
+			choice.mutations,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const doc = verdict.nextDoc;
 		const written = (from: BlueprintDoc) =>
 			(from.forms[FORM]?.caseOperations ?? []).flatMap((operation) =>
 				(operation.writes ?? []).filter(
@@ -285,14 +297,18 @@ it.each<[WrittenKind, boolean]>([
 		expect(written(doc).map((write) => write.reservedName === true)).toEqual([
 			marked,
 		]);
-		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
-		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 		const back = readHqApp(await readBackInput(doc, servedExport(doc)));
 		expect(back.defects).toEqual([]);
 		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
 		expect(written(back.draft.doc)).toEqual(written(doc));
 		expect(
-			readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
+			readBackDifferences(doc, {
+				doc: back.draft.doc,
+				choices:
+					back.draft.declaration.kind === "choices"
+						? back.draft.declaration.choices
+						: [],
+			}),
 		).toEqual([]);
 	},
 );
@@ -452,14 +468,15 @@ it("keeps an untyped last_modified leaf reading a Hidden Value that returns a cl
 				term(formField(NAME)),
 			),
 		};
-		const operation = draft.forms[FORM].caseOperations?.[0];
+		const operation = draft.forms[FORM].caseOperations?.find(
+			(one) => one.action === "create",
+		);
 		const write = operation?.writes?.[0];
-		if (!write) throw new Error("Expected a saved write.");
-		if (operation)
-			operation.placement = {
-				kind: "save-to-case",
-				path: ["nova_operations", "photo"],
-			};
+		if (!operation || !write) throw new Error("Expected a saved write.");
+		operation.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", "photo"],
+		};
 		write.property = "last_modified";
 		write.reservedName = true;
 	});

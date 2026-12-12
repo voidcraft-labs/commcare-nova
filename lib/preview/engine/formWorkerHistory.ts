@@ -7,6 +7,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { formExpressionFacts } from "@/lib/domain/expression/context";
+import { visitAssignmentOutputs } from "@/lib/domain/expression/typeChecker";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationFormFieldRefs } from "./caseOperationInputs";
 
@@ -81,11 +82,13 @@ export function savedCalculationSources(
 	for (const operation of form.caseOperations ?? []) {
 		for (const write of operation.writes ?? []) {
 			if (!isSavedCaseMetadataWrite(write)) continue;
-			const read = caseWriteValueField(write.value);
-			if (read?.link !== false) continue;
-			const field = doc.fields[read.field];
-			if (field?.kind === "hidden" && field.calculate !== undefined)
-				sources.add(read.field);
+			visitAssignmentOutputs(write.value, [], (output) => {
+				const read = caseWriteValueField(output);
+				if (read?.link !== false) return;
+				const field = doc.fields[read.field];
+				if (field?.kind === "hidden" && field.calculate !== undefined)
+					sources.add(read.field);
+			});
 		}
 	}
 	return sources;

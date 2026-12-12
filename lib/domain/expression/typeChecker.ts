@@ -5754,9 +5754,36 @@ function checkChoiceDefault(
 				});
 			} else canSucceed = true;
 		},
-		true,
+		"starting-choice",
 	);
 	if (!canSucceed) errors.push(...failing);
+}
+
+/** A mixed Hidden Value can be untyped, or read as text because its
+ * first destination stores every branch as text. Judge its actual outputs
+ * against each number it supplies. The block's permission to retain text
+ * applies only to this assignment, never to the answer. */
+function assignmentTypes(
+	output: Expression,
+	ctx: ExpressionContext,
+	type: ScalarType | undefined,
+	destination: CasePropertyDataType,
+): readonly ScalarType[] {
+	if (
+		ctx.slot.slot === "case_operation_write_value" &&
+		NUMERIC_DATA_TYPES.has(destination) &&
+		output.kind === "term" &&
+		output.term.kind === "field" &&
+		output.term.role === undefined &&
+		output.term.filters === undefined
+	) {
+		const writer = ctx.facts.hiddenOpinions?.get(output.term.uuid);
+		if (writer?.outputsDisagree)
+			return writer.outputs.flatMap((result) =>
+				result.type === undefined ? [] : [result.type],
+			);
+	}
+	return type === undefined || type === ANY_TYPE ? [] : [type];
 }
 
 function assignmentErrors(
@@ -5786,18 +5813,20 @@ function assignmentErrors(
 				message:
 					"This value has kept only the day of a date and time, so saving it here would record midnight instead of the moment. You can read the date and time from the question or value that first recorded it, or save it to a date property.",
 			});
-		const type = scalarDataType(node?.data);
-		if (type === undefined || type === ANY_TYPE) return;
+		const data = scalarDataType(node?.data);
 		for (const destination of new Set(destinations)) {
-			// Text beside a number keeps its text on each type
-			// (`caseTypeFormula.ts::textHeldBesideNumber`).
-			if (heldAsTextBesideNumber(textBesideNumber, type, destination)) continue;
-			if (!assignmentOutputFits(output, type, destination, ctx, identifierText))
-				errors.push({
-					path,
-					code: "expected-value",
-					message: `Value branch resolves to '${describe(type)}', which cannot be stored as '${destination}'. Assignment compatibility follows storage representation, not comparison compatibility.`,
-				});
+			for (const type of assignmentTypes(output, ctx, data, destination)) {
+				if (heldAsTextBesideNumber(textBesideNumber, type, destination))
+					continue;
+				if (
+					!assignmentOutputFits(output, type, destination, ctx, identifierText)
+				)
+					errors.push({
+						path,
+						code: "expected-value",
+						message: `Value branch resolves to '${describe(type)}', which cannot be stored as '${destination}'. Assignment compatibility follows storage representation, not comparison compatibility.`,
+					});
+			}
 		}
 	});
 }
@@ -5867,16 +5896,16 @@ export function assignmentHeldAsTextBesideNumber(
 	const destinations = [...new Set(expectation.destinations)];
 	visitAssignmentOutputs(expression, [], (output, path) => {
 		if (held) return;
-		const type = scalarDataType(
+		const data = scalarDataType(
 			infer(output, ctx, undefined, path.length === 0).type?.data,
 		);
-		if (type === undefined || type === ANY_TYPE) return;
 		held = destinations.some(
 			(destination) =>
-				heldAsTextBesideNumber(true, type, destination) &&
+				NUMERIC_DATA_TYPES.has(destination) &&
+				assignmentTypes(output, ctx, data, destination).includes("text") &&
 				!assignmentOutputFits(
 					output,
-					type,
+					"text",
 					destination,
 					ctx,
 					expectation.identifierText === true,
@@ -7734,23 +7763,98 @@ function branchArgumentIndices(expression: Expression): readonly number[] {
 	);
 }
 
+/** Literal guards in form calculations. Core tests a number with
+ * FunctionUtils.toBoolean and compares doubles with XPathEqExpr. Keep
+ * unknown conditions open, including any that need the worker's answer. */
+function calculationTruth(node: Expression): boolean | undefined {
+	switch (node.kind) {
+		case "match-all":
+			return true;
+		case "match-none":
+			return false;
+		case "term": {
+			if (node.term.kind !== "literal") return;
+			const value = node.term.value;
+			if (typeof value === "number") return Math.abs(value) > 1e-12;
+			if (typeof value === "string") return value !== "";
+			return value ?? undefined;
+		}
+		case "negate": {
+			const value = literalNumber(node);
+			return value === undefined ? undefined : Math.abs(value) > 1e-12;
+		}
+		case "not": {
+			const value = calculationTruth(node.clause);
+			return value === undefined ? undefined : !value;
+		}
+		case "and":
+		case "or":
+			for (const clause of node.clauses) {
+				const value = calculationTruth(clause);
+				if (value === undefined || value === (node.kind === "or")) return value;
+			}
+			return node.kind === "and";
+		case "eq":
+		case "neq":
+		case "lt":
+		case "lte":
+		case "gt":
+		case "gte": {
+			const left = literalNumber(node.left);
+			const right = literalNumber(node.right);
+			if (left === undefined || right === undefined) return;
+			switch (node.kind) {
+				case "eq":
+					return Math.abs(left - right) < 1e-12;
+				case "neq":
+					return Math.abs(left - right) >= 1e-12;
+				case "lt":
+					return left < right;
+				case "lte":
+					return left <= right;
+				case "gt":
+					return left > right;
+				case "gte":
+					return left >= right;
+			}
+		}
+	}
+}
+
+function literalNumber(node: Expression): number | undefined {
+	if (node.kind === "negate") {
+		const value = literalNumber(node.value);
+		return value === undefined ? undefined : -value;
+	}
+	const value = unwrapLiteralOperand(node)?.value;
+	return typeof value === "number" ? value : undefined;
+}
+
 /** Every value an expression can end with: each `if`, `switch` and
- * `coalesce` branch, each value a `cond` can give, or the expression itself. */
+ * `coalesce` branch, each value a `cond` can give, or the expression itself.
+ * Only the opening choice check and the native clock classification can
+ * discard outputs. Neither changes the expression or its evaluation. */
 export function visitAssignmentOutputs(
 	expression: Expression,
 	path: CheckPath,
 	visit: (output: Expression, path: CheckPath) => void,
-	reachableOnly = false,
+	reachability: "all" | "starting-choice" | "clock" = "all",
 ): void {
 	const descend = (output: Expression, at: CheckPath) =>
-		visitAssignmentOutputs(output, [...path, ...at], visit, reachableOnly);
+		visitAssignmentOutputs(output, [...path, ...at], visit, reachability);
+	const truth = (guard: Expression) => {
+		if (reachability === "all") return;
+		if (reachability === "clock") return calculationTruth(guard);
+		if (guard.kind === "match-all") return true;
+		if (guard.kind === "match-none") return false;
+	};
 	switch (expression.kind) {
-		case "if":
-			if (!reachableOnly || expression.cond.kind !== "match-none")
-				descend(expression.then, ["if", "then"]);
-			if (!reachableOnly || expression.cond.kind !== "match-all")
-				descend(expression.else, ["if", "else"]);
+		case "if": {
+			const guard = truth(expression.cond);
+			if (guard !== false) descend(expression.then, ["if", "then"]);
+			if (guard !== true) descend(expression.else, ["if", "else"]);
 			return;
+		}
 		case "switch":
 			for (let index = 0; index < expression.cases.length; index += 1) {
 				descend(expression.cases[index].then, [
@@ -7766,18 +7870,29 @@ export function visitAssignmentOutputs(
 			for (let index = 0; index < expression.values.length; index += 1) {
 				const value = expression.values[index];
 				if (
-					!reachableOnly ||
+					reachability === "all" ||
 					index === expression.values.length - 1 ||
 					!isBlankLiteral(value)
 				)
 					descend(value, ["values", index]);
+				if (reachability === "all") continue;
+				// XpathCoalesceFunc evaluates all arguments, but a clock
+				// always supplies a value. Later arguments cannot be outputs.
+				if (
+					reachability === "clock" &&
+					(((value.kind === "now" || value.kind === "today") &&
+						value.clock === undefined) ||
+						value.kind === "match-all" ||
+						value.kind === "match-none" ||
+						literalNumber(value) !== undefined)
+				)
+					break;
 				const fixed = fixedChoiceText(value);
 				if (
-					reachableOnly &&
-					((fixed !== undefined && fixed !== "") ||
-						(value.kind === "term" &&
-							value.term.kind === "literal" &&
-							typeof value.term.value === "number"))
+					(fixed !== undefined && fixed !== "") ||
+					(value.kind === "term" &&
+						value.term.kind === "literal" &&
+						typeof value.term.value === "number")
 				)
 					break;
 			}
@@ -7790,14 +7905,12 @@ export function visitAssignmentOutputs(
 			}
 			for (const index of branches) {
 				const guard =
-					reachableOnly &&
-					expression.fn === "cond" &&
-					index !== expression.args.length - 1
-						? expression.args[index - 1]
+					expression.fn === "cond" && index !== expression.args.length - 1
+						? truth(expression.args[index - 1])
 						: undefined;
-				if (guard?.kind !== "match-none")
+				if (guard !== false)
 					descend(expression.args[index], ["call", "args", index]);
-				if (guard?.kind === "match-all") break;
+				if (guard === true) break;
 			}
 			return;
 		}

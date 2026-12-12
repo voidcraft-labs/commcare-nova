@@ -1494,12 +1494,19 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
-	it.each(["clock", "2024-02-29T00:10:15+05:30"])(
-		"keeps quoted timestamps and replays the answer class of a marked value (%s)",
-		async (answer) => {
+	it.each([
+		["direct", "clock"],
+		["direct", "2024-02-29T00:10:15+05:30"],
+		["branches", "clock"],
+		["branches", "2024-02-29T00:10:15+05:30"],
+		["branches", "other"],
+	] as const)(
+		"keeps quoted timestamps and replays the answer class of a marked value (%s, %s)",
+		async (shape, answer) => {
 			const instant = "2024-02-29T00:10:15+05:30";
 			const received = "2024-02-28T18:40:15.000000Z";
 			const prior = "2023-05-19T04:15:06.000000Z";
+			const branches = shape === "branches";
 			const { doc, formUuid, uuids } = acceptanceDoc(({ note, extra }) => [
 				{
 					action: "update",
@@ -1520,16 +1527,28 @@ describe("engine → builder → executor acceptance", () => {
 						{
 							property: "status",
 							reservedName: true,
-							value: ifExpr(
-								eq(formField(note), literal("clock")),
-								term(datetimeLiteral(instant)),
-								term(prop("patient", "prior_moment")),
-							),
+							value: branches
+								? ifExpr(
+										eq(formField(note), literal("other")),
+										term(prop("patient", "prior_moment")),
+										term(formField(extra)),
+									)
+								: ifExpr(
+										eq(formField(note), literal("clock")),
+										term(datetimeLiteral(instant)),
+										term(prop("patient", "prior_moment")),
+									),
 						},
 						{
 							property: "last_modified",
 							reservedName: true,
-							value: term(formField(extra)),
+							value: branches
+								? ifExpr(
+										eq(formField(note), literal("other")),
+										term(literal("fallback")),
+										term(formField(extra)),
+									)
+								: term(formField(extra)),
 						},
 					],
 				},
@@ -1619,7 +1638,7 @@ describe("engine → builder → executor acceptance", () => {
 			const clock = answer === "clock";
 			expect(stamp.untypedAnswerClass).toBe(clock ? "date" : "string");
 			if (clock) expect(stamp.value).toContain("T");
-			else expect(stamp.value).toBe(instant);
+			else expect(stamp.value).toBe(answer);
 			const options = {
 				device,
 				blueprint: doc,
@@ -1672,6 +1691,15 @@ describe("engine → builder → executor acceptance", () => {
 				}),
 			);
 			const day = stamp.value.slice(0, 10);
+			const localStamp = clock ? day : instant;
+			const serverStamp = clock ? day : received;
+			const other = answer === "other";
+			const [localStatus, serverStatus] =
+				other || (!branches && !clock)
+					? [prior, prior]
+					: branches
+						? [localStamp, serverStamp]
+						: [instant, received];
 			expect(
 				result.caseDatabasePatch?.rows.find(
 					(row) => row.case_id === SESSION_CASE,
@@ -1680,16 +1708,16 @@ describe("engine → builder → executor acceptance", () => {
 				status: "open",
 				properties: { case_id: instant },
 				saved_case_properties: {
-					status: clock ? instant : prior,
-					last_modified: clock ? day : instant,
+					status: localStatus,
+					last_modified: other ? "fallback" : localStamp,
 				},
 			});
 			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
 				case_id: SESSION_CASE,
 				status: "open",
 				saved_case_properties: {
-					status: clock ? received : prior,
-					last_modified: clock ? day : received,
+					status: serverStatus,
+					last_modified: other ? "fallback" : serverStamp,
 				},
 			});
 		},

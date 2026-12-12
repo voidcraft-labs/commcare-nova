@@ -384,6 +384,7 @@
 		"hq-case-management/save-to-case-close-worker-record",
 		"hq-case-management/save-to-case-closes-the-registration-case-before-its-create",
 		"hq-case-management/save-to-case-computed-write-beside-own",
+		"hq-case-management/save-to-case-date-opened-from-a-number-and-text",
 		"hq-case-management/save-to-case-own-case-beside",
 		"hq-case-management/save-to-case-own-case-beside-a-fixed-write",
 		"hq-case-management/save-to-case-positioned-beside-own",

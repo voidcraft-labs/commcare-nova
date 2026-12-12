@@ -95,7 +95,7 @@ import {
 	type FormStructureField,
 	formStructure,
 } from "./formStructure";
-import { inferExpressionTypes } from "./inference";
+import { type ExpressionInference, inferExpressionTypes } from "./inference";
 import { type RuleSet, type SlotProfile, slotProfile } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
 import { simplifyForEmission } from "./simplify";
@@ -302,6 +302,9 @@ export interface ExpressionFacts {
 	readonly caseTypes: readonly CaseType[];
 	/** A Hidden Value's data type; absent is unknown. */
 	readonly hiddenTypes: ReadonlyMap<Uuid, CasePropertyDataType>;
+	/** Each writer's individual results, available after inference settles.
+	 * A subsequent assignment cannot rely on the first destination's type. */
+	readonly hiddenOpinions?: ExpressionInference["hiddenOpinions"];
 	/** What Core holds for a Hidden Value, from its bind, its source slot and
 	 * its result (`Recalculate.java::wrapData`, `SetValueAction.java::processAction`). */
 	readonly hiddenHeld: ReadonlyMap<Uuid, ScalarHeld>;
@@ -528,7 +531,7 @@ export function withFormContextNode(
 /** The facts no inference decides. */
 export type UntypedExpressionFacts = Omit<
 	ExpressionFacts,
-	"caseTypes" | "hiddenTypes" | "hiddenHeld" | "clockLost"
+	"caseTypes" | "hiddenTypes" | "hiddenOpinions" | "hiddenHeld" | "clockLost"
 >;
 
 const untypedFacts = new WeakMap<BlueprintDoc, UntypedExpressionFacts>();
@@ -653,6 +656,7 @@ export function expressionFacts(doc: BlueprintDoc): ExpressionFacts {
 		...untypedExpressionFacts(doc),
 		caseTypes: inference.caseTypes,
 		hiddenTypes: inference.hiddenTypes,
+		hiddenOpinions: inference.hiddenOpinions,
 		hiddenHeld: inference.hiddenHeld,
 		clockLost: inference.clockLost,
 	};

@@ -36,6 +36,7 @@ import type {
 	SqlBool,
 } from "kysely";
 import { expressionBuilder, sql } from "kysely";
+import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
 import {
 	COMMCARE_DATE_FORMAT_TOKENS,
 	COMMCARE_DAY_NAMES_LONG,
@@ -123,6 +124,7 @@ import {
 	CASE_SELECTION_CALLS,
 	CASE_UTF16_REWRITE_CALLS,
 } from "@/lib/domain/expressionFunctions";
+import type { Uuid } from "@/lib/domain/uuid";
 import { CaseSearchUnavailableError } from "../searchRequest";
 import {
 	bindOnce,
@@ -212,6 +214,9 @@ export interface ExpressionCompileContext extends TermCompileContext {
 	/** The output leaf receives the submitted text of a quoted temporal
 	 * literal, including its clock and any written offset. */
 	submissionLiteralText?: true;
+	/** The submitted scalar of a replayed calculation at a marked output.
+	 * Reads in a guard or inside another calculation retain their own type. */
+	submittedCalculation?: (field: Uuid) => string | undefined;
 }
 
 // ---------------------------------------------------------------
@@ -2003,6 +2008,8 @@ function compileCaseCopyWrite(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const text = submittedTextOutput(expr, ctx);
+	if (text !== undefined) return eb.fn("to_jsonb", [text]);
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCond(expr.args, ctx, compileCaseCopyWrite);
 	if (expr.kind === "if")
@@ -2102,8 +2109,8 @@ export function compileSubmissionValue(
 	const outputContext = savedAsText
 		? { ...ctx, submissionLiteralText: true as const }
 		: ctx;
-	const literal = submittedTemporalLiteral(expr, outputContext);
-	if (literal !== undefined) return literal;
+	const text = submittedTextOutput(expr, outputContext);
+	if (text !== undefined) return text;
 	if (keepsCaseLeaf) {
 		let mayCopyVerifiedAnswer = false;
 		if (ctx.bindings.calculatedFieldClasses !== undefined)
@@ -2171,13 +2178,21 @@ export function compileSubmissionValue(
 	return compiled;
 }
 
-/** XPath quotes these literals in an output position. Keep the typed
- * SQL cast everywhere that consumes the value, including predicates. */
-function submittedTemporalLiteral(
+/** A quoted temporal literal or a verified calculation can supply its
+ * own text in an output position. Keep the typed SQL cast everywhere
+ * that consumes the value, including predicates. */
+function submittedTextOutput(
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
 ) {
 	if (!ctx.submissionLiteralText || value.kind !== "term") return;
+	if (ctx.submittedCalculation) {
+		const read = caseWriteValueField(value);
+		if (read?.link === false) {
+			const text = ctx.submittedCalculation(read.field);
+			if (text !== undefined) return eb.cast(eb.val(text), "text");
+		}
+	}
 	const term = value.term;
 	if (
 		term.kind === "literal" &&
@@ -2218,8 +2233,8 @@ function compileSubmittedBranch(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const literal = submittedTemporalLiteral(expr, ctx);
-	if (literal !== undefined) return eb.fn("to_jsonb", [literal]);
+	const text = submittedTextOutput(expr, ctx);
+	if (text !== undefined) return eb.fn("to_jsonb", [text]);
 	switch (expr.kind) {
 		case "if":
 			return compileIf(
