@@ -727,18 +727,48 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
             approved = review["application"]
             sent = operations.apply_upload(unit, nova_shaped_upload(approved, approved["name"], app_id=app_id))
         assert sent.status == 200 and sent.response["success"], sent
-        if change_answer:
-            assert save_count_form() == "xsd:int"
+        def reopen(stage, expected):
+            saved_bind = save_count_form()
+            if change_answer:
+                assert saved_bind == "xsd:int"
+            else:
+                assert "not applicable" in saved_bind
+            assert identities() == original
             [reopened] = retain.run_bundle([{
-                "id": "reviewed-result-reopened", "mode": "read-back",
-                "input": review_input({"doc": target, "identity": wire}),
-                "expected": target, "canon": True,
+                "id": stage, "mode": "read-back",
+                "input": review_input({"doc": expected, "identity": wire}),
+                "expected": expected, "canon": True,
             }])
             assert reopened["kind"] == "read" and reopened["differences"] == [], reopened
-        else:
-            assert "not applicable" in save_count_form()
-        assert identities() == original
-        observe("review-published-and-reopened")
+            observe(stage)
+
+        reopen("review-published-and-reopened", target)
+        # Edit the adopted question after HQ has saved the reviewed app.
+        # Check the new label and both forms' effects under the original IDs.
+        fresh = read_source()
+        [reread] = retain.run_bundle([{
+            "id": "reviewed-fresh", "mode": "first-read", "input": fresh,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }])
+        assert reread["kind"] == "read", reread
+        [edited_field] = [field for field in reread["held"][0]["found"]["fields"].values()
+                          if field["id"] == questions[2][0]]
+        label = "Visits completed" if change_answer else "Visit notes"
+        new_label = {"parts": [{"kind": "text", "text": label}]}
+        [edited] = retain.run_bundle([{
+            "id": "reviewed-rename", "mode": "first-read", "input": fresh,
+            "emitApplication": {"appId": app_id, "domain": unit.domain, "mutations": [{
+                "kind": "updateField", "uuid": edited_field["uuid"],
+                "targetKind": edited_field["kind"], "patch": {"label": new_label},
+            }]},
+        }])
+        assert edited["kind"] == "read", edited
+        with author.step("publish-new-label"):
+            changed = edited["application"]
+            sent = operations.apply_upload(unit, nova_shaped_upload(changed, changed["name"], app_id=app_id))
+        assert sent.status == 200 and sent.response["success"], sent
+        target["fields"][question["uuid"]]["label"] = new_label
+        reopen("later-label-republished", target)
 
 
 def test_a_datetime_day_beside_a_date_question_keeps_both_writers_through_nova_republish(

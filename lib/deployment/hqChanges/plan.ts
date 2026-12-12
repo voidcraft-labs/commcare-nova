@@ -417,7 +417,8 @@ function catalogProperty(
  * - a translation whose text the two readings agree on and whose source
  *   moved keeps `D`'s entry, with `T`'s fingerprint and marked for review;
  * - no declared case property leaves the catalog, a property a reading
- *   starts naming that `D` already declares keeps its declaration, and each
+ *   starts naming that `D` already declares keeps its declaration where
+ *   that fits the new writers, and each
  *   property both readings hold with keys that differ takes `D`'s
  *   declaration with only those keys replaced. A reading's catalog is what
  *   the reader derives, so a type `D` uses without declaring it is declared
@@ -664,11 +665,11 @@ function narrowed(
 	}
 	// The keys a declaration takes from the change: those the two readings' effective catalogs
 	// give the property apart, which is where a writer CommCare HQ changed moves its type.
-	const before = effectiveCaseTypes(B);
+	const before = inferExpressionTypes(B);
 	const after = inferExpressionTypes(T);
 	for (const type of after.caseTypes) {
 		for (const property of type.properties) {
-			const read = before
+			const read = before.caseTypes
 				.find((one) => one.name === type.name)
 				?.properties.find((one) => one.name === property.name);
 			// Different answer kinds can share the text they submit. Declaring
@@ -677,11 +678,33 @@ function narrowed(
 			const joined =
 				after.propertyTypes.get(type.name)?.get(property.name)?.origin?.kind ===
 				"joined";
-			if (!joined && (read === undefined || deepEqual(read, property)))
+			const newlyJoined =
+				joined &&
+				before.propertyTypes.get(type.name)?.get(property.name)?.origin
+					?.kind !== "joined";
+			if (read !== undefined && !newlyJoined && deepEqual(read, property))
 				continue;
 			const held = catalogProperty(D, type.name, property.name);
+			// The old reading can omit a property no form yet referenced.
+			// A first writer can change its type, but says nothing about
+			// the label, order or other annotations Nova already holds.
+			if (read === undefined) {
+				if (
+					held?.data_type === undefined ||
+					property.data_type === undefined ||
+					!after.writerOpinions.get(type.name)?.get(property.name)?.size
+				)
+					continue;
+				if (!joined && held.data_type === property.data_type) continue;
+				const { data_type: _oldType, ...rest } = held;
+				out.push({
+					kind: "setCaseProperty",
+					caseType: type.name,
+					property: joined ? rest : { ...rest, data_type: property.data_type },
+				});
+				continue;
+			}
 			if (held === undefined) {
-				if (read === undefined) continue;
 				// No declaration of Nova's: the reading's own, where its catalog changed it.
 				const own = catalogProperty(T, type.name, property.name);
 				const was = catalogProperty(B, type.name, property.name);
@@ -698,7 +721,7 @@ function narrowed(
 			const merged: Record<string, unknown> = recordFromEntries(
 				Object.entries(held),
 			);
-			const was = (read ?? property) as Record<string, unknown>;
+			const was = read as Record<string, unknown>;
 			const next = property as Record<string, unknown>;
 			for (const key of new Set([...Object.keys(was), ...Object.keys(next)])) {
 				if (key === "name" || deepEqual(was[key], next[key])) continue;

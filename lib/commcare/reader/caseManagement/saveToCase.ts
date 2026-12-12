@@ -1032,6 +1032,8 @@ export interface ProposedBlock {
 	readonly caseType: string;
 	readonly editorCaseType?: string;
 	readonly directTargetTypes?: readonly string[];
+	/** Present only when the selected case has one known type at this block. */
+	readonly selectedCaseType?: string;
 	readonly noImplicitUpdate?: true;
 	readonly emptyIndex?: true;
 	readonly rawRename?: true;
@@ -4583,6 +4585,7 @@ function targetsSelectedCase(target: ProposedTarget): boolean {
 function withTargetTypes(
 	proposal: NonNullable<BlockRead["proposal"]>,
 	types: readonly string[],
+	addressesSelectedCase: boolean,
 ): NonNullable<BlockRead["proposal"]> {
 	const actual = types.includes(proposal.caseType)
 		? proposal.caseType
@@ -4590,6 +4593,10 @@ function withTargetTypes(
 	return {
 		...proposal,
 		...(types.length > 1 && { directTargetTypes: types }),
+		...(addressesSelectedCase &&
+			types.length === 1 && {
+				selectedCaseType: types[0],
+			}),
 		...(actual !== undefined &&
 			actual !== proposal.caseType && {
 				caseType: actual,
@@ -4941,6 +4948,7 @@ export function readSaveToCaseBlocks(
 				module.json.peek("doc_type") === "Module" ? listedTypes : [],
 			),
 			reachableTypes,
+			addressesSelectedCase,
 		);
 		proposed.push({
 			read:

@@ -14658,12 +14658,13 @@ def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
     return name, declared
 
 
-def _selected_case_keeps_type(form, block, selected, case_type):
+def _selected_case_keeps_type(form, block, selected, menu):
     """Look back from this write for the last type the selected case must have.
     A skipped change has no effect. A possible change must agree with the menu,
     and a guaranteed change to the menu type supersedes all earlier changes."""
     from proof.checks.xpath_tree import tree
 
+    case_type = menu["case_type"]
     for previous in reversed(form.save_to_case[:form.save_to_case.index(block)]):
         change = previous.find(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}case_type")
         if change is None:
@@ -14688,7 +14689,13 @@ def _selected_case_keeps_type(form, block, selected, case_type):
             return False
         if not form.in_repeat(earlier) and all(test == ("call", "true", ()) for test in conditions):
             return True
-    return True
+    # HQ's suite_xml/sections/entries.py passes the additional types to the
+    # case list even when there are no search prompts or default properties.
+    search = menu.get("search_config")
+    additional = search.get("additional_case_types") if isinstance(search, dict) else None
+    return not isinstance(additional, list) or not any(
+        isinstance(name, str) and name != case_type for name in additional
+    )
 
 
 def selected_case_opening_writer(use):
@@ -14719,7 +14726,7 @@ def selected_case_opening_writer(use):
     if (update is None or len(update.findall(f"{{{CASE}}}date_opened")) != 1
             or update.find(f"{{{CASE}}}case_type") is not None):
         return None
-    if not _selected_case_keeps_type(form, block, selected, menu["case_type"]):
+    if not _selected_case_keeps_type(form, block, selected, menu):
         return None
     leaf = form.bind(f"{path}/case/update/date_opened")
     if leaf is None or {"type", "constraint", "relevant"}.intersection(leaf.attrib):
