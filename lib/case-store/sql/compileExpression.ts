@@ -1060,6 +1060,8 @@ function compileCaseNodeTestValue(
 	const branch: BranchCompiler = (value, inner) =>
 		compileCaseNodeTestValue(value, inner, reading);
 	const comparison = reading === "comparison" || reading === "coerced";
+	const truth = (value: DomainExpression, inner = ctx) =>
+		compileScalarTest(value, inner, comparison ? "comparison" : undefined);
 	if (comparison && expr.kind === "datetime-coerce")
 		return compileCaseNodeTestValue(expr.value, ctx, "coerced");
 	// The same predicate can stand in a plain WHERE or in a positional
@@ -1076,9 +1078,9 @@ function compileCaseNodeTestValue(
 	}
 	if (expr.kind === "and" || expr.kind === "or") {
 		const all = expr.kind === "and";
-		const truth = expr.clauses.reduceRight<Expression<SqlBool>>(
+		const result = expr.clauses.reduceRight<Expression<SqlBool>>(
 			(next, clause) => {
-				const condition = compileCaseNodeTestTruth(clause, ctx);
+				const condition = truth(clause);
 				// JavaRosa does not evaluate a later clause after the result is known.
 				return all
 					? sql<SqlBool>`case when ${condition} then ${next} else false end`
@@ -1086,12 +1088,11 @@ function compileCaseNodeTestValue(
 			},
 			sql<SqlBool>`${all}::boolean`,
 		);
-		return sql`to_jsonb(${truth})`;
+		return sql`to_jsonb(${result})`;
 	}
-	if (expr.kind === "not")
-		return sql`to_jsonb(not (${compileCaseNodeTestTruth(expr.clause, ctx)}))`;
+	if (expr.kind === "not") return sql`to_jsonb(not (${truth(expr.clause)}))`;
 	if (expr.kind === "call" && expr.fn === "boolean" && expr.args.length === 1)
-		return sql`to_jsonb(${compileCaseNodeTestTruth(expr.args[0], ctx)})`;
+		return sql`to_jsonb(${truth(expr.args[0])})`;
 	if (expr.kind === "if")
 		return compileIf(
 			expr.cond,
@@ -1099,7 +1100,7 @@ function compileCaseNodeTestValue(
 			expr.else,
 			ctx,
 			branch,
-			comparison ? compileCondTest : compileCaseNodeTestTruth,
+			comparison ? compileCondTest : truth,
 		);
 	if (expr.kind === "switch")
 		return compileSwitch(expr.on, expr.cases, expr.fallback, ctx, branch);
@@ -1158,21 +1159,11 @@ function compileCaseNodeTestValue(
 export function compileScalarTest(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
+	reading?: "comparison",
 ): RawBuilder<SqlBool> {
 	return bindOnce(
 		"tested_value",
-		compileCaseNodeTestValue(expr, ctx, "comparison"),
-		caseDatumScalarTruth,
-	);
-}
-
-function compileCaseNodeTestTruth(
-	expr: DomainExpression,
-	ctx: ExpressionCompileContext,
-): RawBuilder<SqlBool> {
-	return bindOnce(
-		"tested_value",
-		compileCaseNodeTestValue(expr, ctx),
+		compileCaseNodeTestValue(expr, ctx, reading),
 		caseDatumScalarTruth,
 	);
 }
@@ -1641,7 +1632,7 @@ function compileCaseBooleanCall(
 	ctx: ExpressionCompileContext,
 ): RawBuilder<SqlBool> {
 	const [first, second] = args;
-	if (fn === "boolean") return compileCaseNodeTestTruth(first, ctx);
+	if (fn === "boolean") return compileScalarTest(first, ctx);
 	if (fn === "checklist" || fn === "weighted-checklist")
 		return compileCaseChecklist(fn, args, ctx);
 	const text = sql`coalesce(${compileCaseUtf16Value(first, ctx)}, ''::bytea)`;
@@ -1663,7 +1654,7 @@ function compileCaseChecklist(
 ): RawBuilder<SqlBool> {
 	const number = (expr: DomainExpression) =>
 		caseNodeTestNumber(expr, ctx, "whole");
-	const truth = (expr: DomainExpression) => compileCaseNodeTestTruth(expr, ctx);
+	const truth = (expr: DomainExpression) => compileScalarTest(expr, ctx);
 	const oneFlag = (factor: DomainExpression) => {
 		const column = compileCaseChecklistColumn(factor, ctx, "flag");
 		return column === undefined
@@ -1774,7 +1765,7 @@ function compileCaseUtf16Rewrite(
 	if (operation === "sort" || operation === "sort-by") {
 		const order = operation === "sort" ? second : third;
 		const direction =
-			order === undefined ? sql`true` : compileCaseNodeTestTruth(order, ctx);
+			order === undefined ? sql`true` : compileScalarTest(order, ctx);
 		if (operation === "sort")
 			return sql`(select public.nova_device_sort_selection(selected, selected, ${direction})
 				from (select ${selection} as selected offset 0) as core_selection)`;
@@ -3144,7 +3135,7 @@ function compileCondTest(
 ): Expression<unknown> {
 	if (condition.kind === "term" || isConditionArm(condition))
 		return predicate(condition, ctx);
-	return compileScalarTest(condition, ctx);
+	return compileScalarTest(condition, ctx, "comparison");
 }
 
 function compileBranchValues(

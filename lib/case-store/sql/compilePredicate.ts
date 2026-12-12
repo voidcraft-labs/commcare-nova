@@ -350,11 +350,15 @@ export function compilePredicate(
 		pred.args[0]?.kind === "term"
 	)
 		return compileBareRead(pred.args[0].term, ctx);
-	if (!isConditionArm(pred))
-		return compileExpression(
-			pred,
-			expressionContextFor(ctx),
-		) as Expression<SqlBool>;
+	if (!isConditionArm(pred)) {
+		const context = expressionContextFor(ctx);
+		if (
+			ctx.reading !== "search" &&
+			canReturnNumericCaseText(pred, context, "comparison")
+		)
+			return compileScalarTest(pred, context, "comparison");
+		return compileExpression(pred, context) as Expression<SqlBool>;
+	}
 	const normalizedSubject = normalizeRelationEvaluationScopes(pred, {
 		caseTypes: [...ctx.caseTypeSchemas.values()],
 		...(ctx.currentCaseType === undefined
@@ -468,8 +472,8 @@ export function compilePredicate(
  * Core's coercions and admit any read. A bound value is decided here, before
  * the query runs: its truth follows what CommCare holds the answer as
  * (`TermCompileContext.formFieldHeld`, else its type), since the text `false`
- * is false for a yes or no and true for a typed answer. A read the row holds
- * is true where its text is not blank, as a `casedb` node holds text.
+ * is false for a yes or no and true for a typed answer. A generated case
+ * update still holds the calculated value, while a casedb node holds text.
  */
 function compileBareRead(
 	term: Term,
@@ -480,7 +484,11 @@ function compileBareRead(
 			heldTruth(term.value, literalHeld(term.value), term),
 		) as Expression<SqlBool>;
 	if (term.kind === "form-node")
-		return compileScalarTest({ kind: "term", term }, expressionContextFor(ctx));
+		return compileScalarTest(
+			{ kind: "term", term },
+			expressionContextFor(ctx),
+			"comparison",
+		);
 	const bound = boundComparandValue(term, ctx);
 	// A form answer with no binding is `compileTerm`'s missing-binding refusal.
 	if (term.kind === "field" && bound === undefined) compileTerm(term, ctx);
@@ -802,6 +810,7 @@ function compileEquality(
 			const supported = (type: ReturnType<typeof operand>) =>
 				type === "int" ||
 				type === "decimal" ||
+				type === "boolean" ||
 				type === "text" ||
 				type === "single_select";
 			if (supported(operand(left)) && supported(operand(right))) {

@@ -23,7 +23,7 @@ import { unpackSubmissionWorkerHistory } from "../workerHistoryArchive";
 import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
 
 it.each(["relative", "absolute"] as const)(
-	"includes a %s candidate read in replay while current() stays in the origin",
+	"includes the %s candidate read in replay while current() stays in the origin",
 	(spelling) => {
 		const rows = testUuid("rows");
 		const hidden = testUuid("row-hidden");

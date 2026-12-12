@@ -27,18 +27,8 @@ jobs:
       - name: Check conditional and Boolean comparison of generated numbers
         run: |
           npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'reads a generated numeric case property|compares a signed .* Hidden Value with a generated case number|counts generated case updates with each repeat row|counts the generated .* update with Save only if changed'
-      - name: Compare the same generated reads without the sibling conversion
+      - name: Check operand binding and record conversions with generated flags
         if: ${{ !cancelled() }}
-        run: |
-          before=cfec87b04fcb084a34f2349e3b42f18c0d172fbc
-          git fetch --no-tags --depth=1 origin "$before"
-          git restore -s "$before" --worktree -- lib/case-store/sql
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'reads a generated numeric case property|compares a signed .* Hidden Value with a generated case number' > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Error:|Expected:|Received:|Tests  |matched|zero_test|different|same|expected' "$RUNNER_TEMP/before" | cut -c1-240 | sed -n '1,60p'
-          grep -q 'failed' "$RUNNER_TEMP/before"
+        run: npm test -- --maxWorkers=2 lib/case-store/sql/__tests__/{operandBinding,compileExpression,compilePredicate,compileTerm,recordCoercions.postgres,functionVectors.postgres}.test.ts lib/domain/expression/__tests__/recordCoercions.test.ts
       - if: ${{ !cancelled() }}
-        run: |
-          git restore --worktree -- lib
-          npm run typecheck
+        run: npm run typecheck
