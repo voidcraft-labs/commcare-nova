@@ -1220,6 +1220,13 @@ function createMutationSchema({
 				kind: z.literal("updateModule"),
 				uuid: uuidSchema,
 				patch: mutationModuleUpdatePatchSchema,
+				/** Both directions compare the saved setting before changing its files. */
+				unusedRegisterFiles: z
+					.strictObject({
+						operation: z.enum(["remove", "restore"]),
+						saved: moduleSchema.shape.dormantRegistrationMedia.unwrap(),
+					})
+					.optional(),
 				listedForm: z
 					.strictObject({
 						sourceUuid: uuidSchema,
@@ -1241,6 +1248,19 @@ function createMutationSchema({
 				caseSearchConfigPatch: mutationCaseSearchConfigPatchSchema.optional(),
 			})
 			.superRefine((mutation, ctx) => {
+				if (
+					mutation.unusedRegisterFiles &&
+					(Object.keys(mutation.patch).length ||
+						mutation.listedForm ||
+						mutation.ensureCaseListConfig ||
+						mutation.caseSearchConfigOperation ||
+						mutation.caseSearchConfigPatch)
+				)
+					ctx.addIssue({
+						code: "custom",
+						path: ["unusedRegisterFiles"],
+						message: "Changing unused Register files is a complete edit.",
+					});
 				if (
 					mutation.listedForm &&
 					(Object.keys(mutation.patch).length ||

@@ -65,6 +65,13 @@ parent removal and child removals before their parent.
 
 The public `Mutation` union has one strict `mutationSchema`, used identically by builder, SA/MCP, commit, accepted rows, events, streams, diffs, undo, and replay from the canonical baseline. Mutation rows before that baseline are archived audit data and never parse through the current schema. There is no `replaceForm`: a whole-form result decomposes into `updateForm` plus granular field changes. There are no `notify*` mutations or reducer metadata channels.
 
+`updateModule.unusedRegisterFiles` removes or restores the saved file links
+of a menu brought in from CommCare HQ. It carries the original form, return
+and files and takes an empty patch. Admission and replay both check that
+the menu still leaves the setting out of the build and matches the expected
+state. The store inverts that operation for Undo so a later form removal,
+file replacement or reactivation cannot be overwritten by a whole-slot patch.
+
 Localization uses that same replayable dialect: `relabelSourceLanguage`,
 `addLanguage`, `removeLanguage`, `rebindLanguageCodes`, `setProjectLanguageDirection`,
 `rebaseSourceLanguage`, `moveLanguage`, `setDefaultLanguage`, `setTranslation`, and

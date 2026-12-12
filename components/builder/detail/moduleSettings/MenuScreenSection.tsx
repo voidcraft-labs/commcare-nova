@@ -10,8 +10,9 @@
 
 "use client";
 
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { ToggleRow } from "@/components/builder/inspector/inspectorChrome";
+import { Button } from "@/components/shadcn/button";
 import { updateModuleMutation } from "@/lib/doc/addModuleMutation";
 import { setModuleFormsInMenuAboveMutation } from "@/lib/doc/displayConditionMutations";
 import { useAppSettings } from "@/lib/doc/hooks/useAppSettings";
@@ -20,8 +21,11 @@ import { useModule } from "@/lib/doc/hooks/useEntity";
 import { useMenuScreenSource } from "@/lib/doc/hooks/useMenuScreenSource";
 import { useOfferedBatchRefusals } from "@/lib/doc/hooks/useOfferedBatchRefusals";
 import type { BlueprintDoc, Uuid } from "@/lib/doc/types";
+import { removeUnusedRegisterFiles } from "@/lib/doc/unusedRegisterFiles";
 import { menuScreenOf, moduleShowsFormsInMenuAbove } from "@/lib/domain";
 import { useCanEdit } from "@/lib/session/hooks";
+import { useDeferredFocus } from "@/lib/ui/hooks/useDeferredFocus";
+import { showActiveProjectToast } from "@/lib/ui/toastStore";
 import {
 	MENU_SCREEN_HEADING,
 	MENU_SCREEN_SWITCH,
@@ -39,6 +43,13 @@ export function MenuScreenSection({
 	const canEdit = useCanEdit();
 	const { inline } = useBlueprintMutations();
 	const headingId = useId();
+	const headingRef = useRef<HTMLHeadingElement>(null);
+	const deferFocus = useDeferredFocus();
+	const filesId = useId();
+	const removal = useMemo(
+		() => canEdit && removeUnusedRegisterFiles(source, moduleUuid),
+		[canEdit, source, moduleUuid],
+	);
 	/* A refusal the commit itself returned (a peer's edit landed between the
 	 * review and the press), kept beside the switch until the next press. */
 	const [refused, setRefused] = useState<string | undefined>();
@@ -57,10 +68,11 @@ export function MenuScreenSection({
 					!moduleShowsFormsInMenuAbove(doc.modules[moduleUuid]),
 				),
 			],
+			...(removal && { removal: [removal] }),
 		}),
-		[moduleUuid],
+		[moduleUuid, removal],
 	);
-	const gate = useOfferedBatchRefusals<"toggle" | "grid">(
+	const gate = useOfferedBatchRefusals<"toggle" | "grid" | "removal">(
 		plan,
 		canEdit && module !== undefined,
 	);
@@ -79,7 +91,9 @@ export function MenuScreenSection({
 		>
 			<h3
 				id={headingId}
-				className="text-sm font-medium text-nova-text-secondary"
+				ref={headingRef}
+				tabIndex={-1}
+				className="nova-focusable text-sm font-medium text-nova-text-secondary"
 			>
 				{MENU_SCREEN_HEADING}
 			</h3>
@@ -125,6 +139,43 @@ export function MenuScreenSection({
 						setRefused(result.ok ? undefined : result.messages[0]);
 					}}
 				/>
+			)}
+			{removal && (
+				<div className="space-y-2">
+					<p
+						id={filesId}
+						className="text-[13px] leading-relaxed text-nova-text-secondary"
+					>
+						This menu no longer uses its saved Register files from CommCare HQ.
+						Removing them clears the links to icons and spoken labels in all
+						languages. The form and files stay in your Project. You can restore
+						the links with Undo.
+					</p>
+					<Button
+						type="button"
+						variant="ghost-destructive"
+						aria-describedby={filesId}
+						disabled={gate.removal !== undefined}
+						onClick={() => {
+							const result = inline.commitMany([removal]);
+							setRefused(result.ok ? undefined : result.messages[0]);
+							if (!result.ok) return;
+							deferFocus(() => headingRef.current?.focus());
+							showActiveProjectToast(
+								"info",
+								"Unused Register files removed from this menu",
+								"You can restore the links with Undo.",
+							);
+						}}
+					>
+						Remove unused Register files
+					</Button>
+					{gate.removal && (
+						<p className="text-[13px] leading-relaxed text-nova-text-muted">
+							{gate.removal}
+						</p>
+					)}
+				</div>
 			)}
 			{refused !== undefined && (
 				<p role="alert" className="text-[13px] leading-relaxed text-nova-rose">

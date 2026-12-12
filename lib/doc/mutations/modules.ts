@@ -5,6 +5,7 @@ import {
 	withoutEntry,
 } from "@/lib/doc/mutations/sequence";
 import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
+import { registerFilesAfterChange } from "@/lib/doc/unusedRegisterFiles";
 import {
 	type CaseListConfig,
 	caseSearchConfigAfterFinalInputRemoval,
@@ -397,6 +398,16 @@ function reduceModuleMutation(
 		case "updateModule": {
 			const mod = draft.modules[mut.uuid];
 			if (!mod) return;
+			if (mut.unusedRegisterFiles) {
+				const files = registerFilesAfterChange(
+					draft,
+					mut.uuid,
+					mut.unusedRegisterFiles,
+				);
+				if (files && mod.dormantRegistrationMedia)
+					mod.dormantRegistrationMedia.filesByCode = files;
+				return;
+			}
 			if (mut.listedForm) {
 				const { sourceUuid, formUuid, included } = mut.listedForm;
 				const source = mod.formsFromMenu;

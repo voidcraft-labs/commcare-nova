@@ -222,6 +222,7 @@ export function projectBuilderLanguageMutations(
 				}
 				if (
 					Object.keys(next.patch).length > 0 ||
+					next.unusedRegisterFiles !== undefined ||
 					next.ensureCaseListConfig !== undefined ||
 					next.caseSearchConfigOperation !== undefined ||
 					next.caseSearchConfigValue !== undefined ||

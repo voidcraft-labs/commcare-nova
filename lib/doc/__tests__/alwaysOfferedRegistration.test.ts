@@ -7,7 +7,7 @@
  * what a committed removal or a move does to another menu's slot.
  */
 import { produce } from "immer";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
@@ -23,13 +23,16 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import { referencingCarrierUuids } from "@/lib/doc/referenceIndex";
+import { createBlueprintDocStore } from "@/lib/doc/store";
 import { type Mutation, mutationSchema } from "@/lib/doc/types";
+import { removeUnusedRegisterFiles } from "@/lib/doc/unusedRegisterFiles";
 import {
 	type AlwaysOfferedRegistration,
 	alwaysOfferedRegistrationOf,
 	type BlueprintDoc,
 	caseListsOffering,
 } from "@/lib/domain";
+import { builtinIconRef } from "@/lib/domain/builtinIcons";
 import { proseText } from "@/lib/domain/prose";
 import { entityTargetKey } from "@/lib/domain/referenceIndex";
 import { assertAdmittedDoc } from "./admittedDoc";
@@ -209,6 +212,53 @@ describe("alwaysOfferedRegistrationMutations", () => {
 		});
 		// The list that offers nothing keeps no refusal.
 		expect(afterEmptySearchOfferBlocked(doc, VISITS)).toBe(undefined);
+	});
+});
+
+it("Undo never restores saved Register files over a peer's new return setting", () => {
+	const doc = patientsDoc();
+	doc.modules[PATIENTS].dormantRegistrationMedia = {
+		formUuid: REGISTER,
+		postSubmit: "case-list",
+		filesByCode: { en: { icon: builtinIconRef("register") } },
+	};
+	assertAdmittedDoc(doc);
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	const edit = removeUnusedRegisterFiles(doc, PATIENTS);
+	assert(edit);
+	const removal = mutationCommitVerdict(
+		doc,
+		[edit],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	assert(removal.ok);
+	store.getState().commitDoc(removal.nextDoc, removal.mutations);
+	const undo = store.getState().undoBatch();
+	assert(undo);
+	const cleared = store.getState();
+	expect(committed(cleared, [...undo]).modules[PATIENTS]).toEqual(
+		doc.modules[PATIENTS],
+	);
+	const changed = committed(cleared, [
+		{
+			kind: "updateModule",
+			uuid: PATIENTS,
+			patch: {
+				dormantRegistrationMedia: {
+					formUuid: SECOND_REGISTER,
+					postSubmit: "new-case",
+					filesByCode: {},
+				},
+			},
+		},
+	]);
+	expect(
+		mutationCommitVerdict(changed, undo, LOOKUP_CONTEXT_UNAVAILABLE),
+	).toMatchObject({
+		ok: false,
+		findings: [{ code: "MUTATION_TARGET_INVALID" }],
 	});
 });
 

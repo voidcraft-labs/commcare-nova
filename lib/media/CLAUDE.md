@@ -192,6 +192,12 @@ Document extraction permissions follow the side effect: preview/status `GET` nee
 
 `walkAuthoredAssetRefs` includes a question's label and help, a static choice, a menu, a form, a case list item and its Register action, and a menu's saved Register files whether or not they are emitted today (a file the menu does not show now is marked `keptNotShown` and named as such; removing the block's form removes the block). Each reference identifies its carrier and, for an override, its language. A former language code can still supply a menu file in an existing installation. Keep that file in the same Project-scoped manifest, deletion and move checks. Two references to one asset share its bytes and budget. The author and worker projections resolve the files each role actually shows before displaying them.
 
+**Remove unused Register files** clears only the selected menu's saved
+`filesByCode` when `dormantRegistrationMedia` omits that setting from the
+build. The form and its return stay intact. The next committed reference
+projection releases only those links. Every other use still protects its file
+and the edit never deletes a Project asset.
+
 ### Delivery of media already in the Project
 
 The direct uploader applies its ordinary per-kind limits. Publish and file download

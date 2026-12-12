@@ -2566,6 +2566,13 @@ the ordinary files and an override can select a file supplied by another
 ordinary carrier. Web Apps shows the action as a text button. Android's
 empty Search remains at the prompt and never opens that list action.
 
+Even a hidden Register button can supply another language's files or a
+shared return after submit. **Remove unused Register files** in Module
+settings is available only when the app leaves that saved setting out of
+the build (`lib/domain/modules.ts::dormantRegistrationMedia`). The edit
+clears its file links across languages and keeps its form and return.
+Project files remain in the library and every other use stays protected.
+
 Lowering happens only at the CommCare boundary, identically for Preview, local
 `.ccz`, and HQ-regenerated output (`lib/commcare/emissionPlan.ts` is the one
 derived module sequence both emitters walk). The host module carries HQ's

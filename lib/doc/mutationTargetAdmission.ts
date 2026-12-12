@@ -5,6 +5,7 @@ import { mutationSequenceAdmissionIssue } from "@/lib/doc/mutationSequenceAdmiss
 import { applyMutations } from "@/lib/doc/mutations";
 import { spliceAfter } from "@/lib/doc/mutations/sequence";
 import { type Mutation, placementTargetKey } from "@/lib/doc/types";
+import { registerFilesAfterChange } from "@/lib/doc/unusedRegisterFiles";
 import {
 	type BlueprintDoc,
 	collectTranslationUnits,
@@ -77,7 +78,8 @@ export function mutationTargetsInvalid(
 				m.kind === "removeEntryPoint" ||
 				(mutations.length > 1 &&
 					m.kind === "updateModule" &&
-					Object.hasOwn(m.patch, "formsFromMenu")),
+					(m.unusedRegisterFiles !== undefined ||
+						Object.hasOwn(m.patch, "formsFromMenu"))),
 		)
 	) {
 		if (mutationIdentityAdmissionIssue(doc, mutations) !== undefined)
@@ -635,6 +637,11 @@ export function mutationTargetsInvalid(
 				break;
 			case "updateModule":
 				if (!modules.has(m.uuid)) return true;
+				if (
+					m.unusedRegisterFiles &&
+					!registerFilesAfterChange(doc, m.uuid, m.unusedRegisterFiles)
+				)
+					return true;
 				if (
 					m.listedForm &&
 					(routeSources.get(m.uuid) !== m.listedForm.sourceUuid ||

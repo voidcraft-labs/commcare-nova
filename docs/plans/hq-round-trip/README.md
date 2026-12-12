@@ -150,11 +150,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   verified, which stops export and publish only where the table holds rows
   that share a code (`lib/commcare/lookup/choiceReachability.ts::displayDependencies`).
   Left: evaluate those display conditions over the enumerated answers.
-- **Register files a menu keeps but does not show.** A menu brought in from HQ
-  can keep saved Register files it no longer shows
-  (`lib/domain/modules.ts::dormantRegistrationMedia`); the delete refusal
-  names them truthfully (`lib/domain/mediaRefs.ts`), and removing the form
-  releases them. Left: a control that removes them.
 - **The index of a table that keeps CommCare HQ's table.** A table Nova took
   over that keeps HQ's table through the JSON resources cannot change its
   index there, because the JSON resources cannot set one: changing the index

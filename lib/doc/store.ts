@@ -862,6 +862,25 @@ export function createBlueprintDocStore() {
 		to: BlueprintDoc,
 		recordedNonRenameForward: AdmittedMutationBatch,
 	): AdmittedMutationBatch {
+		// An ordinary module patch would restore the whole setting even after
+		// a peer replaced its files, enabled it or removed the form it names.
+		const [edit] = recordedNonRenameForward;
+		if (
+			recordedNonRenameForward.length === 1 &&
+			edit?.kind === "updateModule" &&
+			edit.unusedRegisterFiles
+		) {
+			const { operation, saved } = edit.unusedRegisterFiles;
+			return admitMutationBatch([
+				{
+					...edit,
+					unusedRegisterFiles: {
+						operation: operation === "remove" ? "restore" : "remove",
+						saved,
+					},
+				},
+			]);
+		}
 		return admitMutationBatch(
 			diffDocsToMutations(
 				toPersistableDoc(from) as BlueprintDoc,
