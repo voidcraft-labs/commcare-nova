@@ -668,7 +668,12 @@ export function* functionArguments(
 	name: string,
 	raw: XPathArgument[],
 ): Generator<SyntaxNode, XPathRuntimeValue[], XPathRuntimeValue> {
-	if (raw.every((arg) => !(arg instanceof DeferredCasePath))) return raw;
+	if (
+		raw.every(
+			(arg): arg is XPathRuntimeValue => !(arg instanceof DeferredCasePath),
+		)
+	)
+		return raw;
 	function* read(
 		index: number,
 	): Generator<SyntaxNode, XPathRuntimeValue, XPathRuntimeValue> {
