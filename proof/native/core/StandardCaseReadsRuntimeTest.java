@@ -17,6 +17,7 @@ import org.javarosa.core.model.instance.*;
 import org.javarosa.core.model.instance.utils.InstanceUtils;
 import org.javarosa.core.test.FormParseInit;
 import org.javarosa.test_utils.ExprEvalUtils;
+import org.javarosa.xform.util.XFormUtils;
 import org.junit.Test;
 import static org.commcare.test.utilities.CaseTestUtils.xpathEvalAndAssert;
 import static org.junit.Assert.*;
@@ -27,7 +28,7 @@ public class StandardCaseReadsRuntimeTest {
  private static final String WITHOUT_YES = PATIENTS + "[flag != 'yes']";
  private static final String FLAGS = "count(" + PATIENTS + "/flag)";
 
- private static EvaluationContext restoredPatients(String... names) throws Exception {
+ private static MockUserDataSandbox restoredStorage(String... names) throws Exception {
   MockUserDataSandbox sandbox = MockDataUtils.getStaticStorage();
   StringBuilder xml = new StringBuilder("<OpenRosaResponse><message nature='ota_restore_success'>ok</message>"
     + "<Sync xmlns='http://commcarehq.org/sync'><restore_id>restore</restore_id></Sync>");
@@ -38,7 +39,11 @@ public class StandardCaseReadsRuntimeTest {
   }
   byte[] restore = xml.append("</OpenRosaResponse>").toString().getBytes(StandardCharsets.UTF_8);
   ParseUtils.parseIntoSandbox(new ByteArrayInputStream(restore), sandbox, true);
-  return MockDataUtils.buildContextWithInstance(sandbox, "casedb", CaseTestUtils.CASE_INSTANCE);
+  return sandbox;
+ }
+
+ private static EvaluationContext restoredPatients(String... names) throws Exception {
+  return MockDataUtils.buildContextWithInstance(restoredStorage(names), "casedb", CaseTestUtils.CASE_INSTANCE);
  }
 
  // Resolving flag in a row predicate adds a blank child (StorageBackedChildElement.getChild).
@@ -64,6 +69,39 @@ public class StandardCaseReadsRuntimeTest {
   String rows = PATIENTS + "[if(case_name = 'Ada', true(), count(" + WITHOUT_YES + ") > 0)]";
   xpathEvalAndAssert(context, "count(" + rows + "/flag)", 1.0);
   xpathEvalAndAssert(context, FLAGS, 2.0);
+ }
+
+ // FormDef.addTriggerable merges the first and third required conditions. Triggerable.apply
+ // gives both the first count, before the middle question's display condition reads flag.
+ @Test public void equalRequiredConditionsShareTheFirstCountWhenTheFormOpens() throws Exception {
+  String xml = """
+    <h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/2002/xforms"
+            xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+      <h:head><h:title>Patient flags</h:title><model>
+        <instance><data xmlns="http://nova.proof/shared-conditions" version="1" uiVersion="1" name="Patient flags">
+          <first/><middle/><third/><last/>
+        </data></instance>
+        <instance id="casedb" src="jr://instance/casedb"/>
+        <bind nodeset="/data/first" type="xsd:string" required="%s > 0"/>
+        <bind nodeset="/data/middle" type="xsd:string" relevant="count(%s[flag = 'yes']) > 0"/>
+        <bind nodeset="/data/third" type="xsd:string" required="%s > 0"/>
+        <bind nodeset="/data/last" type="xsd:string" required="%s = 1"/>
+      </model></h:head>
+      <h:body>
+        <input ref="/data/first"><label>First</label></input>
+        <input ref="/data/middle"><label>Middle</label></input>
+        <input ref="/data/third"><label>Third</label></input>
+        <input ref="/data/last"><label>Last</label></input>
+      </h:body>
+    </h:html>
+    """.formatted(FLAGS, PATIENTS, FLAGS, FLAGS);
+  FormDef form = XFormUtils.getFormFromInputStream(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+  form.initialize(true, new TestInstanceInitializer(restoredStorage("Ada")));
+  TreeElement data = form.getMainInstance().getRoot();
+  assertFalse(data.getChild("first", 0).isRequired());
+  assertFalse(data.getChild("middle", 0).isRelevant());
+  assertFalse(data.getChild("third", 0).isRequired());
+  assertTrue("A distinct later condition sees the blank flag", data.getChild("last", 0).isRequired());
  }
 
  private static TreeElement node(String name, String value) {

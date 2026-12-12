@@ -4893,7 +4893,7 @@ export class FormEngine {
 	private *evaluationOrder(
 		work: ExpressionEvaluationPaths,
 		updates: EngineStoreState,
-	): Generator<[string, EvaluationPhase]> {
+	): Generator<[string, EvaluationPhase, InitializationExpression["shared"]?]> {
 		let batch = work;
 		const state = (path: string) =>
 			updates[path] ?? this.store.getState()[path];
@@ -4902,8 +4902,11 @@ export class FormEngine {
 		let visible = defer && screen ? this.workerRelevantPaths() : undefined;
 		const presentation = new Set<string>();
 		for (;;) {
-			for (const { path, type } of this.dag.triggerables(batch))
-				yield [path, type];
+			for (const { path, type, shared } of this.dag.triggerables(
+				batch,
+				this.repeatCounts,
+			))
+				yield [path, type, shared];
 			if (batch.triggerablesOnly) return;
 			for (const path of batch.presentation ?? []) presentation.add(path);
 			for (const path of batch.values) {
@@ -4954,9 +4957,14 @@ export class FormEngine {
 		work: ExpressionEvaluationPaths,
 		updates: EngineStoreState,
 	): void {
+		if (this.asyncRuntime) return;
 		const constraints = new Set<string>();
-		for (const [path, phase] of this.evaluationOrder(work, updates)) {
-			this.evaluateAndCollect(path, updates, constraints, phase);
+		for (const [path, phase, shared] of this.evaluationOrder(work, updates)) {
+			const result =
+				shared &&
+				evaluate(shared.source, this.createEvalContext(path, updates));
+			for (const target of shared?.targets ?? [path])
+				this.evaluateAndCollect(target, updates, constraints, phase, result);
 		}
 		for (const path of constraints) {
 			this.evaluateValidationAndCollect(
@@ -5857,6 +5865,7 @@ export class FormEngine {
 		evaluateAsync: FormEngineAsyncEvaluator,
 		constraints: Set<string>,
 		phase: EvaluationPhase,
+		sharedResult?: XPathValue,
 	): Promise<void> {
 		const row = this.queryConditionRow(path);
 		if (row !== undefined) {
@@ -5912,7 +5921,7 @@ export class FormEngine {
 					const next = this.storeCalculatedValue(
 						field,
 						path,
-						await evaluateAsync(expr, path),
+						sharedResult ?? (await evaluateAsync(expr, path)),
 					);
 					if (next !== value) {
 						value = next;
@@ -5938,7 +5947,9 @@ export class FormEngine {
 						}
 						break;
 					}
-					const next = toBoolean(await evaluateAsync(expr, path));
+					const next = toBoolean(
+						sharedResult ?? (await evaluateAsync(expr, path)),
+					);
 					if (next !== visible) {
 						visible = next;
 						changed = true;
@@ -5946,7 +5957,9 @@ export class FormEngine {
 					break;
 				}
 				case "required": {
-					const next = toBoolean(await evaluateAsync(expr, path));
+					const next = toBoolean(
+						sharedResult ?? (await evaluateAsync(expr, path)),
+					);
 					if (next !== required) {
 						required = next;
 						changed = true;
@@ -6162,14 +6175,17 @@ export class FormEngine {
 				updates,
 			)) as FormEngineAsyncEvaluator;
 		const constraints = new Set<string>();
-		for (const [path, phase] of this.evaluationOrder(work, updates)) {
-			await this.evaluateAndCollectAsync(
-				path,
-				updates,
-				evaluateWithUpdates,
-				constraints,
-				phase,
-			);
+		for (const [path, phase, shared] of this.evaluationOrder(work, updates)) {
+			const result = shared && (await evaluateWithUpdates(shared.source, path));
+			for (const target of shared?.targets ?? [path])
+				await this.evaluateAndCollectAsync(
+					target,
+					updates,
+					evaluateWithUpdates,
+					constraints,
+					phase,
+					result,
+				);
 		}
 		for (const path of constraints) {
 			await this.evaluateValidationAndCollectAsync(
@@ -6191,6 +6207,7 @@ export class FormEngine {
 		updates: EngineStoreState,
 		constraints: Set<string>,
 		phase: EvaluationPhase,
+		sharedResult?: XPathValue,
 	): void {
 		if (this.asyncRuntime) return;
 		const row = this.queryConditionRow(path);
@@ -6245,7 +6262,7 @@ export class FormEngine {
 		for (const { type, expr } of expressions) {
 			switch (type) {
 				case "calculate": {
-					const result = evaluate(expr, ctx);
+					const result = sharedResult ?? evaluate(expr, ctx);
 					const field = this.findField(path);
 					if (field === undefined) break;
 					const v = this.storeCalculatedValue(field, path, result);
@@ -6274,7 +6291,7 @@ export class FormEngine {
 						}
 						break;
 					}
-					const v = toBoolean(evaluate(expr, ctx));
+					const v = toBoolean(sharedResult ?? evaluate(expr, ctx));
 					if (v !== visible) {
 						visible = v;
 						changed = true;
@@ -6282,7 +6299,7 @@ export class FormEngine {
 					break;
 				}
 				case "required": {
-					const v = toBoolean(evaluate(expr, ctx));
+					const v = toBoolean(sharedResult ?? evaluate(expr, ctx));
 					if (v !== required) {
 						required = v;
 						changed = true;
@@ -7185,7 +7202,10 @@ export class FormEngine {
 		} else
 			yield* this.initializeExpressions(
 				[
-					...this.dag.triggerables(this.dag.getAllWork(this.repeatCounts)),
+					...this.dag.triggerables(
+						this.dag.getAllWork(this.repeatCounts),
+						this.repeatCounts,
+					),
 				].filter(({ path }) => path.startsWith(`${prefix}/`)),
 				calculated,
 			);
@@ -8068,7 +8088,7 @@ export class FormEngine {
 		expressions: readonly InitializationExpression[],
 		calculated: Set<string>,
 	): Generator<InitializationRead, void, InitializationValue> {
-		for (const { path, type } of expressions) {
+		for (const { path, type, shared } of expressions) {
 			const source = this.dag
 				.getExpressions(path)
 				.find((entry) => entry.type === type)?.expr;
@@ -8143,15 +8163,20 @@ export class FormEngine {
 			const value = yield { source, path };
 			if (isAsyncNodesetValues(value))
 				throw new Error("Expected a scalar initialization value.");
-			if (type === "calculate") this.storeCalculatedValue(field, path, value);
-			else if (this.initializationStates)
-				this.initializationStates[path] = {
-					...(this.initializationStates[path] ?? DEFAULT_ENGINE_STATE),
-					...(type === "required"
-						? this.projectRequired(field, toBoolean(value))
-						: { visible: toBoolean(value) }),
-				};
-			calculated.add(`${path}:${type}`);
+			for (const target of shared?.targets ?? [path]) {
+				const targetField = target === path ? field : this.findField(target);
+				if (!targetField) continue;
+				if (type === "calculate")
+					this.storeCalculatedValue(targetField, target, value);
+				else if (this.initializationStates)
+					this.initializationStates[target] = {
+						...(this.initializationStates[target] ?? DEFAULT_ENGINE_STATE),
+						...(type === "required"
+							? this.projectRequired(targetField, toBoolean(value))
+							: { visible: toBoolean(value) }),
+					};
+				calculated.add(`${target}:${type}`);
+			}
 		}
 	}
 
