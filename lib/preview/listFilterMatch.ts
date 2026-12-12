@@ -21,6 +21,7 @@
 //     each with Java's `String.split` rules, each term normalized.
 
 import type { CaseListFilterField } from "./engine/caseListFilterFields";
+import { PreviewDataRefusal } from "./engine/dataRefusal";
 
 /** The edit distance `StringUtils.fuzzyMatch(source, target)` allows. */
 const FUZZY_DISTANCE_THRESHOLD = 2;
@@ -135,9 +136,21 @@ export function rowFilterScore(
 	fuzzy: boolean,
 ): { readonly matches: boolean; readonly score: number } {
 	let score = 0;
+	const normalized = fields.map((field) => normalizeField(field, fuzzy));
+	for (const rawTerm of terms) {
+		const term = normalizeForFilter(rawTerm);
+		const distance = termDistance(term, normalized, fuzzy);
+		if (distance === undefined) return { matches: false, score: 0 };
+		score += distance;
+	}
+	return { matches: true, score };
+}
+
+function normalizeField(field: CaseListFilterField, fuzzy: boolean) {
+	if ("invalidWait" in field) return field;
 	// AsyncEntity's fallback to getFieldString skips StringUtils.normalize.
 	// EntitySortUtil lowercases it for contains, leaving fuzzy pieces as is.
-	const normalized = fields.map((field) => ({
+	return {
 		text: field.rawFallback
 			? field.text.toLowerCase()
 			: normalizeForFilter(field.text),
@@ -150,27 +163,21 @@ export function rowFilterScore(
 							: normalizeForFilter(field.sortText),
 						JAVA_WHITESPACE_RUN,
 					),
-	}));
-	for (const rawTerm of terms) {
-		const term = normalizeForFilter(rawTerm);
-		const distance = termDistance(term, normalized, fuzzy);
-		if (distance === undefined) return { matches: false, score: 0 };
-		score += distance;
-	}
-	return { matches: true, score };
+	};
 }
 
 /** How one term matches a row: 0 for a field holding it, a fuzzy match's
  *  distance, or `undefined` where no field matches it. */
 function termDistance(
 	term: string,
-	fields: readonly {
-		readonly text: string;
-		readonly pieces: readonly string[];
-	}[],
+	fields: readonly ReturnType<typeof normalizeField>[],
 	fuzzy: boolean,
 ): number | undefined {
 	for (const field of fields) {
+		// AsyncEntity.getNormalizedField reads this sort before either
+		// kind of match, unless a previous field already decided the term.
+		if ("invalidWait" in field)
+			throw new PreviewDataRefusal({ kind: "negative-sort-wait" });
 		if (field.text !== "" && field.text.includes(term)) return 0;
 		if (!fuzzy) continue;
 		for (const piece of field.pieces) {

@@ -35,6 +35,7 @@ export type {
 } from "./compileExpression";
 export {
 	compileCaseDatumNodeTest,
+	compileDeferredWaitFilterValue,
 	compileDeviceTextExpression,
 	compileExpression,
 	compileRecordColumnValue,

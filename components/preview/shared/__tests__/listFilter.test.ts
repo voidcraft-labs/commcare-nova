@@ -7,10 +7,12 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	type ListFilterOptions,
+	readFilteredPage,
 	rowsMatchingFilterText,
 } from "@/components/preview/shared/listFilter";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import {
+	type CalculatedSort,
 	type CaseListConfig,
 	type Column,
 	type ColumnLoadBehavior,
@@ -159,6 +161,26 @@ describe("the quick filter on Search results ordered by a calculation", () => {
 		...calculatedColumn(CODE, "Code", term(prop("client", "client_code"))),
 		...(loadBehavior && { loadBehavior }),
 	});
+	const wait: CalculatedSort = {
+		uuid: ORDER,
+		direction: "asc",
+		priority: 0,
+		expression: {
+			kind: "call",
+			fn: "sleep",
+			args: [term(literal(0)), term(prop("client", "case_id"))],
+		},
+	};
+	const negativeWait: CalculatedSort = {
+		uuid: testUuid("negative-wait"),
+		direction: "asc",
+		priority: 1,
+		expression: {
+			kind: "call",
+			fn: "sleep",
+			args: [term(literal(-1)), term(prop("client", "case_id"))],
+		},
+	};
 	const settings: ListSettings = {
 		optimizations: true,
 		searchInputs: [
@@ -170,18 +192,7 @@ describe("the quick filter on Search results ordered by a calculation", () => {
 				"village",
 			),
 		],
-		calculatedSorts: [
-			{
-				uuid: ORDER,
-				direction: "asc",
-				priority: 0,
-				expression: {
-					kind: "call",
-					fn: "sleep",
-					args: [term(literal(0)), term(prop("client", "case_id"))],
-				},
-			},
-		],
+		calculatedSorts: [wait],
 	};
 	const row = {
 		...client("result-04", "Clinic"),
@@ -226,6 +237,71 @@ describe("the quick filter on Search results ordered by a calculation", () => {
 		expect(filtered(list, [row], "result-05", options(ANDROID, true))).toEqual([
 			row.case_id,
 		]);
+	});
+
+	it("stops a deferred Web Apps filter only when a term reaches a negative wait", () => {
+		const sortedName = plainColumn(NAME, "case_name", "Name", {
+			sort: { direction: "asc", priority: 0 },
+		});
+		const list = listOf([sortedName, code("defer")], {
+			...settings,
+			calculatedSorts: [negativeWait],
+		});
+		// The names already decide the order. Both cases can open even
+		// though the second rule would fail on either of them.
+		const page = ["Hilltop", "Riverside"].map((place) => ({
+			...client(place, `Clinic ${place}`),
+			calculated: { [negativeWait.uuid]: null },
+			invalidWaits: [negativeWait.uuid],
+		}));
+		const read = (text: string, fuzzy = false) =>
+			readFilteredPage(list.shown, page, text, list.display, list.plan, {
+				...options(WEB_APPS, fuzzy),
+				optimizations: list.optimizations,
+			});
+		const stopped = {
+			rows: [],
+			refusal: { reason: { kind: "negative-sort-wait" } },
+		};
+		// Hilltop matched, but Riverside reached the wait. Neither can be shown.
+		expect(read("clinic hilltop")).toMatchObject(stopped);
+		expect(read("hilltop clinic", true)).toMatchObject(stopped);
+		expect(read("clnic")).toMatchObject(stopped);
+		expect(read("clnic", true)).toEqual({ rows: page, refusal: undefined });
+		expect(read("clinic")).toEqual({ rows: page, refusal: undefined });
+		expect(read("")).toEqual({ rows: page, refusal: undefined });
+	});
+
+	it("checks deferred calculations in field order even when their sort priorities differ", () => {
+		const page = [
+			{
+				...row,
+				calculated: { ...row.calculated, [negativeWait.uuid]: null },
+				invalidWaits: [negativeWait.uuid],
+			},
+		];
+		const read = (calculatedSorts: CalculatedSort[]) => {
+			const list = listOf([name, code("defer")], {
+				...settings,
+				calculatedSorts,
+			});
+			return readFilteredPage(
+				list.shown,
+				page,
+				"result",
+				list.display,
+				list.plan,
+				{ ...options(WEB_APPS), optimizations: list.optimizations },
+			);
+		};
+		expect(read([wait, negativeWait])).toEqual({
+			rows: page,
+			refusal: undefined,
+		});
+		expect(read([negativeWait, wait])).toMatchObject({
+			rows: [],
+			refusal: { reason: { kind: "negative-sort-wait" } },
+		});
 	});
 
 	it("matches the value returned with the row when the order draws a UUID", () => {

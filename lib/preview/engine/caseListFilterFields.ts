@@ -72,13 +72,15 @@ import type {
 	CaseRowWithCalculated,
 } from "./caseDataBindingTypes";
 
-/** One field of a row as the filter reads it: the text it matches, and the
- *  sort text fuzzy search reads, `null` for a field that keeps no sort key. */
-export interface CaseListFilterField {
+interface FieldText {
 	readonly text: string;
 	readonly sortText: string | null;
 	readonly rawFallback?: true;
 }
+
+/** A field with no key has no fuzzy text. A deferred calculation with a
+ * negative wait stops the filter only if a term reaches this field. */
+export type CaseListFilterField = FieldText | { readonly invalidWait: true };
 
 interface AsyncFilter {
 	readonly cacheEnabled: boolean;
@@ -294,14 +296,17 @@ export function caseListFilterFields(
 	const named = new Set<Uuid>();
 	const fields: CaseListFilterField[] = [];
 	const slots = loading && plan.workerSortFields;
-	const byColumn = slots && new Map<Uuid, CaseListFilterField>();
+	const byColumn = slots && new Map<Uuid, FieldText>();
 	const byOrder = slots && new Map<number, string>();
 	function matchField(
+		sortColumn: Uuid,
 		text: string,
 		sortText: string | null,
 		cached: boolean,
 	): CaseListFilterField {
 		if (!loading) return { text, sortText };
+		if (sortText !== null && row.invalidWaits?.includes(sortColumn))
+			return { invalidWait: true };
 		if (sortText !== null) return { text: sortText, sortText };
 		// AsyncEntity.evaluateSortData reaches getFieldString only for
 		// an uncached field on a cache-enabled detail.
@@ -320,7 +325,9 @@ export function caseListFilterFields(
 			if (order !== undefined && sortText !== null)
 				byOrder.set(order, sortText);
 		} else {
-			fields.push(matchField(text, sortText, loading?.cached.has(id) ?? false));
+			fields.push(
+				matchField(id, text, sortText, loading?.cached.has(id) ?? false),
+			);
 		}
 	}
 	for (const field of plan.fields) {
@@ -376,7 +383,7 @@ export function caseListFilterFields(
 						: hasSort
 							? byColumn.get(ruleColumn ?? column)?.sortText
 							: null;
-				return matchField(text, sortText ?? null, false);
+				return matchField(ruleColumn ?? column, text, sortText ?? null, false);
 			},
 		);
 	return fields;

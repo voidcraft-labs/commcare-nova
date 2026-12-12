@@ -491,8 +491,12 @@ The quick filter can reach a deferred calculation which comparison skipped,
 including a rule a worker's Sort by choice replaced. In the same snapshot
 `postgres/deferredSortWaits.ts::withDeferredFilterValues` reads just these
 missing values for the authorized page IDs in batches. A draw has a fresh
-seed for that request. Only the negative wait error rolls back to the
-savepoint and splits the batch to identify the affected rows. Each such row
+seed for that request. When the calculation is itself a wait,
+`compileDeferredWaitFilterValue` returns NULL for a negative wait and
+empty text for a valid blank. A nested wait must still throw when reached,
+since the enclosing expression might turn a NULL into a valid value.
+Only that negative wait error rolls back to the savepoint and splits the
+batch to identify the affected rows. Each such row
 carries the calculation UUID in `invalidWaits` for the filter to check if a
 term reaches that field. Neither page selection nor its order runs again.
 

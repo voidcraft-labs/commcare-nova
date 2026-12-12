@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type Kysely, sql } from "kysely";
 import {
-	compileDeviceTextExpression,
+	compileDeferredWaitFilterValue,
 	type Database,
 	type ExpressionCompileContext,
 } from "../sql";
@@ -10,9 +10,10 @@ import type { CaseRowWithCalculated, QueryArgs } from "../store";
 
 type Projection = NonNullable<QueryArgs["calculated"]>[number];
 
-export function isDeferredWait(
-	column: Projection,
-): column is Extract<Projection, { deviceText: true }> & {
+export function isDeferredWait(column: Projection): column is Extract<
+	Projection,
+	{ deviceText: true }
+> & {
 	deferredWait: true;
 } {
 	return "deferredWait" in column && column.deferredWait === true;
@@ -47,10 +48,14 @@ export async function withDeferredFilterValues(
 	for (const { uuid, expression } of missing) {
 		// A failed batch may need smaller reads. Give each printed draw a
 		// fresh seed for this page so retrying a cell never changes its value.
-		const value = compileDeviceTextExpression(expression, {
+		const value = compileDeferredWaitFilterValue(expression, {
 			...context,
 			nextSortDraw: () => `${randomUUID()}:`,
 		});
+		const record = (row: (typeof page)[number], text: string | null) => {
+			row.calculated[uuid] = text;
+			if (text === null) row.invalidWaits = [...(row.invalidWaits ?? []), uuid];
+		};
 		const fill = async (batch: typeof page): Promise<void> => {
 			try {
 				const result = await statement
@@ -63,14 +68,14 @@ export async function withDeferredFilterValues(
 						batch.map((row) => row.case_id),
 					)
 					.select("c.case_id")
-					.select(sql<string>`coalesce((${value})::text, '')`.as("value"))
+					.select(value.as("value"))
 					.execute();
 				const values = new Map(result.map((row) => [row.case_id, row.value]));
 				for (const row of batch) {
 					const text = values.get(row.case_id);
 					if (text === undefined)
 						throw new Error("A listed case disappeared from its snapshot.");
-					row.calculated[uuid] = text;
+					record(row, text);
 				}
 			} catch (error) {
 				if (
@@ -80,13 +85,11 @@ export async function withDeferredFilterValues(
 					!error.message.endsWith(`"${SLEEP_NEGATIVE}"`)
 				)
 					throw error;
-				// Isolate only the cells with negative waits. The filter fails
+				// Isolate the cells with negative nested waits. The filter fails
 				// only if a term must read one of them to decide the match.
 				await sql`rollback to savepoint list_filter_wait`.execute(context.db);
 				if (batch.length === 1) {
-					const [row] = batch;
-					row.invalidWaits = [...(row.invalidWaits ?? []), uuid];
-					row.calculated[uuid] = null;
+					record(batch[0], null);
 					return;
 				}
 				const half = Math.floor(batch.length / 2);

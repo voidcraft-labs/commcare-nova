@@ -1419,6 +1419,7 @@ function compileSleep(
 		value: DomainExpression,
 		ctx: ExpressionCompileContext,
 	) => AliasableExpression<unknown>,
+	onNegative: "fail" | "return-null" = "fail",
 ): AliasableExpression<unknown> {
 	const [wait, value] = args;
 	if (wait === undefined || value === undefined || args.length !== 2)
@@ -1432,9 +1433,30 @@ function compileSleep(
 			}),
 		);
 	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
-	const accepted = sql<boolean>`((case when ${caseNodeTestJavaInt32(wait, ctx)} < 0
-		then (${SLEEP_NEGATIVE}::text || left(${row}, 0))::int else 0 end) = 0)`;
+	const negative = sql<boolean>`${caseNodeTestJavaInt32(wait, ctx)} < 0`;
+	const accepted =
+		onNegative === "return-null"
+			? sql<boolean>`not (${negative})`
+			: sql<boolean>`((case when ${negative}
+				then (${SLEEP_NEGATIVE}::text || left(${row}, 0))::int else 0 end) = 0)`;
 	return sql`(case when ${accepted} then (${compileValue(value, ctx)}) end)`;
+}
+
+/**
+ * A wait the list order skipped, projected for a possible quick filter.
+ * A direct wait can signal failure as NULL because a valid blank is ''.
+ * Nested waits still throw at their point of use. A NULL inside a larger
+ * expression could turn into a successful value, for example in coalesce.
+ */
+export function compileDeferredWaitFilterValue(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): RawBuilder<string | null> {
+	const text = (value: DomainExpression, inner: ExpressionCompileContext) =>
+		sql<string>`coalesce((${compileDeviceTextExpression(value, inner)})::text, '')`;
+	return expr.kind === "call" && expr.fn === "sleep"
+		? sql<string | null>`${compileSleep(expr.args, ctx, text, "return-null")}`
+		: text(expr, ctx);
 }
 
 /**
