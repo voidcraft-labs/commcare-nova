@@ -4387,6 +4387,12 @@ it.each([
 		const number = generated("amount");
 		const copy = generated("flag_copy");
 		const secondCopy = generated("second_copy");
+		const label = (value: Expression): Expression => ({
+			kind: "concat",
+			parts: [term(literal("flag=")), value],
+		});
+		const flagLabel =
+			"flag=" + (held === "boolean" ? String(spelling === "1") : spelling);
 		const compare = (left: Expression, right: Expression) =>
 			ifExpr(
 				eq(left, right),
@@ -4435,6 +4441,8 @@ it.each([
 				{ property: "copied", value: compare(number, copy) },
 				{ property: "copied_twice", value: compare(number, secondCopy) },
 				{ property: "matches_original", value: compare(copy, hidden) },
+				{ property: "label", value: label(hidden) },
+				{ property: "copied_label", value: label(secondCopy) },
 				{
 					property: "truth",
 					value: {
@@ -4464,6 +4472,8 @@ it.each([
 				copied: comparison,
 				copied_twice: comparison,
 				matches_original: "same",
+				label: flagLabel,
+				copied_label: flagLabel,
 				truth: spelling === "1" ? "yes" : "no",
 			},
 		});
