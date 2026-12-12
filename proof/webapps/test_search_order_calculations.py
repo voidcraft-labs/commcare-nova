@@ -9,7 +9,7 @@ for the list, or keeping the first draw across requests each changes a control.
 import pytest
 
 from proof.matrix.search_order_calculations import (
-    FILTER_TERMS, LIMIT, LOADING, MATCHES, NEGATIVE_WAIT, ORDERS, check_searches, publish_search_order,
+    FILTER_TERMS, LIMIT, LOADING, MATCHES, NEGATIVE_WAIT, ORDERS, case_name_order, check_searches, publish_search_order,
     returned_cases, save_search_order, search_order_cases, search_order_project, visit_quick_filter,
 )
 from proof.webapps import hq as webapps_hq
@@ -48,7 +48,7 @@ def test_web_apps_quick_filter_reads_the_hidden_order_only_when_code_is_deferred
 
     monkeypatch.setattr(case_search, "CASE_SEARCH_MAX_RESULTS", LIMIT)
 
-    def visit(release, database, stage):
+    def visit(release, database, stage, label):
         release.hq.capture_search_fixtures = True
         journey = [
             *steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form"),
@@ -60,23 +60,24 @@ def test_web_apps_quick_filter_reads_the_hidden_order_only_when_code_is_deferred
         searches = returned_cases(release.hq.searches)
         replies = [(item.request_json(), item.json()) for item in run.answered("navigate_menu")]
         evidence(f"quick-filter-{stage}", {
-            "loading": loading, "searches": searches, "replies": replies, "screens": run.screens,
+            "loading": loading, "label": label, "searches": searches, "replies": replies, "screens": run.screens,
             "errors": run.page_errors, "dialogs": run.dialogs,
         })
         assert not run.page_errors and not run.dialogs, run.screens
         assert not any(step.get("missed") for step in run.outcomes), run.outcomes
         check_searches(searches)
         # EntityScreenHelper selects AsyncNodeEntityFactory for deferred loading.
-        # With cache alone the same two visible fields still match as usual.
+        # Cache alone keeps accents in the order and matches the visible fields.
         deferred = loading == "lazy_load"
+        order = case_name_order(normalized=deferred)
         expected = {
-            "": MATCHES,
-            "result-04": ["result-04"] if deferred else [],
+            "": order,
+            "emile": ["result-04"] if deferred else [],
             "code04": [] if deferred else ["result-04"],
-            "Clinic": [] if deferred else MATCHES,
-            "result-00": [],
+            "Clinic": [] if deferred else order,
+            "Amina": [],
         }
-        names = {case.case_id: case.name for case in database.cases}
+        names = {case.case_id: dict(case.properties)["client_name"] for case in database.cases}
         lists = [(sent, answer) for sent, answer in replies if answer.get("type") == "entities"]
         for (term, ids), (sent, answer), screen in zip(expected.items(), lists, run.screens, strict=True):
             assert (sent.get("search_text") or "") == term, sent

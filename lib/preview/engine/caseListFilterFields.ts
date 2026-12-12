@@ -36,6 +36,7 @@ import {
 	type CaseListConfig,
 	type CaseListOrderPlan,
 	type CaseListShortField,
+	type CaseListSingleFieldOrder,
 	type CaseListSortKey,
 	type CaseProperty,
 	type Column,
@@ -61,6 +62,7 @@ import {
 	mappingPositionText,
 	projectColumnDisplay,
 } from "@/lib/preview/columnDisplay";
+import { normalizeForFilter } from "@/lib/preview/listFilterMatch";
 import type { PreviewPlatformRules } from "@/lib/preview/platform";
 import { xpathToString } from "@/lib/preview/xpath/coerce";
 import { XPathDate } from "@/lib/preview/xpath/types";
@@ -491,11 +493,21 @@ export function caseListOrderTerms(
 	context: ColumnDisplayContext,
 	plan: CaseListOrderPlan | undefined,
 	choice: CaseListSortChoice = LIST_ORDER,
+	loading?: AsyncFilter,
 ): readonly OrderTerm[] {
 	if (plan === undefined) return [];
-	const picked = choice.picks.flatMap((pick) =>
-		pickOrderTerms(plan, pick.column, pick.reversed, row, context),
-	);
+	// AsyncEntity uses the same normalized sort text for ordering and
+	// filtering. A pick with no sort text falls back to the raw template.
+	const sortTerms = (terms: OrderTerm[]) =>
+		loading
+			? terms.map((term) => ({ ...term, text: normalizeForFilter(term.text) }))
+			: terms;
+	const picked = choice.picks.flatMap((pick) => {
+		const order = caseListSingleFieldOrder(plan, pick.column, pick.reversed);
+		if (!order) return [];
+		const terms = pickOrderTerms(plan, pick.column, order, row, context);
+		return order.templateFallback ? terms : sortTerms(terms);
+	});
 	if (choice.picks.length > 0 && !choice.thenListOrder) return picked;
 	const rules: { order: number; terms: OrderTerm[] }[] = [];
 	for (const field of plan.fields) {
@@ -532,7 +544,9 @@ export function caseListOrderTerms(
 		});
 	return [
 		...picked,
-		...rules.sort((a, b) => a.order - b.order).flatMap((rule) => rule.terms),
+		...rules
+			.sort((a, b) => a.order - b.order)
+			.flatMap((rule) => sortTerms(rule.terms)),
 	];
 }
 
@@ -540,12 +554,10 @@ export function caseListOrderTerms(
 function pickOrderTerms(
 	plan: CaseListOrderPlan,
 	column: string,
-	reversed: boolean,
+	order: CaseListSingleFieldOrder,
 	row: CaseRowWithCalculated,
 	context: ColumnDisplayContext,
 ): OrderTerm[] {
-	const order = caseListSingleFieldOrder(plan, column, reversed);
-	if (order === undefined) return [];
 	if (order.key.kind === "independent-calculation")
 		return [
 			{

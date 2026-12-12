@@ -470,6 +470,7 @@ function caseStoreOrder(
 		readonly language?: string;
 		readonly sortChoice?: CaseListSortChoice;
 	},
+	platform: PreviewDevice["platform"],
 	searched = false,
 ): CaseStoreOrder | undefined {
 	if (
@@ -489,6 +490,7 @@ function caseStoreOrder(
 		args.language ?? effectiveAppLocalization(doc.localization).sourceLanguage,
 		sortChoiceOf(args.sortChoice),
 		searched && !moduleFormsReadSearch(mod) ? "search" : "case",
+		platform,
 	);
 }
 
@@ -1011,6 +1013,7 @@ async function prepareRunningCaseRead(
 	const order = caseStoreOrder(
 		environment?.doc ?? context.blueprint,
 		args,
+		device.platform,
 		searched,
 	);
 	const drawLoad =
@@ -4019,11 +4022,15 @@ export async function loadFilterPreviewAction(args: {
 				args.excludedOwnerIdsExpression !== undefined &&
 				excludedOwnerClauseWritten(args.excludedOwnerIdsExpression),
 			caseTypeSchemas: buildCaseTypeMap(parsedBlueprint.data),
-			order: caseStoreOrder(parsedBlueprint.data, {
-				caseType: args.caseType,
-				caseListConfig: parsedConfig.data,
-				moduleUuid: args.moduleUuid,
-			}),
+			order: caseStoreOrder(
+				parsedBlueprint.data,
+				{
+					caseType: args.caseType,
+					caseListConfig: parsedConfig.data,
+					moduleUuid: args.moduleUuid,
+				},
+				sampleDevice.platform,
+			),
 		});
 	} catch (err) {
 		// A Project-membership denial (`resolveAppScope` → `AppAccessError`)

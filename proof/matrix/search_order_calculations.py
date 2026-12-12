@@ -26,12 +26,13 @@ REQUEST_ORDER = "-client_code:exact"
 LIMIT = 10
 MATCHES = [f"result-{index:02}" for index in range(1, LIMIT + 1)]
 NEGATIVE_WAIT = "sleep(-1, @case_id)"
-FILTER_ORDER = "sleep(0, @case_id)"
-FILTER_TERMS = ("result-04", "code04", "Clinic", "result-00")
+FILTER_ORDER = "sleep(0, case_name)"
+FILTER_NAMES = ("Amina", "Mina", "Ben", "Zora", "Émile", "Dina", "Kora", "Nora", "Tara", "Yara", "Fran", "Uma")
+FILTER_TERMS = ("emile", "code04", "Clinic", "Amina")
 LOADING = ("ordinary", "cache", "lazy_load")
 ORDERS = [
     pytest.param("@case_id", None, id="stable"),
-    pytest.param(FILTER_ORDER, "sleep", id="returned-value"),
+    pytest.param("sleep(0, @case_id)", "sleep", id="returned-value"),
     pytest.param(NEGATIVE_WAIT, "sleep", id="negative-wait"),
     pytest.param("random()", "random", id="random"),
     pytest.param("uuid(12)", "uuid", id="uuid"),
@@ -48,10 +49,11 @@ def search_order_project(config):
     )
 
 
-def search_order_cases(document):
+def search_order_cases(document, *, hidden_names=False):
     """One matching case below the cap and a nonmatch with the highest code.
 
-    The order of the displayed names differs from both ID and request order.
+    The visible clinic names differ in order from the IDs, HQ's request
+    and both readings of the hidden case names.
     """
     database = casedata.document_case_database(document)
     template = next(case for case in database.cases if case.case_type == "client")
@@ -59,11 +61,21 @@ def search_order_cases(document):
     for index in range(LIMIT + 2):
         name = f"Clinic Visit {(index + 4) % (LIMIT + 2):02}"
         cases.append(replace(
-            template, case_id=f"result-{index:02}", name=name, indices=(), external_id=None,
+            template, case_id=f"result-{index:02}", name=FILTER_NAMES[index] if hidden_names else name,
+            indices=(), external_id=None,
             properties=(("client_name", name), ("client_code", f"code{index:02}"),
                         ("village", "north" if index <= LIMIT else "south")),
         ))
     return replace(database, cases=tuple(cases))
+
+
+def case_name_order(*, normalized):
+    """EntitySorter.getCmp compares lowercased text. AsyncEntity.evaluateSortData
+    also folds accents, moving Émile from after Zora to between Dina and Fran.
+    Neither order is the sequence of IDs or the order HQ sent.
+    """
+    indices = (2, 5, 4, 10, 6, 1, 7, 8, 9, 3) if normalized else (2, 5, 10, 6, 1, 7, 8, 9, 3, 4)
+    return [f"result-{index:02}" for index in indices]
 
 
 def returned_cases(searches):
@@ -84,7 +96,7 @@ def check_searches(searches):
 
 
 def _save_list(author, app_id, calculation, label, loading=None):
-    columns = [case_lists._column("name", "Name")]
+    columns = [case_lists._column("client_name" if loading else "name", "Name")]
     if loading:
         columns.append(case_lists._column(
             "client_code", "Code", useXpathExpression=True, optimization=None if loading == "ordinary" else loading,
@@ -118,7 +130,7 @@ def _save_pages(project, driver, inline, calculation, label, blanks, *, loading=
     if loading:
         assert menu.show_case_list_optimization_options and not menu.lazy_load_case_list_fields
         name, code = menu.case_details.short.columns
-        assert name.field == "name" and not name.optimization
+        assert name.field == "client_name" and not name.optimization
         assert code.useXpathExpression and code.field == "client_code", code.to_json()
         assert (code.optimization or "ordinary") == loading, code.to_json()
     return menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]
@@ -204,73 +216,91 @@ def _check_source(rule, calculation, fn):
         wait, expression = expression["args"]
         assert wait["term"]["value"] == (-1 if calculation == NEGATIVE_WAIT else 0), wait
     assert expression["kind"] == "term", expression
-    assert expression["term"]["kind"] == "prop" and expression["term"]["property"] == "case_id", expression
+    prop = "case_name" if calculation == FILTER_ORDER else "case_id"
+    assert expression["term"]["kind"] == "prop" and expression["term"]["property"] == prop, expression
 
 
-def publish_search_order(project, driver, inline, calculation, fn, identities, evidence, *, web, loading=None):
+def publish_search_order(project, driver, inline, calculation, fn, identities, evidence, *, web, loading=None, visit=None):
     """Edit the independent rule in Nova, update the original app and reopen it in HQ."""
     from proof.hq.conftest import nova_shaped_upload
 
     unit, app_id = project.unit, project.app_id
     with saved_receiver_source(project) as (author, credential, source):
         source["declaration"] = {"runsOnlyOn": "web-apps" if web else "android", "splitDatetime": False}
-        original, _ = _read(source, "source", evidence)
+        target = {"appId": app_id, "domain": unit.domain}
+        first_publish = {"emitApplication": target} if visit is not None else {}
+        original, first = _read(source, "source", evidence, **first_publish)
         menu = original["moduleOrder"][0]
         rule = _rule(original, menu)
         _check_source(rule, calculation, fn)
-        patch = {"label": EDITED_LABEL, "blanks": "last"}
-        _, edited = _read(source, "edit", evidence, emitApplication={
-            "appId": app_id, "domain": unit.domain,
-            "mutations": [{"kind": "updateCalculatedSort", "moduleUuid": menu, "uuid": rule["uuid"], "patch": patch}],
-        })
-        # A separate Web Apps menu has two disclosed changes to its request
-        # order. The calculation on Clients must add no change to either row.
-        declarations = edited["firstPublishPlaces"]
-        order_changes = {change["id"] for change in declarations if change["id"].startswith("search-order-")}
-        assert order_changes == ({
-            "search-order-direction-signs-respelled", "search-order-unused-suffix-removed",
-        } if web else set()), declarations
-        assert not any(
-            place.startswith(("/menu/0/case_details/short/sort_elements", "/menu/0/search_config/default_properties"))
-            for change in declarations for place in change["places"]
-        ), declarations
-        payload = edited["application"]
-        with author.step("search-order:publish"):
-            result = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id))
-        assert result.status == 200 and result.response["success"] and result.response["app_id"] == app_id, result
-        assert _save_pages(project, driver, inline, calculation, EDITED_LABEL, "last",
-                           loading=loading, default_search=web and loading is not None) == identities
 
-        def fresh(stage, **options):
+        def fresh_input():
             answers = retain.app_reads(author, app_id, credential)
             data, media = retain.project_data_reads(author, app_id, credential)
             current = retain.reading_input(answers, data, media, registry.base(project.document.id), claims="full")
             current["declaration"] = source["declaration"]
-            return _read(current, stage, evidence, **options)
+            return current
 
-        published, _ = fresh("published")
+        def upload(answer, label, blanks, *, initial):
+            # A separate Web Apps menu has two disclosed changes to its request
+            # order on first publish. Neither row on Clients may have a change.
+            declarations = answer["firstPublishPlaces"]
+            order_changes = {change["id"] for change in declarations if change["id"].startswith("search-order-")}
+            assert order_changes == ({
+                "search-order-direction-signs-respelled", "search-order-unused-suffix-removed",
+            } if web and initial else set()), declarations
+            assert not any(
+                place.startswith(("/menu/0/case_details/short/sort_elements", "/menu/0/search_config/default_properties"))
+                for change in declarations for place in change["places"]
+            ), declarations
+            payload = answer["application"]
+            with author.step("search-order:publish" if initial else "search-order:republish"):
+                result = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id))
+            assert result.status == 200 and result.response["success"] and result.response["app_id"] == app_id, result
+            assert _save_pages(project, driver, inline, calculation, label, blanks,
+                               loading=loading, default_search=web and loading is not None) == identities
+
+        # Read the untouched first publish back from HQ before applying Nova's edit.
+        edit_input = source
+        if visit is not None:
+            upload(first, SOURCE_LABEL, "first", initial=True)
+            visit("first", SOURCE_LABEL)
+            edit_input = fresh_input()
+
+        patch = {"label": EDITED_LABEL, "blanks": "last"}
+        before_edit, edited = _read(edit_input, "edit", evidence, emitApplication={
+            **target,
+            "mutations": [{"kind": "updateCalculatedSort", "moduleUuid": menu, "uuid": rule["uuid"], "patch": patch}],
+        })
+        assert _rule(before_edit, menu) == rule
+        upload(edited, EDITED_LABEL, "last", initial=visit is None)
+        published, _ = _read(fresh_input(), "published", evidence)
         assert _rule(published, menu) == {**rule, **patch}
         if loading:
-            for doc in (original, published):
+            for doc in (original, before_edit, published):
                 config = doc["modules"][menu]["caseListConfig"]
                 assert config["optimizations"] is True
                 [code] = [col for col in config["columns"] if col["header"] == "Code"]
                 assert code["kind"] == "calculated"
                 assert code.get("loadBehavior") == {"ordinary": None, "cache": "cache", "lazy_load": "defer"}[loading]
 
-        # Review a subsequent HQ edit against the actual publish. The worker
-        # below still opens that publish when this fork closes.
+        if visit is not None:
+            visit("published", EDITED_LABEL)
+
+        # Review a subsequent HQ edit against the actual publish.
         with unit.fork():
             _save_list(author, app_id, calculation, "Next visit", loading)
-            _, changed = fresh("later", expected=published, reviewChanges=True)
+            _, changed = _read(fresh_input(), "later", evidence, expected=published, reviewChanges=True)
             review = changed["review"]
             assert review["kind"] == "changes", review
             assert _rule(review["target"], menu) == {**rule, "label": "Next visit"}
+            if visit is not None:
+                visit("later", "Next visit")
 
 
 def visit_quick_filter(document, driver, runner, evidence, loading, visit, *, web):
     """Only the Code column's loading choice changes. Name and Code have no sort.
-    The sole sort contains the case ID, which neither visible column displays.
+    The sole sort contains the case name, which neither visible column displays.
     """
     from proof.webapps import hq as webapps_hq
 
@@ -278,13 +308,11 @@ def visit_quick_filter(document, driver, runner, evidence, loading, visit, *, we
         settings = search_order_project(config)
         return replace(settings, flags=settings.flags | {"CASE_LIST_OPTIMIZATIONS"})
 
-    database = search_order_cases(document)
+    database = search_order_cases(document, hidden_names=True)
     with webapps_hq.authored_project(document, "A", configure=configure) as project:
         identities = save_search_order(project, driver, False, FILTER_ORDER, web=web, loading=loading)
-        for stage in ("source", "published"):
-            if stage == "published":
-                publish_search_order(project, driver, False, FILTER_ORDER, "sleep", identities, evidence,
-                                     web=web, loading=loading)
+
+        def visit_stage(stage, label):
             with project.released(runner, database=database, label=stage) as release:
                 with ZipFile(BytesIO(release.archive())) as archive:
                     suite = etree.fromstring(archive.read("suite.xml"))
@@ -302,5 +330,10 @@ def visit_quick_filter(document, driver, runner, evidence, loading, visit, *, we
                     ]
                 assert name.find("sort") is None and code.find("sort") is None
                 assert order.xpath("template/@width") == ["0"] and not order.xpath("template/text/*")
+                assert order.xpath("sort[@order='1' and @type='string' and @direction='ascending']")
                 assert order.xpath("sort/text/xpath/@function") == [FILTER_ORDER]
-                visit(release, database, stage)
+                visit(release, database, stage, label)
+
+        visit_stage("source", SOURCE_LABEL)
+        publish_search_order(project, driver, False, FILTER_ORDER, "sleep", identities, evidence,
+                             web=web, loading=loading, visit=visit_stage)

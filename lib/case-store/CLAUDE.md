@@ -639,6 +639,13 @@ tenant index with the functions evaluated per row as with them folded.
 
 ### Ordered Preview selections
 
+Preview marks a device sort key with `normalizeSort` when Core reads it
+through `AsyncEntity.evaluateSortData`. `postgres/sortKeys.ts` removes
+the Combining Diacritical Marks block after NFD before testing for blanks
+and applying the comparator. The terms read the selected value, so every
+draw is still shared with the quick filter. The raw field fallback, the
+case ID used for paging and HQ's Search request order stay unchanged.
+
 A running case list can materialize its complete ordered population as
 `preview_case_selections` and `preview_case_selection_items`. The insert uses
 the same case-store predicate and worker scope as the list. The worker can

@@ -8,7 +8,7 @@ import type { Kysely } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { rowsMatchingFilterText } from "@/components/preview/shared/listFilter";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
@@ -18,6 +18,7 @@ import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
 	type BlueprintDoc,
 	type CaseListConfig,
+	type ColumnLoadBehavior,
 	calculatedColumn,
 	columnSort,
 	dateColumn,
@@ -26,7 +27,10 @@ import {
 	proseText,
 } from "@/lib/domain";
 import { literal, prop, term } from "@/lib/domain/expression/builders";
-import { CASEDB_READING } from "@/lib/domain/expression/temporalType";
+import {
+	CASEDB_READING,
+	SEARCH_READING,
+} from "@/lib/domain/expression/temporalType";
 import { projectProseTemplate } from "@/lib/domain/prose";
 import { choiceValueColumns } from "@/proof/targeted/documents/choiceValueColumns";
 import {
@@ -568,6 +572,135 @@ it("uses the displayed date when a named tile slot lost its native sort node", a
 		rules,
 	);
 	expect(await listed(store, doc, config, chosen)).toEqual(["feb", "jan"]);
+});
+
+it("normalizes Search sort values only when the platform loads asynchronous entities", async () => {
+	const sort = testUuid("independent-name-order");
+	const name = plainColumn(NAME, "case_name", "Name");
+	const code = calculatedColumn(
+		testUuid("code"),
+		"Code",
+		term(prop(CASE_TYPE, "case_id")),
+	);
+	const config = resolveCaseListConfig({
+		columns: [name, code],
+		optimizations: true,
+		searchInputs: [],
+		calculatedSorts: [
+			{
+				uuid: sort,
+				expression: {
+					kind: "call",
+					fn: "sleep",
+					args: [term(literal(0)), term(prop(CASE_TYPE, "case_name"))],
+				},
+				direction: "asc",
+				comparator: "text",
+				blanks: "last",
+				priority: 0,
+			},
+		],
+	});
+	const doc = buildDoc({
+		appId: APP_ID,
+		caseTypes: [{ name: CASE_TYPE, properties: [] }],
+		modules: [
+			{
+				name: "Members",
+				caseType: CASE_TYPE,
+				caseListMenuItem: {},
+				caseSearchConfig: {},
+				caseListConfig: config,
+			},
+		],
+	});
+	const store = await seededStore(doc, {
+		a: ["Émile", "", undefined],
+		b: ["Emile", "", undefined],
+		c: ["Zora", "", undefined],
+		d: ["\u0301", "", undefined],
+		e: ["\u1ab0", "", undefined],
+	});
+	const read = async (
+		platform: "web-apps" | "android",
+		loadBehavior?: ColumnLoadBehavior,
+		choice = LIST_ORDER,
+	) => {
+		const list = { ...config, columns: [name, { ...code, loadBehavior }] };
+		const order = previewCaseStoreOrder(
+			{ ...doc.modules[doc.moduleOrder[0]], caseType: CASE_TYPE },
+			doc,
+			list,
+			"eng",
+			choice,
+			"search",
+			platform,
+		);
+		const result = await readCases(store, {
+			reading: SEARCH_READING,
+			tileGrouping: previewPlatformRules(platform).tileGrouping,
+			appId: APP_ID,
+			caseType: CASE_TYPE,
+			caseTypeSchemas: buildCaseTypeMap(doc),
+			caseListConfig: list,
+			order,
+			searchPopulation: {
+				heldBy: { ownerIds: ["owner-a"] },
+				request: { maximum: 500 },
+			},
+			page: { offset: 0, limit: 10 },
+		});
+		if (result.kind !== "rows") throw new Error(result.kind);
+		return {
+			ids: result.rows.map((row) => row.case_id),
+			rows: result.rows,
+			plan: order.plan,
+			list,
+		};
+	};
+	const raw = ["b", "c", "a", "d", "e"];
+	// U+0301 becomes blank and goes last. The mark outside the block stays.
+	const folded = ["a", "b", "c", "e", "d"];
+	for (const platform of ["web-apps", "android"] as const) {
+		expect((await read(platform)).ids).toEqual(raw);
+		const deferred = await read(platform, "defer");
+		expect(deferred.ids).toEqual(folded);
+		expect(deferred.rows[0].calculated[sort]).toBe("Émile");
+	}
+	// Name has no sort of its own, so a pick reads the raw template.
+	const picked = await read("android", "defer", {
+		picks: [{ column: NAME, reversed: false }],
+		thenListOrder: true,
+	});
+	expect(picked.ids).toEqual(raw);
+	expect((await read("web-apps", "cache")).ids).toEqual(raw);
+	expect((await read("android", "cache")).ids).toEqual(folded);
+	// Name is uncached. Its raw template matches Emile exactly and Émile
+	// fuzzily. Formplayer retains that score order within the folded tie.
+	const { rows, list, plan, ids } = await read("web-apps", "cache-and-defer");
+	expect(ids).toEqual(folded);
+	const matches = rowsMatchingFilterText(
+		list.columns,
+		rows,
+		"emile",
+		{
+			reading: "results",
+			calculatedTemporalTypes: new Map(),
+			caseProperties: [],
+			today: new Date("2026-05-06T12:00:00Z"),
+			projectProse: (template) => projectProseTemplate(template, doc).text,
+		},
+		plan,
+		{
+			optimizations: true,
+			fuzzy: true,
+			rules: previewPlatformRules("web-apps").listFilter,
+			edited: true,
+			imageReference: () => undefined,
+			sortChoice: LIST_ORDER,
+		},
+	);
+	expect(matches.map(({ case_id }) => case_id)).toEqual(["b", "a"]);
 });
 
 describe("a pick and the filter's closeness on Web Apps with fuzzy search", () => {
