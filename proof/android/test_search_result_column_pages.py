@@ -39,7 +39,7 @@ def _check_loading(element, mode):
         assert element.get(flag, "false").lower() == expected, etree.tostring(element)
 
 
-def _check_search_detail(archive, formula, status_mode, defer_village, sort_status):
+def _check_search_detail(archive, formula, status_mode, village_mode, sort_status):
     with ZipFile(BytesIO(archive)) as files:
         suite = etree.fromstring(files.read("suite.xml"))
     [session] = suite.xpath("./remote-request[command/@id=$command]/session", command=COMMAND)
@@ -47,12 +47,12 @@ def _check_search_detail(archive, formula, status_mode, defer_village, sort_stat
     [detail_id] = session.xpath("./datum/@detail-select")
     [detail] = suite.xpath("./detail[@id=$key]", key=detail_id)
     name, status, *others = detail.findall("field")
-    _check_loading(detail, "lazy_load" if defer_village else status_mode)
+    _check_loading(detail, village_mode or status_mode)
     _check_loading(name, None)
     _check_loading(status, status_mode)
-    if defer_village:
+    if village_mode:
         [village] = others
-        _check_loading(village, "lazy_load")
+        _check_loading(village, village_mode)
         assert not village.xpath("./sort|@sort")
     else:
         assert not others
@@ -72,7 +72,7 @@ def _check_search_detail(archive, formula, status_mode, defer_village, sort_stat
 
 
 def _search_results(
-    document, evidence, names, needs_answer, *, status_mode=None, defer_village=False, sort_status=False, prompt=PROMPT,
+    document, evidence, names, needs_answer, *, status_mode=None, village_mode=None, sort_status=False, prompt=PROMPT,
 ):
     seed = casedata.document_case_database(document)
     client = next(case for case in seed.cases if case.case_type == "client")
@@ -84,7 +84,7 @@ def _search_results(
         "if(count(current()/../../results) > 0, "
         f"if(case_name = '{needs_answer}', concat('ZZZ', {prompt}), 'Ready'), case_name)"
     )
-    optimized = bool(status_mode or defer_village)
+    optimized = bool(status_mode or village_mode)
     failed_sort = sort_status and needs_answer in names
 
     def configure(config):
@@ -102,18 +102,19 @@ def _search_results(
         columns = [_column("name", "Name"), _column(formula, "Status", useXpathExpression=True)]
         if status_mode:
             columns[1]["optimization"] = status_mode
-        if defer_village:
-            columns.append(_column("village", "Village", useXpathExpression=True, optimization="lazy_load"))
-        sorts = [_sort("_cc_calculated_1", "plain", "ascending", "last")] if sort_status else []
+        if village_mode:
+            columns.append(_column("village", "Village", useXpathExpression=True, optimization=village_mode))
+        sort_key = "_cc_calculated_1" if sort_status else "name"
+        sorts = [_sort(sort_key, "plain", "ascending", "last")] if optimized else []
         save_list(author, project.app_id, 0, filter="", sort_elements=sorts, columns=columns)
         with project.released(services.formplayer(), database=replace(seed, cases=cases)) as release:
             archive = observe.release_archive(release)
-            _check_search_detail(archive, formula, status_mode, defer_village, sort_status)
+            _check_search_detail(archive, formula, status_mode, village_mode, sort_status)
             blobs = Blobs()
             record = observe.app(
                 release, blobs, label=f"search-status-{needs_answer}", archive=archive, commands=[COMMAND],
                 search_answers={"results": {"village": "north"}}, views=True,
-                searches=["zulu", "ada"] if optimized and not failed_sort else None,
+                searches=["zulu", "ada", "invalid", "Ready"] if optimized and not failed_sort else None,
                 synchronous_filter_terms=("zulu", "ada") if failed_sort else None,
             )
             answer = blobs.get_json(record["answer"])
@@ -179,39 +180,42 @@ def test_android_filters_a_cached_status_sort_when_no_row_needs_the_answer(
         for key, row in zip(listing["order"], listing["rows"], strict=True)
     } == {case.case_id: [case.name, "Ready"] for case in cases}
     _check_name_filters(listing)
+    exact = listing["searches"]["fuzzyOff"]
+    assert sorted(exact["Ready"]) == ["Ada", "Zulu"] and exact["invalid"] == [], exact
 
 
 @pytest.mark.reader("android")
 @pytest.mark.parametrize(
-    ("status_mode", "defer_village", "sort_status", "prompt", "error"),
+    ("status_mode", "village_mode", "sort_status", "prompt", "error"),
     [
-        pytest.param("cache", False, False, PROMPT, MISSING_VILLAGE, id="cached-status"),
-        pytest.param("cache", False, True, PROMPT, MISSING_VILLAGE, id="cached-status-sort"),
-        pytest.param("cache", False, True, GUARDED_PROMPT, MISSING_ROWS, id="guarded-cached-status-sort"),
-        pytest.param("lazy_load", False, False, PROMPT, MISSING_VILLAGE, id="deferred-status"),
-        pytest.param("lazy_load", False, False, GUARDED_PROMPT, MISSING_ROWS, id="guarded-deferred-status"),
-        pytest.param("lazy_load", False, False, f"string({PROMPT})", MISSING_VILLAGE, id="string-deferred-status"),
-        pytest.param(None, True, False, PROMPT, MISSING_VILLAGE, id="deferred-neighbor"),
+        pytest.param("cache", None, False, PROMPT, MISSING_VILLAGE, id="cached-status"),
+        pytest.param("cache", None, True, PROMPT, MISSING_VILLAGE, id="cached-status-sort"),
+        pytest.param("cache", None, True, GUARDED_PROMPT, MISSING_ROWS, id="guarded-cached-status-sort"),
+        pytest.param("lazy_load", None, False, PROMPT, MISSING_VILLAGE, id="deferred-status"),
+        pytest.param("lazy_load", None, False, GUARDED_PROMPT, MISSING_ROWS, id="guarded-deferred-status"),
+        pytest.param("lazy_load", None, False, f"string({PROMPT})", MISSING_VILLAGE, id="string-deferred-status"),
+        pytest.param(None, "lazy_load", False, PROMPT, MISSING_VILLAGE, id="deferred-neighbor"),
+        pytest.param(None, "cache", False, PROMPT, MISSING_VILLAGE, id="cached-neighbor"),
     ],
 )
 def test_android_optimized_search_shows_the_error_only_in_the_cell_that_reads_an_answer(
-    android_documents, hq, android_walk_evidence, status_mode, defer_village, sort_status, prompt, error,
+    android_documents, hq, android_walk_evidence, status_mode, village_mode, sort_status, prompt, error,
 ):
-    """The same list shows Ada's guarded value and Zulu's error, even when only Village is deferred."""
+    """The same list shows Ada's guarded value and Zulu's error, even when only Village is optimized."""
     cases, _, step = _search_results(
         android_documents["hq-search"], android_walk_evidence, ("Ada", "Zulu"), "Zulu",
-        status_mode=status_mode, defer_village=defer_village, sort_status=sort_status, prompt=prompt,
+        status_mode=status_mode, village_mode=village_mode, sort_status=sort_status, prompt=prompt,
     )
     listing = step["list"]
     assert listing and not listing["alert"], step
     assert [_texts(cell) for cell in listing["header"][0]["children"]] == (
-        ["Name", "Status", "Village"] if defer_village else ["Name", "Status"]
+        ["Name", "Status", "Village"] if village_mode else ["Name", "Status"]
     )
     # The error starts with '<', before Ready in ascending order. Empty values would sort last.
     expected = [(cases[0].case_id, ["Ada", "Ready"]), (cases[1].case_id, ["Zulu", error])]
     if sort_status:
         expected.reverse()
-    if defer_village:
+    if village_mode:
         for _, row in expected:
             row.append("north")
     assert [
@@ -236,3 +240,10 @@ def test_android_optimized_search_shows_the_error_only_in_the_cell_that_reads_an
         }
     else:
         _check_name_filters(listing)
+        # AsyncEntity.getSortField falls back to the visible text of an unsorted, uncached
+        # field only when another column turns on caching for this detail.
+        exact = listing["searches"]["fuzzyOff"]
+        if village_mode == "cache":
+            assert exact["invalid"] == ["Zulu"] and exact["Ready"] == ["Ada"], exact
+        else:
+            assert exact["invalid"] == exact["Ready"] == [], exact
