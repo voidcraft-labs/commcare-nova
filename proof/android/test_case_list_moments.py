@@ -89,7 +89,7 @@ def test_android_keeps_hq_comparisons_beside_a_new_instant_filter(
                 assert [tab["title"] for tab in tabs] == ([TAB] if comparison.core else []), tabs
                 assert all("raised" not in tab for tab in tabs), tabs
                 headers = [_texts(cell) for cell in patients["header"][0]["children"]]
-                columns = [headers.index(header) for header in ("Due", "Period", "Day", "Contact")]
+                columns = [headers.index(header) for header in ("Due", "Period", "Day", "Contact", "Route")]
                 [tile] = tiles
                 _check_patients(
                     stage, comparison, release.doc["modules"], badges=badges, order=patients["order"],

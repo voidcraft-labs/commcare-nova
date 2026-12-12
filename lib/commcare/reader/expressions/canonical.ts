@@ -86,6 +86,7 @@ import {
 	untextualType,
 	usesWrittenSystemDateBound,
 } from "./folds";
+import { literalMode } from "./literalMode";
 
 /** What the emitter's print of the slot binds beside its context: the
  *  questions whose read prints as the path the emitter binds it to, whatever
@@ -493,43 +494,6 @@ function shapedLiteral(
 	return typed.data_type === undefined
 		? literal
 		: { ...literal, data_type: typed.data_type };
-}
-
-/** The mode the slot prints in, from its context: a validation condition,
- *  another XForm attribute, or an HQ JSON slot under its interpolation. */
-function modeOf(context: ExpressionContext): WireMode {
-	const slot = context.slot;
-	if (slot.entity === "field")
-		return { target: "xform", constraint: slot.slot === "validate" };
-	if (slot.entity === "form") {
-		if (slot.slot === "form_display_condition")
-			return {
-				target: "hq-json",
-				interpolation:
-					context.form !== undefined &&
-					CASE_LOADING_FORM_TYPES.has(context.form.type)
-						? "case"
-						: "no-case",
-			};
-		if (
-			slot.slot === "form_badge" ||
-			slot.slot === "form_link_condition" ||
-			slot.slot === "form_link_datum_xpath"
-		)
-			return { target: "hq-json", interpolation: "none" };
-		return { target: "xform", constraint: false };
-	}
-	switch (slot.slot) {
-		case "module_display_condition":
-		case "search_input_required_when":
-			return { target: "hq-json", interpolation: "no-case" };
-		case "case_list_filter":
-			return { target: "hq-json", interpolation: "case" };
-		case "search_input_validation_rule":
-			return { target: "hq-json", interpolation: "no-dots" };
-		default:
-			return { target: "hq-json", interpolation: "none" };
-	}
 }
 
 /** The slots whose emission drops boolean identities. */
@@ -2809,7 +2773,7 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 		id: "literal-pieces",
 		rewrite(node, context) {
 			if (node.kind !== "concat") return undefined;
-			const mode = modeOf(context);
+			const mode = literalMode(context);
 			if (mode.target !== "xform" && mode.target !== "hq-json")
 				return undefined;
 			const pieces: Expression[] = [];
