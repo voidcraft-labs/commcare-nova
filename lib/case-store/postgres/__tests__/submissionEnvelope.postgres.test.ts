@@ -1804,6 +1804,13 @@ describe("ordered selected-case batches", () => {
 			fn: "count-selected",
 			args: [term(literal(5))],
 		};
+		// XPathSubstrFunc adjusts -2 by the string length. On "x" the
+		// result is still negative, so Java's substring fails.
+		const invalidSubstring: DomainExpression = {
+			kind: "call",
+			fn: "substr",
+			args: [term(literal("x")), term(literal(0)), term(literal(-2))],
+		};
 
 		async function sharedBatch() {
 			const store = makeStore();
@@ -1850,9 +1857,10 @@ describe("ordered selected-case batches", () => {
 			const expectRollback = async (
 				attempt: Promise<unknown>,
 				slot: string,
+				code: string,
 			) => {
 				expect(await rejection(attempt)).toMatchObject({
-					cause: { code: "22023" },
+					cause: { code },
 					rejection: {
 						kind: "expression",
 						reason: "invalid-value",
@@ -1899,34 +1907,37 @@ describe("ordered selected-case batches", () => {
 
 		// The first source satisfies the group's OR. A link removes that
 		// test entirely. Either way the second row tests its own source
-		// before its false condition, and XPathCountSelectedFunc rejects 5.
+		// before its false condition.
 		it.each([false, true])(
 			"rolls back a failing shared source despite a false write condition (link %s)",
 			async (linked) => {
 				const { apply, expectRollback } = await sharedBatch();
-				await expectRollback(
-					apply({
-						writes: [
-							skippedNote,
+				const links: OwnCaseOperation["links"] = linked
+					? [
 							{
-								property: "age",
-								value: invalidCount,
-								condition: skippedNote.condition,
+								identifier: "parent",
+								targetType: "patient_v2",
+								target: null,
+								relationship: "child",
 							},
-						],
-						links: linked
-							? [
-									{
-										identifier: "parent",
-										targetType: "patient_v2",
-										target: null,
-										relationship: "child",
-									},
-								]
-							: undefined,
-					}),
-					"property: age",
-				);
+						]
+					: undefined;
+				for (const [property, value, code] of [
+					["age", invalidCount, "22023"],
+					["copy", invalidSubstring, "22011"],
+				] as const) {
+					await expectRollback(
+						apply({
+							writes: [
+								skippedNote,
+								{ property, value, condition: skippedNote.condition },
+							],
+							links,
+						}),
+						`property: ${property}`,
+						code,
+					);
+				}
 			},
 		);
 
@@ -1944,6 +1955,7 @@ describe("ordered selected-case batches", () => {
 			await expectRollback(
 				apply({ writes }, "present"),
 				"write condition: copy",
+				"22023",
 			);
 			await apply({ writes }, "");
 			const after = await read();
