@@ -471,6 +471,7 @@ export function emitPreviewSearchPredicate(
 								session,
 								environment,
 							),
+							environment.openingSearch ? "opening" : undefined,
 						),
 						...(lookupData === undefined ? {} : { lookupData }),
 						...(constraintCases !== undefined && {

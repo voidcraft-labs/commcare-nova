@@ -70,6 +70,11 @@ export interface SearchRunState {
 	readonly touched: ReadonlySet<string>;
 }
 
+/** A field change or a completed Search replaces the opening response. */
+export function untouchedSearchAnswers(run: SearchRunState) {
+	return run.touched.size === 0 && !run.hasSubmitted ? run.defaults : undefined;
+}
+
 /** Web Apps query.js decodes the manager's opening value when it creates a
  * prompt view. It drops empty tokens, including a leading blank. Text and
  * single-choice widgets take exactly one token. Multiple-choice widgets keep

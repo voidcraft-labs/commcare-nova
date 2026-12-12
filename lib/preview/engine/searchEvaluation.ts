@@ -41,7 +41,7 @@ import {
 	parseExcludedOwnerIds,
 	searchScreenWorkerInstances,
 } from "./searchExpressionEvaluation";
-import { searchInputSubmissionErrorsOnDevice } from "./searchInputValidation";
+import { manualSearchSubmission } from "./searchInputValidation";
 import {
 	androidSelectedRangeDay,
 	androidStartingRangeLabel,
@@ -58,6 +58,7 @@ import {
 	searchInputAnswerKeys,
 	undrawnSearchAnswerKeys,
 	undrawnSearchAnswerRefusal,
+	untouchedSearchAnswers,
 	webSearchOpeningState,
 	withHiddenValues,
 } from "./searchRunState";
@@ -317,7 +318,7 @@ async function searchSnapshot(
 			workerFactory: createInProcessXPathWorkerFactory(),
 		});
 		try {
-			const found = await searchInputSubmissionErrorsOnDevice(
+			const found = await manualSearchSubmission(
 				rules,
 				config,
 				mod.caseType,
@@ -326,6 +327,10 @@ async function searchSnapshot(
 				environment,
 				{
 					language,
+					openingAnswers:
+						answers.length === 0 && !input.entry?.cleared
+							? untouchedSearchAnswers(run)
+							: undefined,
 					evaluateOnDevice: async (xpath) => {
 						const result = await runtime.request(
 							{
@@ -346,11 +351,12 @@ async function searchSnapshot(
 					},
 				},
 			);
-			for (const [key, value] of found) errors.set(key, value);
+			for (const [key, value] of found.errors) errors.set(key, value);
+			if (!found.openingBlocked)
+				run = changeSearchRunDraft(run, run, values, errors.size === 0);
 		} finally {
 			runtime.dispose();
 		}
-		run = changeSearchRunDraft(run, run, values, errors.size === 0);
 	}
 	/* The case list's step decides what the worker sees, as on the running
 	 * app: where it is Results with nothing submitted, the default search

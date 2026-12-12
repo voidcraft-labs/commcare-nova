@@ -21,6 +21,7 @@ import {
 	restoreSearchRun,
 	type SearchRunState,
 	searchScreenOpeningCovered,
+	untouchedSearchAnswers,
 	webSearchOpeningState,
 	withHiddenValues,
 } from "../engine/searchRunState";
@@ -220,10 +221,7 @@ export function useSearchInputRunState(args: {
 		openingMessage: ranges.message,
 		openingStopped: ranges.stopped,
 		defaults: current.defaults,
-		openingAnswers:
-			current.touched.size === 0 && !current.hasSubmitted
-				? current.defaults
-				: undefined,
+		openingAnswers: untouchedSearchAnswers(current),
 		draft: current.draft,
 		submitted,
 		draftActive: hasNonEmptyValue(current.draft),

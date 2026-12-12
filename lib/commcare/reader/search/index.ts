@@ -1880,7 +1880,10 @@ function toldGuardAsRead(ctx: ReadContext, prompt: PromptReading): void {
 	prompt.toldGuard.recordText(true);
 	if (prompt.validationRule === undefined)
 		prompt.toldGuard.check.derived("test", PROMPT_CLAIMS.validationGuard);
-	else settleDeferredClaims(ctx, prompt.validationRule);
+	else {
+		settleDeferredClaims(ctx, prompt.validationRule);
+		settleDeferredRefusal(ctx, prompt.validationRule);
+	}
 }
 
 /**
@@ -1926,8 +1929,12 @@ function settleToldChecks(
 			const own = prompt.toldGuard;
 			if (own === undefined) continue;
 			const index = prompt.validationRule;
-			// A rule the expression stage refused stands refused for its own reason, guard or not.
-			const ruleHeld = index === undefined || claimsDeferred(ctx, index);
+			// A provisional prefix can be a numeric count. Only the
+			// complete check decides whether it stands in a boolean test.
+			const pending =
+				index === undefined ||
+				claimsDeferred(ctx, index) ||
+				refusalDeferred(ctx, index);
 			const stored = own.check.peek("test");
 			const guard = guards.get(prompt.cursor.pointer);
 			const ending =
@@ -1936,7 +1943,7 @@ function settleToldChecks(
 					: guardEnding(stored, guard.test);
 			const named = guard?.message.key === own.key;
 			if (
-				!ruleHeld ||
+				!pending ||
 				typeof stored !== "string" ||
 				(ending !== undefined &&
 					named &&
@@ -2031,13 +2038,12 @@ function readToldCheck(
 	});
 	for (const { source, ...rewrite } of result.rewrites)
 		if (source === 0) recordExpressionRewrite(ctx, index, rewrite);
-	const asRead = held.modules[module.uuid]?.caseListConfig?.searchInputs.find(
-		(one) => one.uuid === prompt.uuid,
-	);
+	// A provisional refusal may already have removed the draft validation.
+	const asRead = prompt.input;
 	const message = how.messageAsTold
-		? asRead?.kind === "hidden"
+		? asRead.kind === "hidden"
 			? undefined
-			: asRead?.validation?.message
+			: asRead.validation?.message
 		: sourceText(ctx, told.texts);
 	ctx.doc = withCandidate(result.doc, (draft) => {
 		const field = draft.modules[module.uuid]?.caseListConfig?.searchInputs.find(
@@ -2081,6 +2087,7 @@ function dropProvisionalCheck(
 	pointer: string,
 ) {
 	dropDeferredClaims(ctx, index);
+	replaceDeferredRefusal(ctx, index);
 	const path = `${pointer}/test`;
 	const rewrites = ctx.facts.rewrites;
 	for (let i = rewrites.length - 1; i >= 0; i--)
@@ -2276,7 +2283,6 @@ function settleUntoldChecks(
 					"text",
 					translatedTexts(ctx, fieldMessages),
 				);
-			replaceDeferredRefusal(ctx, index);
 			if (ending.whole)
 				point.json.derived(point.key, PROMPT_CLAIMS.validationGuard);
 		}

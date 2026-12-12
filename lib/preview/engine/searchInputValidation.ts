@@ -484,6 +484,68 @@ export async function searchInputSubmissionErrorsOnDevice(
 	return errors;
 }
 
+/**
+ * Web Apps checks the errors from the opening QueryResponseBean before
+ * sending anything (query.js::performSubmit). A field change refreshes that
+ * response. Once the screen allows a request, Formplayer judges the posted
+ * widget values, which can omit a blank default or an address.
+ */
+export async function manualSearchSubmission(
+	rules: Pick<PreviewPlatformRules, "searchFieldChecks">,
+	config: CaseListConfig,
+	caseType: string | undefined,
+	posted: SearchInputValues,
+	session: PreviewSearchSessionValues = EMPTY_SEARCH_SESSION,
+	environment: PreviewSearchEnvironment,
+	options: RuntimeValidationOptions & {
+		readonly openingAnswers?: SearchInputValues;
+		readonly evaluateOnDevice?: SearchInputConstraintDeviceOptions["evaluateOnDevice"];
+	},
+) {
+	const { openingAnswers, evaluateOnDevice, ...settings } = options;
+	if (openingAnswers && rules.searchFieldChecks) {
+		const opening = { ...environment, openingSearch: true as const };
+		const errors = evaluateOnDevice
+			? await searchInputConstraintErrorsOnDevice(
+					rules,
+					config.searchInputs,
+					openingAnswers,
+					session,
+					opening,
+					{ ...settings, evaluateOnDevice },
+				)
+			: searchInputConstraintErrors(
+					rules,
+					config.searchInputs,
+					openingAnswers,
+					session,
+					opening,
+					settings,
+				);
+		if (errors.size > 0) return { errors, openingBlocked: true };
+	}
+	const errors = evaluateOnDevice
+		? await searchInputSubmissionErrorsOnDevice(
+				rules,
+				config,
+				caseType,
+				posted,
+				session,
+				environment,
+				{ ...settings, evaluateOnDevice },
+			)
+		: searchInputSubmissionErrors(
+				rules,
+				config,
+				caseType,
+				posted,
+				session,
+				environment,
+				settings,
+			);
+	return { errors, openingBlocked: false };
+}
+
 /** CSQL numeric tokens are stricter than an XPath numeric value. Preserve the
  * emitted guard's vocabulary, including canonicalized negative zero. */
 function isValidRuntimeNumericSpelling(

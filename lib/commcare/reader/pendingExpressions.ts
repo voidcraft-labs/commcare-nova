@@ -31,8 +31,8 @@ export interface PendingExpression {
 	readonly key: string;
 	/** The expression stage's refusal of this registration waits for the stage that registered
 	 *  it, which applies it at its settle or names there what else keeps the slot out
-	 *  (`provisional.ts::settleDeferredRefusal`): a Search field's check whose message no longer
-	 *  tells whether Nova's runtime guard is joined to the rule. */
+	 *  (`provisional.ts::settleDeferredRefusal`). A saved Search message can
+	 *  suggest a guard that the actual request never generates. */
 	readonly deferRefusal?: true;
 	/** The claims the expression stage makes of this registration where it holds a tree wait for
 	 *  the stage that registered it. A Search check may contain a guard even

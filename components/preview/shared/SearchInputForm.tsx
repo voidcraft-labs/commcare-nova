@@ -347,6 +347,7 @@ export function SearchInputForm({
 	const [validationState, setValidationState] = useState({
 		scopeKey,
 		attempted: false,
+		openingBlocked: false,
 		errors: new Map<string, string>() as ReadonlyMap<string, string>,
 	});
 	const validationAttempted =
@@ -526,6 +527,13 @@ export function SearchInputForm({
 		[platformRules.searchRangeStartingValue, searchInputs, sourceDraft],
 	);
 	const draft = displayed.draft;
+	// A press blocked by Web Apps leaves the opening response in place.
+	// Only an edit or a posted validation replaces it.
+	const opening =
+		sourceDraft === value &&
+		(!validationAttempted || validationState.openingBlocked)
+			? openingAnswers
+			: undefined;
 	const validateSubmission = useCallback(
 		async (candidate: SearchInputValues, quiet = false) => {
 			const request = ++validationRequestRef.current;
@@ -537,31 +545,24 @@ export function SearchInputForm({
 				searchInputs: [...searchInputs],
 				...(filter !== undefined ? { filter } : {}),
 			};
-			let errors: ReturnType<
-				SearchInputValidationModule["searchInputSubmissionErrors"]
+			let result: Awaited<
+				ReturnType<SearchInputValidationModule["manualSearchSubmission"]>
 			>;
 			try {
 				const validation = await loadSearchInputValidation();
-				errors =
-					evaluateOnDevice === undefined
-						? validation.searchInputSubmissionErrors(
-								platformRules,
-								caseListConfig,
-								caseType?.name,
-								candidate,
-								session,
-								environment,
-								{ language },
-							)
-						: await validation.searchInputSubmissionErrorsOnDevice(
-								platformRules,
-								caseListConfig,
-								caseType?.name,
-								candidate,
-								session,
-								environment,
-								{ evaluateOnDevice, language },
-							);
+				result = await validation.manualSearchSubmission(
+					platformRules,
+					caseListConfig,
+					caseType?.name,
+					candidate,
+					session,
+					environment,
+					{
+						evaluateOnDevice,
+						language,
+						openingAnswers: quiet ? undefined : opening,
+					},
+				);
 			} catch (error) {
 				// A rejection from a request a later draft has already superseded
 				// says nothing about the draft on screen: a retired worker runtime
@@ -571,7 +572,8 @@ export function SearchInputForm({
 				throw error;
 			}
 			if (superseded()) return undefined;
-			lastValidatedDraftRef.current = candidate;
+			const { errors, openingBlocked } = result;
+			lastValidatedDraftRef.current = openingBlocked ? draft : candidate;
 			setValidationFailure(undefined);
 			setCheckRefusal(undefined);
 			/* A quiet judgment (the search Web Apps runs after Clear) paints
@@ -580,14 +582,21 @@ export function SearchInputForm({
 			 * Clear has already removed every earlier one. */
 			setValidationState(
 				quiet
-					? { scopeKey, attempted: false, errors: new Map() }
-					: { scopeKey, attempted: errors.size > 0, errors },
+					? {
+							scopeKey,
+							attempted: false,
+							openingBlocked: false,
+							errors: new Map(),
+						}
+					: { scopeKey, attempted: errors.size > 0, openingBlocked, errors },
 			);
 			return errors;
 		},
 		[
 			caseType?.name,
+			draft,
 			language,
+			opening,
 			evaluateOnDevice,
 			filter,
 			environment,
@@ -655,8 +664,6 @@ export function SearchInputForm({
 	 * condition it can; a pattern-bearing one is judged in the Search
 	 * worker against the same draft, and shows no mark until that verdict
 	 * lands (never a guess). */
-	const opening =
-		sourceDraft === value && !validationAttempted ? openingAnswers : undefined;
 	const markAnswers = opening ?? draft;
 	const markEnvironment = useMemo(
 		() =>
@@ -896,7 +903,12 @@ export function SearchInputForm({
 			addressBlanks().typed.clear();
 			setAddressReset((previous) => previous + 1);
 			lastValidatedDraftRef.current = undefined;
-			setValidationState({ scopeKey, attempted: false, errors: new Map() });
+			setValidationState({
+				scopeKey,
+				attempted: false,
+				openingBlocked: false,
+				errors: new Map(),
+			});
 			setCheckRefusal(undefined);
 			setValidationFailure(undefined);
 			setValidating(false);
