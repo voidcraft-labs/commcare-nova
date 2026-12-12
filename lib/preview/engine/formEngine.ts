@@ -649,6 +649,16 @@ interface RepeatInitializationSnapshot {
 interface EvaluationWork extends ExpressionEvaluationPaths {
 	/** Rebuild the current screen's intent widgets during presentation. */
 	readonly drawAndroidApps?: boolean;
+	/** QuestionsView probes for a shared hint only on view construction. */
+	readonly openingScreen?: boolean;
+	/** The old prompts Android checks for reuse after an edit. */
+	readonly priorPrompts?: ReadonlyMap<string, AndroidPromptText>;
+}
+
+interface AndroidPromptText {
+	readonly field: Field;
+	readonly slot: FieldProseSlot;
+	text?: string;
 }
 
 /** Server-owned checkpoint for continuing one pinned form entry. */
@@ -1698,6 +1708,12 @@ export class FormEngine {
 				this.recordWorkerAction({ kind: "answers", answers });
 		}
 		await this.beginRequestAsync(evaluateAsync);
+		const priorPrompts = this.androidPromptsBeforeEdit(
+			staged.map(({ path, answer }) => answer?.androidApp ?? path),
+		);
+		if (priorPrompts)
+			for (const [path, probe] of priorPrompts)
+				await this.readAndroidTextAsync(path, probe, evaluateAsync);
 		for (const { path, value, answer } of staged) {
 			if (value === undefined) continue;
 			this.instance.set(path, value);
@@ -1718,6 +1734,7 @@ export class FormEngine {
 				{
 					...this.cascadeWork(paths.map((anchor) => ({ anchor }))),
 					drawAndroidApps: true,
+					priorPrompts,
 				},
 				evaluateAsync,
 			);
@@ -1949,6 +1966,13 @@ export class FormEngine {
 				? field
 				: undefined;
 		const widgetTime = cleared ? (replayedWidgetTime ?? Date.now()) : undefined;
+		const priorPrompts =
+			stores && !this.asyncRuntime
+				? this.androidPromptsBeforeEdit([androidApp ?? path])
+				: undefined;
+		if (priorPrompts)
+			for (const [promptPath, probe] of priorPrompts)
+				this.readAndroidText(promptPath, probe);
 		if (stores) {
 			// Core casts a Time answer on entry. Keep the typed display text in
 			// the control and the native wall time in the instance, where a
@@ -2014,7 +2038,11 @@ export class FormEngine {
 		 * nothing the form reads. */
 		const cascade =
 			stores && !this.asyncRuntime
-				? { ...this.cascadeWork([{ anchor: path }]), drawAndroidApps: true }
+				? {
+						...this.cascadeWork([{ anchor: path }]),
+						drawAndroidApps: true,
+						priorPrompts,
+					}
 				: undefined;
 		// As in settleValueChangesAsync, a nonblank Web Apps answer can read
 		// a missing case property in its own constraint before the cascade.
@@ -2971,7 +2999,12 @@ export class FormEngine {
 			const touched = state.touched ? state : { ...state, touched: true };
 			if (touched !== state) updates[path] = touched;
 
-			this.validateAndCollect(path, updates[path] ?? touched, updates);
+			this.validateAndCollect(
+				path,
+				updates[path] ?? touched,
+				updates,
+				"commit",
+			);
 			const final = updates[path] ?? touched;
 			if (!final.valid) valid = false;
 		}
@@ -3472,6 +3505,118 @@ export class FormEngine {
 		);
 	}
 
+	/** FormEntryController.getQuestionPrompts includes only question events,
+	 * in visible control order, including each concrete repeat row. */
+	private *androidPrompts(
+		screen: string,
+		visible: ReadonlySet<string>,
+	): Generator<[string, Field]> {
+		for (const path of visible) {
+			if (!this.containsControl(screen, path)) continue;
+			const field = this.findField(path);
+			if (field && !isContainer(field) && fieldHasWorkerControl(field.kind))
+				yield [path, field];
+		}
+	}
+
+	/** FormRelevancyUpdating snapshots question text against the old answers.
+	 * The comparison uses Core's long/default form, even for a widget that
+	 * renders Markdown. Old select choices are already held on the prompt. */
+	private androidPromptsBeforeEdit(changed: readonly string[]) {
+		const screen = this.activeScreenPath;
+		if (
+			!screen ||
+			!this.deferCasePresentation ||
+			!changed.some((path) => this.containsControl(screen, path))
+		)
+			return;
+		const prior = new Map<string, AndroidPromptText>();
+		for (const [path, field] of this.androidPrompts(
+			screen,
+			this.workerRelevantPaths(),
+		)) {
+			if (!this.dag.presentsCases(path)) continue;
+			prior.set(path, {
+				field,
+				slot: fieldProseTemplate(field, "extended_text")
+					? "extended_text"
+					: "label",
+			});
+		}
+		return prior;
+	}
+
+	/** Probe only the requested text. A comparison must not draw the rest
+	 * of the widget, or publish a label/hint with an intermediate value. */
+	private *androidText(
+		probe: AndroidPromptText,
+	): Generator<string, void, XPathValue> {
+		const { field, slot } = probe;
+		const template = fieldProseTemplate(field, slot);
+		if (!template) return;
+		const ref = fieldProseSlot(field, slot);
+		let text = "";
+		for (const part of template.parts)
+			text +=
+				part.kind === "text"
+					? part.text
+					: xpathToString(yield this.expressions.prose(part, ref));
+		probe.text = text;
+	}
+
+	private readAndroidText(
+		path: string,
+		probe: AndroidPromptText | "android-app",
+		updates?: Readonly<EngineStoreState>,
+	): void {
+		const reads =
+			probe === "android-app"
+				? this.androidAppWidgetInputs(path)
+				: this.androidText(probe);
+		let step = reads.next();
+		while (!step.done)
+			step = reads.next(
+				evaluate(step.value, this.createEvalContext(path, updates)),
+			);
+	}
+
+	private async readAndroidTextAsync(
+		path: string,
+		probe: AndroidPromptText | "android-app",
+		evaluateAsync: FormEngineAsyncEvaluator,
+	): Promise<void> {
+		const reads =
+			probe === "android-app"
+				? this.androidAppWidgetInputs(path)
+				: this.androidText(probe);
+		let step = reads.next();
+		while (!step.done) step = reads.next(await evaluateAsync(step.value, path));
+	}
+
+	/** QuestionsView.getHintText takes the first hint as the candidate and
+	 * checks every prompt (including the first) up to a null or mismatch. */
+	private *probeAndroidHints(
+		prompts: readonly [string, Field][],
+	): Generator<[string, AndroidPromptText]> {
+		if (prompts.length < 2) return;
+		const hint = (field: Field): AndroidPromptText => ({
+			field,
+			slot: workerFieldProseSlot(
+				field,
+				"hint",
+				this.printDoc.forms[this.inputFormUuid] ?? {},
+				this.device.platform,
+			),
+		});
+		const first = hint(prompts[0][1]);
+		yield [prompts[0][0], first];
+		for (const [path, field] of prompts) {
+			const probe = hint(field);
+			yield [path, probe];
+			if (probe.text === undefined || probe.text !== first.text) break;
+		}
+	}
+
 	/** A screen shows its controls plus the enclosing group and repeat
 	 * titles in QuestionsView. Control ancestry can differ from the XML
 	 * paths, and only the screen's concrete repeat rows contribute. */
@@ -3538,6 +3683,7 @@ export class FormEngine {
 					? this.dag.casePresentationPaths(this.repeatCounts)
 					: [],
 			drawAndroidApps: true,
+			openingScreen: true,
 		};
 	}
 
@@ -4874,7 +5020,7 @@ export class FormEngine {
 	): Generator<
 		[
 			string,
-			EvaluationPhase | "android-app",
+			EvaluationPhase | "android-app" | AndroidPromptText,
 			InitializationExpression["shared"]?,
 		]
 	> {
@@ -4922,6 +5068,50 @@ export class FormEngine {
 						presentation.add(path);
 				visible = next;
 			}
+			// FormEntryActivityUIController.updateFormRelevancies compares
+			// surviving prompts before rebuilding any intent widgets. An
+			// IntentWidget (including BarcodeWidget) is always rebuilt.
+			const comparedChoices = new Set<string>();
+			if (batch === work && visible && work.priorPrompts) {
+				for (const [path, old] of work.priorPrompts) {
+					const { field, slot } = old;
+					if (!visible.has(path)) continue;
+					if (
+						field.kind === "barcode" ||
+						this.androidAppPaths.has(stripIndices(path))
+					) {
+						presentation.add(path);
+						continue;
+					}
+					const probe: AndroidPromptText = { field, slot };
+					yield [path, probe];
+					if (probe.text !== old.text) {
+						presentation.add(path);
+						continue;
+					}
+					if (
+						(field.kind === "single_select" || field.kind === "multi_select") &&
+						field.optionsSource.kind !== "inline"
+					) {
+						// hasSameDisplayContent short-circuits on changed text.
+						// The new FormEntryPrompt holds the populated itemset.
+						const before = state(path)?.choices;
+						yield [path, "compare-choices"];
+						if (state(path)?.choices !== before) {
+							comparedChoices.add(path);
+							presentation.add(path);
+							continue;
+						}
+					}
+					// Android leaves an equivalent widget in place, including its
+					// original hint. Keep any outstanding validation work.
+					if (presentation.delete(path)) yield [path, "validation"];
+				}
+			}
+			const opening =
+				batch === work && work.openingScreen && defer && screen && visible
+					? [...this.androidPrompts(screen, visible)]
+					: undefined;
 			let cleared: string | undefined;
 			// QuestionsView reads ancestor captions, then builds the widgets in
 			// control order. WidgetFactory generates an intent before its
@@ -4931,6 +5121,8 @@ export class FormEngine {
 					? new Set([...visible, ...presentation])
 					: presentation;
 			for (const path of ordered) {
+				if (opening && path === opening[0]?.[0])
+					yield* this.probeAndroidHints(opening);
 				if (
 					pendingApps &&
 					screen &&
@@ -4947,7 +5139,12 @@ export class FormEngine {
 						: "presentation";
 				if (!phase) continue;
 				const before = state(path)?.value;
-				yield [path, phase];
+				yield [
+					path,
+					phase === "presentation" && comparedChoices.has(path)
+						? "compared"
+						: phase,
+				];
 				if (before !== state(path)?.value) {
 					cleared = path;
 					break;
@@ -4967,13 +5164,8 @@ export class FormEngine {
 		if (this.asyncRuntime) return;
 		const constraints = new Set<string>();
 		for (const [path, phase, shared] of this.evaluationOrder(work, updates)) {
-			if (phase === "android-app") {
-				const widget = this.androidAppWidgetInputs(path);
-				let step = widget.next();
-				while (!step.done)
-					step = widget.next(
-						evaluate(step.value, this.createEvalContext(path, updates)),
-					);
+			if (phase === "android-app" || typeof phase === "object") {
+				this.readAndroidText(path, phase, updates);
 				continue;
 			}
 			const result =
@@ -6093,29 +6285,32 @@ export class FormEngine {
 						break;
 					}
 					const next =
-						field.optionsSource.kind === "query"
-							? await this.computeQueriedChoicesAsync(
-									field.optionsSource,
-									field.uuid,
-									path,
-									updates,
-									evaluateAsync,
-								)
-							: field.optionsSource.kind === "lookup"
-								? this.computeLookupChoices(
+						phase === "compared"
+							? choices
+							: field.optionsSource.kind === "query"
+								? await this.computeQueriedChoicesAsync(
 										field.optionsSource,
-										this.createEvalContext(path, updates),
-									)
-								: await this.computeCaseChoicesAsync(
-										field.optionsSource,
+										field.uuid,
 										path,
+										updates,
 										evaluateAsync,
-									);
+									)
+								: field.optionsSource.kind === "lookup"
+									? this.computeLookupChoices(
+											field.optionsSource,
+											this.createEvalContext(path, updates),
+										)
+									: await this.computeCaseChoicesAsync(
+											field.optionsSource,
+											path,
+											evaluateAsync,
+										);
 					if (next === undefined) break;
 					if (!lookupChoicesEqual(next, choices)) {
 						choices = next;
 						changed = true;
 					}
+					if (phase === "compare-choices") break;
 					const retained = retainSelection(field.kind, value, next);
 					if (retained !== value) {
 						this.instance.set(path, retained);
@@ -6191,11 +6386,8 @@ export class FormEngine {
 			)) as FormEngineAsyncEvaluator;
 		const constraints = new Set<string>();
 		for (const [path, phase, shared] of this.evaluationOrder(work, updates)) {
-			if (phase === "android-app") {
-				const widget = this.androidAppWidgetInputs(path);
-				let step = widget.next();
-				while (!step.done)
-					step = widget.next(await evaluateWithUpdates(step.value, path));
+			if (phase === "android-app" || typeof phase === "object") {
+				await this.readAndroidTextAsync(path, phase, evaluateWithUpdates);
 				continue;
 			}
 			const result = shared && (await evaluateWithUpdates(shared.source, path));
@@ -6438,11 +6630,13 @@ export class FormEngine {
 						f.optionsSource.kind !== "inline"
 					) {
 						const next =
-							f.optionsSource.kind === "query"
-								? this.computeQueriedChoices(f.optionsSource, f.uuid, ctx)
-								: f.optionsSource.kind === "lookup"
-									? this.computeLookupChoices(f.optionsSource, ctx)
-									: this.computeCaseChoices(f.optionsSource, ctx);
+							phase === "compared"
+								? choices
+								: f.optionsSource.kind === "query"
+									? this.computeQueriedChoices(f.optionsSource, f.uuid, ctx)
+									: f.optionsSource.kind === "lookup"
+										? this.computeLookupChoices(f.optionsSource, ctx)
+										: this.computeCaseChoices(f.optionsSource, ctx);
 						/* `undefined` is the typed loading state: no snapshot captured
 						 * yet (the cold-load race before the builder session's fetch
 						 * settles). The renderer shows loading, and the controller's
@@ -6453,6 +6647,7 @@ export class FormEngine {
 							choices = next;
 							changed = true;
 						}
+						if (phase === "compare-choices") break;
 						/* Unselect-on-removal: a selected value no longer among the
 						 * filtered choices is dropped (multi-select token-wise). The
 						 * DAG cascade already covers downstream readers — the seed's
@@ -6530,6 +6725,30 @@ export class FormEngine {
 
 	// ── Private: validation ──────────────────────────────────────────
 
+	/** Android updates its widgets with saveAnswersForCurrentScreen(false).
+	 * Only Next and Submit check constraints. Preview can show a warning
+	 * earlier, but its rule and wording must leave the device's case tree
+	 * untouched. Changing just this map also resets the worker's copy on
+	 * its next expression, without rebuilding any secondary instance. */
+	private isolateValidationReads(
+		path: string,
+		state: FieldState,
+		mode: "observe" | "commit",
+	): (() => void) | undefined {
+		if (
+			mode === "commit" ||
+			this.rules.recalculation !== "on-change" ||
+			!state.value ||
+			!this.dag.presentsCases(path)
+		)
+			return;
+		const root = this.secondaryInstances.get("casedb")?.root();
+		if (!root) return;
+		const blanks = casePropertyBlanks(root);
+		setCasePropertyBlanks(root, structuredClone(blanks));
+		return () => setCasePropertyBlanks(root, blanks);
+	}
+
 	private async validateWhereAsync(
 		include: (path: string) => boolean,
 		evaluateAsync: FormEngineAsyncEvaluator,
@@ -6559,6 +6778,7 @@ export class FormEngine {
 				updates[path] ?? touched,
 				updates,
 				evaluateAsync,
+				mode,
 			);
 			if (!(updates[path] ?? touched).valid) valid = false;
 		}
@@ -6571,6 +6791,7 @@ export class FormEngine {
 		state: FieldState,
 		updates: EngineStoreState,
 		evaluateAsync: FormEngineAsyncEvaluator,
+		mode: "observe" | "commit" = "observe",
 	): Promise<void> {
 		if (state.required && !state.value) {
 			const requiredMessage = runtimeMessage(
@@ -6591,10 +6812,26 @@ export class FormEngine {
 			state,
 			updates,
 			evaluateAsync,
+			mode,
 		);
 	}
 
 	private async evaluateValidationAndCollectAsync(
+		path: string,
+		state: FieldState,
+		updates: EngineStoreState,
+		evaluateAsync: FormEngineAsyncEvaluator,
+		mode: "observe" | "commit" = "observe",
+	): Promise<void> {
+		const restore = this.isolateValidationReads(path, state, mode);
+		try {
+			await this.evaluateConstraintAsync(path, state, updates, evaluateAsync);
+		} finally {
+			restore?.();
+		}
+	}
+
+	private async evaluateConstraintAsync(
 		path: string,
 		state: FieldState,
 		updates: EngineStoreState,
@@ -6659,6 +6896,7 @@ export class FormEngine {
 		path: string,
 		state: FieldState,
 		updates: EngineStoreState,
+		mode: "observe" | "commit" = "observe",
 	): void {
 		if (state.required && !state.value) {
 			const requiredMessage = runtimeMessage(
@@ -6674,15 +6912,29 @@ export class FormEngine {
 			}
 			return;
 		}
-		this.evaluateValidationAndCollect(path, state, updates);
+		this.evaluateValidationAndCollect(path, state, updates, mode);
 	}
 
 	private evaluateValidationAndCollect(
 		path: string,
 		state: FieldState,
 		updates: EngineStoreState,
+		mode: "observe" | "commit" = "observe",
 	): void {
 		if (this.asyncRuntime) return;
+		const restore = this.isolateValidationReads(path, state, mode);
+		try {
+			this.evaluateConstraint(path, state, updates);
+		} finally {
+			restore?.();
+		}
+	}
+
+	private evaluateConstraint(
+		path: string,
+		state: FieldState,
+		updates: EngineStoreState,
+	): void {
 		const shapeError = this.answerShapeError(path, state);
 		if (shapeError !== undefined) {
 			if (state.valid || state.errorMessage !== shapeError) {
@@ -8892,12 +9144,16 @@ function readNumericAnswer(
 type EvaluationPhase =
 	| InitializationExpression["type"]
 	| "presentation"
+	| "validation"
+	| "compare-choices"
+	| "compared"
 	| "caption"
 	| "invitation";
 
 function inPhase(type: string, phase: EvaluationPhase): boolean {
 	if (phase === "caption" || phase === "invitation") return type === "output";
-	if (phase !== "presentation") return type === phase;
+	if (phase === "compare-choices") return type === "choices";
+	if (phase !== "presentation" && phase !== "compared") return type === phase;
 	return type === "output" || type === "choices" || type === "validation";
 }
 

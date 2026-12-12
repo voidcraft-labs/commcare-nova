@@ -528,7 +528,7 @@ it("replays the device reads of an ambiguous warning after the worker corrects t
 	await expect(replay(extraDraw)).rejects.toThrow(CALCULATED);
 });
 
-it("keeps both blank properties after an ambiguous warning across Android App Test turns", async () => {
+it("keeps the reads of an ambiguous warning only after Android Submit", async () => {
 	const visit = ambiguousWarningVisit();
 	const context = {
 		identity,
@@ -537,17 +537,31 @@ it("keeps both blank properties after an ambiguous warning across Android App Te
 		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
 		captureEntry: true,
 	};
-	const input = (value: string) => ({
+	const input = (value?: string) => ({
 		formUuid: form,
 		caseIds: ["patient-1"],
-		answers: [{ path: "note", value }],
+		answers: value === undefined ? [] : [{ path: "note", value }],
 	});
 	const invalid = await evaluateForm(visit, input("No"), context);
 	expect(invalid.valid).toBe(false);
 	if (!invalid.entry) throw new Error("Missing App Test entry.");
-	const corrected = await evaluateForm(visit, input("Visited"), {
+	const edited = await evaluateForm(visit, input("Visited"), {
 		...context,
 		entry: JSON.parse(JSON.stringify(invalid.entry)),
+	});
+	expect(edited.valid).toBe(true);
+	expect(edited.fields.find(({ path }) => path === "score")?.value).toBe("0");
+
+	const submitted = await evaluateForm(visit, input(), {
+		...context,
+		entry: invalid.entry,
+		submitEntry: true,
+	});
+	expect(submitted.valid).toBe(false);
+	if (!submitted.entry) throw new Error("Missing App Test entry.");
+	const corrected = await evaluateForm(visit, input("Visited"), {
+		...context,
+		entry: JSON.parse(JSON.stringify(submitted.entry)),
 	});
 	expect(corrected.valid).toBe(true);
 	expect(corrected.fields.find(({ path }) => path === "score")?.value).toBe(
@@ -555,16 +569,94 @@ it("keeps both blank properties after an ambiguous warning across Android App Te
 	);
 });
 
+const review: FieldSpec = {
+	kind: "text",
+	id: "review",
+	default_value: "'Ready'",
+	validate: `count(${selected}[flag = 'yes']) = 0`,
+	validate_msg: "Check the flag",
+};
+
+it("isolates the constraint beside an Android answer until Next in Preview, replay and App Test", async () => {
+	const visit = flagVisit([
+		{
+			kind: "group",
+			id: "visit",
+			fieldList: true,
+			children: [{ kind: "text", id: "note" }, review],
+		},
+		{ kind: "text", id: "finish" },
+		{ ...scoreField, calculate: `if(/data/visit/note != '', ${flags}, -1)` },
+	]);
+	const device = androidDevice();
+	const note = "/data/visit/note";
+	const engine = flagEngine(visit, device);
+	engine.setValue(note, "Visited");
+	expect(engine.getState("/data/score").value).toBe("0");
+	expect(engine.validateScreen("/data/visit")).toBe(true);
+	engine.setValue(note, "Revised");
+	expect(engine.getState("/data/score").value).toBe("1");
+
+	const mutation = await recordEntry(
+		device,
+		async (controller) => {
+			expect(await controller.setValueAtAsync(note, "Visited")).toBe(true);
+			expect(controller.store.getState()[score]?.value).toBe("0");
+			expect((await controller.validateScreenAsync("/data/visit")).kind).toBe(
+				"valid",
+			);
+		},
+		visit,
+		form,
+		undefined,
+		undefined,
+		selectedOpening,
+	);
+	expect(
+		mutation.operationAnswers?.root.find(({ fieldUuid }) => fieldUuid === score)
+			?.value,
+	).toBe("0");
+	const result = await buildCaseOperationProgramWithRuntime({
+		blueprint: visit,
+		opening: selectedOpening,
+		mutation,
+		projection: validateCaptureSubmissionProjection(mutation),
+		identity,
+		device,
+	});
+	expect(result.program).toBeDefined();
+
+	const context = {
+		identity,
+		device,
+		cases: restoreOpeningCases(selectedOpening.cases),
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		captureEntry: true,
+	};
+	// Opening and editing in one turn also tests reuse of the same worker.
+	const edited = await evaluateForm(
+		visit,
+		{
+			formUuid: form,
+			caseIds: ["patient-1"],
+			answers: [{ path: "visit/note", value: "Visited" }],
+		},
+		context,
+	);
+	expect(
+		edited.fields.find(({ path }) => path === "visit/review"),
+	).toMatchObject({
+		onCurrentPage: true,
+		value: "Ready",
+		valid: true,
+	});
+	expect(edited.fields.find(({ path }) => path === "score")?.value).toBe("0");
+});
+
 it("keeps a future question's case read out of an Android App Test until the worker reaches it", async () => {
 	const visit = flagVisit([
 		{ kind: "text", id: "note" },
-		{
-			kind: "text",
-			id: "review",
-			default_value: "'Ready'",
-			validate: `count(${selected}[flag = 'yes']) = 0`,
-			validate_msg: "Check the flag",
-		},
+		review,
 		{ kind: "text", id: "finish", required: "true()" },
 		{ ...scoreField, calculate: `if(/data/note != '', ${flags}, -1)` },
 	]);
@@ -1315,6 +1407,158 @@ it.each([
 			undefined,
 			selectedOpening,
 		);
+	},
+);
+
+const flagMeter: FieldSpec = {
+	kind: "text",
+	id: "meter",
+	androidApp: {
+		kind: "open-app",
+		action: "org.example.meter.READ",
+		send: [{ name: "flags", value: flags }],
+		receive: [],
+	},
+};
+
+async function checkAndroidFieldList(
+	children: FieldSpec[],
+	expected: string,
+	edit = false,
+) {
+	const visit = flagVisit([
+		{ kind: "group", id: "check", fieldList: true, children },
+		scoreField,
+	]);
+	visit.appSettings = { ...visit.appSettings, runsOnlyOn: "android" };
+	const device = androidDevice();
+	const path = "/data/check/meter";
+	const engine = flagEngine(visit, device);
+	if (edit) {
+		expect(engine.openAndroidApp(path)?.parameters.get("flags")).toBe("0");
+		engine.setValue("/data/check/gate", "yes");
+	}
+	expect(engine.openAndroidApp(path)?.parameters.get("flags")).toBe(expected);
+	await recordEntry(
+		device,
+		async (controller) => {
+			if (edit)
+				expect(
+					await controller.setValueAtAsync("/data/check/gate", "yes"),
+				).toBe(true);
+			const launch = await controller.openAndroidApp(
+				ENTRY,
+				path,
+				new AbortController().signal,
+			);
+			expect(launch?.parameters.get("flags")).toBe(expected);
+		},
+		visit,
+		form,
+		undefined,
+		undefined,
+		selectedOpening,
+	);
+}
+
+it.each([
+	["first", "1"],
+	["matching", "1"],
+	["after a missing hint", "0"],
+	["after a mismatch", "0"],
+	["only visible question", "0"],
+] as const)(
+	"checks shared Android hints before intents (%s)",
+	async (where, expected) => {
+		const hint = {
+			parts: [
+				{
+					kind: "value" as const,
+					expression: `count(${selected}[flag = 'yes'])`,
+				},
+			],
+		};
+		const meter = {
+			...flagMeter,
+			hint: where === "first" || where === "only visible question" ? hint : "0",
+		};
+		const prompts: FieldSpec[] = [meter];
+		if (where === "after a missing hint" || where === "after a mismatch")
+			prompts.push({
+				kind: "text",
+				id: "middle",
+				...(where === "after a mismatch" && { hint: "Different" }),
+			});
+		prompts.push({
+			kind: "text",
+			id: "last",
+			hint: where === "first" ? "0" : hint,
+			...(where === "only visible question" && { relevant: "false()" }),
+		});
+		await checkAndroidFieldList(prompts, expected);
+	},
+);
+
+it.each([
+	["surviving question", "1"],
+	["newly revealed question", "0"],
+	["removed question", "0"],
+	["another app", "0"],
+	["unchanged earlier question with a new hint", "0"],
+	["unchanged choice title", "1"],
+	["changed choice title", "0"],
+] as const)(
+	"compares the previous Android prompts on edit (%s)",
+	async (where, expected) => {
+		const gate = testUuid("flag-check-gate");
+		const yes = "/data/check/gate = 'yes'";
+		const label = {
+			parts: [
+				{
+					kind: "value" as const,
+					expression: `if(${yes}, count(${selected}[flag = 'yes']), 0)`,
+				},
+			],
+		};
+		const question: FieldSpec = {
+			kind: "text",
+			id: "later",
+			...(where === "unchanged earlier question with a new hint"
+				? { hint: label }
+				: { label }),
+			...(where === "newly revealed question" && { relevant: yes }),
+			...(where === "removed question" && { relevant: `not(${yes})` }),
+			...(where === "another app" && { androidApp: flagMeter.androidApp }),
+		};
+		const choice: FieldSpec = {
+			kind: "single_select",
+			id: "patient",
+			label:
+				where === "changed choice title"
+					? { parts: [{ kind: "value", expression: "/data/check/gate" }] }
+					: "Patient",
+			optionsSource: {
+				kind: "query",
+				rows: {
+					kind: "cases",
+					source: "casedb",
+					where: [eq(formField(gate), literal("yes"))],
+				},
+				rowValue: term({ kind: "prop", property: "case_id" }),
+				rowLabel: term({ kind: "prop", property: "case_name" }),
+				rowSort: term({ kind: "restored-property", name: "flag" }),
+			},
+		};
+		const prompts: FieldSpec[] = [{ kind: "text", id: "gate", uuid: gate }];
+		if (where === "unchanged earlier question with a new hint")
+			prompts.push(question, flagMeter);
+		else if (
+			where === "changed choice title" ||
+			where === "unchanged choice title"
+		)
+			prompts.push(flagMeter, choice);
+		else prompts.push(flagMeter, question);
+		await checkAndroidFieldList(prompts, expected, true);
 	},
 );
 
