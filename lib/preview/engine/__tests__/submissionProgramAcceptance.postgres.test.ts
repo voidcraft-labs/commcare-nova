@@ -40,6 +40,7 @@ import type { Database } from "@/lib/case-store/sql/database";
 import {
 	advancedFixture,
 	choice,
+	chosen,
 	read,
 	U,
 	UNDER_TEST,
@@ -48,6 +49,7 @@ import { arithmeticFixture } from "@/lib/commcare/__tests__/arithmeticFixture";
 import {
 	childCreate,
 	OP,
+	OPT,
 	OWN,
 	own,
 	placementFixture,
@@ -85,6 +87,7 @@ import {
 	ancestorPath,
 	and,
 	arith,
+	type Choice,
 	coalesce,
 	concat,
 	count,
@@ -97,9 +100,11 @@ import {
 	formField,
 	gt,
 	ifExpr,
+	isIn,
 	literal,
 	matchesPattern,
 	matchNone,
+	neq,
 	or,
 	prop,
 	relationStep,
@@ -391,6 +396,64 @@ async function loadCase(store: CaseStore, caseId: string) {
 		caseType: "patient",
 	});
 	return rows.find((row) => row.case_id === caseId);
+}
+
+async function openSignedPatientForm(
+	store: CaseStore,
+	doc: BlueprintDoc,
+	form: Uuid,
+) {
+	const snapshot = await store.readDeviceCaseDatabase({
+		appId: APP_ID,
+		restoreScope: { ownerIds: [ACTOR] },
+	});
+	const device = webAppsDevice();
+	const audience = {
+		app: APP_ID,
+		project: PROJECT,
+		actor: ACTOR,
+		worker: ACTOR,
+		session: "session",
+		persona: null,
+		device,
+		module: doc.moduleOrder[0],
+		form,
+		entry: ENTRY_KEY,
+		run: ENTRY_KEY,
+		revision: 0,
+		blueprintDigest: "0".repeat(64),
+	};
+	const entry = entrySessionData(doc, form, {
+		appId: APP_ID,
+		entryKey: ENTRY_KEY,
+		caseDatabase: snapshot,
+		session: IDENTITY.session,
+		boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
+		menuSelections: {},
+	});
+	const secret = "synthetic patient opening key";
+	const signed = await signFormOpening(secret, audience, {
+		cases: openingCaseData(snapshot),
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+		choices: [],
+		primaryCaseIds: [SESSION_CASE],
+		datums: { ...entry.datumsByRef },
+		resolvedEntries: { ...entry.resolvedEntryValues },
+		sessionData: { ...entry.data },
+		complete: true,
+	});
+	const input = buildEngineInput(doc, form, null);
+	if (!input) throw new Error("Expected the patient form");
+	const engine = new FormEngine(
+		input,
+		"patient",
+		undefined,
+		IDENTITY,
+		null,
+		snapshot,
+		{ device, sessionData: entry.data },
+	);
+	return { engine, opening: await verifyFormOpening(secret, audience, signed) };
 }
 
 describe("engine → builder → executor acceptance", () => {
@@ -1312,55 +1375,10 @@ describe("engine → builder → executor acceptance", () => {
 			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 			const store = makeStore(true);
 			await seedSessionCase(store, doc);
-			const snapshot = await store.readDeviceCaseDatabase({
-				appId: APP_ID,
-				restoreScope: { ownerIds: [ACTOR] },
-			});
-			const device = webAppsDevice();
-			const audience = {
-				app: APP_ID,
-				project: PROJECT,
-				actor: ACTOR,
-				worker: ACTOR,
-				session: "session",
-				persona: null,
-				device,
-				module: doc.moduleOrder[0],
-				form: formUuid,
-				entry: ENTRY_KEY,
-				run: ENTRY_KEY,
-				revision: 0,
-				blueprintDigest: "0".repeat(64),
-			};
-			const entry = entrySessionData(doc, formUuid, {
-				appId: APP_ID,
-				entryKey: ENTRY_KEY,
-				caseDatabase: snapshot,
-				session: IDENTITY.session,
-				boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
-				menuSelections: {},
-			});
-			const secret = "synthetic signed opening date key";
-			const signed = await signFormOpening(secret, audience, {
-				cases: openingCaseData(snapshot),
-				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
-				choices: [],
-				primaryCaseIds: [SESSION_CASE],
-				datums: { ...entry.datumsByRef },
-				resolvedEntries: { ...entry.resolvedEntryValues },
-				sessionData: { ...entry.data },
-				complete: true,
-			});
-			const input = buildEngineInput(doc, formUuid, null);
-			if (!input) throw new Error("Expected the visit form");
-			const engine = new FormEngine(
-				input,
-				"patient",
-				undefined,
-				IDENTITY,
-				null,
-				snapshot,
-				{ device, sessionData: entry.data },
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
 			);
 			engine.setValue("/data/note", answer);
 			const result = await submit(
@@ -1369,7 +1387,7 @@ describe("engine → builder → executor acceptance", () => {
 				store,
 				undefined,
 				"Asia/Kolkata",
-				await verifyFormOpening(secret, audience, signed),
+				opening,
 			);
 			const db = dbHandle.db as unknown as Kysely<Database>;
 			const saved = await db
@@ -1435,6 +1453,144 @@ describe("engine → builder → executor acceptance", () => {
 					rows: [{ case_id: SESSION_CASE, opened_on: new Date(serverDate) }],
 				});
 			}
+		},
+	);
+
+	it.each([
+		// Answer, quantity, switch, = '1', != '1', in ('1','2'), selected('1'), = '1 2', quantity branch.
+		["", "", "C", "no", "yes", "no", "no", "no", "B"],
+		["1", "1", "A", "yes", "no", "yes", "yes", "no", "A"],
+		["2", "2", "B", "no", "yes", "yes", "no", "no", "C"],
+		["1 2", "3", "C", "no", "yes", "no", "yes", "yes", "D"],
+		["2 1", "0", "C", "no", "yes", "no", "yes", "no", "D"],
+		["01", "", "C", "no", "yes", "no", "no", "no", "B"],
+	] as const)(
+		"saves signed multi-select comparisons for %j and integer %j",
+		async (answer, quantity, branch, equal, different, member, hasOne, pair, amount) => {
+			const formUuid = testUuid("comparison-form");
+			const choices = read("choices");
+			const one: Choice = {
+				kind: "choice",
+				field: U("choices"),
+				options: [OPT("1")],
+			};
+			const two: Choice = { ...one, options: [OPT("2")] };
+			const text = (value: string) => term(literal(value));
+			const flag = (condition: Expression) =>
+				ifExpr(condition, text("yes"), text("no"));
+			// The signed program resolves the choice UUIDs from the committed
+			// form. Each switch case is an equality in the emitted if chain.
+			const values = {
+				branch: switchExpr(
+					choices,
+					[switchCase(one, text("A")), switchCase(two, text("B"))],
+					text("C"),
+				),
+				equals_one: flag(eq(choices, one)),
+				reversed: flag(eq(one, choices)),
+				different: flag(neq(choices, one)),
+				member: flag(isIn(choices, one, two)),
+				has_one: flag({
+					kind: "multi-select-contains",
+					property: choices,
+					values: [one],
+					quantifier: "any",
+				}),
+				ordered_pair: flag(eq(choices, choice("choices", "1", "2"))),
+				quantity_branch: ifExpr(
+					eq(read("quantity"), literal("1")),
+					text("A"),
+					ifExpr(
+						eq(read("quantity"), literal("")),
+						text("B"),
+						ifExpr(eq(read("quantity"), literal(2)), text("C"), text("D")),
+					),
+				),
+			};
+			const doc = buildDoc({
+				appId: APP_ID,
+				caseTypes: [
+					{
+						name: "patient",
+						properties: Object.keys(values).map((name) => ({
+							name,
+							label: name,
+							data_type: "text" as const,
+						})),
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: formUuid,
+								name: "Follow up",
+								type: "followup",
+								fields: [
+									f({
+										uuid: U("choices"),
+										id: "choices",
+										kind: "multi_select",
+										optionsSource: {
+											kind: "inline",
+											options: ["1", "2", "01"].map((value) => ({
+												uuid: OPT(value),
+												value,
+												label: value,
+											})),
+										},
+									}),
+									f({ uuid: U("quantity"), id: "quantity", kind: "int" }),
+								],
+							},
+						],
+					},
+				],
+			});
+			doc.forms[formUuid].caseOperations?.push({
+				action: "update",
+				uuid: OP_ROOT,
+				id: "record_answers",
+				caseType: "patient",
+				target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "record_answers"],
+				},
+				writes: Object.entries(values).map(([property, value]) => ({
+					property,
+					value,
+				})),
+			});
+			assertAdmittedPreviewDoc(doc);
+			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			if (answer) expect(engine.setValue("/data/choices", answer)).toBe(true);
+			if (quantity)
+				expect(engine.setValue("/data/quantity", quantity)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, opening);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+				branch,
+				equals_one: equal,
+				reversed: equal,
+				different,
+				member,
+				has_one: hasOne,
+				ordered_pair: pair,
+				quantity_branch: amount,
+			});
 		},
 	);
 
