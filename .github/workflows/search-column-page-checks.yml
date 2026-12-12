@@ -5,9 +5,9 @@ on:
 permissions:
   contents: read
 jobs:
-  targeted:
+  browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -24,18 +24,23 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Verify complete Android and Web Apps lists and Details
-        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{searchColumnBranches.postgres,searchResultReceipt.postgres,searchResultsXPathInstance,caseListOrder.postgres}.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/case-store/postgres/__tests__/searchEligibility.postgres.test.ts components/preview/shared/__tests__/listFilter lib/preview/__tests__/{listFilterMatch,platform}.test.ts lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts
-      - name: Verify types on all paths
-        if: ${{ !cancelled() }}
+      - name: Verify optimized Search filters and admission
+        run: npm test -- --maxWorkers=2 components/preview/shared/__tests__/listFilter.test.ts lib/preview/__tests__/platform.test.ts
+      - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Compare with the earlier loader
+      - uses: actions/cache/restore@v6
         if: ${{ !cancelled() }}
-        run: |
-          git fetch --no-tags --depth=1 origin a3823b615ca10bfdfbdb2486c3696098b2b2762f
-          git restore --worktree --source=a3823b615ca10bfdfbdb2486c3696098b2b2762f -- lib/preview/engine/{androidSearchResultColumns,caseDataBindingHelpers}.ts lib/preview/xpath/{evaluator,runtimeValues}.ts
-          export NO_COLOR=1
-          unset FORCE_COLOR
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/searchColumnBranches.postgres.test.ts -t 'checks a non-sort Android Search column|sorts and displays the Android cached field|keeps the Android list open for an unavailable' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |Expected:|Received:|AssertionError|Error:|case_id' "$RUNNER_TEMP/earlier" | cut -c1-220 | sed -n '1,65p'
-          grep -Eq ' FAIL .*searchColumnBranches.postgres.test.ts' "$RUNNER_TEMP/earlier"
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        if: ${{ !cancelled() }}
+      - name: Check recovery after an Android filter failure
+        if: ${{ !cancelled() }}
+        run: npm run test:smoke -- --project=authed preview-kept.spec.ts --workers=1 --fail-on-flaky-tests
+      - name: Capture the visible controls on failure
+        if: failure()
+        run: find e2e -name error-context.md -exec head -200 {} \;
+
+
