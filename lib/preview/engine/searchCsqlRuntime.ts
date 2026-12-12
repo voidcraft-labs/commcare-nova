@@ -720,9 +720,8 @@ export interface SearchCsqlQuery {
 	readonly authored: Expression | undefined;
 	/** Whether a row reads an answer, so the worker's search narrows it. */
 	readonly readsAnswers: boolean;
-	/** Whether a row still holds a read of what only the device holds (its
-	 * cases, chosen cases, places, a query's projection) because no value
-	 * arrived for it: the store can't compile one, so the read refuses. */
+	/** A row still needs the device's data or Pattern engine because no value
+	 * arrived for it. The store cannot compile that row, so the read refuses. */
 	readonly unfoldedDeviceRead: boolean;
 	readonly nativeRefusal?: SearchRuntimeValidationKind | "json" | "child-count";
 }
@@ -811,12 +810,6 @@ export function foldSearchCsql(
 	};
 }
 
-/**
- * Whether a runtime piece reads what only the device holds: a query over its
- * cases, chosen cases or places, or a projection of one. The chosen case's
- * property is the one projection the store reads itself, from that case's
- * row with its id bound.
- */
 function textLiteral(value: Expression): string | undefined {
 	return value.kind === "term" &&
 		value.term.kind === "literal" &&
@@ -825,10 +818,14 @@ function textLiteral(value: Expression): string | undefined {
 		: undefined;
 }
 
+/** A query over the device's data or a pattern only the XPath worker can
+ * evaluate must be folded before the store reads a Search. The store can
+ * read a chosen case's property itself with its id bound. */
 function readsDeviceData(node: Expression | Term): boolean {
 	if (node.kind === "project" && readChosenCaseProperty(node) !== undefined)
 		return false;
 	switch (node.kind) {
+		case "matches-pattern":
 		case "cases":
 		case "selected-cases":
 		case "worker-groups":

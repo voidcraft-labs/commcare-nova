@@ -17,6 +17,7 @@ import {
 	type SearchCountSpelling,
 	searchCountThreshold,
 } from "@/lib/domain/expression/searchSubcaseCount";
+import { xpathLiteralParts } from "@/lib/domain/expression/stringLiteral";
 import {
 	expressionRowScope,
 	scalarDataType,
@@ -1370,6 +1371,26 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			throw new AuthoringInputError("This argument needs a record property.");
 		return result;
 	}
+	/** A written pattern may need concat() to quote both delimiters. Keep
+	 * other calculations, including a single piece from the builder. */
+	function pattern(node: Node): string | ObjectValue {
+		if (node.kind === "literal" && typeof node.value === "string")
+			return node.value;
+		if (node.kind === "call" && node.name === "concat" && isLiteralNode(node)) {
+			const text = string(node);
+			const parts = xpathLiteralParts(text, true);
+			if (
+				parts.length > 1 &&
+				parts.length === node.args.length &&
+				node.args.every(
+					(arg, i) => arg.kind === "literal" && arg.value === parts[i],
+				)
+			)
+				return text;
+		}
+		return value(node);
+	}
+
 	function predicate(node: Node): ObjectValue {
 		if (node.kind === "literal" && typeof node.value === "boolean")
 			return { kind: node.value ? "match-all" : "match-none" };
@@ -1495,7 +1516,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		}
 		if (name === "matches-pattern") {
 			arity(name, args);
-			return { kind: name, left: value(args[0]), pattern: string(args[1]) };
+			return { kind: name, left: value(args[0]), pattern: pattern(args[1]) };
 		}
 		if (name === "between") {
 			arity(name, args);

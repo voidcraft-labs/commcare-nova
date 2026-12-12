@@ -82,6 +82,7 @@ import {
 import type { Expression } from "@/lib/domain/expression/types";
 import { searchAddressMatchesBlankPicker } from "@/lib/domain/modules";
 import { PLATFORMS } from "@/lib/domain/platforms";
+import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { PREVIEW_LABEL_RENDERING, PreviewMarkdown } from "@/lib/markdown";
 import type { QuestionMessage } from "@/lib/preview/displayMessages";
 import {
@@ -249,9 +250,10 @@ interface SearchInputFormProps {
 	 *  at the schema layer. */
 	readonly searchInputs: ReadonlyArray<SearchInputDef>;
 	readonly searchInputGroups?: readonly SearchInputGroup[];
-	/** The always-on filter joins the input predicates in exported CSQL. It is
-	 * needed only to derive which prompt values require quote validation. */
+	/** Keep the Search override distinct so the prompt guards are derived
+	 * from the same condition and slot the exported query uses. */
 	readonly filter?: Expression;
+	readonly searchCondition?: Expression;
 	/** The module's case type supplies the expression-evaluation context. */
 	readonly caseType: CaseType | undefined;
 	/** Session-backed values used by computed search expressions in the exact
@@ -327,6 +329,7 @@ export function SearchInputForm({
 	searchInputs,
 	searchInputGroups,
 	filter,
+	searchCondition,
 	caseType,
 	session,
 	evaluateOnDevice,
@@ -389,9 +392,10 @@ export function SearchInputForm({
 	const readSession = awaitingWorker ? undefined : session;
 	/* What a check is judged against. A refusal judged against one of them
 	 * stands only while every one is still the same. */
+	const condition = searchConditionOf({ filter, searchCondition });
 	const judgedWorld = useMemo<SearchCheckWorld>(
-		() => ({ scopeKey, searchInputs, filter, environment, session }),
-		[scopeKey, searchInputs, filter, environment, session],
+		() => ({ scopeKey, searchInputs, filter: condition, environment, session }),
+		[scopeKey, searchInputs, condition, environment, session],
 	);
 	/* A check that reads data the worker's device lacks (a place key of a
 	 * worker assigned nowhere) is Core's refusal of the Search screen, which
@@ -533,6 +537,7 @@ export function SearchInputForm({
 				detailColumnOrder: [],
 				searchInputs: [...searchInputs],
 				...(filter !== undefined ? { filter } : {}),
+				...(searchCondition !== undefined ? { searchCondition } : {}),
 			};
 			let errors: ReturnType<
 				SearchInputValidationModule["searchInputSubmissionErrors"]
@@ -587,6 +592,7 @@ export function SearchInputForm({
 			language,
 			evaluateOnDevice,
 			filter,
+			searchCondition,
 			environment,
 			platformRules,
 			scopeKey,

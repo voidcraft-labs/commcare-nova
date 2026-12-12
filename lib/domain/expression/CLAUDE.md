@@ -484,9 +484,11 @@ else: `Pattern.compile(re).matcher(str).find()`, so the pattern is Java
 regex dialect differs from Java's, so the leaf is admitted only where the
 device alone evaluates it: the admission cell
 `vocabulary/cells.ts::patternCell`, held in form logic and, among record
-rules, at a Search prompt's `required.when` and `validation.rule` (the
-`search-prompt-check` site of `vocabulary/sites.ts`), and refused in every
-other record rule. `lib/commcare/csql/representability.ts` refuses it with
+rules, at a Search prompt's `required.when` and `validation.rule` and in
+device positions of `case_search_filter` and `search_input_predicate`.
+`csqlPositions.ts` distinguishes the device choosing a clause from the
+server filtering cases. Shared list rules remain outside those positions.
+For a server pattern, `lib/commcare/csql/representability.ts` refuses it with
 `pattern-match-not-csql`, the checker with `pattern-match-unavailable`, and
 `walk.ts::expressionUsesPattern` is the reader Preview uses to route a
 pattern-bearing constraint to the XPath worker. It is deliberately not the

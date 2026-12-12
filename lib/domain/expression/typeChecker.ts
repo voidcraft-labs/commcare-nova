@@ -78,7 +78,7 @@ import {
 	withFormContextNode,
 	withProjectedNode,
 } from "./context";
-import { csqlPositionAt, csqlPositions } from "./csqlPositions";
+import { csqlPositionAt, csqlPositions, readsSearchRow } from "./csqlPositions";
 import {
 	fixedDatePattern,
 	isClockKeepingDate,
@@ -6419,6 +6419,15 @@ function csqlFindings(
 		inDeviceRows = false,
 	): void => {
 		const position = csqlPositionAt(positions, path);
+		// A pattern may choose the query or a value Core sends. The candidate
+		// row is unavailable even inside such a value. A query over restored
+		// rows binds its own properties on the device.
+		if (
+			serverOnly &&
+			node.kind === "matches-pattern" &&
+			(position !== "runtime" || (!inDeviceRows && readsSearchRow(node)))
+		)
+			found.push(patternMatchUnavailable(path));
 		if (
 			position === "runtime" &&
 			node.kind === "term" &&
@@ -7403,6 +7412,15 @@ function runtimeSelectedValue(
 		});
 }
 
+function patternMatchUnavailable(path: CheckPath): CheckError {
+	return {
+		path,
+		code: "pattern-match-unavailable",
+		message:
+			"A pattern can test a value the device knows before Search, including in a Search field's required condition or check. To test a case in the results, use a comparison or a text match.",
+	};
+}
+
 function checkPatternMatch(
 	p: Extract<Expression, { kind: "matches-pattern" }>,
 	ctx: TypingContext,
@@ -7412,14 +7430,9 @@ function checkPatternMatch(
 ): void {
 	if (typeof p.pattern !== "string")
 		inferScalar(p.pattern, ctx, errors, [...path, "pattern"], position);
-	if (!("profile" in ctx && held(patternCell(ctx.slot.slot, ctx.ruleSet)))) {
-		errors.push({
-			path,
-			code: "pattern-match-unavailable",
-			message:
-				"Operator 'matches-pattern' can only run where the device evaluates the rule with its Java Pattern engine: a Search field's required condition or check. This setting is evaluated elsewhere (the server's search language, the case store, or a device surface without a pattern engine), so use a comparison or a text match instead.",
-		});
-	}
+	// csqlFindings checks the runtime scope against the whole condition.
+	if (!("profile" in ctx && held(patternCell(ctx.slot.slot, ctx.ruleSet))))
+		errors.push(patternMatchUnavailable(path));
 	inferScalar(p.left, ctx, errors, [...path, "left"], position);
 }
 

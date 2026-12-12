@@ -2,10 +2,9 @@
 //
 // Renders the `matches-pattern` predicate: a value, read as text, contains
 // a match for a regular expression. It is JavaRosa `regex()` and runs only
-// on the device's Java Pattern engine, so the registry offers it solely in
-// a Search field's required condition and check (`PredicateEditContext
-// .patternMatching`). The match is unanchored: `^` and `$` test the whole
-// answer.
+// on the device's Java Pattern engine, in a prompt check or a condition
+// the device works out before Search. The match is unanchored: `^` and
+// `$` test the whole answer.
 //
 // The pattern is written out or calculated (`patternSourceModel.ts`); each
 // source is offered where the whole rule's verdict admits it.
@@ -27,17 +26,12 @@ import {
 	input,
 	matchesPattern,
 	PATTERN_MAX_LENGTH,
-	prop,
 	type SlotConstraint,
 	sessionContext,
 	tableColumn,
 } from "@/lib/domain/expression";
 import { usePredicateEditContext } from "../editorContext";
-import {
-	caseDataInScope,
-	type PredicateEditContext,
-	tableRowInScope,
-} from "../editorSchemas";
+import { type PredicateEditContext, tableRowInScope } from "../editorSchemas";
 import { editorLookupReads } from "../lookupTablePresentation";
 import { appendSlot, type EditorPath } from "../path";
 import {
@@ -74,20 +68,15 @@ export function matchesPatternDefault(
 			SEED_PATTERN,
 		);
 	}
-	if (!caseDataInScope(ctx)) {
-		// The Search screen: the first named sibling answer is the natural
-		// subject. With none, a REAL always-present session value stands in
-		// (never an invented field name); the author swaps it from the picker.
-		const first = ctx.knownInputs[0];
-		return matchesPattern(
-			first === undefined ? sessionContext("username") : input(first.uuid),
-			SEED_PATTERN,
-		);
-	}
-	const ct = ctx.caseTypes.find((c) => c.name === ctx.currentCaseType);
-	const property = ct?.properties[0];
+	// Even in a Search with case properties, the device can only test what
+	// it knows before the results arrive. Prefer this field's own answer.
+	const slot = ctx.expressionContext.slot;
+	const answer =
+		slot.slot === "search_input_predicate"
+			? slot.member.searchInputUuid
+			: ctx.knownInputs[0]?.uuid;
 	return matchesPattern(
-		prop(ctx.currentCaseType, property?.name ?? ""),
+		answer === undefined ? sessionContext("username") : input(answer),
 		SEED_PATTERN,
 	);
 }

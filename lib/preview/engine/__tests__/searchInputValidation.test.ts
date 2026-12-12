@@ -18,11 +18,13 @@ import {
 	eq,
 	gt,
 	gte,
+	ifExpr,
 	input,
 	isBlank,
 	matchAll,
 	matchesPattern,
 	prop,
+	sessionContext,
 	sessionUser,
 	subcasePath,
 	term,
@@ -75,6 +77,52 @@ function locationInput(uuid: typeof FIRST, name: string, property: string) {
 }
 
 describe("searchInputRuntimeQuoteErrors", () => {
+	it("checks an answer only on the branch chosen by a worker pattern", async () => {
+		const config: CaseListConfig = {
+			...resolveCaseListConfig({
+				columns: [],
+				searchInputs: [
+					advancedSearchInputDef(FIRST, "query", "Query", "text", matchAll()),
+				],
+			}),
+			searchCondition: ifExpr(
+				matchesPattern(sessionContext("username"), "^a"),
+				whenInput(input(FIRST), eq(prop("patient", "case_name"), input(FIRST))),
+				matchAll(),
+			),
+		};
+		const answers = new Map([["query", `O'Brien said "hello"`]]);
+		const environment = validationEnvironment(config);
+		for (const username of ["ada", "ben"]) {
+			const session: PreviewSearchSessionValues = {
+				context: { username },
+				user: {},
+				userPropertySlugs: {},
+			};
+			expect(
+				searchInputRuntimeQuoteErrors(
+					config,
+					"patient",
+					answers,
+					session,
+					environment,
+				).size,
+			).toBe(0);
+			const checked = await searchInputSubmissionErrorsOnDevice(
+				WEB_APPS_RULES,
+				config,
+				"patient",
+				answers,
+				session,
+				environment,
+				{ evaluateOnDevice: evaluateOnWorker },
+			);
+			if (username === "ada")
+				expect(checked.get("query")).toContain("quotation mark");
+			else expect(checked.size).toBe(0);
+		}
+	});
+
 	it("rejects only the direct prompt value CSQL cannot quote faithfully", () => {
 		const config: CaseListConfig = resolveCaseListConfig({
 			columns: [],

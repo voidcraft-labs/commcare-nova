@@ -127,7 +127,7 @@ const PRESENT_BY_CODE: Record<CheckErrorCode, DiagnosticPresenter> = {
 	"multi-select-property": () =>
 		"Choose multiple-choice information that allows more than one answer",
 	"pattern-match-unavailable": () =>
-		"Use a pattern match only in a Search field's required condition or check",
+		"Choose a value the device knows before Search, or use a text match on the case",
 	"range-order": () => "Set the starting value before the ending value",
 	"relation-origin": () => "Choose the kind of case this condition starts from",
 	"relation-self": () => "Choose a related case instead of the current case",

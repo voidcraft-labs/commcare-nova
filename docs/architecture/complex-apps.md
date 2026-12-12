@@ -2023,11 +2023,16 @@ session values, and literals. Both can count the worker's restored records
 and restrict the count with a record type or row conditions. A Search check
 preserves a period in a literal relationship name. HQ interpolates periods in
 required expressions during build, so those expressions cannot address dotted
-relationship names. These predicates are the only home of the `matches-pattern`
-leaf (JavaRosa `regex()`, evaluated in Preview's dedicated Search worker
-runtime). Enforcement is Web Apps only; where an app also runs on Android, the
+relationship names. These predicates can use `matches-pattern` (JavaRosa
+`regex()`, evaluated in Preview's dedicated Search worker runtime).
+Enforcement of prompt checks is Web Apps only. Where an app also runs on Android, the
 Search field's platform note says Android searches without checking the
 answer.
+
+Both clients can also test a pattern on the worker's device to choose
+which Search condition to send. Core's `XPathRegexFunc` uses Java
+`Matcher.find()`. HQ receives the chosen clause. A pattern applied to each
+candidate record by HQ has no corresponding server operator.
 
 Search value expressions preserve their suite context through native CSQL
 function arguments, including lookup fixture naming and worker/input identities.

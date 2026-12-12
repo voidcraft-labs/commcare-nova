@@ -29,10 +29,12 @@ import {
  *   (`typeChecker.ts::rowPositionInScope`);
  * - `datetime-starting-value`: the whole starting value of a Date and time
  *   answer;
- * - `search-results`: a Results column whose Search supplies its results. */
+ * - `search-results`: a Results column whose Search supplies its results.
+ * - `search-runtime`: Core works out this subtree before HQ sees the query. */
 export type CellScope =
 	| "row-position"
 	| "datetime-starting-value"
+	| "search-runtime"
 	| "search-results";
 
 /** What shows CommCare cannot evaluate a subject at a site:
@@ -213,8 +215,10 @@ export function sitePatternCell(
 	site: ExpressionSite,
 	ruleSet: "record" | "form",
 ): Cell {
-	return ruleSet === "form" || SITE_FACTS[site].pattern
-		? HELD
+	const pattern = SITE_FACTS[site].pattern;
+	if (ruleSet === "form" || pattern === true) return HELD;
+	return pattern === "search-runtime"
+		? heldWithin(pattern)
 		: nova("pattern-match-device");
 }
 

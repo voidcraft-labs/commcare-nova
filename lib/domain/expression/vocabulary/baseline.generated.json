@@ -53656,6 +53656,7 @@
 			"call:translate/node-test",
 			"call:upper-case/node-test",
 			"call:uuid/node-test",
+			"arm:matches-pattern",
 			"arm:if/condition"
 		],
 		"record-position:condition-expected>search-row ; record-position:condition-expected>search-row ; record-position:condition-expected>search-row ; record-position:condition-expected>search-row": [
@@ -53684,9 +53685,6 @@
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
 			"arm:here"
-		],
-		"pattern-match-unavailable>search-row": [
-			"arm:matches-pattern"
 		],
 		"arm-unavailable:record-pattern-length>search-row": [
 			"arm:matches-pattern/empty"
@@ -58982,6 +58980,7 @@
 			"call:translate/node-test",
 			"call:upper-case/node-test",
 			"call:uuid/node-test",
+			"arm:matches-pattern",
 			"arm:if/condition"
 		],
 		"record-position:condition-expected>search-row ; record-position:condition-expected>search-row ; record-position:condition-expected>search-row ; record-position:condition-expected>search-row": [
@@ -59010,9 +59009,6 @@
 		],
 		"arm-unavailable:here>expressions-and-data/here-in-a-form": [
 			"arm:here"
-		],
-		"pattern-match-unavailable>search-row": [
-			"arm:matches-pattern"
 		],
 		"arm-unavailable:record-pattern-length>search-row": [
 			"arm:matches-pattern/empty"

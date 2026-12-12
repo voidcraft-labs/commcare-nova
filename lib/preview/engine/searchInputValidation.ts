@@ -29,7 +29,10 @@ import {
 	type SearchInputValues,
 	withSearchInputExpressionValues,
 } from "./runtimeBindings";
-import type { PreviewSearchEnvironment } from "./searchExpressionEvaluation";
+import type {
+	PreviewSearchEnvironment,
+	SearchScreenXPath,
+} from "./searchExpressionEvaluation";
 import {
 	type SearchInputConstraintDeviceOptions,
 	searchInputConstraintErrors,
@@ -91,8 +94,36 @@ export function searchInputRuntimeQuoteErrors(
 	environment: PreviewSearchEnvironment,
 	options?: RuntimeValidationOptions,
 ): ReadonlyMap<string, string> {
+	const errors = new Map<string, string>();
+	for (const check of runtimeQuoteChecks(
+		caseListConfig,
+		caseType,
+		values,
+		session,
+		environment,
+		options,
+	)) {
+		if (check.rejected === true)
+			for (const [name, message] of check.messages) errors.set(name, message);
+	}
+	return errors;
+}
+
+/** A choice between clauses also guards the checks on their answers. A
+ * pattern in that choice needs the same worker as the query itself. */
+function* runtimeQuoteChecks(
+	caseListConfig: CaseListConfig,
+	caseType: string | undefined,
+	values: SearchInputValues,
+	session: PreviewSearchSessionValues,
+	environment: PreviewSearchEnvironment,
+	options?: RuntimeValidationOptions,
+): Generator<{
+	readonly rejected: true | SearchScreenXPath;
+	readonly messages: ReadonlyMap<string, string>;
+}> {
 	const emission = composedSearch(caseListConfig, caseType, environment);
-	if (emission === null) return new Map();
+	if (emission === null) return;
 
 	const validations = buildRuntimeCsqlPromptValidations(emission);
 	if (
@@ -100,20 +131,21 @@ export function searchInputRuntimeQuoteErrors(
 		(emission.runtimeRejections?.length ?? 0) === 0 ||
 		validations.size === 0
 	) {
-		return new Map();
+		return;
 	}
-	const errors = new Map<string, string>();
 	for (const rejection of emission.runtimeRejections ?? []) {
+		if (!rejection.inputNames?.length) continue;
 		if (skipSessionBackedRejection(rejection, options)) continue;
-		const rejected = runtimeRejectionApplies(
+		const rejected = runtimeRejectionDecision(
 			rejection,
 			caseListConfig,
 			values,
 			session,
 			environment,
 		);
-		if (!rejected) continue;
-		for (const name of rejection.inputNames ?? []) {
+		if (rejected === false) continue;
+		const messages = new Map<string, string>();
+		for (const name of rejection.inputNames) {
 			const validation = validations.get(name);
 			if (validation !== undefined) {
 				const input = caseListConfig.searchInputs.find(
@@ -135,11 +167,11 @@ export function searchInputRuntimeQuoteErrors(
 						input.validation.keepMessage === true)
 						? searchInputValidationMessage(input)
 						: undefined;
-				errors.set(name, wording ?? nativeMessage ?? validation.message);
+				messages.set(name, wording ?? nativeMessage ?? validation.message);
 			}
 		}
+		yield { rejected, messages };
 	}
-	return errors;
 }
 
 /**
@@ -164,13 +196,13 @@ export function searchInputRuntimeGlobalError(
 		if (skipSessionBackedRejection(rejection, options)) continue;
 		if ((rejection.inputNames?.length ?? 0) > 0) continue;
 		if (
-			!runtimeRejectionApplies(
+			runtimeRejectionDecision(
 				rejection,
 				caseListConfig,
 				values,
 				session,
 				environment,
-			)
+			) !== true
 		)
 			continue;
 		return searchRuntimeGlobalValidationMessage(kind).message;
@@ -200,13 +232,13 @@ export function searchFindsNothing(
 		(rejection) =>
 			isSilentRuntimeCsqlRejection(rejection.kind) &&
 			!skipSessionBackedRejection(rejection, options) &&
-			runtimeRejectionApplies(
+			runtimeRejectionDecision(
 				rejection,
 				caseListConfig,
 				values,
 				session,
 				environment,
-			),
+			) === true,
 	);
 }
 
@@ -253,14 +285,17 @@ function composedSearch(
  * (the server holds no device snapshot) is not judged here: the browser,
  * which holds it, judges it with the search's runtime values
  * (`searchCsqlRuntime.ts`), and a row it finds rejected finds nothing.
+ * If evaluation reaches a worker-only pattern, return the whole check
+ * with these same bindings for the Search screen. Global and silent
+ * rejections reach the server through the evaluated query wrapper.
  */
-function runtimeRejectionApplies(
+function runtimeRejectionDecision(
 	rejection: RuntimeRejection,
 	caseListConfig: CaseListConfig,
 	values: SearchInputValues,
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
-): boolean {
+): boolean | SearchScreenXPath {
 	const printed = serializeWire(rejection.condition, { target: "suite" });
 	const held = (id: string) =>
 		id === "search-input:results" ||
@@ -329,17 +364,32 @@ function runtimeRejectionApplies(
 				locationsXPathInstance(locations, environment.doc),
 			);
 	}
-	return toBoolean(
-		evaluate(printed.text, {
-			contextPath: "",
-			position: 1,
-			getValue: () => undefined,
-			resolveXPathInstance: (id) => instances.get(id),
-			invokeGeneratedFunction: invokeGeneratedJavaRosaFunction,
-			dayNumberEpoch: dayNumberEpochOf(session),
-		}),
-	);
+	try {
+		return toBoolean(
+			evaluate(printed.text, {
+				contextPath: "",
+				position: 1,
+				getValue: () => undefined,
+				resolveXPathInstance: (id) => instances.get(id),
+				invokeGeneratedFunction(name, args) {
+					const result = invokeGeneratedJavaRosaFunction(name, args);
+					if (
+						result.kind === "unsupported" &&
+						(name === "regex" || name === "replace")
+					)
+						throw new WorkerPatternRequired();
+					return result;
+				},
+				dayNumberEpoch: dayNumberEpochOf(session),
+			}),
+		);
+	} catch (error) {
+		if (!(error instanceof WorkerPatternRequired)) throw error;
+		return { source: printed.text, instances };
+	}
 }
+
+class WorkerPatternRequired extends Error {}
 
 function lookupInstanceIds(
 	environment: PreviewSearchEnvironment,
@@ -440,7 +490,7 @@ export function searchInputSubmissionErrors(
 
 /**
  * The same gate for the running Search screen, which can reach the XPath
- * worker: a pattern-bearing required condition or check is judged there
+ * worker: a pattern-bearing required condition, check or guard is judged there
  * instead of being left unjudged. Every other constraint is decided exactly
  * as in `searchInputSubmissionErrors`, so the two gates differ only in what
  * a Pattern engine adds.
@@ -455,16 +505,21 @@ export async function searchInputSubmissionErrorsOnDevice(
 	options: RuntimeValidationOptions &
 		Pick<SearchInputConstraintDeviceOptions, "evaluateOnDevice">,
 ): Promise<ReadonlyMap<string, string>> {
-	const errors = new Map(
-		searchInputRuntimeQuoteErrors(
-			caseListConfig,
-			caseType,
-			values,
-			session,
-			environment,
-			options,
-		),
-	);
+	const errors = new Map<string, string>();
+	for (const check of runtimeQuoteChecks(
+		caseListConfig,
+		caseType,
+		values,
+		session,
+		environment,
+		options,
+	)) {
+		if (
+			check.rejected === true ||
+			(await options.evaluateOnDevice(check.rejected))
+		)
+			for (const [name, message] of check.messages) errors.set(name, message);
+	}
 	for (const [name, message] of dateRangeInputErrors(
 		caseListConfig.searchInputs,
 		values,

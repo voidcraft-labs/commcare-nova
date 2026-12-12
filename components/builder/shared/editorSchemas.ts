@@ -641,7 +641,8 @@ export const predicateCardSchemas: {
 		 * pattern match still renders and re-emits wherever it sits;
 		 * `applicable` governs the add/replace menus, never round-tripping. */
 		applicable: (ctx) =>
-			patternMatchingInScope(ctx) && hasComparableSubject(ctx),
+			patternMatchingInScope(ctx) &&
+			(!tableRowInScope(ctx) || hasComparableSubject(ctx)),
 	},
 
 	// ── Sentinels ────────────────────────────────────────────────────

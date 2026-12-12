@@ -21,4 +21,4 @@ export function patternMatchingInScope(ctx: PredicateEditContext): boolean {
  *  menu's disabled state and the add-condition menu so both surfaces say
  *  the same thing. */
 export const PATTERN_MATCH_UNAVAILABLE_REASON =
-	"Only available in a Search field's required condition or check, which run in the browser app";
+	"Available in a Search field's required condition or check, or in a rule the device evaluates before Search";

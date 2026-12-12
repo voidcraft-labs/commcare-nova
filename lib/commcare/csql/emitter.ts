@@ -388,7 +388,7 @@ function query(
 			);
 		case "matches-pattern":
 			throw new Error(
-				"csqlEmitter: 'matches-pattern' has no server-side search form; the type checker admits it only in a Search field's required condition or check.",
+				"csqlEmitter: 'matches-pattern' must run on the device before the server reads the query.",
 			);
 		case "match":
 			return textMatch(expression, path, emission);

@@ -405,14 +405,13 @@ export function compilePredicate(
 		case "matches-pattern":
 			// The pattern is Java `Pattern` syntax and PostgreSQL's dialect is
 			// not; Nova has one Pattern engine and it is not in the case store.
-			// The type checker admits the leaf only on the device's Search
-			// screen, so no compiled slot can carry it.
+			// A Search must fold its device choices before reaching the store.
 			throw new Error(
 				compilerBugMessage({
 					where: "compilePredicate",
 					invariant: "a `matches-pattern` condition reached a server query",
 					detail:
-						"The checker admits `matches-pattern` only in a Search field's required condition or check, which the device evaluates; no profile with a Postgres target carries it.",
+						"The device must evaluate every pattern before the case store reads the Search condition.",
 				}),
 			);
 		default: {

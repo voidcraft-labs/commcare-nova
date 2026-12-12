@@ -585,6 +585,44 @@ describe("a piece only the XPath worker runs", () => {
 		).toEqual(eq(prop("member", "home_village"), term(literal("South"))));
 	});
 
+	it("folds a pattern from an answer before the store sees the Search condition", async () => {
+		const { doc, moduleUuid } = withRule(
+			ifExpr(
+				matchesPattern(sessionContext("username"), term(ref("mode"))),
+				eq(prop("member", "case_name"), term(literal("Ada"))),
+				eq(prop("member", "home_village"), term(literal("South"))),
+			),
+			["mode"],
+		);
+		const caseListConfig = doc.modules[moduleUuid]?.caseListConfig;
+		if (caseListConfig === undefined) throw new Error("No case list.");
+		const read = (wire: SearchCsqlRuntimeWire | undefined) =>
+			searchCsqlForRead({
+				keyed: false,
+				doc,
+				moduleUuid,
+				caseListConfig,
+				wire,
+			});
+		expect(read(undefined).unfoldedDeviceRead).toBe(true);
+		expect(read({ segments: {}, choices: {} }).unfoldedDeviceRead).toBe(true);
+		const wire = await evaluateSearchCsqlRuntime(
+			{
+				doc,
+				moduleUuid,
+				caseListConfig,
+				answers: new Map([["mode", "da"]]),
+				session: { ...SESSION, context: { username: "Ada" } },
+				caseDatabase: device,
+			},
+			worker,
+		);
+		expect(read(wire)).toMatchObject({
+			unfoldedDeviceRead: false,
+			query: eq(prop("member", "case_name"), term(literal("Ada"))),
+		});
+	});
+
 	it("sends no further piece to the worker once superseded, and never a cancel", async () => {
 		const { doc, moduleUuid } = patterned();
 		const caseListConfig = doc.modules[moduleUuid]?.caseListConfig;

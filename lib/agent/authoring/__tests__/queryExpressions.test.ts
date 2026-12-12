@@ -524,11 +524,28 @@ it.each([
 	"contains(substring-before('North-Clinic', '-'), 'or')",
 	"text-starts-with(lower-case('NORTH'), 'no')",
 	"boolean(string-length('North'))",
+	"if(matches-pattern(session('username'), '^a'), #case/village = 'north', #case/village = 'south')",
+	"matches-pattern(session('username'), concat('^', #search/prefix))",
 ])("round-trips the worker's Search condition %s", (source) => {
 	const condition = parseQueryPredicate(source, scope);
 	expect(parseQueryPredicate(printer.predicate(condition), scope)).toEqual(
 		condition,
 	);
+});
+
+it("keeps a written pattern with both quotes distinct from a calculation", () => {
+	for (const pattern of [
+		`^['"]`,
+		parseQueryValue("concat('^a')", scope),
+		parseQueryValue("#search/pattern", scope),
+	]) {
+		const rule: Expression = {
+			kind: "matches-pattern",
+			left: parseQueryValue("session('username')", scope),
+			pattern,
+		};
+		expect(parseQueryPredicate(printer.predicate(rule), scope)).toEqual(rule);
+	}
 });
 
 it("round-trips positional counts on the worker's session context", () => {

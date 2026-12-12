@@ -32,9 +32,11 @@ import {
 	ifExpr,
 	input,
 	literal,
+	matchesPattern,
 	neq,
 	or,
 	prop,
+	sessionContext,
 	term,
 	whenInput,
 } from "@/lib/domain/expression/builders";
@@ -197,6 +199,28 @@ describe("a search filter row's CSQL", () => {
 			ok: false,
 			claim: { entryId: vector.reads.entry },
 		});
+	});
+
+	it("keeps a choice of clauses made on the device by a worker or answer pattern", () => {
+		const username = "instance('commcaresession')/session/context/username";
+		for (const [slot, subject, left] of [
+			[filter, username, sessionContext("username")],
+			[condition, ANSWER, input(REGION)],
+		] as const) {
+			const source = `if(regex(${subject}, '^a'), "village = 'north'", "village = 'south'")`;
+			const predicate = ifExpr(
+				matchesPattern(left, "^a"),
+				eq(village, literal("north")),
+				eq(village, literal("south")),
+			);
+			expect(readSearchFilterRow(source, slot, env)).toMatchObject({
+				ok: true,
+				predicate,
+			});
+			expect(
+				readSearchFilterRow(novaRow(predicate, slot), slot, env),
+			).toMatchObject({ ok: true, predicate });
+		}
 	});
 
 	it("holds HQ's documented quoted answer at the guards level, in either quote mark", () => {

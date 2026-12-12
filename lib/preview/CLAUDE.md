@@ -324,6 +324,12 @@ constraints through the `evaluateOnDevice` callback `CaseListScreen` supplies.
 Both judge `required.when` and `validation.rule` with the sibling answers
 bound, blank for the unanswered, exactly as Core does.
 
+When a pattern chooses a Search clause, the prompt guard that protects its
+inputs also needs the XPath worker. `engine/searchInputValidation.ts` defers
+that guard to the device evaluator. `searchCsqlRuntime.ts` requires the
+device result before asking the store to filter cases. A server App Test
+without that result stops before SQL.
+
 The device-casedb readiness gate is committed in a layout effect. Descendant
 form activation runs in passive effects, so the gate still arrives first, but
 an interrupted or discarded render can never mutate the long-lived controller

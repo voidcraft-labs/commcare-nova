@@ -59041,6 +59041,52 @@
 	{
 		"id": "hq-search/filter-chosen-by-a-pattern-on-the-worker-name",
 		"base": "hq-search",
+		"entry": "case-search/clause-chosen-at-runtime-by-a-condition-over-session-worker",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/1/search_config/default_properties/-",
+			"value": {
+				"property": "_xpath_query",
+				"doc_type": "DefaultCaseSearchProperty",
+				"defaultValue": "if(regex(instance('commcaresession')/session/context/username, '^a'), \"village = 'north'\", \"village = 'south'\")"
+			}
+		},
+		"holds": [
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/cond/kind",
+				"value": "matches-pattern"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/cond/left/term/field",
+				"value": "username"
+			},
+			{
+				"key": [
+					"module",
+					{
+						"$menu": 1
+					}
+				],
+				"pointer": "/caseListConfig/searchCondition/clauses/2/cond/pattern",
+				"value": "^a"
+			}
+		]
+	},
+	{
+		"id": "hq-search/filter-chosen-by-an-empty-pattern",
+		"base": "hq-search",
 		"entry": "case-search/xpath-query-condition-nova-s-checker-refuses",
 		"standing": "not-yet",
 		"place": {
@@ -59054,7 +59100,7 @@
 			"value": {
 				"property": "_xpath_query",
 				"doc_type": "DefaultCaseSearchProperty",
-				"defaultValue": "if(regex(instance('commcaresession')/session/context/username, '^a'), \"village = 'north'\", \"village = 'south'\")"
+				"defaultValue": "if(regex(instance('commcaresession')/session/context/username, ''), \"village = 'north'\", \"village = 'south'\")"
 			}
 		}
 	},

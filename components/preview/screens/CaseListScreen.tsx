@@ -157,6 +157,7 @@ import {
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { searchConditionOf } from "@/lib/domain/searchConditions";
 import {
 	searchResultDetailColumns,
 	showsSearchResultOnDetail,
@@ -3196,7 +3197,9 @@ export function CaseListScreen({
 		(source: string) => localizedSearchValidationMessages.get(source) ?? source,
 		[localizedSearchValidationMessages],
 	);
-	const effectiveSearchFilter = effectiveFilterForEmission(config?.filter);
+	const effectiveSearchFilter = effectiveFilterForEmission(
+		searchConditionOf(config),
+	);
 	const zeroInputSearchActionIsRelevant =
 		!hasSearchInputs && searchActionIsRelevant && searchRun.pending !== true;
 	/* Skip to results runs its default search as the menu opens: the step
@@ -4581,6 +4584,7 @@ export function CaseListScreen({
 							searchInputs={config?.searchInputs ?? []}
 							searchInputGroups={config?.searchInputGroups}
 							filter={config?.filter}
+							searchCondition={config?.searchCondition}
 							caseType={caseType}
 							session={searchSession}
 							evaluateOnDevice={evaluateSearchScreenXPath}
