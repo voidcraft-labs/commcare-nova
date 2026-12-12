@@ -26,8 +26,7 @@ jobs:
       - uses: ./.github/actions/pull-test-image
       - name: Focused checks
         run: |
-          npm test -- --maxWorkers=2 lib/commcare/reader/caseList/__tests__/volatileFilter.retained.test.ts lib/doc/__tests__/caseListSleep.test.ts lib/preview/engine/__tests__/searchResultsSnapshot.postgres.test.ts
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/caseDataBinding.postgres.test.ts lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'draws once per lookup row|shuffled Search|running a sort dropped'
+          npm test -- --maxWorkers=2 components/preview/shared/__tests__/listFilter.test.ts components/preview/shared/__tests__/listFilterOffTheList.test.ts lib/preview/__tests__/listFilterMatch.test.ts lib/preview/engine/__tests__/caseListFilterFields.test.ts lib/preview/__tests__/platform.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - uses: actions/cache/restore@v6
@@ -48,14 +47,16 @@ jobs:
 
 
       - name: Compare new reader regressions with the previous implementation
+        if: ${{ !cancelled() }}
         run: |
           base=a27a0e08329402be63995be21b57fc3b0ce89696
           git fetch --no-tags --depth=1 origin "$base"
-          git restore -s "$base" -- lib ':!**/__tests__/**'
+          git restore -s "$base" -- lib components/preview ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseList/__tests__/volatileFilter.retained.test.ts lib/doc/__tests__/caseListSleep.test.ts lib/preview/engine/__tests__/searchResultsSnapshot.postgres.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseList/__tests__/volatileFilter.retained.test.ts lib/doc/__tests__/caseListSleep.test.ts lib/preview/engine/__tests__/searchResultsSnapshot.postgres.test.ts components/preview/shared/__tests__/listFilter.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
           grep -Eq " FAIL .*volatileFilter.retained.test.ts" "$RUNNER_TEMP/controls"
+
 
 
