@@ -427,6 +427,7 @@ export function fixtureChoiceFilter(
 		...(owner.kind === "field"
 			? { position: 0 }
 			: {
+					position: undefined,
 					checkPosition: () => {
 						throw new XPathInvalidPathError(null);
 					},

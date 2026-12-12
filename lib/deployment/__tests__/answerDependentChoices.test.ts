@@ -1634,6 +1634,49 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		}
 	});
 
+	it.each(["i", "x"])(
+		"checks relative reads at the question before an empty indexed result (%s)",
+		async (letter) => {
+			const { doc, table, source, query, code, district } = localizedFilter([
+				"X",
+				"Y",
+				"Z",
+			]);
+			code.index = "indexed";
+			const key = tableColumn(table.id, code.id);
+			query.where = [
+				eq(key, literal("missing")),
+				{
+					kind: "call",
+					fn: "is-selected",
+					args: [
+						{
+							kind: "call",
+							fn: "substring-before",
+							args: [
+								{
+									kind: "call",
+									fn: "upper-case",
+									args: [term(literal(letter))],
+								},
+								term(tableColumn(table.id, district.id)),
+							],
+						},
+						term(key),
+					],
+				},
+			];
+			expect(await verdicts(doc, table, source)).toMatchObject(
+				letter === "i"
+					? unverified
+					: {
+							ordinary: [["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined]],
+							streamed: ["invalid-filter-path"],
+						},
+			);
+		},
+	);
+
 	it.each(["search", "repeat"])(
 		"keeps fixture-only positions without a form answer in a %s",
 		async (owner) => {
@@ -1654,36 +1697,38 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				rowValue: term(tableColumn(table.id, code.id)),
 				rowLabel: term(tableColumn(table.id, district.id)),
 			};
+			const searchDoc = () =>
+				buildDoc({
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [{ name: "status", label: proseText("Status") }],
+						},
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseListMenuItem: {},
+							caseListConfig: {
+								...caseListConfig([{ field: "case_name", header: "Name" }]),
+								searchInputs: [
+									simpleSearchInputDef(
+										testUuid("search-village"),
+										"status",
+										"Status",
+										"select",
+										"status",
+										{ options: { ...options, tableId: table.id } },
+									),
+								],
+							},
+						},
+					],
+				});
 			const doc =
 				owner === "search"
-					? buildDoc({
-							caseTypes: [
-								{
-									name: "patient",
-									properties: [{ name: "status", label: proseText("Status") }],
-								},
-							],
-							modules: [
-								{
-									name: "Patients",
-									caseType: "patient",
-									caseListMenuItem: {},
-									caseListConfig: {
-										...caseListConfig([{ field: "case_name", header: "Name" }]),
-										searchInputs: [
-											simpleSearchInputDef(
-												testUuid("search-village"),
-												"status",
-												"Status",
-												"select",
-												"status",
-												{ options: { ...options, tableId: table.id } },
-											),
-										],
-									},
-								},
-							],
-						})
+					? searchDoc()
 					: buildDoc({
 							modules: [
 								{
@@ -1719,6 +1764,39 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 					columnId: code.id,
 					offendingRowPositions: "2",
 				});
+			if (owner === "search" && options.rows.kind === "table-rows") {
+				code.index = "indexed";
+				const key = tableColumn(table.id, code.id);
+				options.rows.where = [
+					eq(key, literal("missing")),
+					{
+						kind: "call",
+						fn: "is-selected",
+						args: [
+							{
+								kind: "call",
+								fn: "substring-before",
+								args: [
+									{
+										kind: "call",
+										fn: "upper-case",
+										args: [term(literal("i"))],
+									},
+									{
+										kind: "call",
+										fn: "string",
+										args: [{ kind: "call", fn: "position", args: [] }],
+									},
+								],
+							},
+							term(key),
+						],
+					},
+				];
+				expect(await verdicts(searchDoc(), table, source)).toMatchObject(
+					unverified,
+				);
+			}
 		},
 	);
 
@@ -2441,6 +2519,36 @@ describe("a filter over the combinations of earlier answers", () => {
 		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(
 			duplicateValue,
 		);
+	});
+
+	it("keeps a single logical operand as a standalone predicate after an index", async () => {
+		const { doc, table, rows } = cascade(2, ["s1", "s1"]);
+		const question = Object.values(doc.fields).find(
+			(field) => field.id === "facility",
+		);
+		if (question?.kind !== "single_select")
+			throw new Error("Missing the facility question.");
+		const [value, label] = table.columns;
+		value.index = "indexed";
+		const key = tableColumn(table.id, value.id);
+		const state = formField(testUuid("cascade-state"));
+		for (const single of [term(state), term(literal(2))]) {
+			question.optionsSource = {
+				kind: "query",
+				rows: {
+					kind: "table-rows",
+					tableId: table.id,
+					where: [
+						eq(key, state),
+						{ kind: "or", clauses: [{ kind: "and", clauses: [single] }] },
+						eq(formField(testUuid("cascade-area")), literal("a1")),
+					],
+				},
+				rowLabel: term(tableColumn(table.id, label.id)),
+				rowValue: term(key),
+			};
+			expect(await verdicts({ ...doc }, table, rows)).toMatchObject(clean);
+		}
 	});
 
 	it("retains boolean coercion when a question is the only conjunct in an independent group", async () => {

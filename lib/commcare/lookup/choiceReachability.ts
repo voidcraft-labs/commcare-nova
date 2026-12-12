@@ -219,7 +219,8 @@ const TEXT_TRANSFORMS = new Set([
  * Only scalar comparisons with total conversions are safe to skip. */
 function totalAnswerFilter(
 	expression: Expression,
-	table: LookupTableDefinition,
+	/** Index operands run at the question, before there is a row or rank. */
+	table?: LookupTableDefinition,
 ) {
 	let total = true;
 	walkExpression(expression, {
@@ -246,7 +247,7 @@ function totalAnswerFilter(
 						TEXT_TRANSFORMS.has(node.fn) ||
 						node.fn === "number" ||
 						node.fn === "int" ||
-						(node.fn === "position" && !node.args.length)
+						(table && node.fn === "position" && !node.args.length)
 					)
 						return;
 			}
@@ -256,6 +257,7 @@ function totalAnswerFilter(
 			if (term.kind === "literal" || term.kind === "choice") return;
 			if (term.kind === "field" && !term.filters && !term.role) return;
 			if (
+				table &&
 				term.kind === "table-column" &&
 				term.tableId === table.id &&
 				typeof term.columnId === "string"
@@ -363,6 +365,12 @@ export function projectedPopulation(
 	};
 }
 
+function emittedPredicates(carrier: LookupOptionsSourceCarrier) {
+	return carrier.source.filter
+		? [emittedChoicePredicate(simplifyForEmission(carrier.source.filter))]
+		: carrier.predicates.map(emittedChoicePredicate);
+}
+
 export function choicePopulation(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
@@ -370,9 +378,7 @@ export function choicePopulation(
 	mode: "normal" | "uncertain" = "normal",
 ): ChoicePopulation {
 	const { source } = carrier;
-	const predicates = carrier.source.filter
-		? [simplifyForEmission(carrier.source.filter)]
-		: carrier.predicates;
+	const predicates = emittedPredicates(carrier);
 	// The question itself may be behind a cascade even when the filter
 	// needs no answers. In that case only its ability to show matters.
 	const whenShown = (
@@ -997,9 +1003,7 @@ export function choiceTraversalColumns(
 	const covering =
 		possibleCoveringField ??
 		coveringFixtureColumn(indexed.map((c) => c.wireName));
-	const predicates = carrier.source.filter
-		? [simplifyForEmission(carrier.source.filter)]
-		: carrier.predicates;
+	const predicates = emittedPredicates(carrier);
 	let batched = false;
 	let negative: string | null | undefined;
 	for (const p of predicates) {
@@ -1438,9 +1442,7 @@ export function prepareProjectedChoices(
 					answers.positionRetries,
 				)
 			: undefined;
-	const predicates = carrier.source.filter
-		? [simplifyForEmission(carrier.source.filter)]
-		: carrier.predicates;
+	const predicates = emittedPredicates(carrier);
 	const ordered = predicatesReadFixtureOrder(predicates);
 	// A literal ordinal can admit only one row, even when the rank
 	// depends on which candidates survived an earlier device conversion.
@@ -1522,12 +1524,8 @@ export function prepareProjectedChoices(
 				: probe.kind === "call" && probe.fn === "is-selected"
 					? probe.args[0]
 					: undefined;
-		if (
-			selection?.kind === "call" &&
-			TEXT_TRANSFORMS.has(selection.fn) &&
-			totalAnswerFilter(selection, table)
-		)
-			return false;
+		if (selection?.kind === "call" && TEXT_TRANSFORMS.has(selection.fn))
+			return !totalAnswerFilter(selection);
 		return unsafe(step);
 	}
 	function unsafe(step: number, clause?: number, length?: number) {
@@ -1771,9 +1769,7 @@ export function fixtureMembershipTest(
 	const groups = sequences
 		? undefined
 		: independentAnswerGroups(
-				carrier.source.filter
-					? [simplifyForEmission(carrier.source.filter)]
-					: carrier.predicates,
+				emittedPredicates(carrier),
 				table,
 				answers.map(({ uuid }) => uuid),
 				gates.map((gate) => [...gate.reads, ...gate.targets]),
@@ -2053,7 +2049,8 @@ export function choiceMemberships(
 export function predicatesReadFixtureOrder(
 	predicates: readonly Expression[],
 ): boolean {
-	return predicates.some((p) => {
+	return predicates.some((predicate) => {
+		const p = emittedChoicePredicate(predicate);
 		let explicit = false;
 		walkExpression(p, {
 			visitExpression(e) {
