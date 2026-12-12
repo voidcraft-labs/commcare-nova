@@ -596,7 +596,12 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 							type: "survey",
 							fields: [
 								...questions,
-								f({ uuid: comment, kind: "text", id: "comment" }),
+								f({
+									uuid: comment,
+									kind: "text",
+									id: "comment",
+									label: proseText("Comment"),
+								}),
 							],
 						},
 					],
@@ -617,8 +622,8 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 
 	it("keeps a reviewed comparison after removing a question used by a different clause", async () => {
 		const q = id("earlier-question");
-		const { doc, condition } = conditionalComment(
-			f({ uuid: q, kind: "text", id: "q" }),
+		const { doc, comment, condition } = conditionalComment(
+			f({ uuid: q, kind: "text", id: "q", label: proseText("Earlier") }),
 		);
 		const test = gt(momentNow(), literal("2020-01-01T00:00:00.000Z"));
 		const other = eq(formField(q), literal("yes"));
@@ -626,19 +631,69 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 			condition(and({ ...test, heldCoreComparison: true }, other)),
 		]);
 		const input = await readBackInput(source, servedExport(source));
+		// The stored baseline has no question summary. Acceptance also
+		// checks the live application resource against the source XML.
+		const questions = [
+			{ path: "/data/q", label: "Earlier", relevant: null },
+			{
+				path: "/data/comment",
+				label: "Comment",
+				relevant: "now() > '2020-01-01T00:00:00.000Z' and /data/q = 'yes'",
+			},
+		].map(({ path, label, relevant }) => ({
+			path,
+			tag: "input",
+			type: "Text",
+			repeat: null,
+			group: null,
+			isGroup: false,
+			required: false,
+			relevant,
+			constraint: null,
+			calculate: null,
+			setvalue: null,
+			labelTranslations: { en: label },
+			options: null,
+		}));
+		const live = {
+			...input,
+			modules: input.modules.map((menu) =>
+				menu.kind !== "aligned"
+					? menu
+					: {
+							...menu,
+							forms: menu.forms.map((form) => ({ ...form, questions })),
+						},
+			),
+			resolver: matchingResolver(
+				source.appId,
+				externalIdentityMap(source, DERIVED_WIRE_IDENTITY),
+			),
+		};
 		const base = readHqApp(input);
 		if (base.kind !== "read") throw new Error(JSON.stringify(base.findings));
 		const read = {
 			base,
-			now: base,
-			inputs: { base: input, now: input },
+			now: readHqApp(live),
+			inputs: { base: input, now: live },
 			baseMediaClaims: [],
 			caseKeyAliases: [],
 		};
-		const prior = committed(doc, [condition(and(test, other))]);
 		const acceptance = accepted(read);
-		const check = (kept: Expression) =>
-			planHqChanges({
+		if (!acceptance.ok) throw new Error(JSON.stringify(acceptance.differences));
+		const adopted = acceptance.declarations.find((one) => one.preselected);
+		if (!adopted) throw new Error("Missing accepted declaration.");
+		// An earlier adoption held the same condition without the marker.
+		const prior = produce(adopted.doc, (draft) => {
+			const field = draft.fields[comment];
+			const value = field.kind === "text" ? field.relevant : undefined;
+			const first = value?.kind === "and" ? value.clauses[0] : undefined;
+			if (first?.kind !== "gt" || !first.heldCoreComparison)
+				throw new Error(JSON.stringify(value));
+			delete first.heldCoreComparison;
+		});
+		const check = (kept: Expression) => {
+			const plan = planHqChanges({
 				hasInstantComparisonWarning: true,
 				baseMediaFiles: [],
 				reference: reference(prior),
@@ -649,6 +704,9 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 				readings: read,
 				accepted: acceptance,
 			});
+			if (plan.kind !== "nothing") throw new Error(JSON.stringify(plan));
+			return plan;
+		};
 		expect(check(test)).toMatchObject({
 			kind: "nothing",
 			stillLowersCoreComparison: true,
@@ -711,6 +769,92 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 			expect(stillPending({ ...test, kind: "lt" })).toBe(false);
 		},
 	);
+
+	it("distinguishes equal relative comparisons on two questions in a repeat", () => {
+		const start = id("visit-start");
+		const end = id("visit-end");
+		const { doc, condition } = conditionalComment(
+			f({
+				kind: "repeat",
+				id: "r",
+				repeat_mode: "user_controlled",
+				children: [
+					f({ uuid: start, kind: "datetime", id: "started" }),
+					f({ uuid: end, kind: "datetime", id: "ended" }),
+				],
+			}),
+		);
+		const filtered = (uuid: Uuid, bare = false) => {
+			const step = formField(uuid);
+			const test = gt(
+				{ ...step, spelling: "relative" },
+				literal("2020-01-01T00:00:00.000Z"),
+			);
+			const where: [Expression] = [
+				bare ? { ...test, heldCoreComparison: true } : test,
+			];
+			const rows = term({ ...step, filters: [{ step, where }] });
+			return gt(count(rows), literal(0));
+		};
+		const first = filtered(start);
+		const last = filtered(end);
+		const mixed = and(filtered(start, true), last);
+		const source = committed(doc, [condition(mixed)]);
+		const prior = committed(doc, [condition(and(first, last))]);
+		const pending = (keep: Expression) => {
+			const local = committed(prior, [
+				condition(keep),
+				{
+					kind: "updateField",
+					uuid: start,
+					targetKind: "datetime",
+					patch: { id: "arrived" },
+				},
+			]);
+			return stillLowersCoreComparison(source, prior, source, local);
+		};
+		// HQ already compared the end as an instant. Only the start changes.
+		expect(pending(first)).toBe(true);
+		expect(pending(last)).toBe(false);
+		expect(pending(and(last, first))).toBe(true);
+	});
+
+	it("keeps a split case predicate bound to the case type it tests", () => {
+		const doc = visits({ households: true });
+		const condition = (relevant: Expression): Mutation => ({
+			kind: "updateField",
+			uuid: id(NOTE),
+			targetKind: "text",
+			patch: { relevant },
+		});
+		const test = gt(momentNow(), literal("2020-01-01T00:00:00.000Z"));
+		const other = eq(formField(id(HOME)), literal("north"));
+		const rows = (caseType: string, predicate: Expression) => {
+			const type = eq(
+				{ kind: "case-row-type" },
+				{ kind: "case-type", caseType },
+			);
+			return gt(
+				count({ kind: "cases", source: "casedb", where: [type, predicate] }),
+				literal(0),
+			);
+		};
+		const household = rows("household", test);
+		const both = (first: Expression) =>
+			condition(and(rows("patient", and(first, other)), household));
+		const held = { ...test, heldCoreComparison: true as const };
+		const source = committed(doc, [both(held)]);
+		const prior = committed(doc, [both(test)]);
+		const pending = (caseType: string) => {
+			const local = committed(prior, [
+				condition(rows(caseType, test)),
+				{ kind: "removeField", uuid: id(HOME) },
+			]);
+			return stillLowersCoreComparison(source, prior, source, local);
+		};
+		expect(pending("patient")).toBe(true);
+		expect(pending("household")).toBe(false);
+	});
 
 	it("tracks a renamed question without transferring a deleted question's warning to it", () => {
 		const start = id("visit-start");

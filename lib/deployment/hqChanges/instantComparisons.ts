@@ -103,6 +103,7 @@ function predicateScope(
 	parent: ExpressionNode,
 	role: ExpressionChildRole,
 	outer: InScope,
+	queries: WeakMap<Expression, Expression>,
 ): InScope {
 	if (role.kind === "form-step-filter" && "filters" in parent)
 		return (test) =>
@@ -114,6 +115,11 @@ function predicateScope(
 	if (role.slot !== "where") return outer;
 	switch (parent.kind) {
 		case "cases":
+			return (test) => {
+				const query = { ...parent, where: [test] };
+				queries.set(query, parent);
+				return outer(query);
+			};
 		case "table-rows":
 		case "worker-groups":
 		case "locations":
@@ -144,8 +150,9 @@ export function sharesLoweredTest(
 	taken: Edition,
 	naming: LookupWireNaming,
 ): boolean {
+	const queries = new WeakMap<Expression, Expression>();
 	const print = (doc: BlueprintDoc, value: Expression) =>
-		printSlotWithComparisons(doc, ref, value, naming);
+		printSlotWithComparisons(doc, ref, value, naming, queries);
 	if (!prior.actual || !taken.actual) return false;
 	const same = prior.doc === taken.doc;
 	const previous = print(prior.doc, prior.actual);
@@ -186,7 +193,7 @@ export function sharesLoweredTest(
 		for (const [index, child] of expressionChildren(value).entries()) {
 			const old = children[index];
 			if (child.kind === "relation" || old.kind === "relation") continue;
-			const scope = predicateScope(value, child.role, inScope);
+			const scope = predicateScope(value, child.role, inScope, queries);
 			collect(child.value, old.value, scope);
 		}
 		return false;

@@ -982,9 +982,12 @@ change. New readings keep the incoming operator. When taking later changes,
 check the original and current HQ comparisons against the adopted and
 outgoing expressions at the same slot before carrying the historical
 notice. If a deleted question prevents printing the old condition, compare
-the remaining clauses under each document's own names. Keep each filter
-on the path or row it tests. The review traces validation counts inline
-so it sees the comparisons a generated calculation will run. Count repeated
+the remaining clauses under each document's own names. Match relative
+comparisons by the question or row they read. Two filters can both read
+`.` on different questions in a repeat. A case predicate that has to be
+printed alone still uses the original query to identify its row type.
+The review traces validation counts inline so it sees the comparisons a
+generated calculation will run. Count repeated
 comparisons across the whole slot so a test already in HQ cannot take
 over another's warning. A passive refresh preserves the card. A content
 push clears it.
