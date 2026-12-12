@@ -3,7 +3,7 @@ import type { ReadDraft } from "@/lib/commcare/reader";
 import { withCandidate } from "@/lib/commcare/reader/candidate";
 import {
 	printSlotUnder,
-	printSlotWithInstantTests,
+	printSlotWithComparisons,
 } from "@/lib/commcare/reader/expressions/readExpression";
 import {
 	externalKeyText,
@@ -57,7 +57,7 @@ export function loweredTests(
 	const matches = new Set<number | "whole">();
 	if (!actual) return matches;
 	const print = (value: Expression) =>
-		printSlotWithInstantTests(doc, ref, value, naming);
+		printSlotWithComparisons(doc, ref, value, naming);
 	const sent = print(actual);
 	if (!sent) return matches;
 	const source = print(expression);
@@ -65,12 +65,14 @@ export function loweredTests(
 	const projected = print(earlier);
 	if (!projected || projected.text === source.text) return matches;
 
-	// Reserve the occurrences already lowered in HQ. A single remaining
-	// duplicate after a sibling edit is no evidence of a change.
-	const existing = remainingTests(source.tests);
+	// A pair of literal instants can be stored as two microsecond counts.
+	// Reserve ordinary tests already present in HQ, then compare the
+	// remaining occurrences against only the projected instant tests.
+	const survives = remainingTests([...sent.instants, ...sent.other]);
+	for (const test of source.other) survives(test);
+	const existing = remainingTests(source.instants);
 	const exact = sent.text === projected.text;
-	const survives = remainingTests(sent.tests);
-	for (const [index, test] of projected.tests.entries()) {
+	for (const [index, test] of projected.instants.entries()) {
 		const present = exact || survives(test);
 		if (!existing(test) && present) matches.add(index);
 	}

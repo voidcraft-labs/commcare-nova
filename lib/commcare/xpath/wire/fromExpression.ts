@@ -1105,7 +1105,7 @@ function compareSides(
 		}
 	};
 	const result = w.cmp(comparison[kind], wire(left), wire(right));
-	if (plan === "lowered") ctx.rewrites?.instantComparison?.(result);
+	ctx.rewrites?.observeComparison?.(result, plan === "lowered");
 	return result;
 }
 /** A `datetime-coerce` printed as a value (`instant.ts::datetimeCoerceValue`),
@@ -1743,8 +1743,15 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		case "lte":
 		case "gt":
 		case "gte": {
-			if (expr.heldCoreComparison || coreNumericOrdering(expr, ctx.types))
-				return w.cmp(comparison[expr.kind], val(expr.left), val(expr.right));
+			if (expr.heldCoreComparison || coreNumericOrdering(expr, ctx.types)) {
+				const result = w.cmp(
+					comparison[expr.kind],
+					val(expr.left),
+					val(expr.right),
+				);
+				ctx.rewrites?.observeComparison?.(result, false);
+				return result;
+			}
 			const { left, right } = comparisonOperands(expr, ctx.types, {
 				memo: instantMemo(ctx),
 			});

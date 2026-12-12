@@ -1233,27 +1233,34 @@ export function printSlotUnder(
 	}
 }
 
-/** The same slot print, with each instant test captured after resolving its
+/** The same slot print, with each comparison captured after resolving its
  * operands in context. A range, membership and switch each emit their tests
  * there too. Only an earlier adoption's review needs this extra work. */
-export function printSlotWithInstantTests(
+export function printSlotWithComparisons(
 	doc: BlueprintDoc,
 	ref: SlotContextRef,
 	expression: Expression,
 	naming: LookupWireNaming,
-): { readonly text: string; readonly tests: readonly string[] } | undefined {
-	const tests: string[] = [];
+):
+	| {
+			readonly text: string;
+			readonly instants: readonly string[];
+			readonly other: readonly string[];
+	  }
+	| undefined {
+	const instants: string[] = [];
+	const other: string[] = [];
 	const mode = slotReadMode(doc, ref);
 	try {
 		const text = printSlotWith(doc, ref, expression, naming, NO_OPERATION_IDS, {
 			rewrites: {
 				withhold: new Set(),
-				instantComparison(wire) {
-					tests.push(serializeWire(wire, mode).text);
+				observeComparison(wire, lowered) {
+					(lowered ? instants : other).push(serializeWire(wire, mode).text);
 				},
 			},
 		});
-		return { text, tests };
+		return { text, instants, other };
 	} catch (error) {
 		rethrowWorkStop(error);
 		return undefined;
@@ -1449,7 +1456,7 @@ function printSlotWith(
 						searchInstanceOf(mod),
 						naming,
 						caseListStepDatumId(doc, ref.uuid),
-						rewrites?.instantComparison ? rewrites : undefined,
+						rewrites?.observeComparison ? rewrites : undefined,
 					),
 				);
 			case "device_lookup_extra_value":
@@ -1636,7 +1643,7 @@ function printSlotWith(
 					datumId,
 					naming,
 					undefined,
-					print.rewrites?.instantComparison ? print.rewrites : undefined,
+					print.rewrites?.observeComparison ? print.rewrites : undefined,
 				),
 			);
 		}

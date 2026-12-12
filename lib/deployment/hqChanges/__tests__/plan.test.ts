@@ -2882,8 +2882,8 @@ describe("a condition that prints near a lowering", () => {
 		},
 	);
 
-	it.each(["between", "in", "switch"] as const)(
-		"keeps the notice for a %s after a sibling edit and reserves implicit tests already in HQ",
+	it.each(["between", "in", "switch", "two timestamps"] as const)(
+		"keeps the notice for %s after a sibling edit and reserves comparisons already in HQ",
 		(kind) => {
 			const doc = visits();
 			const holding = (filter: Expression) =>
@@ -2905,6 +2905,15 @@ describe("a condition that prints near a lowering", () => {
 			const two = term(literal("two"));
 			const other = term(literal("other"));
 			const pairs = {
+				// A read-back of the earlier print holds the literal counts
+				// of microseconds. Neither side is a date expression anymore.
+				"two timestamps": {
+					bare: { ...lt(first, last), ...held },
+					folded: lt(
+						literal(1_577_836_800_000_000),
+						literal(1_577_923_200_000_000),
+					),
+				},
 				between: {
 					bare: and(
 						{ ...gte(left, first), ...held },
@@ -2944,6 +2953,24 @@ describe("a condition that prints near a lowering", () => {
 			const mixed = holding(or(bare, folded));
 			const both = holding(or(folded, folded));
 			expect(stillLowersCoreComparison(mixed, both, mixed, edited)).toBe(false);
+			expect(
+				stillLowersCoreComparison(
+					mixed,
+					both,
+					mixed,
+					holding(or(folded, folded, urgent)),
+				),
+			).toBe(true);
+			// Keeping a different bare test cannot stand in for the lowering.
+			const alongside = holding(or(bare, urgent));
+			expect(
+				stillLowersCoreComparison(
+					alongside,
+					edited,
+					alongside,
+					holding(or(urgent, urgent)),
+				),
+			).toBe(false);
 		},
 	);
 

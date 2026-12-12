@@ -74,9 +74,9 @@ export interface RewriteControl {
 	 *  The reader's level for a source that spells a rewrite at some of a slot's sites and not at
 	 *  others. */
 	readonly withholdSite?: (id: EmissionRewriteId) => boolean;
-	/** An adoption review can observe the resolved comparisons of instants
-	 * actually emitted in this slot. It cannot withhold their lowering. */
-	readonly instantComparison?: (comparison: WireExpr) => void;
+	/** An adoption review can observe resolved tests and which ones compare
+	 * instants. A previously lowered pair can now be two ordinary numbers. */
+	readonly observeComparison?: (comparison: WireExpr, lowered: boolean) => void;
 }
 
 /** A site whose rewrite applies to this print: reports it to the control
