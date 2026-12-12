@@ -4,6 +4,29 @@ import { term } from "@/lib/domain/expression";
 import { expect, seedFor, test } from "../../lib/appFixtures";
 import { CASE_WORKSPACE_SEED } from "../../lib/caseWorkspaceSeed";
 import { openBuilder, reloadBuilder } from "../../lib/pageLoads";
+import type { SmokeScenario } from "../../lib/smokeProfiles";
+
+async function openPatientTile(page: Page, scenario: SmokeScenario) {
+	const { appId, routes } = seedFor(scenario, "workspace").caseWorkspace;
+	// This menu chooses the patient before the form. Returning to the previous
+	// screen reads that patient from the session, which supplies the lookup
+	// even without a worker cell. Going home leaves the tile to supply it.
+	const saved = await page.context().request.put(`/api/apps/${appId}`, {
+		data: {
+			batchId: crypto.randomUUID(),
+			mutations: [
+				{
+					kind: "updateForm",
+					uuid: CASE_WORKSPACE_SEED.tile.formUuid,
+					patch: { postSubmit: "app_home" },
+				},
+			],
+		},
+	});
+	expect(saved.ok(), await saved.text()).toBe(true);
+	await openBuilder(page, routes.tileResults);
+	return appId;
+}
 
 function lookupEditor(page: Page) {
 	const lookup = page.getByRole("region", {
@@ -59,8 +82,7 @@ function lookupEditor(page: Page) {
 test("Android accepts a worker username once a tile cell loads the session", {
 	tag: "@seed:workspace",
 }, async ({ page, scenario }) => {
-	const { appId, routes } = seedFor(scenario, "workspace").caseWorkspace;
-	await openBuilder(page, routes.tileResults);
+	const appId = await openPatientTile(page, scenario);
 	const editor = lookupEditor(page);
 	await editor.addWorkerLookup();
 	await expect(editor.note).toContainText("only when something else");
@@ -110,8 +132,7 @@ test("Android accepts a worker username once a tile cell loads the session", {
 test("Web Apps alone keeps the lookup without a worker tile cell or warning", {
 	tag: "@seed:workspace",
 }, async ({ page, scenario }) => {
-	const { appId, routes } = seedFor(scenario, "workspace").caseWorkspace;
-	await openBuilder(page, routes.tileResults);
+	const appId = await openPatientTile(page, scenario);
 	await page.getByRole("button", { name: "App settings", exact: true }).click();
 	await page.locator('[data-platform-choice="web-apps"]').click();
 	await expect(
