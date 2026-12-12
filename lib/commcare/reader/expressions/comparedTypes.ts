@@ -253,7 +253,12 @@ function scanComparedTypes(
 		) {
 			const value = other.term.value;
 			if (typeof value === "number") evidence = "number";
-			if (typeof value === "string" && other.term.data_type === undefined)
+			// A blank binds as null beside a number (shapedLiteral).
+			if (
+				typeof value === "string" &&
+				value !== "" &&
+				other.term.data_type === undefined
+			)
 				evidence =
 					canonicalIntegerText(value) === undefined
 						? "quoted-text"

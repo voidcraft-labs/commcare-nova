@@ -62,7 +62,14 @@ import {
 } from "@/lib/domain";
 import { effectiveDataType } from "@/lib/domain/casePropertyTypes";
 import { type Expression, prop, term } from "@/lib/domain/expression";
-import { and, eq, gt, ifExpr, literal } from "@/lib/domain/expression/builders";
+import {
+	and,
+	eq,
+	gt,
+	ifExpr,
+	literal,
+	neq,
+} from "@/lib/domain/expression/builders";
 import { calculatedColumn } from "@/lib/domain/modules";
 import { uuid } from "../../caseList/__tests__/fixtures";
 
@@ -502,6 +509,7 @@ it("keeps unwritten case codes as Text across numeric and exact comparisons", as
 	const code = prop("visit", "visit_code");
 	const route = prop("visit", "route");
 	const count = prop("visit", "visit_count");
+	const target = prop("visit", "target");
 	const label = ifExpr(
 		eq(code, literal(1)),
 		term(literal("Booked")),
@@ -517,9 +525,14 @@ it("keeps unwritten case codes as Text across numeric and exact comparisons", as
 		term(literal("North")),
 		term(literal("South")),
 	);
-	// A quoted whole number is compatible with the numeric ordering.
-	const filter = and(eq(route, literal(1)), gt(count, literal(0)));
-	const displayCondition = eq(count, literal("1"));
+	// A blank must leave the count numeric. Otherwise the ordering of
+	// two unwritten properties could choose dates for both.
+	const filter = and(
+		eq(route, literal(1)),
+		eq(count, literal(1)),
+		neq(count, literal(null)),
+	);
+	const displayCondition = gt(count, target);
 	const doc = buildDoc({
 		caseTypes: [
 			{
@@ -528,6 +541,7 @@ it("keeps unwritten case codes as Text across numeric and exact comparisons", as
 					{ name: "visit_code", label: "Visit code" },
 					{ name: "route", label: "Route" },
 					{ name: "visit_count", label: "Visit count", data_type: "int" },
+					{ name: "target", label: "Target", data_type: "decimal" },
 				],
 			},
 		],
@@ -573,6 +587,7 @@ it("keeps unwritten case codes as Text across numeric and exact comparisons", as
 	expect(types.get("visit_code")).toBe("text");
 	expect(types.get("route")).toBe("text");
 	expect(types.get("visit_count")).toBe("int");
+	expect(types.get("target")).toBe("decimal");
 	const [menu] = Object.values(broughtIn.modules);
 	expect(menu?.caseListConfig?.filter).toEqual(filter);
 	expect(menu?.caseListConfig?.columns).toMatchObject([

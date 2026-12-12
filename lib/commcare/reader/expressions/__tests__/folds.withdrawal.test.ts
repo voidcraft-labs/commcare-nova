@@ -303,6 +303,18 @@ describe("a fold that declines a node binds none of it", () => {
 		return readExpression(doc, registration(doc, filter, text), readEnv());
 	}
 
+	it("withdraws the literal joins alone when a chain compares authored concatenations", () => {
+		const judgment = readFilter(
+			"if(case_name = concat('v', '1'), 'A', if(case_name = concat('v', '2'), 'B', 'C')) = 'A'",
+		);
+		if (judgment.kind !== "bound")
+			throw new Error("Expected a calculated label.");
+		expect(judgment.foldSites).toEqual([
+			expect.stringMatching(/^protected-literal:/),
+			expect.stringMatching(/^protected-literal:/),
+		]);
+	});
+
 	it("keeps date-shaped labels and blanks as text across forty numeric tests of the case name", () => {
 		// Each equality needs its own numeric conversion. A blank can have
 		// another date-shaped label anywhere in its remaining else chain.
