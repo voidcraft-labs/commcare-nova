@@ -491,6 +491,9 @@ the properties read by its predicates and projection. It uses the XPath binder's
 operand can be grouped or come first. An explicit type takes priority. For an ID, bind the key
 in the form's source context and use the checker’s case type for that value. The case another
 menu chose and each new child keep their own identities, even if their type matches the form's.
+For an advanced form, resolve a selection by the entry step's UUID. Only the
+step that supplies the form's own case can start a read of that case. An
+earlier step can choose another case from the same menu.
 An allocated ID identifies a query key without asserting that the device already holds a case
 with that ID. An unknown key or conflicting types establish no declaration. Nested predicates
 read their own rows. Only properties still read by a held expression survive the final pass.

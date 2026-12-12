@@ -9,6 +9,7 @@
  * page derives one from a hyphenated case type) losing its original spelling; an index name Nova cannot spell held; a saved-if-
  * changed write read as saved every time in a project space that applies it.
  */
+import { findOne } from "domutils";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -32,8 +33,11 @@ import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import { advancedKindBlockers } from "@/lib/domain/advancedModule";
 import { caseCreateNameFields } from "@/lib/domain/caseScalarTextGuard";
 import {
+	count,
+	eq,
 	formField,
 	literal,
+	prop,
 	term,
 	unowned,
 } from "@/lib/domain/expression/builders";
@@ -53,8 +57,10 @@ import {
 import { planFormCaseWire } from "../../../casePlacementPlan";
 import { expandDoc } from "../../../expander";
 import { planPlacements } from "../../../placement";
+import { serializeXml } from "../../../serializeXml";
 import { targetWireIdentity } from "../../../wireIdentity";
 import { buildXForm } from "../../../xform/builder";
+import { parseXml } from "../../../xmlParse";
 import { namingFromHqPages } from "../../__tests__/hqPageNames";
 import { readContext } from "../../__tests__/readerInput";
 import { readerDefect } from "../../defects";
@@ -2428,7 +2434,7 @@ describe("an advanced form's loads and open actions", () => {
 });
 
 describe("a chain through a basic menu", () => {
-	it("reads the chain of an advanced menu chosen under a basic menu with its own parent selection, where the selections are the only evidence of the parent types", async () => {
+	function visitsUnderMembers() {
 		// The Basic menu follows child connections. The Advanced form follows the
 		// exact names in its own loads, even when those are the only type evidence.
 		const followup = (name: string, caseType: string) => ({
@@ -2442,7 +2448,7 @@ describe("a chain through a basic menu", () => {
 				}),
 			],
 		});
-		const doc = produce(
+		return produce(
 			buildDoc({
 				caseTypes: [
 					{ name: "household", properties: [] },
@@ -2489,6 +2495,10 @@ describe("a chain through a basic menu", () => {
 				if (visits !== undefined) visits.heldKind = "advanced";
 			},
 		);
+	}
+
+	it("reads the chain of an advanced menu chosen under a basic menu with its own parent selection, where the selections are the only evidence of the parent types", async () => {
+		const doc = visitsUnderMembers();
 		// A first reading: nothing Nova holds tells it the parent types, so the
 		// selections and the loads are all it has of them.
 		const reading = await readMenusOf(doc, undefined, true, "first");
@@ -2554,6 +2564,68 @@ describe("a chain through a basic menu", () => {
 			"member",
 			"visit",
 		]);
+	});
+
+	it("keeps separate district checks for the earlier member and the selected visit", async () => {
+		// Neither form saves district. Each ID must identify its row before
+		// the reader can declare the property used by the second predicate.
+		const reading = await readMenusOf(
+			visitsUnderMembers(),
+			(app) => {
+				const visit = app.modules[2].forms[0];
+				const files = app._attachments as Record<string, string>;
+				const key = `${visit.unique_id as string}.xml`;
+				const xml = parseXml(files[key]);
+				const note = findOne(
+					(node) =>
+						node.name === "bind" && node.attribs.nodeset === "/data/note",
+					xml.children,
+				);
+				if (!note) throw new Error("Expected the visit note.");
+				const cases = "instance('casedb')/casedb/case";
+				const session = "instance('commcaresession')/session/data";
+				const east = (tag: string) =>
+					`count(${cases}[@case_id = ${session}/case_id_${tag}][district = 'east']) > 0`;
+				note.attribs.relevant = `${east("load_member1")} and ${east("load_visit2")}`;
+				files[key] = serializeXml(xml);
+			},
+			true,
+			"first",
+		);
+		expect(reading.outcome.defects).toEqual([]);
+		expect(menuCodes(reading)).toEqual([]);
+		const read = reading.doc;
+		if (!read) throw new Error("Expected a first reading.");
+		expect(
+			read.caseTypes
+				?.filter((type) => type.properties.some((p) => p.name === "district"))
+				.map((type) => type.name)
+				.sort(),
+		).toEqual(["member", "visit"]);
+		const form = formNamed(read, "Review visit");
+		const [, member, visit] = formCaseSelections(read, form.uuid);
+		expect(member.uuid).not.toBe(visit.uuid);
+		const check = (caseType: string, selection: Uuid) => ({
+			kind: "gt",
+			left: count({
+				kind: "cases",
+				source: "casedb",
+				where: [
+					eq(prop(caseType, "case_id"), {
+						kind: "session-datum",
+						datum: { kind: "form-selection", selection },
+					}),
+					eq(prop(caseType, "district"), literal("east")),
+				],
+			}),
+		});
+		expect(read.fields[read.fieldOrder[form.uuid][0]]).toMatchObject({
+			id: "note",
+			relevant: {
+				kind: "and",
+				clauses: [check("member", member.uuid), check("visit", visit.uuid)],
+			},
+		});
 	});
 });
 
