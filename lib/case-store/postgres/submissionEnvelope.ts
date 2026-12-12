@@ -3720,6 +3720,9 @@ async function resolveOperationProgram(
 			...(program.sessionContext === undefined
 				? {}
 				: { sessionContext: program.sessionContext }),
+			...(program.dayNumberEpoch === undefined
+				? {}
+				: { dayNumberEpoch: program.dayNumberEpoch }),
 			...(program.viewerTimeZone === undefined
 				? {}
 				: { viewerTimeZone: program.viewerTimeZone }),

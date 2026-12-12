@@ -76,6 +76,19 @@ const passThrough = (
 
 const local = datetimeCoerce(concat(text("2026-01-15T"), text("05:00:00")));
 const crossing = datetimeCoerce(concat(text("2026-01-15T"), text("01:00:00Z")));
+const stableClock = (clock: string) =>
+	datetimeCoerce(concat(text("2026-01-15T"), text(clock)));
+
+function hasFractionalDay(clock: Expression) {
+	return gt(
+		{ kind: "call", fn: "abs", args: [dateCoerce(clock)] },
+		{ kind: "call", fn: "floor", args: [dateCoerce(clock)] },
+	);
+}
+
+// January 15 at 19:00 in New York is midnight in the Formplayer JVM.
+export const stableFraction = hasFractionalDay(stableClock("19:00:00"));
+export const freshFraction = hasFractionalDay(freshClock("19:00:00"));
 
 // A typed call prints format-date(coalesce(call, ''), ...). Its bare
 // parser takes an unzoned clock as local. For a zoned clock it keeps the
@@ -107,6 +120,26 @@ export const passedClockFilters = [
 			: "2026-01-15T01:00:00Z",
 	);
 	return [
+		// The printer slices offset minutes after a colon. A compact
+		// +0530 has no such slice, so its 06:00 corrects to 01:00 UTC.
+		{
+			reader,
+			clock: "date corrects a stable compact offset",
+			draws: 0,
+			filter: eq(
+				formatDate(dateCoerce(stableClock("06:00:00+0530")), "%H:%M"),
+				literal(shifted),
+			),
+		},
+		{
+			reader,
+			clock: "date corrects a fresh compact offset",
+			draws: 118,
+			filter: eq(
+				formatDate(dateCoerce(freshClock("06:00:00+0530")), "%H:%M"),
+				literal(shifted),
+			),
+		},
 		{
 			reader,
 			clock: "date retains the clock parsed from a call's returned text",
@@ -169,6 +202,22 @@ export function eagerClockFilter(seventeenth: number) {
  * coalesce of its own inside format-date. */
 export const instantBranchFilters = [
 	{
+		clock: "date truncates binary seconds from stable text",
+		draws: 0,
+		filter: eq(
+			formatDate(dateCoerce(stableClock("05:00:01.001")), "%3"),
+			literal("000"),
+		),
+	},
+	{
+		clock: "date truncates binary seconds from fresh text",
+		draws: 6,
+		filter: eq(
+			formatDate(dateCoerce(freshClock("05:00:01.001")), "%3"),
+			literal("000"),
+		),
+	},
+	{
 		clock: "date retains an unzoned clock from a stable conversion",
 		reader: "America/New_York",
 		draws: 0,
@@ -214,10 +263,7 @@ export const instantBranchFilters = [
 	{
 		clock: "a fractional day consumer sees the parsed clock",
 		draws: 12,
-		filter: gt(
-			{ kind: "call", fn: "abs", args: [dateCoerce(freshClock("05:00:00"))] },
-			{ kind: "call", fn: "floor", args: [dateCoerce(freshClock("05:00:00"))] },
-		),
+		filter: hasFractionalDay(freshClock("05:00:00")),
 	},
 	{
 		clock: "a bare formatter reads the returned unzoned text as a wall clock",
@@ -459,6 +505,8 @@ export const instantProofFilters = {
 	failingFallbacks: failingInstantFilters,
 	passedClocks: passedClockFilters,
 	single: {
+		stableFraction,
+		freshFraction,
 		typedClock: typedClockFilter,
 		eagerClock: eagerClockFilter(0.25),
 		mixed: eq(mixedClock(0.5), datetimeLiteral("2026-01-15T05:30:00Z")),

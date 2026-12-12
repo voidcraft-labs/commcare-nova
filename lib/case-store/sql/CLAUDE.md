@@ -458,7 +458,12 @@ zone and copies a shifted clock onto the written date for offset text
 `date()` also retains a clock it parses from text. When it receives a Date
 instead, `FunctionUtils.toDate` rounds it to the worker's midnight. Keep that
 distinction until a surrounding formatter or fractional day calculation
-has read the clock. A calendar day alone still projects to a SQL date.
+has read the clock. A stable date and time conversion binds its text once
+and applies the same offset slices and binary64 clock parser as a fresh
+conversion. Both parse the clock in the worker's zone. Fractional days
+then use the JVM zone (`DateUtils.fractionalDaysSinceEpoch`). Preview
+passes `dayNumberEpoch` so Web Apps uses UTC and Android uses the device
+zone. A calendar day alone still projects to a SQL date.
 `__tests__/instantDraws.postgres.test.ts` counts the draws in the executed
 query and checks the size and estimated cost of a nested conversion.
 An imported bare comparison keeps Core's conversions. A server Search

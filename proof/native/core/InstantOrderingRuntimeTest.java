@@ -279,6 +279,11 @@ public class InstantOrderingRuntimeTest {
     // evaluator reaches. On the mixed clock only the hour takes the first
     // branch. A single choice for the whole clock could never give 05:30.
     private static void assertDraws(Setup setup, String label, String xpath, int expected, String invalidText) throws Exception {
+        assertDraws(setup, label, xpath, expected, invalidText, true);
+    }
+
+    private static void assertDraws(Setup setup, String label, String xpath, int expected, String invalidText,
+                                    boolean matches) throws Exception {
         FormInstance instance = new FormInstance(new TreeElement("data", 0));
         EvaluationContext context = context(instance, setup.clock);
         int[] calls = {0};
@@ -301,7 +306,7 @@ public class InstantOrderingRuntimeTest {
             assertTrue(label + ": " + failure.getMessage(),
                 failure.getMessage().contains("converting string " + invalidText + " to date"));
         } else {
-            assertEquals(label, Boolean.TRUE, FunctionUtils.unpack(filter.eval(instance, context)));
+            assertEquals(label, Boolean.valueOf(matches), FunctionUtils.unpack(filter.eval(instance, context)));
         }
         assertEquals(setup.label + ": " + label, expected, calls[0]);
     }
@@ -317,6 +322,12 @@ public class InstantOrderingRuntimeTest {
                 assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), null);
             }
             assertDraws(setup, "mixed clock", input.getString("mixed"), 23, null);
+            // The reader parses the worker's clock, but fractional days
+            // use java.util.Date's JVM zone (UTC on Formplayer).
+            boolean fraction = LocalDate.of(2026, 1, 15).atTime(19, 0)
+                .atZone(setup.reader).withZoneSameInstant(setup.jvm).toLocalTime().toSecondOfDay() != 0;
+            assertDraws(setup, "stable evening", input.getString("stableFraction"), 0, null, fraction);
+            assertDraws(setup, "fresh evening", input.getString("freshFraction"), 12, null, fraction);
             // Typed clock text has milliseconds and the reader's offset.
             // Z costs two reads, an hour seven, an hour and minutes eleven.
             int offset = setup.reader.getRules().getOffset(setup.clock).getTotalSeconds();
@@ -334,7 +345,7 @@ public class InstantOrderingRuntimeTest {
                 assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), null);
                 checked++;
             }
-            assertEquals(setup.label, 5, checked);
+            assertEquals(setup.label, 7, checked);
             JSONArray failing = input.getJSONArray("failingFallbacks");
             assertEquals(6, failing.length());
             for (int i = 0; i < failing.length(); i++) {

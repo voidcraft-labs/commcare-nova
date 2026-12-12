@@ -65,6 +65,7 @@ import {
 	blankInstantGuard,
 	type InstantFields,
 	instantFieldMicros,
+	localInstantFields,
 	textOrMidnight,
 } from "@/lib/domain/expression/instantFields";
 import {
@@ -1016,15 +1017,15 @@ function compareInstantMicros(
 
 function instantOperations(
 	ctx: ExpressionCompileContext,
+	heldInstant?: AliasableExpression<unknown>,
 ): InstantFields<AliasableExpression<unknown>> {
 	return {
 		...instantSql,
 		clock: (value, part) => {
 			const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
-			const instant = javaWallInstant(
-				zone,
-				compileCaseCopiedClock(value, zone),
-			);
+			const instant =
+				heldInstant ??
+				javaWallInstant(zone, compileCaseCopiedClock(value, zone));
 			return part === "zone"
 				? compileTimezoneOffsetToken(instant, zone)
 				: sql`to_char(${javaLocalTimestamp(zone, instant)}, ${part === "hour" ? "HH24" : "MI"})`;
@@ -1197,11 +1198,27 @@ function deviceLocalInstant(
 			: undefined;
 	}
 	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
-	if (!drawn && !deviceReading)
-		return compilePinnedInstant(
-			deviceTemporalText(value, ctx, !dateClock),
-			zone,
+	if (!drawn && !deviceReading) {
+		const source = deviceTemporalText(value, ctx, !dateClock);
+		if (!suppliesDatetimeConversion(value))
+			return compilePinnedInstant(source, zone);
+		// A conversion can supply arbitrary clock text. Use the same
+		// slices and binary64 seconds as a fresh read. The source and
+		// the clock supplying the formatter's three fields are stable.
+		return bindOnce("stable_instant_text", source, (text) =>
+			bindOnce(
+				"stable_instant",
+				javaWallInstant(zone, compileCaseCopiedClock(text, zone)),
+				(instant) => {
+					const local = localInstantFields(
+						instantOperations(ctx, instant),
+						text,
+					);
+					return javaWallInstant(zone, compileCaseCopiedClock(local, zone));
+				},
+			),
 		);
+	}
 	// A Date in a neighbouring branch supplies only its day to a string
 	// function. A fallback passes that Date to the outer reader unchanged.
 	const local = deviceReading
@@ -1633,10 +1650,17 @@ function compileNumberDate(
 		dateNumber === "fractional" && expr.kind === "date-coerce"
 			? compileDateFormattingInstant(expr, ctx)
 			: compilePinnedInstant(compileExpression(expr, ctx), zone);
-	const local = javaLocalTimestamp(zone, instant);
 	const epoch = sql`timestamp '1970-01-01'`;
-	if (dateNumber === "fractional")
+	// DateUtils.fractionalDaysSinceEpoch reads java.util.Date's offset,
+	// which is the JVM's even when Formplayer installs a browser zone.
+	if (dateNumber === "fractional") {
+		const local = javaLocalTimestamp(
+			ctx.bindings.dayNumberEpoch === "utc" ? "UTC" : zone,
+			instant,
+		);
 		return sql`(extract(epoch from (${local} - ${epoch})) / 86400)::float8`;
+	}
+	const local = javaLocalTimestamp(zone, instant);
 	const midnight = javaWallInstant(zone, sql`date_trunc('day', ${local})`);
 	const origin = javaWallInstant(zone, epoch);
 	return sql`floor(extract(epoch from (${midnight} - ${origin})) / 86400 + 0.5)::float8`;

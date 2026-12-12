@@ -712,6 +712,7 @@ export function previewCaseStoreBindings(
 			? {}
 			: { workerRecordWithoutRow: session.usercase }),
 		...(viewerTimeZone === undefined ? {} : { viewerTimeZone }),
+		dayNumberEpoch: rules.dayNumberEpoch,
 		viewerLocation: viewerLocationText(viewerLocation, rules),
 	};
 }
