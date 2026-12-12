@@ -387,6 +387,45 @@ export type InstantOperand =
 			readonly fallback: InstantOperand;
 	  };
 
+/** Whether any leaf of `operand` can hold date-and-time text with a written
+ * offset, which Core's date-and-time parse misreads on a device whose date
+ * for the moment is not the written one (`deviceInstantText`). A typed leaf
+ * holds a `Date`, and a value that names no moment holds no such text. */
+export function mayHoldInstantText(operand: InstantOperand): boolean {
+	switch (operand.kind) {
+		case "if":
+			return (
+				mayHoldInstantText(operand.whenTrue) ||
+				mayHoldInstantText(operand.whenFalse)
+			);
+		case "coalesce":
+			return operand.values.some(mayHoldInstantText);
+		case "switch":
+			return (
+				operand.cases.some(mayHoldInstantText) ||
+				mayHoldInstantText(operand.fallback)
+			);
+		case "leaf":
+			break;
+	}
+	switch (operand.class) {
+		case "typed":
+		case "clock-lost":
+		case "not-instant":
+			return false;
+		case "day-only":
+		case "unknown":
+			return operand.held !== "date";
+		case "literal-instant":
+		case "text":
+		case "coerced-date-typed":
+		case "coerced-date-text":
+		case "coerced-text":
+		case "epoch-days":
+			return true;
+	}
+}
+
 const INSTANT_CLASSES: ReadonlySet<InstantLeafClass> = new Set([
 	"literal-instant",
 	"text",

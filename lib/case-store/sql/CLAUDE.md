@@ -425,10 +425,17 @@ a device (`compilePredicate.ts::drawnCenterWithin`), and a calculated
 selection in each value's `selected` (`compileMultiSelectContains`). A
 distance's radius, printed once, is bound once.
 `postgres/__tests__/volatileListFilter.postgres.test.ts` holds each to the
-rate a device keeps cases at. The text of a moment Core parses field by
-field (`wire/instant.ts`) is still read once here, and the values ahead of a
-node-set a `coalesce` hands to `sum` never reach a slot this compiler draws
-in; `caseRowDraws.ts` lists every arm.
+rate a device keeps cases at. A comparison that parses fresh instant text
+uses `compileDrawnInstantComparison` in the predicate, a positional test and
+a switch case. Each field reads the text anew, including each guard and
+each reached use of the offset and fraction. A local day or formatted clock
+reads fresh text through `drawnLocalInstant`. Both share their arithmetic
+with the printer through `lib/domain/expression/instantFields.ts`.
+`__tests__/instantDraws.postgres.test.ts` counts the draws in the executed
+query. An imported bare comparison keeps Core's conversions. A server Search
+and a comparison with no draw keep their ordinary typed reads.
+The values ahead of a node-set a `coalesce` hands to `sum` never reach a slot
+this compiler draws in. `caseRowDraws.ts` lists every arm.
 Without a draw, a predicate whose arms each read one operand (`in`'s
 equalities, `between`'s two bounds, the typed and both-blank arms of a
 two-operand `=`) compiles it once for all of them.

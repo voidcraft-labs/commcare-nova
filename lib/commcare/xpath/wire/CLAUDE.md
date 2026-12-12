@@ -232,7 +232,10 @@ the checker refuses by and the reader's canonical form reads back by; a
 `datetime-coerce` printed as a value, and an `if`, `coalesce` or `switch`,
 throw where `coercedValueRefusal` or `branchesMixCoercedDays`, the checker's
 own tests, refuse them. `lib/commcare/xpath/CLAUDE.md`, "The instant
-lowering", owns the parse.
+lowering", describes the parse. `lib/domain/expression/instantFields.ts`
+builds the calendar, clock, fraction and offset reads for both the wire
+printer and the case store. A shared expression prints at every use, so a
+fresh value in the text can supply different fields on different draws.
 
 Every authored form slot, including prose outputs and generated mixed
 expressions, reaches `xel` as a `WireExpr`. There is no branded authored-text

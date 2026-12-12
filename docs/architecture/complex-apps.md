@@ -4719,7 +4719,11 @@ The Postgres regression uses independent Intl calendar projections in zones
 disagreement at any test execution time. A Nova-authored comparison of two dates and times
 compares the moments on every device: Nova lowers each operand to zone-free
 integer microseconds wherever a device evaluates it, Preview evaluates that
-same text, and Postgres compares instants. A person who opens such a form in
+same text, and Postgres compares instants. When a list calculation draws a
+fresh value inside the text of a moment, the case store reads each field as
+the device does. The printer and the case store share the calculation for
+both an instant comparison and a conversion to the worker's local clock.
+A person who opens such a form in
 HQ's form builder sees the longer lowered formula in the logic field; it keeps
 its meaning.
 

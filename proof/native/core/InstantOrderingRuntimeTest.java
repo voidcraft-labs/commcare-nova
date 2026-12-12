@@ -77,7 +77,7 @@ public class InstantOrderingRuntimeTest {
         try (InputStream input = InstantOrderingRuntimeTest.class.getResourceAsStream("/expression/orderings.json")) {
             assertNotNull("The expression producer did not supply orderings.json", input);
             JSONObject result = new JSONObject(new String(input.readAllBytes(), StandardCharsets.UTF_8));
-            assertEquals("Unknown expression corpus version", 2, result.getInt("schemaVersion"));
+            assertEquals("Unknown expression corpus version", 3, result.getInt("schemaVersion"));
             return result;
         }
     }
@@ -272,6 +272,41 @@ public class InstantOrderingRuntimeTest {
             @Override public Object eval(Object[] args, EvaluationContext ignored) { return Date.from(clock); }
         });
         return context;
+    }
+
+    // Use Core's handler hook to observe exactly which source reads its
+    // evaluator reaches. On the mixed clock only the hour takes the first
+    // branch. A single choice for the whole clock could never give 05:30.
+    private static void assertDraws(String label, String xpath, int expected) throws Exception {
+        FormInstance instance = new FormInstance(new TreeElement("data", 0));
+        EvaluationContext context = new EvaluationContext(instance);
+        int[] calls = {0};
+        context.addFunctionHandler(new IFunctionHandler() {
+            @Override public String getName() { return "random"; }
+            @Override public Vector<Class[]> getPrototypes() {
+                Vector<Class[]> result = new Vector<>();
+                result.add(new Class[0]);
+                return result;
+            }
+            @Override public boolean rawArgs() { return false; }
+            @Override public Object eval(Object[] args, EvaluationContext ignored) {
+                return ++calls[0] == 17 ? 0.25 : 0.75;
+            }
+        });
+        Object matches = XPathParseTool.parseXPath(xpath).eval(instance, context);
+        assertEquals(label, expected, calls[0]);
+        assertEquals(label, Boolean.TRUE, FunctionUtils.unpack(matches));
+    }
+
+    @Test public void aListFilterReadsFreshTextForEachFieldItReaches() throws Exception {
+        JSONObject input = corpus();
+        JSONArray rows = input.getJSONArray("draws");
+        assertTrue("Missing date and time filters", rows.length() > 0);
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.getJSONObject(i);
+            assertDraws(row.getString("clock"), row.getString("xpath"), row.getInt("draws"));
+        }
+        assertDraws("mixed clock", input.getString("mixed"), 23);
     }
 
     @Test public void bareComparisonsRetainTheNativeCalendarTextAndWallClockControls() throws Exception {

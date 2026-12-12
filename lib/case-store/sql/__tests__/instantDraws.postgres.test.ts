@@ -1,0 +1,214 @@
+import { sql } from "kysely";
+import {
+	freshClock,
+	instantDrawFilters,
+	mixedClock,
+} from "@/lib/commcare/__tests__/instantDraws";
+import {
+	between,
+	coalesce,
+	dateCoerce,
+	dateLiteral,
+	datetimeCoerce,
+	datetimeLiteral,
+	eq,
+	formatDate,
+	isIn,
+	literal,
+	lt,
+	switchCase,
+	switchExpr,
+	term,
+} from "@/lib/domain/expression/builders";
+import type { Expression } from "@/lib/domain/expression/types";
+import {
+	compileCaseDatumNodeTest,
+	compileDeviceTextExpression,
+	compileExpression,
+} from "../compileExpression";
+import { expressionContextFor } from "../compilePredicate";
+import { type CaseStoreFixtures, expect, test } from "./setup";
+
+// Postgres's own repeatable stream tells us how many calls the *executed*
+// query reached. Two cases expose an uncorrelated subquery even when each
+// row gives the same verdict. No replacement SQL functions or timing probes.
+async function fixture(db: CaseStoreFixtures["db"]) {
+	const ctx = expressionContextFor({
+		db,
+		reading: "casedb",
+		appId: "app-test",
+		projectId: "project-test",
+		anchorAlias: "c",
+		currentCaseType: "visit",
+		caseTypeSchemas: new Map([["visit", { name: "visit", properties: [] }]]),
+		bindings: { viewerTimeZone: "UTC" },
+	});
+	const reset = () => sql`select setseed(0.476)`.execute(db);
+	await reset();
+	const baseline = (
+		await sql<{
+			draw: number;
+		}>`select random() as draw from generate_series(0, 300)`.execute(db)
+	).rows;
+	async function check(
+		label: string,
+		expr: Expression,
+		count: number,
+		expected: boolean | string,
+		mode: "filter" | "bracket" | "sort" = "filter",
+	) {
+		const value =
+			mode === "bracket"
+				? compileCaseDatumNodeTest(expr, {
+						...ctx,
+						caseDatumPosition: sql<number>`1`,
+					})
+				: mode === "sort"
+					? compileDeviceTextExpression(expr, {
+							...ctx,
+							deviceCaseCalculation: true,
+						})
+					: compileExpression(expr, ctx);
+		await reset();
+		const actual = await sql<{ v: unknown }>`select (${value}) as v
+			from (values ('a'), ('b')) as c(case_id)`.execute(db);
+		const next = await sql<{ draw: number }>`select random() as draw`.execute(
+			db,
+		);
+		expect(
+			actual.rows.map(({ v }) => v),
+			label,
+		).toEqual([expected, expected]);
+		expect(
+			baseline.findIndex(({ draw }) => draw === next.rows[0].draw),
+			label,
+		).toBe(2 * count);
+	}
+	return { ctx, baseline, reset, check };
+}
+
+test("a device reads the text for each calendar, clock, offset and fraction field", async ({
+	db,
+}) => {
+	const { check, ctx, baseline, reset } = await fixture(db);
+	for (const { clock, filter, draws } of instantDrawFilters)
+		await check(clock, filter, draws, true, "bracket");
+
+	// Put the threshold between the two draws. Neither branch on its own
+	// can give the expected mixed clock.
+	const hour = baseline[16].draw;
+	const minute = baseline[17].draw;
+	const mixed = mixedClock((hour + minute) / 2);
+	const clock = hour < minute ? "05:30" : "06:00";
+	const match = eq(mixed, datetimeLiteral(`2026-01-15T${clock}:00Z`));
+	await reset();
+	expect(
+		(
+			await sql<{
+				matched: boolean;
+			}>`select (${compileExpression(match, ctx)}) as matched
+		from (values ('row')) as c(case_id)`.execute(db)
+		).rows,
+	).toEqual([{ matched: true }]);
+});
+
+test("membership, bounds, switch dispatch and a guarded midnight each reach the right prints", async ({
+	db,
+}) => {
+	const { check } = await fixture(db);
+	const value = mixedClock(1);
+	const earlier = datetimeLiteral("2026-01-15T04:00:00Z");
+	const same = datetimeLiteral("2026-01-15T06:00:00+01:00");
+	const later = datetimeLiteral("2026-01-15T06:00:00Z");
+	await check("membership", isIn(value, earlier, same, later), 46, true);
+	await check(
+		"two bounds",
+		between(value, { lower: earlier, upper: later }),
+		46,
+		true,
+	);
+	await check(
+		"first match",
+		switchExpr(
+			value,
+			[
+				switchCase(earlier, term(literal("early"))),
+				switchCase(same, term(literal("same"))),
+				switchCase(later, term(literal("late"))),
+			],
+			term(literal("other")),
+		),
+		46,
+		"same",
+		"sort",
+	);
+	const day = dateCoerce({ kind: "call", fn: "random", args: [] });
+	const midnight = datetimeCoerce(day);
+	await check(
+		"blank guard and midnight",
+		eq(
+			coalesce(midnight, term(later)),
+			datetimeLiteral("1970-01-01T00:00:00Z"),
+		),
+		44,
+		true,
+	);
+});
+
+test("native comparisons retain their text and only the conversion repeats a read", async ({
+	db,
+}) => {
+	const { check } = await fixture(db);
+	const stamp = freshClock("06:00:00+01:00");
+	const utc = datetimeLiteral("2026-01-15T05:00:00Z");
+	await check("same moment", eq(stamp, utc), 62, true);
+	await check(
+		"different strings",
+		{ ...eq(stamp, utc), heldCoreComparison: true },
+		2,
+		false,
+		"bracket",
+	);
+	await check(
+		"unordered text",
+		{
+			...lt(stamp, datetimeLiteral("2026-01-16T05:00:00Z")),
+			heldCoreComparison: true,
+		},
+		2,
+		false,
+	);
+	// uuid(1) consumes one base-36 digit from the same Postgres stream.
+	const uuid: Expression = {
+		kind: "call",
+		fn: "uuid",
+		args: [term(literal(1))],
+	};
+	const one = eq(
+		{ kind: "call", fn: "string-length", args: [uuid] },
+		literal(1),
+	);
+	await check("uuid", eq(freshClock("05:00:00Z", one), utc), 44, true);
+});
+
+test("a worker's calendar reads the zone guard, then only the chosen spelling", async ({
+	db,
+}) => {
+	const { check } = await fixture(db);
+	await check(
+		"no offset",
+		eq(dateCoerce(freshClock("05:00:00")), dateLiteral("2026-01-15")),
+		6,
+		true,
+	);
+	// Two zone checks, 34 date reads in January away from a month boundary,
+	// four clock reads, three for seconds and milliseconds, 16 for the
+	// offset. Each reads the conversion's length and then its chosen text.
+	await check(
+		"zoned",
+		formatDate(freshClock("06:00:00+01:00"), "%H:%M"),
+		118,
+		"05:00",
+		"sort",
+	);
+});

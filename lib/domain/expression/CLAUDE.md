@@ -229,6 +229,11 @@ The checker still checks both operands and their slot. It refuses the flag
 outside these comparisons. An edit around the test keeps the flag, and a
 new comparison uses Nova's rules.
 
+`instantFields.ts` builds the field reads both the printer and the case
+store use for instant comparisons and local clock conversions. A term may
+appear more than once. Each use evaluates its source, so a fresh value
+can change between reading the hour and reading the minute.
+
 `instantOperand.ts` is the one classification of a comparison over dates and
 times, read by the checker and by the on-device emitter
 (`lib/commcare/xpath/wire/fromExpression.ts`), so neither lowers or refuses

@@ -5,6 +5,11 @@ import AdmZip from "adm-zip";
 import { testUuid } from "../../../__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "../../../lib/__tests__/docHelpers";
 import {
+	freshClock,
+	instantDrawFilters,
+	mixedClock,
+} from "../../../lib/commcare/__tests__/instantDraws";
+import {
 	type InstantOperand,
 	type InstantOperator,
 	instantFixedClock,
@@ -79,7 +84,9 @@ import {
 	and,
 	concat,
 	datetimeCoerce,
+	datetimeLiteral,
 	eq,
+	formatDate,
 	formField,
 	gt,
 	gte,
@@ -305,11 +312,68 @@ const pairs = instantOrderingPairs().map((pair) => {
 		right: { ...pair.right, node: "right" },
 	};
 });
+function emittedDrawFilter(filter: Expression) {
+	const doc = admitted(
+		"date and time filter",
+		buildDoc({
+			caseTypes: [{ name: "visit", properties: [] }],
+			modules: [
+				{
+					name: "Visits",
+					caseType: "visit",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						filter,
+					},
+					forms: [
+						{
+							name: "Check",
+							type: "followup",
+							fields: [
+								f({ kind: "text", id: "remark", label: proseText("Remark") }),
+							],
+						},
+					],
+				},
+			],
+		}),
+	);
+	const types = moduleExpressionContexts(
+		doc,
+		doc.moduleOrder[0],
+	)({ slot: "case_list_filter" });
+	const wire = emitNodesetFilter(filter, types);
+	if (!wire) throw new Error("The date and time filter emitted no condition.");
+	return serializeWire(wire, { target: "suite" }).text;
+}
 writeFileSync(
 	resolve(output, "orderings.json"),
 	`${JSON.stringify({
-		schemaVersion: 2,
+		schemaVersion: 3,
 		fixedClock: instantFixedClock,
+		draws: [
+			...instantDrawFilters,
+			{
+				clock: "local without offset",
+				draws: 6,
+				filter: eq(formatDate(freshClock("05:00:00"), "%Y"), literal("2026")),
+			},
+			{
+				clock: "local with offset",
+				draws: 118,
+				filter: eq(
+					formatDate(freshClock("06:00:00+01:00"), "%Y"),
+					literal("2026"),
+				),
+			},
+		].map(({ clock, draws, filter }) => ({
+			clock,
+			draws,
+			xpath: emittedDrawFilter(filter),
+		})),
+		mixed: emittedDrawFilter(
+			eq(mixedClock(0.5), datetimeLiteral("2026-01-15T05:30:00Z")),
+		),
 		lowered,
 		pairs,
 	})}\n`,

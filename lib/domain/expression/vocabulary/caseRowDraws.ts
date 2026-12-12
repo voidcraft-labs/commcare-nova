@@ -49,8 +49,10 @@
  *   (`compilePredicate.ts::compileMultiSelectContains`).
  * - The text of a moment Core parses (`instant.ts`: `instantMicros`,
  *   `deviceInstantText`, `blankGuard`, `coercedTextInstant`), printed once
- *   for each field the parse reads. The case store reads it once, so it does
- *   not yet draw as a device does here.
+ *   for each field the parse reads. The printer and the case store build
+ *   those reads together (`instantFields.ts`). The store follows the same
+ *   tests for a blank, a date alone, an offset and a fraction, drawing
+ *   again only for the fields reached.
  * - The values ahead of a node-set a `coalesce` hands to `sum`
  *   (`emptyRows.ts::guardNodeSetConsumer`), printed in the guard and in the
  *   call. No slot the case store evaluates holds `sum` where it holds a
