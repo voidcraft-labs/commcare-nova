@@ -532,20 +532,83 @@ it("accepts a formatted generated Save to Case datetime and refuses a raw date",
 	]);
 });
 
-it("reads a formatted generated Save to Case datetime on a parent and preserves the raw day", () => {
-	const instant = testUuid("visit-instant");
-	const day = testUuid("visit-day");
-	const doc: BlueprintDoc = {
-		...selectionDoc(
-			f({ uuid: instant, kind: "datetime", id: "visit_time" }),
-			f({ uuid: day, kind: "date", id: "visit_day" }),
-		),
+function selectionDocWithParent(...fields: FieldSpec[]): BlueprintDoc {
+	return {
+		...selectionDoc(...fields),
 		caseTypes: [
 			{ ...SITE, parent_type: "district" },
 			{ ...SITE, name: "district" },
 			{ name: "referral", properties: [] },
 		],
 	};
+}
+
+it("checks a Hidden Value saved as the owner in Case Management and Save to Case", () => {
+	const copied = testUuid("copied-total");
+	const check = (
+		mode: "basic" | "shared" | "save-to-case" | "new" | "advanced",
+	) => {
+		const doc = selectionDocWithParent(
+			f({ uuid: copied, kind: "hidden", id: "copied_total", calculate: total }),
+		);
+		const own: CaseOperation = {
+			action: "own",
+			uuid: testUuid("save-site"),
+			id: "save_site",
+			owner: read(copied),
+		};
+		if (mode === "basic") {
+			own.placement = { kind: "basic", slot: "own" };
+			own.writes = [
+				{
+					property: "owner_id",
+					via: [{ identifier: "parent" }],
+					value: read(copied),
+				},
+				{
+					property: "case_name",
+					via: [{ identifier: "parent" }],
+					value: read(copied),
+				},
+			];
+		} else if (mode === "shared") {
+			const config = doc.modules[MODULE].caseListConfig;
+			if (!config) throw new Error("Missing case list.");
+			config.selection = { kind: "multiple", maximum: 3 };
+		} else if (mode === "advanced") {
+			doc.modules[MODULE].heldKind = "advanced";
+			own.placement = { kind: "advanced", tag: "site" };
+		} else if (mode === "save-to-case") {
+			own.placement = { kind: "save-to-case", path: ["updates", "save_site"] };
+		}
+		doc.forms[FORM].caseOperations?.splice(-1, 0, numericSave, own);
+		return selectionCondition(doc);
+	};
+	const owner = withFallback(
+		"case-change-property('save_site', 'owner_id', 'absolute')",
+	);
+	const parent = (property: string) =>
+		withFallback(
+			`case-change-property('save_site', '${property}', 'absolute', 'parent')`,
+		);
+	const basic = check("basic");
+	const incompatible = [{ code: "incompatible-values" }];
+	expect(check("save-to-case")(owner)).toEqual([]);
+	expect(basic(owner)).toMatchObject(incompatible);
+	expect(basic(parent("owner_id"))).toMatchObject(incompatible);
+	expect(basic(parent("case_name"))).toEqual([]);
+	expect(check("new")(owner)).toMatchObject(incompatible);
+	expect(check("advanced")(owner)).toMatchObject(incompatible);
+	expect(check("shared")(owner)).toMatchObject(incompatible);
+});
+
+it("reads a formatted generated Save to Case datetime on a parent and preserves the raw day", () => {
+	const instant = testUuid("visit-instant");
+	const day = testUuid("visit-day");
+	const doc = selectionDocWithParent(
+		f({ uuid: instant, kind: "datetime", id: "visit_time" }),
+		f({ uuid: day, kind: "date", id: "visit_day" }),
+	);
 	doc.forms[FORM].caseOperations?.splice(-1, 0, {
 		action: "own",
 		uuid: testUuid("visit-own"),

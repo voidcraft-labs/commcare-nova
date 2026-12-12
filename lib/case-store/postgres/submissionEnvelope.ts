@@ -1116,9 +1116,13 @@ function fixedTextGuard(step: ProgramStep, write: CaseOperationWrite) {
 }
 
 function usesTrimmedUpdate(step: ProgramStep, write: CaseOperationWrite) {
+	// The parent name reads a trimmed sibling. Its owner reads the
+	// question itself, before HQ normalizes the stored owner ID.
 	return (
 		fixedTextGuard(step, write) ||
-		(isFacetWriteThroughIndex(write) && write.nativeScalar !== "raw")
+		(isFacetWriteThroughIndex(write) &&
+			write.property === "case_name" &&
+			write.nativeScalar !== "raw")
 	);
 }
 
