@@ -14,8 +14,7 @@ from lxml import etree
 from proof.editors import pages
 from proof.hq import operations
 from proof.matrix.authoring import Authoring
-from proof.matrix.bases.case_lists import _column, _sort, save_list
-from proof.matrix.bases.search import field, save_search
+from proof.matrix.registry import case_lists, search
 from proof.observe import casedata
 from proof.webapps import hq as webapps_hq
 from proof.webapps import steps
@@ -72,14 +71,14 @@ def save_search_order(project, driver, inline, calculation, *, web):
             app.modules = app.modules[:1]
         app.cloudcare_enabled = web
         app.save()
-    save_search(
-        author, project.app_id, 0, fields=[field("village", "Village")],
+    search.save_search(
+        author, project.app_id, 0, fields=[search.field("village", "Village")],
         filters=[("commcare_sort", f"'{REQUEST_ORDER}'")], auto_launch=True, inline_search=inline,
     )
-    save_list(
-        author, project.app_id, 0, columns=[_column("name", "Name")], filter="",
+    case_lists.save_list(
+        author, project.app_id, 0, columns=[case_lists._column("name", "Name")], filter="",
         sort_elements=[{
-            **_sort("", "plain", "ascending", "first", "Visit order"),
+            **case_lists._sort("", "plain", "ascending", "first", "Visit order"),
             "sort_calculation": calculation,
         }],
     )
