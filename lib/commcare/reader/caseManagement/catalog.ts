@@ -1722,7 +1722,7 @@ function claimMixedOpeningWriters(
 					// A possible or open-ended retype can leave the editor's
 					// label intact without establishing the type of this write.
 					proposal.selectedCaseType !== type ||
-					proposal.editorCaseType !== undefined ||
+					(proposal.editorCaseType ?? proposal.caseType) !== type ||
 					proposal.closes ||
 					proposal.links.length ||
 					proposal.emptyIndex ||

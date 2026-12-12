@@ -888,6 +888,10 @@ def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, contr
     pytest.param(False, [], [("'member'", None), ("'household'", None)], True, id="restored"),
     pytest.param(False, [], [("/data/visit_note", None), ("concat('house', 'hold')", "true()")], True,
                  id="restored-after-unknown"),
+    pytest.param(False, [], [("/data/visit_note", None), ("concat('house', concat('ho', 'ld'))", None)], True,
+                 id="nested-restore-after-unknown"),
+    pytest.param(False, [], [("concat('house', if(/data/members > 0, 'hold', 's'))", None)], False,
+                 id="variable-suffix"),
     pytest.param(False, [], [("'member'", None), ("'household'", "false()")], False, id="skipped-restore"),
     pytest.param(False, [], [("'member'", None), ("'household'", "/data/members > 0")], False, id="possible-restore"),
 ])
@@ -953,6 +957,99 @@ def test_opening_date_claims_follow_the_block_among_other_blocks_and_writes(
     wrong = parity.Record(primary.artifact, primary.where, primary.key, parity.SAVE_TO_CASE_UPDATE, "held")
     [difference] = parity.join(uses, [wrong if claim == primary else claim for claim in claims])
     assert difference.before["entries"] == [parity.HYPHENATED_UPDATE]
+
+
+def _check_opening_pair_after(monkeypatch, blocks, paired, controls=""):
+    """Keep both date writes intact and prepend the transactions to the number's form."""
+    from proof.matrix.variants.questions import _replaced
+
+    root = Path(__file__).resolve().parents[1]
+    variant_id = "hq-case-management/save-to-case-date-opened-from-a-number-and-text"
+    row = next(row for row in json.loads((root / "matrix/variants.json").read_text()) if row["id"] == variant_id)
+    base, variant = _retained_variant_sources(root, row, monkeypatch)
+    filename = variant["modules"][0]["forms"][1]["unique_id"] + ".xml"
+    variant["_attachments"][filename] = _replaced(variant["_attachments"][filename], [
+        ("<nova_operations>", "".join(data for data, _ in blocks) + "<nova_operations>", 1),
+        ("<itext>", "".join(binds for _, binds in blocks) + "<itext>", 1),
+        ("<h:body>", "<h:body>" + controls, 1),
+    ])
+    uses, differences = parity.variant_differences(base, variant, [], [row["entry"]])
+    expected = sorted((form, claim) for form in ("form:0.1", "form:0.2")
+                      for claim in (row["entry"], parity.SAVE_TO_CASE_UPDATE)) if paired else []
+    assert sorted((one.use.artifact, one.entries[0].id) for one in uses) == expected
+    assert _whats(differences) == ["unclaimed"] * len(expected)
+
+
+@pytest.mark.parametrize("scope, paired", [
+    ("whole-group", True), ("only-restore", False), ("conditional-restore", False),
+])
+def test_opening_date_restoration_in_an_optional_group(monkeypatch, scope, paired):
+    from proof.matrix.variants.questions import MENU_CASE, _block
+
+    group = "/data/transfer"
+    inner = "<update><case_type/></update>"
+    first = _block("change", "household", inner, MENU_CASE, [("update/case_type", "calculate=\"'member'\"")],
+                   group="/data" if scope == "only-restore" else group)
+    condition = ' relevant="/data/members > 1"' if scope == "conditional-restore" else ""
+    restore = _block("restore", "household", inner, MENU_CASE,
+                     [("update/case_type", "calculate=\"'household'\"" + condition)], group=group)
+    outside, inside = ([first], [restore]) if scope == "only-restore" else ([], [first, restore])
+    transfer = (
+        "<transfer><note/>" + "".join(data for data, _ in inside) + "</transfer>",
+        '<bind nodeset="/data/transfer" relevant="/data/members > 0"/>' + "".join(binds for _, binds in inside),
+    )
+    controls = ('<group ref="/data/transfer"><label>Transfer</label>'
+                '<input ref="/data/transfer/note"><label>Note</label></input></group>')
+    _check_opening_pair_after(monkeypatch, [*outside, transfer], paired, controls)
+
+
+@pytest.mark.parametrize("target, restore, paired", [
+    pytest.param("instance('commcaresession')/session/data/case_id", None, False, id="selected-id"),
+    pytest.param("instance('commcaresession')/session/data/case_id", "later", True, id="selected-id-restored"),
+    pytest.param("/data/visit_note", None, False, id="authored-id"),
+    pytest.param("/data/visit_note", "same", True, id="authored-id-restored-in-same-block"),
+    pytest.param("uuid()", None, True, id="fresh-id"),
+])
+def test_opening_date_after_a_create_that_can_replace_the_selected_case(monkeypatch, target, restore, paired):
+    from proof.matrix.variants.questions import STC_CREATE, _block
+
+    rows = [
+        ("create/case_type", "calculate=\"'member'\""),
+        ("create/case_name", 'calculate="/data/visit_note"'),
+        ("create/owner_id", 'calculate="/data/meta/userID"'),
+    ]
+    if restore == "same":
+        rows.append(("update/case_type", "calculate=\"'household'\""))
+    inner = STC_CREATE + ("<update><case_type/></update>" if restore == "same" else "")
+    data, binds = _block("make", "member", inner, target, rows, group="/data")
+    # A root create receives its ID at form opening.
+    bind = f'<bind nodeset="/data/make/case/@case_id" calculate="{target}"/>'
+    assert bind in binds
+    initial = f'<setvalue event="xforms-ready" ref="/data/make/case/@case_id" value="{target}"/>'
+    blocks = [(data, binds.replace(bind, initial))]
+    if restore == "later":
+        blocks.append(_block("again", "member", "<update><case_type/></update>",
+                             "current()/../../../make/case/@case_id",
+                             [("update/case_type", "calculate=\"'household'\"")], group="/data"))
+    _check_opening_pair_after(monkeypatch, blocks, paired)
+
+
+@pytest.mark.parametrize("guard_type, paired", [("member", False), ("household", True)])
+def test_opening_date_after_a_selected_case_rename_guard(monkeypatch, guard_type, paired):
+    from proof.matrix.variants.questions import MENU_CASE, TRIM, _block
+
+    rename = _block("rename", "household", "<update><case_name/></update>", MENU_CASE,
+                    [("update/case_name", f'calculate="replace(/data/visit_note, {TRIM})"')], group="/data")
+    name = "current()/../../../rename/case/update/case_name"
+    target = (f"if(string-length({name}) > 0 and string-length({name}) &lt;= 255, "
+              "current()/../../../rename/case/@case_id, '')")
+    guard = _block("nova_guard_rename_text", "household", "<update><case_type/></update>", target,
+                   [("update/case_type", f"calculate=\"'{guard_type}'\"")], group="/data")
+    # Start on the opposite type so both changes require following the guard's ID.
+    initial = "household" if guard_type == "member" else "member"
+    change = _block("change", "household", "<update><case_type/></update>", MENU_CASE,
+                    [("update/case_type", f"calculate=\"'{initial}'\"")], group="/data")
+    _check_opening_pair_after(monkeypatch, [change, rename, guard], paired)
 
 
 @pytest.mark.parametrize("control", [

@@ -68,6 +68,7 @@ import {
 	searchOpensOnList,
 	type Uuid,
 } from "@/lib/domain";
+import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { entryPointByUuid } from "@/lib/domain/entryPoints";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
@@ -698,11 +699,17 @@ function narrowed(
 				// The canonical app omitted this unused property. It receives
 				// the reader's new declaration through addCaseProperty, including
 				// an omitted type where the new writers supply it by inference.
-				const replacement = catalogProperty(
-					T,
-					type.name,
-					property.name,
-				)?.data_type;
+				const incoming = catalogProperty(T, type.name, property.name);
+				// A linked answer alone can leave the property out of the
+				// reader's catalog altogether. Keep a compatible annotation,
+				// including decimal storage for a whole number.
+				if (
+					incoming === undefined &&
+					!joined &&
+					declaredTypeHolds(property.data_type, held.data_type)
+				)
+					continue;
+				const replacement = incoming?.data_type;
 				if (held.data_type === replacement) continue;
 				const { data_type: _oldType, ...rest } = held;
 				out.push({

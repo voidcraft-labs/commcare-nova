@@ -1032,7 +1032,7 @@ export interface ProposedBlock {
 	readonly caseType: string;
 	readonly editorCaseType?: string;
 	readonly directTargetTypes?: readonly string[];
-	/** Present only when the selected case has one known type at this block. */
+	/** The proven selected case type for an opening-date claim, before this block. */
 	readonly selectedCaseType?: string;
 	readonly noImplicitUpdate?: true;
 	readonly emptyIndex?: true;
@@ -2247,7 +2247,7 @@ function readBlock(
 	xform: ReadXForm,
 	block: ReadSaveToCaseBlock,
 	place: HqPlace,
-	earlierCreates: ReadonlyMap<string, true>,
+	earlierCreates: ReadonlyMap<string, SelectedReach>,
 ): BlockRead {
 	const root = xform.parsed.dataRoot.name;
 	const advanced = advancedCaseReading(form);
@@ -3572,7 +3572,7 @@ function earlierCaseIdFromContext(
 	node: FormSyntax | undefined,
 	context: readonly string[],
 	root: string,
-	earlier: ReadonlyMap<string, true>,
+	earlier: ReadonlyMap<string, SelectedReach>,
 ): string | undefined {
 	if (node === undefined) return undefined;
 	const steps = relativeContextPathSteps(node);
@@ -3593,7 +3593,7 @@ function readTarget(
 	text: string,
 	context: readonly string[],
 	caseType: string,
-	earlierCreates: ReadonlyMap<string, true>,
+	earlierCreates: ReadonlyMap<string, SelectedReach>,
 	site: ClaimSite,
 ): ProposedTarget {
 	const root = xform.parsed.dataRoot.name;
@@ -4368,15 +4368,18 @@ function createdTargetTypes(
 		.filter(
 			(change) => change.target.kind === "op" && change.target.path === path,
 		);
-	const types =
-		made.typeExpression !== undefined
-			? namedCaseTypesOf(made.typeExpression.text)
-			: made.typeChoice !== undefined && !made.typeChoice.reapplyPrimaryAtEnd
-				? [made.caseType, made.typeChoice.otherwise]
-				: made.caseType === ""
-					? []
-					: [made.caseType];
-	return caseTypesAfterChanges(xform, types, block, [made, ...changes]);
+	return caseTypesAfterChanges(xform, createdTypes(made), block, [
+		made,
+		...changes,
+	]);
+}
+
+function createdTypes(made: NonNullable<BlockRead["proposal"]>) {
+	if (made.typeExpression !== undefined)
+		return namedCaseTypesOf(made.typeExpression.text);
+	if (made.typeChoice !== undefined && !made.typeChoice.reapplyPrimaryAtEnd)
+		return [made.caseType, made.typeChoice.otherwise];
+	return made.caseType === "" ? [] : [made.caseType];
 }
 
 export function namedCaseTypesOf(text: string): readonly string[] {
@@ -4419,13 +4422,18 @@ function joinCaseTypes(left: readonly string[], right: readonly string[]) {
 		: [];
 }
 
+type TypeEffect = NonNullable<BlockRead["proposal"]> & {
+	/** Only opening-date accounting follows possible aliases of the selected ID. */
+	readonly selectedReach?: "direct" | "possible";
+};
+
 /** Keep every type a direct ID can hold when a prior block or its type
  * leaf may be absent. An empty set means the possible types are open. */
 function caseTypesAfterChanges(
 	xform: ReadXForm,
 	initial: readonly string[],
 	block: ReadSaveToCaseBlock,
-	changes: readonly NonNullable<BlockRead["proposal"]>[],
+	changes: readonly TypeEffect[],
 ): readonly string[] {
 	let actual = initial;
 	const entered: { path: string; never: boolean; before: readonly string[] }[] =
@@ -4447,8 +4455,7 @@ function caseTypesAfterChanges(
 		for (const group of groups.slice(shared))
 			entered.push({ ...group, before: actual });
 	};
-	for (const change of changes) {
-		moveTo(sourceGroupConditions(xform, change.block));
+	const afterTypeWrite = (change: TypeEffect, before: readonly string[]) => {
 		const active =
 			change.retypeExpression !== undefined
 				? namedCaseTypesOf(change.retypeExpression.text)
@@ -4475,16 +4482,15 @@ function caseTypesAfterChanges(
 				? undefined
 				: (change.skippedGuardTypes?.[lastGuard ?? "text"] ??
 					change.skippedRetypeGuardType));
-		if (isCall(change.condition?.text, "false")) continue;
 		if (
 			active === undefined &&
 			fixed === undefined &&
 			independent === undefined
 		)
-			continue;
+			return before;
 		const mainSkipped = isCall(typeCondition, "false");
 		if (mainSkipped && fallback === undefined && independent === undefined)
-			continue;
+			return before;
 		const result =
 			independent !== undefined
 				? namedCaseTypesOf(independent.text)
@@ -4497,16 +4503,31 @@ function caseTypesAfterChanges(
 							: active && active.length > 0
 								? [...new Set([...active, fallback])]
 								: [];
+		return alwaysChanges || fallback !== undefined || independent !== undefined
+			? result
+			: joinCaseTypes(before, result);
+	};
+	for (const change of changes) {
+		moveTo(sourceGroupConditions(xform, change.block));
+		if (isCall(change.condition?.text, "false")) continue;
+		// A create on an existing ID assigns its type before its own update
+		// and guards. Only the final type survives on the matching branch.
+		const onSelected =
+			change.kind === "create" && change.selectedReach !== undefined;
+		const result = afterTypeWrite(
+			change,
+			onSelected ? createdTypes(change) : actual,
+		);
+		if (result === actual) continue;
 		// This pass precedes field identity minting. The draft repeat node
 		// already identifies the same iteration without conflating it with root.
-		const inScope = enclosingCaseEffect(change.block, block);
-		const alwaysRetypes =
-			inScope &&
-			(change.kind === "create" ||
+		const alwaysApplies =
+			change.selectedReach !== "possible" &&
+			enclosingCaseEffect(change.block, block) &&
+			((change.kind === "create" && !onSelected) ||
 				change.condition === undefined ||
-				isCall(change.condition.text, "true")) &&
-			(alwaysChanges || fallback !== undefined || independent !== undefined);
-		actual = alwaysRetypes ? result : joinCaseTypes(actual, result);
+				isCall(change.condition.text, "true"));
+		actual = alwaysApplies ? result : joinCaseTypes(actual, result);
 	}
 	moveTo(sourceGroupConditions(xform, block));
 	return actual;
@@ -4571,13 +4592,32 @@ function retainUntypedSelectedLinks(
 	return changed ? { ...proposal, links } : proposal;
 }
 
+function selectedId(text: string): boolean {
+	return sameXPathText(text, serializeForm(sessionDataRef("case_id")), {
+		ruleSet: "form",
+	});
+}
+
 function targetsSelectedCase(target: ProposedTarget): boolean {
-	return (
-		target.kind === "session" &&
-		sameXPathText(target.text, serializeForm(sessionDataRef("case_id")), {
-			ruleSet: "form",
-		})
-	);
+	return target.kind === "session" && selectedId(target.text);
+}
+
+type SelectedReach = "direct" | "possible" | "distinct";
+
+/** As in caseOperationTargetsProvablyDistinct, an answer-keyed create
+ * can overwrite an existing case. A fresh UUID and the worker cannot. */
+function selectedReach(
+	target: ProposedTarget,
+	creates: ReadonlyMap<string, SelectedReach>,
+): SelectedReach {
+	if (targetsWorkerRecord(target)) return "distinct";
+	if (target.kind === "op") return creates.get(target.path) ?? "possible";
+	if (target.kind === "new") {
+		if (target.authoredId !== undefined)
+			return selectedId(target.authoredId.text) ? "direct" : "possible";
+		return target.idFrom === undefined ? "distinct" : "possible";
+	}
+	return targetsSelectedCase(target) ? "direct" : "possible";
 }
 
 /** A subsequent operation's editor label is separate from the actual
@@ -4585,7 +4625,7 @@ function targetsSelectedCase(target: ProposedTarget): boolean {
 function withTargetTypes(
 	proposal: NonNullable<BlockRead["proposal"]>,
 	types: readonly string[],
-	addressesSelectedCase: boolean,
+	openingTypes: readonly string[],
 ): NonNullable<BlockRead["proposal"]> {
 	const actual = types.includes(proposal.caseType)
 		? proposal.caseType
@@ -4593,10 +4633,7 @@ function withTargetTypes(
 	return {
 		...proposal,
 		...(types.length > 1 && { directTargetTypes: types }),
-		...(addressesSelectedCase &&
-			types.length === 1 && {
-				selectedCaseType: types[0],
-			}),
+		...(openingTypes.length === 1 && { selectedCaseType: openingTypes[0] }),
 		...(actual !== undefined &&
 			actual !== proposal.caseType && {
 				caseType: actual,
@@ -4658,7 +4695,8 @@ export function readSaveToCaseBlocks(
 	};
 	const placeOf = (block: ReadSaveToCaseBlock): HqPlace =>
 		questionPlace(form.place as Extract<HqPlace, { kind: "form" }>, block.path);
-	const earlierCreates = new Map<string, true>();
+	const earlierCreates = new Map<string, SelectedReach>();
+	const openingEffects: TypeEffect[] = [];
 	const proposed: { read: NonNullable<BlockRead["proposal"]> }[] = [];
 	const namedGuards = xform.saveToCaseBlocks.filter((block) => {
 		const role = xform.roles.get(
@@ -4761,6 +4799,7 @@ export function readSaveToCaseBlocks(
 			continue;
 		}
 		let proposal = read.proposal;
+		let finalGuardType: string | undefined;
 		if (proposal.kind === "update" || proposal.kind === "create") {
 			const typeByGuard = GUARD_KINDS.flatMap((kind) =>
 				guardsBeside(xform, proposal.block, guards, kind).map((guard) => {
@@ -4781,6 +4820,8 @@ export function readSaveToCaseBlocks(
 			if (guardTypeExpressions.length > 0)
 				proposal = { ...proposal, guardTypeExpressions };
 			const firstType = typeByGuard[0]?.type;
+			const lastType = typeByGuard.at(-1)?.type;
+			if (lastType?.kind === "fixed") finalGuardType = lastType.caseType;
 			if (
 				firstType !== undefined &&
 				typeByGuard.every(
@@ -4824,10 +4865,11 @@ export function readSaveToCaseBlocks(
 					proposal = { ...proposal, skippedGuardTypes };
 			}
 		}
+		const reach = selectedReach(proposal.target, earlierCreates);
 		if (proposal.kind === "create")
 			earlierCreates.set(
 				`/${root}/${[...block.path, "case", "@case_id"].join("/")}`,
-				true,
+				reach,
 			);
 		// The selected case ID decides where a direct update or close lands.
 		// Vellum's type label remains in the editor. The operation uses the
@@ -4940,6 +4982,31 @@ export function readSaveToCaseBlocks(
 											),
 									)
 								: [];
+		const openingTypes =
+			addressesSelectedCase &&
+			!multiple &&
+			block.repeat === null &&
+			proposal.writes.some((row) => row.property === CASE_OPENED_DAY_PROPERTY)
+				? caseTypesAfterChanges(xform, listedTypes, block, openingEffects)
+				: [];
+		// Keep the physical type writes before normalizing the editor label
+		// or dropping a same-label ordering write. Even a rename guard can
+		// restore the selected type after an earlier alias changed it.
+		if (
+			reach !== "distinct" &&
+			(proposal.kind === "create" ||
+				proposal.retype !== undefined ||
+				proposal.retypeExpression !== undefined ||
+				proposal.guardTypeExpressions !== undefined ||
+				finalGuardType !== undefined)
+		)
+			openingEffects.push({
+				...proposal,
+				selectedReach: reach,
+				...(finalGuardType !== undefined && {
+					fixedRetypeGuardType: finalGuardType,
+				}),
+			});
 		const typed = withTargetTypes(
 			retainUntypedSelectedLinks(
 				xform,
@@ -4948,7 +5015,7 @@ export function readSaveToCaseBlocks(
 				module.json.peek("doc_type") === "Module" ? listedTypes : [],
 			),
 			reachableTypes,
-			addressesSelectedCase,
+			openingTypes,
 		);
 		proposed.push({
 			read:
