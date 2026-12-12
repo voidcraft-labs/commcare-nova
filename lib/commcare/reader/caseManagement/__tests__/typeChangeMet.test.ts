@@ -62,7 +62,6 @@ import {
 	formField,
 	ifExpr,
 	literal,
-	prop,
 	term,
 	today,
 } from "@/lib/domain/expression";
@@ -1072,7 +1071,11 @@ describe("a change of a case that may hold several types, beyond the met types",
 	}
 
 	function dayOrUntypedAnswer(type: "date" | "date_opened") {
-		const previous = term(prop("patient", "previous"));
+		const previous = term({
+			kind: "form-case",
+			caseType: "patient",
+			property: "previous",
+		});
 		return produce(nestedWrite(previous, type, "default_value"), (draft) => {
 			const patient = draft.caseTypes?.find(({ name }) => name === "patient");
 			if (!patient) throw new Error("Expected the patient case type.");
