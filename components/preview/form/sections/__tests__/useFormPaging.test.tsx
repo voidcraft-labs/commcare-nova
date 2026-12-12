@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import type { FieldSpec } from "@/lib/__tests__/docHelpers";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { engineFixtureInput } from "@/lib/preview/engine/__tests__/fixtures/engineInput";
@@ -138,6 +139,55 @@ it("resolves only the current Android invitation when two repeats precede the fi
 			expect(controller.store.getState()[after].resolvedLabel).toBe("0");
 		},
 		{ rows: [], indices: [] },
+	);
+});
+
+it("loads the first visible Android question when a repeat before it becomes relevant after opening", async () => {
+	const question = testUuid("choose-clinic");
+	const relevant = "#form/show = 'yes'";
+	await withPaging(
+		[
+			{
+				kind: "repeat",
+				id: "visits",
+				repeat_mode: "user_controlled",
+				relevant,
+				children: [{ kind: "text", id: "note" }],
+			},
+			{
+				kind: "single_select",
+				id: "clinic",
+				uuid: question,
+				relevant,
+				optionsSource: { kind: "available-cases" },
+			},
+			{ kind: "text", id: "show" },
+		],
+		"screens",
+		async ({ controller, result }) => {
+			expect(result.current.current?.path).toBe("/data/show");
+			expect(result.current.prompt).toBeNull();
+			expect(controller.store.getState()[question].choices).toBeUndefined();
+
+			await act(async () => {
+				await controller.setValueAtAsync("/data/show", "yes");
+			});
+			await act(async () => {
+				await controller.awaitSettled();
+			});
+
+			expect(result.current.current?.path).toBe("/data/clinic");
+			expect(controller.repeatPromptPoints()[0]).toMatchObject({
+				repeatPath: "/data/visits",
+				afterScreen: -1,
+				visible: true,
+			});
+			expect(result.current.prompt).toBeNull();
+			expect(controller.store.getState()[question].choices).toEqual([
+				{ key: "east", value: "east", label: "East clinic" },
+			]);
+		},
+		{ rows: [choiceRow("east", "clinic", "East clinic")], indices: [] },
 	);
 });
 
