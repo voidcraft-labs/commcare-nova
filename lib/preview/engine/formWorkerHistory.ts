@@ -10,6 +10,7 @@ import {
 	typeOf,
 	visitAssignmentOutputs,
 } from "@/lib/domain/expression/typeChecker";
+import { isFormCaseEffectRead } from "@/lib/domain/expression/types";
 import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationFormFieldRefs } from "./caseOperationInputs";
@@ -111,6 +112,19 @@ export function caseCalculationRoots(
 				if (output.kind === "term" && output.term.kind === "field") {
 					found = canHoldNumber(output.term.uuid);
 					return;
+				}
+				if (output.kind === "term" && output.term.kind === "form-node") {
+					// A generated update has no declared answer class. Copying
+					// its node keeps the result that Core wrapped for the write.
+					const { node } = output.term;
+					if (
+						node.kind === "form-case-effect"
+							? node.facet.role === "property"
+							: isFormCaseEffectRead(node)
+					) {
+						found = true;
+						return;
+					}
 				}
 				if (output.kind === "call") {
 					const pass = FUNCTION_REGISTRY.get(output.fn)?.passThrough;

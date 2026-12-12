@@ -194,8 +194,8 @@ export type CompilePredicateThunk = (
  */
 export interface ExpressionCompileContext extends TermCompileContext {
 	compilePredicate?: CompilePredicateThunk;
-	/** A calculated column: a device number keeps Core's NaN as a value
-	 * (`deviceNumber`). Every device reading computes on binary64. */
+	/** A calculated column or a trim guard prints Core's NaN as text.
+	 * Its predicates still treat NaN as unordered (`expressionContextFor`). */
 	deviceCaseCalculation?: true;
 	/** The current row in the case datum, before its display sort. */
 	caseDatumPosition?: Expression<number>;
@@ -1134,7 +1134,9 @@ function compileCaseNodeTestValue(
 	// where no branch reads it, and a constant cast in an untaken branch would
 	// fail as Postgres plans the read.
 	if (scalar === "number") {
-		if (blankNumberField(expr, ctx)) return sql`null::jsonb`;
+		// A comparison can test a blank question. An arithmetic operand
+		// still goes through the declared number's guarded cast.
+		if (comparison && blankNumberField(expr, ctx)) return sql`null::jsonb`;
 		return sql`jsonb_build_array((${numericBranchOperand(compileExpression(expr, ctx), ctx)})::float8::text)`;
 	}
 	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;

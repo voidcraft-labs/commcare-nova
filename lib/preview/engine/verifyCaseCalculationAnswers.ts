@@ -379,6 +379,8 @@ async function replaySubmission(
 				!value ||
 				value.absent !== entry.absent ||
 				JSON.stringify(value.value) !== JSON.stringify(entry.value) ||
+				(args.calculationRoots.has(entry.fieldUuid as Uuid) &&
+					value.untypedAnswerClass !== entry.untypedAnswerClass) ||
 				(entry.calculatedClass !== undefined &&
 					value.calculatedClass !== entry.calculatedClass)
 			)

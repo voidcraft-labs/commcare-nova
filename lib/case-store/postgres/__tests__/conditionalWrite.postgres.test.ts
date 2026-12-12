@@ -11,7 +11,8 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { withAppTestNamespace } from "@/lib/case-store/appTestNamespace";
 import type { AppDatabase } from "@/lib/db/pg";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
-import type { CaseType } from "@/lib/domain";
+import { createBlueprintDocStore } from "@/lib/doc/store";
+import type { BlueprintDoc, CaseType } from "@/lib/domain";
 import {
 	arith,
 	concat,
@@ -34,11 +35,18 @@ import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBa
 import { readLookupDefinitionsInTransaction } from "@/lib/lookup/definitionSnapshot";
 import type { LookupFixtureRow } from "@/lib/lookup/types";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
 import { seedAppTest } from "@/lib/preview/app-tests/seed";
 import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { engineFor } from "@/lib/preview/engine/__tests__/fixtures/submissionProgram";
 import { validateCaptureSubmissionProjection } from "@/lib/preview/engine/captureSubmissionValidation";
-import { buildCaseOperationProgramFromDoc } from "@/lib/preview/engine/caseDataBindingHelpers";
+import {
+	buildCaseOperationProgramFromDoc,
+	buildCaseOperationProgramWithRuntime,
+} from "@/lib/preview/engine/caseDataBindingHelpers";
+import { EngineController } from "@/lib/preview/engine/engineController";
+import { createInProcessXPathWorkerFactory } from "@/lib/preview/xpath/inProcessWorkerClient";
+import { XPathRuntime } from "@/lib/preview/xpath/workerClient";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
@@ -1262,6 +1270,95 @@ describe("a number or a date saved to a text property", () => {
 		expect(rows.map((row) => row.properties.note)).toEqual([text]);
 	});
 
+	// These surveys have no opening cases or lookup tables. Record the edits
+	// so submission can check which class the calculated answer actually held.
+	async function saveEstimate(
+		doc: BlueprintDoc,
+		entered: Record<string, string>,
+	) {
+		assertAdmittedPreviewDoc(doc);
+		const device = webAppsDevice();
+		const identity = {
+			actorUserId: ACTOR,
+			ownerId: ACTOR,
+			session: {
+				context: { userid: ACTOR, username: "worker" },
+				user: {},
+				userPropertySlugs: {},
+			},
+			usercase: {},
+		};
+		const entry = randomUUID();
+		const docs = createBlueprintDocStore();
+		docs.getState().load(doc);
+		const controller = new EngineController(
+			new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+		);
+		try {
+			controller.setDocStore(docs);
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(identity);
+			expect(
+				await controller.activateFormAsync(
+					FORM_UUID,
+					undefined,
+					{ rows: [], indices: [] },
+					undefined,
+					{
+						appId: APP_ID,
+						boundCases: [],
+						menuSelections: {},
+						openedEntryKey: entry,
+					},
+				),
+			).toBe(true);
+			for (const [id, value] of Object.entries(entered))
+				expect(await controller.setValueAtAsync(`/data/${id}`, value)).toBe(
+					true,
+				);
+			const checked = await controller.validateAllAsync();
+			expect(checked.kind).toBe("valid");
+			const ready = await controller.computeSubmissionMutationAsync(
+				{},
+				entry,
+				checked,
+			);
+			if (!ready?.mutation.operationAnswers?.workerHistory)
+				throw new Error("Expected the estimate's worker history.");
+			const { mutation } = ready;
+			const built = await buildCaseOperationProgramWithRuntime({
+				device,
+				blueprint: doc,
+				mutation,
+				projection: validateCaptureSubmissionProjection(mutation),
+				identity,
+				opening: {
+					cases: { rows: [], indices: [] },
+					lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+					choices: [],
+					primaryCaseIds: [],
+					datums: {},
+					resolvedEntries: {},
+					sessionData: {},
+					workerIdentity: identity,
+					complete: true,
+				},
+			});
+			if (!built.program) throw new Error("Expected a submission program");
+			const store = makeStore();
+			await submit(store, built.program, entry);
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: INSPECTION.name,
+			});
+			return rows.map((row) => row.properties.note);
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+	}
+
 	// A Hidden Value whose results are a whole number in one branch and a date
 	// in another, as CommCare HQ's agriculture starter app writes its expected
 	// harvest date: each answer is saved as the text the device submits.
@@ -1332,38 +1429,9 @@ describe("a number or a date saved to a text property", () => {
 				writes: [{ property: "note", value: term(formField(estimate)) }],
 			},
 		];
-		const engine = engineFor(doc, FORM_UUID);
-		engine.setValue("/data/year", "2024");
-		engine.setValue("/data/estimate_kind", kind);
-		const mutation = engine.computeSubmissionMutation({
-			caseIds: [],
-			entryKey: "33333333-3333-4333-8333-333333333333",
-		});
-		const built = buildCaseOperationProgramFromDoc({
-			device: webAppsDevice(),
-			blueprint: doc,
-			mutation,
-			projection: validateCaptureSubmissionProjection(mutation),
-			identity: {
-				actorUserId: ACTOR,
-				ownerId: ACTOR,
-				session: {
-					context: { userid: ACTOR, username: "worker" },
-					user: {},
-					userPropertySlugs: {},
-				},
-				usercase: {},
-			},
-		});
-		if (!built.program) throw new Error("Expected a submission program");
-		const store = makeStore();
-		await submit(store, built.program);
-		const rows = await store.query({
-			reading: SEARCH_READING,
-			appId: APP_ID,
-			caseType: INSPECTION.name,
-		});
-		expect(rows.map((row) => row.properties.note)).toEqual([text]);
+		expect(
+			await saveEstimate(doc, { year: "2024", estimate_kind: kind }),
+		).toEqual([text]);
 	});
 
 	// The same Hidden Value with a number branch the form works out: the
@@ -1434,38 +1502,9 @@ describe("a number or a date saved to a text property", () => {
 				writes: [{ property: "note", value: term(formField(estimate)) }],
 			},
 		];
-		const engine = engineFor(doc, FORM_UUID);
-		engine.setValue("/data/estimate_kind", "amount");
-		engine.setValue("/data/amount", amount);
-		const mutation = engine.computeSubmissionMutation({
-			caseIds: [],
-			entryKey: "44444444-4444-4444-8444-444444444444",
-		});
-		const built = buildCaseOperationProgramFromDoc({
-			device: webAppsDevice(),
-			blueprint: doc,
-			mutation,
-			projection: validateCaptureSubmissionProjection(mutation),
-			identity: {
-				actorUserId: ACTOR,
-				ownerId: ACTOR,
-				session: {
-					context: { userid: ACTOR, username: "worker" },
-					user: {},
-					userPropertySlugs: {},
-				},
-				usercase: {},
-			},
-		});
-		if (!built.program) throw new Error("Expected a submission program");
-		const store = makeStore();
-		await submit(store, built.program);
-		const rows = await store.query({
-			reading: SEARCH_READING,
-			appId: APP_ID,
-			caseType: INSPECTION.name,
-		});
-		expect(rows.map((row) => row.properties.note)).toEqual([text]);
+		expect(
+			await saveEstimate(doc, { estimate_kind: "amount", amount }),
+		).toEqual([text]);
 	});
 });
 

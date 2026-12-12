@@ -2596,7 +2596,9 @@ it.each([
 		}
 		const docs = createBlueprintDocStore();
 		docs.getState().load(saved);
-		const engine = new EngineController();
+		const engine = new EngineController(
+			new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+		);
 		try {
 			engine.setDocStore(docs);
 			engine.setPreviewDevice(device);
@@ -2624,9 +2626,12 @@ it.each([
 				expect(
 					await engine.setValueAtAsync("/data/visited_on", "2026-01-30"),
 				).toBe(true);
+			const checked = await engine.validateAllAsync();
+			expect(checked.kind).toBe("valid");
 			const ready = await engine.computeSubmissionMutationAsync(
 				{ caseIds: request.bound },
 				request.entry,
+				checked,
 			);
 			if (!ready)
 				throw new Error("Preview could not prepare the signed visit.");
@@ -2637,20 +2642,55 @@ it.each([
 			expect(typeof answer?.value).toBe("string");
 			const deviceValue =
 				scalar === "date" ? String(answer?.value).slice(0, 10) : answer?.value;
-			const result = await submitFormAction(
-				{
-					...ready.mutation,
+			const submit = async (mutation: typeof ready.mutation) => {
+				const packed = await packSubmissionWorkerHistory({
+					...mutation,
 					formOpening: { run: request.run, module, evidence: opening.evidence },
-				},
-				app,
-				request.blueprintDigest,
-				Intl.DateTimeFormat().resolvedOptions().timeZone,
-				undefined,
-				undefined,
-				device,
-				undefined,
-				request.run,
-			);
+				});
+				return submitFormAction(
+					packed.mutation,
+					app,
+					request.blueprintDigest,
+					Intl.DateTimeFormat().resolvedOptions().timeZone,
+					undefined,
+					undefined,
+					device,
+					undefined,
+					request.run,
+					undefined,
+					undefined,
+					packed.historyData,
+				);
+			};
+			if (
+				sourceKind === "edited-only" &&
+				note === "number" &&
+				prior === "007"
+			) {
+				const answers = ready.mutation.operationAnswers;
+				if (!answers?.workerHistory)
+					throw new Error("Expected the signed visit's worker history.");
+				// The Save only if changed comparison also reads the class
+				// on the untyped answer. It must agree with the replay.
+				expect(
+					await submit({
+						...ready.mutation,
+						operationAnswers: {
+							...answers,
+							root: answers.root.map((entry) =>
+								entry.fieldUuid === hidden
+									? { ...entry, untypedAnswerClass: "string" as const }
+									: entry,
+							),
+						},
+					}),
+				).toEqual({
+					kind: "error",
+					message:
+						"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
+				});
+			}
+			const result = await submit(ready.mutation);
 			if (result.kind !== "followup") throw new Error(JSON.stringify(result));
 			const expected = receivedText ?? deviceValue;
 			const effects = {
@@ -4245,6 +4285,79 @@ it.each([
 );
 
 it.each([
+	["1", "ID-1", "yes"],
+	["3000000000", "ID-3.0E9", "no"],
+] as const)(
+	"replays a Hidden Value copying a generated update of %s before formatting and comparing it",
+	async (entered, label, matched) => {
+		const amount = testUuid("generated-amount");
+		const copy = testUuid("copied-update");
+		const producer = testUuid("make-case");
+		await checkSignedCaseArithmetic({
+			producer: {
+				uuid: producer,
+				id: "make_case",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: { kind: "save-to-case", path: ["make_case"] },
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(amount))],
+						},
+					},
+				],
+			},
+			fields: [
+				{ uuid: amount, kind: "text", id: "amount" },
+				{
+					uuid: copy,
+					kind: "hidden",
+					id: "copy",
+					calculate: term({
+						kind: "form-node",
+						node: {
+							kind: "form-case-effect",
+							operation: producer,
+							facet: { role: "property", name: "total" },
+						},
+						spelling: "absolute",
+					}),
+				},
+			],
+			writes: [
+				{
+					property: "label",
+					value: concat(term(literal("ID-")), term(formField(copy))),
+				},
+				{
+					property: "matched",
+					value: ifExpr(
+						eq(formField(copy), literal("01")),
+						term(literal("yes")),
+						term(literal("no")),
+					),
+				},
+			],
+			entered: { amount: entered },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== copy) return answer;
+				expect(answer).toMatchObject({
+					value: entered,
+					calculatedClass: "number",
+				});
+				return { ...answer, calculatedClass: "string" };
+			},
+			expected: { total: entered, label, matched },
+		});
+	},
+);
+
+it.each([
 	["", "blank"],
 	["2", "two"],
 	["3", "other"],
@@ -4320,6 +4433,7 @@ it.each([
 
 async function checkSignedCaseArithmetic({
 	fields,
+	producer,
 	writes,
 	reads = [],
 	device = webAppsDevice(),
@@ -4329,6 +4443,7 @@ async function checkSignedCaseArithmetic({
 	expected,
 }: {
 	fields: FieldSpec[];
+	producer?: CaseOperation;
 	writes: CaseOperationWrite[];
 	reads?: string[];
 	device?: PreviewDevice;
@@ -4341,6 +4456,7 @@ async function checkSignedCaseArithmetic({
 	const app = "signed-case-arithmetic";
 	const form = testUuid("arithmetic-visit");
 	const properties = new Set([
+		...(producer?.writes ?? []).map(({ property }) => property),
 		...writes.map(({ property }) => property),
 		...reads,
 	]);
@@ -4377,6 +4493,7 @@ async function checkSignedCaseArithmetic({
 		},
 		(draft) => {
 			draft.forms[form].caseOperations = [
+				...(producer ? [producer] : []),
 				{
 					uuid: testUuid("arithmetic-save"),
 					id: "save_results",

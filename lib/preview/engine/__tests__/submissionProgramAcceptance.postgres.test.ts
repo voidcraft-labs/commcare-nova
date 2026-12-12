@@ -88,6 +88,7 @@ import {
 	eq,
 	formatDate,
 	formField,
+	gt,
 	ifExpr,
 	literal,
 	matchesPattern,
@@ -5041,6 +5042,8 @@ describe("engine → builder → executor acceptance", () => {
 		"reads a generated numeric case property as a wrapped number in a later Save to Case block (note = %s)",
 		async (answer, seenChosen) => {
 			const formUuid = testUuid("read-numeric-case-property");
+			const divisor = testUuid("guard-divisor");
+			const n = term(formField(divisor));
 			const quantity = testUuid("quantity");
 			const calculated = testUuid("calculated-quantity");
 			const tiny = testUuid("tiny");
@@ -5197,6 +5200,7 @@ describe("engine → builder → executor acceptance", () => {
 								name: "Visit",
 								fields: [
 									f({ uuid: quantity, id: "quantity", kind: "text" }),
+									f({ uuid: divisor, id: "divisor", kind: "int" }),
 									f({
 										uuid: calculated,
 										id: "computed_quantity",
@@ -5240,7 +5244,11 @@ describe("engine → builder → executor acceptance", () => {
 						{ property: "external_id", value: leaf("total") },
 						{
 							property: "location_id",
-							value: arith("*", leaf("total"), leaf("code", readCase)),
+							value: ifExpr(
+								gt(arith("div", n, n), literal(0)),
+								product,
+								arith("*", leaf("total"), leaf("code", readCase)),
+							),
 						},
 						{ property: "invalid_count", value: count(leaf("invalid")) },
 						{
@@ -5277,12 +5285,14 @@ describe("engine → builder → executor acceptance", () => {
 				{ device: webAppsDevice(), sessionData: entry.data },
 			);
 			engine.setValue("/data/quantity", "3000000000");
+			engine.setValue("/data/divisor", answer === "yes" ? "2" : "0");
 			engine.setValue("/data/tiny", "0.0000000001");
 			engine.setValue("/data/note", answer);
 			await submit(doc, engine, store);
 			const saved = await loadCase(store, SESSION_CASE);
 			expect(saved?.external_id).toBe("3.0E9");
-			// replace() takes the product's XPath text before wrapping.
+			// Zero divided by zero is unordered, so it selects the last arm.
+			// Only replace() reads that arm's NaN as text before wrapping.
 			expect(saved?.location_id).toBe(answer === "yes" ? "3.0E9" : "NaN");
 			// Both branches submit the same digits. Only the numeric branch
 			// unpacks LongData to Double when a later calculation reads it.

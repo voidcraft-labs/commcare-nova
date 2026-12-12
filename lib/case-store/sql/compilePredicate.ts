@@ -605,8 +605,12 @@ function compileValueExprOperand(
 export function expressionContextFor(
 	ctx: PredicateCompileContext,
 ): ExpressionCompileContext {
-	const compilePredicateThunk: CompilePredicateThunk = (pred, exprCtx) =>
-		compilePredicate(pred, exprCtx);
+	const compilePredicateThunk: CompilePredicateThunk = (pred, exprCtx) => {
+		// A column or trim guard can display NaN. Its conditions still use
+		// Core's comparisons, where NaN never orders above a number.
+		const { deviceCaseCalculation: _display, ...condition } = exprCtx;
+		return compilePredicate(pred, condition);
+	};
 	return { ...ctx, compilePredicate: compilePredicateThunk };
 }
 

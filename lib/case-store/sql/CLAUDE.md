@@ -508,7 +508,8 @@ For example, a calculated whole number can submit `3000000000` and read as
 JSONB represents infinities as strings, so `submittedNumberBranch` retains
 their two readings explicitly. A numeric NaN submits blank. When a trim
 guard applies `string()` first, it reads `NaN`, while an enclosing `coalesce`
-can still skip that numeric value.
+can still skip that numeric value. The predicate callback drops this display
+setting so comparisons in a guarded value still treat NaN as unordered.
 
 ## Blank semantics
 
