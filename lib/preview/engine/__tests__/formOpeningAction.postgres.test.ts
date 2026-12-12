@@ -4249,16 +4249,16 @@ it.each([
 	["2", "two"],
 	["3", "other"],
 ] as const)(
-	"uses the %s Whole Number answer to choose the %s switch result",
+	"uses the Whole Number answer %j to choose the %s switch result",
 	async (answer, expected) => {
-		const count = testUuid("switch-count");
+		const countId = testUuid("switch-count");
 		await checkSignedCaseArithmetic({
-			fields: [{ uuid: count, kind: "int", id: "count" }],
+			fields: [{ uuid: countId, kind: "int", id: "count" }],
 			writes: [
 				{
 					property: "result",
 					value: switchExpr(
-						term(formField(count)),
+						term(formField(countId)),
 						[
 							switchCase(literal(null), term(literal("blank"))),
 							switchCase(literal(2), term(literal("two"))),
@@ -4501,6 +4501,8 @@ async function checkSignedCaseArithmetic({
 				{ case_id: "selected", properties: before },
 				{ case_id: "unrelated", properties: neighbor },
 			]);
+		} else {
+			expect(answers.workerHistory).toBeUndefined();
 		}
 		const result = await submit(answers.root);
 		if (result.kind !== "followup") throw new Error(JSON.stringify(result));

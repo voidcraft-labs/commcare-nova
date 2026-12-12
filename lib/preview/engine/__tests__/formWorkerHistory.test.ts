@@ -24,6 +24,7 @@ it.each([
 		const source = testUuid("source");
 		const copy = testUuid("copy");
 		const doc = buildDoc({
+			caseTypes: [{ name: "patient", properties: [] }],
 			modules: [
 				{
 					name: "Patients",
@@ -50,7 +51,13 @@ it.each([
 									uuid: copy,
 									kind: "hidden",
 									id: "copy",
-									calculate: term(formField(source)),
+									// depend() returns its first argument and tracks
+									// the number in its second argument as a trigger.
+									calculate: {
+										kind: "call",
+										fn: "depend",
+										args: [term(formField(source)), term(formField(visits))],
+									},
 								},
 							],
 						},

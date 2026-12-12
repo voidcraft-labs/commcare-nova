@@ -348,16 +348,6 @@ submit the same digits. A conditional returns the selected value, so a
 later comparison or calculation still uses its type. An empty leaf counts
 as one node, and an omitted update as none.
 
-Each calculated update wraps its own result before another bind reads it.
-This applies to arithmetic over earlier updates, direct copies and the
-verified number in a Hidden Value. For example, dividing one by ten billion
-in one update and multiplying that update by ten billion in another gives
-zero. Core's `Recalculate.wrapData` made the quotient an integer before
-`XPathPathExpr.unpackValue` read it. A fixed column's trim guard calls
-`replace()` on the original XPath result, so the column holds text even
-when the calculation returned a number. A shared row that only tests the
-string for presence still writes the original value.
-
 For a several-case form's own arm, the envelope independently drops blank
 shared answers before touching any row (`blankSavesNothing`): normalized blank `case_name` and
 `external_id`, empty text, and an empty multi-select are all no intent. This

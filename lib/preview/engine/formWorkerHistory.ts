@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { BlueprintDoc, Expression, Uuid } from "@/lib/domain";
 import { caseWriteNumberText } from "@/lib/domain/expression/caseWriteNumberText";
 import {
+	type ExpressionContext,
 	formExpressionFacts,
 	slotContext,
 } from "@/lib/domain/expression/context";
@@ -101,8 +102,8 @@ export function caseCalculationRoots(
 		numeric.set(uuid, false);
 		const ref = { entity: "field", uuid, slot: "calculate" } as const;
 		const calculation = form.expressionAt(ref);
-		const context = slotContext(doc, ref, new Map());
-		if (!calculation || !context) return false;
+		if (!calculation) return false;
+		let context: ExpressionContext | undefined;
 		let found = false;
 		const inspect = (value: Expression) => {
 			visitAssignmentOutputs(value, [], (output) => {
@@ -119,7 +120,11 @@ export function caseCalculationRoots(
 						return;
 					}
 				}
-				const held = typeOf(output, context)?.held;
+				// The whole calculation already has its class in the form
+				// facts. Only its alternatives need typing individually.
+				if (output === calculation) return;
+				context ??= slotContext(doc, ref, new Map());
+				const held = context && typeOf(output, context)?.held;
 				found =
 					held === "number" ||
 					(typeof held === "object" && held.nodes === "number");

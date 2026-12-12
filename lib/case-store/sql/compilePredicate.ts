@@ -605,8 +605,12 @@ function compileValueExprOperand(
 export function expressionContextFor(
 	ctx: PredicateCompileContext,
 ): ExpressionCompileContext {
-	const compilePredicateThunk: CompilePredicateThunk = (pred, exprCtx) =>
-		compilePredicate(pred, exprCtx);
+	const compilePredicateThunk: CompilePredicateThunk = (pred, exprCtx) => {
+		// A column or trim guard can display NaN. Its conditions still use
+		// Core's comparisons, where NaN never orders above a number.
+		const { deviceCaseCalculation: _display, ...condition } = exprCtx;
+		return compilePredicate(pred, condition);
+	};
 	return { ...ctx, compilePredicate: compilePredicateThunk };
 }
 
@@ -1756,15 +1760,14 @@ function compileOrderedComparison(
 	}
 	if (operator !== "=" && ctx.reading !== "search") {
 		const context = expressionContextFor(ctx);
-		if (
-			canReturnNumericCaseText(left, context, "comparison") ||
-			canReturnNumericCaseText(right, context, "comparison")
-		) {
-			return eb(
-				orderedCaseNumber(left, context),
-				operator,
-				orderedCaseNumber(right, context),
-			);
+		const usesScalar = (value: DomainExpression) =>
+			canReturnNumericCaseText(value, context, "comparison");
+		if (usesScalar(left) || usesScalar(right)) {
+			const operand = (value: DomainExpression) =>
+				usesScalar(value) || !isNumberOperand(value, ctx)
+					? orderedCaseNumber(value, context)
+					: sql<number>`(${compileExpression(value, context)})::float8`;
+			return eb(operand(left), operator, operand(right));
 		}
 	}
 	const [a, b] = compileTemporalValues(

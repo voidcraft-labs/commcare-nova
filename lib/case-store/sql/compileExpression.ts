@@ -15,9 +15,9 @@
 // structurally independent so the predicate compiler can recurse
 // back into the expression compiler without an import cycle.
 //
-// The `switch` arm does NOT need the thunk — every `cases[].when`
-// is a `Literal` per `switchCaseSchema`, not a DomainExpression. The
-// expression compiler handles the equality dispatch directly.
+// The `switch` arm does not need the thunk. The operation program resolves
+// each choice to a literal before reaching the compiler, which handles
+// each equality directly.
 //
 // ## Simple `CASE` dispatch for `switch`
 //
@@ -194,8 +194,8 @@ export type CompilePredicateThunk = (
  */
 export interface ExpressionCompileContext extends TermCompileContext {
 	compilePredicate?: CompilePredicateThunk;
-	/** A calculated column: a device number keeps Core's NaN as a value
-	 * (`deviceNumber`). Every device reading computes on binary64. */
+	/** A calculated column or a trim guard prints Core's NaN as text.
+	 * Its predicates still treat NaN as unordered (`expressionContextFor`). */
 	deviceCaseCalculation?: true;
 	/** The current row in the case datum, before its display sort. */
 	caseDatumPosition?: Expression<number>;
@@ -884,6 +884,12 @@ export function compileCaseScalar(
 		return compileCoalesce(expr.values, ctx, compileCaseScalar);
 	const generated = generatedNumber(expr, ctx);
 	if (generated) return sql`jsonb_build_array(${generated.submitted}::text)`;
+	if (
+		expr.kind === "term" &&
+		expr.term.kind === "literal" &&
+		expr.term.value === null
+	)
+		return sql`null::jsonb`;
 	if (expr.kind === "term" && expr.term.kind === "prop")
 		return sql`to_jsonb((${compileStoredText(expr.term, ctx)})::text)`;
 	if (expr.kind === "project") {
@@ -1128,7 +1134,9 @@ function compileCaseNodeTestValue(
 	// where no branch reads it, and a constant cast in an untaken branch would
 	// fail as Postgres plans the read.
 	if (scalar === "number") {
-		if (blankNumberField(expr, ctx)) return sql`null::jsonb`;
+		// A comparison can test a blank question. An arithmetic operand
+		// still goes through the declared number's guarded cast.
+		if (comparison && blankNumberField(expr, ctx)) return sql`null::jsonb`;
 		return sql`jsonb_build_array((${numericBranchOperand(compileExpression(expr, ctx), ctx)})::float8::text)`;
 	}
 	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
@@ -2053,8 +2061,10 @@ function compileCaseCopyWrite(
 		const actual = ctx.bindings.calculatedFieldClasses?.get(id);
 		if (actual === "string" && typeof supplied === "string")
 			return sql`jsonb_build_object('caseLeaf', ${supplied}::text)`;
-		if (actual === "number" && typeof supplied === "string")
+		if (actual === "number" && typeof supplied === "string") {
+			if (supplied === "") return sql`null::jsonb`;
 			return submittedNumberBranch(eb.val(supplied), ctx);
+		}
 		const definitions = ctx.formFieldCalculations;
 		const calculation = definitions?.get(id);
 		if (
@@ -2091,12 +2101,7 @@ function compileCaseCopyWrite(
 	// A bound field can be an untyped SQL parameter; give it its result
 	// type before wrapping it in JSON. Empty numeric questions save blank.
 	if (isNumericOperand(expr, ctx)) {
-		if (
-			expr.kind === "term" &&
-			expr.term.kind === "field" &&
-			ctx.bindings.formFields?.get(expr.term.uuid) === ""
-		)
-			return sql`null::jsonb`;
+		if (blankNumberField(expr, ctx)) return sql`null::jsonb`;
 		return submittedNumberBranch(compileCast(expr, "numeric", ctx), ctx);
 	}
 	return compileSubmittedBranch(expr, ctx);
@@ -2229,11 +2234,14 @@ function submittedNumberBranch(
 	value: AliasableExpression<unknown>,
 	ctx: ExpressionCompileContext,
 ) {
+	const nan = ctx.deviceCaseCalculation
+		? sql`jsonb_build_object('submitted', '', 'xpathString', 'NaN')`
+		: sql`null::jsonb`;
 	return bindOnce(
 		"submitted_number",
 		eb.cast(value, "float8"),
 		(number) => sql`case
-			when ${number} = 'NaN'::float8 then ${ctx.deviceCaseCalculation ? sql`to_jsonb('NaN'::text)` : sql`null::jsonb`}
+			when ${number} = 'NaN'::float8 then ${nan}
 			when abs(${number}) = 'Infinity'::float8 then
 				jsonb_build_object('submitted', ${number}::text, 'xpathString', ${number}::text)
 			else to_jsonb(${number}) end`,
@@ -3226,16 +3234,11 @@ function compileCoalesce(
 		const blank = heldValue
 			? sql<SqlBool>`(coalesce(${value} #>> '{}', '') = '' or
 				(jsonb_typeof(${value}) = 'array' and coalesce(${value}->>0, 'NaN') = 'NaN'))`
-			: branch === compileCaseCopyWrite
+			: branch === compileCaseCopyWrite || branch === compileSubmittedBranch
 				? sql<SqlBool>`(case when jsonb_typeof(${value}) = 'object' then coalesce(${value}->>'caseLeaf', ${value}->>'submitted', '') = '' else coalesce(${value} #>> '{}','') = '' or ${value} = '[]'::jsonb end)`
-				: branch === compileSubmittedBranch
-					? sql<SqlBool>`(${value} #>> '{}' = '' OR ${value} = '[]'::jsonb)`
-					: branch === compileCaseUtf16
-						? sql<SqlBool>`(${value} is null or octet_length(${value}) = 0)`
-						: eb.or([
-								eb(value, "is", null),
-								eb(eb.cast(value, "text"), "=", ""),
-							]);
+				: branch === compileCaseUtf16
+					? sql<SqlBool>`(${value} is null or octet_length(${value}) = 0)`
+					: eb.or([eb(value, "is", null), eb(eb.cast(value, "text"), "=", "")]);
 		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
 		valueContext = withNumericBranchCondition(
 			valueContext,
@@ -3315,13 +3318,12 @@ function switchNeedsCaseScalar(
 	if (canReturnNumericCaseText(on, ctx, "comparison")) return true;
 	if (ctx.formFieldTypes === undefined) return false;
 	const type = scalarDataType(typeOf(on, recordQueryContextFor(ctx))?.data);
-	if (type === "int" || type === "decimal")
-		return cases.some(({ when }) => typeof when.value !== "number");
-	return (
-		(type === "text" || type === "single_select") &&
-		cases.some(
-			({ when }) => when.value === null || typeof when.value === "number",
-		)
+	const numeric = type === "int" || type === "decimal";
+	if (!numeric && type !== "text" && type !== "single_select") return false;
+	return cases.some(
+		({ when }) =>
+			when.kind === "literal" &&
+			(when.value === null || numeric !== (typeof when.value === "number")),
 	);
 }
 
