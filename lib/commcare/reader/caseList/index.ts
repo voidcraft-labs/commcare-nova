@@ -1177,8 +1177,11 @@ function declareNumericSorts(
 	doc: BlueprintDoc,
 	caseType: string,
 	reading: CaseListReading,
+	withdrawn: ReadonlySet<string>,
 ): BlueprintDoc {
-	const untyped = numericSortDeclarations(doc, caseType, reading);
+	const untyped = numericSortDeclarations(doc, caseType, reading).filter(
+		([owner, property]) => !withdrawn.has(JSON.stringify([owner, property])),
+	);
 	if (untyped.length === 0) return doc;
 	return withCandidate(doc, (draft) => {
 		for (const [owner, property, dataType] of untyped) {
@@ -1468,6 +1471,18 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 		}
 	if (ctx.doc === undefined) return;
 	const early = EARLY_SORT_DECLARATIONS.get(ctx) ?? [];
+	// Case Management can withdraw either a sort's own hint or a previous
+	// publish's declaration on a cycle of copies. Keep its comparison on the
+	// column without reintroducing the type that contradicted the forms.
+	const withdrawn = new Set<string>();
+	for (const type of app.caseTypes ?? [])
+		for (const property of type.properties)
+			if (property.data_type !== undefined)
+				withdrawn.add(JSON.stringify([type.name, property.name]));
+	for (const type of ctx.doc.caseTypes ?? [])
+		for (const property of type.properties)
+			if (property.data_type !== undefined)
+				withdrawn.delete(JSON.stringify([type.name, property.name]));
 	if (early.length > 0)
 		ctx.doc = withCandidate(ctx.doc, (draft) => {
 			for (const { caseType, property, dataType } of early) {
@@ -1482,7 +1497,7 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 		const caseType = ctx.doc.modules[module.uuid]?.caseType;
 		if (reading === undefined || caseType === undefined || !reading.whole)
 			continue;
-		ctx.doc = declareNumericSorts(ctx.doc, caseType, reading);
+		ctx.doc = declareNumericSorts(ctx.doc, caseType, reading, withdrawn);
 		refuseTabChildTypesNoFormAdds(ctx, ctx.doc, caseType, reading.long);
 		const inputs = readProjectionInputs(ctx);
 		ctx.doc = retainSortComparisons(

@@ -314,54 +314,60 @@ function declareSelectTypes(
 		}
 }
 
-/**
- * Declares on each property of the catalog the type `told` says the document Nova holds declares
- * for it, over what the reading's own rules declared, unless a question that writes it gives values
- * that type cannot hold (the gate's `FIELD_KIND_PROPERTY_TYPE_MISMATCH`, which a change made in
- * CommCare HQ since can make): no print tells a reading a declared type, while every print of a read
- * of the property lowers by it (a sort's comparator, `datetime-coerce`, `format-date`, a comparison
- * of dates and times), so the reading prints the logic as the document it was published from did.
- */
+/** A question added in HQ can contradict a declaration Nova held at
+ * publish (`FIELD_KIND_PROPERTY_TYPE_MISMATCH`). Include linked updates
+ * even where only a later list column or expression names the property. */
+function contradictedDeclarations(
+	told: ReaderKnownCaseTypes | undefined,
+	writes: readonly CatalogWrite[],
+): ReadonlySet<string> {
+	const conflicts = new Set<string>();
+	if (told === undefined) return conflicts;
+	for (const one of writes) {
+		if (one.read || !one.field) continue;
+		const declared = told.declaredTypeOf(one.caseType, one.property);
+		if (declared === undefined) continue;
+		const given = caseDataTypeForFieldKind(one.field.kind);
+		// A block whose own type change or chosen type may hold this
+		// text beside a number keeps the text on each type.
+		if (
+			given === "text" &&
+			one.severalTypes !== undefined &&
+			textHeldBesideNumber(
+				one.severalTypes.map((type) => told.declaredTypeOf(type, one.property)),
+			)
+		)
+			continue;
+		// A date-and-time question saves its moment through its sibling,
+		// which only a `datetime` property holds, or its day straight.
+		if (
+			one.day
+				? declared !== "date"
+				: one.field.kind === "datetime"
+					? declared !== "datetime"
+					: given !== undefined && !declaredTypeHolds(given, declared)
+		)
+			conflicts.add(JSON.stringify([one.caseType, one.property]));
+	}
+	return conflicts;
+}
+
+/** Keep the previous declaration where today's questions still fit it.
+ * No print states the type, but a sort or comparison can lower by it. */
 function declareToldTypes(
 	draft: Draft<Catalog>,
 	told: ReaderKnownCaseTypes | undefined,
-	writes: readonly CatalogWrite[],
+	contradicted: ReadonlySet<string>,
 ): void {
-	if (told === undefined) return;
+	if (!told) return;
 	for (const type of draft)
 		for (const property of type.properties) {
 			const declared = told.declaredTypeOf(type.name, property.name);
-			if (declared === undefined) continue;
-			const contradicted = writes.some((one) => {
-				if (
-					one.read === true ||
-					one.caseType !== type.name ||
-					one.property !== property.name ||
-					one.field === undefined
-				)
-					return false;
-				// A date-and-time question saves its moment through its sibling,
-				// which only a `datetime` property holds, or its day straight.
-				if (one.day === true) return declared !== "date";
-				if (one.field.kind === "datetime") return declared !== "datetime";
-				const given = caseDataTypeForFieldKind(one.field.kind);
-				// A text answer in a block whose own type change may leave its
-				// case under this type or one that holds the property as text
-				// keeps its text on each (`caseTypeFormula.ts::
-				// textHeldBesideNumber`), as the gate's field rule holds it.
-				if (
-					given === "text" &&
-					one.severalTypes !== undefined &&
-					textHeldBesideNumber(
-						one.severalTypes.map((caseType) =>
-							told.declaredTypeOf(caseType, property.name),
-						),
-					)
-				)
-					return false;
-				return given !== undefined && !declaredTypeHolds(given, declared);
-			});
-			if (!contradicted) property.data_type = declared;
+			if (
+				declared !== undefined &&
+				!contradicted.has(JSON.stringify([type.name, property.name]))
+			)
+				property.data_type = declared;
 		}
 }
 
@@ -608,7 +614,14 @@ function mixedDays(
  * declarations made for binding expressions. The authored catalog omits
  * some real writers, including updates through a link alone. Resolve the
  * complete set of destinations from the bound operations instead. */
-const INITIAL_DECLARATIONS = new WeakMap<ReadContext, ReadonlySet<string>>();
+const INITIAL_DECLARATIONS = new WeakMap<
+	ReadContext,
+	{
+		readonly fixed: ReadonlySet<string>;
+		readonly contradicted: ReadonlySet<string>;
+		readonly clocks: ReadonlySet<string>;
+	}
+>();
 
 /**
  * Declares `datetime` on each property a Hidden Value bound `xsd:dateTime` writes where no
@@ -645,18 +658,21 @@ function declareHiddenDateTimes(
 	}
 }
 
+type DeclarationPredicate = (
+	caseType: string,
+	property: string,
+	type: CasePropertyDataType,
+) => boolean;
+
 /** Try the bound writers without the declarations under consideration.
  * Keep every other property, including the types of any values the
  * calculations read. An unresolved writer still needs the declaration. */
 function withoutWriterTypedHints(
 	doc: BlueprintDoc,
-	temporary: (
-		caseType: string,
-		property: string,
-		type: CasePropertyDataType,
-	) => boolean,
+	temporary: DeclarationPredicate,
 	basis = doc,
 	keepMatching = false,
+	withdrawUnresolved?: DeclarationPredicate,
 ): BlueprintDoc {
 	const hints = new Set<string>();
 	for (const type of doc.caseTypes ?? [])
@@ -676,14 +692,23 @@ function withoutWriterTypedHints(
 	const tested = hints.size;
 	for (const type of doc.caseTypes ?? [])
 		for (const property of type.properties) {
+			const key = JSON.stringify([type.name, property.name]);
+			if (!hints.has(key) || property.data_type === undefined) continue;
 			const actual = inferred.propertyTypes
 				.get(type.name)
 				?.get(property.name)?.type;
+			// An unresolved input normally needs its hint. When competing
+			// hints were the *only* evidence behind a disagreement, copies of
+			// previous case values remain untyped, as in an app without hints.
+			const untyped =
+				actual === undefined &&
+				withdrawUnresolved?.(type.name, property.name, property.data_type) &&
+				inferred.writerOpinions.get(type.name)?.get(property.name)?.size === 0;
 			if (
-				actual === undefined ||
+				(actual === undefined && !untyped) ||
 				(keepMatching && actual === property.data_type)
 			)
-				hints.delete(JSON.stringify([type.name, property.name]));
+				hints.delete(key);
 		}
 	if (hints.size === 0) return doc;
 	if (basis === doc && hints.size === tested) return trial;
@@ -699,16 +724,17 @@ export function settleWriterDeclarations(
 ): BlueprintDoc {
 	const initial = INITIAL_DECLARATIONS.get(ctx);
 	const held = ctx.input.held?.caseTypes;
-	const temporary = (
-		caseType: string,
-		property: string,
-		type: CasePropertyDataType,
-	) =>
-		initial !== undefined &&
-		!initial.has(JSON.stringify([caseType, property])) &&
-		held?.declaredTypeOf(caseType, property) !== type &&
-		inferExpressionTypes(doc).writerOpinions.get(caseType)?.has(property) ===
-			true;
+	const temporary: DeclarationPredicate = (caseType, property, type) => {
+		const key = JSON.stringify([caseType, property]);
+		return (
+			initial !== undefined &&
+			!initial.fixed.has(key) &&
+			(held?.declaredTypeOf(caseType, property) !== type ||
+				initial.contradicted.has(key)) &&
+			inferExpressionTypes(doc).writerOpinions.get(caseType)?.has(property) ===
+				true
+		);
+	};
 	let source = withoutWriterTypedHints(doc, temporary);
 	for (;;) {
 		const carried = carryRetypedProperties(source);
@@ -728,6 +754,14 @@ export function settleWriterDeclarations(
 			(caseType, property, type) =>
 				held?.declaredTypeOf(caseType, property) === type ||
 				temporary(caseType, property, type),
+			(caseType, property) => {
+				const key = JSON.stringify([caseType, property]);
+				return (
+					initial !== undefined &&
+					!initial.fixed.has(key) &&
+					!initial.clocks.has(key)
+				);
+			},
 		);
 		if (next === source) return carried;
 		source = next;
@@ -742,11 +776,8 @@ export function settleWriterDeclarations(
 function reconcileKnownWriterTypes(
 	doc: BlueprintDoc,
 	basis: BlueprintDoc,
-	eligible: (
-		caseType: string,
-		property: string,
-		type: CasePropertyDataType,
-	) => boolean,
+	eligible: DeclarationPredicate,
+	withdrawUnresolved?: DeclarationPredicate,
 ): BlueprintDoc {
 	const hints = new Map<string, CasePropertyDataType>();
 	for (const type of doc.caseTypes ?? [])
@@ -783,6 +814,7 @@ function reconcileKnownWriterTypes(
 		(caseType, property) => conflicts.has(JSON.stringify([caseType, property])),
 		basis,
 		true,
+		withdrawUnresolved,
 	);
 }
 
@@ -1409,6 +1441,9 @@ function finishCaseCatalog(
 	writes: CatalogWrite[],
 	linkedWrites: readonly CatalogWrite[],
 ): void {
+	const allWrites = [...writes, ...linkedWrites];
+	const told = ctx.input.held?.caseTypes;
+	const contradicted = contradictedDeclarations(told, allWrites);
 	// A linked writer participates where its destination has another writer
 	// or needs an explicit calendar-day declaration.
 	const cataloguedDestinations = new Set(
@@ -1470,13 +1505,19 @@ function finishCaseCatalog(
 		}
 		declareSelectTypes(draft, selects);
 		declareDays(draft, writes);
-		declareToldTypes(draft, ctx.input.held?.caseTypes, writes);
-		const initial = new Set<string>();
+		const fixed = new Set<string>();
 		for (const type of draft)
-			for (const property of type.properties)
-				if (property.data_type !== undefined)
-					initial.add(JSON.stringify([type.name, property.name]));
-		INITIAL_DECLARATIONS.set(ctx, initial);
+			for (const property of type.properties) {
+				const key = JSON.stringify([type.name, property.name]);
+				if (property.data_type !== undefined) fixed.add(key);
+			}
+		const clocks = new Set(
+			allWrites
+				.filter((one) => one.dateTime)
+				.map(({ caseType, property }) => JSON.stringify([caseType, property])),
+		);
+		INITIAL_DECLARATIONS.set(ctx, { fixed, contradicted, clocks });
+		declareToldTypes(draft, told, contradicted);
 		declareHiddenDateTimes(draft, writes);
 	});
 	DAY_PROPERTIES.set(
