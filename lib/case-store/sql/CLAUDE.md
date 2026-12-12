@@ -175,6 +175,16 @@ cases that lack the property.
 `is-blank` is `coalesce(text, '') = ''`, so absent, JSON `null` and empty text
 all read blank.
 
+On a device, `=`, `!=`, each `in` member and each `switch` test compare the
+whole multiple-choice answer. Core's `XPathPathExpr` reads `SelectMultiData`
+through `XFormAnswerDataSerializer.java::serializeAnswerData`, joining the
+choice values in answer order with one space. An empty selection reads as
+blank. So `red blue` differs from both `red` and `blue red`, while
+`selected(answer, 'red')` holds. `compileExpression.ts::multiSelectComparisonText`
+keeps this reading on either side, including a branch that chooses between
+an answer and text. The submission still writes the JSONB array. HQ Search
+keeps its own indexed comparison rules.
+
 On submission, a Hidden Value inferred as Text can hold a number or a
 Boolean, just as a numeric answer can hold copied text. The class in
 `formFieldHeld` decides which one Core reads. A generated case update can
