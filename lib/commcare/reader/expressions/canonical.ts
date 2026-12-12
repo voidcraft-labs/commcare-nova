@@ -2110,8 +2110,20 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 		// switch's case among them.
 		id: "null-literal",
 		rewrite(node, context, at) {
+			let keepNull: boolean | undefined;
 			const blank = (literal: Literal): Literal => {
 				if (literal.value !== null) return literal;
+				// A device reads each test as an equality with the subject.
+				// Keep its typed blank even when the inner tests of an if
+				// chain have already folded into a switch.
+				if (node.kind === "in" || node.kind === "switch") {
+					const subject = node.kind === "in" ? node.left : node.on;
+					keepNull ??=
+						context.ruleSet === "record" &&
+						printsOnDevice(context, at) &&
+						shapedLiteralText("", subject, context, false).value === null;
+					if (keepNull) return literal;
+				}
 				const { data_type: _type, ...rest } = literal;
 				return { ...rest, value: "" };
 			};
