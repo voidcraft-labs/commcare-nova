@@ -620,6 +620,9 @@ their evidence. For example, a list filter can compare `code = 1` and
 `code = backup` while a column tests `code = 'waiting'`. Both properties
 stay Text. An inferred number must not become a requirement on another
 property before the reader has seen the column.
+An ordering in the same slot can still use a local numeric hint.
+For `code = 1 and code > backup`, that ordering reads both as whole
+numbers. The separate tests of `backup` must still agree with that type.
 The same distinction applies when comparing the accepted document with its
 export. Search still refuses conversions that only a device can perform.
 

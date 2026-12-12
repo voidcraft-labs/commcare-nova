@@ -54,6 +54,16 @@ function read(filter: string, column: string, columnFirst = false) {
 
 it.each([
 	{
+		filter: "code = 1 and code > backup",
+		column: "if(backup = '1', 'First', 'Other')",
+		types: { code: "int", backup: "int" },
+	},
+	{
+		filter: "code = 1 and code > backup and backup = alternate",
+		column: "if(alternate = '1', 'First', 'Other')",
+		types: { code: "int", backup: "int", alternate: "int" },
+	},
+	{
 		filter: "code = 1 and code = backup",
 		column: "if(code = 'waiting', 'Pending', 'Other')",
 		types: { code: "text", backup: "text" },
