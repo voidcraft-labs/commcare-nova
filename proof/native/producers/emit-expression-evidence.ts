@@ -5,14 +5,8 @@ import AdmZip from "adm-zip";
 import { testUuid } from "../../../__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "../../../lib/__tests__/docHelpers";
 import {
-	eagerClockFilter,
-	failingInstantFilters,
-	freshClock,
-	instantBranchFilters,
-	instantDrawFilters,
-	mixedClock,
-	passedClockFilters,
-	typedClockFilter,
+	instantFilterDoc,
+	instantProofFilters,
 } from "../../../lib/commcare/__tests__/instantDraws";
 import {
 	type InstantOperand,
@@ -89,9 +83,7 @@ import {
 	and,
 	concat,
 	datetimeCoerce,
-	datetimeLiteral,
 	eq,
-	formatDate,
 	formField,
 	gt,
 	gte,
@@ -317,38 +309,20 @@ const pairs = instantOrderingPairs().map((pair) => {
 		right: { ...pair.right, node: "right" },
 	};
 });
-function emittedDrawFilter(filter: Expression) {
+function emittedDrawFilter(clock: string, filter: Expression) {
 	const doc = admitted(
-		"date and time filter",
-		buildDoc({
-			caseTypes: [{ name: "visit", properties: [] }],
-			modules: [
-				{
-					name: "Visits",
-					caseType: "visit",
-					caseListConfig: {
-						...caseListConfig([{ field: "case_name", header: "Name" }]),
-						filter,
-					},
-					forms: [
-						{
-							name: "Check",
-							type: "followup",
-							fields: [
-								f({ kind: "text", id: "remark", label: proseText("Remark") }),
-							],
-						},
-					],
-				},
-			],
-		}),
+		`date and time filter '${clock}'`,
+		instantFilterDoc(filter),
 	);
 	const types = moduleExpressionContexts(
 		doc,
 		doc.moduleOrder[0],
 	)({ slot: "case_list_filter" });
 	const wire = emitNodesetFilter(filter, types);
-	if (!wire) throw new Error("The date and time filter emitted no condition.");
+	if (!wire)
+		throw new Error(
+			`The date and time filter '${clock}' emitted no condition.`,
+		);
 	return serializeWire(wire, { target: "suite" }).text;
 }
 writeFileSync(
@@ -356,47 +330,32 @@ writeFileSync(
 	`${JSON.stringify({
 		schemaVersion: 5,
 		fixedClock: instantFixedClock,
-		draws: [
-			...instantDrawFilters,
-			...instantBranchFilters,
-			{
-				clock: "local without offset",
-				draws: 6,
-				filter: eq(formatDate(freshClock("05:00:00"), "%Y"), literal("2026")),
-			},
-			{
-				clock: "local with offset",
-				draws: 118,
-				filter: eq(
-					formatDate(freshClock("06:00:00+01:00"), "%Y"),
-					literal("2026"),
-				),
-			},
-		].map(({ clock, draws, filter }) => ({
+		draws: instantProofFilters.draws.map(({ clock, draws, filter }) => ({
 			clock,
 			draws,
-			xpath: emittedDrawFilter(filter),
+			xpath: emittedDrawFilter(clock, filter),
 		})),
-		failingFallbacks: failingInstantFilters.map(
+		failingFallbacks: instantProofFilters.failingFallbacks.map(
 			({ clock, draws, filter, invalidText }) => ({
 				clock,
 				draws,
 				invalidText,
-				xpath: emittedDrawFilter(filter),
+				xpath: emittedDrawFilter(clock, filter),
 			}),
 		),
-		typedClock: emittedDrawFilter(typedClockFilter),
-		eagerClock: emittedDrawFilter(eagerClockFilter(0.25)),
-		passedClocks: passedClockFilters.map(
+		passedClocks: instantProofFilters.passedClocks.map(
 			({ reader, clock, filter, draws }) => ({
 				reader,
 				clock,
 				draws,
-				xpath: emittedDrawFilter(filter),
+				xpath: emittedDrawFilter(`${reader} ${clock}`, filter),
 			}),
 		),
-		mixed: emittedDrawFilter(
-			eq(mixedClock(0.5), datetimeLiteral("2026-01-15T05:30:00Z")),
+		...Object.fromEntries(
+			Object.entries(instantProofFilters.single).map(([clock, filter]) => [
+				clock,
+				emittedDrawFilter(clock, filter),
+			]),
 		),
 		lowered,
 		pairs,

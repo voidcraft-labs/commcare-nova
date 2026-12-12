@@ -1,3 +1,4 @@
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
 	coalesce,
 	concat,
@@ -16,6 +17,7 @@ import {
 	today,
 } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
+import { proseText } from "@/lib/domain/prose";
 
 const random: Expression = { kind: "call", fn: "random", args: [] };
 const text = (value: string) => term(literal(value));
@@ -143,7 +145,9 @@ export const passedClockFilters = [
 				{
 					kind: "call",
 					fn: "cond",
-					args: [random, crossing, now()],
+					// cond's scalar test has no row draws. Its selected
+					// value can choose afresh each time the call runs.
+					args: [term(literal(1)), ifExpr(random, crossing, now()), now()],
 				},
 				copied,
 			),
@@ -431,3 +435,57 @@ export const failingInstantFilters = [
 		filter: eq(coalesce(midnight, badDate), epoch),
 	},
 ];
+
+/** Every filter the instant proof emits, including the inputs whose
+ * evaluation must fail on the device after the app passes validation. */
+export const instantProofFilters = {
+	draws: [
+		...instantDrawFilters,
+		...instantBranchFilters,
+		{
+			clock: "local without offset",
+			draws: 6,
+			filter: eq(formatDate(freshClock("05:00:00"), "%Y"), literal("2026")),
+		},
+		{
+			clock: "local with offset",
+			draws: 118,
+			filter: eq(
+				formatDate(freshClock("06:00:00+01:00"), "%Y"),
+				literal("2026"),
+			),
+		},
+	],
+	failingFallbacks: failingInstantFilters,
+	passedClocks: passedClockFilters,
+	single: {
+		typedClock: typedClockFilter,
+		eagerClock: eagerClockFilter(0.25),
+		mixed: eq(mixedClock(0.5), datetimeLiteral("2026-01-15T05:30:00Z")),
+	},
+};
+
+export function instantFilterDoc(filter: Expression) {
+	return buildDoc({
+		caseTypes: [{ name: "visit", properties: [] }],
+		modules: [
+			{
+				name: "Visits",
+				caseType: "visit",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					filter,
+				},
+				forms: [
+					{
+						name: "Check",
+						type: "followup",
+						fields: [
+							f({ kind: "text", id: "remark", label: proseText("Remark") }),
+						],
+					},
+				],
+			},
+		],
+	});
+}
