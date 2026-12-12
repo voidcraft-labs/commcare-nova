@@ -1,4 +1,7 @@
-import { formCaseSelections } from "../advancedEntryDatums";
+import {
+	entryOperationCaseType,
+	formCaseSelections,
+} from "../advancedEntryDatums";
 import { ancestorWalk } from "../advancedModule";
 import { registrationMintsOwnCaseId } from "../basicCaseSlots";
 import type { BlueprintDoc, CaseType } from "../blueprint";
@@ -1002,6 +1005,8 @@ export function slotContext(
 	options: {
 		readonly form?: FormStructure;
 		readonly facts?: ExpressionFacts;
+		/** A shared entry can replace the selection receiving a parent write. */
+		readonly sharedEntryUuid?: Uuid;
 	} = {},
 ): ExpressionContext | undefined {
 	const facts = options.facts ?? expressionFacts(doc);
@@ -1372,10 +1377,15 @@ export function slotContext(
 				(slot.slot === "case_operation_target_expression" &&
 					operation.target?.kind !== "new") ||
 				slot.slot === "case_operation_link_target_expression";
-			// A write lands on the operation's case after any retype, or through
-			// `via` on the case above it; the form's own change saves to its
-			// module's case.
-			const startingType = operationCaseType(doc, slot.uuid, operation);
+			// The parent owns the expression and its answers. The entry selects
+			// the starting case, before any retype or step through a link.
+			const entry = options.sharedEntryUuid;
+			if (entry !== undefined && doc.forms[entry]?.shadowOf?.form !== slot.uuid)
+				return undefined;
+			const startingType =
+				entry === undefined
+					? operationCaseType(doc, slot.uuid, operation)
+					: entryOperationCaseType(doc, entry, operation);
 			const operationType = operation.retype ?? startingType;
 			const viaDestination =
 				write?.via === undefined || operationType === undefined
