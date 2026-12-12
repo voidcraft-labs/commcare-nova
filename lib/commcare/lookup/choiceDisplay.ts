@@ -3,13 +3,10 @@ import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { fieldCaseWriteViews } from "@/lib/domain/caseWriteViews";
 import { fixedChoiceText } from "@/lib/domain/expression/choiceValue";
 import {
+	type FormExpressionFacts,
 	formExpressionFacts,
 	slotContext,
 } from "@/lib/domain/expression/context";
-import {
-	type FormStructure,
-	formStructure,
-} from "@/lib/domain/expression/formStructure";
 import type { Expression } from "@/lib/domain/expression/types";
 import { functionRow } from "@/lib/domain/expression/vocabulary/functions";
 import {
@@ -38,6 +35,7 @@ import {
 	XPathNodesetCardinalityError,
 } from "@/lib/preview/xpath/runtimeValues";
 import { CoreUnroundableDateError } from "@/lib/preview/xpath/types";
+import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { chargeWork } from "../workMeter";
 import { fieldBindType } from "../xform/bindType";
 import { toWire } from "../xpath/wire/fromExpression";
@@ -272,9 +270,12 @@ export function choiceNeedsWorker(expression: Expression): boolean {
 	return unknown;
 }
 
-/** Whether an expression is a pure function of form answers and literals, so
- * its value under given answers is known. */
-function evaluableOverAnswers(expression: Expression): boolean {
+/** When comparing conditions on different owners, require the same
+ * absolute inputs without an implicit context or repeat binding. */
+function evaluableOverAnswers(
+	expression: Expression,
+	acrossOwners?: FormExpressionFacts,
+): boolean {
 	if (choiceNeedsWorker(expression)) return false;
 	let pure = true;
 	walkExpression(expression, {
@@ -306,7 +307,11 @@ function evaluableOverAnswers(expression: Expression): boolean {
 				case "double":
 					return;
 				case "call":
-					if (functionRow(e.fn)?.effect !== "pure") pure = false;
+					if (
+						functionRow(e.fn)?.effect !== "pure" ||
+						(acrossOwners && !e.args.length)
+					)
+						pure = false;
 					return;
 				default:
 					pure = false;
@@ -314,7 +319,15 @@ function evaluableOverAnswers(expression: Expression): boolean {
 		},
 		visitTerm(term) {
 			if (term.kind === "literal" || term.kind === "choice") return;
-			if (term.kind === "field" && !term.filters && !term.role) return;
+			if (
+				term.kind === "field" &&
+				!term.filters &&
+				!term.role &&
+				(!acrossOwners ||
+					((!term.spelling || term.spelling === "absolute") &&
+						acrossOwners.fields.get(term.uuid)?.repeats.length === 0))
+			)
+				return;
 			pure = false;
 		},
 	});
@@ -429,9 +442,29 @@ export interface ProjectionVisibility {
 
 function displayConditions(
 	doc: BlueprintDoc,
-	structure: FormStructure,
+	structure: FormExpressionFacts,
 	choice: Uuid,
 ) {
+	// Two questions can carry the same switch independently of any common
+	// group. Under one assignment that switch has one outcome, even when
+	// the worker's locale or a free-text answer keeps us from knowing it.
+	const byOwner = new Map<Uuid, Condition>();
+	const shared = new Map<string, Condition>();
+	const conditionOf = (owner: Uuid, expression: Expression) => {
+		const known = byOwner.get(owner);
+		if (known) return known;
+		let condition = { owner, expression };
+		if (
+			structure.fields.get(owner)?.repeats.length === 0 &&
+			evaluableOverAnswers(expression, structure)
+		) {
+			const key = canonicalJsonText(expression);
+			condition = shared.get(key) ?? condition;
+			shared.set(key, condition);
+		}
+		byOwner.set(owner, condition);
+		return condition;
+	};
 	const conditionsOf = (uuid: Uuid) => {
 		const conditions: Condition[] = [];
 		for (
@@ -441,13 +474,12 @@ function displayConditions(
 		) {
 			const field = doc.fields[at];
 			if (field && "relevant" in field && field.relevant)
-				conditions.push({ owner: at, expression: field.relevant });
+				conditions.push(conditionOf(at, field.relevant));
 		}
 		return conditions.reverse();
 	};
 	const choiceConditions = conditionsOf(choice);
-	// Reaching the choice proves that each of its groups shows, even
-	// when the group's own switch has values we cannot enumerate.
+	// Reaching the choice proves its own and its groups' switches true.
 	const required = new Set(choiceConditions.map(({ owner }) => owner));
 	const answerConditions = (uuid: Uuid) =>
 		conditionsOf(uuid).filter(({ owner }) => !required.has(owner));
@@ -462,7 +494,7 @@ export function choiceAnswersWithDisplay(
 	answers: Iterable<Uuid>,
 ): Set<Uuid> {
 	const form = carrier.location.formUuid;
-	const structure = form && formStructure(doc, form);
+	const structure = form && formExpressionFacts(doc, form);
 	if (!structure || carrier.owner.kind !== "field") return new Set(answers);
 	const { answerConditions } = displayConditions(
 		doc,
@@ -485,9 +517,9 @@ export function choiceDisplayGates(
 	const form = carrier.location.formUuid;
 	if (carrier.owner.kind !== "field" || !form) return [];
 	const choice = carrier.owner.fieldUuid;
-	const structure = formStructure(doc, form);
-	const facts = formExpressionFacts(doc, form)?.fields;
-	if (!structure || !facts) return "unverified";
+	const structure = formExpressionFacts(doc, form);
+	if (!structure) return "unverified";
+	const facts = structure.fields;
 	const { choiceConditions, required, answerConditions } = displayConditions(
 		doc,
 		structure,
@@ -534,8 +566,8 @@ export function choiceDisplayGates(
 			if (
 				uuid === choice ||
 				active.has(uuid) ||
-				facts?.get(uuid)?.repeats.length !== 0 ||
-				structure?.fields.get(uuid)?.receivesOpeningAssignment ||
+				facts.get(uuid)?.repeats.length !== 0 ||
+				facts.get(uuid)?.receivesOpeningAssignment ||
 				external.has(uuid) ||
 				!field
 			)

@@ -12,7 +12,6 @@ import {
 	compileChoiceProjection,
 } from "@/lib/commcare/lookup/choiceProjection";
 import {
-	type ChoiceFormEntry,
 	type ChoiceMembership,
 	type ChoicePopulation,
 	choiceFilterFallback,
@@ -26,10 +25,12 @@ import {
 	type FixtureTemplate,
 	fixtureMembershipTest,
 	ordinalMembership,
+	type ProjectedChoices,
 	possibleChoiceFixtures,
+	predicatesReadFixtureOrder,
 	prepareChoiceMembership,
+	prepareProjectedChoices,
 	projectedChoiceAnswers,
-	projectedChoiceEntries,
 	projectedPopulation,
 	unknownChoiceContext,
 } from "@/lib/commcare/lookup/choiceReachability";
@@ -72,6 +73,7 @@ import type {
 	LookupTableDefinition,
 } from "@/lib/lookup/types";
 import { deviceLookupRowNode } from "@/lib/preview/engine/xpathInstances";
+import type { XPathNode } from "@/lib/preview/xpath/runtimeValues";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { orderedWorkerRows } from "./workerChoiceOrder";
 
@@ -96,7 +98,7 @@ type Issue =
 	| "duplicate";
 interface Finding {
 	owner: string;
-	role: Role;
+	role: Role | "filter";
 	kind: Issue;
 	count: number;
 	firstPositions: number[];
@@ -499,11 +501,15 @@ type WorkerFixtureProofOptions = {
 const REPRESENTATIVES_PER_PASS = 262_144;
 
 class ChoiceOffences {
-	readonly findings = new Map<string, Finding>();
+	private readonly findings = new Map<string, Finding>();
+	private readonly firstAssignment = new Map<string, number>();
+	assignment = 0;
 	private readonly positions = new Map<string, Map<number, Uint32Array>>();
 
-	add(owner: string, role: Role, kind: Issue, position: number) {
+	add(owner: string, role: Finding["role"], kind: Issue, position: number) {
 		const key = JSON.stringify([owner, role, kind]);
+		if (this.assignment < (this.firstAssignment.get(key) ?? Infinity))
+			this.firstAssignment.set(key, this.assignment);
 		let chunks = this.positions.get(key);
 		if (!chunks) {
 			chunks = new Map();
@@ -535,44 +541,33 @@ class ChoiceOffences {
 		this.findings.set(key, finding);
 	}
 
-	/** Merge a completed assignment, deduplicating the same row across
-	 * answers. Keep the bitset bound even if many rows have one code. */
-	merge(assignment: ChoiceOffences) {
-		for (const [key, chunks] of assignment.positions) {
-			const found = assignment.findings.get(key);
-			if (!found) throw new Error("Missing the worker choice finding.");
-			for (const [chunk, words] of chunks) {
-				for (let i = 0; i < words.length; i++) {
-					for (let bits = words[i]; bits; bits &= bits - 1) {
-						const offset = 31 - Math.clz32(bits & -bits);
-						this.add(
-							found.owner,
-							found.role,
-							found.kind,
-							chunk * 4096 + i * 32 + offset,
-						);
-					}
-				}
-			}
-		}
+	/** Report assignments in their form order even though the worker's
+	 * rows arrive one at a time. */
+	ordered() {
+		return [...this.findings.entries()]
+			.sort(
+				([a], [b]) =>
+					(this.firstAssignment.get(a) ?? 0) -
+					(this.firstAssignment.get(b) ?? 0),
+			)
+			.map(([, finding]) => finding);
 	}
 }
 
 type ChoicePassPlan = ChoicePopulation | "limit";
 
-/** Each assignment has a distinct set of co-offered values. Stream an
- * entire assignment before advancing its form instance. Static questions
- * share the existing bounded pass over large worker fixtures, as does a
- * choice whose projection reads unknown answers or exceeds its limit.
- * Keep the grouped display checks and remember which finite projections
- * still need a qualified finding. */
+/** Stream all finite assignments of one question together. Static
+ * questions share the large-fixture pass, as do projections whose
+ * answers are unknown or exceed the work limit. */
 function* choicePasses(
 	doc: BlueprintDoc,
+	table: LookupTableDefinition,
 	sources: ReturnType<typeof collectLookupOptionsSourceCarriers>,
 	rowCount: number,
+	fixtures?: ChoiceProjectionFixtures,
 ): Generator<{
 	sources: readonly LookupOptionsSourceCarrier[];
-	entry?: ChoiceFormEntry;
+	entries?: ProjectedChoices;
 	status?: ReadonlyMap<LookupOptionsSourceCarrier, ChoicePassPlan>;
 }> {
 	const ordinary = [];
@@ -580,12 +575,17 @@ function* choicePasses(
 	for (const carrier of sources) {
 		const answers = projectedChoiceAnswers(doc, carrier, rowCount);
 		if (answers.kind === "listed") {
-			let checked = false;
-			for (const entry of projectedChoiceEntries(doc, carrier, answers)) {
-				yield { sources: [carrier], entry };
-				checked = true;
+			const entries = prepareProjectedChoices(
+				doc,
+				carrier,
+				table,
+				answers,
+				fixtures,
+			);
+			if (entries.count) {
+				yield { sources: [carrier], entries };
+				continue;
 			}
-			if (checked) continue;
 			// No entry reaches this question. Still check the fixture is
 			// present and bind its row count to the worker receipt.
 			status.set(carrier, { kind: "none" });
@@ -646,15 +646,13 @@ async function checkWorkerFixture(
 			start += groupSize
 		) {
 			const group = carriers.slice(start, start + groupSize);
-			const offences = new ChoiceOffences();
-			let ordinary: Finding[] = [];
-			for (const { sources, entry, status } of choicePasses(
+			for (const { sources, entries, status } of choicePasses(
 				doc,
+				table,
 				group,
 				rowCount ?? 0,
+				options.projectionFixtures,
 			)) {
-				// One assignment can depend on the device while another has a
-				// definite duplicate. Retry only the affected assignment.
 				const fallbacks = new Map<string, ChoicePopulation>();
 				for (;;) {
 					const pending = new ChoiceOffences();
@@ -672,7 +670,7 @@ async function checkWorkerFixture(
 								from,
 								pending,
 								fallbacks,
-								entry,
+								entries,
 								status,
 							);
 							if (
@@ -696,16 +694,10 @@ async function checkWorkerFixture(
 						continue;
 					}
 					digests.push(digest);
-					if (entry) offences.merge(pending);
-					else {
-						// The shared, nonprojected pass is last and can be
-						// much larger. Its owners have no earlier assignments.
-						ordinary = [...pending.findings.values()];
-					}
+					issues.push(...pending.ordered());
 					break;
 				}
 			}
-			issues.push(...offences.findings.values(), ...ordinary);
 		}
 		return {
 			rows: rowCount ?? 0,
@@ -715,6 +707,75 @@ async function checkWorkerFixture(
 	} finally {
 		release();
 	}
+}
+
+/** Evaluate the filter once per assignment and row, in each device order.
+ * A later row can make the entire assignment depend on the device. Resolve
+ * that before checking any of its saved values. The answer budget bounds
+ * these byte arrays by rows × assignments. No row or cell is retained. */
+async function scanChoiceAssignments(
+	doc: BlueprintDoc,
+	carrier: LookupOptionsSourceCarrier,
+	table: LookupTableDefinition,
+	rows: () => AsyncIterable<WorkerChoiceRow>,
+	options: WorkerFixtureProofOptions,
+	entries: ProjectedChoices,
+	db: DatabaseSync,
+	fields: ReadonlySet<string | undefined>,
+	template: FixtureTemplate | undefined,
+) {
+	const { matches, count } = entries;
+	if (!matches) return;
+	const size = options.rowCount;
+	if (size === undefined) throw new Error("Missing the choice row count.");
+	const node = streamedFixtureNode(table, carrier.predicates);
+	const unknown = new Uint8Array(count);
+	const byOrder = new Map<string | undefined, Uint8Array>();
+	const ordered = predicatesReadFixtureOrder(carrier.predicates);
+	for (const field of fields) {
+		const outcomes = new Uint8Array(count * size);
+		byOrder.set(field, outcomes);
+		const sequences: number[][] = [];
+		let seen = 0;
+		for await (const { position, row } of orderedWorkerRows(
+			db,
+			table,
+			field,
+			rows,
+			options.reopenRow,
+		)) {
+			seen++;
+			const candidate = await node(row, template);
+			for (let i = 0; i < count; i++) {
+				if (unknown[i]) continue;
+				entries.set(i);
+				const offset = (position - 1) * count + i;
+				try {
+					const counts = sequences[i] ?? [];
+					if (ordered) sequences[i] = counts;
+					if (matches(candidate, counts)) outcomes[offset] = 1;
+				} catch (error) {
+					if (unknownChoiceContext(error)) unknown[i] = 1;
+					else if (fixtureFilterRefused(error)) outcomes[offset] = 2;
+					else throw error;
+				}
+			}
+		}
+		if (seen !== size)
+			throw new Error("The worker’s lookup rows changed during verification.");
+	}
+	const fallback = unknown.includes(1)
+		? choicePopulation(doc, carrier, table, "uncertain")
+		: undefined;
+	return {
+		fallback: fallback && prepareWorkerMembership(fallback, table),
+		mayFail: fallback?.kind === "during-entry" && fallback.mayFail,
+		result(field: string | undefined, position: number, index: number) {
+			if (unknown[index]) return "uncertain";
+			const outcome = byOrder.get(field)?.[(position - 1) * count + index];
+			return outcome === 2 ? "invalid" : outcome ? "selected" : "excluded";
+		},
+	};
 }
 
 async function checkWorkerChoicePass(
@@ -727,7 +788,7 @@ async function checkWorkerChoicePass(
 	start: number,
 	offences: ChoiceOffences,
 	fallbacks: ReadonlyMap<string, ChoicePopulation>,
-	entry?: ChoiceFormEntry,
+	entries?: ProjectedChoices,
 	status?: ReadonlyMap<LookupOptionsSourceCarrier, ChoicePassPlan>,
 ) {
 	const receipt = createHash("sha256").update(
@@ -745,16 +806,21 @@ async function checkWorkerChoicePass(
 			),
 		]),
 	);
+	const entry = entries?.entry;
 	const unverified = new Set<string>();
 	const combinations = new Set<string>();
-	// Only an offered row runs the label, saved value and sort. A failure
-	// there is conditional on reaching it. A failure running the filter
-	// itself precedes row selection, as in the snapshot check.
-	function rowIssue(owner: string, role: Role, kind: Issue, position: number) {
-		if (unverified.has(owner))
-			kind = combinations.has(owner)
-				? "answer-combinations"
-				: "filter-unverified";
+	let possibleOnly: "limit" | "unverified" | undefined;
+	function rowIssue(
+		owner: string,
+		role: Finding["role"],
+		kind: Issue,
+		position: number,
+	) {
+		if (possibleOnly || unverified.has(owner))
+			kind =
+				possibleOnly === "limit" || combinations.has(owner)
+					? "answer-combinations"
+					: "filter-unverified";
 		offences.add(owner, role, kind, position);
 	}
 	const declaredCount = options.rowCount;
@@ -771,7 +837,13 @@ async function checkWorkerChoicePass(
 					: choicePopulation(doc, carrier, table));
 		const membership = prepareWorkerMembership(population, table);
 		const retryFilter = (error: unknown): never => {
-			const fallback = choiceFilterFallback(error, carrier, table, population);
+			const fallback = choiceFilterFallback(
+				error,
+				doc,
+				carrier,
+				table,
+				population,
+			);
 			if (fallback) throw new OwnerFilterFallback(id, fallback);
 			throw error;
 		};
@@ -814,14 +886,16 @@ async function checkWorkerChoicePass(
 					)[0]
 				: undefined;
 		return orders.flatMap((orderField) => {
-			const staticFilter = fixtureMembershipTest(
-				doc,
-				carrier,
-				table,
-				population,
-				entry,
-				options.projectionFixtures,
-			);
+			const staticFilter =
+				!entries &&
+				fixtureMembershipTest(
+					doc,
+					carrier,
+					table,
+					population,
+					undefined,
+					options.projectionFixtures,
+				);
 			const filterNode =
 				staticFilter && streamedFixtureNode(table, carrier.predicates);
 			const fixtureFilter =
@@ -839,7 +913,7 @@ async function checkWorkerChoicePass(
 					: undefined;
 			if (
 				(population.kind === "during-entry" && !fixtureFilter) ||
-				population.possibleOnly
+				(!entries && population.possibleOnly)
 			)
 				unverified.add(id);
 			if (population.answerCombinations) combinations.add(id);
@@ -874,17 +948,6 @@ async function checkWorkerChoicePass(
 					);
 				const projectionNode =
 					expression && streamedFixtureNode(table, [expression]);
-				const choose =
-					mode === "unread"
-						? undefined
-						: projection && projectionNode
-							? async (
-									row: WorkerChoiceRow,
-									template:
-										| ReturnType<LookupFixtureShape["template"]>
-										| undefined,
-								) => projection(row.row, await projectionNode(row, template))
-							: (row: WorkerChoiceRow) => selected(row, { read, resolved });
 				return [
 					{
 						owner: id,
@@ -893,7 +956,7 @@ async function checkWorkerChoicePass(
 						androidSpinner:
 							carrier.androidSpinner && orderField === androidOrder,
 						orderField,
-						choose,
+						projectionNode,
 						projection,
 						role,
 						read,
@@ -922,6 +985,7 @@ async function checkWorkerChoicePass(
 		const add = db.prepare("INSERT INTO seen VALUES(?,?)");
 		let template: ReturnType<LookupFixtureShape["template"]> | undefined;
 		if (
+			entries?.matches ||
 			selectors.some(
 				(selector) =>
 					selector.fixtureFilter ||
@@ -938,6 +1002,61 @@ async function checkWorkerChoicePass(
 		}
 		const orderFields = new Set(selectors.map((s) => s.orderField));
 		if (!orderFields.size) orderFields.add(undefined);
+		const scan =
+			entries &&
+			(await scanChoiceAssignments(
+				doc,
+				sources[0],
+				table,
+				rows,
+				options,
+				entries,
+				db,
+				orderFields,
+				template,
+			));
+		type RowSelector = (typeof selectors)[number];
+		// Cache only this row and its current collision representative.
+		// Several assignments can select the same streamed slot.
+		const readRow = (row: WorkerChoiceRow) => {
+			const nodes = entries && new Map<RowSelector, XPathNode>();
+			const direct =
+				entries && new Map<RowSelector, Awaited<ReturnType<typeof selected>>>();
+			const checked =
+				entries &&
+				new Map<
+					RowSelector,
+					{ slot: string; value: Awaited<ReturnType<typeof lexical>> }
+				>();
+			return {
+				async choose(
+					selector: RowSelector,
+				): Promise<FixtureReadAtom | "ambiguous" | undefined> {
+					const { projection, projectionNode } = selector;
+					if (projection && projectionNode) {
+						let node = nodes?.get(selector);
+						if (!node) {
+							node = await projectionNode(row, template);
+							nodes?.set(selector, node);
+						}
+						return projection(row.row, node);
+					}
+					if (!direct) return selected(row, selector);
+					if (!direct.has(selector))
+						direct.set(selector, await selected(row, selector));
+					return direct.get(selector);
+				},
+				async inspect(selector: RowSelector, atom: FixtureReadAtom) {
+					if (!checked || !atom.slot) return lexical(atom, row, secret);
+					const slot = JSON.stringify(atom.slot);
+					const prior = checked.get(selector);
+					if (prior?.slot === slot) return prior.value;
+					const value = await lexical(atom, row, secret);
+					checked.set(selector, { slot, value });
+					return value;
+				},
+			};
+		};
 		for (const field of orderFields) {
 			const orderedSelectors = selectors.filter((s) => s.orderField === field);
 			let ordinal = 0;
@@ -949,151 +1068,210 @@ async function checkWorkerChoicePass(
 				options.reopenRow,
 			)) {
 				ordinal++;
-				const populations = new Map<
-					ChoicePopulation,
-					ChoiceMembership | undefined
-				>();
-				for (const selector of orderedSelectors) {
-					const { owner, role } = selector;
-					if (!populations.has(selector.population)) {
-						let membership: ChoiceMembership | undefined;
-						if (
-							selector.population.kind === "during-entry" &&
-							selector.population.mayFail
-						)
-							rowIssue(owner, "value", "filter-unverified", position);
-						try {
-							membership = selector.fixtureFilter
-								? await selector.fixtureFilter(row, template)
-								: await selector.workerMembership(row, ordinal, template);
-						} catch (error) {
-							if (!fixtureFilterRefused(error)) throw error;
-							offences.add(owner, role, "invalid-filter-path", position);
-							receipt.update("invalid-filter-path");
+				const current = readRow(row);
+				let reopened:
+					| {
+							position: number;
+							row: WorkerChoiceRow;
+							values: ReturnType<typeof readRow>;
+							pair?: string;
+					  }
+					| undefined;
+				let fallbackMembership:
+					| Promise<ChoiceMembership | undefined>
+					| undefined;
+				for (
+					let assignment = 0;
+					assignment < (entries?.count ?? 1);
+					assignment++
+				) {
+					const result = scan?.result(field, position, assignment);
+					offences.assignment = assignment;
+					possibleOnly = entries?.set(assignment).possibleOnly;
+					if (result === "uncertain") possibleOnly ??= "unverified";
+					const populations = new Map<
+						ChoicePopulation,
+						ChoiceMembership | undefined
+					>();
+					for (const selector of orderedSelectors) {
+						const { owner, role } = selector;
+						if (!populations.has(selector.population)) {
+							let membership: ChoiceMembership | undefined;
+							if (
+								selector.population.kind === "during-entry" &&
+								selector.population.mayFail
+							)
+								rowIssue(owner, "filter", "filter-unverified", position);
+							try {
+								if (result === "invalid") {
+									rowIssue(owner, "filter", "invalid-filter-path", position);
+									receipt.update("invalid-filter-path");
+								} else if (result === "uncertain" && scan?.fallback) {
+									if (scan.mayFail)
+										rowIssue(owner, "filter", "filter-unverified", position);
+									fallbackMembership ??= scan.fallback(row, position, template);
+									membership = await fallbackMembership;
+								} else if (result === "selected") {
+									membership = ["all"];
+								} else if (result !== "excluded") {
+									membership = selector.fixtureFilter
+										? await selector.fixtureFilter(row, template)
+										: await selector.workerMembership(row, ordinal, template);
+								}
+							} catch (error) {
+								if (!fixtureFilterRefused(error)) throw error;
+								rowIssue(owner, "filter", "invalid-filter-path", position);
+								receipt.update("invalid-filter-path");
+							}
+							populations.set(selector.population, membership);
+							receipt.update(
+								entries
+									? JSON.stringify([
+											position,
+											owner,
+											assignment,
+											possibleOnly,
+											membership ?? null,
+										])
+									: canonicalJsonDigest([position, owner, membership ?? null]),
+							);
 						}
-						populations.set(selector.population, membership);
-						receipt.update(
-							canonicalJsonDigest([position, owner, membership ?? null]),
-						);
-					}
-					const membership = populations.get(selector.population);
-					const choose = selector.choose;
-					if (!membership || !choose) continue;
-					const unresolved = () => {
-						rowIssue(owner, role, "filter-unverified", position);
-						receipt.update("unverified-projection");
-					};
-					if (selector.mode === "limit") {
-						offences.add(owner, role, "answer-combinations", position);
-						receipt.update("projection-limit");
-						continue;
-					}
-					if (selector.mode === "uncertain") {
-						unresolved();
-						continue;
-					}
-					let atom: FixtureReadAtom | "ambiguous" | undefined;
-					try {
-						atom = await choose(row, template);
-					} catch (error) {
-						if (selector.projection && unknownChoiceContext(error)) {
+						const membership = populations.get(selector.population);
+						if (!membership || selector.mode === "unread") continue;
+						const unresolved = () => {
+							rowIssue(owner, role, "filter-unverified", position);
+							receipt.update("unverified-projection");
+						};
+						if (selector.mode === "limit") {
+							offences.add(owner, role, "answer-combinations", position);
+							receipt.update("projection-limit");
+							continue;
+						}
+						if (selector.mode === "uncertain") {
 							unresolved();
 							continue;
 						}
-						if (!selector.projection || !fixtureFilterRefused(error))
-							throw error;
-						rowIssue(owner, role, "invalid-filter-path", position);
-						continue;
-					}
-					if (atom === "ambiguous") {
-						rowIssue(owner, role, "ambiguous", position);
-						receipt.update("A");
-						continue;
-					}
-					if (!atom) {
-						if (role !== "sort") rowIssue(owner, role, "blank", position);
-						receipt.update("M");
-						continue;
-					}
-					const value = await lexical(atom, row, secret);
-					receipt.update(`V${value.digest}`);
-					if (role === "label" && value.allBlank) {
-						rowIssue(owner, role, "blank", position);
-						continue;
-					}
-					if (role !== "value") continue;
-					if (!value.bytes) {
-						rowIssue(owner, role, "blank", position);
-						continue;
-					}
-					if (value.hasSpace) {
-						rowIssue(owner, role, "whitespace", position);
-						continue;
-					}
-					if (selector.searchPrompt && !selector.androidSpinner) continue;
-					for (const group of membership) {
-						const slot = keyPosition++;
-						if (slot < start) continue;
-						const key = createHmac("sha256", secret)
-							.update(JSON.stringify([owner, field ?? null]))
-							.update(choicePartition(group))
-							.update(value.key)
-							.digest();
-						let represented = false;
-						let prior = 0;
-						for (;;) {
-							const hit = next.get(key, prior);
-							if (!hit) {
-								if (!represented) {
-									if (added < REPRESENTATIVES_PER_PASS) {
-										add.run(key, position);
-										added++;
-									} else nextStart ??= slot;
-								}
-								break;
-							}
-							prior = Number(hit.position);
-							const earlier = await options.reopenRow(prior);
-							const representative = await choose(earlier, template);
-							if (!representative || representative === "ambiguous")
-								throw new Error(
-									"The worker’s lookup rows changed during verification.",
-								);
-							if (
-								!(await sameBytes(
-									checkedTokenBytes(atom, row),
-									checkedTokenBytes(representative, earlier),
-								))
-							)
+						let atom: FixtureReadAtom | "ambiguous" | undefined;
+						try {
+							atom = await current.choose(selector);
+						} catch (error) {
+							if (selector.projection && unknownChoiceContext(error)) {
+								unresolved();
 								continue;
-							if (typeof group !== "string") {
-								const [previous] =
-									(await selector.workerMembership(
-										earlier,
-										prior,
-										template,
-										group.partition,
-									)) ?? [];
-								if (!previous || typeof previous === "string")
+							}
+							if (!selector.projection || !fixtureFilterRefused(error))
+								throw error;
+							rowIssue(owner, role, "invalid-filter-path", position);
+							continue;
+						}
+						if (atom === "ambiguous") {
+							rowIssue(owner, role, "ambiguous", position);
+							receipt.update("A");
+							continue;
+						}
+						if (!atom) {
+							if (role !== "sort") rowIssue(owner, role, "blank", position);
+							receipt.update("M");
+							continue;
+						}
+						const value = await current.inspect(selector, atom);
+						receipt.update(`V${value.digest}`);
+						if (role === "label" && value.allBlank) {
+							rowIssue(owner, role, "blank", position);
+							continue;
+						}
+						if (role !== "value") continue;
+						if (!value.bytes) {
+							rowIssue(owner, role, "blank", position);
+							continue;
+						}
+						if (value.hasSpace) {
+							rowIssue(owner, role, "whitespace", position);
+							continue;
+						}
+						if (selector.searchPrompt && !selector.androidSpinner) continue;
+						for (const group of membership) {
+							const slot = keyPosition++;
+							if (slot < start) continue;
+							const key = createHmac("sha256", secret)
+								.update(JSON.stringify([owner, field ?? null, assignment]))
+								.update(choicePartition(group))
+								.update(value.key)
+								.digest();
+							let represented = false;
+							let prior = 0;
+							for (;;) {
+								const hit = next.get(key, prior);
+								if (!hit) {
+									if (!represented) {
+										if (added < REPRESENTATIVES_PER_PASS) {
+											add.run(key, position);
+											added++;
+										} else nextStart ??= slot;
+									}
+									break;
+								}
+								prior = Number(hit.position);
+								if (!entries || !reopened || reopened.position !== prior) {
+									const earlier = await options.reopenRow(prior);
+									reopened = {
+										position: prior,
+										row: earlier,
+										values: readRow(earlier),
+									};
+								}
+								const earlier = reopened.row;
+								const representative = await reopened.values.choose(selector);
+								if (!representative || representative === "ambiguous")
 									throw new Error(
-										"The worker’s lookup choices changed during verification.",
+										"The worker’s lookup rows changed during verification.",
 									);
+								const pair =
+									entries && atom.slot && representative.slot
+										? JSON.stringify([atom.slot, representative.slot])
+										: undefined;
 								if (
-									!compatibleChoicePrefixes(previous.prefixes, group.prefixes)
+									(!pair || pair !== reopened.pair) &&
+									!(await sameBytes(
+										checkedTokenBytes(atom, row),
+										checkedTokenBytes(representative, earlier),
+									))
 								)
 									continue;
-								if (previous.prefixes.every((p, i) => p === group.prefixes[i]))
-									represented = true;
-							} else represented = true;
-							for (const at of [prior, position])
-								rowIssue(
-									owner,
-									role,
-									selector.androidSpinner
-										? "android-spinner-duplicate"
-										: "duplicate",
-									at,
-								);
+								reopened.pair = pair;
+								if (typeof group !== "string") {
+									const [previous] =
+										(await (result === "uncertain" && scan?.fallback
+											? scan.fallback
+											: selector.workerMembership)(
+											earlier,
+											prior,
+											template,
+											group.partition,
+										)) ?? [];
+									if (!previous || typeof previous === "string")
+										throw new Error(
+											"The worker’s lookup choices changed during verification.",
+										);
+									if (
+										!compatibleChoicePrefixes(previous.prefixes, group.prefixes)
+									)
+										continue;
+									if (
+										previous.prefixes.every((p, i) => p === group.prefixes[i])
+									)
+										represented = true;
+								} else represented = true;
+								for (const at of [prior, position])
+									rowIssue(
+										owner,
+										role,
+										selector.androidSpinner
+											? "android-spinner-duplicate"
+											: "duplicate",
+										at,
+									);
+							}
 						}
 					}
 				}
@@ -1152,11 +1330,13 @@ export function workerChoiceFindings(
 		const owner = describeLookupOptionsSourceOwner(carrier.owner);
 		const source = carrier.source;
 		const read =
-			issue.role === "sort"
-				? source.sortColumnId
-				: issue.role === "label"
-					? source.labelColumnId
-					: source.valueColumnId;
+			issue.role === "filter"
+				? undefined
+				: issue.role === "sort"
+					? source.sortColumnId
+					: issue.role === "label"
+						? source.labelColumnId
+						: source.valueColumnId;
 		const column = read && resolveLookupRead(table, read);
 		const details = {
 			tableId: table.id,
@@ -1166,7 +1346,8 @@ export function workerChoiceFindings(
 			...(column && { columnLabel: column.label }),
 			...(column?.column && { columnId: column.column.id }),
 			...(column?.member && { memberId: column.member.id }),
-			...((issue.kind === "invalid-filter-path" ||
+			...((issue.role === "filter" ||
+				issue.kind === "invalid-filter-path" ||
 				issue.kind === "ambiguous") && { role: issue.role }),
 			offendingRowCount: String(issue.count),
 			offendingRowPositions: issue.firstPositions.join(","),

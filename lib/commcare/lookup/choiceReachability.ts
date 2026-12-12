@@ -192,6 +192,16 @@ export function choiceProjectionMode(
 	return "evaluate";
 }
 
+const TEXT_TRANSFORMS = new Set([
+	"upper-case",
+	"lower-case",
+	"normalize-space",
+	"string",
+	"substring-before",
+	"substring-after",
+	"translate",
+]);
+
 /** If an unknown conversion stops evaluation, a clean superset settles
  * uniqueness, but cannot establish that a later operand will run safely.
  * Only scalar comparisons with total conversions are safe to skip. */
@@ -221,9 +231,9 @@ function totalAnswerFilter(
 					return;
 				case "call":
 					if (
-						["upper-case", "lower-case", "number", "int", "string"].includes(
-							node.fn,
-						)
+						TEXT_TRANSFORMS.has(node.fn) ||
+						node.fn === "number" ||
+						node.fn === "int"
 					)
 						return;
 			}
@@ -258,6 +268,7 @@ function totalAnswerFilter(
 /** Re-run a filter over a superset without its uncertain condition. */
 export function choiceFilterFallback(
 	error: unknown,
+	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
 	table: LookupTableDefinition,
 	population: ChoicePopulation,
@@ -275,11 +286,8 @@ export function choiceFilterFallback(
 	}
 	if (unknownChoiceContext(error))
 		return {
-			kind: "during-entry",
+			...choicePopulation(doc, carrier, table, "uncertain"),
 			...(population.answerCombinations && { answerCombinations: true }),
-			...(!carrier.predicates.every((p) => totalAnswerFilter(p, table)) && {
-				mayFail: true as const,
-			}),
 		};
 }
 
@@ -302,6 +310,7 @@ export function choicePopulation(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
 	table: LookupTableDefinition,
+	mode: "normal" | "uncertain" = "normal",
 ): ChoicePopulation {
 	const { source } = carrier;
 	const predicates = carrier.source.filter
@@ -343,6 +352,7 @@ export function choicePopulation(
 	// candidate sequence. No two rows can be on the screen together.
 	const [ordinal] = predicates;
 	if (
+		mode === "normal" &&
 		predicates.length === 1 &&
 		ordinal.kind === "call" &&
 		ordinal.fn === "number" &&
@@ -440,7 +450,7 @@ export function choicePopulation(
 		return predicate;
 	}
 	const last = predicates[predicates.length - 1];
-	const widest = widestTextMatch(last);
+	const widest = mode === "normal" ? widestTextMatch(last) : last;
 	if (widest !== last) {
 		const candidate = [...predicates.slice(0, -1), widest];
 		if (fixtureDeterminesChoices({ ...carrier, predicates: candidate }))
@@ -458,14 +468,13 @@ export function choicePopulation(
 		if (expr.kind === "concat") return expr.parts.every(commonString);
 		if (expr.kind === "call")
 			return (
-				["lower-case", "upper-case", "string", "normalize-space"].includes(
-					expr.fn,
-				) &&
-				expr.args.length === 1 &&
-				commonString(expr.args[0])
+				TEXT_TRANSFORMS.has(expr.fn) &&
+				expr.args.length > 0 &&
+				expr.args.every(commonString)
 			);
 		if (expr.kind !== "term") return false;
 		const term = expr.term;
+		if (term.kind === "choice") return true;
 		if (term.kind === "literal")
 			return typeof term.value === "string" && !term.data_type;
 		if (term.kind === "session-context")
@@ -661,6 +670,25 @@ export function choicePopulation(
 		}
 		return false;
 	};
+	if (mode === "uncertain") {
+		// Even if the phone's locale decides the answer, a string such
+		// as upper-case(language) has one value across the entire list.
+		// Keep each necessary equality. Dropping an unrecognized clause
+		// is safe only if it cannot fail, including on later operands.
+		allowTransforms = true;
+		const retain = (predicate: Expression): boolean => {
+			if (predicate.kind === "and") {
+				leadingIndex = false;
+				return predicate.clauses.every(retain);
+			}
+			return visit(predicate) || totalAnswerFilter(predicate, table);
+		};
+		if (!predicates.every(retain))
+			return { kind: "during-entry", mayFail: true };
+		return conditions.length
+			? { kind: "filtered", conditions, possibleOnly: true }
+			: { kind: "during-entry" };
+	}
 	if (predicates[0]?.kind === "match-none") return { kind: "none" };
 	if (!predicates.every(visit)) {
 		const questions = new Map<Uuid, readonly string[] | { column: string }>();
@@ -966,6 +994,13 @@ export function choiceFilterNeedsEntry(
 					plain = false;
 			},
 			visitExpression(node) {
+				if (
+					node.kind === "call" &&
+					TEXT_TRANSFORMS.has(node.fn) &&
+					node.fn !== "upper-case" &&
+					node.fn !== "lower-case"
+				)
+					return;
 				if (!["term", "eq", "neq", "and", "or", "not"].includes(node.kind))
 					plain = false;
 			},
@@ -1219,14 +1254,17 @@ function projectedAnswersWithinLimit(
 	);
 }
 
-/** Select rows and project all three refs with the same real form instance,
- * once for each combination of the listed answers. */
-export function* projectedChoiceEntries(
+/** A single reusable form and predicate for all finite assignments. Store
+ * only the ordinal of each visible assignment and whether it is uncertain.
+ * The ordinal lets a streamed row restore an assignment without replaying
+ * any display conditions or allocating another form. */
+export function prepareProjectedChoices(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
+	table: LookupTableDefinition,
 	answers: Extract<ProjectedChoiceAnswers, { kind: "listed" }>,
-): Generator<ChoiceFormEntry> {
-	if (!answers.combinations) return;
+	fixtures?: ChoiceProjectionFixtures,
+) {
 	const { questions } = answers;
 	const entry = {
 		...choiceFormEntry(doc, carrier),
@@ -1246,20 +1284,61 @@ export function* projectedChoiceEntries(
 		choiceAnswerWriter(entry, answers.gates ?? [], uuid),
 	);
 	const assignment = new Map<Uuid, ChoiceAnswer>();
-	function* add(i: number): Generator<ChoiceFormEntry> {
+	const ordinals = new Uint32Array(answers.combinations);
+	const uncertain = new Uint8Array(answers.combinations);
+	let count = 0;
+	function add(i: number, ordinal: number) {
 		if (i === questions.length) {
 			entry.possibleOnly = answers.possibleOnly;
-			if (displayed((uuid) => assignment.get(uuid))) yield entry;
+			if (displayed((uuid) => assignment.get(uuid))) {
+				ordinals[count] = ordinal;
+				uncertain[count++] = Number(!!entry.possibleOnly);
+			}
 			return;
 		}
-		for (const value of questions[i][1]) {
-			assignment.set(questions[i][0], value);
-			write[i](value);
-			yield* add(i + 1);
+		const [id, values] = questions[i];
+		for (const [index, value] of values.entries()) {
+			assignment.set(id, value);
+			add(i + 1, ordinal * values.length + index);
 		}
 	}
-	yield* add(0);
+	if (answers.combinations) add(0, 0);
+	const matches =
+		count && !entry.skipFilter && carrier.predicates.length
+			? fixtureChoiceFilter(
+					doc,
+					carrier,
+					table,
+					carrier.predicates,
+					entry.projection,
+					fixtures,
+				)
+			: undefined;
+	return {
+		count,
+		entry,
+		set(index: number) {
+			let ordinal = ordinals[index];
+			for (let i = questions.length - 1; i >= 0; i--) {
+				const values = questions[i][1];
+				write[i](values[ordinal % values.length]);
+				ordinal = Math.floor(ordinal / values.length);
+			}
+			entry.possibleOnly = uncertain[index]
+				? (answers.possibleOnly ?? "unverified")
+				: undefined;
+			return entry;
+		},
+		matches: matches
+			? (row: XPathNode, counts: number[]) => {
+					chargeWork("visit", 1);
+					return matches(row, entry.context, counts);
+				}
+			: undefined,
+	};
 }
+
+export type ProjectedChoices = ReturnType<typeof prepareProjectedChoices>;
 
 /** A positional predicate has a separate sequence after each earlier
  * answer. Use the same structural form instance as Preview so path operands
@@ -1269,21 +1348,15 @@ export function fixtureMembershipTest(
 	carrier: LookupOptionsSourceCarrier,
 	table: LookupTableDefinition,
 	population: ChoicePopulation,
-	entry?: ChoiceFormEntry,
+	entries?: ProjectedChoices,
 	fixtures?: ChoiceProjectionFixtures,
 ) {
-	if (entry && population.kind === "fixture-filter") {
-		const matches = fixtureChoiceFilter(
-			doc,
-			carrier,
-			table,
-			carrier.predicates,
-			entry.projection,
-			fixtures,
-		);
+	if (entries && population.kind === "fixture-filter") {
+		const counts: number[] = [];
+		const matches = entries.matches;
 		return (row: XPathNode) => {
-			chargeWork("visit", 1);
-			return matches(row, entry.context) ? ["all"] : undefined;
+			if (!matches) chargeWork("visit", 1);
+			return !matches || matches(row, counts) ? ["all"] : undefined;
 		};
 	}
 	if (population.kind !== "closed-answers") {

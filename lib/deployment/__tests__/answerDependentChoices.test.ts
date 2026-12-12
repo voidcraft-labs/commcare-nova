@@ -82,10 +82,12 @@ async function verdicts(
 		rowsByTable: new Map([[table.id, rows]]),
 	});
 	const source = rows.map((row) => ({ row }));
+	let passes = 0;
 	const streamed = await verifyWorkerChoices(
 		doc,
 		table,
 		async function* () {
+			passes++;
 			yield* source;
 		},
 		{
@@ -94,6 +96,7 @@ async function verdicts(
 		},
 	);
 	return {
+		passes,
 		ordinary: ordinary.map((e) => [e.code, e.details?.reason]),
 		streamed: streamed.issues.map((e) => e.kind),
 		messages: ordinary.map((e) => userFacingError(e)),
@@ -537,6 +540,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		const { doc, table, rows, query, language } = manyAliases("value", 990);
 		query.where = [eq(formField(language), literal("fr"))];
 		const result = await verdicts(doc, table, rows);
+		expect(result.passes).toBeLessThanOrEqual(4);
 		expect(result).toMatchObject(overLimit);
 		expect(result.details[0]).toMatchObject({
 			duplicateValueCount: "1",
@@ -781,8 +785,8 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		expect(await verdicts(doc, table, source)).toMatchObject(duplicateValue);
 	});
 
-	it("keeps distinct choices when a scalar equality depends on the device locale", async () => {
-		const { doc, table, rows } = aliases(undefined, "label");
+	it("keeps a scalar equality's row groups when only the device knows its text", async () => {
+		const { doc, table, rows } = aliases(undefined, "label", ["X", "X", "Y"]);
 		const language = doc.fields[testUuid("unlisted-language")];
 		const village = Object.values(doc.fields).find(
 			(field) => field.id === "village",
@@ -796,21 +800,64 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		language.optionsSource.options[0].value = "it";
 		const [code, , district] = table.columns;
 		village.optionsSource = {
-			kind: "lookup",
-			tableId: table.id,
-			valueColumnId: code.id,
-			labelColumnId: district.id,
-			filter: eq(tableColumn(table.id, district.id), {
-				kind: "call",
-				fn: "upper-case",
-				args: [term(formField(language.uuid))],
-			}),
+			kind: "query",
+			rows: {
+				kind: "table-rows",
+				tableId: table.id,
+				where: [
+					eq(tableColumn(table.id, district.id), {
+						kind: "call",
+						fn: "upper-case",
+						args: [term(formField(language.uuid))],
+					}),
+				],
+			},
+			rowValue: term(tableColumn(table.id, code.id)),
+			rowLabel: term(tableColumn(table.id, district.id)),
 		};
 		const source = rows.map((row, i) => ({
 			...row,
 			values: { ...row.values, [district.id]: ["IT", "İT", "FR"][i] },
 		}));
 		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+		source[1].values[district.id] = "IT";
+		expect(await verdicts(doc, table, source)).toMatchObject(unverified);
+		source[1].values[code.id] = "Z";
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+	});
+
+	it("separates projected codes by answer and bounds reads when a device can change the filter", async () => {
+		const { doc, table, rows, query, language } = manyAliases("value", 3);
+		const alias = table.columns[1].id;
+		query.where = [
+			ifExpr(
+				eq(formField(language), literal("en")),
+				eq(
+					{ kind: "call", fn: "upper-case", args: [term(literal("i"))] },
+					literal("IT"),
+				),
+				eq(literal("yes"), literal("yes")),
+			),
+		];
+		// English offers A, B and French offers B, A. The same code
+		// on different rows cannot collide across two assignments.
+		const source = rows.map((row, i) => ({
+			...row,
+			occurrences: {
+				[alias]: [
+					["A", "B"],
+					["B", "A"],
+					["C", "D"],
+				][i].map((text) => ({ text, properties: {} })),
+			},
+		}));
+		const result = await verdicts(doc, table, source);
+		expect(result).toMatchObject(clean);
+		expect(result.passes).toBeLessThanOrEqual(4);
+		source[1].occurrences[alias][1].text = "B";
+		const conflict = await verdicts(doc, table, source);
+		expect(conflict).toMatchObject(duplicateValue);
+		expect(conflict.passes).toBeLessThanOrEqual(4);
 	});
 
 	it.each(["sort", "filter", "label", "value"] as const)(
@@ -878,7 +925,21 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				],
 				streamed: ["invalid-filter-path", ...other.streamed],
 			});
-			if (slot !== "filter") {
+			if (slot === "filter") {
+				for (const details of [result.details[0], result.workerDetails[0]]) {
+					expect(details).toMatchObject({ role: "filter" });
+					expect(details).not.toHaveProperty("columnId");
+					expect(details).not.toHaveProperty("memberId");
+				}
+				// With an unresolved display condition the filter might
+				// never run. Keep the refusal qualified on both surfaces.
+				village.relevant = uncertain;
+				const possible = await verdicts({ ...doc }, table, rows);
+				expect(possible).toMatchObject(unverified);
+				expect(possible.details[0]).toMatchObject({ role: "filter" });
+				expect(possible.workerDetails[0]).toMatchObject({ role: "filter" });
+				delete village.relevant;
+			} else {
 				const target = {
 					role: slot,
 					columnId:
@@ -1208,6 +1269,42 @@ function cascade(
 }
 
 describe("a filter over the combinations of earlier answers", () => {
+	it("groups the independent clauses of a normalized cascade without a display condition", async () => {
+		const { doc, table, rows } = cascade(30, ["X", "Y"]);
+		const question = Object.values(doc.fields).find(
+			(field) => field.id === "facility",
+		);
+		if (
+			question?.kind !== "single_select" ||
+			question.optionsSource.kind !== "lookup" ||
+			question.optionsSource.filter?.kind !== "and"
+		)
+			throw new Error("Missing the facility filter.");
+		const [value, label, region] = table.columns;
+		const [, kind, area] = question.optionsSource.filter.clauses;
+		const state = formField(testUuid("cascade-state"));
+		const byState = or(
+			eq(tableColumn(table.id, region.id), state),
+			eq(
+				{ kind: "call", fn: "normalize-space", args: [term(state)] },
+				literal(""),
+			),
+		);
+		question.optionsSource = {
+			kind: "query",
+			rows: {
+				kind: "table-rows",
+				tableId: table.id,
+				where: [and(byState, kind, area)],
+			},
+			rowLabel: term(tableColumn(table.id, label.id)),
+			rowValue: term(tableColumn(table.id, value.id)),
+		};
+		const result = await verdicts(doc, table, rows);
+		expect(result).toMatchObject(clean);
+		expect(result.passes).toBeLessThanOrEqual(3);
+	});
+
 	it.each(["direct", "normalized"] as const)(
 		"streams one grouped cascade when a display condition reads the %s answer",
 		async (display) => {
@@ -2120,6 +2217,58 @@ describe("a display condition that reads an answer the filter does not read", ()
 		site.relevant = eq(formField(testUuid("switch-country")), literal("A"));
 		expect(await verdicts(doc, table, rows)).toMatchObject(duplicateValue);
 	});
+
+	it.each(["free text", "device locale"] as const)(
+		"keeps the region present when the site shares its display condition (%s)",
+		async (source) => {
+			const { doc, table, rows } = sharedSwitch(["r1", "r1"]);
+			const country = doc.fields[testUuid("switch-country")];
+			const region = doc.fields[testUuid("switch-region-a")];
+			const site = Object.values(doc.fields).find(
+				(field) => field.id === "site",
+			);
+			if (
+				country?.kind !== "single_select" ||
+				country.optionsSource.kind !== "inline" ||
+				region?.kind !== "single_select" ||
+				site?.kind !== "single_select" ||
+				site.optionsSource.kind !== "lookup"
+			)
+				throw new Error("Missing the country, region or site.");
+			if (source === "free text") {
+				doc.fields[country.uuid] = {
+					kind: "text",
+					uuid: country.uuid,
+					id: country.id,
+					label: country.label,
+				};
+			} else country.optionsSource.options = options(["it", "B"]);
+			const shown = () =>
+				source === "free text"
+					? eq(formField(country.uuid), literal("A"))
+					: eq(
+							{
+								kind: "call",
+								fn: "upper-case",
+								args: [term(formField(country.uuid))],
+							},
+							literal("IT"),
+						);
+			region.relevant = shown();
+			site.relevant = shown();
+			site.optionsSource.filter = lt(
+				{ kind: "call", fn: "position", args: [term(formField(region.uuid))] },
+				literal(3),
+			);
+			const distinct = rows.map((row, i) => ({
+				...row,
+				values: { ...row.values, [table.columns[0].id]: String(i) },
+			}));
+			expect(await verdicts({ ...doc }, table, distinct)).toMatchObject(clean);
+			// Showing the site remains possible. A conflict still needs review.
+			expect(await verdicts({ ...doc }, table, rows)).toMatchObject(unverified);
+		},
+	);
 
 	it.each(["display", "filter"] as const)(
 		"leaves numeric coercion of dates to the worker's time zone (%s)",

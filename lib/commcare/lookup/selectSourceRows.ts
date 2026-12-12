@@ -42,7 +42,6 @@ import { type ValidationError, validationError } from "../validator/errors";
 import { fixtureFilterRefused } from "./choiceFixtureSelection";
 import { type ChoiceRole, compileChoiceProjection } from "./choiceProjection";
 import {
-	type ChoiceFormEntry,
 	type ChoiceMembership,
 	type ChoicePopulation,
 	choiceFilterFallback,
@@ -54,9 +53,10 @@ import {
 	compatibleChoicePrefixes,
 	fixtureMembershipTest,
 	ordinalMembership,
+	type ProjectedChoices,
 	possibleChoiceFixtures,
+	prepareProjectedChoices,
 	projectedChoiceAnswers,
-	projectedChoiceEntries,
 	projectedPopulation,
 	unknownChoiceContext,
 } from "./choiceReachability";
@@ -558,9 +558,14 @@ function choiceFindingsForTable(
 	// At the finite limit the filter and independent columns still run.
 	const entries =
 		answers.kind === "listed"
-			? projectedChoiceEntries(doc, carrier, answers)
-			: [undefined];
-	for (const entry of entries) {
+			? prepareProjectedChoices(doc, carrier, table, answers, fixtures)
+			: undefined;
+	const compiled = new Map<
+		ChoiceRole,
+		ReturnType<typeof compileChoiceProjection>
+	>();
+	for (let index = 0; index < (entries?.count ?? 1); index++) {
+		const entry = entries?.set(index);
 		const population = entry
 			? projectedPopulation(carrier, entry)
 			: answers.kind === "grouped"
@@ -580,7 +585,8 @@ function choiceFindingsForTable(
 					rows,
 					possibleCoveringField,
 					fixtures,
-					entry,
+					entries,
+					compiled,
 					answers.kind === "limit",
 					reader,
 					selection,
@@ -591,6 +597,7 @@ function choiceFindingsForTable(
 			} catch (error) {
 				const fallback = choiceFilterFallback(
 					error,
+					doc,
 					carrier,
 					table,
 					population,
@@ -612,11 +619,13 @@ function choiceFindingsForEntry(
 	rows: readonly LookupFixtureRow[],
 	possibleCoveringField: string | undefined,
 	fixtures: LookupFixtureDataSnapshot,
-	entry: ChoiceFormEntry | undefined,
+	entries: ProjectedChoices | undefined,
+	compiled: Map<ChoiceRole, ReturnType<typeof compileChoiceProjection>>,
 	exhausted: boolean,
 	reader: "android" | "web-apps" | undefined,
 	population: ChoicePopulation,
 ): ValidationError[] {
+	const entry = entries?.entry;
 	const valueColumn = resolveLookupRead(table, carrier.source.valueColumnId);
 	const labelColumn = resolveLookupRead(table, carrier.source.labelColumnId);
 	if (valueColumn === undefined || labelColumn === undefined) return [];
@@ -628,7 +637,7 @@ function choiceFindingsForEntry(
 		carrier,
 		table,
 		population,
-		entry,
+		entries,
 		fixtures,
 	);
 	const fixture = { ...table, rowElementName: table.tag };
@@ -678,7 +687,7 @@ function choiceFindingsForEntry(
 							carrier,
 							table,
 							population,
-							entry,
+							entries,
 							fixtures,
 						);
 			for (const [ordinal, i] of ordered.entries()) {
@@ -710,7 +719,29 @@ function choiceFindingsForEntry(
 		memberships = selected;
 		positions = original.filter((i) => selected.has(i));
 	}
+	const managedInDomain = lookupTableManagedInDomain(table);
+	const qualify = (details?: ValidationError["details"], limit = false) => {
+		const combinations = limit || population.answerCombinations;
+		return validationError(
+			"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
+			carrier.location.scope,
+			combinations
+				? `The choices from “${table.name}” depend on more combinations of earlier answers than Nova checks. Nova couldn’t verify which rows the worker can see together. You can review the question’s display conditions, filter and source rows.`
+				: `Nova couldn’t verify which rows in “${table.name}” the worker can see together or whether each choice has a label and saved value. You can review the filter and the values each row supplies.`,
+			carrier.location,
+			{
+				...details,
+				tableId: table.id,
+				tableName: table.name,
+				tableTag: table.tag,
+				...(managedInDomain && { managedInDomain }),
+				...(combinations && { reason: "answer-combinations" }),
+			},
+		);
+	};
 	if (refused.length) {
+		if (population.possibleOnly)
+			return [qualify({ role: "filter", ...offenceDetails(refused) })];
 		return [
 			validationError(
 				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
@@ -720,6 +751,7 @@ function choiceFindingsForEntry(
 				{
 					tableId: table.id,
 					tableName: table.name,
+					role: "filter",
 					...offenceDetails(refused),
 				},
 			),
@@ -749,15 +781,18 @@ function choiceFindingsForEntry(
 				unread.add(role);
 				continue;
 			}
-			const projected = compileChoiceProjection(
-				doc,
-				carrier,
-				table,
-				role,
-				expression,
-				entry,
-				fixtures,
-			);
+			const projected =
+				compiled.get(role) ??
+				compileChoiceProjection(
+					doc,
+					carrier,
+					table,
+					role,
+					expression,
+					entry,
+					fixtures,
+				);
+			compiled.set(role, projected);
 			projections[role] = (row) => {
 				let atom: ReturnType<typeof projected>;
 				try {
@@ -803,30 +838,10 @@ function choiceFindingsForEntry(
 		population.kind === "during-entry" &&
 		population.mayFail &&
 		!findings.length &&
-		!uncertain.has("value")
+		!uncertain.size
 	)
-		uncertain.set("value", false);
+		return [qualify({ role: "filter" })];
 	if (!(unverified && findings.length) && !uncertain.size) return findings;
-	const managedInDomain = lookupTableManagedInDomain(table);
-	const qualify = (details?: ValidationError["details"], limit = false) => {
-		const combinations = limit || population.answerCombinations;
-		return validationError(
-			"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
-			carrier.location.scope,
-			combinations
-				? `The choices from “${table.name}” depend on more combinations of earlier answers than Nova checks. Nova couldn’t verify which rows the worker can see together. You can review the question’s display conditions, filter and source rows.`
-				: `Nova couldn’t verify which rows in “${table.name}” the worker can see together or whether each choice has a label and saved value. You can review the filter and the values each row supplies.`,
-			carrier.location,
-			{
-				...details,
-				tableId: table.id,
-				tableName: table.name,
-				tableTag: table.tag,
-				...(managedInDomain && { managedInDomain }),
-				...(combinations && { reason: "answer-combinations" }),
-			},
-		);
-	};
 	const result =
 		unverified && findings.length ? [qualify(findings[0].details)] : findings;
 	for (const [role, limit] of uncertain) {
