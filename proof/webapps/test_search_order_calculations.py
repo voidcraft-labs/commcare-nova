@@ -110,7 +110,12 @@ def _reader_control(project, refused, evidence):
         assert reading["kind"] == "read", reading
         doc = reading["held"][0]["found"]
         [rule] = doc["modules"][doc["moduleOrder"][0]]["caseListConfig"]["calculatedSorts"]
-        assert rule["direction"] == "asc" and rule["comparator"] == "text", rule
+        # Case IDs already compare as text. The reader removes a redundant
+        # override so subsequent edits use the new expression's own type.
+        assert rule["direction"] == "asc" and "comparator" not in rule, rule
+        assert rule["expression"]["kind"] == "term", rule
+        key = rule["expression"]["term"]
+        assert key["kind"] == "prop" and key["property"] == "case_id", rule
     else:
         assert reading["kind"] == "account", reading
         [finding] = reading["findings"]
