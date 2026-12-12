@@ -57,7 +57,7 @@ export function readInstantPair(
  * number of fields. Its bound is a property of the fixed parse, independent
  * of any case value or calculation a person supplies. */
 export function readInstantFields(
-	plan: "micros" | "local" | { midnight: string },
+	plan: "micros" | "local" | "local-date" | { midnight: string },
 	operations: InstantFields<Value>,
 	parent: InstantIteration | undefined,
 	compileSource: (iteration: InstantIteration, clock: Value) => Value,
@@ -167,7 +167,14 @@ export function readInstantFields(
 	const result = (
 		plan === "micros"
 			? instantFieldMicros(fields, text)
-			: localInstantFields(fields, text, source(true))
+			: // The unzoned fallback passes the held value straight through.
+				// date() rounds a Date to its day, but format-date keeps its clock.
+				localInstantFields(
+					fields,
+					text,
+					source(true),
+					plan === "local-date" ? text : undefined,
+				)
 	)();
 	const member = (indexes: number[]) =>
 		indexes.length

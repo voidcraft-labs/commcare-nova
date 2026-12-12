@@ -184,6 +184,70 @@ test("membership, bounds and switch dispatch reach the right prints", async () =
 	);
 });
 
+test("membership, bounds and switch read a stable clock once across their arms", async () => {
+	const { db, ctx } = await fixture();
+	const stamp: Expression = {
+		kind: "call",
+		fn: "sleep",
+		args: [term(literal(0)), term(prop("visit", "stamp"))],
+	};
+	const hour = (n: number) =>
+		datetimeLiteral(`2026-01-15T${String(n).padStart(2, "0")}:00:00Z`);
+	const times = Array.from({ length: 12 }, (_, index) => hour(index + 1));
+	const row = {
+		case_id: "row",
+		case_type: "visit",
+		properties: { stamp: "2026-01-15T05:00:00.000000Z" },
+	};
+	const read = async (expr: Expression, expected: string | boolean) => {
+		const query = sql<{
+			result: string | boolean;
+		}>`select ${compileExpression(expr, ctx)} as result
+			from jsonb_populate_record(null::cases, ${JSON.stringify(row)}::jsonb) as c`;
+		const { sql: statement, parameters } = query.compile(db);
+		expect((await query.execute(db)).rows).toEqual([{ result: expected }]);
+		expect(parameters.filter((p) => p === SLEEP_NEGATIVE)).toHaveLength(1);
+		return {
+			keys:
+				statement.split("'stamp'").length -
+				1 +
+				parameters.filter((p) => p === "stamp").length,
+			bytes: Buffer.byteLength(statement),
+			binds: parameters.length,
+		};
+	};
+	const single = await read(eq(stamp, hour(5)), true);
+	expect(single.keys).toBeGreaterThan(0);
+	const check = async (
+		expr: Expression,
+		expected: string | boolean,
+		comparisons: number,
+	) => {
+		const size = await read(expr, expected);
+		expect(size.keys).toBe(single.keys);
+		// Each additional literal and test costs far less than a field
+		// parse. Sharing only the property would still clone that parse.
+		expect(size.bytes).toBeLessThan(single.bytes + comparisons * 3000);
+		expect(size.binds).toBeLessThan(single.binds + comparisons * 20);
+	};
+	await check(between(stamp, { lower: hour(4), upper: hour(6) }), true, 2);
+	for (const count of [2, times.length]) {
+		const [first, ...rest] = times.slice(0, count);
+		await check(isIn(stamp, first, ...rest), count > 2, count);
+		const branch = (when: ReturnType<typeof hour>) =>
+			switchCase(when, term(literal(when.value)));
+		await check(
+			switchExpr(
+				stamp,
+				[branch(first), ...rest.map(branch)],
+				term(literal("other")),
+			),
+			count > 2 ? "2026-01-15T05:00:00Z" : "other",
+			count,
+		);
+	}
+});
+
 test("a branch reads a numeric test once and coalesce runs both passes", async () => {
 	const { check } = await fixture();
 	for (const { clock, filter, draws, reader } of instantBranchFilters)
