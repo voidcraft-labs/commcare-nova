@@ -403,7 +403,14 @@ harness keeps, each with its reason.
   lists for the next publish (the statement's `publishChanges`), on proofs 1
   to 3. A newly listed `unshown-form-media-removed` stands only at the
   current reading's itext, form listing and media map places recorded by the
-  capture. Other next-publish changes stand everywhere. The `changes` check
+  capture. A hidden column that loads worker details for a case lookup
+  stands at the disclosed column and that list's lookup arguments. The
+  installed entry must select the list. Formplayer must add exactly the
+  blank field and adjust only the widths Core derives from the field count.
+  Android must have failed at the missing session in the callout. Each
+  recovered phone and tablet walk must agree with the original Core list
+  and reach the expected forms and submissions. These checks bind a served
+  difference to the exact observed values at its pointer. The `changes` check
   holds each list strict both ways (a change no difference shows at its
   places is unseen, and a difference no applying change holds is unsaid once,
   of the one entry whose own row names it, never of every entry a shared row

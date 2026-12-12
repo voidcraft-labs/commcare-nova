@@ -62,6 +62,8 @@ JUDGES = (
     "proof.checks.hqbuild",
     "proof.checks.identity",
     "proof.checks.intent",
+    "proof.checks.lookup_session_android",
+    "proof.checks.lookup_session_formplayer",
     "proof.checks.manifest_usage",
     "proof.checks.manifest_value_classes",
     "proof.checks.observations",

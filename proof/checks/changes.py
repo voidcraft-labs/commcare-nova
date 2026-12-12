@@ -125,6 +125,7 @@ Standard library only (``proof/CLAUDE.md``, "What runs with no image").
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import re
 import sys
@@ -600,6 +601,8 @@ class Sites:
     - ``served``: a concrete (artifact, observation pointer) in a submitted repeat's case-name writer or a served
       reader, located by its own navigation,
       submitted instance, or question binding on the side that produced it;
+    - ``lookup_sessions``: a verified recovery of a device lookup or the added hidden field in a served
+      list, by its observation pointer and the exact comparison the installed suites and walks established;
     - ``media``: each media resource of a built media suite by the media path it installs (``jr://file/...``);
     - ``search_groups``: one pair of legacy/current locale keys and its witnessed languages by actual source menu/row.
     - ``search_group_duplicates``: previous wording stored under the normalized heading key, as language and value pairs.
@@ -620,6 +623,7 @@ class Sites:
     search_group_duplicates: Mapping = field(default_factory=dict)
     search_order_rows: Mapping = field(default_factory=dict)
     published_search_queries: Mapping = field(default_factory=dict)
+    lookup_sessions: Mapping = field(default_factory=dict)
 
     def as_json(self):
         """The sites as the ``changes`` check's evidence writes them, each map a list of ``[key, value]``
@@ -642,7 +646,7 @@ class Sites:
         return cls(**{name: {read(key): read(held) for key, held in value.get(name) or ()} for name in SITE_MAPS})
 
 
-SITE_MAPS = ("runs", "steps", "choices", "cases", "builds", "media", "served", "calculated_sort_wording", "search_groups", "search_group_duplicates", "search_order_rows", "published_search_queries")
+SITE_MAPS = ("runs", "steps", "choices", "cases", "builds", "media", "served", "calculated_sort_wording", "search_groups", "search_group_duplicates", "search_order_rows", "published_search_queries", "lookup_sessions")
 NO_SITES = Sites()
 
 
@@ -981,15 +985,34 @@ def legacy_related_case_formula(field, formula) -> bool:
     return formula == f"{case}/{property_name}"
 
 
-def _lookup_session_owners(d, sites):
-    """Places that can account for the generated blank column in HQ's build or Core's list.
+def _lookup_observation(d):
+    # A pointer can recur in another configuration. Only the exact result
+    # the native judge verified at this pointer can use its attribution.
+    digest = hashlib.sha256(json.dumps(d.as_json(), sort_keys=True).encode()).hexdigest()
+    return d.artifact, d.at, digest
 
-    A disclosure names the exact new column and its lookup arguments. Only the new session
-    instance stands at the arguments, through the entry's own selected detail.
+
+def lookup_observation_sites(differences, verified):
+    return Sites(lookup_sessions={
+        _lookup_observation(d): verified.get((d.artifact, d.at))
+        for d in differences if d.artifact.startswith(("android@", "formplayer@"))
+    })
+
+
+def _lookup_session_owners(d, sites):
+    """Places that can account for the generated blank column and the lookup it enables.
+
+    A disclosure names the exact new column and its lookup arguments. The new session instance
+    and the Android walks it enables stand at the arguments of the selected detail.
     """
+    if d.check == "proof3" and d.artifact.startswith(("android@", "formplayer@")):
+        owner = _site(sites.lookup_sessions, _lookup_observation(d))
+        return (owner,) if owner else ()
     if d.kind != "added" or d.before is not None:
         return ()
     if d.check == "proof3":
+        if not d.artifact.startswith("trace@"):
+            return ()
         steps = unescaped(d.at)
         step = _run_step(steps)
         detail = _site(sites.steps, step)
@@ -1033,16 +1056,20 @@ def _lookup_session_owners(d, sites):
     if (_without_position(top) != "detail" or detail[2:] != ("case_details", "short")
             or field != "field" or not position.isdigit() or int(position) < 1):
         return ()
-    # HQ's Invisible column has neither a sort nor a visible header or cell.
+    if not lookup_session_field(added, BUILT_LOOKUP_SESSION_EXPRESSION):
+        return ()
+    return ((*detail, "columns", str(int(position) - 1)),)
+
+
+def lookup_session_field(added, expression):
+    """The generated Invisible column has neither a sort nor a visible header or cell."""
     shape = [
         ("field", {}, 2), ("header", {"width": "0"}, 1), ("text", {}, 0),
         ("template", {"width": "0"}, 1), ("text", {}, 1), ("xpath", {"function": "$calculated_property"}, 1),
-        ("variable", {"name": "calculated_property"}, 1), ("xpath", {"function": BUILT_LOOKUP_SESSION_EXPRESSION}, 0),
+        ("variable", {"name": "calculated_property"}, 1), ("xpath", {"function": expression}, 0),
     ]
-    if ([(node.tag, node.attrib, len(node)) for node in added.iter()] != shape
-            or any(text.strip() for text in added.itertext())):
-        return ()
-    return ((*detail, "columns", str(int(position) - 1)),)
+    return ([(node.tag, node.attrib, len(node)) for node in added.iter()] == shape
+            and not any(text.strip() for text in added.itertext()))
 
 
 def _legacy_source_column(d) -> tuple[str, ...]:
