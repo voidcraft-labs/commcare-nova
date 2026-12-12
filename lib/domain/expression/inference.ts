@@ -1408,21 +1408,20 @@ class Inference {
 			formFieldHeld: this.operationHeld,
 			operationIds: write.operationIds,
 		});
-		if (
-			caseWriteNumberText(write.property, write.value, (uuid) =>
-				context.bindings.formFieldTypes.get(uuid),
-			)
-		)
-			return "text";
-		const outcome = inferRecordQuery(
-			write.value,
-			context,
-			"value",
-			numericCopyDestination(write.value, context, destination),
+		const calculation = caseWriteNumberText(write.value, (uuid) =>
+			context.bindings.formFieldTypes.get(uuid),
 		);
-		const resolved = scalarDataType(outcome.type?.data);
+		const outcome = calculation
+			? undefined
+			: inferRecordQuery(
+					write.value,
+					context,
+					"value",
+					numericCopyDestination(write.value, context, destination),
+				);
+		const resolved = outcome ? scalarDataType(outcome.type?.data) : "text";
 		if (
-			outcome.errors.length > 0 ||
+			outcome?.errors.length ||
 			resolved === undefined ||
 			resolved === ANY_TYPE ||
 			resolved === "boolean"

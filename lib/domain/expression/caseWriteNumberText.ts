@@ -1,4 +1,3 @@
-import { isCaseScalarTextProperty } from "../caseScalarTextGuard";
 import type { Uuid } from "../uuid";
 import type { Expression } from "./types";
 
@@ -10,12 +9,11 @@ type Calculation = (answer: ReadNumber) => number;
  * their operands through FunctionUtils.toNumeric. Keep the tree's grouping
  * and convert answers once per read, then wrap only the final result. */
 export function caseWriteNumberText(
-	property: string,
 	expression: Expression,
 	fieldType: (uuid: Uuid) => string | undefined,
-): Calculation | undefined {
-	if (expression.kind === "term" || isCaseScalarTextProperty(property)) return;
-	let readsAnswer = false;
+): { calculate: Calculation; answers: ReadonlySet<Uuid> } | undefined {
+	if (expression.kind === "term") return;
+	const answers = new Set<Uuid>();
 	let converts = false;
 	function compile(value: Expression): Calculation | undefined {
 		switch (value.kind) {
@@ -37,7 +35,7 @@ export function caseWriteNumberText(
 					return;
 				const type = fieldType(source.uuid);
 				if (type !== "int" && type !== "decimal" && type !== "text") return;
-				readsAnswer = true;
+				answers.add(source.uuid);
 				converts ||= type === "text";
 				return (answer) => answer(source.uuid, type);
 			}
@@ -70,6 +68,6 @@ export function caseWriteNumberText(
 		}
 	}
 	// Plain numeric arithmetic keeps its existing numeric writer opinion.
-	const result = compile(expression);
-	return readsAnswer && converts ? result : undefined;
+	const calculate = compile(expression);
+	if (calculate && answers.size > 0 && converts) return { calculate, answers };
 }

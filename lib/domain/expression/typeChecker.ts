@@ -591,11 +591,7 @@ function infer(
 		ctx.slot.slot === "case_operation_write_value" &&
 		ctx.profile.expectation.kind === "assignment" &&
 		!ctx.profile.expectation.identifierText &&
-		caseWriteNumberText(
-			ctx.slot.member.property,
-			expression,
-			(uuid) => ctx.form?.fields.get(uuid)?.type,
-		)
+		caseWriteNumberText(expression, (uuid) => ctx.form?.fields.get(uuid)?.type)
 	) {
 		const checked = infer(
 			expression,

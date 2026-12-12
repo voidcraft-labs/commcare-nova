@@ -4,7 +4,12 @@ import { readFileSync } from "node:fs";
 import { v7 } from "uuid";
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	listIconVisits,
 	visitActionForm,
@@ -64,6 +69,7 @@ import {
 	eq,
 	formatDate,
 	formField,
+	ifExpr,
 	literal,
 	matchAll,
 	matchNone,
@@ -112,6 +118,7 @@ import {
 	blueprintRevisionDigest,
 	caseDatabaseToFormPreloads,
 } from "../caseDataBindingClient";
+import type { SubmissionAnswerEntry } from "../caseDataBindingTypes";
 import { EngineController } from "../engineController";
 import { caseListStepSession } from "../entrySessionData";
 import {
@@ -4039,9 +4046,6 @@ it.each([
 );
 
 it("replays signed answers before saving mixed numeric calculations to the chosen case", async () => {
-	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case arithmetic opening");
-	const app = "signed-case-arithmetic";
-	const form = testUuid("arithmetic-visit");
 	const ageId = testUuid("arithmetic-age");
 	const weightId = testUuid("arithmetic-weight");
 	const textId = testUuid("arithmetic-text");
@@ -4067,6 +4071,13 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 		{ property: "remainder", value: arith("mod", text, weight) },
 		{ property: "adjustment", value: { kind: "negate", value: converted } },
 		{ property: "unbounded", value: arith("div", text, arith("-", age, age)) },
+		{
+			property: "negative_infinity",
+			value: arith("div", text, {
+				kind: "negate",
+				value: arith("-", age, age),
+			}),
+		},
 		{
 			property: "small",
 			value: arith("*", text, term(formField(smallId))),
@@ -4099,6 +4110,124 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 			}),
 		},
 	];
+	await checkSignedCaseArithmetic({
+		writes,
+		fields: [
+			{ uuid: ageId, kind: "int", id: "age" },
+			{ uuid: weightId, kind: "decimal", id: "weight" },
+			{ uuid: textId, kind: "text", id: "full_name" },
+			{ uuid: rateId, kind: "text", id: "rate" },
+			{ uuid: smallId, kind: "decimal", id: "factor" },
+			{ uuid: emptyId, kind: "text", id: "optional_amount" },
+			{ uuid: invalidId, kind: "text", id: "note" },
+			{
+				uuid: hiddenCount,
+				kind: "hidden",
+				id: "hidden_count",
+				answerType: "int",
+				calculate: arith("+", age, term(literal(2))),
+			},
+		],
+		entered: {
+			age: "12",
+			weight: "2.5",
+			full_name: "3.5",
+			rate: "0.07",
+			factor: "1.0E-4",
+			note: "Alice",
+		},
+		tamper: (answer) =>
+			answer.fieldUuid === textId ? { ...answer, value: "7" } : answer,
+		expected: {
+			head: "15.5",
+			implicit_sum: "15.5",
+			backwards: "-8.5",
+			weighted: "21.25",
+			ratio: "4.8",
+			remainder: "1",
+			adjustment: "-3.5",
+			unbounded: "Infinity",
+			negative_infinity: "-Infinity",
+			small: "3.5E-4",
+			fee: "0.21000000000000002",
+			decimal_sum: "6",
+			held_total: "17.5",
+			invalid: "",
+			missing: "",
+			guarded: "old",
+		},
+	});
+});
+
+it.each([
+	["yes", "number", "1"],
+	["no", "string", ""],
+] as const)(
+	"replays the %s branch of an ambiguous Hidden Value before converting its %s to a number",
+	async (flag, held, scaled) => {
+		const choice = testUuid("arithmetic-flag");
+		const mixed = testUuid("arithmetic-mixed");
+		// Both branches submit identical text. FunctionUtils.toNumeric accepts
+		// the held double but rejects the exponent in a string. This is the
+		// form's only Hidden Value, so it must trigger the replay itself.
+		await checkSignedCaseArithmetic({
+			fields: [
+				{ uuid: choice, kind: "text", id: "flag" },
+				{
+					uuid: mixed,
+					kind: "hidden",
+					id: "mixed",
+					calculate: ifExpr(
+						eq(formField(choice), literal("yes")),
+						term(literal(0.0001)),
+						term(literal("1.0E-4")),
+					),
+				},
+			],
+			writes: [
+				{ property: "original", value: term(formField(mixed)) },
+				{
+					property: "scaled",
+					value: arith(
+						"*",
+						{ kind: "call", fn: "number", args: [term(formField(mixed))] },
+						term(literal(10000)),
+					),
+				},
+			],
+			entered: { flag },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== mixed) return answer;
+				expect(answer).toMatchObject({
+					value: "1.0E-4",
+					calculatedClass: held,
+				});
+				return {
+					...answer,
+					calculatedClass: held === "number" ? "string" : "number",
+				};
+			},
+			expected: { original: "1.0E-4", scaled },
+		});
+	},
+);
+
+async function checkSignedCaseArithmetic({
+	fields,
+	writes,
+	entered,
+	tamper,
+	expected,
+}: {
+	fields: FieldSpec[];
+	writes: CaseOperationWrite[];
+	entered: Record<string, string>;
+	tamper: (answer: SubmissionAnswerEntry) => SubmissionAnswerEntry;
+	expected: Record<string, string>;
+}) {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case arithmetic opening");
+	const app = "signed-case-arithmetic";
+	const form = testUuid("arithmetic-visit");
 	const source = buildDoc(
 		{
 			appId: app,
@@ -4124,22 +4253,7 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 							uuid: form,
 							name: "Visit",
 							type: "followup",
-							fields: [
-								{ uuid: ageId, kind: "int", id: "age" },
-								{ uuid: weightId, kind: "decimal", id: "weight" },
-								{ uuid: textId, kind: "text", id: "full_name" },
-								{ uuid: rateId, kind: "text", id: "rate" },
-								{ uuid: smallId, kind: "decimal", id: "factor" },
-								{ uuid: emptyId, kind: "text", id: "optional_amount" },
-								{ uuid: invalidId, kind: "text", id: "note" },
-								{
-									uuid: hiddenCount,
-									kind: "hidden",
-									id: "hidden_count",
-									answerType: "int",
-									calculate: arith("+", age, term(literal(2))),
-								},
-							],
+							fields,
 						},
 					],
 				},
@@ -4170,8 +4284,10 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
 		[member.session, member.id],
 	);
-	const before = { invalid: "old", missing: "old", guarded: "keep" };
-	const neighbor = { head: "unchanged" };
+	const before = Object.fromEntries(
+		writes.map(({ property }) => [property, "old"]),
+	);
+	const neighbor = { [writes[0].property]: "unchanged" };
 	await pool.query(
 		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
 		 VALUES ($1,$2,'selected','patient','Selected','open',$3,$4),
@@ -4227,15 +4343,8 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 			heldEntryValues: opened.projection.resolvedEntries,
 			openingLookup: restoreOpeningLookup(opened.projection.lookup),
 		});
-		for (const [path, value] of [
-			["/data/age", "12"],
-			["/data/weight", "2.5"],
-			["/data/full_name", "3.5"],
-			["/data/rate", "0.07"],
-			["/data/factor", "1.0E-4"],
-			["/data/note", "Alice"],
-		]) {
-			expect(await engine.setValueAtAsync(path, value)).toBe(true);
+		for (const [id, value] of Object.entries(entered)) {
+			expect(await engine.setValueAtAsync(`/data/${id}`, value)).toBe(true);
 		}
 		const checked = await engine.validateAllAsync();
 		expect(checked.kind).toBe("valid");
@@ -4268,9 +4377,7 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 				packed.historyData,
 			);
 		};
-		const changed = answers.root.map((answer) =>
-			answer.fieldUuid === textId ? { ...answer, value: "7" } : answer,
-		);
+		const changed = answers.root.map(tamper);
 		expect(await submit(changed)).toEqual({
 			kind: "error",
 			message:
@@ -4282,23 +4389,6 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 		]);
 		const result = await submit(answers.root);
 		if (result.kind !== "followup") throw new Error(JSON.stringify(result));
-		const expected = {
-			head: "15.5",
-			implicit_sum: "15.5",
-			backwards: "-8.5",
-			weighted: "21.25",
-			ratio: "4.8",
-			remainder: "1",
-			adjustment: "-3.5",
-			unbounded: "Infinity",
-			small: "3.5E-4",
-			fee: "0.21000000000000002",
-			decimal_sum: "6",
-			held_total: "17.5",
-			invalid: "",
-			missing: "",
-			guarded: "keep",
-		};
 		expect(
 			result.caseDatabasePatch?.rows.find((row) => row.case_id === "selected")
 				?.properties,
@@ -4311,7 +4401,7 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 		engine.dispose();
 		await engine.awaitSettled();
 	}
-});
+}
 
 const EARLIER_PREVIEW =
 	"This form was opened in an earlier version of Preview, so we couldn't check its calculated values. You can refresh the page and open the form again to submit it.";

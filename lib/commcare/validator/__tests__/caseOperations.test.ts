@@ -34,6 +34,7 @@ import {
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { openingDayWriteNeedsMark } from "@/lib/domain/caseWriteMark";
 import {
+	arith,
 	concat,
 	count,
 	dateAdd,
@@ -2086,9 +2087,17 @@ describe("case-operation target and dependency safety", () => {
 		]);
 	});
 
-	it.each([true, false])(
-		"assigns a literal status alongside a choice writer (declared type: %s)",
-		(declared) => {
+	it.each([
+		{ declared: true, source: "literal", value: term(literal("pending")) },
+		{ declared: false, source: "literal", value: term(literal("pending")) },
+		{
+			declared: true,
+			source: "sum",
+			value: arith("+", term(formField(NUMBER)), term(formField(TEXT))),
+		},
+	])(
+		"assigns a $source alongside a choice writer (declared type: $declared)",
+		({ declared, value }) => {
 			const built = fixture();
 			const caseType = built.doc.caseTypes?.find(
 				(type) => type.name === "patient",
@@ -2099,8 +2108,8 @@ describe("case-operation target and dependency safety", () => {
 				label: proseText("Stage"),
 				...(declared ? { data_type: "single_select" as const } : {}),
 			});
-			built.doc.fields[TEXT] = {
-				uuid: TEXT,
+			built.doc.fields[MULTI] = {
+				uuid: MULTI,
 				id: "stage",
 				kind: "single_select",
 				label: proseText("Stage"),
@@ -2120,8 +2129,8 @@ describe("case-operation target and dependency safety", () => {
 					],
 				},
 			};
-			mapFieldToCaseType(built.doc, TEXT, "stage", "patient");
-			// The literal saves to the same property through a target Nova does
+			mapFieldToCaseType(built.doc, MULTI, "stage", "patient");
+			// The operation saves to the same property through a target Nova does
 			// not prove is the form's own case, so the two writers stand apart.
 			built.doc.forms[built.formUuid].caseOperations = [
 				...(built.doc.forms[built.formUuid].caseOperations ?? []),
@@ -2130,7 +2139,7 @@ describe("case-operation target and dependency safety", () => {
 						kind: "expression",
 						expr: term(prop("patient", "case_id")),
 					},
-					writes: [{ property: "stage", value: term(literal("pending")) }],
+					writes: [{ property: "stage", value }],
 				}),
 			];
 			expect(validateCandidate(built.doc)).toEqual([]);

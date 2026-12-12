@@ -292,8 +292,8 @@ describe("a Save to Case calculation over form answers", () => {
 								name: "Visit",
 								type: "survey",
 								fields: [
-									f({ id: "age", kind: "int" }),
-									f({ id: "amount", kind: "text" }),
+									f({ uuid: id("age"), id: "age", kind: "int" }),
+									f({ uuid: id("amount"), id: "amount", kind: "text" }),
 									f({ id: "extra", kind: "text" }),
 									f({ id: "weight", kind: "decimal" }),
 									f({
@@ -316,10 +316,30 @@ describe("a Save to Case calculation over form answers", () => {
 						caseType: "visit",
 						target: { kind: "new" },
 						name: term(literal("Visit")),
-						writes: Object.keys(calculations).map((property) => ({
-							property,
-							value: term(literal("pending")),
-						})),
+						writes: [
+							...Object.keys(calculations).map((property) => ({
+								property,
+								value: term(literal("pending")),
+							})),
+							// Keep both previously accepted sums under Nova's
+							// generated fixed-column trim and length checks.
+							{
+								property: "external_id",
+								value: arith(
+									"+",
+									term(formField(id("age"))),
+									term(formField(id("amount"))),
+								),
+							},
+							{
+								property: "location_id",
+								value: arith("+", term(formField(id("age"))), {
+									kind: "call",
+									fn: "number",
+									args: [term(formField(id("amount")))],
+								}),
+							},
+						],
 					},
 				];
 			},
@@ -390,6 +410,22 @@ describe("a Save to Case calculation over form answers", () => {
 		expect(again.defects).toEqual([]);
 		if (again.kind !== "read") throw new Error(JSON.stringify(again.findings));
 		const second = exportedBody(again.draft.doc);
+		for (const exported of [printed, second]) {
+			const guard = valueBind(
+				exported,
+				"/nova_guard_make_visit_text/case/@case_id",
+			);
+			for (const [property, calculation] of [
+				["external_id", calculations.total],
+				["location_id", calculations.explicit],
+			]) {
+				const path = `/case/update/${property}`;
+				expect(valueBind(exported, path).calculate).toContain(
+					`replace(${calculation},`,
+				);
+				expect(guard.calculate).toContain(`${path}) <= 255`);
+			}
+		}
 		for (const [property, calculate] of Object.entries(calculations))
 			expect(valueBind(second, `/case/update/${property}`).calculate).toBe(
 				calculate,
