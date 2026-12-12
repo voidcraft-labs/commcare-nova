@@ -21,7 +21,9 @@ import { entryOperationCaseType } from "./advancedEntryDatums";
 
 import type { BlueprintDoc, CaseType } from "./blueprint";
 import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
+import type { CasePropertyDataType } from "./casePropertyTypes";
 import { columnPropertyScope } from "./columnRelation";
+import { copiesRestoredCalendarDay } from "./expression/chosenCase";
 import { isClockKeepingDate } from "./expression/datePattern";
 import { resolveRelationDestination } from "./expression/relationDestination";
 import type { Expression, RelationStep } from "./expression/types";
@@ -344,6 +346,23 @@ export function captureLinkSavedBy(
 		seen.add(source.field);
 		source = caseWriteValueField(field.calculate);
 	}
+}
+
+/** A later calculation reads the formatted timestamp as text from a
+ * Save to Case row, even when the answer that supplied it held a Date. */
+export function savesFormattedInstant(
+	write: CaseOperationWrite,
+	calendarDay: Expression | undefined,
+	destination: CasePropertyDataType | undefined,
+	sourceType: CasePropertyDataType | undefined,
+): boolean {
+	return (
+		calendarDay === undefined &&
+		!copiesRestoredCalendarDay(write.value) &&
+		!write.untypedAnswer &&
+		(destination === "datetime" ||
+			(destination === "text" && sourceType === "datetime"))
+	);
 }
 
 /** An untyped HQ action leaf reads this datetime question directly and

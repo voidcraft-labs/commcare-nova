@@ -36,6 +36,7 @@ SAME_TYPE = {
     "contains_one": "if(selected(/data/choices, '1'), 'yes', 'no')",
     "contains_code": "if(selected(/data/choices, '2'), 'yes', 'no')",
     "contains_both": "if(selected(/data/choices, '2') and selected(/data/choices, '1'), 'yes', 'no')",
+    "mixed_result": "if(/data/mixed = 'other', 'yes', 'no')",
 }
 MIXED = {
     **SAME_TYPE,
@@ -70,6 +71,15 @@ def _questions(xmlns):
             item = etree.SubElement(control, f"{{{XFORMS}}}item")
             etree.SubElement(item, f"{{{XFORMS}}}label").text = label
             etree.SubElement(item, f"{{{XFORMS}}}value").text = value
+    # A choice with code '1' and the Boolean true both submit '1'. A
+    # comparison with another nonempty code distinguishes what Core held.
+    for name, calculation in (
+        ("flag", "/data/selection != ''"),
+        ("mixed", "if(/data/selection = '2', /data/choices, /data/flag)"),
+    ):
+        make_case.addprevious(etree.Element(f"{{{xmlns}}}{name}"))
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"/data/{name}",
+                         type="xsd:string", calculate=calculation)
     return etree.tostring(source, encoding="unicode")
 
 
@@ -120,6 +130,7 @@ def _submissions(state, core_runner, app, form, stage, label):
             "text_result": numeric, "exact_text": exact, "number_result": number_result, "choice_result": choice,
             "mixed_quantity": mixed, "exact_choices": whole, "contains_one": contains_one,
             "contains_code": contains_code, "contains_both": contains_both,
+            "mixed_result": "no" if text in (None, "2") else "yes",
         }
         run = _survey_run(core_runner, app, form, answers)
         assert run["end"] == "submitted", (stage, answers, run)
@@ -128,6 +139,7 @@ def _submissions(state, core_runner, app, form, stage, label):
         assert question["text"] == label, (stage, question)
         payload, generated = unmarked_submission(run)
         root = etree.fromstring(payload)
+        assert root.findtext("{*}mixed") == ("0" if text is None else "1"), (stage, answers, payload)
         assert tuple(root.findtext(f"{{*}}{name}") for name in ("selection", "quantity", "code", "choices")) == (
             text or "", number or "", code, codes,
         ), (stage, answers, payload)

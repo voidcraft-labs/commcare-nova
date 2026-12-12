@@ -31,17 +31,18 @@ jobs:
       - name: Submit signed forms
         if: ${{ !cancelled() }}
         run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts -t 'signed mixed choice|signed relative selected-|signed selected-|signed multi-select|keeps the server and local opened dates of a signed update|nonbreaking|non-breaking|draws a calculated selection|lookup-backed|membership|selection|select token|select answer'
-      - name: Compare the previous handling of guarded IDs and Hidden Values
+      - name: Compare raw and formatted updates and self-references
         if: ${{ !cancelled() }}
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=f085970895e28cd807f30817adc504e1e08d042b --worktree -- lib/domain/expression/formStructure.ts lib/domain/expression/typeChecker.ts lib/domain/expression/context.ts
+          git restore --source=7ccff17c2d50d4967fb547e515662aa48910fe3b --worktree -- lib/domain/caseWriteViews.ts lib/commcare/xform/caseOps.ts lib/domain/expression/context.ts
           if npm test -- --maxWorkers=1 lib/domain/expression/__tests__/recordCoercions.test.ts -t 'generated Save to Case|Hidden Value' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |Error:|Tests  |expected|rejected|invalid input' "$RUNNER_TEMP/old" |cut -c1-340|head -28
-          grep -q ' FAIL .*guarded generated Save to Case' "$RUNNER_TEMP/old"
-          grep -q ' FAIL .*numeric branch of a Hidden Value' "$RUNNER_TEMP/old"
+          grep -q ' FAIL .*generated Save to Case rename' "$RUNNER_TEMP/old"
+          grep -q ' FAIL .*formatted generated Save to Case datetime' "$RUNNER_TEMP/old"
+          grep -q 'Maximum call stack size exceeded' "$RUNNER_TEMP/old"
       - if: ${{ !cancelled() }}
         run: |
-          git restore --worktree -- lib/domain/expression/formStructure.ts lib/domain/expression/typeChecker.ts lib/domain/expression/context.ts
+          git restore --worktree -- lib/domain/caseWriteViews.ts lib/commcare/xform/caseOps.ts lib/domain/expression/context.ts
           npm run typecheck
