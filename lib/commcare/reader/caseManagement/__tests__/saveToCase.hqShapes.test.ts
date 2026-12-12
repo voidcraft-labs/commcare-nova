@@ -451,7 +451,7 @@ describe("a Save to Case calculation over form answers", () => {
 	});
 });
 
-type AnswerKind = "text" | "single_select" | "int";
+type AnswerKind = "text" | "single_select" | "multi_select" | "int";
 
 /** Start with HQ's calculation on a property row, before Nova has assigned
  *  identities or inferred a type for the saved property. */
@@ -459,7 +459,7 @@ async function calculatedWrite(kind: AnswerKind, calculate: string) {
 	const selection = f({
 		kind,
 		id: "selection",
-		...(kind === "single_select" && {
+		...((kind === "single_select" || kind === "multi_select") && {
 			options: [
 				{ value: "1", label: "One" },
 				{ value: "2", label: "Two" },
@@ -543,6 +543,12 @@ describe("a Save to Case calculation that tests one answer repeatedly", () => {
 		["single_select", numeric, "if"],
 		["int", quoted, "if"],
 		[
+			"int",
+			"if(/data/selection = '1', 'A', if(/data/selection = '', 'B', if(/data/selection = 2, 'C', 'D')))",
+			"if",
+		],
+		["multi_select", quoted, "switch"],
+		[
 			"text",
 			`if(/data/selection = '01', ${numeric}, if(/data/selection = 2, 'B', 'C'))`,
 			"if",
@@ -569,26 +575,30 @@ describe("a Save to Case calculation that tests one answer repeatedly", () => {
 		},
 	);
 
-	it.each([
+	it.each<["single_select" | "multi_select", string, string]>([
 		[
+			"single_select",
 			"if(/data/selection = 1, 'A', if(/data/selection = '2', 'B', if(/data/selection = '3', 'C', 'D')))",
 			`if(/data/selection = 1, 'A', if(/data/selection = concat('it', "'", 's"two"'), 'B', if(/data/selection = 'code_3', 'C', 'D')))`,
 		],
 		[
+			"single_select",
 			"if(/data/selection = 1 or /data/selection = '2' or /data/selection = '3', 'A', 'B')",
 			`if(/data/selection = 1 or /data/selection = concat('it', "'", 's"two"') or /data/selection = 'code_3', 'A', 'B')`,
 		],
+		[
+			"multi_select",
+			quoted,
+			`if(/data/selection = 'code_1', 'A', if(/data/selection = concat('it', "'", 's"two"'), 'B', 'C'))`,
+		],
 	])(
-		"follows edits to quoted choices and keeps the number in %s",
-		async (calculate, expected) => {
-			const doc = await acceptedWrite("single_select", calculate);
+		"follows edits to quoted choices in %s and preserves the comparisons in %s",
+		async (kind, calculate, expected) => {
+			const doc = await acceptedWrite(kind, calculate);
 			const field = Object.values(doc.fields).find(
 				(one) => one.id === "selection",
 			);
-			if (
-				field?.kind !== "single_select" ||
-				field.optionsSource?.kind !== "inline"
-			)
+			if (field?.kind !== kind || field.optionsSource?.kind !== "inline")
 				throw new Error("Missing the question's inline choices.");
 			const edited = committed(
 				doc,

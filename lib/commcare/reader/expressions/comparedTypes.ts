@@ -165,13 +165,13 @@ export function comparedTypes(
 			(caseType, property) =>
 				untyped(caseType, property) &&
 				!typed.has(keyOf({ caseType, property })),
+			untyped,
 		);
 		found.push(...round);
-		// Only a required type can enter the local catalog. Otherwise a
-		// numeric hint would come back from a peer as a required type
-		// before a different slot could rule it out.
-		const agreed = agreedComparedTypes(
-			round.filter((one) => "dataType" in one && one.equality === undefined),
+		// Orderings in this slot can use a local numeric hint. Keep its
+		// equality links provisional until the other slots have a say.
+		const agreed = agreedComparedTypes(round).filter(
+			(one) => !typed.has(keyOf(one)),
 		);
 		if (agreed.length === 0) return found;
 		for (const one of agreed) typed.add(keyOf(one));
@@ -210,6 +210,7 @@ function scanComparedTypes(
 	tree: Expression,
 	context: ExpressionContext,
 	untyped: (caseType: string, property: string) => boolean,
+	initiallyUntyped: (caseType: string, property: string) => boolean,
 ): ComparedEvidence[] {
 	const found: ComparedEvidence[] = [];
 	const note = (
@@ -222,11 +223,15 @@ function scanComparedTypes(
 			noteOne(output, other, ordering, !ordering && output === side);
 	};
 	const device = !context.profile.targets.has("CS");
+	// A local rescan can provisionally type one side of a device equality.
+	// Keep the original peer link so that the same hint cannot return as
+	// independent evidence from the other side.
+	const peer = device ? initiallyUntyped : untyped;
 	const untypedKey = (expression: Expression): string | undefined => {
 		const term = comparedProperty(expression);
 		return term?.kind === "prop" &&
 			term.caseType !== undefined &&
-			untyped(term.caseType, term.property)
+			peer(term.caseType, term.property)
 			? keyOf({ caseType: term.caseType, property: term.property })
 			: undefined;
 	};
