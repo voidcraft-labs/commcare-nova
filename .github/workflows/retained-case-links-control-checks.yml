@@ -1,0 +1,42 @@
+name: Targeted retained-case-links-control-checks tests
+on:
+  push:
+    branches: [step7/retained-case-links-control-checks]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Focused checks
+        run: npm test -- --maxWorkers=2 lib/agent/tools/case-operations/__tests__/readOnlyOperationPaths.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/doc/__tests__/caseChangeFacts.test.ts lib/mcp/__tests__/servedSchemas.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Compare new reader regressions with the previous implementation
+        run: |
+          base=3144606fa5762a5f672b111e601c9c57dd66aebd
+          git fetch --no-tags --depth=1 origin "$base"
+          git restore -s "$base" -- lib ':!**/__tests__/**'
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=2 lib/agent/tools/case-operations/__tests__/readOnlyOperationPaths.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/doc/__tests__/caseChangeFacts.test.ts lib/mcp/__tests__/servedSchemas.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
+          grep -Eq " FAIL .*saveToCase.hqShapes.test.ts" "$RUNNER_TEMP/controls"
+          grep -Eq " FAIL .*submissionProgramAcceptance.postgres.test.ts" "$RUNNER_TEMP/controls"
+
