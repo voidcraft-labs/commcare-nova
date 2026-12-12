@@ -5,9 +5,12 @@ import AdmZip from "adm-zip";
 import { testUuid } from "../../../__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "../../../lib/__tests__/docHelpers";
 import {
+	failingInstantFilters,
 	freshClock,
+	instantBranchFilters,
 	instantDrawFilters,
 	mixedClock,
+	typedClockFilter,
 } from "../../../lib/commcare/__tests__/instantDraws";
 import {
 	type InstantOperand,
@@ -349,10 +352,11 @@ function emittedDrawFilter(filter: Expression) {
 writeFileSync(
 	resolve(output, "orderings.json"),
 	`${JSON.stringify({
-		schemaVersion: 3,
+		schemaVersion: 4,
 		fixedClock: instantFixedClock,
 		draws: [
 			...instantDrawFilters,
+			...instantBranchFilters,
 			{
 				clock: "local without offset",
 				draws: 6,
@@ -371,6 +375,12 @@ writeFileSync(
 			draws,
 			xpath: emittedDrawFilter(filter),
 		})),
+		failingFallbacks: failingInstantFilters.map(({ clock, draws, filter }) => ({
+			clock,
+			draws,
+			xpath: emittedDrawFilter(filter),
+		})),
+		typedClock: emittedDrawFilter(typedClockFilter),
 		mixed: emittedDrawFilter(
 			eq(mixedClock(0.5), datetimeLiteral("2026-01-15T05:30:00Z")),
 		),

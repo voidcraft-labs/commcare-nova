@@ -1,11 +1,17 @@
 import {
+	coalesce,
 	concat,
+	dateCoerce,
 	datetimeCoerce,
 	datetimeLiteral,
 	eq,
+	formatDate,
+	gt,
 	ifExpr,
 	literal,
 	lt,
+	neq,
+	now,
 	term,
 } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
@@ -49,3 +55,107 @@ export const instantDrawFilters = [
 	draws: 2 * reads,
 	filter: eq(freshClock(clock), datetimeLiteral(`2026-01-15T${utc}Z`)),
 }));
+
+const epoch = datetimeLiteral("1970-01-01T00:00:00Z");
+const midnight = datetimeCoerce(dateCoerce(random));
+const early = datetimeLiteral("2026-01-15T05:00:00Z");
+const late = datetimeLiteral("2026-01-15T06:00:00Z");
+const badDate = datetimeCoerce(dateCoerce(text("nope")));
+
+/** Each printed coalesce first evaluates every argument, then reads
+ * through the first nonblank argument again. A typed day prints a
+ * coalesce of its own inside format-date. */
+export const instantBranchFilters = [
+	{
+		clock: "typed midnight",
+		draws: 22 * 2,
+		filter: eq(midnight, epoch),
+	},
+	{
+		clock: "blank guard and midnight",
+		draws: 22 * 2 * (1 + 2),
+		filter: eq(coalesce(midnight, term(late)), epoch),
+	},
+	{
+		clock: "unselected fresh fallback",
+		draws: 23 * 2,
+		filter: eq(coalesce(term(early), freshClock("06:00:00Z")), early),
+	},
+	{
+		clock: "a blank day skips the typed unpack and selects the middle clock",
+		draws: 22 * (1 + 2 + 2 + 1 + 2),
+		filter: eq(
+			coalesce(
+				datetimeCoerce(
+					dateCoerce(ifExpr(random, text(""), text("2026-01-15"))),
+				),
+				freshClock("05:00:00Z"),
+				freshClock("06:00:00Z"),
+			),
+			early,
+		),
+	},
+	{
+		clock: "local clock with a fresh fallback",
+		draws: 3 * (2 + 2 + 2),
+		filter: eq(
+			formatDate(
+				coalesce(freshClock("05:00:00"), freshClock("06:00:00")),
+				"%Y",
+			),
+			literal("2026"),
+		),
+	},
+	{
+		clock: "numeric condition",
+		draws: 23,
+		filter: eq(ifExpr(random, term(early), term(late)), early),
+	},
+	{
+		clock: "numeric condition in text",
+		draws: 44,
+		filter: eq(freshClock("05:00:00Z", random), early),
+	},
+	{
+		clock: "two UTF-16 units before the hour",
+		draws: 44,
+		filter: neq(
+			datetimeCoerce(
+				concat(
+					text("2026-01-15🙂"),
+					ifExpr(random, text("05:00:00Z"), text("06:00:00Z")),
+				),
+			),
+			early,
+		),
+	},
+	{
+		clock: "if skips a malformed date",
+		draws: 23,
+		filter: eq(ifExpr(random, term(early), badDate), early),
+	},
+];
+
+// A conditional call holds a Date. Its typed-text print unpacks it through
+// coalesce. The number of offset reads depends on the reader's zone.
+export const typedClockFilter = gt(
+	{
+		kind: "call",
+		fn: "cond",
+		args: [term(literal(1)), ifExpr(random, now(), now()), now()],
+	},
+	epoch,
+);
+
+export const failingInstantFilters = [
+	{
+		clock: "stable first date",
+		draws: 0,
+		filter: eq(coalesce(term(epoch), badDate), epoch),
+	},
+	{
+		clock: "fresh first date",
+		draws: 3,
+		filter: eq(coalesce(midnight, badDate), epoch),
+	},
+];
