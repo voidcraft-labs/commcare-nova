@@ -66,6 +66,92 @@ it.each(["relative", "absolute"] as const)(
 );
 
 it.each([
+	{ role: "case-name" },
+	{ role: "owner-id" },
+	{ role: "link", name: "parent" },
+] as const)(
+	"replays a copied $role only when the case block keeps the answer itself",
+	(facet) => {
+		const form = testUuid("direct-case-copy");
+		const create = testUuid("create-case");
+		const answer = testUuid("case-value");
+		const copy = testUuid("copied-value");
+		for (const raw of [true, false]) {
+			const doc = buildDoc({
+				caseTypes: [{ name: "patient", properties: [] }],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						forms: [
+							{
+								uuid: form,
+								name: "Visit",
+								type: "followup",
+								closeCondition: eq(formField(copy), literal("01")),
+								fields: [
+									{ uuid: answer, kind: "text", id: "value" },
+									{
+										uuid: copy,
+										kind: "hidden",
+										id: "copy",
+										calculate: term({
+											kind: "form-node",
+											node: {
+												kind: "form-case-effect",
+												operation: create,
+												facet,
+											},
+											spelling: "absolute",
+										}),
+									},
+								],
+							},
+						],
+					},
+				],
+			});
+			const value = term(formField(answer));
+			const operation: CaseOperation = {
+				uuid: create,
+				id: "make_case",
+				action: "create",
+				target: { kind: "new" },
+				caseType: "patient",
+				name: value,
+				owner: value,
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "make_case"],
+					createScalars: raw ? { rawName: true, rawOwner: true } : undefined,
+				},
+				links: [
+					{
+						identifier: "parent",
+						relationship: "child",
+						targetType: "patient",
+						target: { kind: "expression", expr: value },
+						keepTargetId: raw ? true : undefined,
+					},
+				],
+			};
+			const source = doc.forms[form];
+			const withCreate = {
+				...doc,
+				forms: {
+					...doc.forms,
+					[form]: {
+						...source,
+						caseOperations: [...(source.caseOperations ?? []), operation],
+					},
+				},
+			};
+			expect(formNeedsWorkerHistory(withCreate, form)).toBe(raw);
+		}
+	},
+);
+
+it.each([
 	[1, true],
 	["2", false],
 ] as const)(

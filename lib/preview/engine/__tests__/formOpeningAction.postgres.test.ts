@@ -4360,6 +4360,104 @@ it.each([
 	},
 );
 
+it("replays a Hidden Value copying a raw case name before formatting and comparing it", async () => {
+	const amount = testUuid("raw-name-amount");
+	const total = testUuid("raw-name-total");
+	const create = testUuid("raw-name-create");
+	const copy = testUuid("raw-name-copy");
+	// The name and its copy both submit the digits. Only the number formats
+	// in scientific notation and compares equal to the zero-padded spelling.
+	const digits = "3000000000";
+	await checkSignedCaseArithmetic({
+		producer: {
+			uuid: total,
+			id: "save_total",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "save_total"],
+			},
+			writes: [
+				{
+					property: "total",
+					value: {
+						kind: "call",
+						fn: "number",
+						args: [term(formField(amount))],
+					},
+				},
+			],
+		},
+		create: {
+			operation: {
+				uuid: create,
+				id: "make_case",
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "make_case"],
+					createScalars: { rawName: true },
+				},
+				name: term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation: total,
+						facet: { role: "property", name: "total" },
+					},
+					spelling: "absolute",
+				}),
+			},
+			expectedName: digits,
+		},
+		fields: [
+			{ uuid: amount, kind: "text", id: "amount" },
+			{
+				uuid: copy,
+				kind: "hidden",
+				id: "copy",
+				calculate: term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation: create,
+						facet: { role: "case-name" },
+					},
+					spelling: "absolute",
+				}),
+			},
+		],
+		writes: [
+			{
+				property: "label",
+				value: concat(term(literal("ID-")), term(formField(copy))),
+			},
+			{
+				property: "matched",
+				value: ifExpr(
+					eq(formField(copy), literal("03000000000")),
+					term(literal("yes")),
+					term(literal("no")),
+				),
+			},
+		],
+		entered: { amount: digits },
+		tamper: (answer) => {
+			if (answer.fieldUuid !== copy) return answer;
+			expect(answer).toMatchObject({
+				value: digits,
+				calculatedClass: "number",
+			});
+			return { ...answer, calculatedClass: "string" };
+		},
+		expected: { total: digits, label: "ID-3.0E9", matched: "yes" },
+	});
+});
+
 it.each([
 	["boolean", "2", "1", "same", 1],
 	["number", "2", "1", "different", 1],
@@ -4670,6 +4768,7 @@ it.each([
 async function checkSignedCaseArithmetic({
 	fields,
 	producer,
+	create,
 	writes,
 	reads = [],
 	device = webAppsDevice(),
@@ -4680,6 +4779,7 @@ async function checkSignedCaseArithmetic({
 }: {
 	fields: FieldSpec[];
 	producer?: CaseOperation;
+	create?: { operation: CaseOperation; expectedName: string };
 	writes: CaseOperationWrite[];
 	reads?: string[];
 	device?: PreviewDevice;
@@ -4730,6 +4830,7 @@ async function checkSignedCaseArithmetic({
 		(draft) => {
 			draft.forms[form].caseOperations = [
 				...(producer ? [producer] : []),
+				...(create ? [create.operation] : []),
 				{
 					uuid: testUuid("arithmetic-save"),
 					id: "save_results",
@@ -4764,7 +4865,7 @@ async function checkSignedCaseArithmetic({
 	const savedCases = async () =>
 		(
 			await pool.query(
-				`SELECT case_id, properties FROM cases
+				`SELECT case_id, case_name, properties FROM cases
 				 WHERE app_id=$1 AND project_id=$2 AND case_type='patient' ORDER BY case_id`,
 				[app, project],
 			)
@@ -4805,6 +4906,8 @@ async function checkSignedCaseArithmetic({
 			appId: app,
 			boundCases: [previewCaseChoiceOf(selected)],
 			openedEntryKey: entry,
+			openingCheckpoint: opened.projection.openingCheckpoint,
+			openingIdentity: opened.projection.workerIdentity,
 			menuSelections: {},
 			heldEntryValues: opened.projection.resolvedEntries,
 			openingLookup: restoreOpeningLookup(opened.projection.lookup),
@@ -4852,8 +4955,8 @@ async function checkSignedCaseArithmetic({
 					"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
 			});
 			expect(await savedCases()).toEqual([
-				{ case_id: "selected", properties: before },
-				{ case_id: "unrelated", properties: neighbor },
+				{ case_id: "selected", case_name: "Selected", properties: before },
+				{ case_id: "unrelated", case_name: "Unrelated", properties: neighbor },
 			]);
 		} else {
 			expect(answers.workerHistory).toBeUndefined();
@@ -4865,8 +4968,17 @@ async function checkSignedCaseArithmetic({
 				?.properties,
 		).toEqual(expected);
 		expect(await savedCases()).toEqual([
-			{ case_id: "selected", properties: expected },
-			{ case_id: "unrelated", properties: neighbor },
+			...(create
+				? [
+						{
+							case_id: opened.projection.caseCreateIds?.[create.operation.uuid],
+							case_name: create.expectedName,
+							properties: {},
+						},
+					]
+				: []),
+			{ case_id: "selected", case_name: "Selected", properties: expected },
+			{ case_id: "unrelated", case_name: "Unrelated", properties: neighbor },
 		]);
 	} finally {
 		engine.dispose();
