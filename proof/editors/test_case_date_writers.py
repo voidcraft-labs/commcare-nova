@@ -11,7 +11,7 @@ from proof.core.test_session import commands, form_step
 from proof.editors import compare, pages
 from proof.editors.conftest import write_evidence
 from proof.editors.test_advanced_index_identifier import LOOKUP_FORM
-from proof.editors.test_hidden_datetime_day import CLOCK, DAY
+from proof.editors.test_hidden_datetime_day import CLOCK, DAY, NEXT_CLOCK
 from proof.hq import operations, redis as hq_redis
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
@@ -137,24 +137,38 @@ def _metadata_writes(root, form):
 def _additional_writer(_root, form):
     from proof.matrix.variants.questions import MENU_CASE, _block, _with_blocks
 
+    # The hidden clock keeps the instant in both branches. Core wraps a Date
+    # as a day in the untyped update, while a String keeps the whole timestamp.
+    remark = (
+        f"if(/data/ending = '19-06-14', date('{NEXT_CLOCK}'), "
+        f"if(/data/ending = '19-06-15', '{NEXT_CLOCK}', concat('saved-', /data/ending)))"
+    )
     calculations = [
         ("date_opened", "recorded", "concat('20', /data/ending)"),
-        ("last_modified", "remark", "concat('saved-', /data/ending)"),
+        ("last_modified", "remark", remark),
         ("status", "stage", "'reviewed'"),
         ("case_id", "reference", "'local-ref'"),
     ]
     hidden = form.id == 3
     anchor = "<ending />" if hidden else "<visit_day />"
-    update = "".join(f"<{key}/>" for key, _, _ in calculations)
+    writes = [(key, f"/data/{field if hidden else 'visit_day'}") for key, field, _ in calculations]
+    if hidden:
+        # Read the generated update before the device replaces last_modified
+        # with the transaction date. The prefix keeps HQ from parsing this copy.
+        writes.append(("seen_copy", "concat('seen=', /data/nova_operations/opened/case/update/last_modified)"))
+    update = "".join(f"<{key}/>" for key, _ in writes)
     block = _block(
         "opened", "household", f"<update>{update}</update>", MENU_CASE,
-        [(f"update/{key}", f'calculate="/data/{field if hidden else "visit_day"}"') for key, field, _ in calculations],
+        [(f"update/{key}", f'calculate="{value}"') for key, value in writes],
     )
     source = _with_blocks(form.source, [block], data_before=anchor, binds_before="<itext>", group_after="<h:body>")
     if not hidden:
         return source
     fields = "".join(f"<{field}/>" for _, field, _ in calculations)
-    binds = "".join(f'<bind nodeset="/data/{field}" calculate="{value}"/>' for _, field, value in calculations)
+    binds = ""
+    for _, field, value in calculations:
+        clock_type = ' type="xsd:dateTime"' if field == "remark" else ""
+        binds += f'<bind nodeset="/data/{field}"{clock_type} calculate="{value}"/>'
     return source.replace(anchor, anchor + fields, 1).replace("<itext>", binds + "<itext>", 1)
 
 
@@ -177,15 +191,16 @@ def _fresh_restore(unit, core_runner, case, case_id=HOUSEHOLD):
     return sent, device, {"restore": restore.decode(), "caseDb": result["instance"]["casedb"]}
 
 
-def _restored_dates(unit, core_runner, case, opened, shadow, status):
+def _restored_dates(unit, core_runner, case, opened, properties):
     sent, device, evidence = _fresh_restore(unit, core_runner, case)
     assert sent.findtext(f"{CASE}update/{CASE}date_opened") == opened
-    assert sent.findtext(f"{CASE}update/{CASE}last_modified") == shadow
-    assert sent.findtext(f"{CASE}update/{CASE}status") == status
+    for key, expected in properties.items():
+        assert sent.findtext(f"{CASE}update/{CASE}{key}") == expected
     assert sent.find(f"{CASE}update/{CASE}case_id") is None
     assert device.findtext("date_opened") == opened
     assert [leaf.text for leaf in device.findall("last_modified")] == [DAY]
-    assert device.get("status") == "open" and device.findtext("status") == status
+    assert device.get("status") == "open" and device.findtext("status") == properties["status"]
+    assert device.findtext("seen_copy") == properties.get("seen_copy")
     assert device.find("case_id") is None
     return evidence
 
@@ -200,6 +215,12 @@ def _check_metadata_submission(unit, core_runner, run, opening, properties, day,
     for key, expected in {"date_opened": opening, **properties}.items():
         [leaf] = block.findall(f"{CASE}update/{CASE}{key}")
         assert (leaf.text or "") == expected, submission
+    if "seen_copy" in properties:
+        hidden = root.findtext("{*}remark")
+        if properties["last_modified"] == NEXT_CLOCK[:10]:
+            assert datetime.fromisoformat(hidden) == datetime.fromisoformat(NEXT_CLOCK)
+        else:
+            assert hidden == properties["last_modified"]
 
     # The serialized form exists even if Core cannot then materialize its casedb.
     applied = operations.process_case_blocks(unit, submission, cases=casedata.hq_cases(SEED, unit.domain))
@@ -216,6 +237,7 @@ def _check_metadata_submission(unit, core_runner, run, opening, properties, day,
         assert tokens.get(modified.text, modified.text) == DAY
         assert device.get("status") == "open" and device.findtext("status") == properties["status"]
         assert device.findtext("case_id") == properties["case_id"]
+        assert device.findtext("seen_copy") == properties.get("seen_copy")
 
     if instant is None:
         assert applied.refusal is not None and "Field: opened_on" in str(applied.refusal), row
@@ -226,9 +248,12 @@ def _check_metadata_submission(unit, core_runner, run, opening, properties, day,
     assert not case.closed and case.case_id == HOUSEHOLD
     # CaseXmlParser.parse overwrites last_modified with the transaction date.
     # HQ instead keeps the custom value, and RESTRICTED_PROPERTIES excludes case_id.
-    assert case.case_json == {"last_modified": properties["last_modified"], "status": properties["status"]}
+    received = {key: value for key, value in properties.items() if key != "case_id"}
+    if received["last_modified"] == NEXT_CLOCK:
+        received["last_modified"] = "2025-04-06T01:30:00.000000Z"
+    assert case.case_json == received
     row["server"] = {"opened": case.opened_on, "properties": case.case_json}
-    row.update(_restored_dates(unit, core_runner, case, instant[:10], properties["last_modified"], properties["status"]))
+    row.update(_restored_dates(unit, core_runner, case, instant[:10], received))
     return row
 
 
@@ -262,6 +287,8 @@ def test_numeric_text_and_hidden_case_dates_survive_republishing(hq, core_runner
             (2, "visit_note", "2024-02-30", "37", None, None),
             (2, "visit_note", "", "37", None, None),
             (3, "ending", "19-06-13", "saved-19-06-13", "2019-06-13", "2019-06-13T00:00:00Z"),
+            (3, "ending", "19-06-14", "2025-04-06", "2019-06-14", "2019-06-14T00:00:00Z"),
+            (3, "ending", "19-06-15", NEXT_CLOCK, "2019-06-15", "2019-06-15T00:00:00Z"),
             (4, "visit_day", "2020-12-31", "2020-12-31", "2020-12-31", "2020-12-31T00:00:00Z"),
         ]
         companions = {
@@ -296,14 +323,24 @@ def test_numeric_text_and_hidden_case_dates_survive_republishing(hq, core_runner
                              if (step := form_step(one)) and step.get("xmlns") == forms[index].xmlns]
                     properties = {"status": companions[index]["stage"], "case_id": companions[index]["reference"],
                                   "last_modified": shadow}
+                    if index == 3:
+                        properties["seen_copy"] = f"seen={shadow}"
                     evidence.append(_check_metadata_submission(
-                        unit, core_runner, run, "2019-06-13" if index == 3 else answer, properties, day, instant,
+                        unit, core_runner, run, "20" + answer if index == 3 else answer, properties, day, instant,
                     ))
             write_evidence(f"mixed-case-dates-{stage}-worker", evidence)
 
         for doc in _round_trip(author, app_id, "visit_note", observe):
-            writes = [write for form in doc["forms"].values() for operation in form.get("caseOperations", [])
-                      for write in operation.get("writes", [])]
+            operations_in_app = [op for form in doc["forms"].values() for op in form.get("caseOperations", [])]
+            writes = [write for op in operations_in_app for write in op.get("writes", [])]
+            [(writer, copy)] = [(op, write["value"]) for op in operations_in_app for write in op.get("writes", [])
+                                if write["property"] == "seen_copy"]
+            # A direct read of the Hidden Value also prints a Date as a day in
+            # concat(). Keep the reference to the generated update itself.
+            assert copy["kind"] == "concat"
+            node = copy["parts"][1]["term"]["node"]
+            assert node["kind"] == "form-case-effect" and node["operation"] == writer["uuid"]
+            assert node["facet"] == {"role": "property", "name": "last_modified"}
             for name in ("date_opened", "last_modified", "case_id", "status"):
                 rows = [write for write in writes if write["property"] == name]
                 # Only the Date question's opening-day write could be authored directly in Nova.

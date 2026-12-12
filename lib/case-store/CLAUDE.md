@@ -83,7 +83,8 @@ the saved status child and the lifecycle status attribute. It reads the
 built-in modification date even when the form writes an ordinary
 `last_modified` property. The marked leaf keeps the scalar each branch
 submits. A typed date and time gives the viewer's day and a text answer
-keeps its spelling. Signed submissions keep the separate server and device
+keeps its spelling. A later calculation reading that update sees this same
+value before Core or HQ applies it. Signed submissions keep the separate server and device
 values through receipt replay and the next restore.
 
 An imported Save to Case update to `date_opened` uses the submitted answer

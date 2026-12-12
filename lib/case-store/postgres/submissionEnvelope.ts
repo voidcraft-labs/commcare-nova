@@ -3312,6 +3312,31 @@ function generatedFormNodeBindings(
 	};
 }
 
+/** A later bind reads the very same untyped update the form submits. A
+ * timestamp held as a Date becomes the viewer's day, while the identical
+ * spelling held as a String stays intact. */
+function savedCalculationReader(
+	program: CaseOperationProgram | undefined,
+	instance: PhysicalInstance,
+): EvalRequest["submittedCalculation"] {
+	const classes = instance.untypedAnswerClasses;
+	if (!classes || !program?.formFieldCalculations) return;
+	const calculations = program.formFieldCalculations;
+	return (field) => {
+		const held = classes.get(field);
+		const answer = instance.formFields.get(field);
+		if (
+			held === undefined ||
+			typeof answer !== "string" ||
+			!calculations.has(field)
+		)
+			return;
+		return held === "date"
+			? dayText(answer, resolveViewerTimeZone(program.viewerTimeZone))
+			: answer;
+	};
+}
+
 function generatedCaseLeaf(
 	node: FormCaseEffectRef,
 	instance: number,
@@ -3514,6 +3539,10 @@ function generatedCaseLeaf(
 		value: {
 			...request,
 			expression,
+			submittedCalculation:
+				write && isSavedCaseMetadataWrite(write)
+					? savedCalculationReader(args.operations, producer)
+					: undefined,
 			...(facet.role === "modified-at"
 				? { dateTimeBinding: true as const }
 				: { savedAsText: true as const, keepsCaseLeaf: true }),
@@ -4217,20 +4246,9 @@ async function resolveOperationProgram(
 						captureLink === undefined
 							? write.value
 							: submittedCaptureLink(args, instance, captureLink),
-					...(metadata &&
-						instance.untypedAnswerClasses && {
-							submittedCalculation: (field: Uuid) => {
-								const held = instance.untypedAnswerClasses?.get(field);
-								const answer = instance.formFields.get(field);
-								if (
-									held === undefined ||
-									typeof answer !== "string" ||
-									!program.formFieldCalculations?.has(field)
-								)
-									return;
-								return held === "date" ? dayText(answer, viewerZone()) : answer;
-							},
-						}),
+					submittedCalculation: metadata
+						? savedCalculationReader(program, instance)
+						: undefined,
 					keepsCaseLeaf:
 						metadata ||
 						(!isScalarColumnWrite(write.property) &&
