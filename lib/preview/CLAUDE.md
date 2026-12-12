@@ -229,6 +229,10 @@ that `QuestionsView` displays. Android prepares app inputs before the widget
 draws its own wording. Re-entering an already displayed section for paging
 does not draw it again. A retained App Test saves the entry before inspecting
 validation on later pages, so those checks cannot seed the next answer.
+Only Next and Submit keep the case reads from Android constraints and
+warnings. Checks for the displayed state or for a changed answer are advisory.
+On a field list Android probes shared hints before constructing widgets.
+On an edit it compares the surviving prompts before it rebuilds the app inputs.
 The Android Add dialog resolves the title and
 the invitation for the current number of entries (`FormEntryCaption.getRepeatText`).
 Opening a case-backed dialog records its repeat path for replay even when the
