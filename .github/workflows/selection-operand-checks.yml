@@ -1,0 +1,50 @@
+name: Targeted selection-operand-checks tests
+on:
+  push:
+    branches: [step7/selection-operand-checks]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Check acceptance, editing and numeric choices
+        run: npm test -- --maxWorkers=2 lib/agent/authoring/__tests__/queryExpressions.test.ts lib/commcare/reader/expressions/__tests__/comparedPeers.test.ts lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/case-store/sql/__tests__/compilePredicate.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/domain/expression/__tests__/typeChecker.test.ts lib/domain/expression/__tests__/recordCoercions.test.ts
+      - name: Submit signed forms
+        if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'signed selected-|signed multi-select|keeps the server and local opened dates of a signed update'
+      - name: Compare the earlier handling of the same answers
+        if: ${{ !cancelled() }}
+        run: |
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          git restore --source=cff4bcd5fcffdb31e9e090121da2a538794acaca --worktree -- lib/case-store/sql/compilePredicate.ts lib/commcare/reader/expressions/comparedTypes.ts lib/commcare/reader/expressions/canonical.ts lib/domain/expression/typeChecker.ts
+          if npm test -- --maxWorkers=2 lib/agent/authoring/__tests__/queryExpressions.test.ts lib/commcare/reader/expressions/__tests__/comparedPeers.test.ts lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/case-store/sql/__tests__/compilePredicate.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/domain/expression/__tests__/typeChecker.test.ts lib/domain/expression/__tests__/recordCoercions.test.ts > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Error:|Tests  |dialect:' "$RUNNER_TEMP/old" |cut -c1-340|head -36
+          grep -q ' FAIL .*comparedPeers' "$RUNNER_TEMP/old"
+          grep -q ' FAIL .*typeCheckerCsql' "$RUNNER_TEMP/old"
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'signed selected-' > "$RUNNER_TEMP/sub" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Error:|Tests  |rejected' "$RUNNER_TEMP/sub" |cut -c1-340|head -27
+          grep -q ' FAIL .*signed selected-' "$RUNNER_TEMP/sub"
+      - if: ${{ !cancelled() }}
+        run: |
+          git restore --worktree -- lib/case-store/sql/compilePredicate.ts lib/commcare/reader/expressions/comparedTypes.ts lib/commcare/reader/expressions/canonical.ts lib/domain/expression/typeChecker.ts
+          npm run typecheck
