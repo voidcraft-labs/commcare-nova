@@ -71,7 +71,7 @@ afterEach(() => {
 });
 
 describe("openStagedAssetWrite", () => {
-	it("streams each chunk into a create-only upload with its own timeout and answers the generation", async () => {
+	it("streams each chunk into a create-only upload and answers the generation", async () => {
 		const { openStagedAssetWrite } = await import("../media");
 		const write = openStagedAssetWrite({
 			gcsObjectKey: "pending/project/streamed",
@@ -87,12 +87,42 @@ describe("openStagedAssetWrite", () => {
 		});
 		expect(Buffer.concat(received).toString()).toBe("abcdef");
 		expect(createWriteStreamMock).toHaveBeenCalledWith({
-			resumable: false,
-			timeout: 600_000,
+			resumable: true,
+			chunkSize: 1024 * 1024,
 			contentType: "application/octet-stream",
 			validation: "crc32c",
 			preconditionOpts: { ifGenerationMatch: 0 },
 		});
+	});
+
+	it("stops a stalled upload at its deadline", async () => {
+		const { openStagedAssetWrite } = await import("../media");
+		createWriteStreamMock.mockImplementationOnce(
+			() =>
+				new Writable({
+					write() {
+						/* stalled */
+					},
+				}),
+		);
+		vi.useFakeTimers();
+		try {
+			const write = openStagedAssetWrite({
+				gcsObjectKey: "pending/project/stalled",
+				contentType: "application/octet-stream",
+				timeoutMs: 1000,
+			});
+			try {
+				await write.write(Buffer.from("abc"));
+				const rejected = expect(write.finish()).rejects.toThrow("timed out");
+				await vi.advanceTimersByTimeAsync(1000);
+				await rejected;
+			} finally {
+				await write.abort();
+			}
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("refuses an object the bucket reads back at another size than the bytes written", async () => {

@@ -2,7 +2,7 @@
  * resulting native case records are checked by CaseOperationRuntimeTest.java. */
 import AdmZip from "adm-zip";
 import { type Element, isTag } from "domhandler";
-import { getText } from "domutils";
+import { textContent } from "domutils";
 import { parseDocument } from "htmlparser2";
 import { SaxesParser } from "saxes";
 import { expect, it } from "vitest";
@@ -435,7 +435,8 @@ it.each(operationScenarios)(
 							element.name === "entry" &&
 							children(element).some(
 								(node) =>
-									node.name === "form" && getText(node) === data.attribs.xmlns,
+									node.name === "form" &&
+									textContent(node) === data.attribs.xmlns,
 							),
 					),
 				);

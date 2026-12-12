@@ -238,6 +238,20 @@ await build({
 	// Load the binding before any request. A runtime failure must fail the
 	// reader process before the media validator can classify it as a bad image.
 	external: [RUNTIME],
+	// music-metadata 13 declares sideEffects:false. Dropping its Node entry
+	// bypasses initialization of ParserFactory in the core ↔ factory cycle.
+	// Keep just this entry alive, using the same Node export as the server.
+	plugins: [
+		{
+			name: "initialize-music-metadata",
+			setup(builder) {
+				builder.onResolve({ filter: /^music-metadata$/ }, () => ({
+					path: fileURLToPath(import.meta.resolve("music-metadata")),
+					sideEffects: true,
+				}));
+			},
+		},
+	],
 	logLevel: "warning",
 });
 

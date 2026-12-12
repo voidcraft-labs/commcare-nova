@@ -171,7 +171,7 @@ describe("PUT /api/media/upload/dev-put", () => {
 			contentType: "image/png",
 			maxBytes: 9,
 		});
-		uploadAssetBytesMock.mockRejectedValue({ code: 412 });
+		uploadAssetBytesMock.mockRejectedValue({ status: 412 });
 		const res = await PUT(
 			devPutReq({
 				key: "captures-staged/project-1/attachment-1.png",

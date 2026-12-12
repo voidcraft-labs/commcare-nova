@@ -216,8 +216,8 @@ it("rolls back every copied source when the final migration receipt cannot commi
 
 it("records missing image objects as unavailable but refuses unreadable or corrupt objects", async () => {
 	await seed();
-	for (const code of [403, 503]) {
-		const error = Object.assign(new Error("storage failure"), { code });
+	for (const status of [403, 503]) {
+		const error = Object.assign(new Error("storage failure"), { status });
 		await expect(
 			scanConversationSources(db(), {
 				...deps,
@@ -236,7 +236,7 @@ it("records missing image objects as unavailable but refuses unreadable or corru
 	const missing = {
 		...deps,
 		readBytes: async (): Promise<Buffer> => {
-			throw Object.assign(new Error("Not found"), { code: 404 });
+			throw Object.assign(new Error("Not found"), { status: 404 });
 		},
 	};
 	const before = await scanConversationSources(db(), missing);
