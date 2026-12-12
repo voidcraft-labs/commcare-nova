@@ -353,6 +353,7 @@ async function evaluateAsyncInvoke(
 			}
 			return first.multiplicity;
 		}
+		context.checkPosition?.();
 		if (context.position !== undefined) return context.position;
 		// Core reads the context reference's last step
 		// (`XPathPositionFunc.java::position`); a context with no node has
@@ -380,6 +381,7 @@ async function evaluateAsyncInvoke(
 		context.invokeGeneratedFunction?.(
 			name,
 			values.map(unpackXPathRuntimeValue),
+			node.from,
 		),
 	);
 	if (generated?.kind === "handled") return generated.value;

@@ -950,6 +950,46 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		literal("y"),
 	);
 
+	it("runs generated normalization before an authored pattern in the same predicate", async () => {
+		const { doc, table, source, query } = localizedFilter(["X", "Y", "Z"]);
+		const input = term(literal(" a "));
+		const normalized: Expression = {
+			kind: "call",
+			fn: "normalize-space",
+			args: [input],
+		};
+		const excluded = eq(normalized, literal("b"));
+		query.where = [and(excluded, pattern)];
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+		// These calls print the same XPath as normalize-space. The worker
+		// is still required if the authored branch actually runs.
+		const written: Expression = {
+			kind: "call",
+			fn: "replace",
+			args: [
+				{
+					kind: "call",
+					fn: "replace",
+					args: [input, term(literal("[ \\t\\r\\n]+")), term(literal(" "))],
+				},
+				term(literal("^ | $")),
+				term(literal("")),
+			],
+		};
+		query.where = [eq(ifExpr(excluded, written, normalized), literal("b"))];
+		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+		query.where = [
+			and(eq(normalized, literal("a")), eq(written, literal("a"))),
+		];
+		const result = await verdicts({ ...doc }, table, source);
+		expect(result).toMatchObject(unverified);
+		for (const details of [result.details[0], result.workerDetails[0]])
+			expect(details).toMatchObject({
+				role: "filter",
+				offendingRowPositions: "1,2,3",
+			});
+	});
+
 	it("keeps an indexed sparse-column refusal before an authored pattern", async () => {
 		const { doc, table, source, query } = localizedFilter(["X", "Y", "Z"]);
 		const alias = table.columns[1];
@@ -981,7 +1021,7 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		expect(await verdicts({ ...doc }, table, sparse)).toMatchObject(clean);
 	});
 
-	it("cannot certify an unchecked pattern on a free-text answer from unique codes alone", async () => {
+	it("reports a free-text pattern only on rows that reach it", async () => {
 		const { doc, table, source, query, answer } = localizedFilter([
 			"X",
 			"Y",
@@ -1010,6 +1050,19 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				role: "filter",
 				offendingRowPositions: "1,2,3",
 			});
+		const [guarded] = query.where;
+		query.where = [term(literal(4)), guarded];
+		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+		query.where = [term(literal(2)), guarded];
+		const second = await verdicts({ ...doc }, table, source);
+		expect(second).toMatchObject(unverified);
+		for (const details of [second.details[0], second.workerDetails[0]])
+			expect(details).toMatchObject({
+				role: "filter",
+				offendingRowPositions: "2",
+			});
+		query.where = [and(eq(literal("no"), literal("yes")), guarded)];
+		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
 	});
 
 	it.each(["locale", "pattern"])(
@@ -1098,6 +1151,57 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			},
 		}));
 		expect(await verdicts({ ...doc }, table, scalar)).toMatchObject(clean);
+	});
+
+	it("checks a repeated scalar before an uncertain position even if a later predicate excludes the row", async () => {
+		const { doc, table, source, query, answer, device, district } =
+			localizedFilter(["X", "Y", "Z"]);
+		const alias = table.columns[1].id;
+		const rows = source.map((row, i) => ({
+			...row,
+			occurrences: {
+				...row.occurrences,
+				[alias]: row.occurrences?.[alias]?.slice(0, i === 0 ? 1 : 2) ?? [],
+			},
+		}));
+		const italian = eq(answer, literal("it"));
+		const prefix = [
+			italian,
+			ifExpr(
+				eq(tableColumn(table.id, district.id), literal("IT")),
+				device,
+				italian,
+			),
+		];
+		const compare = eq(tableColumn(table.id, alias), literal("C"));
+		const first = eq({ kind: "call", fn: "position", args: [] }, literal(1));
+		const excluded = eq(literal("no"), literal("yes"));
+		for (const last of [excluded, term(literal(1))]) {
+			query.where = [...prefix, and(compare, first), last];
+			const result = await verdicts({ ...doc }, table, rows);
+			expect(result).toMatchObject({
+				ordinary: [["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined]],
+				streamed: ["invalid-filter-path"],
+			});
+			for (const details of [result.details[0], result.workerDetails[0]])
+				expect(details).toMatchObject({
+					role: "filter",
+					offendingRowPositions: "2,3",
+				});
+		}
+		// Either remaining row can be second. The comparison can now
+		// be skipped, so the same refusal is only possible.
+		const second = eq({ kind: "call", fn: "position", args: [] }, literal(2));
+		query.where = [...prefix, and(second, compare), excluded];
+		const possible = await verdicts({ ...doc }, table, rows);
+		expect(possible).toMatchObject(unverified);
+		for (const details of [possible.details[0], possible.workerDetails[0]])
+			expect(details).toMatchObject({
+				role: "filter",
+				offendingRowPositions: "2,3",
+			});
+		query.where = [...prefix, and(excluded, compare, first)];
+		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(clean);
 	});
 
 	it.each(["search", "repeat"])(
@@ -1218,6 +1322,22 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				expect(details[1]).toMatchObject({
 					offendingRowCount: "3",
 					offendingRowPositions: "1,2,3",
+				});
+			}
+			// A possible blank can also be encountered before the worker
+			// finds the two definite duplicate values.
+			source[at].values[code.id] = "";
+			const blank = await verdicts(doc, table, source);
+			expect(blank).toMatchObject({
+				ordinary: [...duplicateValue.ordinary, ...unverified.ordinary],
+				streamed: [...duplicateValue.streamed, ...unverified.streamed],
+			});
+			for (const details of [blank.details, blank.workerDetails]) {
+				expect(details[0]).toMatchObject({
+					offendingRowPositions: at === 0 ? "2,3" : "1,2",
+				});
+				expect(details[1]).toMatchObject({
+					offendingRowPositions: String(at + 1),
 				});
 			}
 		},
@@ -2041,6 +2161,50 @@ describe("a filter over the combinations of earlier answers", () => {
 			eq(formField(testUuid("cascade-area")), literal("a1")),
 		);
 		expect(await verdicts(doc, table, rows)).toMatchObject(overLimit);
+	});
+
+	it("reserves row work before evaluating display conditions for a fixture-only filter", async () => {
+		const { doc, table, rows } = cascade(49, ["same", "same"]);
+		const facility = Object.values(doc.fields).find(
+			(field) => field.id === "facility",
+		);
+		const area = doc.fields[testUuid("cascade-area")];
+		if (
+			facility?.kind !== "single_select" ||
+			area?.kind !== "single_select" ||
+			area.optionsSource.kind !== "inline"
+		)
+			throw new Error("Missing the facility or area question.");
+		// 50 × 50 × 40 assignments fit only without the two row checks.
+		area.optionsSource.options = area.optionsSource.options.slice(0, 39);
+		expect(50 * 50 * 40).toBe(CHOICE_ANSWER_CHECK_LIMIT);
+		const [value, label] = table.columns;
+		facility.optionsSource = {
+			kind: "query",
+			rows: {
+				kind: "table-rows",
+				tableId: table.id,
+				where: [
+					eq(
+						{ kind: "call", fn: "upper-case", args: [term(literal("a"))] },
+						literal("A"),
+					),
+				],
+			},
+			rowValue: term(tableColumn(table.id, value.id)),
+			rowLabel: term(tableColumn(table.id, label.id)),
+		};
+		const inState = eq(formField(testUuid("cascade-state")), literal("s1"));
+		facility.relevant = and(
+			inState,
+			eq(formField(testUuid("cascade-kind")), literal("k1")),
+			eq(formField(area.uuid), literal("a1")),
+		);
+		expect(await verdicts(doc, table, rows)).toMatchObject(overLimit);
+		facility.relevant = inState;
+		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(
+			duplicateValue,
+		);
 	});
 
 	it("names a duplicate through clauses that read separate answers", async () => {

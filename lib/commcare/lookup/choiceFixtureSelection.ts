@@ -17,7 +17,7 @@ import {
 	evaluateSyntaxNode,
 	parseAdmittedXPath,
 	xpathPredicateContext,
-	xpathPredicateMatches,
+	xpathPredicateTest,
 } from "@/lib/preview/xpath/evaluator";
 import { isXPathBinaryOperation } from "@/lib/preview/xpath/operatorSemantics";
 import {
@@ -30,6 +30,10 @@ import {
 	XPathNodesetCardinalityError,
 } from "@/lib/preview/xpath/runtimeValues";
 import type { EvalContext } from "@/lib/preview/xpath/types";
+import {
+	WorkerPatternRequired,
+	wirePatternHandler,
+} from "@/lib/preview/xpath/wirePatterns";
 import { lookupOptionsNodeset } from "../lookupOptions";
 import type { FormNodeProjection } from "../xpath/formNodeProjection";
 
@@ -204,27 +208,23 @@ export interface ChoiceFilterSequence {
 	variable: boolean;
 	mayFail: boolean;
 	certainCounts: number[];
-	ordered: readonly boolean[];
-	ordinals: readonly (number | undefined)[];
 	unsafe: (step: number, clause?: number, length?: number) => boolean;
 	shared: (step: number, clause?: number, length?: number) => boolean;
 }
 
-class UnknownChoicePattern extends Error {}
+class UnknownChoicePosition extends Error {}
 
-function unknownFilterOperand(error: unknown) {
-	return error instanceof UnknownChoicePattern || unknownChoiceContext(error);
+function unknownPosition(): never {
+	throw new UnknownChoicePosition();
 }
 
-// A pattern can run only in the async worker. Intercept the call after
-// its arguments have been read, without entering a skipped lazy branch.
-const guardPattern: NonNullable<EvalContext["invokeGeneratedFunction"]> = (
-	name,
-	args,
-) => {
-	if (name === "regex" || name === "replace") throw new UnknownChoicePattern();
-	return choiceEvaluation.invokeGeneratedFunction(name, args);
-};
+function unknownFilterOperand(error: unknown) {
+	return (
+		error instanceof WorkerPatternRequired ||
+		error instanceof UnknownChoicePosition ||
+		unknownChoiceContext(error)
+	);
+}
 
 /** Core scalarizes both operands of every eager binary operator. A
  * device conversion can interrupt Preview before the other operand is
@@ -312,12 +312,10 @@ export function fixtureChoiceFilter(
 			})
 		: lookupOptionsNodeset({ ...source, filter: predicatesToCheck[0] }, scope);
 	if (wire.k !== "path") throw new Error("The choice list needs a row path.");
-	const predicates =
-		wire.steps
-			.at(-1)
-			?.predicates.map((predicate) =>
-				serializeWire(predicate, { target: "preview" }),
-			) ?? [];
+	const nodesToCheck = wire.steps.at(-1)?.predicates ?? [];
+	const predicates = nodesToCheck.map((predicate) =>
+		serializeWire(predicate, { target: "preview" }),
+	);
 	const needed = new Set(
 		predicates.flatMap(({ instances }) => [...instances].map(({ id }) => id)),
 	);
@@ -328,8 +326,11 @@ export function fixtureChoiceFilter(
 		needed,
 		fixtures,
 	);
-	const guarded = predicatesToCheck.map(usesAuthoredPattern);
-	const steps = predicates.map(({ text: source }) => {
+	const steps = predicates.map((printed, index) => {
+		const source = printed.text;
+		const guardPattern = printed.usesAuthoredPattern
+			? wirePatternHandler(nodesToCheck[index], printed)
+			: undefined;
 		const [predicate] = directExpressionChildren(
 			parseAdmittedXPath(source).topNode,
 		);
@@ -344,7 +345,7 @@ export function fixtureChoiceFilter(
 			} else clauses.push(node);
 		}
 		if (predicate.name === "AndExpr") collect(predicate);
-		return { source, predicate, clauses };
+		return { source, predicate, clauses, guardPattern };
 	});
 	const counter = steps.map(() => 0);
 	const empty: EvalContext = {
@@ -367,7 +368,7 @@ export function fixtureChoiceFilter(
 				resolveFixture(id) ?? entry.resolveXPathInstance?.(id),
 		};
 		let eligible = mode === "filter";
-		return steps.every(({ source, predicate, clauses }, i) => {
+		return steps.every(({ source, predicate, clauses, guardPattern }, i) => {
 			const index = counts[i] ?? 0;
 			counts[i] = index + 1;
 			const minimum = sequence?.certainCounts[i] ?? 0;
@@ -375,11 +376,15 @@ export function fixtureChoiceFilter(
 			// of it. Only row-varying uncertainty can alter later ranks.
 			if (sequence && !sequence.variable)
 				sequence.certainCounts[i] = minimum + 1;
-			const caller =
-				sequence && guarded[i]
-					? { ...outer, invokeGeneratedFunction: guardPattern }
-					: outer;
+			const caller = guardPattern
+				? { ...outer, invokeGeneratedFunction: guardPattern }
+				: outer;
 			const context = xpathPredicateContext(caller, row, index);
+			// Earlier uncertain exclusions affect only this rank. Evaluate
+			// every reached operand, including scalar reads before position()
+			// and independent predicates in a nested nodeset.
+			if (sequence && minimum !== index)
+				context.checkPosition = unknownPosition;
 			const unresolved = (error: unknown, clause?: number) => {
 				if (!sequence) throw error;
 				if (unknownFilterOperand(error)) {
@@ -418,18 +423,6 @@ export function fixtureChoiceFilter(
 				);
 				if (batch) return batch.size !== 0;
 				eligible = false;
-				if (minimum !== index && sequence?.ordered[i]) {
-					const ordinal = sequence.ordinals[i];
-					if (
-						ordinal !== undefined &&
-						(ordinal < minimum + 1 || ordinal > index + 1)
-					)
-						return false;
-					sequence.possible = true;
-					sequence.variable = true;
-					sequence.mayFail ||= sequence.unsafe(i);
-					return true;
-				}
 				if (sequence && clauses.length)
 					return clauses.every((clause, at) => {
 						try {
@@ -439,9 +432,14 @@ export function fixtureChoiceFilter(
 						}
 					});
 				const value = evaluateSyntaxNode(predicate, source, context);
-				return mode === "conjunct"
-					? toBoolean(value)
-					: xpathPredicateMatches(value, index);
+				if (mode === "conjunct") return toBoolean(value);
+				const test = xpathPredicateTest(value);
+				if (typeof test === "boolean") return test;
+				if (!sequence || minimum === index) return test === index + 1;
+				if (test <= minimum || test > index + 1) return false;
+				sequence.possible = true;
+				sequence.variable = true;
+				return true;
 			} catch (error) {
 				return unresolved(error);
 			}

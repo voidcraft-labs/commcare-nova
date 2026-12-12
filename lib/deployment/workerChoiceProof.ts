@@ -518,9 +518,10 @@ class ChoiceOffences {
 		conditional = false,
 	) {
 		const key = JSON.stringify([owner, role, kind]);
-		// Snapshot checks consider the definite rows first within each
-		// answer. A possible row can reach the worker before all of them.
-		const order = this.assignment * 2 + Number(conditional);
+		// The snapshot reports membership failures before projection
+		// failures, and definite rows before conditional ones in each.
+		const order =
+			this.assignment * 4 + (role === "filter" ? 0 : 2) + Number(conditional);
 		if (order < (this.firstOrder.get(key) ?? Infinity))
 			this.firstOrder.set(key, order);
 		let chunks = this.positions.get(key);
@@ -808,6 +809,7 @@ async function checkWorkerChoicePass(
 	const widenedResults = new Set<string>();
 	const combinations = new Set<string>();
 	let possibleOnly: "limit" | "unverified" | undefined;
+	let possibleRow = false;
 	function rowIssue(
 		owner: string,
 		role: Finding["role"],
@@ -825,7 +827,7 @@ async function checkWorkerChoicePass(
 				possibleOnly === "limit" || combinations.has(owner)
 					? "answer-combinations"
 					: "filter-unverified";
-		offences.add(owner, role, kind, position, conditional);
+		offences.add(owner, role, kind, position, conditional || possibleRow);
 	}
 	const declaredCount = options.rowCount;
 	const selectors = sources.flatMap((carrier) => {
@@ -1101,6 +1103,7 @@ async function checkWorkerChoicePass(
 						sequence?.hasPossibleRows(assignment) && !entries?.singleton;
 					offences.assignment = assignment;
 					possibleOnly = entries?.set(assignment).possibleOnly;
+					possibleRow = !!uncertainFilter;
 					if (uncertainFilter) possibleOnly ??= "unverified";
 					const populations = new Map<
 						ChoicePopulation,
@@ -1165,7 +1168,13 @@ async function checkWorkerChoicePass(
 							receipt.update("unverified-projection");
 						};
 						if (selector.mode === "limit") {
-							offences.add(owner, role, "answer-combinations", position);
+							offences.add(
+								owner,
+								role,
+								"answer-combinations",
+								position,
+								possibleRow,
+							);
 							receipt.update("projection-limit");
 							continue;
 						}

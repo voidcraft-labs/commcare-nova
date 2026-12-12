@@ -478,6 +478,7 @@ function evalInvoke(
 			if (!first) throw new XPathEmptyPositionError();
 			return first.multiplicity;
 		}
+		ctx.checkPosition?.();
 		if (ctx.position !== undefined) return ctx.position;
 		// Core reads the context reference's last step
 		// (`XPathPositionFunc.java::position`); a context with no node has
@@ -506,6 +507,7 @@ function evalInvoke(
 	const generatedInvocation = ctx.invokeGeneratedFunction?.(
 		fnName,
 		args.map(unpackXPathRuntimeValue),
+		node.from,
 	);
 	if (generatedInvocation?.kind === "handled") {
 		return generatedInvocation.value;
@@ -1035,6 +1037,7 @@ export function xpathPredicateContext(
 		contextNode: candidate,
 		contextPath: candidate.path,
 		position: zeroBasedIndex + 1,
+		checkPosition: undefined,
 		originalContextNode:
 			context.originalContextNode ?? context.contextNode ?? candidate,
 	};
@@ -1044,11 +1047,17 @@ export function xpathPredicateMatches(
 	value: XPathRuntimeValue,
 	zeroBasedIndex: number,
 ): boolean {
+	const test = xpathPredicateTest(value);
+	return typeof test === "boolean" ? test : test === zeroBasedIndex + 1;
+}
+
+/** Core interprets a numeric predicate as a one-based rank. */
+export function xpathPredicateTest(value: XPathRuntimeValue): boolean | number {
 	const scalar = unpackXPathRuntimeValue(value);
 	return typeof scalar === "boolean"
 		? scalar
 		: typeof scalar === "number"
-			? javaIntValue(scalar) === zeroBasedIndex + 1
+			? javaIntValue(scalar)
 			: false;
 }
 

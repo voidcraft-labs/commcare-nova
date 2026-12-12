@@ -40,6 +40,9 @@ export type WireExpr =
 			readonly k: "call";
 			readonly fn: WireFunction;
 			readonly args: readonly WireExpr[];
+			/** An authored Java pattern, even when its text happens to match
+			 * a constant in Nova's generated XPath. Never printed. */
+			readonly authoredPattern?: true;
 	  }
 	| WirePath
 	| {
@@ -116,4 +119,5 @@ export interface SerializedWire {
 	readonly text: string;
 	readonly instances: ReadonlySet<InstanceDecl>;
 	readonly usesDetailLanguage?: true;
+	readonly usesAuthoredPattern?: true;
 }

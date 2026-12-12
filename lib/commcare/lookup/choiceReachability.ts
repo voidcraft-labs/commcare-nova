@@ -1073,6 +1073,7 @@ export type ProjectedChoiceAnswers =
 			possibleOnly?: "unverified" | "limit";
 			discardedWork?: number;
 			skipFilter?: boolean;
+			unresolved?: ReadonlySet<Uuid>;
 			gates?: readonly ChoiceDisplayGate[];
 	  };
 
@@ -1094,25 +1095,17 @@ export function projectedChoiceAnswers(
 		? "projection"
 		: choiceFilterNeedsEntry(doc, carrier);
 	if (!reason) return { kind: "none" };
-	if (reason === "fixture") {
-		// Search prompts and repeated fields have no single form instance.
-		// A fixture-only filter needs only its row and the device order.
-		if (rowCount > CHOICE_ANSWER_CHECK_LIMIT) return { kind: "none" };
-		const gates = choiceDisplayGates(doc, carrier, new Map());
-		return {
-			kind: "listed",
-			questions: [],
-			combinations:
-				typeof gates !== "string" && gates.some((gate) => !gate.hidden.size)
-					? 0
-					: 1,
-			possibleOnly: typeof gates === "string" ? gates : undefined,
-		};
-	}
-	if (carrier.owner.kind !== "field" || !carrier.location.formUuid)
-		return { kind: "unlisted" };
-	const facts = formExpressionFacts(doc, carrier.location.formUuid)?.fields;
-	if (facts?.get(carrier.owner.fieldUuid)?.repeats.length !== 0)
+	// A fixture-only filter needs no form occurrence, including in a
+	// Search prompt or repeat. Its one assignment still reserves the
+	// work of scanning the rows before spending work on display gates.
+	const facts = carrier.location.formUuid
+		? formExpressionFacts(doc, carrier.location.formUuid)?.fields
+		: undefined;
+	if (
+		reason !== "fixture" &&
+		(carrier.owner.kind !== "field" ||
+			facts?.get(carrier.owner.fieldUuid)?.repeats.length !== 0)
+	)
 		return { kind: "unlisted" };
 	const comparisons = new Map<Term, string>();
 	const uses = new Map<Uuid, Term[]>();
@@ -1147,6 +1140,8 @@ export function projectedChoiceAnswers(
 	// A free text's values here are classes of spellings: a display
 	// condition reading it compares it with spellings the classes lump.
 	const classes = new Set<Uuid>();
+	const unresolved = new Set<Uuid>();
+	const patternFilter = carrier.predicates.some(usesAuthoredPattern);
 	let externalResults: ReadonlySet<Uuid> | undefined;
 	for (const [id, refs] of uses) {
 		const field = doc.fields[id];
@@ -1171,8 +1166,18 @@ export function projectedChoiceAnswers(
 		} else {
 			externalResults ??= externalResultQuestions(doc);
 			const listed = listedChoiceValues(doc, field, externalResults);
-			if (!listed) return { kind: "unlisted" };
-			values = listed;
+			if (listed) values = listed;
+			else if (
+				patternFilter &&
+				!projected.has(id) &&
+				(field.kind === "text" || field.kind === "single_select")
+			) {
+				// Keep one present node with an unknown value. Its pattern
+				// cannot fail on a row excluded by an earlier predicate, or
+				// in a branch that the worker never enters.
+				values = [""];
+				unresolved.add(id);
+			} else return { kind: "unlisted" };
 		}
 		questions.push([id, values]);
 	}
@@ -1211,7 +1216,7 @@ export function projectedChoiceAnswers(
 		new Map(
 			questions.map(([id, values]) => [
 				id,
-				classes.has(id) ? undefined : values,
+				classes.has(id) || unresolved.has(id) ? undefined : values,
 			]),
 		),
 		visibility,
@@ -1263,6 +1268,7 @@ export function projectedChoiceAnswers(
 		...(known.length ? { gates: known } : {}),
 		possibleOnly: typeof gates === "string" ? gates : visibility.possibleOnly,
 		discardedWork: visibility.discardedWork,
+		...(unresolved.size && { unresolved }),
 		skipFilter,
 	};
 	if (!projectedAnswersWithinLimit(listed, rowCount))
@@ -1335,9 +1341,15 @@ export function prepareProjectedChoices(
 		},
 	);
 	const write = entry
-		? questions.map(([uuid]) =>
-				choiceAnswerWriter(entry, answers.gates ?? [], uuid),
-			)
+		? questions.map(([uuid]) => {
+				if (!answers.unresolved?.has(uuid))
+					return choiceAnswerWriter(entry, answers.gates ?? [], uuid);
+				const path = entry.pathOf(uuid);
+				return (answer: ChoiceAnswer) => {
+					entry.instance.setGeneratedRelevance(path, answer !== null);
+					entry.instance.write(path, answer === null ? "" : null);
+				};
+			})
 		: [];
 	const assignment = new Map<Uuid, ChoiceAnswer>();
 	const ordinals = new Uint32Array(answers.combinations);
@@ -1373,19 +1385,15 @@ export function prepareProjectedChoices(
 	const predicates = carrier.source.filter
 		? [simplifyForEmission(carrier.source.filter)]
 		: carrier.predicates;
-	const ordered = predicates.map((predicate) =>
-		predicatesReadFixtureOrder([predicate]),
-	);
+	const ordered = predicatesReadFixtureOrder(predicates);
 	// A literal ordinal can admit only one row, even when the rank
 	// depends on which candidates survived an earlier device conversion.
-	const ranks = predicates.map((predicate) =>
-		predicate.kind === "term" &&
-		predicate.term.kind === "literal" &&
-		typeof predicate.term.value === "number"
-			? Math.trunc(predicate.term.value)
-			: undefined,
+	const singleton = predicates.some(
+		(predicate) =>
+			predicate.kind === "term" &&
+			predicate.term.kind === "literal" &&
+			typeof predicate.term.value === "number",
 	);
-	const singleton = ranks.some((rank) => rank !== undefined);
 	const risks = new Map<Expression, boolean>();
 	const sharedConditions = new Map<Expression, boolean>();
 	const conjunctions = predicates.map((predicate) => {
@@ -1462,7 +1470,7 @@ export function prepareProjectedChoices(
 		const results = new Uint8Array(width * size);
 		const possible = new Uint8Array(width);
 		const sequences: { proof: ChoiceFilterSequence; counts: number[] }[] = [];
-		const perAnswer = size > 1 && ordered.includes(true);
+		const perAnswer = size > 1 && ordered;
 		return {
 			test(row: XPathNode, position: number, index = 0) {
 				const slot = perAnswer ? index : 0;
@@ -1472,8 +1480,6 @@ export function prepareProjectedChoices(
 						variable: false,
 						mayFail: false,
 						certainCounts: [],
-						ordered,
-						ordinals: ranks,
 						unsafe,
 						shared,
 					},

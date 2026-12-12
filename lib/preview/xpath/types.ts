@@ -290,11 +290,16 @@ export interface EvalContext {
 	/** Current predicate position, 1-based. Outside a predicate this should be
 	 * undefined and position() derives the context node's zero-based index. */
 	position: number | undefined;
+	/** A fixture check can know that a row reaches this step without
+	 * knowing its rank. Only a bare position() reads that rank. */
+	checkPosition?(): void;
 	/** Exact, context-scoped handlers for machine-emitted carrier expressions.
+	 * The call's offset in the parsed source distinguishes identical calls.
 	 * An unsupported result falls through to Preview's ordinary loud failure. */
 	invokeGeneratedFunction?(
 		name: string,
 		args: readonly XPathValue[],
+		offset: number,
 	): XPathFunctionInvocation;
 	/** The midnight a day number counts from: the platform Preview plays
 	 * (`lib/preview/platform.ts`, `dayNumberEpoch`). Read through
