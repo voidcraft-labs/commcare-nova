@@ -634,15 +634,25 @@ export function agreedComparedTypes(
 		}
 		const entries = [...group].flatMap((key) => byProperty.get(key) ?? []);
 		const shared = suggestedType(entries);
+		const required = entries.some((one) => one.equality === undefined);
 		const types = new Map<string, CasePropertyDataType>();
 		for (const key of group) {
-			const own = suggestedType(byProperty.get(key) ?? []);
+			const evidence = byProperty.get(key) ?? [];
+			const own = suggestedType(evidence);
 			if (own !== undefined) types.set(key, own);
+			// A peer's decimal ordering permits a whole number on this side.
+			// Only the whole number also compares with a quoted integer.
+			else if (
+				shared === "decimal" &&
+				required &&
+				evidence.some((one) => one.equality === "quoted-integer")
+			)
+				types.set(key, "int");
 			else if (shared !== undefined && COMPARED_TYPES.has(shared))
 				types.set(key, shared);
 		}
 		if (
-			entries.every((one) => one.equality !== undefined) &&
+			!required &&
 			entries.some(
 				(one) =>
 					one.equality === "quoted-text" ||

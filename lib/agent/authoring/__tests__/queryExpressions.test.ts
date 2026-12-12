@@ -12,6 +12,8 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	ifExpr,
+	inferRecordQuery,
 	literal,
 	recordQueryContext,
 	term,
@@ -854,6 +856,108 @@ it("takes a value as a distance, a unit and a selected choice, and refuses a uni
 	expect(() => parseQueryPredicate("record-type()", scope)).toThrow(
 		/record-type\(\).*condition/,
 	);
+});
+
+const choices = testUuid("visit-codes");
+const one = testUuid("visit-one");
+const two = testUuid("visit-two");
+
+function visitScope() {
+	const formUuid = testUuid("visit");
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "Visits",
+				forms: [
+					{
+						uuid: formUuid,
+						name: "Visit",
+						type: "survey",
+						fields: [
+							{
+								uuid: choices,
+								id: "codes",
+								kind: "multi_select",
+								options: [
+									{ uuid: two, value: "2", label: "Two" },
+									{ uuid: one, value: "1", label: "One" },
+								],
+							},
+							{ id: "note", kind: "text" },
+						],
+					},
+				],
+			},
+		],
+	});
+	return new AuthoringScope({ doc, formUuid });
+}
+
+it("reads nested Save to Case membership tests back with their field and choice identities", () => {
+	const scope = visitScope();
+	const field = `field('${choices}', 'absolute')`;
+	const source = `if(selected-any(${field}, '1'), 'A', if(selected-any(${field}, '2'), 'B', 'C'))`;
+	const parsed = parseQueryValue(source, scope);
+	const membership = (option: typeof one): Expression => ({
+		kind: "multi-select-contains",
+		property: term({ kind: "field", uuid: choices, spelling: "absolute" }),
+		quantifier: "any",
+		values: [{ kind: "choice", field: choices, options: [option] }],
+	});
+	expect(parsed).toEqual(
+		ifExpr(
+			membership(one),
+			term(literal("A")),
+			ifExpr(membership(two), term(literal("B")), term(literal("C"))),
+		),
+	);
+	expect(inferRecordQuery(parsed, scope.typeContext).errors).toEqual([]);
+	expect(queryPrinter(scope).value(parsed)).toBe(source);
+});
+
+it("binds exact choice text and preserves other spacing across membership and equality", () => {
+	const scope = visitScope();
+	const source = "selected-all(#form/codes, '1', '2', '1  2', 'other')";
+	const parsed = parseQueryPredicate(source, scope);
+	expect(parsed).toEqual({
+		kind: "multi-select-contains",
+		property: term({ kind: "field", uuid: choices }),
+		quantifier: "all",
+		values: [
+			{ kind: "choice", field: choices, options: [one] },
+			{ kind: "choice", field: choices, options: [two] },
+			literal("1  2"),
+			literal("other"),
+		],
+	});
+	expect(queryPrinter(scope).predicate(parsed)).toBe(source);
+	for (const text of [" 1", "1 ", "1  2", "1\t2"]) {
+		const condition = parseQueryPredicate(`#form/codes = '${text}'`, scope);
+		expect(condition).toMatchObject({ right: term(literal(text)) });
+	}
+	expect(parseQueryPredicate("#form/codes = '1 2'", scope)).toMatchObject({
+		right: term({ kind: "choice", field: choices, options: [one, two] }),
+	});
+});
+
+it("rejects text answers for membership and keeps server grouping property-only", () => {
+	const scope = visitScope();
+	const check = (source: string) =>
+		inferRecordQuery(
+			parseQueryPredicate(source, scope),
+			scope.typeContext,
+			"condition",
+		);
+	expect(check("selected-any(#form/codes, '1')").errors).toEqual([]);
+	expect(check("selected-any(#form/note, '1')").errors).toMatchObject([
+		{ code: "multi-select-property", path: ["property"] },
+	]);
+	expect(check("selected-any(#form/codes, 1)").errors).toMatchObject([
+		{ code: "incompatible-values", path: ["values", 0] },
+	]);
+	expect(() =>
+		parseQueryPredicate("search-selected-all(#form/codes, '1 2')", scope),
+	).toThrow("This argument needs a record property.");
 });
 
 // --- The chosen case -------------------------------------------------------
