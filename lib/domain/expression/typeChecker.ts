@@ -7625,52 +7625,26 @@ function checkSelectionOperand(
 	errors: CheckError[],
 ): void {
 	const seen = new Set<Expression>();
-	function nonTextSource(calculation: Expression): boolean {
-		if (seen.has(calculation)) return false;
-		seen.add(calculation);
-		let unsafe = false;
-		visitSelectionOutputs(calculation, [], (result) => {
-			unsafe ||= nonText(result);
-		});
-		return unsafe;
-	}
-	function nonText(output: Expression): boolean {
+	function nonText(output: Expression, scope: TypingContext = ctx): boolean {
 		const literal = directLiteral(output);
 		// wireLiteral quotes Booleans but never numbers, even annotated ones.
 		if (literal) return typeof literal.value === "number";
 		if (isConditionArm(output)) return true;
-		if (output.kind === "term" && output.term.kind === "field") {
-			const calculation = hiddenCalculation(ctx, output.term.uuid);
-			if (calculation && nonTextSource(calculation)) return true;
-		}
-		if (
-			output.kind === "term" &&
-			isSubmissionCaseLeaf(output.term) &&
-			"form" in ctx &&
-			ctx.form
-		) {
-			const { operation, facet, via } = output.term.node;
-			if (facet.role === "property") {
-				// Recalculate wraps the result before another bind reads it.
-				// The case catalog's storage type cannot tell us what Core held.
-				const form = ctx.form;
-				const calculation = form.casePropertyValue?.(
-					operation,
-					facet.name,
-					via,
-				);
-				if (calculation)
-					return (
-						Boolean(
-							caseWriteNumberText(
-								calculation,
-								(id) => form.fields.get(id)?.type,
-							),
-						) || nonTextSource(calculation)
-					);
+		if (output.kind === "term" && "form" in scope) {
+			const source = scope.form?.calculatedSource?.(
+				output.term,
+				scope.lookupTables,
+			);
+			if (source && !seen.has(source.value)) {
+				seen.add(source.value);
+				let unsafe = false;
+				visitSelectionOutputs(source.value, [], (result) => {
+					unsafe ||= nonText(result, source.context);
+				});
+				if (unsafe) return true;
 			}
 		}
-		const held = infer(output, ctx).type?.held;
+		const held = infer(output, scope, undefined, scope !== ctx).type?.held;
 		const kind = typeof held === "object" ? held.nodes : held;
 		return kind === "boolean" || kind === "number" || kind === "date";
 	}
