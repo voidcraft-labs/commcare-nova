@@ -32,6 +32,8 @@ import {
 	tileCell,
 } from "@/lib/domain";
 import {
+	coalesce,
+	concat,
 	eq,
 	ifExpr,
 	literal,
@@ -663,7 +665,7 @@ async function memberSearch(
 			list,
 		};
 	};
-	return { read, doc, config };
+	return { read, doc, config, store };
 }
 
 // On Web Apps a deferred list evaluates sort fields in EntitySorter.compare.
@@ -688,6 +690,57 @@ it("opens a deferred Web Apps Search with one hit without evaluating its only so
 	expect((await read("web-apps", "defer")).ids).toEqual(["one"]);
 	await expect(read("web-apps")).rejects.toMatchObject(negativeWaitError);
 	await expect(read("android")).rejects.toMatchObject(negativeWaitError);
+});
+
+it("evaluates every coalesce argument in a Search order but only the chosen if branch", async () => {
+	// XPathFuncExpr evaluates both arguments before XpathCoalesceFunc picks
+	// the nonblank ID. XPathIfFunc evaluates the selected branch alone.
+	const id = term(prop(CASE_TYPE, "case_id"));
+	const eager = coalesce(id, negativeWait.expression);
+	const { read, config, store } = await memberSearch(
+		{ a: "Ana" },
+		{ ...negativeWait, expression: eager },
+	);
+	const singleton = await read("web-apps", "defer");
+	expect(singleton.rows).toMatchObject([
+		{
+			case_id: "a",
+			calculated: { [negativeWait.uuid]: null },
+			invalidWaits: [negativeWait.uuid],
+		},
+	]);
+
+	await store.insert({
+		appId: APP_ID,
+		row: {
+			case_id: "b",
+			case_type: CASE_TYPE,
+			case_name: "Zora",
+			status: "open",
+			properties: {},
+		},
+	});
+	const loaders = [
+		["web-apps", undefined],
+		["web-apps", "defer"],
+		["android", undefined],
+	] as const;
+	for (const [platform, loading] of loaders)
+		await expect(read(platform, loading)).rejects.toMatchObject(
+			negativeWaitError,
+		);
+
+	config.calculatedSorts = [
+		{ ...negativeWait, expression: ifExpr(eq(id, literal("")), eager, id) },
+	];
+	for (const [platform, loading] of loaders) {
+		const { ids, rows } = await read(platform, loading);
+		expect(ids).toEqual(["b", "a"]);
+		for (const row of rows) {
+			expect(row.calculated[negativeWait.uuid]).toBe(row.case_id);
+			expect(row.invalidWaits ?? []).toEqual([]);
+		}
+	}
 });
 
 it("skips a deferred Web Apps Search calculation when names already decide the order", async () => {
@@ -790,9 +843,34 @@ it("batches a full deferred Search page of negative waits without retrying indiv
 		},
 	});
 	try {
+		const id = term(prop(CASE_TYPE, "case_id"));
+		const prefix = term(literal("Code "));
+		const nested = testUuid("concat-negative-wait");
+		const mixed = testUuid("concat-conditional-wait");
 		const { read } = await memberSearch(
 			{},
-			{ ...negativeWait, priority: 1 },
+			[
+				{ ...negativeWait, priority: 1 },
+				{
+					uuid: nested,
+					priority: 2,
+					direction: "asc",
+					expression: concat(prefix, negativeWait.expression),
+				},
+				{
+					uuid: mixed,
+					priority: 3,
+					direction: "asc",
+					expression: concat(
+						prefix,
+						ifExpr(eq(id, literal("member-25")), negativeWait.expression, {
+							kind: "call",
+							fn: "sleep",
+							args: [term(literal(1)), id],
+						}),
+					),
+				},
+			],
 			columnSort("asc", 0),
 			{ db },
 		);
@@ -815,13 +893,23 @@ it("batches a full deferred Search page of negative waits without retrying indiv
 		statements = 0;
 		const { rows } = await page(50);
 		expect(rows).toHaveLength(50);
+		const ids = new Set(rows.map((row) => row.case_id));
+		expect(ids.size).toBe(50);
+		expect(ids.has("member-25")).toBe(true);
 		for (const row of rows) {
-			expect(row.invalidWaits).toEqual([negativeWait.uuid]);
+			// A failed argument fails the whole concat, without leaving its
+			// prefix. Only one row takes the negative branch of the last key.
+			const failed = row.case_id === "member-25";
+			const invalid = [negativeWait.uuid, nested];
+			if (failed) invalid.push(mixed);
+			expect(row.invalidWaits).toHaveLength(invalid.length);
+			expect(row.invalidWaits).toEqual(expect.arrayContaining(invalid));
 			expect(row.calculated[negativeWait.uuid]).toBeNull();
+			expect(row.calculated[nested]).toBeNull();
+			expect(row.calculated[mixed]).toBe(failed ? null : `Code ${row.case_id}`);
 		}
 		expect(errors).toBe(0);
-		// Permit a single extra batch, never one statement per case.
-		expect(statements).toBeLessThanOrEqual(oneRow + 1);
+		expect(statements).toBeLessThanOrEqual(oneRow);
 		expect(statements).toBeLessThan(rows.length);
 	} finally {
 		await db.destroy();
