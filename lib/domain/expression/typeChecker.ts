@@ -2941,6 +2941,29 @@ const ORDERED_NODESET_FUNCTIONS: ReadonlySet<string> = new Set([
 	"index-of",
 ]);
 
+// Only the type of the key matters during row discovery. This private
+// context marker travels through nested scopes. It gives provisional
+// inference its own cache so it cannot suppress validation of the actual
+// predicates in the normal walk.
+const discoveringCaseId = Symbol("discoveringCaseId");
+
+/** The ID supplied to a query. A relative @case_id belongs to the
+ * candidate and cannot supply the surrounding row's type. Full checks
+ * always run on the original expression in its actual row. */
+export function caseQueryKeyType(
+	key: Expression,
+	ctx: TypingContext,
+	source: "casedb" | "search-results",
+): string | undefined {
+	if (discoveringCaseId in ctx) return infer(key, ctx).type?.caseIdOf;
+	const scope =
+		ctx.ruleSet === "form" && source === "casedb"
+			? rebind(ctx, { kind: "case", root: "casedb" })
+			: ctx;
+	const probe = { ...scope, [discoveringCaseId]: true };
+	return infer(key, probe).type?.caseIdOf;
+}
+
 /** A query's row type comes from its type predicate or an identity-bearing id
  * comparison. Property qualifiers never invent a query's result type. A
  * search's rows are the searched module's case type whatever a predicate
@@ -3041,7 +3064,7 @@ export function expressionRowScope(
 					left.term.kind === "prop" &&
 					left.term.property === "case_id"
 				)
-					caseType ??= infer(right, ctx).type?.caseIdOf;
+					caseType ??= caseQueryKeyType(right, ctx, expression.source);
 			}
 		}
 	if ("kind" in ctx)
@@ -3846,7 +3869,11 @@ function inferNode(
 		case "table-rows":
 		case "worker-groups":
 		case "locations": {
-			const row = expressionRowScope(expression, ctx);
+			// A projection needs its own row type, which the projection
+			// resolves below. Rechecking every inner predicate here as
+			// well would double the work at each nested case ID.
+			const probe = expression.kind === "cases" && discoveringCaseId in ctx;
+			const row = probe ? undefined : expressionRowScope(expression, ctx);
 			const root =
 				(expression.kind === "worker-groups" ||
 					expression.kind === "locations") &&
@@ -3877,7 +3904,7 @@ function inferNode(
 				searchDevicePredicates && "profile" in scoped
 					? { ...scoped, ruleSet: "form" as const, runsOnDevice: true as const }
 					: scoped;
-			const whereTypes = expression.where.map((where, index) => {
+			const whereTypes = (probe ? [] : expression.where).map((where, index) => {
 				const path = [expression.kind, "where", index] as const;
 				const type = inferAt(
 					where,

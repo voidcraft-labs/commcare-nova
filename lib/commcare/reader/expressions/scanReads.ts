@@ -9,7 +9,8 @@ import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { activeRowScope, slotContext } from "@/lib/domain/expression/context";
-import { typeOf } from "@/lib/domain/expression/typeChecker";
+import { caseQueryKeyType } from "@/lib/domain/expression/typeChecker";
+import type { Expression } from "@/lib/domain/expression/types";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { Uuid } from "@/lib/domain/uuid";
 import { caseTypeHopMap } from "../../caseTypeDepths";
@@ -410,8 +411,36 @@ export function scanReads(
 	doc: BlueprintDoc,
 	env: ExpressionReadEnv,
 ): ScannedReads {
-	const scanner = readsScanner(doc, env);
+	// A provisional repeat still holds an empty expression. Resolve the
+	// query by the repeat's identity before reading its children's row IDs,
+	// irrespective of the order of the source binds. Keep only this view
+	// provisional. The normal binding pass checks every query in full.
+	const repeatQueries = new Map<Uuid, Expression>();
+	const querySyntax = new Map<PendingExpression, FormSyntax>();
 	for (const registration of pending) {
+		if (registration.ref.slot !== "ids_query") continue;
+		const prepared = preparedSource(doc, registration);
+		if (!prepared.ok) continue;
+		querySyntax.set(registration, prepared.syntax);
+		const native = nativeInstancePaths(
+			prepared.syntax,
+			instanceSourcesOf(doc, registration, env),
+		);
+		const bound = bindFormSyntax(
+			prepared.text,
+			readingScope(doc, registration, env, new Set(), native),
+			native.syntax,
+		);
+		if (bound.ok && bound.expression !== undefined)
+			repeatQueries.set(registration.ref.uuid, bound.expression);
+	}
+	const scanner = readsScanner(doc, env, repeatQueries);
+	for (const registration of pending) {
+		if (registration.ref.slot === "ids_query") {
+			const syntax = querySyntax.get(registration);
+			if (syntax) scanner.scan(syntax, registration.ref, registration);
+			continue;
+		}
 		const prepared = preparedSource(doc, registration);
 		if (prepared.ok)
 			scanner.scan(prepared.syntax, registration.ref, registration);
@@ -477,6 +506,7 @@ export function searchRowHoleReads(
 function readsScanner(
 	doc: BlueprintDoc,
 	env: ExpressionReadEnv,
+	repeatQueries?: ReadonlyMap<Uuid, Expression>,
 ): {
 	readonly scan: (
 		syntax: FormSyntax,
@@ -614,6 +644,21 @@ function readsScanner(
 	): void => {
 		const sources = registration && instanceSourcesOf(doc, registration, env);
 		const context = slotContext(doc, ref, lookupTypes(env));
+		const structure = context?.form;
+		const keyContext =
+			context && structure && repeatQueries?.size
+				? {
+						...context,
+						form: {
+							...structure,
+							expressionAt(slot: Parameters<typeof structure.expressionAt>[0]) {
+								if (slot.slot === "ids_query" && repeatQueries.has(slot.uuid))
+									return repeatQueries.get(slot.uuid);
+								return structure.expressionAt(slot);
+							},
+						},
+					}
+				: context;
 		const row =
 			context === undefined || !registration
 				? undefined
@@ -632,7 +677,7 @@ function readsScanner(
 		// step in this predicate refers to the candidate, never a question.
 		let scope: ReturnType<typeof readingScope> | undefined;
 		const identifiedType = (key: FormSyntax): string | undefined => {
-			if (!registration || !context) return undefined;
+			if (!registration || !keyContext) return undefined;
 			const path = flat(key, true);
 			if (!path?.root) return undefined;
 			const hops = keyWalk(key);
@@ -647,7 +692,7 @@ function readsScanner(
 			scope ??= readingScope(doc, registration, env, new Set(), native);
 			const bound = bindFormSyntax(registration.text, scope, start ?? key);
 			if (!bound.ok || !bound.expression) return undefined;
-			const type = typeOf(bound.expression, context)?.caseIdOf;
+			const type = caseQueryKeyType(bound.expression, keyContext, "casedb");
 			if (!hops?.length) return type;
 			// Only a walk from the form's own case can use its ancestor map.
 			if (

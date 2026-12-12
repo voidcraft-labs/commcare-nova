@@ -73,6 +73,7 @@ import {
 export interface FormPathBinder {
 	readonly scope: FormParseScope;
 	readonly projection?: FormNodeProjection;
+	readonly caseQueries: WeakMap<FormSyntax, Expression>;
 	bind(node: FormSyntax, context: ExpressionContext): Expression;
 	term(
 		value: Term,
@@ -1392,8 +1393,21 @@ export function bindFormPath(
 	const reading = binder.scope.reading;
 	if (reading !== undefined && path.steps[0]?.node.kind === "hashtag")
 		refuseReadHashtag(path.steps[0].node);
-	if (path.root?.kind === "call" && path.root.name === "instance")
-		return instancePath(binder, path, context, whole);
+	if (path.root?.kind === "call" && path.root.name === "instance") {
+		// An ID test binds first against a neutral row, then against the
+		// inferred one. A nested case instance supplies its own row in both
+		// passes. Reuse only that complete query at this exact syntax site,
+		// never a relative step, predicate or lookup capturing the outer row.
+		const prior = binder.caseQueries.get(whole);
+		if (prior !== undefined) return prior;
+		const result = instancePath(binder, path, context, whole);
+		if (
+			result.kind === "cases" ||
+			(result.kind === "project" && result.of.kind === "cases")
+		)
+			binder.caseQueries.set(whole, result);
+		return result;
+	}
 	// HQ writes `current()` for the listed case in a slot that has no form and
 	// lists cases (`EntriesHelper.get_filter_xpath`): its steps are that row's.
 	// Core keeps the first row a predicate rescopes to as `current()` through
