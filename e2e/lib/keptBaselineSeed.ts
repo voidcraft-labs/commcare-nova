@@ -2,8 +2,8 @@
  * Two apps, each published to its own project space, for the journey that
  * shows Preview playing what a project space keeps in CommCare HQ.
  *
- * Both apps are the same: a case list of patients and an intake form with one
- * required question. What differs is the project space. Each deployment holds
+ * Both apps have a patient list, an intake form with one required question
+ * and a separate patient Search with faster loading. Each deployment holds
  * a `push` baseline, CommCare HQ's own read of the app right after a publish,
  * and the first's holds fuzzy search in case lists and the asterisk on
  * required questions on (`yes`), where its twin holds both at Nova's own `no`.
@@ -13,10 +13,24 @@
  */
 
 import { gzipSync } from "node:zlib";
+import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { normalizeHqAppSource } from "@/lib/deployment/hqSourceBaseline";
 import type { AppBaselineWrite } from "@/lib/deployment/types";
-import { type BlueprintDoc, plainColumn } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	calculatedColumn,
+	plainColumn,
+	simpleSearchInputDef,
+} from "@/lib/domain";
+import {
+	eq,
+	ifExpr,
+	input,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { buildUrl } from "@/lib/routing/location";
 import { KEPT_BASELINE_SEED } from "./keptBaselineFixture";
@@ -26,16 +40,18 @@ export function buildKeptBaselineBlueprint(
 	appId: string,
 	appName: string,
 ): BlueprintDoc {
-	const { patients, intake } = KEPT_BASELINE_SEED;
+	const { patients, intake, caseType, other } = KEPT_BASELINE_SEED;
+	const prompt = testUuid("kept-search-name");
+	const status = testUuid("kept-search-status");
 	return buildDoc({
 		appId,
 		appName,
-		caseTypes: [{ name: KEPT_BASELINE_SEED.caseType, properties: [] }],
+		caseTypes: [{ name: caseType, properties: [] }],
 		modules: [
 			{
 				uuid: patients.moduleUuid,
 				name: patients.moduleName,
-				caseType: KEPT_BASELINE_SEED.caseType,
+				caseType,
 				caseListConfig: {
 					/* The name orders the list, so it keeps the sort key fuzzy
 					 * search reads. */
@@ -72,6 +88,47 @@ export function buildKeptBaselineBlueprint(
 								required: "true()",
 							}),
 						],
+					},
+				],
+			},
+			{
+				name: "Find patients",
+				caseType,
+				caseListConfig: {
+					optimizations: true,
+					// Status supplies the implicit order. Ada sorts before Ben's
+					// diagnostic, so filtering can find a match before it stops.
+					columns: [
+						{
+							...calculatedColumn(status, "Status", term(literal("Local")), {
+								visibleInDetail: false,
+							}),
+							loadBehavior: "cache",
+							searchResultCalculation: {
+								expression: ifExpr(
+									eq(prop(caseType, "case_name"), literal(other)),
+									term(input(prompt)),
+									term(literal("1. Ready")),
+								),
+							},
+						},
+						plainColumn(testUuid("kept-patient"), "case_name", "Patient"),
+					],
+					searchInputs: [
+						simpleSearchInputDef(
+							prompt,
+							"patient_name",
+							"Patient name",
+							"text",
+							"case_name",
+						),
+					],
+				},
+				forms: [
+					{
+						name: "Check status",
+						type: "followup",
+						fields: [f({ kind: "text", id: "note", label: "Note" })],
 					},
 				],
 			},
