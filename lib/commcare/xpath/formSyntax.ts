@@ -72,6 +72,7 @@ export function anyNameTest(node: FormSyntax): boolean {
 export function caseRowIdentities(
 	predicates: readonly FormSyntax[],
 	groupedOperands: boolean,
+	checkOperand?: (node: FormSyntax) => void,
 ) {
 	const found: (
 		| { test: FormSyntax; caseType: string }
@@ -90,6 +91,10 @@ export function caseRowIdentities(
 			return;
 		}
 		if (test.op !== "=") return;
+		// A non-identity equality must still pass the binder's named-step
+		// checks. In particular * cannot stand for a property comparison.
+		checkOperand?.(test.left);
+		checkOperand?.(test.right);
 		const left = groupedOperands ? ungroup(test.left) : test.left;
 		const right = groupedOperands ? ungroup(test.right) : test.right;
 		for (const [target, value] of [
@@ -705,8 +710,14 @@ export function matchFormSyntax(
 			}
 			break;
 		case "call":
-			if (after.kind === "call" && before.name === after.name)
-				arrays(before.args, after.args);
+			if (after.kind === "call" && before.name === after.name) {
+				// A single argument has no sibling whose binding it could
+				// borrow. Keep matching inside an edited count, for example
+				// when a literal in a different predicate changed.
+				if (before.args.length === 1 && after.args.length === 1)
+					matchFormSyntax(before.args[0], after.args[0], matched);
+				else arrays(before.args, after.args);
+			}
 			break;
 	}
 }

@@ -1332,6 +1332,28 @@ describe("a select whose choices are the worker's cases, read whole", () => {
 		},
 	);
 
+	it.each(["* = 'north'", "'north' = *", "child::* = 'north'"])(
+		"refuses a case choice filter that compares every property with %s",
+		async (predicate) => {
+			const { outcome } = await questionFindings(undefined, {
+				allCases: true,
+				xml: (xml) =>
+					xml.replace(
+						'/casedb/case"',
+						`/casedb/case[@case_type = 'clinic'][${predicate}]"`,
+					),
+			});
+			expect(outcome.defects).toEqual([]);
+			expect(
+				outcome.kind === "account"
+					? outcome.findings.map((finding) => finding.code)
+					: [],
+			).toEqual([
+				"questions/itemset-over-casedb-or-another-instance-advanced-data-source",
+			]);
+		},
+	);
+
 	it("reads the complete case query when the typed filter needs a form function", async () => {
 		const { outcome } = await questionFindings(undefined, {
 			allCases: true,

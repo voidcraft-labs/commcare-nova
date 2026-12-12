@@ -132,7 +132,10 @@ An ID projected through a named link belongs to the reached case, including when
 query repeat supplies it. The index itself belongs to the source. An unchanged ID
 comparison in a saved formula can already bind its row to that source. The checker
 retains this binding only when the projected index and its own row agree on the owner.
-All reads in that row must still agree with the resulting scope.
+Grouping an ID or type once left its reference unqualified. An unchanged
+binding keeps that absence too, including through an edit to another predicate.
+All reads in that row must still agree with the resulting scope. An equality
+against every child (`* = 'north'`) remains outside case choice filters.
 
 `formPathBinding.ts` binds a search results read without the related-case
 exclusion as a read that includes the related rows (`includeRelatedSearchRows`),

@@ -75,6 +75,60 @@ function villageQuery(source: string) {
 	return `count(${CASES}[@case_id = ${source}][village = 'north']/village)`;
 }
 
+// Grouping either attribute used to hide its equality from row inference.
+// The saved tree has no parentheses, but keeps the missing qualifiers.
+const patientIndex = {
+	kind: "project",
+	of: cases(
+		eq({ kind: "case-row-type" }, { kind: "case-type", caseType: "patient" }),
+	),
+	value: { kind: "case-index", caseType: "patient", identifier: "parent" },
+} satisfies Expression;
+const groupedReads = [
+	{
+		group: "inner case type",
+		id: "direct",
+		test: `@case_id = ${CASES}[(@case_type) = 'patient']/index/parent`,
+		key: {
+			...patientIndex,
+			value: { kind: "case-index", identifier: "parent" },
+		},
+	},
+	{
+		group: "outer case ID",
+		id: "direct",
+		test: `(@case_id) = ${CASES}[@case_type = 'patient']/index/parent`,
+		key: patientIndex,
+	},
+	{
+		group: "outer case ID in a repeat",
+		id: "repeated",
+		test: "(@case_id) = current()/../@id",
+		key: rowId,
+	},
+] as const;
+
+function savedCount(key: Expression, value = "north") {
+	return count(
+		cases(
+			eq({ kind: "prop", property: "case_id" }, key),
+			eq(prop("patient", "village"), literal(value)),
+		),
+	);
+}
+
+function groupedApp(id: string, key: Expression) {
+	const doc = savedApp();
+	const slot = calculation(id);
+	const field = doc.fields[slot.uuid];
+	const household = doc.caseTypes?.find((type) => type.name === "household");
+	if (!household || field.kind !== "hidden")
+		throw new Error("Missing household or calculation");
+	household.properties = [];
+	field.calculate = savedCount(key);
+	return { doc, slot, saved: field.calculate };
+}
+
 function savedApp() {
 	const village = { name: "village", label: "Village" };
 	const hidden = (id: string, calculate: Expression) =>
@@ -119,6 +173,14 @@ function savedApp() {
 }
 
 describe("saved linked-case identity", () => {
+	it.each(groupedReads)(
+		"admits the unqualified ID saved with a grouped $group",
+		({ id, key }) => {
+			const { doc } = groupedApp(id, key);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		},
+	);
+
 	it("admits and reopens the patient-qualified ID even in a count with no custom property", () => {
 		const doc = savedApp();
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
@@ -199,6 +261,49 @@ describe("saved linked-case identity", () => {
 		);
 	});
 });
+
+it.each(groupedReads)(
+	"keeps a saved grouped $group through printing and a change to the village",
+	({ id, key }) => {
+		const { doc, slot, saved } = groupedApp(id, key);
+		const lookup = new Map();
+		const printed = projectFormExpression(doc, slot, saved, lookup);
+		expect(printed.unresolved).toEqual([]);
+		const reopened = parseFormExpressionForSlot(
+			doc,
+			slot,
+			printed.text,
+			lookup,
+		);
+		expect(reopened.ok && reopened.expression).toEqual(saved);
+		const edited = parseFormExpressionForSlot(
+			doc,
+			slot,
+			printed.text.replace("'north'", "'south'"),
+			lookup,
+		);
+		expect(edited.ok && edited.expression).toEqual(savedCount(key, "south"));
+	},
+);
+
+it.each(groupedReads)(
+	"follows the link to the household for a newly entered grouped $group",
+	({ id, test }) => {
+		const key = id === "direct" ? patientIndex : rowId;
+		const parsed = parseFormExpression(
+			`count(${CASES}[${test}][village = 'north'])`,
+			{ doc: savedApp(), slot: calculation(id), lookup: new Map() },
+		);
+		expect(parsed.ok && parsed.expression).toEqual(
+			count(
+				cases(
+					eq(prop("household", "case_id"), key),
+					eq(prop("household", "village"), literal("north")),
+				),
+			),
+		);
+	},
+);
 
 it.each(reads)(
 	"binds a new $id query to the household while keeping the index on the patient",

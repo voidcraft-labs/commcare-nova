@@ -733,12 +733,27 @@ it.each([false, true])(
 				id: "reason",
 				relevant: `${guard}count(${selected}[flag = 'yes']) > 0`,
 			};
-			return requiredFirst ? [required, relevant] : [relevant, required];
+			// The matching required condition shares the first result even
+			// across a blank-creating read. A different action evaluates anew.
+			const copy: FieldSpec = { ...required, id: "other_detail" };
+			const shown: FieldSpec = {
+				kind: "text",
+				id: "shown",
+				relevant: required.required,
+			};
+			return requiredFirst
+				? [required, relevant, copy, shown]
+				: [relevant, required, copy, shown];
 		};
 		const opened = flagEngine(flagVisit(fields("")), device);
-		expect(opened.getState("/data/detail").required).toBe(expected);
+		const check = () => {
+			expect(opened.getState("/data/detail").required).toBe(expected);
+			expect(opened.getState("/data/other_detail").required).toBe(expected);
+			expect(opened.getState("/data/shown").visible).toBe(true);
+		};
+		check();
 		opened.prepareSubmit();
-		expect(opened.getState("/data/detail").required).toBe(expected);
+		check();
 
 		// Neither expression reads a case during the reload before this edit.
 		const visit = flagVisit([
@@ -764,8 +779,128 @@ it.each([false, true])(
 				captureEntry: true,
 			},
 		);
-		const detail = changed.fields.find(({ path }) => path === "detail");
-		expect(detail?.required).toBe(expected);
+		for (const id of ["detail", "other_detail"])
+			expect(changed.fields.find(({ path }) => path === id)?.required).toBe(
+				expected,
+			);
+		expect(changed.fields.find(({ path }) => path === "shown")?.visible).toBe(
+			true,
+		);
+	},
+);
+
+it("shares an identical case calculation before an intervening relevance read", async () => {
+	const device = webAppsDevice();
+	const copy = testUuid("web-flag-copy");
+	const calculate = `if(/data/note = 'Visited', ${flags}, -1)`;
+	const visit = flagVisit([
+		{ kind: "text", id: "note" },
+		{ ...scoreField, calculate },
+		{
+			kind: "text",
+			id: "reason",
+			relevant: `/data/note = 'Visited' and count(${selected}[flag = 'yes']) > 0`,
+		},
+		{ kind: "hidden", uuid: copy, id: "copy", calculate },
+	]);
+	const engine = flagEngine(visit, device);
+	engine.setValue("/data/note", "Visited");
+	expect(engine.getState("/data/score").value).toBe("0");
+	expect(engine.getState("/data/copy").value).toBe("0");
+	await recordEntry(
+		device,
+		async (controller) => {
+			expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
+				true,
+			);
+			expect(controller.store.getState()[score]?.value).toBe("0");
+			expect(controller.store.getState()[copy]?.value).toBe("0");
+		},
+		visit,
+		form,
+		undefined,
+		undefined,
+		selectedOpening,
+	);
+});
+
+it("keeps shared conditions per repeat row and self reads per answer", () => {
+	const visit = flagVisit([
+		{
+			kind: "repeat",
+			id: "visit",
+			repeat_mode: "user_controlled",
+			children: [
+				{ kind: "text", id: "note", required: "string-length(.) > 0" },
+				{ kind: "text", id: "other", required: "string-length(.) > 0" },
+				{ kind: "text", id: "first", required: "/data/visit/note = 'Visited'" },
+				{
+					kind: "text",
+					id: "second",
+					required: "/data/visit/note = 'Visited'",
+				},
+			],
+		},
+	]);
+	const engine = flagEngine(visit, webAppsDevice());
+	engine.addRepeat("/data/visit");
+	engine.addRepeat("/data/visit");
+	engine.setValue("/data/visit[1]/note", "Visited");
+	engine.prepareSubmit();
+	for (const id of ["note", "first", "second"]) {
+		expect(engine.getState(`/data/visit[0]/${id}`).required).toBe(false);
+		expect(engine.getState(`/data/visit[1]/${id}`).required).toBe(true);
+	}
+	expect(engine.getState("/data/visit[1]/other").required).toBe(false);
+});
+
+it("applies a new row's shared condition to its form-level target too", () => {
+	const required = `${flags} > 0`;
+	const visit = flagVisit([
+		{ kind: "text", id: "detail", required },
+		{
+			kind: "text",
+			id: "reason",
+			relevant: `count(${selected}[flag = 'yes']) > 0`,
+		},
+		{
+			kind: "repeat",
+			id: "visit",
+			repeat_mode: "user_controlled",
+			children: [{ kind: "text", id: "note", required }],
+		},
+	]);
+	const engine = flagEngine(visit, webAppsDevice());
+	expect(engine.getState("/data/detail").required).toBe(false);
+	// The reload reads the missing property after the first check. Inserting
+	// the row then triggers the whole shared condition in that same request.
+	engine.addRepeat("/data/visit");
+	expect(engine.getState("/data/detail").required).toBe(true);
+	expect(engine.getState("/data/visit[0]/note").required).toBe(true);
+	engine.prepareSubmit();
+	expect(engine.getState("/data/detail").required).toBe(false);
+	expect(engine.getState("/data/visit[0]/note").required).toBe(false);
+});
+
+it.each(["random()", "string-length(uuid(4))"])(
+	"keeps calculations containing %s independent even on the other branch",
+	(draw) => {
+		// Core excludes the function when comparing expressions. Selecting
+		// the other branch makes the two evaluations observable without a draw.
+		const calculate = `if(/data/note = 'Draw', ${draw}, ${flags})`;
+		const visit = flagVisit([
+			{ kind: "text", id: "note" },
+			{ kind: "hidden", id: "before", calculate },
+			{
+				kind: "text",
+				id: "reason",
+				relevant: `count(${selected}[flag = 'yes']) > 0`,
+			},
+			{ kind: "hidden", id: "after", calculate },
+		]);
+		const engine = flagEngine(visit, webAppsDevice());
+		expect(engine.getState("/data/before").value).toBe("0");
+		expect(engine.getState("/data/after").value).toBe("1");
 	},
 );
 

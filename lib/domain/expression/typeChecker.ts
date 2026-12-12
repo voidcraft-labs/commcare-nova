@@ -2963,18 +2963,19 @@ export function caseQueryKeyType(
 	key: Expression,
 	ctx: TypingContext,
 	source: "casedb" | "search-results",
-	boundIdType?: string,
+	boundId?: { readonly caseType?: string },
 ): string | undefined {
 	const id = caseQueryKey(key, ctx, source);
 	// A saved form can bind @case_id and the rest of this row to the
-	// index owner. Keep that identity only for this very link. Fresh
-	// bindings have no qualifier and follow the link to its destination.
+	// index owner. Grouped IDs can have no explicit qualifier even though
+	// the index supplied the owner. A fresh operand has no prior binding.
 	if (
 		source === "casedb" &&
-		boundIdType !== undefined &&
-		boundIdType === id?.indexOwner
+		boundId !== undefined &&
+		id?.indexOwner !== undefined &&
+		(boundId.caseType === undefined || boundId.caseType === id.indexOwner)
 	)
-		return boundIdType;
+		return id.indexOwner;
 	return id?.caseIdOf;
 }
 
@@ -3029,6 +3030,7 @@ function repeatRowIdType(
 export function expressionRowScope(
 	expression: Expression,
 	ctx: ExpressionContext,
+	unboundIds?: ReadonlySet<Expression>,
 ): RowScope | undefined;
 export function expressionRowScope(
 	expression: Expression,
@@ -3041,6 +3043,7 @@ export function expressionRowScope(
 export function expressionRowScope(
 	expression: Expression,
 	ctx: TypingContext,
+	unboundIds?: ReadonlySet<Expression>,
 ): RowScope | RecordQueryRowScope | undefined {
 	if (expression.kind === "table-rows" || expression.kind === "table-lookup") {
 		const active = activeRowScope(ctx);
@@ -3125,7 +3128,7 @@ export function expressionRowScope(
 						right,
 						ctx,
 						expression.source,
-						left.term.caseType,
+						unboundIds?.has(predicate) ? undefined : left.term,
 					);
 			}
 		}
@@ -5392,7 +5395,7 @@ function inferTerm(
 				row.root === "casedb"
 			) {
 				const target =
-					term.caseType === undefined || term.caseType === row.caseType
+					term.caseType !== undefined && term.caseType === row.caseType
 						? caseIndexTarget(
 								row.caseType,
 								term.identifier,

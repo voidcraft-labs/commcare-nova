@@ -448,11 +448,18 @@ function rowValue(
 		}
 		if (!named.attribute && named.name === "index" && tail.length === 1) {
 			const identifier = name(tail[0].node);
+			const saved = binder.hint(whole);
+			const unqualified =
+				saved?.kind === "project" &&
+				saved.value.kind === "case-index" &&
+				saved.value.caseType === undefined;
 			if (identifier !== undefined && !identifier.attribute)
 				return {
 					kind: "case-index",
 					identifier: identifier.name,
-					...(row.caseType === undefined ? {} : { caseType: row.caseType }),
+					...(row.caseType === undefined || unqualified
+						? {}
+						: { caseType: row.caseType }),
 				};
 		}
 		if (tail.length > 0)
@@ -492,6 +499,15 @@ function rowValue(
 				? "case_name"
 				: named.name;
 		let caseType = row.caseType;
+		if (named.attribute && property === "case_id" && row.root === "casedb") {
+			const saved = expressionTerm(binder.hint(whole));
+			if (
+				saved?.kind === "prop" &&
+				saved.property === "case_id" &&
+				saved.caseType === undefined
+			)
+				caseType = undefined;
+		}
 		if (
 			!named.attribute &&
 			row.root === "casedb" &&
@@ -1167,20 +1183,24 @@ function instancePath(
 			id === "casedb" &&
 			context.form !== undefined &&
 			context.ruleSet === "form";
+		const unboundIds = new Set<Expression>();
 		const identityPredicates = caseRowIdentities(
 			predicates,
 			groupedOperands,
+			name,
 		).map(({ test }) => {
 			// Only an unchanged equality can supply the existing row binding.
 			// The second pass always binds the actual operands in that row.
 			const saved = groupedOperands ? binder.hint(test) : undefined;
-			return identityKey(
-				saved?.kind === "eq" ? saved : binder.bind(test, neutral),
-			);
+			if (saved?.kind === "eq") return identityKey(saved);
+			const predicate = identityKey(binder.bind(test, neutral));
+			unboundIds.add(predicate);
+			return predicate;
 		});
 		const inferred = expressionRowScope(
 			{ ...base, where: identityPredicates },
 			context,
+			unboundIds,
 		);
 		const typed: CaseRowScope =
 			inferred?.kind === "case"

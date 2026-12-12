@@ -214,7 +214,10 @@ narrowed while the next shows every row current. A worker-backed answer is
 applied to the instance after that opening pass (`stagedValues`). Wording,
 choices and validation run after the triggerables in every row the cascade
 reaches, as Core evaluates them when it shows a question. Independent required
-and relevance conditions run in bind order. On Web Apps an answer checks its own
+and relevance conditions run in bind order. Equivalent absolute conditions share
+the first evaluation across their targets. Core can load all conditions before
+calculations when it reopens a serialized form. Interleaving those two kinds
+of binding is therefore not stable across native opens. On Web Apps an answer checks its own
 constraint before the cascade. Other questions wait for the response, including
 on repeat insertion and removal. Android waits to
 read cases for a prompt until that control is relevant on the current screen
