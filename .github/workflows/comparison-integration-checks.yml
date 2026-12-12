@@ -25,18 +25,19 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Read form writes, list conditions and lowered operands
-        run: |
-          npm test -- --maxWorkers=3 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/reader/expressions/__tests__/{comparedPeers,recordSlotReadBack,readExpression.record,folds.withdrawal,temporalLiteralsWork,printCollisions,csqlRead,splitDatetimeComparison.readBack}.test.ts lib/domain/expression/__tests__/recordCoercions.test.ts lib/commcare/xpath/__tests__/expressionAst{,.roundtrip}.test.ts
-      - name: Compare the earlier single-slot and rescan behavior
+      - uses: ./.github/actions/pull-test-image
+      - name: Verify signed calculations
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/sql/__tests__/{compileExpression,compilePredicate}{.harness.postgres,}.test.ts
+      - name: Observe multiple-answer comparisons before the fix
         if: ${{ !cancelled() }}
         run: |
+          git restore --source=934907aba94380d15b0f886f7c8bc2130e6a614f --worktree -- lib/case-store/sql
           unset FORCE_COLOR
           export NO_COLOR=1
-          test=lib/commcare/reader/expressions/__tests__/comparedPeers.test.ts
-          for old in 1cd08abac459f8050ce51570a8eecb5a578fdd0f de11060bfdf5ab21e837c91b9cb1d5a3d4b62c69; do
-            git restore --source="$old" --worktree -- lib/commcare/reader/expressions/{index,csqlRead,comparedTypes}.ts lib/commcare/reader/caseManagement/catalog.ts
-            if npm test -- --maxWorkers=1 "$test" > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-            grep -E ' FAIL |AssertionError|expected |Tests  |incompatible-values' "$RUNNER_TEMP/old" |cut -c1-230|head -24
-            grep -q ' FAIL .*comparedPeers' "$RUNNER_TEMP/old"
-          done
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'saves signed multi-select comparisons' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -Ei ' FAIL |Error:|Tests  |invalid input|operator does not|jsonb|differ' "$RUNNER_TEMP/old" |cut -c1-240|head -24
+          grep -q ' FAIL .*saves signed multi-select' "$RUNNER_TEMP/old"
+      - if: ${{ !cancelled() }}
+        run: |
+          git restore --worktree -- lib/case-store/sql
+          npm run typecheck

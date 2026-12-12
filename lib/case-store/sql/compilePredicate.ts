@@ -154,14 +154,15 @@ import {
 	canReturnNumericCaseText,
 	caseScalarEquality,
 	compileCaseScalar,
+	compileComparisonValues,
 	compileDeviceTextExpression,
 	compileExpression,
 	compileHeldComparison,
 	compileReadingText,
 	compileScalarTest,
-	compileTemporalValues,
 	deviceNumbersEqual,
 	type ExpressionCompileContext,
+	multiSelectComparisonText,
 	orderedCaseNumber,
 } from "./compileExpression";
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
@@ -812,7 +813,8 @@ function compileEquality(
 				type === "decimal" ||
 				type === "boolean" ||
 				type === "text" ||
-				type === "single_select";
+				type === "single_select" ||
+				type === "multi_select";
 			if (supported(operand(left)) && supported(operand(right))) {
 				return caseScalarEquality(
 					compileCaseScalar(left, context),
@@ -1465,7 +1467,7 @@ function searchKeywordValue(
  * blank orders nothing: a device reads `''` as `NaN`, which no number is
  * above or below, and a blank bound text cast to a typed operand would fail
  * the query. The casedb reading's viewer-midnight promotion applies when a
- * system date meets a datetime (`compileTemporalValues`).
+ * system date meets a datetime (`compileComparisonValues`).
  */
 function compileOrderedComparison(
 	left: DomainExpression,
@@ -1783,7 +1785,7 @@ function compileOrderedComparison(
 			return eb(operand(left), operator, operand(right));
 		}
 	}
-	const [a, b] = compileTemporalValues(
+	const [a, b] = compileComparisonValues(
 		[left, right],
 		expressionContextFor(ctx),
 	);
@@ -3175,7 +3177,10 @@ function compileAbsenceCheck(
 	// '' asks PostgreSQL to cast the empty string to that type and throws.
 	// Casting both uses also gives otherwise-untyped runtime bindings a type
 	// in the IS NULL arm. NULL stays NULL; nonempty values stay nonblank.
-	const operand = compileReadingText(left, expressionContextFor(ctx));
+	const context = expressionContextFor(ctx);
+	const operand =
+		multiSelectComparisonText(left, context) ??
+		compileReadingText(left, context);
 	return blankText(eb.cast(operand, "text"));
 }
 
