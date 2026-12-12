@@ -665,9 +665,11 @@ function calculatedAssignmentType(
 	return value;
 }
 
+type StorageOutput = Pick<HiddenWriterOutput, "type" | "blank" | "isoDateText">;
+
 /** A writer contributes its agreed storage type, or all its concrete types
  * when there is no agreement. Unknown and empty results contribute none. */
-function storageOpinion(outputs: readonly HiddenWriterOutput[]) {
+function storageOpinion(outputs: readonly StorageOutput[]) {
 	const types = new Set<CasePropertyDataType>();
 	for (const { type } of outputs) if (type !== undefined) types.add(type);
 	const opinion = agreedStorageType(types);
@@ -676,16 +678,6 @@ function storageOpinion(outputs: readonly HiddenWriterOutput[]) {
 		types: opinion === undefined ? [...types] : [opinion],
 		outputsDisagree: types.size > 0 && opinion === undefined,
 	};
-}
-
-/** Every result an assignment can end with is an ISO date text, as the
- * checker's assignment rule reads each branch (`typeChecker.ts::assignmentErrors`). */
-function writesIsoDateText(expression: Expression): boolean {
-	let every = true;
-	visitAssignmentOutputs(expression, [], (output) => {
-		if (!isIsoDateText(output)) every = false;
-	});
-	return every;
 }
 
 /** Whether an expression is the blank text literal `''`, with no declared
@@ -1689,28 +1681,75 @@ class Inference {
 			formFieldHeld: this.operationHeld,
 			operationIds: write.operationIds,
 		});
-		const outcome = inferRecordQuery(
+		const copiedInto = numericCopyDestination(
 			write.value,
 			context,
-			"value",
-			numericCopyDestination(write.value, context, destination),
+			destination,
 		);
+		const inferValue = (value: Expression) =>
+			inferRecordQuery(value, context, "value", copiedInto);
+		const outcome = inferValue(write.value);
 		if (outcome.errors.length > 0) return undefined;
-		let resolved = concreteType(outcome.type);
-		// A later write receives the original results, including ISO days and
-		// whole numbers the first property widened to decimals for readers.
-		const field =
-			write.value.kind === "term" &&
-			write.value.term.kind === "field" &&
-			write.value.term.role === undefined
-				? this.doc.fields[write.value.term.uuid]
-				: undefined;
-		const results = field && submitted.get(field.uuid);
-		if (field && results?.length) {
+		// Only an answer saved directly by a Basic follow-up can give its
+		// day this way. A calculation returning the answer is a separate write.
+		const direct =
+			destination === "date" ? writerOfValue(this.doc, write.value) : undefined;
+		const writer = direct && writers.get(direct.uuid);
+		if (
+			direct &&
+			writer &&
+			submitted.get(direct.uuid)?.length &&
+			directHiddenDayWriter(
+				this.doc,
+				{
+					...write,
+					field: direct.uuid,
+					holdsCalendarValues: holdsCalendarValues(writer),
+				},
+				write.operation,
+			)
+		)
+			return destination;
+
+		// As in assignmentErrors, only returned answers supply their original
+		// results. A mixed Hidden Value can have no read type, leaving the
+		// whole expression typed by its fallback alone.
+		const outputs: StorageOutput[] = [];
+		const fitted =
+			destination !== undefined && FITTED_PROPERTY_TYPES.has(destination);
+		let usesSubmitted = false;
+		let everyIsoDateText = true;
+		visitAssignmentOutputs(write.value, [], (output) => {
+			const isoDateText = isIsoDateText(output);
+			if (!isoDateText) everyIsoDateText = false;
+			const type = concreteType(inferValue(output).type);
+			const results =
+				output.kind === "term" &&
+				output.term.kind === "field" &&
+				output.term.role === undefined
+					? submitted.get(output.term.uuid)
+					: undefined;
 			if (
-				destination !== undefined &&
-				FITTED_PROPERTY_TYPES.has(destination) &&
-				results.every(
+				results?.length &&
+				(type === undefined ||
+					destination === undefined ||
+					fitted ||
+					submitsBoolean(results)) &&
+				// A copied case value already has its numeric destination's
+				// type in the record walk. Keep checking the other branches.
+				!(copiedInto && copiedNumericOutput(output, context, copiedInto))
+			) {
+				usesSubmitted = true;
+				for (const result of results) outputs.push(result);
+				return;
+			}
+			outputs.push({ type, blank: false, isoDateText });
+		});
+		let resolved = concreteType(outcome.type);
+		if (usesSubmitted) {
+			if (
+				fitted &&
+				outputs.every(
 					({ type, blank, isoDateText }) =>
 						blank ||
 						(type !== undefined &&
@@ -1718,38 +1757,9 @@ class Inference {
 				)
 			)
 				return destination;
-			const writer = writers.get(field.uuid);
-			if (
-				destination === "date" &&
-				writer &&
-				directHiddenDayWriter(
-					this.doc,
-					{
-						...write,
-						field: field.uuid,
-						holdsCalendarValues: holdsCalendarValues(writer),
-					},
-					write.operation,
-				)
-			)
-				return destination;
-			// Even when the form can't name a single read type, the results
-			// still take part in agreement with the property's other writers.
-			if (
-				(destination === "int" || destination === "decimal") &&
-				copiedNumericOutput(write.value, context, destination)
-			)
-				return destination;
-			if (
-				resolved === undefined ||
-				destination === undefined ||
-				FITTED_PROPERTY_TYPES.has(destination) ||
-				submitsBoolean(results)
-			) {
-				const { opinion, types } = storageOpinion(results);
-				if (types.length)
-					resolved = opinion ?? (joinsAsText(types) ? "text" : undefined);
-			}
+			const { opinion, types } = storageOpinion(outputs);
+			if (types.length)
+				resolved = opinion ?? (joinsAsText(types) ? "text" : undefined);
 		}
 		if (resolved === undefined) return undefined;
 		// An operation supplies a value to the destination's storage; it does
@@ -1758,11 +1768,7 @@ class Inference {
 		// ISO date text a date one. A block that may save text beside a
 		// declared number keeps the text without retyping that property.
 		return destination !== undefined &&
-			(isWriteAssignable(
-				resolved,
-				destination,
-				writesIsoDateText(write.value),
-			) ||
+			(isWriteAssignable(resolved, destination, everyIsoDateText) ||
 				(write.textBesideNumber && resolved === "text"))
 			? destination
 			: resolved;

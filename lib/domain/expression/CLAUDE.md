@@ -188,9 +188,13 @@ and starting answers through the receiving answer's cast. Each different
 result travels over a copy once, even when several branches use it or
 the calculations form a cycle. A field with no source stays blank. A
 nonblank result of unknown type cannot certify text as an ISO day.
-Writer agreement uses those same results. A date question and a yes
-or no answer, for example, share a text property where its declaration
-leaves the type open. A declared date still requires a day.
+Writer agreement uses those same results wherever a case write returns
+the answer, including a branch of `if`, `cond`, `coalesce` or `switch`.
+The tests that choose a branch supply no stored values. If one branch
+returns a Hidden Value that can give a number or text, a numeric fallback
+alone cannot make the property a number. A date question and a yes or
+no answer also share a text property where its declaration leaves the
+type open. A declared date still requires a day.
 Text and a single choice check the whole answer. A later whole number
 assignment can accept integers even when the first destination stores
 decimals. A Basic follow-up can save the day of one typed clock to
