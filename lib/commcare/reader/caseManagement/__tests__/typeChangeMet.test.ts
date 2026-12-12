@@ -224,14 +224,14 @@ function met(doc: BlueprintDoc) {
 	).typeChangesMet;
 }
 
-async function readBack(doc: BlueprintDoc) {
+async function readBack(doc: BlueprintDoc, previous = doc) {
 	return readHqApp(
 		await inputFor(exportedBody(doc), {
 			resolver: matchingResolver(
-				doc.appId,
-				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+				previous.appId,
+				externalIdentityMap(previous, DERIVED_WIRE_IDENTITY),
 			),
-			held: heldAppOf(doc),
+			held: heldAppOf(previous),
 		}),
 		{ claims: "full" },
 	);
@@ -265,6 +265,140 @@ function plainCatalog(catalog: BlueprintDoc["caseTypes"] | null | undefined) {
 		})),
 	}));
 }
+
+describe("a conditional Save to Case write beside a Basic answer", () => {
+	const basic = testUuid("enter-result");
+	const flag = testUuid("result-flag");
+	const conditionalWrite = {
+		property: "result",
+		value: ifExpr(
+			eq(formField(flag), literal("yes")),
+			term(literal(7)),
+			term(literal("blue")),
+		),
+	};
+	const answerWrite = { property: "result", value: term(formField(COUNT)) };
+	const forms = {
+		conditional: {
+			uuid: FORM,
+			name: "Calculate result",
+			type: "followup" as const,
+			fields: [f({ kind: "text", id: "flag", uuid: flag })],
+		},
+		basic: {
+			uuid: basic,
+			name: "Enter result",
+			type: "followup" as const,
+			fields: [f({ kind: "text", id: "count", uuid: COUNT })],
+		},
+	};
+
+	function households(
+		order: readonly (keyof typeof forms)[],
+		declared: "text" | "int" = "text",
+	) {
+		return buildDoc(
+			{
+				appId: "app-1",
+				caseTypes: [
+					{
+						name: "household",
+						properties: [
+							{ name: "result", label: "Result", data_type: declared },
+						],
+					},
+				],
+				modules: [
+					{
+						uuid: MODULE,
+						name: "Households",
+						caseType: "household",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: order.map((writer) => forms[writer]),
+					},
+				],
+			},
+			(doc) => {
+				if (doc.forms[FORM])
+					doc.forms[FORM].caseOperations = [
+						later({ caseType: "household", writes: [conditionalWrite] }),
+					];
+				if (doc.forms[basic])
+					doc.forms[basic].caseOperations = [
+						{ ...own, id: "household", writes: [answerWrite] },
+					];
+			},
+		);
+	}
+
+	it.each([
+		[["conditional"], "text", "text"],
+		[["basic"], "int", "int"],
+		[["conditional", "basic"], "int", "text"],
+		[["basic", "conditional"], "int", "text"],
+		[["basic"], "date", "date"],
+		[["conditional", "basic"], "date", "text"],
+		[["basic", "conditional"], "date", "text"],
+	] as const)(
+		"reads %j with a %s answer and keeps the result as %s on republish",
+		async (order, kind, expected) => {
+			const previous = households(order);
+			expect(runValidation(previous, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			// HQ changed only the Basic question. A number or date alone can
+			// replace the old text type, but the other form can still save blue.
+			const changed = produce(previous, (draft) => {
+				if (draft.fields[COUNT]) draft.fields[COUNT].kind = kind;
+			});
+			async function check(source: BlueprintDoc, held: BlueprintDoc) {
+				const result = await readBack(source, held);
+				if (result.kind !== "read")
+					throw new Error(JSON.stringify(result.findings));
+				expect(result.defects).toEqual([]);
+				const doc = result.draft.doc;
+				expect(doc.formOrder[MODULE]).toEqual(previous.formOrder[MODULE]);
+				expect(
+					effectiveCaseTypes(doc)
+						.find(({ name }) => name === "household")
+						?.properties.find(({ name }) => name === "result")?.data_type,
+				).toBe(expected);
+				if (previous.forms[FORM])
+					expect(
+						doc.forms[FORM].caseOperations?.find((op) => op.uuid === LATER),
+					).toMatchObject({
+						action: "update",
+						target: { kind: "session" },
+						placement: { kind: "save-to-case" },
+						writes: [conditionalWrite],
+					});
+				if (previous.forms[basic]) {
+					expect(doc.fields[COUNT]).toMatchObject({ id: "count", kind });
+					expect(doc.forms[basic].caseOperations).toMatchObject([
+						{
+							action: "own",
+							placement: { kind: "basic", slot: "own" },
+							writes: [answerWrite],
+						},
+					]);
+				}
+				return doc;
+			}
+			const read = await check(changed, previous);
+			await check(read, read);
+		},
+	);
+
+	it("refuses the text branch on an explicitly declared whole number", () => {
+		const doc = households(["conditional"], "int");
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				details: expect.objectContaining({ operationUuid: LATER }),
+			}),
+		);
+	});
+});
 
 describe("a Save to Case calculation that copies a Hidden Value", () => {
 	const entry = testUuid("score-entry");

@@ -1052,6 +1052,27 @@ export function wholeExpressionPosition(
 			: "value";
 }
 
+/** Text storage can hold different kinds of submitted value. Only a
+ * disagreement between returned branches is settled by that storage.
+ * A test or an operand inside a branch still needs its own valid type. */
+export function textAssignmentErrors(
+	expression: Expression,
+	errors: readonly CheckError[],
+): readonly CheckError[] {
+	if (!errors.some(({ code }) => code === "branch-values")) return errors;
+	const outputs: CheckPath[] = [];
+	visitAssignmentOutputs(expression, [], (_, path) => outputs.push(path));
+	return errors.filter(
+		(error) =>
+			error.code !== "branch-values" ||
+			!outputs.some(
+				(path) =>
+					error.path.length <= path.length &&
+					error.path.every((step, index) => path[index] === step),
+			),
+	);
+}
+
 export function checkExpression(
 	expression: Expression,
 	ctx: ExpressionContext,
@@ -1075,21 +1096,12 @@ export function checkExpression(
 		true,
 		numericDestination || undefined,
 	);
-	const branchErrors = outcome.errors.filter(
-		({ code }) => code === "branch-values",
-	);
-	const lexicalOutputs: CheckPath[] = [];
-	if (
-		branchErrors.length > 0 &&
+	const textAssignment =
 		ctx.slot.slot === "case_operation_write_value" &&
 		expectation.kind === "assignment" &&
 		(expectation.submittedText ||
 			(expectation.destinations.length > 0 &&
-				expectation.destinations.every((type) => type === "text")))
-	)
-		visitAssignmentOutputs(expression, [], (_, path) =>
-			lexicalOutputs.push(path),
-		);
+				expectation.destinations.every((type) => type === "text")));
 	const needsCompanion =
 		ctx.profile.caseListLookupCounts &&
 		ctx.platforms.includes("web-apps") &&
@@ -1098,15 +1110,9 @@ export function checkExpression(
 		? expressionPlatformRefusal("case-list-lookup-count", ctx.platforms)
 		: undefined;
 	const errors = [
-		...outcome.errors.filter(
-			(error) =>
-				error.code !== "branch-values" ||
-				!lexicalOutputs.some(
-					(path) =>
-						error.path.length <= path.length &&
-						error.path.every((step, index) => path[index] === step),
-				),
-		),
+		...(textAssignment
+			? textAssignmentErrors(expression, outcome.errors)
+			: outcome.errors),
 		...(companionRefusal === undefined ? [] : [companionRefusal]),
 		...searchRuntimeFindings(expression, ctx),
 		...csqlFindings(expression, ctx),

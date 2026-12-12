@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 12
+          fetch-depth: 20
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -25,19 +25,18 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Reconcile changed writers and check exact submitted text
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement lib/commcare/reader/expressions
-      - name: Reproduce the earlier mismatches
+      - name: Focused reader and writer checks
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{typeChangeMet,datetimeSavedStraight,catalog,sharedWriters,saveToCase.keys}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/commcare/validator/__tests__/{caseOperations,hiddenValueWriterAgreement}.test.ts lib/commcare/reader/__tests__/{defects,claimsBindManifest}.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Check the two previous writer limitations
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=46ba9d2db4be183a2106f89a1f0e543312538f28 --worktree -- lib/commcare/reader/caseManagement/catalog.ts lib/commcare/reader/expressions/index.ts lib/commcare/reader/expressions/folds.ts lib/commcare/reader/expressions/readExpression.ts
+          git restore --source=f4b4d959de8971c1e6f14cb7c3fbf4355f4aec58 --worktree -- lib/domain/expression/inference.ts lib/domain/expression/typeChecker.ts lib/commcare/validator/rules/fieldKindMatchesPropertyType.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts -t 'reads HQ changes to score alone|keeps the exact text' > "$RUNNER_TEMP/old" 2>&1; then cat "$RUNNER_TEMP/old"; exit 1; fi
-          grep -Ei ' FAIL |Error:|Tests  |type-mismatch|last_modified|mixed|differ' "$RUNNER_TEMP/old" |cut -c1-542|tail -33
-          grep -q ' FAIL .*reads HQ changes to score alone' "$RUNNER_TEMP/old"
-          grep -q ' FAIL .*keeps the exact text' "$RUNNER_TEMP/old"
-      - if: ${{ !cancelled() }}
-        run: |
-          git restore --worktree -- lib/commcare/reader/caseManagement/catalog.ts lib/commcare/reader/expressions/index.ts lib/commcare/reader/expressions/folds.ts lib/commcare/reader/expressions/readExpression.ts
-          npm run typecheck
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{typeChangeMet,datetimeSavedStraight}.test.ts -t 'a conditional Save to Case write beside a Basic answer|keeps an ordinary text answer beside a calendar day' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |MISMATCH' "$RUNNER_TEMP/controls" | cut -c1-290 | sed -n '1,40p'
+          grep -Eq ' FAIL .*typeChangeMet.test.ts' "$RUNNER_TEMP/controls"
+          grep -Eq ' FAIL .*datetimeSavedStraight.test.ts' "$RUNNER_TEMP/controls"
+

@@ -216,16 +216,12 @@ export function fieldKindMatchesPropertyType(
 				)
 			)
 				continue;
-			expectedTypes.add(
-				declaredType !== undefined && declaredTypeHolds(expected, declaredType)
-					? declaredType
-					: expected,
-			);
-			if (
+			const fits =
 				declaredType !== undefined &&
-				!declaredTypeHolds(expected, declaredType) &&
-				!(writer.calendarDay && declaredType === "text")
-			) {
+				(declaredTypeHolds(expected, declaredType) ||
+					(writer.calendarDay && declaredType === "text"));
+			expectedTypes.add(fits ? declaredType : expected);
+			if (declaredType !== undefined && !fits) {
 				errors.push(
 					validationError(
 						"FIELD_KIND_PROPERTY_TYPE_MISMATCH",

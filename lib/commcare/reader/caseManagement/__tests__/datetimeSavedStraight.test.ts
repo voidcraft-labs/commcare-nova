@@ -1107,7 +1107,23 @@ describe("a date-and-time question saved straight to a case", () => {
 						{ property: "seen_on", value: text ? answer : dateCoerce(answer) },
 					]);
 				}
-				body = exportedBody(doc);
+				const declared = mutationCommitVerdict(
+					doc,
+					[
+						{
+							kind: "setCaseProperty",
+							caseType: "patient",
+							property: {
+								name: "seen_on",
+								label: proseText("Seen on"),
+								data_type: "text",
+							},
+						},
+					],
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				);
+				if (!declared.ok) throw new Error(JSON.stringify(declared.findings));
+				body = exportedBody(declared.nextDoc);
 				for (const index of [0, 1])
 					expect(update(body.modules, index).seen_on?.question_path).toBe(
 						"/data/seen",

@@ -112,6 +112,7 @@ import {
 	numericCopyDestination,
 	type ScalarHeld,
 	scalarDataType,
+	textAssignmentErrors,
 	typeOf,
 	visitAssignmentOutputs,
 } from "./typeChecker";
@@ -1689,7 +1690,8 @@ class Inference {
 		const inferValue = (value: Expression) =>
 			inferRecordQuery(value, context, "value", copiedInto);
 		const outcome = inferValue(write.value);
-		if (outcome.errors.length > 0) return undefined;
+		if (textAssignmentErrors(write.value, outcome.errors).length)
+			return undefined;
 		// Only an answer saved directly by a Basic follow-up can give its
 		// day this way. A calculation returning the answer is a separate write.
 		const direct =
@@ -1717,7 +1719,10 @@ class Inference {
 		const outputs: StorageOutput[] = [];
 		const fitted =
 			destination !== undefined && FITTED_PROPERTY_TYPES.has(destination);
-		let usesSubmitted = false;
+		// An incompatible pair of returned branches contributes both
+		// types, even if neither branch reads a Hidden Value. Dropping
+		// the writer would let another form pick just its own type.
+		let usesSubmitted = outcome.errors.length > 0;
 		let everyIsoDateText = true;
 		visitAssignmentOutputs(write.value, [], (output) => {
 			const isoDateText = isIsoDateText(output);
