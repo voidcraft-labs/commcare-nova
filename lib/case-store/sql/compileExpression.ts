@@ -1723,9 +1723,15 @@ function compileSleep(
 					"Core's parser refuses any other count (`XPathSleepFunc`'s arity check), and so does the commit gate.",
 			}),
 		);
-	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
-	const accepted = sql<boolean>`((case when ${caseNodeTestJavaInt32(wait, ctx)} < 0
-		then (${SLEEP_NEGATIVE}::text || left(${row}, 0))::int else 0 end) = 0)`;
+	// A one-row VALUES source can make the row ID a constant. Bind the
+	// chosen text before casting so planning even an untaken negative arm
+	// cannot raise the sentinel. Keep the row dependency for list reads.
+	const accepted = bindOnce(
+		"sleep_check",
+		sql`case when ${caseNodeTestJavaInt32(wait, ctx)} < 0
+			then ${SLEEP_NEGATIVE}::text || left(${drawRow(ctx)}, 0) else '0' end`,
+		(check) => sql<boolean>`${check}::int = 0`,
+	);
 	return sql`(case when ${accepted} then (${compileValue(value, ctx)}) end)`;
 }
 
