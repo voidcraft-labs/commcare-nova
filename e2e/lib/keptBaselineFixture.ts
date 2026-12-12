@@ -28,7 +28,7 @@ export const KEPT_BASELINE_SEED = {
 	},
 	/** The case the near miss finds. */
 	match: "Ada Smith",
-	/** A case nothing typed here matches. */
+	/** The near miss skips this case. Its Search result reads the prompt. */
 	other: "Ben Okafor",
 	/** One letter from "Smith": a fuzzy match at distance 1, and no exact one. */
 	nearMiss: "Smyth",

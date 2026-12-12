@@ -30,6 +30,7 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { projectProseTemplate } from "@/lib/domain/prose";
+import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
 import type { ColumnDisplayContext } from "@/lib/preview/columnDisplay";
 import type { CaseRowWithCalculated } from "@/lib/preview/engine/caseDataBindingTypes";
 import { previewCaseListOrderPlan } from "@/lib/preview/engine/caseListOrder";
@@ -116,6 +117,7 @@ function listOf(
 	});
 	const mod = doc.modules[doc.moduleOrder[0]];
 	return {
+		doc,
 		shown: columns.filter((column) => column.visibleInList !== false),
 		plan: previewCaseListOrderPlan(mod, doc, config),
 	};
@@ -223,16 +225,27 @@ describe("the fields fuzzy search reads", () => {
 describe("an optimized Android Search column with an unloaded answer", () => {
 	const prompt = testUuid("list-filter-prompt");
 	const status = testUuid("list-filter-status");
-	const list = (sorted: boolean) =>
+	const note = testUuid("list-filter-note");
+	const ready = { uuid: testUuid("list-filter-ready"), label: "Ready" };
+	// Search calculations cannot carry an authored sort. A translated
+	// calculation has its own key even when Name orders the list. Deferring
+	// Note selects Android's optimized reader for every column.
+	const list = (translated: boolean) =>
 		listOf(
 			[
 				plainColumn(NAME, "case_name", "Name", {
 					sort: { direction: "asc", priority: 0 },
 				}),
 				{
-					...calculatedColumn(status, "Status", term(literal("Ready"))),
-					...(sorted && { sort: { direction: "asc" as const, priority: 1 } }),
-					loadBehavior: "defer",
+					...calculatedColumn(
+						status,
+						"Status",
+						translated
+							? { kind: "case-text", textUuid: ready.uuid }
+							: term(literal(ready.label)),
+						{ visibleInDetail: false },
+					),
+					...(translated && { texts: [ready] }),
 					searchResultCalculation: {
 						expression: ifExpr(
 							eq(prop("client", "case_name"), literal("Zara")),
@@ -242,8 +255,12 @@ describe("an optimized Android Search column with an unloaded answer", () => {
 					},
 				},
 				plainColumn(VILLAGE, "village", "Village", {
-					sort: { direction: "asc", priority: 2 },
+					sort: { direction: "asc", priority: 1 },
 				}),
+				{
+					...calculatedColumn(note, "Note", term(literal("Open"))),
+					loadBehavior: "defer",
+				},
 			],
 			false,
 			{
@@ -253,7 +270,8 @@ describe("an optimized Android Search column with an unloaded answer", () => {
 				],
 			},
 		);
-	const sorted = list(true);
+	const withKey = list(true);
+	const withoutKey = list(false);
 	const options = {
 		fuzzy: true,
 		rules: ANDROID,
@@ -262,16 +280,34 @@ describe("an optimized Android Search column with an unloaded answer", () => {
 	};
 	const earlier = {
 		...client("a", "Adele"),
-		calculated: { [status]: "Riverside" },
+		calculated: { [status]: "Riverside", [note]: "Open" },
 	};
 	const diagnosticText = {
 		...client("z", "Zara", "Riverside"),
-		calculated: { [status]: "<invalid xpath: Montréal has not been loaded>" },
+		calculated: {
+			[status]: "<invalid xpath: Montréal has not been loaded>",
+			[note]: "Open",
+		},
 	};
 	const failed = { ...diagnosticText, androidSearchCellErrors: [status] };
 	const page = [earlier, failed];
 	const read = (text: string) =>
-		readFilteredPage(sorted.shown, page, text, DISPLAY, sorted.plan, options);
+		readFilteredPage(withKey.shown, page, text, DISPLAY, withKey.plan, options);
+
+	it("admits both lists and gives only the translated Status a sort key", () => {
+		for (const { doc, plan } of [withKey, withoutKey]) {
+			assertAdmittedPreviewDoc(doc);
+			expect(plan.fields[0].key).toMatchObject({ property: "case_name" });
+			expect(plan.fields[1].column.uuid).toBe(status);
+			expect(plan.fields[1].rule).toBeUndefined();
+			expect(plan.fields[2].key).toMatchObject({ property: "village" });
+		}
+		expect(withKey.plan.fields[1].key).toEqual({
+			kind: "calculated",
+			column: status,
+		});
+		expect(withoutKey.plan.fields[1].key).toBeUndefined();
+	});
 
 	it("withholds partial matches and recovers on editing or clearing the same page", () => {
 		// The second row stops before its village, even though that would match.
@@ -296,26 +332,24 @@ describe("an optimized Android Search column with an unloaded answer", () => {
 		expect(read("Zara q").refusal?.reason).toEqual({
 			kind: "search-answers-not-loaded",
 		});
-		expect(filtered(sorted, [failed], "Zora XPATH", options)).toEqual(["z"]);
+		expect(filtered(withKey, [failed], "Zora XPATH", options)).toEqual(["z"]);
 	});
 
 	it("requires a failed sort key and fuzzy search on Android", () => {
 		const exact = { ...options, fuzzy: false };
 		const web = { ...options, rules: WEB_APPS };
-		expect(filtered(list(false), [failed], "riverside", options)).toEqual([
-			"z",
-		]);
-		expect(filtered(sorted, [failed], "riverside", exact)).toEqual(["z"]);
-		expect(filtered(sorted, [failed], "riverside", web)).toEqual(["z"]);
+		expect(filtered(withoutKey, [failed], "riverside", options)).toEqual(["z"]);
+		expect(filtered(withKey, [failed], "riverside", exact)).toEqual(["z"]);
+		expect(filtered(withKey, [failed], "riverside", web)).toEqual(["z"]);
 	});
 
 	it("folds accents in ordinary text even when it looks like the diagnostic", () => {
 		expect(
-			filtered(sorted, [failed], "montreal", { ...options, fuzzy: false }),
+			filtered(withKey, [failed], "montreal", { ...options, fuzzy: false }),
 		).toEqual([]);
 		for (const rules of [ANDROID, WEB_APPS])
 			expect(
-				filtered(sorted, [diagnosticText], "montreal", { ...options, rules }),
+				filtered(withKey, [diagnosticText], "montreal", { ...options, rules }),
 			).toEqual(["z"]);
 	});
 });
