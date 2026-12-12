@@ -1170,7 +1170,14 @@ function instancePath(
 		const identityPredicates = caseRowIdentities(
 			predicates,
 			groupedOperands,
-		).map(({ test }) => identityKey(binder.bind(test, neutral)));
+		).map(({ test }) => {
+			// Only an unchanged equality can supply the existing row binding.
+			// The second pass always binds the actual operands in that row.
+			const saved = groupedOperands ? binder.hint(test) : undefined;
+			return identityKey(
+				saved?.kind === "eq" ? saved : binder.bind(test, neutral),
+			);
+		});
 		const inferred = expressionRowScope(
 			{ ...base, where: identityPredicates },
 			context,

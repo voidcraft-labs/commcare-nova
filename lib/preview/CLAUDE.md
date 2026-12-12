@@ -213,7 +213,10 @@ changes after an unrelated answer, and the response that made rows shows them
 narrowed while the next shows every row current. A worker-backed answer is
 applied to the instance after that opening pass (`stagedValues`). Wording,
 choices and validation run after the triggerables in every row the cascade
-reaches, as Core evaluates them when it shows a question. Android waits to
+reaches, as Core evaluates them when it shows a question. Independent required
+and relevance conditions run in bind order. On Web Apps an answer checks its own
+constraint before the cascade. Other questions wait for the response, including
+on repeat insertion and removal. Android waits to
 read cases for a prompt until that control is relevant on the current screen
 (`FormEntryController`, `FormEntryPrompt`). This includes questions revealed
 by another answer on that screen and the enclosing group and repeat titles
@@ -518,7 +521,9 @@ Web Apps starts with a fresh case tree on each Formplayer request, including
 submission. Android retains the tree while the form stays open. Worker
 protocol 14 returns newly read blanks by restore position and property name.
 The engine supplies them again when a worker revision or a repeat rebuilds
-the world. An Android App Test also carries them across turns of that same
+the world. Even when a warning falls back after an evaluation error, replay
+needs the case reads and random draws consumed before the error.
+An Android App Test also carries them across turns of that same
 entry in its server-owned checkpoint. Signed replay and the non-writing evaluator use the same request
 boundaries. Each case reaches all its predicates before the next case starts.
 Equality and arithmetic read the left scalar before evaluating the right
@@ -526,6 +531,9 @@ side. Ordered comparisons evaluate both sides before reading their scalars.
 This includes the guards in `if` and `cond`. When either function returns a
 case path, the predicates wait until the comparison reads that path. With
 two paths the comparison unpacks the left before expanding the right.
+Function arguments can carry unevaluated paths. A later argument can count
+nodes before the function unpacks its first argument. Each matched case
+supplies its projected value before evaluation advances to the next row.
 Device reads trim element text using Core’s Java boundary-space rule. A numeric Decimal value reads as the text the untyped case update
 saved. Core saves a whole seven as `7` and a fraction as its Java decimal text.
 A retained string such as `007.0` reads verbatim. Index `@case_type` comes from the

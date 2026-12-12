@@ -1,0 +1,215 @@
+import { describe, expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { runValidation } from "@/lib/commcare/validator/runner";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import {
+	parseFormExpressionForSlot,
+	projectFormExpression,
+} from "@/lib/doc/expressionText";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { referencingSlotsOf } from "@/lib/doc/referenceIndex";
+import { casePropertyTargetKey } from "@/lib/domain";
+import { count, eq, literal, prop } from "@/lib/domain/expression/builders";
+import type { Expression } from "@/lib/domain/expression/types";
+import { expressionSlotValue } from "@/lib/domain/referenceSlots";
+import { parseFormExpression } from "../expressionAst";
+
+const CASES = "instance('casedb')/casedb/case";
+const PARENT = `${CASES}[@case_id = #patient/case_id]/index/parent`;
+const HOMES = testUuid("homes");
+
+function calculation(id: string) {
+	return { entity: "field", uuid: testUuid(id), slot: "calculate" } as const;
+}
+
+function cases(...where: Expression[]): Expression {
+	return { kind: "cases", source: "casedb", where };
+}
+
+// Build the saved trees directly. Parsing the fixture would silently replace
+// the patient qualifiers as soon as the parser learned to follow the link.
+const parent: Expression = {
+	kind: "project",
+	of: cases(
+		eq(prop("patient", "case_id"), {
+			kind: "form-case",
+			caseType: "patient",
+			property: "case_id",
+		}),
+	),
+	value: { kind: "case-index", caseType: "patient", identifier: "parent" },
+};
+const rowId: Expression = {
+	kind: "term",
+	term: {
+		kind: "repeat-row",
+		repeat: HOMES,
+		attribute: "id",
+		spelling: "current",
+	},
+};
+
+function villages(
+	key: Expression,
+	type: string,
+	property = "village",
+	value = "north",
+) {
+	return count({
+		kind: "project",
+		of: cases(
+			eq(prop(type, "case_id"), key),
+			eq(prop(type, property), literal(value)),
+		),
+		value: prop(type, property),
+	});
+}
+
+const reads = [
+	{ id: "direct", key: parent, source: PARENT },
+	{ id: "repeated", key: rowId, source: "current()/../@id" },
+];
+
+function villageQuery(source: string) {
+	return `count(${CASES}[@case_id = ${source}][village = 'north']/village)`;
+}
+
+function savedApp() {
+	const village = { name: "village", label: "Village" };
+	const hidden = (id: string, calculate: Expression) =>
+		f({ kind: "hidden", uuid: testUuid(id), id, calculate });
+	const total = count(cases(eq(prop("patient", "case_id"), parent)));
+	return buildDoc({
+		caseTypes: [
+			{ name: "household", properties: [village] },
+			{ name: "patient", parent_type: "household", properties: [village] },
+		],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [
+							hidden("total", total),
+							hidden("direct", villages(parent, "patient")),
+							f({
+								kind: "repeat",
+								id: "homes",
+								uuid: HOMES,
+								repeat_mode: "query_bound",
+								data_source: { ids_query: parent },
+								children: [
+									hidden("repeated", villages(rowId, "patient")),
+									f({ kind: "text", id: "address", label: "Address" }),
+								],
+							}),
+						],
+					},
+				],
+			},
+		],
+	});
+}
+
+describe("saved linked-case identity", () => {
+	it("admits and reopens the patient-qualified ID even in a count with no custom property", () => {
+		const doc = savedApp();
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const slot = calculation("total");
+		const source = `count(${CASES}[@case_id = ${PARENT}])`;
+		const parsed = parseFormExpressionForSlot(doc, slot, source, new Map());
+		expect(parsed.ok && parsed.expression).toEqual(
+			expressionSlotValue(doc, slot),
+		);
+	});
+
+	it("keeps direct and repeated reads attached to the patient through a rename and edit", () => {
+		const doc = savedApp();
+		const patients = casePropertyTargetKey("patient", "village");
+		const households = casePropertyTargetKey("household", "village");
+		const renamed = casePropertyTargetKey("patient", "home_town");
+		const verdict = mutationCommitVerdict(
+			doc,
+			[
+				{
+					kind: "renameCaseProperties",
+					renames: [{ caseType: "patient", from: "village", to: "home_town" }],
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const next = verdict.nextDoc;
+		for (const { id, key, source } of reads) {
+			const slot = calculation(id);
+			const reopened = parseFormExpressionForSlot(
+				doc,
+				slot,
+				villageQuery(source),
+				new Map(),
+			);
+			expect(reopened.ok && reopened.expression).toEqual(
+				villages(key, "patient"),
+			);
+			expect(referencingSlotsOf(doc, patients).get(slot.uuid)).toContain(
+				"calculate",
+			);
+			expect(referencingSlotsOf(doc, households).has(slot.uuid)).toBe(false);
+			expect(referencingSlotsOf(next, renamed).get(slot.uuid)).toContain(
+				"calculate",
+			);
+			const saved = expressionSlotValue(next, slot);
+			if (!saved) throw new Error(`Missing calculation for ${id}`);
+			expect(saved).toEqual(villages(key, "patient", "home_town"));
+			const printed = projectFormExpression(next, slot, saved, new Map());
+			expect(printed.unresolved).toEqual([]);
+			const edited = parseFormExpressionForSlot(
+				next,
+				slot,
+				printed.text.replace("'north'", "'south'"),
+				new Map(),
+			);
+			expect(edited.ok && edited.expression).toEqual(
+				villages(key, "patient", "home_town", "south"),
+			);
+		}
+	});
+
+	it("refuses a projection whose qualifier conflicts with the saved row", () => {
+		const doc = savedApp();
+		const field = doc.fields[testUuid("direct")];
+		if (field.kind !== "hidden") throw new Error("Missing calculation");
+		field.calculate = count({
+			kind: "project",
+			of: cases(eq(prop("patient", "case_id"), parent)),
+			value: prop("household", "village"),
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+			expect.objectContaining({
+				location: expect.objectContaining({ fieldUuid: field.uuid }),
+				details: expect.objectContaining({ checkCode: "property-scope" }),
+			}),
+		);
+	});
+});
+
+it.each(reads)(
+	"binds a new $id query to the household while keeping the index on the patient",
+	({ id, key, source }) => {
+		const doc = savedApp();
+		const slot = calculation(id);
+		const parsed = parseFormExpression(villageQuery(source), {
+			doc,
+			slot,
+			lookup: new Map(),
+		});
+		expect(parsed.ok && parsed.expression).toEqual(villages(key, "household"));
+	},
+);

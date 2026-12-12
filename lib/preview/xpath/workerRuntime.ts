@@ -35,6 +35,7 @@ import {
 	type XPathRuntimeErrorCode,
 	type XPathRuntimeFailureReason,
 	type XPathWorkerDataRefusal,
+	type XPathWorkerEvaluateFailure,
 	type XPathWorkerEvaluateRequest,
 	type XPathWorkerInstanceSnapshot,
 	type XPathWorkerNodeAddress,
@@ -374,7 +375,7 @@ function safeError(
 	code: XPathRuntimeErrorCode,
 	reason?: XPathRuntimeFailureReason,
 	refusal?: XPathWorkerDataRefusal,
-): XPathWorkerResponse {
+): XPathWorkerEvaluateFailure {
 	return {
 		protocolVersion: XPATH_WORKER_PROTOCOL_VERSION,
 		buildId: XPATH_WORKER_BUILD_ID,
@@ -681,6 +682,10 @@ export function createXPathWorkerDispatcher(args: {
 			const controller = new AbortController();
 			const observations: VolatileObservation[] = [];
 			const newCaseBlanks: CaseBlank[] = [];
+			const reads = () => ({
+				...(observations.length > 0 && { observations }),
+				...(newCaseBlanks.length > 0 && { newCaseBlanks }),
+			});
 			active.set(request.requestId, controller);
 			requestById.set(request.requestId, request);
 			void Promise.resolve()
@@ -747,21 +752,30 @@ export function createXPathWorkerDispatcher(args: {
 						...(isWorkerNodesetValues(value)
 							? { nodesetValues: value.values }
 							: {}),
-						...(observations.length > 0 && { observations }),
-						...(newCaseBlanks.length > 0 && { newCaseBlanks }),
+						...reads(),
 					});
 				})
 				.catch((error: unknown) => {
 					if (retired || active.get(request.requestId) !== controller) return;
 					const failure =
 						error instanceof XPathWorkerEvaluationFailure ? error : undefined;
+					const response = controller.signal.aborted
+						? safeError(request, "cancelled")
+						: safeError(
+								request,
+								"evaluation-failed",
+								failure?.reason,
+								failure?.refusal,
+							);
+					// Only custom warning wording can recover from this failure.
+					// FormEngine decides whether that policy applies at the call site.
+					const reason = response.error.reason;
 					args.postMessage(
-						safeError(
-							request,
-							controller.signal.aborted ? "cancelled" : "evaluation-failed",
-							controller.signal.aborted ? undefined : failure?.reason,
-							controller.signal.aborted ? undefined : failure?.refusal,
-						),
+						request.profile === "form" &&
+							reason?.phase === "evaluation" &&
+							reason.kind === "nodeset-cardinality"
+							? { ...response, ...reads() }
+							: response,
 					);
 				})
 				.finally(() => {

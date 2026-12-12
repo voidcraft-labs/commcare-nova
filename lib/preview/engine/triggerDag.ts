@@ -83,7 +83,11 @@ type ExpressionType =
 
 export interface InitializationExpression {
 	readonly path: string;
-	readonly type: "calculate" | "relevant";
+	readonly type: "calculate" | "relevant" | "required";
+}
+
+interface TriggerBinding extends InitializationExpression {
+	readonly dependencies: readonly string[];
 }
 
 interface DagNode {
@@ -126,6 +130,8 @@ export type RepeatCountResolver = (repeatPath: string) => number;
 export interface ExpressionEvaluationPaths {
 	readonly values: readonly string[];
 	readonly required: readonly string[];
+	/** Formplayer reloads triggerables before the request changes the form. */
+	readonly triggerablesOnly?: boolean;
 	/** Paths whose wording, choices and validation run without their
 	 * calculation or condition: Core evaluates those when it shows a question
 	 * (`FormEntryPrompt`, `ItemsetBinding`, `FormDef.evaluateConstraint`),
@@ -256,10 +262,7 @@ export class TriggerDag {
 	 * dominating node's (`updateStopContextualizingAtFromDominator`). Level 0
 	 * is `data`. */
 	private narrowStops = new Map<string, number>();
-	private initializationDependencies = new Map<
-		string,
-		{ type: "calculate" | "relevant"; dependencies: readonly string[] }[]
-	>();
+	private bindings: TriggerBinding[] = [];
 
 	/** Build the DAG from a field tree. `doc` is the surface the
 	 *  tree's fields live on (the engine's input slice / the
@@ -311,32 +314,77 @@ export class TriggerDag {
 		this.addSettleFreeEdges();
 		this.sortedPaths = this.topologicalSort();
 		this.propagateNarrowStops();
-		this.initializationDependencies.clear();
+		this.bindings = this.orderedBindings();
+	}
+
+	/** Core's FormDef.finalizeTriggerables removes a layer of roots at a
+	 * time, in bind order. A required condition follows the values it reads
+	 * but never changes its answer or triggers readers of that answer. */
+	private orderedBindings(): TriggerBinding[] {
+		const ready = new Map<string, number>();
+		const layer = (dependencies: readonly string[]) => {
+			let result = 0;
+			for (const dependency of dependencies) {
+				// A parent condition also changes reads of an ordinary answer
+				// with no triggerable of its own.
+				for (
+					let path = dependency;
+					path;
+					path = path.slice(0, path.lastIndexOf("/"))
+				)
+					result = Math.max(result, ready.get(path) ?? 0);
+			}
+			return result;
+		};
+		for (const path of this.sortedPaths) {
+			let next = layer(this.derivedNodes.get(path) ?? []);
+			for (const { type, dependencies } of this.nodes.get(path)?.expressions ??
+				[])
+				if (type === "calculate" || type === "relevant")
+					next = Math.max(next, layer(dependencies ?? []) + 1);
+			if (next) ready.set(path, next);
+		}
+		const bindings: (TriggerBinding & { layer: number })[] = [];
 		for (const [path, node] of this.nodes) {
-			const expressions = node.expressions.flatMap(({ type, dependencies }) =>
-				type === "calculate" || type === "relevant"
-					? [
-							{
-								type,
-								dependencies: (dependencies ?? []).filter(
-									(dependency) => dependency !== path,
-								),
-							},
-						]
-					: [],
-			);
-			this.initializationDependencies.set(path, expressions);
+			for (const { type, dependencies = [] } of node.expressions) {
+				if (type !== "calculate" && type !== "relevant" && type !== "required")
+					continue;
+				const reads =
+					type === "required"
+						? dependencies
+						: dependencies.filter((dependency) => dependency !== path);
+				bindings.push({ path, type, dependencies: reads, layer: layer(reads) });
+			}
+		}
+		return bindings.sort((a, b) => a.layer - b.layer);
+	}
+
+	/** Keep the same order for a full reload, a narrowed cascade and an edit. */
+	*triggerables(
+		work: ExpressionEvaluationPaths,
+	): Generator<InitializationExpression> {
+		if (!work.values.length && !work.required.length) return;
+		const byPath = (paths: readonly string[]) => {
+			const result = new Map<string, string[]>();
+			for (const path of paths) {
+				const generic = stripIndices(path);
+				const concrete = result.get(generic) ?? [];
+				concrete.push(path);
+				result.set(generic, concrete);
+			}
+			return result;
+		};
+		const values = byPath(work.values);
+		const required = byPath(work.required);
+		for (const { path, type } of this.bindings) {
+			const selected = type === "required" ? required : values;
+			for (const concrete of selected.get(path) ?? [])
+				yield { path: concrete, type };
 		}
 	}
 
-	initializationExpressions(path: string): InitializationExpression[] {
-		return (this.initializationDependencies.get(stripIndices(path)) ?? []).map(
-			({ type }) => ({ path, type }),
-		);
-	}
-
 	/** Initialization actions trigger only the dependent calculations and
-	 * relevance bindings. A label or required rule must not trigger an unrelated
+	 * conditions. A label or required rule must not trigger an unrelated
 	 * calculation attached to the same question. A relevance change also changes
 	 * reads of its descendants, matching the ordinary cascade topology.
 	 *
@@ -360,25 +408,17 @@ export class TriggerDag {
 		}));
 		const result: InitializationExpression[] = [];
 		const seen = new Set<string>();
-		for (const path of this.sortedPaths) {
-			for (const { type, dependencies } of this.initializationDependencies.get(
-				path,
-			) ?? []) {
-				for (const change of changes) {
-					const triggered = change.reached
-						? change.reached.get(path)?.has(type)
-						: dependencies.includes(change.path);
-					if (!triggered) continue;
-					for (const concrete of this.narrowed(
-						path,
-						repeatCount,
-						change.steps,
-					)) {
-						const key = `${concrete}\u0000${type}`;
-						if (seen.has(key)) continue;
-						seen.add(key);
-						result.push({ path: concrete, type });
-					}
+		for (const { path, type, dependencies } of this.bindings) {
+			for (const change of changes) {
+				const triggered = change.reached
+					? change.reached.get(path)?.has(type)
+					: dependencies.includes(change.path);
+				if (!triggered) continue;
+				for (const concrete of this.narrowed(path, repeatCount, change.steps)) {
+					const key = `${concrete}\u0000${type}`;
+					if (seen.has(key)) continue;
+					seen.add(key);
+					result.push({ path: concrete, type });
 				}
 			}
 		}
@@ -397,11 +437,10 @@ export class TriggerDag {
 		const reached = this.initializationReach(root, [root]);
 		const steps = anchorSteps(rowPath);
 		const result: InitializationExpression[] = [];
-		for (const path of this.sortedPaths)
-			for (const { type } of this.initializationDependencies.get(path) ?? [])
-				if (reached.get(path)?.has(type))
-					for (const concrete of this.narrowed(path, repeatCount, steps))
-						result.push({ path: concrete, type });
+		for (const { path, type } of this.bindings)
+			if (reached.get(path)?.has(type))
+				for (const concrete of this.narrowed(path, repeatCount, steps))
+					result.push({ path: concrete, type });
 		return result;
 	}
 
@@ -413,7 +452,7 @@ export class TriggerDag {
 	private initializationReach(
 		changedPath: string,
 		roots: readonly string[] = [],
-	): Map<string, Set<"calculate" | "relevant">> {
+	): Map<string, Set<InitializationExpression["type"]>> {
 		const changed = new Set([changedPath]);
 		const rooted = (path: string) =>
 			roots.some((root) => path === root || path.startsWith(`${root}/`));
@@ -425,7 +464,7 @@ export class TriggerDag {
 				if (descendant.startsWith(`${path}/`)) changed.add(descendant);
 			for (const attribute of this.rowAttributes(path)) changed.add(attribute);
 		};
-		const reached = new Map<string, Set<"calculate" | "relevant">>();
+		const reached = new Map<string, Set<InitializationExpression["type"]>>();
 		for (let progress = true; progress; ) {
 			progress = false;
 			for (const path of this.sortedPaths) {
@@ -437,23 +476,21 @@ export class TriggerDag {
 					if (this.queryRepeatPaths.has(path)) descendantsChanged(path);
 					progress = true;
 				}
-				for (const {
-					type,
-					dependencies,
-				} of this.initializationDependencies.get(path) ?? []) {
-					if (reached.get(path)?.has(type)) continue;
-					if (
-						!rooted(path) &&
-						!dependencies.some((dependency) => changed.has(dependency))
-					)
-						continue;
-					const types = reached.get(path) ?? new Set();
-					types.add(type);
-					reached.set(path, types);
-					changed.add(path);
-					if (type === "relevant") descendantsChanged(path);
-					progress = true;
-				}
+			}
+			for (const { path, type, dependencies } of this.bindings) {
+				if (reached.get(path)?.has(type)) continue;
+				if (
+					!rooted(path) &&
+					!dependencies.some((dependency) => changed.has(dependency))
+				)
+					continue;
+				const types = reached.get(path) ?? new Set();
+				types.add(type);
+				reached.set(path, types);
+				if (type === "required") continue;
+				changed.add(path);
+				if (type === "relevant") descendantsChanged(path);
+				progress = true;
 			}
 		}
 		return reached;
@@ -498,7 +535,7 @@ export class TriggerDag {
 					}
 			// Required changes metadata, not an answer or its relevance. Core's
 			// Condition.canCascade excludes ACTION_REQUIRE, so these dependents
-			// refresh after the value cascade without becoming new seeds.
+			// join the ordered pass without becoming new seeds.
 			const changed = new Set([generic, ...visited]);
 			const required = new Set<string>();
 			for (const [path, node] of this.nodes)
@@ -559,24 +596,18 @@ export class TriggerDag {
 			: [];
 	}
 
-	/** What a screen shows of every node, with no calculation or condition run:
-	 * each required condition, and each node's wording, choices and
-	 * validation. The pass after an initialization program, which has already
-	 * run every calculation and condition as Core runs them. */
+	/** Wording, choices and validation after the calculations and conditions
+	 * have run. Displaying the tree never runs a triggerable again. */
 	getPresentationWork(
 		repeatCount: RepeatCountResolver,
 	): ExpressionEvaluationPaths {
-		const required: string[] = [];
 		const presentation: string[] = [];
 		for (const generic of this.sortedPaths) {
 			const expressions = this.nodes.get(generic)?.expressions ?? [];
-			const concretes = this.materialize(generic, repeatCount);
-			if (expressions.some(({ type }) => type === "required"))
-				required.push(...concretes);
 			if (expressions.some(({ type }) => ON_DEMAND.has(type)))
-				presentation.push(...concretes);
+				presentation.push(...this.materialize(generic, repeatCount));
 		}
-		return { values: [], required, presentation };
+		return { values: [], required: [], presentation };
 	}
 
 	/** Reading these controls can materialize a missing property in the
@@ -809,7 +840,7 @@ export class TriggerDag {
 		}
 		// Required changes metadata, not an answer or its relevance. Core's
 		// Condition.canCascade excludes ACTION_REQUIRE, so these dependents
-		// refresh after the value cascade without becoming new BFS seeds.
+		// join the ordered pass without becoming new BFS seeds.
 		const changed = new Set([...changedPaths.map(stripIndices), ...visited]);
 		const required = new Set<string>();
 		for (const [path, node] of this.nodes) {
@@ -838,9 +869,8 @@ export class TriggerDag {
 
 	/** Every node's work, as Formplayer does it on each request: it rebuilds
 	 *  the form session and Core's `FormDef.initialize(false, …)` runs
-	 *  `initAllTriggerables`. The engine finishes calculations, relevance
-	 *  and required conditions before reading wording, choices and constraints
-	 *  for these paths. Defaults and start-of-form setvalues never run here. */
+	 *  `initAllTriggerables`. Leave wording, choices and constraints for the
+	 *  action itself. Defaults and start-of-form setvalues never run here. */
 	getAllWork(repeatCount: RepeatCountResolver): ExpressionEvaluationPaths {
 		const values: string[] = [];
 		const required: string[] = [];
@@ -854,7 +884,7 @@ export class TriggerDag {
 			)
 				required.push(...concretes);
 		}
-		return { values, required };
+		return { values, required, triggerablesOnly: true };
 	}
 
 	/** Expand a path (concrete or generic) to every live concrete instance
@@ -1064,8 +1094,8 @@ export class TriggerDag {
 			}
 		}
 		add("relevant", "relevant", "trigger");
-		add("calculate", "calculate", "trigger");
 		add("required", "required", "metadata");
+		add("calculate", "calculate", "trigger");
 		add("validate", "validation", "settle-free");
 		const templates = (
 			[...FIELD_PROSE_SLOTS, "addFirstLabel", "addLabel"] as const

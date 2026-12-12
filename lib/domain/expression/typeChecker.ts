@@ -220,6 +220,9 @@ export interface NodeType {
 	readonly data: ExpressionType;
 	readonly held: Held;
 	readonly caseIdOf?: string;
+	/** The case that owns a projected link, when its row establishes that
+	 * identity. A stored ID comparison may still be bound to this owner. */
+	readonly indexOwner?: string;
 	/** A date and time that may hold only its day: some value it can be is a
 	 * Hidden Value whose clock is gone (`inference.ts`). */
 	readonly clockLost?: true;
@@ -869,6 +872,9 @@ function settle(
 		data,
 		held: result.held,
 		...(result.caseIdOf === undefined ? {} : { caseIdOf: result.caseIdOf }),
+		...(result.indexOwner === undefined
+			? {}
+			: { indexOwner: result.indexOwner }),
 		...(clockLost ? { clockLost: true as const } : {}),
 		...(several === undefined ? {} : { several }),
 		...(result.dayText === undefined ? {} : { dayText: result.dayText }),
@@ -2957,14 +2963,33 @@ export function caseQueryKeyType(
 	key: Expression,
 	ctx: TypingContext,
 	source: "casedb" | "search-results",
+	boundIdType?: string,
 ): string | undefined {
-	if (discoveringCaseId in ctx) return infer(key, ctx).type?.caseIdOf;
+	const id = caseQueryKey(key, ctx, source);
+	// A saved form can bind @case_id and the rest of this row to the
+	// index owner. Keep that identity only for this very link. Fresh
+	// bindings have no qualifier and follow the link to its destination.
+	if (
+		source === "casedb" &&
+		boundIdType !== undefined &&
+		boundIdType === id?.indexOwner
+	)
+		return boundIdType;
+	return id?.caseIdOf;
+}
+
+function caseQueryKey(
+	key: Expression,
+	ctx: TypingContext,
+	source: "casedb" | "search-results",
+): NodeType | undefined {
+	if (discoveringCaseId in ctx) return infer(key, ctx).type;
 	const scope =
 		ctx.ruleSet === "form" && source === "casedb"
 			? rebind(ctx, { kind: "case", root: "casedb" })
 			: ctx;
 	const probe = { ...scope, [discoveringCaseId]: true };
-	return infer(key, probe).type?.caseIdOf;
+	return infer(key, probe).type;
 }
 
 /** An index projection supplies the same ID to a repeat as it does
@@ -2972,18 +2997,28 @@ export function caseQueryKeyType(
 function repeatRowIdType(
 	query: Expression | undefined,
 	ctx: ExpressionContext,
-): string | undefined {
-	if (!query) return undefined;
+): NodeType {
+	if (!query) return nodes("text", "string");
 	if (
 		ctx.ruleSet === "form" &&
 		query.kind === "project" &&
 		query.value.kind === "case-index" &&
 		query.of.kind === "cases" &&
 		query.of.source === "casedb"
-	)
-		return caseQueryKeyType(query, ctx, "casedb");
+	) {
+		const key = caseQueryKey(query, ctx, "casedb");
+		const id = nodes("text", "string", "one", key?.caseIdOf);
+		return key?.indexOwner === undefined
+			? id
+			: { ...id, indexOwner: key.indexOwner };
+	}
 	const row = expressionRowScope(query, ctx);
-	return row?.kind === "case" ? row.caseType : undefined;
+	return nodes(
+		"text",
+		"string",
+		"one",
+		row?.kind === "case" ? row.caseType : undefined,
+	);
 }
 
 /** A query's row type comes from its type predicate or an identity-bearing id
@@ -3086,7 +3121,12 @@ export function expressionRowScope(
 					left.term.kind === "prop" &&
 					left.term.property === "case_id"
 				)
-					caseType ??= caseQueryKeyType(right, ctx, expression.source);
+					caseType ??= caseQueryKeyType(
+						right,
+						ctx,
+						expression.source,
+						left.term.caseType,
+					);
 			}
 		}
 	if ("kind" in ctx)
@@ -4147,6 +4187,11 @@ function inferNode(
 					: "many",
 				value.caseIdOf,
 			);
+			if (
+				expression.value.kind === "case-index" &&
+				value.indexOwner !== undefined
+			)
+				return { ...projected, indexOwner: value.indexOwner };
 			return value.dayText === undefined
 				? projected
 				: { ...projected, dayText: value.dayText };
@@ -5081,10 +5126,7 @@ function inferTerm(
 					uuid: term.repeat,
 					slot: "ids_query",
 				});
-				return severalNodes(
-					nodes("text", "string", "one", repeatRowIdType(query, ctx)),
-					several,
-				);
+				return severalNodes(repeatRowIdType(query, ctx), several);
 			}
 			if (term.node.kind === "form-case-effect") {
 				const facet = term.node.facet.role;
@@ -5357,7 +5399,10 @@ function inferTerm(
 								ctx.facts.caseTypes,
 							)
 						: undefined;
-				return nodes("text", "string", "one", target);
+				const id = nodes("text", "string", "one", target);
+				return row.caseType !== undefined && term.caseType === row.caseType
+					? { ...id, indexOwner: row.caseType }
+					: id;
 			}
 			return nodes("text", "string", "one", term.caseType);
 		}

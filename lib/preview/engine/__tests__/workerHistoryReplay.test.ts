@@ -6,7 +6,11 @@
  * submitted as recorded or with actions added. */
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type FieldSpec } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+} from "@/lib/__tests__/docHelpers";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import {
 	exportedBody,
@@ -379,6 +383,9 @@ function flagVisit(fields: FieldSpec[]) {
 			{
 				name: "Visits",
 				caseType: "patient",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
 				forms: [
 					{
 						uuid: form,
@@ -438,6 +445,115 @@ const noteFields: FieldSpec[] = [
 		calculate: `if(/data/note = 'Visited', ${flags}, 0)`,
 	},
 ];
+
+const twoPatients: FormOpeningProjection = {
+	...selectedOpening,
+	cases: {
+		...selectedOpening.cases,
+		rows: [
+			...selectedOpening.cases.rows,
+			{
+				...selectedOpening.cases.rows[0],
+				case_id: "patient-2",
+				case_name: "Bea",
+			},
+		],
+	},
+};
+
+function ambiguousWarningVisit() {
+	const patients = "instance('casedb')/casedb/case[@case_type='patient']";
+	return flagVisit([
+		{
+			kind: "text",
+			id: "note",
+			validate: ". = 'Visited'",
+			validate_msg: {
+				parts: [
+					{
+						kind: "value",
+						expression: `if(random() >= 0, string(${patients}[flag != 'yes']/@case_id), '')`,
+					},
+				],
+			},
+		},
+		{
+			...scoreField,
+			calculate: `if(/data/note = 'Visited', count(${patients}/flag), 0)`,
+		},
+	]);
+}
+
+it("replays the device reads of an ambiguous warning after the worker corrects the answer", async () => {
+	const visit = ambiguousWarningVisit();
+	expect(runValidation(visit, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const device = androidDevice();
+	const mutation = await recordEntry(
+		device,
+		async (controller) => {
+			expect(await controller.setValueAtAsync("/data/note", "No")).toBe(true);
+			expect((await controller.validateAllAsync()).kind).toBe("invalid");
+			expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
+				true,
+			);
+		},
+		visit,
+		form,
+		undefined,
+		undefined,
+		twoPatients,
+	);
+	expect(
+		mutation.operationAnswers?.root.find(({ fieldUuid }) => fieldUuid === score)
+			?.value,
+	).toBe("2");
+	const replay = (submission: SubmissionMutation) =>
+		buildCaseOperationProgramWithRuntime({
+			blueprint: visit,
+			opening: twoPatients,
+			mutation: submission,
+			projection: validateCaptureSubmissionProjection(submission),
+			identity,
+			device,
+		});
+	expect((await replay(mutation)).program).toBeDefined();
+	const extraDraw = withHistory(mutation, (history) => ({
+		...history,
+		reads: history.reads.map((read) =>
+			read.path === "/data/note"
+				? { ...read, values: [...read.values, ...read.values] }
+				: read,
+		),
+	}));
+	await expect(replay(extraDraw)).rejects.toThrow(CALCULATED);
+});
+
+it("keeps both blank properties after an ambiguous warning across Android App Test turns", async () => {
+	const visit = ambiguousWarningVisit();
+	const context = {
+		identity,
+		device: androidDevice(),
+		cases: restoreOpeningCases(twoPatients.cases),
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		captureEntry: true,
+	};
+	const input = (value: string) => ({
+		formUuid: form,
+		caseIds: ["patient-1"],
+		answers: [{ path: "note", value }],
+	});
+	const invalid = await evaluateForm(visit, input("No"), context);
+	expect(invalid.valid).toBe(false);
+	if (!invalid.entry) throw new Error("Missing App Test entry.");
+	const corrected = await evaluateForm(visit, input("Visited"), {
+		...context,
+		entry: JSON.parse(JSON.stringify(invalid.entry)),
+	});
+	expect(corrected.valid).toBe(true);
+	expect(corrected.fields.find(({ path }) => path === "score")?.value).toBe(
+		"2",
+	);
+});
 
 it("keeps Android's blank child across serialized App Test turns of the same entry", async () => {
 	const visit = flagVisit(noteFields);
@@ -527,8 +643,134 @@ const flagChoice: FieldSpec = {
 	},
 };
 
+function flagEngine(visit: BlueprintDoc, device: PreviewDevice) {
+	const input = buildEngineInput(visit, form, null);
+	if (!input) throw new Error("The visit is missing.");
+	return new FormEngine(
+		input,
+		"patient",
+		undefined,
+		identity,
+		null,
+		restoreOpeningCases(selectedOpening.cases),
+		{ device, sessionData: selectedOpening.sessionData },
+	);
+}
+
+it("draws the Web Apps question tree after adding, answering and removing a row", async () => {
+	const visits = testUuid("web-flag-visits");
+	const remaining = testUuid("web-flag-remaining");
+	const visit = flagVisit([
+		{
+			kind: "text",
+			id: "caption",
+			label: {
+				parts: [
+					{ kind: "value", expression: `count(${selected}[flag = 'yes'])` },
+				],
+			},
+		},
+		{ kind: "text", id: "note" },
+		{
+			kind: "repeat",
+			uuid: visits,
+			id: "visit",
+			repeat_mode: "user_controlled",
+			children: [{ kind: "int", id: "seen", default_value: flags }],
+		},
+		{ ...scoreField, calculate: `if(/data/note = 'Visited', ${flags}, -1)` },
+		{
+			kind: "hidden",
+			uuid: remaining,
+			id: "remaining",
+			calculate: `if(count(/data/visit) = 0, ${flags}, -1)`,
+		},
+	]);
+	const device = webAppsDevice();
+	const engine = flagEngine(visit, device);
+	const seen = "/data/visit[0]/seen";
+	expect(engine.addRepeat("/data/visit")).toBe(0);
+	expect(engine.getState(seen).value).toBe("0");
+	expect(engine.getState("/data/remaining").value).toBe("-1");
+	engine.setValue("/data/note", "Visited");
+	expect(engine.getState("/data/score").value).toBe("0");
+	engine.removeRepeat("/data/visit", 0);
+	expect(engine.getState("/data/remaining").value).toBe("0");
+	await recordEntry(
+		device,
+		async (controller) => {
+			await controller.addRepeatAsync(visits);
+			expect(controller.store.getState()[seen]?.value).toBe("0");
+			expect(controller.store.getState()[remaining]?.value).toBe("-1");
+			expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
+				true,
+			);
+			expect(controller.store.getState()[score]?.value).toBe("0");
+			expect(await controller.removeRepeatAsync(visits, 0)).toBe(true);
+			expect(controller.store.getState()[remaining]?.value).toBe("0");
+		},
+		visit,
+		form,
+		undefined,
+		undefined,
+		selectedOpening,
+	);
+});
+
+it.each([false, true])(
+	"orders independent required and relevance checks on opening, edit and submission (required first: %s)",
+	async (requiredFirst) => {
+		const device = webAppsDevice();
+		const expected = !requiredFirst;
+		const fields = (guard: string) => {
+			const required: FieldSpec = {
+				kind: "text",
+				id: "detail",
+				required: `${guard}${flags} > 0`,
+			};
+			const relevant: FieldSpec = {
+				kind: "text",
+				id: "reason",
+				relevant: `${guard}count(${selected}[flag = 'yes']) > 0`,
+			};
+			return requiredFirst ? [required, relevant] : [relevant, required];
+		};
+		const opened = flagEngine(flagVisit(fields("")), device);
+		expect(opened.getState("/data/detail").required).toBe(expected);
+		opened.prepareSubmit();
+		expect(opened.getState("/data/detail").required).toBe(expected);
+
+		// Neither expression reads a case during the reload before this edit.
+		const visit = flagVisit([
+			{ kind: "text", id: "note" },
+			...fields("/data/note = 'Visited' and "),
+		]);
+		const changed = await evaluateForm(
+			visit,
+			{
+				formUuid: form,
+				caseIds: ["patient-1"],
+				answers: [{ path: "note", value: "Visited" }],
+			},
+			{
+				identity,
+				device,
+				cases: restoreOpeningCases(selectedOpening.cases),
+				lookup: {
+					projectRevision: "0",
+					definitions: [],
+					rowsByTable: new Map(),
+				},
+				captureEntry: true,
+			},
+		);
+		const detail = changed.fields.find(({ path }) => path === "detail");
+		expect(detail?.required).toBe(expected);
+	},
+);
+
 it.each(["constraint", "label", "choice list"])(
-	"runs Web Apps triggerables before a %s reads a missing property on submit",
+	"reads a Web Apps %s at the right time on answer and submit",
 	async (kind) => {
 		const read = `count(${selected}[flag = 'yes'])`;
 		const visit = flagVisit([
@@ -544,21 +786,15 @@ it.each(["constraint", "label", "choice list"])(
 				}),
 			},
 			...(kind === "choice list" ? [flagChoice] : []),
-			scoreField,
+			{ ...scoreField, calculate: `if(/data/note = 'Visited', ${flags}, 0)` },
 		]);
-		const input = buildEngineInput(visit, form, null);
-		if (!input) throw new Error("The visit is missing.");
 		const device = webAppsDevice();
-		const engine = new FormEngine(
-			input,
-			"patient",
-			undefined,
-			identity,
-			null,
-			restoreOpeningCases(selectedOpening.cases),
-			{ device, sessionData: selectedOpening.sessionData },
-		);
+		// The submitted answer's constraint is checked before it triggers
+		// score. All three reads follow score on the separate submit request.
+		const onAnswer = kind === "constraint" ? "1" : "0";
+		const engine = flagEngine(visit, device);
 		engine.setValue("/data/note", "Visited");
+		expect(engine.getState("/data/score").value).toBe(onAnswer);
 		engine.prepareSubmit();
 		expect(engine.getState("/data/score").value).toBe("0");
 		const mutation = await recordEntry(
@@ -567,6 +803,7 @@ it.each(["constraint", "label", "choice list"])(
 				expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
 					true,
 				);
+				expect(controller.store.getState()[score]?.value).toBe(onAnswer);
 			},
 			visit,
 			form,
@@ -780,6 +1017,63 @@ it.each([
 		expect(result.program).toBeDefined();
 	},
 );
+
+it("adds the first Android row before the following app question reads a missing flag", async () => {
+	const visit = flagVisit([
+		{
+			kind: "repeat",
+			id: "visit",
+			repeat_mode: "user_controlled",
+			children: [{ kind: "int", id: "seen", default_value: flags }],
+		},
+		{
+			kind: "text",
+			id: "meter",
+			androidApp: {
+				kind: "open-app",
+				action: "org.example.meter.READ",
+				send: [{ name: "flagged", value: `count(${selected}[flag = 'yes'])` }],
+				receive: [],
+			},
+		},
+	]);
+	visit.appSettings = { ...visit.appSettings, runsOnlyOn: "android" };
+	const device = androidDevice();
+	const cases = restoreOpeningCases(selectedOpening.cases);
+	const added = await evaluateForm(
+		visit,
+		{
+			formUuid: form,
+			caseIds: ["patient-1"],
+			answers: [],
+			repeats: [{ path: "visit", count: 1 }],
+		},
+		{
+			identity,
+			device,
+			cases,
+			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+			captureEntry: true,
+		},
+	);
+	const seen = added.fields.find(({ path }) => path === "visit[0]/seen");
+	expect(seen).toMatchObject({
+		visible: true,
+		onCurrentPage: true,
+		value: "0",
+	});
+
+	// Declining the invitation draws the meter and caches a blank flag.
+	// Starting over must discard both the prepared inputs and that blank.
+	const engine = flagEngine(visit, device);
+	const meter = "/data/meter";
+	engine.enterScreen(meter);
+	expect(engine.openAndroidApp(meter)?.parameters.get("flagged")).toBe("0");
+	engine.reset();
+	expect(engine.openAndroidApp(meter)).toBeUndefined();
+	expect(engine.addRepeat("/data/visit")).toBe(0);
+	expect(engine.getState("/data/visit[0]/seen").value).toBe("0");
+});
 
 it.each(["read", "cancel", "skip", "unvisited"])(
 	"replays Android widget case reads with a %s interaction",

@@ -128,6 +128,11 @@ row's identity. The binder keeps each original test in place and asks the checke
 row scope before binding the rest of the query. During one bind a nested case instance
 path supplies its own row and can be shared between those two passes at that syntax site.
 Relative steps and lookups that capture a candidate still bind against each actual row.
+An ID projected through a named link belongs to the reached case, including when a
+query repeat supplies it. The index itself belongs to the source. An unchanged ID
+comparison in a saved formula can already bind its row to that source. The checker
+retains this binding only when the projected index and its own row agree on the owner.
+All reads in that row must still agree with the resulting scope.
 
 `formPathBinding.ts` binds a search results read without the related-case
 exclusion as a read that includes the related rows (`includeRelatedSearchRows`),
