@@ -77,7 +77,6 @@ import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { toBoolean, xpathToString } from "../xpath/coerce";
 import { evaluate } from "../xpath/evaluator";
-import { invokeGeneratedJavaRosaFunction } from "../xpath/generatedJavaRosaFunctions";
 import { PreviewXPathRuntimeError } from "../xpath/runtimeError";
 import type { XPathInstance } from "../xpath/runtimeValues";
 import {
@@ -94,6 +93,7 @@ import {
 	searchInputInstanceValues,
 } from "./runtimeBindings";
 import type { SearchScreenXPath } from "./searchExpressionEvaluation";
+import { searchPatternHandler } from "./searchPattern";
 import {
 	type CaseDatabaseSnapshot,
 	caseDatabaseXPathInstance,
@@ -437,16 +437,15 @@ export async function evaluateSearchCsqlRuntime(
 	};
 	const instances = searchCsqlInstances(world);
 	const context = evalContext(instances, world.session);
-	// Only machine-generated calls can use the synchronous Pattern shortcut.
-	// Preserve XPath short-circuiting when a pattern is in an untaken branch.
-	const authored = { ...context, invokeGeneratedFunction: undefined };
 	let dataRefusal: { readonly instanceId: string } | undefined;
 	const piece = async (wire: WireExpr): Promise<XPathValue | undefined> => {
-		const { text: source, usesAuthoredPattern } = serializeWire(wire, {
-			target: "preview",
-		});
+		const printed = serializeWire(wire, { target: "preview" });
+		const source = printed.text;
 		try {
-			return evaluate(source, usesAuthoredPattern ? authored : context);
+			return evaluate(source, {
+				...context,
+				invokeGeneratedFunction: searchPatternHandler(wire, printed),
+			});
 		} catch (error) {
 			/* Data the device lacks is Core's refusal of the request, never a
 			 * piece the worker could work out instead. */
@@ -683,7 +682,6 @@ function evalContext(
 		position: 1,
 		getValue: () => undefined,
 		resolveXPathInstance: (id) => instances.get(id),
-		invokeGeneratedFunction: invokeGeneratedJavaRosaFunction,
 		dayNumberEpoch: dayNumberEpochOf(session),
 	};
 }

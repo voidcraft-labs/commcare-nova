@@ -21,6 +21,7 @@ import {
 	ifExpr,
 	input,
 	isBlank,
+	literal,
 	matchAll,
 	matchesPattern,
 	prop,
@@ -77,6 +78,37 @@ function locationInput(uuid: typeof FIRST, name: string, property: string) {
 }
 
 describe("searchInputRuntimeQuoteErrors", () => {
+	it("checks the answer synchronously when normalization skips the pattern", () => {
+		const username = term(sessionContext("username"));
+		const config: CaseListConfig = {
+			...resolveCaseListConfig({
+				columns: [],
+				searchInputs: [
+					advancedSearchInputDef(FIRST, "query", "Query", "text", matchAll()),
+				],
+			}),
+			searchCondition: ifExpr(
+				and(
+					eq(
+						{ kind: "call", fn: "normalize-space", args: [username] },
+						literal("match"),
+					),
+					matchesPattern(username, "^m"),
+				),
+				matchAll(),
+				whenInput(input(FIRST), eq(prop("patient", "case_name"), input(FIRST))),
+			),
+		};
+		const errors = searchInputRuntimeQuoteErrors(
+			config,
+			"patient",
+			new Map([["query", `O'Brien said "hello"`]]),
+			{ context: { username: "skip" }, user: {}, userPropertySlugs: {} },
+			validationEnvironment(config),
+		);
+		expect(errors.get("query")).toContain("quotation mark");
+	});
+
 	it("checks an answer only on the branch chosen by a worker pattern", async () => {
 		const config: CaseListConfig = {
 			...resolveCaseListConfig({

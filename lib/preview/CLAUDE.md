@@ -328,7 +328,10 @@ When a pattern chooses a Search clause, the prompt guard that protects its
 inputs also needs the XPath worker. `engine/searchInputValidation.ts` defers
 that guard to the device evaluator. `searchCsqlRuntime.ts` requires the
 device result before asking the store to filter cases. A server App Test
-without that result stops before SQL.
+without that result stops before SQL. Both paths use `engine/searchPattern.ts`
+to identify each pattern call by its position. Generated calls such as the
+two replacements in `normalize-space` still run synchronously. A branch that
+skips the authored call can finish without the worker.
 
 The device-casedb readiness gate is committed in a layout effect. Descendant
 form activation runs in passive effects, so the gate still arrives first, but
