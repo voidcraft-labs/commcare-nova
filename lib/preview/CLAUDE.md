@@ -1672,8 +1672,9 @@ draws and the pick, since either change could replace the cases being filtered.
 Before a Search runs, the empty answer map belongs to the draft. Only a
 relevant action with `searchRun.hasSubmitted` supplies a Search population,
 including a blank submission or automatic Search. A fixed registration
-result still has its own case IDs. Android starts on the worker's device
-cases. Android's list load identity stays with the worker's page, sort and filter
+result still has its own case IDs. Android opens a list with a Search
+action on the worker's device cases. Inline Search opens on its fields
+instead. Android's list load identity stays with the worker's page, sort and filter
 through Details. A fresh visit or
 another Search replaces it. This identity affects ordering alone. Search
 still uses its own request criteria, order and cutoff before any device sort.

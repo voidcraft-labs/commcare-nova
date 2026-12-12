@@ -15,9 +15,9 @@ from proof.android import observe
 from proof.android.client import AndroidReaderError
 from proof.android.test_case_lists import _texts
 from proof.matrix.search_order_calculations import (
-    EDITED_LABEL, FILTER_ORDER, FILTER_TERMS, LIMIT, LOADING, MATCHES, NEGATIVE_WAIT, ORDERS, REQUEST_ORDER,
-    SOURCE_LABEL, case_name_order, check_searches, publish_search_order, returned_cases, save_search_order,
-    search_order_cases, search_order_project, visit_quick_filter,
+    COALESCE_WAIT, EDITED_LABEL, FAILING_WAITS, FILTER_ORDER, FILTER_TERMS, LIMIT, LOADING, MATCHES, ORDERS,
+    REQUEST_ORDER, SOURCE_LABEL, case_name_order, check_searches, publish_search_order, returned_cases,
+    save_search_order, search_order_cases, search_order_project, visit_loaded_order, visit_quick_filter,
 )
 from proof.observe import services
 from proof.observe.record import Blobs
@@ -44,10 +44,25 @@ def test_android_keeps_one_order_per_search_results_load(
         publish_search_order(project, editor_driver, inline, calculation, fn, identities, android_evidence, web=False)
         with project.released(services.formplayer(), database=database, label="published") as release:
             published = _visit(release, database, inline, calculation, fn, android_evidence, "published", EDITED_LABEL)
-        if calculation != NEGATIVE_WAIT:
+        if calculation not in FAILING_WAITS:
             # A single random order may happen to be alphabetical. Prove a
             # real change and restoration across the two independent loads.
             assert any(initial != sorted(initial) for initial in (source, published)), (source, published)
+
+
+def test_android_evaluates_the_coalesce_fallback_even_with_a_case_id(
+    android_documents, hq, editor_driver, android_evidence, monkeypatch,
+):
+    from corehq.apps.case_search import utils as case_search
+
+    monkeypatch.setattr(case_search, "CASE_SEARCH_MAX_RESULTS", LIMIT)
+    document = android_documents["hq-search"]
+
+    def visit(release, database, stage, label):
+        _visit(release, database, False, COALESCE_WAIT, "sleep", android_evidence, stage, label, loading="ordinary")
+
+    visit_loaded_order(document, editor_driver, services.formplayer(), android_evidence, "ordinary", visit,
+                       web=False, database=search_order_cases(document), calculation=COALESCE_WAIT)
 
 
 @pytest.mark.parametrize("loading", LOADING)
@@ -88,7 +103,7 @@ def _visit(release, database, inline, calculation, fn, android_evidence, stage, 
             search_fixtures=fixtures,
         )
     except AndroidReaderError as error:
-        if calculation != NEGATIVE_WAIT:
+        if calculation not in FAILING_WAITS:
             raise
         # An uncaught exception on the loader thread can stop the reader
         # itself. The walk records a crash it sees on its own thread.
@@ -110,12 +125,16 @@ def _visit(release, database, inline, calculation, fn, android_evidence, stage, 
         assert params["village"] == (village,) and params["commcare_sort"] == (REQUEST_ORDER,), probe
         assert probe["returned"] == [], probe
     check_searches([submitted])
-    if calculation == NEGATIVE_WAIT:
+    if calculation in FAILING_WAITS:
         # Require evaluation on a returned case. The same error raised in
         # a filter during expandReferenceList would never reach getEntity.
         assert "IllegalArgumentException: timeout value is negative" in stopped, stopped[-5000:]
         assert "XPathSleepFunc.evalBody" in stopped, stopped[-5000:]
-        assert "NodeEntityFactory.getEntity" in stopped or "AsyncEntity.evaluateSortData" in stopped, stopped[-5000:]
+        if loading == "ordinary":
+            assert "NodeEntityFactory.getEntity" in stopped, stopped[-5000:]
+        else:
+            assert ("NodeEntityFactory.getEntity" in stopped or
+                    "AsyncEntity.evaluateSortData" in stopped), stopped[-5000:]
         return
     assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
     assert not walk.get("raised"), walk
