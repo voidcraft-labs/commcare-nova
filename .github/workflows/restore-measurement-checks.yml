@@ -25,7 +25,7 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Focused checks
-        run: npm test -- --maxWorkers=1 lib/case-store/postgres/__tests__/deviceRestorePlan.postgres.test.ts -t 'measures restore rounds' --reporter=verbose --silent=false
+        run: npm test -- --maxWorkers=1 lib/case-store/sql/__tests__/compileRestoreScope lib/case-store/sql/__tests__/restoreScopeClaims lib/case-store/__tests__/appTestNamespace lib/case-store/postgres/__tests__/deviceRestorePlan lib/case-store/postgres/__tests__/searchDetailPlan lib/case-store/postgres/__tests__/restoreScope --reporter=verbose --silent=false
       - if: ${{ !cancelled() }}
         run: npm run typecheck
 
