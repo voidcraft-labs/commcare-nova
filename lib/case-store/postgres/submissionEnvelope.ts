@@ -1087,6 +1087,27 @@ interface FormBracketCandidate extends FormReadCoordinates {
 	readonly fields: TermBindings["formFields"];
 }
 
+/** A several-case row tests the XPath string of its source and writes
+ * that source directly. Only a regular Save to Case block wraps a fixed
+ * column in replace() before the leaf is calculated. */
+function propertyNumberCalculation(
+	program: CaseOperationProgram | undefined,
+	step: ProgramStep,
+	write: CaseOperationWrite,
+) {
+	const calculation = caseWriteNumberText(write.value, (uuid) =>
+		program?.formFieldTypes?.get(uuid),
+	);
+	if (!calculation) return;
+	return {
+		calculate: calculation.calculate,
+		trimmed:
+			!step.blankSavesNothing &&
+			writesFixedTextColumn(write) &&
+			write.nativeScalar !== "raw",
+	};
+}
+
 interface EvalRequest {
 	readonly operationUuid: string;
 	readonly operationId: string;
@@ -1103,8 +1124,8 @@ interface EvalRequest {
 	/** A value saved to a text property, whose number reads back as a
 	 * double (`compileSubmissionValue`). */
 	readonly savedAsText?: true;
-	/** Present on a property write, including when a later block reads it. */
-	readonly propertyWrite?: CaseOperationWrite;
+	/** A property calculation, including when a later block reads it. */
+	readonly numberCalculation?: ReturnType<typeof propertyNumberCalculation>;
 	readonly keepsCaseLeaf?: boolean;
 	readonly dateTimeBinding?: true;
 }
@@ -1243,13 +1264,7 @@ async function evaluateBatch(
 					formNodes: formNodes?.get(request),
 				},
 			};
-			const { propertyWrite } = request;
-			const calculation =
-				propertyWrite !== undefined && request.expression !== undefined
-					? caseWriteNumberText(request.expression, (uuid) =>
-							program.formFieldTypes?.get(uuid),
-						)
-					: undefined;
+			const calculation = request.numberCalculation;
 			const submittedNumber =
 				calculation &&
 				evaluateInDeviceZone(
@@ -1264,13 +1279,22 @@ async function evaluateBatch(
 								);
 							// The replayed class of a Hidden Value can differ from its
 							// inferred type, especially when reading stored case text.
-							if (
-								program.formFieldKinds?.get(uuid) === "hidden" &&
-								formFieldHeld?.get(uuid) === "number"
-							)
-								return Number(answer);
+							const epoch = program.dayNumberEpoch ?? "utc";
+							if (program.formFieldKinds?.get(uuid) === "hidden") {
+								switch (runtimeClasses?.get(uuid)) {
+									case "boolean":
+										return toNumber(answer === "1", epoch);
+									case "date":
+										return toNumber(
+											XPathDate.parse(String(answer)) ?? Number.NaN,
+											epoch,
+										);
+								}
+								if (formFieldHeld?.get(uuid) === "number")
+									return Number(answer);
+							}
 							if (type === "text" || formFieldHeld?.get(uuid) === "string")
-								return toNumber(answer, program.dayNumberEpoch ?? "utc");
+								return toNumber(answer, epoch);
 							const parsed = readNumericAnswer(type, String(answer));
 							if (!parsed.ok)
 								throw new CaptureSubmissionRejectedError(parsed.error);
@@ -1283,9 +1307,7 @@ async function evaluateBatch(
 			const projection =
 				submittedNumber !== undefined
 					? eb.val(
-							propertyWrite &&
-								writesFixedTextColumn(propertyWrite) &&
-								propertyWrite.nativeScalar !== "raw"
+							calculation?.trimmed
 								? xpathToString(submittedNumber)
 								: (submittedNumberText(submittedNumber) ?? ""),
 						)
@@ -3531,7 +3553,10 @@ function generatedCaseLeaf(
 		value: {
 			...request,
 			expression,
-			propertyWrite: write,
+			numberCalculation:
+				write && expression === write.value
+					? propertyNumberCalculation(args.operations, producer.envelope, write)
+					: undefined,
 			...(facet.role === "modified-at"
 				? { dateTimeBinding: true as const }
 				: { savedAsText: true as const, keepsCaseLeaf: true }),
@@ -4138,7 +4163,7 @@ async function resolveOperationProgram(
 			expression?: DomainExpression;
 			predicate?: DomainExpression;
 			savedAsText?: true;
-			propertyWrite?: CaseOperationWrite;
+			numberCalculation?: EvalRequest["numberCalculation"];
 			keepsCaseLeaf?: boolean;
 			dateTimeBinding?: true;
 		},
@@ -4230,7 +4255,10 @@ async function resolveOperationProgram(
 				index,
 				{ write: writeIndex },
 				{
-					propertyWrite: write,
+					numberCalculation:
+						captureLink === undefined
+							? propertyNumberCalculation(program, instance.envelope, write)
+							: undefined,
 					expression:
 						captureLink === undefined
 							? write.value
@@ -4285,7 +4313,7 @@ async function resolveOperationProgram(
 			caseType?: unknown;
 			newCaseType?: unknown;
 			guardTypes: Map<GuardKind, unknown>;
-			writes: Map<number, unknown>;
+			writes: Map<number, { value: unknown; present: boolean }>;
 			links: Map<number, unknown>;
 		}
 	>();
@@ -4310,8 +4338,19 @@ async function resolveOperationProgram(
 		else if (slot.kind === "close") bag.close = value;
 		else if (slot.kind === "case type") bag.caseType = value;
 		else if (slot.kind === "new case type") bag.newCaseType = value;
-		else if ("write" in slot.kind) bag.writes.set(slot.kind.write, value);
-		else if ("link" in slot.kind) bag.links.set(slot.kind.link, value);
+		else if ("write" in slot.kind) {
+			const step = instances[slot.instance].envelope;
+			const write = step.operation.writes?.[slot.kind.write];
+			// string(number) is nonempty even for NaN. The untyped bind
+			// then wraps that same NaN as a blank leaf. Both the shared
+			// group and its row use the former for presence.
+			const present =
+				!step.blankSavesNothing ||
+				valueRequests[slotIndex].numberCalculation !== undefined ||
+				(write !== undefined &&
+					sharedAnswerPresent(step, write.property, write.value, value));
+			bag.writes.set(slot.kind.write, { value, present });
+		} else if ("link" in slot.kind) bag.links.set(slot.kind.link, value);
 		else bag.guardTypes.set(slot.kind.guard, value);
 	}
 
@@ -5672,7 +5711,8 @@ async function resolveOperationProgram(
 			// Bound form answers can arrive as lexical strings. Core holds a numeric
 			// question as a number before comparing it with the case's text or
 			// printing its value into the untyped update leaf.
-			const result = bag?.writes.get(writeIndex);
+			const writeResult = bag?.writes.get(writeIndex);
+			const result = writeResult?.value;
 			const leaf = copiedCaseLeaf(result);
 			const evaluated = leaf === undefined ? result : leaf;
 			const answerField = caseWriteValueField(write.value);
@@ -5683,15 +5723,7 @@ async function resolveOperationProgram(
 			const numericQuestion =
 				answerField?.link === false &&
 				program.formFieldHeld?.get(answerField.field) === "number";
-			if (
-				instance.envelope.blankSavesNothing &&
-				!sharedAnswerPresent(
-					instance.envelope,
-					write.property,
-					write.value,
-					evaluated,
-				)
-			)
+			if (instance.envelope.blankSavesNothing && !writeResult?.present)
 				continue;
 			const sourceType =
 				answerField && !answerField.link
@@ -6024,12 +6056,7 @@ async function resolveOperationProgram(
 					(write, writeIndex) =>
 						write.via === undefined &&
 						!skippedWrites.get(index)?.has(writeIndex) &&
-						sharedAnswerPresent(
-							instance.envelope,
-							write.property,
-							write.value,
-							bag?.writes.get(writeIndex),
-						),
+						bag?.writes.get(writeIndex)?.present,
 				)
 			: instance.envelope.declaresOwnUpdate === true ||
 				operation.rename !== undefined ||

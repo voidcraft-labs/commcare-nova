@@ -14,6 +14,7 @@ import {
 	resolveDeviceTimeZone,
 	unknownDeviceTimeZoneMessage,
 } from "@/lib/domain/deviceTimeZone";
+import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { DeviceLocation } from "@/lib/domain/locationCapture";
 import { evaluateRuntimeAsync } from "../xpath/asyncEvaluator";
@@ -237,9 +238,7 @@ export async function verifyCaseCalculationAnswersAsync(
 	allowance: SubmissionReplayAllowance,
 	/** Called with the number of actions replayed, after each one. */
 	onProgress?: (replayed: number) => void,
-): Promise<
-	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
-> {
+): Promise<ReadonlyMap<SubmissionAnswerEntry, ScalarHeld> | undefined> {
 	if (!hasCaseCalculationsToVerify(args)) return undefined;
 	const zone = resolveDeviceTimeZone(args.viewerTimeZone);
 	if (zone === undefined)
@@ -349,7 +348,7 @@ async function replaySubmission(
 		throw invalid();
 	const actual = engine.computeOperationAnswers();
 	if (!actual) throw invalid();
-	const held = new Map<SubmissionAnswerEntry, "number" | "string">();
+	const held = new Map<SubmissionAnswerEntry, ScalarHeld>();
 	const compare = (
 		reported: readonly SubmissionAnswerEntry[],
 		replayed: readonly SubmissionAnswerEntry[],

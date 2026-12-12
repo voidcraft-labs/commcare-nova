@@ -276,8 +276,10 @@ current record. Publishing keeps the original connection and property in HQ.
 A Save to Case calculation can combine a number with a Text answer. For
 example, a worker can enter a quantity as text and multiply it by a price.
 Nova keeps the calculation when you publish. If CommCare can't turn the
-answer into a number, the calculation saves a blank. A condition that skips
-the update leaves the existing value in place.
+answer into a number, the calculation saves a blank in an ordinary case
+property. For an external ID or location ID, a calculation that converts
+the result to text first can save `NaN`. A condition that skips the update
+leaves the existing value in place.
 
 A Save to Case update can set the owner of an existing case under its own
 condition. When a worker chooses several cases, the owner changes for the
