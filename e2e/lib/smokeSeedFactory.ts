@@ -209,6 +209,10 @@ import {
 	SEARCH_CHOICES_REFUSED_SEED,
 } from "./searchChoicesRefusedSeed";
 import {
+	buildSearchOrderBlueprint,
+	SEARCH_ORDER_SEED,
+} from "./searchOrderSeed";
+import {
 	buildSearchStandingBlueprint,
 	SEARCH_STANDING_SEED,
 } from "./searchStandingSeed";
@@ -2260,6 +2264,30 @@ export async function createSmokeBuilders(
 					caseId: match.caseId,
 				},
 			};
+		},
+		"search-order": async () => {
+			const seed = SEARCH_ORDER_SEED;
+			const appId = await seedRuntimeApp(
+				seed.appName,
+				buildSearchOrderBlueprint,
+			);
+			// Another worker owns these records. Only Search can show them.
+			const other = await withProjectContext(
+				seedProjectId,
+				SEED.userId,
+				randomUUID(),
+			);
+			for (const patient of seed.patients)
+				await other.insert({
+					appId,
+					row: {
+						case_type: seed.caseType,
+						case_name: patient.name,
+						status: "open",
+						properties: { clinic: patient.clinic },
+					},
+				});
+			return { searchOrder: { route: `/build/${appId}` } };
 		},
 		"search-results": async () => {
 			const seed = SEARCH_RESULTS_SEED;

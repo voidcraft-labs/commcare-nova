@@ -37,6 +37,7 @@ export const SMOKE_PROFILES = [
 	"android-device-lookup",
 	"preview-android-media",
 	"search-claim",
+	"search-order",
 	"search-results",
 	"search-standing",
 	"search-start-refused",
