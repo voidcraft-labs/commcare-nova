@@ -125,7 +125,7 @@ import {
 	readBackDifferences,
 } from "../reading/readBack";
 import { differenceSignature, documentPathKinds } from "../reading/signature";
-import { earlierComparison, loweredTests } from "./instantComparisons";
+import { earlierComparison, sharesLoweredTest } from "./instantComparisons";
 import type { HqChangeReadings } from "./readings";
 import type { ReferenceDocument } from "./reference";
 
@@ -1364,23 +1364,16 @@ export function stillLowersCoreComparison(
 		for (const { slot, earlier } of comparisons) {
 			const address = key(slot);
 			if (!deepEqual(incoming.get(address), slot.expression)) continue;
-			const previous = loweredTests(
-				reference,
-				slot,
-				earlier,
-				prior.get(address),
-				naming,
-			);
-			if (!previous.size) continue;
-			if (candidate === reference) return true;
-			const taken = loweredTests(
-				candidate,
-				slot,
-				earlier,
-				outgoing.get(address),
-				naming,
-			);
-			for (const test of previous) if (taken.has(test)) return true;
+			if (
+				sharesLoweredTest(
+					slot,
+					earlier,
+					{ doc: reference, actual: prior.get(address) },
+					{ doc: candidate, actual: outgoing.get(address) },
+					naming,
+				)
+			)
+				return true;
 		}
 		return false;
 	};

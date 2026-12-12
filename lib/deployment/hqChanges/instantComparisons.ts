@@ -11,6 +11,7 @@ import {
 } from "@/lib/commcare/reader/identity";
 import { entriesAsPrinted } from "@/lib/commcare/reader/identityMap";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import { expressionChildren } from "@/lib/domain/expression/children";
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
 import { type Expression, isExpression } from "@/lib/domain/expression/types";
 import {
@@ -44,41 +45,106 @@ function remainingTests(tests: readonly string[]) {
 	};
 }
 
-/** Return the surviving tests by their occurrence in the same projected
- * source. The prior and proposed documents may name a field differently,
- * so compare each against that source printed under its own bindings. */
-export function loweredTests(
-	doc: BlueprintDoc,
-	{ ref, expression }: ExpressionSlotValue,
-	earlier: Expression,
-	actual: Expression | undefined,
-	naming: LookupWireNaming,
+type Print = NonNullable<ReturnType<typeof printSlotWithComparisons>>;
+interface Projection {
+	readonly source: Print;
+	readonly projected: Print;
+}
+
+/** Count across the entire slot, even when we had to print it in parts.
+ * A lowering already in HQ in another branch still reserves its copy. */
+function loweredTests(
+	sent: Print,
+	parts: readonly Projection[],
+	whole: boolean,
 ): ReadonlySet<number | "whole"> {
 	const matches = new Set<number | "whole">();
-	if (!actual) return matches;
-	const print = (value: Expression) =>
-		printSlotWithComparisons(doc, ref, value, naming);
-	const sent = print(actual);
-	if (!sent) return matches;
-	const source = print(expression);
-	if (!source || source.text === sent.text) return matches;
-	const projected = print(earlier);
-	if (!projected || projected.text === source.text) return matches;
+	if (whole) {
+		const { source, projected } = parts[0];
+		if (source.text === sent.text || projected.text === source.text)
+			return matches;
+	}
+	const exact = whole && parts[0].projected.text === sent.text;
 
 	// A pair of literal instants can be stored as two microsecond counts.
 	// Reserve ordinary tests already present in HQ, then compare the
 	// remaining occurrences against only the projected instant tests.
 	const survives = remainingTests([...sent.instants, ...sent.other]);
-	for (const test of source.other) survives(test);
-	const existing = remainingTests(source.instants);
-	const exact = sent.text === projected.text;
-	for (const [index, test] of projected.instants.entries()) {
+	for (const { source } of parts)
+		for (const test of source.other) survives(test);
+	const existing = remainingTests(
+		parts.flatMap(({ source }) => source.instants),
+	);
+	const tests = parts.flatMap(({ projected }) => projected.instants);
+	for (const [index, test] of tests.entries()) {
 		const present = exact || survives(test);
 		if (!existing(test) && present) matches.add(index);
 	}
 	// The whole print can prove a match even for expanded arithmetic.
 	if (exact) matches.add("whole");
 	return matches;
+}
+
+interface Edition {
+	readonly doc: BlueprintDoc;
+	readonly actual: Expression | undefined;
+}
+
+/** Compare the same source occurrences under both documents' bindings.
+ * A deleted question can make the old slot unprintable in just one of
+ * them. Split the source at the same edges on both sides so a lost test
+ * cannot shift the remaining occurrences. Always print each actual slot
+ * whole, under its own bindings, including any renamed questions. */
+export function sharesLoweredTest(
+	{ ref, expression }: ExpressionSlotValue,
+	earlier: Expression,
+	prior: Edition,
+	taken: Edition,
+	naming: LookupWireNaming,
+): boolean {
+	const print = (doc: BlueprintDoc, value: Expression) =>
+		printSlotWithComparisons(doc, ref, value, naming);
+	if (!prior.actual || !taken.actual) return false;
+	const same = prior.doc === taken.doc;
+	const previous = print(prior.doc, prior.actual);
+	const outgoing = same ? previous : print(taken.doc, taken.actual);
+	if (!previous || !outgoing) return false;
+
+	const before: Projection[] = [];
+	const after: Projection[] = [];
+	function collect(value: Expression, former: Expression): boolean {
+		const project = (doc: BlueprintDoc) => {
+			const source = print(doc, value);
+			if (!source) return undefined;
+			const projected = former === value ? source : print(doc, former);
+			return projected && { source, projected };
+		};
+		const left = project(prior.doc);
+		const right = same ? left : project(taken.doc);
+		if (
+			left &&
+			right &&
+			left.projected.instants.length === right.projected.instants.length
+		) {
+			before.push(left);
+			after.push(right);
+			return true;
+		}
+		// Removing the marker leaves the child edges in place.
+		const children = expressionChildren(former);
+		for (const [index, child] of expressionChildren(value).entries()) {
+			const old = children[index];
+			if (child.kind === "expression" && old.kind === "expression")
+				collect(child.value, old.value);
+		}
+		return false;
+	}
+	const whole = collect(expression, earlier);
+	const adopted = loweredTests(previous, before, whole);
+	if (same || !adopted.size) return adopted.size > 0;
+	const publishing = loweredTests(outgoing, after, whole);
+	for (const test of adopted) if (publishing.has(test)) return true;
+	return false;
 }
 
 /** Compute ordinals under a single spelling on each side. After taking a

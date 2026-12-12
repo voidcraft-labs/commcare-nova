@@ -24,7 +24,12 @@ import { readFileSync } from "node:fs";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import {
 	VISIT as LISTED_VISIT,
@@ -81,6 +86,7 @@ import {
 	datetimeLiteral,
 	double,
 	eq,
+	gt,
 	gte,
 	ifExpr,
 	input,
@@ -575,6 +581,114 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 				accepted: accepted(read),
 			}),
 		).toEqual({ kind: "nothing", publishChanges: [] });
+	});
+
+	function conditionalComment(...questions: FieldSpec[]) {
+		const comment = id("conditional-comment");
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [
+								...questions,
+								f({ uuid: comment, kind: "text", id: "comment" }),
+							],
+						},
+					],
+				},
+			],
+		});
+		const condition = (relevant: Expression): Mutation => ({
+			kind: "updateField",
+			uuid: comment,
+			targetKind: "text",
+			patch: { relevant },
+		});
+		return { doc, condition };
+	}
+
+	it("keeps a reviewed comparison after removing a question used by a different clause", async () => {
+		const q = id("earlier-question");
+		const { doc, condition } = conditionalComment(
+			f({ uuid: q, kind: "text", id: "q" }),
+		);
+		const test = gt(momentNow(), datetimeLiteral("2020-01-01T00:00:00.000Z"));
+		const other = eq(formField(q), literal("yes"));
+		const source = committed(doc, [
+			condition(and({ ...test, heldCoreComparison: true }, other)),
+		]);
+		const input = await readBackInput(source, servedExport(source));
+		const base = readHqApp(input);
+		if (base.kind !== "read") throw new Error(JSON.stringify(base.findings));
+		const read = {
+			base,
+			now: base,
+			inputs: { base: input, now: input },
+			baseMediaClaims: [],
+			caseKeyAliases: [],
+		};
+		const prior = committed(doc, [condition(and(test, other))]);
+		const acceptance = accepted(read);
+		const check = (kept: Expression) =>
+			planHqChanges({
+				hasInstantComparisonWarning: true,
+				baseMediaFiles: [],
+				reference: reference(prior),
+				now: committed(prior, [
+					condition(kept),
+					{ kind: "removeField", uuid: q },
+				]),
+				readings: read,
+				accepted: acceptance,
+			});
+		expect(check(test)).toMatchObject({
+			kind: "nothing",
+			stillLowersCoreComparison: true,
+		});
+		expect(check({ ...test, kind: "lt" })).toEqual({
+			kind: "nothing",
+			publishChanges: [],
+		});
+	});
+
+	it("tracks a renamed question without transferring a deleted question's warning to it", () => {
+		const start = id("visit-start");
+		const end = id("visit-end");
+		const { doc, condition } = conditionalComment(
+			f({ uuid: start, kind: "datetime", id: "started" }),
+			f({ uuid: end, kind: "datetime", id: "ended" }),
+		);
+		const first = lt(formField(start), momentNow());
+		const second = lt(formField(end), momentNow());
+		const held = { heldCoreComparison: true as const };
+		const source = committed(doc, [
+			condition(and({ ...first, ...held }, { ...second, ...held })),
+		]);
+		const prior = committed(doc, [condition(and(first, second))]);
+		const local = committed(prior, [
+			condition(second),
+			{ kind: "removeField", uuid: start },
+			{
+				kind: "updateField",
+				uuid: end,
+				targetKind: "datetime",
+				patch: { id: "started" },
+			},
+		]);
+		expect(stillLowersCoreComparison(source, prior, source, local)).toBe(true);
+		// Even the old path and the first remaining position coincide.
+		const onlyFirst = committed(doc, [condition(first)]);
+		expect(stillLowersCoreComparison(source, onlyFirst, source, local)).toBe(
+			false,
+		);
+		const mixed = committed(doc, [
+			condition(and({ ...first, ...held }, second)),
+		]);
+		expect(stillLowersCoreComparison(mixed, prior, mixed, local)).toBe(false);
 	});
 
 	it("keeps a reviewed comparison of moments through an unrelated HQ save and a local edit", async () => {

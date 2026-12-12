@@ -981,7 +981,11 @@ An earlier adoption may still carry the reviewed `instant-comparison`
 change. New readings keep the incoming operator. When taking later changes,
 check the original and current HQ comparisons against the adopted and
 outgoing expressions at the same slot before carrying the historical
-notice. A passive refresh preserves the card. A content push clears it.
+notice. If a deleted question prevents printing the old condition, compare
+the remaining clauses under each document's own names. Count repeated
+comparisons across the whole slot so a test already in HQ cannot take
+over another's warning. A passive refresh preserves the card. A content
+push clears it.
 After changes made in CommCare HQ are brought in or recorded, a
 baseline can hold a list of the other kind in the same column: what the next
 publish changes there. The value's `of` says which kind it is. A `create` and
