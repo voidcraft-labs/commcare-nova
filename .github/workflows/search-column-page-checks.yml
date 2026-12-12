@@ -24,21 +24,18 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Verify Search counts and page positions
-        run: npm test -- --maxWorkers=2 lib/case-store/postgres/__tests__/searchEligibility.postgres.test.ts
-      - name: Compare with the earlier count and projection
+      - name: Verify complete Android and Web Apps lists and Details
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{searchColumnBranches.postgres,searchResultReceipt.postgres,searchResultsXPathInstance,caseListOrder.postgres}.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/case-store/postgres/__tests__/searchEligibility.postgres.test.ts
+      - name: Verify types on all paths
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Compare with the earlier loader
         if: ${{ !cancelled() }}
         run: |
           git fetch --no-tags --depth=1 origin a3823b615ca10bfdfbdb2486c3696098b2b2762f
-          git restore --worktree --source=a3823b615ca10bfdfbdb2486c3696098b2b2762f -- lib/case-store/postgres/store.ts
+          git restore --worktree --source=a3823b615ca10bfdfbdb2486c3696098b2b2762f -- lib/preview/engine/{androidSearchResultColumns,caseDataBindingHelpers}.ts lib/preview/xpath/{evaluator,runtimeValues}.ts
           export NO_COLOR=1
           unset FORCE_COLOR
-          if npm test -- --maxWorkers=2 lib/case-store/postgres/__tests__/searchEligibility.postgres.test.ts lib/preview/engine/__tests__/searchColumnBranches.postgres.test.ts -t 'checks a non-sort Android Search column|keeps one eligible set' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/searchColumnBranches.postgres.test.ts -t 'checks a non-sort Android Search column|sorts and displays the Android cached field|keeps the Android list open' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |Expected:|Received:|AssertionError|Error:|case_id' "$RUNNER_TEMP/earlier" | cut -c1-220 | sed -n '1,65p'
-          grep -Eq ' FAIL .*searchEligibility.postgres.test.ts' "$RUNNER_TEMP/earlier"
           grep -Eq ' FAIL .*searchColumnBranches.postgres.test.ts' "$RUNNER_TEMP/earlier"
-      - name: Verify types after restoring the proposed store
-        if: ${{ !cancelled() }}
-        run: |
-          git restore -- lib/case-store/postgres/store.ts
-          npm run typecheck
