@@ -42,6 +42,7 @@ import {
 	refreshSearchChoices,
 	restoreSearchRun,
 	searchScreenOpeningCovered,
+	untouchedSearchAnswers,
 	webSearchOpeningState,
 	withHiddenValues,
 } from "../searchRunState";
@@ -310,6 +311,21 @@ it("applies a Web Apps address to the options the worker sees and submits them i
 });
 
 describe("search run commands", () => {
+	it("refreshes unchanged defaults without reviving the old opening response", () => {
+		const opened = initial("");
+		const edited = changeSearchRunDraft(
+			opened,
+			opened,
+			new Map(opened.draft),
+			false,
+		);
+		const refreshed = reconcileSearchRunState(edited, initial("Ada"));
+		expect(refreshed.draft).toEqual(answers("Ada"));
+		expect(untouchedSearchAnswers(refreshed)).toBeUndefined();
+		const switched = reconcileSearchRunState(refreshed, initial("", "other"));
+		expect(untouchedSearchAnswers(switched)).toEqual(answers(""));
+	});
+
 	it("acknowledges an admitted draft by identity while filtering foreign keys", () => {
 		const first = initial();
 		const submitted = answers("Manual code");

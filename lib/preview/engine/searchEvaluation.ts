@@ -61,6 +61,7 @@ import {
 	untouchedSearchAnswers,
 	webSearchOpeningState,
 	withHiddenValues,
+	withSearchRunDraft,
 } from "./searchRunState";
 import { readingSurfaceNow, surfacedRefusal } from "./surfacedDataRefusal";
 
@@ -248,19 +249,16 @@ async function searchSnapshot(
 	if (opened.kind === "read" && input.submitted !== undefined)
 		run = restoreSearchRun(run, run, fromCaller(input.submitted));
 	if (opened.kind === "read" && input.entry)
-		run = changeSearchRunDraft(
-			run,
+		run = withSearchRunDraft(
 			run,
 			input.entry.cleared
 				? run.widgetAnswers(fromCaller(input.entry.draft), true)
 				: fromCaller(input.entry.draft),
-			false,
+			input.entry.responseReplaced === true || input.entry.cleared === true,
 		);
 	const errors = new Map<string, string>(
 		Object.entries(input.entry?.errors ?? {}),
 	);
-	let responseReplaced =
-		input.entry?.responseReplaced === true || input.entry?.cleared === true;
 	if (answers !== undefined) {
 		errors.clear();
 		if (!relevant || !config)
@@ -333,9 +331,7 @@ async function searchSnapshot(
 				{
 					language,
 					openingAnswers:
-						answers.length === 0 && !responseReplaced
-							? untouchedSearchAnswers(run)
-							: undefined,
+						answers.length === 0 ? untouchedSearchAnswers(run) : undefined,
 					evaluateOnDevice: async (xpath) => {
 						const result = await runtime.request(
 							{
@@ -357,10 +353,8 @@ async function searchSnapshot(
 				},
 			);
 			for (const [key, value] of found.errors) errors.set(key, value);
-			if (!found.openingBlocked) {
-				responseReplaced = true;
+			if (!found.openingBlocked)
 				run = changeSearchRunDraft(run, run, values, errors.size === 0);
-			}
 		} finally {
 			runtime.dispose();
 		}
@@ -486,7 +480,7 @@ async function searchSnapshot(
 		hasSubmitted: run.hasSubmitted,
 		displayedAnswers: toCaller(visible),
 		draft: toCaller(run.draft),
-		responseReplaced,
+		responseReplaced: run.responseReplaced,
 		submitted: run.hasSubmitted
 			? toCaller(withHiddenValues(run.submitted, run.submittedHidden))
 			: undefined,

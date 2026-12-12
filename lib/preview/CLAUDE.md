@@ -292,6 +292,11 @@ submitted map identity so it does not reload Results.
 An admitted draft command preserves its input Map identity when no foreign keys
 need filtering. SearchInputForm uses that identity to recognize its own debounced
 acknowledgement; cloning it could overwrite a newer local answer with an older echo.
+Each field change replaces Web Apps' opening response
+(`query.js::notifyFieldChange`). `SearchRunState.responseReplaced` tracks
+this separately from which answers changed. Ticking and unticking **Search
+for blank** before the debounce fires sends Preview one unchanged draft,
+but its next check uses the widget values. A fresh scope opens a new response.
 
 The Search screen has its OWN worker runtime beside the form's. A runtime
 admits one active worker scope `(entryKey, profile)` and retires the active
