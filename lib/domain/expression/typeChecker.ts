@@ -1558,6 +1558,22 @@ function expressionPlatformRefusal(
 			};
 }
 
+/** HQ reads a Search condition's property names itself. The device only
+ * parses paths inside the values it supplies to the query. Those values
+ * are checked again with runsOnDevice by searchRuntimeFindings. */
+function leafPlatformRefusal(
+	expression: Expression,
+	ctx: ExpressionContext,
+): CheckError | undefined {
+	const feature = expressionLeafFeature(expression);
+	if (
+		feature === undefined ||
+		(feature === "web-case-property-read" && onDeviceContext(ctx) === undefined)
+	)
+		return undefined;
+	return expressionPlatformRefusal(feature, ctx.platforms);
+}
+
 function admission(
 	expression: Expression,
 	ctx: TypingContext,
@@ -1692,11 +1708,7 @@ function admission(
 		);
 	// Where the slot admits it, a leaf a declared platform lacks is refused
 	// against the app's declaration (`lib/domain/platforms.ts`).
-	const leaf = expressionLeafFeature(expression);
-	const platformRefusal =
-		leaf === undefined
-			? undefined
-			: expressionPlatformRefusal(leaf, ctx.platforms);
+	const platformRefusal = leafPlatformRefusal(expression, ctx);
 	if (platformRefusal !== undefined) return platformRefusal;
 	if (
 		expression.kind === "case-text" &&
@@ -2284,11 +2296,8 @@ function termAdmission(
 		// A match or distance operator can hold a property directly, without
 		// an enclosing expression. Check before a reached read returns its
 		// inferred type, and before propertyType reports a generic error.
-		const feature = expressionLeafFeature(termExpression(term));
-		if (feature !== undefined) {
-			const unavailable = expressionPlatformRefusal(feature, ctx.platforms);
-			if (unavailable !== undefined) return unavailable;
-		}
+		const unavailable = leafPlatformRefusal(termExpression(term), ctx);
+		if (unavailable !== undefined) return unavailable;
 		const issue = pathStepIssue(term.property, ctx.slot.slot);
 		if (issue)
 			return refusal(
@@ -5601,7 +5610,8 @@ function propertyType(
 	fail: (code: CheckErrorCode, message: string) => undefined,
 	root?: string,
 ): NodeType | undefined {
-	if ("profile" in ctx && !isPortableName(property, ctx.platforms))
+	const device = onDeviceContext(ctx);
+	if (device && !isPortableName(property, device.platforms))
 		return fail(
 			"operation-context-value",
 			`A worker platform for this app cannot read the case property "${property}".`,

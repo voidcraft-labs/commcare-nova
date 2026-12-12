@@ -218,6 +218,46 @@ function walkPlatformNodes(
 	});
 }
 
+/** HQ evaluates a Search row on the server. The device parses only the
+ * values it supplies to that row. The declaration planner and reader must
+ * count exactly the same paths, including bare operands. */
+function walkDeviceNodes(
+	expression: Expression,
+	context: ExpressionContext,
+	visit: (
+		node: Expression,
+		path: CheckPath,
+		context: ExpressionContext,
+	) => void,
+) {
+	if (!serverOnlySearchSlot(context.profile)) {
+		walkPlatformNodes(expression, (node, path) => visit(node, path, context));
+		return;
+	}
+	walkSearchRuntimeValues(
+		expression,
+		context,
+		(runtime, valueContext, valuePath) => {
+			const device: ExpressionContext = { ...valueContext, runsOnDevice: true };
+			walkPlatformNodes(runtime, (node, path) =>
+				visit(node, [...valuePath, ...path], device),
+			);
+		},
+	);
+}
+
+export function readsWebOnlyCaseProperty(
+	expression: Expression,
+	context: ExpressionContext,
+): boolean {
+	let found = false;
+	walkDeviceNodes(expression, context, (node) => {
+		if (!found && expressionLeafFeature(node) === "web-case-property-read")
+			found = true;
+	});
+	return found;
+}
+
 /** The features one expression node is on its own, without typing. */
 function contextFreeFeatures(node: Expression): PlatformFeatureId[] {
 	const found: PlatformFeatureId[] = [];
@@ -404,28 +444,7 @@ export function platformFeatureUses(
 			};
 			const context = slotContext(doc, value.ref, lookupTables);
 			if (context === undefined) continue;
-			if (serverOnlySearchSlot(context.profile)) {
-				// HQ's server evaluates the rest of this slot, which no
-				// platform reading describes; a device works out these values
-				// before the search runs.
-				walkSearchRuntimeValues(
-					value.expression,
-					context,
-					(runtime, valueContext, valuePath) => {
-						const deviceContext: ExpressionContext = {
-							...valueContext,
-							runsOnDevice: true,
-						};
-						walkPlatformNodes(runtime, (node, path) =>
-							visit(node, [...valuePath, ...path], deviceContext),
-						);
-					},
-				);
-				continue;
-			}
-			walkPlatformNodes(value.expression, (node, path) =>
-				visit(node, path, context),
-			);
+			walkDeviceNodes(value.expression, context, visit);
 		}
 		return uses;
 	};

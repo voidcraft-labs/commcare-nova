@@ -39,6 +39,7 @@ import {
 	whenInput,
 } from "@/lib/domain/expression/builders";
 import { slotContext } from "@/lib/domain/expression/context";
+import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression } from "@/lib/domain/expression/types";
 import {
 	lookupColumnIdSchema,
@@ -126,6 +127,59 @@ function bodyWithSearchRow(value: string) {
 			})),
 	});
 }
+
+it.each([
+	{
+		reader: "HQ",
+		text: csqlRow("Აprobe = 'x'"),
+		anchor: "Აprobe",
+		claims: 0,
+		platforms: [undefined, "android", "web-apps"],
+	},
+	{
+		reader: "the device",
+		text: `concat("village = '", count(instance('casedb')/casedb/case[@case_type = 'patient'][Აprobe = 'North']), "'")`,
+		anchor: "village",
+		claims: 1,
+		platforms: ["web-apps"],
+	},
+])(
+	"offers only valid platforms when $reader parses the Search property name",
+	async ({ text, anchor, claims, platforms }) => {
+		const body = bodyWithSearchRow(text);
+		const result = readHqApp(await inputFor(body));
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(result.defects).toEqual([]);
+		const { doc, declaration } = result.draft;
+		if (declaration.kind !== "choices")
+			throw new Error("The search app has no platform choices.");
+		const condition =
+			doc.modules[doc.moduleOrder[0]].caseListConfig?.searchCondition;
+		expect(condition).toMatchObject({
+			kind: "eq",
+			left: term(prop("patient", anchor)),
+		});
+		if (!condition) throw new Error("The search condition is missing.");
+		expect(
+			result.claims.counts[
+				"expressions-and-data/web-apps-case-property-read"
+			] ?? 0,
+		).toBe(claims);
+		expect(declaration.choices.map((choice) => choice.runsOnlyOn)).toEqual(
+			platforms,
+		);
+		for (const { runsOnlyOn } of declaration.choices) {
+			const declared = {
+				...doc,
+				appSettings: { ...doc.appSettings, runsOnlyOn },
+			};
+			expect(checkExpression(condition, rowContext(declared)).errors).toEqual(
+				[],
+			);
+		}
+	},
+);
 
 it("discovers a table and the place fixture from a Search request before binding the row", async () => {
 	const body = bodyWithSearchRow(

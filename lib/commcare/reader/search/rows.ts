@@ -39,6 +39,7 @@ import {
 	type SearchInputMode,
 	type SimpleSearchInputDef,
 } from "@/lib/domain/modules";
+import { readsWebOnlyCaseProperty } from "@/lib/domain/platformUses";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import {
 	readsSearchField,
@@ -83,6 +84,7 @@ import {
 	type SearchRowRuntimeClass,
 	searchRowRuntimeClasses,
 } from "../expressions/csqlRead";
+import { EXPRESSION_CLAIMS } from "../expressions/findings";
 import { core, flat, instanceId } from "../expressions/folds";
 import { searchRowProperties } from "../expressions/scanReads";
 import {
@@ -2059,6 +2061,13 @@ export function classifySearchRows(
 			if (classes.has(part as SearchRowRuntimeClass))
 				row.cursor.takePart("defaultValue", part, claim);
 		const rowContext = contexts({ slot: "case_search_filter" });
+		if (read.conjuncts.some((one) => readsWebOnlyCaseProperty(one, rowContext)))
+			ctx.accounting.claimEntry(
+				site,
+				EXPRESSION_CLAIMS.webCasePropertyRead.entry,
+				ROW_VALUE,
+				place,
+			);
 		if (
 			read.conjuncts.some((one) =>
 				holdsHqConvertedComparison(one, rowContext, read.types),
