@@ -10,7 +10,14 @@ import {
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { referencingSlotsOf } from "@/lib/doc/referenceIndex";
 import { casePropertyTargetKey } from "@/lib/domain";
-import { count, eq, literal, prop } from "@/lib/domain/expression/builders";
+import {
+	and,
+	count,
+	eq,
+	ifExpr,
+	literal,
+	prop,
+} from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
 import { parseFormExpression } from "../expressionAst";
@@ -129,7 +136,7 @@ function groupedApp(id: string, key: Expression) {
 	return { doc, slot, saved: field.calculate };
 }
 
-function savedApp() {
+function savedApp(source: Expression = parent) {
 	const village = { name: "village", label: "Village" };
 	const hidden = (id: string, calculate: Expression) =>
 		f({ kind: "hidden", uuid: testUuid(id), id, calculate });
@@ -158,7 +165,7 @@ function savedApp() {
 								id: "homes",
 								uuid: HOMES,
 								repeat_mode: "query_bound",
-								data_source: { ids_query: parent },
+								data_source: { ids_query: source },
 								children: [
 									hidden("repeated", villages(rowId, "patient")),
 									f({ kind: "text", id: "address", label: "Address" }),
@@ -172,7 +179,53 @@ function savedApp() {
 	});
 }
 
+it("keeps the saved row while editing a sibling condition within a function argument", () => {
+	const doc = savedApp();
+	const slot = calculation("direct");
+	const field = doc.fields[slot.uuid];
+	if (field.kind !== "hidden") throw new Error("Missing calculation");
+	const formula = (village: string) =>
+		ifExpr(
+			eq(literal(1), literal(1)),
+			count(
+				cases(
+					and(
+						eq(prop("patient", "case_id"), parent),
+						eq(prop("patient", "village"), literal(village)),
+					),
+				),
+			),
+			literal(0),
+		);
+	field.calculate = formula("north");
+	const printed = projectFormExpression(doc, slot, field.calculate, new Map());
+	expect(printed.unresolved).toEqual([]);
+	const edited = parseFormExpressionForSlot(
+		doc,
+		slot,
+		printed.text.replace("'north'", "'south'"),
+		new Map(),
+	);
+	expect(edited.ok && edited.expression).toEqual(formula("south"));
+});
+
 describe("saved linked-case identity", () => {
+	it("keeps a repeat's ID owner when the source projected an unqualified link", () => {
+		const doc = savedApp({
+			...patientIndex,
+			value: { kind: "case-index", identifier: "parent" },
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const slot = calculation("repeated");
+		const query = villageQuery("current()/../@id").replace(
+			"'north'",
+			"'south'",
+		);
+		const edited = parseFormExpressionForSlot(doc, slot, query, new Map());
+		expect(edited.ok && edited.expression).toEqual(
+			villages(rowId, "patient", "village", "south"),
+		);
+	});
 	it.each(groupedReads)(
 		"admits the unqualified ID saved with a grouped $group",
 		({ id, key }) => {

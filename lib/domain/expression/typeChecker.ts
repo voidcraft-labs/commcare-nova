@@ -3000,20 +3000,33 @@ function repeatRowIdType(
 	ctx: ExpressionContext,
 ): NodeType {
 	if (!query) return nodes("text", "string");
+	const row = expressionRowScope(query, ctx);
 	if (
 		ctx.ruleSet === "form" &&
 		query.kind === "project" &&
 		query.value.kind === "case-index" &&
 		query.of.kind === "cases" &&
-		query.of.source === "casedb"
+		query.of.source === "casedb" &&
+		row?.kind === "case"
 	) {
-		const key = caseQueryKey(query, ctx, "casedb");
-		const id = nodes("text", "string", "one", key?.caseIdOf);
-		return key?.indexOwner === undefined
-			? id
-			: { ...id, indexOwner: key.indexOwner };
+		// A repeat has always taken its ID's owner from the row query,
+		// including when the projected index itself was unqualified.
+		if (
+			row.caseType === undefined ||
+			(query.value.caseType !== undefined &&
+				query.value.caseType !== row.caseType)
+		)
+			return nodes("text", "string");
+		const target = caseIndexTarget(
+			row.caseType,
+			query.value.identifier,
+			ctx.facts.caseTypes,
+		);
+		return {
+			...nodes("text", "string", "one", target),
+			indexOwner: row.caseType,
+		};
 	}
-	const row = expressionRowScope(query, ctx);
 	return nodes(
 		"text",
 		"string",

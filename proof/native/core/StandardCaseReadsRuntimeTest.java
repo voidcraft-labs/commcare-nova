@@ -1,6 +1,7 @@
 package nova.compatibility;
 
 import java.io.ByteArrayInputStream;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import org.commcare.cases.model.Case;
@@ -11,12 +12,18 @@ import org.commcare.test.utilities.TestInstanceInitializer;
 import org.commcare.util.mocks.MockDataUtils;
 import org.commcare.util.mocks.MockUserDataSandbox;
 import org.javarosa.core.model.FormDef;
+import org.javarosa.core.model.FormIndex;
 import org.javarosa.core.model.condition.EvaluationContext;
 import org.javarosa.core.model.data.StringData;
 import org.javarosa.core.model.instance.*;
 import org.javarosa.core.model.instance.utils.InstanceUtils;
+import org.javarosa.core.model.utils.test.PersistableSandbox;
 import org.javarosa.core.test.FormParseInit;
+import org.javarosa.form.api.FormEntryController;
+import org.javarosa.form.api.FormEntryModel;
+import org.javarosa.model.xform.XFormSerializingVisitor;
 import org.javarosa.test_utils.ExprEvalUtils;
+import org.javarosa.xform.parse.XFormParser;
 import org.javarosa.xform.util.XFormUtils;
 import org.junit.Test;
 import static org.commcare.test.utilities.CaseTestUtils.xpathEvalAndAssert;
@@ -102,6 +109,69 @@ public class StandardCaseReadsRuntimeTest {
   assertFalse(data.getChild("middle", 0).isRelevant());
   assertFalse(data.getChild("third", 0).isRequired());
   assertTrue("A distinct later condition sees the blank flag", data.getChild("last", 0).isRequired());
+ }
+
+ // FormDef.createNewRepeat runs the calculation targeting seen, which also writes score.
+ // A full initialization instead runs each calculation in the definition's dependency order.
+ // FormDef.writeExternal/readExternal put conditions before independent calculations.
+ @Test public void addingAVisitRecalculatesBothCountsAndReloadUsesTheDefinitionsOrder() throws Exception {
+  String xml = """
+    <h:html xmlns:h="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/2002/xforms"
+            xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:jr="http://openrosa.org/javarosa">
+      <h:head><h:title>Visits</h:title><model>
+        <instance><data xmlns="http://nova.proof/shared-calculations" version="1" uiVersion="1" name="Visits">
+          <score/><note/><reason/><after/><visits jr:template=""><details/><seen/></visits>
+        </data></instance>
+        <instance id="casedb" src="jr://instance/casedb"/>
+        <bind nodeset="/data/score" calculate="%s"/>
+        <bind nodeset="/data/note" type="xsd:string"/>
+        <bind nodeset="/data/reason" type="xsd:string" relevant="count(%s[flag = 'yes']) > 0"/>
+        <bind nodeset="/data/after" calculate="if(/data/note = 'Visited', %s, 0)"/>
+        <bind nodeset="/data/visits/details" type="xsd:string"/>
+        <bind nodeset="/data/visits/seen" calculate="%s"/>
+      </model></h:head>
+      <h:body>
+        <input ref="/data/note"><label>Note</label></input>
+        <input ref="/data/reason"><label>Reason</label></input>
+        <group><label>Visits</label><repeat nodeset="/data/visits">
+          <input ref="/data/visits/details"><label>Details</label></input>
+        </repeat></group>
+      </h:body>
+    </h:html>
+    """.formatted(FLAGS, PATIENTS, FLAGS, FLAGS);
+  FormDef parsed = XFormUtils.getFormFromInputStream(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+  PersistableSandbox storage = new PersistableSandbox();
+  FormDef stored = storage.deserialize(storage.serialize(parsed), FormDef.class);
+  for (FormDef form : new FormDef[]{parsed, stored}) {
+   String initial = form == parsed ? "0" : "1";
+   form.initialize(true, new TestInstanceInitializer(restoredStorage("Ada")));
+   EvaluationContext context = form.getEvaluationContext();
+   xpathEvalAndAssert(context, "string(/data/score)", initial);
+   xpathEvalAndAssert(context, "string(/data/after)", "0");
+   xpathEvalAndAssert(context, "count(/data/visits)", 0.0);
+   FormEntryController controller = new FormEntryController(new FormEntryModel(form));
+   controller.jumpToIndex(FormIndex.createBeginningOfFormIndex());
+   assertEquals(FormEntryController.EVENT_QUESTION, controller.stepToNextEvent());
+   assertEquals(FormEntryController.ANSWER_OK, controller.answerQuestion(new StringData("Visited")));
+   xpathEvalAndAssert(context, "string(/data/score)", initial);
+   xpathEvalAndAssert(context, "string(/data/after)", "1");
+   int next = controller.stepToNextEvent();
+   if (next == FormEntryController.EVENT_GROUP) next = controller.stepToNextEvent();
+   assertEquals(FormEntryController.EVENT_PROMPT_NEW_REPEAT, next);
+   controller.newRepeat();
+   xpathEvalAndAssert(context, "string(/data/score)", "1");
+   xpathEvalAndAssert(context, "string(/data/visits/seen)", "1");
+
+   // Formplayer reloads the answers, then calls initialize(false, ...) with a fresh case instance.
+   byte[] saved = new XFormSerializingVisitor(false).serializeInstance(form.getMainInstance());
+   form.getMainInstance().cleanCache();
+   XFormParser.loadXmlInstance(form, new StringReader(new String(saved, StandardCharsets.UTF_8)));
+   form.initialize(false, new TestInstanceInitializer(restoredStorage("Ada")));
+   context = form.getEvaluationContext();
+   xpathEvalAndAssert(context, "string(/data/score)", initial);
+   xpathEvalAndAssert(context, "string(/data/visits/seen)", initial);
+   xpathEvalAndAssert(context, "string(/data/after)", "1");
+  }
  }
 
  private static TreeElement node(String name, String value) {
