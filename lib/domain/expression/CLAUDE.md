@@ -342,7 +342,8 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   device tests the whole value as one choice, and a value of no type (a `null`)
   is refused there too, since it prints as the blank text does.
   Both operands must give Core strings in every result branch. This includes
-  branches of a Hidden Value that supplies a choice. A record Boolean
+  branches of a Hidden Value or a generated case update that supplies
+  a choice, even through copies of that value. A record Boolean
   literal prints as quoted text, while a Boolean calculation does not.
   Annotating a number as text leaves it unquoted. For a device, the checker
   refuses that spelling in membership and in comparisons with a whole

@@ -153,6 +153,7 @@ import {
 	compileTerm,
 	formAnswersFor,
 	type GeneratedScalar,
+	holdsMultipleChoices,
 	operandRow,
 	recordQueryContextFor,
 	storedTextDataType,
@@ -863,12 +864,7 @@ export function canReturnMultiSelect(
 	if (expr.kind === "term" && expr.term.kind === "literal")
 		return expr.term.data_type === "multi_select";
 	if (expr.kind === "term" && expr.term.kind === "field")
-		return (
-			ctx.formFieldTypes?.get(expr.term.uuid) === "multi_select" ||
-			Array.isArray(
-				formAnswersFor(expr.term, ctx.bindings)?.get(expr.term.uuid),
-			)
-		);
+		return holdsMultipleChoices(expr.term, ctx);
 	if (expr.kind === "term" && expr.term.kind === "prop")
 		return storedTextDataType(expr.term, ctx) === "multi_select";
 	if (expr.kind === "project")

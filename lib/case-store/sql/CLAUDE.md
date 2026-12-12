@@ -663,7 +663,9 @@ Values whose calculation inherits multi-select. The instance carries such
 calculations as space-separated text; the term compiler converts that lexical
 value to a JSONB array before SQL evaluation, just as it does visible
 multi-select arrays. Only U+0020 separates choices (`DataUtil.java::splitOnSpaces`).
-Other text bindings remain text.
+Other text bindings remain text. When a Hidden Value can return either
+choices or a Boolean or number, the verified result class takes precedence
+over the inferred choice type before any tokenization.
 
 Inside a filter on a generated case path, a relative field reads the
 candidate row's answer and its verified class. A `current()` field keeps
