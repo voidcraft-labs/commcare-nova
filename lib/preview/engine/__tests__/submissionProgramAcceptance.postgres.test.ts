@@ -1852,6 +1852,11 @@ describe("engine → builder → executor acceptance", () => {
 				label: proseText("Prior moment"),
 				data_type: "datetime",
 			});
+			doc.caseTypes?.[0].properties.push({
+				name: "seen_copy",
+				label: proseText("Submitted value"),
+				data_type: "text",
+			});
 			doc.fields[uuids.extra] = fieldSchema.parse({
 				kind: "hidden",
 				uuid: uuids.extra,
