@@ -60,7 +60,8 @@ flat location fixture, a Connect forwarder, sync on form entry turned off,
 CommCare Supply turned off) is
 inserted on confirm and updated on withdrawal, never deleted. `app_deployment_baselines` (the app as CommCare
 HQ returned it when Nova last read it, gzip `bytea`, with the Nova revision it
-describes, CommCare HQ's file at each media path, and `first_publish_changes`,
+describes, CommCare HQ's file at each media path, and `first_publish_changes`
+including the reviewed menu UUIDs when a case lookup needs a session column,
 never set beside origin `create` or `unread`, held so by a CHECK) and
 `project_space_resource_baselines` (a lookup table or place as CommCare HQ
 returned it, keyed by Project, server, project space and HQ resource, so two

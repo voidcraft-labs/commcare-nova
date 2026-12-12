@@ -12,6 +12,7 @@
 import { z } from "zod";
 import type { AppSettings, BlueprintDoc } from "@/lib/domain";
 import type { Platform } from "@/lib/domain/platforms";
+import { type Uuid, uuidSchema } from "@/lib/domain/uuid";
 
 /** Every change a current or historically adopted app can still publish, in display order. */
 export const FIRST_PUBLISH_CHANGE_IDS = [
@@ -238,6 +239,8 @@ export const FIRST_PUBLISH_PLATFORM: ReadonlyMap<
 
 /** What a baseline keeps of a list. */
 export interface StoredFirstPublish {
+	/** Only menus whose reviewed publish adds the hidden session column. */
+	readonly lookupSessionMenus?: readonly Uuid[];
 	/** Set by a full accepted reading under the source-preserving Refresh contract.
 	 * An older first-publish list can describe a different source. */
 	readonly reviewed?: 1;
@@ -261,6 +264,10 @@ export interface StoredFirstPublish {
 	readonly of: "first-publish" | "next-publish";
 }
 
+/** Private input to a baseline write. The public view contains no menu identities. */
+export type FirstPublishToStore = FirstPublishView &
+	Pick<StoredFirstPublish, "lookupSessionMenus">;
+
 /** The universal spelling has no independent affected input. File removals
  * are authorized separately for the exact projected import. */
 export function hasRegisteredPublishInputs(
@@ -275,6 +282,8 @@ export function hasRegisteredPublishInputs(
 
 export function needsStoredPublishReview(card: StoredFirstPublish): boolean {
 	return (
+		(card.ids.includes("lookup-session-column-added") &&
+			!card.lookupSessionMenus?.length) ||
 		(card.of === "first-publish" && card.reviewed !== 1) ||
 		(card.reviewedInputs !== 1 && hasRegisteredPublishInputs(card.ids))
 	);
@@ -283,6 +292,7 @@ export function needsStoredPublishReview(card: StoredFirstPublish): boolean {
 export const storedFirstPublishSchema: z.ZodType<StoredFirstPublish> =
 	z.strictObject({
 		ids: z.array(firstPublishChangeIdSchema).readonly(),
+		lookupSessionMenus: z.array(uuidSchema).min(1).readonly().optional(),
 		reviewed: z.literal(1).optional(),
 		reviewedInputs: z.literal(1).optional(),
 		removedFiles: z
@@ -296,6 +306,8 @@ export const storedFirstPublishSchema: z.ZodType<StoredFirstPublish> =
 export interface FirstPublishApp {
 	readonly appSettings: Pick<AppSettings, "runsOnlyOn" | "showIncompleteForms">;
 	readonly connectRoles: BlueprintDoc["connectRoles"];
+	/** Run the publisher's decision only for a live card with this notice. */
+	readonly lookupSessionColumns: () => ReadonlySet<Uuid>;
 }
 
 /**
@@ -311,6 +323,7 @@ export function firstPublishViewFromStored(
 	{
 		appSettings: { runsOnlyOn, showIncompleteForms },
 		connectRoles,
+		lookupSessionColumns,
 	}: FirstPublishApp,
 ): FirstPublishView {
 	const present = new Set<FirstPublishChangeId>(stored.ids);
@@ -329,6 +342,11 @@ export function firstPublishViewFromStored(
 	if (showIncompleteForms) present.delete("incomplete-forms-tile-hidden");
 	if (connectRoles.length === 0)
 		present.delete("connect-app-captures-location");
+	if (present.has("lookup-session-column-added")) {
+		const written = lookupSessionColumns();
+		if (!stored.lookupSessionMenus?.some((uuid) => written.has(uuid)))
+			present.delete("lookup-session-column-added");
+	}
 	const ids = FIRST_PUBLISH_CHANGE_IDS.filter((id) => present.has(id));
 	return {
 		ids,

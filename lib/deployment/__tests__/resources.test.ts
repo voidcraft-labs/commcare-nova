@@ -11,7 +11,14 @@
  * that passes preflight moves the state on before it makes the new app.
  */
 
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
+import {
+	lookupSessionApp,
+	workerName,
+} from "@/lib/commcare/reader/caseList/__tests__/lookupSessionApp";
+import { type BlueprintDoc, calculatedColumn } from "@/lib/domain";
+import { firstPublishApp } from "../firstPublishApp";
 import {
 	deploymentEnding,
 	firstPublishOf,
@@ -341,16 +348,16 @@ const storedList = {
 // Publish dialog that leads with what a first publish changes in an HQ app
 // CommCare HQ reported gone, where the publish makes a new app instead.
 describe("the stored first-publish list", () => {
+	const app = {
+		connectRoles: [],
+		appSettings: { runsOnlyOn: undefined, showIncompleteForms: false },
+		lookupSessionColumns(): never {
+			throw new Error("An unrelated card asked for a suite build.");
+		},
+	};
+
 	it("is shown while the live mapping names the app it was stored for", () => {
-		expect(
-			firstPublishOf(record([appMapping({})]), storedList, {
-				connectRoles: [],
-				appSettings: {
-					runsOnlyOn: undefined,
-					showIncompleteForms: false,
-				},
-			}),
-		).toEqual({
+		expect(firstPublishOf(record([appMapping({})]), storedList, app)).toEqual({
 			ids: ["forms-and-settings-rewritten", "unused-media-entries-removed"],
 			touchesWorkers: false,
 			of: "first-publish",
@@ -358,45 +365,96 @@ describe("the stored first-publish list", () => {
 	});
 
 	it("is not shown for another HQ app, an ended deployment, or an app CommCare HQ reported gone", () => {
-		expect(
-			firstPublishOf(record([appMapping({ remoteId: "other" })]), storedList, {
-				connectRoles: [],
-				appSettings: {
-					runsOnlyOn: undefined,
-					showIncompleteForms: false,
-				},
-			}),
-		).toBeNull();
-		expect(
-			firstPublishOf(record([]), storedList, {
-				connectRoles: [],
-				appSettings: {
-					runsOnlyOn: undefined,
-					showIncompleteForms: false,
-				},
-			}),
-		).toBeNull();
-		expect(
-			firstPublishOf(
-				record([appMapping({ remoteMissingAt: AT })]),
-				storedList,
-				{
-					connectRoles: [],
-					appSettings: { runsOnlyOn: undefined, showIncompleteForms: false },
-				},
-			),
-		).toBeNull();
+		for (const view of [
+			record([appMapping({ remoteId: "other" })]),
+			record([]),
+			record([appMapping({ remoteMissingAt: AT })]),
+		])
+			expect(firstPublishOf(view, storedList, app)).toBeNull();
 	});
 
 	it("is shown for a released mapping, which the publish takes back and updates in place", () => {
 		expect(
-			firstPublishOf(record([appMapping({ releasedAt: AT })]), storedList, {
-				connectRoles: [],
-				appSettings: {
-					runsOnlyOn: undefined,
-					showIncompleteForms: false,
-				},
-			})?.ids,
+			firstPublishOf(record([appMapping({ releasedAt: AT })]), storedList, app)
+				?.ids,
 		).toEqual(["forms-and-settings-rewritten", "unused-media-entries-removed"]);
 	});
+
+	it("requires review when the saved lookup notice has no reviewed menus", () => {
+		const stored = {
+			...storedList.stored,
+			reviewedInputs: 1,
+			ids: ["lookup-session-column-added"],
+		} as const;
+		expect(
+			firstPublishOf(record([appMapping({})]), { ...storedList, stored }, app),
+		).toEqual({
+			of: "first-publish",
+			ids: [],
+			touchesWorkers: false,
+			needsReview: true,
+		});
+	});
+
+	it.each(["first-publish", "next-publish"] as const)(
+		"follows the reviewed lookup through removal and restoration (%s)",
+		(of) => {
+			const doc = lookupSessionApp(undefined, { secondList: true });
+			const [reviewed, other] = doc.moduleOrder;
+			const id = "lookup-session-column-added";
+			const state = {
+				remoteAppId: "hq-app",
+				stored: {
+					reviewed: 1,
+					reviewedInputs: 1,
+					ids: ["forms-and-settings-rewritten", id],
+					lookupSessionMenus: [reviewed],
+					webAppsOnInHq: true,
+					of,
+				},
+			} as const;
+			const deployment = record([appMapping({})]);
+			const show = (current: BlueprintDoc) =>
+				firstPublishOf(deployment, state, firstPublishApp(current));
+			const shown = {
+				of,
+				ids: ["forms-and-settings-rewritten", id],
+				touchesWorkers: true,
+			};
+			const hidden = {
+				of,
+				ids: ["forms-and-settings-rewritten"],
+				touchesWorkers: false,
+			};
+			expect(show(doc)).toEqual(shown);
+			const removed = produce(doc, (draft) => {
+				draft.moduleOrder.reverse();
+				delete draft.modules[reviewed].caseListConfig?.deviceLookup;
+			});
+			// Another menu still emits the column it already had on HQ.
+			expect(firstPublishApp(removed).lookupSessionColumns()).toEqual(
+				new Set([other]),
+			);
+			expect(show(removed)).toEqual(hidden);
+			// If both lists needed a new column at review, the second still counts.
+			expect(
+				firstPublishOf(
+					deployment,
+					{
+						...state,
+						stored: { ...state.stored, lookupSessionMenus: [reviewed, other] },
+					},
+					firstPublishApp(removed),
+				),
+			).toEqual(shown);
+			const loaded = produce(doc, (draft) => {
+				const list = draft.modules[reviewed].caseListConfig;
+				if (!list) throw new Error("The reviewed menu lost its list.");
+				const name = list.columns[0];
+				list.columns[0] = calculatedColumn(name.uuid, "Worker", workerName);
+			});
+			expect(show(loaded)).toEqual(hidden);
+			expect(show(doc)).toEqual(shown);
+		},
+	);
 });

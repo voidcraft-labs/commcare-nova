@@ -171,8 +171,8 @@ export interface FirstPublishState {
  * stays stored, so it shows again where a check finds the app restored
  * through CommCare HQ's own undo. A released mapping still shows it: the
  * publish settles the claim first and, taking it back, updates that same
- * app. The two Web Apps lines are worked out from where the app runs now
- * (`firstPublishViewFromStored`).
+ * app. Only a live reviewed card can ask the publisher which case lists
+ * still need a session column (`firstPublishApp.ts`).
  */
 export function firstPublishOf(
 	deployment: DeploymentWithResources,

@@ -4615,7 +4615,9 @@ none (`changes.py::placed`). A review that newly lists `unshown-form-media-remov
 records the current reading's exact itext, form media listing and mapping places
 in the capture. A media value can disappear only at its own language and slot.
 A file can leave the form listing or app map only when the reading gave that exact place.
-The other next-publish changes stand across the app. On such a document, proofs 1, 2 and 3 accept
+For `lookup-session-column-added`, the capture names the lookup's arguments
+and the new hidden column on that list. Only the generated session read can
+explain the added column. On such a document, proofs 1, 2 and 3 accept
 exactly the differences a row of a listed change names (`proof/checks/changes.py::undeclared`, called before the
 register), and the check `changes` (`proof/checks/test_next_publish_changes.py`)
 holds the list strict both ways over the three proofs together: a difference

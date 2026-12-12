@@ -9251,7 +9251,7 @@ def lookup_extra_reads_unloaded_session(use, manifest):
     The missing instance is a distinct held class on both ordinary and custom tile lists.
     An invalid active argument or result still belongs to its own refusal.
     """
-    at, detail, kind, module = _detail_of(use)
+    at, detail, kind, _ = _detail_of(use)
     if kind != "short" or at.key != "lookup_extras" or _short_lookup(use) is None or _missing_lookup_arguments(detail):
         return False
     if (_lookup_has_other_unsupported_setting(use, manifest, detail) or _empty_lookup_result_header(detail)
@@ -9272,34 +9272,57 @@ def _lookup_worker_session(use, manifest, values):
     if index is None:
         return None
     scope = {f"m{index}_case_short", f"m{index}_search_short"}
-    seen = False
-    supplied = set()
+    expected = preset_source(manifest, "commcaresession")
+    observed = None
     for suite in _app_suites(at.app):
-        entries = {}
-        for entry in suite.root:
-            if entry.tag not in {"entry", "remote-request"}:
-                continue
-            entries.setdefault(_command_id(entry), entry)
-            if any(datum.get("detail-select") in scope for datum in entry.findall("./session/datum")):
-                seen = True
-                supplied.update(node.get("src") for node in entry.findall("instance[@id='commcaresession']"))
-        for menu in suite.root.findall("menu"):
-            if menu.find("instance[@id='commcaresession']") is None:
-                continue
-            opening = [entries[command] for command in
-                       [item.get("id") for item in menu.findall("command")] + [menu.get("id")]
-                       if command in entries]
-            if not opening:
-                continue
-            datums = [entry.findall("./session/datum") for entry in opening]
-            for prefix in zip(*datums):
-                if len({datum.get("id") for datum in prefix}) != 1:
-                    break
-                if prefix[0].get("detail-select") in scope:
-                    supplied.update(node.get("src") for node in menu.findall("instance[@id='commcaresession']"))
-    if supplied:
-        return "loaded" if supplied == {preset_source(manifest, "commcaresession")} else "conflict"
-    return "missing" if seen else None
+        for declarations in _lookup_session_declarations(suite.root, scope):
+            # Count declarations on one route before combining routes. Two alike on one opener
+            # are ambiguous. Two different openers may each declare the same session.
+            if not declarations:
+                observed = observed or "missing"
+            elif len(declarations) != 1 or not expected or declarations[0].get("src") != expected:
+                return "conflict"
+            else:
+                observed = "loaded"
+    return observed
+
+
+def _lookup_session_declarations(root, scope):
+    """Direct selectors and the common datum prefix that Core asks for on a menu."""
+    details = [detail.get("id") for detail in root.findall("detail") if detail.get("id") in scope]
+    if not details or len(details) != len(set(details)):
+        return
+    entries = {}
+    for entry in root:
+        if entry.tag not in {"entry", "remote-request"}:
+            continue
+        datums = [node for node in entry.findall("./session/*") if node.tag in {"datum", "instance-datum", "query"}]
+        command = _command_id(entry)
+        if command:
+            entries.setdefault(command, datums)
+        if any(datum.get("detail-select") in details for datum in datums):
+            yield entry.findall("instance[@id='commcaresession']")
+
+    # Several physical modules may contribute commands to the same menu.
+    menus = {}
+    for menu in root.findall("menu"):
+        if menu.get("id"):
+            menus.setdefault(menu.get("id"), []).append(menu)
+    for menu_id, parts in menus.items():
+        commands = [item.get("id") for menu in parts for item in menu.findall("command")]
+        opening = [entries[key] for key in [*commands, menu_id] if key in entries]
+        if not opening:
+            continue
+        for prefix in zip(*opening):
+            if not prefix[0].get("id") or len({datum.get("id") for datum in prefix}) != 1:
+                break
+            if prefix[0].get("detail-select") in details:
+                for menu in reversed(parts):
+                    declarations = menu.findall("instance[@id='commcaresession']")
+                    if declarations:
+                        yield declarations
+                        break
+                break
 
 
 def _case_id_result_template(template):

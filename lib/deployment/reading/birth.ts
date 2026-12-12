@@ -72,7 +72,7 @@ export function adoptedDeploymentWrite(input: {
 	readonly candidate: PreparedGenesisCandidate;
 }): Omit<AdoptedDeploymentWrite, "at"> {
 	const { key, gathered, chosen, candidate } = input;
-	const { fetched, draft } = gathered;
+	const { fetched } = gathered;
 	const target = { server: key.server, domain: key.domain };
 	const doc = candidate.prepared.nextDoc;
 	const prepared = adoptionExportBoundary(
@@ -103,7 +103,7 @@ export function adoptedDeploymentWrite(input: {
 				doc,
 				ANSWERED_FIRST_PUBLISH_CHANGES,
 			),
-			draft.facts,
+			chosen.firstPublishFacts,
 		),
 	});
 	return {

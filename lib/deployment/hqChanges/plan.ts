@@ -1776,7 +1776,7 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 	 * by its reading, whatever the declaration, and no Web Apps line. */
 	const currentIds = firstPublishListToStore(
 		nowChoice.firstPublish,
-		nowReading.draft.facts,
+		nowChoice.firstPublishFacts,
 	).ids;
 	let publishChanges: readonly FirstPublishChangeId[];
 	const changedPublishSubjects: FirstPublishChangeId[] = [];
@@ -1799,7 +1799,7 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 		});
 		const baseIds = firstPublishListToStore(
 			firstPublishChangesFor(baseFacts),
-			baseDraft.facts,
+			baseFacts,
 		).ids;
 		// The app-wide spelling is unconditional. A physical file has its own
 		// prospective import comparison, using target paths and upload receipts.

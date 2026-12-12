@@ -32,7 +32,7 @@ import type { Uuid } from "@/lib/domain/uuid";
 import type { PreparedExportBoundary } from "@/lib/export/boundaryValidation";
 import {
 	type FirstPublishChangeId,
-	type FirstPublishView,
+	type FirstPublishToStore,
 	hasRegisteredPublishInputs,
 	type StoredFirstPublish,
 } from "@/lib/publish/firstPublishChangeIds";
@@ -670,13 +670,16 @@ export function adoptedAppBaselineWrite(input: {
 	readonly observedAt: string;
 	/** The chosen declaration's list, from the create's own acceptance, as a
 	 *  list stores it (`reading/firstPublishChanges.ts::firstPublishListToStore`). */
-	readonly firstPublish: FirstPublishView;
+	readonly firstPublish: FirstPublishToStore;
 }): AppBaselineWrite & { readonly origin: "read" } {
 	const normalized = adoptedSourceNormalized(input.remoteAppId, input.source);
 	const ownership = adoptedBaselineOwnership(input);
 	const ids = input.firstPublish.ids.filter((id) => !DECLARATION_IDS.has(id));
 	const removed = adoptionFileRemovals(input.source, input.prepared);
 	const list: StoredFirstPublish = {
+		...(input.firstPublish.lookupSessionMenus && {
+			lookupSessionMenus: input.firstPublish.lookupSessionMenus,
+		}),
 		...(removed.length && { removedFiles: removed.map((file) => file.digest) }),
 		...(hasRegisteredPublishInputs(ids) && { reviewedInputs: 1 as const }),
 		reviewed: 1,

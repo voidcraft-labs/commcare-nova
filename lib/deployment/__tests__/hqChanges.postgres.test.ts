@@ -976,14 +976,17 @@ describe("recordHqChangesTaken", () => {
 		);
 		it("takes this reading's list for an app not yet published, less the two Web App lines", async () => {
 			const birth = await born();
+			const lookupSessionMenus = [testUuid("reviewed-list")];
 			expect((await baselineRow()).first_publish_changes).toEqual(BORN_LIST);
 			await recordHqChangesTaken(
 				AT_HEAD,
 				taken(birth, {
 					firstPublish: {
 						accepted: {
+							lookupSessionMenus,
 							ids: [
 								"text-spaces-dropped",
+								"lookup-session-column-added",
 								"web-apps-turned-on",
 								"case-names-checked",
 							],
@@ -998,7 +1001,12 @@ describe("recordHqChangesTaken", () => {
 			);
 			expect((await baselineRow()).first_publish_changes).toEqual({
 				reviewed: 1,
-				ids: ["case-names-checked", "text-spaces-dropped"],
+				ids: [
+					"case-names-checked",
+					"lookup-session-column-added",
+					"text-spaces-dropped",
+				],
+				lookupSessionMenus,
 				webAppsOnInHq: false,
 				of: "first-publish",
 			});
@@ -1006,6 +1014,10 @@ describe("recordHqChangesTaken", () => {
 
 		it("takes the next publish's changes after a publish, with the setting the source holds", async () => {
 			const birth = await pushed(await born());
+			const lookupSessionMenus = [
+				testUuid("first-list"),
+				testUuid("second-list"),
+			];
 			expect((await baselineRow()).first_publish_changes).toBeNull();
 			await recordHqChangesTaken(
 				{ kind: "own", headSeq: 2 },
@@ -1013,11 +1025,16 @@ describe("recordHqChangesTaken", () => {
 					read: { sourceDigest: digestOf(SOURCE), novaRevision: 2 },
 					firstPublish: {
 						accepted: {
-							ids: ["forms-and-settings-rewritten"],
-							touchesWorkers: false,
+							lookupSessionMenus,
+							ids: [
+								"forms-and-settings-rewritten",
+								"lookup-session-column-added",
+							],
+							touchesWorkers: true,
 							of: "first-publish",
 						},
 						publishChanges: [
+							"lookup-session-column-added",
 							"media-files-renamed",
 							"web-apps-turned-on",
 							"case-settings-respelled",
@@ -1030,11 +1047,20 @@ describe("recordHqChangesTaken", () => {
 				origin: "changes",
 				nova_revision: 2,
 				first_publish_changes: {
-					ids: ["case-settings-respelled", "media-files-renamed"],
+					ids: [
+						"case-settings-respelled",
+						"lookup-session-column-added",
+						"media-files-renamed",
+					],
+					lookupSessionMenus,
 					webAppsOnInHq: false,
 					of: "next-publish",
 				},
 			});
+			const states = await deploymentStore.readFirstPublishStates(birth.scope);
+			expect(
+				[...states.values()].map(({ stored }) => stored.lookupSessionMenus),
+			).toEqual([lookupSessionMenus]);
 		});
 
 		/** A first bring-in over a push whose plan names the location list setting. */

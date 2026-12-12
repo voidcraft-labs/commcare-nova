@@ -81,7 +81,11 @@ import {
 	lookupEvaluateExtrasControl,
 } from "../../suite/case-list/deviceLookup";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
-import type { FormSyntax } from "../../xpath/formSyntax";
+import {
+	type FormSyntax,
+	rootInstance,
+	visitSyntax,
+} from "../../xpath/formSyntax";
 import { scannedInstances } from "../../xpath/instanceSources";
 import { w } from "../../xpath/wire/builders";
 import { sessionContextPath } from "../../xpath/wire/fromExpression";
@@ -664,6 +668,24 @@ const workerExtraText = CASE_LIST_LOOKUP_WORKER_FIELDS.map((field) => ({
 	text: hqXPathText(hqXPath(sessionContextPath(field))),
 }));
 
+/** A new column makes the whole session available to every evaluated
+ * argument. Check every complete path, including conditional branches
+ * and the other arguments beside the one that requires the column. */
+function readsOtherSessionData(node: FormSyntax, text: string): boolean {
+	const { id } = sessionInstance();
+	const prefixes = new Set<FormSyntax>();
+	let other = false;
+	visitSyntax(node, (part) => {
+		if (part.kind === "child" && part.left) prefixes.add(part.left);
+		if (part.kind === "filter") prefixes.add(part.base);
+		if (part.kind === "group") prefixes.add(part.value);
+		if (other || prefixes.has(part) || rootInstance(part) !== id) return;
+		const path = text.slice(part.from, part.to);
+		other = !workerExtraText.some((field) => sameXPathText(path, field.text));
+	});
+	return other;
+}
+
 const LOOKUP_CONFIDENCE_KEYS = defineClaims(
 	"caseList.details.lookupConfidence",
 	{
@@ -763,6 +785,7 @@ type LookupRead = {
 	lookup: CaseListDeviceLookup;
 	heading?: HeldTexts;
 	extraFormulas: { uuid: Uuid; text: string; index: number }[];
+	otherSessionData: boolean;
 	resultFormulaText?: string;
 	clearedResultKey: boolean;
 };
@@ -801,6 +824,7 @@ function textDeviceLookup(
 		return undefined;
 	const extras: DeviceLookupExtra[] = [];
 	const extraFormulas: LookupRead["extraFormulas"] = [];
+	let otherSessionData = false;
 	const extraCounts = new Map<string, number>();
 	const controls: NonNullable<CaseListDeviceLookup["evaluationControls"]> = [];
 	const last = lastLookupExtraByName(rawExtras);
@@ -882,6 +906,7 @@ function textDeviceLookup(
 			extras.push({ name: entry.key, legacyText: source, legacyLiteral: true });
 			continue;
 		}
+		otherSessionData ||= readsOtherSessionData(parsed.node, source);
 		const uuid = ctx.accounting.identity(
 			ctx.identities.claim(key, detail.pointer),
 			detail.place,
@@ -957,6 +982,7 @@ function textDeviceLookup(
 		heading,
 		resultFormulaText,
 		extraFormulas,
+		otherSessionData,
 		clearedResultKey,
 	};
 }
@@ -1404,6 +1430,7 @@ export interface CaseListReading {
 	readonly module: DraftModule;
 	readonly short: JsonCursor;
 	readonly lookupExtrasClaim?: Claim<"take">;
+	readonly lookupReadsOtherSessionData?: boolean;
 	readonly long: JsonCursor;
 	readonly sort: SortReading;
 	readonly tile: TileReading;
@@ -1789,6 +1816,7 @@ interface CaseListShortReading {
 	select?: HeldTexts;
 	deviceLookup?: CaseListDeviceLookup;
 	lookupExtrasClaim?: Claim<"take">;
+	lookupReadsOtherSessionData?: boolean;
 	lookup?: HeldTexts;
 	lookupHeadingSources?: CaseListConfig["lookupHeadingSources"];
 }
@@ -1952,6 +1980,9 @@ function readDetailKeys(
 			onList && session !== "conflict"
 				? textDeviceLookup(ctx, module, detail)
 				: undefined;
+		const unsafeSession =
+			session === "conflict" ||
+			(session === "missing" && parsedLookup?.otherSessionData);
 		if (
 			screen === "short" &&
 			detail.peek("case_tile_template") === "icon_text_grid"
@@ -1966,7 +1997,7 @@ function readDetailKeys(
 				if (claim !== undefined) detail.refuse(key, claim);
 			}
 			ok = false;
-		} else if (wording && parsedLookup !== undefined) {
+		} else if (wording && parsedLookup !== undefined && !unsafeSession) {
 			const {
 				lookup,
 				heading,
@@ -1975,6 +2006,7 @@ function readDetailKeys(
 				clearedResultKey,
 			} = parsedLookup;
 			wording.lookup = heading;
+			wording.lookupReadsOtherSessionData = parsedLookup.otherSessionData;
 			const storedHeading = detail.peek("lookup_field_header");
 			if (heading !== undefined)
 				wording.lookupHeadingSources = retainedLookupHeading(
@@ -2188,7 +2220,7 @@ function readDetailKeys(
 			} else if (relativeExtra) {
 				cause = D.lookupRelativeExtra;
 				detail.refuse("lookup_extras", cause);
-			} else if (session === "conflict") {
+			} else if (unsafeSession) {
 				cause = D.lookupUnresolvedSession;
 				detail.refuse("lookup_extras", cause);
 			} else if (lookupHasEmptyResultHeader(detail)) {
@@ -3529,6 +3561,7 @@ export function readCaseDetails(
 		module,
 		short,
 		lookupExtrasClaim: wording.lookupExtrasClaim,
+		lookupReadsOtherSessionData: wording.lookupReadsOtherSessionData,
 		long,
 		sort,
 		tile,
