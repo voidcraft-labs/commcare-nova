@@ -152,6 +152,7 @@ import {
 	compileStoredText,
 	compileTerm,
 	formAnswersFor,
+	type GeneratedScalar,
 	operandRow,
 	recordQueryContextFor,
 	storedTextDataType,
@@ -809,7 +810,7 @@ export function canReturnNumericCaseText(
 		case "term": {
 			if (expr.term.kind === "form-node")
 				return (
-					generatedNumber(expr, ctx) !== undefined ||
+					generatedScalar(expr, ctx) !== undefined ||
 					(use === "comparison" &&
 						isSubmissionCaseLeaf(expr.term) &&
 						expr.term.node.facet.role === "property")
@@ -887,8 +888,8 @@ export function compileCaseScalar(
 		);
 	if (expr.kind === "coalesce")
 		return compileCoalesce(expr.values, ctx, compileCaseScalar);
-	const generated = generatedNumber(expr, ctx);
-	if (generated) return sql`jsonb_build_array(${generated.submitted}::text)`;
+	const generated = generatedScalar(expr, ctx);
+	if (generated) return unpackGeneratedScalar(generated);
 	if (
 		expr.kind === "term" &&
 		expr.term.kind === "literal" &&
@@ -1120,8 +1121,8 @@ function compileCaseNodeTestValue(
 		return compileCaseIndexOf(expr.args, ctx);
 	if (reading === "coerced")
 		return sql`to_jsonb((${heldCoercedText(expr, ctx)})::text)`;
-	const generated = generatedNumber(expr, ctx);
-	if (generated) return sql`jsonb_build_array(${generated.submitted}::text)`;
+	const generated = generatedScalar(expr, ctx);
+	if (generated) return unpackGeneratedScalar(generated);
 	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
 	const scalar = typeof held === "object" ? held.nodes : held;
 	if (reading === "comparison") {
@@ -2043,6 +2044,8 @@ function compileCaseCopyWrite(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const bound = submittedBinding(expr, ctx);
+	if (bound) return bound;
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCond(expr.args, ctx, compileCaseCopyWrite);
 	if (expr.kind === "if")
@@ -2136,8 +2139,8 @@ export function compileSubmissionValue(
 	savedAsText: boolean,
 	keepsCaseLeaf = false,
 ): AliasableExpression<unknown> {
-	const generated = generatedNumber(expr, ctx);
-	if (generated) return sql`${JSON.stringify(generated)}::jsonb`;
+	const bound = submittedBinding(expr, ctx);
+	if (bound) return bound;
 	if (keepsCaseLeaf) {
 		let mayCopyVerifiedAnswer = false;
 		if (ctx.bindings.calculatedFieldClasses !== undefined)
@@ -2231,13 +2234,48 @@ function submittedDateIsTyped(
 /** A bare node selected by a calculated bind keeps both spellings. Use the
  * normal term compiler for text operations and for paths with zero or many
  * matches, including its lazy refusal on a multi-node scalar read. */
-function generatedNumber(
+function generatedScalar(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ) {
 	if (expr.kind !== "term" || expr.term.kind !== "form-node") return;
 	const nodes = ctx.bindings.formNodes?.get(formNodeReadKey(expr.term));
 	if (nodes?.length === 1 && typeof nodes[0] !== "string") return nodes[0];
+}
+
+function unpackGeneratedScalar(value: GeneratedScalar) {
+	return value.booleanValue === undefined
+		? sql`jsonb_build_array(${value.submitted}::text)`
+		: sql`to_jsonb(${value.booleanValue}::boolean)`;
+}
+
+/** A selected branch or a bare copy keeps the answer class through
+ * Recalculate.wrapData. Only a verified Boolean gives "0" false truth. */
+function submittedBinding(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	const generated = generatedScalar(expr, ctx);
+	if (generated) return sql`${JSON.stringify(generated)}::jsonb`;
+	if (
+		expr.kind !== "term" ||
+		expr.term.kind !== "field" ||
+		expr.term.role ||
+		expr.term.filters ||
+		ctx.bindings.calculatedFieldClasses?.get(expr.term.uuid) !== "boolean"
+	)
+		return;
+	const submitted = formAnswersFor(expr.term, ctx.bindings)?.get(
+		expr.term.uuid,
+	);
+	if (submitted !== "1" && submitted !== "0") return;
+	const booleanValue = submitted === "1";
+	const value: GeneratedScalar = {
+		submitted,
+		booleanValue,
+		xpathString: String(booleanValue),
+	};
+	return sql`${JSON.stringify(value)}::jsonb`;
 }
 
 /** JSONB encodes infinities as strings. Retain their number class so a later
@@ -2267,8 +2305,8 @@ function compileSubmittedBranch(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
-	const generated = generatedNumber(expr, ctx);
-	if (generated) return sql`${JSON.stringify(generated)}::jsonb`;
+	const bound = submittedBinding(expr, ctx);
+	if (bound) return bound;
 	switch (expr.kind) {
 		case "if":
 			return compileIf(

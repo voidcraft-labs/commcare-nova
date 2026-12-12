@@ -141,10 +141,12 @@ export type TermBindingValue = string | number | boolean | Date | null;
  */
 export type FormFieldBindingValue = TermBindingValue | readonly string[];
 
-/** A LongData leaf can submit digits and still read as a Double in XPath. */
-export interface GeneratedNumber {
+/** Core unpacks LongData as a Double and BooleanData as a Boolean, even
+ * when both submit the same digits. Preserve the value for later binds. */
+export interface GeneratedScalar {
 	readonly submitted: string;
 	readonly xpathString: string;
+	readonly booleanValue?: boolean;
 }
 
 type RuntimeBindingValue = TermBindingValue | FormFieldBindingValue;
@@ -216,7 +218,7 @@ export interface TermBindings {
 	/** The containing expression’s answer rows inside a form path bracket. */
 	originFormFields?: ReadonlyMap<string, FormFieldBindingValue>;
 	/** Physical primary-instance case leaves evaluated by this submission. */
-	formNodes?: ReadonlyMap<string, readonly (string | GeneratedNumber)[]>;
+	formNodes?: ReadonlyMap<string, readonly (string | GeneratedScalar)[]>;
 	/** The live row positions of this submission's enclosing repeats. */
 	formRepeatPositions?: ReadonlyMap<Uuid, number>;
 	/** Start of the worker’s signed form entry. */

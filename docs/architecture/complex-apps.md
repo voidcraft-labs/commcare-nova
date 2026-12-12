@@ -873,8 +873,10 @@ Preview keeps the same operation order, including nested calculations, and
 checks typed numeric answers separately from text conversion. A nonnumeric
 result writes a blank to an untyped leaf. A guarded external or location ID
 converts the result to text before submission, so it keeps `NaN`. A shared
-update can use the text to decide whether to submit a row while writing the
-unconverted result to the leaf. A skipped write leaves the case alone.
+update uses the sources' text to decide whether to submit the group, then
+writes each unconverted result only when its condition holds. When every
+condition fails, a relevant group still submits an empty update and advances
+the selected case's timestamp. An irrelevant group submits no update.
 
 A type change retains stored properties, including ones missing from the
 destination's declarations. A later write validates its submitted leaves
@@ -1162,7 +1164,8 @@ shape:
   dereferences unguarded. Pairing every non-create block with an `<update/>` (its
   writes, or an idempotent `case_type`) routes through
   `loadCase(errorIfMissing=true)` and yields a clean readable error instead. An
-  empty `<update/>` is a no-op on both runtimes. Attachment-carrying blocks share
+  empty `<update/>` leaves properties alone and records the update time.
+  Attachment-carrying blocks share
   the same null-deref shape and the same guard.
 - `<create>` accepts only `case_type`, `case_name`, and `owner_id` children and
   rejects extras, so any additional create-time property write emits in the

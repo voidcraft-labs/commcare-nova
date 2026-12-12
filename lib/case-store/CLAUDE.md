@@ -312,9 +312,9 @@ those tables `FOR UPDATE` before changing either definitions or rows, so all
 operation conditions and values read the same pre-effect lookup generation.
 
 An operation's condition is checked before its write conditions, and each write
-condition is checked before its value is evaluated. A false condition skips the
-value entirely, including arithmetic on unanswered form fields; it preserves
-the existing property rather than making a blank overwrite. All guards and
+condition is checked before its value is evaluated. A false write condition
+preserves the existing property and skips the calculation unless the shared
+update group also needs its result to decide relevance. All guards and
 values keep their physical instance's bindings and run before effects under
 the same app/Project advisory lock. An expression that fails as it executes
 (a bound answer that is no number, a function Core fails) rolls back the whole
@@ -343,8 +343,9 @@ When another operation reads a generated numeric update, Core reads the
 wrapped value as a Double. Its XPath spelling can differ from the text
 submitted for that update. For example, an untyped leaf can submit
 `3000000000` and a later `string()` can return `3.0E9`. A bare copy keeps
-the digits. Keep a generated number distinct from Text even when both
-submit the same digits. A conditional returns the selected value, so a
+the digits. A Boolean can submit `1` or `0` and still test as true or false
+through successive copies. Keep each distinct from a number or Text that
+submits the same digits. A conditional returns the selected value, so a
 later comparison or calculation still uses its type. An empty leaf counts
 as one node, and an omitted update as none.
 
@@ -369,12 +370,16 @@ generated update. A Decimal can therefore differ from the stored number
 even if both submit the same digits. A trimmed external ID compares as
 text, so changing `007` to `7` still emits the update.
 
-For a several-case form's own arm, the envelope independently drops blank
-shared answers before touching any row (`blankSavesNothing`): normalized blank `case_name` and
-`external_id`, empty text, and an empty multi-select are all no intent. This
-keeps a forged client from turning the batch no-op rule into a mass clear;
-numeric zero and nonblank false-like answers remain real writes. The explicit
-blank `external_id` behavior above therefore applies only to one-case writes.
+For a form that updates several selected cases, the shared update group
+tests each source independently of its write condition (`blankSavesNothing`).
+A link always includes the group. Otherwise the group needs at least one
+present source. Empty text, an empty multi-select and a blank trimmed name
+or external ID leave their rows out. Zero and false still count as present.
+So does `number()` of a blank Text answer, because `string(NaN)` is `NaN`.
+When every write condition is false, a present group still submits an empty
+update. Core's `CaseXmlParser.parse` and HQ's
+`SqlCaseUpdateStrategy._apply_case_update` advance the modification time
+without changing the properties. An omitted group leaves the time alone.
 
 A child's relationship is its create's link, from the committed document:
 the client cannot assert it, and the envelope persists the `parent` edge as

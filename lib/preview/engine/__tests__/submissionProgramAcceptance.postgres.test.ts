@@ -100,6 +100,7 @@ import {
 	literal,
 	matchesPattern,
 	matchNone,
+	neq,
 	or,
 	prop,
 	relationStep,
@@ -6652,17 +6653,7 @@ describe("engine → builder → executor acceptance", () => {
 			});
 	});
 
-	it("clears a shared calculated property and external ID on just the selected cases when number() returns NaN", async () => {
-		const number: Expression = {
-			kind: "call",
-			fn: "number",
-			args: [term(formField(sharedText))],
-		};
-		const { doc, form } = sharedCalculationDoc([
-			{ property: "outcome", value: number },
-			{ property: "external_id", value: number },
-		]);
-		const store = makeStore();
+	async function seedSharedSelection(store: CaseStore, doc: BlueprintDoc) {
 		await store.applySchemaChange({
 			appId: APP_ID,
 			caseType: "patient",
@@ -6683,6 +6674,125 @@ describe("engine → builder → executor acceptance", () => {
 				},
 			});
 		}
+		return { selected, neighbor };
+	}
+
+	it.each([
+		["number", "", true],
+		["text", "pending", true],
+		["text", "", false],
+	] as const)(
+		"stamps a signed shared update only for a present source when its write condition is false (%s, %j)",
+		async (source, answer, present) => {
+			const text = term(formField(sharedText));
+			const { doc, form } = sharedCalculationDoc([
+				{
+					property: "outcome",
+					value:
+						source === "number"
+							? { kind: "call", fn: "number", args: [text] }
+							: text,
+					condition:
+						source === "number"
+							? neq(text, literal(""))
+							: eq(text, literal("approved")),
+				},
+			]);
+			const store = makeStore(true);
+			const { selected, neighbor } = await seedSharedSelection(store, doc);
+			const before = new Date("2024-01-01T00:00:00Z");
+			await sql`
+				UPDATE cases SET opened_on = ${before}, modified_on = ${before}
+				WHERE app_id = ${APP_ID} AND project_id = ${PROJECT}
+			`.execute(dbHandle.db);
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device: webAppsDevice(),
+				module: doc.moduleOrder[0],
+				form,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic shared update opening";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: selected,
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const engine = engineFor(doc, form);
+			if (answer) expect(engine.setValue("/data/text", answer)).toBe(true);
+			const result = await submitMutation(
+				doc,
+				store,
+				engine.computeSubmissionMutation({
+					caseIds: selected,
+					entryKey: ENTRY_KEY,
+				}),
+				undefined,
+				undefined,
+				await verifyFormOpening(secret, audience, signed),
+			);
+
+			// A blank Text answer omits the group. number(blank) gives NaN,
+			// whose nonempty string keeps the update even without its leaf.
+			const patch = result.caseDatabasePatch;
+			expect(patch?.unchangedCaseIds).toBe(present ? undefined : "all");
+			expect(patch?.rows).toHaveLength(selected.length);
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			const properties = { outcome: "old" };
+			for (const caseId of selected) {
+				const saved = rows.find((row) => row.case_id === caseId);
+				expect(saved?.properties).toEqual(properties);
+				if (present)
+					expect(saved?.modified_on?.getTime()).toBeGreaterThan(
+						before.getTime(),
+					);
+				else expect(saved?.modified_on).toEqual(before);
+				const local = patch?.rows.find((row) => row.case_id === caseId);
+				expect(local).toMatchObject({
+					modified_on: saved?.modified_on,
+					properties,
+				});
+			}
+			expect(rows.find((row) => row.case_id === neighbor)).toMatchObject({
+				modified_on: before,
+				properties,
+			});
+		},
+	);
+
+	it("clears a shared calculated property and external ID on just the selected cases when number() returns NaN", async () => {
+		const number: Expression = {
+			kind: "call",
+			fn: "number",
+			args: [term(formField(sharedText))],
+		};
+		const { doc, form } = sharedCalculationDoc([
+			{ property: "outcome", value: number },
+			{ property: "external_id", value: number },
+		]);
+		const store = makeStore();
+		const { selected, neighbor } = await seedSharedSelection(store, doc);
 		const engine = engineFor(doc, form);
 		expect(engine.setValue("/data/text", "Alice")).toBe(true);
 		const result = await submitMutation(

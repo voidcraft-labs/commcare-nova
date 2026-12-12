@@ -4361,27 +4361,41 @@ it.each([
 );
 
 it.each([
-	["boolean", "2", "same"],
-	["number", "2", "different"],
-	["boolean", "0", "different"],
+	["boolean", "2", "1", "same"],
+	["number", "2", "1", "different"],
+	["boolean", "0", "1", "different"],
+	["boolean", "0", "0", "same"],
+	["boolean", "2", "0", "different"],
 ] as const)(
-	"compares a signed %s Hidden Value with a generated case number of %s",
-	async (held, amount, comparison) => {
+	"compares a signed %s Hidden Value with a generated case number of %s before and after copying %s",
+	async (held, amount, spelling, comparison) => {
 		const source = testUuid("amount-source");
 		const flag = testUuid("amount-flag");
 		const mixed = testUuid("amount-mixed");
 		const save = testUuid("save-amount");
-		const generated = term({
-			kind: "form-node",
-			node: {
-				kind: "form-case-effect",
-				operation: save,
-				facet: { role: "property", name: "amount" },
-			},
-			spelling: "absolute",
-		});
-		// Both branches submit "1". Core compares true() with the truth of
-		// the generated number, but compares numeric 1 with its magnitude.
+		const generated = (name: string) =>
+			term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation: save,
+					facet: { role: "property", name },
+				},
+				spelling: "absolute",
+			});
+		const hidden = term(formField(mixed));
+		const number = generated("amount");
+		const copy = generated("flag_copy");
+		const secondCopy = generated("second_copy");
+		const compare = (left: Expression, right: Expression) =>
+			ifExpr(
+				eq(left, right),
+				term(literal("same")),
+				term(literal("different")),
+			);
+		// Core compares true() with the truth of 2 even though both true()
+		// and numeric 1 submit "1". A copied false() takes the fallback in
+		// cond() even though the submitted "0" would be truthy as text.
 		await checkSignedCaseArithmetic({
 			fields: [
 				{ uuid: source, kind: "text", id: "source" },
@@ -4393,7 +4407,7 @@ it.each([
 					calculate: ifExpr(
 						eq(formField(flag), literal("number")),
 						term(literal(1)),
-						matchAll(),
+						spelling === "1" ? matchAll() : matchNone(),
 					),
 				},
 			],
@@ -4412,28 +4426,46 @@ it.each([
 							args: [term(formField(source))],
 						},
 					},
+					{ property: "flag_copy", value: hidden },
+					{ property: "second_copy", value: copy },
 				],
 			},
 			writes: [
+				{ property: "comparison", value: compare(number, hidden) },
+				{ property: "copied", value: compare(number, copy) },
+				{ property: "copied_twice", value: compare(number, secondCopy) },
+				{ property: "matches_original", value: compare(copy, hidden) },
 				{
-					property: "comparison",
-					value: ifExpr(
-						eq(generated, formField(mixed)),
-						term(literal("same")),
-						term(literal("different")),
-					),
+					property: "truth",
+					value: {
+						kind: "call",
+						fn: "cond",
+						args: [secondCopy, term(literal("yes")), term(literal("no"))],
+					},
 				},
 			],
 			entered: { source: amount, flag: held },
 			tamper: (answer) => {
 				if (answer.fieldUuid !== mixed) return answer;
-				expect(answer).toMatchObject({ value: "1", calculatedClass: held });
+				expect(answer).toMatchObject({
+					value: spelling,
+					calculatedClass: held,
+				});
 				return {
 					...answer,
 					calculatedClass: held === "boolean" ? "number" : "boolean",
 				};
 			},
-			expected: { amount, comparison },
+			expected: {
+				amount,
+				flag_copy: spelling,
+				second_copy: spelling,
+				comparison,
+				copied: comparison,
+				copied_twice: comparison,
+				matches_original: "same",
+				truth: spelling === "1" ? "yes" : "no",
+			},
 		});
 	},
 );

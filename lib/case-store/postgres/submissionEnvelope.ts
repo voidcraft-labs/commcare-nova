@@ -201,7 +201,7 @@ import {
 } from "../sql/compileRestoreScope";
 import type {
 	FormFieldBindingValue,
-	GeneratedNumber,
+	GeneratedScalar,
 	TermBindings,
 } from "../sql/compileTerm";
 import type { Database, JsonObject, JsonValue } from "../sql/database";
@@ -1542,7 +1542,7 @@ async function evaluateBatch(
 			}
 			if (reading === "xpathString" && typeof result === "number")
 				result = xpathToString(result);
-			else if (reading !== "binding" && isGeneratedNumber(result))
+			else if (reading !== "binding" && isGeneratedScalar(result))
 				result = result[reading ?? "submitted"];
 			results[start + offset] = result;
 		}
@@ -1733,7 +1733,7 @@ function writeDataType(
  * `{ caseLeaf }` (`compileExpression.ts::compileCaseCopyWrite`); its text is
  * the leaf's. */
 function evaluatedText(value: unknown): string {
-	if (isGeneratedNumber(value)) return value.submitted;
+	if (isGeneratedScalar(value)) return value.submitted;
 	if (value === null || value === undefined) return "";
 	if (value instanceof Date) return value.toISOString();
 	if (Array.isArray(value)) return value.map(String).join(" ");
@@ -3070,7 +3070,7 @@ function generatedFormNodeBindings(
 				return target.expr;
 		}
 	};
-	const done = new Map<string, string | GeneratedNumber | null>();
+	const done = new Map<string, string | GeneratedScalar | null>();
 	return async (requests) => {
 		const pending = new Map<string, GeneratedCaseLeaf>();
 		type Read = { keys: readonly string[] | undefined };
@@ -3458,7 +3458,7 @@ function generatedFormNodeBindings(
 						submitted: value,
 						xpathString: xpathToString(Number(value)),
 					});
-				else if (isGeneratedNumber(raw) && raw.submitted === value)
+				else if (isGeneratedScalar(raw) && raw.submitted === value)
 					done.set(key, raw);
 				else done.set(key, value);
 			}
@@ -3468,7 +3468,7 @@ function generatedFormNodeBindings(
 	};
 }
 
-function isGeneratedNumber(value: unknown): value is GeneratedNumber {
+function isGeneratedScalar(value: unknown): value is GeneratedScalar {
 	return (
 		value !== null &&
 		typeof value === "object" &&
@@ -4112,9 +4112,9 @@ async function resolveOperationProgram(
 			});
 	}
 
-	// Resolve leaf guards before requesting values. An omitted leaf must
-	// not evaluate blank numeric answers or other unused expressions. These
-	// reads share the operation guards' pre-effect view under the app lock.
+	// Resolve leaf guards before requesting values. A shared update can
+	// still need a skipped leaf's source to decide the group's relevance.
+	// All reads share the operation guards' pre-effect view under the app lock.
 	const leafGuardRequests: EvalRequest[] = [];
 	const leafGuardSlots: Array<{
 		instance: number;
@@ -4123,16 +4123,17 @@ async function resolveOperationProgram(
 		retype?: true;
 		rename?: true;
 	}> = [];
-	const skippedWrites = new Map<number, Set<number>>();
+	type WriteSkip = "absent" | "condition";
+	const skippedWrites = new Map<number, Map<number, WriteSkip>>();
 	const skippedOwners = new Set<number>();
 	const skippedRenames = new Set<number>();
-	const skipWrite = (instance: number, write: number) => {
+	const skipWrite = (instance: number, write: number, reason: WriteSkip) => {
 		let writes = skippedWrites.get(instance);
 		if (writes === undefined) {
-			writes = new Set();
+			writes = new Map();
 			skippedWrites.set(instance, writes);
 		}
-		writes.add(write);
+		writes.set(write, reason);
 	};
 	for (const [index, instance] of instances.entries()) {
 		if (!executing[index]) continue;
@@ -4205,7 +4206,7 @@ async function resolveOperationProgram(
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
 			const link = instance.envelope.captureLinkWrites?.get(writeIndex);
 			if (link?.omitIfHidden && instance.absentFields?.has(link.answer)) {
-				skipWrite(index, writeIndex);
+				skipWrite(index, writeIndex, "absent");
 				continue;
 			}
 			if (
@@ -4215,7 +4216,7 @@ async function resolveOperationProgram(
 					program.openingReads !== undefined,
 				)
 			) {
-				skipWrite(index, writeIndex);
+				skipWrite(index, writeIndex, "absent");
 				continue;
 			}
 			if (write.condition === undefined) continue;
@@ -4258,7 +4259,7 @@ async function resolveOperationProgram(
 			skippedOwners.add(slot.instance);
 			continue;
 		}
-		skipWrite(slot.instance, slot.write);
+		skipWrite(slot.instance, slot.write, "condition");
 	}
 
 	// Phase: values + runtime targets for executing instances and writes.
@@ -4380,9 +4381,18 @@ async function resolveOperationProgram(
 			});
 		}
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
-			// A write its condition or its absent answer skipped is never
-			// evaluated: a device does not compute a value it does not save.
-			if (skippedWrites.get(index)?.has(writeIndex)) continue;
+			// caseOps.ts tests the shared group's sources before applying
+			// each leaf's condition. Links make the group unconditional.
+			const skipped = skippedWrites.get(index)?.get(writeIndex);
+			const needsSharedSource =
+				instance.envelope.blankSavesNothing &&
+				write.via === undefined &&
+				!operation.links?.length;
+			if (
+				skipped === "absent" ||
+				(skipped === "condition" && !needsSharedSource)
+			)
+				continue;
 			const captureLink = instance.envelope.captureLinkWrites?.get(writeIndex);
 			request(
 				index,
@@ -6190,9 +6200,7 @@ async function resolveOperationProgram(
 				) ||
 				(operation.writes ?? []).some(
 					(write, writeIndex) =>
-						write.via === undefined &&
-						!skippedWrites.get(index)?.has(writeIndex) &&
-						bag?.writes.get(writeIndex)?.present,
+						write.via === undefined && bag?.writes.get(writeIndex)?.present,
 				)
 			: instance.envelope.declaresOwnUpdate === true ||
 				operation.rename !== undefined ||
@@ -6920,7 +6928,7 @@ async function applyOperationEffects(
 				// every update leaf is irrelevant. The submitted update element
 				// remains present in Core, and a separate close can be idempotent.
 				// Preserve the existing own-case behavior: one selected case gets
-				// HQ's history timestamp; a several-case form stamps what it saves.
+				// HQ's history timestamp. A shared group can submit an empty update.
 				const writesNothing =
 					entry.writes.length === 0 &&
 					entry.preparedRename === undefined &&
