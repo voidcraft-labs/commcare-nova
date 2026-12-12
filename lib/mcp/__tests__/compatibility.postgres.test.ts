@@ -7,6 +7,10 @@ import type { MockAgent } from "undici";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { withHttpPeer } from "@/__tests__/helpers/httpPeer";
 import { installationCredential } from "@/__tests__/helpers/installationCredential";
+import {
+	retainedBodyJson,
+	retainedPublishRead,
+} from "@/__tests__/helpers/retainedHqReads";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { connectWireFixtures } from "@/lib/commcare/__tests__/connectWireFixtures";
@@ -863,10 +867,7 @@ describe("first_publish", () => {
 		const { doc, app } = await loadAppBlueprint(APP, ACTOR);
 		const uuid = doc.moduleOrder[0];
 		const read = parseHqAppSource({
-			build_spec: { version: "2.57" },
-			profile: {},
-			translations: {},
-			add_ons: {},
+			...retainedBodyJson(retainedPublishRead("source-live")),
 			...expandDoc(doc, { lookupSessionLists: new Set() }),
 		});
 		if (read.kind !== "source") throw new Error(read.key);
