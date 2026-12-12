@@ -58,6 +58,7 @@ import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
+	type CaseOperationWrite,
 	caseSelectionCardinality,
 	type Expression,
 	reachableCaseTypes,
@@ -5032,6 +5033,119 @@ describe("engine → builder → executor acceptance", () => {
 			expect(await loadCase(store, SESSION_CASE)).toMatchObject(saved);
 		},
 	);
+	it("reads a generated numeric case property as a wrapped number in a later Save to Case block", async () => {
+		const formUuid = testUuid("read-numeric-case-property");
+		const quantity = testUuid("quantity");
+		const tiny = testUuid("tiny");
+		const note = testUuid("note");
+		const asNumber = (field: Uuid): Expression => ({
+			kind: "call",
+			fn: "number",
+			args: [term(formField(field))],
+		});
+		const writes = [
+			{ property: "total", value: asNumber(quantity) },
+			{ property: "original", value: term(formField(quantity)) },
+			{ property: "rounded", value: asNumber(tiny) },
+			{ property: "invalid", value: asNumber(note) },
+		];
+		// /data/make_case/case/update/<name> in the form's primary instance.
+		const leaf = (name: string) =>
+			term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation: OP_ROOT,
+					facet: { role: "property", name },
+				},
+				spelling: "absolute",
+			});
+		const reads = writes.map<CaseOperationWrite>(({ property }) => ({
+			property: `seen_${property}`,
+			value: { kind: "call", fn: "string", args: [leaf(property)] },
+		}));
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						...[...writes, ...reads].map(({ property }) => ({
+							name: property,
+							label: property,
+							data_type: "text" as const,
+						})),
+						{ name: "invalid_count", label: "Invalid count", data_type: "int" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: formUuid,
+							type: "followup",
+							name: "Visit",
+							fields: [
+								f({ uuid: quantity, id: "quantity", kind: "text" }),
+								f({ uuid: tiny, id: "tiny", kind: "text" }),
+								f({ uuid: note, id: "note", kind: "text" }),
+							],
+						},
+					],
+				},
+			],
+		});
+		doc.forms[formUuid].caseOperations = [
+			...(doc.forms[formUuid].caseOperations ?? []),
+			{
+				uuid: OP_ROOT,
+				id: "make_case",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: { kind: "save-to-case", path: ["make_case"] },
+				writes,
+			},
+			{
+				uuid: testUuid("read-case-properties"),
+				id: "read_case",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: { kind: "save-to-case", path: ["read_case"] },
+				writes: [
+					...reads,
+					{ property: "invalid_count", value: count(leaf("invalid")) },
+				],
+			},
+		];
+		const engine = engineFor(doc, formUuid);
+		const store = makeStore();
+		await seedSessionCase(store, doc);
+		engine.setValue("/data/quantity", "3000000000");
+		engine.setValue("/data/tiny", "0.0000000001");
+		engine.setValue("/data/note", "unknown");
+		await submit(doc, engine, store);
+		// LongData submits digits but unpacks to Double for string(). The
+		// tiny number rounds before the read, and NaN leaves one blank node.
+		expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+			total: "3000000000",
+			seen_total: "3.0E9",
+			original: "3000000000",
+			seen_original: "3000000000",
+			rounded: "0",
+			seen_rounded: "0",
+			invalid: "",
+			seen_invalid: "",
+			invalid_count: 1,
+		});
+	});
+
 	it("creates a registration's case and its children from the committed form, each named case under the id its entry minted", async () => {
 		const { doc, formUuid } = ordinaryAuthorityDoc();
 		const store = makeStore();

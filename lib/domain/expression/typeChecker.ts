@@ -595,8 +595,11 @@ function infer(
 		"profile" in ctx &&
 		ctx.ruleSet === "record" &&
 		ctx.slot.slot === "case_operation_write_value" &&
-		ctx.profile.expectation.kind === "assignment" &&
-		!ctx.profile.expectation.identifierText &&
+		// The reader marks an imported name or date_opened update as
+		// a value. It uses the same numeric calculation as a property.
+		(ctx.profile.expectation.kind === "value" ||
+			(ctx.profile.expectation.kind === "assignment" &&
+				!ctx.profile.expectation.identifierText)) &&
 		caseWriteNumberText(expression, (uuid) => ctx.form?.fields.get(uuid)?.type)
 	) {
 		const checked = infer(
