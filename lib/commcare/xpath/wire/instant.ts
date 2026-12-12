@@ -1,5 +1,5 @@
 /**
- * The instant lowering: a comparison between dates and times compares their
+ * The instant lowering: a Nova comparison between dates and times compares their
  * moments, in integer microseconds since 1970-01-01T00:00:00Z, on every
  * device. Core compares two values through `FunctionUtils.toNumeric`, which
  * turns a typed `Date` into whole days and date-and-time text into NaN

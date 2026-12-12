@@ -49,9 +49,18 @@ import {
 	isOrdinaryCaseSearchConfig,
 	NEW_APP_SETTINGS,
 } from "@/lib/domain";
-import { count, eq, literal, term } from "@/lib/domain/expression";
+import {
+	count,
+	eq,
+	gt,
+	ifExpr,
+	literal,
+	now,
+	qualifiedLiteral,
+	term,
+} from "@/lib/domain/expression";
 import type { LookupColumnId, LookupTableId } from "@/lib/domain/lookupIds";
-import { projectSearchOf } from "@/lib/domain/modules";
+import { idMappingColumn, projectSearchOf } from "@/lib/domain/modules";
 import { asMediaAssetId } from "@/lib/domain/multimedia";
 import { proseText } from "@/lib/domain/prose";
 import type {
@@ -78,7 +87,7 @@ import {
 import { readBackDifferences } from "../../reading/readBack";
 import { EMPTY_TARGET_IDENTITY } from "../../targetIdentity";
 import { alignedFromSource } from "../baselineSource";
-import { planFromDocuments } from "../plan";
+import { planFromDocuments, stillLowersCoreComparison } from "../plan";
 import {
 	type HqChangeReadingsInput,
 	makeHqChangeReadings,
@@ -285,6 +294,7 @@ function readingsOf(
 		readonly media?: HqChangeReadingsInput["media"];
 		readonly data?: ReadingProjectData;
 		readonly targetIdentity?: HqChangeReadingsInput["targetIdentity"];
+		readonly hasInstantComparisonWarning?: boolean;
 		readonly advancedCaseSearchApplied?: boolean;
 		/** The profile custom properties the baseline's publish wrote or removed; by default
 		 *  what Nova's publish of `doc` records where the project space applies
@@ -297,6 +307,7 @@ function readingsOf(
 		appId: doc.appId,
 		target: { origin: NOVA_ORIGIN, domain: NOVA_DOMAIN },
 		baselineSource: storedBaseline(base),
+		hasInstantComparisonWarning: options.hasInstantComparisonWarning,
 		baselineCustomProperties:
 			options.customProperties ??
 			(hasEffectiveSearch(doc)
@@ -331,6 +342,157 @@ function writtenProperties(doc: BlueprintDoc): readonly string[] {
 }
 
 describe("both readings of one app", () => {
+	it.each(["sort", "mapping", "mixed sorts"] as const)(
+		"keeps adopted rules and their comparison notice across HQ saves (%s)",
+		async (slot) => {
+			const before = clinic();
+			const condition = {
+				...gt(now(), qualifiedLiteral("2020-01-01T00:00:00.000Z", "datetime")),
+				heldCoreComparison: true as const,
+			};
+			const list = caseListConfig([{ field: "zeta", header: "Status" }]);
+			if (slot !== "mapping") {
+				list.calculatedSorts = [
+					{
+						uuid: testUuid("priority"),
+						expression: ifExpr(condition, term(literal(0)), term(literal(1))),
+						direction: "asc",
+						priority: 0,
+						label: "Earlier visits",
+					},
+				];
+				if (slot === "mixed sorts")
+					list.calculatedSorts.push({
+						uuid: testUuid("independent"),
+						expression: ifExpr(condition, term(literal(2)), term(literal(3))),
+						direction: "asc",
+						priority: 1,
+						label: "Status order",
+					});
+			} else {
+				list.columns[0] = {
+					...idMappingColumn(list.columns[0].uuid, "zeta", "Status", [
+						{ uuid: testUuid("late"), when: condition, label: "Late" },
+					]),
+					behavior: "first-match",
+				};
+			}
+			const source = produce(before, (doc) => {
+				doc.modules[doc.moduleOrder[0]].caseListConfig = list;
+			});
+			const served = servedExport(source);
+			// The bare source minted the new rule's identity. The former
+			// reader then kept a comparison that prints under a different key.
+			const initial = readHqApp(await readBackInput(before, served));
+			if (initial.kind !== "read")
+				throw new Error(JSON.stringify(initial.findings));
+			const ruleOf = (doc: BlueprintDoc, index = 0) => {
+				const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+				const sort = config?.calculatedSorts?.[index];
+				if (sort?.expression.kind === "if")
+					return { uuid: sort.uuid, test: sort.expression.cond };
+				const column = config?.columns[0];
+				const row =
+					column?.kind === "id-mapping" ? column.mapping[0] : undefined;
+				if (!row?.when || !row.uuid) throw new Error("Missing rule.");
+				return { uuid: row.uuid, test: row.when };
+			};
+			const prior = produce(initial.draft.doc, (draft) => {
+				for (const index of slot === "mixed sorts" ? [0, 1] : [0]) {
+					const { test } = ruleOf(draft, index);
+					if (test.kind !== "gt" || !test.heldCoreComparison)
+						throw new Error("The source must hold a bare comparison.");
+					delete test.heldCoreComparison;
+				}
+			});
+			const firstSave =
+				slot === "mixed sorts"
+					? servedExport(
+							produce(source, (draft) => {
+								const sorts =
+									draft.modules[draft.moduleOrder[0]].caseListConfig
+										?.calculatedSorts;
+								if (!sorts) throw new Error("Missing calculations.");
+								sorts.push({
+									...sorts[0],
+									uuid: testUuid("later"),
+									direction: "desc",
+									priority: 2,
+									label: "Later visits",
+								});
+							}),
+						).body
+					: { ...served.body, name: "Renamed clinic" };
+			const options = { hasInstantComparisonWarning: true };
+			const made = readingsOf(prior, served.body, firstSave, options);
+			if (made.kind !== "readings" || made.readings.now.kind !== "read")
+				throw new Error("Both readings must hold the existing list.");
+			const base = made.readings.base.draft.doc;
+			const incoming = made.readings.now.draft.doc;
+			for (const read of [base, incoming]) {
+				expect(ruleOf(read).uuid).toBe(ruleOf(prior).uuid);
+				expect(ruleOf(read).test).toMatchObject({ heldCoreComparison: true });
+			}
+			const plan = planFromDocuments({
+				base,
+				theirs: incoming,
+				ref: prior,
+				now: prior,
+				renamesSince: [],
+			});
+			if (plan.kind !== "changes") throw new Error(JSON.stringify(plan));
+			expect(ruleOf(plan.target)).toEqual(ruleOf(prior));
+			expect(
+				stillLowersCoreComparison(base, prior, incoming, plan.target),
+			).toBe(true);
+			if (slot !== "mixed sorts") return;
+			// Only the newly added copy keeps the bare comparison. In the
+			// adopted revision both copies are first by their own spelling.
+			const adopted = plan.target;
+			expect(ruleOf(adopted, 1)).toEqual(ruleOf(prior, 1));
+			expect(ruleOf(adopted, 2).test).toMatchObject({
+				heldCoreComparison: true,
+			});
+			const ids = (doc: BlueprintDoc) =>
+				[0, 1, 2].map((index) => ruleOf(doc, index).uuid);
+			expect(new Set(ids(adopted)).size).toBe(3);
+			const next = readingsOf(
+				adopted,
+				firstSave,
+				{ ...firstSave, name: "Renamed clinic" },
+				options,
+			);
+			if (next.kind !== "readings" || next.readings.now.kind !== "read")
+				throw new Error("Both readings must hold the new rule.");
+			const saved = next.readings.base.draft.doc;
+			const renamed = next.readings.now.draft.doc;
+			expect(ids(saved)).toEqual(ids(adopted));
+			expect(ids(renamed)).toEqual(ids(adopted));
+			const second = planFromDocuments({
+				base: saved,
+				theirs: renamed,
+				ref: adopted,
+				now: adopted,
+				renamesSince: [],
+			});
+			if (second.kind !== "changes") throw new Error(JSON.stringify(second));
+			expect(ids(second.target)).toEqual(ids(adopted));
+			expect(
+				stillLowersCoreComparison(saved, adopted, renamed, second.target),
+			).toBe(true);
+
+			// With only one occurrence in the baseline its bare key still
+			// has an owner. Don't take it or discard the independent match.
+			const fewer = readingsOf(adopted, served.body, served.body, options);
+			if (fewer.kind !== "readings" || fewer.readings.now.kind !== "read")
+				throw new Error("Both readings must hold the original pair.");
+			for (const read of [fewer.readings.base, fewer.readings.now]) {
+				expect(ruleOf(read.draft.doc).uuid).toBe(ruleOf(adopted, 2).uuid);
+				expect(ruleOf(read.draft.doc, 1).uuid).toBe(ruleOf(adopted, 1).uuid);
+			}
+		},
+	);
+
 	it.each([false, true])(
 		"reviews a project Search setting change without an app source change (now enabled: %s)",
 		(enabled) => {

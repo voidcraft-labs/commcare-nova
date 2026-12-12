@@ -1212,8 +1212,7 @@ function gateFindings(
  * (`expressions/printLevel.ts`) is the stored one, as a menu's display condition is
  * (`index.ts::heldAtLevel`): the document still holds the tree the stage stored, the slot's own
  * print with no control is the expansion's, and its print at the held level is the stored text.
- * The reading has recorded each rewrite the level withholds (a comparison of moments,
- * `instant-comparison`).
+ * The reading has recorded each rewrite the level withholds.
  */
 function conditionHeldAtLevel(
 	ctx: ReadContext,

@@ -47,6 +47,8 @@ export interface HqChangesDigestInput {
 	readonly baselineDigest: string;
 	readonly approvedRemovals?: readonly string[];
 	readonly removedFiles?: readonly string[];
+	/** Whether a prior disclosure still stands on the app the review takes. */
+	readonly stillLowersCoreComparison?: boolean;
 	readonly requiredReview?:
 		| "historical-first-publish"
 		| "new-unused-files"
@@ -100,6 +102,7 @@ export function hqChangesReviewDigest(input: HqChangesDigestInput): string {
 			? { approvedRemovals: input.approvedRemovals }
 			: {}),
 		...(input.removedFiles?.length ? { removedFiles: input.removedFiles } : {}),
+		...(input.stillLowersCoreComparison && { stillLowersCoreComparison: true }),
 		...(input.requiredReview && { requiredReview: input.requiredReview }),
 		identity: {
 			read: canonicalTargetIdentity(input.identity.read),

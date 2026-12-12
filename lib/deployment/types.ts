@@ -873,6 +873,8 @@ export type AppBaseline =
 			/** The target has accepted first- or next-publish changes to preserve across passive reads. */
 			readonly hasPublishList?: true;
 			readonly hasFileRemovalWarning?: true;
+			/** An earlier reading disclosed that Nova would compare moments. */
+			readonly hasInstantComparisonWarning?: true;
 			/** An older first-publish card may predate the source left by a passive Refresh. */
 			readonly firstPublishReview?: "required" | "current";
 			readonly unverifiedNextChanges?: StoredFirstPublish["ids"];

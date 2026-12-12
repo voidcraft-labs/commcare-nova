@@ -201,6 +201,7 @@ const eb = expressionBuilder<Database, keyof Database>();
 export function compileTableLookup(
 	expr: Extract<DomainExpression, { kind: "table-lookup" }>,
 	ctx: ExpressionCompileContext,
+	read: "typed" | "text" = "typed",
 ): AliasableExpression<unknown> {
 	const compilePredicate = ctx.compilePredicate;
 	if (compilePredicate === undefined) {
@@ -238,7 +239,7 @@ export function compileTableLookup(
 			lookupCellRead(
 				rowAlias,
 				expr.resultColumnId,
-				resultType,
+				read === "text" ? "text" : resultType,
 				lookupFieldLayout(ctx, expr.tableId, expr.resultColumnId),
 			).as("v"),
 		) as unknown as AliasableExpression<unknown>;
@@ -332,6 +333,7 @@ function projectLookupRows(
 export function compileLookupColumnTerm(
 	term: TableColumnTerm,
 	ctx: TermCompileContext,
+	read: "typed" | "text" = "typed",
 ): AliasableExpression<unknown> {
 	const scope = ctx.lookupRowScope;
 	if (scope === undefined) {
@@ -368,7 +370,7 @@ export function compileLookupColumnTerm(
 	return lookupCellRead(
 		scope.rowAlias,
 		term.columnId,
-		dataType,
+		read === "text" ? "text" : dataType,
 		lookupFieldLayout(ctx, term.tableId, term.columnId),
 	);
 }

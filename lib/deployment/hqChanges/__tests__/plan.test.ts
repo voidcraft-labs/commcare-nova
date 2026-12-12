@@ -24,7 +24,12 @@ import { readFileSync } from "node:fs";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
 import {
 	VISIT as LISTED_VISIT,
@@ -74,12 +79,26 @@ import type {
 } from "@/lib/domain";
 import { advancedSearchInputDef } from "@/lib/domain";
 import {
+	and,
+	between,
+	count,
 	dateAdd,
 	dateCoerce,
+	datetimeLiteral,
 	double,
 	eq,
+	gt,
+	gte,
+	ifExpr,
 	input,
+	isIn,
+	literal,
+	lt,
+	now as momentNow,
+	or,
 	prop,
+	switchCase,
+	switchExpr,
 	term,
 	today,
 	whenInput,
@@ -95,7 +114,7 @@ import {
 	makeTranslationUnitId,
 	translationSourceFingerprint,
 } from "@/lib/domain/localization";
-import { plainColumn } from "@/lib/domain/modules";
+import { plainColumn, simpleSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import {
 	localizeTranslationUnit,
@@ -123,6 +142,7 @@ import {
 import {
 	planFromDocuments,
 	planHqChanges,
+	stillLowersCoreComparison,
 	stillOmitsHiddenStartingAnswer,
 	touchedBy,
 } from "../plan";
@@ -428,6 +448,9 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 	async function readings(
 		body: (raw: Record<string, unknown>) => Record<string, unknown> = (one) =>
 			one,
+		initial: (raw: Record<string, unknown>) => Record<string, unknown> = (
+			one,
+		) => one,
 	): Promise<{ readonly ref: BlueprintDoc; readonly read: HqChangeReadings }> {
 		const document = publishedCorpus().find(
 			(one) => one.id === "navigation-base",
@@ -441,7 +464,7 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 			media: mediaIndex(served.assetOfPath),
 		};
 		const stored = normalizeHqAppSource(
-			retainedSourceBody("navigation-base/app-source"),
+			initial(retainedSourceBody("navigation-base/app-source")),
 		);
 		if ("malformed" in stored)
 			throw new Error("The retained source is malformed.");
@@ -484,7 +507,9 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 			modules,
 			resolver: resolver(),
 		};
-		const reading = await navigationBaseRead({ body });
+		const reading = await navigationBaseRead({
+			body: (raw) => body(initial(raw)),
+		});
 		const now = {
 			...shared,
 			source: inStoredKeyOrder(reading.source),
@@ -557,6 +582,381 @@ describe("planHqChanges", { timeout: 30_000 }, () => {
 				accepted: accepted(read),
 			}),
 		).toEqual({ kind: "nothing", publishChanges: [] });
+	});
+
+	function conditionalComment(...questions: FieldSpec[]) {
+		const comment = id("conditional-comment");
+		const doc = buildDoc({
+			modules: [
+				{
+					name: "Visits",
+					forms: [
+						{
+							name: "Visit",
+							type: "survey",
+							fields: [
+								...questions,
+								f({
+									uuid: comment,
+									kind: "text",
+									id: "comment",
+									label: proseText("Comment"),
+								}),
+							],
+						},
+					],
+				},
+			],
+		});
+		const condition = (
+			value: Expression,
+			slot: "relevant" | "validate" = "relevant",
+		): Mutation => ({
+			kind: "updateField",
+			uuid: comment,
+			targetKind: "text",
+			patch: slot === "validate" ? { validate: value } : { relevant: value },
+		});
+		return { doc, comment, condition };
+	}
+
+	it("keeps a reviewed comparison after removing a question used by a different clause", async () => {
+		const q = id("earlier-question");
+		const { doc, comment, condition } = conditionalComment(
+			f({ uuid: q, kind: "text", id: "q", label: proseText("Earlier") }),
+		);
+		const test = gt(momentNow(), literal("2020-01-01T00:00:00.000Z"));
+		const other = eq(formField(q), literal("yes"));
+		const source = committed(doc, [
+			condition(and({ ...test, heldCoreComparison: true }, other)),
+		]);
+		const input = await readBackInput(source, servedExport(source));
+		// The stored baseline has no question summary. Acceptance also
+		// checks the live application resource against the source XML.
+		const questions = [
+			{ path: "/data/q", label: "Earlier", relevant: null },
+			{
+				path: "/data/comment",
+				label: "Comment",
+				relevant: "now() > '2020-01-01T00:00:00.000Z' and /data/q = 'yes'",
+			},
+		].map(({ path, label, relevant }) => ({
+			path,
+			tag: "input",
+			type: "Text",
+			repeat: null,
+			group: null,
+			isGroup: false,
+			required: false,
+			relevant,
+			constraint: null,
+			calculate: null,
+			setvalue: null,
+			labelTranslations: { en: label },
+			options: null,
+		}));
+		const live = {
+			...input,
+			modules: input.modules.map((menu) =>
+				menu.kind !== "aligned"
+					? menu
+					: {
+							...menu,
+							forms: menu.forms.map((form) => ({ ...form, questions })),
+						},
+			),
+			resolver: matchingResolver(
+				source.appId,
+				externalIdentityMap(source, DERIVED_WIRE_IDENTITY),
+			),
+		};
+		const base = readHqApp(input);
+		if (base.kind !== "read") throw new Error(JSON.stringify(base.findings));
+		const read = {
+			base,
+			now: readHqApp(live),
+			inputs: { base: input, now: live },
+			baseMediaClaims: [],
+			caseKeyAliases: [],
+		};
+		const acceptance = accepted(read);
+		if (!acceptance.ok) throw new Error(JSON.stringify(acceptance.differences));
+		const adopted = acceptance.declarations.find((one) => one.preselected);
+		if (!adopted) throw new Error("Missing accepted declaration.");
+		// An earlier adoption held the same condition without the marker.
+		const prior = produce(adopted.doc, (draft) => {
+			const field = draft.fields[comment];
+			const value = field.kind === "text" ? field.relevant : undefined;
+			const first = value?.kind === "and" ? value.clauses[0] : undefined;
+			if (first?.kind !== "gt" || !first.heldCoreComparison)
+				throw new Error(JSON.stringify(value));
+			delete first.heldCoreComparison;
+		});
+		const check = (kept: Expression) => {
+			const plan = planHqChanges({
+				hasInstantComparisonWarning: true,
+				baseMediaFiles: [],
+				reference: reference(prior),
+				now: committed(prior, [
+					condition(kept),
+					{ kind: "removeField", uuid: q },
+				]),
+				readings: read,
+				accepted: acceptance,
+			});
+			if (plan.kind !== "nothing") throw new Error(JSON.stringify(plan));
+			return plan;
+		};
+		expect(check(test)).toMatchObject({
+			kind: "nothing",
+			stillLowersCoreComparison: true,
+		});
+		expect(check({ ...test, kind: "lt" })).toEqual({
+			kind: "nothing",
+			publishChanges: [],
+		});
+	});
+
+	it.each(["clock", "relative answer", "validation"] as const)(
+		"keeps a reviewed comparison inside a repeat filter after deleting a sibling question (%s)",
+		(kind) => {
+			const q = id("earlier-question");
+			const k = formField(id("repeat-answer"));
+			const { doc, comment, condition } = conditionalComment(
+				f({ uuid: q, kind: "text", id: "q" }),
+				f({
+					kind: "repeat",
+					id: "r",
+					repeat_mode: "user_controlled",
+					children: [f({ uuid: k.uuid, kind: "datetime", id: "k" })],
+				}),
+			);
+			const slot = kind === "validation" ? "validate" : "relevant";
+			const test = gt(
+				kind === "clock" ? momentNow() : { ...k, spelling: "relative" },
+				literal("2020-01-01T00:00:00.000Z"),
+			);
+			const other = eq(formField(q), literal("yes"));
+			const filtered = (predicate: Expression) =>
+				gt(
+					count(term({ ...k, filters: [{ step: k, where: [predicate] }] })),
+					literal(0),
+				);
+			const held = and({ ...test, heldCoreComparison: true }, other);
+			const source = committed(doc, [condition(filtered(held), slot)]);
+			const original = filtered(and(test, other));
+			const prior = committed(doc, [condition(original, slot)]);
+			if (slot === "validate") {
+				// The comparison lives in the generated calculation. The
+				// validation that refers to it has the same name in both apps.
+				expect(
+					printSlotUnder(
+						prior,
+						{ entity: "field", uuid: comment, slot },
+						original,
+						identityLookupWireNaming(),
+					),
+				).toContain("nova_constraint_comment_");
+			}
+			const stillPending = (kept: Expression) => {
+				const local = committed(prior, [
+					condition(filtered(kept), slot),
+					{ kind: "removeField", uuid: q },
+				]);
+				return stillLowersCoreComparison(source, prior, source, local);
+			};
+			expect(stillPending(test)).toBe(true);
+			expect(stillPending({ ...test, kind: "lt" })).toBe(false);
+		},
+	);
+
+	it("distinguishes equal relative comparisons on two questions in a repeat", () => {
+		const start = id("visit-start");
+		const end = id("visit-end");
+		const { doc, condition } = conditionalComment(
+			f({
+				kind: "repeat",
+				id: "r",
+				repeat_mode: "user_controlled",
+				children: [
+					f({ uuid: start, kind: "datetime", id: "started" }),
+					f({ uuid: end, kind: "datetime", id: "ended" }),
+				],
+			}),
+		);
+		const filtered = (uuid: Uuid, bare = false) => {
+			const step = formField(uuid);
+			const test = gt(
+				{ ...step, spelling: "relative" },
+				literal("2020-01-01T00:00:00.000Z"),
+			);
+			const where: [Expression] = [
+				bare ? { ...test, heldCoreComparison: true } : test,
+			];
+			const rows = term({ ...step, filters: [{ step, where }] });
+			return gt(count(rows), literal(0));
+		};
+		const first = filtered(start);
+		const last = filtered(end);
+		const mixed = and(filtered(start, true), last);
+		const source = committed(doc, [condition(mixed)]);
+		const prior = committed(doc, [condition(and(first, last))]);
+		const pending = (keep: Expression) => {
+			const local = committed(prior, [
+				condition(keep),
+				{
+					kind: "updateField",
+					uuid: start,
+					targetKind: "datetime",
+					patch: { id: "arrived" },
+				},
+			]);
+			return stillLowersCoreComparison(source, prior, source, local);
+		};
+		// HQ already compared the end as an instant. Only the start changes.
+		expect(pending(first)).toBe(true);
+		expect(pending(last)).toBe(false);
+		expect(pending(and(last, first))).toBe(true);
+	});
+
+	it("keeps a split case predicate bound to the case type it tests", () => {
+		// This second type supplies query rows but has no registration form.
+		const doc = produce(visits(), (draft) => {
+			draft.caseTypes?.push({ name: "household", properties: [] });
+		});
+		const condition = (relevant: Expression): Mutation => ({
+			kind: "updateField",
+			uuid: id(NOTE),
+			targetKind: "text",
+			patch: { relevant },
+		});
+		const test = gt(momentNow(), literal("2020-01-01T00:00:00.000Z"));
+		const other = eq(formField(id(HOME)), literal("north"));
+		const rows = (caseType: string, predicate: Expression) => {
+			const type = eq(
+				{ kind: "case-row-type" },
+				{ kind: "case-type", caseType },
+			);
+			return gt(
+				count({ kind: "cases", source: "casedb", where: [type, predicate] }),
+				literal(0),
+			);
+		};
+		const household = rows("household", test);
+		const both = (first: Expression) =>
+			condition(and(rows("patient", and(first, other)), household));
+		const held = { ...test, heldCoreComparison: true as const };
+		const source = committed(doc, [both(held)]);
+		const prior = committed(doc, [both(test)]);
+		const pending = (caseType: string) => {
+			const local = committed(prior, [
+				condition(rows(caseType, test)),
+				{ kind: "removeField", uuid: id(HOME) },
+			]);
+			return stillLowersCoreComparison(source, prior, source, local);
+		};
+		expect(pending("patient")).toBe(true);
+		expect(pending("household")).toBe(false);
+	});
+
+	it("tracks a renamed question without transferring a deleted question's warning to it", () => {
+		const start = id("visit-start");
+		const end = id("visit-end");
+		const { doc, condition } = conditionalComment(
+			f({ uuid: start, kind: "datetime", id: "started" }),
+			f({ uuid: end, kind: "datetime", id: "ended" }),
+		);
+		const first = lt(formField(start), momentNow());
+		const second = lt(formField(end), momentNow());
+		const held = { heldCoreComparison: true as const };
+		const source = committed(doc, [
+			condition(and({ ...first, ...held }, { ...second, ...held })),
+		]);
+		const prior = committed(doc, [condition(and(first, second))]);
+		const local = committed(prior, [
+			condition(second),
+			{ kind: "removeField", uuid: start },
+			{
+				kind: "updateField",
+				uuid: end,
+				targetKind: "datetime",
+				patch: { id: "started" },
+			},
+		]);
+		expect(stillLowersCoreComparison(source, prior, source, local)).toBe(true);
+		// Even the old path and the first remaining position coincide.
+		const onlyFirst = committed(doc, [condition(first)]);
+		expect(stillLowersCoreComparison(source, onlyFirst, source, local)).toBe(
+			false,
+		);
+		const mixed = committed(doc, [
+			condition(and({ ...first, ...held }, second)),
+		]);
+		expect(stillLowersCoreComparison(mixed, prior, mixed, local)).toBe(false);
+	});
+
+	it("keeps a reviewed comparison of moments through an unrelated HQ save and a local edit", async () => {
+		const { ref: current, read } = await readings(
+			menuNamed("Outreach"),
+			(raw) => {
+				const [menu] = raw.modules as Record<string, unknown>[];
+				menu.module_filter = "now() > '2020-01-01T00:00:00.000Z'";
+				return raw;
+			},
+		);
+		const menu = current.moduleOrder[0];
+		// An earlier adoption stored the typed comparison. The same HQ source
+		// now reads with Core's own coercion and no first-publish change.
+		const prior = produce(current, (draft) => {
+			const condition = draft.modules[menu].displayCondition;
+			if (condition?.kind !== "gt" || !condition.heldCoreComparison)
+				throw new Error("The menu needs its original comparison.");
+			delete condition.heldCoreComparison;
+		});
+		const local = committed(prior, [
+			{ kind: "setAppName", name: "Unpublished title" },
+		]);
+		const plan = planHqChanges({
+			hasInstantComparisonWarning: true,
+			baseMediaFiles: [],
+			reference: reference(prior),
+			now: local,
+			readings: read,
+			accepted: accepted(read),
+		});
+		if (plan.kind !== "changes") throw new Error(JSON.stringify(plan));
+		expect(plan.appliedTo).toBe("published");
+		expect(plan.target.modules[menu].name).toBe("Outreach");
+		expect(plan.target.modules[menu].displayCondition).toEqual(
+			prior.modules[menu].displayCondition,
+		);
+		expect(plan.stillLowersCoreComparison).toBe(true);
+		expect(plan.publishChanges).not.toContain("instant-comparison");
+		if (read.now.kind !== "read") throw new Error("Missing HQ reading.");
+		const now = read.now.draft.doc;
+		expect(stillLowersCoreComparison(current, prior, now, local)).toBe(true);
+		expect(stillLowersCoreComparison(current, prior, now, now)).toBe(false);
+		expect(stillLowersCoreComparison(current, current, now, local)).toBe(false);
+		const edit = (keepOriginal: boolean) =>
+			produce(local, (draft) => {
+				const condition = draft.modules[menu].displayCondition;
+				if (condition?.kind !== "gt") throw new Error("Missing condition.");
+				const added = { ...condition, kind: "lt" as const };
+				draft.modules[menu].displayCondition = keepOriginal
+					? { kind: "or", clauses: [condition, added] }
+					: added;
+			});
+		expect(stillLowersCoreComparison(current, prior, now, edit(true))).toBe(
+			true,
+		);
+		expect(stillLowersCoreComparison(current, prior, now, edit(false))).toBe(
+			false,
+		);
+		// A published lowering reads back unmarked, even at that same slot.
+		const published = await readingOf(prior, prior);
+		expect(stillLowersCoreComparison(current, prior, published, local)).toBe(
+			false,
+		);
 	});
 
 	it("offers old listed Submit wording for review without overwriting a later Nova edit", async () => {
@@ -2747,6 +3147,190 @@ function nearLowering(doc: BlueprintDoc, fieldId: string) {
 }
 
 describe("a condition that prints near a lowering", () => {
+	it.each(["search filter", "opening value"])(
+		"tracks an instant comparison when a %s changes one branch",
+		(slot) => {
+			const doc = visits();
+			const uuid = testUuid("time-check");
+			const holding = (condition: Expression, label: string) => {
+				const value = ifExpr(
+					condition,
+					term(literal(label)),
+					term(literal("later")),
+				);
+				return committed(
+					produce(doc, (draft) => {
+						if (slot === "opening value") {
+							draft.forms[id(VISIT)].computedDatums = [
+								{ uuid, key: "timing", value },
+							];
+							return;
+						}
+						const menu = draft.modules[id(PATIENTS)];
+						const list = menu.caseListConfig;
+						if (!list) throw new Error("Missing patient list.");
+						menu.caseSearchConfig = {};
+						list.searchInputs = [
+							simpleSearchInputDef(
+								testUuid("name-input"),
+								"name",
+								"Name",
+								"text",
+								"case_name",
+							),
+						];
+						list.searchFilters = [
+							{
+								uuid,
+								target: { kind: "property", property: "visit_note" },
+								value,
+							},
+						];
+					}),
+					[],
+				);
+			};
+			const test = lt(momentNow(), datetimeLiteral("2020-01-01T00:00:00.000Z"));
+			const source = holding({ ...test, heldCoreComparison: true }, "early");
+			const prior = holding(test, "early");
+			const edited = holding(test, "earlier");
+			expect(stillLowersCoreComparison(source, prior, source, edited)).toBe(
+				true,
+			);
+		},
+	);
+
+	it.each(["between", "in", "switch", "two timestamps"] as const)(
+		"keeps the notice for %s after a sibling edit and reserves comparisons already in HQ",
+		(kind) => {
+			const doc = visits();
+			const holding = (filter: Expression) =>
+				committed(
+					produce(doc, (draft) => {
+						const list = draft.modules[id(PATIENTS)].caseListConfig;
+						if (!list) throw new Error("Missing patient list.");
+						list.filter = filter;
+					}),
+					[],
+				);
+			const left = momentNow();
+			const first = datetimeLiteral("2020-01-01T00:00:00.000Z");
+			const last = datetimeLiteral("2020-01-02T00:00:00.000Z");
+			const held = { heldCoreComparison: true as const };
+			const a = { ...eq(left, first), ...held };
+			const b = { ...eq(left, last), ...held };
+			const one = term(literal("one"));
+			const two = term(literal("two"));
+			const other = term(literal("other"));
+			const pairs = {
+				// A read-back of the earlier print holds the literal counts
+				// of microseconds. Neither side is a date expression anymore.
+				"two timestamps": {
+					bare: { ...lt(first, last), ...held },
+					folded: lt(
+						literal(1_577_836_800_000_000),
+						literal(1_577_923_200_000_000),
+					),
+				},
+				between: {
+					bare: and(
+						{ ...gte(left, first), ...held },
+						{ ...lt(left, last), ...held },
+					),
+					folded: between(left, {
+						lower: first,
+						upper: last,
+						upperInclusive: false,
+					}),
+				},
+				in: { bare: or(a, b), folded: isIn(left, first, last) },
+				switch: {
+					bare: eq(ifExpr(a, one, ifExpr(b, two, other)), one),
+					folded: eq(
+						switchExpr(
+							left,
+							[switchCase(first, one), switchCase(last, two)],
+							other,
+						),
+						one,
+					),
+				},
+			};
+			const { bare, folded } = pairs[kind];
+			const urgent = eq(prop("patient", "visit_note"), literal("urgent"));
+			const source = holding(bare);
+			const prior = holding(folded);
+			const edited = holding(or(folded, urgent));
+			expect(stillLowersCoreComparison(source, prior, source, edited)).toBe(
+				true,
+			);
+			expect(
+				stillLowersCoreComparison(source, prior, source, holding(urgent)),
+			).toBe(false);
+
+			const mixed = holding(or(bare, folded));
+			const both = holding(or(folded, folded));
+			expect(stillLowersCoreComparison(mixed, both, mixed, edited)).toBe(false);
+			expect(
+				stillLowersCoreComparison(
+					mixed,
+					both,
+					mixed,
+					holding(or(folded, folded, urgent)),
+				),
+			).toBe(true);
+			// Keeping a different bare test cannot stand in for the lowering.
+			const alongside = holding(or(bare, urgent));
+			expect(
+				stillLowersCoreComparison(
+					alongside,
+					edited,
+					alongside,
+					holding(or(urgent, urgent)),
+				),
+			).toBe(false);
+		},
+	);
+
+	it("recognizes the same moment in another offset and retires the notice after an arithmetic edit", () => {
+		const { comparison, near, holding } = nearLowering(visits(), "comment");
+		if (comparison.kind !== "gt") throw new Error("Missing time comparison.");
+		const prior = holding(comparison);
+		const held: Expression = {
+			...comparison,
+			heldCoreComparison: true,
+			right: {
+				kind: "term",
+				term: { kind: "literal", value: "2025-12-31T19:00:00.000-05:00" },
+			},
+		};
+		const source = holding(held);
+		const alongside = (first: Expression, second: Expression) =>
+			holding({ kind: "or", clauses: [first, second] });
+		const other = { ...comparison, kind: "lt" as const };
+		expect(stillLowersCoreComparison(source, prior, source, prior)).toBe(true);
+		expect(
+			stillLowersCoreComparison(
+				source,
+				prior,
+				source,
+				alongside(comparison, other),
+			),
+		).toBe(true);
+		expect(
+			stillLowersCoreComparison(source, prior, source, holding(near)),
+		).toBe(false);
+		expect(
+			stillLowersCoreComparison(source, prior, source, alongside(near, other)),
+		).toBe(false);
+		// HQ already held the second test as instant arithmetic. Keeping
+		// only that test is no longer a change from the earlier reader.
+		const mixed = alongside(held, comparison);
+		const both = alongside(comparison, comparison);
+		expect(stillLowersCoreComparison(mixed, both, mixed, both)).toBe(true);
+		expect(stillLowersCoreComparison(mixed, both, mixed, prior)).toBe(false);
+	});
+
 	it("is an unpublished change of Nova's against the comparison it was published as", async () => {
 		const base = visits();
 		const { comparison, near, holding } = nearLowering(base, "comment");

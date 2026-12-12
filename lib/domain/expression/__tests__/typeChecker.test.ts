@@ -3221,6 +3221,21 @@ describe("form comparisons", () => {
 		expect(coreNumericOrdering(held, ctx)).toBe(true);
 		expect(slotOutcome(doc, slot, held).errors).toEqual([]);
 	});
+	it("refuses a device date comparison marker on ordinary numbers", () => {
+		const doc = rulesDoc();
+		const slot = fieldSlot(RULES.probe);
+		const test: Expression = {
+			kind: "eq",
+			left: term(literal(7)),
+			right: term(literal(5)),
+		};
+		expect(slotOutcome(doc, slot, test).errors).toEqual([]);
+		expect(
+			codes(
+				slotOutcome(doc, slot, { ...test, heldCoreComparison: true }).errors,
+			),
+		).toContain("arm-unavailable:held-core-comparison");
+	});
 	it("refuses a held Core ordering in a record slot, which has no form runtime", () => {
 		// A reading stores `heldCoreOrdering` only on a form ordering; in a
 		// case list filter it would mean nothing, so the tree is refused

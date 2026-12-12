@@ -155,6 +155,7 @@ import {
 	compileCaseScalar,
 	compileDeviceTextExpression,
 	compileExpression,
+	compileHeldComparison,
 	compileReadingText,
 	compileTemporalValues,
 	deviceNumbersEqual,
@@ -688,6 +689,15 @@ function compileComparison(
 	pred: Extract<DomainExpression, { kind: ComparisonKind }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
+	if (pred.heldCoreComparison && ctx.reading !== "search") {
+		const match = compileHeldComparison(
+			pred.left,
+			pred.kind === "eq" || pred.kind === "neq" ? "=" : ORDERING_OPS[pred.kind],
+			pred.right,
+			expressionContextFor(ctx),
+		);
+		return pred.kind === "neq" ? negateTwoValued(match) : match;
+	}
 	if (pred.kind === "eq")
 		return compileEquality(pred.left, pred.right, ctx, pred.searchMatch);
 	if (pred.kind === "neq")

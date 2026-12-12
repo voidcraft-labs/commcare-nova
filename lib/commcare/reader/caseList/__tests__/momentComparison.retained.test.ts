@@ -6,19 +6,8 @@
  * calculated column, the menu's display condition and, over `hq-search`, the
  * search button's display condition.
  *
- * Contract: each slot holds the comparison as Nova's comparison of moments,
- * and the reading names the first publish's `instant-comparison` change at
- * the slot. Core evaluates every one of these slots with the same XPath
- * evaluator, per case (`NodeEntityFactory.getEntity` for a sort,
- * `Detail.isRelevant` through `EntityScreen.getLongDetailList` for a tab):
- * HQ's text orders `now()`'s day count against a text Core reads as NaN
- * (`XPathCmpExpr.evalRaw`, `FunctionUtils.toNumeric`), so it is false on every
- * case, and the moments Nova's publish prints are ordered as Nova's Preview
- * orders them. The plausible failures: a sort whose identity is keyed by
- * HQ's text while a re-read of Nova's print keys it by the printed text
- * (`read-back-differs`, fixed-point), the same for a conditional column's
- * row, and a tab condition Nova's print could not spell as HQ's source
- * spells it (`unrecognized` at `schema:DetailTab.relevant`).
+ * The bare operator compares the day number with NaN in Core. It stays
+ * false after a read and publish, even beside another condition.
  */
 import { describe, expect, it } from "vitest";
 import { laneInputOf, retainedBase } from "@/__tests__/helpers/retainedHqApps";
@@ -31,6 +20,7 @@ const MOMENT = "now() > '2020-01-01T00:00:00.000Z'";
 
 /** The tree every slot holds for `MOMENT`. */
 const HELD = {
+	heldCoreComparison: true,
 	kind: "gt",
 	left: { kind: "now" },
 	right: {
@@ -75,8 +65,7 @@ function patients(app: { modules: Json[] }): Detail {
 	return menu.case_details as Detail;
 }
 
-/** Each slot: how the condition is saved there, where the first publish
- *  changes it, and the tree the reading holds there. */
+/** Each slot: how the condition is saved there, where a change would be listed, and the tree the reading holds there. */
 const SLOTS = [
 	[
 		"a calculated sort",
@@ -179,7 +168,7 @@ const SHAPES = [
 describe("a moment ordered against a moment in a record slot", () => {
 	for (const [slot, save, place, heldOf] of SLOTS)
 		for (const [shape, condition, moment] of SHAPES)
-			it(`holds ${shape} in ${slot}, naming the first publish's change there`, async () => {
+			it(`holds ${shape} in ${slot}, keeping Core’s comparison`, async () => {
 				const reading = await readWith("hq-case-lists", save(condition));
 				if (reading.kind !== "read")
 					throw new Error(
@@ -198,8 +187,8 @@ describe("a moment ordered against a moment in a record slot", () => {
 				expect(
 					reading.firstPublishPlaces.find(
 						(one) => one.id === "instant-comparison",
-					)?.places,
-				).toContain(place);
+					)?.places ?? [],
+				).not.toContain(place);
 			}, 180_000);
 
 	it.each([
@@ -223,8 +212,8 @@ describe("a moment ordered against a moment in a record slot", () => {
 			expect(
 				reading.firstPublishPlaces.find(
 					(one) => one.id === "instant-comparison",
-				)?.places,
-			).toContain(place);
+				)?.places ?? [],
+			).not.toContain(place);
 		},
 		180_000,
 	);

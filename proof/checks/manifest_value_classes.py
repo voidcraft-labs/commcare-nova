@@ -12668,8 +12668,7 @@ def _time_kind(manifest, document, tree, context, seen, case_type=None, in_predi
         if data_type == "time":
             return True  # Core reads a custom property's stored text; ':' makes FunctionUtils.toNumeric return NaN
         if data_type in ("date", "datetime", "int", "decimal"):
-            # A date and time is no time of day: Nova compares two as moments (the instant-comparison rewrite,
-            # which a first publish declares), whatever Core makes of the stored text.
+            # Core can return NaN for stored date-time text, but it is still not a clock field.
             return False
         if document.kind == "runtime" or property_name is not None:
             return None

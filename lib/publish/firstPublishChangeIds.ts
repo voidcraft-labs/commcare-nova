@@ -80,10 +80,13 @@ export const retiredSearchFilterNotices = new Set([
 
 /** Earlier Nova reads omitted an unobserved hidden starting answer. Its
  * notice survives on their deployment until content is published or the
- * difference is resolved. New readings keep both expressions. */
+ * difference is resolved. Earlier reads also turned bare time comparisons
+ * into instant comparisons. Keep that approved notice readable for those
+ * apps. New readings preserve the source operators. */
 export type CurrentFirstPublishChangeId = Exclude<
 	FirstPublishChangeId,
 	| "hidden-value-defaults-dropped"
+	| "instant-comparison"
 	| "search-filter-joined-to-list"
 	| "search-restates-list-filter"
 	| "search-today-device-day"
@@ -91,6 +94,7 @@ export type CurrentFirstPublishChangeId = Exclude<
 export const CURRENT_FIRST_PUBLISH_CHANGE_IDS = FIRST_PUBLISH_CHANGE_IDS.filter(
 	(id): id is CurrentFirstPublishChangeId =>
 		id !== "hidden-value-defaults-dropped" &&
+		id !== "instant-comparison" &&
 		id !== "search-filter-joined-to-list" &&
 		id !== "search-restates-list-filter" &&
 		id !== "search-today-device-day",

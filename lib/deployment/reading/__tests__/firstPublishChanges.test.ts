@@ -562,7 +562,8 @@ describe("the register", () => {
 	it("holds every id in registry order, and its touchesWorkers column is the client-safe one", () => {
 		expect(Object.keys(FIRST_PUBLISH_CHANGES)).toEqual(
 			FIRST_PUBLISH_CHANGE_IDS.filter(
-				(id) => id !== "hidden-value-defaults-dropped",
+				(id) =>
+					id !== "hidden-value-defaults-dropped" && id !== "instant-comparison",
 			),
 		);
 		for (const id of CURRENT_FIRST_PUBLISH_CHANGE_IDS)
@@ -2361,32 +2362,6 @@ function widthDoc(): BlueprintDoc {
 	});
 }
 
-/** A survey whose question shows where one date and time is before another. */
-function instantDoc(): BlueprintDoc {
-	return buildDoc({
-		modules: [
-			{
-				name: "Menu",
-				forms: [
-					{
-						name: "Form",
-						type: "survey",
-						fields: [
-							f({ kind: "datetime", id: "start" }),
-							f({ kind: "datetime", id: "end" }),
-							f({
-								kind: "text",
-								id: "after",
-								relevant: "#form/start < #form/end",
-							}),
-						],
-					},
-				],
-			},
-		],
-	});
-}
-
 const KINDS_TABLE = "01890000-0000-7000-8000-000000000501" as LookupTableId;
 const KINDS_CODE = "01890000-0000-7000-8000-000000000502" as LookupColumnId;
 const KINDS_NAME = "01890000-0000-7000-8000-000000000503" as LookupColumnId;
@@ -2863,7 +2838,13 @@ async function readUnshownHint(
 }
 
 const PAIRS: Readonly<
-	Record<Exclude<FirstPublishChangeId, "hidden-value-defaults-dropped">, Pair>
+	Record<
+		Exclude<
+			FirstPublishChangeId,
+			"hidden-value-defaults-dropped" | "instant-comparison"
+		>,
+		Pair
+	>
 > = {
 	"forms-and-settings-rewritten": {
 		on: async () => factsOf(await baseReading()),
@@ -2875,13 +2856,6 @@ const PAIRS: Readonly<
 	"validation-messages-composed": generatedPair(
 		() => constraintMessageFixture("literal").doc,
 	),
-	// The comparison of two dates and times an author types bare.
-	"instant-comparison": editedPair(instantDoc, {
-		xml: editBind("/after", (bind) => {
-			bind.relevant = "/data/start < /data/end";
-			bind["vellum:relevant"] = "#form/start < #form/end";
-		}),
-	}),
 	// A read of a table's column with no guard for a table with no rows.
 	"empty-rows-guard": editedPair(
 		kindsDoc,

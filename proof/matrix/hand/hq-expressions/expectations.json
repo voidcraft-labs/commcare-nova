@@ -197,7 +197,7 @@
 		"expect": [
 			{
 				"pointer": "/values/0/value",
-				"value": "after"
+				"value": "not after"
 			}
 		],
 		"exports": ["B", "local"]

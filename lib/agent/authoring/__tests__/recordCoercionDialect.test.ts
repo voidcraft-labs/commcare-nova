@@ -108,6 +108,15 @@ const SLOT: ExpressionSlotRef = {
 describe("the record dialect over the widened record rules", () => {
 	it.each([
 		["a yes or no read alone", term(formField(FLAG))],
+		[
+			"an imported date comparison on the case change",
+			{
+				kind: "eq",
+				left: { kind: "now" },
+				right: { kind: "today" },
+				heldCoreComparison: true,
+			} satisfies Expression,
+		],
 		["its negation", not(term(formField(FLAG)))],
 		[
 			"an answer read alone as CommCare reads it",

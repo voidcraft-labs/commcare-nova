@@ -2677,6 +2677,7 @@ function ordersNumberAgainstMoment(
 				node.kind !== "lte") ||
 			// Core's own numeric ordering prints as the bare operator and runs
 			// as `XPathCmpExpr` runs it: the day count is what it orders.
+			node.heldCoreComparison ||
 			coreNumericOrdering(node, context)
 		)
 			return;

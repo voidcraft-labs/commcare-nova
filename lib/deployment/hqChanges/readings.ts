@@ -90,6 +90,7 @@ import {
 	inStoredKeyOrder,
 	sourceFromBaseline,
 } from "./baselineSource";
+import { earlierComparisonKeys } from "./instantComparisons";
 import type { RetainedKeyNamespaces } from "./keyedCaseHistory";
 import type { ReferenceDocument } from "./reference";
 
@@ -131,6 +132,8 @@ export interface HqChangeReadingsInput {
 	readonly target: { readonly origin: string; readonly domain: string };
 	/** The baseline's normalized source (`AppBaseline.source`), verified by `readAppBaseline`. */
 	readonly baselineSource: unknown;
+	/** The historical publish list still names a comparison of moments. */
+	readonly hasInstantComparisonWarning?: boolean;
 	/** The profile custom properties the baseline's publish wrote or removed
 	 *  (`AppBaseline.ownership.profileCustomProperties`). */
 	readonly baselineCustomProperties: readonly string[];
@@ -346,20 +349,17 @@ export function* makeHqChangeReadingsSteps(
 			reference.identityDoc.appSettings.projectSearches ?? {},
 		) as Uuid[],
 	);
-	const resolverWith = (bindings: readonly ProjectSearchBinding[]) =>
-		matchingResolver(
-			appId,
-			externalIdentityMap(
-				reference.identityDoc,
-				targetWireIdentity(
-					target.entities,
-					target.columnWords,
-					bindings,
-					target.installationProfiles,
-				),
-				lookupWireNaming(lookup.definitions),
+	const naming = lookupWireNaming(lookup.definitions);
+	const identitiesWith = (bindings: readonly ProjectSearchBinding[]) =>
+		externalIdentityMap(
+			reference.identityDoc,
+			targetWireIdentity(
+				target.entities,
+				target.columnWords,
+				bindings,
+				target.installationProfiles,
 			),
-			reserved,
+			naming,
 		);
 	const current = data.suiteDetails
 		? normalizedHqAppSource(input.now.source.raw)
@@ -379,7 +379,8 @@ export function* makeHqChangeReadingsSteps(
 		),
 		target.projectSearches ?? [],
 	);
-	const resolver = resolverWith(publishedBindings);
+	const known = identitiesWith(publishedBindings);
+	const resolver = matchingResolver(appId, known, reserved);
 
 	const identity = targetWireIdentity(
 		target.entities,
@@ -472,7 +473,7 @@ export function* makeHqChangeReadingsSteps(
 				)
 			);
 		});
-	const baseInput: ReaderInput = {
+	let baseInput: ReaderInput = {
 		...shared,
 		sourceSearchIndexingAvailable: sourceRequestsSearchIndexing(baseSource.raw)
 			? reference.doc.appSettings.searchResultMode !== "indexing-unavailable"
@@ -499,7 +500,12 @@ export function* makeHqChangeReadingsSteps(
 	};
 	const nowSource = inStoredKeyOrder(input.now.source);
 	yield;
-	const nextSourceInput: ReaderInput = {
+	const knownNow = publishedBindings.length
+		? identitiesWith(
+				projectSearchLineage(publishedBindings, baseSource, nowSource),
+			)
+		: known;
+	let nextSourceInput: ReaderInput = {
 		...shared,
 		sourceSearchIndexingAvailable: data.sourceSearchIndexingAvailable,
 		...(input.advancedCaseSearchApplied !== undefined && {
@@ -518,11 +524,10 @@ export function* makeHqChangeReadingsSteps(
 				}
 			: shared.knownOpenings,
 		suiteDetails: data.suiteDetails,
-		resolver: publishedBindings.length
-			? resolverWith(
-					projectSearchLineage(publishedBindings, baseSource, nowSource),
-				)
-			: resolver,
+		resolver:
+			knownNow === known
+				? resolver
+				: matchingResolver(appId, knownNow, reserved),
 		source: nowSource,
 		modules: input.now.modules,
 		media: nowIndex(nowSource, appId, input.media.published, input.media.now),
@@ -539,14 +544,39 @@ export function* makeHqChangeReadingsSteps(
 	const levelless =
 		(reference.doc.organizationLevelOrder ?? []).length === 0 &&
 		data.organization.levels.length > 0;
-	let base = yield* readHqAppSteps(
-		levelless
-			? { ...baseInput, organization: { levelCodes: [], levels: [] } }
-			: baseInput,
-		options,
-	);
-	if (levelless && base.kind === "account")
-		base = yield* readHqAppSteps(baseInput, options);
+	let original = levelless
+		? { ...baseInput, organization: { levelCodes: [], levels: [] } }
+		: baseInput;
+	let base = yield* readHqAppSteps(original, options);
+	if (levelless && base.kind === "account") {
+		original = baseInput;
+		base = yield* readHqAppSteps(original, options);
+	}
+	if (input.hasInstantComparisonWarning && base.kind === "read") {
+		const keys = earlierComparisonKeys(
+			base.draft,
+			reference.identityDoc,
+			known,
+			naming,
+		);
+		if (keys.size) {
+			// Rebind both passes together. The corrected baseline also gives
+			// translations and any other references the row's original UUID.
+			const corrected = (entries: typeof known) =>
+				matchingResolver(
+					appId,
+					entries.map((entry) => keys.get(entry.uuid) ?? entry),
+					reserved,
+				);
+			const matched = corrected(known);
+			baseInput = { ...baseInput, resolver: matched };
+			nextSourceInput = {
+				...nextSourceInput,
+				resolver: knownNow === known ? matched : corrected(knownNow),
+			};
+			base = yield* readHqAppSteps({ ...original, resolver: matched }, options);
+		}
+	}
 	if (base.kind === "account")
 		return {
 			kind: "no-base",
@@ -557,7 +587,7 @@ export function* makeHqChangeReadingsSteps(
 							data,
 							projectDataReadsOf(data, base),
 							null,
-							resolver,
+							baseInput.resolver,
 						).length > 0
 					? "base-needs-project-data"
 					: "base-unreadable",

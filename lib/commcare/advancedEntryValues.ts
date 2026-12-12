@@ -10,6 +10,7 @@ import type {
 } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import { userPropertySlugsByUuid } from "@/lib/domain/users";
+import type { RewriteControl } from "./emissionRewrites";
 import { requireExpressionContext } from "./expressionContext";
 import type { LookupWireNaming } from "./lookup/naming";
 import type { AdvancedFormActions, AutoSelectCase } from "./types";
@@ -101,6 +102,7 @@ export function entryValueWire(
 	datumId: (ref: DatumRef) => string | undefined,
 	lookupNaming?: LookupWireNaming,
 	sessionDatumValue?: (id: string) => WireExpr,
+	rewrites?: RewriteControl,
 ): WireExpr {
 	const types = requireExpressionContext(
 		doc,
@@ -110,6 +112,7 @@ export function entryValueWire(
 	return toWire(value, {
 		target: "suite",
 		types,
+		rewrites,
 		bindings: {
 			datumId,
 			...(sessionDatumValue && { sessionDatumValue }),

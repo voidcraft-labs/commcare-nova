@@ -93,7 +93,6 @@
 	],
 	"firstPublish": [
 		"forms-and-settings-rewritten",
-		"instant-comparison",
 		"empty-rows-guard",
 		"absent-session-value-guard",
 		"row-predicate-current",

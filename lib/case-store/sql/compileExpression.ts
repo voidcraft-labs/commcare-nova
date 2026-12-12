@@ -30,6 +30,7 @@ import type {
 	AliasableExpression,
 	AliasedExpression,
 	BinaryOperator,
+	ComparisonOperator,
 	Expression,
 	RawBuilder,
 	SqlBool,
@@ -50,13 +51,21 @@ import {
 	readChosenCaseProperty,
 	restoredPropertyById,
 } from "@/lib/domain/expression/chosenCase";
-import { fixedDatePattern } from "@/lib/domain/expression/datePattern";
+import {
+	fixedDatePattern,
+	INSTANT_TEXT_PATTERN,
+} from "@/lib/domain/expression/datePattern";
 import {
 	compilerBugMessage,
 	missingPredicateThunkMessage,
 	typeCheckerBypassMessage,
 	unhandledKindMessage,
 } from "@/lib/domain/expression/errors";
+import {
+	coercesToDay,
+	instantOperand,
+	literalInstantText,
+} from "@/lib/domain/expression/instantOperand";
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import {
 	caseSequencePropertyRows,
@@ -121,7 +130,11 @@ import {
 	sharedOperandRead,
 	sharingScope,
 } from "./bindOnce";
-import { compileLookupRowCount, compileTableLookup } from "./compileLookup";
+import {
+	compileLookupColumnTerm,
+	compileLookupRowCount,
+	compileTableLookup,
+} from "./compileLookup";
 import {
 	compileRelationPath,
 	relationPathContextFrom,
@@ -877,16 +890,147 @@ export function compileCaseScalar(
 	return sql`to_jsonb((${compileExpression(expr, ctx)})::text)`;
 }
 
+/** Core compares the value the chosen branch actually held. A Date's ISO
+ * calendar day is its equality text and converts to its whole day number
+ * under toNumeric. A quoted timestamp remains text, hence unordered. */
+export function compileHeldComparison(
+	left: DomainExpression,
+	operator: ComparisonOperator,
+	right: DomainExpression,
+	ctx: ExpressionCompileContext,
+): Expression<SqlBool> {
+	if (operator === "=")
+		return caseNodeTestEquality(
+			compileCaseNodeTestValue(left, ctx, "comparison"),
+			compileCaseNodeTestValue(right, ctx, "comparison"),
+			ctx,
+		);
+	// Postgres orders NaN above all other numbers, including in a calculated
+	// column or a case datum where deviceNumber otherwise keeps it intact.
+	const ordered = (value: DomainExpression) =>
+		sql<number>`nullif(${caseNodeTestNumber(value, ctx, "comparison")}, 'NaN'::float8)`;
+	return eb(ordered(left), operator, ordered(right));
+}
+
+type CaseNodeReading = "whole" | "fractional" | "comparison" | "coerced";
+
+/** A bare comparison sees a literal's quoted spelling, the device's case
+ * or fixture text, and a Date's viewer-local day. A Search result carries
+ * HQ's formatted timestamp, even for last_modified, which is a Date on
+ * the restored case. No session-zone timestamp cast supplies this text. */
+function heldComparisonText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+	date: boolean,
+): AliasableExpression<unknown> | undefined {
+	if (expr.kind === "term") {
+		const term = expr.term;
+		if (term.kind === "literal" && typeof term.value === "string")
+			return eb.val(term.value);
+		if (term.kind === "table-column")
+			return compileLookupColumnTerm(term, ctx, "text");
+		if (term.kind === "prop") {
+			const row = term.listedCase
+				? { ...ctx, anchorAlias: ctx.listedCaseAlias ?? ctx.anchorAlias }
+				: ctx;
+			if (ctx.reading === "results")
+				return compileDeviceTextExpression(expr, row);
+			if (!RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(term.property))
+				return compileStoredText(term, row);
+		}
+	}
+	if (expr.kind === "table-lookup")
+		return compileTableLookup(expr, ctx, "text");
+	if (expr.kind === "project") {
+		if (ctx.reading === "results" && singleSearchResultProperty(expr))
+			return compileReadingText(expr, ctx);
+		const chosen = readChosenCaseProperty(expr);
+		if (chosen && !RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(chosen.property))
+			return compileChosenCaseProperty(chosen, ctx, "stored-text");
+	}
+	if (date) return sql`to_char(${compileDeviceDay(expr, ctx)}, 'YYYY-MM-DD')`;
+}
+
+/** An explicit conversion to a date and time prints a value on the
+ * device (datetimeCoerceValue). Its text remains text when the surrounding
+ * comparison is bare. Branches have already selected their own leaf. */
+function heldCoercedText(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const operand = instantOperand(
+		{ kind: "datetime-coerce", value },
+		recordQueryContextFor(ctx),
+	);
+	if (operand.kind !== "leaf")
+		throw new Error(
+			compilerBugMessage({
+				where: "heldCoercedText",
+				invariant: "a date and time branch reached a scalar comparison",
+			}),
+		);
+	if (operand.class === "literal-instant") {
+		const text = literalInstantText(operand.literal.value);
+		if (text === undefined)
+			throw new Error(
+				compilerBugMessage({
+					where: "heldCoercedText",
+					invariant: "a date and time literal has no device spelling",
+				}),
+			);
+		return sqlTextValue(text);
+	}
+	if (
+		operand.class === "typed" ||
+		(operand.class === "unknown" && operand.held === "date")
+	)
+		return compileFormatDate(value, INSTANT_TEXT_PATTERN, ctx);
+	if (operand.class === "epoch-days") {
+		const day = compileCoreDayNumber(
+			blankTemporalOperand(compileExpression(value, ctx)),
+			ctx.reading,
+			ctx.bindings.viewerTimeZone,
+		);
+		return sql`to_char(${day}, 'YYYY-MM-DD') || 'T00:00:00.000Z'`;
+	}
+	const text =
+		heldComparisonText(
+			value,
+			ctx,
+			coercesToDay(operand) || operand.class === "coerced-date-typed",
+		) ?? compileDeviceTextExpression(value, ctx);
+	if (
+		operand.class === "coerced-date-text" ||
+		operand.class === "coerced-date-typed"
+	)
+		return sql`nullif((${text})::text, '') || 'T00:00:00.000Z'`;
+	if (operand.class === "coerced-text")
+		return bindOnce(
+			"coerced_value",
+			eb.cast(text, "text"),
+			(v) =>
+				sql`case when length(${v}) = 10 then ${v} || 'T00:00:00.000Z' else ${v} end`,
+		);
+	return text;
+}
+
 /** Core's XPath brackets use the result's held class, even when separate
  * branches return different classes. Keep that class until membership is
  * evaluated. The number wrapper also keeps NaN separate from a blank node. */
 function compileCaseNodeTestValue(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
-	dateNumber?: "whole" | "fractional",
+	reading?: CaseNodeReading,
 ): AliasableExpression<unknown> {
 	const branch: BranchCompiler = (value, inner) =>
-		compileCaseNodeTestValue(value, inner, dateNumber);
+		compileCaseNodeTestValue(value, inner, reading);
+	const comparison = reading === "comparison" || reading === "coerced";
+	if (comparison && expr.kind === "datetime-coerce")
+		return compileCaseNodeTestValue(expr.value, ctx, "coerced");
+	// The same predicate can stand in a plain WHERE or in a positional
+	// bracket. Let compileComparison apply its held reading in both.
+	if ("heldCoreComparison" in expr && expr.heldCoreComparison)
+		return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
 	if (expr.kind === "eq" || expr.kind === "neq") {
 		const left = compileCaseNodeTestValue(expr.left, ctx);
 		const right = compileCaseNodeTestValue(expr.right, ctx);
@@ -920,7 +1064,7 @@ function compileCaseNodeTestValue(
 			expr.else,
 			ctx,
 			branch,
-			compileCaseNodeTestTruth,
+			comparison ? compileCondTest : compileCaseNodeTestTruth,
 		);
 	if (expr.kind === "switch")
 		return compileSwitch(expr.on, expr.cases, expr.fallback, ctx, branch);
@@ -930,20 +1074,35 @@ function compileCaseNodeTestValue(
 		return compileCaseNodeTestValue(
 			conditionalBranches(expr.args),
 			ctx,
-			dateNumber,
+			reading,
 		);
 	if (expr.kind === "call" && expr.fn === "sleep")
 		return compileSleep(expr.args, ctx, (value, inner) =>
-			compileCaseNodeTestValue(value, inner, dateNumber),
+			compileCaseNodeTestValue(value, inner, reading),
 		);
 	if (expr.kind === "call" && expr.fn === "index-of")
 		return compileCaseIndexOf(expr.args, ctx);
+	if (reading === "coerced")
+		return sql`to_jsonb((${heldCoercedText(expr, ctx)})::text)`;
 	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
 	const scalar = typeof held === "object" ? held.nodes : held;
+	if (reading === "comparison") {
+		// Core returns a numeric NaN from date(NaN), distinct from a
+		// missing date. A SQL date cast alone would give both NULL.
+		const day = deviceDayNumberText(expr, ctx, reading);
+		if (day !== undefined)
+			return bindOnce(
+				"compared_day",
+				day,
+				(d) =>
+					sql`case when ${d} = 'NaN' then jsonb_build_array(${d}) else to_jsonb(${d}) end`,
+			);
+		const text = heldComparisonText(expr, ctx, scalar === "date");
+		if (text !== undefined) return sql`to_jsonb((${text})::text)`;
+	} else if (scalar === "date" && reading)
+		return sql`jsonb_build_array(${compileNumberDate(expr, ctx, reading)})`;
 	if (scalar === "boolean")
 		return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
-	if (scalar === "date" && dateNumber)
-		return sql`jsonb_build_array(${compileNumberDate(expr, ctx, dateNumber)})`;
 	// A number read as a device number. A bound answer reaches the cast as
 	// text, gated by the branch that reads it (`numericBranchOperand`): a
 	// parameter the cast typed `float8` would fail to bind a blank answer even
@@ -985,12 +1144,12 @@ function caseNodeTestEquality(
 function caseNodeTestNumber(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
-	dateNumber?: "whole" | "fractional",
+	reading?: CaseNodeReading,
 ): RawBuilder<number> {
 	const value = sql.ref("numeric_test_value.value");
 	return sql<number>`(select case when jsonb_typeof(${value}) = 'boolean'
 		then ((${value} #>> '{}')::boolean)::int::float8 else ${caseScalarNumber(value, ctx)} end
-		from (select ${compileCaseNodeTestValue(expr, ctx, dateNumber)} as value offset 0) as numeric_test_value)`;
+		from (select ${compileCaseNodeTestValue(expr, ctx, reading)} as value offset 0) as numeric_test_value)`;
 }
 
 function compileCaseNumericFunction(
@@ -1758,6 +1917,7 @@ export function compileRecordColumnValue(
 function deviceDayNumberText(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
+	reading?: "comparison",
 ): AliasableExpression<unknown> | undefined {
 	if (
 		ctx.reading === "search" ||
@@ -1766,6 +1926,13 @@ function deviceDayNumberText(
 		!isNumericOperand(expr.value, ctx)
 	)
 		return undefined;
+	// In an ordinary filter deviceNumber maps an arithmetic NaN to
+	// SQL NULL. The held number reader recovers NaN from its numeric
+	// wrapper, after any coalesce has chosen a nonblank alternative.
+	const operand =
+		reading === "comparison"
+			? caseNodeTestNumber(expr.value, ctx, reading)
+			: compileExpression(expr.value, ctx);
 	const number = sql.ref("day_number.n");
 	const day = compileCoreDayNumber(
 		number,
@@ -1774,7 +1941,7 @@ function deviceDayNumberText(
 	);
 	return sql<string>`(select case when n::numeric = 'NaN'::numeric then 'NaN'
 		else to_char(${day}, 'YYYY-MM-DD') end
-		from (select (${compileExpression(expr.value, ctx)}) as n offset 0) as day_number)`;
+		from (select (${operand}) as n offset 0) as day_number)`;
 }
 
 /**
@@ -2773,9 +2940,9 @@ function compileConcat(
  * viewer-midnight promotion: the date Core holds for a casedb system date is
  * local midnight, so that is the instant it compares as. PostgreSQL's implicit
  * date -> timestamptz cast would otherwise use the connection timezone and
- * move the worker's calendar day. The checker refuses an uncoerced date against
- * a datetime everywhere else, so no other reading promotes; homogeneous
- * calendar branches remain dates. */
+ * move the worker's calendar day. Only this reading promotes. Homogeneous
+ * calendar branches remain dates. Bare comparisons from HQ read their own
+ * held values in compileHeldComparison and skip promotion entirely. */
 export function compileTemporalValues(
 	values: readonly DomainExpression[],
 	ctx: ExpressionCompileContext,

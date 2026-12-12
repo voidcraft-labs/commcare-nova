@@ -53,6 +53,7 @@ import {
 	parseQueryRelationship,
 	parseQueryValue,
 } from "./queryExpressions";
+import { currentRecordExpression } from "./recordComparisons";
 import {
 	type AuthoringPath,
 	type AuthoringValueDecoders,
@@ -616,13 +617,25 @@ async function prepareInput<S extends z.ZodType>(args: {
 	if (needsTables) await loadTables();
 	await loadLocations(expressionPlaces);
 
-	function scopeAt(path: AuthoringPath) {
+	function scopeAt(path: AuthoringPath, family?: "record") {
 		const searchValidation = [
 			"configureCaseList",
 			"addSearchInputs",
 			"updateSearchInput",
 		].includes(toolName);
-		return authoringValueScope(optionsAt(path), input, path, searchValidation);
+		const options = optionsAt(path);
+		return authoringValueScope(
+			{
+				...options,
+				currentRecordExpression:
+					family === "record"
+						? currentRecordExpression(toolName, input, path, options, fieldUuid)
+						: undefined,
+			},
+			input,
+			path,
+			searchValidation,
+		);
 	}
 	function textAt(value: unknown, path: AuthoringPath) {
 		const scope = scopeAt(path);
@@ -650,11 +663,14 @@ async function prepareInput<S extends z.ZodType>(args: {
 		xpath: (_value, path) => preparedForms.parse(path),
 		datum: (_value, path) => preparedForms.datum(path),
 		condition: (value, path) =>
-			parseQueryPredicate(expression.parse(value), scopeAt(path)),
+			parseQueryPredicate(expression.parse(value), scopeAt(path, "record")),
 		caseNodeTest: (value, path) =>
-			parseQueryCaseNodeTest(valueExpression.parse(value), scopeAt(path)),
+			parseQueryCaseNodeTest(
+				valueExpression.parse(value),
+				scopeAt(path, "record"),
+			),
 		value: (value, path) =>
-			parseQueryValue(valueExpression.parse(value), scopeAt(path)),
+			parseQueryValue(valueExpression.parse(value), scopeAt(path, "record")),
 		reference: (value, path) =>
 			parseQueryReference(valueExpression.parse(value), scopeAt(path)),
 		relationship: (value) => parseQueryRelationship(z.string().parse(value)),

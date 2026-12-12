@@ -10530,6 +10530,7 @@
 				"pointer": "/caseListConfig/detailTabs/0/displayCondition",
 				"value": {
 					"kind": "gt",
+					"heldCoreComparison": true,
 					"left": {
 						"kind": "now"
 					},
@@ -10575,6 +10576,7 @@
 				"pointer": "/caseListConfig/calculatedSorts/0/expression/cond",
 				"value": {
 					"kind": "gt",
+					"heldCoreComparison": true,
 					"left": {
 						"kind": "now"
 					},

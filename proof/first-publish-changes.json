@@ -649,48 +649,6 @@
 		]
 	},
 	{
-		"change": "instant-comparison",
-		"placeKinds": ["form-node", "form", "form-part", "menu", "app"],
-		"rows": [
-			{
-				"check": "source",
-				"artifact": "app.json",
-				"path": "/_attachments/*"
-			},
-			{
-				"check": "source",
-				"artifact": "app.json",
-				"path": "/modules/*/module_filter"
-			},
-			{
-				"check": "source",
-				"artifact": "app.json",
-				"path": "/modules/*/forms/*/form_filter"
-			},
-			{
-				"check": "source",
-				"artifact": "app.json",
-				"path": "/modules/*/forms/*/form_links/*"
-			},
-			{
-				"check": "source",
-				"artifact": "app.json",
-				"path": "/modules/*/case_details/*"
-			},
-			{
-				"check": "source",
-				"artifact": "app.json",
-				"path": "/modules/*/search_config/*"
-			},
-			{
-				"check": "proof2",
-				"artifact": "suite.xml",
-				"path": "/suite/detail[@id=*]/field[*]/template[*]/text[*]/xpath[*]/variable[*]/xpath[*]/@function",
-				"kind": "changed"
-			}
-		]
-	},
-	{
 		"change": "empty-rows-guard",
 		"placeKinds": ["form-node", "form", "form-part", "menu", "app"],
 		"rows": [

@@ -1096,7 +1096,10 @@ function nextPublishLists(
 	committed: BlueprintDoc,
 	stored: AppBaseline,
 	answeredNow: readonly FirstPublishChangeId[],
-): Pick<HqChangesFirstPublish, "accepted" | "publishChanges"> {
+): Pick<
+	HqChangesFirstPublish,
+	"accepted" | "publishChanges" | "stillLowersCoreComparison"
+> {
 	const facts = checked.declaration.firstPublishFacts;
 	const accepted = firstPublishListToStore(
 		withAnsweredChanges(checked.declaration.firstPublish, facts, committed, [
@@ -1107,6 +1110,7 @@ function nextPublishLists(
 	);
 	return {
 		accepted,
+		stillLowersCoreComparison: checked.plan.stillLowersCoreComparison,
 		publishChanges: withAnsweredChanges(
 			{ ...accepted, ids: checked.plan.publishChanges },
 			facts,

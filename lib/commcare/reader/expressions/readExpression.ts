@@ -25,9 +25,11 @@ import {
 import { ordinaryDeviceCaseList } from "@/lib/domain/expression/directHostTextEquality";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import type { RuleSet } from "@/lib/domain/expression/profiles";
+import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
 	type FormNodeRef,
+	formNodeKey,
 	isProseSlotRef,
 	isSearchChoiceSlot,
 	type SlotContextRef,
@@ -45,9 +47,14 @@ import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { userPropertySlugsByUuid } from "@/lib/domain/users";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
+import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { entryValueWire } from "../../advancedEntryValues";
 import { caseOptionsNodeset } from "../../caseOptions";
-import { type RewriteControl, rewriteWithheld } from "../../emissionRewrites";
+import {
+	type ComparisonContext,
+	type RewriteControl,
+	rewriteWithheld,
+} from "../../emissionRewrites";
 import { moduleExpressionContexts } from "../../expressionContext";
 import {
 	caseListStepDatumId,
@@ -435,6 +442,9 @@ interface FoldSites {
 	readonly used: Set<string>;
 	readonly spans: Map<string, { readonly from: number; readonly to: number }>;
 	readonly plain: Set<FormSyntax>;
+	/** A recognized instant operation is still an instant operation when
+	 * typing a literal in one of its operands changes the bound tree. */
+	readonly lowered: WeakSet<Expression>;
 	/** Set where the bind read the listed case inside another query of cases. */
 	listedCaseInQuery?: true;
 }
@@ -621,6 +631,7 @@ export function readingScope(
 		used: new Set(),
 		spans: new Map(),
 		plain: new Set(),
+		lowered: new WeakSet(),
 	});
 }
 
@@ -781,6 +792,7 @@ function proposeFold(
 			throw error;
 		}
 		if (proposal === undefined) continue;
+		if (fold.id === "instant-comparison") options.sites.lowered.add(proposal);
 		if (context.ruleSet === "form" && recordOnlyArm(proposal))
 			throw new Error(
 				`The fold ${fold.id} proposed a tree in a ${context.ruleSet} slot it isn't offered to. Check \`EXPRESSION_FOLDS\`: a fold names the rule sets whose slots can hold its arm.`,
@@ -1228,6 +1240,79 @@ export function printSlotUnder(
 	}
 }
 
+/** Projecting a value rebinds the current node and clears the row stack.
+ * Keep the source row and value identities without sibling predicates. */
+function projectedBinding(
+	source: Expression,
+	types: ExpressionContext,
+): unknown {
+	while (source.kind === "filtered-nodes") source = source.of;
+	if (source.kind === "project")
+		return [projectedBinding(source.of, types), source.value];
+	if (source.kind === "cases")
+		return [expressionRowScope(source, types), { ...source, where: undefined }];
+	if (source.kind === "term") return { ...source.term, filters: undefined };
+	if ("where" in source) return { ...source, where: undefined };
+	return source;
+}
+
+/** A relative path can print identically in predicates over different
+ * questions or rows. Key it by the resolved node and row bindings. */
+function comparisonKey(
+	text: string,
+	{ types, root, comparisonRelations, comparisonProjection }: ComparisonContext,
+): string {
+	return canonicalJsonText([
+		types.contextNode && formNodeKey(types.contextNode),
+		types.inFormStepTest,
+		types.rows,
+		root,
+		comparisonRelations,
+		types.projectedNode,
+		types.projectedLookupColumn,
+		comparisonProjection && projectedBinding(comparisonProjection, types),
+		text,
+	]);
+}
+
+/** The comparison trace for an earlier adoption's review. Capture each
+ * comparison after resolving its operands in context, including the tests
+ * in a range, membership or switch. Keep validation counts inline for this
+ * trace so the name of a generated calculation cannot hide its predicates. */
+export function printSlotWithComparisons(
+	doc: BlueprintDoc,
+	ref: SlotContextRef,
+	expression: Expression,
+	naming: LookupWireNaming,
+	comparisonQueries?: WeakMap<Expression, Expression>,
+):
+	| {
+			readonly text: string;
+			readonly instants: readonly string[];
+			readonly other: readonly string[];
+	  }
+	| undefined {
+	const instants: string[] = [];
+	const other: string[] = [];
+	const mode = slotReadMode(doc, ref);
+	try {
+		const text = printSlotWith(doc, ref, expression, naming, NO_OPERATION_IDS, {
+			rewrites: {
+				withhold: new Set(["validation-counts-moved"]),
+				comparisonQueries,
+				observeComparison(wire, lowered, context) {
+					const key = comparisonKey(serializeWire(wire, mode).text, context);
+					(lowered ? instants : other).push(key);
+				},
+			},
+		});
+		return { text, instants, other };
+	} catch (error) {
+		rethrowWorkStop(error);
+		return undefined;
+	}
+}
+
 const NO_OPERATION_IDS: ExpressionReadEnv["operationIdPaths"] = new Map();
 
 function printSlotWith(
@@ -1417,6 +1502,7 @@ function printSlotWith(
 						searchInstanceOf(mod),
 						naming,
 						caseListStepDatumId(doc, ref.uuid),
+						rewrites?.observeComparison ? rewrites : undefined,
 					),
 				);
 			case "device_lookup_extra_value":
@@ -1602,6 +1688,8 @@ function printSlotWith(
 					expression,
 					datumId,
 					naming,
+					undefined,
+					print.rewrites?.observeComparison ? print.rewrites : undefined,
 				),
 			);
 		}
@@ -2214,6 +2302,7 @@ export function bindSlot(
 		used: new Set(),
 		spans: new Map(),
 		plain: new Set(),
+		lowered: new WeakSet(),
 	};
 	const instanceSources = instanceSourcesOf(doc, pending, env);
 	const native = nativeInstancePaths(prepared.syntax, instanceSources);
@@ -2305,7 +2394,9 @@ export function bindSlot(
 	const typed =
 		context === undefined
 			? parsed.expression
-			: typedWhereRequired(parsed.expression, context);
+			: typedWhereRequired(parsed.expression, context, {
+					lowered: sites.lowered,
+				});
 	const candidate = retainDeviceDatetimeDefault(
 		doc,
 		pending,

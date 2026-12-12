@@ -20,6 +20,7 @@ import { lookupAppFixture } from "@/lib/commcare/__tests__/lookupAppFixtures";
 import type { CaseType } from "@/lib/domain";
 import {
 	and,
+	datetimeLiteral,
 	eq,
 	isBlank,
 	literal,
@@ -630,6 +631,53 @@ test.for([false, true])(
 );
 
 describe("compileLookup — a cell's text read as a device reads it", () => {
+	test("bare timestamp comparisons preserve both the tested cell and the selected cell as fixture text", async ({
+		db,
+	}) => {
+		const stamp = "2026-01-02T00:30:00-05:00";
+		const table: LookupTableDefinition = {
+			id: REGIONS,
+			name: "Regions",
+			tag: "regions",
+			definitionRevision: parseLookupRevision("1"),
+			columns: [
+				{
+					id: COL_SINCE,
+					wireName: "since",
+					label: "Since",
+					dataType: "datetime",
+				},
+			],
+		};
+		const row: LookupFixtureRow = {
+			id: lookupRowIdSchema.parse("01920000-0000-7000-8000-0000000000e1"),
+			values: { [COL_SINCE]: stamp },
+		};
+		const ctx = expressionContextFor(
+			makeCtx(db, {
+				reading: "casedb",
+				lookupTableSchemas: workerLookupSchemas(PROJECT_ID, {
+					definitions: [table],
+					rowsByTable: new Map([[REGIONS, [row]]]),
+				}),
+			}),
+		);
+		const selected = tableLookup(REGIONS, COL_SINCE, {
+			...eq(tableColumn(REGIONS, COL_SINCE), datetimeLiteral(stamp)),
+			heldCoreComparison: true,
+		});
+		const matches = (value: string) =>
+			selectScalar(
+				db,
+				compileExpression(
+					{ ...eq(selected, datetimeLiteral(value)), heldCoreComparison: true },
+					ctx,
+				),
+			);
+		expect(await matches(stamp)).toBe(true);
+		expect(await matches("2026-01-02T05:30:00Z")).toBe(false);
+	});
+
 	// commcare-core `TreeElementParser.parse` sets an element's value to
 	// `parser.getText().trim()` and keeps each attribute as written, so a
 	// device reads a padded cell or repeated value trimmed and a row detail

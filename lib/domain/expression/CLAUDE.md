@@ -178,9 +178,9 @@ text (a case property, a table column, a literal), and a literal an author's
 typed ordering reads as no number or no moment, keep the typed refusal for
 an author. Whether an ordering is Core's is worked out from its operands'
 types wherever it is checked, printed or read, never stored, so retyping an
-operand changes it in the same batch on every editor. The one stored fact is
-`heldCoreOrdering`: a reading of CommCare HQ's source keeps Core's ordering
-of the shapes an author's text binds typed, and only there; it counts only
+operand changes it in the same batch on every editor. A reading of CommCare
+HQ's source sets `heldCoreOrdering` on a form ordering where an author's
+same text would use a typed comparison. It counts only
 while Core's ordering still applies to the operands' types, and a record
 slot refuses it (`held-core-ordering`). The form rule
 set then refuses only, one finding per comparison: a time ordered before or
@@ -192,7 +192,7 @@ the instant comparisons a device lowers. A string literal opposite a typed
 operand takes the type its ISO date, date-and-time or `HH:MM[:SS]` shape
 spells; in an ordering every string literal does. Record
 positions keep the typed condition/value grammar, scalar compatibility (a
-date/datetime pair is `incompatible-values` reason `date-datetime`),
+date/datetime pair authored in Nova is `incompatible-values` reason `date-datetime`),
 relationship resolution, assignment representation rules, and slot-specific
 availability.
 
@@ -219,13 +219,23 @@ opinion yet stays comparable. A date and time whose clock may be gone carries
 `clockLost`, and an assignment of it to a date-and-time destination is
 `expected-value` reason `clock-lost`.
 
+An incoming bare comparison can have the same two operands as a Nova
+comparison of moments and give a different answer. The comparison itself
+keeps `heldCoreComparison` where `instantOperand.ts::readingHoldsCoreComparison`
+recognizes that distinction, including a record's date against a date and
+time. A device orders a Date by its whole day and date-and-time text as
+NaN. Equality compares two Dates by ISO day and two strings by exact text.
+The checker still checks both operands and their slot. It refuses the flag
+outside these comparisons. An edit around the test keeps the flag, and a
+new comparison uses Nova's rules.
+
 `instantOperand.ts` is the one classification of a comparison over dates and
 times, read by the checker and by the on-device emitter
 (`lib/commcare/xpath/wire/fromExpression.ts`), so neither lowers or refuses
 what the other does not. It classifies each operand by its leaves, recursing
 into `if`, `coalesce` and `switch` branches (Core passes the chosen branch's
 value through unchanged, so each branch keeps its own held representation),
-and `comparisonPlan` says how a device runs the comparison: `lowered` (an
+and `comparisonPlan` says how a device runs a Nova comparison: `lowered` (an
 ordering with a moment on either side, an equality, `in` member or `switch`
 case with a moment on one side and a moment or a value of unknown type on the
 other), `day` (a `casedb` `date_opened` or

@@ -138,7 +138,6 @@ function env(doc: BlueprintDoc): ExpressionReadEnv {
 const LOOKUP = (key: string) => `instance('t')/t_list/t[code = ${key}]/name`;
 
 const WITHHOLD_ALL = new Set([
-	"instant-comparison",
 	"empty-rows-guard",
 	"absent-session-value-guard",
 	"row-predicate-current",

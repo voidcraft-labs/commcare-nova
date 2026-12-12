@@ -102,14 +102,14 @@ types. It follows value branches independently of conditions. Under `casedb`, a
 mixed date/datetime branch, and a system date compared with an instant, promote
 the calendar value to midnight in the validated viewer timezone before
 PostgreSQL merges or compares them, because the `Date` Core holds is local
-midnight; connection timezone must not decide that instant. No other implicit
-promotion exists: the checker refuses an uncoerced date against a date and time
-in every profile. Calendar-only branches and custom datetime values retain
-their existing shapes.
+midnight. The connection timezone cannot decide that instant. A bare device
+comparison brought in from CommCare HQ takes each branch as the device holds
+it, including a date against a date and time. Calendar-only branches and
+custom datetime values retain their existing shapes.
 
 ## Datetime comparisons
 
-Every comparison of two datetimes compiles as an instant comparison, equality
+A comparison of two datetimes authored in Nova compiles by instant, equality
 included. A custom `datetime` property is the strict stored-instant read, and a
 naive literal pins to UTC; `now` is the transaction instant; `datetime-coerce`
 of text or a date is `compilePinnedInstant(value, "UTC")`, so a date is UTC
@@ -123,6 +123,25 @@ date is the viewer-midnight instant of the `DateData` a device holds, a
 operand and pair table Core's `InstantOrderingRuntimeTest` reads from the
 operands' instants, and holds Postgres to it under every reading, in four viewer
 and session zones chosen apart.
+
+An incoming bare comparison marked `heldCoreComparison` runs on the device
+under `casedb` or `results`. The predicate and a positional case test both
+reach `compileExpression.ts::compileHeldComparison`. An `if`, `switch` or
+`coalesce` passes on the class of the chosen value. Core reads a Date as the
+worker's calendar day. A quoted literal, a restored case property and a
+lookup cell keep their text. In a Search result, `last_modified` carries
+HQ's UTC timestamp text. An explicit `datetime-coerce` uses the device's
+value spelling from the shared `instantOperand` classification.
+
+For ordering, `XPathCmpExpr.evalRaw` reads numbers. The ISO day gives its
+day number and a timestamp containing a clock gives NaN. SQL maps NaN to
+null before ordering, so the test is false and its negation is true.
+For equality, `XPathEqExpr.testEquality` compares booleans first,
+then numbers, otherwise text. Core returns numeric NaN from `date(0 div 0)`,
+so the filter keeps the number's type and never equates it with a missing
+date. Two timestamp strings with different offsets can name the same moment
+and still differ. The server Search reading keeps its own index and calendar
+rules.
 
 ## Two-valued predicates
 
@@ -139,7 +158,7 @@ still applies; `and`, `or` and `CASE` are monotone, so mapping unknown to false
 at the leaves equals mapping the whole. A condition read as a value
 (`compileExpression`) is `coalesce(<condition>, false)`.
 
-Equality is `compilePredicate.ts::compileEquality`. A comparand decided before
+Ordinary equality is `compilePredicate.ts::compileEquality`. A comparand decided before
 the query runs (a literal, a bound term, `here()`'s bound position) that is
 blank makes the comparison the absence check of the other operand, whatever its
 type, decided in JavaScript so the positive comparison keeps its index. Two

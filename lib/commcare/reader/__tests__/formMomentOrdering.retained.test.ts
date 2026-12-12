@@ -10,9 +10,8 @@
  * `DateUtils.daysSinceEpoch`), and the reading keeps that ordering
  * (`heldCoreOrdering`, `typeChecker.ts::coreNumericOrdering`), so the record slots'
  * placement of the same ordering (`moment-against-number`, under each slot's
- * entry) never reaches it. A moment against a moment is held as Nova's
- * comparison of moments, and the reading names the first publish's
- * `instant-comparison` change at the question. The plausible failure: the
+ * entry) never reaches it. A comparison against date-and-time text keeps
+ * Core's numeric ordering too. The plausible failure: the
  * record slots' guard placing a form's numeric ordering under an entry, or
  * a form reading that holds another comparison than the one Core runs.
  *
@@ -109,20 +108,14 @@ describe("now() ordered in a question's display condition", () => {
 		async (condition, tree) => {
 			const { reading, relevant } = await readWithCondition(condition);
 			expect(relevant).toEqual({ ...tree, heldCoreOrdering: true });
-			expect(
-				reading.firstPublishPlaces.find(
-					(one) => one.id === "instant-comparison",
-				),
-			).toBeUndefined();
+			expect(reading.firstPublishPlaces.map((one) => one.id)).not.toContain(
+				"instant-comparison",
+			);
 		},
 		180_000,
 	);
 
-	// Beside a comparison Nova prints otherwise, the slot is leveled, and the
-	// leveling's guard of a number ordered against a moment
-	// (`expressions/index.ts::ordersNumberAgainstMoment`) leaves Core's own
-	// numeric ordering held.
-	it("holds now() > 20000 beside a comparison of moments the first publish changes", async () => {
+	it("keeps both incoming orderings in one condition", async () => {
 		const { reading, relevant } = await readWithCondition(
 			"now() > 20000 and /data/seen_at > '2020-01-01T00:00:00.000Z'",
 		);
@@ -130,21 +123,21 @@ describe("now() ordered in a question's display condition", () => {
 			kind: "and",
 			clauses: [
 				{ kind: "gt", left: NOW, right: number(20000), heldCoreOrdering: true },
-				{ kind: "gt" },
+				{ kind: "gt", heldCoreComparison: true },
 			],
 		});
-		expect(
-			reading.firstPublishPlaces.find((one) => one.id === "instant-comparison")
-				?.places,
-		).toEqual(["/form/0.0/xform/data/phone"]);
+		expect(reading.firstPublishPlaces.map((one) => one.id)).not.toContain(
+			"instant-comparison",
+		);
 	}, 180_000);
 
-	it("holds now() against a moment as Nova's comparison of moments", async () => {
+	it("keeps Core's numeric ordering of now() against date-and-time text", async () => {
 		const { reading, relevant } = await readWithCondition(
 			"now() > '2020-01-01T00:00:00.000Z'",
 		);
 		expect(relevant).toMatchObject({
 			kind: "gt",
+			heldCoreComparison: true,
 			left: NOW,
 			right: {
 				kind: "term",
@@ -152,9 +145,8 @@ describe("now() ordered in a question's display condition", () => {
 			},
 		});
 		expect(relevant).not.toHaveProperty("heldCoreOrdering");
-		expect(
-			reading.firstPublishPlaces.find((one) => one.id === "instant-comparison")
-				?.places,
-		).toEqual(["/form/0.0/xform/data/phone"]);
+		expect(reading.firstPublishPlaces.map((one) => one.id)).not.toContain(
+			"instant-comparison",
+		);
 	}, 180_000);
 });

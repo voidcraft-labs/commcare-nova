@@ -169,7 +169,11 @@ export function switchOfIfChain(node: Expression): Expression {
 	const cases: SwitchCase[] = [];
 	let on: Expression | undefined;
 	let at: Expression = node;
-	while (at.kind === "if" && at.cond.kind === "eq") {
+	while (
+		at.kind === "if" &&
+		at.cond.kind === "eq" &&
+		!at.cond.heldCoreComparison
+	) {
 		const when = termOf(at.cond.right);
 		if (when?.kind !== "literal") break;
 		if (on === undefined) on = at.cond.left;
@@ -327,7 +331,11 @@ function joinedMembership(node: Expression): Expression | undefined {
 
 	const values: Literal[] = [];
 	for (const clause of node.clauses) {
-		if (clause.kind !== "eq" || !sameJson(clause.left, first.left))
+		if (
+			clause.kind !== "eq" ||
+			clause.heldCoreComparison ||
+			!sameJson(clause.left, first.left)
+		)
 			return undefined;
 		const literal = termOf(clause.right);
 		if (literal?.kind !== "literal") return undefined;
@@ -1396,6 +1404,7 @@ function loweredSides(
 	context: ExpressionContext,
 	bare: boolean,
 ): Comparison | undefined {
+	if (node.heldCoreComparison) return node;
 	const operands = comparisonOperands(node, context);
 	if (comparisonPlan(node.kind, operands.left, operands.right) !== "lowered")
 		return node;
@@ -2112,6 +2121,8 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 			if (
 				(lower?.kind !== "gte" && lower?.kind !== "gt") ||
 				(upper?.kind !== "lte" && upper?.kind !== "lt") ||
+				lower.heldCoreComparison ||
+				upper.heldCoreComparison ||
 				!sameJson(lower.left, upper.left)
 			)
 				return undefined;

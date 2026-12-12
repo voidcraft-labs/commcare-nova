@@ -591,6 +591,14 @@ by leaf, and never as a value of its own, so the rows that read a coercion as a 
 `coerced-day` reads a coercion as `date()` exactly where `coercesToDay`, the emitter's own test,
 does.
 
+When the source instead holds a bare comparison of dates and times, the
+plain binder and the typed-literal folds keep the source operator on the
+comparison (`heldCoreComparison`). A range, membership or switch fold would
+discard the individual test, so the reader and canonical form keep those
+clauses or nested conditions. The `instant-comparison` fold recognizes the
+existing microsecond calculation that Nova emits for a comparison of
+moments. That comparison continues to use the instant calculation.
+
 **A `name` step in a searching menu's list filter.** HQ's build writes the Case List filter into
 the device's detail alone, where Core answers a case row's `name` step with the saved `name` leaf
 (`CaseChildElement.buildAndCacheInternalTree`), while CommCare HQ's search reads a query's `name`

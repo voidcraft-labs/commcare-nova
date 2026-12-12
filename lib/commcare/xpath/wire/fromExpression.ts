@@ -61,7 +61,11 @@ import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import type { Uuid } from "@/lib/domain/uuid";
 import { matchModeRunsOnDevice } from "../../csql/matchModes";
-import { type RewriteControl, rewriteWithheld } from "../../emissionRewrites";
+import {
+	type ComparisonContext,
+	type RewriteControl,
+	rewriteWithheld,
+} from "../../emissionRewrites";
 import type { LookupWireNaming } from "../../lookup/naming";
 import { lookupReadSteps } from "../../lookup/read";
 import {
@@ -192,19 +196,19 @@ export interface WireBuildContext {
 	 *  Absent, every rewrite stands and nothing is reported. */
 	readonly rewrites?: RewriteControl;
 }
-type Context = WireBuildContext & {
-	readonly root: InstanceRoot;
-	readonly anchor: OnDeviceCaseAnchor;
-	readonly bindings: WireTermBindings;
-	/** Inside an operand of a comparison by day (a casedb system date against
-	 * a day-aligned operand): a `datetime-coerce` there is Core's `date()`. It
-	 * reaches only the operand's own branches, never their conditions. */
-	readonly dayComparison?: true;
-	/** The operands this lowering has classified, per typing context, so an
-	 * expression met again (a `switch` subject, a side `in` or `between`
-	 * shares) is classified once. */
-	readonly instants: WeakMap<ExpressionContext, InstantOperandMemo>;
-};
+type Context = WireBuildContext &
+	ComparisonContext & {
+		readonly anchor: OnDeviceCaseAnchor;
+		readonly bindings: WireTermBindings;
+		/** Inside an operand of a comparison by day (a casedb system date against
+		 * a day-aligned operand): a `datetime-coerce` there is Core's `date()`. It
+		 * reaches only the operand's own branches, never their conditions. */
+		readonly dayComparison?: true;
+		/** The operands this lowering has classified, per typing context, so an
+		 * expression met again (a `switch` subject, a side `in` or `between`
+		 * shares) is classified once. */
+		readonly instants: WeakMap<ExpressionContext, InstantOperandMemo>;
+	};
 const comparison: Record<
 	"eq" | "neq" | "lt" | "lte" | "gt" | "gte",
 	WireComparison
@@ -354,14 +358,17 @@ function prepareWire(
 	};
 	const overrides =
 		ctx.overrides === undefined ? undefined : new Map(ctx.overrides);
+	const queries = ctx.rewrites?.comparisonQueries;
 	const normalized = normalizeRelationEvaluationScopes(
 		expr,
 		relationScope(context),
-		overrides === undefined
+		overrides === undefined && queries === undefined
 			? undefined
 			: (original, replacement) => {
-					const override = overrides.get(original);
-					if (override !== undefined) overrides.set(replacement, override);
+					const override = overrides?.get(original);
+					if (override !== undefined) overrides?.set(replacement, override);
+					const query = queries?.get(original);
+					if (query) queries?.set(replacement, query);
 				},
 	);
 	return { normalized, context: { ...context, overrides } };
@@ -458,6 +465,9 @@ function related(
 		via: relation.via,
 		context: {
 			...ctx,
+			...(ctx.rewrites?.observeComparison && {
+				comparisonRelations: [...(ctx.comparisonRelations ?? []), relation.via],
+			}),
 			types: pushRowScope(ctx.types, {
 				kind: "case",
 				root:
@@ -1011,12 +1021,16 @@ function queryContext(expression: Expression, ctx: Context): Context {
 	) {
 		return {
 			...ctx,
+			...(ctx.rewrites?.observeComparison && {
+				comparisonProjection: expression,
+			}),
 			types: withProjectedNode(ctx.types, expression),
 			anchor: { kind: "unaddressable" },
 			bindings: clearLookupRowScope(ctx.bindings),
 		};
 	}
-	const row = expressionRowScope(expression, ctx.types);
+	const query = ctx.rewrites?.comparisonQueries?.get(expression);
+	const row = expressionRowScope(query ?? expression, ctx.types);
 	if (row === undefined)
 		throw new Error(
 			`The '${expression.kind}' expression has no typed row scope.`,
@@ -1087,11 +1101,7 @@ function compareSides(
 	right: ComparisonSide,
 	ctx: Context,
 ): WireExpr {
-	const lowered = comparisonPlan(kind, left.operand, right.operand);
-	const plan =
-		lowered === "lowered" && rewriteWithheld(ctx.rewrites, "instant-comparison")
-			? "bare"
-			: lowered;
+	const plan = comparisonPlan(kind, left.operand, right.operand);
 	const wire = (side: ComparisonSide): WireExpr => {
 		switch (plan) {
 			case "lowered":
@@ -1108,7 +1118,9 @@ function compareSides(
 				return side.bare;
 		}
 	};
-	return w.cmp(comparison[kind], wire(left), wire(right));
+	const result = w.cmp(comparison[kind], wire(left), wire(right));
+	ctx.rewrites?.observeComparison?.(result, plan === "lowered", ctx);
+	return result;
 }
 /** A `datetime-coerce` printed as a value (`instant.ts::datetimeCoerceValue`),
  * where `instantOperand.ts::coercedValueRefusal`, the checker's own test,
@@ -1484,6 +1496,9 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 				throw new Error("A choice filter needs a named path step.");
 			const selected = {
 				...ctx,
+				...(ctx.rewrites?.observeComparison && {
+					comparisonProjection: expr.of,
+				}),
 				types: withProjectedNode(ctx.types, expr.of),
 				anchor: { kind: "unaddressable" } as const,
 			};
@@ -1745,13 +1760,14 @@ function lowerExpression(expr: Expression, ctx: Context, use: Use): WireExpr {
 		case "lte":
 		case "gt":
 		case "gte": {
-			if (
-				expr.kind !== "eq" &&
-				expr.kind !== "neq" &&
-				coreNumericOrdering(expr, ctx.types)
-			) {
-				const operator = { lt: "<", lte: "<=", gt: ">", gte: ">=" } as const;
-				return w.cmp(operator[expr.kind], val(expr.left), val(expr.right));
+			if (expr.heldCoreComparison || coreNumericOrdering(expr, ctx.types)) {
+				const result = w.cmp(
+					comparison[expr.kind],
+					val(expr.left),
+					val(expr.right),
+				);
+				ctx.rewrites?.observeComparison?.(result, false, ctx);
+				return result;
 			}
 			const { left, right } = comparisonOperands(expr, ctx.types, {
 				memo: instantMemo(ctx),

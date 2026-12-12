@@ -8692,8 +8692,7 @@ def _data_binds_and_itext():
                     ("form", CASE_PROPERTY_FORM, "bind", "calculate"),
                 )
                 for index, verdict in enumerate(
-                    # Two dates and times compare as moments (a first publish declares the instant-comparison
-                    # rewrite), so only the time of day is the class: ``clock < 12``.
+                    # Only the clock belongs to this class. Dates and times keep their bare comparison.
                     (False, True, False, False, None, None, None, False, None, None, None, None, False),
                     start=1,
                 )

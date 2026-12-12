@@ -5348,6 +5348,8 @@ export interface HqChangesFirstPublish {
 	readonly webAppsOnInHq: boolean;
 	/** A previously recorded hidden starting answer is still absent from the taken app. */
 	readonly stillOmitsHiddenStartingAnswer?: boolean;
+	/** A comparison an older reading lowered still changes on publish. */
+	readonly stillLowersCoreComparison?: boolean;
 }
 
 /** A later review can accept a different set even at the same source digest. */
@@ -5393,6 +5395,12 @@ function hqChangesFirstPublishList(
 	) {
 		given.add("hidden-value-defaults-dropped");
 	}
+	if (
+		input.stillLowersCoreComparison &&
+		stored?.ids.includes("instant-comparison")
+	) {
+		given.add("instant-comparison");
+	}
 	const removed =
 		input.removedFiles?.accepted ??
 		(stored?.reviewed === 1 ? stored.removedFiles : undefined) ??
@@ -5408,9 +5416,8 @@ function hqChangesFirstPublishList(
 		return {
 			...approval,
 			...(input.removedFiles &&
-				hasRegisteredPublishInputs(input.accepted.ids) && {
-					reviewedInputs: 1 as const,
-				}),
+				(hasRegisteredPublishInputs(input.accepted.ids) ||
+					given.has("instant-comparison")) && { reviewedInputs: 1 as const }),
 			ids: storedIds([...given]),
 			reviewed: 1,
 			webAppsOnInHq: input.webAppsOnInHq,
@@ -6301,6 +6308,9 @@ function verifiedAppBaseline(
 			list?.ids.includes("unused-media-entries-removed") && {
 				hasFileRemovalWarning: true as const,
 			}),
+		...(list?.ids.includes("instant-comparison") && {
+			hasInstantComparisonWarning: true as const,
+		}),
 		...(row.first_publish_changes !== null && {
 			hasPublishList: true as const,
 		}),

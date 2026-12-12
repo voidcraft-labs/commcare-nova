@@ -696,7 +696,7 @@ def _app(held_id, other_id, shown, calculated):
 
 def test_a_difference_at_a_place_nova_keeps_is_declared_by_no_entry_however_wide():
     # The changes register as the lane reads it: media-files-renamed's /multimedia_map/*, sort-rule-kept-as-hidden-
-    # column's /modules/*/case_details/short/columns and instant-comparison's /modules/*/case_details/* each cover a
+    # column's /modules/*/case_details/short/columns and absent-session-value-guard's /modules/*/case_details/* each cover a
     # held place's pointer, and each stands there.
     document = _document(
         RESIDUE,
@@ -705,7 +705,7 @@ def test_a_difference_at_a_place_nova_keeps_is_declared_by_no_entry_however_wide
             "sort-rule-kept-as-hidden-column",
             ["/menu/0/case_details/short/sort_elements/0/field", "/menu/0/case_details/short/columns/2"],
         ),
-        ("instant-comparison", ["/menu/0/case_details/short"]),
+        ("absent-session-value-guard", ["/menu/0/case_details/short"]),
     )
     found = source.compare_sources(
         document.id,
@@ -1378,7 +1378,7 @@ def test_a_sort_only_element_s_header_stands_at_the_element_and_a_shown_column_s
 # The register's shape that run met: twenty entries each naming every form source by one shared row, one of them
 # naming a bind's calculation by a row of its own as well, and the change that stands everywhere narrowed to the
 # form builder's shadows.
-SHARED = ("hidden-values-added", "case-names-checked", "instant-comparison", "empty-rows-guard", "media-paths-joined")
+SHARED = ("hidden-values-added", "case-names-checked", "absent-session-value-guard", "empty-rows-guard", "media-paths-joined")
 SHAPE = changes.parse(
     [
         _entry(

@@ -978,6 +978,10 @@ export type ConditionArm =
 			 * typed comparison (`typeChecker.ts::coreNumericOrdering`, which
 			 * works out every other case from the operands' types). */
 			heldCoreOrdering?: true;
+			/** A bare comparison of temporal values read from a device expression.
+			 * Its operator reads the values as held, without converting both to
+			 * instants. Comparisons authored in Nova omit this. */
+			heldCoreComparison?: true;
 			/** A direct HQ equality compares the resolved stored spelling. */
 			searchMatch?: "keyword";
 			searchCountSpelling?: SearchCountSpelling;
@@ -1337,6 +1341,7 @@ const conditionSchemas = [
 			left: E,
 			right: E,
 			heldCoreOrdering: z.literal(true).optional(),
+			heldCoreComparison: z.literal(true).optional(),
 			searchMatch: z.literal("keyword").optional(),
 			searchCountRuntime: z.enum(["number", "quoted"]).optional(),
 			searchCountSpelling: z
@@ -1347,8 +1352,9 @@ const conditionSchemas = [
 				.optional(),
 		})
 		.refine(
-			({ kind, heldCoreOrdering }) =>
-				!heldCoreOrdering || (kind !== "eq" && kind !== "neq"),
+			({ kind, heldCoreOrdering, heldCoreComparison }) =>
+				!heldCoreOrdering ||
+				(!heldCoreComparison && kind !== "eq" && kind !== "neq"),
 		)
 		.refine(
 			({ left, right, searchCountSpelling }) =>

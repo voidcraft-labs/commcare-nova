@@ -14,8 +14,7 @@
      Hidden Value ``order`` comparing them bare
      (``if(/data/finished_at > /data/started_at, ...)``): Core compares two
      dates and times by their day (``FunctionUtils.toNumeric`` of a ``Date``
-     is ``DateUtils.daysSinceEpoch``), and Nova's publish compares them by
-     the moment (``instant-comparison``);
+     is ``DateUtils.daysSinceEpoch``). The same day stays tied after publish;
    - a text question ``code`` and a Hidden Value ``kind_name`` reading the
      table's row for it with no guard for a code no row holds
      (``empty-rows-guard``);

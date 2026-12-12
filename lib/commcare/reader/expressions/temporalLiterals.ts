@@ -26,6 +26,7 @@ import {
 	csqlPositionAt,
 	csqlPositions,
 } from "@/lib/domain/expression/csqlPositions";
+import { readingHoldsCoreComparison } from "@/lib/domain/expression/instantOperand";
 import { mapExpressionChildren } from "@/lib/domain/expression/mapAst";
 import { literalShape } from "@/lib/domain/expression/ruleSets";
 import {
@@ -164,7 +165,7 @@ function comparedRequires(
 export function typedWhereRequired(
 	expression: Expression,
 	context: ExpressionContext,
-	options: { searchRow?: boolean } = {},
+	options: { searchRow?: boolean; lowered?: WeakSet<Expression> } = {},
 ): Expression {
 	if (context.ruleSet !== "record" || !holdsUntypedTemporalLiteral(expression))
 		return expression;
@@ -336,8 +337,26 @@ export function typedWhereRequired(
 				[...path, "right"],
 				requiredBy(read.left, [...path, "left"], ordering),
 			);
-			if (left === read.left && right === read.right) return read;
+			if (left === read.left && right === read.right && read === node)
+				return read;
 			const out = { ...read, left, right };
+			// When both sides contain date-shaped literals, a known date and
+			// time in one branch can supply the other side's type only now.
+			// Recheck the bare operator with those types. A comparison folded
+			// from actual instant arithmetic already has its own semantics.
+			if (
+				options.lowered &&
+				!options.lowered.has(node) &&
+				out.kind !== "arith" &&
+				!out.heldCoreComparison &&
+				readingHoldsCoreComparison(
+					out,
+					path.length === 0
+						? context
+						: expressionContextAtPath(root, context, path),
+				)
+			)
+				out.heldCoreComparison = true;
 			sizes.set(out, sizeOf(read));
 			return out;
 		}
