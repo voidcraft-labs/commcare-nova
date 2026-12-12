@@ -34,6 +34,16 @@ import {
 
 const FORMULA_RESULT_KEY = "=formula";
 
+const VALUE_SOURCES = {
+	replaced: "Replaced by a later row",
+	legacy: "Saved legacy text",
+	text: "Fixed text",
+	sum: "Sum of two whole numbers",
+	formula: "Calculation",
+	username: "Worker username",
+	userid: "Worker ID",
+};
+
 function row(
 	name = "",
 	value = "",
@@ -600,6 +610,7 @@ function LookupRows({
 						/>
 						{sending && (
 							<Select
+								items={VALUE_SOURCES}
 								value={
 									shadowedText !== undefined
 										? "replaced"
@@ -632,20 +643,17 @@ function LookupRows({
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
-									{shadowedText !== undefined && (
-										<SelectItem value="replaced">
-											Replaced by a later row
-										</SelectItem>
-									)}
-									{legacyText !== undefined && (
-										<SelectItem value="legacy">Saved legacy text</SelectItem>
-									)}
-
-									<SelectItem value="text">Fixed text</SelectItem>
-									<SelectItem value="sum">Sum of two whole numbers</SelectItem>
-									<SelectItem value="formula">Calculation</SelectItem>
-									<SelectItem value="username">Worker username</SelectItem>
-									<SelectItem value="userid">Worker ID</SelectItem>
+									{Object.entries(VALUE_SOURCES).map(([key, label]) => {
+										if (key === "replaced" && shadowedText === undefined)
+											return null;
+										if (key === "legacy" && legacyText === undefined)
+											return null;
+										return (
+											<SelectItem key={key} value={key}>
+												{label}
+											</SelectItem>
+										);
+									})}
 								</SelectContent>
 							</Select>
 						)}
