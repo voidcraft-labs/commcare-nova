@@ -603,34 +603,52 @@ def test_later_hq_writer_can_join_a_previously_declared_case_property(
             assert not built.errors, built.errors
             table = load_answer_table()
             table["novaKinds"]["visit-count-answer"] = ["25"]
-            table["novaKinds"]["visit-note"] = ["missed"]
+            samples = [("missed", "not applicable", "not applicable")]
+            if conditional:
+                samples.extend([("counted", "7", "7"), ("override", "not applicable", "9")])
+
+            def one_run(trace, index):
+                [run] = [walk for walk in trace["runs"] if (step := form_step(walk))
+                         and step.get("xmlns") == original[1][index][1]]
+                return run
+
+            runs = []
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as installed:
                 assert installed["admitted"], installed["problems"]
-                trace = core_runner.session(
-                    installed["app"], restore=person_cases(TEMPLATE_RESTORE.read_bytes(), [PERSON]),
-                    answer_table=table,
-                    question_kinds={"/data/visits": "visit-count-answer", "/data/note": "visit-note"},
-                )
+                script = None
+                for note_answer, hidden_value, saved_value in samples:
+                    table["novaKinds"]["visit-note"] = [note_answer]
+                    trace = core_runner.session(
+                        installed["app"], restore=person_cases(TEMPLATE_RESTORE.read_bytes(), [PERSON]),
+                        answer_table=table, script=script,
+                        question_kinds={"/data/visits": "visit-count-answer", "/data/note": "visit-note"},
+                    )
+                    if script is None:
+                        runs.append((one_run(trace, 1), "visits", None, "25"))
+                    calculation_run = one_run(trace, 2)
+                    runs.append((calculation_run, note_answer, hidden_value, saved_value))
+                    script = [calculation_run["script"]]
             outcomes = {}
-            for index, expected_value in ((1, "25"), (2, "not applicable")):
-                [_walk] = [walk for walk in trace["runs"] if (step := form_step(walk))
-                           and step.get("xmlns") == original[1][index][1]]
-                assert _walk["end"] == "submitted", _walk
-                instance, tokens = unmarked_submission(_walk)
+            for walk, answer, hidden_value, expected_value in runs:
+                assert walk["end"] == "submitted", walk
+                instance, tokens = unmarked_submission(walk)
                 root = etree.fromstring(instance)
-                if index == 2:
-                    assert root.findtext("{*}note") == "missed"
-                    assert root.findtext("{*}recorded") == expected_value
+                if hidden_value is not None:
+                    assert root.findtext("{*}note") == answer
+                    assert root.findtext("{*}recorded") == hidden_value
+                else:
+                    assert root.findtext("{*}visits") == expected_value
                 writes = root.findall(f".//{CASE}case[@case_id='{PERSON}']/{CASE}update/{CASE}{PROPERTY}")
                 assert [write.text for write in writes] == [expected_value]
-                snapshot = etree.fromstring(form_step(_walk)["caseDb"].encode())
+                snapshot = etree.fromstring(form_step(walk)["caseDb"].encode())
                 device = snapshot.findtext(f"case[@case_id='{PERSON}']/{PROPERTY}")
                 assert tokens.get(device, device) == expected_value
                 seed = operations.process_case_blocks(unit, _submission(_case(PERSON, _create("person", "Person"))))
                 assert seed.refusal is None
                 stored = operations.process_case_blocks(unit, instance, cases=[seed.touched[PERSON].case])
                 assert stored.refusal is None and stored.touched[PERSON].case.case_json[PROPERTY] == expected_value, stored
-                outcomes[index] = {
+                outcomes[answer] = {
+                    "recorded": hidden_value,
                     "submitted": writes[0].text,
                     "device": tokens.get(device, device),
                     "hq": stored.touched[PERSON].case.case_json[PROPERTY],
