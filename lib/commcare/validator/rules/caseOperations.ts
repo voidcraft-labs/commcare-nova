@@ -3215,7 +3215,14 @@ function validateExpressionSlot(
 	errors: ValidationError[],
 	options: { readonly fieldOwnsAssignment?: boolean } = {},
 ): void {
-	const typeContext = slotContext(ctx.doc, slot, ctx.lookupTables ?? new Map());
+	const typeContext = slotContext(
+		ctx.doc,
+		slot,
+		ctx.lookupTables ?? new Map(),
+		slot.slot === "case_operation_write_value" && ctx.form.shadowOf
+			? { sharedEntryUuid: ctx.form.uuid }
+			: undefined,
+	);
 	if (typeContext === undefined) {
 		errors.push(
 			opError(

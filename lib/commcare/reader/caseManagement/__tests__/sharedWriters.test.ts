@@ -7,14 +7,21 @@
 import { produce } from "immer";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	caseListConfig,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	dateCoerce,
 	eq,
 	formField,
+	ifExpr,
 	literal,
 	term,
 } from "@/lib/domain/expression";
@@ -410,13 +417,17 @@ it("keeps the parent's choice of case type and the doctor's number through a sha
 	expect(typeOf("patient")).toBe("text");
 });
 
-it("refuses the same answer on a doctor selected by the shared entry", () => {
-	const doc = produce(visitsWithCreate(), (draft) => {
+function selectingDoctor(doc: BlueprintDoc) {
+	return produce(doc, (draft) => {
 		const replacement = draft.forms[shared].shadowOf?.selections[0];
 		if (!replacement) throw new Error("The shared entry needs a selection.");
 		replacement.caseType = "doctor";
 		replacement.source = { kind: "choose", module: draft.moduleOrder[1] };
 	});
+}
+
+it("refuses the same answer on a doctor selected by the shared entry", () => {
+	const doc = selectingDoctor(visitsWithCreate());
 	expect(
 		runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).filter(
 			({ code }) => code === "FIELD_KIND_PROPERTY_TYPE_MISMATCH",
@@ -428,6 +439,75 @@ it("refuses the same answer on a doctor selected by the shared entry", () => {
 		},
 	]);
 });
+
+it.each([
+	["doctor", "create"],
+	["patient", "create"],
+	["doctor", "update"],
+	["patient", "update"],
+] as const)(
+	"checks the shared update's Hidden Value with %s primary and %s first",
+	(firstType, first) => {
+		const hidden = testUuid("calculated-note");
+		const calculate = (otherwise: number | string) =>
+			ifExpr(
+				eq(formField(answer), literal("x")),
+				term(literal(7)),
+				term(literal(otherwise)),
+			);
+		const update: CaseOperation = {
+			uuid: testUuid("update-selected"),
+			id: "update_selected",
+			action: "update",
+			target: { kind: "session" },
+			caseType: "patient",
+			writes: [{ property, value: term(formField(hidden)) }],
+		};
+		const doc = produce(visitsWithCreate(), (draft) => {
+			addFixtureField(draft, visit, {
+				kind: "hidden",
+				id: "calculated_note",
+				uuid: hidden,
+				calculate: calculate("blue"),
+			});
+			const [own, create] = draft.forms[visit].caseOperations ?? [];
+			if (
+				own?.action !== "own" ||
+				create?.action !== "create" ||
+				!create.typeChoice
+			)
+				throw new Error("Expected a visit and a choice of case to create.");
+			delete own.writes;
+			create.caseType = firstType;
+			create.typeChoice.otherwise =
+				firstType === "doctor" ? "patient" : "doctor";
+			create.writes = [{ property, value: term(formField(hidden)) }];
+			draft.forms[visit].caseOperations =
+				first === "create" ? [own, create, update] : [own, update, create];
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const doctor = selectingDoctor(doc);
+		expect(runValidation(doctor, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				location: expect.objectContaining({ formUuid: shared }),
+				details: expect.objectContaining({
+					operationUuid: update.uuid,
+					checkCode: "expected-value",
+				}),
+				message: expect.stringContaining(
+					"'text', which cannot be stored as 'int'",
+				),
+			}),
+		);
+		const numeric = produce(doctor, (draft) => {
+			const field = draft.fields[hidden];
+			if (field.kind !== "hidden") throw new Error("Expected a Hidden Value.");
+			field.calculate = calculate(8);
+		});
+		expect(runValidation(numeric, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	},
+);
 
 it("keeps a separate list of choices when both entries select a patient", async () => {
 	const result = readHqApp(

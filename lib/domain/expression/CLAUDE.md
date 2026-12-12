@@ -175,11 +175,14 @@ For a block that may leave a property as text or as a declared number,
 the held text contributes the numeric declaration to writer agreement on
 that type alone. A Hidden Value carries the same rule on its first destination,
 in either order of the case types. A separate change that saves the same
-answer to a number must fit that destination independently. A mixed Hidden
-Value can have no single inferred type. Each numeric assignment checks its
-individual results in `ExpressionFacts.hiddenOpinions`, even when all are
-integers and the first destination stores decimals. The answer keeps its
-own type, and only the saved case's readers interpret the text as a number.
+answer to a number must fit that destination independently. For a shared
+entry, `slotContext` keeps the parent's expression and questions and uses
+`sharedEntryUuid` to resolve the record the entry selects before any type
+change or linked write. A mixed Hidden Value can have no single inferred
+type. Each numeric assignment checks its individual results in
+`ExpressionFacts.hiddenOpinions`, even when all are integers and the first
+destination stores decimals. The answer keeps its own type, and only the
+saved case's readers interpret the text as a number.
 
 Form positions keep Core's coercions. An equality prints as the bare
 operator Core answers by `XPathEqExpr.testEquality`, so a date against a date
