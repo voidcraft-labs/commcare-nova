@@ -23,9 +23,23 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Trace a multi-select reading
+      - uses: ./.github/actions/pull-test-image
+      - name: Focused checks
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/expressions lib/commcare/reader/menus/__tests__/unreadSettings.test.ts lib/commcare/xform/__tests__/formCaseRead.test.ts lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/preview/__tests__/platformRuleReaders.test.ts lib/commcare/xpath/__tests__/instanceReads.roundtrip.test.ts components/preview/form/sections/__tests__/useFormPaging.test.tsx lib/preview/engine/__tests__/androidAppAnswers.test.ts lib/preview/engine/__tests__/caseChoices.test.ts lib/preview/xpath/__tests__/workerClient.test.ts lib/preview/xpath/__tests__/workerRuntime.test.ts lib/db/__tests__/appTests.postgres.test.ts lib/preview/app-tests/__tests__/platformSessions.postgres.test.ts lib/preview/engine/__tests__/workerHistoryReplay.test.ts lib/preview/engine/__tests__/formEngine.test.ts lib/preview/engine/__tests__/xpathInstances.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Verify saved bindings against the parent, then reproduce the regressions
+        if: ${{ !cancelled() }}
         run: |
-          spec=lib/commcare/reader/menus/__tests__/unreadSettings.test.ts
-          sed -i '170s/codesOf(reading)/reading.findings/' "$spec"
-          npm test -- --maxWorkers=1 "$spec" -t 'drops a child case'
-
+          git fetch --no-tags --depth=1 origin 526bfa0c91dba1930f1f4b694b6b00de9598378e bb48ee98d5a0372c9571fe273f2f20aef778d112
+          spec=lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts
+          git restore -s 526bfa0c91dba1930f1f4b694b6b00de9598378e -- lib ':!**/__tests__/**'
+          npm test -- --maxWorkers=1 "$spec" -t 'saved linked-case identity'
+          git restore -s bb48ee98d5a0372c9571fe273f2f20aef778d112 -- lib ':!**/__tests__/**'
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=2 "$spec" lib/commcare/reader/menus/__tests__/unreadSettings.test.ts lib/preview/engine/__tests__/xpathInstances.test.ts lib/preview/engine/__tests__/workerHistoryReplay.test.ts lib/preview/xpath/__tests__/workerRuntime.test.ts lib/preview/xpath/__tests__/workerClient.test.ts > "$RUNNER_TEMP/regressions" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/regressions" | cut -c1-220 | sed -n '1,80p'
+          for suite in linkedCaseIdentity xpathInstances workerHistoryReplay workerRuntime unreadSettings; do
+            grep -Eq " FAIL .*$suite.test.ts" "$RUNNER_TEMP/regressions"
+          done
