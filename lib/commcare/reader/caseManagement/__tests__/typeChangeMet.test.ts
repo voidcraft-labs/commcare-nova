@@ -295,7 +295,7 @@ describe("a Save to Case calculation that copies a Hidden Value", () => {
 			uuid: entry,
 			name: "Enter score",
 			type: "followup" as const,
-			fields: [f({ kind: "int", id: "score", uuid: entered })],
+			fields: [f({ kind: "int", id: "score", uuid: entered, label: "Score" })],
 		};
 		const calculation = {
 			uuid: FORM,
@@ -339,41 +339,85 @@ describe("a Save to Case calculation that copies a Hidden Value", () => {
 		);
 	}
 
+	async function readScores(doc: BlueprintDoc, previous?: BlueprintDoc) {
+		// A first reading keeps the identities but has no previous catalog.
+		const known = previous ?? doc;
+		const reading = readHqApp(
+			await inputFor(exportedBody(doc), {
+				resolver: matchingResolver(
+					known.appId,
+					externalIdentityMap(known, DERIVED_WIRE_IDENTITY),
+				),
+				...(previous && { held: heldAppOf(previous) }),
+			}),
+		);
+		if (reading.kind !== "read")
+			throw new Error(JSON.stringify(reading.findings));
+		expect(reading.defects).toEqual([]);
+		const read = reading.draft.doc;
+		const patient = effectiveCaseTypes(read).find(
+			({ name }) => name === "patient",
+		);
+		const property = (name: string) =>
+			patient?.properties.find((one) => one.name === name);
+		expect(property("score")).toMatchObject({
+			label: proseText("score"),
+			data_type: "text",
+		});
+		expect(property("count")?.data_type).toBe("int");
+		expect(read.fields[entered]).toMatchObject({
+			kind: "int",
+			label: proseText("Score"),
+		});
+		expect(read.forms[entry].caseOperations?.[0]).toMatchObject({
+			uuid: OWN,
+			action: "own",
+			writes: [entryWrite],
+		});
+		expect(read.fields[result]).toMatchObject({ calculate });
+		expect(
+			read.forms[FORM].caseOperations?.find((op) => op.action === "update"),
+		).toMatchObject({
+			uuid: LATER,
+			placement: { kind: "save-to-case" },
+			writes,
+		});
+		return read;
+	}
+
 	it.each(["number", "calculation"] as const)(
 		"reads every result of the conditional write with the %s form first",
 		async (first) => {
-			const doc = scores(first);
-			// Keep the field identities but give the reader no previous catalog.
-			const reading = readHqApp(
-				await inputFor(exportedBody(doc), {
-					resolver: matchingResolver(
-						doc.appId,
-						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
-					),
-				}),
-			);
-			if (reading.kind !== "read")
-				throw new Error(JSON.stringify(reading.findings));
-			expect(reading.defects).toEqual([]);
-			const read = reading.draft.doc;
-			const patient = effectiveCaseTypes(read).find(
-				({ name }) => name === "patient",
-			);
-			const typeOf = (name: string) =>
-				patient?.properties.find((one) => one.name === name)?.data_type;
-			expect(typeOf("score")).toBe("text");
-			expect(typeOf("count")).toBe("int");
-			expect(read.forms[entry].caseOperations?.[0]).toMatchObject({
-				action: "own",
-				writes: [entryWrite],
+			await readScores(scores(first));
+		},
+	);
+
+	it.each(["number", "calculation"] as const)(
+		"reads HQ changes to score alone with the %s form first",
+		async (first) => {
+			const changed = scores(first);
+			// HQ changed only the Hidden Value. The same two writes previously
+			// saved whole numbers, and count still fits its declaration.
+			const previous = produce(changed, (draft) => {
+				const hidden = draft.fields[result];
+				if (hidden.kind !== "hidden")
+					throw new Error("Expected a Hidden Value.");
+				hidden.calculate = term(literal(7));
+				for (const property of draft.caseTypes?.[0].properties ?? [])
+					property.data_type = "int";
 			});
-			expect(read.fields[result]).toMatchObject({ calculate });
-			expect(
-				read.forms[FORM].caseOperations?.find((op) => op.action === "update"),
-			).toMatchObject({
-				placement: { kind: "save-to-case" },
-				writes,
-			});
+			expect(runValidation(previous, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const held = heldAppOf(previous).caseTypes;
+			expect(held.declaredTypeOf("patient", "score")).toBe("int");
+			expect(held.declaredTypeOf("patient", "count")).toBe("int");
+			const read = await readScores(changed, previous);
+			// Dropping every declaration would infer count as int too.
+			const kept = heldAppOf(read).caseTypes;
+			expect(kept.declaredTypeOf("patient", "count")).toBe("int");
+			const reread = await readScores(read, read);
+			expect(plainCatalog(reread.caseTypes)).toEqual(
+				plainCatalog(read.caseTypes),
+			);
 		},
 	);
 
