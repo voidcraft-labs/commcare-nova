@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	mutationCommitVerdict,
+	mutationCommitVerdictWithPrevalidation,
+} from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { readHqApp } from "../caseManagement/__tests__/heldReading";
 import { exportedBody, inputFor } from "./novaExport";
@@ -84,6 +89,43 @@ it.each([
 			? "application-and-settings/45-hq-auto-gps-capture"
 			: "application-and-settings/45p-hq-auto-gps-capture-on-an-app-that-is-not-a-connect-app";
 		expect(result.claims.counts[entry]).toBe(1);
+	},
+);
+
+it.each([false, true])(
+	"clearing the app request checks the imported survey (form requests location: %s)",
+	async (form) => {
+		const reading = readHqApp(
+			await inputFor(exportedBody(locationDoc({ form }))),
+		);
+		if (reading.kind !== "read")
+			throw new Error(JSON.stringify(reading.findings));
+		const { doc } = reading.draft;
+		const edits = [
+			{ kind: "setAppSettings", settings: { captureLocation: false } },
+		] as const;
+		const server = mutationCommitVerdict(
+			doc,
+			edits,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		const builder = mutationCommitVerdictWithPrevalidation(
+			doc,
+			edits,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(builder.ok).toBe(server.ok);
+		expect(server.ok).toBe(form);
+		if (!server.ok && !builder.ok) {
+			expect(builder.findings).toEqual(server.findings);
+			expect(builder.findings.map(({ code }) => code)).toContain("INVALID_REF");
+			expect(builder.nextDoc).toBe(doc);
+		} else if (builder.ok) {
+			expect(builder.nextDoc.appSettings.captureLocation).toBeUndefined();
+			expect(Object.values(builder.nextDoc.forms)[0].captureLocation).toBe(
+				true,
+			);
+		}
 	},
 );
 

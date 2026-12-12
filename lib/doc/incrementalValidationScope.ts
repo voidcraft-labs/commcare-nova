@@ -602,13 +602,13 @@ function mutationFootprint(
 			case "setAppName":
 			case "setAppLogo":
 				break;
-			/* The platform declaration is read by the platform rule and by the
-			 * checker in every slot, so a patch that names it takes the
-			 * whole-document gate; the two home-screen switches are read by no
-			 * rule. */
+			/* The platform declaration affects every slot. Automatic location
+			 * can supply a node to any form, even one with no case writers.
+			 * The two home-screen switches are read by no rule. */
 			case "setAppSettings":
 				if (
 					mutation.settings.runsOnlyOn !== undefined ||
+					mutation.settings.captureLocation !== undefined ||
 					mutation.settings.projectSearch ||
 					mutation.settings.installationProfile !== undefined
 				)
