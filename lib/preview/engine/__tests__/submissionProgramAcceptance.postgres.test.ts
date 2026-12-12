@@ -25,6 +25,8 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
 import { sharedWorkerRepeat } from "@/lib/__tests__/sharedWorkerRepeat";
+import { AuthoringScope } from "@/lib/agent/authoring/bindings";
+import { parseQueryPredicate } from "@/lib/agent/authoring/queryExpressions";
 import type { CaseStore, LookupTableSchemas } from "@/lib/case-store";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
@@ -121,7 +123,7 @@ import {
 } from "@/lib/domain/expression/temporalType";
 import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
-import { readLookupDefinitionsInTransaction } from "@/lib/lookup/definitionSnapshot";
+import { readLookupFixtureDataInTransaction } from "@/lib/lookup/fixtureSnapshot";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
 import {
@@ -151,6 +153,7 @@ import {
 	type FormOpeningProjection,
 	formNeedsOpeningEvidence,
 	openingCaseData,
+	restoreOpeningLookup,
 } from "../formOpeningSnapshot";
 import type { ResolvedPreviewIdentity } from "../identity";
 import { openingCaseAssignments } from "../openingCaseAssignments";
@@ -403,6 +406,7 @@ async function openSignedPatientForm(
 	store: CaseStore,
 	doc: BlueprintDoc,
 	form: Uuid,
+	lookup?: FormOpeningProjection["lookup"],
 ) {
 	const snapshot = await store.readDeviceCaseDatabase({
 		appId: APP_ID,
@@ -435,7 +439,11 @@ async function openSignedPatientForm(
 	const secret = "synthetic patient opening key";
 	const signed = await signFormOpening(secret, audience, {
 		cases: openingCaseData(snapshot),
-		lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+		lookup: lookup ?? {
+			projectRevision: "0",
+			definitions: [],
+			rowsByTable: {},
+		},
 		choices: [],
 		primaryCaseIds: [SESSION_CASE],
 		datums: { ...entry.datumsByRef },
@@ -445,16 +453,17 @@ async function openSignedPatientForm(
 	});
 	const input = buildEngineInput(doc, form, null);
 	if (!input) throw new Error("Expected the patient form");
+	const opening = await verifyFormOpening(secret, audience, signed);
 	const engine = new FormEngine(
 		input,
 		"patient",
 		undefined,
 		IDENTITY,
-		null,
+		lookup ? restoreOpeningLookup(opening.lookup) : null,
 		snapshot,
 		{ device, sessionData: entry.data },
 	);
-	return { engine, opening: await verifyFormOpening(secret, audience, signed) };
+	return { engine, opening };
 }
 
 describe("engine → builder → executor acceptance", () => {
@@ -1676,6 +1685,19 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	const absoluteChoices = `field('${U("choices")}', 'absolute')`;
+	const selectionSources = {
+		pick: [read("pick")],
+		literal: [literal(true)],
+		"pick and literal": [read("pick"), literal(true)],
+		"absolute literal": `${absoluteChoices}, '1'`,
+		"absolute pick": `${absoluteChoices}, field('${U("pick")}', 'absolute')`,
+		"conditional pick":
+			"#form/choices, if(#form/pick = '1', #form/pick, true())",
+	} satisfies Record<
+		string,
+		string | Extract<Expression, { kind: "multi-select-contains" }>["values"]
+	>;
 	it.each([
 		// Core's selected('', '') matches. A nonempty answer has no blank token.
 		["any", "pick", "", "", "yes"],
@@ -1687,6 +1709,11 @@ describe("engine → builder → executor acceptance", () => {
 		["all", "pick and literal", "true 1", "1", "yes"],
 		["any", "literal", "true 1", "", "yes"],
 		["any", "literal", "1", "", "no"],
+		["any", "absolute literal", "true 1", "", "yes"],
+		["any", "absolute pick", "11", "1", "no"],
+		["any", "absolute pick", "11", "11", "yes"],
+		["any", "conditional pick", "1", "1", "yes"],
+		["any", "conditional pick", "true", "11", "yes"],
 	] as const)(
 		"saves signed selected-%s using %s for %j with pick %j",
 		async (quantifier, source, choices, pick, expected) => {
@@ -1700,17 +1727,19 @@ describe("engine → builder → executor acceptance", () => {
 					f({ id: "pick", kind: "single_select", options }),
 				],
 			});
-			const selected: Expression = {
-				kind: "multi-select-contains",
-				property: read("choices"),
-				quantifier,
-				values:
-					source === "pick"
-						? [read("pick")]
-						: source === "literal"
-							? [literal(true)]
-							: [read("pick"), literal(true)],
-			};
+			const operands = selectionSources[source];
+			const selected: Expression =
+				typeof operands === "string"
+					? parseQueryPredicate(
+							`selected-${quantifier}(${operands})`,
+							new AuthoringScope({ doc, formUuid }),
+						)
+					: {
+							kind: "multi-select-contains",
+							property: read("choices"),
+							quantifier,
+							values: operands,
+						};
 			doc.forms[formUuid].caseOperations = [
 				own(),
 				{
@@ -9549,7 +9578,7 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});
 
-	it("a lookup-backed false condition skips its operation while the own case's write commits", async () => {
+	async function seedLookupCodes(codes: readonly string[]) {
 		const appDb = dbHandle.db as Kysely<AppDatabase>;
 		/* A lookup writer reads its member's role on its own transaction, so the
 		 * table below is written by a member of the Project. */
@@ -9588,7 +9617,10 @@ describe("engine → builder → executor acceptance", () => {
 									dataType: "text",
 								},
 							],
-							rows: [],
+							rows: codes.map((value, index) => ({
+								key: `code_${index}`,
+								cells: [{ columnKey: "status", value }],
+							})),
 						},
 					],
 				},
@@ -9597,6 +9629,93 @@ describe("engine → builder → executor acceptance", () => {
 		const table = seeded.tables[0];
 		const columnId = table?.columnIds[0]?.id;
 		if (!table || !columnId) throw new Error("Lookup seed is incomplete.");
+		const lookupSnapshot = await appDb
+			.transaction()
+			.execute((tx) =>
+				readLookupFixtureDataInTransaction(tx, PROJECT, [table.tableId]),
+			);
+		return { table, columnId, lookupSnapshot };
+	}
+
+	it("keeps a nonbreaking space inside one signed lookup choice when saving and testing selected-any", async () => {
+		const code = "a\u00a0b";
+		const codes = [code, "a", "b"];
+		const { table, columnId, lookupSnapshot } = await seedLookupCodes(codes);
+		const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+		doc.fields[uuids.extra] = {
+			uuid: uuids.extra,
+			id: "codes",
+			label: proseText("Codes"),
+			kind: "multi_select",
+			optionsSource: {
+				kind: "lookup",
+				tableId: table.tableId,
+				valueColumnId: columnId,
+				labelColumnId: columnId,
+			},
+		};
+		doc.caseTypes?.[0].properties.push(
+			{ name: "codes", label: proseText("Codes"), data_type: "multi_select" },
+			{ name: "has_code", label: proseText("Whole code"), data_type: "text" },
+			{ name: "has_part", label: proseText("Either part"), data_type: "text" },
+		);
+		const answer = term(formField(uuids.extra));
+		const selectedAny = (first: string, ...rest: string[]) =>
+			ifExpr(
+				{
+					kind: "multi-select-contains",
+					property: answer,
+					values: [literal(first), ...rest.map(literal)],
+					quantifier: "any",
+				},
+				term(literal("yes")),
+				term(literal("no")),
+			);
+		doc.forms[formUuid].caseOperations?.push({
+			uuid: OP_ROOT,
+			id: "record_codes",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "record_codes"],
+			},
+			writes: [
+				{ property: "codes", value: answer },
+				{ property: "has_code", value: selectedAny(code) },
+				{ property: "has_part", value: selectedAny("a", "b") },
+			],
+		});
+		assertAdmittedPreviewDoc(doc, { kind: "available", ...lookupSnapshot });
+		expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		const { engine, opening } = await openSignedPatientForm(
+			store,
+			doc,
+			formUuid,
+			{
+				projectRevision: lookupSnapshot.projectRevision,
+				definitions: lookupSnapshot.definitions,
+				rowsByTable: Object.fromEntries(lookupSnapshot.rowsByTable),
+			},
+		);
+		expect(engine.getState("/data/codes").choices?.map((c) => c.value)).toEqual(
+			codes,
+		);
+		expect(engine.setValue("/data/codes", code)).toBe(true);
+		expect(engine.validateAll()).toBe(true);
+		await submit(doc, engine, store, undefined, undefined, opening);
+		expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+			codes: [code],
+			has_code: "yes",
+			has_part: "no",
+		});
+	});
+
+	it("a lookup-backed false condition skips its operation while the own case's write commits", async () => {
+		const { table, columnId, lookupSnapshot } = await seedLookupCodes([]);
 		const { doc, formUuid } = acceptanceDoc((ids) => [
 			{
 				uuid: OP_ROOT,
@@ -9618,11 +9737,6 @@ describe("engine → builder → executor acceptance", () => {
 		const store = makeStore();
 		await seedSessionCase(store, doc);
 
-		const lookupSnapshot = await appDb
-			.transaction()
-			.execute((tx) =>
-				readLookupDefinitionsInTransaction(tx, PROJECT, [table.tableId]),
-			);
 		const engine = engineFor(doc, formUuid, {
 			kind: "available",
 			...lookupSnapshot,

@@ -884,6 +884,16 @@ export function multiSelectComparisonText(
 	ctx: ExpressionCompileContext,
 ) {
 	if (ctx.reading === "search" || !canReturnMultiSelect(expr, ctx)) return;
+	return deviceSelectionText(expr, ctx);
+}
+
+/** The device checker requires text on both sides of selected(). A branch
+ * can return a choice question or a quoted literal. Give each result its
+ * wire text before SQL chooses a common type for the branches. */
+export function deviceSelectionText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
 	return sql<string>`coalesce((${compileCaseScalar(expr, ctx)}) #>> '{}', '')`;
 }
 
@@ -934,6 +944,17 @@ export function compileCaseScalar(
 		return sql`null::jsonb`;
 	if (expr.kind === "term" && expr.term.kind === "prop")
 		return sql`to_jsonb((${compileStoredText(expr.term, ctx)})::text)`;
+	// A typed selection literal is quoted in the XForm. It can contain
+	// several codes and need not be valid JSON.
+	if (
+		ctx.reading !== "search" &&
+		expr.kind === "term" &&
+		expr.term.kind === "literal" &&
+		(expr.term.data_type === "multi_select" ||
+			expr.term.data_type === "single_select") &&
+		typeof expr.term.value !== "number"
+	)
+		return sql`to_jsonb(${String(expr.term.value)}::text)`;
 	if (expr.kind === "project") {
 		if (
 			ctx.reading === "results" &&

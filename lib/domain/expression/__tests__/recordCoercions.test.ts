@@ -6,7 +6,14 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
+import { parseQueryPredicate } from "@/lib/agent/authoring/queryExpressions";
+import { recordSlotScope } from "@/lib/agent/authoring/recordRoundTrip";
 import { type BlueprintDoc, calculatedColumn, type Uuid } from "@/lib/domain";
 import { advancedSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
@@ -22,6 +29,7 @@ import {
 	neq,
 	not,
 	prop,
+	qualifiedLiteral,
 	term,
 } from "../builders";
 import { slotContext } from "../context";
@@ -76,6 +84,7 @@ function fixture(
 	condition: Expression,
 	column: Expression,
 	search: Expression,
+	extraFields: FieldSpec[] = [],
 ) {
 	const doc = buildDoc({
 		caseTypes: [SITE, { name: "referral", properties: [] }],
@@ -125,6 +134,7 @@ function fixture(
 								id: "referral_count",
 								calculate: "count(#form/note)",
 							}),
+							...extraFields,
 						],
 					},
 				],
@@ -283,6 +293,79 @@ describe("a read standing as a case change's condition", () => {
 			"record-position:condition-expected",
 		]);
 	});
+});
+
+const mixed = "if(#form/note = 'x', #form/choice, #form/create_referral)";
+function selectionCondition() {
+	const doc = fixture(ALWAYS, PLAIN, ALWAYS, [
+		f({
+			kind: "multi_select",
+			id: "codes",
+			label: "Codes",
+			options: [
+				{ value: "1", label: "Yes" },
+				{ value: "01", label: "Pending" },
+				{ value: "0", label: "No" },
+			],
+		}),
+		f({ kind: "hidden", id: "copy", calculate: "#form/choice" }),
+		f({ kind: "hidden", id: "mixed", calculate: mixed }),
+	]);
+	const scope = recordSlotScope(doc, CONDITION_SLOT, new Map());
+	const context = slotContext(doc, CONDITION_SLOT, new Map());
+	if (!scope || !context) throw new Error("Missing Save to Case condition.");
+	return (source: string) =>
+		checkExpression(parseQueryPredicate(source, scope), context).errors;
+}
+
+it("keeps a yes or no Hidden Value out of both sides of a Save to Case selection", () => {
+	const check = selectionCondition();
+	expect(check("selected-any(#form/codes, '1')")).toEqual([]);
+	expect(check("selected-any(#form/codes, #form/copy)")).toEqual([]);
+	expect(
+		check(
+			"selected-any(#form/codes, if(#form/note = 'x', #form/choice, #form/copy))",
+		),
+	).toEqual([]);
+	for (const source of [
+		"selected-any(#form/create_referral, '1')",
+		`selected-any(#form/codes, ${mixed})`,
+		"selected-any(#form/codes, #form/mixed)",
+	])
+		expect(check(source), source).toMatchObject([
+			{ code: "incompatible-values" },
+		]);
+});
+
+it("compares a whole multi-select answer by its quoted codes even through branches", () => {
+	const check = selectionCondition();
+	const comparisons = (code: string) => [
+		`#form/codes = literal(${code}, 'multi_select')`,
+		`literal(${code}, 'text') != #form/codes`,
+		`in(#form/codes, '0', literal(${code}, 'text'))`,
+		`switch(#form/codes, literal(${code}, 'multi_select'), 'yes', 'no') = 'yes'`,
+		`#form/codes != if(#form/note = 'x', '0', literal(${code}, 'text'))`,
+		`if(#form/note = 'x', '0', #form/codes) = literal(${code}, 'text')`,
+		`${code} = if(#form/note = 'x', '0', #form/codes)`,
+		`in(if(#form/note = 'x', '0', #form/codes), ${code})`,
+		`in(if(#form/note = 'x', #form/codes, literal(${code}, 'text')), '1', '0')`,
+		`switch(coalesce(#form/codes, literal(${code}, 'text')), '1', 'yes', 'no') = 'yes'`,
+	];
+	for (const source of comparisons("'01'"))
+		expect(check(source), source).toEqual([]);
+	for (const source of comparisons("1"))
+		expect(check(source), source).toMatchObject([
+			{ code: "incompatible-values" },
+		]);
+	expect(check("#form/note = 1")).toEqual([]);
+	expect(check("1 != #form/choice")).toEqual([]);
+});
+
+it("keeps server Search comparisons on the indexed value", () => {
+	const tags = prop("site", "tags");
+	const number = qualifiedLiteral(1, "multi_select");
+	expect(findings(SEARCH_SLOT, eq(tags, number))).toEqual([]);
+	expect(findings(SEARCH_SLOT, isIn(tags, number))).toEqual([]);
 });
 
 describe("the comparisons CommCare coerces", () => {

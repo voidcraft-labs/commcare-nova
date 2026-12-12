@@ -3819,7 +3819,15 @@ function inferNode(
 		}
 		case "switch": {
 			const beforeOn = errors.length;
-			const on = readScalar(expression.on, ["switch", "on"]);
+			const onPath = ["switch", "on"];
+			const on = readScalar(expression.on, onPath);
+			const checkChoice = selectionEqualityCheck(
+				ctx,
+				errors,
+				expression.on,
+				on,
+				onPath,
+			);
 			// Each case is an equality with the subject (`fromExpression.ts`).
 			const device =
 				errors.length === beforeOn ? onDeviceContext(ctx) : undefined;
@@ -3830,13 +3838,9 @@ function inferNode(
 			let agreed: NodeType | undefined;
 			for (const [index, branch] of expression.cases.entries()) {
 				const beforeCase = errors.length;
+				const whenPath = ["switch", "cases", index, "when"];
 				const when = scalarDataType(
-					inferTerm(branch.when, ctx, errors, [
-						"switch",
-						"cases",
-						index,
-						"when",
-					])?.data,
+					inferTerm(branch.when, ctx, errors, whenPath)?.data,
 				);
 				if (
 					ctx.ruleSet === "record" &&
@@ -3845,11 +3849,13 @@ function inferNode(
 					!typesCompatible(on, when)
 				)
 					errors.push({
-						path: ["switch", "cases", index, "when"],
+						path: whenPath,
 						code: "incompatible-values",
 						...dateDatetimeReason(on, when),
 						message: `switch case 'when' literal '${describe(when)}' is not comparable with switch.on type '${describe(on)}'.`,
 					});
+				if (when !== undefined && errors.length === beforeCase)
+					checkChoice?.(termExpression(branch.when), when, whenPath);
 				if (
 					device !== undefined &&
 					onOperand !== undefined &&
@@ -3860,7 +3866,7 @@ function inferNode(
 						onOperand,
 						instantOperand(termExpression(branch.when), device),
 						errors,
-						["switch", "cases", index, "when"],
+						whenPath,
 					);
 				agreed = branchResult(
 					[
@@ -6186,6 +6192,12 @@ function checkComparison(
 		else if (searchesOnServer(ctx))
 			errors.push(searchCoercionError(coerced, path));
 	}
+	if ((kind === "eq" || kind === "neq") && errors.length === before)
+		selectionEqualityCheck(ctx, errors, left, leftType, [...path, "left"])?.(
+			right,
+			rightType,
+			[...path, "right"],
+		);
 	const device = errors.length === before ? onDeviceContext(ctx) : undefined;
 	if (device === undefined) return;
 	// Without a finding here each side's inference held none, so its type at
@@ -7221,6 +7233,83 @@ function checkCaseStatusComparison(
 	});
 }
 
+/** The values Core can return as a selection or a choice. Follow only result
+ * branches and the arguments calls such as sleep() return unchanged. */
+function visitSelectionOutputs(
+	value: Expression,
+	path: CheckPath,
+	visit: (output: Expression, path: CheckPath) => void,
+): void {
+	if (value.kind === "term") {
+		visit(value, path);
+		return;
+	}
+	visitAssignmentOutputs(value, path, (output, at) => {
+		if (output.kind === "call") {
+			const passed = FUNCTION_REGISTRY.get(output.fn)?.passThrough?.(
+				output.args.length,
+			);
+			if (passed?.size) {
+				for (const i of passed) {
+					const arg = output.args[i];
+					if (arg)
+						visitSelectionOutputs(arg, [...at, "call", "args", i], visit);
+				}
+				return;
+			}
+		}
+		visit(output, at);
+	});
+}
+
+/** Core's XPathEqExpr.testEquality reads both operands as numbers when
+ * either is a number. An annotation can't quote a numeric choice code.
+ * A branch returning text can hide a multi-select answer in another branch.
+ * For in and switch the same subject is compared with each alternative. */
+function selectionEqualityCheck(
+	ctx: TypingContext,
+	errors: CheckError[],
+	subject: Expression,
+	type: ScalarType | undefined,
+	path: CheckPath,
+) {
+	if (
+		type === undefined ||
+		(isKnown(type) &&
+			!TEXT_SHAPED_TYPES.has(type) &&
+			typeof directLiteral(subject)?.value !== "number") ||
+		ctx.ruleSet !== "record" ||
+		(searchesOnServer(ctx) && onDeviceContext(ctx) === undefined)
+	)
+		return;
+	function operand(value: Expression, data: ScalarType, at: CheckPath) {
+		let multiple = data === "multi_select";
+		const numbers: CheckPath[] = [];
+		visitSelectionOutputs(value, at, (output, location) => {
+			if (typeof directLiteral(output)?.value === "number")
+				numbers.push(location);
+			if (output !== value && !multiple)
+				multiple =
+					scalarDataType(infer(output, ctx).type?.data) === "multi_select";
+		});
+		return { multiple, numbers };
+	}
+	const left = operand(subject, type, path);
+	return (value: Expression, data: ScalarType, at: CheckPath) => {
+		const right = operand(value, data, at);
+		if (!left.multiple && !right.multiple) return;
+		for (const location of [...left.numbers, ...right.numbers])
+			errors.push({
+				path: location,
+				code: "incompatible-values",
+				message:
+					"A number can make different choice codes like '01' and '1' match. You can put the code in quotes to compare the whole answer as text.",
+			});
+		// A repeated subject gets one finding per number across all alternatives.
+		left.numbers.length = 0;
+	};
+}
+
 function checkIn(
 	p: Extract<Expression, { kind: "in" }>,
 	ctx: TypingContext,
@@ -7229,38 +7318,36 @@ function checkIn(
 	position: OperandPosition = "value",
 ): void {
 	const before = errors.length;
-	const leftType = inferScalar(
-		p.left,
+	const leftPath = [...path, "left"];
+	const leftType = inferScalar(p.left, ctx, errors, leftPath, position);
+	if (leftType === undefined) return;
+	const checkChoice = selectionEqualityCheck(
 		ctx,
 		errors,
-		[...path, "left"],
-		position,
+		p.left,
+		leftType,
+		leftPath,
 	);
-	if (leftType === undefined) return;
 	for (let i = 0; i < p.values.length; i++) {
+		const beforeValue = errors.length;
 		const value = p.values[i];
+		const valuePath = [...path, "values", i];
 		if (isCaseRowType(p.left) && value.kind === "literal")
-			caseTypeLiteralError(value, ctx, errors, [...path, "values", i]);
+			caseTypeLiteralError(value, ctx, errors, valuePath);
 		if (
 			directProperty(p.left) === "status" &&
 			value.kind === "literal" &&
 			invalidCaseStatusLiteral(value)
 		) {
 			errors.push({
-				path: [...path, "values", i],
+				path: valuePath,
 				code: "case-status-value",
 				message:
 					"The built-in case status membership values can only be 'open' or 'closed'. Use 'open' for an active case, or declare a separate property for program-specific workflow states",
 			});
 			continue;
 		}
-		const valType = inferOperand(
-			p.values[i],
-			ctx,
-			errors,
-			[...path, "values", i],
-			position,
-		);
+		const valType = inferOperand(value, ctx, errors, valuePath, position);
 		if (valType === undefined) continue;
 		if (
 			"profile" in ctx &&
@@ -7282,14 +7369,16 @@ function checkIn(
 			);
 			if (coerced === undefined)
 				errors.push({
-					path: [...path, "values", i],
+					path: valuePath,
 					code: "incompatible-values",
 					...dateDatetimeReason(leftType, valType),
 					message: `Type mismatch: literal '${describe(valType)}' is not comparable with property type '${describe(leftType)}'.`,
 				});
 			else if (searchesOnServer(ctx))
-				errors.push(searchCoercionError(coerced, [...path, "values", i]));
+				errors.push(searchCoercionError(coerced, valuePath));
 		}
+		if (errors.length === beforeValue)
+			checkChoice?.(termExpression(value), valType, valuePath);
 	}
 	// Each member is an equality with the left operand (`fromExpression.ts`).
 	const device = errors.length === before ? onDeviceContext(ctx) : undefined;
@@ -7499,7 +7588,7 @@ function checkMultiSelectContains(
 	}
 	if (propType === undefined) return;
 	if (!searchOnly && isExpression(p.property))
-		checkSelectionNumbers(p.property, [...path, "property"], errors);
+		checkSelectionOperand(ctx, p.property, [...path, "property"], errors);
 	for (let i = 0; i < p.values.length; i++) {
 		const value = p.values[i];
 		const valuePath = [...path, "values", i];
@@ -7508,7 +7597,7 @@ function checkMultiSelectContains(
 		if (isExpression(value)) {
 			runtimeSelectedValue(valType, ctx, errors, valuePath);
 			if (!searchOnly && valType === "single_select")
-				checkSelectionNumbers(value, valuePath, errors);
+				checkSelectionOperand(ctx, value, valuePath, errors);
 		} else if (!searchOnly && !typesCompatible(propType, valType)) {
 			errors.push({
 				path: valuePath,
@@ -7516,36 +7605,52 @@ function checkMultiSelectContains(
 				message: `Type mismatch: literal '${describe(valType)}' is not comparable with property type '${describe(propType)}'.`,
 			});
 		} else if (!searchOnly && value.kind === "literal") {
-			checkSelectionNumbers(termExpression(value), valuePath, errors);
+			checkSelectionOperand(ctx, termExpression(value), valuePath, errors);
 		}
 	}
 }
 
-/** Core's XPathSelectedFunc.multiSelected needs two strings. A literal's
- * annotation never quotes a number on the device, even when a branch returns
- * it as a choice. Boolean literals already print as quoted text. */
-function checkSelectionNumbers(
+/** XPathSelectedFunc.multiSelected needs two strings. A Hidden Value can
+ * return a Boolean in one branch even when another gives it a choice type.
+ * Keep the diagnostic on the operand that reads it in this expression. */
+function checkSelectionOperand(
+	ctx: TypingContext,
 	value: Expression,
 	path: CheckPath,
 	errors: CheckError[],
 ): void {
-	visitAssignmentOutputs(value, path, (output, at) => {
-		// Calls such as sleep() return an argument unchanged.
-		if (output.kind === "call") {
-			const passed = FUNCTION_REGISTRY.get(output.fn)?.passThrough?.(
-				output.args.length,
-			);
-			for (const i of passed ?? []) {
-				const arg = output.args[i];
-				if (arg) checkSelectionNumbers(arg, [...at, "call", "args", i], errors);
+	const seen = new Set<Uuid>();
+	function nonText(output: Expression): boolean {
+		const literal = directLiteral(output);
+		// wireLiteral quotes Booleans but never numbers, even annotated ones.
+		if (literal) return typeof literal.value === "number";
+		if (output.kind === "term" && output.term.kind === "field") {
+			const id = output.term.uuid;
+			if (!seen.has(id)) {
+				seen.add(id);
+				const calculation = hiddenCalculation(ctx, id);
+				if (calculation) {
+					let unsafe = false;
+					visitSelectionOutputs(calculation, [], (result) => {
+						unsafe ||= nonText(result);
+					});
+					if (unsafe) return true;
+				}
 			}
 		}
-		if (typeof directLiteral(output)?.value === "number")
+		const held = infer(output, ctx).type?.held;
+		const kind = typeof held === "object" ? held.nodes : held;
+		return kind === "boolean" || kind === "number" || kind === "date";
+	}
+	visitSelectionOutputs(value, path, (output, at) => {
+		if (nonText(output))
 			errors.push({
 				path: at,
 				code: "incompatible-values",
 				message:
-					"CommCare reads choice values as text. You can put the number in quotes, like '1'.",
+					typeof directLiteral(output)?.value === "number"
+						? "CommCare reads choice values as text. You can put the number in quotes, like '1'."
+						: "This calculation can give a value that CommCare can’t read as a choice. You can use an answer that always gives the choice as text.",
 			});
 	});
 }

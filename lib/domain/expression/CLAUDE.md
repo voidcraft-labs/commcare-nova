@@ -341,6 +341,12 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   admits them; where a device evaluates one, it must be a single choice, since a
   device tests the whole value as one choice, and a value of no type (a `null`)
   is refused there too, since it prints as the blank text does.
+  Both operands must give Core strings in every result branch. This includes
+  branches of a Hidden Value that supplies a choice. A record Boolean
+  literal prints as quoted text, while a Boolean calculation does not.
+  Annotating a number as text leaves it unquoted. For a device, the checker
+  refuses that spelling in membership and in comparisons with a whole
+  multiple-choice answer, including the tests within `in` and `switch`.
 - `quotient` divides whole numbers: the record checker refuses a decimal
   operand (`number-value` reason `whole-number-quotient`), as the record
   dialect does; `div` divides decimals.
