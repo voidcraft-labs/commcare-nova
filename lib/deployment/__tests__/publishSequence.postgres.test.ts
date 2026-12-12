@@ -112,6 +112,7 @@ import { adoptedAppBaselineWrite } from "../adoption";
 import { attachmentUrlTarget } from "../attachmentTarget";
 import { resolveDownloadTarget } from "../downloadTarget";
 import { getEntryPointLink } from "../entryPointLinks";
+import { firstPublishForUpload } from "../firstPublishApp";
 import { ABSENT_RESOURCE_DIGEST } from "../hqResourceBaseline";
 import { checkInstallationPublish } from "../installationProfilePublish";
 import {
@@ -151,6 +152,7 @@ import {
 	readDeployment,
 	readDeploymentNovaRevisions,
 	readEntryPointEvidence,
+	readFirstPublishStates,
 	readSiblingLookupMappings,
 	readTargetFacts,
 	readTargetIdentity,
@@ -2604,6 +2606,8 @@ describe("the placements a publish records", () => {
 				PublishInput,
 				| "acceptPlacementMoves"
 				| "confirm"
+				| "dataGrant"
+				| "lookupSessionNotice"
 				| "lookupSessionNoticeShown"
 				| "reloadHead"
 				| "onUploadStarted"
@@ -2797,7 +2801,7 @@ describe("the placements a publish records", () => {
 		});
 	});
 
-	it("stops before sending a restored case lookup until the dialog shows its notice, including on a head reload", async () => {
+	async function restoredLookup() {
 		await seed({
 			...lookupSessionApp(),
 			caseTypes: [{ name: "patient", properties: [] }],
@@ -2855,6 +2859,29 @@ describe("the placements a publish records", () => {
 		const hidden = await reloadHead();
 		await edit([{ kind: "setCaseListMeta", uuid, patch: { deviceLookup } }]);
 
+		function serveUpload(peer: MockAgent, current: BlueprintDoc) {
+			const visible = {
+				meta: { total_count: 1 },
+				objects: [{ domain_name: "clinic", project_name: "Clinic" }],
+			};
+			request(peer, PROJECT_SPACES).reply(200, visible);
+			request(peer, `${PROJECT_SPACES}&feature_flag=case_list_lookup`).reply(
+				200,
+				visible,
+			);
+			request(
+				peer,
+				`${PROJECT_SPACES}&feature_flag=biometric_integration`,
+			).reply(200, visible);
+			request(peer, SOURCE).reply(200, source);
+			accepted(peer, 200);
+			request(peer, SOURCE).reply(200, { ...source, ...expandDoc(current) });
+		}
+		return { doc, uuid, deviceLookup, hidden, source, serveUpload };
+	}
+
+	it("stops before sending a restored case lookup until the dialog shows its notice, including on a head reload", async () => {
+		const { doc, hidden, source, serveUpload } = await restoredLookup();
 		await withPeer(async (peer) => {
 			// Only the earlier head reaches HQ's source read. Recording its
 			// placements finds the edit and retries with the restored lookup.
@@ -2875,23 +2902,87 @@ describe("the placements a publish records", () => {
 			}
 			expect(await holdsNow()).toEqual([]);
 
-			const visible = {
-				meta: { total_count: 1 },
-				objects: [{ domain_name: "clinic", project_name: "Clinic" }],
-			};
-			request(peer, PROJECT_SPACES).reply(200, visible);
-			request(peer, `${PROJECT_SPACES}&feature_flag=case_list_lookup`).reply(
-				200,
-				visible,
-			);
-			request(
-				peer,
-				`${PROJECT_SPACES}&feature_flag=biometric_integration`,
-			).reply(200, visible);
-			request(peer, SOURCE).reply(200, source);
-			accepted(peer, 200);
-			request(peer, SOURCE).reply(200, { ...source, ...expandDoc(doc) });
+			serveUpload(peer, doc);
 			const sent = await publishHead({ lookupSessionNoticeShown: true });
+			expect(sent).toMatchObject({ landed: true, hqAppAction: "updated" });
+			expect((await baselineRow()).first_publish_changes).toBeNull();
+		});
+	});
+
+	it("requires MCP to disclose a restored lookup again if its worker details will now be sent automatically", async () => {
+		const { uuid, deviceLookup, hidden, source, serveUpload } =
+			await restoredLookup();
+		const clientId = "lookup-publisher";
+		const issuedAt = Math.floor(Date.now() / 1000);
+		const dataGrant = {
+			kind: "oauth",
+			clientId,
+			issuedAt,
+			expiresAt: issuedAt + 3600,
+			scopes: ["nova.read", "nova.write", "nova.hq.write"],
+		} as const;
+		await sql`INSERT INTO auth_oauth_client(id,"clientId","redirectUris","createdAt","updatedAt")
+			VALUES (${clientId},${clientId},'[]'::jsonb,now(),now())`.execute(h.db());
+		await sql`INSERT INTO auth_oauth_consent(id,"clientId","userId",scopes,"createdAt","updatedAt")
+			VALUES ('publisher-consent',${clientId},${ACTOR},${JSON.stringify(dataGrant.scopes)}::jsonb,now(),now())`.execute(
+			h.db(),
+		);
+		const deployment = (await state()) ?? fail();
+		const review = (await readFirstPublishStates(SCOPE)).get(
+			deployment.deployment.id,
+		);
+		const noticeFor = (doc: BlueprintDoc) =>
+			firstPublishForUpload(deployment, review, doc).lookupSessionNotice;
+		expect(noticeFor(hidden.doc)).toBeUndefined();
+
+		await withPeer(async (peer) => {
+			request(peer, SOURCE).reply(200, source);
+			const restored = await reloadHead();
+			for (const head of [hidden, restored]) {
+				// The first attempt reloads the head after a peer's edit.
+				// A browser acknowledgment cannot stand in for the MCP notice.
+				const outcome = await publishHead({
+					head,
+					dataGrant,
+					lookupSessionNoticeShown: true,
+				});
+				expect(refusal(outcome)).toMatchObject({
+					phase: "preflight",
+					failure: {
+						code: "app_changed_while_publishing",
+						message: expect.stringContaining(
+							"check_project_space_compatibility",
+						),
+					},
+				});
+			}
+
+			const manual = noticeFor(restored.doc) ?? fail();
+			await edit([
+				{
+					kind: "setCaseListMeta",
+					uuid,
+					patch: { deviceLookup: { ...deviceLookup, automatic: true } },
+				},
+			]);
+			const stale = await publishHead({
+				dataGrant,
+				lookupSessionNotice: manual,
+			});
+			expect(refusal(stale).failure).toMatchObject({
+				code: "app_changed_while_publishing",
+				message: expect.stringContaining("sent nothing"),
+			});
+			expect(requests(peer)).toEqual([`GET ${SOURCE}`]);
+			expect(await holdsNow()).toEqual([]);
+
+			const automatic = noticeFor((await reloadHead()).doc) ?? fail();
+			await edit([{ kind: "setAppName", name: "Renamed visits" }]);
+			serveUpload(peer, (await reloadHead()).doc);
+			const sent = await publishHead({
+				dataGrant,
+				lookupSessionNotice: automatic,
+			});
 			expect(sent).toMatchObject({ landed: true, hqAppAction: "updated" });
 			expect((await baselineRow()).first_publish_changes).toBeNull();
 		});

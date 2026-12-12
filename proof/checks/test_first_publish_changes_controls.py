@@ -296,6 +296,30 @@ def test_lookup_session_trace_keeps_only_the_blank_value_and_zero_widths_at_the_
         assert not _held_by(document, addition, changes.NO_SITES)
 
 
+@pytest.mark.parametrize("artifact, path, at, value, suffix", [
+    ("android@B", "/walks/*", "/walks/m0~1@case:p", {"steps": [{"chose": "m0"}]}, ("lookup_extras",)),
+    ("formplayer@local.ccz", "/runs/*/steps/*/response/headers/*", "/runs/0/steps/1/response/headers/2",
+     "", ("columns", "2")),
+])
+def test_lookup_sites_apply_only_to_the_verified_observation_and_its_disclosed_list(artifact, path, at, value, suffix):
+    change = changes.LOOKUP_SESSION_COLUMN
+    row = replace(_d("proof3", artifact, path, at, "added"), after=value)
+    place = ("menu", "0", "case_details", "short", *suffix)
+    place_path = "/" + "/".join(place)
+    document = _document((change, (place_path,)))
+    next_publish = SimpleNamespace(id=document.id, next_publish=(change,), lookup_session_column_places=(place_path,))
+    mapping = changes.lookup_observation_sites([row], {(artifact, at): place})
+    loaded = changes.Sites.from_json(json.loads(json.dumps(mapping.as_json())))
+    missing = changes.lookup_observation_sites([row], {})
+    for reviewed in (document, next_publish):
+        assert _held_by(reviewed, row, loaded) == {change}
+        assert not _held_by(reviewed, row, changes.Sites(served={(artifact, at): place}))
+        assert not _held_by(reviewed, row, changes.merged_sites(loaded, missing))
+        assert not _held_by(reviewed, replace(row, after="another value"), loaded)
+        assert not _held_by(reviewed, replace(row, at=at + "/extra"), loaded)
+    assert not _held_by(_document((change, (place_path.replace("/menu/0/", "/menu/1/"),))), row, loaded)
+
+
 def test_the_source_witness_holds_only_two_new_off_settings_at_their_exact_keys():
     from proof.checks.source import compare_sources
 

@@ -133,7 +133,7 @@ import {
 	DeploymentError,
 	deploymentNotFound,
 } from "./errors";
-import { firstPublishApp } from "./firstPublishApp";
+import { firstPublishForUpload } from "./firstPublishApp";
 import {
 	type HqMediaPath,
 	type HqMediaRecord,
@@ -244,7 +244,6 @@ import {
 	activeRemoteApp,
 	activeResource,
 	deploymentEnding,
-	firstPublishOf,
 	nextPublishAction,
 	plannedInPlaceUpdate,
 	publishedRemoteApp,
@@ -503,6 +502,8 @@ export interface PublishInput {
 	readonly confirmInstallationProfiles?: string;
 	/** Whether the browser showed this target's lookup notice for this upload. */
 	readonly lookupSessionNoticeShown?: boolean;
+	/** The notice MCP relayed from check_project_space_compatibility. */
+	readonly lookupSessionNotice?: string;
 	readonly lookupContinuation?: string;
 	/**
 	 * Called once, after every blocking preflight edge has passed and just
@@ -1114,25 +1115,28 @@ export async function publishAppToHq(
 		 * so it runs again over the head as it stands. Three attempts at most,
 		 * so a busy app cannot keep preflight's reads of CommCare HQ going. A
 		 * stop after this keeps the holds, and the next publish carries them. */
+		const browser = input.dataGrant?.kind === "session";
+		const shownInDialog = browser && input.lookupSessionNoticeShown === true;
+		const mcpNotice = browser ? undefined : input.lookupSessionNotice;
 		let preflight: PassedPreflight;
 		for (let attempt = 1; ; attempt++) {
-			// A peer can restore a lookup before the dialog gets the edit, or
-			// while this attempt reloads a moved head. MCP has its own review.
-			if (
-				input.dataGrant?.kind === "session" &&
-				input.lookupSessionNoticeShown !== true &&
+			// A peer can restore a lookup after the dialog or compatibility
+			// check, including while this attempt reloads a moved head.
+			const review =
+				!shownInDialog &&
 				existing !== null &&
 				inPlaceUpdate !== null &&
 				Object.values(doc.modules).some(lookupMayReadSession)
-			) {
-				const list = await currentFirstPublish(input.scope, existing, doc);
-				if (list?.ids.includes("lookup-session-column-added"))
-					return refuseBeforeSending({
-						code: "app_changed_while_publishing",
-						message:
-							"Nova paused this publish before sending the app to CommCare HQ. A case lookup can share worker details with a companion app on Android. You can review the change and publish again.",
-						details: [],
-					});
+					? await currentFirstPublish(input.scope, existing, doc)
+					: null;
+			if (review?.lookupSessionNotice !== mcpNotice) {
+				return refuseBeforeSending({
+					code: "app_changed_while_publishing",
+					message: browser
+						? "Nova paused this publish before sending the app to CommCare HQ. A case lookup can share worker details with a companion app on Android. You can review the change and publish again."
+						: "Nova sent nothing to CommCare HQ. A case lookup can share worker details with a companion app on Android. Check this app and project space again with `check_project_space_compatibility`. Relay the current `first_publish` disclosure before uploading again and include `lookup_session_notice` only if that check returns it.",
+					details: [],
+				});
 			}
 			const run = await runDeploymentPreflight({
 				compiledIdentity: targetIdentity,
@@ -5805,13 +5809,9 @@ async function currentFirstPublish(
 	scope: DeploymentScope,
 	view: DeploymentWithResources,
 	doc: BlueprintDoc,
-): Promise<FirstPublishView | null> {
+) {
 	const states = await readFirstPublishStates(scope);
-	return firstPublishOf(
-		view,
-		states.get(view.deployment.id),
-		firstPublishApp(doc),
-	);
+	return firstPublishForUpload(view, states.get(view.deployment.id), doc);
 }
 
 /**
@@ -5828,7 +5828,7 @@ export async function landedFirstPublish(
 	after: KeptReadAfter,
 ): Promise<FirstPublishView | null | "unread"> {
 	try {
-		return await currentFirstPublish(scope, view, doc);
+		return (await currentFirstPublish(scope, view, doc)).view;
 	} catch (error) {
 		log.error(
 			"[deployment] first-publish list unavailable after a write landed",

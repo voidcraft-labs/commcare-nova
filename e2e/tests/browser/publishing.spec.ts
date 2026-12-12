@@ -2541,6 +2541,71 @@ test("an unanswered Stop reloads the saved lookup warning after a peer edit", as
 	});
 });
 
+test("an unanswered Stop settles when a peer edit replaces its recovery read", async ({
+	page,
+}) => {
+	await reviewWithPeerEdit(page, broughtInView(), async (edit) => {
+		const reads: import("@playwright/test").Route[] = [];
+		const uploads: unknown[] = [];
+		await page.route("**/api/commcare/upload", (route) => {
+			uploads.push(route.request().postDataJSON());
+			return route.fulfill({
+				json: uploads.length === 1 ? appChanged : refusal,
+			});
+		});
+		await page.route("**/publishing/stop", (route) => route.abort("failed"));
+		await page.route("**/publishing/read", (route) => {
+			reads.push(route);
+		});
+		try {
+			const upload = page.getByRole("button", { name: "Upload", exact: true });
+			const stop = page.getByRole("button", {
+				name: STOP_PUBLISHING_ACTION,
+				exact: true,
+			});
+			await upload.click();
+			await page
+				.getByRole("checkbox", { name: "Publish over this Clinic visits" })
+				.check();
+			await stop.click();
+			const confirm = page.getByRole("alertdialog");
+			await confirm
+				.getByRole("button", { name: STOP_PUBLISHING_CONFIRM, exact: true })
+				.click();
+			await expect(confirm.getByRole("alert")).toHaveText(
+				STOP_PUBLISHING_UNANSWERED,
+			);
+			await expect.poll(() => reads.length).toBe(1);
+			await edit();
+			await expect.poll(() => reads.length).toBe(2);
+			await confirm
+				.getByRole("button", { name: STOP_PUBLISHING_CANCEL })
+				.click();
+
+			/* The replacement read alone tells Nova the Stop landed. */
+			await reads.pop()?.fulfill({
+				json: { success: true, data: [stoppedView()] },
+			});
+			await expect(
+				page.getByText(stoppedPublishingLine("alpha"), { exact: true }),
+			).toBeVisible();
+			await reads.pop()?.fulfill({
+				json: { success: true, data: [broughtInView()] },
+			});
+			await reviewDestination(page);
+			await expect(page.getByText(PUBLISH_PLAN_CREATES_BESIDE)).toBeVisible();
+			await expect(stop).toHaveCount(0);
+			await upload.click();
+			await expect(
+				page.getByRole("checkbox", { name: "Clinics (clinics)" }),
+			).toBeVisible();
+			expect(uploads[1]).toMatchObject({ discard_remote_changes: [] });
+		} finally {
+			await Promise.all(reads.map((read) => read.abort()));
+		}
+	});
+});
+
 test("a fresh review exposes compatibility failures while preserving refusal choices", async ({
 	page,
 }) => {

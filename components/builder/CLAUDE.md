@@ -380,8 +380,12 @@ moved is asked again. While the
 review loads, and in its own choices, the panel is the item's controls, so the
 item's parts, its Publish over this and the stop block are drawn only under an
 account or a stop (`drawsItem`); a review with nothing to bring in but a read to
-record sends that bring-in at once, once, and then the dialog publishes by
-itself or returns to its review step where the next publish changes something.
+record sends that bring-in once. The dialog can then retry the upload if
+the saved app and the reviewed changes still match. If another edit arrives
+or the dialog needs a fresh review, it clears the resolved refusal and shows
+the current changes before the person uploads again. When a Stop response
+is lost, the next current read for that operation settles the result even
+if a peer edit superseded the first read.
 A published take held by a case-property rename shows the recorded moves in
 place of the bring-in action, including when the list of changes removed in
 Nova is empty. A reused name can have different recorded origins: the panel

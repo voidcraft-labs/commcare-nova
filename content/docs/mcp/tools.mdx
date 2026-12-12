@@ -608,6 +608,17 @@ will ask the user to confirm, because no API key reads it:
 Relay each with its reasons before the upload, and ask the user; never answer
 for them.
 
+When `first_publish` is present, it describes changes an upload makes beyond
+the builder’s edits. Share its introduction, the worker and HQ changes, and
+the closing notes before asking whether to upload.
+
+If the check also returns `lookup_session_notice`, publishing adds a hidden
+column so an Android case lookup can send configured worker details to a
+companion app. An automatic lookup can send them as soon as the list opens.
+After the user agrees, pass the exact `lookup_session_notice` to
+`upload_app_to_hq` for this app and project space. If Nova asks for a new
+check, review the current changes with the user before trying again.
+
 Where Nova stopped publishing the app to the checked project space,
 `new_app_beside` says that an upload there makes a new app beside the one that
 stays, in the words the publish dialog uses. Relay it before the upload, and
