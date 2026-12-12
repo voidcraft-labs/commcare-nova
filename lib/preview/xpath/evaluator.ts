@@ -7,10 +7,12 @@ import {
 import { parser } from "@/lib/commcare/xpath/parser";
 import { compareEqual, toBoolean, toNumber, xpathToString } from "./coerce";
 import { invokeFormTextFunction, invokeFunction } from "./functions";
+import { blankXPathElement } from "./initializationContext";
 import {
 	applyXPathBinaryOperation,
 	isXPathBinaryOperation,
 	missingXPathBinaryOperand,
+	prepareXPathLeftOperand,
 } from "./operatorSemantics";
 import {
 	isXPathCoreNull,
@@ -282,7 +284,7 @@ function evalNode(
 		if (!left || !right) return missingXPathBinaryOperand(type.name);
 		return applyXPathBinaryOperation(
 			type.name,
-			evalNode(left, source, ctx),
+			prepareXPathLeftOperand(type.name, evalNode(left, source, ctx)),
 			evalNode(right, source, ctx),
 			dayNumberEpochOf(ctx),
 		);
@@ -547,19 +549,21 @@ function evalStructuralPath(
 	return step ? applyContextualPathStep(base, node, step, source, ctx) : base;
 }
 
-function pathRoot(node: SyntaxNode): SyntaxNode | undefined {
+function pathRoot(node: SyntaxNode) {
 	let root: SyntaxNode | undefined = node;
+	let filtered = false;
 	while (root !== undefined) {
+		if (root.type === T.Filtered) filtered = true;
 		if (
 			!T.Children.has(root.type) &&
 			root.type !== T.Filtered &&
 			root.firstChild?.type !== T.OpenParen
 		)
-			return root;
-		if (root.firstChild?.type === T.Slash) return root;
+			break;
+		if (root.firstChild?.type === T.Slash) break;
 		root = directExpressionChildren(root)[0];
 	}
-	return undefined;
+	return { root, filtered };
 }
 
 /** Core fills in a wildcard from the evaluating reference while their named
@@ -582,7 +586,8 @@ export function applyContextualPathStep(
 				? source.slice(step.getChild(T.NameTest.id)?.from ?? step.to, step.to)
 				: undefined;
 	if (childName === undefined) return applyStructuralStep(base, step, source);
-	const rootName = pathRoot(path)?.getChild(T.FunctionName.id);
+	const { root, filtered } = pathRoot(path);
+	const rootName = root?.getChild(T.FunctionName.id);
 	const contextualNode =
 		rootName && source.slice(rootName.from, rootName.to) === "current"
 			? (context.originalContextNode ?? context.contextNode)
@@ -593,7 +598,7 @@ export function applyContextualPathStep(
 		!contextualNode ||
 		contextualNode.instanceId !== parent.instanceId
 	)
-		return selectChildren(base, childName);
+		return selectChildren(base, childName, filtered);
 	const prefix = indexedPathSegments(parent.path);
 	const coordinates = indexedPathSegments(contextualNode.path);
 	const child = coordinates[prefix.length];
@@ -601,12 +606,12 @@ export function applyContextualPathStep(
 		!child ||
 		!prefix.every((segment, index) => segment.name === coordinates[index]?.name)
 	)
-		return selectChildren(base, childName);
+		return selectChildren(base, childName, filtered);
 	const localName = child.name.startsWith("@")
 		? child.name.slice(1)
 		: child.name;
 	const selectedName = childName === "*" ? localName : childName;
-	const selected = selectChildren(base, selectedName);
+	const selected = selectChildren(base, selectedName, filtered);
 	return path.parent?.type === T.Filtered || selectedName !== child.name
 		? selected
 		: selectMultiplicity(selected, child.multiplicity ?? 0);
@@ -701,23 +706,76 @@ function selectParents(base: XPathNodeSet): XPathNodeSet {
 	);
 }
 
-function selectChildren(base: XPathNodeSet, name: string): XPathNodeSet {
+/** Core's CaseChildElement caches a tree per restored record. Static projections
+ * recreate child wrappers on every walk, so key by the instance's stable root
+ * and the concrete parent path. A new opening or worker world starts cold. */
+const caseBlanks = new WeakMap<XPathNode, Map<string, XPathNode[]>>();
+
+function caseRoot(parent: XPathNode): XPathNode | undefined {
+	if (parent.instanceId !== "casedb") return;
+	const row =
+		parent.name === "index" || parent.name === "attachment"
+			? parent.parent()
+			: parent;
+	if (row?.name !== "case") return;
+	const database = row.parent();
+	return database?.name === "casedb" ? database.parent() : undefined;
+}
+
+function cacheBlank(root: XPathNode, parent: XPathNode, name: string) {
+	const rows = caseBlanks.get(root) ?? new Map<string, XPathNode[]>();
+	const blanks = rows.get(parent.path) ?? [];
+	if (blanks.some((child) => child.name === name)) return;
+	const attributes =
+		parent.name === "index" ? { case_type: "", relationship: "" } : undefined;
+	blanks.push(blankXPathElement(parent, name, attributes));
+	rows.set(parent.path, blanks);
+	caseBlanks.set(root, rows);
+}
+
+function selectChildren(
+	base: XPathNodeSet,
+	name: string,
+	filtered = false,
+): XPathNodeSet {
 	// Core materializes a case's children together. Checking the schema or a
 	// case's id through an indexed predicate does not read the opening date.
 	if (base.candidates.some((node) => node.invalidCaseOpenedDate))
 		throw new XPathInvalidCaseOpenedDateError();
-	const nodes = base.candidates.flatMap((node) => [...node.children(name)]);
+	const nodes = base.candidates.flatMap((node) => {
+		const children = node.children(name);
+		const root = caseRoot(node);
+		const blanks = root && caseBlanks.get(root)?.get(node.path);
+		if (!blanks) return children;
+		if (name === "*") return [...children, ...blanks];
+		const blank = blanks.find((child) => child.name === name);
+		return blank ? [blank] : children;
+	});
 	const schemaNodes = base.schemaNodes.flatMap((node) => [
 		...(node.templateChildren?.(name) ?? node.children(name)),
 	]);
 	const templateExists = base.schemaNodes.some((node) =>
 		node.hasChildTemplate(name),
 	);
-	return new XPathNodeSet(
+	const selection = new XPathNodeSet(
 		nodes,
 		stepValidity(base, templateExists),
 		schemaNodes,
 	);
+	// XPathLazyNodeset.unpack resolves an unambiguous, predicate-free path
+	// through getChild(name, 0), even at zero multiplicity. Expansion alone
+	// (including count) asks for multiplicity first and leaves the row alone.
+	if (
+		!filtered &&
+		nodes.length === 0 &&
+		base.candidates.length === 1 &&
+		name !== "*"
+	) {
+		const parent = base.candidates[0];
+		const root = caseRoot(parent);
+		if (root) selection.onEmptyScalar = () => cacheBlank(root, parent, name);
+	}
+	return selection;
 }
 
 function selectAttributes(base: XPathNodeSet, name: string): XPathNodeSet {

@@ -93,6 +93,40 @@ it("keeps a saved status beside the lifecycle and reads the built-in modificatio
 	).toBe(0);
 });
 
+it("caches a missing case child only after a direct scalar read in that instance", () => {
+	const saved = row();
+	const open = () => {
+		const instance = caseDatabaseXPathInstance({ rows: [saved], indices: [] });
+		return context(new Map([["casedb", instance]]));
+	};
+	const ctx = open();
+	const cases = "instance('casedb')/casedb/case";
+	const selected = `${cases}[@case_id='case-1']`;
+	const count = `count(${selected}/flag)`;
+	expect(evaluate(`count(${cases}/flag)`, ctx)).toBe(0);
+	expect(evaluate(`${selected}/flag`, ctx)).toBe("");
+	expect(evaluate(count, ctx)).toBe(0);
+	expect(evaluate(`${cases}/flag`, ctx)).toBe("");
+	expect(evaluate(count, ctx)).toBe(1);
+	expect(evaluate(`count(${cases}/index/parent)`, ctx)).toBe(0);
+	expect(evaluate(`${cases}/index/parent`, ctx)).toBe("");
+	expect(evaluate(`count(${selected}/index/parent/@case_type)`, ctx)).toBe(1);
+	expect(evaluate(count, open())).toBe(0);
+	expect(saved.properties).toEqual({ district: "north" });
+});
+
+it("reads the left case property before the right branch only for eager operators", () => {
+	const instance = caseDatabaseXPathInstance({ rows: [row()], indices: [] });
+	const ctx = context(new Map([["casedb", instance]]));
+	const cases = "instance('casedb')/casedb/case";
+	const branch = (name: string) => `if(count(${name}) = 1, early, late)`;
+	expect(evaluate(`count(${cases}[flag = ${branch("flag")}])`, ctx)).toBe(1);
+	expect(evaluate(`count(${cases}/early)`, ctx)).toBe(1);
+	expect(evaluate(`count(${cases}/late)`, ctx)).toBe(0);
+	expect(evaluate(`count(${cases}[score < ${branch("score")}])`, ctx)).toBe(0);
+	expect(evaluate(`count(${cases}/late)`, ctx)).toBe(1);
+});
+
 it("reads Android's completed Search results and stops only when the form reaches the missing answers", () => {
 	const results = {
 		totalMatches: 1,
@@ -638,12 +672,9 @@ describe("Preview structural XPath instances", () => {
 		expect(
 			evaluate("instance('commcaresession')/session/context/deviceid", ctx),
 		).toBe("Formplayer");
-		expect(
-			evaluate(
-				"count(instance('commcaresession')/session/context/window_width)",
-				ctx,
-			),
-		).toBe(0);
+		const width = "instance('commcaresession')/session/context/window_width";
+		expect(evaluate(width, ctx)).toBe("");
+		expect(evaluate(`count(${width})`, ctx)).toBe(0);
 	});
 
 	it("projects a completed search's answers as the inline search-input instance", () => {

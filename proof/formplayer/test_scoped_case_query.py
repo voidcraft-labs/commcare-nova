@@ -1,8 +1,11 @@
-"""An HQ follow-up reads two properties that no case action or list declares.
+"""An HQ follow-up reads properties that no case action or list declares.
 
-The selected patient alone decides which question appears. A property that is
-present but says no still counts, unlike a missing property. Counting amber
-cases must exclude patients even when the patient being visited is amber.
+Core evaluates the question's relevance before the following calculations.
+In the predicate, XPathLazyNodeset.unpack resolves the bare flag as a scalar.
+DataInstance.resolveReference asks for child zero even when none exists, so
+StorageBackedChildElement.getChild adds a blank child to the cached case.
+The later count sees it. For backup_flag, only the count reads the key and
+EvaluationContext.loadReferencesChildren uses its original multiplicity.
 """
 
 from dataclasses import replace
@@ -20,7 +23,7 @@ from proof.observe import casedata
 from proof.webapps import hq as webapps_hq, steps
 from proof.webapps.session import Session
 
-VISITS = {"flagged": ("1", True), "unflagged": ("1", False), "missing": ("0", False)}
+VISITS = {"flagged": ("yes", True), "unflagged": ("no", False), "missing": (None, False)}
 NOTE = "Visit note"
 REVISED = "Note for this visit"
 ACTION = "Reason for follow-up"
@@ -32,12 +35,16 @@ def _source(title):
 
     rows = "instance('casedb')/casedb/case"
     selected = "instance('commcaresession')/session/data/case_id"
+    patient = f"{rows}[@case_id = {selected}][@status = 'open']"
     form = XFormBuilder(title)
     form.new_question("visit_note", NOTE)
     form.new_question("reason", ACTION)
     [bind] = form._model.xpath("./*[local-name()='bind'][@nodeset='/data/reason']")
     bind.set("relevant", f"count({rows}[{selected} = (@case_id)][flag = 'yes']) > 0")
-    form.new_question("flags", None, None, calculate=f"count({rows}[@case_id = {selected}][@status = 'open']/flag)")
+    form.new_question("flags", None, None, calculate=f"count({patient}/flag)")
+    form.new_question("backup_flags", None, None, calculate=f"count({patient}/backup_flag)")
+    # Read the value after both counts. join expands the nodes without a bare scalar read.
+    form.new_question("observed", None, None, calculate=f"concat('flag=', join('', {patient}/flag))")
     form.new_question("amber", None, None, calculate=f"count({rows}[('other') = (@case_type)][shade = 'amber'])")
     declare_instances(form, [("casedb", "jr://instance/casedb"), ("commcaresession", "jr://instance/session")])
     return form.tostring(xml_declaration=True).decode()
@@ -54,8 +61,8 @@ def _database(document):
     common = (("dob", "2002-01-01"), ("visits", "1"), ("shade", "amber"))
     other = replace(patient, case_type="other")
     return replace(seed, cases=(
-        replace(patient, case_id="flagged", name="Ash", properties=(*common, ("flag", "yes"))),
-        replace(patient, case_id="unflagged", name="Birch", properties=(*common, ("flag", "no"))),
+        replace(patient, case_id="flagged", name="Ash", properties=(*common, ("flag", "yes"), ("backup_flag", "yes"))),
+        replace(patient, case_id="unflagged", name="Birch", properties=(*common, ("flag", "no"), ("backup_flag", "no"))),
         replace(patient, case_id="missing", name="Cedar", properties=common),
         replace(other, case_id="east", name="East", properties=(("shade", "amber"), ("flag", "yes"))),
         replace(other, case_id="west", name="West", properties=(("shade", "blue"),)),
@@ -88,14 +95,19 @@ def _visits(project, driver):
             yield "reopened", xmlns, REVISED
 
 
-def _check_submission(root, xmlns):
+def _check_submission(root, xmlns, database):
     assert etree.QName(root).namespace == xmlns
     [case] = root.findall("{http://commcarehq.org/case/transaction/v2}case")
     case_id = case.get("case_id")
-    count, shown = VISITS[case_id]
+    flag, shown = VISITS[case_id]
+    [selected] = [row for row in database.cases if row.case_id == case_id]
+    properties = dict(selected.properties)
+    assert properties.get("flag") == properties.get("backup_flag") == flag
     assert root.findtext("{*}visit_note") == case.findtext("{*}update/{*}visit_note") == ANSWERS["/data/visit_note"]
     assert (root.findtext("{*}reason") or "") == (ANSWERS["/data/reason"] if shown else "")
-    assert root.findtext("{*}flags") == count
+    assert root.findtext("{*}flags") == "1"
+    assert root.findtext("{*}backup_flags") == ("1" if "backup_flag" in properties else "0")
+    assert root.findtext("{*}observed") == f"flag={properties.get('flag', '')}"
     assert root.findtext("{*}amber") == "2"
     return case_id
 
@@ -125,4 +137,4 @@ def test_web_apps_keeps_selected_and_typed_case_reads(
                     [received] = release.hq.submissions[before:]
                     evidence(f"{stage}-{case_id}", {"screen": screen, "received": received.instance.decode()})
                     assert [q["label"] for q in screen["form"]["questions"]] == ([note, ACTION] if shown else [note])
-                    assert _check_submission(etree.fromstring(received.instance), xmlns) == case_id
+                    assert _check_submission(etree.fromstring(received.instance), xmlns, database) == case_id

@@ -489,9 +489,11 @@ menu chose and each new child keep their own identities, even if their type matc
 An allocated ID identifies a query key without asserting that the device already holds a case
 with that ID. An unknown key or conflicting types establish no declaration. Nested predicates
 read their own rows. Only properties still read by a held expression survive the final pass.
-For a query-bound repeat, the scan resolves the pending ID query by repeat UUID before
-typing references to the row's ID. The full pass binds that query with the other row
-sources before binding the repeat's calculations and conditions.
+For a query-bound repeat, the scan resolves its row ID by repeat UUID. A nested
+`/@case_id` projection follows the inner query's guaranteed equalities before any
+property in its filters needs a declaration. The scan and full binding each process
+enclosing repeats first, one pass per nesting level, then bind the other row sources
+and the repeat's calculations and conditions.
 Questions can also read a Save to Case create's physical ID path directly, by an absolute or
 relative path or from `current()`. Such a read binds to the operation's `form-case-effect`
 node with facet `case-id` and keeps its original spelling. The checker types that node as text.

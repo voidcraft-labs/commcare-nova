@@ -23,6 +23,7 @@ import {
 	applyXPathBinaryOperation,
 	isXPathBinaryOperation,
 	missingXPathBinaryOperand,
+	prepareXPathLeftOperand,
 } from "./operatorSemantics";
 import {
 	isXPathCoreNull,
@@ -164,7 +165,10 @@ async function evaluateAsyncNode(
 	if (isXPathBinaryOperation(type)) {
 		const [left, right] = getBinaryOperands(node);
 		if (!left || !right) return missingXPathBinaryOperand(type);
-		const leftValue = await evaluateAsyncNode(left, source, context, tools);
+		const leftValue = prepareXPathLeftOperand(
+			type,
+			await evaluateAsyncNode(left, source, context, tools),
+		);
 		const rightValue = await evaluateAsyncNode(right, source, context, tools);
 		return evaluateInDeviceZone(tools.deviceTimeZone, () =>
 			applyXPathBinaryOperation(

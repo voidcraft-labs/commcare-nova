@@ -476,10 +476,18 @@ A worker read prints a string literal of the identity's usercase value only
 when the snapshot holds no `commcare-user` row for the worker
 (`engine/workerExpressionBindings.ts::previewWorkerPropertyBinding`).
 
-The casedb projection separates schema from cardinality. Dynamic property and
-index names remain valid through template metadata, but an absent property or
-index identifier is an empty nodeset and `count(...)` is zero; Preview never
-materializes a blank synthetic element. Device reads trim element text using Core’s Java boundary-space rule. A numeric Decimal value reads as the text the untyped case update
+The casedb projection separates schema from cardinality. An absent property
+or index identifier has a valid path and starts with zero nodes. A direct
+scalar read such as `flag = 'yes'` inside a case predicate asks Core for
+the child at position zero. Core caches one blank child on that case
+(`XPathLazyNodeset.unpack`, `StorageBackedChildElement.getChild` and
+`CaseChildElement`). A later `count(.../flag)` sees one node. A count alone
+or a scalar path that includes a predicate expands the existing nodes and
+leaves a missing child absent. Preview holds those blanks in the current
+casedb instance only. They never change stored rows or create missing cases.
+Equality and arithmetic read the left scalar before evaluating the right
+side. Ordered comparisons evaluate both sides before reading their scalars.
+Device reads trim element text using Core’s Java boundary-space rule. A numeric Decimal value reads as the text the untyped case update
 saved. Core saves a whole seven as `7` and a fraction as its Java decimal text.
 A retained string such as `007.0` reads verbatim. Index `@case_type` comes from the
 type captured on the stored edge, not the target case's current type.
@@ -488,7 +496,7 @@ case type, including a type retired from the current blueprint. Stored types
 win property by property while a blueprint retype awaits schema healing;
 active materializable declarations fill properties absent from the stored
 catalog. This prevents existing decimal/date JSON from silently changing XPath
-text during either window. For an unassigned dependency HQ restores its last modifying worker as the owner. The restored owner supplies both the owner attribute and the `userid` child. A later value restored under `userid` replaces the same device entry. A saved dynamic property named `case-id` exposes the record ID in the device tree. Without that property the child is absent.
+text during either window. For an unassigned dependency HQ restores its last modifying worker as the owner. The restored owner supplies both the owner attribute and the `userid` child. A later value restored under `userid` replaces the same device entry. A saved dynamic property named `case-id` exposes the record ID in the device tree. Without that property the child starts absent.
 
 The casedb load signal is structural:
 `engine/expressionCaseReads.ts::expressionReadsCaseDatabase` loads the device
