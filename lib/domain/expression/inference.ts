@@ -105,6 +105,7 @@ import {
 import {
 	ANY_TYPE,
 	type CheckPath,
+	caseAssignmentErrors,
 	copiedNumericOutput,
 	inferRecordQuery,
 	isValueStorageAssignable,
@@ -112,7 +113,6 @@ import {
 	numericCopyDestination,
 	type ScalarHeld,
 	scalarDataType,
-	textAssignmentErrors,
 	typeOf,
 	visitAssignmentOutputs,
 } from "./typeChecker";
@@ -1690,7 +1690,7 @@ class Inference {
 		const inferValue = (value: Expression) =>
 			inferRecordQuery(value, context, "value", copiedInto);
 		const outcome = inferValue(write.value);
-		if (textAssignmentErrors(write.value, outcome.errors).length)
+		if (caseAssignmentErrors(write.value, outcome.errors).length)
 			return undefined;
 		// Only an answer saved directly by a Basic follow-up can give its
 		// day this way. A calculation returning the answer is a separate write.
@@ -1719,10 +1719,7 @@ class Inference {
 		const outputs: StorageOutput[] = [];
 		const fitted =
 			destination !== undefined && FITTED_PROPERTY_TYPES.has(destination);
-		// An incompatible pair of returned branches contributes both
-		// types, even if neither branch reads a Hidden Value. Dropping
-		// the writer would let another form pick just its own type.
-		let usesSubmitted = outcome.errors.length > 0;
+		let usesSubmitted = false;
 		let everyIsoDateText = true;
 		visitAssignmentOutputs(write.value, [], (output) => {
 			const isoDateText = isIsoDateText(output);
@@ -1751,7 +1748,10 @@ class Inference {
 			outputs.push({ type, blank: false, isoDateText });
 		});
 		let resolved = concreteType(outcome.type);
-		if (usesSubmitted) {
+		// Record comparisons may keep the first comparable type. Storage
+		// has to fit every result, including a fraction beside an integer
+		// and free text beside a choice.
+		if (usesSubmitted || outputs.length > 1) {
 			if (
 				fitted &&
 				outputs.every(

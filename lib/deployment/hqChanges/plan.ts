@@ -70,6 +70,7 @@ import {
 } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { entryPointByUuid } from "@/lib/domain/entryPoints";
+import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { isProseSlotRef } from "@/lib/domain/expression/types";
 import { CONNECT_ROLES } from "@/lib/domain/fields/connectActivity";
 import { resolvedLanguageDisplayLabel } from "@/lib/domain/languageRegistry/names";
@@ -664,14 +665,23 @@ function narrowed(
 	// The keys a declaration takes from the change: those the two readings' effective catalogs
 	// give the property apart, which is where a writer CommCare HQ changed moves its type.
 	const before = effectiveCaseTypes(B);
-	for (const type of effectiveCaseTypes(T)) {
+	const after = inferExpressionTypes(T);
+	for (const type of after.caseTypes) {
 		for (const property of type.properties) {
 			const read = before
 				.find((one) => one.name === type.name)
 				?.properties.find((one) => one.name === property.name);
-			if (read === undefined || deepEqual(read, property)) continue;
+			// Different answer kinds can share the text they submit. Declaring
+			// that text would reject a Whole Number question, even where the
+			// old declaration was text or no earlier form used this property.
+			const joined =
+				after.propertyTypes.get(type.name)?.get(property.name)?.origin?.kind ===
+				"joined";
+			if (!joined && (read === undefined || deepEqual(read, property)))
+				continue;
 			const held = catalogProperty(D, type.name, property.name);
 			if (held === undefined) {
+				if (read === undefined) continue;
 				// No declaration of Nova's: the reading's own, where its catalog changed it.
 				const own = catalogProperty(T, type.name, property.name);
 				const was = catalogProperty(B, type.name, property.name);
@@ -688,13 +698,14 @@ function narrowed(
 			const merged: Record<string, unknown> = recordFromEntries(
 				Object.entries(held),
 			);
-			const was = read as Record<string, unknown>;
+			const was = (read ?? property) as Record<string, unknown>;
 			const next = property as Record<string, unknown>;
 			for (const key of new Set([...Object.keys(was), ...Object.keys(next)])) {
 				if (key === "name" || deepEqual(was[key], next[key])) continue;
 				if (next[key] === undefined) delete merged[key];
 				else merged[key] = next[key];
 			}
+			if (joined) delete merged.data_type;
 			if (deepEqual(merged, held)) continue;
 			out.push({
 				kind: "setCaseProperty",

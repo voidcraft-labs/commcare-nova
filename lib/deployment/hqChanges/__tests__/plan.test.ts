@@ -97,6 +97,7 @@ import {
 	whenInput,
 } from "@/lib/domain/expression";
 import { formField, isBlank, not } from "@/lib/domain/expression/builders";
+import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
 import type { Expression } from "@/lib/domain/expression/types";
 import {
@@ -2220,6 +2221,121 @@ describe("the case catalog a change reaches", () => {
 			plan.batch.filter((mutation) => mutation.kind === "setCaseProperty"),
 		).toHaveLength(1);
 	});
+
+	// The Basic answer and the conditional calculation can both save numbers.
+	// HQ can change the calculation to also save blue, change a Text answer to
+	// a Whole number, or start saving both to a property only Nova knew about.
+	function results(state: "int" | "text" | "unused" | "joined") {
+		const count = id("plan-count");
+		const flag = id("plan-flag");
+		const calculate = id("plan-calculate");
+		return buildDoc(
+			{
+				appId: APP_ID,
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "weight", label: "Weight", data_type: "decimal" },
+							{
+								name: "result",
+								label: "Visit result",
+								...(state !== "joined" && {
+									data_type: state === "int" ? "int" : "text",
+								}),
+							},
+						],
+					},
+				],
+				modules: [
+					{
+						uuid: PATIENTS,
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: VISIT,
+								name: "Visit",
+								type: "followup",
+								fields: [
+									f({ uuid: WEIGHT, id: "weight", kind: "int" }),
+									f({
+										uuid: count,
+										id: "count",
+										kind: state === "text" ? "text" : "int",
+									}),
+								],
+							},
+							{
+								uuid: calculate,
+								name: "Calculate result",
+								type: "followup",
+								fields: [f({ uuid: flag, id: "flag", kind: "text" })],
+							},
+						],
+					},
+				],
+			},
+			(doc) => {
+				const writes = [
+					{ property: "weight", value: term(formField(id(WEIGHT))) },
+				];
+				if (state !== "unused")
+					writes.unshift({ property: "result", value: term(formField(count)) });
+				doc.forms[id(VISIT)].caseOperations = [
+					{ uuid: id("plan-own"), id: "patient", action: "own", writes },
+				];
+				if (state === "unused") return;
+				doc.forms[calculate].caseOperations = [
+					{
+						uuid: id("plan-record"),
+						id: "record_result",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{
+								property: "result",
+								value: ifExpr(
+									eq(formField(flag), literal("yes")),
+									term(literal(7)),
+									term(literal(state === "int" ? 8 : "blue")),
+								),
+							},
+						],
+					},
+				];
+			},
+		);
+	}
+
+	it.each(["int", "text", "unused"] as const)(
+		"admits joined text from two HQ writers over a previously %s property",
+		async (previous) => {
+			const ref = results(previous);
+			const theirs = results("joined");
+			assertAdmittedDoc(ref);
+			assertAdmittedDoc(theirs);
+			const plan = changesOf(await planOf(ref, theirs));
+			const verdict = admitted(ref, plan.batch);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			expect(catalogOf(verdict.nextDoc, "patient")).toStrictEqual([
+				{ name: "weight", label: proseText("Weight"), data_type: "decimal" },
+				{ name: "result", label: proseText("Visit result") },
+			]);
+			expect(
+				inferExpressionTypes(verdict.nextDoc)
+					.propertyTypes.get("patient")
+					?.get("result"),
+			).toMatchObject({
+				type: "text",
+				origin: { kind: "joined", types: ["int", "text"] },
+			});
+		},
+	);
 
 	it("retires a case type the changed app no longer uses, and lists it", async () => {
 		const ref = visits({ households: true });

@@ -1052,10 +1052,11 @@ export function wholeExpressionPosition(
 			: "value";
 }
 
-/** Text storage can hold different kinds of submitted value. Only a
- * disagreement between returned branches is settled by that storage.
- * A test or an operand inside a branch still needs its own valid type. */
-export function textAssignmentErrors(
+/** The answers a case change can return must each fit the destination
+ * (assignmentErrors). They need not be comparable with one another. Keep
+ * every other error, including a disagreement in a test or operand and a
+ * conversion that loses the clock on a device. */
+export function caseAssignmentErrors(
 	expression: Expression,
 	errors: readonly CheckError[],
 ): readonly CheckError[] {
@@ -1064,7 +1065,7 @@ export function textAssignmentErrors(
 	visitAssignmentOutputs(expression, [], (_, path) => outputs.push(path));
 	return errors.filter(
 		(error) =>
-			error.code !== "branch-values" ||
+			error.reason !== "branch-comparison" ||
 			!outputs.some(
 				(path) =>
 					error.path.length <= path.length &&
@@ -1096,12 +1097,10 @@ export function checkExpression(
 		true,
 		numericDestination || undefined,
 	);
-	const textAssignment =
+	const caseAssignment =
 		ctx.slot.slot === "case_operation_write_value" &&
 		expectation.kind === "assignment" &&
-		(expectation.submittedText ||
-			(expectation.destinations.length > 0 &&
-				expectation.destinations.every((type) => type === "text")));
+		(expectation.submittedText || expectation.destinations.length > 0);
 	const needsCompanion =
 		ctx.profile.caseListLookupCounts &&
 		ctx.platforms.includes("web-apps") &&
@@ -1110,8 +1109,8 @@ export function checkExpression(
 		? expressionPlatformRefusal("case-list-lookup-count", ctx.platforms)
 		: undefined;
 	const errors = [
-		...(textAssignment
-			? textAssignmentErrors(expression, outcome.errors)
+		...(caseAssignment
+			? caseAssignmentErrors(expression, outcome.errors)
 			: outcome.errors),
 		...(companionRefusal === undefined ? [] : [companionRefusal]),
 		...searchRuntimeFindings(expression, ctx),

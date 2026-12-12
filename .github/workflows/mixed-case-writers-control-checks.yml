@@ -26,9 +26,19 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - name: Focused reader and writer checks
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{typeChangeMet,datetimeSavedStraight,catalog,sharedWriters,saveToCase.keys}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/commcare/validator/__tests__/{caseOperations,hiddenValueWriterAgreement}.test.ts lib/commcare/reader/__tests__/{defects,claimsBindManifest}.test.ts
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{typeChangeMet,datetimeSavedStraight,catalog,sharedWriters,saveToCase.keys}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/commcare/validator/__tests__/{caseOperations,hiddenValueWriterAgreement}.test.ts lib/commcare/reader/__tests__/{defects,claimsBindManifest}.test.ts lib/deployment/hqChanges/__tests__/plan.test.ts lib/domain/__tests__/effectiveCaseTypes.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
+      - name: Compare the prior expression and review decisions
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=ac780b19c818d07b7df799b80eb7d502721ce9fb --worktree -- lib/domain/expression/{inference,ruleSets,typeChecker}.ts lib/deployment/hqChanges/plan.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/deployment/hqChanges/__tests__/plan.test.ts -t 'a conditional Save to Case write beside a Basic answer|admits joined text from two HQ writers' > "$RUNNER_TEMP/previous" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |MISMATCH|Error: ' "$RUNNER_TEMP/previous" | cut -c1-280 | head -45
+          grep -Eq ' FAIL .*plan.test.ts' "$RUNNER_TEMP/previous"
+          grep -Eq ' FAIL .*typeChangeMet.test.ts' "$RUNNER_TEMP/previous"
       - name: Check the two previous writer limitations
         if: ${{ !cancelled() }}
         run: |
@@ -39,4 +49,6 @@ jobs:
           grep -E ' FAIL |AssertionError|Tests  |MISMATCH' "$RUNNER_TEMP/controls" | cut -c1-290 | sed -n '1,40p'
           grep -Eq ' FAIL .*typeChangeMet.test.ts' "$RUNNER_TEMP/controls"
           grep -Eq ' FAIL .*datetimeSavedStraight.test.ts' "$RUNNER_TEMP/controls"
+          grep -q 'FIELD_KIND_PROPERTY_TYPE_MISMATCH' "$RUNNER_TEMP/controls"
+          ! grep -q 'PLATFORM_FEATURE_UNAVAILABLE' "$RUNNER_TEMP/controls"
 

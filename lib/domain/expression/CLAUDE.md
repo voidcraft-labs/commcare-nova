@@ -164,6 +164,13 @@ operation's write the settled `hiddenHeld` and settles the types again under
 it until it stands, so a writer opinion reads a Hidden Value as the gate does
 (a yes or no Hidden Value stands as an `if`'s condition there too).
 
+For a case update, infer storage from every result a conditional can
+return. An integer and a fraction need decimal storage in either order.
+A choice and free text need text even if another form saves several
+choices. Check each result against every destination. Two results that
+fit the same storage need no comparison with each other. Keep comparison
+errors in conditions and operands, and keep device clock-loss findings.
+
 The writer set excludes a marked `date_opened`, `last_modified`, `case_id`
 or `status` leaf. Its assignment checks every returned branch of `if`,
 `cond`, `coalesce` and `switch` for a portable scalar and allows different

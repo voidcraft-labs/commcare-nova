@@ -14658,6 +14658,39 @@ def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
     return name, declared
 
 
+def _selected_case_keeps_type(form, block, selected, case_type):
+    """Look back from this write for the last type the selected case must have.
+    A skipped change has no effect. A possible change must agree with the menu,
+    and a guaranteed change to the menu type supersedes all earlier changes."""
+    from proof.checks.xpath_tree import tree
+
+    for previous in reversed(form.save_to_case[:form.save_to_case.index(block)]):
+        change = previous.find(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}case_type")
+        if change is None:
+            continue
+        earlier = form.paths[previous]
+        target = form.bind(f"{earlier}/case/@case_id")
+        if target is None or expression_tree(target.get("calculate") or "") != selected:
+            continue
+        # Shared groups must already apply for the opening-date write to run.
+        # A separate group can suppress the change, as can the leaf itself.
+        conditions = []
+        for node in (change, *change.iterancestors()):
+            if _under(block, node):
+                break
+            bind = form.bind(form.paths.get(node))
+            if bind is not None and bind.get("relevant") is not None:
+                conditions.append(tree(bind.get("relevant")))
+        if ("call", "false", ()) in conditions:
+            continue
+        retype = form.bind(f"{earlier}/case/update/case_type")
+        if retype is None or _case_type_results(tree(retype.get("calculate") or "")) != {case_type}:
+            return False
+        if not form.in_repeat(earlier) and all(test == ("call", "true", ()) for test in conditions):
+            return True
+    return True
+
+
 def selected_case_opening_writer(use):
     """A Basic follow-up saves a question straight to the selected case's opening date.
     Vellum writes each block's properties separately (saveToCase.js::makeColumns),
@@ -14686,20 +14719,8 @@ def selected_case_opening_writer(use):
     if (update is None or len(update.findall(f"{{{CASE}}}date_opened")) != 1
             or update.find(f"{{{CASE}}}case_type") is not None):
         return None
-    # A previous change of type on this same case can make its saved editor
-    # label an unreliable guide to which type the next update writes.
-    for previous in form.save_to_case:
-        if previous is block:
-            break
-        if previous.find(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}case_type") is None:
-            continue
-        earlier = form.paths[previous]
-        previous_target = form.bind(f"{earlier}/case/@case_id")
-        if previous_target is None or expression_tree(previous_target.get("calculate") or "") != selected:
-            continue
-        retype = form.bind(f"{earlier}/case/update/case_type")
-        if retype is None or expression_tree(retype.get("calculate") or "") != ["text", menu["case_type"]]:
-            return None
+    if not _selected_case_keeps_type(form, block, selected, menu["case_type"]):
+        return None
     leaf = form.bind(f"{path}/case/update/date_opened")
     if leaf is None or {"type", "constraint", "relevant"}.intersection(leaf.attrib):
         return None
