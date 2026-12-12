@@ -662,6 +662,11 @@ export interface FormEngineEntryCheckpoint {
 		RepeatInitializationSnapshot,
 	])[];
 	readonly caseCreateIds?: Readonly<Record<string, string>>;
+	/** App Test turns and local insertion rollbacks keep the same case snapshot. */
+	readonly androidCaseBlanks?: {
+		readonly entryKey: string;
+		readonly reads: readonly CaseBlank[];
+	};
 	readonly workerHistory?: FormWorkerHistory;
 	readonly activeSectionUuid?: Uuid;
 	/** The screen the entry is on (`FormScreenPage.path`). */
@@ -877,6 +882,11 @@ export class FormEngine {
 	private fieldPathsCacheTree: FieldTreeNode[] | undefined;
 	private calendarPathTemplates: { path: string; kind: "date" | "datetime" }[] =
 		[];
+	private androidAppPaths: string[] = [];
+	private androidAppInputs = new Map<
+		string,
+		{ signature: string; args: Parameters<typeof androidAppRequest>[0] }
+	>();
 	/** Live repeat-instance counts for the DAG's generic→concrete
 	 *  materialization. Arrow property so it can pass as a bare callback. */
 	private repeatCounts = (repeatPath: string): number =>
@@ -1116,7 +1126,10 @@ export class FormEngine {
 		if (restored) {
 			this.restoreEntryCheckpoint(restored.checkpoint);
 			if (!restored.preserveAllValues) this.healEntryContext();
-			else this.evaluateAllInto();
+			else {
+				this.evaluateAllInto();
+				this.drawAndroidApps();
+			}
 			this.rederiveInsertRefusals();
 			this.refreshRestoredValidation(restored.checkpoint.state);
 			return;
@@ -1506,8 +1519,22 @@ export class FormEngine {
 
 	/** Keep all initialized values and topology. Replaying just answers would
 	 * rerun defaults and query-repeat initialization at the wrong time. */
-	entryCheckpoint(): FormEngineEntryCheckpoint {
+	entryCheckpoint(continuation?: "same-entry"): FormEngineEntryCheckpoint {
+		const root =
+			continuation === "same-entry" && this.device.platform === "android"
+				? this.secondaryInstances.get("casedb")?.root()
+				: undefined;
+		const blanks = root && casePropertyBlanks(root);
 		return structuredClone({
+			...(this.entryKey &&
+				blanks?.size && {
+					androidCaseBlanks: {
+						entryKey: this.entryKey,
+						reads: Array.from(blanks, ([row, names]) =>
+							Array.from(names, (name): CaseBlank => [row, name]),
+						).flat(),
+					},
+				}),
 			startedAt: this.startedAt,
 			locationFix: this.locationFix,
 			submissionInstanceId: this.submissionInstanceId,
@@ -1530,6 +1557,13 @@ export class FormEngine {
 	 * heal untouched defaults afterward; this is never a client submission input. */
 	restoreEntryCheckpoint(checkpoint: FormEngineEntryCheckpoint): void {
 		this.resetCaseBlanks();
+		const blanks = checkpoint.androidCaseBlanks;
+		if (
+			blanks &&
+			this.device.platform === "android" &&
+			blanks.entryKey === this.entryKey
+		)
+			this.recordCaseBlanks(blanks.reads);
 		this.startedAt = checkpoint.startedAt ?? this.startedAt;
 		if (checkpoint.locationFix !== undefined)
 			this.locationFix = checkpoint.locationFix;
@@ -1606,7 +1640,10 @@ export class FormEngine {
 			this.restoreEntryCheckpoint(restored.checkpoint);
 			if (!restored.preserveAllValues)
 				await this.healEntryContextAsync(evaluateAsync);
-			else await this.settleAsync(evaluateAsync);
+			else {
+				await this.settleAsync(evaluateAsync);
+				await this.drawAndroidAppsAsync(evaluateAsync);
+			}
 			await this.rederiveInsertRefusalsAsync(evaluateAsync);
 			await this.refreshRestoredValidationAsync(
 				evaluateAsync,
@@ -1694,6 +1731,7 @@ export class FormEngine {
 		if (Object.keys(updates).length > 0) this.store.setState(updates);
 		await this.settleLiveRepeatsAsync(evaluateAsync, beforeInsertion);
 		this.drawAndroidCalendarPickers(this.activeScreenPath);
+		await this.drawAndroidAppsAsync(evaluateAsync);
 	}
 
 	async touchAsync(
@@ -1805,7 +1843,7 @@ export class FormEngine {
 		repeatPath: string,
 		evaluateAsync: FormEngineAsyncEvaluator,
 	): Promise<number | undefined> {
-		const checkpoint = this.entryCheckpoint();
+		const checkpoint = this.entryCheckpoint("same-entry");
 		let index: number;
 		try {
 			await this.beginRequestAsync(evaluateAsync);
@@ -1990,6 +2028,7 @@ export class FormEngine {
 		if (!this.asyncRuntime) {
 			this.reenterActiveScreen();
 			this.drawAndroidCalendarPickers(this.activeScreenPath);
+			this.drawAndroidApps();
 		}
 		return true;
 	}
@@ -2020,7 +2059,7 @@ export class FormEngine {
 	 * as it was before the call, apart from the repeat's `insertRefusal`.
 	 */
 	addRepeat(repeatPath: string): number | undefined {
-		const checkpoint = this.entryCheckpoint();
+		const checkpoint = this.entryCheckpoint("same-entry");
 		let index: number;
 		try {
 			this.beginRequest();
@@ -2329,32 +2368,76 @@ export class FormEngine {
 		};
 	}
 
-	async openAndroidApp(path: string, evaluateAsync?: FormEngineAsyncEvaluator) {
+	/** WidgetFactory builds the intent against the open form when it
+	 * creates the visible widget. The reads happen even if the worker
+	 * cancels or never taps the button. Replay draws the same screen. */
+	private *androidAppWidgetInputs(): Generator<
+		{ source: string; path: string },
+		void,
+		XPathValue
+	> {
+		if (!this.rules.androidAppAnswers) return;
+		this.fieldPathsByUuid();
+		const screen = this.activeScreenPath;
+		this.androidAppInputs.clear();
+		if (!screen || !this.androidAppPaths.length) return;
+		const visible = this.effectivelyVisiblePaths();
+		for (const template of this.androidAppPaths) {
+			for (const path of this.materializePaths(template)) {
+				if (!this.containsControl(screen, path) || !visible.has(path)) continue;
+				const launch = this.androidAppDefinitionAt(path);
+				if (!launch?.action.send.length) continue;
+				const { action, signature, ownerUuid } = launch;
+				const lastInput = new Map(
+					action.send.map((input, index) => [input.name, index]),
+				);
+				const args = [];
+				for (const index of lastInput.values()) {
+					const input = action.send[index];
+					const source = this.expressions.lower(input.value, {
+						entity: "field",
+						uuid: ownerUuid,
+						slot: "android_app_input",
+						member: androidAppInputMember(action.send, index),
+					});
+					const value = yield { source, path };
+					args.push({
+						name: input.name,
+						text: xpathToString(value),
+						truth: toBoolean(value),
+					});
+				}
+				this.androidAppInputs.set(path, { signature, args });
+			}
+		}
+	}
+
+	private drawAndroidApps(): void {
+		const widgets = this.androidAppWidgetInputs();
+		let step = widgets.next();
+		while (!step.done) {
+			const { source, path } = step.value;
+			step = widgets.next(evaluate(source, this.createEvalContext(path)));
+		}
+	}
+
+	private async drawAndroidAppsAsync(
+		evaluateAsync: FormEngineAsyncEvaluator,
+	): Promise<void> {
+		const widgets = this.androidAppWidgetInputs();
+		let step = widgets.next();
+		while (!step.done) {
+			const { source, path } = step.value;
+			step = widgets.next(await evaluateAsync(source, path));
+		}
+	}
+
+	openAndroidApp(path: string) {
 		const launch = this.androidAppDefinitionAt(path);
 		if (!launch || !this.effectivelyVisiblePaths().has(path)) return undefined;
-		const action = launch.action;
-		const lastInput = new Map(
-			action.send.map((input, index) => [input.name, index]),
-		);
-		const args = [];
-		for (const index of lastInput.values()) {
-			const input = action.send[index];
-			if (!input) throw new Error("An Android app input was removed.");
-			const source = this.expressions.lower(input.value, {
-				entity: "field",
-				uuid: launch.ownerUuid,
-				slot: "android_app_input",
-				member: androidAppInputMember(action.send, index),
-			});
-			const value = evaluateAsync
-				? await evaluateAsync(source, path)
-				: evaluate(source, this.createEvalContext(path));
-			args.push({
-				name: input.name,
-				text: xpathToString(value),
-				truth: toBoolean(value),
-			});
-		}
+		const prepared = this.androidAppInputs.get(path);
+		if (launch.action.send.length && prepared?.signature !== launch.signature)
+			return undefined;
 		const destinations = launch.destinations.map((destination) => {
 			const target = this.findField(destination.path);
 			const label =
@@ -2365,7 +2448,7 @@ export class FormEngine {
 		return {
 			...launch,
 			destinations,
-			parameters: androidAppRequest(args, launch.current),
+			parameters: androidAppRequest(prepared?.args ?? [], launch.current),
 		};
 	}
 
@@ -2555,7 +2638,7 @@ export class FormEngine {
 	 */
 	private rederiveInsertRefusals(): void {
 		for (const repeatPath of this.refusedUserRepeats()) {
-			const checkpoint = this.entryCheckpoint();
+			const checkpoint = this.entryCheckpoint("same-entry");
 			let refusal: SetvalueRefusalDetails | undefined;
 			try {
 				this.insertRepeatRow(repeatPath);
@@ -2582,7 +2665,7 @@ export class FormEngine {
 		const repeatPaths = this.refusedUserRepeats();
 		if (repeatPaths.length > 0) beforeProbe?.();
 		for (const repeatPath of repeatPaths) {
-			const checkpoint = this.entryCheckpoint();
+			const checkpoint = this.entryCheckpoint("same-entry");
 			let refusal: SetvalueRefusalDetails | undefined;
 			try {
 				await this.insertRepeatRowAsync(repeatPath, evaluateAsync);
@@ -3438,6 +3521,7 @@ export class FormEngine {
 			this.enterAllSections();
 			this.activeScreenPath = path;
 			this.drawAndroidCalendarPickers(path);
+			this.drawAndroidApps();
 			return;
 		}
 		const section = this.sectionAtScreenPath(path);
@@ -3447,6 +3531,7 @@ export class FormEngine {
 		}
 		this.activeScreenPath = path;
 		this.drawAndroidCalendarPickers(path);
+		this.drawAndroidApps();
 	}
 
 	async enterScreenAsync(
@@ -3457,6 +3542,7 @@ export class FormEngine {
 			await this.enterAllSectionsAsync(evaluateAsync);
 			this.activeScreenPath = path;
 			this.drawAndroidCalendarPickers(path);
+			await this.drawAndroidAppsAsync(evaluateAsync);
 			return;
 		}
 		const section = this.sectionAtScreenPath(path);
@@ -3466,6 +3552,7 @@ export class FormEngine {
 		}
 		this.activeScreenPath = path;
 		this.drawAndroidCalendarPickers(path);
+		await this.drawAndroidAppsAsync(evaluateAsync);
 	}
 
 	private sectionAtScreenPath(path: string): Uuid | undefined {
@@ -4739,14 +4826,24 @@ export class FormEngine {
 		work: ExpressionEvaluationPaths,
 		updates: EngineStoreState,
 	): void {
+		// Core evaluates constraints on demand, after every triggerable has
+		// run. In particular, a constraint may read a missing case property.
+		const constraints: string[] = [];
 		for (const path of work.values) {
-			this.evaluateAndCollect(path, updates);
+			this.evaluateAndCollect(path, updates, constraints);
 		}
 		for (const path of work.presentation ?? []) {
-			this.evaluateAndCollect(path, updates, "presentation");
+			this.evaluateAndCollect(path, updates, constraints, "presentation");
 		}
 		for (const path of work.required) {
-			this.evaluateAndCollect(path, updates, "required");
+			this.evaluateAndCollect(path, updates, constraints, "required");
+		}
+		for (const path of constraints) {
+			this.evaluateValidationAndCollect(
+				path,
+				updates[path] ?? this.store.getState()[path],
+				updates,
+			);
 		}
 	}
 
@@ -5612,6 +5709,7 @@ export class FormEngine {
 		path: string,
 		updates: EngineStoreState,
 		evaluateAsync: FormEngineAsyncEvaluator,
+		constraints: string[],
 		phase: EvaluationPhase = "values",
 	): Promise<void> {
 		const row = this.queryConditionRow(path);
@@ -5659,7 +5757,6 @@ export class FormEngine {
 		let resolvedOptionLabels = current.resolvedOptionLabels;
 		let choices = current.choices;
 		let rowConditions = current.rowConditions;
-		let hasValidation = false;
 
 		for (const { type, expr } of expressions) {
 			switch (type) {
@@ -5711,7 +5808,7 @@ export class FormEngine {
 					break;
 				}
 				case "validation":
-					hasValidation = true;
+					constraints.push(path);
 					break;
 				case "output": {
 					const field = this.findField(path);
@@ -5899,14 +5996,6 @@ export class FormEngine {
 				rowConditions,
 			};
 		}
-		if (hasValidation) {
-			await this.evaluateValidationAndCollectAsync(
-				path,
-				updates[path] ?? current,
-				updates,
-				evaluateAsync,
-			);
-		}
 	}
 
 	private async evaluateWorkAsync(
@@ -5939,14 +6028,21 @@ export class FormEngine {
 				resultMode as "nodeset-values-or-scalar",
 				updates,
 			)) as FormEngineAsyncEvaluator;
+		const constraints: string[] = [];
 		for (const path of paths) {
-			await this.evaluateAndCollectAsync(path, updates, evaluateWithUpdates);
+			await this.evaluateAndCollectAsync(
+				path,
+				updates,
+				evaluateWithUpdates,
+				constraints,
+			);
 		}
 		for (const path of presentationPaths) {
 			await this.evaluateAndCollectAsync(
 				path,
 				updates,
 				evaluateWithUpdates,
+				constraints,
 				"presentation",
 			);
 		}
@@ -5955,7 +6051,16 @@ export class FormEngine {
 				path,
 				updates,
 				evaluateWithUpdates,
+				constraints,
 				"required",
+			);
+		}
+		for (const path of constraints) {
+			await this.evaluateValidationAndCollectAsync(
+				path,
+				updates[path] ?? this.store.getState()[path],
+				updates,
+				evaluateWithUpdates,
 			);
 		}
 		if (Object.keys(updates).length > 0) this.store.setState(updates);
@@ -5968,6 +6073,7 @@ export class FormEngine {
 	private evaluateAndCollect(
 		path: string,
 		updates: EngineStoreState,
+		constraints: string[],
 		phase: EvaluationPhase = "values",
 	): void {
 		if (this.asyncRuntime) return;
@@ -6019,7 +6125,6 @@ export class FormEngine {
 		let resolvedOptionLabels = current.resolvedOptionLabels;
 		let choices = current.choices;
 		let rowConditions = current.rowConditions;
-		let hasValidation = false;
 
 		for (const { type, expr } of expressions) {
 			switch (type) {
@@ -6069,7 +6174,7 @@ export class FormEngine {
 					break;
 				}
 				case "validation": {
-					hasValidation = true;
+					constraints.push(path);
 					break;
 				}
 				case "output": {
@@ -6255,14 +6360,6 @@ export class FormEngine {
 				choices,
 				rowConditions,
 			};
-		}
-
-		if (hasValidation) {
-			this.evaluateValidationAndCollect(
-				path,
-				updates[path] ?? current,
-				updates,
-			);
 		}
 	}
 
@@ -7751,6 +7848,7 @@ export class FormEngine {
 		else if (resolved.uuid !== sectionUuid) this.enterSection(resolved.uuid);
 		else this.activeScreenPath = resolved.path;
 		this.drawAndroidCalendarPickers(resolved?.path);
+		this.drawAndroidApps();
 	}
 
 	async enterSectionAsync(
@@ -7776,6 +7874,7 @@ export class FormEngine {
 			await this.enterSectionAsync(resolved.uuid, evaluateAsync);
 		else this.activeScreenPath = resolved.path;
 		this.drawAndroidCalendarPickers(resolved?.path);
+		await this.drawAndroidAppsAsync(evaluateAsync);
 	}
 
 	/** Nova context recovery re-evaluates untouched defaults with retained row
@@ -8406,10 +8505,13 @@ export class FormEngine {
 		if (this.fieldPathsCacheTree !== this.tree) {
 			const paths = new Map<Uuid, string>();
 			this.calendarPathTemplates = [];
+			this.androidAppPaths = [];
 			const walk = (nodes: FieldTreeNode[], prefix: string): void => {
 				for (const node of nodes) {
 					const nodePath = `${prefix}/${node.field.id}`;
 					paths.set(node.field.uuid, nodePath);
+					if ("androidApp" in node.field && node.field.androidApp)
+						this.androidAppPaths.push(nodePath);
 					// An Android app replaces the normal picker and its suggested value.
 					if (
 						(node.field.kind === "date" || node.field.kind === "datetime") &&

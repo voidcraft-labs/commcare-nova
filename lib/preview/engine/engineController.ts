@@ -1432,9 +1432,13 @@ export class EngineController {
 				throw new Error("The XPath evaluation revision was retired.");
 			}
 			if (!result.ok) throw workerFailureError(result);
-			engine.recordCaseBlanks(result.newCaseBlanks);
-			if (recordWorkerReadings)
+			// Blur checks, saved-form descriptions and editor refreshes run in
+			// their own worker world. Only actions replayed by the device can
+			// change which blank properties a later calculation sees.
+			if (recordWorkerReadings) {
+				engine.recordCaseBlanks(result.newCaseBlanks);
 				engine.recordWorkerReading(path, source, result.observations);
+			}
 			if (result.choices !== undefined) return result.choices;
 			if (
 				resultMode === "nodeset-values-or-scalar" &&
@@ -3069,16 +3073,7 @@ export class EngineController {
 			entryKey !== this.currentEntryKey
 		)
 			return undefined;
-		const evaluator =
-			this.xpathRuntime &&
-			this.evaluatorFor(
-				engine,
-				entryKey,
-				this.runtimeRevision,
-				this.lifecycleGeneration,
-				signal,
-			);
-		return engine.openAndroidApp(path, evaluator);
+		return engine.openAndroidApp(path);
 	}
 
 	androidAppResult(

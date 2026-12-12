@@ -490,10 +490,13 @@ Web Apps starts with a fresh case tree on each Formplayer request, including
 submission. Android retains the tree while the form stays open. Worker
 protocol 14 returns newly read blanks by restore position and property name.
 The engine supplies them again when a worker revision or a repeat rebuilds
-the world. Signed replay and the non-writing evaluator use the same request
+the world. An Android App Test also carries them across turns of that same
+entry in its server-owned checkpoint. Signed replay and the non-writing evaluator use the same request
 boundaries. Each case reaches all its predicates before the next case starts.
 Equality and arithmetic read the left scalar before evaluating the right
 side. Ordered comparisons evaluate both sides before reading their scalars.
+This includes the guards in `if` and `cond`. When either function returns a
+case path, the predicates wait until the comparison reads that path.
 Device reads trim element text using Core’s Java boundary-space rule. A numeric Decimal value reads as the text the untyped case update
 saved. Core saves a whole seven as `7` and a fraction as its Java decimal text.
 A retained string such as `007.0` reads verbatim. Index `@case_type` comes from the
@@ -3084,7 +3087,11 @@ An incomplete save keeps the engine checkpoint, entry key, signed opening and au
 
 ### Android app answers
 
-The form engine computes the request in the concrete invoking row. The
+Android's `WidgetFactory` calls `IntentCallout.generate` when it builds the
+question. The form engine evaluates the sent values in the invoking row
+when that question is drawn. Case reads therefore occur even if the worker
+never presses the button or cancels the dialog. Launch adds the question's
+current answer to the prepared inputs. The
 Preview dialog offers local result entry. `androidAppWrites` implements the
 ordered native protocols and tracks the native return flag separately from
 the writes. The controller checks entry and row identity when a return

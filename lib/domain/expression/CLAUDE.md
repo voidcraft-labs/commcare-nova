@@ -155,6 +155,7 @@ comparison. A custom property's qualifier never invents the query's row type.
 A form's `case-index` term retains the case type that owns the link. Its
 `caseIdOf` is the unique declared destination of that index on the device
 case row. A missing or ambiguous link supplies no type to another query.
+The same rule applies when a repeat's row ID comes from an index projection.
 In a record rule `sleep(ms, value)` types as `value`, which Core returns as it
 evaluated (`XPathSleepFunc.evalBody`); the list filter and the calculated sort
 of a menu without Search hold it (`vocabulary/caseRowDraws.ts`), and the case

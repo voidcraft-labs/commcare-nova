@@ -492,7 +492,10 @@ read their own rows. Only properties still read by a held expression survive the
 For a query keyed on `index/<name>`, the scanner and checker use `caseIndexTarget`
 to follow the named link from the source row. Only one declared destination can
 supply the type of the outer row.
-For a query-bound repeat, the scan resolves its row ID by repeat UUID. A nested
+For a query-bound repeat, the scan resolves its row ID by repeat UUID. A query
+ending in `/@case_id` carries the source case's ID, while one ending in
+`/index/<name>` carries the linked case's ID. In both, filters on the query
+read the source case. A nested
 `/@case_id` projection follows the inner query's guaranteed equalities before any
 property in its filters needs a declaration. The scan and full binding each process
 enclosing repeats first, one pass per nesting level, then bind the other row sources

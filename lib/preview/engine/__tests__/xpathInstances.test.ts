@@ -153,6 +153,22 @@ it.each([false, true])(
 				[first],
 			),
 		).toBe(true);
+		const score = `${patients}[${test}]/score`;
+		expect(
+			await read(`if(true(), ${score}, 0) > count(${patients}/flag)`, [first]),
+		).toBe(true);
+		expect(
+			await read(
+				`cond(false(), 0, true(), if(false(), 0, ${score}), 0) > if(true(), count(${patients}/flag), 0)`,
+				[first],
+			),
+		).toBe(true);
+		expect(
+			await read(
+				`if(count(${patients}[flag = 'yes']) = 0, ${score}, 0) > count(${patients}/flag)`,
+				[first],
+			),
+		).toBe(false);
 		expect(
 			await read(`count(${patients}[${test}][count(${patients}/flag) = 2])`, [
 				first,

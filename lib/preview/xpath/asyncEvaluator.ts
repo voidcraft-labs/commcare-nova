@@ -3,7 +3,7 @@ import { toBoolean, toNumber, xpathToString } from "./coerce";
 import { type DayNumberEpoch, evaluateInDeviceZone } from "./coreDays";
 import {
 	applyContextualPathStep,
-	deferCasePath,
+	binaryOperands,
 	directExpressionChildren,
 	evaluateSyntaxNode,
 	filterCandidates,
@@ -23,7 +23,6 @@ import {
 	applyXPathBinaryOperation,
 	isXPathBinaryOperation,
 	missingXPathBinaryOperand,
-	prepareXPathLeftOperand,
 } from "./operatorSemantics";
 import {
 	isXPathCoreNull,
@@ -165,15 +164,13 @@ async function evaluateAsyncNode(
 	if (isXPathBinaryOperation(type)) {
 		const [left, right] = getBinaryOperands(node);
 		if (!left || !right) return missingXPathBinaryOperand(type);
-		const first = deferCasePath(type, left, right, source, context)
-			? await evaluateAsyncNode(right, source, context, tools)
-			: undefined;
-		const leftValue = prepareXPathLeftOperand(
-			type,
-			await evaluateAsyncNode(left, source, context, tools),
-		);
-		const rightValue =
-			first ?? (await evaluateAsyncNode(right, source, context, tools));
+		const walk = binaryOperands(type, left, right, source, context);
+		let step = walk.next();
+		while (!step.done)
+			step = walk.next(
+				await evaluateAsyncNode(step.value, source, context, tools),
+			);
+		const [leftValue, rightValue] = step.value;
 		return evaluateInDeviceZone(tools.deviceTimeZone, () =>
 			applyXPathBinaryOperation(
 				type,

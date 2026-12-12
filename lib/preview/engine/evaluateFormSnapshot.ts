@@ -885,7 +885,7 @@ async function runFormSnapshot(
 						entry: {
 							entryKey,
 							language: engineInput.language,
-							checkpoint: engine.entryCheckpoint(),
+							checkpoint: engine.entryCheckpoint("same-entry"),
 						},
 					}
 				: {}),
