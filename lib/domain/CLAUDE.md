@@ -884,6 +884,12 @@ Search. The Details branch cannot participate in result cells, filters, or
 sorting. The result receipt preserves the submitted value, including empty
 text when the request had none, for the selected result and Search that supplied it.
 
+Results calculations can read the returned records on both platforms.
+Web Apps can also supply the submitted answers when the app runs on both
+platforms. Android leaves those answers unloaded. A calculation that
+always reads an answer requires Web Apps alone. If it reads an answer
+only on some rows, Android stops when a row reaches that branch.
+
 A project-supplied search has a catalog UUID and display name in app settings.
 Each participating menu holds the UUID and ordered named values. The values
 are expressions, and a visible search field can send its answer, or supply an

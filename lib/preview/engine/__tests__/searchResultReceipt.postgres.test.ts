@@ -1681,6 +1681,7 @@ it("claims a sealed Search selection of more than a thousand records atomically"
 
 const detailVariants = [
 	"submitted answer",
+	"a count of returned records in an app on both platforms",
 	"a calculation using two submitted fields with a value",
 	"a calculation using two submitted fields with an explicit blank",
 	"submitted hidden Text value",
@@ -1701,6 +1702,8 @@ it.each(detailVariants)(
 
 async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const fixed = branch === "fixed text";
+	const returned =
+		branch === "a count of returned records in an app on both platforms";
 	const compound = branch.startsWith(
 		"a calculation using two submitted fields",
 	);
@@ -1803,7 +1806,7 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const columnUuid = testUuid("standalone-detail-column");
 	const districtUuid = testUuid("standalone-detail-district");
 	const district = term(searchInput(districtUuid));
-	const resultCalculation = concat(
+	const submittedCalculation = concat(
 		term(prop("patient", "case_name")),
 		term(literal(" / ")),
 		{ kind: "call", fn: "string", args: [term(searchInput(inputUuid))] },
@@ -1814,29 +1817,37 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 			term(literal("any district")),
 		),
 	);
-	const shown = (isAnswered: boolean) =>
-		compound
-			? isAnswered
-				? explicitBlank
-					? "Asha / Asha / "
-					: "Asha / Asha / north"
-				: "Asha /  / any district"
-			: fixed || !isAnswered
-				? "entered=[]"
-				: `entered=[${submitted}]`;
+	// Search returns two matches but only offers one on this page. This
+	// calculation reads neither the submitted name nor the local row.
+	const calculation = returned
+		? concat(
+				count({ kind: "cases", source: "search-results", where: [] }),
+				term(literal(" matches")),
+			)
+		: compound
+			? submittedCalculation
+			: undefined;
+	const shown = (isAnswered: boolean) => {
+		if (returned) return "2 matches";
+		if (compound) {
+			if (!isAnswered) return "Asha /  / any district";
+			return explicitBlank ? "Asha / Asha / " : "Asha / Asha / north";
+		}
+		return fixed || !isAnswered ? "entered=[]" : `entered=[${submitted}]`;
+	};
 	const column = {
 		...calculatedColumn(
 			columnUuid,
-			"Entered name",
+			returned ? "Matches" : "Entered name",
 			term(literal(onList ? "" : "local row")),
 			onList
 				? { visibleInDetail: false }
-				: compound
+				: calculation
 					? {}
 					: { notOnList: true, visibleInList: false },
 		),
-		...(compound
-			? { searchResultCalculation: { expression: resultCalculation } }
+		...(calculation
+			? { searchResultCalculation: { expression: calculation } }
 			: {
 					searchResultDetail: fixed
 						? { text: "entered=[]" }
@@ -1848,6 +1859,9 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	const ordinaryList = caseListConfig([{ field: "case_name", header: "Name" }]);
 	const fixture = buildDoc({
 		appId,
+		appSettings: returned
+			? NEW_APP_SETTINGS
+			: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
 		caseTypes: [
 			{
 				name: "patient",
@@ -1896,7 +1910,6 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 	});
 	const doc = {
 		...fixture,
-		appSettings: { ...fixture.appSettings, runsOnlyOn: "web-apps" as const },
 		localization: {
 			sourceLanguage: "eng" as const,
 			defaultLanguage: "eng" as const,
@@ -1994,7 +2007,7 @@ async function testStandaloneDetails(branch: (typeof detailVariants)[number]) {
 		if (results.kind !== "rows" || !results.resultReceipt || !results.rows[0])
 			throw new Error("The Results page did not offer a signed case.");
 		expect(results.rows[0].calculated[columnUuid]).toBe(
-			compound ? shown(Object.keys(inputValues).length > 0) : "local row",
+			calculation ? shown(Object.keys(inputValues).length > 0) : "local row",
 		);
 		return {
 			chosen: results.rows[0].case_id,

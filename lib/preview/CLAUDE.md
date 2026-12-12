@@ -1663,6 +1663,11 @@ the column's chosen comparator. Results and Details resolve the expression
 and slot that supplied each cell (`columnDisplay.ts::calculatedColumnContext`).
 Only a completed Search uses the Results calculation. A record read on its
 own can use the same results data with its ordinary calculation.
+In an app that also runs on Android, Web Apps still evaluates Results
+columns in the case query and keeps the chosen row's calculated values
+for Details. A calculation over returned records can have an empty map of
+submitted answers. Android evaluates against the returned records and stops
+if the calculation reaches an unloaded answer.
 A multi select's raw value is its tokens joined
 by one space. The rule is
 Core's entity filter, ported in `lib/preview/listFilterMatch.ts`

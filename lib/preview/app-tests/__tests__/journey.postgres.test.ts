@@ -50,6 +50,8 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	concat,
+	count,
 	dateCoerce,
 	eq,
 	formField,
@@ -2482,11 +2484,23 @@ it("searches every open record of the type when only the device list has a condi
 	]);
 });
 
-it.each(["text", "compound"] as const)(
-	"shows the submitted optional Search answer in App Test (%s)",
+it.each(["text", "compound", "returned records"] as const)(
+	"shows the completed Search values in a Web Apps test (%s)",
 	async (mode) => {
 		const inputUuid = testUuid("app-test-result-detail-input");
 		const columnUuid = testUuid("app-test-result-detail-column");
+		const returned = mode === "returned records";
+		const calculation = returned
+			? concat(
+					term(literal("Found ")),
+					count({ kind: "cases", source: "search-results", where: [] }),
+				)
+			: concat(
+					term(prop("person", "case_name")),
+					term(literal(" Entered [")),
+					{ kind: "call", fn: "string", args: [term(input(inputUuid))] },
+					term(literal("]")),
+				);
 		const textId = testUuid("app-test-result-text-day");
 		const dayId = testUuid("app-test-result-calendar-day");
 		// The same ISO day is a label in one result and a calendar day in
@@ -2498,7 +2512,7 @@ it.each(["text", "compound"] as const)(
 			term(literal("pending")),
 		);
 		const temporal =
-			mode === "compound"
+			mode !== "text"
 				? [
 						{
 							...calculatedColumn(textId, "Status", today()),
@@ -2519,8 +2533,10 @@ it.each(["text", "compound"] as const)(
 			}),
 		]);
 		const list = caseListConfig([{ field: "case_name", header: "Name" }]);
-		const doc = buildDoc({
-			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+		const fixture = buildDoc({
+			appSettings: returned
+				? NEW_APP_SETTINGS
+				: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
 			caseTypes: [{ name: "person", properties: [] }],
 			modules: [
 				{
@@ -2532,7 +2548,7 @@ it.each(["text", "compound"] as const)(
 							{
 								...calculatedColumn(
 									columnUuid,
-									"Submitted name",
+									returned ? "Matches" : "Submitted name",
 									term(literal("Local")),
 									{
 										...(mode === "text" && {
@@ -2549,23 +2565,7 @@ it.each(["text", "compound"] as const)(
 												suffix: "]",
 											},
 										}
-									: {
-											searchResultCalculation: {
-												expression: {
-													kind: "concat" as const,
-													parts: [
-														term(prop("person", "case_name")),
-														term(literal(" Entered [")),
-														{
-															kind: "call" as const,
-															fn: "string",
-															args: [term(input(inputUuid))],
-														},
-														term(literal("]")),
-													],
-												},
-											},
-										}),
+									: { searchResultCalculation: { expression: calculation } }),
 							},
 							...temporal,
 						],
@@ -2599,18 +2599,29 @@ it.each(["text", "compound"] as const)(
 				},
 			],
 		});
+		const verdict = mutationCommitVerdict(
+			fixture,
+			[],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		const doc = verdict.nextDoc;
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 		await h.seedAppWithBlueprint(doc, {
 			id: scope.appId,
 			owner: scope.actorUserId,
 			projectId: scope.projectId,
 		});
-		for (const answer of ["Maya", undefined]) {
+		for (const answer of returned ? [undefined] : ["Maya", undefined]) {
+			const expected = returned
+				? "Found 1"
+				: `${mode === "compound" ? "Maya " : ""}Entered [${answer ?? ""}]`;
 			let current = await startAppTest(scope, {
 				requestId: answer ?? "without-answer",
 				expectedBlueprintSeq: 0,
 				input: {
-					purpose: "Show the submitted prompt from the settled result",
+					platform: "web-apps",
+					purpose: "Show the calculation from the completed Search",
 					scenario: {
 						records: [
 							{
@@ -2642,16 +2653,16 @@ it.each(["text", "compound"] as const)(
 				}),
 			).toMatchObject({
 				screen: "results",
-				...(mode === "compound" && {
+				...(mode !== "text" && {
 					renderedResults: { rows: [{ recordId: "maya-person", cells }] },
 				}),
 				results: {
 					kind: "rows",
-					...(mode === "compound" && {
+					...(mode !== "text" && {
 						rows: [
 							{
 								case_id: "maya-person",
-								calculated: { [columnUuid]: `Maya Entered [${answer ?? ""}]` },
+								calculated: { [columnUuid]: expected },
 							},
 						],
 					}),
@@ -2661,12 +2672,8 @@ it.each(["text", "compound"] as const)(
 				await act({ kind: "select", caseIds: ["maya-person"] }),
 			).toMatchObject({
 				screen: "details",
-				...(mode === "compound" && { fields: cells }),
-				record: {
-					calculated: {
-						[columnUuid]: `${mode === "compound" ? "Maya " : ""}Entered [${answer ?? ""}]`,
-					},
-				},
+				...(mode !== "text" && { fields: cells }),
+				record: { calculated: { [columnUuid]: expected } },
 			});
 		}
 	},

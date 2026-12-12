@@ -1477,6 +1477,10 @@ For a plain calculated column in a standalone Web Apps Search, choose **Add calc
 A Search calculation can also count the cases Search returned or read a
 property from the matching result. It uses the values returned by that
 Search, even if a case changes before the worker opens Details.
+When an app runs on both platforms, Web Apps can use those results in
+the list and Details too. Before the worker runs Search, the ordinary
+calculation applies. Submitting a blank Search still switches to the
+Search calculation.
 
 When the column is reached through Search on every route, choose **Use only after Search** to keep one calculation. **Add calculation outside Search** makes a value available for an ordinary case opening too.
 

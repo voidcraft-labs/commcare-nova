@@ -12,7 +12,7 @@ import {
 	projectSearchOf,
 	searchInputRequestKey,
 } from "./modules";
-import type { Platform } from "./platforms";
+import { declaredPlatforms, type Platform } from "./platforms";
 import type { SearchResultDetailText } from "./searchResultDetailShape";
 import type { Uuid } from "./uuid";
 
@@ -338,14 +338,14 @@ type ResolvedResultCalculation = {
 	readonly onDetail: boolean;
 };
 
-/** Columns and the submitted values each is allowed to read on Results. */
+/** Both platforms can read the returned records. Only Web Apps supplies
+ * submitted answers, even when the app also runs on Android. */
 export function searchResultDetailColumns(
 	doc: Pick<BlueprintDoc, "appSettings">,
 	module: Module,
 	platform: Platform = "web-apps",
 ) {
-	if (platform === "web-apps" && doc.appSettings.runsOnlyOn !== "web-apps")
-		return [];
+	if (!declaredPlatforms(doc).includes(platform)) return [];
 	return (module.caseListConfig?.columns ?? []).flatMap<
 		(ResolvedResultText | ResolvedResultCalculation) & {
 			columnUuid: Column["uuid"];
