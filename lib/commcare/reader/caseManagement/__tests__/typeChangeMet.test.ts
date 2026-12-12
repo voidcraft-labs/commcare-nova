@@ -46,17 +46,21 @@ import type {
 	CasePropertyDataType,
 	Uuid,
 } from "@/lib/domain";
+import { caseWriteMarkFlips } from "@/lib/domain/caseWriteMark";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	arith,
 	concat,
 	type Expression,
 	eq,
+	formatDate,
 	formField,
 	ifExpr,
 	literal,
 	term,
+	today,
 } from "@/lib/domain/expression";
+import { proseText } from "@/lib/domain/prose";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { heldAppOf } from "../../held";
@@ -966,6 +970,125 @@ describe("a change of a case that may hold several types, beyond the met types",
 			).toContain("CASE_OPERATION_EXPRESSION_TYPE");
 		},
 	);
+
+	// Only the first create can keep text beside a number. The next one
+	// saves the very same Hidden Value to a separate property.
+	function separateWrite(
+		calculate: Expression,
+		type: CasePropertyDataType | "date_opened",
+	) {
+		const property = type === "date_opened" ? type : "result";
+		const plain = {
+			...fresh,
+			writes: [{ property, value: term(formField(DESCRIPTION)) }],
+		};
+		const doc = app(
+			[own, createFromDescription("visit"), plain],
+			{ data_type: "int" },
+			{ data_type: "text" },
+			calculate,
+		);
+		if (type === "date_opened") return doc;
+		return produce(doc, (draft) => {
+			const visit = draft.caseTypes?.find(({ name }) => name === "visit");
+			if (!visit) throw new Error("Expected the visit case type.");
+			visit.properties.push({
+				name: property,
+				label: proseText("Result"),
+				data_type: type,
+			});
+		});
+	}
+
+	const mixed = ifExpr(
+		eq(answer, literal("x")),
+		term(literal(7)),
+		term(literal("blue")),
+	);
+	const calculatedText = concat(term(literal("x")), answer);
+	it.each([
+		"int",
+		"decimal",
+		"date",
+		"datetime",
+		"time",
+		"geopoint",
+		"multi_select",
+	] as const)("checks every result of a separate %s write", (type) => {
+		for (const calculate of [calculatedText, mixed]) {
+			const doc = separateWrite(calculate, type);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+				expect.objectContaining({
+					code: "CASE_OPERATION_EXPRESSION_TYPE",
+					details: expect.objectContaining({ operationUuid: fresh.uuid }),
+					message: expect.stringContaining(
+						`'text', which cannot be stored as '${type}'`,
+					),
+				}),
+			);
+		}
+	});
+
+	it("checks the whole answer for a separate single choice", () => {
+		const validate = (calculate: Expression) =>
+			runValidation(
+				separateWrite(calculate, "single_select"),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+		expect(validate(calculatedText)).toEqual([]);
+		expect(validate(term(literal(7)))).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				details: expect.objectContaining({ operationUuid: fresh.uuid }),
+			}),
+		);
+	});
+
+	it("keeps the opening day mark for a mixed Hidden Value", () => {
+		const opening = separateWrite(mixed, "date_opened");
+		expect(caseWriteMarkFlips(opening, FORM, () => true)).toEqual([
+			{
+				operation: fresh.uuid,
+				key: { property: "date_opened" },
+				held: true,
+			},
+		]);
+		expect(runValidation(opening, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				details: expect.objectContaining({ operationUuid: fresh.uuid }),
+			}),
+		);
+		const marked = produce(opening, (draft) => {
+			const write = draft.forms[FORM].caseOperations?.find(
+				(op) => op.uuid === fresh.uuid,
+			)?.writes?.[0];
+			if (!write) throw new Error("Expected an opening day write.");
+			write.reservedName = true;
+		});
+		expect(caseWriteMarkFlips(marked, FORM, () => true)).toEqual([]);
+		expect(runValidation(marked, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	});
+
+	it("accepts ISO days and blanks beside another date writer", () => {
+		const day = ifExpr(
+			eq(answer, literal("x")),
+			formatDate(today(), "%Y-%m-%d"),
+			term(literal("")),
+		);
+		const unmarked = separateWrite(day, "date_opened");
+		expect(caseWriteMarkFlips(unmarked, FORM, () => true)).toEqual([]);
+		expect(runValidation(unmarked, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const dates = produce(separateWrite(day, "date"), (draft) => {
+			draft.forms[FORM].caseOperations?.push({
+				...fresh,
+				uuid: LATER,
+				id: "observed",
+				writes: [{ property: "result", value: today() }],
+			});
+		});
+		expect(runValidation(dates, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	});
 
 	it("still refuses an ordinary text writer beside the declared number", () => {
 		const text: CaseOperation = {

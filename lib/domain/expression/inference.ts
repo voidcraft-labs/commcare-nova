@@ -138,6 +138,19 @@ export interface HiddenWriterOutput {
 	readonly clockLost: boolean;
 }
 
+/** An unresolved calculation cannot replace the answer's inferred type.
+ * A calculation known to give only blanks fits every destination. */
+export function knownHiddenOutputs(
+	writer: { readonly outputs: readonly HiddenWriterOutput[] } | undefined,
+): readonly HiddenWriterOutput[] | undefined {
+	const outputs = writer?.outputs;
+	return outputs?.length &&
+		(outputs.some(({ type }) => type !== undefined) ||
+			outputs.every(({ blank }) => blank))
+		? outputs
+		: undefined;
+}
+
 /** A Hidden Value that writes a case property, as its writer. */
 export interface HiddenOpinion {
 	readonly field: Uuid;
@@ -412,9 +425,13 @@ export function inferenceFingerprint(doc: PersistableDoc): string {
 }
 
 /** HQ's untyped basic update leaf wraps the typed source's instant as a day. */
-function directHiddenDayWriter(
+export function directHiddenDayWriter(
 	doc: PersistableDoc,
-	writer: HiddenOpinion,
+	writer: Pick<
+		HiddenOpinion,
+		"field" | "form" | "caseType" | "property" | "holdsCalendarValues"
+	>,
+	operationUuid?: Uuid,
 ): boolean {
 	const field = doc.fields[writer.field];
 	if (
@@ -441,6 +458,7 @@ function directHiddenDayWriter(
 	return (form.caseOperations ?? []).some(
 		(operation) =>
 			operation.action === "own" &&
+			(operationUuid === undefined || operation.uuid === operationUuid) &&
 			(operation.placement === undefined ||
 				operation.placement.kind === "basic") &&
 			operation.writes?.some(
@@ -566,10 +584,9 @@ function hiddenOnlyDisagreement(
  * stops nothing there: such a property judges the Hidden Value by its whole
  * value instead, as an operation's write is judged.
  */
-const FITTED_PROPERTY_TYPES: ReadonlySet<CasePropertyDataType> = new Set([
-	...CASTING_PROPERTY_TYPES,
-	"multi_select",
-]);
+export const FITTED_PROPERTY_TYPES: ReadonlySet<CasePropertyDataType> = new Set(
+	[...CASTING_PROPERTY_TYPES, "multi_select"],
+);
 
 /** A persisted document carries no `fieldParent`; slot contexts need it. */
 function withFieldParent(doc: PersistableDoc): BlueprintDoc {
@@ -714,6 +731,13 @@ interface HiddenAnalysis {
 	readonly opinion: CasePropertyDataType | undefined;
 	readonly outputsDisagree: boolean;
 }
+
+function holdsCalendarValues(analysis: HiddenAnalysis): boolean {
+	return analysis.outputs.every(
+		({ blank, node }) => blank || scalarHeldOf(node) === "date",
+	);
+}
+
 interface TypingState {
 	readonly hidden: ReadonlyMap<Uuid, CasePropertyDataType | undefined>;
 	readonly properties: ReadonlyMap<string, PropertyAgreement>;
@@ -1207,9 +1231,7 @@ class Inference {
 					}),
 				),
 				holdsCalendarValues:
-					analysis?.outputs.every(
-						({ blank, node }) => blank || scalarHeldOf(node) === "date",
-					) === true,
+					analysis !== undefined && holdsCalendarValues(analysis),
 				opinion: analysis?.opinion,
 				outputsDisagree: analysis?.outputsDisagree ?? false,
 				wholeType: analysis?.expressionType,
@@ -1527,12 +1549,34 @@ class Inference {
 			resolved === "boolean"
 		)
 			return undefined;
-		// The first property can widen an integer answer to decimal for
-		// readers. A later numeric write still receives the original answer.
-		if (destination === "int" && resolved === "decimal") {
+		// A later write receives the original results, including ISO days and
+		// whole numbers the first property widened to decimals for readers.
+		if (destination !== undefined && FITTED_PROPERTY_TYPES.has(destination)) {
 			const field = writerOfValue(this.doc, write.value);
-			if (field && writers.get(field.uuid)?.opinion === "int")
-				return destination;
+			const writer = field && writers.get(field.uuid);
+			if (field && writer?.outputs.length) {
+				if (
+					knownHiddenOutputs(writer)?.every(
+						({ type, isoDateText }) =>
+							type === undefined ||
+							isWriteAssignable(type, destination, isoDateText),
+					)
+				)
+					return destination;
+				if (
+					destination === "date" &&
+					directHiddenDayWriter(
+						this.doc,
+						{
+							...write,
+							field: field.uuid,
+							holdsCalendarValues: holdsCalendarValues(writer),
+						},
+						write.operation,
+					)
+				)
+					return destination;
+			}
 		}
 		// An operation supplies a value to the destination's storage; it does
 		// not redefine the destination's type. A text literal can initialize a

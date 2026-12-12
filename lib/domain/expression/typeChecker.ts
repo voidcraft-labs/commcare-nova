@@ -86,7 +86,11 @@ import {
 	isIsoDateText,
 } from "./datePattern";
 import { formNodeGraph } from "./formNodes";
-import { isBlankLiteral } from "./inference";
+import {
+	FITTED_PROPERTY_TYPES,
+	isBlankLiteral,
+	knownHiddenOutputs,
+} from "./inference";
 import {
 	branchesMixCoercedDays,
 	coercedValueRefusal,
@@ -5761,30 +5765,33 @@ function checkChoiceDefault(
 }
 
 /** A Hidden Value can read as its first destination's wider type, or
- * have no single type. Judge its concrete results against each number
- * it supplies. The block's permission to retain text applies only to this
- * assignment, never to the answer. */
-function assignmentTypes(
+ * have no single type. Each property that requires every result to fit
+ * needs the original results, including which text spells an ISO day. */
+function assignmentValues(
 	output: Expression,
 	ctx: ExpressionContext,
 	type: ScalarType | undefined,
 	destination: CasePropertyDataType,
-): readonly ScalarType[] {
+): readonly {
+	readonly type: ScalarType | undefined;
+	readonly isoDateText: boolean;
+}[] {
 	if (
 		ctx.slot.slot === "case_operation_write_value" &&
-		NUMERIC_DATA_TYPES.has(destination) &&
+		FITTED_PROPERTY_TYPES.has(destination) &&
 		output.kind === "term" &&
 		output.term.kind === "field" &&
 		output.term.role === undefined &&
 		output.term.filters === undefined
 	) {
-		const writer = ctx.facts.hiddenOpinions?.get(output.term.uuid);
-		const results = writer?.outputs.flatMap((result) =>
-			result.type === undefined ? [] : [result.type],
+		const results = knownHiddenOutputs(
+			ctx.facts.hiddenOpinions?.get(output.term.uuid),
 		);
-		if (results?.length) return results;
+		if (results) return results;
 	}
-	return type === undefined || type === ANY_TYPE ? [] : [type];
+	return type === undefined || type === ANY_TYPE
+		? []
+		: [{ type, isoDateText: isIsoDateText(output) }];
 }
 
 function assignmentErrors(
@@ -5808,11 +5815,24 @@ function assignmentErrors(
 			});
 		const data = scalarDataType(node?.data);
 		for (const destination of new Set(destinations)) {
-			for (const type of assignmentTypes(output, ctx, data, destination)) {
+			for (const { type, isoDateText } of assignmentValues(
+				output,
+				ctx,
+				data,
+				destination,
+			)) {
+				if (type === undefined) continue;
 				if (heldAsTextBesideNumber(textBesideNumber, type, destination))
 					continue;
 				if (
-					!assignmentOutputFits(output, type, destination, ctx, identifierText)
+					!assignmentOutputFits(
+						output,
+						type,
+						destination,
+						ctx,
+						identifierText,
+						isoDateText,
+					)
 				)
 					errors.push({
 						path,
@@ -5844,6 +5864,7 @@ function assignmentOutputFits(
 	destination: CasePropertyDataType,
 	ctx: ExpressionContext,
 	identifierText: boolean,
+	isoDateText = isIsoDateText(output),
 ): boolean {
 	if (identifierText) return isValueStorageAssignable(type, destination);
 	// A question's answer saved as it is (`ruleSets.ts::isAnswerWriteAssignable`):
@@ -5863,7 +5884,7 @@ function assignmentOutputFits(
 		(ctx.slot.slot === "case_operation_write_value" &&
 			(destination === "int" || destination === "decimal") &&
 			copiedNumericOutput(output, ctx, destination)) ||
-		isWriteAssignable(type, destination, isIsoDateText(output)) ||
+		isWriteAssignable(type, destination, isoDateText) ||
 		(answerType === type && isAnswerWriteAssignable(type, destination))
 	);
 }
@@ -5895,7 +5916,9 @@ export function assignmentHeldAsTextBesideNumber(
 		held = destinations.some(
 			(destination) =>
 				NUMERIC_DATA_TYPES.has(destination) &&
-				assignmentTypes(output, ctx, data, destination).includes("text") &&
+				assignmentValues(output, ctx, data, destination).some(
+					({ type }) => type === "text",
+				) &&
 				!assignmentOutputFits(
 					output,
 					"text",
