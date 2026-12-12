@@ -40,8 +40,9 @@ def test_android_keeps_selected_and_typed_case_reads(hq, editor_driver, android_
                 for instance, receipt in zip(sent, stored, strict=True):
                     root = etree.fromstring(instance)
                     if etree.QName(root).namespace == xmlns:
-                        case_id = _check_submission(root, xmlns)
+                        case_id = _check_submission(root, xmlns, database)
                         assert receipt["form"]["normal"], receipt
-                        assert _check_submission(etree.fromstring(receipt["form"]["xml"].encode()), xmlns) == case_id
+                        saved = etree.fromstring(receipt["form"]["xml"].encode())
+                        assert _check_submission(saved, xmlns, database) == case_id
                         visited.append(case_id)
                 assert sorted(visited) == sorted(VISITS)
