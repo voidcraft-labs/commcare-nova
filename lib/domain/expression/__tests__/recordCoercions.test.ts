@@ -47,6 +47,7 @@ const TEXT_HIDDEN = testUuid("record-coercions-text-hidden");
 const NUMBER_HIDDEN = testUuid("record-coercions-number-hidden");
 const NOTE = testUuid("record-coercions-note");
 const CHOICE = testUuid("record-coercions-choice");
+const MAYBE_CODES = testUuid("record-coercions-maybe-codes");
 
 const SITE = {
 	name: "site",
@@ -311,6 +312,12 @@ function selectionDoc(...extraFields: FieldSpec[]) {
 		}),
 		f({ kind: "hidden", id: "copy", calculate: "#form/choice" }),
 		f({ kind: "hidden", id: "mixed", calculate: mixed }),
+		f({
+			kind: "hidden",
+			id: "maybe_codes",
+			uuid: MAYBE_CODES,
+			calculate: "if(#form/note = 'x', #form/codes, number(#form/note))",
+		}),
 		...extraFields,
 	]);
 }
@@ -339,6 +346,22 @@ it("keeps a yes or no Hidden Value out of both sides of a Save to Case selection
 		expect(check(source), source).toMatchObject([
 			{ code: "incompatible-values" },
 		]);
+});
+
+it("checks a numeric branch of a Hidden Value used as the selected codes", () => {
+	const check = selectionCondition(
+		selectionDoc(
+			f({
+				kind: "hidden",
+				id: "text_codes",
+				calculate: "if(#form/note = 'x', #form/codes, '1')",
+			}),
+		),
+	);
+	expect(check("selected-any(#form/text_codes, '1')")).toEqual([]);
+	expect(check("selected-any(#form/maybe_codes, '1')")).toMatchObject([
+		{ code: "incompatible-values" },
+	]);
 });
 
 it("checks what a generated Save to Case property holds even when copied", () => {
@@ -371,6 +394,7 @@ it("checks what a generated Save to Case property holds even when copied", () =>
 	};
 	const text = withTotal(read(NOTE));
 	const number = withTotal({ kind: "call", fn: "number", args: [read(NOTE)] });
+	const mixedCodes = withTotal(read(MAYBE_CODES));
 	const withFallback = (fallback: string) =>
 		`selected-any(#form/codes, if(#form/note = 'yes', #form/choice, ${fallback}))`;
 	for (const source of [
@@ -380,10 +404,37 @@ it("checks what a generated Save to Case property holds even when copied", () =>
 		withFallback("#form/copied_total"),
 	]) {
 		expect(text(source), source).toEqual([]);
-		expect(number(source), source).toMatchObject([
-			{ code: "incompatible-values" },
-		]);
+		for (const check of [number, mixedCodes])
+			expect(check(source), source).toMatchObject([
+				{ code: "incompatible-values" },
+			]);
 	}
+});
+
+it("reads a guarded generated Save to Case external ID as text and a raw number as numeric", () => {
+	const check = (nativeScalar?: "raw" | "trimmed") => {
+		const doc = selectionDoc();
+		doc.forms[FORM].caseOperations?.splice(-1, 0, {
+			uuid: testUuid("save-id"),
+			id: "save_id",
+			action: "update",
+			caseType: "site",
+			target: { kind: "session" },
+			writes: [
+				{
+					property: "external_id",
+					value: { kind: "call", fn: "number", args: [read(NOTE)] },
+					...(nativeScalar && { nativeScalar }),
+				},
+			],
+		});
+		return selectionCondition(doc)(
+			"selected-any(#form/codes, if(#form/note = 'yes', #form/choice, case-change-property('save_id', 'external_id', 'absolute')))",
+		);
+	};
+	expect(check()).toEqual([]);
+	expect(check("trimmed")).toEqual([]);
+	expect(check("raw")).toMatchObject([{ code: "incompatible-values" }]);
 });
 
 it("compares a whole multi-select answer by its quoted codes even through branches", () => {

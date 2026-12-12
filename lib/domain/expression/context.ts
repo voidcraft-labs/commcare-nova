@@ -16,6 +16,7 @@ import {
 	reachableCaseTypes,
 	toReachableIndex,
 } from "../caseTypes";
+import { caseWriteValueField } from "../caseWriteViews";
 import { detailConditionFixtures, detailTabForColumn } from "../detailTabs";
 import {
 	detailEntrySupplies,
@@ -35,6 +36,7 @@ import {
 	operationCaseType,
 	orderedCaseOperations,
 	sameCaseWriteKey,
+	writesFixedTextColumn,
 } from "../forms";
 import { menuWithInheritedCaseSettings } from "../listedForms";
 import type { TranslationUnitId } from "../localization";
@@ -103,12 +105,16 @@ import { expressionRowScope } from "./typeChecker";
 import {
 	datumRefKey,
 	type Expression,
+	type FieldExpressionSlotRef,
+	type FormExpressionSlotRef,
 	type FormFieldRef,
 	type FormNodeRef,
 	formReadNode,
 	isQueriedChoiceSlot,
 	isSearchChoiceSlot,
+	isSubmissionCaseLeaf,
 	type SlotContextRef,
+	type Term,
 } from "./types";
 
 export type LookupTypeIndex = ReadonlyMap<
@@ -319,6 +325,12 @@ export interface ExpressionFacts {
 	readonly moduleSearchInputs: ReadonlyMap<Uuid, readonly SearchInputDecl[]>;
 }
 export interface FormExpressionFacts extends FormStructure {
+	/** The expression that supplies the node's value before it is read by
+	 * another calculation, checked with the producer's own slot rules. */
+	calculatedSource?(
+		term: Term,
+		lookupTables: LookupTypeIndex,
+	): { value: Expression; context: ExpressionContext } | undefined;
 	readonly fields: ReadonlyMap<
 		Uuid,
 		FormStructureField & {
@@ -881,6 +893,58 @@ function buildFormFacts(
 	return {
 		...structure,
 		fields,
+		calculatedSource(term, lookupTables) {
+			let slot: FieldExpressionSlotRef | FormExpressionSlotRef;
+			if (
+				term.kind === "field" &&
+				fields.get(term.uuid)?.hiddenValueSource === "calculate"
+			) {
+				slot = { entity: "field", uuid: term.uuid, slot: "calculate" };
+			} else if (isSubmissionCaseLeaf(term)) {
+				const { operation, facet, via = [] } = term.node;
+				if (facet.role !== "property") return;
+				const source = doc.forms[structure.formUuid]?.caseOperations?.find(
+					(op) => op.uuid === operation,
+				);
+				const write = source?.writes?.find(
+					(row) =>
+						row.property === facet.name &&
+						(row.via?.length ?? 0) === via.length &&
+						via.every((name, index) => row.via?.[index]?.identifier === name),
+				);
+				if (!source || !write) return;
+				// A fixed column's guard returns text. The several-case update
+				// reads a trimmed sibling only for an ordinary answer. Other
+				// expressions there go directly into the update.
+				const shared =
+					source.action === "own" &&
+					CASE_LOADING_FORM_TYPES.has(structure.type) &&
+					module !== undefined &&
+					caseSelectionCardinality(module) === "multiple";
+				if (
+					writesFixedTextColumn(write) &&
+					(shared
+						? caseWriteValueField(write.value)?.link === false
+						: write.nativeScalar !== "raw")
+				)
+					return;
+				if (isFacetWriteThroughIndex(write) && write.nativeScalar !== "raw")
+					return;
+				slot = {
+					entity: "form",
+					uuid: structure.formUuid,
+					slot: "case_operation_write_value",
+					member: { operationUuid: operation, ...caseWriteKeyOf(write) },
+				};
+			} else return;
+			const value = structure.expressionAt(slot);
+			if (!value) return;
+			const context = slotContext(doc, slot, lookupTables, {
+				form: structure,
+				facts,
+			});
+			if (context) return { value, context };
+		},
 		selectionCaseType(selection) {
 			selections ??= new Map(
 				formCaseSelections(doc, structure.formUuid).map((row) => [
