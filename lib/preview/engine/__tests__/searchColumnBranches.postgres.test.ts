@@ -317,9 +317,11 @@ it.each(["android", "web-apps"] as const)(
 );
 
 async function orderedPeople(
-	platform: "android" | "web-apps" | "android-roster",
+	scenario: "android" | "web-apps" | "android-roster" | "android-name-first",
 ) {
-	const web = platform === "web-apps";
+	const web = scenario === "web-apps";
+	const nameFirst = scenario === "android-name-first";
+	const branchName = nameFirst ? "Zulu" : "Ada";
 	const name = prop("person", "case_name");
 	const prompt = testUuid("sort-prompt");
 	const answer = term(input(prompt));
@@ -338,7 +340,7 @@ async function orderedPeople(
 				),
 				term(name),
 			)
-		: platform === "android-roster"
+		: scenario === "android-roster"
 			? ifExpr(
 					eq(name, literal("Ada")),
 					term(literal("Z plain")),
@@ -358,11 +360,21 @@ async function orderedPeople(
 					),
 				)
 			: ifExpr(
-					eq(name, literal("Ada")),
+					eq(name, literal(branchName)),
 					concat(term(literal("ZZZ")), answer),
-					term(name),
+					nameFirst ? term(literal("Ready")) : term(name),
 				);
 	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
+	const statusColumn = {
+		...calculatedColumn(status, "Status", term(name), {
+			visibleInDetail: false,
+		}),
+		searchResultCalculation: { expression },
+	};
+	const columns = nameFirst
+		? [...list.columns, statusColumn]
+		: [statusColumn, ...list.columns];
+	const order = columns.map(({ uuid }) => uuid);
 	const fixture = buildDoc({
 		appId,
 		appSettings: web
@@ -381,17 +393,9 @@ async function orderedPeople(
 				name: "People",
 				caseType: "person",
 				caseListConfig: {
-					columns: [
-						{
-							...calculatedColumn(status, "Status", term(name), {
-								visibleInDetail: false,
-							}),
-							searchResultCalculation: { expression },
-						},
-						...list.columns,
-					],
-					listColumnOrder: [status, ...list.listColumnOrder],
-					detailColumnOrder: [status, ...list.detailColumnOrder],
+					columns,
+					listColumnOrder: order,
+					detailColumnOrder: [...order],
 					searchInputs: [
 						web
 							? simpleSearchInputDef(
@@ -438,7 +442,7 @@ async function orderedPeople(
 	const properties = web ? { district: "" } : {};
 	await sql`INSERT INTO cases (app_id, project_id, case_id, case_type, case_name, status, owner_id, properties)
 		SELECT ${appId}, ${projectId}, 'id-' || i, 'person',
-			CASE i WHEN 1 THEN 'Zoe' WHEN 2 THEN 'Ada' ELSE 'B' || i END,
+			CASE i WHEN 1 THEN 'Zoe' WHEN 2 THEN ${branchName} ELSE 'B' || i END,
 			'open', ${actorUserId}, ${JSON.stringify(properties)}::jsonb
 		FROM generate_series(1, ${web ? 2 : 52}::integer) AS i`.execute(h.db());
 	const saved = await setPreviewSearchSettings(
@@ -513,6 +517,36 @@ it("checks the Android sort on every eligible case before paging and only follow
 		kind: "rows",
 		totalCount: 1,
 		rows: [{ case_name: "Zoe", calculated: { [status]: "Zoe" } }],
+	});
+});
+
+it("checks a non-sort Android Search column on eligible cases beyond the first page", async () => {
+	const request = await orderedPeople("android-name-first");
+	// Name supplies the implicit order. Only Zulu's Search Status reads
+	// the unavailable answer, after the 50 B names and Zoe.
+	expect(
+		await loadCasesAction({ ...request, page: { offset: 50, limit: 50 } }),
+	).toMatchObject({
+		kind: "rows",
+		totalCount: 52,
+		rows: [{ case_name: "Zoe" }, { case_name: "Zulu" }],
+	});
+	expect(
+		await loadCasesAction({
+			...request,
+			search: true,
+			inputValues: { person_name: "Zoe" },
+		}),
+	).toMatchObject({
+		kind: "rows",
+		totalCount: 1,
+		rows: [{ case_name: "Zoe", calculated: { [status]: "Ready" } }],
+	});
+	expect(
+		await loadCasesAction({ ...request, search: true, inputValues: {} }),
+	).toMatchObject({
+		kind: "data-refused",
+		reason: { kind: "search-answers-not-loaded" },
 	});
 });
 
