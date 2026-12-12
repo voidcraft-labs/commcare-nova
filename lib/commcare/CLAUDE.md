@@ -967,8 +967,10 @@ text one branch gives, as a case operation's write is judged. A date and time wh
 may be gone cannot write a date-and-time property. Hidden writer types use
 the same storage inference as visible writers. Where their types can share
 submitted text, each keeps its lexical value. A receiving question casts
-the selected record's starting value when the form opens.  The reader raises the manifest's mixed-writer row wherever the gate
-refuses such a writer (`reader/caseManagement/catalog.ts::settleWriterTypes`). Each disagreeing writer is
+the selected record's starting value when the form opens. The reader settles
+day projections and the inferred property types before checking the bound
+writers (`reader/caseManagement/catalog.ts::settleWriterTypes`). An unresolved
+disagreement stops the read as a defect. Each disagreeing Hidden Value in an edit is
 `HIDDEN_VALUE_WRITER_TYPE_MISMATCH` at the field. A blank `''` fits every
 property, and a starting value that reads the case's own value of the
 property (a preload) types as that property, so it holds no opinion.

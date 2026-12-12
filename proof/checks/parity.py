@@ -161,6 +161,7 @@ SEARCH_DETAIL_PROJECTIONS = {
 }
 PARENT_USER_WRITE = "forms-and-case-writes/update-key-through-a-typed-user-index"
 SAVE_TO_CASE_UPDATE = "questions/savetocase-update-case-id-xpath"
+MIXED_WRITERS = "forms-and-case-writes/any-other-mixed-writer-pair"
 REPEATED_WORKER_UPDATE = "questions/savetocase-inside-a-repeat"
 NESTED_WORKER_UPDATE = "questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat"
 TWO_PARENT_LINKS_PROMPT = "case-search/prompt-key-matching-two-parent-links"
@@ -514,6 +515,7 @@ def decided_uses(found, held=None) -> tuple[list[Decided], dict[str, int]]:
                 decided.extend(_project_languages(use, held))
         else:
             unjudged[use.key] = unjudged.get(use.key, 0) + 1
+    decided.extend(_mixed_opening_dates(found.uses, held))
     return decided, dict(sorted(unjudged.items()))
 
 
@@ -1106,8 +1108,8 @@ CYRILLIC_WRITE = "forms-and-case-writes/basic-update-key-with-a-cyrillic-letter"
 BASIC_WORKER_WRITE = "forms-and-case-writes/usercase-update-with-condition-always-or-if-read-as-always-xform"
 
 
-def _mixed_opening_dates(uses, entry):
-    """Require a claim at both Save to Case blocks when one case type gets a number and free text."""
+def _mixed_opening_dates(uses, held):
+    """Each role must prove both the update itself and its part in the pair across forms."""
     by_type = {}
     for use in uses:
         if use.key != "vellum-markup:model/instance//*@vellum:role":
@@ -1119,7 +1121,9 @@ def _mixed_opening_dates(uses, entry):
     for writes in by_type.values():
         if {kind for kind, _ in writes} == {"int", "string"}:
             for _, use in writes:
-                yield Decided(use, manifest_usage.HELD, (entry,))
+                # Entries in one decision are alternatives. These are two independent claims.
+                for entry in (SAVE_TO_CASE_UPDATE, MIXED_WRITERS):
+                    yield Decided(use, manifest_usage.HELD, (_entries_by_id(held)[entry],))
 
 
 def _forms_variant_uses(found, held, entries):
@@ -1138,8 +1142,6 @@ def _forms_variant_uses(found, held, entries):
     if not wanted:
         return
     by_id = _entries_by_id(held)
-    if SAVE_TO_CASE_UPDATE in wanted:
-        yield from _mixed_opening_dates(found.uses, by_id[SAVE_TO_CASE_UPDATE])
     places = {(use.artifact, use.where, use.key) for use in found.uses}
     for use in found.uses:
         at = use.at
@@ -1644,6 +1646,9 @@ def row_uses(uses, claims, entries, held=None) -> list[Decided]:
     at its place, and the refusal's record stands where the lane decides nothing under the row."""
     held = held or manifest()
     entries = frozenset(entries)
+    if MIXED_WRITERS in entries:
+        # Keep the ordinary update check even if its claim is missing from both forms.
+        entries |= {SAVE_TO_CASE_UPDATE}
     named = {
         (record.artifact, record.where, record.key)
         for record in records_of(claims)
@@ -1735,8 +1740,9 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
         UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CONNECTION_ATTRIBUTE,
         SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE,
     }
-    if decided.use.key == "vellum-markup:model/instance//*@vellum:role":
-        exact.add(SAVE_TO_CASE_UPDATE)
+    if (standing == manifest_usage.HELD and decided.use.key == "vellum-markup:model/instance//*@vellum:role"
+            and len(resting) == 1 and resting <= {SAVE_TO_CASE_UPDATE, MIXED_WRITERS}):
+        return record.standing == "held", record.entry in resting and record.key == decided.use.key
     if standing == manifest_usage.HELD and len(resting) == 1 and resting <= exact:
         return record.standing == "held", record.entry in resting
     if standing == manifest_usage.HELD and decided.at is not None:

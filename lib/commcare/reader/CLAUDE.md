@@ -1136,6 +1136,11 @@ A change that holds one removes its line.
   `case_id` and `status` leave the standard read types in place. Settle the
   opening-day mark before comparing a Save to Case block to its export. A
   provisional mark would bypass the instant formatter for a stored timestamp.
+  When one follow-up writes a whole number and another writes free text to
+  the selected case's opening date, both Save to Case blocks claim the
+  mixed-writer relation alongside their individual updates. A missing day
+  projection or unresolved storage disagreement after binding is a reader
+  defect (`unsettled-case-writers`). It stops the read.
 - **A Basic close or child update that names a hidden clock directly saves its day.**
   `caseManagement/basicActions.ts` records that projection on each write. Only the plain
   follow-up can rely on the implicit day of a calculated Hidden Value. Where HQ also

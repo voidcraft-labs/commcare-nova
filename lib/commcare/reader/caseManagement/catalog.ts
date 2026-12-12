@@ -83,14 +83,17 @@ import {
 	expressionSlotValues,
 } from "@/lib/domain/referenceSlots";
 import {
+	CASE_OPENED_DAY_PROPERTY,
 	CASE_SCALAR_PROPERTY_NAMES,
 	isStandardCaseListProperty,
 } from "@/lib/domain/standardCaseProperties";
 import { chargeWork, rethrowWorkStop } from "../../workMeter";
+import { VELLUM_NS } from "../../xmlNamespaces";
 import { withCandidate } from "../candidate";
 import { additionalListTypesOf } from "../caseList/sourceRecordTypes";
-import { defineClaims, refuse, take } from "../claims";
+import { defineClaims, take } from "../claims";
 import type { DraftApp, DraftForm, ReadContext } from "../context";
+import { readerDefect } from "../defects";
 import {
 	agreedComparedTypes,
 	type ComparedType,
@@ -100,6 +103,7 @@ import { appPlace } from "../place";
 import { provisionalDocument } from "../provisional";
 import type { ReaderKnownCaseTypes } from "../types";
 import type { DraftField } from "../xform";
+import { attributeNameIn } from "../xform/model";
 import { advancedCaseReading } from "./advancedActions";
 import { basicCaseReading, boundDateTime } from "./basicActions";
 import { knownCaseTypesOf } from "./knownCaseTypes";
@@ -586,9 +590,8 @@ function retainMixedDays(
 	return converted;
 }
 
-/** Each property a date-and-time question's day is saved straight to beside
- *  a writer that gives it no day: a pair of writers no one type holds
- *  (`any-other-mixed-writer-pair`), once per property. */
+/** A direct answer in a mixed property must have been converted to its
+ * submitted day. Failing to locate the source row loses that projection. */
 function mixedDays(
 	writes: readonly CatalogWrite[],
 	converted: ReadonlySet<CatalogWrite>,
@@ -1577,9 +1580,12 @@ function finishCaseCatalog(
 		const menu = app.modules.find(
 			(module) => module.module.caseType === mixed.caseType,
 		);
-		ctx.accounting.finding(WRITER_CLAIMS.otherPair, menu?.place ?? appPlace(), {
-			name: mixed.property,
-		});
+		const place = menu?.place ?? appPlace();
+		ctx.accounting.defect(
+			place,
+			"schema:Form.actions",
+			readerDefect.unsettledCaseWriters(place),
+		);
 	}
 	/* An app with no case type holds no catalog, as a new app does
 	 * (`emptyBlueprintDoc`): an empty one prints the same bytes, and the
@@ -1618,13 +1624,98 @@ function reportedPairs(ctx: ReadContext): Set<string> {
 	return reported;
 }
 
+const BLOCK_ROLE = "vellum-markup:model/instance//*@vellum:role";
 const WRITER_CLAIMS = defineClaims("caseManagement.catalog", {
 	mixedNumberOpening: take(
 		"forms-and-case-writes/whole-number-starting-answer-from-free-text",
 		"schema:Form.actions",
 	),
-	otherPair: refuse(`forms-and-case-writes/any-other-mixed-writer-pair`, null),
+	mixedOpening: take(
+		"forms-and-case-writes/any-other-mixed-writer-pair",
+		BLOCK_ROLE,
+	),
 });
+
+/** The date the selected record opened keeps its standard type. Its
+ * separate, untyped updates retain the answers that supplied each one.
+ * Account for the relation on both source blocks beside their own claims. */
+function claimMixedOpeningWriters(
+	ctx: ReadContext,
+	app: DraftApp,
+	doc: BlueprintDoc,
+): void {
+	const byType = new Map<
+		string,
+		{ kind: "int" | "text"; claim: () => void }[]
+	>();
+	for (const module of app.modules) {
+		const type = module.module.caseType;
+		if (module.docType !== "Module" || type === undefined) continue;
+		for (const form of module.forms) {
+			const xform = form.xform;
+			if (
+				form.docType !== "Form" ||
+				!xform ||
+				xform.saveToCaseBlocks.length !== 1
+			)
+				continue;
+			const [proposal] = saveToCaseReading(form)?.proposals ?? [];
+			if (
+				!proposal ||
+				proposal.block.repeat !== null ||
+				proposal.caseType !== type
+			)
+				continue;
+			const op = doc.forms[form.uuid]?.caseOperations?.find(
+				(item) => item.uuid === proposal.uuid,
+			);
+			if (
+				op?.action !== "update" ||
+				op.target.kind !== "session" ||
+				op.writes?.length !== 1
+			)
+				continue;
+			const [row] = op.writes;
+			if (
+				!row ||
+				row.property !== CASE_OPENED_DAY_PROPERTY ||
+				row.via?.length ||
+				!row.reservedName
+			)
+				continue;
+			const source = caseWriteValueField(row.value);
+			if (!source || source.link) continue;
+			const kind = doc.fields[source.field]?.kind;
+			if (kind !== "int" && kind !== "text") continue;
+			const { element } = proposal.block;
+			const attribute = attributeNameIn(
+				element,
+				xform.parsed,
+				VELLUM_NS,
+				"role",
+			);
+			if (attribute === undefined) continue;
+			const group = byType.get(type) ?? [];
+			group.push({
+				kind,
+				claim: () =>
+					ctx.accounting.claimEntryClass(
+						{ element, attribute },
+						WRITER_CLAIMS.mixedOpening.entry,
+						BLOCK_ROLE,
+						proposal.place,
+					),
+			});
+			byType.set(type, group);
+		}
+	}
+	for (const group of byType.values())
+		if (
+			group.some((row) => row.kind === "int") &&
+			group.some((row) => row.kind === "text")
+		)
+			for (const row of group) row.claim();
+}
 
 /**
  * The writers of each property judged over the bound document
@@ -1633,14 +1724,9 @@ const WRITER_CLAIMS = defineClaims("caseManagement.catalog", {
  * `single_select` on `text`, `single_select` with `multi_select` on
  * `multi_select`), or that are saved as text
  * (`ruleSets.ts::joinsAsText`, which adds the one type `text`), are one type
- * Nova holds, with nothing claimed, since those entries name no key; writers
- * that do not are the manifest's row for their pair, one finding per
- * property, at the first menu of its case type. A Hidden Value whose own
- * results agree on no type names each of theirs there, and one the gate
- * refuses beside the property's other writers
- * (`inference.ts::hiddenWriterVerdicts`, reason `type` or
- * `hidden-disagreement`) is the same row, so the reading refuses what the
- * gate refuses.
+ * Nova holds. Any unresolved type after the catalog and calendar-day
+ * projections settle means the reader failed to construct a valid document.
+ * Stop at the first menu of the case type, once per property.
  */
 export function settleWriterTypes(
 	ctx: ReadContext,
@@ -1656,21 +1742,21 @@ export function settleWriterTypes(
 		rethrowWorkStop(error);
 		return;
 	}
+	claimMixedOpeningWriters(ctx, app, doc);
 	const found = reportedPairs(ctx);
-	const finding = (
-		caseType: string,
-		property: string,
-		claim: (typeof WRITER_CLAIMS)[keyof typeof WRITER_CLAIMS],
-	): void => {
+	const finding = (caseType: string, property: string): void => {
 		const key = JSON.stringify([caseType, property]);
 		if (found.has(key)) return;
 		found.add(key);
 		const menu = app.modules.find(
 			(module) => module.module.caseType === caseType,
 		);
-		ctx.accounting.finding(claim, menu?.place ?? appPlace(), {
-			name: property,
-		});
+		const place = menu?.place ?? appPlace();
+		ctx.accounting.defect(
+			place,
+			"schema:Form.actions",
+			readerDefect.unsettledCaseWriters(place),
+		);
 	};
 	for (const [caseType, byProperty] of inference.writerOpinions) {
 		if (NOT_CATALOGUED.has(caseType)) continue;
@@ -1678,7 +1764,7 @@ export function settleWriterTypes(
 			if (types.size < 2 || agreedStorageType(types) !== undefined) continue;
 			const agreement = inference.propertyTypes.get(caseType)?.get(property);
 			if (agreement?.origin?.kind === "joined") continue;
-			finding(caseType, property, WRITER_CLAIMS.otherPair);
+			finding(caseType, property);
 		}
 	}
 	for (const module of app.modules)
@@ -1717,7 +1803,7 @@ export function settleWriterTypes(
 				(one) => one.reason === "type" || one.reason === "hidden-disagreement",
 			)
 		)
-			finding(caseType, property, WRITER_CLAIMS.otherPair);
+			finding(caseType, property);
 	}
 }
 
