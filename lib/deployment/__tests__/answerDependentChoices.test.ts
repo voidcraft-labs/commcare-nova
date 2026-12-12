@@ -1510,27 +1510,12 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				args: [term(literal("x")), term(answer), term(literal("y"))],
 			};
 			const byAnswer = eq(key, replacement);
-			const one: Expression = {
-				kind: "in",
-				left: term(key),
-				values: [literal("missing")],
-			};
 			const day = eq({ kind: "today" }, { kind: "today" });
-			for (const head of [
-				one,
-				{ kind: "and", clauses: [one] } as Expression,
-				{ kind: "or", clauses: [missing] } as Expression,
-			]) {
-				query.where = [head, byAnswer, day];
-				expect(await verdicts({ ...doc }, table, source)).toMatchObject(
-					unverified,
-				);
-			}
-			query.where = [
-				{ ...one, values: [literal("missing"), literal("other")] },
-				byAnswer,
-				day,
-			];
+			query.where = [missing, byAnswer, day];
+			expect(await verdicts({ ...doc }, table, source)).toMatchObject(
+				unverified,
+			);
+			query.where = [or(missing, eq(key, literal("other"))), byAnswer, day];
 			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
 			for (const last of [byAnswer, neq(key, replacement)]) {
 				query.where = [missing, last];
@@ -1583,14 +1568,11 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			left: { kind: "call", fn: "position", args: [] },
 			right: term(literal(2)),
 		};
-		query.where = [{ kind: "in", left, values: [french] }, firstTwo];
+		query.where = [eq(left, french), firstTwo];
 		expect(await verdicts({ ...doc }, table, source)).toMatchObject(
 			duplicateValue,
 		);
-		query.where = [
-			{ kind: "in", left, values: [french, literal("en")] },
-			firstTwo,
-		];
+		query.where = [or(eq(left, french), eq(left, literal("en"))), firstTwo];
 		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
 	});
 
@@ -1829,6 +1811,38 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				expect(await verdicts(ownerDoc(), table, source)).toMatchObject(
 					owner === "search" ? unverified : clean,
 				);
+				if (owner === "search") {
+					// Record rules can also spell the leading indexed equality
+					// as a one-value list, even below a logical wrapper.
+					code.wireName = "a";
+					district.wireName = "b";
+					district.index = "indexed";
+					for (const [i, row] of source.entries()) {
+						row.values[code.id] = i === 2 ? "A" : "Z";
+						row.values[district.id] = "fr";
+					}
+					const one: Expression = {
+						kind: "in",
+						left: term(tableColumn(table.id, district.id)),
+						values: [literal("fr")],
+					};
+					const firstTwo: Expression = {
+						kind: "lte",
+						left: { kind: "call", fn: "position", args: [] },
+						right: term(literal(2)),
+					};
+					options.rows.where = [{ kind: "and", clauses: [one] }, firstTwo];
+					expect(await verdicts(searchDoc(), table, source)).toMatchObject(
+						duplicateValue,
+					);
+					options.rows.where = [
+						{ ...one, values: [literal("fr"), literal("en")] },
+						firstTwo,
+					];
+					expect(await verdicts(searchDoc(), table, source)).toMatchObject(
+						clean,
+					);
+				}
 			}
 		},
 	);
@@ -2554,7 +2568,7 @@ describe("a filter over the combinations of earlier answers", () => {
 		);
 	});
 
-	it("keeps a single logical operand as a standalone predicate after an index", async () => {
+	it("keeps a standalone answer or ordinal as a predicate after an index", async () => {
 		const { doc, table, rows } = cascade(2, ["s1", "s1"]);
 		const question = Object.values(doc.fields).find(
 			(field) => field.id === "facility",
@@ -2573,7 +2587,7 @@ describe("a filter over the combinations of earlier answers", () => {
 					tableId: table.id,
 					where: [
 						eq(key, state),
-						{ kind: "or", clauses: [{ kind: "and", clauses: [single] }] },
+						single,
 						eq(formField(testUuid("cascade-area")), literal("a1")),
 					],
 				},
