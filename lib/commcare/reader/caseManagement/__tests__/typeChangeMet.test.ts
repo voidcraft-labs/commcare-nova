@@ -575,6 +575,53 @@ describe("a Save to Case calculation that copies a Hidden Value", () => {
 		);
 	}
 
+	it("checks a returned Hidden Value as one answer beside a single choice", async () => {
+		const doc = produce(scores("number"), (draft) => {
+			draft.fields[entered] = {
+				kind: "single_select",
+				id: "score",
+				uuid: entered,
+				label: proseText("Score"),
+				optionsSource: {
+					kind: "inline",
+					options: ["blue", "red"].map((value) => ({
+						uuid: testUuid(`score-${value}`),
+						value,
+						label: proseText(value),
+					})),
+				},
+			};
+			const property = draft.caseTypes?.[0].properties[0];
+			if (!property) throw new Error("Missing score");
+			property.data_type = "single_select";
+			draft.forms[FORM].caseOperations = [
+				later({
+					writes: [
+						{
+							property: "score",
+							value: ifExpr(
+								useResult,
+								term(formField(result)),
+								term(literal("blue")),
+							),
+						},
+						writes[1],
+					],
+				}),
+			];
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const read = await readBack(doc);
+		if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+		expect(read.defects).toEqual([]);
+		expect(read.draft.doc.fields[result]).toMatchObject({ calculate });
+		expect(
+			effectiveCaseTypes(read.draft.doc)
+				.find(({ name }) => name === "patient")
+				?.properties.find(({ name }) => name === "score")?.data_type,
+		).toBe("single_select");
+	});
+
 	async function readScores(doc: BlueprintDoc, previous?: BlueprintDoc) {
 		// A first reading keeps the identities but has no previous catalog.
 		const known = previous ?? doc;
@@ -1024,6 +1071,19 @@ describe("selected case opening date claims", () => {
 	const change = { retype: "visit" };
 	const restore = { retype: "patient" };
 	const unknown = { retypeExpression: answer };
+	const createAt = (expr: Expression): CaseOperation =>
+		({
+			...create("fresh"),
+			target: { kind: "new", expr },
+		}) as CaseOperation;
+	const authored = createAt(term(literal("existing-visit")));
+	const selected = createAt(
+		term({
+			kind: "session-datum",
+			datum: { kind: "selected-case", module: MODULE },
+		}),
+	);
+	const rename = later({ rename: answer, writes: [] });
 	const opening = (id: string, field: Uuid) =>
 		later({
 			uuid: testUuid(id),
@@ -1039,6 +1099,40 @@ describe("selected case opening date claims", () => {
 
 	it.each([
 		["unchanged", [], true],
+		["fresh create", [create("fresh")], true],
+		["keyed create", [create("keyed")], false],
+		["authored ID", [authored], false],
+		["selected ID", [selected], false],
+		["restored after an authored ID", [authored, restore], true],
+		["rename guard restores the menu type", [selected, rename], true],
+		[
+			"rename guard may change the selected case",
+			[
+				later({
+					rename: answer,
+					writes: [],
+					target: { kind: "expression", expr: term(formField(KEY)) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "later"],
+						fixedRetypeGuardType: "visit",
+					},
+				}),
+			],
+			false,
+		],
+		[
+			"restored through the selected create",
+			[
+				selected,
+				{
+					...restore,
+					caseType: "visit",
+					target: { kind: "op", opUuid: CREATE },
+				},
+			],
+			true,
+		],
 		["possible retype", [{ ...change, retypeCondition: condition }], false],
 		["unknown type", [unknown], false],
 		["restored", [change, restore], true],
@@ -1052,6 +1146,7 @@ describe("selected case opening date claims", () => {
 		"claims both updates and pairs only writes known to reach the menu type (%s)",
 		async (_, changes, paired) => {
 			const blocks = changes.map((fields, index) => {
+				if ("action" in fields) return fields;
 				const id = `change_${index}`;
 				return later({
 					uuid: testUuid(id),
@@ -1071,33 +1166,65 @@ describe("selected case opening date claims", () => {
 				...blocks,
 				opening("by_count", COUNT),
 			]);
-			const outcome = readHqApp(await inputFor(exportedBody(doc)), {
-				claims: "full",
-			});
-			expect(outcome.defects).toEqual([]);
-			const roles = [...outcome.claims.records()].filter(
-				(row) =>
-					row.key === "vellum-markup:model/instance//*@vellum:role" &&
-					row.standing === "held",
-			);
-			const mixed = "forms-and-case-writes/any-other-mixed-writer-pair";
-			const update = "questions/savetocase-update-case-id-xpath";
-			const writers = ["by_note", "by_count"].map((id) => {
-				const sites = roles.filter(
-					(row) =>
-						row.where.endsWith(`${id}[1]/@vellum:role`) && row.entry === update,
-				);
-				expect(sites).toHaveLength(1);
-				return sites[0].where;
-			});
-			expect(
-				roles
-					.filter((row) => row.entry === mixed)
-					.map((row) => row.where)
-					.sort(),
-			).toEqual(paired ? writers.sort() : []);
+			await expectOpeningClaims(doc, paired);
 		},
 	);
+
+	it.each([true, false])(
+		"accounts for a conditional group with a restoring guard (%s)",
+		async (restored) => {
+			const changes = restored ? [selected, rename] : [selected];
+			const note = opening("by_note", NOTE);
+			const count = opening("by_count", COUNT);
+			const doc = app([own, note, ...changes, count]);
+			const place = (parent: Uuid, op: CaseOperation) =>
+				addFixtureField(doc, parent, {
+					kind: "case_change",
+					id: op.id,
+					uuid: testUuid(`place-${op.id}`),
+					operationUuid: op.uuid,
+				});
+			const group = testUuid("conditional-changes");
+			place(FORM, note);
+			addFixtureField(doc, FORM, {
+				kind: "group",
+				id: "changes",
+				uuid: group,
+				relevant: condition,
+			});
+			for (const op of changes) place(group, op);
+			place(FORM, count);
+			await expectOpeningClaims(doc, restored);
+		},
+	);
+
+	async function expectOpeningClaims(doc: BlueprintDoc, paired: boolean) {
+		const outcome = readHqApp(await inputFor(exportedBody(doc)), {
+			claims: "full",
+		});
+		expect(outcome.defects).toEqual([]);
+		const roles = [...outcome.claims.records()].filter(
+			(row) =>
+				row.key === "vellum-markup:model/instance//*@vellum:role" &&
+				row.standing === "held",
+		);
+		const mixed = "forms-and-case-writes/any-other-mixed-writer-pair";
+		const update = "questions/savetocase-update-case-id-xpath";
+		const writers = ["by_note", "by_count"].map((id) => {
+			const sites = roles.filter(
+				(row) =>
+					row.where.endsWith(`${id}[1]/@vellum:role`) && row.entry === update,
+			);
+			expect(sites).toHaveLength(1);
+			return sites[0].where;
+		});
+		expect(
+			roles
+				.filter((row) => row.entry === mixed)
+				.map((row) => row.where)
+				.sort(),
+		).toEqual(paired ? writers.sort() : []);
+	}
 });
 
 // The gate types a change by every type its case may hold there

@@ -2379,6 +2379,111 @@ describe("the case catalog a change reaches", () => {
 		},
 	);
 
+	it.each([
+		["decimal", "int", "decimal"],
+		["text", "text", "text"],
+		["text", "int", undefined],
+	] as const)(
+		"checks an unused %s declaration against the first %s answer saved through the parent link",
+		async (declared, answer, kept) => {
+			const ref = buildDoc({
+				appId: APP_ID,
+				caseTypes: [
+					{
+						name: "household",
+						properties: [
+							{ name: "district", label: "Home district", data_type: declared },
+						],
+					},
+					{
+						name: "patient",
+						parent_type: "household",
+						relationship: "child",
+						properties: [],
+					},
+				],
+				modules: [
+					{
+						uuid: PATIENTS,
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: VISIT,
+								name: "Visit",
+								type: "followup",
+								fields: [f({ uuid: DISTRICT, id: "district", kind: answer })],
+							},
+						],
+					},
+					{
+						uuid: HOUSEHOLDS,
+						name: "Households",
+						caseType: "household",
+						caseListMenuItem: {},
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [],
+					},
+				],
+			});
+			// Only the patient's Basic update names district in HQ. Neither
+			// a household column nor a preload supplies its type to the reader.
+			const theirs = produce(ref, (draft) => {
+				const household = draft.caseTypes?.find(
+					(type) => type.name === "household",
+				);
+				const own = draft.forms[id(VISIT)].caseOperations?.[0];
+				if (!household || !own) throw new Error("Missing visit or household.");
+				household.properties = [];
+				own.writes = [
+					{
+						property: "district",
+						via: [{ identifier: "parent" }],
+						value: term(formField(DISTRICT)),
+					},
+				];
+			});
+			assertAdmittedDoc(ref);
+			assertAdmittedDoc(theirs);
+			const plan = changesOf(await planOf(ref, theirs));
+			const verdict = admitted(ref, plan.batch);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const doc = verdict.nextDoc;
+			expect(doc.forms[id(VISIT)].caseOperations).toMatchObject([
+				{
+					action: "own",
+					writes: [
+						{
+							property: "district",
+							via: [{ identifier: "parent" }],
+							value: term(formField(DISTRICT)),
+						},
+					],
+				},
+			]);
+			expect(catalogOf(doc, "household")).toStrictEqual([
+				{
+					name: "district",
+					label: proseText("Home district"),
+					...(kept !== undefined && { data_type: kept }),
+				},
+			]);
+			expect(
+				inferExpressionTypes(doc)
+					.propertyTypes.get("household")
+					?.get("district"),
+			).toMatchObject({
+				type: kept ?? "int",
+				origin: { kind: kept === undefined ? "field" : "declared" },
+			});
+		},
+	);
+
 	it("keeps declared text shared by a calendar day and a text answer across an HQ app rename", async () => {
 		const seen = id("plan-seen");
 		const note = id(NOTE);

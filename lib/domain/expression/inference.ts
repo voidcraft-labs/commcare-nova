@@ -1733,7 +1733,11 @@ class Inference {
 					: undefined;
 			if (
 				results?.length &&
-				(type === undefined ||
+				// A single choice receives a returned Hidden Value as a
+				// whole answer (assignmentValues). Unpack its alternatives
+				// only for a destination that checks them individually or
+				// to discover storage when none has been chosen yet.
+				((type === undefined && destination !== "single_select") ||
 					destination === undefined ||
 					fitted ||
 					submitsBoolean(results)) &&

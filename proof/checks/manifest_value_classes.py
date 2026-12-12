@@ -14658,20 +14658,84 @@ def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
     return name, declared
 
 
+def _selected_case_type_writes(form, block, selected):
+    """Read the transactions up to this writer in submission order. A create
+    can replace an existing case. An authored ID can be the selected one,
+    while a generated UUID and the worker's own record are separate."""
+    opened = {_held_ref(step): step.get("value") for step in _load_setvalues(form)}
+    worker = expression_tree("instance('casedb')/casedb/case[@case_type = 'commcare-user']"
+                             "[hq_user_id = instance('commcaresession')/session/context/userid]/@case_id")
+    ids = {}
+    creates = set()
+    types = {}
+    writes = {}
+    for previous in form.save_to_case:
+        if previous is block:
+            break
+        case = previous.find(f"{{{CASE}}}case")
+        if case is None:
+            continue
+        path = form.paths[previous]
+        site = f"{path}/case/@case_id"
+        create = case.find(f"{{{CASE}}}create") is not None
+        bind = form.bind(site)
+        target = expression_tree((bind.get("calculate") if bind is not None else None) or opened.get(site) or "")
+        # A guard with a blank failure branch can only submit successfully
+        # with the ID of its source block. Resolve the actual reference.
+        branches = _call_of(target, "if", 3)
+        actions = _children(case)
+        guard = (branches and branches[2] == ["text", ""] and _local(previous).startswith("nova_guard_")
+                 and [_local(child) for child in actions] == ["update"]
+                 and [_local(child) for child in _children(actions[0])] == ["case_type"])
+        ref = _anchored(branches[1] if guard else target, site)
+        source = ref[1] if ref and ref[0] == "node" else None
+        owner = source if guard and source in ids else site
+        if owner != site or (not create and source in creates):
+            identity = ids[source]
+        elif target == selected:
+            identity = "selected"
+        elif (create and target == ["call", "uuid", []]) or (not create and target == worker):
+            identity = "distinct"
+        else:
+            identity = "possible"
+        ids[site] = identity
+        if create:
+            creates.add(site)
+        if identity == "distinct":
+            continue
+        for action in ("create", "update"):
+            change = case.find(f"{{{CASE}}}{action}/{{{CASE}}}case_type")
+            if change is None:
+                continue
+            leaf = f"{path}/case/{action}/case_type"
+            bind = form.bind(leaf)
+            value = (bind.get("calculate") or "") if bind is not None else ""
+            # A generated guard may copy its block's create or update type.
+            reference = _anchored(expression_tree(value), leaf) if owner != site else None
+            case_path = owner.removesuffix("/@case_id")
+            if reference in (["node", f"{case_path}/create/case_type"], ["node", f"{case_path}/update/case_type"]):
+                types[leaf] = types.get(reference[1])
+            else:
+                types[leaf] = _case_type_results(core_xpath_tree(value))
+            # The create, its own update and its guards address one ID even
+            # when whether that ID is the selected one is unknown.
+            scope = form.node(case_path) if owner != site else change
+            effects = writes.setdefault(owner, [])
+            relevant = bind.get("relevant") if bind is not None else None
+            if relevant is None or core_xpath_tree(relevant) == ("call", "true", ()):
+                effects.clear()
+            effects.append((scope, types[leaf], identity == "selected" and not form.in_repeat(path)))
+    return [effect for effects in writes.values() for effect in effects]
+
+
 def _selected_case_keeps_type(form, block, selected, menu):
     """Look back from this write for the last type the selected case must have.
     A skipped change has no effect. A possible change must agree with the menu,
     and a guaranteed change to the menu type supersedes all earlier changes."""
-    from proof.checks.xpath_tree import tree
-
     case_type = menu["case_type"]
-    for previous in reversed(form.save_to_case[:form.save_to_case.index(block)]):
-        change = previous.find(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}case_type")
-        if change is None:
-            continue
-        earlier = form.paths[previous]
-        target = form.bind(f"{earlier}/case/@case_id")
-        if target is None or expression_tree(target.get("calculate") or "") != selected:
+    restored = None
+    for change, results, definite in reversed(_selected_case_type_writes(form, block, selected)):
+        if restored is not None and _under(change, restored):
             continue
         # Shared groups must already apply for the opening-date write to run.
         # A separate group can suppress the change, as can the leaf itself.
@@ -14681,14 +14745,17 @@ def _selected_case_keeps_type(form, block, selected, menu):
                 break
             bind = form.bind(form.paths.get(node))
             if bind is not None and bind.get("relevant") is not None:
-                conditions.append(tree(bind.get("relevant")))
-        if ("call", "false", ()) in conditions:
+                conditions.append((node, core_xpath_tree(bind.get("relevant"))))
+        if any(test == ("call", "false", ()) for _, test in conditions):
             continue
-        retype = form.bind(f"{earlier}/case/update/case_type")
-        if retype is None or _case_type_results(tree(retype.get("calculate") or "")) != {case_type}:
+        if results != {case_type}:
             return False
-        if not form.in_repeat(earlier) and all(test == ("call", "true", ()) for test in conditions):
-            return True
+        if definite:
+            # If this optional group runs, the restore supersedes everything
+            # earlier inside it. If skipped, none of those changes run either.
+            restored = next((node for node, test in conditions if test != ("call", "true", ())), None)
+            if restored is None:
+                return True
     # HQ's suite_xml/sections/entries.py passes the additional types to the
     # case list even when there are no search prompts or default properties.
     search = menu.get("search_config")
@@ -15089,8 +15156,11 @@ def _case_type_results(expression):
             branches = (*args[1:-1:2], args[-1])
         case ("call", "coalesce", args) if args:
             branches = args
-        case ("call", "concat", args) if all(arg[0] == "str" for arg in args):
-            return {"".join(arg[1] for arg in args)}
+        case ("call", "concat", args):
+            parts = [_case_type_results(arg) for arg in args]
+            if any(part is None or len(part) != 1 for part in parts):
+                return None
+            return {"".join(next(iter(part)) for part in parts)}
         case _:
             return None
     results = [_case_type_results(branch) for branch in branches]
