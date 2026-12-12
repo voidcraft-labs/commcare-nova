@@ -747,26 +747,28 @@ one row per round that carried every case reached so far in that row cost the
 square of a chain's length, one round per link (73 MB of temporary files and
 1.7 s for 3,000 links).
 
-On the plain tables `frontierEdges` chooses between two reads by the number
-of cases new to the round. Postgres plans a join to `unnest(round.frontier)`
-for ten keys. A chain needs just one, so on a 2,000-edge table the join
-chose a full scan in each of 1,996 rounds, reading 3,992,000 rows in each
-of the three directions. The same chain on a 3,000-edge table got indexed
-reads. Up to ten keys each key now reads its edges through a correlated
-lookup. `OFFSET 0` keeps the lookup from becoming that join and keeps every
-edge. A wider round keeps the set join so a household that holds every
-extension can read the whole table once for the round. Both arms read the
-same direction and relationship. The device overlay keeps its keyed reads
-at every width. Each far case still has to belong to the app and Project.
+On the plain tables Postgres plans a join to `unnest(round.frontier)` for
+ten keys. A chain needs just one, so on a 2,000-edge table the join chose
+a full scan in each of 1,996 rounds, reading 3,992,000 rows in each of the
+three directions. The chain on a 3,000-edge table got indexed reads.
+`frontierEdges` states the upper bound on each key's one-based position,
+`cardinality(round.frontier)`. Postgres estimates three keys for that
+bounded scan and still sees one join for the whole round. A household
+that holds every extension can read the whole table once for the round.
+A separate per-key arm for narrow rounds pushed a 3,000-member restore
+over the JIT threshold even when the wide round ran only the set join.
+The device overlay keeps its keyed reads at every width. Each far case
+still has to belong to the app and Project.
 
 `postgres/__tests__/deviceRestorePlan.postgres.test.ts` holds restores linear
 in the tenant and the patch: over the device overlay, a list over a device
 holding 300 unsynced rows and a parent column over it; over the plain tables,
 linked parents, hosts and extensions, a household with 3,000 children and one
 with 3,000 extensions, a Search's related cases over such a household, chains
-of 3,000 children and of 3,000 extensions (no temporary files), a 300-case
+of 3,000 children and of 3,000 extensions (no temporary files), a 60-case
 chain beside a 3,000-child household with and without the index of extension
-edges, and a 60-case restore planned under the JIT thresholds. An App Test's
+edges, eight unrelated cases beside a household of 3,000 extensions, and a
+60-case restore planned under the JIT thresholds. An App Test's
 copy of the edge table carries the same two keys by `ancestor_id`
 (`nova_create_app_test_namespace`), and
 `__tests__/appTestNamespace.postgres.test.ts` holds a 3,000-case chain there
