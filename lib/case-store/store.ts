@@ -197,6 +197,18 @@ export interface SearchResultInstance extends DeviceCaseDatabase {
 	readonly indexedSupportingIds?: readonly string[];
 }
 
+/** A device may need to evaluate a Results field over its full response
+ * before the store can order the eligible cases. One column's text by case
+ * ID, keyed by column UUID. The callback does no I/O in the transaction. */
+export type SearchSortValues = ReadonlyMap<
+	string,
+	Readonly<Record<string, string>>
+>;
+export type ProjectSearchSort = (
+	instance: SearchResultInstance,
+	caseIds: readonly string[],
+) => SearchSortValues;
+
 export interface DeviceCaseDatabase {
 	readonly rows: readonly CaseRow[];
 	readonly indices: readonly CaseIndexRow[];
@@ -328,6 +340,10 @@ export type SortKey = { readonly showOwner?: "name" } & (
 	| {
 			readonly kind: "expression";
 			readonly expression: DomainExpression;
+			/** A completed Search orders this field by its displayed value.
+			 * Only Web Apps has a submitted prompt instance. */
+			readonly resultColumnUuid?: Uuid;
+			readonly resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;
 			readonly comparator: "text" | "integer" | "decimal";
 			readonly direction: "asc" | "desc";
 			readonly blanks: "first" | "last";
@@ -1411,6 +1427,7 @@ export interface CaseStore extends SchemaCaseStore {
 			| "unindexedSearchResults"
 		>,
 		capture?: true | "offered-primary-ids" | "instance-and-offered-primary-ids",
+		projectSort?: ProjectSearchSort,
 	): Promise<SearchResultsPage>;
 	readSearchResultInstance(args: QueryArgs): Promise<SearchResultInstance>;
 	/** The native case-fixture query reads the supplied identities and their

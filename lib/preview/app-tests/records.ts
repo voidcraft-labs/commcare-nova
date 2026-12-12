@@ -13,7 +13,7 @@ import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
 import {
 	androidSearchResultColumns,
-	projectAndroidSearchResultColumns,
+	prepareAndroidSearchResultPage,
 } from "../engine/androidSearchResultColumns";
 import {
 	projectedSearchColumns,
@@ -308,19 +308,16 @@ export async function appTestRecords(
 											},
 										}),
 										...(androidColumns.length > 0 && {
-											projectRows: (rows, instance) =>
-												projectAndroidSearchResultColumns({
+											preparePage: (sorted) =>
+												prepareAndroidSearchResultPage({
 													doc: context.doc,
 													menu,
 													columns: androidColumns,
-													rows,
-													results: searchResultsSnapshotFromInstance(
-														instance,
-														false,
+													sorted,
+													indexed:
 														read.searchResultStorage === "indexed"
 															? true
 															: undefined,
-													),
 													loadWorld: () =>
 														appTestSearchResultWorld(context, next),
 													locale: read.order?.locale,

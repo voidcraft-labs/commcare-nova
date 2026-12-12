@@ -125,6 +125,10 @@ import {
 	SchemaNotSyncedError,
 } from "@/lib/case-store/errors";
 import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
+import type {
+	ProjectSearchSort,
+	SearchResultInstance,
+} from "@/lib/case-store/store";
 import {
 	appendedRootCaseOperations,
 	formSharingPlan,
@@ -548,7 +552,7 @@ export function runningCaseSelectionQuery(
 		sort: buildCaseStoreSortKeys(
 			args.order,
 			args.caseType,
-			args.searchPopulation?.request ? "completed-search" : "record",
+			args.searchPopulation?.request ? args : undefined,
 		),
 	};
 }
@@ -730,12 +734,15 @@ async function readCaseListPopulation(
 	},
 	retainSearchResult?: {
 		projectedSearchColumns?: ReadonlySet<string>;
-		projectRows?: (
-			rows: readonly CaseRowWithCalculated[],
-			instance: import("@/lib/case-store/store").SearchResultInstance,
-		) => Promise<CaseRowWithCalculated[]>;
+		preparePage?: (sorted: ReadonlySet<string>) => Promise<{
+			projectSort: ProjectSearchSort;
+			projectRows: (
+				rows: readonly CaseRowWithCalculated[],
+				instance: SearchResultInstance,
+			) => CaseRowWithCalculated[];
+		}>;
 		keepInstance?: (
-			instance: import("@/lib/case-store/store").SearchResultInstance,
+			instance: SearchResultInstance,
 		) => string | undefined | Promise<string | undefined>;
 		keepDetail?: (
 			offeredPrimaryIds: readonly string[],
@@ -805,6 +812,9 @@ async function readCaseListPopulation(
 	if (args.searchPopulation?.request) {
 		if (!store.querySearchResults)
 			throw new Error("This case store has no completed-search reader.");
+		const sort = args.datumOrder
+			? []
+			: buildCaseStoreSortKeys(args.order, args.caseType, args);
 		const query = {
 			...caseReadCore(
 				args,
@@ -814,11 +824,7 @@ async function readCaseListPopulation(
 			...(args.datumOrder
 				? { datumOrder: true as const }
 				: {
-						sort: buildCaseStoreSortKeys(
-							args.order,
-							args.caseType,
-							"completed-search",
-						),
+						sort,
 						calculated: runtimeCalculatedColumns(
 							args.caseListConfig,
 							args.order?.locale,
@@ -848,25 +854,42 @@ async function readCaseListPopulation(
 				unindexedSearchResults: true as const,
 			}),
 		};
+		const sorted = new Set(
+			sort.flatMap((key) =>
+				key.kind === "expression" && key.resultColumnUuid
+					? [key.resultColumnUuid]
+					: [],
+			),
+		);
+		const preparePage = retainSearchResult?.preparePage;
+		const projection =
+			sorted.size > 0 && preparePage ? await preparePage(sorted) : undefined;
 		const capture =
-			retainSearchResult?.keepInstance || retainSearchResult?.projectRows
+			retainSearchResult?.keepInstance || retainSearchResult?.preparePage
 				? retainSearchResult.keepDetail
 					? ("instance-and-offered-primary-ids" as const)
 					: true
 				: retainSearchResult?.keepDetail
 					? ("offered-primary-ids" as const)
 					: undefined;
-		const found =
-			capture === undefined
+		const found = projection
+			? await store.querySearchResults(
+					query,
+					groupBy,
+					capture,
+					projection.projectSort,
+				)
+			: capture === undefined
 				? await store.querySearchResults(query, groupBy)
 				: await store.querySearchResults(query, groupBy, capture);
 		let rows = found.rows;
-		if (retainSearchResult?.projectRows && rows.length > 0) {
+		if (preparePage && rows.length > 0) {
 			if (!found.instance)
 				throw new Error(
 					"The result columns did not receive the captured search.",
 				);
-			rows = await retainSearchResult.projectRows(rows, found.instance);
+			const fields = projection ?? (await preparePage(sorted));
+			rows = fields.projectRows(rows, found.instance);
 		}
 		let resultReceipt: string | undefined;
 		let resultDetailReceipt: string | undefined;
@@ -1599,7 +1622,7 @@ export interface CaseStoreOrder {
 function buildCaseStoreSortKeys(
 	order: CaseStoreOrder | undefined,
 	caseType: string,
-	scope: CaseListCalculationScope = "record",
+	search?: { resultSearchAnswers?: ReadonlyMap<Uuid, string | null> },
 ): CaseStoreSortKey[] {
 	const stablePageTieBreaker: CaseStoreSortKey = {
 		kind: "expression",
@@ -1610,7 +1633,7 @@ function buildCaseStoreSortKeys(
 	};
 	if (order === undefined) return [stablePageTieBreaker];
 	const unavailableIds = new Set<string>(
-		scope === "record"
+		!search
 			? order.plan.fields.flatMap(({ column }) =>
 					column.kind === "calculated" && column.inlineResultProperty
 						? [column.uuid]
@@ -1646,14 +1669,7 @@ function buildCaseStoreSortKeys(
 	// sort Core's EntitySorter.getCmp compares the field's displayed value,
 	// so the key must use the same branch as the row before SQL pages it.
 	const columns = new Map<string, Column>(
-		available.map(({ column }) => [
-			column.uuid,
-			scope === "completed-search" &&
-			column.kind === "calculated" &&
-			column.searchResultCalculation
-				? { ...column, expression: column.searchResultCalculation.expression }
-				: column,
-		]),
+		available.map(({ column }) => [column.uuid, column]),
 	);
 	const listOrder = rules.flatMap(({ rule, key, comparator }) =>
 		sortKeysForRule(
@@ -1664,6 +1680,7 @@ function buildCaseStoreSortKeys(
 			caseType,
 			columns,
 			order,
+			search,
 		),
 	);
 	const picked = (order.choice?.picks ?? []).flatMap((pick) => {
@@ -1684,6 +1701,7 @@ function buildCaseStoreSortKeys(
 					caseType,
 					columns,
 					order,
+					search,
 				);
 	});
 	if (picked.length === 0) return [...listOrder, stablePageTieBreaker];
@@ -1702,6 +1720,7 @@ function sortKeysForRule(
 	caseType: string,
 	columns: ReadonlyMap<string, Column>,
 	order: Pick<CaseStoreOrder, "caseTypes" | "caseProperties" | "locale">,
+	search?: { resultSearchAnswers?: ReadonlyMap<Uuid, string | null> },
 ): CaseStoreSortKey[] {
 	const source =
 		"property" in key
@@ -1717,7 +1736,7 @@ function sortKeysForRule(
 	const expressionKey = (
 		expression: Expression,
 		keyComparator: CaseListComparator = comparator,
-	): CaseStoreSortKey => ({
+	): Extract<CaseStoreSortKey, { kind: "expression" }> => ({
 		kind: "expression",
 		...displayOwner,
 		expression,
@@ -1849,6 +1868,22 @@ function sortKeysForRule(
 	}
 	if (key.kind === "calculated") {
 		if (column.kind !== "calculated") return [];
+		if (search && column.searchResultCalculation)
+			return [
+				{
+					...expressionKey(
+						caseCalculation(
+							{
+								...column,
+								expression: column.searchResultCalculation.expression,
+							},
+							order.locale,
+						),
+					),
+					resultColumnUuid: column.uuid,
+					resultSearchAnswers: search.resultSearchAnswers,
+				},
+			];
 		return [expressionKey(caseCalculation(column, order.locale), comparator)];
 	}
 	if (column.kind === "calculated") return [];

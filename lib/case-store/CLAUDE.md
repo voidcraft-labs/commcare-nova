@@ -18,6 +18,13 @@ every atom. CSQL runtime segments and obligations also evaluate over the
 snapshot, and `sql/__tests__/csqlComposition.postgres.test.ts` holds the
 composed search to the same rows.
 
+When Android orders Search results by a calculated Results field,
+`querySearchResults` supplies the captured response and the eligible case IDs
+to a synchronous device calculation. The worker's world loads before the
+transaction. Postgres orders the returned field values, applies the page
+window and returns the same values in the calculated cells. Supporting
+records remain available to the calculation without becoming list entries.
+
 ## Public surface — barrel
 
 `appTestNamespace.ts` is the narrow exception for disposable authoring journeys.

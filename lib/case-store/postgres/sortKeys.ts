@@ -27,7 +27,7 @@ import { bindOnce } from "../sql/bindOnce";
 import { compileCaseDistance } from "../sql/compileCaseDistance";
 import { coreSortNumber } from "../sql/coreSortNumber";
 import type { Database } from "../sql/database";
-import type { SortKey } from "../store";
+import type { SearchSortValues, SortKey } from "../store";
 
 /**
  * The index of the first of `values` that `deviceText` holds as a token, as
@@ -125,17 +125,29 @@ function compileSortKey(
 	exprCtx: ExpressionCompileContext,
 	caseType: string,
 	alias: string,
+	projected?: SearchSortValues,
 ): {
 	/** The value, as a column of the filtered read. */
 	readonly column: AliasedRawBuilder<unknown, string>;
 	/** The terms, reading the column from the rows aliased `rows`. */
 	readonly termsOver: (rows: string) => SortTerm[];
 } {
-	const context = key.showOwner
+	let context = key.showOwner
 		? { ...exprCtx, showColumnOwnerName: true }
 		: exprCtx;
-	const rawValue =
-		key.kind === "case-mapping"
+	if (key.kind === "expression" && key.resultSearchAnswers)
+		context = {
+			...context,
+			bindings: { ...context.bindings, searchInputs: key.resultSearchAnswers },
+			deviceCaseCalculation: true,
+		};
+	const deviceValues =
+		key.kind === "expression" && key.resultColumnUuid
+			? projected?.get(key.resultColumnUuid)
+			: undefined;
+	const rawValue = deviceValues
+		? sql<string>`${JSON.stringify(deviceValues)}::jsonb ->> c.case_id`
+		: key.kind === "case-mapping"
 			? compileCaseMapping(key, exprCtx)
 			: key.kind === "interval-text"
 				? compileIntervalText(
@@ -218,16 +230,19 @@ export function sortedBy(
 	order: {
 		readonly leading?: readonly AliasableExpression<unknown>[];
 		readonly trailing?: readonly AliasableExpression<unknown>[];
+		readonly projected?: SearchSortValues;
 	} = {},
 ): {
 	readonly columns: AliasedRawBuilder<unknown, string>[];
 	readonly terms: SortTerm[];
 	readonly termsOver: (rows: string) => SortTerm[];
 	readonly aliases: string[];
+	readonly projectedAliases: { uuid: string; alias: string }[];
 } {
 	const columns: AliasedRawBuilder<unknown, string>[] = [];
 	const keys: ((rows: string) => SortTerm[])[] = [];
 	const aliases: string[] = [];
+	const projectedAliases: { uuid: string; alias: string }[] = [];
 	const ascending = (
 		values: readonly AliasableExpression<unknown>[] | undefined,
 		position: string,
@@ -243,14 +258,31 @@ export function sortedBy(
 	ascending(order.leading, "leading");
 	sort.forEach((key, index) => {
 		const alias = `${SORT_VALUE_ALIAS}_${index}`;
-		const compiled = compileSortKey(key, exprCtx, caseType, alias);
+		if (key.kind === "expression" && key.resultColumnUuid && order.projected) {
+			if (!order.projected.has(key.resultColumnUuid))
+				throw new Error("A Search sort field has no projected values.");
+			projectedAliases.push({ uuid: key.resultColumnUuid, alias });
+		}
+		const compiled = compileSortKey(
+			key,
+			exprCtx,
+			caseType,
+			alias,
+			order.projected,
+		);
 		columns.push(compiled.column);
 		aliases.push(alias);
 		keys.push(compiled.termsOver);
 	});
 	ascending(order.trailing, "trailing");
 	const termsOver = (rows: string) => keys.flatMap((terms) => terms(rows));
-	return { columns, terms: termsOver(SORTED_ROWS), termsOver, aliases };
+	return {
+		columns,
+		terms: termsOver(SORTED_ROWS),
+		termsOver,
+		aliases,
+		projectedAliases,
+	};
 }
 
 /** The filtered read, as the query that orders it selects from it. */
