@@ -333,6 +333,11 @@ describe("a Save to Case calculation that tests one answer repeatedly", () => {
 		["int", quoted, "if"],
 		[
 			"text",
+			`if(/data/selection = '01', ${numeric}, if(/data/selection = 2, 'B', 'C'))`,
+			"if",
+		],
+		[
+			"text",
 			"if(/data/selection = '1', 'A', if(/data/selection = 2, 'B', 'C'))",
 			"if",
 		],

@@ -10,7 +10,7 @@ import pytest
 from proof.android import observe
 from proof.android.navigation import nav
 from proof.formplayer.test_case_list_moments import (
-    COMPARISONS, LOOKUP, PATIENTS, TAB, _check_patients, _features, _members, _patients, _stages,
+    COMPARISONS, LOOKUP, PATIENTS, TAB, _check_patients, _features, _members, _patients, _save_case_lists, _stages,
 )
 from proof.matrix.authoring import Authoring
 from proof.observe import services
@@ -47,13 +47,17 @@ def _badges(release, blobs, archive, stage):
 
 
 @pytest.mark.parametrize("scenario", tuple(COMPARISONS))
-def test_android_keeps_hq_comparisons_beside_a_new_instant_filter(android_documents, hq, android_evidence, scenario):
+def test_android_keeps_hq_comparisons_beside_a_new_instant_filter(
+    android_documents, hq, editor_driver, android_evidence, scenario,
+):
     document = android_documents["hq-case-lists"]
     comparison = COMPARISONS[scenario]
     with webapps_hq.authored_project(document, "A", configure=_features) as project:
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
         database = _patients(project, author, comparison)
         for stage in _stages(project, author, scenario, comparison):
+            if stage == "first":
+                _save_case_lists(project, editor_driver, (0, 2))
             label = f"moments-{scenario}-{stage}"
             with project.released(services.formplayer(), database=database, label=label) as release:
                 archive = observe.release_archive(release)
@@ -85,7 +89,7 @@ def test_android_keeps_hq_comparisons_beside_a_new_instant_filter(android_docume
                 assert [tab["title"] for tab in tabs] == ([TAB] if comparison.core else []), tabs
                 assert all("raised" not in tab for tab in tabs), tabs
                 headers = [_texts(cell) for cell in patients["header"][0]["children"]]
-                columns = [headers.index(header) for header in ("Due", "Period", "Day")]
+                columns = [headers.index(header) for header in ("Due", "Period", "Day", "Contact")]
                 [tile] = tiles
                 _check_patients(
                     stage, comparison, release.doc["modules"], badges=badges, order=patients["order"],
