@@ -170,12 +170,19 @@ export class XPathNodesetCardinalityError extends Error {
 export class XPathInvalidPathError extends Error {
 	readonly missedIn: string | null;
 	readonly missingInstance: boolean;
+	/** The reached Search path, as Core names it in an optimized list cell. */
+	readonly missingReference?: string;
 
-	constructor(missedIn: string | null, missingInstance = false) {
+	constructor(
+		missedIn: string | null,
+		missingInstance = false,
+		missingReference?: string,
+	) {
 		super("XPath references a path that does not exist in the instance.");
 		this.name = "XPathInvalidPathError";
 		this.missedIn = missedIn;
 		this.missingInstance = missingInstance;
+		this.missingReference = missingReference;
 	}
 }
 

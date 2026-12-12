@@ -2,13 +2,20 @@ import type {
 	CaseRowWithCalculated,
 	CaseStore,
 	ProjectSearchSort,
-	SearchResultInstance,
 	SearchSortCell,
 	SearchSortColumn,
 } from "@/lib/case-store/store";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
+import {
+	bindCaseTextVariables,
+	caseTextKeyVariants,
+} from "@/lib/commcare/suite/case-list/calculationText";
 import { detailBindings } from "@/lib/commcare/suite/case-list/detailBindings";
-import { resultCalculationExpressionWire } from "@/lib/commcare/suite/case-list/resultDetailText";
+import { columnLoadBehavior } from "@/lib/commcare/suite/case-list/optimizations";
+import {
+	resultCalculationChoice,
+	resultCalculationExpressionWire,
+} from "@/lib/commcare/suite/case-list/resultDetailText";
 import { searchStorageInstance } from "@/lib/commcare/suite/case-search/types";
 import {
 	serializeWire,
@@ -32,7 +39,10 @@ import {
 	type XPathTextPart,
 } from "../xpath/evaluator";
 import { invokeGeneratedJavaRosaFunction } from "../xpath/generatedJavaRosaFunctions";
-import type { XPathRuntimeValue } from "../xpath/runtimeValues";
+import {
+	XPathInvalidPathError,
+	type XPathRuntimeValue,
+} from "../xpath/runtimeValues";
 import { dayNumberEpochOf, type EvalContext } from "../xpath/types";
 import {
 	caseCalculation,
@@ -147,48 +157,47 @@ function authorizedWorld(args: ResultColumns & Authorized): LoadResultWorld {
 	};
 }
 
-/** Core orders the entire eligible list by its displayed fields. Load the
- * worker's world before the transaction, then evaluate only the sort
- * fields on that response. The store returns them with the page, leaving
- * the other fields to be evaluated on just the rows the page shows. */
+/** EntityLoaderHelper loads every eligible reference before sorting.
+ * NodeEntityFactory evaluates every field, including a non-sort field on
+ * a later page. Only an optimized detail uses AsyncEntity instead. Load
+ * the worker's world before the transaction, then bind the fields once to
+ * the response the store captured. */
 export async function prepareAndroidSearchResultPage(
 	args: ListProjection & LoadResultWorld,
 ) {
-	const bind = await prepareResultFields(args);
-	let captured:
-		| { instance: SearchResultInstance; fields: ResultFields }
-		| undefined;
-	const fieldsFor = (instance: SearchResultInstance) => {
-		if (captured === undefined || captured.instance !== instance)
-			captured = {
-				instance,
-				fields: bind(
-					searchResultsSnapshotFromInstance(instance, false, args.indexed),
-				),
-			};
-		return captured.fields;
-	};
+	const config = args.menu.caseListConfig;
+	const optimized = config?.columns.some(
+		(column) =>
+			column.notOnList !== true &&
+			column.visibleInList !== false &&
+			columnLoadBehavior(config, column) !== undefined,
+	);
+	const bind = await prepareResultFields(args, optimized);
+	const display = new Map<string, ResultReader>();
 	const projectSort: ProjectSearchSort = (instance, ids) => {
+		const fields = bind(
+			searchResultsSnapshotFromInstance(instance, false, args.indexed),
+		);
 		const columns = new Map<string, SearchSortColumn>();
-		for (const [uuid, field] of fieldsFor(instance))
+		for (const [uuid, field] of fields) {
 			if (args.sorted.has(uuid)) columns.set(uuid, field.sortValues(ids));
+			else if (optimized) display.set(uuid, field);
+			else display.set(uuid, loadedField(field.sortValues(ids)));
+		}
 		return columns;
 	};
 	return {
 		projectSort,
-		projectRows(
-			rows: readonly CaseRowWithCalculated[],
-			instance: SearchResultInstance,
-		) {
-			if (args.columns.every(({ uuid }) => args.sorted.has(uuid)))
-				return [...rows];
-			return displayedRows(rows, fieldsFor(instance), args.sorted);
+		projectRows(rows: readonly CaseRowWithCalculated[]) {
+			return display.size ? displayedRows(rows, display) : [...rows];
 		},
 	};
 }
 
-type ResultField = {
+type ResultReader = {
 	read: (id: string) => string;
+};
+type ResultField = ResultReader & {
 	sortValues: (ids: readonly string[]) => SearchSortColumn;
 };
 type ResultFields = ReadonlyMap<string, ResultField>;
@@ -232,15 +241,29 @@ function sortColumn(
 	return { cells, shared };
 }
 
+/** The store returns the sort fields with each row. Keep the other fields
+ * in the same compact form and expand their shared joins only on the page. */
+function loadedField({ cells, shared }: SearchSortColumn): ResultReader {
+	return {
+		read(id) {
+			const cell = cells[id];
+			return typeof cell === "string"
+				? cell
+				: cell
+						.map((part) => (typeof part === "number" ? shared[part] : part))
+						.join("");
+		},
+	};
+}
+
 function displayedRows(
 	rows: readonly CaseRowWithCalculated[],
-	fields: ResultFields,
-	sorted?: ReadonlySet<string>,
+	fields: ReadonlyMap<string, ResultReader>,
 ) {
 	return rows.map((row) => {
 		const calculated = { ...row.calculated };
 		for (const [uuid, field] of fields)
-			if (!sorted?.has(uuid)) calculated[uuid] = field.read(row.case_id);
+			calculated[uuid] = field.read(row.case_id);
 		return { ...row, calculated };
 	});
 }
@@ -329,6 +352,7 @@ export function planAndroidResultColumn(wire: WireExpr, instance: string) {
 			slots: ResultCalls,
 			context: (id: string) => EvalContext,
 			timeZone?: string,
+			optimizedSource?: () => string,
 		): ResultField {
 			const shared: ResultCalls = new Map();
 			for (const call of calls) {
@@ -340,29 +364,48 @@ export function planAndroidResultColumn(wire: WireExpr, instance: string) {
 				...context(id),
 				sharedResultCalls: shared.size ? shared : undefined,
 			});
+			// AsyncEntity.evaluateField and evaluateSortData use the same
+			// diagnostic as text. Only a reached, unloaded Search instance
+			// takes this path. Ordinary lists and Details propagate the error.
+			const fieldValue = <T>(run: () => T): T | string => {
+				try {
+					return evaluateInDeviceZone(timeZone, run);
+				} catch (error) {
+					if (
+						!optimizedSource ||
+						!(error instanceof XPathInvalidPathError) ||
+						!error.missingReference
+					)
+						throw error;
+					return `<invalid xpath: The problem was located in ${optimizedSource()}:\nInstance referenced by ${error.missingReference} has not been loaded>`;
+				}
+			};
 			const read = (id: string) =>
-				evaluateInDeviceZone(timeZone, () =>
-					xpathToString(evaluate(text, rowContext(id))),
+				fieldValue(() => xpathToString(evaluate(text, rowContext(id))));
+			const pieces = (id: string) => {
+				if (!shared.size) return [read(id)];
+				const value = fieldValue(() =>
+					evaluateResultTextParts(text, rowContext(id)),
 				);
-			const pieces = (id: string) =>
-				shared.size
-					? evaluateInDeviceZone(timeZone, () =>
-							evaluateResultTextParts(text, rowContext(id)),
-						)
-					: [read(id)];
+				return typeof value === "string" ? [value] : value;
+			};
 			return { read, sortValues: (ids) => sortColumn(pieces, ids) };
 		},
 	};
 }
 
-async function prepareResultFields(args: ResultColumns & LoadResultWorld) {
+async function prepareResultFields(
+	args: ResultColumns & LoadResultWorld,
+	optimized = false,
+) {
 	const { doc, menu, columns, locale } = args;
 	const calculations = columns.flatMap((column) => {
 		const value = column.searchResultCalculation;
 		return value
 			? [
 					{
-						uuid: column.uuid,
+						column,
+						value,
 						expression: caseCalculation(
 							{ ...column, expression: value.expression },
 							locale,
@@ -389,16 +432,49 @@ async function prepareResultFields(args: ResultColumns & LoadResultWorld) {
 			lookup: { naming: lookup.naming, instanceScope: "suite" as const },
 		}),
 	};
-	const sources = calculations.map(({ uuid, expression }) => {
-		const wire = resultCalculationExpressionWire(expression, {
-			columnUuid: uuid,
+	const sources = calculations.map(({ column, value, expression }) => {
+		const options = {
+			columnUuid: column.uuid,
 			menu,
 			expressions: moduleContexts,
 			bindings,
-			target: "suite",
+			target: "suite" as const,
+		};
+		const wire = resultCalculationExpressionWire(expression, {
+			...options,
 			branch: "search-result",
 		});
-		return { uuid, ...planAndroidResultColumn(wire, searchResultsInstance) };
+		// Text.evaluate names the outer template, including its translated
+		// variables where the suite prints the expression directly.
+		let source: string | undefined;
+		const template = () => {
+			if (column.texts === undefined || column.visibleInList === false)
+				return "$calculated_property";
+			if (source !== undefined) return source;
+			const result = resultCalculationExpressionWire(value.expression, {
+				...options,
+				branch: "search-result",
+			});
+			const full = value.searchOnly
+				? result
+				: resultCalculationChoice(
+						result,
+						resultCalculationExpressionWire(column.expression, {
+							...options,
+							root: "casedb",
+						}),
+					);
+			const variants = caseTextKeyVariants(full, column.texts);
+			source = serializeWire(bindCaseTextVariables(full, variants), {
+				target: "suite",
+			}).text;
+			return source;
+		};
+		return {
+			uuid: column.uuid,
+			optimizedSource: optimized ? template : undefined,
+			...planAndroidResultColumn(wire, searchResultsInstance),
+		};
 	});
 	return (results: SearchResultsSnapshot): ResultFields => {
 		const fields = new Map<string, ResultField>();
@@ -435,8 +511,8 @@ async function prepareResultFields(args: ResultColumns & LoadResultWorld) {
 				dayNumberEpoch: dayNumberEpochOf(session),
 			};
 		};
-		for (const { uuid, bind } of sources)
-			fields.set(uuid, bind(slots, context, args.timeZone));
+		for (const { uuid, bind, optimizedSource } of sources)
+			fields.set(uuid, bind(slots, context, args.timeZone, optimizedSource));
 		return fields;
 	};
 }

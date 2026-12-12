@@ -318,10 +318,11 @@ it.each(["android", "web-apps"] as const)(
 
 async function orderedPeople(
 	scenario: "android" | "web-apps" | "android-roster" | "android-name-first",
+	loading?: "cache" | "defer" | "defer-sibling",
 ) {
 	const web = scenario === "web-apps";
 	const nameFirst = scenario === "android-name-first";
-	const branchName = nameFirst ? "Zulu" : "Ada";
+	const branchName = nameFirst || loading === "cache" ? "Zulu" : "Ada";
 	const name = prop("person", "case_name");
 	const prompt = testUuid("sort-prompt");
 	const answer = term(input(prompt));
@@ -369,11 +370,17 @@ async function orderedPeople(
 		...calculatedColumn(status, "Status", term(name), {
 			visibleInDetail: false,
 		}),
+		...(loading && loading !== "defer-sibling" && { loadBehavior: loading }),
 		searchResultCalculation: { expression },
 	};
 	const columns = nameFirst
 		? [...list.columns, statusColumn]
 		: [statusColumn, ...list.columns];
+	if (loading === "defer-sibling")
+		columns.push({
+			...calculatedColumn(ordinary, "Note", term(literal("Open"))),
+			loadBehavior: "defer",
+		});
 	const order = columns.map(({ uuid }) => uuid);
 	const fixture = buildDoc({
 		appId,
@@ -394,6 +401,7 @@ async function orderedPeople(
 				caseType: "person",
 				caseListConfig: {
 					columns,
+					...(loading && { optimizations: true as const }),
 					listColumnOrder: order,
 					detailColumnOrder: [...order],
 					searchInputs: [
@@ -549,6 +557,55 @@ it("checks a non-sort Android Search column on eligible cases beyond the first p
 		reason: { kind: "search-answers-not-loaded" },
 	});
 });
+
+const missingAnswerCell =
+	"<invalid xpath: The problem was located in $calculated_property:\nInstance referenced by instance(search-input:results)/input/field[@name = 'person_name'] has not been loaded>";
+
+it("sorts and displays the Android cached field's error text on the affected row", async () => {
+	const request = await orderedPeople("android", "cache");
+	// By Name or with a blank substituted in ZZZ + answer, Zulu would be
+	// on the last page. Its error text sorts before the B names.
+	expect(
+		await loadCasesAction({
+			...request,
+			page: { offset: 0, limit: 2 },
+			search: true,
+			inputValues: {},
+		}),
+	).toMatchObject({
+		kind: "rows",
+		totalCount: 52,
+		rows: [
+			{ case_name: "Zulu", calculated: { [status]: missingAnswerCell } },
+			{ case_name: "B10", calculated: { [status]: "B10" } },
+		],
+	});
+});
+
+it.each(["defer", "defer-sibling"] as const)(
+	"keeps the Android list open when one cell reads an unavailable answer with %s",
+	async (loading) => {
+		const request = await orderedPeople("android-name-first", loading);
+		const search = { ...request, search: true, inputValues: {} };
+		expect(
+			await loadCasesAction({ ...search, page: { offset: 0, limit: 1 } }),
+		).toMatchObject({
+			kind: "rows",
+			totalCount: 52,
+			rows: [{ case_name: "B10", calculated: { [status]: "Ready" } }],
+		});
+		expect(
+			await loadCasesAction({ ...search, page: { offset: 50, limit: 50 } }),
+		).toMatchObject({
+			kind: "rows",
+			totalCount: 52,
+			rows: [
+				{ case_name: "Zoe", calculated: { [status]: "Ready" } },
+				{ case_name: "Zulu", calculated: { [status]: missingAnswerCell } },
+			],
+		});
+	},
+);
 
 it("orders Android cells with joined roster text and returns the exact field used for sorting", async () => {
 	const request = await orderedPeople("android-roster");

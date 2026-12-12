@@ -455,8 +455,22 @@ function evalInvoke(
 			if (
 				instanceId === "search-input" ||
 				instanceId.startsWith("search-input:")
-			)
-				throw new XPathInvalidPathError(instanceId, true);
+			) {
+				// TreeReference prints the instance ID without quotes. Keep the
+				// reached path's own steps and predicates, including the current
+				// question name when several branches read different answers.
+				let path = node;
+				while (
+					path.parent?.from === node.from &&
+					(T.Children.has(path.parent.type) || path.parent.type === T.Filtered)
+				)
+					path = path.parent;
+				throw new XPathInvalidPathError(
+					instanceId,
+					true,
+					`instance(${instanceId})${source.slice(node.to, path.to)}`,
+				);
+			}
 			throw new Error(
 				`Unsupported XPath instance in Preview: instance('${instanceId}')`,
 			);
