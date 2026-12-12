@@ -23,7 +23,7 @@ def _calculations(sibling):
     return {
         sibling: "concat('Visit ', /data/selection)",
         "copied": f"../{sibling}",
-        "chosen": f"if(/data/selection = 'north', ../{sibling}, /data/fallback)",
+        "chosen": f"if(/data/selection = 'north', ../{sibling}, ../../../../fallback)",
     }
 
 
@@ -141,7 +141,8 @@ def test_relative_case_reads_follow_the_property_through_rename(hq, core_runner,
             "kind": "if",
             "cond": {"kind": "eq", "left": answers["selection"],
                      "right": {"kind": "term", "term": {"kind": "literal", "value": "north"}}},
-            "then": relative, "else": answers["fallback"],
+            "then": relative,
+            "else": {"kind": "term", "term": {**answers["fallback"]["term"], "spelling": "relative"}},
         }
         identity = [
             {"entityKind": "module", "novaEntityUuid": module_uuid, "uniqueId": menu.unique_id, "xmlns": None},
