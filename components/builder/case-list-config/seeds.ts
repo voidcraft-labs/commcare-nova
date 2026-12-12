@@ -98,17 +98,22 @@ export function uniqueInputName(
 // ── Property choice ───────────────────────────────────────────────
 
 /**
- * Pick the property a fresh row should bind: `case_name` first
+ * Keep an existing condition's anchor when a simple field can use it.
+ * Otherwise pick the property a fresh row should bind: `case_name` first
  * (unused), then any unused text property, any unused property,
  * and finally the first property even if taken: never unbound.
- * Returns `undefined` only when the case type declares nothing.
+ * Returns `undefined` when no property has a name a simple field can use.
  */
 export function pickSeedProperty(
 	caseType: CaseType | undefined,
 	used: ReadonlySet<string>,
+	recovered?: string,
 ): CaseProperty | undefined {
 	const props = caseType?.properties.filter(hasAuthoredCasePropertyName) ?? [];
 	if (props.length === 0) return undefined;
+	const anchor =
+		recovered && props.find((property) => property.name === recovered);
+	if (anchor) return anchor;
 	const unused = props.filter((p) => !used.has(p.name));
 	const textUnused = unused.filter((p) => effectiveDataType(p) === "text");
 	return (
@@ -247,7 +252,8 @@ export function representedColumnProperties(
 			column.kind !== "calculated" ? [column.field] : [],
 		),
 	);
-	return (caseType?.properties ?? []).filter((property) =>
-		represented.has(property.name),
+	return (caseType?.properties ?? []).filter(
+		(property) =>
+			hasAuthoredCasePropertyName(property) && represented.has(property.name),
 	);
 }

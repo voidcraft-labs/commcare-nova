@@ -70,6 +70,71 @@ describe("each feature's detector", () => {
 	}
 });
 
+describe("a case property read only by a question's wording", () => {
+	const fieldUuid = testUuid("wording-field");
+	const wording = {
+		parts: [{ kind: "case-ref" as const, caseType: "patient", property: "Ა" }],
+	};
+
+	it.each(["source", "translation", "stale translation"] as const)(
+		"limits the available platforms for a live read in the %s",
+		(source) => {
+			const label = source === "source" ? wording : proseText("Region");
+			const doc = buildDoc({
+				caseTypes: [
+					{ name: "patient", properties: [{ name: "Ა", label: "Region" }] },
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						forms: [
+							{
+								name: "Visit",
+								type: "followup",
+								fields: [f({ kind: "text", uuid: fieldUuid, id: "q", label })],
+							},
+						],
+					},
+				],
+			});
+			const current = source !== "stale translation";
+			if (source !== "source") {
+				const unit = makeTranslationUnitId("field", fieldUuid, "label");
+				doc.localization = {
+					sourceLanguage: "eng",
+					defaultLanguage: "eng",
+					languageOrder: ["eng", "spa"],
+					wireCodes: { eng: "en", spa: "es" },
+					translations: {
+						spa: {
+							[unit]: {
+								value: wording,
+								valueMode: "independent-values",
+								sourceFingerprint: translationSourceFingerprint(
+									"prose",
+									current ? label : proseText("Previous label"),
+								),
+								origin: "human",
+								review: "reviewed",
+								translatedFrom: "eng",
+							},
+						},
+					},
+				};
+			}
+			expect(contentRunsOn(doc)).toEqual(current ? ["web-apps"] : PLATFORMS);
+			const uses = platformFeatureUses(doc, only("web-case-property-read"));
+			expect(uses).toHaveLength(current ? 1 : 0);
+			if (current)
+				expect(uses[0]).toMatchObject({
+					owner: { kind: "field", fieldUuid },
+					site: { kind: "expression", ref: { uuid: fieldUuid, slot: "label" } },
+				});
+		},
+	);
+});
+
 describe("a map location in a Results tile", () => {
 	// HQ writes an address with a zero template width: Web Apps hides it in a
 	// custom tile and Android draws its stored value at its cell, the same

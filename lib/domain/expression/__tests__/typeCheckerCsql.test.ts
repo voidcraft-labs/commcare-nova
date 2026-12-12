@@ -16,6 +16,7 @@ import {
 } from "../../__tests__/chosenCaseFixture";
 import type { BlueprintDoc } from "../../blueprint";
 import { advancedSearchInputDef } from "../../modules";
+import { contentRunsOn, platformFeatureUses } from "../../platformUses";
 import { proseText } from "../../prose";
 import {
 	ancestorPath,
@@ -34,6 +35,7 @@ import {
 	input,
 	isIn,
 	literal,
+	match,
 	matchAll,
 	now,
 	prop,
@@ -594,6 +596,60 @@ describe("reads held for import", () => {
 });
 
 describe("a read of whatever case a link reaches", () => {
+	it.each(["own", "reached", "wrapped"] as const)(
+		"counts and checks a Web-only %s property exactly once in a device filter",
+		(kind) => {
+			const doc = chosenCaseDoc();
+			doc.caseTypes
+				?.find((type) => type.name === "member")
+				?.properties.push({
+					name: "Ა",
+					label: proseText("Region"),
+					data_type: "text",
+				});
+			const property = prop("member", "Ა");
+			const filter = match(
+				kind === "reached"
+					? {
+							...property,
+							via: { kind: "ancestor", via: [{ identifier: "home" }] },
+							readReached: true,
+						}
+					: kind === "wrapped"
+						? term(property)
+						: property,
+				"x",
+				"starts-with",
+			);
+			const app = withFilter(doc, filter);
+			expect(contentRunsOn(app)).toEqual(["web-apps"]);
+			expect(
+				platformFeatureUses(app, {
+					features: new Set(["web-case-property-read"]),
+				}),
+			).toMatchObject([
+				{
+					site: { ref: FILTER(chosen.members), path: ["property"] },
+				},
+			]);
+			const declared = (runsOnlyOn: "web-apps" | "android") => ({
+				...app,
+				appSettings: { ...app.appSettings, runsOnlyOn },
+			});
+			expect(
+				findings(FILTER(chosen.members), filter, declared("android")),
+			).toMatchObject([
+				{
+					reason: "platform-unavailable",
+					platform: { feature: "web-case-property-read", platform: "android" },
+				},
+			]);
+			expect(
+				findings(FILTER(chosen.members), filter, declared("web-apps")),
+			).toEqual([]);
+		},
+	);
+
 	const reached = (identifier: string): Expression => ({
 		kind: "term",
 		term: {

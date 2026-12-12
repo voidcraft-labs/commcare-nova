@@ -20,7 +20,6 @@ import {
 	type CaseType,
 } from "@/lib/domain";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
-import { recordFromEntries } from "@/lib/domain/records";
 import type { JsonObject, JsonValue } from "../sql/database";
 import type { CaseInsert } from "../store";
 import type { SampleCaseGenerator, SampleGeneratorArgs } from "./generator";
@@ -63,7 +62,7 @@ export class HeuristicCaseGenerator implements SampleCaseGenerator {
 
 		const rows: CaseInsert[] = [];
 		for (let i = 0; i < args.count; i++) {
-			const properties: JsonObject = recordFromEntries<JsonValue>([]);
+			const properties: JsonObject = {};
 			for (const property of caseType.properties) {
 				// Explicit standard entries can remain in the catalog for
 				// authoring metadata/order, but every standard value is backed

@@ -27,7 +27,6 @@ import {
 	type CasePropertyDataType,
 	casePropertyDataTypes,
 } from "../casePropertyTypes";
-import { recordFromEntries } from "../records";
 import { CASE_SCALAR_PROPERTY_NAMES } from "../standardCaseProperties";
 import { unhandledKindMessage } from "./errors";
 
@@ -140,7 +139,7 @@ export type CaseTypePropertyJsonSchema =
  * own the scalar guarantees; AJV covers user-defined properties only.
  */
 export function caseTypeToJsonSchema(caseType: CaseType): CaseTypeJsonSchema {
-	const properties = recordFromEntries<CaseTypePropertyJsonSchema>([]);
+	const properties: Record<string, CaseTypePropertyJsonSchema> = {};
 	for (const prop of caseType.properties) {
 		if (CASE_SCALAR_PROPERTY_NAMES.has(prop.name)) continue;
 		properties[prop.name] = propertyToSchema(prop);

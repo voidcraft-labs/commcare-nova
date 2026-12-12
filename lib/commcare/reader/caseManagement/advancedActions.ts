@@ -58,7 +58,7 @@ import {
 	implicitFormSelectionId,
 	replacementFormSelection,
 } from "@/lib/domain/formEntryCases";
-import { isPortableName } from "@/lib/domain/portableName";
+import { isPortableName, nameNeedsWebApps } from "@/lib/domain/portableName";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { submittedElementNameNeedsAndroid } from "@/lib/domain/submittedAnswerName";
 import type { Finding, HqPlace } from "@/lib/publish/hqFindings";
@@ -145,6 +145,7 @@ import {
 	fieldAt,
 	holdsDefault,
 	hqBuildRefusesProperty,
+	PRELOAD_CLAIMS,
 	preloadNameRefusal,
 	preloadReadOf,
 	UNNAMED_PRELOAD,
@@ -3586,6 +3587,12 @@ function readLoadPreloads(
 	const carried = new Set(late.map((row) => row.path));
 	for (const row of late) {
 		recordLateAssignment(r.form, { ...row, source });
+		if (nameNeedsWebApps(row.property))
+			L.takePart(
+				"preload",
+				JSON.stringify([row.path, "web-only"]),
+				PRELOAD_CLAIMS.webCasePreload,
+			);
 		L.takePart(
 			"preload",
 			JSON.stringify([row.path, "ready"]),

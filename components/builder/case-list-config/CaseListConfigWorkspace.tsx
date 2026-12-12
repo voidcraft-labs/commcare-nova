@@ -120,6 +120,7 @@ import {
 	emptyCaseListConfig,
 	type Field,
 	fieldCaseWriteViews,
+	hasAuthoredCasePropertyName,
 	humanizeId,
 	isCaptureField,
 	isOwnerOnlyCaseSearchConfig,
@@ -2943,7 +2944,7 @@ export function CaseListWorkspaceCanvas() {
 				ct && (
 					<MapLayerSetupDialog
 						config={config}
-						properties={ct.properties}
+						properties={ct.properties.filter(hasAuthoredCasePropertyName)}
 						column={pendingMapLayer.next}
 						onCancel={cancelMapLayer}
 						onSave={saveMapLayer}

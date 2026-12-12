@@ -144,10 +144,7 @@ export function CaseOptionsEditor({
 					value={source.labelProperty}
 					disabled={!canEdit}
 					onValueChange={(next) => {
-						if (
-							next &&
-							type?.properties.some((property) => property.name === next)
-						)
+						if (next && choices?.some((property) => property.name === next))
 							onChange({ ...source, labelProperty: next });
 					}}
 				>
@@ -180,10 +177,7 @@ export function CaseOptionsEditor({
 						if (next === "-") {
 							const { sortProperty: _old, ...remaining } = source;
 							onChange(remaining);
-						} else if (
-							next &&
-							type?.properties.some(({ name }) => name === next)
-						) {
+						} else if (next && choices?.some(({ name }) => name === next)) {
 							onChange({ ...source, sortProperty: next });
 						}
 					}}

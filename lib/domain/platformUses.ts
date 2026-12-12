@@ -41,7 +41,8 @@ import { walkSearchRuntimeValues } from "./expression/searchRuntimeValues";
 import { scalarDataType, typeOf } from "./expression/typeChecker";
 import type { CheckPath, Expression, SlotContextRef } from "./expression/types";
 import { slotSite } from "./expression/vocabulary/sites";
-import { walkExpressionNodes } from "./expression/walk";
+import { walkExpression } from "./expression/walk";
+import { proseReadSlotRef, proseSurfaceTemplates } from "./expressionSource";
 import { choiceDisplayFeatures, fieldDisplayValues } from "./fieldDisplay";
 import type { Field } from "./fields";
 import { inlineOptionsOf } from "./fields/selectOptionsSource";
@@ -201,6 +202,22 @@ const SESSION_CONTEXT_FEATURES: ReadonlyMap<string, PlatformFeatureId> =
 		["applanguage", "app-language"],
 	]);
 
+/** A property can be a bare operand or the leaf of a term expression.
+ * Visit each through its term once, at the path shared with its wrapper. */
+function walkPlatformNodes(
+	expression: Expression,
+	visit: (node: Expression, path: CheckPath) => void,
+) {
+	walkExpression(expression, {
+		visitExpression(node, path) {
+			if (node.kind !== "term") visit(node, path);
+		},
+		visitTerm(term, path) {
+			visit({ kind: "term", term }, path);
+		},
+	});
+}
+
 /** The features one expression node is on its own, without typing. */
 function contextFreeFeatures(node: Expression): PlatformFeatureId[] {
 	const found: PlatformFeatureId[] = [];
@@ -326,6 +343,26 @@ export function platformFeatureUses(
 	): PlatformFeatureUse[] => {
 		if (!walksExpressions) return [];
 		const uses: PlatformFeatureUse[] = [];
+		// A single case read in wording is a reference part. Only calculated
+		// parts reach expressionSlotValues, including in current translations.
+		if (carrier.entity === "field" && wanted("web-case-property-read")) {
+			const field = doc.fields[carrier.uuid];
+			if (field) {
+				for (const read of proseSurfaceTemplates(field, doc)) {
+					for (const part of read.template.parts) {
+						if (part.kind !== "case-ref" || !nameNeedsWebApps(part.property))
+							continue;
+						const ref = proseReadSlotRef(field, read);
+						if (ref)
+							uses.push({
+								feature: "web-case-property-read",
+								owner: ownerOf(ref),
+								site: { kind: "expression", ref, path: [] },
+							});
+					}
+				}
+			}
+		}
 		for (const value of expressionSlotValues(doc, carrier)) {
 			if (
 				wanted("case-list-lookup-count") ||
@@ -346,7 +383,7 @@ export function platformFeatureUses(
 				}
 			}
 			let candidate = false;
-			walkExpressionNodes(value.expression, (node) => {
+			walkPlatformNodes(value.expression, (node) => {
 				if (!candidate && mayBeWanted(node, wanted)) candidate = true;
 			});
 			if (!candidate) continue;
@@ -379,14 +416,14 @@ export function platformFeatureUses(
 							...valueContext,
 							runsOnDevice: true,
 						};
-						walkExpressionNodes(runtime, (node, path) =>
+						walkPlatformNodes(runtime, (node, path) =>
 							visit(node, [...valuePath, ...path], deviceContext),
 						);
 					},
 				);
 				continue;
 			}
-			walkExpressionNodes(value.expression, (node, path) =>
+			walkPlatformNodes(value.expression, (node, path) =>
 				visit(node, path, context),
 			);
 		}

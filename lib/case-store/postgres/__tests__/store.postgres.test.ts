@@ -462,7 +462,8 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			first_name: "other",
 			Ωprobe: "Greek",
 			_probe: "underscore",
-			["__proto__"]: "own",
+			__Proto__: "mixed case",
+			constructor: "own",
 		};
 		const caseTypeSchemas = buildSchemaMap({
 			name: "patient",
@@ -734,6 +735,39 @@ describe("PostgresCaseStore — atomic case schema changes", () => {
 			);
 		},
 	);
+
+	it("reshapes an own value without inventing a missing inherited-name property", async () => {
+		const store = makeStore(OWNER_A);
+		const sync = (data_type: "single_select" | "multi_select") =>
+			store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "patient",
+				caseTypeSchemas: buildSchemaMap({
+					name: "patient",
+					properties: ["answer", "constructor"].map((name) => ({
+						name,
+						label: proseText(name),
+						data_type,
+					})),
+				}),
+			});
+		await sync("single_select");
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_type: "patient",
+				case_name: "Ana",
+				properties: { answer: "yes" },
+			},
+		});
+		await sync("multi_select");
+		const rows = await store.query({
+			reading: CASEDB_READING,
+			appId: APP_ID,
+			caseType: "patient",
+		});
+		expect(rows[0]?.properties).toEqual({ answer: ["yes"] });
+	});
 
 	it("retains an archived clock's meaning separately from a UTC value with the same text", async () => {
 		const store = makeStore(OWNER_A);

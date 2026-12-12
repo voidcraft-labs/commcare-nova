@@ -24,6 +24,7 @@ import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import { useBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { useUserProperties } from "@/lib/doc/hooks/useUserCollections";
 import { projectSearchEditBatch } from "@/lib/doc/projectSearchEdits";
+import { hasAuthoredCasePropertyName } from "@/lib/domain/casePropertyName";
 import { literal, term } from "@/lib/domain/expression/builders";
 import {
 	type OrdinaryCaseSearchConfig,
@@ -82,7 +83,8 @@ export function ProjectSearchSettings({
 	const propertyNames =
 		caseTypes
 			.find((type) => type.name === currentCaseType)
-			?.properties.map((property) => property.name) ?? [];
+			?.properties.filter(hasAuthoredCasePropertyName)
+			.map((property) => property.name) ?? [];
 	const send = (change: Parameters<typeof projectSearchEditBatch>[2]) => {
 		try {
 			const result = commitMany(

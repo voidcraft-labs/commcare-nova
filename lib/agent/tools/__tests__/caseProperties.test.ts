@@ -63,7 +63,22 @@ describe("record property authoring", () => {
 			{},
 			buildDoc({
 				caseTypes: [{ name: "patient", properties: [{ name, label: "Name" }] }],
-				modules: [],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Patient" },
+						]),
+						forms: [
+							{
+								name: "Visit",
+								type: "followup",
+								fields: [f({ kind: "text", id: "note", label: "Note" })],
+							},
+						],
+					},
+				],
 			}),
 		);
 		const address = { caseType: "patient", property: name };

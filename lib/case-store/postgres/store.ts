@@ -99,10 +99,7 @@ import {
 	casePropertyDataTypeSchema,
 } from "@/lib/domain/casePropertyTypes";
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
-import {
-	compileCasePropertyValidator,
-	createCasePropertyValidator,
-} from "@/lib/domain/expression/casePropertyValidator";
+import { createCasePropertyValidator } from "@/lib/domain/expression/casePropertyValidator";
 import {
 	compilerBugMessage,
 	unhandledKindMessage,
@@ -113,7 +110,7 @@ import {
 	schemaForDataType,
 } from "@/lib/domain/expression/jsonSchema";
 import { isWriteAssignable } from "@/lib/domain/expression/ruleSets";
-import { ownRecordValue, recordFromEntries } from "@/lib/domain/records";
+import { ownRecordValue } from "@/lib/domain/records";
 import {
 	caseDatetimeValue,
 	paddedTimeOfDay,
@@ -5211,7 +5208,7 @@ export class PostgresCaseStore implements CaseStore {
 				});
 				mergedProperties = { ...existing.properties, ...incoming };
 			} else if (validator !== undefined) {
-				const inherited = recordFromEntries<unknown>([]);
+				const inherited: Record<string, unknown> = {};
 				for (const [key, value] of Object.entries(existing.properties)) {
 					if (validator.declared.has(key)) inherited[key] = value;
 				}
@@ -6152,8 +6149,8 @@ export class PostgresCaseStore implements CaseStore {
 				continue;
 			}
 			const sources = new Set(renames.map((rename) => rename.from));
-			const properties: JsonObject = recordFromEntries<JsonValue>([]);
-			const legacyTimeTags = recordFromEntries(
+			const properties: JsonObject = {};
+			const legacyTimeTags = Object.fromEntries(
 				Object.entries(row.legacy_time_tags).filter(
 					([key]) => !sources.has(key),
 				),
@@ -6921,7 +6918,7 @@ export class PostgresCaseStore implements CaseStore {
 			const legacyTimeTags = { ...row.legacy_time_tags };
 			for (const flip of args.flips) {
 				const source = next ?? row.properties;
-				const value = source[flip.property];
+				const value = ownRecordValue(source, flip.property);
 				if (value === undefined || value === null) continue;
 				const conforms =
 					flip.toType === "multi_select"
@@ -8049,7 +8046,7 @@ export class PostgresCaseStore implements CaseStore {
 		}
 
 		const decoded = decodeStoredCaseSchema(appId, caseType, row.schema);
-		const validate = compileCasePropertyValidator(this.ajv, decoded.schema);
+		const validate = this.ajv.compile(decoded.schema);
 		const entry: ValidatorCacheEntry = {
 			schemaJson,
 			linkedOnly: row.linked_only,

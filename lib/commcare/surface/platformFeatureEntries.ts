@@ -11,6 +11,10 @@ import type { PlatformFeatureId } from "@/lib/domain/platforms";
 
 /** Each platform feature's manifest entries, in inventory order. */
 export const PLATFORM_FEATURE_ENTRIES = {
+	"web-case-property-read": [
+		"expressions-and-data/web-apps-case-property-read",
+	],
+	"web-case-preload": ["forms-and-case-writes/web-apps-case-preload"],
 	"datetime-question": ["questions/date-and-time-xsd-datetime"],
 	"worker-distance": ["menus-and-case-lists/9-distance"],
 	"sort-by-distance": ["menus-and-case-lists/type-distance"],

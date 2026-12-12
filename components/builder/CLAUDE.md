@@ -379,8 +379,9 @@ account or a stop (`drawsItem`); a review with nothing to bring in but a read to
 record sends that bring-in at once, once, and then the dialog publishes by
 itself or returns to its review step where the next publish changes something.
 Formula completions and rename sources include properties known only by
-their restored names. Native column, Search, choice and write pickers keep
-the authored property grammar. A formula completion inserts a quoted
+their restored names. Starting values, native columns, map and order
+sources, simple Search fields, related record IDs, choices and write
+pickers keep the authored property grammar. A formula completion inserts a quoted
 property reference when the name falls outside the hashtag alphabet.
 
 A published take held by a case-property rename shows the recorded moves in
