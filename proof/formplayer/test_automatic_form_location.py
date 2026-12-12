@@ -125,13 +125,15 @@ def app_location_stages(project, driver, evidence):
         with author.step("app-location-reader"):
             credential = operations.seed_api_user(unit, "location@example.invalid", edit_locations=True)
 
-    def read(label):
+    def read(label, **options):
         with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
             answers = retain.app_reads(author, app_id, credential)
             data, media = retain.project_data_reads(author, app_id, credential)
         source = retain.reading_input(answers, data, media, base, claims="full")
         request = {"id": f"app-location-{label}", "mode": "first-read", "input": source}
-        [reading] = retain.run_bundle([{**request, "holds": [{"key": "app", "pointer": "", "value": None}]}])
+        [reading] = retain.run_bundle([{
+            **request, **options, "holds": [{"key": "app", "pointer": "", "value": None}],
+        }])
         assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
         return request, reading
 
@@ -170,6 +172,28 @@ def app_location_stages(project, driver, evidence):
         assert identities() == original
         evidence(f"{stage}-review", {"identities": original, "changes": reading["firstPublish"], "label": label})
         yield stage, xmlns, label
+
+    # A later HQ save moves the request to the two forms. The registration
+    # calculation still reads the same node. Both individual switches and
+    # the cleared app setting must survive the change review and its export.
+    _, published = read("republished")
+    baseline = published["held"][0]["found"]
+    _pages.save_form_attributes(author, app_id, 0, 0, [("auto_gps_capture", "true")], "registration request")
+    with author.step("app-location-clear"):
+        hqside.app_attributes(unit, app_id, {"auto_gps_capture": False})
+    _, incoming = read("later-hq-edit", expected=baseline, reviewChanges=True)
+    review = incoming["review"]
+    assert review["kind"] == "changes", review
+    target = review["target"]
+    assert not target["appSettings"].get("captureLocation")
+    forms = target["formOrder"][target["moduleOrder"][0]]
+    assert [target["forms"][key]["captureLocation"] for key in forms] == [True, True]
+    [capture] = [key for key, field in baseline["fields"].items() if field["id"] == "capture_at"]
+    assert target["fields"][capture]["calculate"] == baseline["fields"][capture]["calculate"]
+    wire = review["application"]
+    assert wire["auto_gps_capture"] is False
+    assert [form["auto_gps_capture"] for form in wire["modules"][0]["forms"]] == [True, True]
+    evidence("later-hq-edit", {"review": review["kind"], "app": False, "forms": forms})
 
 
 def check_location_submission(instance, xmlns, expected):

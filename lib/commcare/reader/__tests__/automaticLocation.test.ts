@@ -119,7 +119,8 @@ it.each([false, true])(
 		if (!server.ok && !builder.ok) {
 			expect(builder.findings).toEqual(server.findings);
 			expect(builder.findings.map(({ code }) => code)).toContain("INVALID_REF");
-			expect(builder.nextDoc).toBe(doc);
+			expect(builder.nextDoc).toEqual(server.nextDoc);
+			expect(doc.appSettings.captureLocation).toBe(true);
 		} else if (builder.ok) {
 			expect(builder.nextDoc.appSettings.captureLocation).toBeUndefined();
 			expect(Object.values(builder.nextDoc.forms)[0].captureLocation).toBe(
