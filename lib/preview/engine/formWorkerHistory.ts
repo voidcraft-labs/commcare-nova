@@ -80,7 +80,7 @@ export type FormWorkerAction = FormWorkerHistory["actions"][number];
 export type FormWorkerAnswer = z.infer<typeof answer>;
 
 /** A case change can compare, format or copy a Hidden Value before any
- * numeric conversion. Even a text destination can hold a number or a string
+ * numeric conversion. Even a text destination can hold a Boolean, number or string
  * depending on the branch that ran. The submitted spelling cannot tell us
  * which. Follow returned values, including copies through other calculations,
  * without enrolling a text result just because its condition uses numbers. */
@@ -93,14 +93,14 @@ export function caseCalculationRoots(
 	const roots = new Set<Uuid>();
 	if (!form) return roots;
 	const { fields } = form;
-	const numeric = new Map<Uuid, boolean>();
-	const canHoldNumber = (uuid: Uuid): boolean => {
+	const requiresReplay = new Map<Uuid, boolean>();
+	const canHoldNumberOrBoolean = (uuid: Uuid): boolean => {
 		const field = fields.get(uuid);
-		if (field?.held === "number") return true;
+		if (field?.held === "number" || field?.held === "boolean") return true;
 		if (field?.hiddenValueSource !== "calculate") return false;
-		const cached = numeric.get(uuid);
+		const cached = requiresReplay.get(uuid);
 		if (cached !== undefined) return cached;
-		numeric.set(uuid, false);
+		requiresReplay.set(uuid, false);
 		const ref = { entity: "field", uuid, slot: "calculate" } as const;
 		const calculation = form.expressionAt(ref);
 		if (!calculation) return false;
@@ -110,7 +110,7 @@ export function caseCalculationRoots(
 			visitAssignmentOutputs(value, [], (output) => {
 				if (found) return;
 				if (output.kind === "term" && output.term.kind === "field") {
-					found = canHoldNumber(output.term.uuid);
+					found = canHoldNumberOrBoolean(output.term.uuid);
 					return;
 				}
 				if (output.kind === "term" && output.term.kind === "form-node") {
@@ -139,20 +139,21 @@ export function caseCalculationRoots(
 				if (output === calculation) return;
 				context ??= slotContext(doc, ref, new Map());
 				const held = context && typeOf(output, context)?.held;
-				found =
-					held === "number" ||
-					(typeof held === "object" && held.nodes === "number");
+				const scalar = typeof held === "object" ? held.nodes : held;
+				found = scalar === "number" || scalar === "boolean";
 			});
 		};
 		inspect(calculation);
-		numeric.set(uuid, found);
+		requiresReplay.set(uuid, found);
 		return found;
 	};
 	for (const uuid of consumedFields) {
 		const field = fields.get(uuid);
 		if (
 			field?.kind === "hidden" &&
-			(field.type === "decimal" || field.type === "int" || canHoldNumber(uuid))
+			(field.type === "decimal" ||
+				field.type === "int" ||
+				canHoldNumberOrBoolean(uuid))
 		)
 			roots.add(uuid);
 	}
