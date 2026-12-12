@@ -30,6 +30,7 @@ import {
 	type ChoiceDisplayGate,
 	type ChoiceFormEntry,
 	calculatedChoices,
+	choiceAnswersWithDisplay,
 	choiceAnswerWriter,
 	choiceDisplayGates,
 	choiceDisplayTest,
@@ -77,18 +78,33 @@ export type ChoiceCondition = { indexedFirst: boolean } & (
 	| { kind: "literal"; read: LookupRead; text: string; equal: boolean }
 );
 
-export type ChoicePopulation =
-	| { kind: "all" | "none"; possibleOnly?: true }
+/** Uncertain visibility widens a population without changing its filter.
+ * A possible conflict then needs qualification, even when the filter alone
+ * determines exactly which rows can share a saved code. */
+interface ChoiceVisibility {
+	possibleOnly?: true;
+	answerCombinations?: true;
+}
+
+function uncertainVisibility(reason: "limit" | "unverified"): ChoiceVisibility {
+	return {
+		possibleOnly: true,
+		...(reason === "limit" && { answerCombinations: true }),
+	};
+}
+
+export type ChoicePopulation = ChoiceVisibility & ChoiceRowSelection;
+
+type ChoiceRowSelection =
+	| { kind: "all" | "none" }
 	/** Rows a worker reaches depend on what they enter. Every row is checked
 	 * as a superset, and a finding there is reported unverified.
 	 * `answerCombinations`: the earlier answers have a closed list of values,
 	 * but more combinations of them than `CHOICE_ANSWER_CHECK_LIMIT` allows. */
-	| { kind: "during-entry"; answerCombinations?: true; mayFail?: true }
+	| { kind: "during-entry"; mayFail?: true }
 	| {
 			kind: "fixture-filter";
 			predicates: readonly Expression[];
-			possibleOnly?: true;
-			answerCombinations?: true;
 	  }
 	| {
 			kind: "closed-answers";
@@ -96,11 +112,10 @@ export type ChoicePopulation =
 			questions: ReadonlyMap<Uuid, readonly string[] | { column: string }>;
 			gates?: readonly ChoiceDisplayGate[];
 	  }
-	| { kind: "ordinal"; positions?: ReadonlySet<number>; possibleOnly?: true }
+	| { kind: "ordinal"; positions?: ReadonlySet<number> }
 	| {
 			kind: "filtered";
 			conditions: readonly ChoiceCondition[];
-			possibleOnly?: true;
 			gates?: readonly ChoiceDisplayGate[];
 	  };
 
@@ -179,9 +194,11 @@ export function choiceProjectionMode(
 
 /** If an unknown conversion stops evaluation, a clean superset settles
  * uniqueness, but cannot establish that a later operand will run safely.
- * Only scalar comparisons over single answers and literals with total
- * conversions are safe to skip. */
-function totalAnswerFilter(expression: Expression) {
+ * Only scalar comparisons with total conversions are safe to skip. */
+function totalAnswerFilter(
+	expression: Expression,
+	table: LookupTableDefinition,
+) {
 	let total = true;
 	walkExpression(expression, {
 		visitExpression(node) {
@@ -213,7 +230,26 @@ function totalAnswerFilter(expression: Expression) {
 			total = false;
 		},
 		visitTerm(term) {
-			if (term.kind !== "literal" && term.kind !== "field") total = false;
+			if (term.kind === "literal" || term.kind === "choice") return;
+			if (term.kind === "field" && !term.filters && !term.role) return;
+			if (
+				term.kind === "table-column" &&
+				term.tableId === table.id &&
+				typeof term.columnId === "string"
+			) {
+				// A single ordinary cell always has a text value, even when
+				// blank. Repeated declarations can fail scalar conversion and
+				// a storage query can require a string on the other side.
+				const read = resolveLookupRead(table, term.columnId);
+				if (
+					read?.column &&
+					!read.column.repeated &&
+					!read.column.index &&
+					(read.declarationCount ?? 1) === 1
+				)
+					return;
+			}
+			total = false;
 		},
 	});
 	return total;
@@ -223,13 +259,25 @@ function totalAnswerFilter(expression: Expression) {
 export function choiceFilterFallback(
 	error: unknown,
 	carrier: LookupOptionsSourceCarrier,
+	table: LookupTableDefinition,
+	population: ChoicePopulation,
 ): ChoicePopulation | undefined {
-	if (error instanceof ChoiceAnswerLimitReached)
+	if (error instanceof ChoiceAnswerLimitReached) {
+		// Running out of display alternatives partway through a row
+		// cannot erase the equalities and text matches already proved.
+		if (population.kind === "filtered")
+			return {
+				kind: "filtered",
+				conditions: population.conditions,
+				...uncertainVisibility("limit"),
+			};
 		return ANSWER_COMBINATIONS_EXCEEDED;
+	}
 	if (unknownChoiceContext(error))
 		return {
 			kind: "during-entry",
-			...(!carrier.predicates.every(totalAnswerFilter) && {
+			...(population.answerCombinations && { answerCombinations: true }),
+			...(!carrier.predicates.every((p) => totalAnswerFilter(p, table)) && {
 				mayFail: true as const,
 			}),
 		};
@@ -246,8 +294,7 @@ export function projectedPopulation(
 	return {
 		kind: "fixture-filter",
 		predicates: carrier.predicates,
-		...(entry.possibleOnly && { possibleOnly: true }),
-		...(entry.possibleOnly === "limit" && { answerCombinations: true }),
+		...(entry.possibleOnly && uncertainVisibility(entry.possibleOnly)),
 	};
 }
 
@@ -268,8 +315,8 @@ export function choicePopulation(
 			| Extract<ChoicePopulation, { kind: "fixture-filter" }>,
 	): ChoicePopulation => {
 		const gates = choiceDisplayGates(doc, carrier, new Map());
-		if (gates === "limit") return ANSWER_COMBINATIONS_EXCEEDED;
-		if (gates === "unverified") return { ...population, possibleOnly: true };
+		if (typeof gates === "string")
+			return { ...population, ...uncertainVisibility(gates) };
 		return gates.some((gate) => !gate.hidden.size)
 			? { kind: "none" }
 			: population;
@@ -316,8 +363,11 @@ export function choicePopulation(
 				carrier,
 				new Map([[arg.term.uuid, listed]]),
 			);
-			if (gates === "limit") return ANSWER_COMBINATIONS_EXCEEDED;
-			const displayed = choiceDisplayTest(gates === "unverified" ? [] : gates);
+			const visibility =
+				typeof gates === "string" ? uncertainVisibility(gates) : {};
+			const displayed = choiceDisplayTest(
+				typeof gates === "string" ? [] : gates,
+			);
 			if (listed) {
 				const positions = new Set<number>();
 				for (const value of listed) {
@@ -327,22 +377,15 @@ export function choicePopulation(
 						if (n > 0) positions.add(n);
 					} catch (error) {
 						if (!unknownChoiceContext(error)) throw error;
-						return { kind: "ordinal", possibleOnly: true };
+						return { kind: "ordinal", ...visibility, possibleOnly: true };
 					}
 				}
-				return {
-					kind: "ordinal",
-					...(gates === "unverified" && { possibleOnly: true }),
-					positions,
-				};
+				return { kind: "ordinal", ...visibility, positions };
 			}
 			if (field?.kind === "single_select" || field?.kind === "text") {
 				// A hidden blank supplies no positive position.
 				if (!displayed(() => "1")) return { kind: "none" };
-				return {
-					kind: "ordinal",
-					...(gates === "unverified" && { possibleOnly: true }),
-				};
+				return { kind: "ordinal", ...visibility };
 			}
 		}
 	}
@@ -692,8 +735,21 @@ export function choicePopulation(
 					]),
 				),
 			);
-			if (gates === "limit") return ANSWER_COMBINATIONS_EXCEEDED;
-			if (gates === "unverified") return { kind: "during-entry" };
+			if (typeof gates === "string") {
+				// A directly read Hidden Value still needs its calculation
+				// domain. Otherwise only visibility is missing. Keep the
+				// filter, including the branches a hidden answer can reach.
+				for (const values of questions.values())
+					if (!("column" in values) && !values.length)
+						return gates === "limit"
+							? ANSWER_COMBINATIONS_EXCEEDED
+							: { kind: "during-entry" };
+				return {
+					kind: "closed-answers",
+					questions,
+					...uncertainVisibility(gates),
+				};
+			}
 			for (const gate of gates)
 				for (const [uuid, options] of gate.calculations)
 					questions.set(uuid, [...options.keys()]);
@@ -740,13 +796,12 @@ function gatedFiltered(
 		);
 	}
 	const gates = choiceDisplayGates(doc, carrier, answers);
-	if (gates === "limit") return ANSWER_COMBINATIONS_EXCEEDED;
-	const unverified = possibleOnly || gates === "unverified";
 	return {
 		kind: "filtered",
 		conditions,
-		...(unverified ? { possibleOnly: true as const } : {}),
-		...(gates !== "unverified" && gates.length ? { gates } : {}),
+		...(possibleOnly && { possibleOnly: true as const }),
+		...(typeof gates === "string" && uncertainVisibility(gates)),
+		...(typeof gates !== "string" && gates.length ? { gates } : {}),
 	};
 }
 
@@ -884,7 +939,7 @@ export function choiceTraversalColumns(
 export function choiceFilterNeedsEntry(
 	doc: BlueprintDoc,
 	carrier: LookupOptionsSourceCarrier,
-) {
+): "filter" | "display" | false {
 	if (carrier.owner.kind !== "field" || !carrier.location.formUuid)
 		return false;
 	const [first] = carrier.predicates;
@@ -904,7 +959,10 @@ export function choiceFilterNeedsEntry(
 		walkExpression(predicate, {
 			visitTerm(term) {
 				if (term.kind === "field") reads.add(term.uuid);
-				if (term.kind === "literal" && typeof term.value !== "string")
+				if (
+					term.kind === "literal" &&
+					(typeof term.value !== "string" || term.data_type)
+				)
 					plain = false;
 			},
 			visitExpression(node) {
@@ -914,28 +972,24 @@ export function choiceFilterNeedsEntry(
 		});
 	}
 	if (!reads.size) return false;
-	if (!plain) return true;
+	if (!plain || [...reads].some((id) => doc.fields[id]?.kind === "hidden"))
+		return "filter";
+	// A display condition can need the device only for some assignments.
+	// Resolve it before deciding whether those need separate passes.
 	const structure = formStructure(doc, carrier.location.formUuid);
 	reads.add(carrier.owner.fieldUuid);
 	for (const id of reads) {
-		for (
-			let at: Uuid | undefined = id;
-			at;
-			at = structure?.fields.get(at)?.parent
-		) {
-			const field = doc.fields[at];
-			if (
-				field &&
-				(field.kind === "hidden" || ("relevant" in field && field.relevant))
-			)
-				return true;
-		}
+		const parent = structure?.fields.get(id)?.parent;
+		if (parent) reads.add(parent);
+		const field = doc.fields[id];
+		if (field && "relevant" in field && field.relevant) return "display";
 	}
 	return false;
 }
 
 /** Earlier answers that need a distinct pass through the rows:
  * - `none`: no projection or device-sensitive filter needs its own pass;
+ * - `grouped`: the completed display check can run with the grouped filter;
  * - `unlisted`: a projection reads an answer whose values Nova cannot list
  *   (a repeat, a received answer, a single choice whose default is computed
  *   or whose choices come from a table, a free text compared with more than
@@ -947,6 +1001,7 @@ export function choiceFilterNeedsEntry(
  *   combination a display condition hides (`ChoiceDisplayGate`). */
 export type ProjectedChoiceAnswers =
 	| { kind: "none" | "unlisted" | "limit" }
+	| { kind: "grouped"; population: ChoicePopulation }
 	| {
 			kind: "listed";
 			questions: readonly (readonly [Uuid, readonly ChoiceAnswer[]])[];
@@ -971,8 +1026,10 @@ export function projectedChoiceAnswers(
 		walkExpressionTerms(expr, (t) => {
 			if (t.kind === "field") projected.add(t.uuid);
 		});
-	if (!projected.size && !choiceFilterNeedsEntry(doc, carrier))
-		return { kind: "none" };
+	const reason = projected.size
+		? "projection"
+		: choiceFilterNeedsEntry(doc, carrier);
+	if (!reason) return { kind: "none" };
 	if (carrier.owner.kind !== "field" || !carrier.location.formUuid)
 		return { kind: "unlisted" };
 	const facts = formExpressionFacts(doc, carrier.location.formUuid)?.fields;
@@ -1086,6 +1143,22 @@ export function projectedChoiceAnswers(
 	const known = typeof gates === "string" ? [] : gates;
 	if (known.some((gate) => !gate.hidden.size))
 		return { kind: "listed", questions: [], combinations: 0 };
+	// With direct columns and ordinary comparisons the only reason to
+	// separate assignments is a display verdict that differs in certainty.
+	// Reuse the evaluated gates in a single pass over all the rows.
+	if (reason === "display" && !known.some((gate) => gate.uncertain?.size)) {
+		const uncertain =
+			typeof gates === "string" ? gates : visibility.possibleOnly;
+		if (uncertain) return { kind: "none" };
+		return {
+			kind: "grouped",
+			population: {
+				kind: "closed-answers",
+				questions: new Map(questions),
+				gates: known,
+			},
+		};
+	}
 	const hidden = hiddenChoiceAnswers(known);
 	const resolved = questions.map(([id, values]) => {
 		const options = calculatedChoices(known, id);
@@ -1239,7 +1312,9 @@ export function fixtureMembershipTest(
 		fixtures,
 	);
 	const gates = population.gates ?? [];
-	const hidden = hiddenChoiceAnswers(gates);
+	const hidden = population.possibleOnly
+		? choiceAnswersWithDisplay(doc, carrier, population.questions.keys())
+		: hiddenChoiceAnswers(gates);
 	const answers = [...population.questions].map(([uuid, values]) => ({
 		uuid,
 		write: choiceAnswerWriter(form, gates, uuid),

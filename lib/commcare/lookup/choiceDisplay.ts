@@ -6,7 +6,10 @@ import {
 	formExpressionFacts,
 	slotContext,
 } from "@/lib/domain/expression/context";
-import { formStructure } from "@/lib/domain/expression/formStructure";
+import {
+	type FormStructure,
+	formStructure,
+} from "@/lib/domain/expression/formStructure";
 import type { Expression } from "@/lib/domain/expression/types";
 import { functionRow } from "@/lib/domain/expression/vocabulary/functions";
 import {
@@ -133,7 +136,7 @@ export function listedChoiceValues(
 	];
 }
 
-class UnknownChoiceLocaleError extends Error {}
+class UnknownChoiceValueError extends Error {}
 
 /** Core uses the device locale. Guard the converted text only if this
  * assignment reaches the call, after earlier operands and lazy branches. */
@@ -143,15 +146,54 @@ export const choiceEvaluation = {
 	checkCaseConversion(name: "upper-case" | "lower-case", text: string) {
 		const sensitive = name === "upper-case" ? "i" : "I";
 		if (text.includes(sensitive) || /[^ -~]/.test(text))
-			throw new UnknownChoiceLocaleError();
+			throw new UnknownChoiceValueError();
 	},
 };
 
 export function unknownChoiceContext(error: unknown) {
 	return (
 		error instanceof UnknownDayNumberEpochError ||
-		error instanceof UnknownChoiceLocaleError
+		error instanceof UnknownChoiceValueError
 	);
+}
+
+function unresolvedExpression(error: unknown) {
+	return (
+		unknownChoiceContext(error) ||
+		isXPathFunctionInputError(error) ||
+		error instanceof PreviewDataRefusal ||
+		error instanceof PreviewXPathRuntimeError ||
+		error instanceof XPathInvalidPathError ||
+		error instanceof XPathNodesetCardinalityError ||
+		error instanceof XPathDateConversionError ||
+		error instanceof CoreUnroundableDateError
+	);
+}
+
+type CalculatedChoice = ReturnType<typeof calculatedAnswer> | null;
+
+/** An unresolved calculation still has a node. Preserve it through later
+ * calculations and row checks. Only a branch that reads its value needs
+ * the device, just as if the conversion were in that branch itself. */
+class ChoiceDataInstance extends DataInstance {
+	private readonly unresolved = new Set<string>();
+
+	override get(path: string) {
+		if (this.unresolved.has(path)) throw new UnknownChoiceValueError();
+		return super.get(path);
+	}
+
+	write(path: string, value: string | CalculatedChoice) {
+		if (value === null) this.unresolved.add(path);
+		else this.unresolved.delete(path);
+		if (typeof value === "string") this.set(path, value);
+		else this.set(path, value?.text ?? "", value?.scalar);
+	}
+
+	calculation(path: string): CalculatedChoice {
+		if (this.unresolved.has(path)) return null;
+		return { text: this.get(path) ?? "", scalar: this.calculatedScalar(path) };
+	}
 }
 
 export function choiceFormEntry(
@@ -162,7 +204,7 @@ export function choiceFormEntry(
 	if (!form || carrier.owner.kind !== "field")
 		throw new Error("A form supplies the answers to this choice filter.");
 	const root = doc.forms[form].dataRootName ?? "data";
-	const instance = new DataInstance(undefined, root);
+	const instance = new ChoiceDataInstance(undefined, root);
 	instance.initFromFields(
 		formFieldTrees(form, doc.fields, doc.fieldOrder, `/${root}`).submitted,
 	);
@@ -294,13 +336,7 @@ export interface ChoiceDisplayGate {
 	readonly work: number;
 }
 
-type CalculatedChoices = ReadonlyMap<
-	string,
-	{
-		readonly text: string;
-		readonly scalar: ReturnType<DataInstance["calculatedScalar"]>;
-	}
->;
+type CalculatedChoices = ReadonlyMap<string, CalculatedChoice>;
 
 export function calculatedChoices(
 	gates: readonly ChoiceDisplayGate[],
@@ -330,7 +366,7 @@ export function choiceAnswerWriter(
 	return (key: ChoiceAnswer) => {
 		entry.instance.setGeneratedRelevance(path, key !== null);
 		const value = key === null ? undefined : calculated?.get(key);
-		entry.instance.set(path, value?.text ?? key ?? "", value?.scalar);
+		entry.instance.write(path, value === undefined ? (key ?? "") : value);
 	};
 }
 
@@ -391,6 +427,51 @@ export interface ProjectionVisibility {
 	discardedWork?: number;
 }
 
+function displayConditions(
+	doc: BlueprintDoc,
+	structure: FormStructure,
+	choice: Uuid,
+) {
+	const conditionsOf = (uuid: Uuid) => {
+		const conditions: Condition[] = [];
+		for (
+			let at: Uuid | undefined = uuid;
+			at !== undefined && structure.fields.has(at);
+			at = structure.fields.get(at)?.parent
+		) {
+			const field = doc.fields[at];
+			if (field && "relevant" in field && field.relevant)
+				conditions.push({ owner: at, expression: field.relevant });
+		}
+		return conditions.reverse();
+	};
+	const choiceConditions = conditionsOf(choice);
+	// Reaching the choice proves that each of its groups shows, even
+	// when the group's own switch has values we cannot enumerate.
+	const required = new Set(choiceConditions.map(({ owner }) => owner));
+	const answerConditions = (uuid: Uuid) =>
+		conditionsOf(uuid).filter(({ owner }) => !required.has(owner));
+	return { choiceConditions, required, answerConditions };
+}
+
+/** Which answers might be hidden while the choice shows, even when the
+ * check cannot afford to evaluate the conditions themselves. */
+export function choiceAnswersWithDisplay(
+	doc: BlueprintDoc,
+	carrier: LookupOptionsSourceCarrier,
+	answers: Iterable<Uuid>,
+): Set<Uuid> {
+	const form = carrier.location.formUuid;
+	const structure = form && formStructure(doc, form);
+	if (!structure || carrier.owner.kind !== "field") return new Set(answers);
+	const { answerConditions } = displayConditions(
+		doc,
+		structure,
+		carrier.owner.fieldUuid,
+	);
+	return new Set([...answers].filter((id) => answerConditions(id).length));
+}
+
 /** Conditions on the lookup question and on the answers a filter or row
  * expression reads. Follow each condition through its inputs' groups,
  * relevance and calculations. Inputs that can vary together must be tried
@@ -407,21 +488,16 @@ export function choiceDisplayGates(
 	const structure = formStructure(doc, form);
 	const facts = formExpressionFacts(doc, form)?.fields;
 	if (!structure || !facts) return "unverified";
-	const conditionsOf = (uuid: Uuid) => {
-		const conditions: Condition[] = [];
-		for (
-			let at: Uuid | undefined = uuid;
-			at !== undefined && structure.fields.has(at);
-			at = structure.fields.get(at)?.parent
-		) {
-			const field = doc.fields[at];
-			if (field && "relevant" in field && field.relevant)
-				conditions.push({ owner: at, expression: field.relevant });
-		}
-		return conditions.reverse();
-	};
+	const { choiceConditions, required, answerConditions } = displayConditions(
+		doc,
+		structure,
+		choice,
+	);
 	const targets = [choice, ...answers.keys()]
-		.map((uuid) => ({ uuid, conditions: conditionsOf(uuid) }))
+		.map((uuid) => ({
+			uuid,
+			conditions: uuid === choice ? choiceConditions : answerConditions(uuid),
+		}))
 		.filter(
 			(target) =>
 				target.conditions.length || doc.fields[target.uuid]?.kind === "hidden",
@@ -464,7 +540,7 @@ export function choiceDisplayGates(
 				!field
 			)
 				return false;
-			const conditions = conditionsOf(uuid);
+			const conditions = answerConditions(uuid);
 			const formula = field.kind === "hidden" ? field.calculate : undefined;
 			active.add(uuid);
 			if (!dependencies(conditions, ordered, active, formula)) return false;
@@ -595,17 +671,15 @@ export function choiceDisplayGates(
 				const path = entry.pathOf(uuid);
 				if (doc.fields[uuid]?.kind !== "hidden")
 					return () => entry.instance.get(path) ?? "";
-				const options = new Map<
-					string,
-					{ text: string; scalar: ReturnType<DataInstance["calculatedScalar"]> }
-				>();
+				const options = new Map<string, CalculatedChoice>();
 				calculations.set(uuid, options);
 				return () => {
 					if (!entry.instance.isGeneratedRelevant(path)) return "";
-					const text = entry.instance.get(path) ?? "";
-					const scalar = entry.instance.calculatedScalar(path);
-					const key = JSON.stringify([typeof scalar, text]);
-					options.set(key, { text, scalar });
+					const value = entry.instance.calculation(path);
+					const key = JSON.stringify(
+						value && [typeof value.scalar, value.text],
+					);
+					options.set(key, value);
 					return key;
 				};
 			});
@@ -624,6 +698,12 @@ export function choiceDisplayGates(
 			const hidden = new Map<string, Map<string, Uuid[]>>();
 			const uncertain = new Set<readonly Uuid[]>();
 			const shown = new Map<Uuid, boolean>();
+			// A device-dependent switch can hide an input to a calculation.
+			// Try both outcomes under this assignment, sharing the decision
+			// across the whole group. Each replay charges the usual work.
+			const decisions: boolean[] = [];
+			let nextDecision = 0;
+			let possibleOnly = false;
 			const visible = (conditions: Condition[]) =>
 				conditions.every(({ owner }) => {
 					const known = shown.get(owner);
@@ -631,33 +711,44 @@ export function choiceDisplayGates(
 					const test = tests.get(owner);
 					if (!test) throw new Error("A display condition has no test.");
 					charge();
-					const result = test();
+					let result: boolean;
+					try {
+						result = test();
+					} catch (error) {
+						if (!unresolvedExpression(error)) throw error;
+						possibleOnly = true;
+						// The choice cannot offer rows on the hidden branch.
+						if (required.has(owner)) return true;
+						if (!projection) throw error;
+						if (nextDecision === decisions.length) decisions.push(false);
+						result = decisions[nextDecision++];
+					}
 					shown.set(owner, result);
 					return result;
 				});
-			for (let i = 0; i < combinations; i++) {
+			const check = (combination: number) => {
 				shown.clear();
-				let index = i;
+				nextDecision = 0;
+				possibleOnly = false;
+				let index = combination;
 				for (const input of inputs) {
 					const size = input.values?.length ?? 1;
 					const value = input.values?.[index % size] ?? "";
 					index = Math.floor(index / size);
 					const relevant = visible(input.conditions);
 					entry.instance.setGeneratedRelevance(input.path, relevant);
-					if (!relevant) entry.instance.set(input.path, "");
+					if (!relevant) entry.instance.write(input.path, "");
 					else if (input.calculate) {
 						charge();
-						const { text, scalar } = input.calculate();
-						entry.instance.set(input.path, text, scalar);
-					} else entry.instance.set(input.path, value);
+						try {
+							entry.instance.write(input.path, input.calculate());
+						} catch (error) {
+							if (!projection || !unresolvedExpression(error)) throw error;
+							entry.instance.write(input.path, null);
+						}
+					} else entry.instance.write(input.path, value);
 				}
-				let possibleOnly = false;
-				try {
-					if (lookup && !visible(lookup.conditions)) continue;
-				} catch (error) {
-					if (!unknownChoiceContext(error)) throw error;
-					possibleOnly = true;
-				}
+				if (lookup && !visible(lookup.conditions)) return;
 				const key = JSON.stringify(values.map((value) => value()));
 				const blank = targets
 					.filter((target) => !visible(target.conditions))
@@ -674,6 +765,14 @@ export function choiceDisplayGates(
 					alternatives.set(mask, blank);
 				}
 				hidden.set(key, alternatives);
+			};
+			for (let i = 0; i < combinations; i++) {
+				do {
+					check(i);
+					// Backtrack to the last switch we have only tried hidden.
+					while (decisions.at(-1)) decisions.pop();
+					if (decisions.length) decisions[decisions.length - 1] = true;
+				} while (decisions.length);
 			}
 			if (!projection && uncertain.size) return "unverified";
 			gates.push({
@@ -691,14 +790,7 @@ export function choiceDisplayGates(
 		const reason =
 			error instanceof ChoiceAnswerLimitReached
 				? "limit"
-				: isXPathFunctionInputError(error) ||
-						unknownChoiceContext(error) ||
-						error instanceof PreviewDataRefusal ||
-						error instanceof PreviewXPathRuntimeError ||
-						error instanceof XPathInvalidPathError ||
-						error instanceof XPathNodesetCardinalityError ||
-						error instanceof XPathDateConversionError ||
-						error instanceof CoreUnroundableDateError
+				: unresolvedExpression(error)
 					? "unverified"
 					: undefined;
 		if (!reason) throw error;

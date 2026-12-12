@@ -129,8 +129,11 @@ export function fixtureDeterminesChoices(
 					local = false;
 			},
 			visitTerm(term) {
+				// A static option prints as its current string literal. Its
+				// identity is resolved from the document, never from an answer.
 				if (
 					term.kind !== "literal" &&
+					term.kind !== "choice" &&
 					!(
 						term.kind === "field" &&
 						!term.filters &&

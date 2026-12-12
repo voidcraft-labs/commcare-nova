@@ -558,11 +558,14 @@ class ChoiceOffences {
 	}
 }
 
+type ChoicePassPlan = ChoicePopulation | "limit";
+
 /** Each assignment has a distinct set of co-offered values. Stream an
  * entire assignment before advancing its form instance. Static questions
  * share the existing bounded pass over large worker fixtures, as does a
  * choice whose projection reads unknown answers or exceeds its limit.
- * Remember which finite projections still need a qualified finding. */
+ * Keep the grouped display checks and remember which finite projections
+ * still need a qualified finding. */
 function* choicePasses(
 	doc: BlueprintDoc,
 	sources: ReturnType<typeof collectLookupOptionsSourceCarriers>,
@@ -570,10 +573,10 @@ function* choicePasses(
 ): Generator<{
 	sources: readonly LookupOptionsSourceCarrier[];
 	entry?: ChoiceFormEntry;
-	status?: ReadonlyMap<LookupOptionsSourceCarrier, "hidden" | "limit">;
+	status?: ReadonlyMap<LookupOptionsSourceCarrier, ChoicePassPlan>;
 }> {
 	const ordinary = [];
-	const status = new Map<LookupOptionsSourceCarrier, "hidden" | "limit">();
+	const status = new Map<LookupOptionsSourceCarrier, ChoicePassPlan>();
 	for (const carrier of sources) {
 		const answers = projectedChoiceAnswers(doc, carrier, rowCount);
 		if (answers.kind === "listed") {
@@ -585,8 +588,10 @@ function* choicePasses(
 			if (checked) continue;
 			// No entry reaches this question. Still check the fixture is
 			// present and bind its row count to the worker receipt.
-			status.set(carrier, "hidden");
+			status.set(carrier, { kind: "none" });
 		} else if (answers.kind === "limit") status.set(carrier, "limit");
+		else if (answers.kind === "grouped")
+			status.set(carrier, answers.population);
 		ordinary.push(carrier);
 	}
 	if (ordinary.length || !sources.length) yield { sources: ordinary, status };
@@ -723,7 +728,7 @@ async function checkWorkerChoicePass(
 	offences: ChoiceOffences,
 	fallbacks: ReadonlyMap<string, ChoicePopulation>,
 	entry?: ChoiceFormEntry,
-	status?: ReadonlyMap<LookupOptionsSourceCarrier, "hidden" | "limit">,
+	status?: ReadonlyMap<LookupOptionsSourceCarrier, ChoicePassPlan>,
 ) {
 	const receipt = createHash("sha256").update(
 		canonicalJsonDigest([
@@ -756,14 +761,20 @@ async function checkWorkerChoicePass(
 	const selectors = sources.flatMap((carrier) => {
 		const { owner, source } = carrier;
 		const id = owner.kind === "field" ? owner.fieldUuid : owner.inputUuid;
-		const population: ChoicePopulation =
-			status?.get(carrier) === "hidden"
-				? { kind: "none" }
-				: (fallbacks.get(id) ??
-					(entry
-						? projectedPopulation(carrier, entry)
-						: choicePopulation(doc, carrier, table)));
+		const planned = status?.get(carrier);
+		const population =
+			fallbacks.get(id) ??
+			(planned && planned !== "limit"
+				? planned
+				: entry
+					? projectedPopulation(carrier, entry)
+					: choicePopulation(doc, carrier, table));
 		const membership = prepareWorkerMembership(population, table);
+		const retryFilter = (error: unknown): never => {
+			const fallback = choiceFilterFallback(error, carrier, table, population);
+			if (fallback) throw new OwnerFilterFallback(id, fallback);
+			throw error;
+		};
 		const workerMembership = async (
 			row: WorkerChoiceRow,
 			position: number,
@@ -773,9 +784,7 @@ async function checkWorkerChoicePass(
 			try {
 				return await membership(row, position, template, reopen);
 			} catch (error) {
-				const fallback = choiceFilterFallback(error, carrier);
-				if (fallback) throw new OwnerFilterFallback(id, fallback);
-				throw error;
+				return retryFilter(error);
 			}
 		};
 		const orderDependent =
@@ -824,19 +833,16 @@ async function checkWorkerChoicePass(
 							try {
 								return staticFilter(await filterNode(row, template));
 							} catch (error) {
-								const fallback = choiceFilterFallback(error, carrier);
-								if (fallback) throw new OwnerFilterFallback(id, fallback);
-								throw error;
+								return retryFilter(error);
 							}
 						}
 					: undefined;
 			if (
 				(population.kind === "during-entry" && !fixtureFilter) ||
-				("possibleOnly" in population && population.possibleOnly)
+				population.possibleOnly
 			)
 				unverified.add(id);
-			if ("answerCombinations" in population && population.answerCombinations)
-				combinations.add(id);
+			if (population.answerCombinations) combinations.add(id);
 			const reads = [
 				["value", source.valueColumnId],
 				["label", source.labelColumnId],
@@ -852,11 +858,7 @@ async function checkWorkerChoicePass(
 				const expression = carrier.projections?.[role];
 				const mode =
 					expression &&
-					choiceProjectionMode(
-						expression,
-						entry,
-						status?.get(carrier) === "limit",
-					);
+					choiceProjectionMode(expression, entry, planned === "limit");
 
 				const projection =
 					expression &&
@@ -1164,6 +1166,8 @@ export function workerChoiceFindings(
 			...(column && { columnLabel: column.label }),
 			...(column?.column && { columnId: column.column.id }),
 			...(column?.member && { memberId: column.member.id }),
+			...((issue.kind === "invalid-filter-path" ||
+				issue.kind === "ambiguous") && { role: issue.role }),
 			offendingRowCount: String(issue.count),
 			offendingRowPositions: issue.firstPositions.join(","),
 			...(issue.kind === "answer-combinations" && { reason: issue.kind }),
@@ -1183,7 +1187,7 @@ export function workerChoiceFindings(
 			],
 			"invalid-filter-path": [
 				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
-				"The worker’s device can’t read a choice using the current filter, label or saved value.",
+				"The worker’s device can’t read a choice using the current filter, label, saved value or sort order.",
 			],
 			unavailable: [
 				"LOOKUP_WORKER_SOURCE_UNAVAILABLE",

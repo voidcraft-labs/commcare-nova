@@ -161,8 +161,15 @@ export function lookupChoiceBaseFindings(args: {
 }): ValidationError[] {
 	const { source, location, owner, table, rows, valueColumn, labelColumn } =
 		args;
-	const invalidPaths: RowOffence[] = [];
-	const ambiguous: RowOffence[] = [];
+	type ReadOffences = Map<
+		ChoiceRole,
+		{
+			column: ResolvedLookupRead;
+			rows: RowOffence[];
+		}
+	>;
+	const invalidPaths: ReadOffences = new Map();
+	const ambiguous: ReadOffences = new Map();
 	const blankValues: RowOffence[] = [];
 	const whitespaceValues: RowOffence[] = [];
 	const blankLabels: RowOffence[] = [];
@@ -186,7 +193,7 @@ export function lookupChoiceBaseFindings(args: {
 			return deviceAtomText(first.value);
 		};
 		// A refusal in one expression does not erase evidence from the
-		// other columns. Count each offending row only once per problem.
+		// other columns. Keep each problem with the read that failed.
 		const project = (
 			role: ChoiceRole,
 			read: typeof source.valueColumnId,
@@ -194,13 +201,18 @@ export function lookupChoiceBaseFindings(args: {
 		) => {
 			if (args.unread?.has(role)) return null;
 			const selected = args.projections?.[role];
+			const report = (issues: ReadOffences) => {
+				const group = issues.get(role);
+				if (!group) issues.set(role, { column: resolved, rows: [offence] });
+				else group.rows.push(offence);
+			};
 			try {
 				const text = selected ? selected(row) : scalar(read, resolved);
 				if (text !== undefined) return text;
-				if (ambiguous.at(-1) !== offence) ambiguous.push(offence);
+				report(ambiguous);
 			} catch (error) {
 				if (!fixtureFilterRefused(error)) throw error;
-				if (invalidPaths.at(-1) !== offence) invalidPaths.push(offence);
+				report(invalidPaths);
 			}
 			return null;
 		};
@@ -285,24 +297,36 @@ export function lookupChoiceBaseFindings(args: {
 	};
 
 	const errors: ValidationError[] = [];
-	if (invalidPaths.length)
+	const readProblem = (
+		role: ChoiceRole,
+		column: ResolvedLookupRead,
+		offences: RowOffence[],
+	) => ({
+		...baseDetails,
+		role,
+		columnLabel: column.label,
+		...(column.column && { columnId: column.column.id }),
+		...(column.member && { memberId: column.member.id }),
+		...offenceDetails(offences),
+	});
+	for (const [role, { column, rows }] of invalidPaths)
 		errors.push(
 			validationError(
 				"LOOKUP_CHOICE_FILTER_INVALID_PATH",
 				location.scope,
-				`The device can’t read a choice for ${owner} from “${table.name}”. You can check the label and saved value against the earlier answers and source rows they use.`,
+				`The device can’t read a choice for ${owner} from “${table.name}”. You can check the label, saved value and sort order against the earlier answers and source rows they use.`,
 				location,
-				{ ...baseDetails, ...offenceDetails(invalidPaths) },
+				readProblem(role, column, rows),
 			),
 		);
-	if (ambiguous.length)
+	for (const [role, { column, rows }] of ambiguous)
 		errors.push(
 			validationError(
 				"LOOKUP_SELECT_SOURCE_AMBIGUOUS",
 				location.scope,
 				`${owner} reads more than one value per row in “${table.name}”. You can choose a position or a detail that matches one value.`,
 				location,
-				{ ...baseDetails, ...offenceDetails(ambiguous) },
+				readProblem(role, column, rows),
 			),
 		);
 	if (blankValues.length > 0) {
@@ -537,13 +561,18 @@ function choiceFindingsForTable(
 			? projectedChoiceEntries(doc, carrier, answers)
 			: [undefined];
 	for (const entry of entries) {
+		const population = entry
+			? projectedPopulation(carrier, entry)
+			: answers.kind === "grouped"
+				? answers.population
+				: choicePopulation(doc, carrier, table);
 		// The two workers can traverse an indexed table in different orders.
 		const readers =
 			carrier.androidSpinner && !doc.appSettings.runsOnlyOn
 				? (["android", "web-apps"] as const)
 				: [undefined];
 		for (const reader of readers) {
-			const check = (fallback?: ChoicePopulation) =>
+			const check = (selection: ChoicePopulation) =>
 				choiceFindingsForEntry(
 					doc,
 					carrier,
@@ -554,13 +583,18 @@ function choiceFindingsForTable(
 					entry,
 					answers.kind === "limit",
 					reader,
-					fallback,
+					selection,
 				);
 			let found: ValidationError[];
 			try {
-				found = check();
+				found = check(population);
 			} catch (error) {
-				const fallback = choiceFilterFallback(error, carrier);
+				const fallback = choiceFilterFallback(
+					error,
+					carrier,
+					table,
+					population,
+				);
 				if (!fallback) throw error;
 				found = check(fallback);
 			}
@@ -581,16 +615,11 @@ function choiceFindingsForEntry(
 	entry: ChoiceFormEntry | undefined,
 	exhausted: boolean,
 	reader: "android" | "web-apps" | undefined,
-	fallback?: ChoicePopulation,
+	population: ChoicePopulation,
 ): ValidationError[] {
 	const valueColumn = resolveLookupRead(table, carrier.source.valueColumnId);
 	const labelColumn = resolveLookupRead(table, carrier.source.labelColumnId);
 	if (valueColumn === undefined || labelColumn === undefined) return [];
-	const population =
-		fallback ??
-		(entry
-			? projectedPopulation(carrier, entry)
-			: choicePopulation(doc, carrier, table));
 	const indexed = table.columns
 		.filter((c) => c.index === "indexed")
 		.map((c) => c.wireName);
@@ -754,8 +783,7 @@ function choiceFindingsForEntry(
 		}
 	}
 	const unverified =
-		(population.kind === "during-entry" && !testRow) ||
-		("possibleOnly" in population && population.possibleOnly);
+		(population.kind === "during-entry" && !testRow) || population.possibleOnly;
 	const findings = lookupChoiceBaseFindings({
 		source: carrier.source,
 		location: carrier.location,
@@ -781,9 +809,7 @@ function choiceFindingsForEntry(
 	if (!(unverified && findings.length) && !uncertain.size) return findings;
 	const managedInDomain = lookupTableManagedInDomain(table);
 	const qualify = (details?: ValidationError["details"], limit = false) => {
-		const combinations =
-			limit ||
-			("answerCombinations" in population && population.answerCombinations);
+		const combinations = limit || population.answerCombinations;
 		return validationError(
 			"LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED",
 			carrier.location.scope,

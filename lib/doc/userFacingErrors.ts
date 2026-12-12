@@ -2564,7 +2564,7 @@ const USER_MESSAGE_BY_CODE: Record<
 		return `The question ${q(fieldName(e))}${form} gets its choices from ${table}, which has no rows, so a phone won't open it. ${next}`;
 	},
 	LOOKUP_CHOICE_FILTER_INVALID_PATH: (e) =>
-		`The worker’s device can’t read a choice from “${det(e, "tableName", "this table")}”. You can check the filter, label and saved value against the earlier answers and source rows they use.`,
+		`The worker’s device can’t read a choice from “${det(e, "tableName", "this table")}”. You can check the filter, label, saved value and sort order against the earlier answers and source rows they use.`,
 	LOOKUP_CHOICE_INDEX_UNOBSERVED: (e) =>
 		`The choices from “${det(e, "tableName", "this table")}” depend on how CommCare HQ indexes it. You can reconnect to its project space to read the worker’s current data.`,
 	LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED: (e) => {

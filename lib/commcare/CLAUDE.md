@@ -2229,7 +2229,9 @@ hold an inline choice, blank, or a fixed starting value.
 `lookup/choiceDisplay.ts::choiceDisplayGates` follows each answer and the
 choice question through their own display conditions, their groups and the
 Hidden Values they read. Conditions with common inputs run under the same
-assignment. A hidden answer reads blank as a scalar
+assignment. When the choice shows, every ancestor it shares with another
+question also shows. This holds even when a free-text answer decides
+whether that group is visible. A hidden answer reads blank as a scalar
 (`XPathPathExpr.getRefValue`) and drops out of a nodeset
 (`XPathLazyNodeset.performEvaluation`). A visible blank stays in the
 nodeset. A hidden choice question offers no rows, but a table with no
@@ -2248,8 +2250,10 @@ neither answers nor display dependencies (`independentAnswerGroups`).
 If a clause fails on a row, the entire filter runs to check whether the
 device reaches that clause. Each pass bounds display, calculation and
 filter enumeration with `CHOICE_ANSWER_CHECK_LIMIT` and charges evaluations
-to the running work meter. After exhaustion the check starts over with
-all rows. Any finding in this superset is
+to the running work meter. When the display check runs out of work, the
+filter still separates rows by any independent conditions it can prove.
+Only a filter with no such evidence falls back to all rows. Any finding
+in this superset is
 `LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED` with `reason: answer-combinations`.
 When a filter depends on inputs Nova cannot enumerate, a possible conflict
 also stays unverified. When only visibility is uncertain, the check still
@@ -2262,6 +2266,8 @@ device-dependent case conversion
 (`FunctionUtils.normalizeCase`) and date-to-number conversion
 (`DateUtils.daysSinceEpoch`) cannot prove a display condition false.
 The conversion checks run only on the operands an assignment reaches.
+A Hidden Value with an unresolved result leaves the other assignments
+intact. An expression can still use a branch that never reads that value.
 A filter needing a device for one answer leaves the evidence for other
 finite answers intact, including when the label, saved value and sort
 come straight from the row. If conversion stops the filter before a

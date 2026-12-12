@@ -17,6 +17,7 @@ import {
 	WorkLimitReached,
 	WorkMeter,
 } from "@/lib/commcare/workMeter";
+import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import { collectLookupOptionsSourceCarriers } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import type { BlueprintDoc } from "@/lib/domain";
@@ -29,6 +30,7 @@ import {
 	literal,
 	lt,
 	match,
+	neq,
 	or,
 	tableColumn,
 	term,
@@ -269,6 +271,103 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			ordinary: [],
 			streamed: [],
 		});
+	});
+
+	it("applies a filter bound to the English choice before projecting aliases", async () => {
+		const { doc, table, rows } = aliases(undefined, "value");
+		const village = Object.values(doc.fields).find(
+			(field) => field.id === "village",
+		);
+		if (
+			village?.kind !== "single_select" ||
+			village.optionsSource.kind !== "query"
+		)
+			throw new Error("Missing the village query.");
+		const parsed = parseFormExpressionForSlot(
+			doc,
+			{ entity: "field", uuid: village.uuid, slot: "choice_rows" },
+			"instance('regions')/regions_list/regions[/data/language = 'en']",
+			new Map([[table.id, table]]),
+		);
+		if (!parsed.ok || parsed.expression?.kind !== "table-rows")
+			throw new Error("Expected a filtered table.");
+		expect(parsed.expression.where).toMatchObject([
+			{ kind: "eq", right: { term: { kind: "choice" } } },
+		]);
+		village.optionsSource.rows = parsed.expression;
+		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(clean);
+	});
+
+	function calculatedAliases() {
+		const { doc, table, rows } = aliases(
+			undefined,
+			"value",
+			undefined,
+			undefined,
+			true,
+		);
+		const language = doc.fields[testUuid("unlisted-language")];
+		const preferred = doc.fields[testUuid("preferred-language")];
+		const village = Object.values(doc.fields).find(
+			(field) => field.id === "village",
+		);
+		if (
+			language?.kind !== "single_select" ||
+			language.optionsSource.kind !== "inline" ||
+			preferred?.kind !== "hidden" ||
+			village?.kind !== "single_select" ||
+			village.optionsSource.kind !== "query" ||
+			village.optionsSource.rows.kind !== "table-rows"
+		)
+			throw new Error("Missing the language calculation or village query.");
+		language.optionsSource.options[0].value = "it";
+		const answer = formField(language.uuid);
+		const upper: Expression = {
+			kind: "call",
+			fn: "upper-case",
+			args: [term(answer)],
+		};
+		return {
+			doc,
+			table,
+			rows,
+			query: village.optionsSource.rows,
+			preferred,
+			french: eq(answer, literal("fr")),
+			upper,
+		};
+	}
+
+	it("keeps the French duplicate when calculating the Italian alias needs the device", async () => {
+		const { doc, table, rows, query, preferred, french, upper } =
+			calculatedAliases();
+		preferred.calculate = ifExpr(french, term(literal("fr")), upper);
+		const result = await verdicts(doc, table, rows);
+		expect(result).toMatchObject({
+			ordinary: [...unverified.ordinary, ...duplicateValue.ordinary],
+			streamed: [...unverified.streamed, ...duplicateValue.streamed],
+		});
+		const column = { columnId: table.columns[1].id };
+		expect(result.details[0]).toMatchObject(column);
+		expect(result.workerDetails[0]).toMatchObject(column);
+
+		// The French-only filter excludes the unresolved calculation.
+		query.where = [french];
+		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(
+			duplicateValue,
+		);
+	});
+
+	it("tries both outcomes when a device controls whether a calculation is visible", async () => {
+		const { doc, table, rows, preferred, upper } = calculatedAliases();
+		preferred.calculate = term(literal("fr"));
+		preferred.relevant = eq(upper, literal("IT"));
+		expect(await verdicts(doc, table, rows)).toMatchObject(unverified);
+		// French now gives a definite witness for the same alias.
+		preferred.relevant = eq(upper, literal("FR"));
+		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(
+			duplicateValue,
+		);
 	});
 
 	// Core reads a question that does not show as blank, so a language that
@@ -682,6 +781,38 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		expect(await verdicts(doc, table, source)).toMatchObject(duplicateValue);
 	});
 
+	it("keeps distinct choices when a scalar equality depends on the device locale", async () => {
+		const { doc, table, rows } = aliases(undefined, "label");
+		const language = doc.fields[testUuid("unlisted-language")];
+		const village = Object.values(doc.fields).find(
+			(field) => field.id === "village",
+		);
+		if (
+			language?.kind !== "single_select" ||
+			language.optionsSource.kind !== "inline" ||
+			village?.kind !== "single_select"
+		)
+			throw new Error("Missing the language or village question.");
+		language.optionsSource.options[0].value = "it";
+		const [code, , district] = table.columns;
+		village.optionsSource = {
+			kind: "lookup",
+			tableId: table.id,
+			valueColumnId: code.id,
+			labelColumnId: district.id,
+			filter: eq(tableColumn(table.id, district.id), {
+				kind: "call",
+				fn: "upper-case",
+				args: [term(formField(language.uuid))],
+			}),
+		};
+		const source = rows.map((row, i) => ({
+			...row,
+			values: { ...row.values, [district.id]: ["IT", "İT", "FR"][i] },
+		}));
+		expect(await verdicts(doc, table, source)).toMatchObject(clean);
+	});
+
 	it.each(["sort", "filter", "label", "value"] as const)(
 		"reports a failing %s independently of later locale-sensitive expressions and other columns",
 		async (slot) => {
@@ -718,7 +849,9 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 			const failed = and(invalid, uncertain);
 			const column: Expression = {
 				kind: "filtered-nodes",
-				of: term(tableColumn(table.id, table.columns[0].id)),
+				of: term(
+					tableColumn(table.id, table.columns[slot === "sort" ? 2 : 0].id),
+				),
 				where: [failed],
 			};
 			if (slot === "sort") village.optionsSource.rowSort = column;
@@ -745,6 +878,16 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				],
 				streamed: ["invalid-filter-path", ...other.streamed],
 			});
+			if (slot !== "filter") {
+				const target = {
+					role: slot,
+					columnId:
+						table.columns[slot === "sort" ? 2 : slot === "label" ? 1 : 0].id,
+				};
+				expect(result.details[0]).toMatchObject(target);
+				expect(result.workerDetails[0]).toMatchObject(target);
+				expect(result.messages[0]).toContain("sort order");
+			}
 			if (slot === "sort" || slot === "filter") {
 				// The other order stops before the failing call on some
 				// devices. Even a unique code and one sort slot cannot
@@ -972,7 +1115,12 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 /** Three single choices a cascade filter reads, each with `options` choices
  * and a blank, over a table whose `value` column the rows fill. `coupled`
  * puts every answer in one clause, so each combination is evaluated whole. */
-function cascade(options: number, values: readonly string[], coupled = false) {
+function cascade(
+	options: number,
+	values: readonly string[],
+	coupled = false,
+	before: ReturnType<typeof f>[] = [],
+) {
 	const table = wireTable("cascade", [
 		{ name: "value", type: "text" },
 		{ name: "label", type: "text" },
@@ -1023,6 +1171,7 @@ function cascade(options: number, values: readonly string[], coupled = false) {
 						name: "Visit",
 						type: "survey",
 						fields: [
+							...before,
 							...levels.map((level, i) =>
 								f({
 									kind: "single_select",
@@ -1059,6 +1208,96 @@ function cascade(options: number, values: readonly string[], coupled = false) {
 }
 
 describe("a filter over the combinations of earlier answers", () => {
+	it.each(["direct", "normalized"] as const)(
+		"streams one grouped cascade when a display condition reads the %s answer",
+		async (display) => {
+			const direct = display === "direct";
+			const { doc, table, rows } = cascade(30, ["X", direct ? "Y" : "X"]);
+			const question = Object.values(doc.fields).find(
+				(field) => field.id === "facility",
+			);
+			if (question?.kind !== "single_select")
+				throw new Error("Missing facility.");
+			const state = term(formField(testUuid("cascade-state")));
+			question.relevant = neq(
+				direct ? state : { kind: "call", fn: "normalize-space", args: [state] },
+				literal(""),
+			);
+			expect(runValidation(doc, context(table))).toEqual([]);
+			let passes = 0;
+			const result = await verifyWorkerChoices(
+				doc,
+				table,
+				async function* () {
+					// Allow a count, the fixture shape and the row scan. Fail
+					// before a regression can open 30 × 31 × 31 streams.
+					passes++;
+					expect(passes).toBeLessThanOrEqual(3);
+					for (const row of rows) yield { row };
+				},
+				{
+					workerBinding: "served fixture",
+					reopenRow: async (p) => ({ row: rows[p - 1] }),
+				},
+			);
+			expect(result.rows).toBe(2);
+			expect(result.issues.map((e) => e.kind)).toEqual(
+				direct ? [] : ["duplicate"],
+			);
+		},
+	);
+
+	it.each(["equality", "ordinal", "fixture", "finite"] as const)(
+		"retains the %s filter when visibility exceeds the answer limit",
+		async (filter) => {
+			const district = testUuid("cascade-district");
+			const { doc, table, rows } = cascade(46, ["X", "X"], false, [
+				f({ kind: "text", id: "district", uuid: district }),
+			]);
+			const question = Object.values(doc.fields).find(
+				(field) => field.id === "facility",
+			);
+			if (question?.kind !== "single_select")
+				throw new Error("Missing facility.");
+			const state = formField(testUuid("cascade-state"));
+			question.relevant = and(
+				eq(state, literal("s1")),
+				eq(formField(testUuid("cascade-kind")), literal("k1")),
+				eq(formField(testUuid("cascade-area")), literal("a1")),
+			);
+			const [value, label, region] = table.columns;
+			const cell = tableColumn(table.id, region.id);
+			const predicates: Record<typeof filter, Expression> = {
+				equality: eq(cell, formField(district)),
+				ordinal: {
+					kind: "call",
+					fn: "number",
+					args: [term(formField(district))],
+				},
+				fixture: or(eq(cell, literal("s1")), eq(cell, literal("s3"))),
+				finite: or(eq(cell, state), eq(cell, literal("global"))),
+			};
+			question.optionsSource = {
+				kind: "query",
+				rows: {
+					kind: "table-rows",
+					tableId: table.id,
+					where: [predicates[filter]],
+				},
+				rowLabel: term(tableColumn(table.id, label.id)),
+				rowValue: term(tableColumn(table.id, value.id)),
+			};
+			// The two choices can never appear together. A position
+			// always returns at most one row, even with a repeated code.
+			rows[1].values[region.id] = "s2";
+			expect(await verdicts(doc, table, rows)).toMatchObject(clean);
+			// A real possible conflict still needs a qualified finding.
+			if (filter === "ordinal") rows[1].values[label.id] = "";
+			else rows[1].values[region.id] = "s1";
+			expect(await verdicts(doc, table, rows)).toMatchObject(overLimit);
+		},
+	);
+
 	it("enumerates the combinations within the limit and names a duplicate offered together", async () => {
 		const { doc, table, rows } = cascade(2, ["x", "x", "y"]);
 		const [carrier] = collectLookupOptionsSourceCarriers(doc);
@@ -2090,6 +2329,11 @@ describe("text answers in separate branches of the same switch", () => {
 		const { doc, table, rows } = branches(11, "either");
 		expect(3 ** 11).toBeGreaterThan(CHOICE_ANSWER_CHECK_LIMIT);
 		expect(await verdicts(doc, table, rows)).toMatchObject(overLimit);
+	});
+
+	it("keeps incompatible prefixes separate when display branches overflow mid-scan", async () => {
+		const { doc, table, rows } = branches(11, "either", "south");
+		expect(await verdicts(doc, table, rows)).toMatchObject(clean);
 	});
 });
 
