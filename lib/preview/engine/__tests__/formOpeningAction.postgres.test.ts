@@ -4375,7 +4375,10 @@ it("replays a Hidden Value copying a raw case name before formatting and compari
 			action: "update",
 			caseType: "patient",
 			target: { kind: "session" },
-			placement: { kind: "save-to-case", path: ["save_total"] },
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "save_total"],
+			},
 			writes: [
 				{
 					property: "total",
@@ -4396,7 +4399,7 @@ it("replays a Hidden Value copying a raw case name before formatting and compari
 				target: { kind: "new" },
 				placement: {
 					kind: "save-to-case",
-					path: ["make_case"],
+					path: ["nova_operations", "make_case"],
 					createScalars: { rawName: true },
 				},
 				name: term({
