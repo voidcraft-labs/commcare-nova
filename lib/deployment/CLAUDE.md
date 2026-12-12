@@ -2876,7 +2876,14 @@ evidence. The native distribution write omits the field list and retains the
 index declarations, description and owner links. Because these resources
 cannot set an index, a publish stops before sending anything where the
 fields indexed in Nova differ by name from the indexed fields recorded for it,
-and names the index as the cause. A field removed or moved changes no index:
+and names the index as the cause. A workbook cannot preserve that identity
+either. HQ includes `is_indexed` in `TypeField` equality. Its uploader
+replaces a same-tag table with a different field definition and assigns
+fresh row IDs even when every UID is supplied. The other apps still
+reference the same tag. The append and replace controls in
+`proof/hq/test_lookup_upload.py::test_index_change_replaces_a_shared_table_even_with_every_row_uid`
+check both apps, the old IDs, owner links and the fixtures delivered to
+two workers. A field removed or moved changes no index:
 that stop is the field list's own, named by the definition check. A publish that restricts
 access sends the distribution change before its row edits. A publish that
 expands access verifies the data edits before exposing the table to all

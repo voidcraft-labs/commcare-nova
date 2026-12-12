@@ -155,11 +155,12 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   (`lib/domain/modules.ts::dormantRegistrationMedia`); the delete refusal
   names them truthfully (`lib/domain/mediaRefs.ts`), and removing the form
   releases them. Left: a control that removes them.
-- **The index of a table that keeps CommCare HQ's table.** A table Nova took
-  over that keeps HQ's table through the JSON resources cannot change its
-  index there, because the JSON resources cannot set one: changing the index
-  in Nova stops the publish (`lib/deployment/lookupJsonPlan.ts::retainedLookupIndexDiffers`).
-  Left: carry the index through a workbook upload.
+- **Changing an index while keeping a table in CommCare HQ.** This needs
+  an HQ write that preserves the table and row IDs. The JSON resources
+  cannot set an index. The workbook upload replaces the table and its
+  rows when only the index changes (`proof/hq/test_lookup_upload.py`).
+  Keep the publish stop in `retainedLookupIndexDiffers` until HQ offers
+  a way to preserve those identities and all readers can be checked.
 - **Names only newer Android reads.** A connection or property name outside
   the XML name alphabet Android reads from API 23 is refused for an app that
   runs on Android (`lib/commcare/xpath/coreNameTokens.ts`,
