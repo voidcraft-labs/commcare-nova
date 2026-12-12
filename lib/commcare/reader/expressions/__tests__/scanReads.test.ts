@@ -81,95 +81,158 @@ const CASES = "instance('casedb')/casedb/case";
 const SESSION = "instance('commcaresession')/session/data";
 
 describe("the scan of an app's expressions", () => {
-	it("reads a repeat's pending query before a calculation that uses the row ID", async () => {
-		const app = buildDoc({
-			caseTypes: [
-				{ name: "patient", properties: [{ name: "flag", label: "Flag" }] },
-				{ name: "asset", properties: [{ name: "flag", label: "Flag" }] },
-			],
-			modules: [
-				{
-					name: "Patients",
-					caseType: "patient",
-					caseListConfig: caseListConfig([{ field: "flag", header: "Flag" }]),
-					forms: [
-						{
-							name: "Visit",
-							type: "followup",
-							fields: [
-								f({
-									kind: "repeat",
-									id: "assets",
-									repeat_mode: "query_bound",
-									data_source: {
-										ids_query: `${CASES}[@case_type = 'asset']/@case_id`,
-									},
-									children: [
-										f({ kind: "hidden", id: "flagged", calculate: "424242" }),
-										f({ kind: "text", id: "note", label: "Note" }),
-									],
-								}),
-							],
-						},
-					],
+	it.each(["direct", "nested repeat", "projected ID"])(
+		"reads a pending repeat's row ID in a calculation (%s)",
+		async (shape) => {
+			const answers = [
+				f({ kind: "hidden", id: "flagged", calculate: "424242" }),
+				f({ kind: "text", id: "note", label: "Note" }),
+			];
+			const filteredIds = (key: string) =>
+				`${CASES}[@case_id = ${key} and zone = 'north']/@case_id`;
+			const nested = shape === "nested repeat";
+			const app = buildDoc({
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "flag", label: "Flag" },
+							{ name: "zone", label: "Zone" },
+						],
+					},
+					{ name: "asset", properties: [{ name: "flag", label: "Flag" }] },
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "flag", header: "Flag" },
+							{ field: "zone", header: "Zone" },
+						]),
+						forms: [
+							{
+								name: "Visit",
+								type: "followup",
+								fields: [
+									f({
+										kind: "repeat",
+										id: "assets",
+										repeat_mode: "query_bound",
+										data_source: {
+											ids_query: `${CASES}[@case_type = 'asset']/@case_id`,
+										},
+										children: nested
+											? [
+													f({
+														kind: "repeat",
+														id: "matches",
+														repeat_mode: "query_bound",
+														data_source: { ids_query: "424243" },
+														children: answers,
+													}),
+												]
+											: answers,
+									}),
+								],
+							},
+						],
+					},
+					{
+						name: "Assets",
+						caseType: "asset",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								name: "Inspect",
+								type: "followup",
+								fields: [f({ kind: "text", id: "details" })],
+							},
+						],
+					},
+				],
+			});
+			const rowId = "current()/../@id";
+			const key = shape === "projected ID" ? filteredIds(rowId) : rowId;
+			const source = exportedBody(app, {
+				xml: (xml) =>
+					xml
+						.replace("424243", filteredIds("current()/../../@id"))
+						.replace(
+							'calculate="424242"',
+							`calculate="count(${CASES}[@case_id = ${key} and flag = 'yes'])"`,
+						),
+			});
+			const reading = readHqApp(await inputFor(source));
+			if (reading.kind !== "read")
+				throw new Error(JSON.stringify(reading.findings));
+			expect(reading.defects).toEqual([]);
+			const result = reading.draft.doc;
+			const repeatId = (id: string) => ({
+				term: {
+					kind: "repeat-row",
+					repeat: fieldNamed(result, id),
+					attribute: "id",
 				},
-				{
-					name: "Assets",
-					caseType: "asset",
-					caseListConfig: caseListConfig([
-						{ field: "case_name", header: "Name" },
-					]),
-					forms: [
-						{
-							name: "Inspect",
-							type: "followup",
-							fields: [f({ kind: "text", id: "details" })],
-						},
-					],
-				},
-			],
-		});
-		const source = exportedBody(app, {
-			xml: (xml) =>
-				xml.replace(
-					'calculate="424242"',
-					`calculate="count(${CASES}[@case_id = current()/../@id and flag = 'yes'])"`,
-				),
-		});
-		const reading = readHqApp(await inputFor(source));
-		if (reading.kind !== "read")
-			throw new Error(JSON.stringify(reading.findings));
-		expect(reading.defects).toEqual([]);
-		const result = reading.draft.doc;
-		expect(result.fields[fieldNamed(result, "flagged")]).toMatchObject({
-			calculate: {
-				kind: "count",
-				via: {
+			});
+			const projected = {
+				kind: "project",
+				of: {
 					kind: "cases",
 					where: [
 						{
 							kind: "and",
 							clauses: [
-								{
-									right: {
-										term: {
-											kind: "repeat-row",
-											repeat: fieldNamed(result, "assets"),
-										},
-									},
-								},
+								{ right: repeatId("assets") },
 								{
 									left: {
-										term: { kind: "prop", caseType: "asset", property: "flag" },
+										term: { kind: "prop", caseType: "asset", property: "zone" },
 									},
 								},
 							],
 						},
 					],
 				},
-			},
-		});
-	});
+				value: { kind: "prop", caseType: "asset", property: "case_id" },
+			};
+			if (nested)
+				expect(result.fields[fieldNamed(result, "matches")]).toMatchObject({
+					data_source: { ids_query: projected },
+				});
+			expect(result.fields[fieldNamed(result, "flagged")]).toMatchObject({
+				calculate: {
+					kind: "count",
+					via: {
+						kind: "cases",
+						where: [
+							{
+								kind: "and",
+								clauses: [
+									{
+										right:
+											shape === "projected ID"
+												? projected
+												: repeatId(nested ? "matches" : "assets"),
+									},
+									{
+										left: {
+											term: {
+												kind: "prop",
+												caseType: "asset",
+												property: "flag",
+											},
+										},
+									},
+								],
+							},
+						],
+					},
+				},
+			});
+		},
+	);
 
 	it("bounds repeated binding and checking of nested case ID projections", () => {
 		const app = doc();
@@ -450,6 +513,8 @@ describe("the scan of an app's expressions", () => {
 				"[(@case_id) = /data/q1 and active = 'yes']",
 				`[${SESSION}/missing = @case_id][zone = 'east']`,
 				"[@case_type = 'patient']['household' = @case_type]",
+				`[@case_id = ${SESSION}/case_id and @case_id = /data/group_choice]`,
+				`[@case_id = ${CASES}[@case_id = ${SESSION}/case_id][/data/group_choice = @case_id]/@case_id]`,
 			].map((where) =>
 				registration(app, relevant, `count(${CASES}${where}/score) > 0`),
 			),

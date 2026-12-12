@@ -8,9 +8,15 @@
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { isReadableCasePropertyName } from "@/lib/domain/casePropertyName";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
-import { activeRowScope, slotContext } from "@/lib/domain/expression/context";
-import { caseQueryKeyType } from "@/lib/domain/expression/typeChecker";
-import type { Expression } from "@/lib/domain/expression/types";
+import {
+	activeRowScope,
+	type ExpressionContext,
+	slotContext,
+} from "@/lib/domain/expression/context";
+import {
+	caseQueryKeyType,
+	expressionRowScope,
+} from "@/lib/domain/expression/typeChecker";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { Uuid } from "@/lib/domain/uuid";
 import { caseTypeHopMap } from "../../caseTypeDepths";
@@ -41,6 +47,7 @@ import {
 	instanceId,
 	joinedClauses,
 	ownCaseWalk,
+	type PathStep,
 	presenceShape,
 	rowProperty,
 	siblingCaseRow,
@@ -382,6 +389,16 @@ function chosenCaseType(
 		: undefined;
 }
 
+function projectsId(rest: readonly PathStep[]): boolean {
+	const [id] = rest;
+	return (
+		rest.length === 1 &&
+		id?.attribute === true &&
+		id.name === "case_id" &&
+		!id.where.length
+	);
+}
+
 /** The indices of the own-case walk a case id key reads: an own-case walk's,
  *  or the `@case_id` of a case keyed on one, which is that case's own id. */
 function keyWalk(key: FormSyntax | undefined): readonly string[] | undefined {
@@ -389,14 +406,10 @@ function keyWalk(key: FormSyntax | undefined): readonly string[] | undefined {
 	const walk = ownCaseWalk(key);
 	if (walk !== undefined) return walk;
 	const read = casedbRow(key);
-	const [id, ...more] = read?.rest ?? [];
 	if (
 		read === undefined ||
 		read.row.where.length !== 1 ||
-		more.length > 0 ||
-		id?.attribute !== true ||
-		id.name !== "case_id" ||
-		id.where.length > 0
+		!projectsId(read.rest)
 	)
 		return undefined;
 	return keyWalk(caseIdKey(read.row.where[0]));
@@ -406,45 +419,51 @@ function sortedDistinct(values: Iterable<string>): string[] {
 	return [...new Set(values)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
+/** A repeat takes its row ID from its query and can read an enclosing
+ * repeat's ID in that query. Process each depth once, then its consumers,
+ * irrespective of the order of the source binds. */
+export function queryBindingLayers(
+	pending: readonly PendingExpression[],
+	indices: readonly number[],
+	contextOf: (ref: PendingExpression["ref"]) => ExpressionContext | undefined,
+): number[][] {
+	const layers = new Map<number, number[]>();
+	const consumers: number[] = [];
+	for (const index of indices) {
+		const { ref } = pending[index];
+		if (ref.slot !== "ids_query") {
+			consumers.push(index);
+			continue;
+		}
+		const depth =
+			contextOf(ref)?.form?.fields.get(ref.uuid)?.repeats.length ?? 0;
+		const level = layers.get(depth) ?? [];
+		level.push(index);
+		layers.set(depth, level);
+	}
+	const ordered = [...layers]
+		.sort(([a], [b]) => a - b)
+		.map(([, level]) => level);
+	if (consumers.length > 0) ordered.push(consumers);
+	return ordered;
+}
+
 export function scanReads(
 	pending: readonly PendingExpression[],
 	doc: BlueprintDoc,
 	env: ExpressionReadEnv,
 ): ScannedReads {
-	// A provisional repeat still holds an empty expression. Resolve the
-	// query by the repeat's identity before reading its children's row IDs,
-	// irrespective of the order of the source binds. Keep only this view
-	// provisional. The normal binding pass checks every query in full.
-	const repeatQueries = new Map<Uuid, Expression>();
-	const querySyntax = new Map<PendingExpression, FormSyntax>();
-	for (const registration of pending) {
-		if (registration.ref.slot !== "ids_query") continue;
-		const prepared = preparedSource(doc, registration);
-		if (!prepared.ok) continue;
-		querySyntax.set(registration, prepared.syntax);
-		const native = nativeInstancePaths(
-			prepared.syntax,
-			instanceSourcesOf(doc, registration, env),
-		);
-		const bound = bindFormSyntax(
-			prepared.text,
-			readingScope(doc, registration, env, new Set(), native),
-			native.syntax,
-		);
-		if (bound.ok && bound.expression !== undefined)
-			repeatQueries.set(registration.ref.uuid, bound.expression);
-	}
-	const scanner = readsScanner(doc, env, repeatQueries);
-	for (const registration of pending) {
-		if (registration.ref.slot === "ids_query") {
-			const syntax = querySyntax.get(registration);
-			if (syntax) scanner.scan(syntax, registration.ref, registration);
-			continue;
+	const scanner = readsScanner(doc, env);
+	const layers = queryBindingLayers(pending, [...pending.keys()], (ref) =>
+		slotContext(doc, ref, lookupTypes(env)),
+	);
+	for (const layer of layers)
+		for (const index of layer) {
+			const registration = pending[index];
+			const prepared = preparedSource(doc, registration);
+			if (prepared.ok)
+				scanner.scan(prepared.syntax, registration.ref, registration);
 		}
-		const prepared = preparedSource(doc, registration);
-		if (prepared.ok)
-			scanner.scan(prepared.syntax, registration.ref, registration);
-	}
 	return scanner.finish();
 }
 
@@ -506,7 +525,6 @@ export function searchRowHoleReads(
 function readsScanner(
 	doc: BlueprintDoc,
 	env: ExpressionReadEnv,
-	repeatQueries?: ReadonlyMap<Uuid, Expression>,
 ): {
 	readonly scan: (
 		syntax: FormSyntax,
@@ -516,6 +534,7 @@ function readsScanner(
 	readonly finish: () => ScannedReads;
 } {
 	const properties = new Map<string, { caseType: string; property: string }>();
+	const repeatTypes = new Map<Uuid, string | undefined>();
 	const entryRows = entryRowsOf(doc);
 	const slugs = new Set<string>();
 	const tags = new Set<string>();
@@ -644,21 +663,6 @@ function readsScanner(
 	): void => {
 		const sources = registration && instanceSourcesOf(doc, registration, env);
 		const context = slotContext(doc, ref, lookupTypes(env));
-		const structure = context?.form;
-		const keyContext =
-			context && structure && repeatQueries?.size
-				? {
-						...context,
-						form: {
-							...structure,
-							expressionAt(slot: Parameters<typeof structure.expressionAt>[0]) {
-								if (slot.slot === "ids_query" && repeatQueries.has(slot.uuid))
-									return repeatQueries.get(slot.uuid);
-								return structure.expressionAt(slot);
-							},
-						},
-					}
-				: context;
 		const row =
 			context === undefined || !registration
 				? undefined
@@ -671,15 +675,50 @@ function readsScanner(
 		const reachable =
 			form === undefined ? [] : [...caseTypeHopMap(doc, moduleType).entries()];
 		const native = nativeInstancePaths(syntax, sources);
+		const rememberRepeat = (type: string | undefined) => {
+			if (ref.slot !== "ids_query") return;
+			const known =
+				type !== undefined &&
+				context?.facts.caseTypes.some((value) => value.name === type);
+			const conflict =
+				repeatTypes.has(ref.uuid) && repeatTypes.get(ref.uuid) !== type;
+			repeatTypes.set(ref.uuid, known && !conflict ? type : undefined);
+		};
+		// A projected case ID identifies the same row as its query. Follow
+		// just the guaranteed tests, before the other predicates' properties
+		// exist. Cache each nested source site for the outer scan as well.
+		const identities = new Map<FormSyntax, { type: string | undefined }>();
+		const rowIdentity = (node: FormSyntax, where: readonly FormSyntax[]) => {
+			const site = core(node);
+			const prior = identities.get(site);
+			if (prior) return prior;
+			const tests = caseRowIdentities(where, true);
+			if (!tests.length) return undefined;
+			const types = new Set<string>();
+			for (const test of tests)
+				if ("caseType" in test) types.add(test.caseType);
+			if (!types.size)
+				for (const test of tests) {
+					if (!("key" in test)) continue;
+					const type = identifiedType(test.key);
+					if (type !== undefined) types.add(type);
+				}
+			const result = { type: types.size === 1 ? [...types][0] : undefined };
+			identities.set(site, result);
+			return result;
+		};
 		// Only the ID operand is needed before declarations. Bind it in the
 		// form's source projection so an entry datum, a case choice and a
 		// repeat row have exactly the identities the checker sees. A relative
 		// step in this predicate refers to the candidate, never a question.
 		let scope: ReturnType<typeof readingScope> | undefined;
 		const identifiedType = (key: FormSyntax): string | undefined => {
-			if (!registration || !keyContext) return undefined;
+			if (!registration || !context) return undefined;
 			const path = flat(key, true);
 			if (!path?.root) return undefined;
+			const nested = casedbRow(key);
+			if (nested && projectsId(nested.rest))
+				return rowIdentity(key, nested.row.where)?.type;
 			const hops = keyWalk(key);
 			const start = hops && walkDatum(key);
 			const leaf = path.steps.at(-1);
@@ -692,7 +731,15 @@ function readsScanner(
 			scope ??= readingScope(doc, registration, env, new Set(), native);
 			const bound = bindFormSyntax(registration.text, scope, start ?? key);
 			if (!bound.ok || !bound.expression) return undefined;
-			const type = caseQueryKeyType(bound.expression, keyContext, "casedb");
+			const term =
+				bound.expression.kind === "term" ? bound.expression.term : undefined;
+			if (
+				term?.kind === "repeat-row" &&
+				term.attribute === "id" &&
+				repeatTypes.has(term.repeat)
+			)
+				return repeatTypes.get(term.repeat);
+			const type = caseQueryKeyType(bound.expression, context, "casedb");
 			if (!hops?.length) return type;
 			// Only a walk from the form's own case can use its ancestor map.
 			if (
@@ -762,26 +809,33 @@ function readsScanner(
 			const rowStep = read?.row ?? (results ? path.steps[1] : undefined);
 			const rest = read?.rest ?? (results ? path.steps.slice(2) : []);
 			if (rowStep === undefined) continue;
+			const suppliesRepeat =
+				ref.slot === "ids_query" &&
+				at === core(native.syntax) &&
+				projectsId(rest);
+			// Search results obtain their row from the supplied search. Leave
+			// that decision to the binder and checker, including related rows.
+			if (suppliesRepeat && results && registration && context) {
+				scope ??= readingScope(doc, registration, env, new Set(), native);
+				const bound = bindFormSyntax(registration.text, scope, at);
+				const row =
+					bound.ok && bound.expression
+						? expressionRowScope(bound.expression, context)
+						: undefined;
+				rememberRepeat(row?.kind === "case" ? row.caseType : undefined);
+			}
 			const formQuery =
 				instance === "casedb" &&
 				form !== undefined &&
 				context?.ruleSet === "form";
 			if (formQuery) {
-				const identities = caseRowIdentities(rowStep.where, true);
-				if (identities.length > 0) {
-					const types = new Set<string>();
-					for (const test of identities)
-						if ("caseType" in test) types.add(test.caseType);
-					if (types.size === 0)
-						for (const test of identities) {
-							if (!("key" in test)) continue;
-							const type = identifiedType(test.key);
-							if (type !== undefined) types.add(type);
-						}
+				const identity = rowIdentity(at, rowStep.where);
+				if (suppliesRepeat) rememberRepeat(identity?.type);
+				if (identity) {
 					// A key of unknown type is not a query of every case. Do
 					// not let it fall back to the form's own type.
-					if (types.size !== 1) continue;
-					const [type] = types;
+					const { type } = identity;
+					if (type === undefined) continue;
 					if (rest.length === 1) note(type, elementProperty(rest[0]));
 					for (const property of predicateProperties(rowStep.where, true))
 						note(type, property);
