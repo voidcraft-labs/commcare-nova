@@ -39713,6 +39713,17 @@
 		"holds": []
 	},
 	{
+		"id": "hq-project-languages/legacy-profile-marker",
+		"base": "hq-project-languages",
+		"entry": "application-and-settings/any-other-profile-properties-features-key-not-in-the-yaml",
+		"change": {
+			"op": "set-json",
+			"pointer": "/profile",
+			"value": { "doc_type": "Profile", "features": {}, "properties": {} }
+		},
+		"holds": []
+	},
+	{
 		"id": "hq-project-languages/obsolete-print-template",
 		"base": "hq-project-languages",
 		"entry": "menus-and-case-lists/detail-print-template",

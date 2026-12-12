@@ -676,6 +676,7 @@
 		"hq-project-languages/active-detail-variables",
 		"hq-project-languages/custom-detail-xml",
 		"hq-project-languages/legacy-detail-variables",
+		"hq-project-languages/legacy-profile-marker",
 		"hq-project-languages/obsolete-print-template",
 		"hq-project-languages/unknown-detail-setting"
 	],
