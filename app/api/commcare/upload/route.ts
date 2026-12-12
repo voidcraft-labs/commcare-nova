@@ -247,6 +247,7 @@ export async function POST(req: NextRequest) {
 			confirm?: unknown;
 			confirmWebApps?: unknown;
 			confirmInstallationProfiles?: unknown;
+			lookupSessionNoticeShown?: unknown;
 			lookupContinuation?: unknown;
 			acceptPlacementMoves?: unknown;
 			viewer?: unknown;
@@ -323,7 +324,9 @@ export async function POST(req: NextRequest) {
 				session.session.id,
 			),
 		};
-		const doc = hydratePersistedBlueprint(app.blueprint as PersistableDoc);
+		// The reply must describe the last head preflight saw, including a
+		// case lookup a collaborator restored while the dialog was open.
+		let doc = hydratePersistedBlueprint(app.blueprint as PersistableDoc);
 		const appId = body.appId;
 		const lookupContinuation = lookupPublishContinuationSchema
 			.optional()
@@ -331,6 +334,7 @@ export async function POST(req: NextRequest) {
 		if (!lookupContinuation.success)
 			throw new ApiError("Choose a valid lookup publish continuation.", 400);
 		const outcome = await publishAppToHq({
+			lookupSessionNoticeShown: body.lookupSessionNoticeShown === true,
 			lookupContinuation: lookupContinuation.data,
 			dataGrant: { kind: "session", sessionId: session.session.id },
 			requireHqImport: null,
@@ -342,10 +346,8 @@ export async function POST(req: NextRequest) {
 			 * throws `AppAccessError`, answered as the first read's is. */
 			reloadHead: async () => {
 				const fresh = await resolveAppAccess(appId, session.user.id, "edit");
-				return {
-					doc: hydratePersistedBlueprint(fresh.app.blueprint as PersistableDoc),
-					seq: fresh.app.mutation_seq,
-				};
+				doc = hydratePersistedBlueprint(fresh.app.blueprint as PersistableDoc);
+				return { doc, seq: fresh.app.mutation_seq };
 			},
 			...(acceptPlacementMoves !== undefined && { acceptPlacementMoves }),
 			appName: body.appName.trim(),

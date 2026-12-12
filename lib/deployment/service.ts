@@ -59,6 +59,7 @@ import { placementsToHold } from "@/lib/commcare/placementHolds";
 import type { CommCareServer } from "@/lib/commcare/servers";
 import { COMMCARE_SERVERS } from "@/lib/commcare/servers";
 import { streamZip } from "@/lib/commcare/streamZip";
+import { lookupMayReadSession } from "@/lib/commcare/suite/case-list/lookupSessionColumn";
 import {
 	buildProfileLanguageGaps,
 	publishedLanguageCodes,
@@ -500,6 +501,8 @@ export interface PublishInput {
 	 */
 	readonly confirmWebApps?: boolean;
 	readonly confirmInstallationProfiles?: string;
+	/** Whether the browser showed this target's lookup notice for this upload. */
+	readonly lookupSessionNoticeShown?: boolean;
 	readonly lookupContinuation?: string;
 	/**
 	 * Called once, after every blocking preflight edge has passed and just
@@ -1113,6 +1116,24 @@ export async function publishAppToHq(
 		 * stop after this keeps the holds, and the next publish carries them. */
 		let preflight: PassedPreflight;
 		for (let attempt = 1; ; attempt++) {
+			// A peer can restore a lookup before the dialog gets the edit, or
+			// while this attempt reloads a moved head. MCP has its own review.
+			if (
+				input.dataGrant?.kind === "session" &&
+				input.lookupSessionNoticeShown !== true &&
+				existing !== null &&
+				inPlaceUpdate !== null &&
+				Object.values(doc.modules).some(lookupMayReadSession)
+			) {
+				const list = await currentFirstPublish(input.scope, existing, doc);
+				if (list?.ids.includes("lookup-session-column-added"))
+					return refuseBeforeSending({
+						code: "app_changed_while_publishing",
+						message:
+							"Nova paused this publish before sending the app to CommCare HQ. A case lookup can share worker details with a companion app on Android. You can review the change and publish again.",
+						details: [],
+					});
+			}
 			const run = await runDeploymentPreflight({
 				compiledIdentity: targetIdentity,
 				requireHqImport: input.requireHqImport,
@@ -5780,6 +5801,19 @@ export async function landedDeploymentKept(
 	}
 }
 
+async function currentFirstPublish(
+	scope: DeploymentScope,
+	view: DeploymentWithResources,
+	doc: BlueprintDoc,
+): Promise<FirstPublishView | null> {
+	const states = await readFirstPublishStates(scope);
+	return firstPublishOf(
+		view,
+		states.get(view.deployment.id),
+		firstPublishApp(doc),
+	);
+}
+
 /**
  * The first-publish list a view shows, for the answer to an action whose
  * write has landed: a fault reading it is logged as `landedDeploymentKept`
@@ -5794,12 +5828,7 @@ export async function landedFirstPublish(
 	after: KeptReadAfter,
 ): Promise<FirstPublishView | null | "unread"> {
 	try {
-		const states = await readFirstPublishStates(scope);
-		return firstPublishOf(
-			view,
-			states.get(view.deployment.id),
-			firstPublishApp(doc),
-		);
+		return await currentFirstPublish(scope, view, doc);
 	} catch (error) {
 		log.error(
 			"[deployment] first-publish list unavailable after a write landed",
