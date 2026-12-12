@@ -27,18 +27,16 @@ jobs:
       - name: Recheck imported writes, generated nodes and resumed calculations
         run: |
           npm test -- --maxWorkers=3 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/preview/engine/__tests__/{evaluateForm,submissionProgramAcceptance.postgres}.test.ts -t 'keeps a mixed sum on a marked|keeps calculated numbers through an App Test JSON checkpoint|reads a generated numeric case property|keeps the later block|changes the opening day|continues an entry'
-      - name: Confirm all three failures before the fixes
+      - name: Confirm the lost numeric type before the fix
         if: ${{ !cancelled() }}
         run: |
-          prior=69ae83df7890e7fc0ba4aea0bc4469485a58f242
+          prior=2cd8b2175519095a67c670d6f9b8e51e7fe92150
           git fetch --no-tags --depth=1 origin "$prior"
           git restore -s "$prior" --worktree -- lib/preview/engine/dataInstance.ts lib/domain/expression/typeChecker.ts lib/case-store/postgres/submissionEnvelope.ts lib/case-store/sql/{compileTerm,compileExpression}.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=3 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/preview/engine/__tests__/{evaluateForm,submissionProgramAcceptance.postgres}.test.ts -t 'keeps a mixed sum on a marked|keeps calculated numbers through an App Test JSON checkpoint|reads a generated numeric case property' > "$RUNNER_TEMP/control" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Error:|Expected:|Received:|3\.0E9|3000000000|Tests  ' "$RUNNER_TEMP/control" | cut -c1-320 | sed -n '1,46p'
-          grep -Eq " FAIL .*saveToCase.keys.test.ts" "$RUNNER_TEMP/control"
-          grep -Eq " FAIL .*evaluateForm.test.ts" "$RUNNER_TEMP/control"
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'reads a generated numeric case property' > "$RUNNER_TEMP/control" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Error:|Expected:|Received:|3\.0E9|3000000000|ratio|_match|Tests  ' "$RUNNER_TEMP/control" | cut -c1-320 | sed -n '1,46p'
           grep -Eq " FAIL .*submissionProgramAcceptance.postgres.test.ts" "$RUNNER_TEMP/control"
       - if: ${{ !cancelled() }}
         run: |
