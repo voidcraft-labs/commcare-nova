@@ -1,0 +1,44 @@
+name: Targeted generated-boolean-checks tests
+on:
+  push:
+    branches: [step7/generated-boolean-checks]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Verify signed entries and generated values
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts lib/case-store/sql/__tests__/{compileExpression,compilePredicate}{.harness.postgres,}.test.ts
+      - name: Observe copied values and update timestamps before the fix
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=290bda782fd934eb3fdac0cf13ba4eccae26c686 --worktree -- lib/case-store
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formOpeningAction,submissionProgramAcceptance}.postgres.test.ts -t 'compares a signed .* Hidden Value with a generated case number|stamps a signed shared update' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -Ei ' FAIL |Error:|Tests  |expected|Received|copied|stamp|truth' "$RUNNER_TEMP/old" |cut -c1-230|head -49
+          grep -q ' FAIL .*compares a signed' "$RUNNER_TEMP/old"
+          grep -q ' FAIL .*stamps a signed' "$RUNNER_TEMP/old"
+      - if: ${{ !cancelled() }}
+        run: |
+          git restore --worktree -- lib/case-store
+          npm run typecheck
