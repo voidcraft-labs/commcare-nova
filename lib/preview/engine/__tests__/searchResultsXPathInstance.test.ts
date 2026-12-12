@@ -161,6 +161,55 @@ describe("Android Results calculations over one response", () => {
 		}
 	});
 
+	it("keeps overlapping joins compact when a later row first reaches the full roster", () => {
+		// The end of each row's own name and the beginning of the roster
+		// together also spell the first name. Splitting there would repeat
+		// nearly the entire roster in every remaining cell.
+		const firstName = "A".repeat(150);
+		const rowNames = Array.from({ length: 32 }, (_, i) =>
+			i === 0 ? firstName : `Case ${i}${"A".repeat(140)}`,
+		);
+		const records = rowNames.map((case_name, i) =>
+			result({ case_id: `p-${i}`, case_name }),
+		);
+		const first = w.eq(w.context([w.attr("case_id")]), w.str("p-0"));
+		const firstNames = w.instance(resultsInstance(id), [
+			...caseNodes(id, [first]).steps,
+			w.step("case_name"),
+		]);
+		const plan = planAndroidResultColumn(
+			w.call("concat", [
+				w.call("join", [w.str("|"), firstNames]),
+				name,
+				w.call("if", [first, w.str("!"), w.call("join", [w.str("|"), names])]),
+			]),
+			id,
+		);
+		const instance = searchResultsXPathInstance(records, [patient]);
+		const nodes = instance.root().children("results")[0].children("case");
+		const field = plan.bind(new Map(), (key) => ({
+			...context(instance),
+			contextNode: nodes[Number(key)],
+		}));
+		const { cells, shared } = field.sortValues(
+			records.map((_, i) => String(i)),
+		);
+		const roster = rowNames.join("|");
+		expect(shared).toHaveLength(2);
+		for (const [i, rowName] of rowNames.entries()) {
+			const cell = cells[String(i)];
+			if (typeof cell === "string") throw new Error("Expected shared text.");
+			const text = cell
+				.map((piece) => (typeof piece === "number" ? shared[piece] : piece))
+				.join("");
+			expect(text).toBe(firstName + rowName + (i === 0 ? "!" : roster));
+			const literals = cell
+				.filter((piece) => typeof piece === "string")
+				.join("");
+			expect(literals.length).toBeLessThanOrEqual(rowName.length + 1);
+		}
+	});
+
 	it("keeps the current row, contextual paths and volatile calls distinct", () => {
 		const instance = searchResultsXPathInstance(rows, [patient]);
 		const sameName = caseNodes(id, [
