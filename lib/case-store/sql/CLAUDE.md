@@ -178,7 +178,7 @@ all read blank.
 On submission, a Hidden Value inferred as Text can hold a number or a
 Boolean, just as a numeric answer can hold copied text. The class in
 `formFieldHeld` decides which one Core reads. A generated case update can
-contain a wrapped number, ordinary text or a blank. Equality, membership,
+contain a wrapped number, Boolean, ordinary text or a blank. Equality, membership,
 ordering and a switch over these values keep the chosen class through each
 branch. For equality a Boolean on either side makes Core compare both as
 Booleans before considering numbers (`XPathEqExpr.testEquality`). So 2
