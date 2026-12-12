@@ -173,6 +173,8 @@
 		"hq-case-lists/companion-whitespace-result-mapping-does-not-install",
 		"hq-case-lists/conditional-id-mapping",
 		"hq-case-lists/continue-text",
+		"hq-case-lists/custom-tile-xml",
+		"hq-case-lists/custom-variables",
 		"hq-case-lists/data-tab-over-a-child-type-no-form-adds",
 		"hq-case-lists/date-format-with-an-unknown-escape",
 		"hq-case-lists/date-sort-beside-a-calculation",
@@ -670,7 +672,13 @@
 		"hq-plain/update-never-alone"
 	],
 	"hq-project-database-search": [],
-	"hq-project-languages": [],
+	"hq-project-languages": [
+		"hq-project-languages/active-detail-variables",
+		"hq-project-languages/custom-detail-xml",
+		"hq-project-languages/legacy-detail-variables",
+		"hq-project-languages/obsolete-print-template",
+		"hq-project-languages/unknown-detail-setting"
+	],
 	"hq-project-search": [],
 	"hq-question-display": [],
 	"hq-questions": [

@@ -10241,6 +10241,23 @@ def training_module(use, manifest):
     return None if module is None else bool(module.get("is_training_module"))
 
 
+def active_detail_customization(use, manifest):
+    """HQ's DetailContributor reads custom XML and a variable dictionary on case details.
+    A built variable alone does not say how it was authored. Reference details are never built.
+    """
+    at, module = _module_of_detail(use)
+    if module is None or at is None:
+        return None
+    pair = module.get("case_details")
+    if not isinstance(pair, dict) or not any(at.owner is pair.get(side) for side in ("short", "long")):
+        return None
+    if at.key == "custom_xml" and isinstance(at.value, str):
+        return bool(at.value)
+    if at.key == "custom_variables_dict" and isinstance(at.value, dict):
+        return bool(at.value)
+    return None
+
+
 def custom_assertions_non_empty(use, manifest):
     """``menus-and-case-lists/custom-assertions-module-non-empty``."""
     at, module = _module_of_detail(use)
@@ -18962,6 +18979,8 @@ VALUE_CLASSES = {
     "menus-and-case-lists/any-other-module-under-a-shadow-menu": names_a_shadow_module,
     "menus-and-case-lists/child-menu-deeper-than-one-tier-grandchild": grandchild,
     "menus-and-case-lists/module-with-is-training-module-true-training-menu-root-training": training_module,
+    "menus-and-case-lists/detail-custom-xml-non-empty": active_detail_customization,
+    "menus-and-case-lists/detail-custom-variables-dict-non-empty": active_detail_customization,
     "menus-and-case-lists/custom-assertions-module-non-empty": custom_assertions_non_empty,
     "menus-and-case-lists/parent-select-module-id-naming-a-multi-select-module-or-an": names_a_multi_select_module,
     "menus-and-case-lists/parent-select-naming-a-survey-module-on-a-child-that-shows-its": names_a_survey_module,

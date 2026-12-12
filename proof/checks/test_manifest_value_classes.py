@@ -7029,6 +7029,22 @@ def _search_and_menus():
             ),
             unsettled("suite", MENUS, "parser:MenuParser/menu@root", "menu[2]/@root"),
         ),
+        # HQ's defaults make no use at all. The same nonempty value in the unused
+        # referral pair must not be mistaken for a customization of a case screen.
+        **{
+            f"menus-and-case-lists/{entry}": (
+                refused("app", _app([_detail_module(short={key: value})]), f"schema:Detail.{key}",
+                        f"/modules/0/case_details/short/{key}"),
+                accepted("app", _app([_detail_module(short={key: default})]), f"schema:Detail.{key}",
+                         f"/modules/0/case_details/short/{key}", uses=0),
+                unsettled("app", _app([_module(ref_details={"short": {key: value}})]), f"schema:Detail.{key}",
+                          f"/modules/0/ref_details/short/{key}"),
+            )
+            for entry, key, value, default in (
+                ("detail-custom-xml-non-empty", "custom_xml", "<grid/>", None),
+                ("detail-custom-variables-dict-non-empty", "custom_variables_dict", {"today": "today()"}, {}),
+            )
+        },
         "menus-and-case-lists/custom-assertions-module-non-empty": (
             refused(
                 "app",
@@ -12054,8 +12070,6 @@ KNOWN_GAPS = frozenset(
         "forms-and-case-writes/unknown-form-doc-type",
         "menus-and-case-lists/advancedmodule-has-schedule-true-or-schedule-phases-non-empty",
         "menus-and-case-lists/attachment-name-with-any-other-format",
-        "menus-and-case-lists/detail-custom-variables-dict-non-empty",
-        "menus-and-case-lists/detail-custom-xml-non-empty",
         "menus-and-case-lists/detail-instance-name-any-other-stored-value",
         "menus-and-case-lists/fixture-select-active-true",
         "menus-and-case-lists/indicator-any-other-set-name",
