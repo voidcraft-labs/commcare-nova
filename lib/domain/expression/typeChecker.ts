@@ -2967,6 +2967,25 @@ export function caseQueryKeyType(
 	return infer(key, probe).type?.caseIdOf;
 }
 
+/** An index projection supplies the same ID to a repeat as it does
+ * directly to a case query. Its source row still owns the index. */
+function repeatRowIdType(
+	query: Expression | undefined,
+	ctx: ExpressionContext,
+): string | undefined {
+	if (!query) return undefined;
+	if (
+		ctx.ruleSet === "form" &&
+		query.kind === "project" &&
+		query.value.kind === "case-index" &&
+		query.of.kind === "cases" &&
+		query.of.source === "casedb"
+	)
+		return caseQueryKeyType(query, ctx, "casedb");
+	const row = expressionRowScope(query, ctx);
+	return row?.kind === "case" ? row.caseType : undefined;
+}
+
 /** A query's row type comes from its type predicate or an identity-bearing id
  * comparison. Property qualifiers never invent a query's result type. A
  * search's rows are the searched module's case type whatever a predicate
@@ -5062,20 +5081,8 @@ function inferTerm(
 					uuid: term.repeat,
 					slot: "ids_query",
 				});
-				const row =
-					query === undefined
-						? undefined
-						: expressionRowScope(
-								query.kind === "project" ? query.of : query,
-								ctx,
-							);
 				return severalNodes(
-					nodes(
-						"text",
-						"string",
-						"one",
-						row?.kind === "case" ? row.caseType : undefined,
-					),
+					nodes("text", "string", "one", repeatRowIdType(query, ctx)),
 					several,
 				);
 			}

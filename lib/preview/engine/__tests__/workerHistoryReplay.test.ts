@@ -6,7 +6,7 @@
  * submitted as recorded or with actions added. */
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, type FieldSpec } from "@/lib/__tests__/docHelpers";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -41,10 +41,13 @@ import { validateCaptureSubmissionProjection } from "../captureSubmissionValidat
 import { buildCaseOperationProgramWithRuntime } from "../caseDataBindingHelpers";
 import type { SubmissionMutation } from "../caseDataBindingTypes";
 import { EngineController } from "../engineController";
+import { buildEngineInput } from "../engineInput";
+import { evaluateForm } from "../evaluateForm";
 import {
 	EvaluationDeadlineError,
 	withEvaluationDeadline,
 } from "../evaluationDeadline";
+import { FormEngine } from "../formEngine";
 import {
 	type FormOpeningProjection,
 	restoreOpeningCases,
@@ -351,102 +354,261 @@ function heldWorker() {
 	};
 }
 
+const selected =
+	"instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]";
+const flags = `count(${selected}[@status = 'open']/flag)`;
+
+function flagVisit(fields: FieldSpec[]) {
+	return buildDoc({
+		appId: "worker-history-replay",
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [
+					{ name: "flag", label: "Flag" },
+					{ name: "score", label: "Score", data_type: "int" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Visits",
+				caseType: "patient",
+				forms: [
+					{
+						uuid: form,
+						name: "Follow up",
+						type: "followup",
+						fields,
+					},
+				],
+			},
+		],
+	});
+}
+
+const selectedOpening: FormOpeningProjection = {
+	...opening,
+	primaryCaseIds: ["patient-1"],
+	sessionData: { case_id: "patient-1" },
+	cases: {
+		rows: [
+			{
+				case_id: "patient-1",
+				app_id: "worker-history-replay",
+				case_type: "patient",
+				owner_id: identity.ownerId,
+				status: "open",
+				opened_on: null,
+				modified_on: null,
+				closed_on: null,
+				case_name: "Ada",
+				external_id: null,
+				parent_case_id: null,
+				properties: {},
+			},
+		],
+		indices: [],
+	},
+};
+const scoreField: FieldSpec = {
+	uuid: score,
+	kind: "hidden",
+	id: "score",
+	calculate: flags,
+	caseWrite: { caseType: "patient", property: "score" },
+};
+const noteFields: FieldSpec[] = [
+	scoreField,
+	{ kind: "text", id: "note" },
+	{
+		kind: "text",
+		id: "reason",
+		relevant: `count(${selected}[flag = 'yes']) > 0`,
+	},
+	{
+		uuid: amount,
+		kind: "hidden",
+		id: "after",
+		calculate: `if(/data/note = 'Visited', ${flags}, 0)`,
+	},
+];
+
+it("keeps Android's blank child across serialized App Test turns of the same entry", async () => {
+	const visit = flagVisit(noteFields);
+	const context = {
+		identity,
+		device: androidDevice(),
+		cases: restoreOpeningCases(selectedOpening.cases),
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		captureEntry: true,
+	};
+	const input = { formUuid: form, caseIds: ["patient-1"], answers: [] };
+	const opened = await evaluateForm(visit, input, context);
+	if (!opened.entry) throw new Error("Missing App Test entry.");
+	const resumed = await evaluateForm(
+		visit,
+		{ ...input, answers: [{ path: "note", value: "Visited" }] },
+		{ ...context, entry: JSON.parse(JSON.stringify(opened.entry)) },
+	);
+	expect(resumed.fields.find(({ path }) => path === "after")?.value).toBe("1");
+	const fresh = await evaluateForm(visit, input, context);
+	expect(fresh.fields.find(({ path }) => path === "score")?.value).toBe("0");
+});
+
+it("runs Web Apps triggerables before a constraint reads a missing property on submit", async () => {
+	const visit = flagVisit([
+		{
+			kind: "text",
+			id: "note",
+			validate: `count(${selected}[flag = 'yes']) = 0`,
+			validate_msg: "Check the flag",
+		},
+		scoreField,
+	]);
+	const input = buildEngineInput(visit, form, null);
+	if (!input) throw new Error("The visit is missing.");
+	const device = webAppsDevice();
+	const engine = new FormEngine(
+		input,
+		"patient",
+		undefined,
+		identity,
+		null,
+		restoreOpeningCases(selectedOpening.cases),
+		{ device, sessionData: selectedOpening.sessionData },
+	);
+	engine.setValue("/data/note", "Visited");
+	engine.prepareSubmit();
+	expect(engine.getState("/data/score").value).toBe("0");
+	const mutation = await recordEntry(
+		device,
+		async (controller) => {
+			expect(await controller.setValueAtAsync("/data/note", "Visited")).toBe(
+				true,
+			);
+		},
+		visit,
+		form,
+		undefined,
+		undefined,
+		selectedOpening,
+	);
+	expect(
+		mutation.operationAnswers?.root.find(({ fieldUuid }) => fieldUuid === score)
+			?.value,
+	).toBe("0");
+	const result = await buildCaseOperationProgramWithRuntime({
+		blueprint: visit,
+		opening: selectedOpening,
+		mutation,
+		projection: validateCaptureSubmissionProjection(mutation),
+		identity,
+		device,
+	});
+	expect(result.program).toBeDefined();
+});
+
+it.each(["read", "cancel", "skip", "unvisited"])(
+	"replays Android widget case reads with a %s interaction",
+	async (action) => {
+		const meter: FieldSpec = {
+			kind: "text",
+			id: "meter",
+			androidApp: {
+				kind: "open-app",
+				action: "org.example.meter.READ",
+				send: [{ name: "flagged", value: `count(${selected}[flag = 'yes'])` }],
+				receive: [{ name: "reading", question: amount }],
+			},
+		};
+		const reading: FieldSpec = { kind: "text", uuid: amount, id: "reading" };
+		const visit = flagVisit([
+			...(action === "unvisited" ? [reading, meter] : [meter, reading]),
+			{ ...scoreField, calculate: `if(/data/reading != '', ${flags}, 0)` },
+		]);
+		const device = androidDevice();
+		const mutation = await recordEntry(
+			device,
+			async (controller) => {
+				const path = "/data/meter";
+				if (action === "read" || action === "cancel") {
+					const launch = await controller.openAndroidApp(
+						ENTRY,
+						path,
+						new AbortController().signal,
+					);
+					if (!launch) throw new Error("The meter did not open.");
+					expect(launch.parameters.get("flagged")).toBe("0");
+					if (action === "read") {
+						expect(
+							await controller.commitAndroidAppResult(
+								ENTRY,
+								path,
+								launch.signature,
+								{ extras: new Map([["reading", { value: "4" }]]) },
+								new Map(),
+								() => {},
+							),
+						).toBe(true);
+						return;
+					}
+				}
+				if (action !== "unvisited")
+					expect(await controller.enterScreenAsync("/data/reading")).toBe(true);
+				expect(await controller.setValueAtAsync("/data/reading", "4")).toBe(
+					true,
+				);
+			},
+			visit,
+			form,
+			undefined,
+			undefined,
+			selectedOpening,
+		);
+		expect(
+			mutation.operationAnswers?.root.find(
+				({ fieldUuid }) => fieldUuid === score,
+			)?.value,
+		).toBe(action === "unvisited" ? "0" : "1");
+		const result = await buildCaseOperationProgramWithRuntime({
+			blueprint: visit,
+			opening: selectedOpening,
+			mutation,
+			projection: validateCaptureSubmissionProjection(mutation),
+			identity,
+			device,
+		});
+		expect(result.program).toBeDefined();
+	},
+);
+
 it.each([
 	["Web Apps", webAppsDevice()],
 	["Android", androidDevice()],
 ] as const)(
 	"replays a blank case read at the same request boundary on %s",
 	async (_, device) => {
-		const selected =
-			"instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]";
-		const flags = `count(${selected}[@status = 'open']/flag)`;
 		const visits = testUuid("replay-flag-visits");
 		const rowCount = testUuid("replay-flag-row-count");
-		const visit = buildDoc({
-			appId: "worker-history-replay",
-			caseTypes: [
-				{
-					name: "patient",
-					properties: [
-						{ name: "flag", label: "Flag" },
-						{ name: "score", label: "Score", data_type: "int" },
-					],
-				},
-			],
-			modules: [
-				{
-					name: "Visits",
-					caseType: "patient",
-					forms: [
-						{
-							uuid: form,
-							name: "Follow up",
-							type: "followup",
-							fields: [
-								{
-									uuid: score,
-									kind: "hidden",
-									id: "score",
-									calculate: flags,
-									caseWrite: { caseType: "patient", property: "score" },
-								},
-								{ kind: "text", id: "note" },
-								{
-									kind: "text",
-									id: "reason",
-									relevant: `count(${selected}[flag = 'yes']) > 0`,
-								},
-								{
-									uuid: amount,
-									kind: "hidden",
-									id: "after",
-									calculate: `if(/data/note = 'Visited', ${flags}, 0)`,
-								},
-								{
-									uuid: visits,
-									kind: "repeat",
-									id: "visits",
-									repeat_mode: "user_controlled",
-									children: [
-										{ kind: "text", id: "details" },
-										{
-											uuid: rowCount,
-											kind: "hidden",
-											id: "seen",
-											calculate: flags,
-										},
-									],
-								},
-							],
-						},
-					],
-				},
-			],
-		});
-		const selectedOpening: FormOpeningProjection = {
-			...opening,
-			primaryCaseIds: ["patient-1"],
-			sessionData: { case_id: "patient-1" },
-			cases: {
-				rows: [
+		const visit = flagVisit([
+			...noteFields,
+			{
+				uuid: visits,
+				kind: "repeat",
+				id: "visits",
+				repeat_mode: "user_controlled",
+				children: [
+					{ kind: "text", id: "details" },
 					{
-						case_id: "patient-1",
-						app_id: "worker-history-replay",
-						case_type: "patient",
-						owner_id: identity.ownerId,
-						status: "open",
-						opened_on: null,
-						modified_on: null,
-						closed_on: null,
-						case_name: "Ada",
-						external_id: null,
-						parent_case_id: null,
-						properties: {},
+						uuid: rowCount,
+						kind: "hidden",
+						id: "seen",
+						calculate: flags,
 					},
 				],
-				indices: [],
 			},
-		};
+		]);
 		const mutation = await recordEntry(
 			device,
 			async (controller) => {

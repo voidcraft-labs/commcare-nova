@@ -807,12 +807,16 @@ function readsScanner(
 			const rest = read?.rest ?? (results ? path.steps.slice(2) : []);
 			if (rowStep === undefined) continue;
 			const suppliesRepeat =
-				ref.slot === "ids_query" &&
-				at === core(native.syntax) &&
-				projectsId(rest);
+				ref.slot === "ids_query" && at === core(native.syntax);
 			// Search results obtain their row from the supplied search. Leave
 			// that decision to the binder and checker, including related rows.
-			if (suppliesRepeat && results && registration && context) {
+			if (
+				suppliesRepeat &&
+				results &&
+				projectsId(rest) &&
+				registration &&
+				context
+			) {
 				scope ??= readingScope(doc, registration, env, new Set(), native);
 				const bound = bindFormSyntax(registration.text, scope, at);
 				const row =
@@ -827,7 +831,9 @@ function readsScanner(
 				context?.ruleSet === "form";
 			if (formQuery) {
 				const identity = rowIdentity(at, rowStep.where);
-				if (suppliesRepeat) rememberRepeat(identity?.type);
+				// The repeat carries the projected ID. Its filters still read
+				// the source row, even when an index supplies another case.
+				if (suppliesRepeat) rememberRepeat(identifiedType(at));
 				if (identity) {
 					// A key of unknown type is not a query of every case. Do
 					// not let it fall back to the form's own type.

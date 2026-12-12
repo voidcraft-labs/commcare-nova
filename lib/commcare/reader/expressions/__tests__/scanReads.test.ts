@@ -38,7 +38,7 @@ import {
 	registration,
 } from "./expressionReadFixture";
 
-function doc() {
+function doc(includeParentRepeat = false) {
 	return buildDoc({
 		caseTypes: [
 			{ name: "household", properties: [] },
@@ -67,6 +67,19 @@ function doc() {
 							f({ kind: "text", id: "q1", label: "Q1" }),
 							f({ kind: "hidden", id: "total" }),
 							f({ kind: "hidden", id: "matches" }),
+							...(includeParentRepeat
+								? [
+										f({
+											kind: "repeat",
+											id: "homes",
+											repeat_mode: "query_bound",
+											data_source: { ids_query: PARENT_IDS },
+											children: [
+												f({ kind: "text", id: "address", label: "Address" }),
+											],
+										}),
+									]
+								: []),
 						],
 					},
 				],
@@ -79,6 +92,7 @@ const OWN =
 	"instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]";
 const CASES = "instance('casedb')/casedb/case";
 const SESSION = "instance('commcaresession')/session/data";
+const PARENT_IDS = `${CASES}[@case_type = 'patient']/index/parent`;
 
 describe("the scan of an app's expressions", () => {
 	it("imports a patient query of the household named by its parent ID", async () => {
@@ -129,6 +143,16 @@ describe("the scan of an app's expressions", () => {
 								}),
 								f({ kind: "hidden", id: "joined", calculate: "424242" }),
 								f({ kind: "hidden", id: "separate", calculate: "424243" }),
+								f({
+									kind: "repeat",
+									id: "homes",
+									repeat_mode: "query_bound",
+									data_source: { ids_query: PARENT_IDS },
+									children: [
+										f({ kind: "hidden", id: "in_area", calculate: "424244" }),
+										f({ kind: "text", id: "address", label: "Address" }),
+									],
+								}),
 								f({ kind: "text", id: "notes", label: "Notes" }),
 							],
 						},
@@ -147,6 +171,10 @@ describe("the scan of an app's expressions", () => {
 					.replace(
 						'calculate="424243"',
 						`calculate="count(${CASES}[village = 'north'][(${key}) = (@case_id)]/village)"`,
+					)
+					.replace(
+						'calculate="424244"',
+						`calculate="count(${CASES}[@case_id = current()/../@id and district = 'east'])"`,
 					),
 		});
 		const reading = readHqApp(await inputFor(source));
@@ -189,9 +217,48 @@ describe("the scan of an app's expressions", () => {
 				},
 			},
 		});
-		expect(
-			result.caseTypes?.find((type) => type.name === "patient")?.properties,
-		).not.toContainEqual(expect.objectContaining({ name: "village" }));
+		const homes = fieldNamed(result, "homes");
+		expect(result.fields[homes]).toMatchObject({
+			data_source: { ids_query: parent },
+		});
+		expect(result.fields[fieldNamed(result, "in_area")]).toMatchObject({
+			calculate: {
+				kind: "count",
+				via: {
+					kind: "cases",
+					where: [
+						{
+							kind: "and",
+							clauses: [
+								{
+									right: {
+										term: {
+											kind: "repeat-row",
+											repeat: homes,
+											attribute: "id",
+										},
+									},
+								},
+								{
+									left: {
+										term: {
+											kind: "prop",
+											caseType: "household",
+											property: "district",
+										},
+									},
+								},
+							],
+						},
+					],
+				},
+			},
+		});
+		const patient = result.caseTypes?.find((type) => type.name === "patient");
+		for (const name of ["village", "district"])
+			expect(patient?.properties).not.toContainEqual(
+				expect.objectContaining({ name }),
+			);
 	});
 
 	it("keeps a standalone parent ID's owner and returns the ID of the reached type", () => {
@@ -221,7 +288,7 @@ describe("the scan of an app's expressions", () => {
 		"leaves an %s parent destination untyped",
 		(kind) => {
 			const app = {
-				...doc(),
+				...doc(true),
 				caseTypes: [
 					{ name: "household", properties: [] },
 					{ name: "office", properties: [] },
@@ -262,6 +329,38 @@ describe("the scan of an app's expressions", () => {
 			expect(
 				readExpressions(app, [pending], readEnv()).bound[0],
 			).toBeUndefined();
+			const child: SlotContextRef = {
+				entity: "field",
+				uuid: fieldNamed(app, "address"),
+				slot: "relevant",
+			};
+			const rowId = "current()/../@id";
+			const childContext = slotContext(app, child, new Map());
+			const row = parseFormExpression(rowId, {
+				doc: app,
+				slot: child,
+				lookup: new Map(),
+			});
+			if (!childContext || !row.ok || !row.expression)
+				throw new Error("Missing repeat row ID");
+			expect(typeOf(row.expression, childContext)?.caseIdOf).toBeUndefined();
+			const repeated = [
+				registration(
+					app,
+					child,
+					`count(${CASES}[@case_id = ${rowId} and village = 'north']) > 0`,
+				),
+				registration(
+					app,
+					{
+						entity: "field",
+						uuid: fieldNamed(app, "homes"),
+						slot: "ids_query",
+					},
+					PARENT_IDS,
+				),
+			];
+			expect(scanReads(repeated, app, readEnv()).caseProperties).toEqual([]);
 		},
 	);
 

@@ -284,13 +284,12 @@ function evalNode(
 	if (isXPathBinaryOperation(type.name)) {
 		const [left, right] = getBinaryOperands(node);
 		if (!left || !right) return missingXPathBinaryOperand(type.name);
-		const first = deferCasePath(type.name, left, right, source, ctx)
-			? evalNode(right, source, ctx)
-			: undefined;
+		const walk = binaryOperands(type.name, left, right, source, ctx);
+		let step = walk.next();
+		while (!step.done) step = walk.next(evalNode(step.value, source, ctx));
 		return applyXPathBinaryOperation(
 			type.name,
-			prepareXPathLeftOperand(type.name, evalNode(left, source, ctx)),
-			first ?? evalNode(right, source, ctx),
+			...step.value,
 			dayNumberEpochOf(ctx),
 		);
 	}
@@ -595,21 +594,55 @@ function casePath(node: SyntaxNode, source: string, context: EvalContext) {
 				pathInitializerStringArgument(root, source) === "casedb";
 }
 
+/** XPathIfFunc and XPathCondFunc evaluate guards immediately but return
+ * the selected expression's result, which can itself be a lazy path. */
+function* comparisonArm(
+	node: SyntaxNode,
+	source: string,
+): Generator<SyntaxNode, SyntaxNode, XPathRuntimeValue> {
+	let arm = node;
+	while (arm.type === T.Invoke) {
+		const fn = arm.getChild(T.FunctionName.id);
+		const list = arm.getChild(T.ArgumentList.id);
+		if (!fn || !list) break;
+		const name = source.slice(fn.from, fn.to);
+		if (name !== "if" && name !== "cond") break;
+		const args = argumentNodes(list);
+		let selected = args.at(-1);
+		for (let i = 0; i < args.length - 2; i += 2) {
+			if (toBoolean(yield args[i])) {
+				selected = args[i + 1];
+				break;
+			}
+		}
+		if (!selected) break;
+		arm = selected;
+	}
+	return arm;
+}
+
 /** XPathCmpExpr evaluates its right expression before unpacking the left.
  * Core expands a path's predicates only on unpack. If both are paths,
  * their expansions still run left to right. */
-export function deferCasePath(
+export function* binaryOperands(
 	type: XPathBinaryOperation,
 	left: SyntaxNode,
 	right: SyntaxNode,
 	source: string,
 	context: EvalContext,
-) {
-	return (
-		isOrderedComparison(type) &&
-		casePath(left, source, context) &&
-		!isPath(right)
-	);
+): Generator<
+	SyntaxNode,
+	[XPathRuntimeValue, XPathRuntimeValue],
+	XPathRuntimeValue
+> {
+	if (!isOrderedComparison(type))
+		return [prepareXPathLeftOperand(type, yield left), yield right];
+	const lhs = yield* comparisonArm(left, source);
+	if (!casePath(lhs, source, context)) return [yield lhs, yield right];
+	const rhs = yield* comparisonArm(right, source);
+	if (isPath(rhs)) return [yield lhs, yield rhs];
+	const first = yield rhs;
+	return [yield lhs, first];
 }
 
 /** Core fills in a wildcard from the evaluating reference while their named
