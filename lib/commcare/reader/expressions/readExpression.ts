@@ -159,7 +159,7 @@ import {
 } from "../../xpath/instanceSources";
 import { w } from "../../xpath/wire/builders";
 import { toWire, type WireTermBindings } from "../../xpath/wire/fromExpression";
-import { InstanceSink } from "../../xpath/wire/instances";
+import { InstanceSink, sessionInstance } from "../../xpath/wire/instances";
 import { serializeWire } from "../../xpath/wire/serialize";
 import type { WireExpr } from "../../xpath/wire/tree";
 import { bindCalculationText } from "../caseList/calculationText";
@@ -535,6 +535,17 @@ export function suiteReadSources(
 		for (const [id, source] of pending.navigationSources) {
 			if (source === null) resolved.delete(id);
 			else resolved.set(id, source);
+		}
+		// Bind only the lookup's own arguments against the candidate. A
+		// plain list must earn its generated column at assembly. A tile
+		// keeps the typed lookup on Web Apps alone, where it never runs.
+		// The observed routes and every other instance stay as HQ gave them.
+		if (
+			pending.ref.slot === "device_lookup_extra_value" &&
+			pending.lookupNeedsSession
+		) {
+			const { id, src } = sessionInstance();
+			if (pending.navigationSources.get(id) === null) resolved.set(id, src);
 		}
 		sources = resolved;
 	}

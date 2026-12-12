@@ -1312,6 +1312,7 @@ def _forms_variant_uses(found, held, entries):
 
 DIRECT_HOST_TEXT_FILTER = "menus-and-case-lists/detail-filter-matching-the-direct-hosts-text"
 TILE_GROUP_CONNECTION_ATTRIBUTE = "menus-and-case-lists/case-tile-group-by-connected-case-type"
+LOOKUP_UNLOADED_SESSION = "menus-and-case-lists/lookup-extra-reads-unloaded-session"
 GROUPED_TILE_BODY_FORMATS = {
     "menus-and-case-lists/address-in-a-web-apps-grouped-tile-body": address_in_web_apps_grouped_tile_body,
     "menus-and-case-lists/invisible-text-in-a-web-apps-grouped-tile-body": invisible_in_web_apps_grouped_tile_body,
@@ -1713,7 +1714,7 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
         ADDRESS_SAVED_TEXT, FLAT_CLOSE_MAXIMUM, FLAT_FOLLOWUP_MAXIMUM, ORDINARY_LIST_MAXIMUM,
         NESTED_WORKER_UPDATE, REQUIRED_DATE_RETYPE, RETYPE_DATE_TEXT, UNICODE_PRIMARY_ROOT, TYPED_CREATE, CALCULATED_CREATE_TYPE, CHOSEN_CREATE_TYPE_WITH_LABEL, LATER_OWNER_ON_CREATE, SHARED_WHOLE_NUMBER_KEY, KEYED_REPEAT_BESIDE_ROOT_CLOSE,
         UNMATCHED_ADDRESS_TOPIC, ADDRESS_UNUSED_SUFFIX, ADDRESS_CLEARS_TEXT, SEARCH_INDEX_FALLBACK, TILE_GROUP_CONNECTION_ATTRIBUTE,
-        SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE,
+        SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE, LOOKUP_UNLOADED_SESSION,
     }
     if standing == manifest_usage.HELD and len(resting) == 1 and resting <= exact:
         return record.standing == "held", record.entry in resting

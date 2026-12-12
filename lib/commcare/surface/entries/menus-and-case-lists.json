@@ -9981,17 +9981,19 @@
 		"item": "An Android case list companion argument that needs the session instance",
 		"surfaceKeys": ["schema:Detail.lookup_extras"],
 		"valueClass": "case-list-lookup-session-absent-from-built-opening-commands",
-		"disposition": "REFUSED",
-		"dispositionCell": "**REFUSED**. Android cannot open the list when the companion argument reads the worker session and its opening commands don't load it.",
-		"subject": "case-list-callout",
-		"reasons": [
-			{
-				"kind": "broken-at-runtime",
-				"named": "HQ keeps the argument but does not use it to declare the session. Android stops opening the list if neither the entry nor its menu supplies the session."
-			}
-		],
-		"platforms": { "kind": "none", "cell": "—" },
-		"emission": { "cell": "—", "markers": [] },
+		"disposition": "HELD",
+		"dispositionCell": "**HELD**: When no opening command loads the worker session, Nova lists a publish change for a list without tiles. A hidden column lets Android open the list and send the configured worker details to the companion app. A custom tile list stays Web Apps only.",
+		"slotChanges": [],
+		"platforms": {
+			"kind": "each",
+			"cell": "IGNORED (no button) / RUNS (without tiles)",
+			"webApps": { "reading": "ignored", "note": "no button" },
+			"android": { "reading": "runs", "note": "without tiles" }
+		},
+		"emission": {
+			"cell": "The lookup argument as stored, with a final hidden calculated column that reads blank text from the session on lists without tiles",
+			"markers": []
+		},
 		"gates": ["toggle/BIOMETRIC_INTEGRATION", "toggle/CASE_LIST_LOOKUP"]
 	},
 	{

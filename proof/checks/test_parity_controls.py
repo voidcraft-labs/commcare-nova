@@ -874,9 +874,18 @@ def test_callout_session_reachability_uses_the_suite_from_the_variant(loads_sess
     entry = "menus-and-case-lists/" + (
         "lookup-extras-worker-context" if loads_session else "lookup-extra-reads-unloaded-session"
     )
-    claims = [parity.Record("app.json", where, key, entry, "held" if loads_session else "fix-in-hq")]
+    claims = [parity.Record("app.json", where, key, entry, "held")]
+    entries = [entry, parity.LOOKUP_UNLOADED_SESSION]
     uses, differences = parity.variant_differences(
-        base, variant, claims, [entry], variant_entry_suites=(suite,),
+        base, variant, claims, entries, variant_entry_suites=(suite,),
     )
-    assert [(use.use.key, use.standing) for use in uses] == [(key, HELD if loads_session else REFUSED)]
+    assert {(use.use.key, use.standing) for use in uses} == {(key, HELD)}
+    assert [one.id for use in uses for one in use.entries] == ([] if loads_session else [entry])
     assert not differences
+    if not loads_session:
+        # Both entries hold this key. Only one names the missing session in the observed suite.
+        wrong = [parity.Record("app.json", where, key, "menus-and-case-lists/lookup-extras-worker-context", "held")]
+        _, differences = parity.variant_differences(
+            base, variant, wrong, [entry], variant_entry_suites=(suite,),
+        )
+        assert [d.path for d in differences] == [f"/{key}/entry"]

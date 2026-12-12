@@ -1514,10 +1514,18 @@ describe("a detail's callout and tabs", () => {
 		]);
 	});
 
-	it.each(["available", "missing", "legacy text"] as const)(
+	it.each([
+		"available",
+		"missing",
+		"only on the list",
+		"only in Search",
+		"legacy text",
+	] as const)(
 		"reads a saved worker-name callout with the native session %s",
 		async (mode) => {
 			const value = "instance('commcaresession')/session/context/username";
+			const declarations = (loaded: boolean) =>
+				new Map([["commcaresession", loaded ? "jr://instance/session" : null]]);
 			const observed: Array<{ details: readonly string[]; id: string }> = [];
 			const read = await readLists(twoColumns(), {
 				edit: (app) =>
@@ -1536,24 +1544,26 @@ describe("a detail's callout and tabs", () => {
 					suiteDetails: new Map([
 						[
 							"lookup:m0_case_short",
-							new Map([
-								[
-									"commcaresession",
-									mode === "available" ? "jr://instance/session" : null,
-								],
-							]),
+							declarations(mode === "available" || mode === "only on the list"),
+						],
+						[
+							"lookup:m0_search_short",
+							mode === "available"
+								? null
+								: declarations(mode === "only in Search"),
 						],
 					]),
 					observeSuiteDetail: (details, id) => observed.push({ details, id }),
 				}),
 			});
-			if (mode === "missing") {
-				expect(closedCodes(read)).toEqual([
-					`${M}lookup-extra-reads-unloaded-session`,
-				]);
-				return;
-			}
 			expect(closedCodes(read)).toEqual([]);
+			const { counts } = read.ctx.close().claims;
+			expect(counts[`${M}lookup-extra-reads-unloaded-session`] ?? 0).toBe(
+				mode === "missing" ? 1 : 0,
+			);
+			expect(counts[`${M}lookup-extras-worker-context`] ?? 0).toBe(
+				mode === "missing" || mode === "legacy text" ? 0 : 1,
+			);
 			expect(listOf(read).deviceLookup?.extras).toEqual(
 				mode === "legacy text"
 					? [{ name: "worker", legacyText: value, legacyLiteral: true }]

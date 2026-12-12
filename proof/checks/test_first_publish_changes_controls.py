@@ -153,6 +153,34 @@ def test_hiding_an_implicit_incomplete_forms_tile_only_covers_its_removal_from_w
     assert changes.declared(_document(), "proof3", [removed])[0] == []
 
 
+def test_lookup_session_disclosure_only_holds_a_new_blank_hidden_field_at_its_own_list_position():
+    from proof.checks.source import compare_sources
+
+    change = "lookup-session-column-added"
+    places = ("/menu/0/case_details/short/lookup_extras", "/menu/0/case_details/short/columns/1")
+    first = _document((change, places))
+    again = SimpleNamespace(id=first.id, next_publish=(change,), lookup_session_column_places=places)
+    column = {
+        "model": "case", "format": "invisible", "useXpathExpression": True, "header": {"en": ""},
+        "field": "substr(instance('commcaresession')/session/context/userid, 0, 0)",
+    }
+
+    def source(*columns):
+        return {"modules": [{"case_details": {"short": {"columns": [{"field": "name"}, *columns]}}}]}
+
+    for document in (first, again):
+        added = compare_sources(first.id, source(), source(column, column))
+        held, ids = changes.declared(document, "source", added)
+        assert ids == {change}
+        assert [d.at for d in held] == ["/modules/0/case_details/short/columns/1"]
+        for mutation in ({"format": "plain"}, {"field": "1"}, {"useXpathExpression": False},
+                         {"header": {"en": "Worker"}}):
+            wrong = compare_sources(first.id, source(), source({**column, **mutation}))
+            assert not changes.declared(document, "source", wrong)[0]
+        removed = compare_sources(first.id, source(column), source())
+        assert not changes.declared(document, "source", removed)[0]
+
+
 def test_the_source_witness_holds_only_two_new_off_settings_at_their_exact_keys():
     from proof.checks.source import compare_sources
 

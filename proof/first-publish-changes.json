@@ -1028,6 +1028,17 @@
 		]
 	},
 	{
+		"change": "lookup-session-column-added",
+		"placeKinds": ["menu"],
+		"rows": [
+			{
+				"check": "source",
+				"artifact": "app.json",
+				"path": "/modules/*/case_details/short/columns"
+			}
+		]
+	},
+	{
 		"change": "legacy-related-case-text-rekeyed",
 		"placeKinds": ["menu"],
 		"rows": [

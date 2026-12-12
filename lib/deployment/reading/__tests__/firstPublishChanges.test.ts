@@ -61,6 +61,11 @@ import {
 	uuid,
 } from "@/lib/commcare/reader/caseList/__tests__/fixtures";
 import {
+	lookupSessionApp,
+	SESSION_LEFT_OUT,
+	SESSION_LOADED,
+} from "@/lib/commcare/reader/caseList/__tests__/lookupSessionApp";
+import {
 	csqlRow,
 	csqlVectorDoc,
 } from "@/lib/commcare/reader/expressions/__tests__/csqlVectors";
@@ -2289,6 +2294,20 @@ function onMenu(edit: (menu: StoredMenu) => void): ExportEdits {
 	};
 }
 
+/** HQ has the lookup but no column that supplies its worker details. */
+async function lookupWithoutSession(edit?: (menu: StoredMenu) => void) {
+	return factsOf(
+		await readAs(
+			lookupSessionApp(),
+			{
+				expand: { lookupSessionLists: new Set() },
+				...(edit && onMenu(edit)),
+			},
+			{ suiteDetails: SESSION_LEFT_OUT },
+		),
+	);
+}
+
 /** Each form's bind whose nodeset ends with `nodesetEnding` changed by `edit`. */
 function editBind(
 	nodesetEnding: string,
@@ -3075,6 +3094,13 @@ const PAIRS: Readonly<
 			});
 		}),
 	),
+	"lookup-session-column-added": {
+		on: lookupWithoutSession,
+		off: async () =>
+			factsOf(
+				await readAs(lookupSessionApp(), {}, { suiteDetails: SESSION_LOADED }),
+			),
+	},
 	// A several-case list's limit of -1, which CommCare HQ reads as its own default.
 	"list-settings-respelled": editedPair(
 		() =>
@@ -3749,6 +3775,52 @@ describe("each entry", () => {
 				(record) => record.register === "list-settings-respelled",
 			),
 		).toHaveLength(1);
+	});
+
+	it("asks again when the lookup's worker detail, recipient, launch setting or menu changes", {
+		timeout: 60_000,
+	}, async () => {
+		const id = "lookup-session-column-added";
+		const facts = await lookupWithoutSession();
+		expect(FIRST_PUBLISH_TOUCHES_WORKERS[id]).toBe(true);
+		expect(firstPublishChangesFor(facts).ids).toContain(id);
+		expect(firstPublishChangePlaces(facts, [id])).toEqual([
+			{
+				id,
+				places: [
+					"/menu/0/case_details/short/columns/1",
+					"/menu/0/case_details/short/lookup_extras",
+				],
+			},
+		]);
+		const subjects = (reading: FirstPublishFacts) =>
+			[...(publishChangeSubjects(reading, [id]).get(id)?.keys() ?? [])].sort();
+		const before = subjects(facts);
+		expect(before.length).toBeGreaterThan(0);
+		expect(
+			birthPublishSubjects(facts, firstPublishChangesFor(facts)),
+		).toContainEqual([id, before]);
+		expect(subjects(await lookupWithoutSession())).toEqual(before);
+		const changes: Record<string, (menu: StoredMenu) => void> = {
+			argument: (menu) => {
+				const rows = menu.case_details.short.lookup_extras as Json[];
+				rows[0].value = "instance('commcaresession')/session/context/userid";
+			},
+			recipient: (menu) => {
+				menu.case_details.short.lookup_action = "org.example.OTHER";
+			},
+			automatic: (menu) => {
+				menu.case_details.short.lookup_autolaunch = true;
+			},
+			menu: (menu) => {
+				menu.unique_id = "another-menu";
+			},
+		};
+		for (const [change, edit] of Object.entries(changes)) {
+			const after = await lookupWithoutSession(edit);
+			expect(firstPublishChangesFor(after).ids, change).toContain(id);
+			expect(subjects(after), change).not.toEqual(before);
+		}
 	});
 
 	it("lists a list's left-out earlier sort row again when HQ later edits a row it moves up, not only the first", {

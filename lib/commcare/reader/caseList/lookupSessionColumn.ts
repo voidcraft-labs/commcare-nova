@@ -21,8 +21,30 @@ import { recordFromEntries } from "@/lib/domain/records";
 import { lookupSessionBuild } from "../../lookupSessionBuild";
 import {
 	isLookupSessionColumnShape,
+	lookupMayReadSession,
 	lookupSessionColumnModules,
+	unloadedLookupLists,
 } from "../../suite/case-list/lookupSessionColumn";
+import type { ReadContext } from "../context";
+import { caseListReadings, DETAIL_CLAIMS } from "./details";
+
+/** The source and the app Nova will publish must both work on Android.
+ * A custom tile cannot keep the generated column. A missing observation
+ * of HQ's suite need not hide a blocker in Nova's own build. */
+export function lookupListsOffAndroid(ctx: ReadContext, doc: BlueprintDoc) {
+	const tiled = [...caseListReadings(ctx).values()].filter(({ module }) => {
+		const mod = doc.modules[module.uuid];
+		return mod?.caseListConfig?.tile !== undefined && lookupMayReadSession(mod);
+	});
+	if (!tiled.length) return [];
+	const built = unloadedLookupLists(doc, true, lookupSessionBuild);
+	return tiled.flatMap(({ module, short, lookupExtrasClaim }) =>
+		lookupExtrasClaim === DETAIL_CLAIMS.lookupUnloadedSession ||
+		(built.kind === "built" && built.unloaded.has(module.uuid))
+			? [short.place]
+			: [],
+	);
+}
 
 /** The lists whose last column on the list has the generated column's
  *  shape: the last stored column of the short detail. A column only the
@@ -96,21 +118,50 @@ function withoutColumns(
  * again, and the uuids of the columns dropped. Dropping one list's column can
  * leave another list's lookup loaded by a column kept, so the set is settled
  * by keeping each column the emission would not write until none is left.
+ * A column the same emission adds to a list that lacked it is a publish
+ * change, including when HQ removed a column Nova previously published.
  */
-export function withoutGeneratedLookupSessionColumns(doc: BlueprintDoc): {
+export function withoutGeneratedLookupSessionColumns(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+): {
 	readonly doc: BlueprintDoc;
 	readonly dropped: ReadonlySet<Uuid>;
 } {
-	let dropping = candidates(doc);
+	const dropping = candidates(doc);
 	for (;;) {
-		if (dropping.size === 0) return { doc, dropped: new Set() };
-		const without = withoutColumns(doc, dropping);
+		const without = dropping.size ? withoutColumns(doc, dropping) : doc;
 		const written = lookupSessionColumnModules(without, lookupSessionBuild);
-		const kept = new Map(
-			[...dropping].filter(([moduleUuid]) => written.has(moduleUuid)),
-		);
-		if (kept.size === dropping.size)
-			return { doc: without, dropped: new Set(dropping.values()) };
-		dropping = kept;
+		const count = dropping.size;
+		for (const uuid of dropping.keys())
+			if (!written.has(uuid)) dropping.delete(uuid);
+		if (dropping.size !== count) continue;
+		for (const [uuid, { short, lookupExtrasClaim }] of caseListReadings(ctx)) {
+			if (!lookupExtrasClaim || dropping.has(uuid)) continue;
+			if (!written.has(uuid)) {
+				// A missing session on a plain list can come in only with
+				// the column. Web Apps ignores the lookup on a custom tile.
+				if (
+					lookupExtrasClaim === DETAIL_CLAIMS.lookupUnloadedSession &&
+					without.modules[uuid]?.caseListConfig?.tile === undefined
+				)
+					ctx.accounting.findingAt(
+						DETAIL_CLAIMS.lookupUnresolvedSession,
+						short.place,
+						`${short.pointer}/lookup_extras`,
+					);
+				continue;
+			}
+			ctx.facts.sameStateRewrites.push({
+				entry: lookupExtrasClaim.entry,
+				path: `${short.pointer}/lookup_extras`,
+				register: "lookup-session-column-added",
+				alsoAt: [
+					`${short.pointer}/lookup_action`,
+					`${short.pointer}/lookup_autolaunch`,
+				],
+			});
+		}
+		return { doc: without, dropped: new Set(dropping.values()) };
 	}
 }

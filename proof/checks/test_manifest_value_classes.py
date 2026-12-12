@@ -10787,12 +10787,13 @@ def _case_list_lookup_shapes():
         "lookup_responses": [{"key": "primary"}, {"key": "fallback"}],
     }
 
-    def use(shape, key, *, detail="short", entry_suites=(), **changes):
+    def use(shape, key, *, detail="short", entry_suites=(), standing=None, **changes):
         forms = [{"doc_type": "Form", "unique_id": "visit", "requires": "case"}] if entry_suites else []
         app = _app([_detail_module(forms=forms, **{detail: {**valid, **changes}})])
         if entry_suites:
             app = _with_forms(app, visit=_form(data="<note/>"))
-        return shape("app", app, f"schema:Detail.{key}", f"/case_details/{detail}/{key}", entry_suites=entry_suites)
+        return shape("app", app, f"schema:Detail.{key}", f"/case_details/{detail}/{key}",
+                     entry_suites=entry_suites, standing=standing)
 
     def opening(session):
         return f'''<suite><entry><command id="m0-f0"/>{session}
@@ -10800,6 +10801,7 @@ def _case_list_lookup_shapes():
             </entry></suite>'''.encode()
 
     loaded = opening('<instance id="commcaresession" src="jr://instance/session"/>')
+    conflict = opening('<instance id="commcaresession" src="jr://fixture/other"/>')
     worker = [{"key": "worker", "value": "instance('commcaresession')/session/context/username"}]
 
     dynamic = [{"key": "mode", "value": "properties/mode"}]
@@ -10877,6 +10879,7 @@ def _case_list_lookup_shapes():
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "'scan'"}]),
         ),
         "menus-and-case-lists/lookup-extras-key-value": (
+            use(refused, "lookup_extras", entry_suites=(conflict,), lookup_extras=worker),
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+ 2"}]),
             use(accepted, "lookup_extras", lookup_extras=[{"key": "mode", "value": "1+2"}]),
             use(accepted, "lookup_extras", lookup_extras=dynamic),
@@ -10890,8 +10893,18 @@ def _case_list_lookup_shapes():
         ),
         "menus-and-case-lists/lookup-extra-reads-unloaded-session": (
             use(refused, "lookup_extras", entry_suites=(opening(""),), lookup_extras=worker),
-            use(accepted, "lookup_extras", entry_suites=(loaded,), lookup_extras=worker),
-            use(unsettled, "lookup_extras", lookup_extras=worker),
+            use(refused, "lookup_extras", entry_suites=(opening(""),),
+                case_tile_template="custom", lookup_extras=worker),
+            use(accepted, "lookup_extras", entry_suites=(loaded,), lookup_extras=worker, standing=manifest_usage.HELD),
+            use(accepted, "lookup_extras", entry_suites=(conflict,),
+                lookup_extras=worker, standing=manifest_usage.HELD_NEW),
+            use(accepted, "lookup_extras", entry_suites=(opening(""), loaded),
+                lookup_extras=worker, standing=manifest_usage.HELD),
+            use(accepted, "lookup_extras", entry_suites=(opening(""),),
+                lookup_extras=[*worker, {"key": "worker", "value": "'fixed'"}], standing=manifest_usage.HELD),
+            use(accepted, "lookup_extras", entry_suites=(opening(""),),
+                lookup_extras=[*worker, *dynamic], standing=manifest_usage.REFUSED),
+            use(unsettled, "lookup_extras", lookup_extras=worker, standing=manifest_usage.HELD),
         ),
         "menus-and-case-lists/lookup-extras-ordered-protocol-rows": (
             use(refused, "lookup_extras", lookup_extras=[

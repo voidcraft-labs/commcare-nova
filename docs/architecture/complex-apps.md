@@ -2962,13 +2962,14 @@ replaces the list's detail with the tile's template, which carries no callout
 and Nova's schema refuses the pair. On a custom tile, a column with no cell is
 one HQ's Case List page does not keep: a save gives it a cell over the top left
 of the tile (`menus-and-case-lists/custom-tile-column-with-grid-null-unplaced`).
-Web Apps ignores the lookup, so a Web Apps only app keeps it, and a re-read of
-an app Nova holds on Web Apps alone holds such a list and offers Web Apps only
-(`reader/caseList/details.ts::lookupSessionIsMissing`). The reader refuses
-any other list whose built routes all lack the session
-(`menus-and-case-lists/lookup-extra-reads-unloaded-session`). The pinned
-Android proof keeps both HQ builds and Nova's generated column, and checks
-the actual companion argument after a same-app publish and an HQ editor save.
+Web Apps ignores the lookup. Where a custom tile needs the session column,
+the reader offers Web Apps only. For a plain list the reader checks the
+source routes (`reader/caseList/details.ts::lookupSessionStatus`) and the
+suite the accepted document will generate. If publishing adds the hidden
+column, review lists the change and the effect on what the companion can
+receive. The same check runs after a save in HQ removes the column.
+The pinned Android proof checks the companion argument on the same app
+after publishing, an HQ editor save and a later Nova edit.
 
 A child lookup can read earlier identification results in its arguments and
 in the expression that matches returned keys. Android supplies counts in

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from io import BytesIO
-from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
@@ -13,7 +12,8 @@ from lxml import etree
 from proof.android import observe
 from proof.editors.conftest import write_evidence
 from proof.editors.test_case_list_lookup_page import (
-    ACTION, LOOKUP, WORKER_LOOKUP, _lookup_case_list, worker_lookup_entry, worker_lookup_list,
+    ACTION, LOOKUP, NOVA_SESSION_COLUMN, WORKER_LOOKUP, _lookup_case_list,
+    publish_worker_lookup, worker_lookup_entry, worker_lookup_list,
 )
 from proof.formplayer import hq as formplayer
 from proof.hq.check import hq_check
@@ -1027,133 +1027,30 @@ def test_case_list_lookup_sends_saved_extra_under_the_worker_mode(hq, editor_dri
     assert (reply["searchText"], reply["after"]) == ("Juniper", ["Juniper"])
 
 
-#: The hidden column Nova writes where a list's lookup sends a session read nothing else on the list loads
-#: (``lib/commcare/suite/case-list/lookupSessionColumn.ts``).
-NOVA_SESSION_COLUMN = "substr(instance('commcaresession')/session/context/userid, 0, 0)"
-
-
-@pytest.mark.parametrize(
-    "shape",
-    ["argument-only", "tile-argument-only", "list-and-argument", "tile-list-and-argument", "nova-session-column"],
-)
-def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_driver, shape):
-    """HQ's build declares no session for a lookup argument, so Android cannot open the list (``argument-only``);
-    a list column that reads the worker makes HQ declare it (``list-and-argument``); and where Nova's edit of
-    that app leaves the lookup the only reader, Nova's emission writes its hidden column, which HQ keeps through
-    a Case List page save and builds into a list Android opens, and a later reading drops again
-    (``nova-session-column``). A custom tile changes nothing HQ declares: with every column a placed cell and
-    none reading the worker, Android cannot open the list either (``tile-argument-only``), which is the list
-    Nova's gate refuses for an app that runs on Android. With the same cell reading the worker
-    (``tile-list-and-argument``), the tile opens on Android too."""
-    from corehq import privileges
-
-    from proof.editors import pages, vellum
-    from proof.hq import operations, redis as hq_redis
-    from proof.hq.conftest import nova_shaped_upload
-    from proof.hq.seams import also_granted, api_rate_limits
-    from proof.matrix import registry, retain
-    from proof.matrix.authoring import Authoring
-
-    list_reads_worker = shape not in ("argument-only", "tile-argument-only")
-    tile = shape.startswith("tile-")
-    label = f"lookup-opening-session-{shape}"
+def _android_worker_lookup(state, app_id, label, *, loaded, generated):
+    """Open the menu and direct form commands on the same HQ release. The menu gets the companion reply."""
     database = casedata.CaseDatabase(
         casedata.USER_ID, casedata.USERNAME, (), (_case("lookup-juniper", "Juniper"),),
     )
-    with hq_check(WORKER_LOOKUP) as (state, _):
-        app_id, menu_id = worker_lookup_list(state, editor_driver, tile=tile, column_reads_worker=list_reads_worker)
-        original = operations.held_app(state, app_id).modules[0].forms[0]
-        author = Authoring(state, {}, "lookup-opening-session", operation=state.operation, driver=editor_driver)
-        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
-            credential = operations.seed_api_user(state, "lookup-opener-reader@example.invalid")
-            answers = retain.app_reads(author, app_id, credential)
-            tables, media = retain.project_data_reads(author, app_id, credential)
-        source = retain.reading_input(answers, tables, media, registry.base("hq-case-lists"), claims="full")
-        request = {"id": "worker-lookup", "mode": "first-read", "input": source,
-                   "holds": [{"key": "app", "pointer": "", "value": None}]}
-        [read] = retain.run_bundle([request])
-        write_evidence(f"{label}-reader", read)
-        if list_reads_worker:
-            assert read["kind"] == "read", read.get("findings")
-            doc = read["held"][0]["found"]
-            module_uuid = doc["moduleOrder"][0]
-            form_uuid = doc["formOrder"][module_uuid][0]
-            title = "Confirm the result"
-            mutations = [{"kind": "renameForm", "uuid": form_uuid, "newId": title}]
-            if shape == "nova-session-column":
-                # The list shows the case's name again: the lookup alone reads the worker.
-                config = doc["modules"][module_uuid]["caseListConfig"]
-                [reads_worker] = [column["uuid"] for column in config["columns"] if column["kind"] == "calculated"]
-                mutations += [
-                    {"kind": "addColumn", "moduleUuid": module_uuid, "afterInList": None, "afterInDetail": None,
-                     "column": {"uuid": str(uuid4()), "kind": "plain", "field": "case_name", "header": "Name"}},
-                    {"kind": "removeColumn", "moduleUuid": module_uuid, "uuid": reads_worker},
-                ]
-            [edited] = retain.run_bundle([{**request, "emitApplication": {
-                "appId": app_id, "domain": state.domain, "mutations": mutations,
-            }}])
-            assert edited["kind"] == "read", edited.get("findings")
-            application = edited["application"]
-            stored = [(column["field"], column["format"]) for column in
-                      application["modules"][0]["case_details"]["short"]["columns"]]
-            write_evidence(f"{label}-stored-columns", stored)
-            if shape == "nova-session-column":
-                assert stored == [("name", "plain"), (NOVA_SESSION_COLUMN, "invisible")], stored
-            else:
-                assert (NOVA_SESSION_COLUMN, "invisible") not in stored, stored
-            result = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
-            assert result.status == 200 and result.response["success"], result
-            saved = pages.fresh_section_save(editor_driver, state, pages.CASE_LIST, app_id, menu_id)
-            assert saved.save and saved.save.status == 200 and not saved.refused, saved.alerts
-            reopened = vellum.fresh_open_and_save(editor_driver, state, app_id, original.unique_id)
-            assert reopened.loaded and reopened.saved and not reopened.page_errors, reopened
-            current = operations.held_app(state, app_id).modules[0].forms[0]
-            assert (current.unique_id, current.xmlns, current.name["en"]) == (original.unique_id, original.xmlns, title)
-            if shape == "nova-session-column":
-                # HQ's Case List page kept the column, and a reading of the app gives the list Nova edited.
-                kept = operations.held_app(state, app_id).modules[0].case_details.short.columns
-                assert [(column.field, column.format) for column in kept] == stored
-                with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
-                    again = retain.app_reads(author, app_id, credential)
-                    tables, media = retain.project_data_reads(author, app_id, credential)
-                source = retain.reading_input(again, tables, media, registry.base("hq-case-lists"), claims="full")
-                [reread] = retain.run_bundle([{**request, "input": source}])
-                write_evidence(f"{label}-reread", reread)
-                assert reread["kind"] == "read", reread.get("findings")
-                found = reread["held"][0]["found"]
-                listed = found["modules"][found["moduleOrder"][0]]["caseListConfig"]
-                assert not [column for column in listed["columns"] if column["kind"] == "calculated"], listed
-                on_list = [column for column in listed["columns"] if not column.get("notOnList")]
-                assert [(column["kind"], column["field"]) for column in on_list] == [("plain", "case_name")], listed
-        else:
-            assert read["kind"] == "account", read
-            assert [finding["code"] for finding in read["findings"]] == [
-                "menus-and-case-lists/lookup-extra-reads-unloaded-session",
-            ], read["findings"]
-        with formplayer.serve(state, None, app_id, database=database, label=label) as served:
-            archive = observe.release_archive(served)
-            with ZipFile(BytesIO(archive)) as build:
-                suite = etree.fromstring(build.read("suite.xml"))
-                detail, commands, declarations = worker_lookup_entry(suite)
-                write_evidence(f"{label}-opening", {
-                    "commands": commands, "session": declarations, "detail": etree.tostring(detail, encoding="unicode"),
-                })
-                if shape == "nova-session-column":
-                    [hidden] = detail.xpath("./field[template/text/xpath/variable/xpath/@function=$expression]",
-                                            expression=NOVA_SESSION_COLUMN)
-                    assert hidden is detail.findall("field")[-1] and not hidden.xpath("./sort")
-                    assert hidden.xpath("./header/@width | ./template/@width") == ["0", "0"]
-            blobs = Blobs()
-            result = observe.app(
-                served, blobs, label=label, archive=archive, commands=commands,
-                case_lookup_returns=[{"primary": "Juniper"}],
-            )
-            installed = blobs.get_json(result["answer"])
+    with formplayer.serve(state, None, app_id, database=database, label=label) as served:
+        archive = observe.release_archive(served)
+        with ZipFile(BytesIO(archive)) as build:
+            suite = etree.fromstring(build.read("suite.xml"))
+            detail, commands, declarations = worker_lookup_entry(suite, generated=generated)
+            write_evidence(f"{label}-opening", {
+                "commands": commands, "session": declarations, "detail": etree.tostring(detail, encoding="unicode"),
+            })
+        blobs = Blobs()
+        result = observe.app(
+            served, blobs, label=label, archive=archive, commands=commands,
+            case_lookup_returns=[{"primary": "Juniper"}],
+        )
+        installed = blobs.get_json(result["answer"])
     assert installed["install"] == "Installed", installed
     assert installed["signIn"].startswith("Success("), installed
     write_evidence(f"{label}-walks", installed["walks"])
     walks = [installed["walks"][command] for command in commands]
-    if not list_reads_worker:
+    if not loaded:
         assert not declarations, declarations
         for walk in walks:
             assert "commcaresession" in walk["raised"]["message"], walk
@@ -1163,11 +1060,41 @@ def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_dr
     assert declarations == ["jr://instance/session"]
     for walk in walks:
         assert "raised" not in walk and any("list" in step for step in walk["steps"]), walk
-    # The device's companion answers the first opening, through the menu.
     [reply] = [reply for step in walks[0]["steps"] for reply in (step.get("list") or {}).get("lookupReturns", [])]
-    assert reply["action"] == ACTION and reply["sent"] == {"worker": database.username}, reply
-    if shape == "nova-session-column":
+    assert reply["action"] == ACTION
+    assert reply["sent"] == {"worker": database.username, "greeting": f"Hi {database.username}"}, reply
+    if generated:
         assert reply["before"] == reply["after"] == ["Juniper"], reply
+
+
+@pytest.mark.parametrize(
+    "shape",
+    ["argument-only", "tile-argument-only", "list-and-argument", "tile-list-and-argument", "nova-session-column"],
+)
+def test_lookup_worker_argument_uses_the_opening_command_instances(hq, editor_driver, shape):
+    """HQ does not load the session for the lookup. Android fails on the original plain and tile lists.
+    After each publish the plain list's blank field loads the session. A visible worker cell already
+    supplies it on either layout. Replacing that cell in Nova also needs the blank field on a plain list.
+    The unsupplied tile's published app runs on Web Apps alone (proof/webapps/test_case_list_lookup.py).
+    """
+    supplied = shape not in ("argument-only", "tile-argument-only")
+    tile = shape.startswith("tile-")
+    label = f"lookup-opening-session-{shape}"
+    with hq_check(WORKER_LOOKUP) as (state, _):
+        app_id, menu_id = worker_lookup_list(state, editor_driver, tile=tile, column_reads_worker=supplied)
+        if not supplied:
+            _android_worker_lookup(state, app_id, f"{label}-source", loaded=False, generated=False)
+            if tile:
+                return
+
+        def observe_published(stage, generated):
+            _android_worker_lookup(state, app_id, f"{label}-{stage}", loaded=True, generated=generated)
+
+        publish_worker_lookup(
+            state, editor_driver, app_id, menu_id, tile=tile, supplied=supplied,
+            replace_supplier=shape == "nova-session-column", remove_in_hq=shape == "argument-only",
+            label=label, observe=observe_published,
+        )
 
 
 @pytest.mark.parametrize("heading", ["ordinary", "generated", "session-column"])

@@ -3052,7 +3052,10 @@ CCZ against native Case instances, including a closed parent.
 A case-list lookup sends fixed text and the typed active worker username or ID
 before any case is chosen. Local suites and HQ JSON lower those reads through
 the same session-context path as other typed expressions. The reader accepts
-these two preselection fields from native source. Android constructs the lookup
+these two preselection fields from native source. When a plain list needs
+a hidden column to load the session, review discloses that publishing can
+let the companion receive those details. A custom tile needing the column
+limits the app to Web Apps, which ignores the lookup. Android constructs the lookup
 Intent while opening the unselected case list. The session's evaluation
 context has no main instance, so a bare relative name like `scan` raises
 before the companion can receive a payload. The Case List editor saves

@@ -470,6 +470,16 @@ Android installations send the calculation as written, while others send
 its result. Nova names that lookup during bring-in and keeps those settings
 in CommCare HQ.
 
+If a lookup needs the worker’s username or ID and the case list doesn’t
+load it, Android can stop before the list opens. For a plain list, Nova
+shows a change in review. Publishing adds a hidden column so Android can
+open the list and send the configured details to the companion app. If
+the lookup starts automatically, it can send those details as soon as the
+worker opens the list.
+
+For a custom tile layout that needs this column, Nova offers **Web Apps
+only**. Web Apps opens the list without running the lookup.
+
 If a CommCare Connect app has Auto Capture Location off in CommCare HQ, the
 first publish turns it on for every form. Android asks for location permission
 if needed. When the worker grants it and the device gets a GPS fix, the

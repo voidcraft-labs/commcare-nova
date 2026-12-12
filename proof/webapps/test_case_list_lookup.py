@@ -6,7 +6,9 @@ from zipfile import ZipFile
 import pytest
 from lxml import etree
 
-from proof.editors.test_case_list_lookup_page import WORKER_LOOKUP, worker_lookup_entry, worker_lookup_list
+from proof.editors.test_case_list_lookup_page import (
+    WORKER_LOOKUP, publish_worker_lookup, worker_lookup_entry, worker_lookup_list,
+)
 from proof.formplayer import hq as formplayer
 from proof.hq.check import hq_check
 from proof.observe import casedata
@@ -19,7 +21,10 @@ from proof.webapps.session import Session
 def test_web_apps_opens_a_list_whose_lookup_alone_reads_the_worker(
     hq, formplayer_runner, editor_driver, evidence, tile,
 ):
-    """HQ omits the session declaration, but Web Apps opens the list without invoking the companion."""
+    """The original and both publishes show the same cases without offering a companion action.
+
+    Web Apps keeps the single placed cell of the Web Apps only tile and hides the plain list's added field.
+    """
     moment = "2025-12-01T08:00:00.000000Z"
     database = casedata.CaseDatabase(
         casedata.USER_ID, casedata.USERNAME, (), tuple(
@@ -27,27 +32,38 @@ def test_web_apps_opens_a_list_whose_lookup_alone_reads_the_worker(
             for name in ("Cedar", "Juniper")
         ),
     )
+    label = "worker-lookup-web-tile" if tile else "worker-lookup-web-list"
     with hq_check(WORKER_LOOKUP) as (state, _):
-        app_id, _ = worker_lookup_list(state, editor_driver, tile=tile, column_reads_worker=False)
-        with formplayer.serve(state, None, app_id, runner=formplayer_runner, database=database) as release:
-            with ZipFile(BytesIO(release.archive())) as archive:
-                detail, commands, declarations = worker_lookup_entry(etree.fromstring(archive.read("suite.xml")))
-            assert not declarations
-            run = Session(release, editor_driver).run([
-                *steps.open_app(release.doc["name"]), *steps.choose("Visits"),
-                *steps.arrive(any_screen=True), steps.SCREEN,
-            ])
-            evidence("worker-lookup-source", {
-                "commands": commands, "detail": etree.tostring(detail, encoding="unicode"), "screens": run.screens,
-            })
-            assert not run.page_errors and not run.dialogs, run.screens
-            [screen] = run.screens
-            listing = screen["list"]
-            assert listing["tiles"] is tile and "Find a visit" not in listing["actions"], listing
-            assert [(row["id"], [cell["text"] for cell in row["cells"] if not cell.get("hidden")])
-                    for row in listing["rows"]] == [
-                ("row-lookup-cedar", ["Cedar"]), ("row-lookup-juniper", ["Juniper"]),
-            ], listing
+        app_id, menu_id = worker_lookup_list(state, editor_driver, tile=tile, column_reads_worker=False)
+
+        def observe(stage, generated):
+            with formplayer.serve(
+                state, None, app_id, runner=formplayer_runner, database=database, label=f"{label}-{stage}",
+            ) as release:
+                with ZipFile(BytesIO(release.archive())) as archive:
+                    suite = etree.fromstring(archive.read("suite.xml"))
+                    detail, commands, declarations = worker_lookup_entry(suite, generated=generated)
+                assert declarations == (["jr://instance/session"] if generated else [])
+                run = Session(release, editor_driver).run([
+                    *steps.open_app(release.doc["name"]), *steps.choose("Visits"),
+                    *steps.arrive(any_screen=True), steps.SCREEN,
+                ])
+                evidence(stage, {
+                    "commands": commands, "detail": etree.tostring(detail, encoding="unicode"), "screens": run.screens,
+                })
+                assert not run.page_errors and not run.dialogs, run.screens
+                [screen] = run.screens
+                listing = screen["list"]
+                assert listing["tiles"] is tile and "Find a visit" not in listing["actions"], listing
+                assert [(row["id"], [cell["text"] for cell in row["cells"] if not cell.get("hidden")])
+                        for row in listing["rows"]] == [
+                    ("row-lookup-cedar", ["Cedar"]), ("row-lookup-juniper", ["Juniper"]),
+                ], listing
+
+        observe("source", False)
+        publish_worker_lookup(
+            state, editor_driver, app_id, menu_id, tile=tile, supplied=False, label=label, observe=observe,
+        )
 
 
 def test_web_apps_keeps_ordinary_cases_and_omits_the_android_lookup(

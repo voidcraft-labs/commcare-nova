@@ -9186,10 +9186,10 @@ def lookup_with_nonliteral_arguments(use, manifest):
     detail = _short_lookup(use)
     if detail is None or _missing_lookup_arguments(detail) or _bare_relative_lookup_extra(detail):
         return False
-    return any(
-        not _recognized_lookup_argument(value)
-        for value in _effective_lookup_arguments(detail["lookup_extras"]).values()
-    )
+    values = _effective_lookup_arguments(detail["lookup_extras"]).values()
+    if any(not _recognized_lookup_argument(value) for value in values):
+        return True
+    return (_json(use).key == "lookup_extras" and _lookup_worker_session(use, manifest, values) == "conflict")
 
 
 def _bare_relative_lookup_extra(detail):
@@ -9246,18 +9246,34 @@ def _requires_worker_session(tree):
 
 
 def lookup_extra_reads_unloaded_session(use, manifest):
-    """Require a built opener and absent session on every route we can observe."""
+    """A supported argument reads the session and no observed opener supplies it.
+
+    The missing instance is a distinct held class on both ordinary and custom tile lists.
+    An invalid active argument or result still belongs to its own refusal.
+    """
     at, detail, kind, module = _detail_of(use)
     if kind != "short" or at.key != "lookup_extras" or _short_lookup(use) is None or _missing_lookup_arguments(detail):
         return False
-    if not any(_requires_worker_session(expression_tree(value))
-               for value in _effective_lookup_arguments(detail["lookup_extras"]).values()):
+    if (_lookup_has_other_unsupported_setting(use, manifest, detail) or _empty_lookup_result_header(detail)
+            or lookup_result_mapping_without_expression(use, manifest)):
         return False
+    values = _effective_lookup_arguments(detail["lookup_extras"]).values()
+    if not all(_recognized_lookup_argument(value) for value in values):
+        return False
+    observed = _lookup_worker_session(use, manifest, values)
+    return None if observed is None else observed == "missing"
+
+
+def _lookup_worker_session(use, manifest, values):
+    if not any(_requires_worker_session(expression_tree(value)) for value in values):
+        return "unused"
+    at, _, _, module = _detail_of(use)
     index = next((index for index, candidate in enumerate(at.app.modules) if candidate is module), None)
     if index is None:
         return None
     scope = {f"m{index}_case_short", f"m{index}_search_short"}
     seen = False
+    supplied = set()
     for suite in _app_suites(at.app):
         entries = {}
         for entry in suite.root:
@@ -9266,8 +9282,7 @@ def lookup_extra_reads_unloaded_session(use, manifest):
             entries.setdefault(_command_id(entry), entry)
             if any(datum.get("detail-select") in scope for datum in entry.findall("./session/datum")):
                 seen = True
-                if entry.find("instance[@id='commcaresession']") is not None:
-                    return False
+                supplied.update(node.get("src") for node in entry.findall("instance[@id='commcaresession']"))
         for menu in suite.root.findall("menu"):
             if menu.find("instance[@id='commcaresession']") is None:
                 continue
@@ -9281,8 +9296,10 @@ def lookup_extra_reads_unloaded_session(use, manifest):
                 if len({datum.get("id") for datum in prefix}) != 1:
                     break
                 if prefix[0].get("detail-select") in scope:
-                    return False
-    return True if seen else None
+                    supplied.update(node.get("src") for node in menu.findall("instance[@id='commcaresession']"))
+    if supplied:
+        return "loaded" if supplied == {preset_source(manifest, "commcaresession")} else "conflict"
+    return "missing" if seen else None
 
 
 def _case_id_result_template(template):
@@ -19079,7 +19096,6 @@ VALUE_CLASSES = {
     "menus-and-case-lists/lookup-on-the-long-detail-tabbed-or-not": lookup_on_long_detail,
     "menus-and-case-lists/lookup-enabled-lookup-action": lookup_outside_fixed_text,
     "menus-and-case-lists/lookup-extra-relative-without-case-context": lookup_extra_relative_without_case_context,
-    "menus-and-case-lists/lookup-extra-reads-unloaded-session": lookup_extra_reads_unloaded_session,
     "menus-and-case-lists/standalone-search-result-list-answer-without-web-apps": standalone_result_list_without_web_apps,
     "menus-and-case-lists/lookup-extras-key-value": lookup_with_nonliteral_arguments,
     "menus-and-case-lists/lookup-case-id-result-without-a-header-map": lookup_missing_case_id_result_header,
@@ -19185,6 +19201,7 @@ POSITIVE_VALUE_CLASSES = {
     ),
     "forms-and-case-writes/advanced-open-relationship-from-unrestricted-text": open_relationship_from_unrestricted_text,
     "menus-and-case-lists/lookup-extra-with-a-fixed-integer-sum": lookup_with_native_integer_sum,
+    "menus-and-case-lists/lookup-extra-reads-unloaded-session": lookup_extra_reads_unloaded_session,
     "menus-and-case-lists/lookup-extras-explicit-evaluation": lookup_with_forced_extras,
     "menus-and-case-lists/lookup-extras-ordered-protocol-rows": lookup_with_ordered_protocol_rows,
     "menus-and-case-lists/lookup-extras-global-calculations": lookup_with_generic_calculations,

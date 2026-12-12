@@ -187,10 +187,6 @@ export interface ReaderHeldApp {
 	 *  that language whatever the app names it, since the code is the language's identity on
 	 *  CommCare HQ; any other code is read by `languageIdentityForHqCode`. */
 	readonly languageCodes: ReaderKnownLanguageCodes;
-	/** Where the held document runs (`appSettings.runsOnlyOn`): a list whose lookup Android
-	 *  cannot open is held for an app Nova holds on Web Apps alone, which ignores the lookup
-	 *  (`caseList/details.ts::lookupSessionIsMissing`). */
-	readonly runsOnlyOn: BlueprintDoc["appSettings"]["runsOnlyOn"];
 }
 
 /** The Search result mode of the document Nova last published to an app, where that publish
@@ -489,7 +485,8 @@ export const SAME_STATE_REGISTERS = [
 
 /**
  * The register's rows a reading records under that are no same-state rule of
- * a comparison: an app whose missing incomplete-forms setting still shows the shared
+ * a comparison: a case list that needs a hidden column to send worker details
+ * to its companion app, an app whose missing incomplete-forms setting still shows the shared
  * Web Apps tile (`appShell.ts::readProfile`), a date and time a Save to Case value wrote in Nova's earlier
  * spelling, a registration label read as the words CommCare HQ's build
  * writes for one with no text, a menu's or form's name map read as the
@@ -511,6 +508,7 @@ export const SAME_STATE_REGISTERS = [
  */
 export const FIRST_PUBLISH_READING_RECORDS = [
 	"incomplete-forms-tile-hidden",
+	"lookup-session-column-added",
 	"date-and-time-saved-as-hq-stores-it",
 	"registration-label-fixed",
 	"names-respelled",
@@ -550,7 +548,8 @@ export interface SameStateRewrite {
 	readonly entry: string;
 	readonly path: string;
 	readonly register: SameStateRegister;
-	/** The other stored values the same one application of the rule changes, as JSON Pointers
+	/** The other stored values the same application of the rule changes or
+	 *  depends on (such as the recipient of a lookup), as JSON Pointers
 	 *  over the same app: a case list whose earlier sort rows HQ's build leaves out moves each
 	 *  later row up, so the change stands at every such row, from one cause. The change's places
 	 *  hold them (`firstPublishChanges.ts::recordedPlaces`); a review names the cause once, at

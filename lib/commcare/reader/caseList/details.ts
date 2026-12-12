@@ -85,6 +85,7 @@ import type { FormSyntax } from "../../xpath/formSyntax";
 import { scannedInstances } from "../../xpath/instanceSources";
 import { w } from "../../xpath/wire/builders";
 import { sessionContextPath } from "../../xpath/wire/fromExpression";
+import { sessionInstance } from "../../xpath/wire/instances";
 import { applicationReading } from "../appShell";
 import { withCandidate } from "../candidate";
 import { indexTarget } from "../caseManagement/basicActions";
@@ -447,8 +448,12 @@ export const DETAIL_CLAIMS = defineClaims("caseList.details", {
 		`${A}a-custom-long-tile-row-mixing-fields-of-two-tabs-in-an-advanced`,
 		"schema:DetailTab.starting_index",
 	),
-	lookupUnloadedSession: refuse(
+	lookupUnloadedSession: take(
 		`${A}lookup-extra-reads-unloaded-session`,
+		"schema:Detail.lookup_extras",
+	),
+	lookupUnresolvedSession: refuse(
+		`${A}lookup-extras-key-value`,
 		"schema:Detail.lookup_extras",
 	),
 	lookupRelativeExtra: refuse(
@@ -631,42 +636,27 @@ function caseListLookupScopeIds(module: DraftModule): readonly string[] {
 	return caseListLookupScopes(module.index);
 }
 
-/** The lists of a reading that Android cannot open, held because Nova holds
- *  the app on Web Apps alone, which ignores the lookup: the reading proposes
- *  no declaration that runs on Android (`assemble.ts::judgeDeclaration`). */
-const listsOffAndroid = new WeakMap<ReadContext, HqPlace[]>();
-
-export function lookupListsOffAndroid(ctx: ReadContext): readonly HqPlace[] {
-	return listsOffAndroid.get(ctx) ?? [];
-}
-
 /** HQ does not scan a callout argument to add its instances to the suite.
- * Observe the routes into this list and use the declaration another feature
- * made there, where it exists. An unobserved route is not a native refusal
- * (`hq/lookupArgumentSession.ts`, which the commit gate asks of Nova's own
- * build). Android cannot open a list whose routes leave the session out; an
- * app Nova holds on Web Apps alone, which ignores the lookup, keeps it, as
- * the commit gate admits it there (`validator/rules/case-list/
- * caseListDeviceLookupSession.ts`). */
-function lookupSessionIsMissing(
+ * Observe the routes into this list. An absent route says nothing about
+ * the session. A different source under the session's name is no worker
+ * session. The column Nova writes is decided by its own build. */
+function lookupSessionStatus(
 	ctx: ReadContext,
 	module: DraftModule,
 	extras: unknown,
-	place: HqPlace,
-): boolean {
+): "missing" | "conflict" | undefined {
 	if (!lookupArgumentsReadSession(extras, ctx.input.target.domain))
-		return false;
-	ctx.input.observeSuiteDetail?.(
-		caseListLookupScopeIds(module),
-		"commcaresession",
-	);
-	if (!lookupSessionUnloaded(ctx.input.suiteDetails, module.index))
-		return false;
-	if (ctx.input.held?.runsOnlyOn !== "web-apps") return true;
-	const held = listsOffAndroid.get(ctx) ?? [];
-	held.push(place);
-	listsOffAndroid.set(ctx, held);
-	return false;
+		return undefined;
+	const scopes = caseListLookupScopeIds(module);
+	const { id, src } = sessionInstance();
+	ctx.input.observeSuiteDetail?.(scopes, id);
+	for (const scope of scopes) {
+		const source = ctx.input.suiteDetails?.get(scope)?.get(id);
+		if (source != null && source !== src) return "conflict";
+	}
+	return lookupSessionUnloaded(ctx.input.suiteDetails, module.index)
+		? "missing"
+		: undefined;
 }
 
 const workerExtraText = CASE_LIST_LOOKUP_WORKER_FIELDS.map((field) => ({
@@ -1413,6 +1403,7 @@ export interface ColumnFieldTwin {
 export interface CaseListReading {
 	readonly module: DraftModule;
 	readonly short: JsonCursor;
+	readonly lookupExtrasClaim?: Claim<"take">;
 	readonly long: JsonCursor;
 	readonly sort: SortReading;
 	readonly tile: TileReading;
@@ -1797,6 +1788,7 @@ interface CaseListShortReading {
 	empty?: HeldTexts;
 	select?: HeldTexts;
 	deviceLookup?: CaseListDeviceLookup;
+	lookupExtrasClaim?: Claim<"take">;
 	lookup?: HeldTexts;
 	lookupHeadingSources?: CaseListConfig["lookupHeadingSources"];
 }
@@ -1949,18 +1941,15 @@ function readDetailKeys(
 		if (primary !== undefined || screen !== "long") ok = false;
 	}
 	if (detail.peek("lookup_enabled") === true) {
-		const missingLookupSession =
+		const onList =
 			screen === "short" &&
 			wording !== undefined &&
-			detail.peek("case_tile_template") !== "icon_text_grid" &&
-			lookupSessionIsMissing(
-				ctx,
-				module,
-				detail.peek("lookup_extras"),
-				detail.place,
-			);
+			detail.peek("case_tile_template") !== "icon_text_grid";
+		const session = onList
+			? lookupSessionStatus(ctx, module, detail.peek("lookup_extras"))
+			: undefined;
 		const parsedLookup =
-			screen === "short" && wording && !missingLookupSession
+			onList && session !== "conflict"
 				? textDeviceLookup(ctx, module, detail)
 				: undefined;
 		if (
@@ -2022,6 +2011,9 @@ function readDetailKeys(
 							member: { extraUuid: uuid },
 						},
 						...lookupScope,
+						...(session === "missing" && {
+							lookupNeedsSession: true as const,
+						}),
 						text,
 						mode: { target: "hq-json", interpolation: "none" },
 						place: detail.place,
@@ -2158,13 +2150,19 @@ function readDetailKeys(
 									: TEXT_LOOKUP_KEYS.lookup_extras;
 				const claim =
 					resultClaim ??
-					(key === "lookup_extras" ? extrasClaim : TEXT_LOOKUP_KEYS[key]);
+					(key === "lookup_extras"
+						? session === "missing"
+							? D.lookupUnloadedSession
+							: extrasClaim
+						: TEXT_LOOKUP_KEYS[key]);
 				if (
 					claim !== undefined &&
 					detail.used(key) &&
 					(key !== "lookup_image" || lookup.icon !== undefined || !image)
-				)
+				) {
+					if (key === "lookup_extras") wording.lookupExtrasClaim = claim;
 					wording.deviceLookup = detail.take(key, claim, () => lookup).value;
+				}
 			}
 		} else {
 			// Report the decisive failure once and claim the remaining lookup keys under it.
@@ -2187,11 +2185,11 @@ function readDetailKeys(
 				detail.refuse("lookup_extras", cause);
 				detail.refuse("lookup_responses", D.lookupNoResponses);
 				ctx.accounting.finding(D.lookupNoExtras, detail.place);
-			} else if (missingLookupSession) {
-				cause = D.lookupUnloadedSession;
-				detail.refuse("lookup_extras", cause);
 			} else if (relativeExtra) {
 				cause = D.lookupRelativeExtra;
+				detail.refuse("lookup_extras", cause);
+			} else if (session === "conflict") {
+				cause = D.lookupUnresolvedSession;
 				detail.refuse("lookup_extras", cause);
 			} else if (lookupHasEmptyResultHeader(detail)) {
 				cause = D.lookupMissingResultHeader;
@@ -3530,6 +3528,7 @@ export function readCaseDetails(
 	readings.set(module.uuid, {
 		module,
 		short,
+		lookupExtrasClaim: wording.lookupExtrasClaim,
 		long,
 		sort,
 		tile,

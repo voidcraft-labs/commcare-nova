@@ -71,7 +71,7 @@ An entry applies in two places, and on no other document and no control:
   states the republish ``brings-in``), where Nova's review of those saves
   lists it for the next publish (the statement's ``publishChanges``, which the
   capture holds to the review's own list,
-  ``proof/corpus/publish.ts::bringInOverPeer``). Unshown form media stands at
+  ``proof/corpus/publish.ts::bringInOverPeer``). Unshown form media and generated lookup columns stand at
   the current reading's exact places recorded by that capture. Other changes
   stand everywhere and hold by their rows.
 
@@ -153,6 +153,8 @@ OWNED_PROFILE_SETTINGS = ("/profile/properties/cc-show-saved", "/profile/propert
 CASE_SCALAR_TRIM = "".join(chr(unit) for unit in range(0x21))
 UNSHOWN_MEDIA = "unshown-form-media-removed"
 LEGACY_RELATED_CASE_TEXT = "legacy-related-case-text-rekeyed"
+LOOKUP_SESSION_COLUMN = "lookup-session-column-added"
+LOOKUP_SESSION_EXPRESSION = "substr(instance('commcaresession')/session/context/userid, 0, 0)"
 LEGACY_SEARCH_GROUP_WORDING = "legacy-search-group-wording-rekeyed"
 CALCULATED_SORT_WORDING = "calculated-sort-wording-rekeyed"
 SEARCH_GROUP_WORDING_PATH = "/translations/*/search_group_heading"
@@ -239,6 +241,16 @@ class Change:
             return match is not None and match[1] == difference.after
         if self.change == SEARCH_ORDER_SUFFIX:
             return search_order_unused_suffix_removed(difference)
+        if self.change == LOOKUP_SESSION_COLUMN and difference.check == "source":
+            column = difference.after
+            return (
+                difference.kind == "added" and difference.before is None
+                and difference.path == "/modules/*/case_details/short/columns/*"
+                and isinstance(column, dict) and column.get("model") == "case"
+                and column.get("format") == "invisible" and column.get("useXpathExpression") is True
+                and column.get("field") == LOOKUP_SESSION_EXPRESSION
+                and isinstance(column.get("header"), dict) and all(value == "" for value in column["header"].values())
+            )
         if self.change == "search-value-guards" and difference.kind == "changed":
             if suite_validation_test_change(difference) or source_validation_test_change(difference):
                 return search_guard_change_owner(difference, sites) is not None
@@ -1528,6 +1540,7 @@ def placed(document, register) -> dict[str, tuple[str, ...]]:
         LEGACY_RELATED_CASE_TEXT: "legacy_related_case_text_places",
         LEGACY_SEARCH_GROUP_WORDING: "legacy_search_group_wording_places",
         SEARCH_ORDER_SUFFIX: "search_order_suffix_places",
+        LOOKUP_SESSION_COLUMN: "lookup_session_column_places",
     }
     return {
         change_id: tuple(getattr(document, exact_places[change_id])) if change_id in exact_places else EVERYWHERE

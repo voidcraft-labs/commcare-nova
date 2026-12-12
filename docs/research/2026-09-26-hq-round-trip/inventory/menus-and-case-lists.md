@@ -352,6 +352,7 @@ ordinary fallback.
 | `lookup_image` (`jr://`) | **HELD-NEW**: `callout.icon` (media asset) | IGNORED / RUNS | `lookup_image` |
 | `lookup_autolaunch` | **HELD-NEW**: `callout.autoLaunch` | IGNORED / RUNS | `lookup_autolaunch` |
 | `lookup_extras[] {key, value}` | **HELD-NEW**: Android normally evaluates each extra before a worker chooses a case, with no default case instance. The legacy ICDS mode sends the saved expression text unless `force_xpath_parsing` has the exact token `yes`. The same saved multiplication sends `12` in normal mode and `3 * 4` in legacy mode. Core refuses `substring()` in normal and forced modes. | IGNORED / RUNS | `lookup_extras` |
+| Worker detail in `lookup_extras` with no session loaded | **HELD-NEW**. Review discloses the hidden column that lets a plain list open and send its configured details. A custom tile needing this column limits the app to Web Apps. | IGNORED / RUNS on plain lists | `lookup_extras` and a hidden session column on plain lists that need it |
 | `lookup_responses[] {key}` | **HELD-NEW**: `callout.responses` | IGNORED / RUNS | `lookup_responses` |
 | callout with no extras or no responses | **REFUSED**: not HQ-editable: the callout editor requires at least one of each (`case_list_callout.js::validate`) | — | — |
 | `lookup_display_results` + `lookup_field_header` + `lookup_field_template` | **HELD-NEW**: `callout.resultsColumn {header, expression}` | IGNORED / RUNS | the three keys |

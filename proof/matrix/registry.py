@@ -291,6 +291,8 @@ class Variant:
     # The declaration the variant is read under where its change leaves the base's one unoffered (an answer only
     # Android keeps reads under Android alone); None reads it under the base's.
     declaration: Declaration | None = None
+    # Each named change must be listed (True) or absent (False) in this holding row's reading.
+    first_publish: tuple[tuple[str, bool], ...] = ()
 
     @property
     def refusing(self) -> bool:
@@ -495,6 +497,14 @@ def load_variants(path: Path = VARIANTS, *, bases: tuple[Base, ...] | None = Non
         for change in (row["change"], *(one["change"] for one in composed if "change" in one)):
             if change["op"] == "named":
                 used.add(change["name"])
+        first_publish = row.get("firstPublish", {})
+        if "firstPublish" in row and (
+            standing is not None or never is not None or not isinstance(first_publish, dict) or not first_publish
+            or not all(key and isinstance(value, bool) for key, value in first_publish.items())
+        ):
+            raise VariantsRefused(
+                f"The variant {row_id} needs a holding row with firstPublish mapping change ids to true or false."
+            )
         declared = row.get("declaration")
         if declared is not None and (
             not isinstance(declared, Mapping) or set(declared) != {"runsOnlyOn", "splitDatetime"}
@@ -522,6 +532,7 @@ def load_variants(path: Path = VARIANTS, *, bases: tuple[Base, ...] | None = Non
                 hq_never_serves=never,
                 finding_entry=finding_entry,
                 key=key,
+                first_publish=tuple(first_publish.items()),
                 declaration=None
                 if declared is None
                 else Declaration(declared["runsOnlyOn"], bool(declared["splitDatetime"])),

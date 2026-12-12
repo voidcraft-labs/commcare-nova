@@ -117,18 +117,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
 
 ## Other work
 
-- **An Android lookup that sends the worker's details.** Today Nova's own
-  export writes a hidden column that loads the worker's session on every list
-  without a tile layout (`lib/commcare/suite/case-list/lookupSessionColumn.ts`),
-  and the gate refuses a tile list whose lookup sends a session read for an
-  app that runs on Android
-  (`lib/commcare/validator/rules/case-list/caseListDeviceLookupSession.ts`).
-  An HQ app whose lookup sends a worker detail nothing on the list loads is
-  refused on first bring-in, and on a re-read where HQ's copy lost Nova's
-  hidden column (`menus-and-case-lists/lookup-extra-reads-unloaded-session`,
-  REFUSED). Left: hold a list without a tile layout, with a listed publish
-  change, since Nova's publish writes the column; and bring a tile list in as
-  Web Apps only.
 - **Fresh values in the calculated sort of a menu with Search.** Today
   `random()`, `uuid()` and `sleep()` are held in a device list's filter and in
   the calculated sort of a menu without Search

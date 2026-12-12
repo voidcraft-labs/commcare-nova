@@ -541,6 +541,23 @@ def fixed_text_callout_with_worker_name_and_session(authoring, app_id):
     )
 
 
+def custom_tile_with_worker_name(authoring, app_id):
+    """Households keeps both columns as placed cells. Neither loads the worker session."""
+    fixed_text_callout_with_worker_name(authoring, app_id)
+    _set_each(
+        authoring,
+        app_id,
+        ("/modules/0/case_details/short/case_tile_template", "custom"),
+        ("/modules/0/case_details/short/columns", [_tile_cell("name", 0, 6), _tile_cell("village", 6, 6)]),
+    )
+
+
+def callout_with_worker_name_and_relative_field(authoring, app_id):
+    """Loading the worker session cannot supply a case before one has been chosen."""
+    fixed_text_callout_with_worker_name(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/case_details/short/lookup_extras/0/value", "properties/mode")
+
+
 def fixed_text_callout_with_count(authoring, app_id, *, indexed=True):
     """A follow-up reads the guarded count from its one case list in an Android-only app."""
     from lxml import etree

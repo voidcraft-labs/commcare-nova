@@ -78,6 +78,9 @@ export interface PendingExpression {
 	readonly suiteNavigation?: readonly string[];
 	/** HQ copies the XPath under lookup but does not scan it for declarations. */
 	readonly lookupUsesDeclaredInstances?: true;
+	/** The lookup sends a session read none of its observed routes loads.
+	 * Only its argument expressions can bind against Nova's candidate session. */
+	readonly lookupNeedsSession?: true;
 	/** Direct declarations on the observed navigation scopes that evaluate this slot. */
 	readonly navigationSources?: ReadonlyMap<string, string | null>;
 	/** Additional declarations supplied by other inputs of the same physical entry. */

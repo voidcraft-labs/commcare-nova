@@ -55,7 +55,9 @@ import {
 import {
 	type BlueprintDoc,
 	type Column,
+	columnOnList,
 	declaresWebApps,
+	orderedColumns,
 	type Uuid,
 } from "@/lib/domain";
 import { isCaseScalarTextProperty } from "@/lib/domain/caseScalarTextGuard";
@@ -1046,6 +1048,30 @@ function sortColumnPlaces(facts: FirstPublishFacts): string[] {
 	return places;
 }
 
+/** The argument list that needs the session and the exact new field.
+ * On a plain list each column on Results contributes one short field
+ * (`caseListOrderPlan`), including any hidden sort columns the reading
+ * created. Detail-only columns contribute none. */
+function lookupSessionColumnPlaces(facts: FirstPublishFacts): string[] {
+	const menus = physicalMenuOrder(facts.doc);
+	return facts.facts.sameStateRewrites.flatMap((record) => {
+		if (record.register !== "lookup-session-column-added") return [];
+		const extras = placeOfStoredPointer(facts.positions, record.path);
+		if (!extras) return [];
+		const [, menu] = placeSteps(extras);
+		const config = facts.doc.modules[menus[Number(menu)]]?.caseListConfig;
+		if (!config?.deviceLookup || config.tile !== undefined)
+			throw new Error(
+				"A lookup session column needs a case list without a tile layout.",
+			);
+		const index = orderedColumns(config, "list").filter(columnOnList).length;
+		return [
+			extras,
+			placeOf("menu", menu, "case_details", "short", "columns", index),
+		];
+	});
+}
+
 /**
  * The places of each media path a first publish moves, from the path CommCare
  * HQ holds (`from`) to the one the file goes out at (`to`): both paths' media
@@ -1535,6 +1561,20 @@ export const FIRST_PUBLISH_CHANGES: Readonly<
 			"/modules/*/case_details/short/sort_elements/*/field",
 			"/modules/*/case_details/short/sort_elements/*/display",
 		],
+	},
+	/** The previously unloaded worker details reach the companion on Android.
+	 * The review binds the recipient and launch setting to this lookup. */
+	"lookup-session-column-added": {
+		touchesWorkers: true,
+		scope: "reading",
+		applies: sameStateRecorded("lookup-session-column-added"),
+		at: { kinds: ["menu"], places: lookupSessionColumnPlaces },
+		sourceRecordPaths: [
+			"/modules/*/case_details/short/lookup_extras",
+			"/modules/*/case_details/short/lookup_action",
+			"/modules/*/case_details/short/lookup_autolaunch",
+		],
+		paths: ["/modules/*/case_details/short/columns"],
 	},
 	/** HQ accepts stored legacy related-property text, and its editor keeps
 	 * Translatable Text only on calculated columns. The worker's text and
@@ -2853,9 +2893,12 @@ export function publishChangeSubjects(
 	caseWriterSubjects(facts, result, reviewPlace);
 	// These changes have owning reader facts, not proof locations. In
 	// particular /case/... has no corresponding node in the JSON source.
+	// The new lookup column has no source owner. The reading binds the
+	// sending list, arguments, destination and automatic launch below.
 	const ordinary = ids.filter(
 		(id) =>
 			id !== "case-names-checked" &&
+			id !== "lookup-session-column-added" &&
 			id !== "date-and-time-saved-as-hq-stores-it" &&
 			id !== "case-settings-respelled",
 	);

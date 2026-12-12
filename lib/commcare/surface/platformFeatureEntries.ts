@@ -27,6 +27,7 @@ export const PLATFORM_FEATURE_ENTRIES = {
 		"menus-and-case-lists/lookup-extras-explicit-evaluation",
 		"menus-and-case-lists/lookup-extras-ordered-protocol-rows",
 		"menus-and-case-lists/lookup-extras-global-calculations",
+		"menus-and-case-lists/lookup-extra-reads-unloaded-session",
 		"menus-and-case-lists/lookup-case-row-result-expression",
 		"menus-and-case-lists/lookup-name",
 		"menus-and-case-lists/lookup-image-jr",

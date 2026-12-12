@@ -874,6 +874,15 @@ makes greater-than false.
 An Android lookup results heading registers one module-owned `case_lists.m#.callout.header` for the case and standalone Search short details. The typed `lookup_field_header` keeps the ordinary Case List editor label. A present whitespace value gives Android a visibly blank heading. A zero-length locale value lets the runtime use its default locale. The reader retains saved empty values and omissions so that each installation can compute that default from the languages it includes. Named locale files still use the full app’s language order. The local archive and Android Preview apply both parts of that lookup. An absent or empty map produces a header with no text element, which Android cannot install. A companion argument list owns the ordered protocol. Each evaluated argument attributes its XPath uses to that argument’s own saved value, including when several arguments use the same operator.
 
 A lookup argument can be a saved sum of two fixed whole numbers. Pinned Android normally evaluates it and sends a string, but its legacy reporting-domain mode sends the saved value verbatim unless `force_xpath_parsing` is `yes`. The reader preserves a canonical addition of two nonnegative whole numbers up to the signed 32-bit sum limit, with or without spaces around the plus sign. Both publishers send the original two-operand spelling. Other calculation and configuration shapes follow their existing gates.
+
+A lookup that reads a worker detail can be the only use of the session on
+its list. `caseList/details.ts::lookupSessionStatus` checks the HQ routes.
+The reader keeps the typed arguments and checks which plain lists the
+publisher will give a hidden column. `lookup-session-column-added` names the
+arguments and the new column, binds the recipient and automatic launch to
+the review, and applies again if HQ removes the column. A custom tile that
+needs this column limits the app to Web Apps, where the lookup is ignored.
+
 A plain Results-only column can read an offered text prompt from Search in
 Web Apps. The menu opens Search first and has no local list entry. The column
 keeps the prompt identifier and emits the exact result-input path for the
