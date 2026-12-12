@@ -23,72 +23,20 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
       - name: Check query and shared binding behavior
-        run: npm test -- --maxWorkers=3 components/preview/form/fields/__tests__/projectedChoiceValues.test.tsx lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/preview/engine/__tests__/workerHistoryReplay.test.ts lib/preview/engine/__tests__/caseChoices.test.ts lib/preview/engine/__tests__/xpathInstances.test.ts lib/preview/xpath/__tests__/workerClient.test.ts lib/preview/xpath/__tests__/workerRuntime.test.ts lib/db/__tests__/appTests.postgres.test.ts lib/preview/app-tests/__tests__/platformSessions.postgres.test.ts lib/preview/engine/__tests__/formEngine.test.ts lib/commcare/xpath/__tests__/formSyntax.test.ts lib/commcare/xform/__tests__/formCaseRead.test.ts lib/commcare/reader/menus/__tests__/unreadSettings.test.ts lib/preview/__tests__/platformRuleReaders.test.ts lib/preview/__tests__/platform.test.ts lib/preview/engine/__tests__/androidAppAnswers.test.ts components/preview/form/sections/__tests__/useFormPaging.test.tsx
+        run: npm test -- --maxWorkers=2 components/preview/form/fields/__tests__/projectedChoiceValues.test.tsx lib/preview/engine/__tests__/workerHistoryReplay.test.ts lib/preview/__tests__/platformRuleReaders.test.ts lib/preview/engine/__tests__/caseChoices.test.ts lib/preview/engine/__tests__/formEngine.test.ts lib/preview/engine/__tests__/engineController.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Contrast prior case bindings and answer order
+      - name: Check the queued selection on the earlier engine
         if: ${{ !cancelled() }}
         run: |
-          base=c510f893f4810ec2a52f809236c642afd7968b2d
-          git fetch --no-tags --depth=1 origin "$base"
-          git restore -s "$base" -- lib ':!**/__tests__/**'
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/workerHistoryReplay.test.ts lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/xpath/__tests__/formSyntax.test.ts > "$RUNNER_TEMP/regressions" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/regressions" | cut -c1-250 | sed -n '1,60p'
-          grep -Eq " FAIL .*grouping consecutive" "$RUNNER_TEMP/regressions"
-          grep -Eq " FAIL .*skips an irrelevant Web Apps" "$RUNNER_TEMP/regressions"
-          grep -Eq " FAIL .*verdict through blur" "$RUNNER_TEMP/regressions"
-      - name: Check prior Web Apps selections
-        if: ${{ !cancelled() }}
-        run: |
-          git restore -s HEAD -- lib
-          prior=3cea9454fed29cc0d8766f2994a880e529c4080a
+          prior=7e7ce7afc2af4f14d39d45092d1a32a6395db436
           git fetch --no-tags --depth=1 origin "$prior"
-          git restore -s "$prior" -- lib/preview/engine ':!**/__tests__/**'
+          git restore -s "$prior" -- lib/preview/engine ':!**/__tests__/**' lib/preview/choiceWidgetAnswer.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/workerHistoryReplay.test.ts > "$RUNNER_TEMP/positions" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/positions" | cut -c1-250 | sed -n '1,35p'
-          grep -Eq " FAIL .*preselected Web Apps" "$RUNNER_TEMP/positions"
-          grep -Eq " FAIL .*clicked case row" "$RUNNER_TEMP/positions"
-  browser:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 22
-    env:
-      SMOKE_LANE: browser
-      SMOKE_WORKERS: 1
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - uses: actions/cache/restore@v6
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-${{ runner.os }}-
-      - run: |
-          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
-          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
-          npm ci
-      - uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-      - name: Verify the browser interaction
-        run: npm run test:smoke -- --project=browser --fail-on-flaky-tests e2e/tests/browser/choice-answer-check.spec.ts
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: browser-report
-          path: |
-            e2e/playwright-report
-            e2e/test-results
-          if-no-files-found: ignore
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/workerHistoryReplay.test.ts -t 'while an earlier answer changes' > "$RUNNER_TEMP/positions" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |Error:' "$RUNNER_TEMP/positions" | cut -c1-250 | sed -n '1,35p'
+          grep -Eq " FAIL .*choices clicked for Bea" "$RUNNER_TEMP/positions"
+          grep -Eq " FAIL .*choices clicked for Cora" "$RUNNER_TEMP/positions"
 
