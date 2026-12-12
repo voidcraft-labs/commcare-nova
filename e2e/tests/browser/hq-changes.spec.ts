@@ -24,7 +24,10 @@ import {
 } from "@/lib/publish/bringInCopy";
 import { madeByLine } from "@/lib/publish/documentChangeCopy";
 import type { FirstPublishView } from "@/lib/publish/firstPublishChangeIds";
-import { firstPublishLines } from "@/lib/publish/firstPublishCopy";
+import {
+	FIRST_PUBLISH_SENTENCES,
+	firstPublishLines,
+} from "@/lib/publish/firstPublishCopy";
 import {
 	BRING_IN_CHANGES_ACTION,
 	broughtInLine,
@@ -695,6 +698,16 @@ test("a case property renamed in Nova since then takes the place of Use CommCare
 	}
 });
 
+const unchangedSave = {
+	kind: "nothing",
+	reason: "reads-the-same",
+	since: PUBLISHED,
+	hqChanges: [],
+	publishChanges: [],
+	readingId: READING_ID,
+	reviewDigest: REVIEW_DIGEST,
+} satisfies HqChangesReview;
+
 test("a save in CommCare HQ that changed nothing is recorded and the publish goes ahead by itself", async ({
 	page,
 }) => {
@@ -708,18 +721,7 @@ test("a save in CommCare HQ that changed nothing is recorded and the publish goe
 				route.fulfill({ json: index === 0 ? CHANGED_IN_HQ : LANDED }),
 		);
 		await recorded(routes, "/api/commcare/changes/review", (route) =>
-			fulfillStream(
-				route,
-				stream({
-					kind: "nothing",
-					reason: "reads-the-same",
-					since: PUBLISHED,
-					hqChanges: [],
-					publishChanges: [],
-					readingId: READING_ID,
-					reviewDigest: REVIEW_DIGEST,
-				}),
-			),
+			fulfillStream(route, stream(unchangedSave)),
 		);
 		const bringIns = await recorded(
 			routes,
@@ -750,6 +752,85 @@ test("a save in CommCare HQ that changed nothing is recorded and the publish goe
 		expect(uploads[1]).toMatchObject({ discard_remote_changes: [] });
 	} finally {
 		await routes.removeAll();
+	}
+});
+
+test("a save in CommCare HQ that changed nothing leaves Upload available after a peer restores a lookup warning", async ({
+	page,
+}) => {
+	const streams = await appStreams();
+	const routes = removableRoutes(page);
+	const finishRecording = Promise.withResolvers<void>();
+	const finishReading = Promise.withResolvers<void>();
+	try {
+		await answerNova(page, () => [recordView()], streams.route("own"));
+		const uploads = await recorded(
+			routes,
+			"/api/commcare/upload",
+			(route, index) =>
+				route.fulfill({ json: index === 0 ? CHANGED_IN_HQ : LANDED }),
+		);
+		await recorded(routes, "/api/commcare/changes/review", (route) =>
+			fulfillStream(route, stream(unchangedSave)),
+		);
+		const bringIns = await recorded(
+			routes,
+			"/api/commcare/changes/bring-in",
+			async (route) => {
+				await finishRecording.promise;
+				await fulfillStream(
+					route,
+					stream({ kind: "recorded", deployment: recordView() }),
+				);
+			},
+		);
+		await publish(page);
+		await expect.poll(() => bringIns.length).toBe(1);
+		await expect.poll(() => streams.openedBy("own")).toBe(1);
+		const restored = recordView({
+			ids: ["lookup-session-column-added"],
+			touchesWorkers: true,
+			of: "next-publish",
+		});
+		let reading = false;
+		await routes.route("**/publishing/read", async (route) => {
+			reading = true;
+			await finishReading.promise;
+			await route.fulfill({ json: { success: true, data: [restored] } });
+		});
+		await streams.send("mutation", {
+			seq: 1,
+			kind: "autosave",
+			actorId: "peer",
+			batchId: "peer-change",
+			mutations: [{ kind: "setAppName", name: "Peer changed title" }],
+		});
+		await expect.poll(() => reading).toBe(true);
+		finishRecording.resolve();
+		const upload = page.getByRole("button", { name: "Upload", exact: true });
+		await expect(panel(page)).toHaveCount(0);
+		await expect(upload).toBeDisabled();
+		finishReading.resolve();
+		await expect(
+			page.getByText(FIRST_PUBLISH_SENTENCES["lookup-session-column-added"]),
+		).toBeVisible();
+		await expect(upload).toBeEnabled();
+		expect(uploads).toHaveLength(1);
+		await upload.click();
+		await expect(
+			page.getByText(APP_PREVIEW_NOTE, { exact: true }),
+		).toBeVisible();
+		expect(uploads).toHaveLength(2);
+		expect(uploads[1]).toMatchObject({
+			discard_remote_changes: [],
+			lookupSessionNoticeShown: true,
+		});
+	} finally {
+		finishRecording.resolve();
+		finishReading.resolve();
+		await routes.removeAll();
+		await closePageWithUnload(page);
+		await streams.close();
 	}
 });
 

@@ -329,6 +329,8 @@ type PublishStatus =
 			 * in the shared deployments list, rather than a second copy
 			 * here that would drift from it. */
 			type: "refused";
+			/** The saved app the upload and its review started from. */
+			revision: number;
 			refusal: {
 				code: DeploymentFailureCode;
 				detail: string;
@@ -742,8 +744,14 @@ export function PublishDialogBody({
 	);
 	const recordsGeneration = useRef(0);
 	const reviewedCommands = useRef(0);
+	/* A peer edit can supersede the read that followed Stop. The first
+	 * successful, current read still owes that Stop its answer. */
+	const pendingStopRead = useRef<
+		((views: readonly DeploymentView[]) => void) | null
+	>(null);
 	const loadRecords = useCallback(
-		async (onLoaded?: (views: readonly DeploymentView[]) => void) => {
+		async (afterStop?: (views: readonly DeploymentView[]) => void) => {
+			if (afterStop) pendingStopRead.current = afterStop;
 			/* A pending Stop or Upload may be holding an older callback.
 			 * The read starts against the revision at the time it runs. */
 			const readRevision = reconciler?.reconciler.canonicalRevision();
@@ -780,7 +788,11 @@ export function PublishDialogBody({
 						? { type: "ready", views: result.data }
 						: { type: "error", message: result.message },
 				);
-				if (result.success) onLoaded?.(result.data);
+				if (result.success && pendingStopRead.current) {
+					const settle = pendingStopRead.current;
+					pendingStopRead.current = null;
+					settle(result.data);
+				}
 			} catch {
 				if (!current()) return;
 				setExisting({
@@ -915,18 +927,14 @@ export function PublishDialogBody({
 		) => {
 			const generation = operationGenerationRef.current;
 			void loadRecords((views) => {
+				if (operationGenerationRef.current !== generation) return;
 				noteDeploymentRecordsChanged();
 				const view = views.find(
 					(candidate) =>
 						candidate.deployment.deployment.server === target.server &&
 						candidate.deployment.deployment.domain === target.domain,
 				);
-				if (
-					settleIfEnded &&
-					operationGenerationRef.current === generation &&
-					view !== undefined &&
-					cardKind(view) === "ended"
-				) {
+				if (settleIfEnded && view !== undefined && cardKind(view) === "ended") {
 					settleStopped(target);
 				}
 			});
@@ -1437,6 +1445,7 @@ export function PublishDialogBody({
 			}
 			setStatus({
 				type: "refused",
+				revision,
 				refusal: {
 					code: outcome.refusal.code,
 					detail: outcome.refusal.message,
@@ -1484,6 +1493,7 @@ export function PublishDialogBody({
 		compatibilityState,
 		docApi,
 		existing.type,
+		revision,
 		loadRecords,
 		loadProjectSpaceCompatibility,
 		selectedDomain,
@@ -1498,13 +1508,14 @@ export function PublishDialogBody({
 		connectionServer,
 	]);
 
-	/* The panel's answers reach the latest publish, whatever render made them. */
-	const handleUploadRef = useRef(handleUpload);
-	handleUploadRef.current = handleUpload;
-
 	/* What the changes made in CommCare HQ panel settling means here. */
 	const handleHqChangesSettled = useCallback(
 		(settled: HqChangesSettled) => {
+			if (status.type !== "refused") return;
+			/* The panel has answered the refusal even if Upload now has to
+			 * wait. Its hidden checkbox must never hold the next attempt. */
+			operationGenerationRef.current += 1;
+			setStatus({ type: "idle" });
 			/* The refusal clears and the destination step says the changes are
 			 * in. The bring-in's commit reloads the app in this tab too, which
 			 * closes the dialog; it opens again on this once the reload lands. */
@@ -1516,8 +1527,6 @@ export function PublishDialogBody({
 			}
 			if (settled.kind === "brought-in") {
 				if (settled.deployment !== null) upsertView(settled.deployment);
-				operationGenerationRef.current += 1;
-				setStatus({ type: "idle" });
 				setDiscardRemoteChanges([]);
 				if (connectionServer !== null) {
 					setBroughtIn({
@@ -1531,19 +1540,32 @@ export function PublishDialogBody({
 				setReviewing(false);
 				return;
 			}
-			if (settled.deployment !== null) upsertView(settled.deployment);
-			if (settled.publishChanges.length === 0) {
-				/* Nothing to bring in and nothing the next publish changes: the
-				 * publish goes ahead by itself, with no tick and no discard. */
-				void handleUploadRef.current();
+			/* A peer can restore a warning while the panel records an
+			 * unchanged HQ save. Read the latest app after that write and
+			 * leave the decision to the person reviewing it. */
+			if (
+				existing.type !== "ready" ||
+				status.revision !== (reconciler?.reconciler.canonicalRevision() ?? 0)
+			) {
+				if (settled.deployment !== null) noteDeploymentRecordsChanged();
+				void loadRecords();
 				return;
 			}
-			/* The review step shows what this publish changes; the person
-			 * presses Publish. */
-			operationGenerationRef.current += 1;
-			setStatus({ type: "idle" });
+			if (settled.deployment !== null) upsertView(settled.deployment);
+			if (settled.publishChanges.length === 0) void handleUpload();
 		},
-		[connectionServer, selectedDomain, clearHqChangedTarget, upsertView],
+		[
+			status,
+			connectionServer,
+			selectedDomain,
+			clearHqChangedTarget,
+			upsertView,
+			existing.type,
+			reconciler,
+			noteDeploymentRecordsChanged,
+			loadRecords,
+			handleUpload,
+		],
 	);
 	/* The panel's Publish over CommCare HQ's changes: the item's tick, and
 	 * focus on the footer button that publishes over them. */
