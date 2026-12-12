@@ -1549,6 +1549,7 @@ it("keeps a typed hidden clock in Preview and saves its local day in Postgres", 
 	expect(mutation.operationAnswers?.root).toContainEqual({
 		fieldUuid: recorded,
 		value: "2025-04-06T08:24:47.321+09:00",
+		calculatedClass: "date",
 	});
 	const built = buildCaseOperationProgramFromDoc({
 		device: webAppsDevice(),
