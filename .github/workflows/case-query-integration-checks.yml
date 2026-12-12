@@ -23,22 +23,22 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Read the imported choices and reopen older forms
+      - name: Check the stored and newly authored bindings
         run: |
-          npm test -- --maxWorkers=3 lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/expressions/__tests__/scanReads.test.ts lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/xpath/__tests__/instanceReads.roundtrip.test.ts lib/commcare/reader/menus/__tests__/unreadSettings.test.ts
-      - name: Check the same cases on the prior reader
+          npm test -- --maxWorkers=3 lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/expressions/__tests__/scanReads.test.ts lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/reader/menus/__tests__/afterSubmit.hqShapes.test.ts lib/commcare/reader/menus/__tests__/unreadSettings.test.ts lib/commcare/reader/expressions/__tests__/readExpression.form.test.ts
+      - name: Check the two saved shapes with the previous reader
         if: ${{ !cancelled() }}
         run: |
-          prior=c739fd398bd9872d112acd9824b0a3f629e4e9ea
+          prior=9896f76ead95521371a9aa83ec35611f8d8107f6
           git fetch --no-tags --depth=1 origin "$prior"
-          git restore -s "$prior" --worktree -- lib/domain/expression/typeChecker.ts lib/commcare/reader/expressions/scanReads.ts
+          git restore -s "$prior" --worktree -- lib/domain/expression/typeChecker.ts lib/commcare/reader/expressions/folds.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/reader/expressions/__tests__/scanReads.test.ts -t "keeps a saved Visit|imports a flag read" > "$RUNNER_TEMP/failed" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/reader/expressions/__tests__/readExpression.form.test.ts -t "keeps both saved Visit|keeps the explicit Visit choice" > "$RUNNER_TEMP/failed" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |Error:|property-scope' "$RUNNER_TEMP/failed" | cut -c1-410 | sed -n '1,35p'
-          grep -Eq " FAIL .*keeps a saved Visit" "$RUNNER_TEMP/failed"
-          grep -Eq " FAIL .*imports a flag read" "$RUNNER_TEMP/failed"
+          grep -Eq " FAIL .*keeps both saved Visit" "$RUNNER_TEMP/failed"
+          grep -Eq " FAIL .*keeps the explicit Visit choice" "$RUNNER_TEMP/failed"
       - if: ${{ !cancelled() }}
         run: |
-          git restore -- lib/domain/expression/typeChecker.ts lib/commcare/reader/expressions/scanReads.ts
+          git restore -- lib/domain/expression/typeChecker.ts lib/commcare/reader/expressions/folds.ts
           npm run typecheck
