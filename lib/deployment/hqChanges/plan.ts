@@ -695,12 +695,23 @@ function narrowed(
 					!after.writerOpinions.get(type.name)?.get(property.name)?.size
 				)
 					continue;
-				if (!joined && held.data_type === property.data_type) continue;
+				// The canonical app omitted this unused property. It receives
+				// the reader's new declaration through addCaseProperty, including
+				// an omitted type where the new writers supply it by inference.
+				const replacement = catalogProperty(
+					T,
+					type.name,
+					property.name,
+				)?.data_type;
+				if (held.data_type === replacement) continue;
 				const { data_type: _oldType, ...rest } = held;
 				out.push({
 					kind: "setCaseProperty",
 					caseType: type.name,
-					property: joined ? rest : { ...rest, data_type: property.data_type },
+					property:
+						replacement === undefined
+							? rest
+							: { ...rest, data_type: replacement },
 				});
 				continue;
 			}

@@ -2365,14 +2365,17 @@ describe("the case catalog a change reaches", () => {
 				{
 					name: "result",
 					label: proseText("Visit result"),
-					data_type: "decimal",
+					...(declared === "decimal" && { data_type: "decimal" }),
 				},
 			]);
 			expect(
 				inferExpressionTypes(verdict.nextDoc)
 					.propertyTypes.get("patient")
 					?.get("result"),
-			).toMatchObject({ type: "decimal", origin: { kind: "declared" } });
+			).toMatchObject({
+				type: "decimal",
+				origin: { kind: declared === "decimal" ? "declared" : "operation" },
+			});
 		},
 	);
 
