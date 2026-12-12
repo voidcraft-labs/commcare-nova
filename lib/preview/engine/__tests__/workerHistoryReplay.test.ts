@@ -8,6 +8,11 @@ import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc } from "@/lib/__tests__/docHelpers";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
+import {
+	exportedBody,
+	inputFor,
+} from "@/lib/commcare/reader/__tests__/novaExport";
+import { readHqApp } from "@/lib/commcare/reader/caseManagement/__tests__/heldReading";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
@@ -1430,19 +1435,48 @@ const locatedDoc = buildDoc(
 	},
 );
 
-it("replays a value read from the phone's location fix with the fix the submission carries", async () => {
+async function checkLocationReplay(visit: BlueprintDoc) {
+	const latitude = Object.values(visit.fields).find(
+		(field) => field.id === "latitude",
+	);
+	if (!latitude) throw new Error("Expected a calculated latitude.");
 	const fix = { latitude: 12.5, longitude: -73.25, altitude: 940, accuracy: 3 };
 	const mutation = await recordEntry(
 		androidDevice(),
 		async () => {},
-		locatedDoc,
-		locatedForm,
+		visit,
+		Object.values(visit.forms)[0].uuid,
 		createInProcessXPathWorkerFactory(),
 		fix,
 	);
 	expect(mutation.locationFix).toEqual(fix);
-	const built = await submitted(androidDevice(), mutation, locatedDoc);
+	const answer = mutation.operationAnswers?.root.find(
+		({ fieldUuid }) => fieldUuid === latitude.uuid,
+	);
+	expect(Number(answer?.value)).toBe(fix.latitude);
+	const built = await submitted(androidDevice(), mutation, visit);
 	expect(built.program).toBeDefined();
+	await expect(
+		submitted(
+			androidDevice(),
+			{ ...mutation, locationFix: { ...fix, latitude: 13 } },
+			visit,
+		),
+	).rejects.toThrow(CALCULATED);
+}
+
+it("replays a value read from the phone's location fix with the fix the submission carries", async () => {
+	await checkLocationReplay(locatedDoc);
+});
+
+it("replays the latitude a visit saves after bringing in app-wide automatic location", async () => {
+	const app = structuredClone(locatedDoc);
+	delete app.forms[locatedForm].captureLocation;
+	app.appSettings.captureLocation = true;
+	const result = readHqApp(await inputFor(exportedBody(app)));
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	await checkLocationReplay(result.draft.doc);
 });
 
 it("refuses to check a submission in a time zone the server cannot read", async () => {

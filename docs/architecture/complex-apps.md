@@ -3726,12 +3726,12 @@ localized app name differs from `appName`, and it writes every current
 language's name; `android.package.name.*`, every runtime UI-catalog key and
 any other key keep HQ's value verbatim, and a generated key is never carried
 (`appStringKeys.ts::translationKeyOwner`): Nova holds no UI string overrides.
-`add_ons` sets needed slugs `true` and keeps the rest; `auto_gps_capture` is
-`true` for a Connect app and otherwise omitted. If someone turns off
-Connect in Nova, the next update leaves capture at HQ's stored value. A
-project-space archive uses that observed value even if Nova set it while
-Connect was on. Android records a location when it has permission and a
-GPS fix. Web Apps submits an empty location element.
+`add_ons` sets needed slugs `true` and keeps the rest. Nova writes
+`auto_gps_capture` on the app and separately on each form. Connect requires
+the app switch to be on. Otherwise the app switch follows the document’s
+setting, including when a builder turns Connect off. The reader resolves
+the app setting and the form’s own request before binding expressions that
+read the generated location.
 A publish reads the current HQ app source before it imports: in preflight for
 an app that is already there, after the create for one it makes, and once more
 where it pushed a lookup table or a place in between.
