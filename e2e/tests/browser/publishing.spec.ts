@@ -41,7 +41,10 @@ import {
 	stoppedPublishingLine,
 } from "@/lib/publish/bringInCopy";
 import type { FirstPublishView } from "@/lib/publish/firstPublishChangeIds";
-import { firstPublishLines } from "@/lib/publish/firstPublishCopy";
+import {
+	FIRST_PUBLISH_SENTENCES,
+	firstPublishLines,
+} from "@/lib/publish/firstPublishCopy";
 import {
 	BRING_IN_CHANGES_ACTION,
 	CHECK_AGAIN_ACTION,
@@ -2287,10 +2290,11 @@ test("changing HQ servers retires a same-named space's pending check and consent
 });
 
 for (const cancel of [false, true]) {
-	test(`upload waits for a pending edit${cancel ? " and stays canceled after dismissal" : " before sending"}`, async ({
+	test(`Publish waits for the saved lookup warning${cancel ? " after dismissal and reopening" : " before enabling Upload"}`, async ({
 		page,
 	}) => {
 		let save: import("@playwright/test").Route | undefined;
+		let records: import("@playwright/test").Route | undefined;
 		let uploads = 0;
 		await page.route("**/api/apps/native-publishing", (route) => {
 			save = route;
@@ -2301,7 +2305,12 @@ for (const cancel of [false, true]) {
 		});
 		try {
 			await open(page);
+			const upload = page.getByRole("button", { name: "Upload", exact: true });
+			await expect(upload).toBeEnabled();
 			await page.keyboard.press("Escape");
+			await page.route("**/publishing/read", (route) => {
+				records = route;
+			});
 			await page
 				.getByRole("button", { name: "Edit document", exact: true })
 				.click();
@@ -2309,11 +2318,9 @@ for (const cancel of [false, true]) {
 				.getByRole("button", { name: "Open publish", exact: true })
 				.click();
 			await reviewDestination(page);
-			await page.getByRole("button", { name: "Upload", exact: true }).click();
-			await expect(
-				page.getByRole("button", { name: "Uploading", exact: true }),
-			).toBeDisabled();
 			await expect.poll(() => Boolean(save)).toBe(true);
+			await expect(upload).toBeDisabled();
+			expect(records).toBeUndefined();
 			expect(uploads).toBe(0);
 			if (cancel) await page.keyboard.press("Escape");
 			const pending = save;
@@ -2324,11 +2331,21 @@ for (const cancel of [false, true]) {
 					.getByRole("button", { name: "Open publish", exact: true })
 					.click();
 				await reviewDestination(page);
-				await expect(
-					page.getByRole("button", { name: "Upload", exact: true }),
-				).toBeEnabled();
-				expect(uploads).toBe(0);
-			} else {
+			}
+			await expect.poll(() => Boolean(records)).toBe(true);
+			await expect(upload).toBeDisabled();
+			const read = records;
+			records = undefined;
+			await read?.fulfill({
+				json: { success: true, data: [lookupWarningView()] },
+			});
+			await expect(
+				page.getByText(FIRST_PUBLISH_SENTENCES["lookup-session-column-added"]),
+			).toBeVisible();
+			await expect(upload).toBeEnabled();
+			expect(uploads).toBe(0);
+			if (!cancel) {
+				await upload.click();
 				await expect(
 					page.getByRole("checkbox", {
 						name: "Clinics (clinics)",
@@ -2339,10 +2356,66 @@ for (const cancel of [false, true]) {
 			}
 		} finally {
 			await save?.abort();
+			await records?.abort();
 			await page.goto("about:blank");
 		}
 	});
 }
+
+test("Publish removes the saved lookup warning after a peer edit while review is open", async ({
+	page,
+}) => {
+	await open(page);
+	let stream: import("@playwright/test").Route | undefined;
+	let records: import("@playwright/test").Route | undefined;
+	await page.route("**/api/apps/native-publishing/stream?*", (route) => {
+		stream = route;
+	});
+	await page.route("**/publishing/read", (route) =>
+		route.fulfill({ json: { success: true, data: [lookupWarningView()] } }),
+	);
+	try {
+		await page.reload({ waitUntil: "domcontentloaded" });
+		await page
+			.getByRole("button", { name: "Open publish", exact: true })
+			.click();
+		await reviewDestination(page);
+		const warning = page.getByText(
+			FIRST_PUBLISH_SENTENCES["lookup-session-column-added"],
+		);
+		const upload = page.getByRole("button", { name: "Upload", exact: true });
+		await expect(warning).toBeVisible();
+		await expect(upload).toBeEnabled();
+		await page.route("**/publishing/read", (route) => {
+			records = route;
+		});
+		await expect.poll(() => Boolean(stream)).toBe(true);
+		const event = stream;
+		stream = undefined;
+		const frame = {
+			seq: 1,
+			kind: "autosave",
+			actorId: "peer",
+			batchId: "peer-change",
+			mutations: [{ kind: "setAppName", name: "Peer changed title" }],
+		};
+		await event?.fulfill({
+			contentType: "text/event-stream",
+			body: `retry: 3600000\n\nevent: mutation\ndata: ${JSON.stringify(frame)}\n\n`,
+		});
+		await expect.poll(() => Boolean(records)).toBe(true);
+		await expect(upload).toBeDisabled();
+		const read = records;
+		records = undefined;
+		await read?.fulfill({ json: { success: true, data: [broughtInView()] } });
+		await expect(upload).toBeEnabled();
+		await expect(warning).toHaveCount(0);
+	} finally {
+		await stream?.abort();
+		await records?.abort();
+		await page.goto("about:blank");
+	}
+});
 
 test("a fresh review exposes compatibility failures while preserving refusal choices", async ({
 	page,
@@ -2502,6 +2575,17 @@ function broughtInView(): DeploymentView {
 			active: [broughtInMapping()],
 		},
 		firstPublish: FIRST_PUBLISH,
+	};
+}
+
+function lookupWarningView(): DeploymentView {
+	return {
+		...broughtInView(),
+		firstPublish: {
+			ids: ["forms-and-settings-rewritten", "lookup-session-column-added"],
+			touchesWorkers: true,
+			of: "first-publish",
+		},
 	};
 }
 

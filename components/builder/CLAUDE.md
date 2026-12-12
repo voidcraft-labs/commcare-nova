@@ -278,10 +278,14 @@ consequences remain visible, supporting explanations expand through Details,
 and published destinations expand separately. The body scrolls between fixed
 header and footer. Step navigation focuses the persistent heading in the same layout commit, before
 the dialog recovers focus from the removed step button.
-Compatibility checks, uploads and downloads wait for the reconciler's human
-save barrier before reading the server document. Closing, scope changes and
-connection changes retire outstanding results; destination changes also expire
-consent. A connection refresh that removes a space follows that same path.
+Deployment records, compatibility checks, uploads and downloads wait for the
+reconciler's human save barrier before reading the server document. The dialog
+reads records again when the saved app changes. Direct upload waits for that
+read so the review reflects the lookup details the app can send. If Upload
+finds a local edit whose stream echo has yet to arrive, it refreshes the
+review first. Closing, scope changes and connection changes retire outstanding
+results. Destination changes also expire consent. A connection refresh that
+removes a space follows that same path.
 
 A publish returns a durable deployment record, and `DeploymentStatus` renders
 it: the progress states as a ladder with only the reached

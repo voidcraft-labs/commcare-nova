@@ -71,7 +71,7 @@ export const FIRST_PUBLISH_SENTENCES: Readonly<
 	"sort-rule-kept-as-hidden-column":
 		"A sort rule over a property the list doesn't show is kept as a hidden column. Lists sort the same way.",
 	"lookup-session-column-added":
-		"Nova adds a hidden column so Android can open the case list. The companion app can then receive the worker’s username or ID as configured in the lookup. If the lookup starts automatically, it can send those details as soon as the list opens. Web Apps skips the lookup.",
+		"Nova adds a hidden column so Android can open the case list. The companion app can then receive the details configured in the lookup, such as the worker’s username or ID. If the lookup starts automatically, it can send those details as soon as the list opens. Web Apps skips the lookup.",
 	"legacy-related-case-text-rekeyed":
 		"Older translated text about related cases is stored as a calculated column. The list keeps its wording and order.",
 	"search-filter-joined-to-list":
