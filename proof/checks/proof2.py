@@ -227,10 +227,14 @@ def build_sites(files, source=None, *, profile=None):
                 top = f"{element_name}[{position}]"
                 built[(artifact, top)] = place or None
                 # An entry's command can belong to a different menu from a list it opens.
-                # Bind its session to the actual lookup details selected by this entry.
+                # HQ's Entry.all_datums includes single and multi-select lists.
                 if lookup_details:
-                    selected = {datum.get("detail-select") for session in children(element, "session")
-                                for datum in children(session, "datum")}
+                    selected = {
+                        datum.get("detail-select")
+                        for session in children(element, "session")
+                        for kind in ("datum", "instance-datum")
+                        for datum in children(session, kind)
+                    }
                     built[(artifact, top, "lookup")] = tuple(sorted(lookup_details & selected))
                 if place and source is not None:
                     menu = place[1].split(".")[0]

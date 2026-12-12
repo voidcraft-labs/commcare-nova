@@ -232,6 +232,39 @@ def test_lookup_session_build_is_bound_to_the_selected_detail_and_the_declared_b
     assert not _held_by(document, replace(header, at="/m1.case_short.case_name_2.header"), sites)
 
 
+def test_each_session_addition_belongs_only_to_the_lookup_lists_its_entry_selects():
+    from proof.checks import proof2
+
+    change = changes.LOOKUP_SESSION_COLUMN
+    session = '<instance id="commcaresession" src="jr://instance/session"/>'
+    published = f"""<suite>
+        <detail id="m0_case_short"><lookup/></detail>
+        <detail id="m1_case_short"><lookup/></detail>
+        <detail id="m2_case_short"/>
+        <entry><command id="m1-f0"/>{session}<session>
+            <datum id="parent" detail-select="m0_case_short"/>
+            <instance-datum id="cases" detail-select="m1_case_short"/>
+        </session></entry>
+        <entry><command id="m1-f1"/>{session}<session>
+            <instance-datum id="cases" detail-select="m1_case_short"/>
+        </session></entry>
+        <entry><command id="m1-f2"/>{session}<session>
+            <instance-datum id="cases" detail-select="m2_case_short"/>
+        </session></entry>
+    </suite>"""
+    before = published.replace(session, "")
+    found = compare_xml(before, published, check="proof2", document="hq-planted", artifact="suite.xml")
+    assert len(found) == 3
+    sites = changes.merged_sites(
+        proof2.build_sites({"suite.xml": before}), proof2.build_sites({"suite.xml": published}),
+    )
+    for menu, entries in [(0, [1]), (1, [1, 2]), (2, [])]:
+        document = _document((change, (f"/menu/{menu}/case_details/short/lookup_extras",)))
+        held, ids = changes.declared(document, "proof2", found, sites=sites)
+        assert ids == ({change} if entries else set())
+        assert {d.at for d in held} == {f"/suite/entry[{index}]/instance[@id=commcaresession]" for index in entries}
+
+
 @pytest.mark.parametrize("artifact", ["trace@local.ccz", "trace@B"])
 def test_lookup_session_trace_keeps_only_the_blank_value_and_zero_widths_at_the_disclosed_position(artifact):
     from proof.checks import proof3
