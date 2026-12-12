@@ -1508,6 +1508,9 @@ new values. For a steady order, you can sort by a case property.
 A calculation that uses `sleep()` orders cases by its second value. CommCare
 waits for each case, so the list can take longer to open. Preview uses the
 same values without waiting. A negative wait can stop the list from opening.
+If Web Apps already has enough information to order the cases, it can skip
+that calculation and open the list. Filtering can still reach it. If a
+negative wait stops the filter, you can change or clear your search text.
 
 In an app that runs only on Android, a location can order cases by distance
 from the worker: open the rule of an item that holds a location and choose

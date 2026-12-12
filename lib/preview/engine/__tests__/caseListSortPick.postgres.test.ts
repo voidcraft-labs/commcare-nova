@@ -4,7 +4,8 @@
 // list held before it; Web Apps sorts by the pick alone, and Preview breaks
 // its ties by case id.
 
-import type { Kysely } from "kysely";
+import { Kysely, PostgresDialect } from "kysely";
+import { Pool } from "pg";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { rowsMatchingFilterText } from "@/components/preview/shared/listFilter";
@@ -133,16 +134,14 @@ const MEMBERS: Record<string, readonly [string, string, string | undefined]> = {
 
 async function seededStore(
 	doc: BlueprintDoc,
-	members: Record<
-		string,
-		readonly [string, string, string | undefined]
-	> = MEMBERS,
+	members: typeof MEMBERS = MEMBERS,
+	db = dbHandle.db as unknown as Kysely<Database>,
 ): Promise<PostgresCaseStore> {
 	const store = new PostgresCaseStore({
 		projectId: PROJECT_ID,
 		actorUserId: "owner-a",
 		ownerId: "owner-a",
-		db: dbHandle.db as unknown as Kysely<Database>,
+		db,
 		sampleGenerator: new HeuristicCaseGenerator(),
 	});
 	await store.applySchemaChange({
@@ -586,11 +585,10 @@ it("uses the displayed date when a named tile slot lost its native sort node", a
 
 async function memberSearch(
 	names: Record<string, string>,
-	calculation: CalculatedSort,
+	calculation: CalculatedSort | CalculatedSort[],
 	nameSort?: ColumnSort,
-	layout: "list" | "grouped" = "list",
+	{ grouped, db }: { grouped?: boolean; db?: Kysely<Database> } = {},
 ) {
-	const grouped = layout === "grouped";
 	const name = plainColumn(NAME, "case_name", "Name", {
 		sort: nameSort,
 		...(grouped && { tile: tileCell(0, 0, 12, 1) }),
@@ -605,7 +603,7 @@ async function memberSearch(
 		columns: [name, code],
 		optimizations: true,
 		searchInputs: [],
-		calculatedSorts: [calculation],
+		calculatedSorts: Array.isArray(calculation) ? calculation : [calculation],
 		...(grouped && {
 			tile: { grouping: { identifier: "parent", headerRows: 1 } },
 		}),
@@ -626,7 +624,7 @@ async function memberSearch(
 	const members: typeof MEMBERS = {};
 	for (const [id, value] of Object.entries(names))
 		members[id] = [value, "", undefined];
-	const store = await seededStore(doc, members);
+	const store = await seededStore(doc, members, db);
 	const read = async (
 		platform: "web-apps" | "android",
 		loadBehavior?: ColumnLoadBehavior,
@@ -659,9 +657,8 @@ async function memberSearch(
 		});
 		if (result.kind !== "rows") throw new Error(result.kind);
 		return {
+			...result,
 			ids: result.rows.map((row) => row.case_id),
-			rows: result.rows,
-			grouped: result.grouped,
 			plan: order.plan,
 			list,
 		};
@@ -706,6 +703,131 @@ it("skips a deferred Web Apps Search calculation when names already decide the o
 	);
 });
 
+it("keeps valid quick filter values beside failed waits on the same deferred Search page", async () => {
+	const id = term(prop(CASE_TYPE, "case_id"));
+	const name = term(prop(CASE_TYPE, "case_name"));
+	const direct = testUuid("direct-wait");
+	const nested = testUuid("nested-wait");
+	const { read } = await memberSearch(
+		{
+			a: "Max",
+			b: "Ana",
+			c: "Lana",
+			d: "Bea",
+			e: "Nia",
+			f: "Cal",
+			g: "Zora",
+		},
+		[
+			{
+				uuid: direct,
+				priority: 1,
+				direction: "asc",
+				expression: {
+					kind: "call",
+					fn: "sleep",
+					args: [
+						ifExpr(
+							eq(name, literal("Lana")),
+							term(literal(-1)),
+							term(literal(0)),
+						),
+						ifExpr(eq(name, literal("Max")), term(literal("")), id),
+					],
+				},
+			},
+			{
+				uuid: nested,
+				priority: 2,
+				direction: "asc",
+				expression: {
+					kind: "call",
+					fn: "sleep",
+					args: [
+						term(literal(1)),
+						ifExpr(eq(name, literal("Max")), negativeWait.expression, name),
+					],
+				},
+			},
+		],
+		columnSort("asc", 0),
+	);
+	const page = await read("web-apps", "defer", LIST_ORDER, {
+		offset: 3,
+		limit: 3,
+	});
+	expect(page).toMatchObject({
+		searchMatchCount: 7,
+		totalCount: 7,
+		pageOffset: 3,
+		pageSize: 3,
+	});
+	// Max has a genuine blank in the first key. Its nested wait fails in
+	// the second key, where the same batch must recover both neighbors.
+	expect(
+		page.rows.map(({ case_id, calculated, invalidWaits }) => [
+			case_id,
+			calculated[direct],
+			calculated[nested],
+			invalidWaits ?? [],
+		]),
+	).toEqual([
+		["c", null, "Lana", [direct]],
+		["a", "", null, [nested]],
+		["e", "e", "Nia", []],
+	]);
+});
+
+it("batches a full deferred Search page of negative waits without retrying individual cells", async () => {
+	let statements = 0;
+	let errors = 0;
+	const pool = new Pool({ connectionString: dbHandle.uri, max: 1 });
+	const db = new Kysely<Database>({
+		dialect: new PostgresDialect({ pool }),
+		log: (event) => {
+			statements++;
+			if (event.level === "error") errors++;
+		},
+	});
+	try {
+		const { read } = await memberSearch(
+			{},
+			{ ...negativeWait, priority: 1 },
+			columnSort("asc", 0),
+			{ db },
+		);
+		await dbHandle.pool.query(
+			`insert into cases
+				(case_id, case_name, case_type, app_id, project_id, owner_id, status,
+				 opened_on, modified_on, properties)
+			select 'member-' || n, 'Name ' || n, $1, $2, $3, 'owner-a', 'open',
+				now(), now(), '{}'
+			from generate_series(1, 50) n`,
+			[CASE_TYPE, APP_ID, PROJECT_ID],
+		);
+		const page = (limit: number) =>
+			read("web-apps", "defer", LIST_ORDER, { offset: 0, limit });
+		statements = 0;
+		errors = 0;
+		expect((await page(1)).rows).toHaveLength(1);
+		const oneRow = statements;
+		expect(oneRow).toBeGreaterThan(0);
+		statements = 0;
+		const { rows } = await page(50);
+		expect(rows).toHaveLength(50);
+		for (const row of rows) {
+			expect(row.invalidWaits).toEqual([negativeWait.uuid]);
+			expect(row.calculated[negativeWait.uuid]).toBeNull();
+		}
+		expect(errors).toBe(0);
+		// Permit a single extra batch, never one statement per case.
+		expect(statements).toBeLessThanOrEqual(oneRow + 1);
+		expect(statements).toBeLessThan(rows.length);
+	} finally {
+		await db.destroy();
+	}
+});
+
 it("compares only folded name ties in deferred Search before paging the results", async () => {
 	// Émile ties Emile. Their descending IDs reverse Preview's final tie-break.
 	// Zora has no tie, so its negative wait must never run, even on its page.
@@ -735,7 +857,7 @@ it("keeps an unused calculation deferred when Web Apps groups Search results", a
 		{ a: "Zora", b: "Ana" },
 		{ ...negativeWait, priority: 1 },
 		columnSort("asc", 0),
-		"grouped",
+		{ grouped: true },
 	);
 	// Both records lack a parent. The first group contains both names.
 	const { grouped, ids } = await read("web-apps", "defer", LIST_ORDER, {

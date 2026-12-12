@@ -1678,6 +1678,14 @@ ordered the case. Details reads
 its own calculated columns by case ID and skips independent list sorts,
 including any the short detail dropped from a named tile.
 
+Web Apps can open a deferred list without reading a negative `sleep()`
+when earlier keys break every tie. In that case the store projects the
+skipped values only for the returned page. A valid blank is an empty
+string. `invalidWaits` identifies a failure by column. If a quick filter
+term reaches such a column before finding a match, `readFilteredPage`
+returns the refusal instead of partial results. The worker can still
+edit or clear the filter. A wait needed to order the list fails on read.
+
 On an ordinary list the quick filter
 (`components/preview/shared/listFilter.tsx::rowsMatchingFilterText`)
 matches each shown column's
