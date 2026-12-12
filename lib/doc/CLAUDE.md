@@ -66,11 +66,14 @@ parent removal and child removals before their parent.
 The public `Mutation` union has one strict `mutationSchema`, used identically by builder, SA/MCP, commit, accepted rows, events, streams, diffs, undo, and replay from the canonical baseline. Mutation rows before that baseline are archived audit data and never parse through the current schema. There is no `replaceForm`: a whole-form result decomposes into `updateForm` plus granular field changes. There are no `notify*` mutations or reducer metadata channels.
 
 `updateModule.unusedRegisterFiles` removes or restores the saved file links
-of a menu brought in from CommCare HQ. It carries the original form, return
-and files and takes an empty patch. Admission and replay both check that
-the menu still leaves the setting out of the build and matches the expected
-state. The store inverts that operation for Undo so a later form removal,
-file replacement or reactivation cannot be overwritten by a whole-slot patch.
+of a menu brought in from CommCare HQ. It takes an empty patch. Admission
+and replay check the original form, return, files and whether the menu emits
+the setting. Builder offers removal only when the build omits it. Conflict
+replay can group that removal with a temporary menu or tile change, leaving
+the setting in use at both ends of the step. Undo and Redo check each file
+change against the state at the start of that direction, before changing
+any menus or lists. Redo uses the inverse of the grouped Undo so replaying
+a temporary switch cannot hide a peer's change from the check.
 
 Localization uses that same replayable dialect: `relabelSourceLanguage`,
 `addLanguage`, `removeLanguage`, `rebindLanguageCodes`, `setProjectLanguageDirection`,

@@ -24,7 +24,6 @@ import type { BlueprintDoc, Uuid } from "@/lib/doc/types";
 import { removeUnusedRegisterFiles } from "@/lib/doc/unusedRegisterFiles";
 import { menuScreenOf, moduleShowsFormsInMenuAbove } from "@/lib/domain";
 import { useCanEdit } from "@/lib/session/hooks";
-import { useDeferredFocus } from "@/lib/ui/hooks/useDeferredFocus";
 import { showActiveProjectToast } from "@/lib/ui/toastStore";
 import {
 	MENU_SCREEN_HEADING,
@@ -44,7 +43,6 @@ export function MenuScreenSection({
 	const { inline } = useBlueprintMutations();
 	const headingId = useId();
 	const headingRef = useRef<HTMLHeadingElement>(null);
-	const deferFocus = useDeferredFocus();
 	const filesId = useId();
 	const removal = useMemo(
 		() => canEdit && removeUnusedRegisterFiles(source, moduleUuid),
@@ -160,7 +158,9 @@ export function MenuScreenSection({
 							const result = inline.commitMany([removal]);
 							setRefused(result.ok ? undefined : result.messages[0]);
 							if (!result.ok) return;
-							deferFocus(() => headingRef.current?.focus());
+							// The heading stays mounted. Move focus now, before the
+							// popover restores lost focus to its own container.
+							headingRef.current?.focus();
 							showActiveProjectToast(
 								"info",
 								"Unused Register files removed from this menu",

@@ -132,6 +132,7 @@ import {
 	placementTargetKey,
 	type Uuid,
 } from "@/lib/doc/types";
+import { registerFileInverses } from "@/lib/doc/unusedRegisterFiles";
 import {
 	updatePersonaMutations,
 	updateUserTypeMutations,
@@ -739,11 +740,15 @@ export function* diffDocsToMutationsSteps(
 	if (provenance !== undefined) {
 		if (isRecordedNonRenameProvenance(provenance)) {
 			proveRecordedNonRenameForward(prev, next, provenance);
-		} else {
-			return renameFromProvenance(prev, next, provenance);
+			return yield* diffGranularSteps(
+				prev,
+				next,
+				registerFileInverses(prev, next, provenance.recordedNonRenameForward),
+			);
 		}
+		return renameFromProvenance(prev, next, provenance);
 	}
-	if (provenance === undefined && renameShapedDelta) {
+	if (renameShapedDelta) {
 		throw new CasePropertySemanticProvenanceRequiredError();
 	}
 	return yield* diffGranularSteps(prev, next);
@@ -758,6 +763,7 @@ export function* diffDocsToMutationsSteps(
 function* diffGranularSteps(
 	prev: BlueprintDoc,
 	next: BlueprintDoc,
+	registerInverses?: ReturnType<typeof registerFileInverses>,
 ): Generator<void, Mutation[], void> {
 	const beforeLanguages = effectiveAppLocalization(prev.localization);
 	const afterLanguages = effectiveAppLocalization(next.localization);
@@ -808,7 +814,10 @@ function* diffGranularSteps(
 		)
 			throw new LocalizationEndpointNotRepresentableError();
 		yield;
-		return [...prefix, ...(yield* diffGranularSteps(rebased, next))];
+		return [
+			...prefix,
+			...(yield* diffGranularSteps(rebased, next, registerInverses)),
+		];
 	}
 	const appLevel: Mutation[] = [];
 	const removes: Mutation[] = [];
@@ -1094,6 +1103,7 @@ function* diffGranularSteps(
 			renames.push({ kind: "renameModule", uuid, newId: n.name as string });
 		}
 		const patch = propertyPatch(p, n, MODULE_PATCH_SKIP);
+		if (registerInverses?.has(uuid)) delete patch.dormantRegistrationMedia;
 		const oldRegister = prevModule.caseListRegistrationForm,
 			newRegister = nextModule.caseListRegistrationForm;
 		if (
@@ -1426,6 +1436,9 @@ function* diffGranularSteps(
 	const priorLanguages = new Set(beforeLanguages.languageOrder);
 	const awaitingLanguage: Mutation[] = [];
 	const structural: Mutation[] = [
+		// Compare file links and their use with the state this step starts
+		// from, before any menu, list or form change can mask a peer edit.
+		...(registerInverses?.values() ?? []),
 		...entryMaterializations,
 		...appLevel,
 		...listedFormLinkRemoves,

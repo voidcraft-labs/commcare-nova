@@ -1220,10 +1220,11 @@ function createMutationSchema({
 				kind: z.literal("updateModule"),
 				uuid: uuidSchema,
 				patch: mutationModuleUpdatePatchSchema,
-				/** Both directions compare the saved setting before changing its files. */
+				/** Compare the saved setting and its use before changing its files. */
 				unusedRegisterFiles: z
 					.strictObject({
 						operation: z.enum(["remove", "restore"]),
+						expectEmitted: z.boolean(),
 						saved: moduleSchema.shape.dormantRegistrationMedia.unwrap(),
 					})
 					.optional(),

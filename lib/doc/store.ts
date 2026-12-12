@@ -862,25 +862,6 @@ export function createBlueprintDocStore() {
 		to: BlueprintDoc,
 		recordedNonRenameForward: AdmittedMutationBatch,
 	): AdmittedMutationBatch {
-		// An ordinary module patch would restore the whole setting even after
-		// a peer replaced its files, enabled it or removed the form it names.
-		const [edit] = recordedNonRenameForward;
-		if (
-			recordedNonRenameForward.length === 1 &&
-			edit?.kind === "updateModule" &&
-			edit.unusedRegisterFiles
-		) {
-			const { operation, saved } = edit.unusedRegisterFiles;
-			return admitMutationBatch([
-				{
-					...edit,
-					unusedRegisterFiles: {
-						operation: operation === "remove" ? "restore" : "remove",
-						saved,
-					},
-				},
-			]);
-		}
 		return admitMutationBatch(
 			diffDocsToMutations(
 				toPersistableDoc(from) as BlueprintDoc,
@@ -1080,8 +1061,19 @@ export function createBlueprintDocStore() {
 						}
 						const after = store.getState();
 						const sameAsRecorded = deepEqual(batch, recorded);
-						// The other side replays exactly what this step applied.
-						const moved: HistoryEntry = sameAsRecorded
+						// A grouped edit may have turned a menu setting off, removed
+						// files and turned it back on. Redo the net edit so a temporary
+						// switch cannot hide a peer's change from the file guard.
+						const redoNetChange =
+							action === "undo" &&
+							entry.forward.length > 1 &&
+							batch.some(
+								(edit) =>
+									edit.kind === "updateModule" &&
+									edit.unusedRegisterFiles !== undefined,
+							);
+						const keepRecorded = sameAsRecorded && !redoNetChange;
+						const moved: HistoryEntry = keepRecorded
 							? entry
 							: action === "undo"
 								? {
