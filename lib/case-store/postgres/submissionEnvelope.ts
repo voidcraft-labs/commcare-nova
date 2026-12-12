@@ -3267,7 +3267,10 @@ function generatedFormNodeBindings(
 				const indexed =
 					task.linkTargetType === undefined
 						? text
-						: restored.get(text)?.case_type === task.linkTargetType
+						: matchesRestoredType(
+									restored.get(text)?.case_type,
+									task.linkTargetType,
+								)
 							? text
 							: "";
 				const value = task.trimmed
@@ -5033,7 +5036,7 @@ async function resolveOperationProgram(
 				const type = openingRows
 					? opened?.case_type
 					: knownDeviceRow(value)?.caseType;
-				lookupId = type === expectedSnapshotType ? value : "";
+				lookupId = matchesRestoredType(type, expectedSnapshotType) ? value : "";
 			}
 			const directId =
 				instance.envelope.nativeEntryLinkIds?.get(linkIndex) ??

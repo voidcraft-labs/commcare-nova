@@ -15,6 +15,7 @@ export * from "./caseMappingRows";
 export * from "./caseOperationDescription";
 export * from "./caseOperationIdentifiers";
 export * from "./caseOperationIdentity";
+export * from "./caseOperationLinks";
 export * from "./caseOperationScope";
 export * from "./casePreload";
 export * from "./casePropertyName";

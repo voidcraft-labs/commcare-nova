@@ -11,6 +11,8 @@
 // domain terms; `lib/commcare` reads them, never the reverse.
 
 import type { BlueprintDoc } from "./blueprint";
+import { caseLinkUsesLookup } from "./caseOperationLinks";
+import { possibleCaseOperationWriteTypes } from "./caseTypeFormula";
 import { rootSelectionAlignment } from "./entryDatumSupplies";
 import { effectiveFilterForEmission } from "./expression/simplify";
 import { substituteUnansweredSearchInputs } from "./expression/walk";
@@ -72,48 +74,8 @@ export type ChainIndex =
 	| { readonly kind: "one"; readonly identifier: string }
 	| { readonly kind: "several"; readonly identifiers: readonly string[] };
 
-/** Every child link's identifiers, by `(childType, parentType)` pair, in
- *  document order, deduplicated. Memoized per document object. */
-const childLinkIdentifiers = new WeakMap<
-	BlueprintDoc,
-	ReadonlyMap<string, readonly string[]>
->();
-
 function pairKey(childType: string, parentType: string): string {
 	return JSON.stringify([childType, parentType]);
-}
-
-function childLinkIdentifiersOf(
-	doc: BlueprintDoc,
-): ReadonlyMap<string, readonly string[]> {
-	const cached = childLinkIdentifiers.get(doc);
-	if (cached !== undefined) return cached;
-	const byPair = new Map<string, string[]>();
-	for (const moduleUuid of doc.moduleOrder) {
-		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
-			for (const operation of doc.forms[formUuid]?.caseOperations ?? []) {
-				const links = operation.links ?? [];
-				if (links.length === 0) continue;
-				const childType = operationCaseType(doc, formUuid, operation);
-				if (childType === undefined) continue;
-				for (const link of links) {
-					if (
-						link.target === null ||
-						link.relationship !== "child" ||
-						link.relationshipQuestion !== undefined
-					)
-						continue;
-					const key = pairKey(childType, link.targetType);
-					const identifiers = byPair.get(key);
-					if (identifiers === undefined) byPair.set(key, [link.identifier]);
-					else if (!identifiers.includes(link.identifier))
-						identifiers.push(link.identifier);
-				}
-			}
-		}
-	}
-	if (isDeeplySettled(doc)) childLinkIdentifiers.set(doc, byPair);
-	return byPair;
 }
 
 /**
@@ -130,7 +92,8 @@ export function advancedChainIndex(
 	parentType: string,
 ): ChainIndex {
 	const identifiers =
-		childLinkIdentifiersOf(doc).get(pairKey(childType, parentType)) ?? [];
+		linkFactsOf(doc).pairs.get(pairKey(childType, parentType))
+			?.childIdentifiers ?? [];
 	if (identifiers.length === 0) return { kind: "one", identifier: "parent" };
 	if (identifiers.length === 1)
 		return { kind: "one", identifier: identifiers[0] };
@@ -166,6 +129,7 @@ interface PairLinking {
 
 /** What the app's case operations write between one pair of case types. */
 interface PairFacts {
+	readonly childIdentifiers: readonly string[];
 	/** Each operation that links the pair, in document order. */
 	readonly linkings: readonly PairLinking[];
 	/** Each identifier's relationship, from the first link that writes it,
@@ -193,6 +157,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 	const pairs = new Map<
 		string,
 		{
+			childIdentifiers: Set<string>;
 			linkings: PairLinking[];
 			relationships: Map<string, "child" | "extension">;
 			created: Map<string, "child" | "extension">;
@@ -204,6 +169,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 		let pair = pairs.get(key);
 		if (pair === undefined) {
 			pair = {
+				childIdentifiers: new Set(),
 				linkings: [],
 				relationships: new Map(),
 				created: new Map(),
@@ -227,38 +193,54 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 			)
 				creates.set(moduleType, (creates.get(moduleType) ?? 0) + 1);
 			for (const operation of form.caseOperations ?? []) {
-				const childType = operationCaseType(doc, formUuid, operation);
-				if (childType === undefined) continue;
-				const creating =
-					operation.action === "create" ||
-					(operation.action === "own" && registration);
-				if (creating) creates.set(childType, (creates.get(childType) ?? 0) + 1);
-				const byTarget = new Map<string, string[]>();
-				for (const link of operation.links ?? []) {
-					if (link.target === null || link.nativeIndex === "lookup") {
-						const names = removed.get(childType) ?? new Set<string>();
-						names.add(link.identifier);
-						removed.set(childType, names);
+				const source = operationCaseType(doc, formUuid, operation);
+				if (source === undefined) continue;
+				// A case change can set the type before assigning its links.
+				// A conditional change can leave either type with those links.
+				for (const childType of possibleCaseOperationWriteTypes(
+					operation,
+					source,
+				) ?? [source]) {
+					const creating =
+						operation.action === "create" ||
+						(operation.action === "own" && registration);
+					if (creating)
+						creates.set(childType, (creates.get(childType) ?? 0) + 1);
+					const byTarget = new Map<string, string[]>();
+					for (const link of operation.links ?? []) {
+						if (
+							link.target === null ||
+							caseLinkUsesLookup(doc, formUuid, operation, link)
+						) {
+							const names = removed.get(childType) ?? new Set<string>();
+							names.add(link.identifier);
+							removed.set(childType, names);
+						}
+						if (link.target === null) continue;
+						const pair = pairOf(pairKey(childType, link.targetType));
+						if (
+							link.relationship === "child" &&
+							link.relationshipQuestion === undefined
+						)
+							pair.childIdentifiers.add(link.identifier);
+						const order = creating ? pair.created : pair.relationships;
+						if (
+							link.relationshipQuestion === undefined &&
+							!order.has(link.identifier)
+						)
+							order.set(link.identifier, link.relationship);
+						const identifiers = byTarget.get(link.targetType);
+						if (identifiers === undefined)
+							byTarget.set(link.targetType, [link.identifier]);
+						else if (!identifiers.includes(link.identifier))
+							identifiers.push(link.identifier);
 					}
-					if (link.target === null) continue;
-					const pair = pairOf(pairKey(childType, link.targetType));
-					const order = creating ? pair.created : pair.relationships;
-					if (
-						link.relationshipQuestion === undefined &&
-						!order.has(link.identifier)
-					)
-						order.set(link.identifier, link.relationship);
-					const identifiers = byTarget.get(link.targetType);
-					if (identifiers === undefined)
-						byTarget.set(link.targetType, [link.identifier]);
-					else if (!identifiers.includes(link.identifier))
-						identifiers.push(link.identifier);
+					for (const [targetType, identifiers] of byTarget)
+						pairOf(pairKey(childType, targetType)).linkings.push({
+							identifiers,
+							creates: creating,
+						});
 				}
-				for (const [targetType, identifiers] of byTarget)
-					pairOf(pairKey(childType, targetType)).linkings.push({
-						identifiers,
-						creates: creating,
-					});
 			}
 		}
 	}
@@ -267,6 +249,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 			[...pairs].map(([key, pair]) => [
 				key,
 				{
+					childIdentifiers: [...pair.childIdentifiers],
 					linkings: pair.linkings,
 					relationships: new Map([...pair.relationships, ...pair.created]),
 				},

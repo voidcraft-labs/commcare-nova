@@ -15,8 +15,15 @@ import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { retargetCaseOperationLink } from "@/lib/doc/caseOperationIntents";
-import { caseOperationEditVerdict } from "@/lib/doc/caseOperationMutations";
-import { toPersistableDoc } from "@/lib/doc/fieldParent";
+import {
+	caseOperationEditVerdict,
+	planCaseOperationUpdate,
+} from "@/lib/doc/caseOperationMutations";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { blueprintDocSchema, type Form, proseText } from "@/lib/domain";
 import { eq, formField, literal, term } from "@/lib/domain/expression";
@@ -169,6 +176,84 @@ function artifacts(doc: ReturnType<typeof buildDoc>, published = true) {
 		],
 	};
 }
+it("keeps an unmarked shared lookup when a saved app opens and its formula changes", () => {
+	const first = testUuid("shared-old-contact");
+	const next = testUuid("shared-new-contact");
+	const source = fixture("followup", [
+		f({ uuid: first, kind: "text", id: "contact" }),
+		f({ uuid: next, kind: "text", id: "alternate" }),
+	]);
+	const formUuid = source.formOrder[source.moduleOrder[0]][0];
+	const own = source.forms[formUuid].caseOperations?.[0];
+	if (own?.action !== "own") throw new Error("Missing the shared change.");
+	own.links = [
+		{
+			identifier: "home",
+			relationship: "child",
+			targetType: "patient",
+			target: { kind: "expression", expr: term(formField(first)) },
+		},
+	];
+	const stored = blueprintDocSchema.parse(toPersistableDoc(source));
+	const doc = hydratePersistedBlueprint(stored);
+	expect(toPersistableDoc(doc)).toEqual(stored);
+	expect(
+		mutationCommitVerdict(
+			doc,
+			[
+				{
+					kind: "setCaseListMeta",
+					uuid: doc.moduleOrder[0],
+					patch: { selection: null },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		),
+	).toMatchObject({
+		ok: false,
+		findings: [
+			{
+				code: "CASE_OPERATION_LINK_INVALID",
+				details: { reason: "shared-lookup", linkIdentifier: "home" },
+			},
+		],
+	});
+	const plan = planCaseOperationUpdate(doc, formUuid, {
+		...own,
+		links: [
+			{
+				...own.links[0],
+				target: { kind: "expression", expr: term(formField(next)) },
+			},
+		],
+	});
+	if (!plan.ok) throw new Error(plan.reason);
+	const edit = mutationCommitVerdict(
+		doc,
+		plan.mutations,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+	for (const [version, answer] of [
+		[doc, "contact"],
+		[edit.nextDoc, "alternate"],
+	] as const) {
+		for (const form of artifacts(version).forms) {
+			const calculate = form.bind(
+				`${scope}/${UPDATE}/case/index/home`,
+			).calculate;
+			expect(calculate).toContain("@case_type");
+			expect(calculate).toContain(`/data/${answer}`);
+			expect(
+				findAll(
+					(node) => node.name.startsWith("nova_guard_"),
+					form.operations.children,
+				),
+			).toHaveLength(0);
+		}
+	}
+});
+
 it("keeps shared link calculations and refuses a new lookup guard on the shared change", () => {
 	const key = testUuid("shared-contact");
 	const doc = fixture("followup", [

@@ -704,7 +704,9 @@ The Lezer grammar emits TWO distinct `Child` node types (one from the root-step 
 A typed case connection checks the case ID and type in the signed opening
 even when a Text answer supplies the entire ID. `linkReadsOpeningCases`
 keeps this dependency in Preview and in App Test submissions. A case
-added later cannot turn a missing connection into a match.
+added later cannot turn a missing connection into a match. The operation
+program projects the unguarded lookup on a shared update even when the
+saved change predates the explicit lookup marker.
 
 A form with explicit opening choices visits each entry datum in wire order,
 and so does a form that keeps its menu's choices where one of its datums

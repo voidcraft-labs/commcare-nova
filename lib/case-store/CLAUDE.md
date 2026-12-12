@@ -258,7 +258,9 @@ A Save to Case index with `nativeIndex: "lookup"` filters by ID and type on
 the cases at form open. An absent or differently typed case produces an
 empty index, removing the existing connection under that identifier while
 the other effects run. A guarded lookup uses the same opening rows and
-types and rejects the submission on a miss. If an earlier change retypes
+types and rejects the submission on a miss. Both the link and a read of
+its calculated ID compare the restored type as the device sees it, even
+when the server's type includes surrounding spaces. If an earlier change retypes
 the parent, the guard checks the parent's type before that change. A match
 still passes the live access and self-link checks. An explicit empty
 formula and a removal without a formula both clear the connection.

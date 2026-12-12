@@ -63,6 +63,7 @@ interface Link {
 interface Options {
 	readonly extension?: boolean;
 	readonly update?: number;
+	readonly retypeApplicant?: true;
 	/** Holds the members menu advanced, its load chained to the household's. */
 	readonly advanced?: boolean;
 }
@@ -92,6 +93,11 @@ function members(
 			},
 		],
 		configure: (doc) => {
+			if (options.retypeApplicant)
+				doc.caseTypes = [
+					...(doc.caseTypes ?? []),
+					{ name: "applicant", properties: [] },
+				];
 			if (
 				linkings.some((links) => links.some((l) => l.targetType === "clinic"))
 			)
@@ -140,6 +146,10 @@ function members(
 							? {
 									...shared,
 									action: "update",
+									...(options.retypeApplicant && {
+										caseType: "applicant",
+										retype: "member",
+									}),
 									target: {
 										kind: "expression",
 										expr: term(formField(remark)),
@@ -362,6 +372,25 @@ describe("a read no one name walks for every member", () => {
 			expect(codes(removed)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
 		},
 	);
+
+	it("counts a lookup miss on the member a type change leaves behind", () => {
+		const changed = members(
+			[
+				[{ identifier: "home" }],
+				[{ identifier: "home", removes: "lookup" }, { identifier: "guardian" }],
+			],
+			{ update: 1, retypeApplicant: true },
+		);
+		expect(ancestorWalk(changed, "member", "household")).toMatchObject({
+			kind: "several",
+			why: { kind: "no-name" },
+		});
+		expect(ancestorWalk(changed, "applicant", "household")).toMatchObject({
+			kind: "one",
+			identifier: "parent",
+		});
+		expect(codes(changed)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
+	});
 
 	it("is refused at the read, in the checker's words and the builder's", () => {
 		const ctx = slotContext(

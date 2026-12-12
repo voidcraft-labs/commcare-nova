@@ -87,6 +87,7 @@ import {
 	isContainer,
 	makeTranslationUnitId,
 	operationGuardKinds,
+	operationWithSharedLookups,
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
@@ -833,7 +834,9 @@ function allocateGeneratedNodes(
 			);
 		}
 		const position = positioned.get(operation.uuid);
-		for (const kind of operationGuardKinds(operation)) {
+		for (const kind of operationGuardKinds(
+			operationWithSharedLookups(doc, formUuid, operation),
+		)) {
 			const base = generatedBaseName(
 				"guard",
 				position?.fieldId ?? heldName,

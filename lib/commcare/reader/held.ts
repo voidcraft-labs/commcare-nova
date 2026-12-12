@@ -8,6 +8,7 @@
 import {
 	type BlueprintDoc,
 	linkRequiresTypeGuard,
+	operationWithSharedLookups,
 	type Uuid,
 } from "@/lib/domain";
 import { knownFormEntryChoicesOf } from "@/lib/domain/formEntryCases";
@@ -25,7 +26,11 @@ export function heldAppOf(doc: BlueprintDoc): ReaderHeldApp {
 	const guardedIndexLinks = new Map<Uuid, ReadonlySet<string>>();
 	for (const form of Object.values(doc.forms))
 		for (const operation of form.caseOperations ?? []) {
-			const guarded = operation.links?.filter(linkRequiresTypeGuard);
+			const guarded = operationWithSharedLookups(
+				doc,
+				form.uuid,
+				operation,
+			).links?.filter(linkRequiresTypeGuard);
 			if (guarded?.length)
 				guardedIndexLinks.set(
 					operation.uuid,

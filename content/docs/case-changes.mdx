@@ -685,11 +685,12 @@ sync.
 When a connection requires a matching case, an empty or unavailable case ID
 stops the whole submission. Preview shows the reason beside the form.
 
-A Save to Case change brought in from CommCare HQ can look up a case without
-requiring a match. If the worker has no matching case of that type when the
-form opens, submitting the form removes that connection. Other changes can
-still go through. A form that removes a connection by name can also keep a
-blank case type on that removal.
+Some saved connections use **A case lookup**. You can see this on a change
+brought in from CommCare HQ and on an older form that updates several
+selected cases. The lookup checks the cases available when the form opened.
+If no case matches the ID and type, a successful submission removes that
+connection. A form that removes a connection by name can also keep a blank
+case type on that removal.
 
 To calculate a second type within the same create, use **Choose the type after
 creating the case**. For either a create or an update, use **When the type

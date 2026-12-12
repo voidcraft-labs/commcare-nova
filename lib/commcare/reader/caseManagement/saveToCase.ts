@@ -5331,6 +5331,21 @@ export function readSaveToCaseBlocks(
 		const shared = read === sharedCandidate?.read;
 		const own =
 			read === ownCandidate?.read || shared || read === registrationCandidate;
+		if (
+			own &&
+			severalCases &&
+			read.links.some(isIndexLookup) &&
+			guardBeside(xform, read.block, guards, "type")
+		) {
+			// Every selected case receives the one shared update. Its
+			// calculated links cannot carry a separate type guard.
+			reading.failed.push({
+				block: read.block,
+				place: read.place,
+				claim: OUTSIDE_VOCABULARY,
+			});
+			continue;
+		}
 		const action: ProposedBlock["action"] = own ? "own" : read.kind;
 		const sourceScope =
 			authoredCaseGroup(xform, read.block) ?? read.block.repeat;

@@ -184,6 +184,7 @@ import {
 	isParentUserWritePath,
 	type LanguageTag,
 	type Module,
+	operationWithSharedLookups,
 	orderedCaseOperations,
 	orderedColumns,
 	organizationLevelsOf,
@@ -3228,7 +3229,9 @@ function committedProgramForm(
 			return bindProgramChoices(value, options);
 		},
 	);
-	const operations = orderedCaseOperations(form);
+	const operations = orderedCaseOperations(form).map((operation) =>
+		operationWithSharedLookups(doc, formUuid, operation),
+	);
 	return {
 		operations,
 		...(form?.openCondition === undefined
