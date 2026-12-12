@@ -49,6 +49,7 @@ DOCUMENTS = (
     "search-hidden-link",
     "search-remote-defaults",
     "targeted-form-behavior-pragmas",
+    "targeted-gps-question",
     "targeted-repeat-invitations",
     "targeted-form-link-hidden-target",
     "targeted-forms-in-menu-above-one-case",

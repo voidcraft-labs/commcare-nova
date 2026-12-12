@@ -230,6 +230,14 @@ const CLAIMS = defineClaims("appShell", {
 		key("_attachments"),
 	),
 	caseSharing: take(`${A}/39-hq-case-sharing`, key("case_sharing")),
+	autoGpsConnect: derived(
+		`${A}/45-hq-auto-gps-capture`,
+		key("auto_gps_capture"),
+	),
+	autoGpsOther: take(
+		`${A}/45p-hq-auto-gps-capture-on-an-app-that-is-not-a-connect-app`,
+		key("auto_gps_capture"),
+	),
 	firstMenuLayout: take(`${A}/46-hq-use-grid-menus`, key("use_grid_menus")),
 	formMenuLayout: take(
 		`${A}/47-hq-grid-form-menus-none-all-some`,
@@ -1383,10 +1391,28 @@ function consumed(admitted: Admitted<unknown>): void {
 	admitted.value;
 }
 
+/** Once all forms have supplied their Connect roles, every provisional
+ * document needs the app's setting to bind reads of /data/meta/location. */
+export function readApplicationLocation(ctx: ReadContext): void {
+	if (ctx.draft.connectRoles.length > 0) {
+		ctx.app.derived("auto_gps_capture", CLAIMS.autoGpsConnect);
+		return;
+	}
+	const capture = ctx.app.take(
+		"auto_gps_capture",
+		CLAIMS.autoGpsOther,
+		(value) => value === true,
+	).value;
+	if (capture)
+		ctx.writeDraft(() => {
+			ctx.draft.appSettings.captureLocation = true;
+		});
+}
+
 /**
  * Stage 1: the application's own keys, its languages and the floor.
- * `modules` is the structure stage's, and `auto_gps_capture` the assembly's,
- * which knows whether a form holds a Connect block.
+ * The structure stage reads `modules`. The forms stage finishes the
+ * application settings with `readApplicationLocation`.
  */
 export function readApplication(ctx: ReadContext): void {
 	const app = ctx.app;

@@ -155,7 +155,7 @@ import {
 	selectedCaseRowLayoutsAsRead,
 	updateBesideBareOwnAsOwnArm,
 } from "./caseManagement/saveToCase";
-import { account, defineClaims, derived, refuse, take } from "./claims";
+import { account, defineClaims, refuse, take } from "./claims";
 import type { DraftForm, DraftModule, ReadContext } from "./context";
 import { draftFormAtSource, readProjectSearchBindings } from "./context";
 import { readerDefect } from "./defects";
@@ -239,16 +239,8 @@ import {
 
 const A = "application-and-settings";
 const TRANSLATIONS = "schema:Application.translations";
-const AUTO_GPS = "schema:Application.auto_gps_capture";
 
 const CLAIMS = defineClaims("assemble", {
-	/** `auto_gps_capture` on a Connect app: Nova writes `true` from the configured Connect roles. */
-	autoGpsConnect: derived(`${A}/45-hq-auto-gps-capture`, AUTO_GPS),
-	/** On an ordinary app the author chooses the app-wide setting. */
-	autoGpsOther: take(
-		`${A}/45p-hq-auto-gps-capture-on-an-app-that-is-not-a-connect-app`,
-		AUTO_GPS,
-	),
 	generatedNoEffect: account(
 		`${A}/translations-generated-key-with-no-effect`,
 		TRANSLATIONS,
@@ -508,7 +500,7 @@ export const READER_CANONICAL_CHOICES: readonly ReaderCanonicalChoice[] = [
 			// and every role through automatic location. A role no activity
 			// uses has no wire of its own, so the reading holds the roles its
 			// activities use, and an app with no activity left holds the
-			// automatic location as its own setting (`assembleDocument`).
+			// automatic location as its own setting (`readApplicationLocation`).
 			if (exercised.size === doc.connectRoles.length) return doc;
 			return withCandidate(doc, (draft) => {
 				draft.connectRoles = doc.connectRoles.filter((role) =>
@@ -2683,27 +2675,7 @@ export function assembleDocument(ctx: ReadContext): void {
 export function* assembleDocumentSteps(
 	ctx: ReadContext,
 ): Generator<void, void, void> {
-	// 1. The claims that waited for every form.
-	if (ctx.draft.connectRoles.length > 0)
-		ctx.app.derived("auto_gps_capture", CLAIMS.autoGpsConnect);
-	else {
-		const capture = ctx.app.take(
-			"auto_gps_capture",
-			CLAIMS.autoGpsOther,
-			(value) => value === true,
-		).value;
-		if (capture) {
-			ctx.writeDraft(() => {
-				ctx.draft.appSettings.captureLocation = true;
-			});
-			if (ctx.doc !== undefined)
-				ctx.doc = withCandidate(ctx.doc, (draft) => {
-					draft.appSettings.captureLocation = true;
-				});
-		}
-	}
-
-	// 2. The declaration, over the document as it stands, in every reading:
+	// 1. The declaration, over the document as it stands, in every reading:
 	// for an app Nova holds on Web Apps alone, on Web Apps alone where the
 	// first menu's chosen case keeps it off Android.
 	const assembled = withSearchValidationCaptions(
@@ -2726,7 +2698,7 @@ export function* assembleDocumentSteps(
 	);
 	yield;
 
-	// 3. The document, where no finding stands yet.
+	// 2. The document, where no finding stands yet.
 	let whole =
 		ctx.accounting.findings().length === 0
 			? withReadTexts(working, ctx.translations)
@@ -2735,7 +2707,7 @@ export function* assembleDocumentSteps(
 	if (whole !== undefined) accountConnectSubmissionConflicts(ctx, whole);
 	yield;
 
-	// 4. The generated translation keys, in every reading.
+	// 3. The generated translation keys, in every reading.
 	const worded = decideGeneratedKeys(ctx, whole ?? working, declaration);
 	if (worded && whole !== undefined)
 		whole = withReadTexts(working, ctx.translations);
@@ -2747,12 +2719,12 @@ export function* assembleDocumentSteps(
 	ctx.facts.forms.push(...formFacts(ctx));
 	yield;
 
-	// 5. The close.
+	// 4. The close.
 	const closed = ctx.close();
 	if (closed.findings.length > 0 || whole === undefined) return;
 	yield;
 
-	// 6. The draft, without the hidden column Nova writes where a list's
+	// 5. The draft, without the hidden column Nova writes where a list's
 	// lookup sends a session read nothing else loads, wherever the emission
 	// of the document writes it again.
 	const { doc, dropped } = withoutGeneratedLookupSessionColumns(whole);
