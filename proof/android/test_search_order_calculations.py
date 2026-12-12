@@ -103,7 +103,14 @@ def _visit(release, database, inline, calculation, fn, android_evidence, stage, 
         stopped = (walk.get("raised") or {}).get("stack", "")
     searches = returned_cases(fixtures)
     android_evidence(f"search-order-{stage}", {"label": label, **details, "searches": searches})
-    check_searches(searches)
+    # The Android reader probes the input before submitting the chosen village.
+    # Neither probe may supply the rows the worker sees.
+    quoted, plain, submitted = searches
+    for probe, village in ((quoted, 'it\'s "x"'), (plain, "proof")):
+        params = dict(probe["params"])
+        assert params["village"] == (village,) and params["commcare_sort"] == (REQUEST_ORDER,), probe
+        assert probe["returned"] == [], probe
+    check_searches([submitted])
     if calculation == NEGATIVE_WAIT:
         # Require evaluation on a returned case. The same error raised in
         # a filter during expandReferenceList would never reach getEntity.

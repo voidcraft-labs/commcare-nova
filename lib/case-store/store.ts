@@ -338,15 +338,18 @@ export type SortKey = { readonly showOwner?: "name" } & (
 			readonly direction: "asc" | "desc";
 			readonly blanks: "first" | "last";
 	  }
-	| {
+	| ({
 			readonly kind: "distance";
-			readonly mode?: "display";
-			readonly valueId: string;
 			readonly expression: DomainExpression;
 			readonly comparator: "text" | "integer" | "decimal";
 			readonly direction: "asc" | "desc";
 			readonly blanks: "first" | "last";
-	  }
+	  } & // A named slot can sort by its kilometres label, already in
+	  // RelatedRead. Only the metres key projects a separate value.
+	  (
+			| { readonly mode: "display" }
+			| { readonly mode?: "sort"; readonly valueId: string }
+	  ))
 	| {
 			readonly kind: "interval-text";
 			readonly readFrom?: "worker-record";

@@ -1644,7 +1644,10 @@ case location the sentinel 2147483647. Changing the worker fix can reverse
 the row order. A visible worker-distance field keeps this sort value even
 without a rank. `runtimeRelatedReads` supplies its `distanceSortId` beside
 the kilometres label for Results. The case store projects the metres once
-whether or not the worker picks Distance. Named calculations join the
+whether or not the worker picks Distance. When two named slots display
+the same distance, the first can inherit the metres key from the second.
+Picking the second orders by its kilometres label and leaves the first
+slot's filter value in metres. Named calculations join the
 Android Sort by choices under their translated name without adding a
 visible cell.
 
