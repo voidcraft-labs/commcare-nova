@@ -1462,6 +1462,9 @@ async function evaluateBatch(
 						? failure.code
 						: undefined;
 				if (code === "21000") return "several-values" as const;
+				// Core rejects a substr end that remains negative after
+				// counting back from the end of the input.
+				if (code === "22011") return "invalid-value" as const;
 				// nova_device_text_argument raises this for a value Core
 				// cannot use as text. Other invalid SQL parameters are not
 				// evidence of a worker's answer.
@@ -3098,6 +3101,10 @@ function generatedFormNodeBindings(
 	const done = new Map<string, string | GeneratedScalar | null>();
 	return async (requests) => {
 		const pending = new Map<string, GeneratedCaseLeaf>();
+		const conditional = new Map<
+			string,
+			{ request: EvalRequest; value: string | GeneratedScalar }
+		>();
 		type Read = { keys: readonly string[] | undefined };
 		type Candidate = {
 			readonly key: string;
@@ -3123,7 +3130,7 @@ function generatedFormNodeBindings(
 		const filters: FilteredRead[] = [];
 		const leafKey = (node: FormCaseEffectRef, instance: number) => {
 			const key = `${instance}:${formNodeKey(node)}`;
-			if (done.has(key) || pending.has(key)) return key;
+			if (done.has(key) || pending.has(key) || conditional.has(key)) return key;
 			const task = generatedCaseLeaf(
 				node,
 				instance,
@@ -3135,7 +3142,6 @@ function generatedFormNodeBindings(
 			else {
 				pending.set(key, task);
 				for (const guard of task.guards) collect(guard);
-				if (task.sharedCondition) collect(task.sharedCondition);
 				collect(task.value);
 				if (task.changed && typeof task.changed.target !== "string")
 					collect(task.changed.target);
@@ -3324,6 +3330,7 @@ function generatedFormNodeBindings(
 			);
 		while (
 			pending.size > 0 ||
+			conditional.size > 0 ||
 			filters.some(({ read }) => read.keys === undefined)
 		) {
 			let advanced = false;
@@ -3401,10 +3408,21 @@ function generatedFormNodeBindings(
 				filter.checks = undefined;
 				advanced = true;
 			}
+			const checks = [...conditional].filter(([, { request }]) =>
+				ready(request),
+			);
+			if (checks.length > 0) {
+				const requests = checks.map(([, check]) => check.request);
+				const holds = await evaluate(requests, resolved(requests));
+				for (const [i, [key, { value }]] of checks.entries()) {
+					done.set(key, holds[i] === true ? value : null);
+					conditional.delete(key);
+				}
+				advanced = true;
+			}
 			const tasks = [...pending].filter(
 				([, task]) =>
 					task.guards.every(ready) &&
-					(!task.sharedCondition || ready(task.sharedCondition)) &&
 					ready(task.value) &&
 					(!task.changed ||
 						typeof task.changed.target === "string" ||
@@ -3487,32 +3505,28 @@ function generatedFormNodeBindings(
 				// SQL returns a number for arithmetic over generated nodes.
 				// Calculations over answers already supplied the wrapped text.
 				// XPathPathExpr.unpackValue reads either as the wrapped Double.
+				let submitted: string | GeneratedScalar = value;
 				if (
 					!task.trimmed &&
 					value !== "" &&
 					(typeof raw === "number" ||
 						task.value.numberCalculation !== undefined)
 				)
-					done.set(key, {
+					submitted = {
 						submitted: value,
 						xpathString: xpathToString(Number(value)),
-					});
+					};
 				else if (isGeneratedScalar(raw) && raw.submitted === value)
-					done.set(key, raw);
-				else done.set(key, value);
-			}
-			// The shared leaf's relevance is presence AND condition. A
-			// missing source must short-circuit even for a later reader.
-			const conditional = visible.flatMap(([key, task]) =>
-				task.sharedCondition && done.get(key) !== null
-					? [{ key, request: task.sharedCondition }]
-					: [],
-			);
-			if (conditional.length > 0) {
-				const checks = conditional.map(({ request }) => request);
-				const holds = await evaluate(checks, resolved(checks));
-				for (const [i, { key }] of conditional.entries())
-					if (holds[i] !== true) done.set(key, null);
+					submitted = raw;
+				// Relevance is presence AND condition. Even a path filter
+				// inside the condition must wait until the source is present.
+				if (task.sharedCondition) {
+					conditional.set(key, {
+						request: task.sharedCondition,
+						value: submitted,
+					});
+					collect(task.sharedCondition);
+				} else done.set(key, submitted);
 			}
 			for (const [key] of tasks) pending.delete(key);
 		}

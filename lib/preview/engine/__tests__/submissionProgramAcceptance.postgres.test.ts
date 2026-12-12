@@ -6614,9 +6614,12 @@ describe("engine → builder → executor acceptance", () => {
 		return { doc, form };
 	}
 
-	// Both blocks run inside one selected row. Read that row's first
-	// matching leaf, as in .../update/ratio[1].
-	function firstSharedUpdate(property: string) {
+	// Both blocks run inside one selected row. Filter that row's update
+	// leaf, as in .../update/ratio[1].
+	function sharedUpdateLeaf(
+		property: string,
+		predicate: Expression = term(literal(1)),
+	) {
 		const leaf = {
 			kind: "form-case-effect",
 			operation: sharedOwn,
@@ -6626,12 +6629,12 @@ describe("engine → builder → executor acceptance", () => {
 			kind: "form-node",
 			spelling: "absolute",
 			node: leaf,
-			filters: [{ step: leaf, where: [term(literal(1))] }],
+			filters: [{ step: leaf, where: [predicate] }],
 		});
 	}
 
 	it("reads the trimmed shared external ID in a later Save to Case update", async () => {
-		const externalId = firstSharedUpdate("external_id");
+		const externalId = sharedUpdateLeaf("external_id");
 		const { doc, form } = sharedCalculationDoc(
 			[{ property: "external_id", value: term(formField(sharedText)) }],
 			{
@@ -6828,6 +6831,16 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	// The end is still negative after counting back from the end of "x".
+	// Core and the submission calculator both fail if this test runs.
+	const invalidSubstringTest = eq(
+		{
+			kind: "call",
+			fn: "substr",
+			args: [term(literal("x")), term(literal(0)), term(literal(-2))],
+		},
+		literal("x"),
+	);
 	it.each([
 		["ratio", { text: "approved", age: "12", weight: "" }, 1, ""],
 		["ratio", { text: "approved", age: "0", weight: "0" }, 1, ""],
@@ -6837,7 +6850,7 @@ describe("engine → builder → executor acceptance", () => {
 	] as const)(
 		"counts a blank shared update separately from an omitted leaf in a later Save to Case update (%s, %j)",
 		async (property, answers, updates, seen) => {
-			const leaf = firstSharedUpdate(property);
+			const leaf = sharedUpdateLeaf(property);
 			const reader = testUuid("read-shared-update");
 			const { doc, form } = sharedCalculationDoc(
 				[
@@ -6850,14 +6863,7 @@ describe("engine → builder → executor acceptance", () => {
 								// evaluating its condition, even for a later read.
 								condition: or(
 									eq(sharedAnswer, literal("ready")),
-									gt(
-										{
-											kind: "call",
-											fn: "count-selected",
-											args: [term(literal(5))],
-										},
-										literal(0),
-									),
+									invalidSubstringTest,
 								),
 							},
 				],
@@ -6911,6 +6917,67 @@ describe("engine → builder → executor acceptance", () => {
 			expect(rows.find((row) => row.case_id === neighbor)?.properties).toEqual(
 				priorValues,
 			);
+		},
+	);
+
+	it.each(["", "pending"])(
+		"runs a shared condition's generated leaf filter only for a present answer, even on a later read (%j)",
+		async (answer) => {
+			// The sibling is always present. Filtering it would fail, so only
+			// the absence of the outcome answer can skip that condition.
+			const sibling = sharedUpdateLeaf("seen", invalidSubstringTest);
+			const { doc, form } = sharedCalculationDoc(
+				[
+					{ property: "seen", value: term(literal("marker")) },
+					{
+						property: "outcome",
+						value: sharedAnswer,
+						condition: gt(count(sibling), literal(0)),
+					},
+				],
+				{
+					uuid: testUuid("read-filtered-shared-update"),
+					id: "read_update",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{ property: "updates", value: count(sharedUpdateLeaf("outcome")) },
+					],
+				},
+			);
+			const engine = engineFor(doc, form);
+			if (answer) expect(engine.setValue("/data/text", answer)).toBe(true);
+			const store = makeStore();
+			const { selected } = await seedSharedSelection(store, doc);
+			const submission = submitMutation(
+				doc,
+				store,
+				engine.computeSubmissionMutation({
+					caseIds: selected,
+					entryKey: ENTRY_KEY,
+				}),
+			);
+			if (answer) {
+				await expect(submission).rejects.toMatchObject({
+					name: "SubmissionRejectedError",
+					cause: { code: "22011" },
+					rejection: { kind: "expression", reason: "invalid-value" },
+				});
+			} else {
+				await submission;
+			}
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			for (const caseId of selected)
+				expect(rows.find((row) => row.case_id === caseId)?.properties).toEqual(
+					answer
+						? { outcome: "old" }
+						: { outcome: "old", seen: "marker", updates: 0 },
+				);
 		},
 	);
 
