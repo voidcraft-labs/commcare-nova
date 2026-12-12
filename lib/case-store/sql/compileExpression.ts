@@ -1969,8 +1969,11 @@ function deviceDayNumberText(
 
 /**
  * A `DomainExpression` as the text a device reads for it, for a case list's
- * order. Every value reads as `compileReadingText` gives it, but two:
+ * order. Every value reads as `compileReadingText` gives it, except:
  *
+ * - A custom Search result date or time: the XML node holds the original
+ *   text, even for a retained value that no longer parses as a date. A
+ *   timestamp, and the case's own metadata, still use HQ's formatting.
  * - A multi select: Nova stores its tokens as a JSON array, and a device
  *   reads them joined by one space, so the order compares that text, blank
  *   when no token is selected. A stored value that is not an array reads as
@@ -1991,8 +1994,16 @@ export function compileDeviceTextExpression(
 	// value's own text: the projection below applies to the value inside.
 	if (expr.kind === "call" && expr.fn === "sleep")
 		return compileSleep(expr.args, ctx, compileDeviceTextExpression);
-	const compiled = compileReadingText(expr, ctx);
 	const data = scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data);
+	if (
+		ctx.reading === "results" &&
+		(data === "date" || data === "time") &&
+		expr.kind === "term" &&
+		expr.term.kind === "prop" &&
+		!RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(expr.term.property)
+	)
+		return compileStoredText(expr.term, ctx);
+	const compiled = compileReadingText(expr, ctx);
 	if (
 		data === "datetime" &&
 		expr.kind === "term" &&

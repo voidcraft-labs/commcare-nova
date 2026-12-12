@@ -33,7 +33,7 @@ def test_android_displays_mixed_values_and_filters_by_the_selected_type(
                 patients, numbers, flags = [_list(walk["steps"]) for walk in walks]
                 android_evidence(stage, {"patients": patients, "numbers": numbers, "flags": flags})
                 _check(
-                    stage, [_texts(cell) for cell in patients["header"][0]["children"]],
+                    stage, release, [_texts(cell) for cell in patients["header"][0]["children"]],
                     [(key, [_texts(cell) for cell in row["children"]])
                      for key, row in zip(patients["order"], patients["rows"], strict=True)],
                     numbers["order"], flags["order"],

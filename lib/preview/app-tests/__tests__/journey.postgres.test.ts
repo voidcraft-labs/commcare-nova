@@ -50,12 +50,15 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	dateCoerce,
 	eq,
 	formField,
+	ifExpr,
 	input,
 	literal,
 	prop,
 	term,
+	today,
 } from "@/lib/domain/expression";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { proseText } from "@/lib/domain/prose";
@@ -2484,6 +2487,37 @@ it.each(["text", "compound"] as const)(
 	async (mode) => {
 		const inputUuid = testUuid("app-test-result-detail-input");
 		const columnUuid = testUuid("app-test-result-detail-column");
+		const textId = testUuid("app-test-result-text-day");
+		const dayId = testUuid("app-test-result-calendar-day");
+		// The same ISO day is a label in one result and a calendar day in
+		// the other. Both columns have the opposite type on a local record.
+		const day = dateCoerce(term(literal(0)));
+		const mixed = ifExpr(
+			eq(prop("person", "case_name"), literal("Maya")),
+			day,
+			term(literal("pending")),
+		);
+		const temporal =
+			mode === "compound"
+				? [
+						{
+							...calculatedColumn(textId, "Status", today()),
+							searchResultCalculation: { expression: mixed },
+						},
+						{
+							...calculatedColumn(dayId, "Appointment", mixed),
+							searchResultCalculation: { expression: day },
+						},
+					]
+				: [];
+		const temporalIds = temporal.map(({ uuid }) => uuid);
+		const cells = expect.arrayContaining([
+			expect.objectContaining({ uuid: textId, text: "1970-01-01" }),
+			expect.objectContaining({
+				uuid: dayId,
+				dateTime: "1970-01-01T00:00:00.000Z",
+			}),
+		]);
 		const list = caseListConfig([{ field: "case_name", header: "Name" }]);
 		const doc = buildDoc({
 			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
@@ -2533,9 +2567,18 @@ it.each(["text", "compound"] as const)(
 											},
 										}),
 							},
+							...temporal,
 						],
-						listColumnOrder: [...list.listColumnOrder, columnUuid],
-						detailColumnOrder: [...list.detailColumnOrder, columnUuid],
+						listColumnOrder: [
+							...list.listColumnOrder,
+							columnUuid,
+							...temporalIds,
+						],
+						detailColumnOrder: [
+							...list.detailColumnOrder,
+							columnUuid,
+							...temporalIds,
+						],
 						searchInputs: [
 							simpleSearchInputDef(
 								inputUuid,
@@ -2599,6 +2642,9 @@ it.each(["text", "compound"] as const)(
 				}),
 			).toMatchObject({
 				screen: "results",
+				...(mode === "compound" && {
+					renderedResults: { rows: [{ recordId: "maya-person", cells }] },
+				}),
 				results: {
 					kind: "rows",
 					...(mode === "compound" && {
@@ -2615,6 +2661,7 @@ it.each(["text", "compound"] as const)(
 				await act({ kind: "select", caseIds: ["maya-person"] }),
 			).toMatchObject({
 				screen: "details",
+				...(mode === "compound" && { fields: cells }),
 				record: {
 					calculated: {
 						[columnUuid]: `${mode === "compound" ? "Maya " : ""}Entered [${answer ?? ""}]`,

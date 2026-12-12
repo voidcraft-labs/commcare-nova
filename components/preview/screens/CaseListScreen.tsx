@@ -799,7 +799,7 @@ export function CaseListScreen({
 	const hasSearchResultDetail =
 		resultDetailMenu !== undefined &&
 		(hasSearchRecordTabs(listDoc, resultDetailMenu) ||
-			searchResultDetailColumns(listDoc, resultDetailMenu).some(
+			searchResultDetailColumns(listDoc, resultDetailMenu, platform).some(
 				showsSearchResultOnDetail,
 			));
 	const searchConfig = mod ? effectiveCaseSearchConfig(mod) : undefined;
@@ -2128,17 +2128,10 @@ export function CaseListScreen({
 			doc: menuSource.doc,
 			moduleUuid,
 			reading: readsSearchResults ? "results" : "casedb",
+			completedSearch: readsSearchResults && fixedResultCaseIds === undefined,
 			searchOutput: claimsAtResult,
 		},
 	);
-	/* Results rows and tiles, and the Quick Filter that matches what they
-	 * say, read a link column as the platform's list draws it; the case
-	 * detail keeps the link on both. */
-	const detailDisplayContext = useMemo(
-		() => ({ ...columnDisplayContext, ...columnDisplayContext.detailWording }),
-		[columnDisplayContext],
-	);
-
 	/* A claim writes the worker's claim rows, then the device is read again
 	 * as a restore after a claim would be (Android syncs after every claim).
 	 * Until the device holds the claim's cases, a condition that reads them
@@ -2795,6 +2788,25 @@ export function CaseListScreen({
 		routeCaseState,
 		detailOpening,
 	]);
+	// A deep link outside this page can open the case directly without
+	// the completed Search's calculation, even while Results are visible.
+	const directRecord =
+		detailOpening === undefined &&
+		routeCaseState.kind === "row" &&
+		routeCase === routeCaseState.row;
+	/* Results rows and tiles, and the Quick Filter that matches what they
+	 * say, read a link column as the platform's list draws it; the case
+	 * detail keeps the link on both. */
+	const detailDisplayContext = useMemo(
+		() => ({
+			...columnDisplayContext,
+			...columnDisplayContext.detailWording,
+			calculatedTemporalTypes: directRecord
+				? columnDisplayContext.recordCalculatedTemporalTypes
+				: columnDisplayContext.calculatedTemporalTypes,
+		}),
+		[columnDisplayContext, directRecord],
+	);
 
 	/* The running app's row click: a configured detail opens the confirm
 	 * step in place; no detail fields means the row proceeds straight on;

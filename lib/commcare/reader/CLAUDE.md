@@ -507,8 +507,10 @@ that position admits under which every slot reading it binds, passes its checker
 source (`comparedTypes.ts::requiredTypes`, `expressions/index.ts::withRequiredTypes`), every
 position that reads the property deciding the order together (`comparedTypes.ts::mergedCandidates`:
 the type a list's numeric sort tells first, then each position's own order, of the types every
-position admits); two
-untyped properties ordered against each other take one type in the same try, since the checker
+position admits). A numeric sort on a calculated column can type a bare property.
+Where a column selects among alternatives, the comparator applies to the result
+and gives no storage type to properties supplied as individual alternatives.
+Two untyped properties ordered against each other take one type in the same try, since the checker
 admits neither alone, and so do the properties of an ordering whose two sides, a branch node among
 them, give only untyped properties (`comparedTypes.ts::orderedProperties`, a date tried before a
 number, `seen >= coalesce(seen)` among them), two untyped properties compared, each side itself or

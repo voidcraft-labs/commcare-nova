@@ -4,7 +4,23 @@
 // other text shows as itself.
 
 import { expect, test } from "vitest";
-import { projectCalculatedValue } from "../columnDisplay";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { calculatedColumn, simpleSearchInputDef } from "@/lib/domain";
+import {
+	dateCoerce,
+	eq,
+	ifExpr,
+	literal,
+	prop,
+	term,
+	today,
+} from "@/lib/domain/expression";
+import {
+	calculatedColumnContext,
+	projectCalculatedValue,
+	resolveCalculatedTemporalType,
+} from "../columnDisplay";
 
 test("shows a day's text as the calculated date it names", () => {
 	expect(projectCalculatedValue("2026-03-08", "date")).toEqual(
@@ -25,4 +41,58 @@ test("shows NaN and text that names no day as they are", () => {
 		kind: "value",
 		text: "2026-03-08",
 	});
+});
+
+test("only a completed Search uses its calculation when formatting a returned record", () => {
+	const uuid = testUuid("returned-record-column");
+	const column = {
+		...calculatedColumn(uuid, "Appointment", today()),
+		searchResultCalculation: {
+			expression: ifExpr(
+				eq(prop("person", "case_name"), literal("Ada")),
+				dateCoerce(term(literal(0))),
+				term(literal("pending")),
+			),
+		},
+	};
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseSearchConfig: {},
+				caseListConfig: {
+					columns: [column],
+					listColumnOrder: [uuid],
+					detailColumnOrder: [uuid],
+					searchInputs: [
+						simpleSearchInputDef(
+							testUuid("name"),
+							"name",
+							"Name",
+							"text",
+							"case_name",
+						),
+					],
+				},
+			},
+		],
+		caseTypes: [{ name: "person", properties: [] }],
+	});
+	for (const completed of [false, true]) {
+		const context = calculatedColumnContext(
+			doc,
+			doc.moduleOrder[0],
+			column,
+			new Map(),
+			completed,
+		);
+		if (!context) throw new Error("Missing calculated column.");
+		expect(
+			context.slot.slot === "case_list_column_expression" &&
+				context.slot.member.branch,
+		).toBe(completed ? "search-result" : undefined);
+		const type = resolveCalculatedTemporalType(column, context, "results");
+		expect(type).toBe(completed ? undefined : "date");
+	}
 });

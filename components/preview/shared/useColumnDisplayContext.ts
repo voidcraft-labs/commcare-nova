@@ -24,11 +24,12 @@ import type {
 	Uuid,
 } from "@/lib/domain";
 import { caseImageView } from "@/lib/domain/caseImageFiles";
-import { slotContext } from "@/lib/domain/expression/context";
 import type { CaseQueryReading } from "@/lib/domain/expression/temporalType";
+import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import {
 	type CalculatedTemporalType,
 	type ColumnDisplayContext,
+	calculatedColumnContext,
 	resolveCalculatedTemporalType,
 } from "@/lib/preview/columnDisplay";
 import { workerCaseImageFile } from "@/lib/preview/engine/caseImageFile";
@@ -57,11 +58,13 @@ export function useColumnDisplayContext(
 		readonly doc: BlueprintDoc;
 		readonly moduleUuid: Uuid;
 		readonly searchOutput?: boolean;
+		readonly completedSearch?: boolean;
 		/** Which rows the surface shows: the device's cases or HQ's
 		 *  results rows. The read decides it, never the module. */
 		readonly reading: CaseQueryReading["columns"];
 	},
 ): ColumnDisplayContext & {
+	readonly recordCalculatedTemporalTypes: ColumnDisplayContext["calculatedTemporalTypes"];
 	readonly detailWording: Pick<
 		ColumnDisplayContext,
 		| "columnProperties"
@@ -153,33 +156,63 @@ export function useColumnDisplayContext(
 	const today = useLocalCalendarDay();
 	const projectProse = useProseProjection();
 	const lookupTypes = useExpressionLookupTypes();
-	const { doc, moduleUuid, reading: columnsReading } = owner;
-	const calculatedTemporalTypes = useMemo(() => {
-		const types = new Map<Column["uuid"], CalculatedTemporalType>();
-		if (config === undefined) return types;
-		for (const column of config.columns) {
-			if (column.kind !== "calculated") continue;
-			const context = slotContext(
-				doc,
-				{
-					entity: "module",
-					uuid: moduleUuid,
-					slot: "case_list_column_expression",
-					member: { columnUuid: column.uuid },
-				},
-				lookupTypes,
-			);
-			if (context === undefined)
-				throw new Error("The calculated column has no owning expression slot.");
-			const temporalType = resolveCalculatedTemporalType(
-				column,
-				context,
-				columnsReading,
-			);
-			if (temporalType !== undefined) types.set(column.uuid, temporalType);
-		}
-		return types;
-	}, [config, doc, moduleUuid, lookupTypes, columnsReading]);
+	const { doc, moduleUuid, reading: columnsReading, completedSearch } = owner;
+	const { calculatedTemporalTypes, recordCalculatedTemporalTypes } =
+		useMemo(() => {
+			const recordCalculatedTemporalTypes = new Map<
+				Column["uuid"],
+				CalculatedTemporalType
+			>();
+			const menu = doc.modules[moduleUuid];
+			const results =
+				completedSearch && menu
+					? new Set(
+							searchResultDetailColumns(doc, menu, platform).map(
+								({ columnUuid }) => columnUuid,
+							),
+						)
+					: undefined;
+			const calculatedTemporalTypes = results?.size
+				? new Map<Column["uuid"], CalculatedTemporalType>()
+				: recordCalculatedTemporalTypes;
+			const resolve = (
+				column: Extract<Column, { kind: "calculated" }>,
+				result: boolean,
+			) => {
+				const context = calculatedColumnContext(
+					doc,
+					moduleUuid,
+					column,
+					lookupTypes,
+					result,
+				);
+				if (context === undefined)
+					throw new Error(
+						"The calculated column has no owning expression slot.",
+					);
+				return resolveCalculatedTemporalType(column, context, columnsReading);
+			};
+			for (const column of config?.columns ?? []) {
+				if (column.kind !== "calculated") continue;
+				const record = resolve(column, false);
+				if (record) recordCalculatedTemporalTypes.set(column.uuid, record);
+				if (calculatedTemporalTypes === recordCalculatedTemporalTypes) continue;
+				const shown =
+					results?.has(column.uuid) && column.searchResultCalculation
+						? resolve(column, true)
+						: record;
+				if (shown) calculatedTemporalTypes.set(column.uuid, shown);
+			}
+			return { calculatedTemporalTypes, recordCalculatedTemporalTypes };
+		}, [
+			config,
+			doc,
+			moduleUuid,
+			lookupTypes,
+			columnsReading,
+			completedSearch,
+			platform,
+		]);
 	return useMemo(
 		() => ({
 			...rowWording,
@@ -189,6 +222,7 @@ export function useColumnDisplayContext(
 			caseLocationDetail,
 			readsCaseImageDescriptions,
 			calculatedTemporalTypes,
+			recordCalculatedTemporalTypes,
 			caseProperties,
 			relatedProperties,
 			today,
@@ -203,6 +237,7 @@ export function useColumnDisplayContext(
 			caseLocationDetail,
 			readsCaseImageDescriptions,
 			calculatedTemporalTypes,
+			recordCalculatedTemporalTypes,
 			caseProperties,
 			relatedProperties,
 			today,

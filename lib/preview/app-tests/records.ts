@@ -218,8 +218,10 @@ export async function appTestRecords(
 	const { state: next, search, searched, read, refusal } = prepared;
 	const screen = next.screen;
 	const menu = context.doc.modules[screen.moduleUuid];
+	const completedSearch =
+		searched && read?.searchPopulation?.request !== undefined;
 	const resultColumns =
-		searched &&
+		completedSearch &&
 		search.submitted !== undefined &&
 		context.rules.searchResultDetailText
 			? searchResultDetailColumns(context.doc, menu)
@@ -248,7 +250,7 @@ export async function appTestRecords(
 	} = {};
 	screen.offeredResultIds = undefined;
 	const androidResults =
-		searched &&
+		completedSearch &&
 		previewPlatformRules(context.device.platform).searchResultCalculations ===
 			"returned-records";
 	const androidColumns =
@@ -408,6 +410,8 @@ export async function appTestRecords(
 		state: next,
 		search,
 		searched,
+		completedSearch:
+			resultSearchAnswers !== undefined || androidColumns.length > 0,
 		result,
 		registration:
 			admission.kind === "admitted" && candidate !== undefined

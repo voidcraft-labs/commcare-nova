@@ -500,22 +500,20 @@ function orderedProperties(
 	}));
 }
 
-/** Each property the catalog holds untyped that `tree` gives as its value,
- *  itself or through a value-giving branch, with `candidates`: a calculated
- *  column a list orders by number gives a number. */
+/** A numeric order on a bare property can supply its type. An order on a
+ *  selection applies to the displayed result. It says nothing about the
+ *  storage type of a property that supplies just one alternative. */
 export function valueProperties(
 	tree: Expression,
 	candidates: readonly CasePropertyDataType[],
 	untyped: (caseType: string, property: string) => boolean,
 ): RequiredType[] {
-	return outputsOf(tree).flatMap((output) => {
-		const term = comparedProperty(output);
-		return term?.kind === "prop" &&
-			term.caseType !== undefined &&
-			untyped(term.caseType, term.property)
-			? [{ caseType: term.caseType, property: term.property, candidates }]
-			: [];
-	});
+	const term = comparedProperty(tree);
+	return term?.kind === "prop" &&
+		term.caseType !== undefined &&
+		untyped(term.caseType, term.property)
+		? [{ caseType: term.caseType, property: term.property, candidates }]
+		: [];
 }
 
 /** One type a property: the one every comparison gives it, or `decimal`

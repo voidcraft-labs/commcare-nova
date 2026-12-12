@@ -567,6 +567,7 @@ async function observeScreen(
 				screen.moduleUuid,
 				"list",
 				searchedReading(read.searched),
+				read.completedSearch,
 			);
 			return {
 				state: read.state,

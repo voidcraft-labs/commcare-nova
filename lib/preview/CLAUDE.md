@@ -1659,7 +1659,11 @@ registry; a row not yet read holds no text); a calculated column holds XPath's
 string of its value (`true`, `false`, a date's ISO day) though a typed cell reads
 Yes, No or a formatted date. A calculated column with different scalar result
 types displays that same string in every cell and orders by it, subject to
-the column's chosen comparator. A multi select's raw value is its tokens joined
+the column's chosen comparator. Results and Details resolve the expression
+and slot that supplied each cell (`columnDisplay.ts::calculatedColumnContext`).
+Only a completed Search uses the Results calculation. A record read on its
+own can use the same results data with its ordinary calculation.
+A multi select's raw value is its tokens joined
 by one space. The rule is
 Core's entity filter, ported in `lib/preview/listFilterMatch.ts`
 (`StringUtils.normalize` and `fuzzyMatch`, `EntitySortUtil.sortEntities`):
