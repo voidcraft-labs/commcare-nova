@@ -46,6 +46,7 @@ import {
 	authoredPattern,
 	type ChoiceFilterSequence,
 	choiceIndexColumn,
+	emittedChoicePredicate,
 	fixtureChoiceFilter,
 	fixtureDeterminesChoices,
 	fixtureFilterRefused,
@@ -900,36 +901,47 @@ export const ANSWER_COMBINATIONS_EXCEEDED: ChoicePopulation = {
  * no common answer are independent: a row is reached under a combination of
  * answers exactly when each group of clauses holds under that combination's
  * values for the group. Evaluating each group over its own answers costs
- * their sum, not their product. A leading step that compares an indexed
- * column runs as a storage query on the device, so a filter that starts with
- * an equality is never split. Returns nothing when there is one group. */
+ * their sum, not their product. An indexed query is a single dependency
+ * group: Core inspects every leading operand before testing any row. */
 function independentAnswerGroups(
 	predicates: readonly Expression[],
+	table: LookupTableDefinition,
 	questions: readonly Uuid[],
 	/** Answers that must share a group: each display condition's reads with the answer it hides. */
 	links: readonly (readonly Uuid[])[] = [],
 ) {
-	if (
-		!predicates.length ||
-		predicates[0].kind === "eq" ||
-		predicates[0].kind === "neq" ||
-		predicatesReadFixtureOrder(predicates)
+	if (!predicates.length || predicatesReadFixtureOrder(predicates)) return;
+	const clauses: {
+		expressions: readonly Expression[];
+		mode: "filter" | "predicate" | "conjunct";
+	}[] = [];
+	let leading = 0;
+	while (
+		leading < predicates.length &&
+		indexedChoiceOperand(predicates[leading], table)
 	)
+		leading++;
+	if (leading)
+		clauses.push({ expressions: predicates.slice(0, leading), mode: "filter" });
+	else if (predicates[0].kind === "eq" || predicates[0].kind === "neq")
+		// A plain fixture can also batch a leading attribute comparison.
 		return;
-	// Keep the original operator. A term extracted from an AND is
-	// converted to a boolean even when it is alone in its group.
-	const clauses = predicates.flatMap((p) =>
-		p.kind === "and"
-			? p.clauses.map((expression) => ({ expression, conjunct: true }))
-			: [{ expression: p, conjunct: false }],
-	);
+	for (const predicate of predicates.slice(leading)) {
+		// A term extracted from an AND is converted to a boolean even
+		// when it is alone in its group.
+		if (predicate.kind === "and") {
+			for (const expression of predicate.clauses)
+				clauses.push({ expressions: [expression], mode: "conjunct" });
+		} else clauses.push({ expressions: [predicate], mode: "predicate" });
+	}
 	const index = new Map(questions.map((uuid, i) => [uuid, i]));
-	const reads = clauses.map(({ expression }) => {
+	const reads = clauses.map(({ expressions }) => {
 		const read = new Set<number>();
-		walkExpressionTerms(expression, (term) => {
-			const i = term.kind === "field" ? index.get(term.uuid) : undefined;
-			if (i !== undefined) read.add(i);
-		});
+		for (const expression of expressions)
+			walkExpressionTerms(expression, (term) => {
+				const i = term.kind === "field" ? index.get(term.uuid) : undefined;
+				if (i !== undefined) read.add(i);
+			});
 		return [...read];
 	});
 	const parent = questions.map((_, i) => i);
@@ -1499,6 +1511,25 @@ export function prepareProjectedChoices(
 		sharedConditions.set(predicate, uniform);
 		return uniform;
 	}
+	function unsafeProfile(step: number) {
+		// selected() profiles only its first argument. If a locale changes
+		// a spelling, the conversion still produces text. The second
+		// argument is scalarized only when a row reaches the actual test.
+		const probe = emittedChoicePredicate(predicates[step]);
+		const selection =
+			probe.kind === "multi-select-contains"
+				? probe.property
+				: probe.kind === "call" && probe.fn === "is-selected"
+					? probe.args[0]
+					: undefined;
+		if (
+			selection?.kind === "call" &&
+			TEXT_TRANSFORMS.has(selection.fn) &&
+			totalAnswerFilter(selection, table)
+		)
+			return false;
+		return unsafe(step);
+	}
 	function unsafe(step: number, clause?: number, length?: number) {
 		const predicate = condition(step, clause, length);
 		if (!predicate) return true;
@@ -1540,6 +1571,7 @@ export function prepareProjectedChoices(
 						mayFail: false,
 						certainCounts: [],
 						singletonStep,
+						unsafeProfile,
 						unsafe,
 						shared,
 					},
@@ -1742,24 +1774,25 @@ export function fixtureMembershipTest(
 				carrier.source.filter
 					? [simplifyForEmission(carrier.source.filter)]
 					: carrier.predicates,
+				table,
 				answers.map(({ uuid }) => uuid),
 				gates.map((gate) => [...gate.reads, ...gate.targets]),
 			);
 	if (!groups) return together;
-	// Each group's clauses run as their own conjunction, never as a storage
-	// query: in the whole filter they follow another clause.
+	// Only the initial group can start the storage query. Keep its original
+	// steps together, even when selected() cannot match the current row.
 	const parts = groups.map(({ clauses, answers }) => ({
 		answers,
 		displayed: displayedFor(answers),
-		tests: clauses.map(({ expression, conjunct }) =>
+		tests: clauses.map(({ expressions, mode }) =>
 			fixtureChoiceFilter(
 				doc,
 				carrier,
 				table,
-				[expression],
+				expressions,
 				projection,
 				fixtures,
-				conjunct ? "conjunct" : "predicate",
+				mode,
 			),
 		),
 	}));
@@ -2029,6 +2062,8 @@ export function predicatesReadFixtureOrder(
 		});
 		if (explicit) return true;
 		switch (p.kind) {
+			case "call":
+				return p.fn !== "is-selected";
 			case "eq":
 			case "neq":
 			case "lt":

@@ -1510,6 +1510,28 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 				args: [term(literal("x")), term(answer), term(literal("y"))],
 			};
 			const byAnswer = eq(key, replacement);
+			const one: Expression = {
+				kind: "in",
+				left: term(key),
+				values: [literal("missing")],
+			};
+			const day = eq({ kind: "today" }, { kind: "today" });
+			for (const head of [
+				one,
+				{ kind: "and", clauses: [one] } as Expression,
+				{ kind: "or", clauses: [missing] } as Expression,
+			]) {
+				query.where = [head, byAnswer, day];
+				expect(await verdicts({ ...doc }, table, source)).toMatchObject(
+					unverified,
+				);
+			}
+			query.where = [
+				{ ...one, values: [literal("missing"), literal("other")] },
+				byAnswer,
+				day,
+			];
+			expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
 			for (const last of [byAnswer, neq(key, replacement)]) {
 				query.where = [missing, last];
 				const result = await verdicts({ ...doc }, table, source);
@@ -1549,6 +1571,32 @@ describe("a choice label, value or sort that reads an earlier answer", () => {
 		code.index = "indexed";
 		const key = tableColumn(table.id, code.id);
 		const missing = eq(key, literal("missing"));
+		const selectedAtPosition: Expression = {
+			kind: "call",
+			fn: "is-selected",
+			args: [
+				{
+					kind: "call",
+					fn: "string",
+					args: [{ kind: "call", fn: "position", args: [] }],
+				},
+				term(key),
+			],
+		};
+		query.where = [selectedAtPosition];
+		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
+		query.where = [
+			missing,
+			{
+				kind: "call",
+				fn: "is-selected",
+				args: [
+					{ kind: "call", fn: "upper-case", args: [term(literal("i"))] },
+					term(key),
+				],
+			},
+		];
+		expect(await verdicts({ ...doc }, table, source)).toMatchObject(clean);
 		const invalid = eq(key, {
 			kind: "call",
 			fn: "selected-at",
@@ -2311,6 +2359,90 @@ function cascade(
 }
 
 describe("a filter over the combinations of earlier answers", () => {
+	it("checks an entire indexed prefix before grouping independent cascade answers", async () => {
+		const { doc, table, rows } = cascade(30, ["X", "X", "X", "X"]);
+		expect(rows.length * 31 ** 3).toBeGreaterThan(CHOICE_ANSWER_CHECK_LIMIT);
+		const question = Object.values(doc.fields).find(
+			(field) => field.id === "facility",
+		);
+		if (question?.kind !== "single_select")
+			throw new Error("Missing the facility question.");
+		const [value, label, region] = table.columns;
+		const key = tableColumn(table.id, value.id);
+		const state = formField(testUuid("cascade-state"));
+		const selected: Expression = {
+			kind: "multi-select-contains",
+			property: term(state),
+			values: [term(key)],
+			quantifier: "any",
+		};
+		const invalid = eq(key, {
+			kind: "call",
+			fn: "selected-at",
+			args: [term(state), term(literal(1))],
+		});
+		const independent = ["kind", "area"].map((name) => {
+			const field = testUuid(`cascade-${name}`);
+			return eq(formField(field), {
+				kind: "choice",
+				field,
+				options: [testUuid(`cascade-${name}-0`)],
+			});
+		});
+		question.optionsSource = {
+			kind: "query",
+			rows: {
+				kind: "table-rows",
+				tableId: table.id,
+				where: [selected, invalid, ...independent],
+			},
+			rowLabel: term(tableColumn(table.id, label.id)),
+			rowValue: term(key),
+		};
+		const query = question.optionsSource.rows;
+		if (query.kind !== "table-rows")
+			throw new Error("Missing the facility rows.");
+		// No state contains X. Only a leading storage query reads the
+		// second operand before it knows that selected() will be false.
+		expect(await verdicts(doc, table, rows)).toMatchObject(clean);
+		value.index = "indexed";
+		const alias: Expression = {
+			kind: "call",
+			fn: "is-selected",
+			args: [term(state), term(key)],
+		};
+		for (const selection of [selected, alias]) {
+			query.where = [selection, invalid, ...independent];
+			const result = await verdicts({ ...doc }, table, rows);
+			expect(result).toMatchObject({
+				ordinary: [["LOOKUP_CHOICE_FILTER_INVALID_PATH", undefined]],
+				streamed: ["invalid-filter-path"],
+			});
+			for (const details of [result.details[0], result.workerDetails[0]])
+				expect(details).toMatchObject({
+					role: "filter",
+					offendingRowPositions: "1,2,3,4",
+				});
+		}
+		// An ordinary step ends the storage query. Independent answers
+		// still fit the work limit when the prefix itself is safe.
+		query.where = [
+			selected,
+			eq(tableColumn(table.id, region.id), literal("s1")),
+			invalid,
+			...independent,
+		];
+		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(clean);
+		for (const selection of [selected, alias]) {
+			query.where = [selection, eq(key, state), ...independent];
+			expect(await verdicts({ ...doc }, table, rows)).toMatchObject(clean);
+		}
+		for (const row of rows) row.values[value.id] = "s1";
+		expect(await verdicts({ ...doc }, table, rows)).toMatchObject(
+			duplicateValue,
+		);
+	});
+
 	it("retains boolean coercion when a question is the only conjunct in an independent group", async () => {
 		const { doc, table, rows } = cascade(2, ["X", "X"]);
 		const question = Object.values(doc.fields).find(

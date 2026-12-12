@@ -144,11 +144,25 @@ export function usesAuthoredPattern(predicate: Expression) {
 	return found;
 }
 
+/** A single operand has no logical operator on the wire. */
+export function emittedChoicePredicate(expression: Expression): Expression {
+	let node = expression;
+	while (
+		(node.kind === "and" || node.kind === "or") &&
+		node.clauses.length === 1
+	)
+		node = node.clauses[0];
+	return node;
+}
+
 /** Core can profile a leading equality or a selected() call on a
  * directly indexed child. A list of selected values emits an AND or OR. */
-export function choiceIndexColumn(predicate: Expression) {
+export function choiceIndexColumn(expression: Expression) {
+	const predicate = emittedChoicePredicate(expression);
 	const operand =
-		predicate.kind === "eq" || predicate.kind === "neq"
+		predicate.kind === "eq" ||
+		predicate.kind === "neq" ||
+		(predicate.kind === "in" && predicate.values.length === 1)
 			? predicate.left
 			: predicate.kind === "multi-select-contains" &&
 					predicate.values.length === 1
@@ -256,6 +270,7 @@ export interface ChoiceFilterSequence {
 	certainCounts: number[];
 	/** The first predicate that admits at most one candidate, or -1. */
 	singletonStep: number;
+	unsafeProfile: (step: number) => boolean;
 	unsafe: (step: number, clause?: number, length?: number) => boolean;
 	shared: (step: number, clause?: number, length?: number) => boolean;
 }
@@ -406,7 +421,16 @@ export function fixtureChoiceFilter(
 	const empty: EvalContext = {
 		contextPath: "",
 		...choiceEvaluation,
-		position: undefined,
+		// ItemSetUtils evaluates storage operands at the question, whose
+		// last step has multiplicity zero even in a repeated group. The
+		// subsequent per-row context replaces this with a one-based rank.
+		...(owner.kind === "field"
+			? { position: 0 }
+			: {
+					checkPosition: () => {
+						throw new XPathInvalidPathError(null);
+					},
+				}),
 		getValue: () => {
 			throw new XPathInvalidPathError(null);
 		},
@@ -466,7 +490,7 @@ export function fixtureChoiceFilter(
 				} catch (error) {
 					if (!sequence || !unknownFilterOperand(error)) throw error;
 					sequence.mayFail ||=
-						error instanceof WorkerPatternRequired || sequence.unsafe(i);
+						error instanceof WorkerPatternRequired || sequence.unsafeProfile(i);
 					sequence.possible ||= consume || sequence.mayFail;
 					sequence.variable ||= consume;
 				}
