@@ -33,10 +33,12 @@ import {
 	alwaysOfferedRegistrationOf,
 	type BlueprintDoc,
 	caseListsOffering,
+	tileCell,
 } from "@/lib/domain";
 import { builtinIconRef } from "@/lib/domain/builtinIcons";
 import { proseText } from "@/lib/domain/prose";
 import { entityTargetKey } from "@/lib/domain/referenceIndex";
+import { runHistoryStep } from "@/lib/routing/historyStep";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 const PATIENTS = testUuid("patients");
@@ -333,7 +335,7 @@ it("a grouped Undo refuses a reactivated setting or a removed form without undoi
 	}
 });
 
-it("Undo first turns off a setting the removal's own batch reactivated", () => {
+it("Undo restores the files and reverses the same batch's reactivation", () => {
 	const doc = savedRegisterDoc();
 	const store = createBlueprintDocStore();
 	store.getState().load(doc);
@@ -355,6 +357,79 @@ it("Undo first turns off a setting the removal's own batch reactivated", () => {
 		doc.modules[PATIENTS],
 	);
 });
+
+it.each(["menu", "tile"])(
+	"Undo and Redo check a setting left out only during a temporary %s change",
+	(mode) => {
+		const source = savedRegisterDoc();
+		if (mode === "tile") {
+			// A list keeps each column's last cell while the tile is off.
+			const column = source.modules[PATIENTS].caseListConfig?.columns[0];
+			assert(column);
+			column.tile = tileCell(0, 0, 6, 1);
+		}
+		const doc = committed(source, [
+			setModuleFormsInMenuAboveMutation(PATIENTS, true),
+		]);
+		expect(removeUnusedRegisterFiles(doc, PATIENTS)).toBeUndefined();
+		const omit: Mutation =
+			mode === "menu"
+				? setModuleFormsInMenuAboveMutation(PATIENTS, false)
+				: { kind: "setCaseListMeta", uuid: PATIENTS, patch: { tile: {} } };
+		const emit: Mutation =
+			mode === "menu"
+				? setModuleFormsInMenuAboveMutation(PATIENTS, true)
+				: { kind: "setCaseListMeta", uuid: PATIENTS, patch: { tile: null } };
+		const edit = removeUnusedRegisterFiles(committed(doc, [omit]), PATIENTS);
+		assert(edit);
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		store.getState().startTracking();
+		const replay = planConflictReplay(
+			doc,
+			[[omit], [edit], [emit]],
+			store.getState().recordedHolds,
+		);
+		const verdict = mutationCommitVerdict(
+			doc,
+			replay.batch,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		assert(verdict.ok);
+		store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
+		const cleared = {
+			...doc.modules[PATIENTS],
+			dormantRegistrationMedia: {
+				...doc.modules[PATIENTS].dormantRegistrationMedia,
+				filesByCode: {},
+			},
+		};
+		expect(store.getState().modules[PATIENTS]).toEqual(cleared);
+		for (const action of ["undo", "redo"] as const) {
+			const state = store.getState();
+			const step = state.historyStepBatch(action);
+			assert(step);
+			const peer = committed(state, [omit]);
+			expect(
+				mutationCommitVerdict(peer, step.batch, LOOKUP_CONTEXT_UNAVAILABLE),
+			).toMatchObject({
+				ok: false,
+				findings: [{ code: "MUTATION_TARGET_INVALID" }],
+			});
+			const result = runHistoryStep(state, action, {
+				canEdit: true,
+				lookupCommitState: {
+					kind: "unmanaged",
+					lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+				},
+			});
+			expect(result.kind).toBe("applied");
+			expect(store.getState().modules[PATIENTS]).toEqual(
+				action === "undo" ? doc.modules[PATIENTS] : cleared,
+			);
+		}
+	},
+);
 
 describe("alwaysOfferedRegistrationChoices", () => {
 	it("lists every registration form of the host's case type outside it, in order", () => {

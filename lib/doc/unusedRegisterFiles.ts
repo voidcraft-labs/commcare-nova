@@ -11,15 +11,20 @@ type Source = Pick<BlueprintDoc, "modules" | "forms">;
 type Saved = NonNullable<Module["dormantRegistrationMedia"]>;
 type Update = Extract<Mutation, { kind: "updateModule" }>;
 
-/** A hidden button can still supply a file to another language or a return
- * to another list. Only the setting omitted from the build is unused. */
-function unusedSetting(doc: Source, uuid: Uuid): Saved | undefined {
-	const module = doc.modules[uuid];
-	const saved = module?.dormantRegistrationMedia;
+function emitted(doc: Source, uuid: Uuid): boolean {
+	return dormantRegistrationMedia(doc.modules[uuid], doc.forms) !== undefined;
+}
+
+function matchingSetting(
+	doc: Source,
+	uuid: Uuid,
+	expectEmitted: boolean,
+): Saved | undefined {
+	const saved = doc.modules[uuid]?.dormantRegistrationMedia;
 	if (
 		saved &&
 		Object.hasOwn(doc.forms, saved.formUuid) &&
-		!dormantRegistrationMedia(module, doc.forms)
+		emitted(doc, uuid) === expectEmitted
 	)
 		return saved;
 }
@@ -30,17 +35,19 @@ function hasFiles(saved: Saved): boolean {
 	);
 }
 
+/** A hidden button can still supply a file to another language or a return
+ * to another list. Only the setting omitted from the build is unused. */
 export function removeUnusedRegisterFiles(
 	doc: Source,
 	uuid: Uuid,
 ): Update | undefined {
-	const saved = unusedSetting(doc, uuid);
+	const saved = matchingSetting(doc, uuid, false);
 	if (!saved || !hasFiles(saved)) return;
 	return {
 		kind: "updateModule",
 		uuid,
 		patch: {},
-		unusedRegisterFiles: { operation: "remove", saved },
+		unusedRegisterFiles: { operation: "remove", expectEmitted: false, saved },
 	};
 }
 
@@ -50,9 +57,10 @@ export function removeUnusedRegisterFiles(
 export function registerFilesAfterChange(
 	doc: Source,
 	uuid: Uuid,
-	{ operation, saved }: NonNullable<Update["unusedRegisterFiles"]>,
+	change: NonNullable<Update["unusedRegisterFiles"]>,
 ): Saved["filesByCode"] | undefined {
-	const current = unusedSetting(doc, uuid);
+	const { operation, expectEmitted, saved } = change;
+	const current = matchingSetting(doc, uuid, expectEmitted);
 	if (!current || !hasFiles(saved)) return;
 	const remove = operation === "remove";
 	const expected = remove ? saved : { ...saved, filesByCode: {} };
@@ -61,7 +69,8 @@ export function registerFilesAfterChange(
 }
 
 /** Conflict replay can join a removal to other edits in one history step.
- * Keep the guard on each net change the recorded command accounts for.
+ * Check each net change against the starting state of its inverse. A menu
+ * can have stopped using the files only briefly within the original step.
  * A removed form's cascade, or a removal and restore that cancel, has no
  * such change. The inverse enters fresh admission without the original
  * batch's non-enumerable serialization protectors. */
@@ -93,6 +102,7 @@ export function registerFileInverses(
 			patch: {},
 			unusedRegisterFiles: {
 				operation: restore ? "restore" : "remove",
+				expectEmitted: emitted(from, edit.uuid),
 				saved: structuredClone(saved),
 			},
 		});

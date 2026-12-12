@@ -161,7 +161,6 @@ import {
 	caseSearchConfigHasAuthoredSettings,
 	convertNeedsLabelSeed,
 	convertNeedsOptionSeed,
-	dormantRegistrationMedia,
 	effectiveAppLocalization,
 	emptyCaseListConfig,
 	fieldKindDeclaresKey,
@@ -833,7 +832,6 @@ function* diffGranularSteps(
 	const updates: Mutation[] = [];
 	const listedFormLinkRemoves: Mutation[] = [];
 	const media: Mutation[] = [];
-	const deferredRegisterFiles: Mutation[] = [];
 	const orders: Mutation[] = [];
 	// A form that starts keeping its own opening choices takes them first,
 	// from `prev`: its derived choices follow its menu, its type and its case
@@ -1105,15 +1103,7 @@ function* diffGranularSteps(
 			renames.push({ kind: "renameModule", uuid, newId: n.name as string });
 		}
 		const patch = propertyPatch(p, n, MODULE_PATCH_SKIP);
-		const inverse = registerInverses?.get(uuid);
-		if (inverse) {
-			delete patch.dormantRegistrationMedia;
-			// Undo while the setting is unused. If the same group enabled it
-			// after the removal, first undo its menu and list changes.
-			if (dormantRegistrationMedia(prevModule, prev.forms))
-				deferredRegisterFiles.push(inverse);
-			else updates.push(inverse);
-		}
+		if (registerInverses?.has(uuid)) delete patch.dormantRegistrationMedia;
 		const oldRegister = prevModule.caseListRegistrationForm,
 			newRegister = nextModule.caseListRegistrationForm;
 		if (
@@ -1446,6 +1436,9 @@ function* diffGranularSteps(
 	const priorLanguages = new Set(beforeLanguages.languageOrder);
 	const awaitingLanguage: Mutation[] = [];
 	const structural: Mutation[] = [
+		// Compare file links and their use with the state this step starts
+		// from, before any menu, list or form change can mask a peer edit.
+		...(registerInverses?.values() ?? []),
 		...entryMaterializations,
 		...appLevel,
 		...listedFormLinkRemoves,
@@ -1465,7 +1458,6 @@ function* diffGranularSteps(
 		...sharedEntryArriving,
 		...media,
 		...collections,
-		...deferredRegisterFiles,
 		...orders,
 	].filter((mutation) => {
 		if (

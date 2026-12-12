@@ -1061,8 +1061,19 @@ export function createBlueprintDocStore() {
 						}
 						const after = store.getState();
 						const sameAsRecorded = deepEqual(batch, recorded);
-						// The other side replays exactly what this step applied.
-						const moved: HistoryEntry = sameAsRecorded
+						// A grouped edit may have turned a menu setting off, removed
+						// files and turned it back on. Redo the net edit so a temporary
+						// switch cannot hide a peer's change from the file guard.
+						const redoNetChange =
+							action === "undo" &&
+							entry.forward.length > 1 &&
+							batch.some(
+								(edit) =>
+									edit.kind === "updateModule" &&
+									edit.unusedRegisterFiles !== undefined,
+							);
+						const keepRecorded = sameAsRecorded && !redoNetChange;
+						const moved: HistoryEntry = keepRecorded
 							? entry
 							: action === "undo"
 								? {
