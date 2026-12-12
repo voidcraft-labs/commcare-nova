@@ -1,6 +1,6 @@
 /** Shared worker-facing cell values for Preview and disposable app tests. */
 
-import type { ProseTemplate } from "@/lib/domain";
+import type { BlueprintDoc, ProseTemplate, Uuid } from "@/lib/domain";
 import { workerDistanceValueId } from "@/lib/domain";
 import type { CaseMappingRow } from "@/lib/domain/caseMappingRows";
 import type { LanguageTag } from "@/lib/domain/localization";
@@ -19,6 +19,10 @@ import {
 } from "@/lib/domain";
 import type { CaseImageOverride } from "@/lib/domain/caseImageFiles";
 import type { ExpressionContext } from "@/lib/domain/expression";
+import {
+	type LookupTypeIndex,
+	slotContext,
+} from "@/lib/domain/expression/context";
 import {
 	type CaseReading,
 	resolveCaseListTemporalType,
@@ -111,6 +115,33 @@ export type ColumnDisplayContext = {
 	readonly linkColumnInList?: PreviewPlatformRules["linkColumnInList"];
 };
 
+/** A returned record can also be read on its own, without the completed
+ * Search's calculation. Choose the slot on the same basis as the read. */
+export function calculatedColumnContext(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	column: Extract<Column, { kind: "calculated" }>,
+	lookupTypes: LookupTypeIndex,
+	completedSearch: boolean,
+) {
+	return slotContext(
+		doc,
+		{
+			entity: "module",
+			uuid: moduleUuid,
+			slot: "case_list_column_expression",
+			member: {
+				columnUuid: column.uuid,
+				...(completedSearch &&
+					column.searchResultCalculation && {
+						branch: "search-result" as const,
+					}),
+			},
+		},
+		lookupTypes,
+	);
+}
+
 /** Resolve the authored expression type once per calculated column. */
 export function resolveCalculatedTemporalType(
 	column: Column,
@@ -118,7 +149,13 @@ export function resolveCalculatedTemporalType(
 	reading: Extract<CaseReading, "casedb" | "results">,
 ): CalculatedTemporalType | undefined {
 	if (column.kind !== "calculated") return undefined;
-	return resolveCaseListTemporalType(column.expression, context, reading);
+	const expression =
+		context.slot.slot === "case_list_column_expression" &&
+		context.slot.member.branch === "search-result" &&
+		column.searchResultCalculation
+			? column.searchResultCalculation.expression
+			: column.expression;
+	return resolveCaseListTemporalType(expression, context, reading);
 }
 
 /**

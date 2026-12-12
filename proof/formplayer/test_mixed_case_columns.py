@@ -4,7 +4,9 @@ HQ's detail_screen.py::FormattedDetailColumn.template hands the value through $c
 Core's Text.java::ensureCacheIsParsed wraps the expression in string(). In entries.py::EntriesHelper.get_filter_xpath
 the same calculation is a predicate. EvaluationContext.java::expandReferenceAccumulator tests a number
 against the position before sorting, accepts a true Boolean and rejects text, even the text 'true'.
-The two worker tests use the same HQ saves, reads and publishes so both have to preserve that distinction.
+HQ's util.py::get_sort_and_sort_only_columns joins a calculated sort to the column at its zero-based
+position. Core's EntitySorter.java::compare applies each comparison to the displayed values in turn.
+The two worker tests use the same HQ saves, reads and publishes so both have to preserve these distinctions.
 """
 
 from dataclasses import replace
@@ -18,16 +20,17 @@ from proof.hq.seams import also_granted, api_rate_limits
 from proof.matrix import retain
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases import _pages
-from proof.matrix.bases.case_lists import _column, save_list
+from proof.matrix.bases.case_lists import _column, _sort, save_list
 from proof.matrix.registry import base
 from proof.observe import casedata
 from proof.webapps import hq as webapps_hq, steps
 from proof.webapps.session import Session
 
-NUMBER = "if(case_name = 'Bea', '02', 2)"
+NUMBER = "if(case_name = 'Bea', '02', if(case_name = 'Dan', '10', 2))"
 FLAG = "if(case_name = 'Cora', 'true', case_name = 'Bea')"
 DAY = "cond(case_name = 'Ada', date('1970-01-01'), case_name = 'Bea', 'pending', '')"
 BEA, ADA, CORA = "mixed-patient-0", "mixed-patient-1", "mixed-patient-2"
+DAN, EVE, FLO = "mixed-patient-3", "mixed-patient-4", "mixed-patient-5"
 
 
 def _web_apps(config):
@@ -35,12 +38,19 @@ def _web_apps(config):
 
 
 def _patients(document):
-    # cases_in_id_order restores Bea, Ada, Cora. The list sorts by name, so its second row is Bea.
+    # cases_in_id_order restores Ada second. The displayed list puts her fifth.
     database = casedata.document_case_database(document)
     sample = next(case for case in database.cases if case.case_type == "patient")
     return replace(database, cases=tuple(
-        replace(sample, case_id=key, name=name, properties=(("phone", "desk"),) if key == BEA else ())
-        for key, name in ((BEA, "Bea"), (ADA, "Ada"), (CORA, "Cora"))
+        replace(sample, case_id=key, name=name, properties=values)
+        for key, name, values in (
+            (BEA, "Bea", (("phone", "desk"), ("visits", "0"))),
+            (ADA, "Ada", (("visits", "9"),)),
+            (CORA, "Cora", (("visits", "1"),)),
+            (DAN, "Dan", (("phone", "office"), ("visits", "0"))),
+            (EVE, "Eve", (("phone", "10"), ("visits", "0"))),
+            (FLO, "Flo", (("phone", "2"), ("visits", "0"))),
+        )
     ))
 
 
@@ -64,12 +74,17 @@ def _stages(project, driver, evidence):
     unit, app_id = project.unit, project.app_id
     author = Authoring(unit, {}, project.document.id, driver, unit.operation)
     _pages.turn_web_apps_on(author, app_id)
-    save_list(author, app_id, 0, sort_elements=[], filter="", columns=[
+    save_list(author, app_id, 0, filter="", columns=[
         _column("name", "Name"),
         _column(NUMBER, "Code", useXpathExpression=True),
         _column(FLAG, "Flag", useXpathExpression=True),
         _column(DAY, "Due", useXpathExpression=True),
         _column("coalesce(phone, 0)", "Contact", useXpathExpression=True),
+        _column("visits + 1", "Next visit", useXpathExpression=True),
+    ], sort_elements=[
+        _sort("_cc_calculated_1", "int", "ascending", "first"),
+        _sort("_cc_calculated_4", "plain", "descending", "last"),
+        _sort("_cc_calculated_5", "int", "ascending", "first"),
     ])
     for menu, condition in ((1, NUMBER), (2, FLAG)):
         save_list(author, app_id, menu, columns=[_column("name", "Name")], sort_elements=[], filter=condition)
@@ -94,6 +109,7 @@ def _stages(project, driver, evidence):
         [flag] = [column for column in patients["columns"] if column["header"] == "Flag"]
         assert code["expression"] == numbers["filter"]
         assert flag["expression"] == flags["filter"]
+        assert code["sort"]["comparator"] == "integer"
         target = {"appId": app_id, "domain": unit.domain}
         if stage == "edited":
             target["mutations"] = [{
@@ -120,14 +136,25 @@ def _stages(project, driver, evidence):
             assert _identities(project) == original
 
 
-def _check(stage, headers, rows, numbers, flags):
-    assert headers == ["Name", "Visit code" if stage == "edited" else "Code", "Flag", "Due", "Contact"]
-    assert sorted(rows) == [
-        (BEA, ["Bea", "02", "true", "pending", "desk"]),
-        (ADA, ["Ada", "2", "false", "1970-01-01", "0"]),
-        (CORA, ["Cora", "2", "true", "", "0"]),
+def _check(stage, release, headers, rows, numbers, flags):
+    rules = release.doc["modules"][0]["case_details"]["short"]["sort_elements"]
+    assert [(rule["field"], rule["type"], rule["direction"]) for rule in rules] == [
+        ("_cc_calculated_1", "int", "ascending"),
+        ("_cc_calculated_4", "plain", "descending"),
+        ("_cc_calculated_5", "int", "ascending"),
     ]
-    # Cora also displays 2 but is third. Cora's true is text, while Bea's is a Boolean.
+    assert headers == ["Name", "Visit code" if stage == "edited" else "Code", "Flag", "Due", "Contact", "Next visit"]
+    # Code 02 ties 2, both before 10. Descending Contact puts 2 before 10 as text.
+    # Where the missing phone gives 0, numeric Next visit puts Cora's 2 before Ada's 10.
+    assert rows == [
+        (BEA, ["Bea", "02", "true", "pending", "desk", "1"]),
+        (FLO, ["Flo", "2", "false", "", "2", "1"]),
+        (EVE, ["Eve", "2", "false", "", "10", "1"]),
+        (CORA, ["Cora", "2", "true", "", "0", "2"]),
+        (ADA, ["Ada", "2", "false", "1970-01-01", "0", "10"]),
+        (DAN, ["Dan", "10", "false", "", "office", "1"]),
+    ]
+    # Only Ada has position 2 before sorting. Cora's true is text, while Bea's is a Boolean.
     assert numbers == [ADA]
     assert flags == [BEA]
 
@@ -153,7 +180,7 @@ def test_web_apps_displays_mixed_values_and_filters_by_the_selected_type(
                 evidence(stage, lists)
                 patients, numbers, flags = lists
                 _check(
-                    stage, [header["text"] for header in patients["headers"]],
+                    stage, release, [header["text"] for header in patients["headers"]],
                     [(row["id"].removeprefix("row-"), [cell["text"] for cell in row["cells"]])
                      for row in patients["rows"]],
                     [row["id"].removeprefix("row-") for row in numbers["rows"]],

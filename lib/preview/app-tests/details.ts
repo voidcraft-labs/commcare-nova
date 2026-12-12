@@ -13,7 +13,6 @@ import {
 } from "@/lib/domain";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { availableDetailTabs } from "@/lib/domain/detailTabs";
-import { slotContext } from "@/lib/domain/expression/context";
 import type { CaseQueryReading } from "@/lib/domain/expression/temporalType";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
@@ -29,6 +28,7 @@ import { parentCaseConstraint } from "../caseSelectionNavigation";
 import { tileResultsColumns } from "../caseTileRendering";
 import {
 	type ColumnDisplayContext,
+	calculatedColumnContext,
 	projectCalculatedValue,
 	projectColumnDisplay,
 	resolveCalculatedTemporalType,
@@ -181,6 +181,7 @@ export async function appTestDetails(
 					},
 				}
 			: storedRow;
+	let completedSearch = cached !== undefined;
 	if (
 		searched &&
 		previewPlatformRules(context.device.platform).searchResultCalculations ===
@@ -202,6 +203,7 @@ export async function appTestDetails(
 			}),
 		);
 		result = { ...result, row: projected };
+		completedSearch = true;
 	}
 
 	const project = appTestCellProjector(
@@ -209,6 +211,7 @@ export async function appTestDetails(
 		screen.moduleUuid,
 		"detail",
 		reading,
+		completedSearch,
 	);
 	const fields = result.kind === "row" ? project(result.row) : [];
 	const tabs =
@@ -314,6 +317,7 @@ async function appTestDetailRecords(args: {
 			recordPage.kind === "cases"
 				? searchedReading(recordPage.reading === "results")
 				: reading,
+			false,
 			{
 				start: active.start,
 				end: active.end,
@@ -468,7 +472,13 @@ export async function appTestFormCaseContext(
 	if (kind === "line")
 		return { ...base, value: row.row.calculated[owner] ?? "" };
 	const reading = searchedReading(searched);
-	const list = appTestCellProjector(context, owner, "list", reading)(row.row);
+	const list = appTestCellProjector(
+		context,
+		owner,
+		"list",
+		reading,
+		false,
+	)(row.row);
 	const config = context.doc.modules[owner]?.caseListConfig;
 	const slots = config
 		? tileResultsColumns(orderedColumns(config, "list"), config.tile)
@@ -509,7 +519,13 @@ export async function appTestFormCaseContext(
 	);
 	const fields =
 		detail.kind === "row"
-			? appTestCellProjector(context, inline, "detail", reading)(detail.row)
+			? appTestCellProjector(
+					context,
+					inline,
+					"detail",
+					reading,
+					false,
+				)(detail.row)
 			: [];
 	const projected = projectWorkerModule(context.doc, context.language, inline);
 	const tabs =
@@ -563,6 +579,7 @@ export function appTestCellProjector(
 	surface: "list" | "detail",
 	/** What the read the cells come from stands for (`searchedReading`). */
 	reading: CaseQueryReading,
+	completedSearch: boolean,
 	recordColumns?: {
 		start: number;
 		end: number;
@@ -623,20 +640,17 @@ export function appTestCellProjector(
 		calculatedTemporalTypes: new Map(
 			columns.flatMap((column) => {
 				if (column.kind !== "calculated") return [];
-				const types = slotContext(
+				const types = calculatedColumnContext(
 					context.doc,
-					{
-						entity: "module",
-						uuid: moduleUuid,
-						slot: "case_list_column_expression",
-						member: { columnUuid: column.uuid },
-					},
+					moduleUuid,
+					column,
 					new Map(
 						context.lookup.definitions.map((table) => [
 							table.id,
 							lookupReadTypes(table),
 						]),
 					),
+					completedSearch,
 				);
 				if (types === undefined)
 					throw new AppTestActionError(

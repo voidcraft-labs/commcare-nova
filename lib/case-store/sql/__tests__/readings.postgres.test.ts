@@ -1174,6 +1174,40 @@ test("a mixed column tests only the chosen if branch but evaluates every coalesc
 	});
 });
 
+test("a mixed column keeps printable non-finite numbers but never orders NaN in its result or guard", async ({
+	db,
+}) => {
+	const num = (value: number) => term(literal(value));
+	const divide = (value: number) => arith("div", num(value), num(0));
+	const nan = divide(0);
+	const pending = term(literal("pending"));
+	const choose = (value: Expression) =>
+		ifExpr(eq(num(1), num(1)), value, pending);
+	const examples: [Expression, string][] = [
+		[choose(gt(nan, num(-1))), "false"],
+		[choose(gte(nan, nan)), "false"],
+		[ifExpr(gt(nan, num(-1)), num(1), pending), "pending"],
+		[choose(gt(divide(1), num(1))), "true"],
+		[choose(gt(num(-1), divide(-1))), "true"],
+		[choose(nan), "NaN"],
+		[choose(divide(1)), "Infinity"],
+		[choose(divide(-1)), "-Infinity"],
+		[coalesce(nan, pending), "pending"],
+	];
+	const sort = context(db, "UTC");
+	const display = { ...sort, deviceCaseCalculation: true as const };
+	for (const [expression, expected] of examples)
+		expect(
+			await db
+				.selectNoFrom([
+					compileRecordColumnValue(expression, display).as("shown"),
+					compileRecordColumnValue(expression, sort, "text").as("ordered"),
+				])
+				.executeTakeFirstOrThrow(),
+			JSON.stringify(expression),
+		).toEqual({ shown: expected, ordered: expected });
+});
+
 test("reads JSONObject strings through record slots and composed case expressions", async ({
 	db,
 }) => {
@@ -1562,6 +1596,87 @@ test("calculated case columns keep Core numeric results in lists and Search Deta
 		expect(columns.map(({ uuid }) => row.calculated[uuid])).toEqual(
 			cases.map(([, result]) => result),
 		);
+	}
+});
+
+test("mixed Search columns display and order by the returned date and time text", async ({
+	db,
+}) => {
+	await seed(db);
+	const store = new PostgresCaseStore({
+		db,
+		projectId: PROJECT,
+		actorUserId: "actor",
+		ownerId: "owner",
+		sampleGenerator: new HeuristicCaseGenerator(),
+	});
+	// A retained value from before a property was typed is still on the
+	// result node. The time spellings denote the same time of day.
+	for (const [id, clock, day] of [
+		[CHILD, "10:00:00.000Z", "waiting"],
+		[SECOND, "10:00:00", "review"],
+	] as const)
+		await db
+			.updateTable("cases")
+			.where("app_id", "=", APP)
+			.where("case_id", "=", id)
+			.set({
+				properties: JSON.stringify({
+					clock,
+					day,
+					attempt_at: "2026-09-29T23:57:00.123-07:00",
+				}),
+			})
+			.execute();
+	const schemas = new Map(SCHEMAS);
+	const visit = schemas.get("visit");
+	if (!visit) throw new Error("No visit type.");
+	schemas.set("visit", {
+		...visit,
+		properties: [
+			...visit.properties,
+			{ name: "clock", label: proseText("Time"), data_type: "time" },
+			{ name: "day", label: proseText("Day"), data_type: "date" },
+		],
+	});
+	const fallback = (name: string) =>
+		calculatedColumn(
+			testUuid(`held-search-${name}`),
+			name,
+			coalesce(term(prop("visit", name)), term(literal("missing"))),
+		);
+	const time = fallback("clock");
+	const date = fallback("day");
+	const moment = fallback("attempt_at");
+	const modified = fallback("last_modified");
+	for (const key of [time, date]) {
+		const rows = await store.query({
+			appId: APP,
+			caseType: "visit",
+			caseTypeSchemas: schemas,
+			reading: SEARCH_READING,
+			bindings: { viewerTimeZone: "America/Los_Angeles" },
+			calculated: [time, date, moment, modified],
+			sort: [key.expression, term(prop("visit", "case_name"))].map(
+				(expression) => ({
+					kind: "expression" as const,
+					expression,
+					comparator: "text" as const,
+					direction: "asc" as const,
+					blanks: "first" as const,
+				}),
+			),
+		});
+		expect(rows.map((row) => row.case_id)).toEqual([SECOND, CHILD]);
+		expect(rows.map((row) => row.calculated)).toMatchObject([
+			{ [time.uuid]: "10:00:00", [date.uuid]: "review" },
+			{
+				[time.uuid]: "10:00:00.000Z",
+				[date.uuid]: "waiting",
+				[moment.uuid]: "2026-09-30T06:57:00.123000Z",
+				[modified.uuid]: "2026-09-30T06:57:00.123000Z",
+			},
+		]);
 	}
 });
 

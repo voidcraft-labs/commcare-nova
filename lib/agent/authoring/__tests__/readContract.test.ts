@@ -1,6 +1,7 @@
 import { produce } from "immer";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { planPreservedExpressionReplacement } from "@/components/builder/shared/expressionReplacement";
 import { makeAuthoringHarness } from "@/lib/agent/__tests__/authoringHarness";
 import {
 	echoLookupDefinitions,
@@ -8,9 +9,18 @@ import {
 	lookupSelectDoc,
 } from "@/lib/agent/__tests__/fixtures";
 import { namedFormFixture } from "@/lib/agent/__tests__/namedFormFixture";
+import { updateCaseListColumnTool } from "@/lib/agent/tools/case-list-config/updateCaseListColumn";
 import { noMatchesDoc } from "@/lib/commcare/__tests__/noMatchesWireFixture";
 import { translationUnitsById } from "@/lib/domain";
-import { eq, ifExpr, literal, neq, prop, term } from "@/lib/domain/expression";
+import {
+	eq,
+	ifExpr,
+	literal,
+	neq,
+	prop,
+	slotContext,
+	term,
+} from "@/lib/domain/expression";
 import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
@@ -524,14 +534,16 @@ it("reads fixed Search dates as a pair and preserves a calculation that prints w
 	expect(saved()).toEqual(original);
 });
 
-it("keeps calculated column results through the reader's check, getModule and a heading edit", async () => {
+async function clientColumn(expression: string) {
 	const h = makeAuthoringHarness(
 		{},
 		namedFormFixture([{ name: "Clients", caseType: "client", forms: [] }]),
 	);
-	const moduleUuid = h.currentDoc().moduleOrder[0];
-	const expression =
-		"if(#case/case_name = 'Ada', #case/case_name != 'Bo', if(#case/case_name = 'Cy', 2, '02'))";
+	const clients = Object.values(h.currentDoc().modules).find(
+		(menu) => menu.name === "Clients",
+	);
+	if (!clients) throw new Error("Missing Clients menu");
+	const moduleUuid = clients.uuid;
 	expect(
 		await h.call("addCaseListColumns", {
 			moduleUuid,
@@ -542,6 +554,29 @@ it("keeps calculated column results through the reader's check, getModule and a 
 		h.currentDoc().modules[moduleUuid].caseListConfig?.columns.at(-1);
 	const column = saved();
 	if (column?.kind !== "calculated") throw new Error("Missing calculation");
+	const slot = {
+		entity: "module",
+		uuid: moduleUuid,
+		slot: "case_list_column_expression",
+		member: { columnUuid: column.uuid },
+	} as const;
+	const read = async () => {
+		const menu = z
+			.object({
+				case_list_config: z.object({
+					columns: z.array(z.object({ expression: z.string().optional() })),
+				}),
+			})
+			.parse(await h.call("getModule", { moduleUuid }));
+		return menu.case_list_config.columns.at(-1)?.expression;
+	};
+	return { h, moduleUuid, saved, column, slot, read };
+}
+
+it("keeps calculated column results through the reader's check, getModule and a heading edit", async () => {
+	const { h, moduleUuid, saved, column, slot, read } = await clientColumn(
+		"if(#case/case_name = 'Ada', #case/case_name != 'Bo', if(#case/case_name = 'Cy', 2, '02'))",
+	);
 	const name = prop("client", "case_name");
 	expect(column.expression).toEqual(
 		ifExpr(
@@ -551,25 +586,8 @@ it("keeps calculated column results through the reader's check, getModule and a 
 		),
 	);
 	expect(
-		recordDialectRoundTrip(
-			h.currentDoc(),
-			{
-				entity: "module",
-				uuid: moduleUuid,
-				slot: "case_list_column_expression",
-				member: { columnUuid: column.uuid },
-			},
-			column.expression,
-			new Map(),
-		),
+		recordDialectRoundTrip(h.currentDoc(), slot, column.expression, new Map()),
 	).toBeUndefined();
-	const { case_list_config } = z
-		.object({
-			case_list_config: z.object({
-				columns: z.array(z.object({ expression: z.string().optional() })),
-			}),
-		})
-		.parse(await h.call("getModule", { moduleUuid }));
 	expect(
 		await h.call("updateCaseListColumn", {
 			moduleUuid,
@@ -577,12 +595,48 @@ it("keeps calculated column results through the reader's check, getModule and a 
 			column: {
 				kind: "calculated",
 				header: "Updated result",
-				expression: case_list_config.columns.at(-1)?.expression,
+				expression: await read(),
 			},
 		}),
 	).toMatchObject({ ok: true });
 	expect(saved()).toEqual({ ...column, header: "Updated result" });
 });
+
+it.each([
+	["(#case/case_name = 'Ada')", false],
+	["if((#case/case_name = 'Ada'), (#case/case_name != 'Bo'), false())", false],
+	["if((#case/case_name = 'Ada'), 'A', 'B')", true],
+] as const)(
+	"keeps getModule readable when changing a fallback with %s to joined text",
+	async (first, preserve) => {
+		const parts = `(${first}, 'pending')`;
+		const { h, moduleUuid, column, slot, read } = await clientColumn(
+			`coalesce${parts}`,
+		);
+		const context = slotContext(h.currentDoc(), slot, new Map());
+		if (!context) throw new Error("Missing column context");
+		const next = planPreservedExpressionReplacement(
+			column.expression,
+			"concat",
+			context,
+		);
+		if (!preserve) {
+			// The change needs confirmation. Until then the original stays saved.
+			expect(next).toBeNull();
+			expect(await read()).toBe(`coalesce${parts}`);
+			return;
+		}
+		expect(next?.kind).toBe("concat");
+		expect(
+			await h.runTool(updateCaseListColumnTool, {
+				moduleUuid,
+				columnUuid: column.uuid,
+				column: { kind: "calculated", header: "Result", expression: next },
+			}),
+		).toMatchObject({ result: { ok: true } });
+		expect(await read()).toBe(`concat${parts}`);
+	},
+);
 
 it("reads menu icons in the form setMenuMedia accepts, so a read can be written back", async () => {
 	const h = await populatedApp();

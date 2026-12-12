@@ -1824,6 +1824,9 @@ Cross-workspace authoring surface for record expressions (the `Expression` union
   inherit it. A saved comparison there opens its condition card.
   Guards, comparison operands and independent order calculations keep their
   own constraints. The whole expression still has to pass the slot's gate.
+  When changing `coalesce` to `concat`, a comparison returned by a fallback
+  needs the usual replacement confirmation. A text part has no condition
+  editor or spelling for it. A comparison deciding an `if` can stay.
 - **A lookup filter owns one table-row scope.** Its context offers columns from
   that exact table, literals, worker information, and eligible earlier form
   answers. It omits case properties, Search answers, later questions, and

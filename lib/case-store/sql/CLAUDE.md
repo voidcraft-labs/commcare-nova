@@ -338,9 +338,10 @@ orders above `0.21`, in a filter as in the column beside it. A number a device
 compares with `=` is equal within Core's 1e-12 (`XPathEqExpr.java::testEquality`,
 `compileExpression.ts::deviceNumbersEqual`), and one it prints reads as Core's
 `FunctionUtils.toString` (`caseScalarText`). Core's NaN stays a value in a
-calculated column and a case datum's node test; every other consumer reads it as
-SQL `NULL` (`deviceNumber`), so a comparison with it is false and `coalesce`
-passes over it, where Postgres would order NaN above every number. A `search`
+calculated column and a case datum's node test. An ordered comparison in
+either still treats NaN as unordered (`orderedDeviceNumber`), including when
+its result is the displayed value. Other consumers read it as SQL `NULL`
+(`deviceNumber`). A `search`
 reading is HQ's arithmetic, on `numeric`, as below.
 
 Numeric coercion binds its input through `text` before the numeric cast. Inside
@@ -526,7 +527,10 @@ settles:
   and ordering. `compileColumnCoalesce` evaluates all its arguments before
   choosing the first nonblank or the final value, as `XpathCoalesceFunc`
   does. A numeric NaN is blank and the text `NaN` is present. This slot
-  excludes per-row draws and waits. A device filter continues to test the
+  excludes per-row draws and waits. A custom date or time on a Search
+  result carries its XML text, including a retained unreadable date.
+  Metadata and custom timestamps keep their own HQ formatting.
+  A device filter continues to test the
   native value before display order and paging.
 - A selection (`coalesce`, `if`, `switch`, `cond`) whose values Core holds
   as a number in one and as text or a yes or no in another compiles through

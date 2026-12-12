@@ -2007,9 +2007,8 @@ function withComparedTypes(
 		const bound = bindSlot(doc, registration, env, new Set());
 		if (bound.kind !== "bound") return;
 		found.push(...comparedTypes(bound.bound.candidate, context, untyped));
-		// A list that orders by a calculated column as a number tells the
-		// number's type: the column's value takes it, and a number position
-		// in it tries it first.
+		// A numeric comparator tells a bare property's type, and a number
+		// position in the calculation tries it first.
 		const ref = registration.ref;
 		const sorted =
 			ref.entity === "module" && ref.slot === "case_list_column_expression"
