@@ -23,7 +23,7 @@ import { SearchInputForm } from "../SearchInputForm";
 vi.mock(
 	"@/components/builder/localization/BuilderLocalizationProvider",
 	() => ({
-		useBuilderLanguage: () => ({ language: "en" }),
+		useBuilderLanguage: () => ({ language: "eng" }),
 	}),
 );
 

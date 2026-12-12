@@ -29,8 +29,12 @@ import {
 	type SearchInputValues,
 	withSearchInputExpressionValues,
 } from "./runtimeBindings";
-import type { PreviewSearchEnvironment } from "./searchExpressionEvaluation";
 import {
+	type PreviewSearchEnvironment,
+	withSeededHiddenValues,
+} from "./searchExpressionEvaluation";
+import {
+	type SearchInputConstraintOptions as RuntimeValidationOptions,
 	type SearchInputConstraintDeviceOptions,
 	searchInputConstraintErrors,
 	searchInputConstraintErrorsOnDevice,
@@ -49,16 +53,6 @@ const EMPTY_SEARCH_SESSION: PreviewSearchSessionValues = {
 	user: {},
 	userPropertySlugs: {},
 };
-
-interface RuntimeValidationOptions {
-	language?: import("@/lib/domain/localization").LanguageTag;
-	/**
-	 * Validate only rejection conditions that do not read authenticated
-	 * session data. Server actions use this pass before opening an authorized
-	 * case store, then run the full pass with the resolved worker.
-	 */
-	sessionIndependentOnly?: boolean;
-}
 
 function skipSessionBackedRejection(
 	rejection: RuntimeRejection,
@@ -279,12 +273,15 @@ function runtimeRejectionApplies(
 	const expressionValues = withSearchInputExpressionValues(
 		caseListConfig.searchInputs,
 		values,
+		environment.openingSearch ? "opening" : undefined,
 	);
 	const inputNames = new Set(rejection.inputNames ?? []);
 	const answers = new Map(
 		caseListConfig.searchInputs.flatMap((input): [string, string][] => {
-			const value = expressionValues.get(input.name) ?? "";
-			if (value === "") return [];
+			const value = expressionValues.get(input.name);
+			if (value === undefined) return [];
+			if (value === "")
+				return environment.openingSearch ? [[input.name, ""]] : [];
 			return [
 				[
 					input.name,
@@ -299,7 +296,11 @@ function runtimeRejectionApplies(
 	const instances = new Map<string, XPathInstance>([
 		[
 			"search-input:results",
-			searchInputXPathInstance(answers, "search-input:results"),
+			searchInputXPathInstance(
+				answers,
+				"search-input:results",
+				environment.openingSearch ? new Set(answers.keys()) : undefined,
+			),
 		],
 		[
 			"commcaresession",
@@ -502,14 +503,21 @@ export async function manualSearchSubmission(
 		readonly evaluateOnDevice?: SearchInputConstraintDeviceOptions["evaluateOnDevice"];
 	},
 ) {
-	const { openingAnswers, evaluateOnDevice, ...settings } = options;
+	const { openingAnswers, evaluateOnDevice, ...runtime } = options;
+	const settings = { ...runtime, widgetAnswers: posted };
 	if (openingAnswers && rules.searchFieldChecks) {
 		const opening = { ...environment, openingSearch: true as const };
-		const errors = evaluateOnDevice
+		const initialized = withSeededHiddenValues(
+			config.searchInputs,
+			openingAnswers,
+			session,
+			opening,
+		);
+		const checked = evaluateOnDevice
 			? await searchInputConstraintErrorsOnDevice(
 					rules,
 					config.searchInputs,
-					openingAnswers,
+					initialized,
 					session,
 					opening,
 					{ ...settings, evaluateOnDevice },
@@ -517,11 +525,29 @@ export async function manualSearchSubmission(
 			: searchInputConstraintErrors(
 					rules,
 					config.searchInputs,
-					openingAnswers,
+					initialized,
 					session,
 					opening,
 					settings,
 				);
+		// Core's generated validation shares the prompt's check. It only
+		// runs on answered prompts and precedes any widget-only requirement.
+		const errors = new Map(checked);
+		const answers = withSearchInputExpressionValues(
+			config.searchInputs,
+			initialized,
+			"opening",
+		);
+		for (const [name, message] of searchInputRuntimeQuoteErrors(
+			config,
+			caseType,
+			initialized,
+			session,
+			opening,
+			settings,
+		)) {
+			if (answers.get(name)) errors.set(name, message);
+		}
 		if (errors.size > 0) return { errors, openingBlocked: true };
 	}
 	const errors = evaluateOnDevice

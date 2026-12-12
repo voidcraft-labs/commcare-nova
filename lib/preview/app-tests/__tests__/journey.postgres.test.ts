@@ -50,8 +50,10 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	count,
 	eq,
 	formField,
+	gt,
 	input,
 	literal,
 	prop,
@@ -1257,6 +1259,97 @@ it.each(["basic", "home", "new-case"] as const)(
 		}
 	},
 );
+
+it("keeps the last Search checks when clearing a field restores the opening draft", async () => {
+	const phone = testUuid("search-phone");
+	const total = count(term(input(phone)));
+	const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+	config.searchInputs = [
+		simpleSearchInputDef(phone, "phone", "Phone", "text", "phone", {
+			default: term(literal("")),
+		}),
+		simpleSearchInputDef(NAME_INPUT, "case_name", "Name", "text", "case_name", {
+			required: { when: gt(total, literal(0)), message: "Please add a name." },
+		}),
+		simpleSearchInputDef(
+			testUuid("search-code"),
+			"code",
+			"Code",
+			"text",
+			"code",
+			{
+				required: {
+					when: eq(total, literal(0)),
+					message: "Please add a code.",
+				},
+			},
+		),
+	];
+	const doc = buildDoc({
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+		caseTypes: [
+			{
+				name: "person",
+				properties: [
+					{ name: "phone", label: "Phone" },
+					{ name: "code", label: "Code" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: config,
+				caseSearchConfig: { formsReadSearch: true },
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ id: "note", kind: "text" })],
+					},
+				],
+			},
+		],
+	});
+	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+	await h.seedAppWithBlueprint(verdict.nextDoc, {
+		id: scope.appId,
+		owner: scope.actorUserId,
+		projectId: scope.projectId,
+	});
+	let current = await startAppTest(scope, {
+		requestId: "start",
+		expectedBlueprintSeq: 0,
+		input: { purpose: "Repeat a search after clearing a field" },
+	});
+	const step = async (action: AppTestAction) => {
+		current = await continueAppTest(scope, {
+			testId: current.testId,
+			requestId: `step-${current.step}`,
+			expectedStep: current.step,
+			action,
+		});
+		return current.observation;
+	};
+	await step({ kind: "menu", moduleUuid: doc.moduleOrder[0] });
+	const check = async (value?: string) => {
+		const observed = await step({
+			kind: "search",
+			answers: value === undefined ? [] : [{ name: "case_name", value }],
+		});
+		return z
+			.object({ errors: z.record(z.string(), z.string()) })
+			.parse(observed.search).errors;
+	};
+	expect(await check()).toEqual({ case_name: "Please add a name." });
+	expect(await check()).toEqual({ case_name: "Please add a name." });
+	expect(await check("Ada")).toEqual({ code: "Please add a code." });
+	expect(await check("")).toEqual({ code: "Please add a code." });
+	expect(await check()).toEqual({ code: "Please add a code." });
+});
 
 it.each([
 	["off", false, false],

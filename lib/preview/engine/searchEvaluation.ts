@@ -76,6 +76,9 @@ export interface SearchEvaluationInput {
 	submitted?: readonly { name: string; value: string }[];
 	/** The current screen's draft and validation survive separate tool calls. */
 	entry?: {
+		/** A field edit or a posted validation replaced the opening response,
+		 * even if the resulting widget values equal their starting values. */
+		responseReplaced?: true;
 		/** The worker cleared Search and remains on its manual screen until a successful submission. */
 		cleared?: true;
 		/** The search held is the menu's default search, which the list ran
@@ -256,6 +259,8 @@ async function searchSnapshot(
 	const errors = new Map<string, string>(
 		Object.entries(input.entry?.errors ?? {}),
 	);
+	let responseReplaced =
+		input.entry?.responseReplaced === true || input.entry?.cleared === true;
 	if (answers !== undefined) {
 		errors.clear();
 		if (!relevant || !config)
@@ -328,7 +333,7 @@ async function searchSnapshot(
 				{
 					language,
 					openingAnswers:
-						answers.length === 0 && !input.entry?.cleared
+						answers.length === 0 && !responseReplaced
 							? untouchedSearchAnswers(run)
 							: undefined,
 					evaluateOnDevice: async (xpath) => {
@@ -352,8 +357,10 @@ async function searchSnapshot(
 				},
 			);
 			for (const [key, value] of found.errors) errors.set(key, value);
-			if (!found.openingBlocked)
+			if (!found.openingBlocked) {
+				responseReplaced = true;
 				run = changeSearchRunDraft(run, run, values, errors.size === 0);
+			}
 		} finally {
 			runtime.dispose();
 		}
@@ -479,6 +486,7 @@ async function searchSnapshot(
 		hasSubmitted: run.hasSubmitted,
 		displayedAnswers: toCaller(visible),
 		draft: toCaller(run.draft),
+		responseReplaced,
 		submitted: run.hasSubmitted
 			? toCaller(withHiddenValues(run.submitted, run.submittedHidden))
 			: undefined,

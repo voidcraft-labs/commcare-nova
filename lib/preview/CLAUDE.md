@@ -2023,8 +2023,12 @@ present empty default at opening and Web Apps' explicit **Search for blank**
 each supply one empty node. Required marks use the manager's initialized
 answers until a field changes or Web Apps posts a request. On a manual
 Search, `searchInputValidation.ts::manualSearchSubmission` checks the
-opening errors first, as HQ's `query.js::inputsHaveErrors` does. A blocked
-press keeps those errors and required marks. If the opening check passes,
+opening errors first, including generated checks on the original answers.
+Web Apps then applies each required flag to its decoded widget
+(`query.js::getError` and `hasRequiredError`). A text default with several
+nonempty tokens gives an empty widget. Whitespace alone also fails a
+required field. A blocked press keeps the opening errors and required marks.
+If the opening check passes,
 Formplayer checks the posted widget values separately. Preview and App Test
 share both checks. A saved address default supplies a node only in the
 opening check. Web Apps skips the address picker when posting answers.

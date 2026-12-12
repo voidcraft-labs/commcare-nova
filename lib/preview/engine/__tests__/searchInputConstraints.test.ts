@@ -48,6 +48,11 @@ import {
 	manualSearchSubmission,
 	searchInputSubmissionErrorsOnDevice,
 } from "../searchInputValidation";
+import {
+	openSearchRunState,
+	untouchedSearchAnswers,
+	webSearchOpeningState,
+} from "../searchRunState";
 
 /** The worker's side of the device path: the printed text over the
  * instances it was sent with, through the real async Java Pattern evaluator. */
@@ -146,6 +151,47 @@ describe("a Search check that counts answers", () => {
 			}
 		}
 	});
+
+	it.each([
+		{ start: "Ada#,#Maya", shown: undefined, error: "Please add a name." },
+		{ start: "   ", shown: "   ", error: "Please add a name." },
+		{ start: `A'da#,#"Maya"`, shown: undefined, error: "quotation mark" },
+		{ start: " Ada ", shown: " Ada ", error: undefined },
+	])(
+		"checks the Web Apps widget and the original answer for '$start'",
+		async ({ start, shown, error }) => {
+			const prompts = [
+				{ ...source, default: term(literal("")) },
+				{
+					...name,
+					default: term(literal(start)),
+					required: { when: hasPhone, message: "Please add a name." },
+				},
+			];
+			const world = constraintEnvironment(prompts);
+			const config = world.doc.modules[world.moduleUuid].caseListConfig;
+			if (!config) throw new Error("Expected a Search screen");
+			const run = webSearchOpeningState(
+				prompts,
+				openSearchRunState("people", prompts, SESSION, world),
+			);
+			expect(run.draft.get("name")).toBe(shown);
+			for (const evaluateOnDevice of [undefined, evaluatePatternSource]) {
+				const result = await manualSearchSubmission(
+					WEB_APPS_RULES,
+					config,
+					"person",
+					run.widgetAnswers(run.draft),
+					SESSION,
+					world,
+					{ openingAnswers: untouchedSearchAnswers(run), evaluateOnDevice },
+				);
+				expect(result.openingBlocked).toBe(error !== undefined);
+				if (error) expect(result.errors.get("name")).toContain(error);
+				else expect(result.errors.size).toBe(0);
+			}
+		},
+	);
 
 	it("checks the posted answers after the opening check passes", async () => {
 		const config =

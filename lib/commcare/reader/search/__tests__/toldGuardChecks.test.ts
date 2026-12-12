@@ -308,6 +308,51 @@ describe("a check naming a guard sentence on a field Nova guards", () => {
 	const guarded = `${pattern(name)} and ${quoteGuard(name)}`;
 	const ownTest = `${pattern(name)} and ${longEnough(name)}`;
 
+	it.each([
+		{ text: joined, message: OWN.en, keep: false },
+		{ text: OWN, message: OWN.en, keep: true },
+		{ text: WHOLE_NUMBER, message: WHOLE_NUMBER.en, keep: true },
+	])(
+		"keeps the sibling count and the guard together under $text.en",
+		async ({ text, message, keep }) => {
+			const test = `count(${field("phone")}) and ${quoteGuard(name)}`;
+			const { doc, facts } = await readsBack(
+				checked(body(false), at, test, text),
+				name,
+			);
+			const input = inputNamed(doc, name);
+			const phone = inputNamed(doc, "phone");
+			const via = {
+				kind: "term",
+				term: { kind: "input", searchInputUuid: phone?.uuid },
+			};
+			expect(input).toMatchObject({
+				validation: {
+					rule: {
+						kind: "and",
+						clauses: [{ kind: "count", via }, { kind: "not" }],
+					},
+					message,
+				},
+			});
+			if (keep) expect(input).toHaveProperty("validation.keepMessage", true);
+			else expect(input).not.toHaveProperty("validation.keepMessage");
+			expect(promptsOf(published(doc))[at]?.validations).toEqual([
+				{ test, text },
+			]);
+			expect(facts.rewrites.some((row) => row.pointer === checkAt(at))).toBe(
+				false,
+			);
+		},
+	);
+
+	it("reports one refusal if both readings fail", async () => {
+		const test = `join(' ', 'a', 'b') = 'a b' and ${quoteGuard(name)}`;
+		expect(await findingsOf(checked(body(false), at, test, joined))).toEqual([
+			[OUTSIDE, name, "call:join"],
+		]);
+	});
+
 	it("keeps a lookalike check over another field and its own wording", async () => {
 		const test = quoteGuard("phone");
 		const { doc } = await readsBack(checked(body(false), at, test, OWN), name);
