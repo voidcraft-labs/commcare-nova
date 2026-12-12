@@ -30,7 +30,15 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { ancestorWalk } from "@/lib/domain/advancedModule";
-import { formField, literal, term } from "@/lib/domain/expression/builders";
+import { possibleCaseOperationResultTypes } from "@/lib/domain/caseTypeFormula";
+import {
+	eq,
+	formField,
+	ifExpr,
+	literal,
+	neq,
+	term,
+} from "@/lib/domain/expression/builders";
 import { slotContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression } from "@/lib/domain/expression/types";
@@ -415,6 +423,74 @@ describe("a read no one name walks for every member", () => {
 			identifier: "parent",
 		});
 	});
+
+	it.each([
+		"guard",
+		"last guard",
+		"retype",
+		"conditional retype",
+		"create",
+	] as const)(
+		"follows a named outcome beside an answer in a %s calculation",
+		(calculation) => {
+			const changed = members(
+				[[{ identifier: "home" }]],
+				calculation === "create" ? {} : { update: 0, retypeApplicant: true },
+			);
+			const change = changed.forms[HOUSEHOLD_VISIT].caseOperations?.[1];
+			if (change?.action !== "update" && change?.action !== "create")
+				throw new Error("Missing the change that assigns home.");
+			const answer = term(formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]));
+			const formula = ifExpr(
+				eq(answer, literal("promote")),
+				term(literal("member")),
+				answer,
+			);
+			change.placement = {
+				kind: "save-to-case",
+				path: ["nova_operations", change.id],
+				...(calculation === "last guard" && {
+					fixedGuardTypes: { retype: "visit" },
+				}),
+				...(calculation === "conditional retype" && {
+					skippedRetypeGuardType: "visit",
+				}),
+			};
+			if (change.action === "create") {
+				change.caseType = "";
+				change.typeExpression = formula;
+			} else if (calculation === "guard" || calculation === "last guard") {
+				change.rename = answer;
+				change.guardTypeExpressions = [{ guard: "text", value: formula }];
+			} else {
+				delete change.retype;
+				change.retypeExpression = formula;
+				if (calculation === "conditional retype")
+					change.retypeCondition = neq(answer, literal("skip"));
+			}
+			// Type checks still cannot infer a closed set from an answer.
+			expect(
+				possibleCaseOperationResultTypes(change, change.caseType),
+			).toBeUndefined();
+			expect(ancestorWalk(changed, "member", "household")).toMatchObject({
+				kind: "one",
+				identifier: "home",
+			});
+			if (change.action === "update")
+				expect(ancestorWalk(changed, "applicant", "household")).toMatchObject({
+					kind: "one",
+					identifier: "home",
+				});
+			// A saved skipped branch can leave a visit. A guard overwritten
+			// by the last calculation cannot supply that link on its own.
+			if (calculation === "last guard" || calculation === "conditional retype")
+				expect(ancestorWalk(changed, "visit", "household")).toMatchObject({
+					kind: "one",
+					identifier: calculation === "conditional retype" ? "home" : "parent",
+				});
+			expect(memberForm(changed).relevant).toBe(printed("home"));
+		},
+	);
 
 	it("is refused at the read, in the checker's words and the builder's", () => {
 		const ctx = slotContext(
