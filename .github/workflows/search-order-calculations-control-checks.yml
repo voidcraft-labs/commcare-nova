@@ -8,6 +8,10 @@ jobs:
   targeted:
     runs-on: ubuntu-latest
     timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [current, before]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -24,18 +28,29 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Compare ordinary, cached and deferred keys
-        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{caseListSortPick,searchResultsSnapshot,caseListOrder}.postgres.test.ts lib/preview/__tests__/caseListSortMenu.test.ts lib/preview/engine/__tests__/caseListFilterFields.test.ts lib/commcare/__tests__/tileEmissionParity.test.ts components/preview/shared/__tests__/listFilter.test.ts
-      - if: ${{ !cancelled() }}
+      - if: matrix.version == 'current'
         run: npm run typecheck
-      - name: Compare with the earlier treatment of optimized keys
+      - uses: actions/cache/restore@v6
         if: ${{ !cancelled() }}
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        if: ${{ !cancelled() }}
+      - name: Show the earlier behavior of Filter this page
+        if: matrix.version == 'before'
         run: |
-          base=cc0d3c06f5a549e5a2415941b724ba250ee250f9
-          git fetch --no-tags --depth=1 origin "$base"
-          git restore -s "$base" --worktree -- lib components/preview ':!**/__tests__/**'
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts -t 'normalizes Search sort values' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |Émile|Zora' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,45p'
-          grep -Eq " FAIL .*caseListSortPick.postgres.test.ts" "$RUNNER_TEMP/controls"
+          before=109e85ec2c78dd6c301eee10ace6cbe5c37081db
+          git fetch --no-tags --depth=1 origin "$before"
+          git restore -s "$before" -- components/preview/screens/CaseListScreen.tsx lib/preview/hooks/useCaseDataBinding.ts
+          if npm run test:smoke -- --project=authed preview-sort-by.spec.ts -g 'Web Apps filters the current page' --workers=1 --retries=0 > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
+          grep -E 'Error:|Expected|Received|Web Apps filters|failed|\.spec.ts:' "$RUNNER_TEMP/before" |tail -18|cut -c1-210
+          grep -q '1 failed' "$RUNNER_TEMP/before"
+      - name: Check the calculated Search order in Preview
+        if: ${{ !cancelled() && matrix.version == 'current' }}
+        run: |
+          npm run test:smoke -- --project=authed preview-sort-by.spec.ts -g 'Web Apps filters the current page|Android keeps each' --workers=1 --fail-on-flaky-tests
+      - name: Capture the visible controls on failure
+        if: failure()
+        run: find e2e -name error-context.md -exec head -200 {} \;

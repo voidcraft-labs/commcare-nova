@@ -49,7 +49,7 @@ def search_order_project(config):
     )
 
 
-def search_order_cases(document, *, hidden_names=False):
+def search_order_cases(document, *, hidden_names=False, tie_names=False):
     """One matching case below the cap and a nonmatch with the highest code.
 
     The visible clinic names differ in order from the IDs, HQ's request
@@ -59,7 +59,9 @@ def search_order_cases(document, *, hidden_names=False):
     template = next(case for case in database.cases if case.case_type == "client")
     cases = []
     for index in range(LIMIT + 2):
-        name = f"Clinic Visit {(index + 4) % (LIMIT + 2):02}"
+        # Tying two returned names changes neither their codes nor HQ's cutoff.
+        number = 1 if tie_names and index == 2 else index
+        name = f"Clinic Visit {(number + 4) % (LIMIT + 2):02}"
         cases.append(replace(
             template, case_id=f"result-{index:02}", name=FILTER_NAMES[index] if hidden_names else name,
             indices=(), external_id=None,
@@ -87,30 +89,30 @@ def returned_cases(searches):
     ]
 
 
-def check_searches(searches):
+def check_searches(searches, *, limit=LIMIT):
     assert searches
     for search in searches:
         params = dict(search["params"])
         assert params["village"] == ("north",) and params["commcare_sort"] == (REQUEST_ORDER,), params
-        assert search["returned"] == MATCHES[::-1], search
+        assert search["returned"] == MATCHES[::-1][:limit], search
 
 
-def _save_list(author, app_id, calculation, label, loading=None):
+def _save_list(author, app_id, calculation, label, loading=None, *, name_first=False):
     columns = [case_lists._column("client_name" if loading else "name", "Name")]
     if loading:
         columns.append(case_lists._column(
             "client_code", "Code", useXpathExpression=True, optimization=None if loading == "ordinary" else loading,
         ))
-    case_lists.save_list(
-        author, app_id, 0, columns=columns, filter="",
-        sort_elements=[{
-            **case_lists._sort("", "plain", "ascending", "first", label),
-            "sort_calculation": calculation,
-        }],
-    )
+    sorts = [case_lists._sort("client_name", "plain", "ascending", "first")] if name_first else []
+    sorts.append({
+        **case_lists._sort("", "plain", "ascending", "first", label),
+        "sort_calculation": calculation,
+    })
+    case_lists.save_list(author, app_id, 0, columns=columns, filter="", sort_elements=sorts)
 
 
-def _save_pages(project, driver, inline, calculation, label, blanks, *, loading=None, default_search=False):
+def _save_pages(project, driver, inline, calculation, label, blanks, *, loading=None, default_search=False,
+                name_first=False):
     """Both editor sections must save, with the independent row still named."""
     menu_id = project.module_id(0)
     for section in (pages.CASE_SEARCH, pages.CASE_LIST):
@@ -118,7 +120,8 @@ def _save_pages(project, driver, inline, calculation, label, blanks, *, loading=
         assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
     menu = operations.held_app(project.unit, project.app_id).get_module(0)
     assert not menu.case_details.short.filter, menu.case_details.short.filter
-    [rule] = menu.case_details.short.sort_elements
+    *prior, rule = menu.case_details.short.sort_elements
+    assert [(row.field, row.direction) for row in prior] == ([("client_name", "ascending")] if name_first else [])
     assert rule.field == "" and rule.sort_calculation == calculation, rule.to_json()
     assert (rule.type, rule.direction, rule.blanks, rule.display["en"]) == ("plain", "ascending", blanks, label)
     assert menu.search_config.auto_launch and menu.search_config.inline_search is inline
@@ -136,7 +139,7 @@ def _save_pages(project, driver, inline, calculation, label, blanks, *, loading=
     return menu.unique_id, [(form.unique_id, form.xmlns) for form in menu.forms]
 
 
-def save_search_order(project, driver, inline, calculation, *, web, loading=None):
+def save_search_order(project, driver, inline, calculation, *, web, loading=None, name_first=False):
     author = Authoring(project.unit, {}, project.document.id, driver, operation=project.unit.operation)
     with author.step("search-order:web" if web else "search-order:android"):
         app = operations.held_app(project.unit, project.app_id)
@@ -159,12 +162,12 @@ def save_search_order(project, driver, inline, calculation, *, web, loading=None
         author, project.app_id, 0, fields=[] if default_search else [search.field("village", "Village")],
         filters=filters, auto_launch=True, inline_search=inline, default_search=default_search,
     )
-    _save_list(author, project.app_id, calculation, SOURCE_LABEL, loading)
+    _save_list(author, project.app_id, calculation, SOURCE_LABEL, loading, name_first=name_first)
     return _save_pages(project, driver, inline, calculation, SOURCE_LABEL, "first",
-                       loading=loading, default_search=default_search)
+                       loading=loading, default_search=default_search, name_first=name_first)
 
 
-def _read(source, stage, evidence, **options):
+def _read(source, stage, evidence, *, name_first, **options):
     [answer] = retain.run_bundle([{
         "id": f"search-order-{stage}", "mode": "first-read", "input": source,
         "holds": [{"key": "app", "pointer": "", "value": None}], **options,
@@ -176,7 +179,7 @@ def _read(source, stage, evidence, **options):
     assert answer["kind"] == "read", answer.get("findings", answer)
     records = records_of(answer["claims"])
     for owner, schema, keys, entry in (
-        ("case_details/short/sort_elements/0", "SortElement", ("field", "sort_calculation"),
+        (f"case_details/short/sort_elements/{int(name_first)}", "SortElement", ("field", "sort_calculation"),
          "menus-and-case-lists/sort-calculation-authored-calculation-row-field"),
         ("search_config/default_properties/0", "DefaultCaseSearchProperty", ("property", "defaultValue"),
          "case-search/default-filter-orders-the-records-the-search-sends"),
@@ -197,8 +200,8 @@ def _rule(doc, menu):
     return rule
 
 
-def _check_source(rule, calculation, fn):
-    assert rule["direction"] == "asc" and rule["priority"] == 0 and rule["label"] == SOURCE_LABEL, rule
+def _check_source(rule, calculation, fn, *, name_first):
+    assert rule["direction"] == "asc" and rule["priority"] == int(name_first) and rule["label"] == SOURCE_LABEL, rule
     assert "blanks" not in rule, rule
     # random() produces a number. Only its explicit text comparison differs
     # from the default comparison of the value the expression gives.
@@ -220,7 +223,8 @@ def _check_source(rule, calculation, fn):
     assert expression["term"]["kind"] == "prop" and expression["term"]["property"] == prop, expression
 
 
-def publish_search_order(project, driver, inline, calculation, fn, identities, evidence, *, web, loading=None, visit=None):
+def publish_search_order(project, driver, inline, calculation, fn, identities, evidence, *, web, loading=None,
+                         visit=None, name_first=False):
     """Edit the independent rule in Nova, update the original app and reopen it in HQ."""
     from proof.hq.conftest import nova_shaped_upload
 
@@ -229,10 +233,10 @@ def publish_search_order(project, driver, inline, calculation, fn, identities, e
         source["declaration"] = {"runsOnlyOn": "web-apps" if web else "android", "splitDatetime": False}
         target = {"appId": app_id, "domain": unit.domain}
         first_publish = {"emitApplication": target} if visit is not None else {}
-        original, first = _read(source, "source", evidence, **first_publish)
+        original, first = _read(source, "source", evidence, name_first=name_first, **first_publish)
         menu = original["moduleOrder"][0]
         rule = _rule(original, menu)
-        _check_source(rule, calculation, fn)
+        _check_source(rule, calculation, fn, name_first=name_first)
 
         def fresh_input():
             answers = retain.app_reads(author, app_id, credential)
@@ -257,8 +261,8 @@ def publish_search_order(project, driver, inline, calculation, fn, identities, e
             with author.step("search-order:publish" if initial else "search-order:republish"):
                 result = operations.apply_upload(unit, nova_shaped_upload(payload, payload["name"], app_id))
             assert result.status == 200 and result.response["success"] and result.response["app_id"] == app_id, result
-            assert _save_pages(project, driver, inline, calculation, label, blanks,
-                               loading=loading, default_search=web and loading is not None) == identities
+            assert _save_pages(project, driver, inline, calculation, label, blanks, loading=loading,
+                               default_search=web and loading is not None, name_first=name_first) == identities
 
         # Read the untouched first publish back from HQ before applying Nova's edit.
         edit_input = source
@@ -268,13 +272,13 @@ def publish_search_order(project, driver, inline, calculation, fn, identities, e
             edit_input = fresh_input()
 
         patch = {"label": EDITED_LABEL, "blanks": "last"}
-        before_edit, edited = _read(edit_input, "edit", evidence, emitApplication={
+        before_edit, edited = _read(edit_input, "edit", evidence, name_first=name_first, emitApplication={
             **target,
             "mutations": [{"kind": "updateCalculatedSort", "moduleUuid": menu, "uuid": rule["uuid"], "patch": patch}],
         })
         assert _rule(before_edit, menu) == rule
         upload(edited, EDITED_LABEL, "last", initial=visit is None)
-        published, _ = _read(fresh_input(), "published", evidence)
+        published, _ = _read(fresh_input(), "published", evidence, name_first=name_first)
         assert _rule(published, menu) == {**rule, **patch}
         if loading:
             for doc in (original, before_edit, published):
@@ -289,8 +293,9 @@ def publish_search_order(project, driver, inline, calculation, fn, identities, e
 
         # Review a subsequent HQ edit against the actual publish.
         with unit.fork():
-            _save_list(author, app_id, calculation, "Next visit", loading)
-            _, changed = _read(fresh_input(), "later", evidence, expected=published, reviewChanges=True)
+            _save_list(author, app_id, calculation, "Next visit", loading, name_first=name_first)
+            _, changed = _read(fresh_input(), "later", evidence, name_first=name_first, expected=published,
+                               reviewChanges=True)
             review = changed["review"]
             assert review["kind"] == "changes", review
             assert _rule(review["target"], menu) == {**rule, "label": "Next visit"}
@@ -302,15 +307,22 @@ def visit_quick_filter(document, driver, runner, evidence, loading, visit, *, we
     """Only the Code column's loading choice changes. Name and Code have no sort.
     The sole sort contains the case name, which neither visible column displays.
     """
+    visit_loaded_order(document, driver, runner, evidence, loading, visit, web=web,
+                       database=search_order_cases(document, hidden_names=True), calculation=FILTER_ORDER)
+
+
+def visit_loaded_order(document, driver, runner, evidence, loading, visit, *, web, database, calculation,
+                       name_first=False, source_only=False):
+    """Check the exact short detail that the worker opens, including its hidden sort."""
     from proof.webapps import hq as webapps_hq
 
     def configure(config):
         settings = search_order_project(config)
         return replace(settings, flags=settings.flags | {"CASE_LIST_OPTIMIZATIONS"})
 
-    database = search_order_cases(document, hidden_names=True)
     with webapps_hq.authored_project(document, "A", configure=configure) as project:
-        identities = save_search_order(project, driver, False, FILTER_ORDER, web=web, loading=loading)
+        identities = save_search_order(project, driver, False, calculation, web=web, loading=loading,
+                                       name_first=name_first)
 
         def visit_stage(stage, label):
             with project.released(runner, database=database, label=stage) as release:
@@ -328,12 +340,20 @@ def visit_quick_filter(document, driver, runner, evidence, loading, visit, *, we
                     assert [node.get(flag) == "true" for node in (detail, name, code, order)] == [
                         loading == choice, False, loading == choice, False,
                     ]
-                assert name.find("sort") is None and code.find("sort") is None
+                if name_first:
+                    assert name.xpath("sort[@order='1' and @type='string' and @direction='ascending']"
+                                      "/text/xpath/@function") == ["client_name"]
+                else:
+                    assert name.find("sort") is None
+                assert code.find("sort") is None
                 assert order.xpath("template/@width") == ["0"] and not order.xpath("template/text/*")
-                assert order.xpath("sort[@order='1' and @type='string' and @direction='ascending']")
-                assert order.xpath("sort/text/xpath/@function") == [FILTER_ORDER]
+                position = "2" if name_first else "1"
+                assert order.xpath("sort[@order=$position and @type='string' and @direction='ascending']",
+                                   position=position)
+                assert order.xpath("sort/text/xpath/@function") == [calculation]
                 visit(release, database, stage, label)
 
         visit_stage("source", SOURCE_LABEL)
-        publish_search_order(project, driver, False, FILTER_ORDER, "sleep", identities, evidence,
-                             web=web, loading=loading, visit=visit_stage)
+        if not source_only:
+            publish_search_order(project, driver, False, calculation, "sleep", identities, evidence,
+                                 web=web, loading=loading, visit=visit_stage, name_first=name_first)

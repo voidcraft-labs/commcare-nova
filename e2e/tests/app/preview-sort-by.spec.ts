@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Request } from "@playwright/test";
 import { buildUrl } from "@/lib/routing/location";
 import { expect, seedFor, test } from "../../lib/appFixtures";
 import { openBuilder } from "../../lib/pageLoads";
@@ -105,6 +105,88 @@ test("the case list's Sort by orders the list as Web Apps and Android do", {
 		await pick(page, main, new RegExp(`^${SORT_BY_SEED.sortName}`));
 		await expectOrder(main, ["Ben Osei", "Cy Mensah", "Ada Okafor"]);
 	});
+});
+
+test("Web Apps filters the current page of a calculated order and redraws when all results fit", {
+	tag: "@seed:search-order",
+}, async ({ scenario, page }) => {
+	const { searchOrder } = seedFor(scenario, "search-order");
+	const { moduleName, patients, caseType } = SEARCH_ORDER_SEED;
+	const alphabetical = patients.map(({ name }) => name).sort();
+	const main = page.locator("main");
+	const names = main
+		.getByRole("list", { name: "Cases", exact: true })
+		.getByText(/^(West|East) \d{2}$/);
+	const pages = main.getByRole("navigation", { name: "Results pages" });
+	const submit = main.getByRole("button", {
+		name: "Search All Cases",
+		exact: true,
+	});
+	await openBuilder(page, searchOrder.route);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await main
+		.getByRole("button", { name: new RegExp(`^${moduleName}\\b`) })
+		.click();
+	await submit.click();
+	await expect(names).toHaveCount(50, { timeout: 20_000 });
+	const first = await names.allTextContents();
+	const east = first.filter((name) => name.startsWith("East"));
+	expect(east).toHaveLength(18);
+
+	// A new draw could happen to return the same cases. Count actual Results
+	// reads through the next page turn as well as checking the visible rows.
+	const offsets: number[] = [];
+	const recordRead = (request: Request) => {
+		const body = request.postData();
+		if (!request.headers()["next-action"] || !body?.startsWith("[")) return;
+		const [query] = JSON.parse(body) as {
+			caseType?: string;
+			search?: boolean;
+			page?: { offset: number };
+		}[];
+		if (query?.caseType === caseType && query.search && query.page)
+			offsets.push(query.page.offset);
+	};
+	page.on("request", recordRead);
+	try {
+		const filter = main.getByRole("textbox", { name: "Filter this page" });
+		await filter.fill("East");
+		await expect(names).toHaveText(east);
+		await filter.fill(east[0]);
+		await expect(names).toHaveText([east[0]]);
+		await filter.clear();
+		await expect(names).toHaveText(first);
+		await pages.getByRole("button", { name: "Next" }).click();
+		await expect(names).toHaveCount(patients.length - first.length);
+		expect(offsets).toEqual([50]);
+
+		// In Visit order the last page is entirely East. In Name order it
+		// is entirely West. Losing the pick would drop every matching case.
+		await pick(page, main, /^Name\b/);
+		const last = alphabetical.slice(first.length);
+		await expect(names).toHaveText(last);
+		await filter.fill("West");
+		await expect(names).toHaveText(last);
+		await filter.clear();
+		await pages.getByRole("button", { name: "Previous" }).click();
+		await expect(names).toHaveText(alphabetical.slice(0, first.length));
+		expect(offsets).toEqual([50, 50, 0]);
+
+		await main.getByRole("button", { name: "Search again" }).click();
+		await main.getByRole("textbox", { name: "Patient name" }).fill(east[0]);
+		await submit.click();
+		await expect(names).toHaveText([east[0]]);
+		offsets.length = 0;
+		const all = main.getByRole("textbox", { name: "Filter results" });
+		await all.fill("East");
+		await expect.poll(() => offsets).toEqual([0]);
+		await expect(names).toHaveText([east[0]]);
+		await all.clear();
+		await expect.poll(() => offsets).toEqual([0, 0]);
+		await expect(names).toHaveText([east[0]]);
+	} finally {
+		page.off("request", recordRead);
+	}
 });
 
 test("Android keeps each patient's calculated order while the worker explores a Search", {

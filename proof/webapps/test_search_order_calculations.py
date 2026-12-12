@@ -10,7 +10,7 @@ import pytest
 
 from proof.matrix.search_order_calculations import (
     FILTER_TERMS, LIMIT, LOADING, MATCHES, NEGATIVE_WAIT, ORDERS, case_name_order, check_searches, publish_search_order,
-    returned_cases, save_search_order, search_order_cases, search_order_project, visit_quick_filter,
+    returned_cases, save_search_order, search_order_cases, search_order_project, visit_loaded_order, visit_quick_filter,
 )
 from proof.webapps import hq as webapps_hq
 from proof.webapps import steps
@@ -92,6 +92,72 @@ def test_web_apps_quick_filter_reads_the_hidden_order_only_when_code_is_deferred
                        loading, visit, web=True)
 
 
+@pytest.mark.parametrize(("loading", "names", "expected"), [
+    # Name wraps from Clinic Visit 11 to Clinic Visit 00 at result-08.
+    pytest.param("lazy_load", "distinct", MATCHES[7:] + MATCHES[:7], id="deferred-distinct"),
+    pytest.param("lazy_load", "single", ["result-10"], id="deferred-single"),
+    pytest.param("lazy_load", "tied", None, id="deferred-tied"),
+    pytest.param("ordinary", "distinct", None, id="ordinary-distinct"),
+])
+def test_web_apps_reads_only_the_deferred_sort_keys_needed_to_open_search_results(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence, monkeypatch, loading, names, expected,
+):
+    """EntitySorter stops at the first difference. A lone hit needs no comparison at all.
+    The ordinary factory evaluates the same hidden sort while creating each entity.
+    """
+    from corehq.apps.case_search import utils as case_search
+
+    limit = 1 if names == "single" else LIMIT
+    monkeypatch.setattr(case_search, "CASE_SEARCH_MAX_RESULTS", limit)
+    document = webapps_documents["hq-search"]
+
+    def visit(release, database, stage, label):
+        release.hq.capture_search_fixtures = True
+        journey = [*steps.open_app("Client search"), *steps.choose("Clients"), *steps.choose("Followup Form")]
+        if expected is not None:
+            journey.extend(steps.arrive(any_screen=True))
+        run = Session(release, editor_driver).run([*journey, steps.SCREEN])
+        searches = returned_cases(release.hq.searches)
+        replies = [exchange.json() for exchange in run.answered("navigate_menu")]
+        evidence(f"order-comparison-{stage}", {
+            "loading": loading, "names": names, "label": label, "searches": searches, "replies": replies,
+            "screens": run.screens, "errors": run.page_errors, "dialogs": run.dialogs,
+        })
+        assert not run.page_errors and not run.dialogs, run.screens
+        assert not any(step.get("missed") for step in run.outcomes), run.outcomes
+        check_searches(searches, limit=limit)
+        [screen] = run.screens
+        lists = [reply for reply in replies if reply.get("type") == "entities"]
+        errors = [reply for reply in replies if reply.get("status") == "error"]
+        if expected is None:
+            _check_negative_wait(lists, errors, screen)
+            return
+        assert not errors, errors
+        [answer] = lists
+        assert [row["id"] for row in answer["entities"]] == expected, answer
+        rows = screen["list"]["rows"]
+        assert [row["id"] for row in rows] == [f"row-{key}" for key in expected], screen
+        visible = {case.case_id: dict(case.properties) for case in database.cases}
+        assert [[cell["text"] for cell in row["cells"]] for row in rows] == [
+            [visible[key]["client_name"], visible[key]["client_code"]] for key in expected
+        ], screen
+
+    visit_loaded_order(
+        document, editor_driver, formplayer_runner, evidence, loading, visit, web=True,
+        database=search_order_cases(document, tie_names=names == "tied"), calculation=NEGATIVE_WAIT,
+        name_first=names != "single", source_only=expected is None or names == "single",
+    )
+
+
+def _check_negative_wait(lists, errors, screen):
+    # Only Default order contains sleep(). HQ has returned matches before
+    # Thread.sleep rejects the negative wait and Web Apps shows that error.
+    assert not lists, lists
+    [failure] = errors
+    assert "timeout value is negative" in failure["exception"], failure
+    assert failure["exception"] in screen["alerts"], screen
+
+
 def _pages(release, editor_driver, evidence, calculation, fn, stage):
     release.hq.capture_search_fixtures = True
     turns = [0, 1, 0, 1, 0] if fn in ("random", "uuid") else [0, 1]
@@ -123,13 +189,8 @@ def _pages(release, editor_driver, evidence, calculation, fn, stage):
     query, *screens = run.screens
     assert "query-submit-button" in query["query"]["buttons"], query
     if calculation == NEGATIVE_WAIT:
-        # The only sleep() is in Default order. Formplayer has already
-        # received matches when Thread.sleep rejects the negative wait.
-        assert not navigations, navigations
-        [failure] = errors
-        assert "timeout value is negative" in failure["exception"], failure
         [screen] = screens
-        assert failure["exception"] in screen["alerts"], screen
+        _check_negative_wait(navigations, errors, screen)
         return
     assert not errors, errors
     windows = []

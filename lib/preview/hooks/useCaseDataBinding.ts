@@ -273,8 +273,6 @@ export function useCases(args: {
 	 *  with the settled rows kept on screen, as any other query edit does. */
 	sortChoice?: CaseListSortChoice;
 	orderDrawLoad?: string;
-	/** A Web Apps filter edit requests another list, even on the same page. */
-	orderDrawFilter?: string;
 }): {
 	state: LoadingState<LoadCasesResult>;
 	/** Server-derived cause of the effective query's narrowing. Blank prompt
@@ -321,7 +319,6 @@ export function useCases(args: {
 		chosenCaseIds,
 		sortChoice,
 		orderDrawLoad,
-		orderDrawFilter,
 	} = args;
 	const journal = useDeviceJournal();
 	const caseIdsKey = caseIds === undefined ? "all" : caseIds.join("\u0001");
@@ -385,7 +382,6 @@ export function useCases(args: {
 			androidPriorLookupReceipts,
 			sortChoice,
 			orderDrawLoad,
-			orderDrawFilter,
 		],
 		[
 			requestIdentity,
@@ -405,7 +401,6 @@ export function useCases(args: {
 			androidPriorLookupReceipts,
 			sortChoice,
 			orderDrawLoad,
-			orderDrawFilter,
 		],
 	);
 	interface KeyedCasesState {
