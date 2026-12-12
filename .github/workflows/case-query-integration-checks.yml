@@ -23,22 +23,19 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Trace the synthetic advanced parent chain through the reader
+      - name: Check case types, advanced selections and session bindings
+        run: npm test -- --maxWorkers=3 lib/commcare/reader/caseManagement lib/commcare/reader/expressions lib/commcare/xpath/__tests__/linkedCaseIdentity.test.ts lib/commcare/xpath/__tests__/formSyntax.test.ts lib/commcare/xform/__tests__/formCaseRead.test.ts lib/commcare/reader/menus/__tests__/unreadSettings.test.ts lib/commcare/reader/xform/__tests__/kinds.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Exercise the same advanced form on the earlier reader
+        if: ${{ !cancelled() }}
         run: |
-          f=lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts
-          idx=lib/commcare/reader/expressions/index.ts
-          sed -i '/expect(menuCodes(reading)).toEqual(\[\]);/i\        console.log("CHAIN",JSON.stringify(reading.findings),JSON.stringify(reading.app.modules.map(m=>m.forms.map(f=>f.actions))));' "$f"
-          sed -i '/for (const \[index, cause\] of refused)$/i\    if(refused.size)console.log("REFUSAL",JSON.stringify(Array.from(refused, ([i,c])=>[i,c,pending[i]?.ref])));' "$idx"
-          function observe_chain() {
-            npm test -- --maxWorkers=1 "$f" -t "reads the chain of an advanced menu" --reporter verbose > "$RUNNER_TEMP/$1" 2>&1 || { grep -E 'CHAIN|REFUSAL|Error:|FAIL ' "$RUNNER_TEMP/$1" | cut -c1-2700; return 1; }
-            grep -E 'CHAIN|REFUSAL|Tests  ' "$RUNNER_TEMP/$1" | cut -c1-1100
-          }
-          if observe_chain candidate; then exit 1; fi
-          prior=bb48ee98d5a0372c9571fe273f2f20aef778d112
+          prior=3b605ada543914d0c26e07076037d1e57414a5fa
           git fetch --no-tags --depth=1 origin "$prior"
-          git restore -s "$prior" -- lib/commcare/reader/expressions/folds.ts
-          observe_chain earlierFold || echo "The earlier fold also refuses the chain"
-          git restore -s HEAD -- lib/commcare/reader/expressions/folds.ts
-          git restore -s "$prior" -- lib/domain/expression/typeChecker.ts lib/commcare/xpath/formPathBinding.ts lib/commcare/xpath/expressionAst.ts lib/commcare/xpath/formSyntax.ts
-          observe_chain earlierBinding || echo "The earlier binding also refuses the chain"
-
+          git restore -s "$prior" -- lib/domain/expression/context.ts lib/domain/expression/typeChecker.ts lib/commcare/reader/expressions/folds.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts -t "a chain through a basic menu" > "$RUNNER_TEMP/chain" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |Error:' "$RUNNER_TEMP/chain" | cut -c1-260 | sed -n '1,35p'
+          grep -Eq " FAIL .*reads the chain of an advanced menu" "$RUNNER_TEMP/chain"
+          test "$(grep -Ec ' FAIL .*a chain through a basic menu' "$RUNNER_TEMP/chain")" -ge 2
