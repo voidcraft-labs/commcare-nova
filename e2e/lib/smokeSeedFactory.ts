@@ -170,6 +170,7 @@ import {
 	buildAndroidDeepLinkVisitBlueprint,
 	buildFormRefusedBlueprint,
 	buildHereColumnBlueprint,
+	buildMixedColumnBlueprint,
 	buildPreviewAndroidMediaBlueprint,
 	buildRegisterFromListBlueprint,
 	buildSearchChoiceBlueprint,
@@ -181,6 +182,7 @@ import {
 	formRefusedRoute,
 	HERE_COLUMN_SEED,
 	hereColumnRoute,
+	MIXED_COLUMN_SEED,
 	PREVIEW_ANDROID_MEDIA_SEED,
 	previewAndroidMediaRoute,
 	REGISTER_FROM_LIST_SEED,
@@ -2103,6 +2105,24 @@ export async function createSmokeBuilders(
 				},
 			});
 			return { hereColumn: { appId, route: hereColumnRoute(appId) } };
+		},
+		"mixed-column": async () => {
+			const seed = MIXED_COLUMN_SEED;
+			const appId = await seedRuntimeApp(
+				seed.appName,
+				buildMixedColumnBlueprint,
+			);
+			for (const patient of seed.patients)
+				await caseStore.insert({
+					appId,
+					row: {
+						case_type: seed.caseType,
+						case_name: patient.name,
+						status: "open",
+						properties: { booking: patient.booking },
+					},
+				});
+			return { appId };
 		},
 		"sort-by": async () => {
 			const seed = SORT_BY_SEED;

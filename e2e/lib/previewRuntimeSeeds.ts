@@ -1,6 +1,5 @@
 /**
- * Seven running-app fixtures that only a real browser over real case rows
- * can exercise, one per smoke:
+ * Running-app fixtures for browser journeys over real case rows:
  *
  * - **form-refused**: a follow-up form whose date question preloads a case
  *   property. One record holds text that no date cast accepts, the shape an
@@ -9,6 +8,9 @@
  *   so neither the list nor its sort reads the refused value.
  * - **here-column**: a case list whose calculated column is a raw `here()`,
  *   which fills from the browser's position and re-reads on Android's rule.
+ * - **mixed-column**: Android shows an appointment date on the device list.
+ *   After Search the same column can return a day, text, a blank or the
+ *   result of a comparison.
  * - **search-claim**: a menu whose forms read the search and whose one
  *   matching record is owned by a persona other than the one searching, so
  *   opening its form depends on the search's claim bringing the case onto
@@ -55,18 +57,24 @@ import {
 	type BlueprintDoc,
 	calculatedColumn,
 	fuzzyMode,
+	NEW_APP_SETTINGS,
 	plainColumn,
 	simpleSearchInputDef,
+	startsWithMode,
 } from "@/lib/domain";
 import {
 	count,
+	dateCoerce,
 	eq,
 	gt,
 	input,
 	literal,
 	matchAll,
+	neq,
 	prop,
 	sessionUser,
+	switchCase,
+	switchExpr,
 	term,
 	whenInput,
 	within,
@@ -197,6 +205,83 @@ export function hereColumnRoute(appId: string): string {
 	return buildUrl(`/build/${appId}`, {
 		kind: "module",
 		moduleUuid: HERE_COLUMN_SEED.moduleUuid,
+	});
+}
+
+export const MIXED_COLUMN_SEED = {
+	appName: "Smoke — Appointment list",
+	moduleUuid: testUuid("appointment-list"),
+	columnUuid: testUuid("appointment-column"),
+	caseType: "patient",
+	patients: [
+		{ name: "Ada", booking: "scheduled" },
+		{ name: "Amina", booking: "requested" },
+		{ name: "Ana", booking: "cancelled" },
+		{ name: "Asha", booking: "confirmed" },
+		{ name: "Ben", booking: "scheduled" },
+	],
+} as const;
+
+export function buildMixedColumnBlueprint(appId: string): BlueprintDoc {
+	const { appName, moduleUuid, columnUuid, caseType } = MIXED_COLUMN_SEED;
+	// Day 20,454 is January 1, 2026 in UTC. Only the ordinary column formats it.
+	const day = dateCoerce(term(literal(20_454)));
+	const booking = term(prop(caseType, "booking"));
+	return buildDoc({
+		appId,
+		appName,
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
+		caseTypes: [
+			{
+				name: caseType,
+				properties: [
+					{ name: "booking", label: proseText("Booking"), data_type: "text" },
+				],
+			},
+		],
+		modules: [
+			{
+				uuid: moduleUuid,
+				name: "Patients",
+				caseType,
+				caseListConfig: {
+					columns: [
+						plainColumn(testUuid("patient-name"), "case_name", "Patient"),
+						{
+							...calculatedColumn(columnUuid, "Appointment", day),
+							searchResultCalculation: {
+								expression: switchExpr(
+									booking,
+									[
+										switchCase(literal("scheduled"), day),
+										switchCase(literal("requested"), term(literal("pending"))),
+										switchCase(literal("cancelled"), term(literal(""))),
+									],
+									neq(booking, literal("confirmed")),
+								),
+							},
+						},
+					],
+					searchInputs: [
+						simpleSearchInputDef(
+							testUuid("appointment-name"),
+							"patient_name",
+							"Patient name",
+							"text",
+							"case_name",
+							{ mode: startsWithMode() },
+						),
+					],
+				},
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ kind: "text", id: "note", label: "Note" })],
+					},
+				],
+			},
+		],
 	});
 }
 
