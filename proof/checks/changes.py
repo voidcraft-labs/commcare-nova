@@ -158,6 +158,15 @@ LOOKUP_SESSION_COLUMN = "lookup-session-column-added"
 LOOKUP_SESSION_EXPRESSION = "substr(instance('commcaresession')/session/context/userid, 0, 0)"
 # HQ prints the parsed calculation with spaces between tokens in suite.xml.
 BUILT_LOOKUP_SESSION_EXPRESSION = "substr ( instance ( 'commcaresession' ) / session / context / userid , 0 , 0 )"
+# The source comparison reports an appended DetailColumn as one object.
+# Account for HQ's serialized defaults too, including settings an invisible
+# column need not expose in the generated suite.
+LOOKUP_SESSION_COLUMN_DEFAULTS = {
+    "calc_xpath": ".", "date_format": "%d/%m/%y", "doc_type": "DetailColumn", "enum": [],
+    "graph_configuration": None, "grid_x": None, "grid_y": None, "hasAutocomplete": False,
+    "hasNodeset": False, "isTab": False, "late_flag": 30, "nodeset": "", "relevant": "",
+    "time_ago_interval": 365.25,
+}
 LEGACY_SEARCH_GROUP_WORDING = "legacy-search-group-wording-rekeyed"
 CALCULATED_SORT_WORDING = "calculated-sort-wording-rekeyed"
 SEARCH_GROUP_WORDING_PATH = "/translations/*/search_group_heading"
@@ -253,6 +262,13 @@ class Change:
                 and column.get("format") == "invisible" and column.get("useXpathExpression") is True
                 and column.get("field") == LOOKUP_SESSION_EXPRESSION
                 and isinstance(column.get("header"), dict) and all(value == "" for value in column["header"].values())
+                and all(
+                    key in LOOKUP_SESSION_COLUMN_DEFAULTS
+                    and type(value) is type(LOOKUP_SESSION_COLUMN_DEFAULTS[key])
+                    and value == LOOKUP_SESSION_COLUMN_DEFAULTS[key]
+                    for key, value in column.items()
+                    if key not in {"model", "format", "useXpathExpression", "field", "header"}
+                )
             )
         if self.change == "search-value-guards" and difference.kind == "changed":
             if suite_validation_test_change(difference) or source_validation_test_change(difference):

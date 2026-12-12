@@ -173,8 +173,13 @@ def test_lookup_session_disclosure_only_holds_a_new_blank_hidden_field_at_its_ow
         held, ids = changes.declared(document, "source", added)
         assert ids == {change}
         assert [d.at for d in held] == ["/modules/0/case_details/short/columns/1"]
+        defaults = compare_sources(first.id, source(), source({
+            **column, "enum": [], "hasAutocomplete": False, "relevant": "", "doc_type": "DetailColumn",
+        }))
+        assert changes.declared(document, "source", defaults)[0] == defaults
         for mutation in ({"format": "plain"}, {"field": "1"}, {"useXpathExpression": False},
-                         {"header": {"en": "Worker"}}):
+                         {"header": {"en": "Worker"}}, {"enum": [{"key": "north", "value": {"en": "Other"}}]},
+                         {"filter_xpath": "active = 1"}, {"hasAutocomplete": 0}, {"extra": None}):
             wrong = compare_sources(first.id, source(), source({**column, **mutation}))
             assert not changes.declared(document, "source", wrong)[0]
         removed = compare_sources(first.id, source(column), source())
