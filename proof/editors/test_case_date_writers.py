@@ -1,6 +1,7 @@
 """Case dates written from different questions retain their native transaction semantics."""
 
 import base64
+import json
 from dataclasses import replace
 from datetime import datetime
 
@@ -49,7 +50,7 @@ def _households(author, *followups):
     return app_id
 
 
-def _round_trip(author, app_id, question, observe, *, case_management=False):
+def _round_trip(author, app_id, question, observe, *, case_management=False, check_claims=None):
     """Publish to the source app, read after the editors save, then edit in Nova and publish again."""
     from corehq import privileges
 
@@ -78,6 +79,8 @@ def _round_trip(author, app_id, question, observe, *, case_management=False):
             "holds": [{"key": "app", "pointer": "", "value": None}], **options,
         }])
         assert result["kind"] == "read", result.get("findings")
+        if check_claims is not None:
+            check_claims(json.loads(answers["source"].body), result["claims"])
         return result["held"][0]["found"], result
 
     def save_writers():
@@ -338,7 +341,23 @@ def test_numeric_text_and_hidden_case_dates_survive_republishing(hq, core_runner
                     ))
             write_evidence(f"mixed-case-dates-{stage}-worker", evidence)
 
-        for doc in _round_trip(author, app_id, "visit_note", observe):
+        def check_claims(source, claims):
+            from proof.checks import parity
+
+            # Decide the roles from Vellum's saved XML, independently of the reader.
+            # Each block also updates three other properties. The Hidden Value
+            # and the Date questions do not participate in the number/text pair.
+            found = parity.source_uses(source)
+            roles = list(parity._mixed_opening_dates(found.uses, parity.manifest()))
+            assert sorted((one.use.artifact, one.entries[0].id) for one in roles) == sorted(
+                (form, entry) for form in ("form:0.1", "form:0.2")
+                for entry in (parity.SAVE_TO_CASE_UPDATE, parity.MIXED_WRITERS)
+            )
+            assert parity.join(roles, claims) == []
+            assert sorted(record.artifact for record in parity.records_of(claims)
+                          if record.entry == parity.MIXED_WRITERS) == ["form:0.1", "form:0.2"]
+
+        for doc in _round_trip(author, app_id, "visit_note", observe, check_claims=check_claims):
             operations_in_app = [op for form in doc["forms"].values() for op in form.get("caseOperations", [])]
             writes = [write for op in operations_in_app for write in op.get("writes", [])]
             [(writer, copy)] = [(op, write["value"]) for op in operations_in_app for write in op.get("writes", [])

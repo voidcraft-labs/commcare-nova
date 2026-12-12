@@ -14659,16 +14659,19 @@ def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
 
 
 def selected_case_opening_writer(use):
-    """A Basic follow-up saves one question straight to the selected case's opening date.
-    Return the selected type and the question's bind type, independently of Nova's case catalog."""
+    """A Basic follow-up saves a question straight to the selected case's opening date.
+    Vellum writes each block's properties separately (saveToCase.js::makeColumns),
+    and Core's CaseXmlParser.updateCase reads date_opened by name. A hyphenated
+    sibling changes the block's primary inventory entry, but leaves this write intact."""
     form, block = _form_element(use)
-    if form is None or form.app_form is None or form.save_to_case != (block,):
+    if (form is None or form.app_form is None or block not in form.paths
+            or block.get(f"{{{VELLUM}}}role") != "SaveToCase"):
         return None
     app, source = form.app_form
     menu = app.module_of(source)
     if (menu is None or menu.get("doc_type") != "Module" or source.get("doc_type") != "Form"
             or source.get("requires") != "case" or not menu.get("case_type")
-            or ((menu.get("case_details") or {}).get("short") or {}).get("multi_select")
+            or _multi_select(menu)
             or block.get(f"{{{VELLUM}}}case_type") != menu["case_type"] or form.in_repeat(form.paths[block])):
         return None
     case = block.find(f"{{{CASE}}}case")
@@ -14680,16 +14683,46 @@ def selected_case_opening_writer(use):
     if target is None or selected is None or expression_tree(target.get("calculate") or "") != selected:
         return None
     update = case.find(f"{{{CASE}}}update")
-    if update is None or [row.tag for row in _children(update)] != [f"{{{CASE}}}date_opened"]:
+    if (update is None or len(update.findall(f"{{{CASE}}}date_opened")) != 1
+            or update.find(f"{{{CASE}}}case_type") is not None):
         return None
+    # A previous change of type on this same case can make its saved editor
+    # label an unreliable guide to which type the next update writes.
+    for previous in form.save_to_case:
+        if previous is block:
+            break
+        if previous.find(f"{{{CASE}}}case/{{{CASE}}}update/{{{CASE}}}case_type") is None:
+            continue
+        earlier = form.paths[previous]
+        previous_target = form.bind(f"{earlier}/case/@case_id")
+        if previous_target is None or expression_tree(previous_target.get("calculate") or "") != selected:
+            continue
+        retype = form.bind(f"{earlier}/case/update/case_type")
+        if retype is None or expression_tree(retype.get("calculate") or "") != ["text", menu["case_type"]]:
+            return None
     leaf = form.bind(f"{path}/case/update/date_opened")
     if leaf is None or {"type", "constraint", "relevant"}.intersection(leaf.attrib):
         return None
-    answer = _one_save_to_case_write(form, block, case)
-    if (answer and answer[1] in ("int", "string")
-            and all(_local(control) == "input" for control in form.question_controls(leaf.get("calculate")))):
-        return menu["case_type"], answer[1]
-    return None
+    answer = expression_tree(leaf.get("calculate") or "")
+    if (not answer or answer[:2] != ["path", "absolute"]
+            or not all(axis == "child" and not predicates for axis, _, predicates in answer[4])):
+        return None
+    question = "/" + "/".join(name for _, name, _ in answer[4])
+    controls = form.question_controls(question)
+    if (form.node(question) is None or form.in_repeat(question) or not controls
+            or any(_local(control) != "input" for control in controls)):
+        return None
+    bind = form.bind(question)
+    declared = bind.get("type") if bind is not None else None
+    if declared is None and any((control.get("appearance") or "").lower() in ("numeric", "numbers")
+                                for control in controls):
+        return None
+    kind = _data_type(declared) if declared is not None else "string"
+    if kind not in ("int", "integer", "string"):
+        return None
+    # XFormParser.typeMappings and Vellum's parser.js accept both integer spellings.
+    hyphenated = any("-" in _local(row) for row in _children(update))
+    return menu["case_type"], "int" if kind == "integer" else kind, hyphenated
 
 
 def worker_record_save_to_case_shape(use):

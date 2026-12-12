@@ -797,6 +797,7 @@ def _retained_variant_sources(root, row, monkeypatch):
 
 @pytest.mark.parametrize("control", [
     None, "same-kind", "other-case", "other-case-type", "other-property", "multiple-choice",
+    "type", "constraint", "relevant", "calculate", "retype",
 ])
 def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, control):
     """One changed answer or target must stop the two forms from proving the mixed pair."""
@@ -826,6 +827,16 @@ def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, contr
             variant["modules"].append({
                 **menu, "unique_id": "other", "case_type": "member", "forms": [menu["forms"].pop(index)],
             })
+        elif control == "retype":
+            [update] = xml.xpath("//*[local-name()='opened']//*[local-name()='update']")
+            etree.SubElement(update, "{http://commcarehq.org/case/transaction/v2}case_type")
+            [model] = xml.xpath("//*[local-name()='model']")
+            etree.SubElement(model, "{http://www.w3.org/2002/xforms}bind",
+                             nodeset=f"{path}/update/case_type", calculate="'member'")
+        elif control in ("type", "constraint", "relevant", "calculate"):
+            [binding] = xml.xpath("//*[@nodeset=$path]", path=f"{path}/update/date_opened")
+            binding.set(control, {"type": "xsd:int", "constraint": ". > 0", "relevant": "/data/members > 0",
+                                  "calculate": "string(/data/members)"}[control])
         else:
             [leaf] = xml.xpath("//*[local-name()='date_opened']")
             leaf.tag = "{http://commcarehq.org/case/transaction/v2}visit_day"
@@ -862,6 +873,62 @@ def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, contr
         assert difference.at.endswith(f"@{missing.artifact}{missing.where}")
         unkeyed = parity.Record(missing.artifact, missing.where, None, missing.entry, "held")
         assert _whats(parity.join(uses, [*remaining, unkeyed])) == ["entry"]
+
+
+@pytest.mark.parametrize("shape", ["across-forms", "one-form", "earlier-retype"])
+def test_opening_date_claims_follow_the_block_among_other_blocks_and_writes(monkeypatch, shape):
+    """Only the two selected-case updates contribute, each under its own primary role."""
+    from proof.matrix.variants.questions import MENU_CASE, _block, _with_blocks
+
+    root = Path(__file__).resolve().parents[1]
+    variant_id = "hq-case-management/save-to-case-date-opened-from-a-number-and-text"
+    row = next(row for row in json.loads((root / "matrix/variants.json").read_text()) if row["id"] == variant_id)
+    base, variant = _retained_variant_sources(root, row, monkeypatch)
+    forms = variant["modules"][0]["forms"]
+    first, second = (form["unique_id"] + ".xml" for form in forms[1:3])
+    blocks = [
+        _block("unrelated", "household", "<update><date_opened/></update>", "'other'",
+               [("update/date_opened", 'calculate="/data/visit_note"')]),
+        _block("number", "household", "<update><status/><date_opened/><last_modified/><visit-id/></update>",
+               MENU_CASE, [("update/status", 'calculate="/data/visit_note"'),
+                           ("update/date_opened", 'calculate="/data/members"'),
+                           ("update/last_modified", 'calculate="/data/village_seen"'),
+                           ("update/visit-id", 'calculate="/data/district"')]),
+    ]
+    if shape == "one-form":
+        # Put the text first and leave no mixed pair across forms.
+        blocks.insert(0, _block("note", "household", "<update><date_opened/></update>", MENU_CASE,
+                                [("update/date_opened", 'calculate="/data/visit_note"')]))
+        variant["_attachments"][second] = base["_attachments"][second]
+    elif shape == "earlier-retype":
+        blocks.insert(0, _block("retype", "household", "<update><case_type/></update>", MENU_CASE,
+                                [("update/case_type", 'calculate="\'member\'"')]))
+    variant["_attachments"][first] = _with_blocks(
+        base["_attachments"][first], blocks, data_before="<members />", binds_before="<itext>", group_after="<h:body>",
+    )
+    if shape == "one-form":
+        xml = etree.fromstring(variant["_attachments"][first].encode())
+        [binding] = xml.xpath("//*[@nodeset='/data/members']")
+        binding.set("type", "xsd:integer")
+        variant["_attachments"][first] = etree.tostring(xml, encoding="unicode")
+    uses, differences = parity.variant_differences(base, variant, [], [row["entry"]])
+    if shape == "earlier-retype":
+        assert uses == differences == []
+        return
+    text = ("form:0.1", "note") if shape == "one-form" else ("form:0.2", "opened")
+    number = ("form:0.1", "number")
+    assert sorted((one.use.artifact, etree.QName(one.use.at.element).localname, one.entries[0].id)
+                  for one in uses) == sorted([
+        (*text, row["entry"]), (*text, parity.SAVE_TO_CASE_UPDATE),
+        (*number, row["entry"]), (*number, parity.HYPHENATED_UPDATE),
+    ])
+    assert _whats(differences) == ["unclaimed"] * 4
+    claims = [parity.Record(one.use.artifact, one.use.where, one.use.key, one.entries[0].id, "held") for one in uses]
+    assert parity.join(uses, claims) == []
+    [primary] = [claim for claim in claims if claim.entry == parity.HYPHENATED_UPDATE]
+    wrong = parity.Record(primary.artifact, primary.where, primary.key, parity.SAVE_TO_CASE_UPDATE, "held")
+    [difference] = parity.join(uses, [wrong if claim == primary else claim for claim in claims])
+    assert difference.before["entries"] == [parity.HYPHENATED_UPDATE]
 
 
 @pytest.mark.parametrize("control", [

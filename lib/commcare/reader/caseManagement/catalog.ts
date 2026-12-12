@@ -1677,63 +1677,73 @@ function claimMixedOpeningWriters(
 	>();
 	for (const module of app.modules) {
 		const type = module.module.caseType;
-		if (module.docType !== "Module" || type === undefined) continue;
+		if (
+			module.docType !== "Module" ||
+			type === undefined ||
+			module.module.caseListConfig?.selection?.kind === "multiple"
+		)
+			continue;
 		for (const form of module.forms) {
 			const xform = form.xform;
+			const proposals = saveToCaseReading(form)?.proposals;
 			if (
 				form.docType !== "Form" ||
+				(form.form.type !== "followup" && form.form.type !== "close") ||
 				!xform ||
-				xform.saveToCaseBlocks.length !== 1
+				!proposals?.length
 			)
 				continue;
-			const [proposal] = saveToCaseReading(form)?.proposals ?? [];
-			if (
-				!proposal ||
-				proposal.block.repeat !== null ||
-				proposal.caseType !== type
-			)
-				continue;
-			const op = doc.forms[form.uuid]?.caseOperations?.find(
-				(item) => item.uuid === proposal.uuid,
+			// Each block has its own role. Match it to its bound operation,
+			// then find the opening date among that operation's other writes.
+			const operations = new Map(
+				doc.forms[form.uuid]?.caseOperations?.map(
+					(op) => [op.uuid, op] as const,
+				),
 			);
-			if (
-				op?.action !== "update" ||
-				op.target.kind !== "session" ||
-				op.writes?.length !== 1
-			)
-				continue;
-			const [row] = op.writes;
-			if (
-				!row ||
-				row.property !== CASE_OPENED_DAY_PROPERTY ||
-				row.via?.length ||
-				!row.reservedName
-			)
-				continue;
-			const source = caseWriteValueField(row.value);
-			if (!source || source.link) continue;
-			const kind = doc.fields[source.field]?.kind;
-			if (kind !== "int" && kind !== "text") continue;
-			const { element } = proposal.block;
-			const attribute = attributeNameIn(
-				element,
-				xform.parsed,
-				VELLUM_NS,
-				"role",
-			);
-			if (attribute === undefined) continue;
-			const group = byType.get(type) ?? [];
-			group.push({
-				kind,
-				claim: () =>
-					ctx.accounting.claimEntryClass(
-						{ element, attribute },
-						WRITER_CLAIMS.mixedOpening.entry,
-						BLOCK_ROLE,
-						proposal.place,
-					),
-			});
-			byType.set(type, group);
+			for (const proposal of proposals) {
+				if (
+					proposal.block.repeat !== null ||
+					proposal.caseType !== type ||
+					proposal.editorCaseType !== undefined ||
+					proposal.closes ||
+					proposal.links.length ||
+					proposal.emptyIndex ||
+					proposal.retype !== undefined ||
+					proposal.retypeExpression !== undefined
+				)
+					continue;
+				const op = operations.get(proposal.uuid);
+				if (op?.action !== "update" || op.target.kind !== "session") continue;
+				const row = op.writes?.find(
+					(write) =>
+						write.property === CASE_OPENED_DAY_PROPERTY && !write.via?.length,
+				);
+				if (!row?.reservedName || row.condition !== undefined) continue;
+				const source = caseWriteValueField(row.value);
+				if (!source || source.link) continue;
+				const kind = doc.fields[source.field]?.kind;
+				if (kind !== "int" && kind !== "text") continue;
+				const { element } = proposal.block;
+				const attribute = attributeNameIn(
+					element,
+					xform.parsed,
+					VELLUM_NS,
+					"role",
+				);
+				if (attribute === undefined) continue;
+				const group = byType.get(type) ?? [];
+				group.push({
+					kind,
+					claim: () =>
+						ctx.accounting.claimEntryClass(
+							{ element, attribute },
+							WRITER_CLAIMS.mixedOpening.entry,
+							BLOCK_ROLE,
+							proposal.place,
+						),
+				});
+				byType.set(type, group);
+			}
 		}
 	}
 	for (const group of byType.values())

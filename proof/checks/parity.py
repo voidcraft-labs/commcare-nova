@@ -161,6 +161,7 @@ SEARCH_DETAIL_PROJECTIONS = {
 }
 PARENT_USER_WRITE = "forms-and-case-writes/update-key-through-a-typed-user-index"
 SAVE_TO_CASE_UPDATE = "questions/savetocase-update-case-id-xpath"
+HYPHENATED_UPDATE = "questions/savetocase-property-names-with-hyphens-a-z-w-case-insensitive"
 MIXED_WRITERS = "forms-and-case-writes/any-other-mixed-writer-pair"
 REPEATED_WORKER_UPDATE = "questions/savetocase-inside-a-repeat"
 NESTED_WORKER_UPDATE = "questions/a-savetocase-update-of-commcare-user-under-a-condition-or-inside-a-repeat"
@@ -1109,20 +1110,21 @@ BASIC_WORKER_WRITE = "forms-and-case-writes/usercase-update-with-condition-alway
 
 
 def _mixed_opening_dates(uses, held):
-    """Each role must prove both the update itself and its part in the pair across forms."""
+    """Each role must prove both its own block and its part in the pair, even on one form."""
     by_type = {}
     for use in uses:
         if use.key != "vellum-markup:model/instance//*@vellum:role":
             continue
         writer = selected_case_opening_writer(use)
         if writer is not None:
-            case_type, kind = writer
-            by_type.setdefault(case_type, []).append((kind, use))
+            case_type, kind, hyphenated = writer
+            primary = HYPHENATED_UPDATE if hyphenated else SAVE_TO_CASE_UPDATE
+            by_type.setdefault(case_type, []).append((kind, use, primary))
     for writes in by_type.values():
-        if {kind for kind, _ in writes} == {"int", "string"}:
-            for _, use in writes:
+        if {kind for kind, _, _ in writes} == {"int", "string"}:
+            for _, use, primary in writes:
                 # Entries in one decision are alternatives. These are two independent claims.
-                for entry in (SAVE_TO_CASE_UPDATE, MIXED_WRITERS):
+                for entry in (primary, MIXED_WRITERS):
                     yield Decided(use, manifest_usage.HELD, (_entries_by_id(held)[entry],))
 
 
@@ -1647,8 +1649,8 @@ def row_uses(uses, claims, entries, held=None) -> list[Decided]:
     held = held or manifest()
     entries = frozenset(entries)
     if MIXED_WRITERS in entries:
-        # Keep the ordinary update check even if its claim is missing from both forms.
-        entries |= {SAVE_TO_CASE_UPDATE}
+        # Keep the primary block checks even if every such claim is missing.
+        entries |= {SAVE_TO_CASE_UPDATE, HYPHENATED_UPDATE}
     named = {
         (record.artifact, record.where, record.key)
         for record in records_of(claims)
@@ -1741,7 +1743,7 @@ def _projects(decided: Decided, record: Record, held) -> tuple[bool, bool]:
         SEARCH_CLOSED_CASE_CHOICES, LATER_RESTORED_SEARCH_VALUE,
     }
     if (standing == manifest_usage.HELD and decided.use.key == "vellum-markup:model/instance//*@vellum:role"
-            and len(resting) == 1 and resting <= {SAVE_TO_CASE_UPDATE, MIXED_WRITERS}):
+            and len(resting) == 1 and resting <= {SAVE_TO_CASE_UPDATE, HYPHENATED_UPDATE, MIXED_WRITERS}):
         return record.standing == "held", record.entry in resting and record.key == decided.use.key
     if standing == manifest_usage.HELD and len(resting) == 1 and resting <= exact:
         return record.standing == "held", record.entry in resting
