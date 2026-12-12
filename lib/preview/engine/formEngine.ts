@@ -1257,11 +1257,12 @@ export class FormEngine {
 				));
 		const initializeWorld =
 			world !== undefined && (!world.initialized || topologyChanged);
+		// A Decimal changing from 0 to -0 changes its reciprocal.
 		const changedValues =
 			world === undefined || initializeWorld
 				? []
 				: [...currentValues].flatMap(([valuePath, value]) =>
-						world.values.get(valuePath) === value
+						Object.is(world.values.get(valuePath), value)
 							? []
 							: [
 									{

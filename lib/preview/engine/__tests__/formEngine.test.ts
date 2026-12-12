@@ -2020,6 +2020,51 @@ describe("FormEngine", () => {
 		},
 	);
 
+	it("keeps the sign of zero only for Decimal answers when recalculating in the worker", async () => {
+		// The wildcard makes the worker receive the device tree's typed
+		// values. A change from 0 to -0 must reach that same worker.
+		const input = dTree(
+			[
+				{
+					id: "amounts",
+					kind: "group",
+					children: [
+						{ id: "whole", kind: "int" },
+						{ id: "quantity", kind: "decimal" },
+					],
+				},
+				{
+					id: "by_whole",
+					kind: "hidden",
+					calculate: "count(/data/amounts/*) div /data/amounts/whole",
+				},
+				{
+					id: "by_decimal",
+					kind: "hidden",
+					calculate: "count(/data/amounts/*) div /data/amounts/quantity",
+				},
+			],
+			"survey",
+		);
+		const engine = new FormEngine(
+			input,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			{ stagedAsync: true },
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(engine, "signed-zero");
+		await engine.initializeAsync(evaluateAsync);
+		await engine.setValueAsync("/data/amounts/whole", "-0", evaluateAsync);
+		expect(engine.getState("/data/by_whole").value).toBe("Infinity");
+		await engine.setValueAsync("/data/amounts/quantity", "0", evaluateAsync);
+		expect(engine.getState("/data/by_decimal").value).toBe("Infinity");
+		await engine.setValueAsync("/data/amounts/quantity", "-0", evaluateAsync);
+		expect(engine.getState("/data/by_decimal").value).toBe("-Infinity");
+	});
+
 	it("hands the case operations a numeric answer as the worker entered it, never truncated", () => {
 		const engine = new FormEngine(
 			dTree(
