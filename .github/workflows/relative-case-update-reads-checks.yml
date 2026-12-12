@@ -1,0 +1,42 @@
+name: Targeted relative-case-update-reads-checks tests
+on:
+  push:
+    branches: [step7/relative-case-update-reads-checks]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Check form bind context, operation identities and query rows
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/expressions/__tests__/{operationIdPaths,secondLevel}.test.ts lib/commcare/xpath/__tests__/expressionAst.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase
+      - name: Type check
+        if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Compare on the original reader
+        if: ${{ !cancelled() }}
+        run: |
+          base=b08948e926ce2b1e8380f495edce415c9723656f
+          git fetch --no-tags --depth=1 origin "$base"
+          git restore --worktree --source="$base" -- lib/commcare/xpath/formPathBinding.ts
+          export NO_COLOR=1
+          unset FORCE_COLOR
+          if npm test -- --maxWorkers=2 lib/commcare/reader/expressions/__tests__/operationIdPaths.test.ts -t 'relative reads from a Save to Case bind' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |Expected:|Received:|row-leaves-record|AssertionError|Error:' "$RUNNER_TEMP/earlier" | cut -c1-360 | sed -n '1,55p'
+          grep -Eq ' FAIL .*operationIdPaths.test.ts' "$RUNNER_TEMP/earlier"
