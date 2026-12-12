@@ -49,13 +49,23 @@ import {
 } from "@/lib/deployment/reading/__tests__/servedReading";
 import { acceptReading } from "@/lib/deployment/reading/acceptance";
 import { type BlueprintDoc, effectiveCaseTypes, type Uuid } from "@/lib/domain";
-import { arith, formField, literal, term } from "@/lib/domain/expression";
+import {
+	arith,
+	formField,
+	ifExpr,
+	literal,
+	qualifiedLiteral,
+	slotContext,
+	term,
+} from "@/lib/domain/expression";
+import { expressionSlotValue } from "@/lib/domain/referenceSlots";
 import { saveToCaseShapesApp } from "@/proof/targeted/documents/saveToCaseShapes";
 import { serializeXml } from "../../../serializeXml";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { parseXml } from "../../../xmlParse";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { canonicalExpression } from "../../expressions/canonical";
 import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
@@ -516,8 +526,7 @@ async function calculatedWrite(kind: AnswerKind, calculate: string) {
 	return readingInput(source, unsummarized(source));
 }
 
-async function acceptedWrite(kind: AnswerKind, calculate: string) {
-	const reader = await calculatedWrite(kind, calculate);
+function acceptedDocument(reader: ReturnType<typeof readingInput>) {
 	const first = readHqApp(reader);
 	expect(first.defects).toEqual([]);
 	if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
@@ -528,6 +537,11 @@ async function acceptedWrite(kind: AnswerKind, calculate: string) {
 	if (!accepted.ok) throw new Error(JSON.stringify(accepted.differences));
 	const doc = accepted.declarations.find((one) => one.preselected)?.doc;
 	if (!doc) throw new Error("No accepted document.");
+	return doc;
+}
+
+async function acceptedWrite(kind: AnswerKind, calculate: string) {
+	const doc = acceptedDocument(await calculatedWrite(kind, calculate));
 	expect(valueBind(exportedBody(doc)).calculate).toBe(calculate);
 	return doc;
 }
@@ -635,6 +649,93 @@ describe("a Save to Case calculation that tests one answer repeatedly", () => {
 			);
 		},
 	);
+
+	it("binds Boolean and typed selected-all tokens on readback and keeps unmatched text exact", async () => {
+		const doc = await acceptedWrite(
+			"multi_select",
+			"if(selected(/data/selection, '1'), 'yes', 'no')",
+		);
+		const [form] = Object.values(doc.forms);
+		const operation = form?.caseOperations?.[0];
+		const field = Object.values(doc.fields).find(
+			(one) => one.id === "selection",
+		);
+		if (
+			!form ||
+			!operation ||
+			field?.kind !== "multi_select" ||
+			field.optionsSource?.kind !== "inline"
+		)
+			throw new Error("Missing the calculation or its inline choices.");
+		const [one, two] = field.optionsSource.options;
+		if (!one || !two) throw new Error("Missing the choices to rename.");
+		const rename = (option: typeof one, value: string) => ({
+			kind: "updateOption" as const,
+			fieldUuid: field.uuid,
+			uuid: option.uuid,
+			option: { ...option, value },
+		});
+
+		// Start with stored literals. Parsing authored text here would already
+		// bind the two exact values to choices before the reader saw them.
+		const value = ifExpr(
+			{
+				kind: "multi-select-contains",
+				property: term(formField(field.uuid)),
+				quantifier: "all",
+				values: [
+					literal(true),
+					qualifiedLiteral("1", "text"),
+					qualifiedLiteral("true  1", "multi_select"),
+				],
+			},
+			term(literal("yes")),
+			term(literal("no")),
+		);
+		const authored = committed(doc, [
+			rename(two, "true"),
+			{
+				kind: "updateForm",
+				uuid: form.uuid,
+				patch: {},
+				caseOperationPatch: {
+					operation: "update-write",
+					uuid: operation.uuid,
+					key: { property: "clinic_name" },
+					patch: { value },
+				},
+			},
+		]);
+		const slot = {
+			entity: "form",
+			uuid: form.uuid,
+			slot: "case_operation_write_value",
+			member: { operationUuid: operation.uuid, property: "clinic_name" },
+		} as const;
+		expect(expressionSlotValue(authored, slot)).toEqual(value);
+		const source = await servedSource(authored);
+		const read = acceptedDocument(
+			readingInput(source, unsummarized(source), {
+				held: heldAppOf(authored),
+				resolver: matchingResolver(
+					authored.appId,
+					externalIdentityMap(authored, DERIVED_WIRE_IDENTITY),
+				),
+			}),
+		);
+		const context = slotContext(read, slot, new Map());
+		if (!context) throw new Error("Missing the saved calculation.");
+		expect(expressionSlotValue(read, slot)).toEqual(
+			canonicalExpression(value, context),
+		);
+		const renamed = committed(read, [
+			rename(one, "first"),
+			rename(two, "confirmed"),
+		]);
+		expect(valueBind(exportedBody(renamed)).calculate).toBe(
+			"if(selected(/data/selection, 'confirmed') and selected(/data/selection, 'first') and selected(/data/selection, 'true  1'), 'yes', 'no')",
+		);
+	});
 
 	it("still refuses a Whole Number compared with '01'", async () => {
 		const result = readHqApp(

@@ -109,9 +109,10 @@ and a multi-select answer is a field expression. Fixed values that name inline
 choices bind to their UUIDs only when the choices print back as the exact text,
 including spaces. That includes compatible `text` and `multi_select` literals
 and the fixed Boolean values CommCare reads as the text `true` and `false`.
-Incompatible annotations remain visible to the checker.
-Calculated values keep their expression. The checker enforces
-the answer type. Server Search still needs a property on the left, including
+Incompatible annotations remain visible to the checker. A numeric literal
+needs quotes to serve as a choice on the device, even in a branch with a
+text annotation. A single-choice answer keeps its own question reference.
+Server Search still needs a property on the left, including
 for `search-selected-all`.
 Explicit numeric types and literal punctuation survive printing and editing.
 

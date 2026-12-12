@@ -611,6 +611,10 @@ of that individual equality. Keep those comparisons in the original branches,
 including inside a lowered moment. A membership already checks each equality.
 In either shape, quoted codes that name inline choices keep the choices'
 identities, including in the rest of a chain after a numeric comparison.
+For a device membership test on an answer, the source of the token matters.
+A fixed text value follows the inline option it names. A single-choice
+answer stays a reference to its own question even when it has the same
+set of options. The device reads each token separately.
 For an unwritten property, a device test against a number literal alone
 suggests a number. Leave it as Text if another test needs its exact text
 and no ordering, writer or other position requires a number.
@@ -623,6 +627,9 @@ property before the reader has seen the column.
 An ordering in the same slot can still use a local numeric hint.
 For `code = 1 and code > backup`, that ordering reads both as whole
 numbers. The separate tests of `backup` must still agree with that type.
+A decimal comparison also accepts a whole number. When an ordering
+requires a number and a quoted integer needs a whole number, the
+property with both constraints reads as a whole number.
 The same distinction applies when comparing the accepted document with its
 export. Search still refuses conversions that only a device can perform.
 
