@@ -45,6 +45,12 @@ A number used solely in the condition of a calculation that always returns
 text does not make its result numeric. Where **Save only if changed** also
 reads the untyped answer's class, that class must match the replay too.
 
+When a case change filters repeat rows, replay includes Hidden Values read
+only inside the filter. Each candidate row supplies its own verified answer
+class. Only `current()` reads the answers of the operation that requested the
+filter. The operation can run from the root without supplying repeat answers
+there, including when the repeat has no rows.
+
 ## Unavailable inline choice answers
 
 Formplayer resolves each selection when it builds the visible question tree.

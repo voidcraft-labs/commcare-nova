@@ -1088,27 +1088,48 @@ interface FormReadCoordinates {
 }
 
 interface FormBracketCandidate extends FormReadCoordinates {
-	readonly fields: TermBindings["formFields"];
+	readonly answers: Pick<PhysicalInstance, "formFields" | "calculatedClasses">;
 }
 
-/** A several-case row tests the XPath string of its source and writes
- * that source directly. Only a regular Save to Case block wraps a fixed
- * column in replace() before the leaf is calculated. */
-function fixedTextGuard(step: ProgramStep, write: CaseOperationWrite) {
+/** A shared row reads either the generated sibling or its source directly.
+ * Use the same choice for the presence test and for a later read of the leaf. */
+function sharedReadsTrimmedText(
+	step: ProgramStep,
+	property: string,
+	value: DomainExpression | undefined,
+) {
 	return (
-		!step.blankSavesNothing &&
-		writesFixedTextColumn(write) &&
-		write.nativeScalar !== "raw"
+		step.sharedTrimmedProperties?.has(property) ??
+		((isCaseScalarTextProperty(property) || property === "owner_id") &&
+			value !== undefined &&
+			caseWriteValueField(value)?.link === false)
 	);
 }
 
-/** Match the replace() calls on the corresponding Save to Case binds. */
+function fixedTextGuard(step: ProgramStep, write: CaseOperationWrite) {
+	return (
+		writesFixedTextColumn(write) &&
+		(step.blankSavesNothing
+			? sharedReadsTrimmedText(step, write.property, write.value)
+			: write.nativeScalar !== "raw")
+	);
+}
+
+/** A managed case name reads a trimmed sibling. Save to Case normally
+ * applies replace() on the value itself. Both give a later bind text. */
 function guardedFacet(
 	step: ProgramStep,
 	facet: "name" | "rename" | "owner" | "laterOwner",
 ) {
-	if (step.physicalPlacement?.kind !== "save-to-case") return false;
 	const { operation } = step;
+	if (step.blankSavesNothing)
+		return (
+			facet === "rename" &&
+			sharedReadsTrimmedText(step, "case_name", operation.rename)
+		);
+	if (writesFromBasicUserProperties(step) || step.advancedWorkerLoad)
+		return false;
+	const physical = step.physicalPlacement ?? operation.placement;
 	const placement =
 		operation.placement?.kind === "save-to-case"
 			? operation.placement
@@ -1116,17 +1137,20 @@ function guardedFacet(
 	switch (facet) {
 		case "name":
 			return (
-				!(operation.action === "create" && operation.keepNameText) &&
-				!placement?.createScalars?.rawName
+				placement?.createScalars?.nameFromTrimmedAnswer === true ||
+				(!(operation.action === "create" && operation.keepNameText) &&
+					!placement?.createScalars?.rawName)
 			);
 		case "rename":
-			return !placement?.rawRename;
+			return !step.basicOwnNameDay && !placement?.rawRename;
 		case "owner":
+			if (physical?.kind !== "save-to-case") return false;
 			return operation.action === "create"
 				? !placement?.createScalars?.rawOwner
 				: !placement?.nativeOwnerUpdate?.raw;
 		case "laterOwner":
 			return (
+				physical?.kind === "save-to-case" &&
 				!operation.ownerAfterCreate?.keepOwnerTextAfterWrites &&
 				!operation.ownerAfterCreate?.nativeUpdate?.raw
 			);
@@ -1254,6 +1278,10 @@ async function evaluateBatch(
 		throw new Error("An opened form needs its captured worker lookup rows.");
 	const formNodes =
 		preparedFormNodes ?? (await bindingsFor.formNodes?.(requests));
+	const heldFor = (classes: TermBindings["calculatedFieldClasses"]) =>
+		classes === undefined
+			? program.formFieldHeld
+			: new Map([...(program.formFieldHeld ?? []), ...classes]);
 
 	const evaluate = (subset: readonly EvalRequest[]) => {
 		const lookup = program.openingReads ? collectWorkerLookupCtes() : undefined;
@@ -1262,11 +1290,14 @@ async function evaluateBatch(
 			const alias = `e${offset}`;
 			const session = sessionFor(request.instance);
 			const bindings = bindingsFor(request.instance);
-			const runtimeClasses = bindings.calculatedFieldClasses;
-			const formFieldHeld =
-				runtimeClasses === undefined
-					? program.formFieldHeld
-					: new Map([...(program.formFieldHeld ?? []), ...runtimeClasses]);
+			const origin = request.bracket && bindingsFor(request.bracket.origin);
+			// A repeat row may have no case operation of its own. Its answers
+			// and classes both come from the row, even when it has no overrides.
+			const candidate = request.bracket?.candidate;
+			const runtimeClasses = candidate
+				? candidate.answers.calculatedClasses
+				: bindings.calculatedFieldClasses;
+			const formFieldHeld = heldFor(runtimeClasses);
 			const ctx: PredicateCompileContext = {
 				// An operation's values and conditions are the form's, which a
 				// device evaluates over its casedb.
@@ -1283,6 +1314,10 @@ async function evaluateBatch(
 				formFieldTypes: program.formFieldTypes,
 				formFieldCalculations: program.formFieldCalculations,
 				...(formFieldHeld !== undefined && { formFieldHeld }),
+				...(origin && {
+					originFormFieldHeld:
+						heldFor(origin.calculatedFieldClasses) ?? new Map(),
+				}),
 				...(program.organizationLevels === undefined
 					? {}
 					: { organizationLevels: program.organizationLevels }),
@@ -1298,10 +1333,11 @@ async function evaluateBatch(
 				...(lookup && { workerLookupRowsSource: lookup.source }),
 				bindings: {
 					...bindings,
-					...(request.bracket && {
-						formFields: request.bracket.candidate.fields,
-						formRepeatPositions: request.bracket.candidate.repeatPositions,
-						originFormFields: bindingsFor(request.bracket.origin).formFields,
+					...(candidate && {
+						formFields: candidate.answers.formFields,
+						calculatedFieldClasses: runtimeClasses,
+						formRepeatPositions: candidate.repeatPositions,
+						originFormFields: origin?.formFields,
 					}),
 					formNodes: formNodes?.get(request),
 				},
@@ -3155,15 +3191,12 @@ function generatedFormNodeBindings(
 							)
 						)
 							continue;
-						add({ fields: row.formFields, repeatPositions }, request.instance);
+						add({ answers: row, repeatPositions }, request.instance);
 					}
 				} else {
 					for (const instance of indices) {
 						const producer = instances[instance];
-						add(
-							{ ...coordinates(producer), fields: producer.formFields },
-							instance,
-						);
+						add({ ...coordinates(producer), answers: producer }, instance);
 					}
 				}
 				const terminal = offset === path.length - 1;
@@ -7702,12 +7735,9 @@ function sharedAnswerPresent(
 	value: unknown,
 ): boolean {
 	const text = evaluatedText(value);
-	const trim =
-		envelope.sharedTrimmedProperties?.has(property) ??
-		((isCaseScalarTextProperty(property) || property === "owner_id") &&
-			expression !== undefined &&
-			caseWriteValueField(expression)?.link === false);
-	return trim ? !blankText(text) : text !== "";
+	return sharedReadsTrimmedText(envelope, property, expression)
+		? !blankText(text)
+		: text !== "";
 }
 
 /** Whether a value is blank once trimmed as Core trims a case scalar. */

@@ -59,6 +59,7 @@ import type {
 	SqlBool,
 } from "kysely";
 import { expressionBuilder, sql } from "kysely";
+import { recordFieldHeld } from "@/lib/domain/expression/context";
 import {
 	DISTANCE_UNITS,
 	distanceToMeters,
@@ -484,7 +485,7 @@ function compileBareRead(
 		return negateTwoValued(compileAbsenceCheck({ kind: "term", term }, ctx));
 	const held: ScalarHeld =
 		term.kind === "field"
-			? (ctx.formFieldHeld?.get(term.uuid) ??
+			? (recordFieldHeld(term, ctx) ??
 				typedHeld(ctx.formFieldTypes?.get(term.uuid)))
 			: "string";
 	return eb.lit(heldTruth(bound.value, held, term)) as Expression<SqlBool>;
