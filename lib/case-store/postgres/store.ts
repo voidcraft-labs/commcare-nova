@@ -209,6 +209,7 @@ import type {
 	SearchResultInstance,
 	SearchResultsPage,
 	SelectedParentCases,
+	SortKey,
 } from "../store";
 import {
 	ANDROID_CALLOUT_STRENGTH,
@@ -1049,12 +1050,20 @@ export class PostgresCaseStore implements CaseStore {
 		const calculated = (args.calculated ?? []).filter(
 			(column) => !ordered.has(column.uuid),
 		);
-		const distances = new Map(
+		const distances = new Map<
+			string,
+			Pick<Extract<SortKey, { kind: "distance" }>, "expression" | "mode">
+		>(
 			(args.sort ?? []).flatMap((key) =>
 				key.kind === "distance" ? [[key.valueId, key] as const] : [],
 			),
 		);
 		const related: ReadonlyArray<RelatedRead> = args.related ?? [];
+		// A worker-distance field keeps its metres key without a sort rank.
+		// Project it once, including when Sort by picks the same field.
+		for (const read of related)
+			if (read.distanceSortId && !distances.has(read.distanceSortId))
+				distances.set(read.distanceSortId, read);
 		if (args.caseIds !== undefined) {
 			if (
 				args.caseIds.length > 100 ||

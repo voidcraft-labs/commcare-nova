@@ -90,6 +90,9 @@ export interface RelatedRead {
 	readonly showOwner?: "name";
 	/** A distance cell derives its label from this source and the same fix the query sorts with. */
 	readonly display?: "distance";
+	/** The list's filter can read rounded metres even when this distance
+	 * field has no rank in the current order. */
+	readonly distanceSortId?: string;
 	readonly uuid: string;
 	readonly expression: DomainExpression;
 }
