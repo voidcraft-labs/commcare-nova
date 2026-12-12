@@ -23,6 +23,7 @@
 import { readFileSync } from "node:fs";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import {
 	placementFixture,
@@ -126,8 +127,9 @@ function hiddenClockBody(
 	calculation: string,
 	question = false,
 	companion?: "child" | "day",
-	blankSource: boolean | "relevant" | "conditional" = false,
+	blankSource: boolean | "relevant" | "conditional" | "name" = false,
 ) {
+	const namesVisit = blankSource === "name";
 	const doc = buildDoc({
 		...(question && {
 			appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
@@ -152,7 +154,9 @@ function hiddenClockBody(
 					},
 				],
 			},
-			...(companion === "child" ? [{ name: "visit", properties: [] }] : []),
+			...(companion === "child" || namesVisit
+				? [{ name: "visit", properties: [] }]
+				: []),
 		],
 		modules: [
 			{
@@ -175,12 +179,18 @@ function hiddenClockBody(
 														relevant: "#form/note != ''",
 													}
 												: {
-														calculate:
-															blankSource === "conditional"
+														calculate: namesVisit
+															? "if(1 = 1, now(), #form/note)"
+															: blankSource === "conditional"
 																? "if(#form/note = 'use', now(), '')"
 																: term(literal("")),
 													}),
-											caseWrite: { caseType: "patient", property: "empty_day" },
+											...(!namesVisit && {
+												caseWrite: {
+													caseType: "patient",
+													property: "empty_day",
+												},
+											}),
 										}),
 									]
 								: []),
@@ -231,7 +241,29 @@ function hiddenClockBody(
 				: []),
 		],
 	});
-	return exportedBody(doc, {
+	const withName = namesVisit
+		? produce(doc, (draft) => {
+				const helper = Object.values(draft.fields).find(
+					({ id }) => id === "empty",
+				);
+				const form = draft.forms[draft.formOrder[draft.moduleOrder[0]][0]];
+				if (!helper || !form.caseOperations)
+					throw new Error("Missing visit calculation.");
+				form.caseOperations.push({
+					uuid: testUuid("clock-named-visit"),
+					id: "new_visit",
+					action: "create",
+					target: { kind: "new" },
+					caseType: "visit",
+					name: term(formField(helper.uuid)),
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "new_visit"],
+					},
+				});
+			})
+		: doc;
+	return exportedBody(withName, {
 		xml: (xml) =>
 			xml.replace(
 				'calculate="now()"',
@@ -330,8 +362,8 @@ it.each([
 	},
 );
 
-it.each([true, "conditional"] as const)(
-	"keeps the clock of an intermediate calculation with no case write (%s)",
+it.each([true, "conditional", "name"] as const)(
+	"keeps the clock of an intermediate calculation with no case property write (%s)",
 	async (helper) => {
 		const calculation = "coalesce(/data/empty, today())";
 		let body = hiddenClockBody(calculation, false, "day", helper);
@@ -347,6 +379,17 @@ it.each([true, "conditional"] as const)(
 			if (empty?.kind !== "hidden" || seen?.kind !== "hidden")
 				throw new Error("Both calculated clocks must survive the reading.");
 			expect(empty.answerType).toBe("datetime");
+			if (helper === "name") {
+				const operations = Object.values(doc.forms).flatMap(
+					(form) => form.caseOperations ?? [],
+				);
+				expect(
+					operations.find(({ action }) => action === "create"),
+				).toMatchObject({
+					name: term(formField(empty.uuid)),
+					placement: { kind: "save-to-case" },
+				});
+			}
 			const facts = inferExpressionTypes(doc);
 			expect(facts.hiddenTypes.get(seen.uuid)).toBe("datetime");
 			expect(facts.hiddenHeld.get(seen.uuid)).toBe("date");
@@ -357,9 +400,11 @@ it.each([true, "conditional"] as const)(
 			const xml = source(body).replaceAll("&apos;", "'");
 			expect(xml).toContain(`calculate="${calculation}"`);
 			expect(xml).toContain(
-				helper === "conditional"
-					? `calculate="if(/data/note = 'use', now(), '')"`
-					: `calculate="''"`,
+				helper === "name"
+					? `calculate="if(1 = 1, now(), /data/note)"`
+					: helper === "conditional"
+						? `calculate="if(/data/note = 'use', now(), '')"`
+						: `calculate="''"`,
 			);
 			expect(update(body.modules)).not.toHaveProperty("empty_day");
 			expect(update(body.modules).seen_on?.question_path).toBe("/data/seen");
