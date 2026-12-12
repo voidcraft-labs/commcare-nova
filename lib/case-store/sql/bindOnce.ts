@@ -21,8 +21,8 @@
 // an index key, evaluated before the first row. It is not the same for a
 // function that draws a fresh value or waits (`FunctionEffect` "fresh" or
 // "delay": `random`, `uuid`, `sleep`). A case list compiles `random()` and
-// `uuid()` in a device filter and in the calculated sort of a menu without
-// Search, and each draw reads the listed row's ID
+// `uuid()` in a device filter and in an independent sort on any menu.
+// Each draw reads the listed row's ID
 // (`compileExpression.ts::compileCaseRowDraw`, `compileCaseRowUuid`,
 // `randomBase36`), so a binding of one runs again for each row. The same two
 // slots compile `sleep(ms, value)` to `value` with no wait

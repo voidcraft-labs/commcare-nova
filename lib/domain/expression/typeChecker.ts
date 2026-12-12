@@ -165,7 +165,6 @@ import {
 	type Term,
 	type TermOfKind,
 } from "./types";
-import { CASE_ROW_DRAW_FUNCTIONS } from "./vocabulary/caseRowDraws";
 import {
 	type CallFacts,
 	callCell,
@@ -1806,30 +1805,17 @@ function admission(
 			)
 				return undefined;
 			const listSite = slotSite(ctx.slot.slot);
-			// A wait the cell leaves out of a list: a filter or an order that
-			// CommCare HQ's case search reads, which registers no `sleep`
-			// (`csql-fn:*`), or a filter's part the device does not test per
-			// case.
+			// HQ's case search registers no `sleep` in a shared filter.
+			// The device alone reads the independent order calculation.
 			if (
 				(listSite === "detail-node-test" || listSite === "detail-order") &&
 				functionRow(expression.fn)?.effect === "delay"
 			)
 				return refusal(
 					"arm-unavailable",
-					profile.targets.has("CS")
-						? listSite === "detail-order"
-							? `${expression.fn}() waits before it gives each case's value. Nova holds that in a list's order only on a menu without Search. You can remove it from this formula.`
-							: `This menu's Search sends the list filter to CommCare HQ's case search, which has no ${expression.fn}(). You can remove it from this formula.`
+					listSite === "detail-node-test" && profile.targets.has("CS")
+						? `This menu's Search sends the list filter to CommCare HQ's case search, which has no ${expression.fn}(). You can remove it from this formula.`
 						: `${expression.fn}() waits before it gives its value. Nova holds that in a case list only where it reads each listed case. You can remove it from this formula.`,
-					expression.kind,
-				);
-			if (
-				listSite === "detail-order" &&
-				CASE_ROW_DRAW_FUNCTIONS.has(expression.fn)
-			)
-				return refusal(
-					"arm-unavailable",
-					`${expression.fn}() draws a new value for each case. Nova holds that in a list's order only on a menu without Search. You can order this list by a property instead.`,
 					expression.kind,
 				);
 			return refusal(

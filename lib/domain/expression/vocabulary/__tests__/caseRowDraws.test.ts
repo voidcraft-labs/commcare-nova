@@ -20,9 +20,11 @@ describe("the sites where the case store draws", () => {
 			for (const place of callPlaces(site)) {
 				// Form logic runs in Preview's form engine, which evaluates the
 				// printed wire itself; the case store evaluates record slots. A
-				// slot CommCare HQ's case search reads is no device's wire, and
-				// HQ's search settles its calls (`csqlFindings`).
-				if (place.facts.ruleSet !== "record" || place.facts.serverSearch)
+				// Search menu's independent sort still runs on the device.
+				if (
+					place.facts.ruleSet !== "record" ||
+					(place.facts.serverSearch && site !== "detail-order")
+				)
 					continue;
 				const draws = ["random", "uuid"].some(
 					(fn) => siteCallCell(fn, site, place.facts).verdict === "held",

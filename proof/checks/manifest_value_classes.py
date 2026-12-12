@@ -8606,6 +8606,14 @@ def _case_order_type(tree, properties):
         return None
     if kind == "call":
         args = [_case_order_type(node, properties) for node in tree[2]]
+        # Core's XPathRandomFunc and XPathUuidFunc draw a number and text
+        # respectively. XPathSleepFunc returns its second argument unchanged.
+        if tree[1] == "random" and not args:
+            return "number"
+        if tree[1] == "uuid" and args in ([], ["number"]):
+            return "text"
+        if tree[1] == "sleep" and len(args) == 2 and args[0] in ("number", "text"):
+            return args[1]
         if tree[1] == "concat" and len(args) >= 2 and all(arg not in (None, "collection") for arg in args):
             return "text"
         if tree[1] == "if" and len(args) == 3 and args[0] == "boolean" and args[1] == args[2]:
@@ -9779,7 +9787,9 @@ def independent_sort_without_scalar(use, manifest):
     text = sort.get("sort_calculation")
     if sort.get("field") != "" or not isinstance(text, str) or not text.strip():
         return False
-    tree = at.app.tree(text)
+    # Source-only variants have no build readings. Use the same HQ grammar
+    # as the observer, so parity judges the calculation as well as its field.
+    tree = expression_tree(text) if at.app.readings is None else at.app.tree(text)
     if tree is None:
         return None
     properties = (at.app.case_types or {}).get(_list_case_type(use)) or {}

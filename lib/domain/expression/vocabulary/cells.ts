@@ -91,8 +91,8 @@ export interface CallFacts {
 	readonly ruleSet: "record" | "form";
 	/** The call tests each device case row (`case-node-test`). */
 	readonly nodeTest: boolean;
-	/** CommCare HQ's case search reads the slot (`SlotProfile.targets` holds
-	 *  `CS`). */
+	/** The slot uses Search (`SlotProfile.targets` holds `CS`), including
+	 *  a device sort evaluated on the returned cases. */
 	readonly serverSearch: boolean;
 	/** Only CommCare HQ's case search reads it
 	 *  (`profiles.ts::serverOnlySearchSlot`). */
@@ -145,12 +145,14 @@ export function siteCallCell(
 	// `uuid()`, which Core evaluates anew each time and caches nowhere, and
 	// `sleep()`, which waits each time and returns its second argument, as a
 	// test of each row (the list filter) or as each row's value (a calculated
-	// sort). HQ's case search registers none of them (`csql-fn:*`), so a slot
-	// it reads stays out.
+	// sort). A shared filter goes to HQ's case search, which registers none
+	// of them. An independent sort always runs on the device, including on
+	// Search results after HQ has applied the separate request order.
 	if (
 		(CASE_ROW_DRAW_FUNCTIONS.has(fn) || CASE_ROW_PAUSE_FUNCTIONS.has(fn)) &&
-		(facts.nodeTest ? at.caseRowDraw : at.caseRowValueDraw) &&
-		!facts.serverSearch
+		(facts.nodeTest
+			? at.caseRowDraw && !facts.serverSearch
+			: at.caseRowValueDraw)
 	)
 		return HELD;
 	if (facts.shape === "answer-condition") return HELD;

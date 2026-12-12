@@ -13,50 +13,58 @@ from lxml import etree
 
 from proof.android import observe
 from proof.android.test_case_lists import _texts
+from proof.matrix.search_order_calculations import (
+    EDITED_LABEL, LIMIT, MATCHES, ORDERS, REQUEST_ORDER, SOURCE_LABEL, publish_search_order, save_search_order,
+    search_order_cases, search_order_project,
+)
 from proof.observe import services
 from proof.observe.record import Blobs
 from proof.webapps import hq as webapps_hq
-from proof.webapps.test_search_order_calculations import (
-    LIMIT, MATCHES, ORDERS, REQUEST_ORDER, save_search_order, search_order_cases, search_order_project,
-)
 
 
 pytestmark = pytest.mark.reader("android")
 
 
 @pytest.mark.parametrize("inline", [False, True], ids=["standalone", "inline"])
-@pytest.mark.parametrize(("calculation", "refused"), ORDERS)
+@pytest.mark.parametrize(("calculation", "fn"), ORDERS)
 def test_android_keeps_one_order_per_search_results_load(
-    android_documents, hq, editor_driver, android_evidence, monkeypatch, inline, calculation, refused,
+    android_documents, hq, editor_driver, android_evidence, monkeypatch, inline, calculation, fn,
 ):
     from corehq.apps.case_search import utils as case_search
 
     monkeypatch.setattr(case_search, "CASE_SEARCH_MAX_RESULTS", LIMIT)
     document = android_documents["hq-search"]
     database = search_order_cases(document)
-    storage = "results:inline" if inline else "results"
     with webapps_hq.authored_project(document, "A", configure=search_order_project) as project:
-        save_search_order(project, editor_driver, inline, calculation, web=False)
-        with project.released(services.formplayer(), database=database) as release:
-            archive = observe.release_archive(release)
-            with ZipFile(BytesIO(archive)) as files:
-                suite = etree.fromstring(files.read("suite.xml"))
-            if inline:
-                commands = suite.xpath("//entry[session/query/@storage-instance=$storage]/command/@id", storage=storage)
-                command = next(command for command in commands if command.startswith("m0-f"))
-            else:
-                [command] = suite.xpath(
-                    "//remote-request[session/query/@storage-instance=$storage]/command/@id", storage=storage,
-                )
-                assert command == "search_command.m0"
-            blobs = Blobs()
-            record = observe.app(
-                release, blobs, label=f"search-order-{storage}", archive=archive, commands=[command],
-                searches=["Clinic", "Visit"], search_answers={storage: {"village": "north"}},
-            )
-            answer = blobs.get_json(record["answer"])
-            exchanges = blobs.get_json(record["hq"])
-    android_evidence("search-order", {"calculation": calculation, "answer": answer, "exchanges": exchanges})
+        identities = save_search_order(project, editor_driver, inline, calculation, web=False)
+        with project.released(services.formplayer(), database=database, label="source") as release:
+            _visit(release, database, inline, fn, android_evidence, "source", SOURCE_LABEL)
+        publish_search_order(project, editor_driver, inline, calculation, fn, identities, android_evidence, web=False)
+        with project.released(services.formplayer(), database=database, label="published") as release:
+            _visit(release, database, inline, fn, android_evidence, "published", EDITED_LABEL)
+
+
+def _visit(release, database, inline, fn, android_evidence, stage, label):
+    storage = "results:inline" if inline else "results"
+    archive = observe.release_archive(release)
+    with ZipFile(BytesIO(archive)) as files:
+        suite = etree.fromstring(files.read("suite.xml"))
+    if inline:
+        commands = suite.xpath("//entry[session/query/@storage-instance=$storage]/command/@id", storage=storage)
+        command = next(command for command in commands if command.startswith("m0-f"))
+    else:
+        [command] = suite.xpath(
+            "//remote-request[session/query/@storage-instance=$storage]/command/@id", storage=storage,
+        )
+        assert command == "search_command.m0"
+    blobs = Blobs()
+    record = observe.app(
+        release, blobs, label=f"search-order-{storage}-{stage}", archive=archive, commands=[command],
+        searches=["Clinic", "Visit"], search_answers={storage: {"village": "north"}},
+    )
+    answer = blobs.get_json(record["answer"])
+    exchanges = blobs.get_json(record["hq"])
+    android_evidence(f"search-order-{stage}", {"label": label, "answer": answer, "exchanges": exchanges})
     assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
     walk = answer["walks"][command]
     assert not walk.get("raised"), walk
@@ -79,7 +87,7 @@ def test_android_keeps_one_order_per_search_results_load(
     # the second is the named hidden calculation. Both use the loaded cases.
     by_name, by_calculation = listing["sorted"]
     assert by_name["option"] == "Name" and by_name["rows"] == sorted(opened), by_name
-    assert by_calculation["option"] == "(^) Visit order", by_calculation
+    assert by_calculation["option"] == f"(^) {label}", by_calculation
     assert sorted(by_calculation["rows"]) == sorted(opened), by_calculation
     visits = [opened]
     # Each setting opens another list. Within one, the worker enters two
@@ -89,7 +97,7 @@ def test_android_keeps_one_order_per_search_results_load(
         assert matches["Clinic"] == matches["Visit"], matches
         visits.append(matches["Clinic"])
     assert all(sorted(visit) == sorted(opened) for visit in visits), visits
-    if refused in ("random", "uuid"):
+    if fn in ("random", "uuid"):
         # Exclude the pick above. With every key tied it could inherit the
         # Name pick's order and appear to be a fresh draw.
         assert len({tuple(visit) for visit in visits}) > 1, visits

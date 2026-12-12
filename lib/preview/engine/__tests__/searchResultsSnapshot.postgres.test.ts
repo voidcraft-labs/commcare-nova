@@ -35,8 +35,10 @@ import { SEARCH_RESULTS_CAP } from "@/lib/commcare/session";
 import type { CaseType, SearchInputDef } from "@/lib/domain";
 import { caseClaimCaseType } from "@/lib/domain/caseClaim";
 import {
+	between,
 	eq,
 	gt,
+	ifExpr,
 	literal,
 	match,
 	not,
@@ -44,9 +46,11 @@ import {
 	term,
 } from "@/lib/domain/expression/builders";
 import { SEARCH_READING } from "@/lib/domain/expression/temporalType";
+import type { Expression } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
 import { readCases } from "../caseDataBindingHelpers";
+import { previewCaseStoreOrder } from "../caseListOrder";
 import { completedSearchRequest } from "../completedSearchRequest";
 import { readSearchResultsSnapshot } from "../searchResultsSnapshot";
 
@@ -2037,6 +2041,145 @@ describe("a completed search's snapshot", () => {
 			"second-child",
 		]);
 	});
+});
+
+it("applies the HQ cutoff before independent Default order and projects the exact keys used on the device", async () => {
+	const store = storeAs(WORKER);
+	const sortUuid = testUuid("search-device-order");
+	const other = testUuid("second-order");
+	const load = testUuid("first-android-list");
+	const size = 12;
+	// HQ returns the last 500 names. Ordering the entire population first
+	// would admit 000, the first name in the device's ascending order.
+	await sql`insert into cases
+		(case_id, case_name, case_type, app_id, project_id, owner_id, status,
+		 opened_on, modified_on, properties)
+		select name, name, 'patient', ${APP_ID}, ${PROJECT}, ${WORKER}, 'open',
+			now(), now(), '{}'
+		from (select lpad(n::text, 3, '0') as name
+			from generate_series(0, ${SEARCH_RESULTS_CAP}::int) n) roster`.execute(
+		dbHandle.db,
+	);
+	const request: CaseSearchRequest = {
+		maximum: SEARCH_RESULTS_CAP,
+		order: [{ key: "case_name", type: "text", direction: "desc" }],
+	};
+	const page = async (
+		expression: Expression,
+		drawLoad?: string,
+		offset = 0,
+		reversed = false,
+	) => {
+		const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+		config.calculatedSorts = [
+			{
+				uuid: sortUuid,
+				expression,
+				direction: "asc",
+				comparator: "text",
+				priority: 0,
+				label: "Visit order",
+			},
+			{
+				uuid: other,
+				expression: { kind: "call", fn: "uuid", args: [] },
+				direction: "asc",
+				priority: 1,
+			},
+		];
+		const doc = buildDoc({
+			appId: APP_ID,
+			caseTypes: [HOUSEHOLD, PATIENT],
+			modules: [
+				{
+					name: "Visits",
+					caseType: "patient",
+					caseListConfig: config,
+					caseListMenuItem: {},
+					caseSearchConfig: {},
+				},
+			],
+		});
+		const order = previewCaseStoreOrder(
+			{ ...doc.modules[doc.moduleOrder[0]], caseType: "patient" },
+			doc,
+			config,
+			"eng",
+			reversed
+				? { picks: [{ column: sortUuid, reversed }], thenListOrder: true }
+				: undefined,
+			"search",
+		);
+		const result = await readCases(store, {
+			...SEARCH,
+			caseListConfig: config,
+			caseTypeSchemas: buildCaseTypeMap(doc),
+			order: { ...order, drawLoad },
+			page: { offset, limit: size },
+			searchPopulation: { ...SEARCH.searchPopulation, request },
+		});
+		if (result.kind !== "rows") throw new Error(result.kind);
+		expect(result.totalCount).toBe(SEARCH_RESULTS_CAP);
+		return result.rows.map((row) => ({
+			id: row.case_id,
+			key: String(row.calculated[sortUuid]),
+			other: String(row.calculated[other]),
+		}));
+	};
+	const waited = await page({
+		kind: "call",
+		fn: "sleep",
+		args: [term(literal(1)), term(prop("patient", "case_name"))],
+	});
+	expect(waited[0]).toMatchObject({ id: "001", key: "001" });
+	// A single draw could never pass this range. The wire prints the
+	// operand once per bound, so the two draws can pass it together.
+	const repeated = ifExpr(
+		between(
+			{ kind: "call", fn: "random", args: [] },
+			{ lower: literal(0.6), upper: literal(0.4) },
+		),
+		term(literal("first")),
+		term(literal("last")),
+	);
+	const matches = await page(repeated, load);
+	expect(matches[0].key).toBe("first");
+	expect(await page(repeated, load)).toEqual(matches);
+	for (const expression of [
+		{ kind: "call", fn: "random", args: [] },
+		{ kind: "call", fn: "uuid", args: [] },
+		{ kind: "call", fn: "uuid", args: [term(literal(16))] },
+	] satisfies Expression[]) {
+		const first = await page(expression, load);
+		const second = await page(expression, load, size);
+		expect(first).toHaveLength(size);
+		expect(second).toHaveLength(size);
+		const rows = [...first, ...second];
+		expect(new Set(rows.map(({ id }) => id)).size).toBe(rows.length);
+		const keys = rows.map(({ key }) => key);
+		expect(new Set(keys).size).toBe(rows.length);
+		expect(keys).toEqual([...keys].sort());
+		if (expression.fn === "uuid") {
+			const pattern = expression.args.length
+				? /^[A-Z0-9]{16}$/
+				: /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+			for (const key of keys) expect(key).toMatch(pattern);
+		}
+		expect(rows.every(({ key, other }) => key !== other)).toBe(true);
+		expect(await page(expression, load)).toEqual(first);
+		const reversed = await page(
+			expression,
+			load,
+			SEARCH_RESULTS_CAP - size,
+			true,
+		);
+		expect(reversed).toEqual([...first].reverse());
+		expect(await page(expression, testUuid("new-search"))).not.toEqual(first);
+		const web = await page(expression);
+		const webKeys = web.map(({ key }) => key);
+		expect(webKeys).toEqual([...webKeys].sort());
+		expect(await page(expression)).not.toEqual(web);
+	}
 });
 
 it("preserves the retained default Search reset at the real server cap", async () => {

@@ -386,11 +386,17 @@ column of the row is an uncorrelated subquery that Postgres evaluates once per
 query, so a function that draws a fresh value or waits (`random`, `uuid`,
 `sleep`) must never be bound reading nothing of the row. A list compiles
 `random()`, `uuid()` and `uuid(n)` in two slots, a device list's filter and the
-calculated sort of a menu without Search (`cells.ts`, `caseRowDraw` and
+calculated sort on the device, including Search results (`cells.ts`, `caseRowDraw` and
 `caseRowValueDraw`; the sort's value is a key `postgres/sortKeys.ts::sortedBy`
 computes once per row), and each reads the listed row's ID
 (`compileExpression.ts::compileCaseRowDraw`, `compileCaseRowUuid`,
 `randomBase36`), so it draws for each row wherever it stands, bound or not.
+Android's independent sort also binds the list load, rule identity and
+printed call number, and each character position for `uuid(n)`. This
+reproduces the loaded values when a page or Sort by choice needs another
+query. No seed reaches the filter or the Search request. Web Apps takes a
+fresh draw for each page. On flat and grouped pages the quick filter reads
+the same hidden column the sort compares (`sortedBy`, `projectedAliases`).
 The same two slots compile `sleep(ms, value)` (`compileExpression.ts::compileSleep`):
 Core waits `ms` milliseconds per case and returns `value`, and the store
 returns `value`, compiled as its consumer compiles it (a sort key's value as the

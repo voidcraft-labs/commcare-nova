@@ -236,6 +236,10 @@ import { resolveRelationDestination } from "@/lib/domain/expression/relationDest
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import { isExpression } from "@/lib/domain/expression/types";
 import {
+	drawsPerCaseRowCheck,
+	pausesPerCaseRow,
+} from "@/lib/domain/expression/vocabulary/caseRowDraws";
+import {
 	capturesDeviceLocation,
 	deviceLocationSchema,
 } from "@/lib/domain/locationCapture";
@@ -1528,6 +1532,8 @@ export async function readFilterPreview(
  *  worker-language text its sort keys read. */
 export interface CaseStoreOrder {
 	readonly plan: CaseListOrderPlan;
+	/** Android evaluates independent sort values once per list load. */
+	readonly drawLoad?: string;
 	readonly caseProperties: readonly CaseProperty[];
 	/** Every case type's effective catalog, where a column read through a
 	 *  relation finds the type its walk reaches and that type's options. */
@@ -1663,7 +1669,10 @@ function sortKeysForRule(
 	blanks: "first" | "last",
 	caseType: string,
 	columns: ReadonlyMap<string, Column>,
-	order: Pick<CaseStoreOrder, "caseTypes" | "caseProperties" | "locale">,
+	order: Pick<
+		CaseStoreOrder,
+		"caseTypes" | "caseProperties" | "locale" | "drawLoad"
+	>,
 ): CaseStoreSortKey[] {
 	const source =
 		"property" in key
@@ -1725,8 +1734,25 @@ function sortKeysForRule(
 			concat(textLiteral(`[${column.linkText}](`), term(raw), textLiteral(")")),
 		);
 	};
-	if (key.kind === "independent-calculation")
-		return [expressionKey(key.sort.expression)];
+	if (key.kind === "independent-calculation") {
+		const { expression, uuid } = key.sort;
+		const draws = drawsPerCaseRowCheck(expression);
+		if (!draws && !pausesPerCaseRow(expression))
+			return [expressionKey(expression)];
+		return [
+			{
+				kind: "expression",
+				expression,
+				comparator,
+				direction,
+				blanks,
+				orderCalculation: {
+					uuid,
+					...(draws && order.drawLoad && { load: order.drawLoad }),
+				},
+			},
+		];
+	}
 	if (key.kind === "distance-property") {
 		return [
 			{

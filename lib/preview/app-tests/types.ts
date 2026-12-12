@@ -452,6 +452,9 @@ export type AppTestScreen =
 			resultSnapshot?: SearchResultsSnapshot;
 			/** The primary records offered on this served Results page. */
 			offeredResultIds?: readonly string[];
+			/** A fresh order can place the same eligible case on another page.
+			 * Keep only this served page's choices and Android's list identity. */
+			drawnOrder?: { offered: readonly string[]; load?: string };
 			completedInlineSearch?: true;
 			resultDetails?: readonly {
 				readonly caseId: string;

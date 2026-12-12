@@ -65,8 +65,8 @@
  * rows, as the case store evaluates it.
  *
  * The admission cell that holds them in a device list filter and in the
- * calculated sort of a menu without Search (`cells.ts`, `caseRowDraw` and
- * `caseRowValueDraw`), the Preview check of a chosen case
+ * calculated sort on the device, including Search results (`cells.ts`,
+ * `caseRowDraw` and `caseRowValueDraw`), the Preview check of a chosen case
  * (`formOpeningAction.ts`), the case store's compile of the arms above and
  * the notes beside the filter and the sort all read these lists.
  */

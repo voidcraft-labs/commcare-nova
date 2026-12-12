@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { AppTestScope } from "@/lib/db/appTests";
 import {
 	afterEmptySearchRegistrationFormOf,
@@ -8,6 +9,7 @@ import {
 } from "@/lib/domain";
 import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
@@ -218,6 +220,16 @@ export async function appTestRecords(
 	const { state: next, search, searched, read, refusal } = prepared;
 	const screen = next.screen;
 	const menu = context.doc.modules[screen.moduleUuid];
+	const draws =
+		automaticMaximum === undefined &&
+		read?.order?.plan.calculations.some(({ sort }) =>
+			drawsPerCaseRowCheck(sort.expression),
+		);
+	const drawLoad =
+		draws && context.rules.orderDraws === "per-load"
+			? ((answers === undefined ? screen.drawnOrder?.load : undefined) ??
+				randomUUID())
+			: undefined;
 	const resultColumns =
 		searched &&
 		search.submitted !== undefined &&
@@ -274,6 +286,10 @@ export async function appTestRecords(
 							context.store,
 							{
 								...read,
+								...(drawLoad &&
+									read.order && {
+										order: { ...read.order, drawLoad },
+									}),
 								...(resultSearchAnswers && { resultSearchAnswers }),
 								...(automaticMaximum === undefined
 									? { page: { offset: screen.offset ?? 0, limit: 50 } }
@@ -324,6 +340,15 @@ export async function appTestRecords(
 						),
 					);
 	screen.resultSnapshot = captured.snapshot;
+	screen.drawnOrder = draws
+		? {
+				load: drawLoad,
+				offered:
+					result?.kind === "rows"
+						? offeredAppTestRows(result).map((row) => row.case_id)
+						: [],
+			}
+		: undefined;
 	const primary = captured.primaryIds;
 	if (primary && result?.kind === "rows" && automaticMaximum === undefined) {
 		screen.offeredResultIds = offeredAppTestRows(result).flatMap(
@@ -428,6 +453,35 @@ export function offeredAppTestRows(
 	return result.grouped
 		? result.grouped.groups.flatMap((group) => group.rows.slice(0, 1))
 		: result.rows;
+}
+
+/** Revalidate the identities on the page actually offered to this session.
+ * The store applies caseIds after the Search cutoff and the device predicate.
+ * Restricting the query to the page's first row per group also keeps another
+ * group member from becoming a choice on a redraw. */
+export async function appTestChoiceRows(
+	context: AppTestContext,
+	scope: AppTestScope,
+	state: AppTestSessionState,
+) {
+	const screen = state.screen;
+	if (screen.kind !== "records" || !screen.drawnOrder)
+		return appTestRecords(context, scope, state);
+	const { read, refusal } = await prepareAppTestRecords(context, scope, state);
+	const offered = screen.drawnOrder.offered;
+	const result =
+		read && refusal === undefined && offered.length > 0
+			? await readingSurface("list", () =>
+					readCases(context.store, {
+						...read,
+						datumOrder: true,
+						caseIds: offered.filter(
+							(id) => read.caseIds === undefined || read.caseIds.includes(id),
+						),
+					}),
+				)
+			: undefined;
+	return { state: { ...state, screen }, result };
 }
 
 /** A registration a records screen offers: the form, the menu that holds

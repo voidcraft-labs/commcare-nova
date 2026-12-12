@@ -6619,6 +6619,12 @@ def _search_and_menus():
         ),
         "menus-and-case-lists/sort-calculation-without-a-typed-value": (
             order_shape(refused, "sort_calculation", sort_calculation="*", readings=True),
+            order_shape(refused, "sort_calculation", sort_calculation="sleep(0, *)"),
+            order_shape(unsettled, "sort_calculation", sort_calculation="sleep(0, unknown())"),
+            order_shape(accepted, "sort_calculation", sort_calculation="sleep(0, @case_id)"),
+            order_shape(accepted, "sort_calculation", sort_calculation="random()"),
+            order_shape(accepted, "sort_calculation", sort_calculation="uuid()"),
+            order_shape(accepted, "sort_calculation", sort_calculation="uuid(12)"),
             order_shape(accepted, "sort_calculation", readings=True),
             order_shape(accepted, "sort_calculation", sort_calculation="'north'", readings=True),
             order_shape(accepted, "sort_calculation", sort_calculation="visits * 2", readings=True,

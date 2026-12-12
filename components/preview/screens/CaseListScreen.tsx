@@ -55,6 +55,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { v4 as uuidv4 } from "uuid";
 import { ContentFrame } from "@/components/builder/ContentFrame";
 import { renderColumnCell } from "@/components/builder/case-list-config/columnCellRenderer";
 import { summarizeFilter } from "@/components/builder/case-list-config/predicateSummary";
@@ -151,6 +152,7 @@ import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
 import { UNREADABLE_VIEWER_TIME_ZONE_TITLE } from "@/lib/domain/deviceTimeZone";
 import { effectiveFilterForEmission } from "@/lib/domain/expression/simplify";
 import type { Expression } from "@/lib/domain/expression/types";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import {
 	calculatedSortWordingId,
@@ -1973,6 +1975,38 @@ export function CaseListScreen({
 	 * it: the device's next read holds the claimed case. */
 	const standingSubmission = submittedSearchOf(searchState)?.submission ?? "";
 	const selectionScopeKey = `${standingSubmission}\u0000${stateScopeKey}\u0000${restoreScopeKey}\u0000${previewSessionId}`;
+	// Android's entity list survives a filter edit, a Sort by pick, a page
+	// turn and a visit to Details. A new list or Search gets fresh draws.
+	const draws = useMemo(
+		() =>
+			readConfig?.calculatedSorts?.some(({ expression }) =>
+				drawsPerCaseRowCheck(expression),
+			) === true,
+		[readConfig],
+	);
+	const drawScope =
+		draws && listShown && platformRules.orderDraws === "per-load"
+			? selectionScopeKey
+			: undefined;
+	const startOrderLoad = () =>
+		drawScope === undefined
+			? undefined
+			: {
+					scope: drawScope,
+					config: readConfig,
+					search: activeSearchInputValues,
+					replacementRevision,
+					key: uuidv4(),
+				};
+	const [orderLoad, setOrderLoad] = useState(startOrderLoad);
+	if (
+		orderLoad?.scope !== drawScope ||
+		(orderLoad !== undefined &&
+			(orderLoad.config !== readConfig ||
+				orderLoad.search !== activeSearchInputValues ||
+				orderLoad.replacementRevision !== replacementRevision))
+	)
+		setOrderLoad(startOrderLoad);
 	const openedSearchResult = usePreviewSearchResultDetail(previewSessionId);
 	const openEntryResult =
 		openCase?.resultDetail?.scope === selectionScopeKey ? openCase : undefined;
@@ -2359,6 +2393,11 @@ export function CaseListScreen({
 		...(csqlRuntime !== undefined && { csqlRuntime }),
 		chosenCaseIds: stepSession.chosenCaseIds,
 		sortChoice,
+		orderDrawLoad: orderLoad?.key,
+		orderDrawFilter:
+			draws && platformRules.orderDraws === "per-request"
+				? filterText
+				: undefined,
 	});
 	const launchListEntry = useEntryPointLaunch();
 	const iconLaunchPending = useRef(false);
@@ -4132,6 +4171,7 @@ export function CaseListScreen({
 			csqlRuntime,
 			chosenCaseIds: stepSession.chosenCaseIds,
 			sortChoice,
+			orderDrawLoad: orderLoad?.key,
 			viewerTimeZone: viewerTimeZone(),
 			...(selectionJournal && {
 				deviceJournal: {

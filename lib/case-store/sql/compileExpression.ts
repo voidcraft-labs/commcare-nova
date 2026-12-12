@@ -193,6 +193,9 @@ export type CompilePredicateThunk = (
  */
 export interface ExpressionCompileContext extends TermCompileContext {
 	compilePredicate?: CompilePredicateThunk;
+	/** Android's per-list independent sort. Each evaluation site receives
+	 * a new salt before Postgres evaluates it for the listed case. */
+	nextSortDraw?: () => string;
 	/** A calculated column: a device number keeps Core's NaN as a value
 	 * (`deviceNumber`). Every device reading computes on binary64. */
 	deviceCaseCalculation?: true;
@@ -1354,8 +1357,8 @@ function compileCaseCompressedId(
 /**
  * `random()` where a case list reads it, in the two slots the admission table
  * holds it in a record rule (`cells.ts`): a device list's filter, which tests
- * each case with it (`caseRowDraw`), and the calculated sort of a menu without
- * Search, which orders by each case's value of it (`caseRowValueDraw`, a key
+ * each case with it (`caseRowDraw`), and the calculated sort on any menu,
+ * which orders by each case's value of it (`caseRowValueDraw`, a key
  * `postgres/sortKeys.ts::sortedBy` computes once per row). Core draws a fresh
  * value in [0, 1) each time it evaluates the call (`XPathRandomFunc.evalBody`),
  * as Postgres's `random()` does. A subquery that reads nothing of the row is
@@ -1364,7 +1367,22 @@ function compileCaseCompressedId(
  * row, bound (`readOnce`) or not.
  */
 function compileCaseRowDraw(ctx: ExpressionCompileContext) {
+	if (ctx.nextSortDraw) return heldSortNumber(ctx, ctx.nextSortDraw());
 	return sql<number>`(random() + 0 * length(${sql.ref(`${ctx.anchorAlias}.case_id`)}))`;
+}
+
+/** Android filters and sorts the loaded entities again. Preview reads a
+ * bounded SQL page each time, so reproduce each call's draw from its list
+ * load, independent rule, call site and case. A base-36 ID also needs one
+ * draw per character. Use 53 bits for a number strictly below one. */
+function heldSortNumber(
+	ctx: ExpressionCompileContext,
+	salt: string,
+	position = sql`0`,
+) {
+	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
+	return sql<number>`((hashtextextended(${salt}::text || ${row}, ${position}::bigint)
+		& 9007199254740991) / 9007199254740992::float8)`;
 }
 
 /**
@@ -1417,6 +1435,18 @@ function compileSleep(
  * reads it once, and that binding would otherwise draw once for the read.
  */
 function compileCaseRowUuid(ctx: ExpressionCompileContext) {
+	if (ctx.nextSortDraw) {
+		const row = sql.ref(`${ctx.anchorAlias}.case_id`);
+		// The 128-bit draw keeps the version and variant bits of a UUIDv4.
+		return bindOnce(
+			"sort_uuid",
+			sql`md5(${ctx.nextSortDraw()}::text || ${row})`,
+			(hex) => sql<string>`overlay(
+				overlay(${hex} placing '4' from 13)
+				placing substr('89ab', 1 + (get_byte(decode(${hex}, 'hex'), 8) & 3), 1)
+				from 17)::uuid::text`,
+		);
+	}
 	return sql<string>`(gen_random_uuid()::text || substr(${sql.ref(`${ctx.anchorAlias}.case_id`)}, 1, 0))`;
 }
 
@@ -1435,11 +1465,14 @@ function randomBase36(
 	ctx: ExpressionCompileContext,
 ) {
 	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
+	const draw = ctx.nextSortDraw
+		? heldSortNumber(ctx, ctx.nextSortDraw(), sql`digits.ordinal`)
+		: sql`random()`;
 	return sql<string>`(select coalesce(string_agg(
-		substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(random() * 36)::int, 1), ''), '')
+		substr('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ', 1 + floor(${draw} * 36)::int, 1), ''), '')
 		from (select ${length} + 0 * length(${row}) as n offset 0) as uuid_length
 		cross join lateral generate_series(1::bigint, case when uuid_length.n > ${sql.lit(PREVIEW_UUID_LENGTH_LIMIT)}
-			then (${UUID_TOO_LONG}::text || left(${row}, 0))::bigint else uuid_length.n end))`;
+			then (${UUID_TOO_LONG}::text || left(${row}, 0))::bigint else uuid_length.n end) as digits(ordinal))`;
 }
 
 function carriesCaseUtf16(expr: DomainExpression): boolean {

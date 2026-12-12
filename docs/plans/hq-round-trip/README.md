@@ -129,14 +129,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   REFUSED). Left: hold a list without a tile layout, with a listed publish
   change, since Nova's publish writes the column; and bring a tile list in as
   Web Apps only.
-- **Fresh values in the calculated sort of a menu with Search.** Today
-  `random()`, `uuid()` and `sleep()` are held in a device list's filter and in
-  the calculated sort of a menu without Search
-  (`lib/domain/expression/vocabulary/caseRowDraws.ts`, `cells.ts`). Left: the
-  calculated sort of a menu that offers Search. `sleep()` stays refused in a
-  calculated column and the other record slots, and a negative wait shows
-  Preview's generic list failure (`lib/case-store/sql/compileExpression.ts`,
-  `compileSleep`).
 - **A fresh value inside the text of a date and time.** Where the printed
   wire repeats an operand, the case store draws `random()` and `uuid()` as
   often as a device does, in every arm but one

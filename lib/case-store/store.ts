@@ -328,6 +328,9 @@ export type SortKey = { readonly showOwner?: "name" } & (
 	| {
 			readonly kind: "expression";
 			readonly expression: DomainExpression;
+			/** One independent Default order value shared by all picks and the
+			 * quick filter. Android keeps a draw for the life of a list. */
+			readonly orderCalculation?: { uuid: string; load?: string };
 			readonly comparator: "text" | "integer" | "decimal";
 			readonly direction: "asc" | "desc";
 			readonly blanks: "first" | "last";

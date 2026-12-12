@@ -1492,17 +1492,21 @@ case name as the next item to break ties. **Name in Sort by** gives workers a
 way to choose that calculation themselves. Publishing checks that the project
 space can keep calculated order rules.
 
-A calculation that uses `random()` or `uuid()` draws a new value for each case
-every time the list loads, so the cases can come in a different order each
-time. Web Apps loads the list again for every page, so a case can move to
-another page, while Android keeps one order until the list opens again.
-Preview loads the list again for every page. A menu with Search can't order its
-list this way. To keep the order steady, you can order by a property instead.
+On a menu with **Search**, CommCare HQ first chooses the matching cases up
+to the project space’s result limit. **Default order** then sorts the cases
+the worker receives. Changing this order leaves the Search limit and the
+cases HQ sends alone.
 
-A calculation that uses `sleep()` orders the cases by the value it gives, and
-a phone waits before it works out each case's value, so the list takes longer
-to open. Preview doesn't pause here: it orders the cases by the same values
-without waiting. A menu with Search can't order its list this way.
+A calculation that uses `random()` or `uuid()` draws a new value for each case
+when the list opens. Web Apps draws again for each page, so a case can appear
+twice or be missed while paging. Android keeps the same values while the
+worker filters or sorts the list. Running Search again gives the cases new
+values. Preview follows the platform you choose. For a steady order, you can
+sort by a case property.
+
+A calculation that uses `sleep()` orders cases by its second value. CommCare
+waits for each case, so the list can take longer to open. Preview uses the
+same values without waiting. A negative wait can stop the list from opening.
 
 In an app that runs only on Android, a location can order cases by distance
 from the worker: open the rule of an item that holds a location and choose

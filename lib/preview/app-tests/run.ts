@@ -121,6 +121,7 @@ import {
 	selectAppTestRecords,
 } from "./navigation";
 import {
+	appTestChoiceRows,
 	appTestRecords,
 	appTestSearchWorld,
 	appTestStartingSearch,
@@ -1277,6 +1278,7 @@ function appTestOpenDetails(
 				...screen,
 				resultSnapshot: undefined,
 				offeredResultIds: undefined,
+				drawnOrder: undefined,
 			},
 		},
 		history: [...state.history, appTestHistoryEntry(screen, state.selections)],
@@ -1387,6 +1389,15 @@ async function advanceAppTestOnScreen(
 		case "routeBack":
 		case "back": {
 			next = appTestStepBack(state);
+			if (
+				screen.kind !== "details" &&
+				next.screen.kind === "records" &&
+				next.screen.drawnOrder?.load
+			)
+				next = {
+					...next,
+					screen: { ...next.screen, drawnOrder: undefined, offset: 0 },
+				};
 			break;
 		}
 		case "routeContinue":
@@ -1763,17 +1774,11 @@ async function advanceAppTestOnScreen(
 				throw new AppTestActionError(
 					"Open a list where you can check several records.",
 				);
-			const read = await appTestRecords(context, scope, state);
+			const read = await appTestChoiceRows(context, scope, state);
 			const checked = new Set(screen.checkedCaseIds ?? []);
 			if (action.checked) {
 				const rows =
-					read.result?.kind === "rows"
-						? read.result.grouped
-							? read.result.grouped.groups.flatMap((group) =>
-									group.rows.slice(0, 1),
-								)
-							: read.result.rows
-						: [];
+					read.result?.kind === "rows" ? offeredAppTestRows(read.result) : [];
 				const visible = new Set(rows.map((row) => row.case_id));
 				for (const id of action.caseIds) {
 					if (!visible.has(id))
@@ -1813,6 +1818,15 @@ async function advanceAppTestOnScreen(
 						: [];
 			if (caseIds.length === 0)
 				throw new AppTestActionError("Check at least one record to continue.");
+			if (
+				!staged &&
+				screen.kind === "records" &&
+				screen.drawnOrder &&
+				caseIds.some((id) => !screen.drawnOrder?.offered.includes(id))
+			)
+				throw new AppTestActionError(
+					"A selected record is not on this page of results.",
+				);
 			if (
 				!staged &&
 				screen.kind === "records" &&
@@ -1885,13 +1899,15 @@ async function advanceAppTestOnScreen(
 					break;
 				}
 			}
-			const read = await appTestRecords(
-				context,
-				scope,
-				state,
-				undefined,
-				staged ? APP_TEST_RECORD_LIMIT : undefined,
-			);
+			const read = staged
+				? await appTestRecords(
+						context,
+						scope,
+						state,
+						undefined,
+						APP_TEST_RECORD_LIMIT,
+					)
+				: await appTestChoiceRows(context, scope, state);
 			if (
 				read.result?.kind !== "rows" ||
 				new Set(caseIds).size !== caseIds.length
@@ -1997,6 +2013,7 @@ async function advanceAppTestOnScreen(
 				screen: {
 					...screen,
 					searchEntry: { cleared: true as const, draft: [], errors: {} },
+					drawnOrder: undefined,
 					searchAnswers: undefined,
 					registeredCaseId: undefined,
 					offset: 0,

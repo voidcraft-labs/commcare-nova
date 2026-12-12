@@ -130,9 +130,17 @@ function compileSortKey(
 	/** The terms, reading the column from the rows aliased `rows`. */
 	readonly termsOver: (rows: string) => SortTerm[];
 } {
-	const context = key.showOwner
+	let context: ExpressionCompileContext = key.showOwner
 		? { ...exprCtx, showColumnOwnerName: true }
 		: exprCtx;
+	const calculation = key.kind === "expression" && key.orderCalculation;
+	if (calculation && calculation.load !== undefined) {
+		// Each printed call gets its own draw, in a namespace independent of
+		// the rule's current priority and the worker's Sort by choices.
+		let call = 0;
+		const rule = `${calculation.load}:${calculation.uuid}`;
+		context = { ...context, nextSortDraw: () => `${rule}:${call++}:` };
+	}
 	const rawValue =
 		key.kind === "case-mapping"
 			? compileCaseMapping(key, exprCtx)
@@ -223,10 +231,12 @@ export function sortedBy(
 	readonly terms: SortTerm[];
 	readonly termsOver: (rows: string) => SortTerm[];
 	readonly aliases: string[];
+	readonly projectedAliases: { uuid: string; alias: string }[];
 } {
 	const columns: AliasedRawBuilder<unknown, string>[] = [];
 	const keys: ((rows: string) => SortTerm[])[] = [];
 	const aliases: string[] = [];
+	const projectedAliases: { uuid: string; alias: string }[] = [];
 	const ascending = (
 		values: readonly AliasableExpression<unknown>[] | undefined,
 		position: string,
@@ -242,6 +252,13 @@ export function sortedBy(
 	ascending(order.leading, "leading");
 	sort.forEach((key, index) => {
 		const alias = `${SORT_VALUE_ALIAS}_${index}`;
+		if (key.kind === "expression" && key.orderCalculation) {
+			const { uuid } = key.orderCalculation;
+			// Android can pick the same key as an earlier tie-break. Once
+			// that key ties it cannot break a later tie with itself.
+			if (projectedAliases.some((entry) => entry.uuid === uuid)) return;
+			projectedAliases.push({ uuid, alias });
+		}
 		const compiled = compileSortKey(key, exprCtx, caseType, alias);
 		columns.push(compiled.column);
 		aliases.push(alias);
@@ -249,7 +266,13 @@ export function sortedBy(
 	});
 	ascending(order.trailing, "trailing");
 	const termsOver = (rows: string) => keys.flatMap((terms) => terms(rows));
-	return { columns, terms: termsOver(SORTED_ROWS), termsOver, aliases };
+	return {
+		columns,
+		terms: termsOver(SORTED_ROWS),
+		termsOver,
+		aliases,
+		projectedAliases,
+	};
 }
 
 /** The filtered read, as the query that orders it selects from it. */

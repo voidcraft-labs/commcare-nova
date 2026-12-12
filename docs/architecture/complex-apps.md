@@ -2012,6 +2012,18 @@ HQ-side search, and Postgres for the preview (`lib/case-store/sql`). Search-butt
 conditions, results availability, and default ordering are authored in the case
 workspace; `content/docs/case-workspace.mdx` is the user-facing guide.
 
+Search request order (`commcare_sort`) decides which hits fit the project
+space's limit (`case_search/utils.py::CaseSearchQueryBuilder.build_query`).
+An independent Default order calculation belongs to the short detail
+(`app_manager/util.py::get_sort_and_sort_only_columns`). Core evaluates it
+for each returned case (`NodeEntityFactory.getEntity`). Formplayer can reuse
+the Search response while rebuilding the list for each page
+(`MenuSessionRunnerService.doQuery`, `EntityScreenHelper.initEntities`).
+Android keeps the values loaded by `EntityLoaderHelper.loadEntities` as
+the worker filters or sorts. Preview and App Test give `random()` and
+`uuid()` those lifetimes. Preview returns the second argument of `sleep()`
+without pausing the shared database. A negative wait fails the list.
+
 A Search prompt carries everything CommCare's `<prompt>` can: a hint, a required
 condition (always or conditional, with a message), one check with its message,
 lookup-backed `select` / `multi-select` choices, and a hidden system value the

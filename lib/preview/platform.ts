@@ -658,6 +658,10 @@ export interface PreviewPlatformRules {
 		readonly back: "address" | "new-list";
 		readonly search: "keeps-sort" | "new-list";
 	};
+	/** A device evaluates each entity's independent sort as it loads.
+	 * Formplayer rebuilds the entities for a page request. Android filters
+	 * and sorts the loaded entities until the worker opens another list. */
+	readonly orderDraws: "per-request" | "per-load";
 	/** A menu or form badge's evaluated text. Web Apps shows the text
 	 *  Formplayer returns as the command's `badgeText` whole, in list and grid
 	 *  styles (`menus/views.js`); Android's `MenuAdapter.updateBadgeView`
@@ -840,6 +844,7 @@ export const PREVIEW_PLATFORM_RULES = {
 			marks: "pick-only",
 		}),
 		caseListReturn: Object.freeze({ back: "address", search: "keeps-sort" }),
+		orderDraws: "per-request",
 		menuBadge: "whole",
 		gridMenuAudio: "none",
 		caseMap: "switched-first-address",
@@ -974,6 +979,7 @@ export const PREVIEW_PLATFORM_RULES = {
 			marks: "list-order-and-pick",
 		}),
 		caseListReturn: Object.freeze({ back: "new-list", search: "new-list" }),
+		orderDraws: "per-load",
 		menuBadge: "shortened",
 		gridMenuAudio: "hold",
 		caseMap: "address-and-layers",

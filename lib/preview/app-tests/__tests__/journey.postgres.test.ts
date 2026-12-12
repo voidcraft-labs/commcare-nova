@@ -2479,6 +2479,113 @@ it("searches every open record of the type when only the device list has a condi
 	]);
 });
 
+it.each(["web-apps", "android"] as const)(
+	"selects only the case offered on the last page of a shuffled Search (%s)",
+	async (platform) => {
+		const doc = buildDoc({
+			caseTypes: [{ name: "person", properties: [] }],
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseListConfig: {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						calculatedSorts: [
+							{
+								uuid: testUuid("app-test-visit-order"),
+								expression: { kind: "call", fn: "random", args: [] },
+								direction: "asc",
+								priority: 0,
+								comparator: "decimal",
+							},
+						],
+						searchInputs: [
+							simpleSearchInputDef(
+								testUuid("app-test-visit-name"),
+								"person_name",
+								"Name",
+								"text",
+								"case_name",
+							),
+						],
+					},
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ id: "note", kind: "text" })],
+						},
+					],
+				},
+			],
+		});
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		const records = Array.from({ length: 51 }, (_, index) => ({
+			id: `person-${index}`,
+			caseType: "person",
+			name: `Person ${index}`,
+		}));
+		let current = await startAppTest(scope, {
+			requestId: "start",
+			expectedBlueprintSeq: 0,
+			input: {
+				purpose: "Choose from shuffled Search results",
+				platform,
+				scenario: { records },
+			},
+		});
+		const act = async (action: AppTestAction) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				expectedStep: current.step,
+				requestId: `step-${current.step}`,
+				action,
+			});
+			return current.observation;
+		};
+		const ids = (observation: unknown) =>
+			z
+				.object({
+					results: z.object({
+						rows: z.array(z.object({ case_id: z.string() })),
+					}),
+				})
+				.parse(observation)
+				.results.rows.map(({ case_id }) => case_id);
+		if (current.observation.screen === "device-home")
+			await act({ kind: "continue" });
+		await act({ kind: "menu", moduleUuid: doc.moduleOrder[0] });
+		const first = ids(await act({ kind: "search", answers: [] }));
+		expect(first).toHaveLength(50);
+		const last = ids(await act({ kind: "page", offset: 50 }));
+		expect(last).toHaveLength(1);
+		const again = ids(await act({ kind: "page", offset: 0 }));
+		if (platform === "android") {
+			expect(again).toEqual(first);
+			expect(first).not.toContain(last[0]);
+		} else expect(again).not.toEqual(first);
+		const fresh = ids(await act({ kind: "search", answers: [] }));
+		expect(fresh).not.toEqual(again);
+		const offered = ids(await act({ kind: "page", offset: 50 }));
+		expect(offered).toHaveLength(1);
+		const other = fresh.find((id) => !offered.includes(id));
+		if (!other) throw new Error("Expected an eligible record off this page.");
+		expect(await act({ kind: "select", caseIds: [other] })).toMatchObject({
+			completed: false,
+			error: "A selected record is not on this page of results.",
+		});
+		expect(await act({ kind: "select", caseIds: offered })).toMatchObject({
+			screen: "details",
+			record: { case_id: offered[0] },
+		});
+	},
+);
+
 it.each(["text", "compound"] as const)(
 	"shows the submitted optional Search answer in App Test (%s)",
 	async (mode) => {

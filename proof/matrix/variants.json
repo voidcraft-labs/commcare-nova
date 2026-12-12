@@ -55878,6 +55878,125 @@
 		}
 	},
 	{
+		"id": "hq-search/order-by-a-random-draw",
+		"base": "hq-search",
+		"entry": "menus-and-case-lists/sort-calculation-authored-calculation-row-field",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/sort_elements",
+			"value": [
+				{
+					"field": "",
+					"type": "plain",
+					"direction": "ascending",
+					"blanks": "first",
+					"display": { "en": "Visit order" },
+					"sort_calculation": "random()",
+					"doc_type": "SortElement"
+				}
+			]
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/calculatedSorts/0/expression",
+				"value": { "kind": "call", "fn": "random", "args": [] }
+			},
+			{
+				"key": ["module", { "$menu": 0 }],
+				"pointer": "/caseListConfig/calculatedSorts/0/comparator",
+				"value": "text"
+			}
+		]
+	},
+	{
+		"id": "hq-search/order-by-a-generated-id-after-the-request-order",
+		"base": "hq-search",
+		"entry": "menus-and-case-lists/sort-calculation-authored-calculation-row-field",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/2/case_details/short/sort_elements",
+			"value": [
+				{
+					"field": "",
+					"type": "plain",
+					"direction": "ascending",
+					"blanks": "first",
+					"display": { "en": "Visit order" },
+					"sort_calculation": "uuid(12)",
+					"doc_type": "SortElement"
+				}
+			]
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 2 }],
+				"pointer": "/caseListConfig/calculatedSorts/0/expression",
+				"value": {
+					"kind": "call",
+					"fn": "uuid",
+					"args": [
+						{ "kind": "term", "term": { "kind": "literal", "value": 12 } }
+					]
+				}
+			}
+		]
+	},
+	{
+		"id": "hq-search/order-by-the-returned-case-id-after-the-request-order",
+		"base": "hq-search",
+		"entry": "menus-and-case-lists/sort-calculation-authored-calculation-row-field",
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/2/case_details/short/sort_elements",
+			"value": [
+				{
+					"field": "",
+					"type": "plain",
+					"direction": "ascending",
+					"blanks": "first",
+					"display": { "en": "Visit order" },
+					"sort_calculation": "sleep(0, @case_id)",
+					"doc_type": "SortElement"
+				}
+			]
+		},
+		"holds": [
+			{
+				"key": ["module", { "$menu": 2 }],
+				"pointer": "/caseListConfig/calculatedSorts/0/expression/fn",
+				"value": "sleep"
+			},
+			{
+				"key": ["module", { "$menu": 2 }],
+				"pointer": "/caseListConfig/calculatedSorts/0/expression/args/1/term/property",
+				"value": "case_id"
+			}
+		]
+	},
+	{
+		"id": "hq-search/order-by-a-collection",
+		"base": "hq-search",
+		"entry": "menus-and-case-lists/sort-calculation-without-a-typed-value",
+		"standing": "never",
+		"place": { "kind": "case-list", "menu": 0, "name": "Clients" },
+		"change": {
+			"op": "set-json",
+			"pointer": "/modules/0/case_details/short/sort_elements",
+			"value": [
+				{
+					"field": "",
+					"type": "plain",
+					"direction": "ascending",
+					"blanks": "first",
+					"display": { "en": "Visit order" },
+					"sort_calculation": "*",
+					"doc_type": "SortElement"
+				}
+			]
+		}
+	},
+	{
 		"id": "hq-search/order-puts-the-searched-village-first",
 		"base": "hq-search",
 		"entry": "expressions-and-data/search-input-results-read-in-the-search-results-detail",

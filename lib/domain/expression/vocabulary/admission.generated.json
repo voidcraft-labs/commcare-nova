@@ -1959,12 +1959,10 @@
 					"call:pi",
 					"call:position",
 					"call:pow",
-					"call:random",
 					"call:replace",
 					"call:round",
 					"call:selected-at",
 					"call:sin",
-					"call:sleep",
 					"call:sort",
 					"call:sort-by",
 					"call:sqrt",
@@ -1977,7 +1975,6 @@
 					"call:tan",
 					"call:translate",
 					"call:upper-case",
-					"call:uuid",
 					"call:weighted-checklist",
 					"shape:case-leaf-text",
 					"shape:search-result-sequence"
@@ -1986,6 +1983,9 @@
 					"call:device-datetime-default"
 				],
 				"held": [
+					"call:random",
+					"call:sleep",
+					"call:uuid",
 					"shape:answer-condition"
 				]
 			},

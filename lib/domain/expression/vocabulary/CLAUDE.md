@@ -44,7 +44,7 @@ list of its own.
   `call`, `here()`, pattern match and record conditional; the scope a held
   cell names, and the collection, scope, supply and type rules, stay in the
   checker. The builder's menus read the same cells. A device list's filter
-  (as a test of each case) and the calculated sort of a menu without Search
+  (as a test of each case) and the calculated sort on any menu
   (as each case's value) hold the functions Core evaluates again for every
   case (`caseRowDraws.ts`): `random()` and `uuid()`, which draw, and
   `sleep()`, which waits and returns its second argument; a record rule types

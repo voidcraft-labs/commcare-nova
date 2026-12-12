@@ -651,6 +651,8 @@ type RunningCaseReadArgs = {
 	/** The worker's picks in the list's Sort by
 	 *  (`lib/preview/caseListSortMenu.ts`), plain JSON. */
 	sortChoice?: CaseListSortChoice;
+	/** Identifies an Android list load for ordering alone. */
+	orderDrawLoad?: string;
 };
 
 /** A running read made ready: the store bound to the worker and the read's
@@ -1011,6 +1013,10 @@ async function prepareRunningCaseRead(
 		args,
 		searched,
 	);
+	const drawLoad =
+		rules.orderDraws === "per-load"
+			? uuidSchema.safeParse(args.orderDrawLoad).data
+			: undefined;
 	/* A search's rows reach the store folded with what the device worked
 	 * out; a browse list's filter compiles as authored, its chosen case
 	 * bound. */
@@ -1061,7 +1067,9 @@ async function prepareRunningCaseRead(
 			caseIds: args.caseIds,
 			caseTypeSchemas,
 			caseListConfig: args.caseListConfig,
-			...(order !== undefined && { order }),
+			...(order !== undefined && {
+				order: drawLoad ? { ...order, drawLoad } : order,
+			}),
 			parentCase: args.parentCase,
 			inputValues,
 			...(searchCsql !== undefined && { searchCsql }),

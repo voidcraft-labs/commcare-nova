@@ -148,7 +148,7 @@ typing follows an explicit record-type predicate or identity-bearing case-id
 comparison. A custom property's qualifier never invents the query's row type.
 In a record rule `sleep(ms, value)` types as `value`, which Core returns as it
 evaluated (`XPathSleepFunc.evalBody`); the list filter and the calculated sort
-of a menu without Search hold it (`vocabulary/caseRowDraws.ts`), and the case
+on a menu with or without Search hold it (`vocabulary/caseRowDraws.ts`), and the case
 store compiles it to that value with no wait. Its wait there is not held to
 the number-literal check: Core reads text that is no number as a wait of 0
 (`FunctionUtils.toInt`). Form logic keeps its untyped

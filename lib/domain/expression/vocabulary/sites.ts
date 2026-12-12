@@ -110,9 +110,9 @@ export interface SiteFacts {
 	/** The device evaluates the rule before a search is sent, so it chooses
 	 *  between clauses itself. */
 	readonly devicePrompt: boolean;
-	/** Whether CommCare HQ's case search reads the slot (`SlotProfile.targets`
-	 *  holds `CS`): never, always, or on a menu that searches and keeps no
-	 *  search condition of its own. */
+	/** Whether the slot's profile includes Search (`CS`). This can mean a
+	 *  filter shared with HQ's case search, or a device expression evaluated
+	 *  against the records that search supplies. */
 	readonly serverSearch: "never" | "always" | "when-searchable";
 	/** The calls a record rule holds at the site. */
 	readonly calls: SiteCallReading;
@@ -134,7 +134,7 @@ export interface SiteFacts {
 	 *  device draws once per entity as the list loads and sorts by what it
 	 *  drew (`NodeEntityFactory.getEntity`, `EntitySorter`), Formplayer again
 	 *  on each request (`EntityScreenHelper.initEntities`) and Android again
-	 *  on each load; the case store draws once per listed row on each read
+	 *  on each load. The case store holds Android draws across page reads
 	 *  (`sortKeys.ts::sortedBy` computes each key once per row). `sleep()`
 	 *  stands here too: the device waits once per entity as the list loads,
 	 *  and the case store returns the value without waiting. */

@@ -1037,7 +1037,18 @@ export class PostgresCaseStore implements CaseStore {
 		searchResultSupportingIds?: readonly string[],
 		indexedResultIds?: readonly string[],
 	) {
-		const calculated = args.calculated ?? [];
+		// A drawn independent sort already computes the entity's value.
+		// Project that exact key into the quick filter, even on grouped pages.
+		const ordered = new Set(
+			(args.sort ?? []).flatMap((key) =>
+				key.kind === "expression" && key.orderCalculation
+					? [key.orderCalculation.uuid]
+					: [],
+			),
+		);
+		const calculated = (args.calculated ?? []).filter(
+			(column) => !ordered.has(column.uuid),
+		);
 		const distances = new Map(
 			(args.sort ?? []).flatMap((key) =>
 				key.kind === "distance" ? [[key.valueId, key] as const] : [],
@@ -2649,10 +2660,13 @@ export class PostgresCaseStore implements CaseStore {
 		// disjoint keyspace.
 		const rows = (await read()) as Array<CaseRow & Record<string, unknown>>;
 
+		const displayed = sorted?.projectedAliases.length
+			? [...calcAliases, ...sorted.projectedAliases]
+			: calcAliases;
 		const shaped = rows.map((row) =>
 			this.shapeCaseRow(
 				row,
-				calcAliases,
+				displayed,
 				sorted?.aliases ?? (paged ? pageOrder : []),
 				args.searchPopulation !== undefined,
 				args.caseTypeSchemas,
@@ -3557,13 +3571,16 @@ export class PostgresCaseStore implements CaseStore {
 		// Rows arrive already clustered and already in member order, so
 		// one linear pass on adjacent keys rebuilds the groups — the same
 		// adjacency `getEntitiesForCurrentPage` counts boundaries on.
+		const displayed = sorted?.projectedAliases.length
+			? [...calcAliases, ...sorted.projectedAliases]
+			: calcAliases;
 		const ready = await this.restoreDecimalMetadata(
 			db,
 			args.appId,
 			rows.map((row) =>
 				this.shapeCaseRow(
 					row,
-					calcAliases,
+					displayed,
 					[...GROUPED_ROW_ALIASES, ...(sorted?.aliases ?? [])],
 					args.searchPopulation !== undefined,
 					args.caseTypeSchemas,
