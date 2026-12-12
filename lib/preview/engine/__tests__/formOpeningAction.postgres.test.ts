@@ -4361,14 +4361,16 @@ it.each([
 );
 
 it.each([
-	["boolean", "2", "1", "same"],
-	["number", "2", "1", "different"],
-	["boolean", "0", "1", "different"],
-	["boolean", "0", "0", "same"],
-	["boolean", "2", "0", "different"],
+	["boolean", "2", "1", "same", 1],
+	["number", "2", "1", "different", 1],
+	["boolean", "0", "1", "different", 1],
+	["boolean", "0", "0", "same", 1],
+	["boolean", "2", "0", "different", 1],
+	["boolean", "2", "1", "same", "1"],
+	["string", "2", "1", "different", "1"],
 ] as const)(
-	"compares a signed %s Hidden Value with a generated case number of %s before and after copying %s",
-	async (held, amount, spelling, comparison) => {
+	"compares a signed %s Hidden Value with a generated case number of %s before and after copying %s (%s beside %j)",
+	async (held, amount, spelling, comparison, alternative) => {
 		const source = testUuid("amount-source");
 		const flag = testUuid("amount-flag");
 		const mixed = testUuid("amount-mixed");
@@ -4410,8 +4412,8 @@ it.each([
 					kind: "hidden",
 					id: "mixed",
 					calculate: ifExpr(
-						eq(formField(flag), literal("number")),
-						term(literal(1)),
+						neq(formField(flag), literal("boolean")),
+						term(literal(alternative)),
 						spelling === "1" ? matchAll() : matchNone(),
 					),
 				},
