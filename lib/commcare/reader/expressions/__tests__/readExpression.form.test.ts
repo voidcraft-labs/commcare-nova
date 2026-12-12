@@ -97,6 +97,7 @@ describe("a form slot's text read through the reading hook", () => {
 		const selection = testUuid("chosen-visit");
 		const doc = buildDoc(
 			{
+				caseTypes: [{ name: "visit", properties: [] }],
 				modules: [
 					{
 						uuid: menu,
