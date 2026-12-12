@@ -194,7 +194,7 @@ only a runtime segment reaches `toWire`. The tests' `instantParse.ts`
 recognises the parse structurally, so they read the tree rather than its
 text. The reader recognizes the lowering another way, by printing its
 proposal and comparing syntax trees (`lib/commcare/reader/expressions/`).
-`lib/commcare/CLAUDE.md`, "Dates and times compare as moments on a device",
+`lib/commcare/CLAUDE.md`, "How a device compares dates and times",
 holds the operand rows and the day rule.
 
 The parser tests distinguish syntax, identity binding, exact context and strict
