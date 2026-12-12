@@ -288,10 +288,12 @@ export interface EvalContext {
 	 * undefined and position() derives the context node's zero-based index. */
 	position: number | undefined;
 	/** Exact, context-scoped handlers for machine-emitted carrier expressions.
+	 * The call's offset in the parsed source distinguishes identical calls.
 	 * An unsupported result falls through to Preview's ordinary loud failure. */
 	invokeGeneratedFunction?(
 		name: string,
 		args: readonly XPathValue[],
+		offset: number,
 	): XPathFunctionInvocation;
 	/** The midnight a day number counts from: the platform Preview plays
 	 * (`lib/preview/platform.ts`, `dayNumberEpoch`). Read through

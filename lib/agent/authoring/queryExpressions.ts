@@ -1379,8 +1379,10 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			node.kind === "call" &&
 			isCall(node, "literal") &&
 			node.args.length === 1
-		)
-			return string(node.args[0]);
+		) {
+			const text = literalValue(node.args[0]);
+			if (typeof text === "string") return text;
+		}
 		return value(node);
 	}
 

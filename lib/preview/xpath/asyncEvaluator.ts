@@ -380,6 +380,7 @@ async function evaluateAsyncInvoke(
 		context.invokeGeneratedFunction?.(
 			name,
 			values.map(unpackXPathRuntimeValue),
+			node.from,
 		),
 	);
 	if (generated?.kind === "handled") return generated.value;

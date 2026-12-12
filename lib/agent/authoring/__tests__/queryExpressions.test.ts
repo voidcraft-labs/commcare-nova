@@ -526,6 +526,8 @@ it.each([
 	"boolean(string-length('North'))",
 	"if(matches-pattern(session('username'), '^a'), #case/village = 'north', #case/village = 'south')",
 	"matches-pattern(session('username'), concat('^', #search/prefix))",
+	"matches-pattern(session('username'), literal(5))",
+	"matches-pattern(session('username'), literal(5, 'int'))",
 ])("round-trips the worker's Search condition %s", (source) => {
 	const condition = parseQueryPredicate(source, scope);
 	expect(parseQueryPredicate(printer.predicate(condition), scope)).toEqual(

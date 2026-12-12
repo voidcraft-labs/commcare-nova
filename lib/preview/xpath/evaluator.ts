@@ -495,6 +495,7 @@ function evalInvoke(
 	const generatedInvocation = ctx.invokeGeneratedFunction?.(
 		fnName,
 		args.map(unpackXPathRuntimeValue),
+		node.from,
 	);
 	if (generatedInvocation?.kind === "handled") {
 		return generatedInvocation.value;

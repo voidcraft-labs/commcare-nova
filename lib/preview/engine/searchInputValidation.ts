@@ -19,7 +19,6 @@ import {
 } from "@/lib/domain";
 import { toBoolean } from "@/lib/preview/xpath/coerce";
 import { evaluate } from "@/lib/preview/xpath/evaluator";
-import { invokeGeneratedJavaRosaFunction } from "@/lib/preview/xpath/generatedJavaRosaFunctions";
 import type { XPathInstance } from "@/lib/preview/xpath/runtimeValues";
 import { dayNumberEpochOf } from "@/lib/preview/xpath/types";
 import type { PreviewPlatformRules } from "../platform";
@@ -38,6 +37,7 @@ import {
 	searchInputConstraintErrors,
 	searchInputConstraintErrorsOnDevice,
 } from "./searchInputConstraints";
+import { searchPatternHandler, WorkerPatternRequired } from "./searchPattern";
 import {
 	caseDatabaseXPathInstance,
 	commcareSessionXPathInstance,
@@ -366,14 +366,10 @@ function runtimeRejectionDecision(
 				position: 1,
 				getValue: () => undefined,
 				resolveXPathInstance: (id) => instances.get(id),
-				invokeGeneratedFunction(name, args) {
-					if (name !== "regex" && name !== "replace")
-						return { kind: "unsupported" };
-					if (printed.usesAuthoredPattern) throw new WorkerPatternRequired();
-					const result = invokeGeneratedJavaRosaFunction(name, args);
-					if (result.kind === "unsupported") throw new WorkerPatternRequired();
-					return result;
-				},
+				invokeGeneratedFunction: searchPatternHandler(
+					rejection.condition,
+					printed,
+				),
 				dayNumberEpoch: dayNumberEpochOf(session),
 			}),
 		);
@@ -382,8 +378,6 @@ function runtimeRejectionDecision(
 		return { source: printed.text, instances };
 	}
 }
-
-class WorkerPatternRequired extends Error {}
 
 /** Whether a condition reads a session datum, `session/data/<id>`. */
 function readsSessionData(wire: WireExpr): boolean {
