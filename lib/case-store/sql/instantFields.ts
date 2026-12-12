@@ -22,6 +22,29 @@ export interface InstantIteration {
 
 type Field = () => Value;
 
+/** Core reads a date-only check's source twice (length, then value) and a
+ * coalesce in two passes (all arguments, then up to the first present).
+ * Two ordered rows keep a single copy of the source and show the planner
+ * its exact cardinality. Recursive worktables for these fixed pairs can
+ * multiply the estimated cost enough to trigger JIT for a single case. */
+export function readInstantPair(
+	parent: InstantIteration | undefined,
+	compileSource: (iteration: InstantIteration) => Value,
+	result: (second: Value, first: Value) => Value = (second) => second,
+): Value {
+	const depth = (parent?.depth ?? 0) + 1;
+	const name = `instant_reads_${depth}`;
+	const step = sql.ref(`${name}.step`);
+	const first = parent ? sql`1 + 0 * ${parent.step}` : sql`1`;
+	const value = compileSource({ depth, step });
+	const pair = sql`array(select (${value})
+		from (values (${first}), (2)) as ${sql.id(name)}(step)
+		order by ${step})`;
+	return bindOnce("instant_pair", pair, (values) =>
+		result(sql`${values}[2]`, sql`${values}[1]`),
+	);
+}
+
 /** A source can itself contain another calendar conversion. Inlining it
  * once per occurrence multiplies SQL and parameters at every level. Instead
  * each use gets a slot in evaluation order. A slot either draws the source
@@ -39,28 +62,17 @@ export function readInstantFields(
 	parent: InstantIteration | undefined,
 	compileSource: (iteration: InstantIteration, clock: Value) => Value,
 ): Value {
+	if (typeof plan === "object")
+		return readInstantPair(
+			parent,
+			(iteration) => sql`(${compileSource(iteration, sql`false`)})::text`,
+			(value, lengthSource) =>
+				textOrMidnight(operations, value, plan.midnight, lengthSource),
+		);
 	const depth = (parent?.depth ?? 0) + 1;
 	const name = `instant_reads_${depth}`;
 	const step = sql.ref(`${name}.step`);
 	const first = parent ? sql`1 + 0 * ${parent.step}` : sql`1`;
-	if (typeof plan === "object") {
-		// Both arms take exactly one read after the length check. A fixed
-		// pair lets the planner see two evaluations, even inside another
-		// parse. A recursive worktable here multiplies its estimated row
-		// count at each level and can trigger JIT for a single case.
-		const value = compileSource({ depth, step }, sql`false`);
-		const pair = sql`array(select (${value})::text
-			from (values (${first}), (2)) as ${sql.id(name)}(step)
-			order by ${step})`;
-		return bindOnce("instant_pair", pair, (values) =>
-			textOrMidnight(
-				operations,
-				sql`${values}[2]`,
-				plan.midnight,
-				sql`${values}[1]`,
-			),
-		);
-	}
 	const held = sql.ref(`${name}.held`);
 	const slot = (index: number) => sql`${held}[${sql.lit(index)}]`;
 	let size = 0;
@@ -193,6 +205,14 @@ function fieldNumber(value: Value): Value {
 	);
 }
 
+/** Core slices and counts UTF-16 units. The field parser recognizes only
+ * ASCII punctuation and digits, so both halves of a supplementary character
+ * are non-digits. Keep the original text for values and clock conversions. */
+const supplementary = "[\u{10000}-\u{10ffff}]";
+function fieldUnits(value: Value) {
+	return sql`regexp_replace((${value})::text collate "C", ${supplementary}, '??', 'g')`;
+}
+
 /** Emit each occurrence, including repeated uses of a compound term.
  * Bind only within a single field operation. Source text is non-null and
  * an absent separator leaves the full text after it and nothing before it.
@@ -221,11 +241,11 @@ export const instantSql: Omit<InstantFields<Value>, "clock"> = {
 	choose: (condition, yes, no) =>
 		sql`(case when ${condition} then ${yes} else ${no} end)`,
 	join: (...values) => sql`concat(${sql.join(values)})`,
-	length: (s) => sql`length(${s})`,
+	length: (s) => sql`length(${fieldUnits(s)})`,
 	piece: (s, start, end) =>
 		end === undefined
-			? sql`substr((${s})::text, ${sql.lit(start + 1)})`
-			: sql`coalesce(substring((${s})::text from ${`^.{${start}}(.{${end - start}})`}), '')`,
+			? sql`substr(${fieldUnits(s)}, ${sql.lit(start + 1)})`
+			: sql`coalesce(substring(${fieldUnits(s)} from ${`^.{${start}}(.{${end - start}})`}), '')`,
 	// Both the offset and the length used to slice it are fresh reads.
 	// A negative start is relative to the end of the first read.
 	tail: (

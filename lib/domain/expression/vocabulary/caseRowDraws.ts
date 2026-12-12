@@ -52,7 +52,12 @@
  *   for each field the parse reads. The printer and the case store build
  *   those reads together (`instantFields.ts`). The store follows the same
  *   tests for a blank, a date alone, an offset and a fraction, drawing
- *   again only for the fields reached.
+ *   again only for the fields reached. A typed date or date and time
+ *   prints a `coalesce` to unpack it before formatting. That call and
+ *   each authored `coalesce` evaluate every argument once, then evaluate
+ *   through the first present one again (`XPathFuncExpr.evaluateArguments`,
+ *   `XpathCoalesceFunc.evalBody`, `compileExpression.ts::compileCoalesce`).
+ *   A blank guard is a separate read and skips the unpacking if blank.
  * - The values ahead of a node-set a `coalesce` hands to `sum`
  *   (`emptyRows.ts::guardNodeSetConsumer`), printed in the guard and in the
  *   call. No slot the case store evaluates holds `sum` where it holds a

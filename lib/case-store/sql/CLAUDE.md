@@ -436,6 +436,14 @@ SQL. A bounded recursive query visits the fields in order, using the guard
 results to skip unchosen reads. A date-only check always takes two reads,
 one for the length and one for the value. Two ordered rows give the planner
 that exact count even when the text itself formats another date.
+For a drawn value or a calculated date fallback, `compileCoalesce` also
+uses two ordered reads. Core evaluates every argument, including a fallback
+that can fail, then evaluates through the first nonblank argument again
+(`XPathFuncExpr.evaluateArguments`, `XpathCoalesceFunc.evalBody`). The
+printer unpacks a typed date or date and time through its own coalesce.
+An enclosing blank guard reads that value once before the two unpacking
+reads and skips both if blank. A numeric `if` condition in a case test
+uses Core's truth conversion once. Field positions count UTF-16 units.
 `__tests__/instantDraws.postgres.test.ts` counts the draws in the executed
 query and checks the size and estimated cost of a nested conversion.
 An imported bare comparison keeps Core's conversions. A server Search

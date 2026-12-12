@@ -223,7 +223,10 @@ Preview follows the platform you choose. CommCare reads some parts of a
 condition more than once, such as the center of a distance test or the
 selection a choice test checks, and draws again at each read. If the condition
 uses a fresh value to choose a date and time, CommCare can read the hour
-from one choice and the minutes from another. Preview draws just as often,
+from one choice and the minutes from another. When `coalesce()` chooses a
+date, CommCare reads every option and then reads again up to the first
+nonblank one. A date that can't be read can stop the list even when it's
+only a fallback. Preview draws just as often,
 so a list whose distance test reads a center it can't use stops as a
 phone stops it. To keep the list steady, you can filter on a case property
 instead.

@@ -25,6 +25,7 @@ import org.javarosa.core.model.instance.TreeElement;
 import org.javarosa.core.model.utils.DateUtils;
 import org.javarosa.core.model.utils.TimezoneProvider;
 import org.javarosa.xpath.XPathParseTool;
+import org.javarosa.xpath.XPathTypeMismatchException;
 import org.javarosa.xpath.expr.FunctionUtils;
 import org.javarosa.xpath.expr.XPathExpression;
 import org.json.JSONArray;
@@ -77,7 +78,7 @@ public class InstantOrderingRuntimeTest {
         try (InputStream input = InstantOrderingRuntimeTest.class.getResourceAsStream("/expression/orderings.json")) {
             assertNotNull("The expression producer did not supply orderings.json", input);
             JSONObject result = new JSONObject(new String(input.readAllBytes(), StandardCharsets.UTF_8));
-            assertEquals("Unknown expression corpus version", 3, result.getInt("schemaVersion"));
+            assertEquals("Unknown expression corpus version", 4, result.getInt("schemaVersion"));
             return result;
         }
     }
@@ -277,9 +278,9 @@ public class InstantOrderingRuntimeTest {
     // Use Core's handler hook to observe exactly which source reads its
     // evaluator reaches. On the mixed clock only the hour takes the first
     // branch. A single choice for the whole clock could never give 05:30.
-    private static void assertDraws(String label, String xpath, int expected) throws Exception {
+    private static void assertDraws(Setup setup, String label, String xpath, int expected, boolean failingFallback) throws Exception {
         FormInstance instance = new FormInstance(new TreeElement("data", 0));
-        EvaluationContext context = new EvaluationContext(instance);
+        EvaluationContext context = context(instance, setup.clock);
         int[] calls = {0};
         context.addFunctionHandler(new IFunctionHandler() {
             @Override public String getName() { return "random"; }
@@ -293,20 +294,38 @@ public class InstantOrderingRuntimeTest {
                 return ++calls[0] == 17 ? 0.25 : 0.75;
             }
         });
-        Object matches = XPathParseTool.parseXPath(xpath).eval(instance, context);
-        assertEquals(label, expected, calls[0]);
-        assertEquals(label, Boolean.TRUE, FunctionUtils.unpack(matches));
+        XPathExpression filter = XPathParseTool.parseXPath(xpath);
+        if (failingFallback) {
+            assertThrows(label, XPathTypeMismatchException.class, () -> filter.eval(instance, context));
+        } else {
+            assertEquals(label, Boolean.TRUE, FunctionUtils.unpack(filter.eval(instance, context)));
+        }
+        assertEquals(setup.label + ": " + label, expected, calls[0]);
     }
 
     @Test public void aListFilterReadsFreshTextForEachFieldItReaches() throws Exception {
         JSONObject input = corpus();
-        JSONArray rows = input.getJSONArray("draws");
-        assertTrue("Missing date and time filters", rows.length() > 0);
-        for (int i = 0; i < rows.length(); i++) {
-            JSONObject row = rows.getJSONObject(i);
-            assertDraws(row.getString("clock"), row.getString("xpath"), row.getInt("draws"));
-        }
-        assertDraws("mixed clock", input.getString("mixed"), 23);
+        try {
+            Setup setup = new Setup(Instant.parse(input.getString("fixedClock")));
+            JSONArray rows = input.getJSONArray("draws");
+            assertTrue("Missing date and time filters", rows.length() > 0);
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.getJSONObject(i);
+                assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), false);
+            }
+            assertDraws(setup, "mixed clock", input.getString("mixed"), 23, false);
+            // Typed clock text has milliseconds and the reader's offset.
+            // Z costs two reads, an hour seven, an hour and minutes eleven.
+            int offset = setup.reader.getRules().getOffset(setup.clock).getTotalSeconds();
+            int offsetReads = offset == 0 ? 2 : offset % 3600 == 0 ? 7 : 11;
+            assertDraws(setup, "typed clock", input.getString("typedClock"), 2 * (19 + offsetReads + 2), false);
+            JSONArray failing = input.getJSONArray("failingFallbacks");
+            assertEquals(2, failing.length());
+            for (int i = 0; i < failing.length(); i++) {
+                JSONObject row = failing.getJSONObject(i);
+                assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), true);
+            }
+        } finally { DateUtils.resetTimezoneProvider(); }
     }
 
     @Test public void bareComparisonsRetainTheNativeCalendarTextAndWallClockControls() throws Exception {

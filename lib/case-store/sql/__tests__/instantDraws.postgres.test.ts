@@ -1,9 +1,12 @@
 import { type Kysely, sql } from "kysely";
 import { expect, test } from "vitest";
 import {
+	failingInstantFilters,
 	freshClock,
+	instantBranchFilters,
 	instantDrawFilters,
 	mixedClock,
+	typedClockFilter,
 } from "@/lib/commcare/__tests__/instantDraws";
 import {
 	between,
@@ -59,7 +62,7 @@ async function fixture() {
 	const baseline = (
 		await sql<{
 			draw: number;
-		}>`select random() as draw from generate_series(0, 300)`.execute(db)
+		}>`select random() as draw from generate_series(0, 400)`.execute(db)
 	).rows;
 	async function check(
 		label: string,
@@ -121,7 +124,7 @@ test("a device reads the text for each calendar, clock, offset and fraction fiel
 	).toEqual([{ matched: true }]);
 });
 
-test("membership, bounds, switch dispatch and a guarded midnight each reach the right prints", async () => {
+test("membership, bounds and switch dispatch reach the right prints", async () => {
 	const { check } = await fixture();
 	const value = mixedClock(1);
 	const earlier = datetimeLiteral("2026-01-15T04:00:00Z");
@@ -149,17 +152,32 @@ test("membership, bounds, switch dispatch and a guarded midnight each reach the 
 		"same",
 		"sort",
 	);
-	const day = dateCoerce({ kind: "call", fn: "random", args: [] });
-	const midnight = datetimeCoerce(day);
-	await check(
-		"blank guard and midnight",
-		eq(
-			coalesce(midnight, term(later)),
-			datetimeLiteral("1970-01-01T00:00:00Z"),
-		),
-		44,
-		true,
-	);
+});
+
+test("a branch reads a numeric test once and coalesce runs both passes", async () => {
+	const { check } = await fixture();
+	for (const { clock, filter, draws } of instantBranchFilters)
+		await check(clock, filter, draws, true, "bracket");
+	await check("typed clock in UTC", typedClockFilter, 2 * 23, true, "bracket");
+});
+
+test("even an unselected date fallback must evaluate before coalesce chooses", async () => {
+	const { db, ctx, baseline, reset } = await fixture();
+	for (const { clock, filter, draws } of failingInstantFilters) {
+		const value = compileCaseDatumNodeTest(filter, {
+			...ctx,
+			caseDatumPosition: sql<number>`1`,
+		});
+		await reset();
+		await expect(
+			sql`select ${value} from (values ('row')) as c(case_id)`.execute(db),
+			clock,
+		).rejects.toMatchObject({ code: "22007" });
+		const next = await sql<{ draw: number }>`select random() as draw`.execute(
+			db,
+		);
+		expect(next.rows[0], clock).toEqual(baseline[draws]);
+	}
 });
 
 test("native comparisons retain their text and only the conversion repeats a read", async () => {
@@ -167,6 +185,16 @@ test("native comparisons retain their text and only the conversion repeats a rea
 	const stamp = freshClock("06:00:00+01:00");
 	const utc = datetimeLiteral("2026-01-15T05:00:00Z");
 	await check("same moment", eq(stamp, utc), 62, true);
+	await check(
+		"native coalesce selects its second read",
+		{
+			...eq(coalesce(stamp, freshClock("05:00:00Z")), utc),
+			heldCoreComparison: true,
+		},
+		6,
+		false,
+		"bracket",
+	);
 	await check(
 		"different strings",
 		{ ...eq(stamp, utc), heldCoreComparison: true },

@@ -175,6 +175,7 @@ import {
 	type InstantIteration,
 	instantSql,
 	readInstantFields,
+	readInstantPair,
 } from "./instantFields";
 import {
 	javaLocalTimestamp,
@@ -1046,14 +1047,28 @@ function instantText(
 			sql`coalesce((${source})::text, '')`,
 			result,
 		);
+	// Both typed spellings print coalesce(value, '') to unpack a node.
+	// Core evaluates value once in the eager pass and again for selection.
+	// In a blank guard the test has already made a separate read.
+	const unpack = (
+		value: DomainExpression,
+		read: (inner: ExpressionCompileContext) => AliasableExpression<unknown>,
+	) =>
+		drawsPerCaseRowCheck(value)
+			? readInstantPair(ctx.instantIteration, (instantIteration) =>
+					read({ ...ctx, instantIteration }),
+				)
+			: read(ctx);
 	switch (spelling.kind) {
 		case "literal-text":
 			return sqlTextValue(spelling.text);
 		case "own-text":
 			return text(spelling.value);
 		case "typed-text": {
-			const formatted = compileFormatDate(
-				spelling.value,
+			const formatted = formatInstant(
+				unpack(spelling.value, (inner) =>
+					compileDateFormattingInstant(spelling.value, inner),
+				),
 				INSTANT_TEXT_PATTERN,
 				ctx,
 			);
@@ -1076,20 +1091,22 @@ function instantText(
 				suffix,
 			);
 		case "midnight": {
-			const value =
+			const value = (inner: ExpressionCompileContext) =>
 				spelling.of === "date-text"
-					? text(spelling.value)
-					: compileExpression(spelling.value, ctx);
+					? text(spelling.value, inner)
+					: compileExpression(spelling.value, inner);
 			const day =
 				spelling.of === "day-number"
 					? compileCoreDayNumber(
-							value,
+							value(ctx),
 							ctx.reading,
 							ctx.bindings.viewerTimeZone,
 						)
-					: value;
+					: spelling.of === "typed-date"
+						? unpack(spelling.value, value)
+						: value(ctx);
 			const result = sql`concat((${day})::text, ${suffix}::text)`;
-			return spelling.guarded ? guarded(value, result) : result;
+			return spelling.guarded ? guarded(value(ctx), result) : result;
 		}
 		default:
 			throw new Error(
@@ -3362,6 +3379,8 @@ function compileCondTest(
 	ctx: ExpressionCompileContext,
 	predicate: NonNullable<ExpressionCompileContext["compilePredicate"]>,
 ): Expression<unknown> {
+	if (ctx.caseDatumPosition !== undefined)
+		return compileCaseNodeTestTruth(condition, ctx);
 	if (condition.kind === "term" || isConditionArm(condition))
 		return predicate(condition, ctx);
 	const held = heldTypeOf(condition, recordQueryContextFor(ctx));
@@ -3369,10 +3388,12 @@ function compileCondTest(
 	if (scalar === "boolean") return predicate(condition, ctx);
 	if (scalar === "number") {
 		const value = eb.cast(compileExpression(condition, ctx), "float8");
-		return eb.and([
-			eb(value, "<>", eb.cast(eb.val("NaN"), "float8")),
-			eb(eb.fn("abs", [value]), ">", eb.cast(eb.val(1e-12), "float8")),
-		]);
+		return readOnce("condition_number", value, (number) =>
+			eb.and([
+				eb(number, "<>", eb.cast(eb.val("NaN"), "float8")),
+				eb(eb.fn("abs", [number]), ">", eb.cast(eb.val(1e-12), "float8")),
+			]),
+		);
 	}
 	if (scalar === "date")
 		return eb(compileExpression(condition, ctx), "is not", null);
@@ -3439,6 +3460,43 @@ function compileCoalesce(
 	branch: BranchCompiler = compileResultBranchValue,
 	heldValue = branch === compileCaseScalar,
 ): AliasableExpression<unknown> {
+	// XPathFuncExpr evaluates every argument. XpathCoalesceFunc then
+	// starts over and evaluates through the first present argument. The
+	// first pass must reach even an unselected fallback that can fail.
+	// In a date calculation a stable value followed only by literal
+	// fallbacks needs no replay. Search runs its own single selection.
+	if (
+		ctx.reading !== "search" &&
+		(values.some(drawsPerCaseRowCheck) ||
+			(values
+				.slice(1)
+				.some(
+					(value) => value.kind !== "term" || value.term.kind !== "literal",
+				) &&
+				(ctx.instantIteration !== undefined ||
+					values.some(
+						(value) => readingTemporalType(value, ctx) !== undefined,
+					))))
+	)
+		return readInstantPair(ctx.instantIteration, (instantIteration) =>
+			compileCoalescePass(
+				values,
+				{ ...ctx, instantIteration },
+				branch,
+				heldValue,
+				sql<SqlBool>`${instantIteration.step} = 1`,
+			),
+		);
+	return compileCoalescePass(values, ctx, branch, heldValue);
+}
+
+function compileCoalescePass(
+	values: ReadonlyArray<DomainExpression>,
+	ctx: ExpressionCompileContext,
+	branch: BranchCompiler,
+	heldValue: boolean,
+	eager?: Expression<SqlBool>,
+): AliasableExpression<unknown> {
 	const promotions =
 		branch === compileResultBranchValue
 			? temporalBranchPromotions(values, ctx)
@@ -3486,10 +3544,13 @@ function compileCoalesce(
 								eb(value, "is", null),
 								eb(eb.cast(value, "text"), "=", ""),
 							]);
-		valueExprs.push(eb.case().when(blank).then(null).else(value).end());
+		// Each projected argument runs once. During the eager pass ignore
+		// its value so SQL COALESCE also evaluates the final fallback.
+		const skip = eager ? eb.or([blank, eager]) : blank;
+		valueExprs.push(eb.case().when(skip).then(null).else(value).end());
 		valueContext = withNumericBranchCondition(
 			valueContext,
-			eb.or([eb(value, "is", null), blank]),
+			eb.or([eb(value, "is", null), skip]),
 		);
 	}
 	return query
@@ -3523,7 +3584,9 @@ function compileIf(
 	const alias = branchAlias(ctx, "if");
 	const predicate = test
 		? test(cond, ctx, compilePredicate)
-		: compilePredicate(cond, ctx);
+		: ctx.caseDatumPosition !== undefined
+			? compileCaseNodeTestTruth(cond, ctx)
+			: compilePredicate(cond, ctx);
 	const projection = projectBranchValue(predicate, alias, ctx);
 	const condExpr = branchValueRef(alias);
 	const selected = eb.fn.coalesce(
@@ -4028,6 +4091,14 @@ function compileFormatDate(
 	pattern: string | DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	return formatInstant(compileDateFormattingInstant(date, ctx), pattern, ctx);
+}
+
+function formatInstant(
+	source: AliasableExpression<unknown>,
+	pattern: string | DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
 	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	const wirePattern = fixedDatePattern(pattern);
 	if (wirePattern === undefined)
@@ -4067,24 +4138,21 @@ function compileFormatDate(
 			? sqlTextValue("")
 			: eb.fn<string>("concat", parts);
 	};
-	return bindOnce(
-		"formatted_instant",
-		compileDateFormattingInstant(date, ctx),
-		(instant) =>
-			eb
-				.case()
-				.when(eb(instant, "is", null))
-				.then(eb.cast(eb.val(null), "text"))
-				.else(
-					readsWallClock
-						? bindOnce(
-								"formatted_wall_clock",
-								javaLocalTimestamp(zone, instant),
-								(wallClock) => format(instant, wallClock),
-							)
-						: format(instant, undefined),
-				)
-				.end(),
+	return bindOnce("formatted_instant", source, (instant) =>
+		eb
+			.case()
+			.when(eb(instant, "is", null))
+			.then(eb.cast(eb.val(null), "text"))
+			.else(
+				readsWallClock
+					? bindOnce(
+							"formatted_wall_clock",
+							javaLocalTimestamp(zone, instant),
+							(wallClock) => format(instant, wallClock),
+						)
+					: format(instant, undefined),
+			)
+			.end(),
 	);
 }
 
