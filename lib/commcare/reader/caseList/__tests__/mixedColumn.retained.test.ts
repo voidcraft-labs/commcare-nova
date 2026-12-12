@@ -171,7 +171,8 @@ it.each([false, true])(
 				field,
 			})),
 		];
-		patients.filter = "";
+		// The editor fixture omits the filter on the unfiltered list.
+		delete patients.filter;
 		patients.sort_elements = sorted
 			? [
 					{

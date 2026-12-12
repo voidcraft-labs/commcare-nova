@@ -218,14 +218,15 @@ export const MIXED_COLUMN_SEED = {
 		{ name: "Amina", booking: "requested" },
 		{ name: "Ana", booking: "cancelled" },
 		{ name: "Asha", booking: "confirmed" },
-		{ name: "Ben", booking: "scheduled" },
+		{ name: "Ben", booking: "scheduled", anotherWorker: true },
 	],
 } as const;
 
 export function buildMixedColumnBlueprint(appId: string): BlueprintDoc {
 	const { appName, moduleUuid, columnUuid, caseType } = MIXED_COLUMN_SEED;
-	// Day 20,454 is January 1, 2026 in UTC. Only the ordinary column formats it.
-	const day = dateCoerce(term(literal(20_454)));
+	// January 1 and 2, 2026 in UTC. The day identifies which calculation ran.
+	const localDay = dateCoerce(term(literal(20_454)));
+	const scheduledDay = dateCoerce(term(literal(20_455)));
 	const booking = term(prop(caseType, "booking"));
 	return buildDoc({
 		appId,
@@ -248,12 +249,12 @@ export function buildMixedColumnBlueprint(appId: string): BlueprintDoc {
 					columns: [
 						plainColumn(testUuid("patient-name"), "case_name", "Patient"),
 						{
-							...calculatedColumn(columnUuid, "Appointment", day),
+							...calculatedColumn(columnUuid, "Appointment", localDay),
 							searchResultCalculation: {
 								expression: switchExpr(
 									booking,
 									[
-										switchCase(literal("scheduled"), day),
+										switchCase(literal("scheduled"), scheduledDay),
 										switchCase(literal("requested"), term(literal("pending"))),
 										switchCase(literal("cancelled"), term(literal(""))),
 									],
