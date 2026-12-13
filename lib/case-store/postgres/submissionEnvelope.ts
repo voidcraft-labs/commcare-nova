@@ -145,7 +145,7 @@ import {
 	walkExpressionNodes,
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
-import { updateSourcesByLoad } from "@/lib/domain/forms";
+import { loadUpdateKey } from "@/lib/domain/forms";
 import {
 	caseDatetimeValue,
 	caseInstantText,
@@ -3170,17 +3170,6 @@ function generatedFormNodeBindings(
 		selectedCase: instance.perSelectedCase ? instance.selection : undefined,
 	});
 	const byOperation = new Map<Uuid, number[]>();
-	// HQ merges a load's update maps in form order. The path names its
-	// first operation, while another operation may supply the answer.
-	const updates = updateSourcesByLoad(
-		program.operations.flatMap((step) => {
-			const placement = step.physicalPlacement ?? step.operation.placement;
-			return placement?.kind === "advanced" &&
-				step.advancedLoadBlock !== undefined
-				? [[placement.tag, step.operation] as const]
-				: [];
-		}),
-	);
 	for (const [index, instance] of instances.entries()) {
 		const id = instance.envelope.operation.uuid;
 		const existing = byOperation.get(id);
@@ -3196,9 +3185,12 @@ function generatedFormNodeBindings(
 		consumer: FormReadCoordinates,
 	) => {
 		const { operation, facet, via } = term.node;
+		// The physical path can name a different change from the one that
+		// supplies its final answer, even when that answer is irrelevant.
+		const sources = program.advancedUpdateSources?.get(operation);
 		const id =
-			facet.role === "property" && !via
-				? (updates.get(operation)?.get(facet.name) ?? operation)
+			facet.role === "property" && sources
+				? (sources.get(loadUpdateKey(facet.name, via)) ?? operation)
 				: operation;
 		const indices = byOperation.get(id);
 		if (indices === undefined) return [];

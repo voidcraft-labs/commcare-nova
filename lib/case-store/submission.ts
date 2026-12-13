@@ -285,13 +285,11 @@ export interface CaseOperationProgram {
 	readonly formStartedAt?: string;
 	/** The authored-key identity scope half the operations share. */
 	readonly formUuid: Uuid;
-	/**
-	 * The form's operations in array order, the own arm first. The array is
-	 * the wire's meaning: the validator keeps every other operation from
-	 * writing, retyping or closing what the own arm writes, so running them in
-	 * this order matches every placement HQ holds them in.
-	 */
+	/** The form's operations in array order, the own arm first. */
 	readonly operations: ReadonlyArray<EnvelopeCaseOperation>;
+	/** For each operation on an Advanced load, the change supplying each
+	 * update on that load before answer relevance removes any leaves. */
+	readonly advancedUpdateSources?: ReadonlyMap<Uuid, ReadonlyMap<string, Uuid>>;
 	/** The own arm's case type, form type and conditions. */
 	readonly ownCase?: OwnCaseProgram;
 	/**

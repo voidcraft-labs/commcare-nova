@@ -78,7 +78,11 @@ import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
 import { textHeldBesideNumberWriteIndexes } from "@/lib/domain/expression/textHeldBesideNumber";
 import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
-import { operationGuardKinds } from "@/lib/domain/forms";
+import {
+	loadUpdateKey,
+	operationGuardKinds,
+	updateSourcesByLoad,
+} from "@/lib/domain/forms";
 import { locationPropertiesOf } from "@/lib/domain/organization";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { needsDevicePrimaryTree } from "./deviceInstanceTemplate";
@@ -3479,6 +3483,17 @@ function* deriveCaseOperationProgram(
 				)
 			: [],
 	);
+	// planFormCaseWire merges a load's case properties in committed order.
+	// Keep the same source for both the submitted write and a later read,
+	// even if the winning answer is absent or unchanged.
+	const advancedUpdateSources = updateSourcesByLoad(
+		operations.flatMap((operation) => {
+			const placement = advancedPlacements?.get(operation.uuid)?.placement;
+			return placement?.kind === "advanced" && advancedLoads.has(placement.tag)
+				? [[placement.tag, operation] as const]
+				: [];
+		}),
+	);
 	const advancedOpen = new Map(
 		caseWire.kind === "advanced"
 			? caseWire.actions.open_cases.map(
@@ -3621,7 +3636,7 @@ function* deriveCaseOperationProgram(
 			entryUuid,
 			committedOperation,
 		);
-		const boundOperation: CaseOperation =
+		let boundOperation: CaseOperation =
 			actualType !== undefined &&
 			workerSelection !== undefined &&
 			committedOperation.action === "update"
@@ -3644,6 +3659,31 @@ function* deriveCaseOperationProgram(
 						committedOperation.caseType !== actualType
 					? { ...committedOperation, caseType: actualType }
 					: committedOperation;
+		const sources = advancedUpdateSources.get(committedOperation.uuid);
+		if (sources) {
+			const supplies = (key: string) =>
+				sources.get(key) === committedOperation.uuid;
+			boundOperation = {
+				...boundOperation,
+				...(boundOperation.writes && {
+					writes: boundOperation.writes.filter(({ property, via }) =>
+						supplies(loadUpdateKey(property, via)),
+					),
+				}),
+				...(!supplies("case_name") && {
+					name: undefined,
+					nameOnlyIfChanged: undefined,
+					rename: undefined,
+					renameCondition: undefined,
+					renameOnlyIfChanged: undefined,
+				}),
+				...(!supplies("owner_id") && {
+					owner: undefined,
+					ownerCondition: undefined,
+					ownerOnlyIfChanged: undefined,
+				}),
+			};
+		}
 		const route = boundOperation.writes?.find(
 			(write) => !write.fromLinkedRecord && isParentUserWritePath(write.via),
 		);
@@ -4005,6 +4045,7 @@ function* deriveCaseOperationProgram(
 			formUuid,
 			...(startedAt !== undefined && { formStartedAt: startedAt }),
 			operations: envelopeOperations,
+			...(advancedUpdateSources.size > 0 && { advancedUpdateSources }),
 			...(ownCase === undefined ? {} : { ownCase }),
 			...(entryCaseKeys.size > 0 && { entryCaseKeys }),
 			...(formFacts !== undefined &&

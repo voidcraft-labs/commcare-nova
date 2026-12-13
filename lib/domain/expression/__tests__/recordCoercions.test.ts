@@ -12,6 +12,7 @@ import {
 	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
+import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { parseQueryPredicate } from "@/lib/agent/authoring/queryExpressions";
 import { recordSlotScope } from "@/lib/agent/authoring/recordRoundTrip";
 import { planPlacements } from "@/lib/commcare/placement";
@@ -373,6 +374,91 @@ it("checks a numeric branch of a Hidden Value used as the selected codes", () =>
 	]);
 });
 
+it("admits calculated dates held as choice text on both sides of a Save to Case selection", () => {
+	const codes = testUuid("calculated-codes");
+	const token = testUuid("calculated-token");
+	const fields = [
+		f({ kind: "date", id: "day" }),
+		f({ kind: "hidden", id: "raw_day", calculate: "today()" }),
+		f({
+			uuid: codes,
+			kind: "hidden",
+			id: "codes",
+			answerType: "multi_select",
+			calculate: "#form/raw_day",
+		}),
+		f({
+			uuid: token,
+			kind: "hidden",
+			id: "token",
+			answerType: "single_select",
+			calculate: "if(#form/day = '', today(), #form/day)",
+		}),
+	];
+	const doc = buildDoc({
+		caseTypes: [{ name: "referral", properties: [] }],
+		modules: [
+			{
+				name: "Visits",
+				forms: [{ uuid: FORM, name: "Visit", type: "survey", fields }],
+			},
+		],
+	});
+	doc.forms[FORM].caseOperations = [
+		{
+			uuid: OPERATION,
+			id: "referral",
+			action: "create",
+			caseType: "referral",
+			target: { kind: "new" },
+			name: term(literal("Referral")),
+			condition: {
+				kind: "multi-select-contains",
+				property: read(codes),
+				values: [read(token)],
+				quantifier: "any",
+			},
+		},
+	];
+	expectAdmittedDoc({ ...doc });
+});
+
+it("keeps numbers, Booleans and a second path to a date outside the choice cast", () => {
+	const check = selectionCondition(
+		selectionDoc(
+			f({
+				kind: "hidden",
+				id: "raw",
+				calculate: "if(#form/note = 'x', today(), '1')",
+			}),
+			f({
+				kind: "hidden",
+				id: "cast",
+				answerType: "multi_select",
+				calculate: "#form/raw",
+			}),
+			f({
+				kind: "hidden",
+				id: "both",
+				calculate: "if(#form/note = 'y', #form/cast, #form/raw)",
+			}),
+			...["number(#form/note)", "#form/create_referral"].map((value, i) =>
+				f({
+					kind: "hidden",
+					id: `bad_${i}`,
+					answerType: "multi_select",
+					calculate: `if(#form/note = 'x', today(), ${value})`,
+				}),
+			),
+		),
+	);
+	expect(check("selected-any(#form/cast, '1')")).toEqual([]);
+	for (const id of ["both", "bad_0", "bad_1"])
+		expect(check(`selected-any(#form/${id}, '1')`), id).toMatchObject([
+			{ code: "incompatible-values", path: ["property"] },
+		]);
+});
+
 const saveAmount = {
 	uuid: testUuid("save-amount"),
 	id: "save_amount",
@@ -557,6 +643,8 @@ function ownerFixture() {
 }
 const ownerChoice = (id: string) =>
 	withFallback(`case-change-property('${id}', 'owner_id', 'absolute')`);
+const renameChoice = (id: string) =>
+	withFallback(`case-change-property('${id}', 'case_name', 'absolute')`);
 
 it("checks a Hidden Value saved as the owner in Case Management and Save to Case", () => {
 	const check = (
@@ -607,7 +695,7 @@ it("checks a Hidden Value saved as the owner in Case Management and Save to Case
 	expect(check("shared")(owner)).toMatchObject(incompatible);
 });
 
-it("reads the first worker update's owner in Case Management and the next in Save to Case", () => {
+it("reads the first worker update's name and owner in Case Management and the next in Save to Case", () => {
 	const { doc, operations } = ownerFixture();
 	const worker = (id: string): CaseOperation => ({
 		uuid: testUuid(id),
@@ -616,6 +704,7 @@ it("reads the first worker update's owner in Case Management and the next in Sav
 		caseType: "commcare-user",
 		target: { kind: "worker-record" },
 		owner: read(copied),
+		rename: read(copied),
 	});
 	const first = worker("first_worker");
 	const second = worker("second_worker");
@@ -628,13 +717,15 @@ it("reads the first worker update's owner in Case Management and the next in Sav
 	});
 	expect(placements.get(second.uuid)?.placement.kind).toBe("save-to-case");
 	const check = selectionCondition(doc);
-	expect(check(ownerChoice(first.id))).toMatchObject([
-		{ code: "incompatible-values" },
-	]);
-	expect(check(ownerChoice(second.id))).toEqual([]);
+	for (const choice of [ownerChoice, renameChoice]) {
+		expect(check(choice(first.id))).toMatchObject([
+			{ code: "incompatible-values", path: ["values", 0, "if", "else"] },
+		]);
+		expect(check(choice(second.id))).toEqual([]);
+	}
 });
 
-it("reads a shared Advanced load's owner in Case Management apart from a conditional update", () => {
+it("reads a shared Advanced load's name and owner apart from a conditional update", () => {
 	const { doc, operations, own } = ownerFixture();
 	doc.modules[MODULE].heldKind = "advanced";
 	const update: CaseOperation = {
@@ -642,6 +733,7 @@ it("reads a shared Advanced load's owner in Case Management apart from a conditi
 		uuid: testUuid("save-owner"),
 		id: "save_owner",
 		owner: read(copied),
+		rename: read(copied),
 	};
 	const conditional: CaseOperation = {
 		...update,
@@ -659,10 +751,12 @@ it("reads a shared Advanced load's owner in Case Management apart from a conditi
 	});
 	expect(placements.get(conditional.uuid)?.placement.kind).toBe("save-to-case");
 	const check = selectionCondition(doc);
-	expect(check(ownerChoice(own.id))).toMatchObject([
-		{ code: "incompatible-values" },
-	]);
-	expect(check(ownerChoice(conditional.id))).toEqual([]);
+	for (const choice of [ownerChoice, renameChoice]) {
+		expect(check(choice(own.id))).toMatchObject([
+			{ code: "incompatible-values" },
+		]);
+		expect(check(choice(conditional.id))).toEqual([]);
+	}
 });
 
 it("reads a formatted generated Save to Case datetime on a parent and preserves the raw day", () => {

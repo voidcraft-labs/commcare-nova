@@ -1751,16 +1751,19 @@ describe("engine → builder → executor acceptance", () => {
 					})),
 				},
 			});
+			// Neither branch fixes the fallback's field type. The final
+			// calculation takes its choice type from codes and retains the
+			// exact text or Boolean that the other branch returned.
 			addFixtureField(doc, formUuid, {
-				uuid: U("flag"),
-				id: "flag",
+				uuid: U("fallback"),
+				id: "fallback",
 				kind: "hidden",
 				calculate:
 					note === "whole" || note === "phrase"
 						? ifExpr(
 								neq(formField(uuids.note), literal("")),
 								term(literal("red  blue")),
-								neq(formField(uuids.note), literal("")),
+								read("codes"),
 							)
 						: neq(formField(uuids.note), literal("")),
 			});
@@ -1771,7 +1774,7 @@ describe("engine → builder → executor acceptance", () => {
 				calculate: ifExpr(
 					eq(formField(uuids.note), literal("x")),
 					read("codes"),
-					read("flag"),
+					read("fallback"),
 				),
 			});
 			doc.forms[formUuid].caseOperations?.push({
@@ -7889,6 +7892,157 @@ describe("engine → builder → executor acceptance", () => {
 	});
 
 	it.each([
+		["direct", undefined, "always", 0],
+		["direct", "before", "edit", 0],
+		["direct", "after", "edit", 1],
+		["parent", "after", "always", 1],
+	] as const)(
+		"uses only the last source of a shared Advanced update in both the case and a later read (%s, %j, %s)",
+		async (path, answer, mode, present) => {
+			const last = OP("last_note");
+			const { doc, formUuid, uuids } = acceptanceDoc(({ note, extra }) => [
+				{
+					uuid: OP_ROOT,
+					id: "first_note",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [{ property: "visit_note", value: term(formField(note)) }],
+				},
+				{
+					uuid: last,
+					id: "last_note",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{
+							property: "visit_note",
+							value: term(formField(extra)),
+							...(mode === "edit" && { onlyIfChanged: true as const }),
+						},
+					],
+				},
+			]);
+			doc.modules[doc.moduleOrder[0]].heldKind = "advanced";
+			const extra = doc.fields[uuids.extra];
+			if (extra.kind !== "text") throw new Error("Missing extra question");
+			if (answer === undefined) extra.relevant = matchNone();
+			const changes = doc.forms[formUuid].caseOperations;
+			const primary = changes?.[0];
+			if (!changes || primary?.action !== "own")
+				throw new Error("Missing the own change");
+			const linked = path === "parent";
+			if (linked) {
+				// Both changes contribute to the parent's transaction while
+				// the direct visit_note on the selected case stays independent.
+				const patient = doc.caseTypes?.[0];
+				const final = changes[2];
+				if (!patient || final.action !== "update")
+					throw new Error("Missing the patient update");
+				patient.parent_type = "patient";
+				primary.writes?.push({
+					property: "visit_note",
+					value: term(formField(uuids.note)),
+					via: [{ identifier: "parent" }],
+				});
+				final.target = { kind: "expression", expr: chosen(doc.moduleOrder[0]) };
+				final.writes = [
+					{
+						property: "visit_note",
+						value: term(formField(uuids.extra)),
+						via: [{ identifier: "parent" }],
+					},
+				];
+			}
+			const via = linked ? ", 'parent'" : "";
+			const leaf = `case-change-property('${primary.id}', 'visit_note', 'absolute'${via})`;
+			const comparison = parseQueryPredicate(
+				present ? `${leaf} = '${answer}'` : `count(${leaf}) = 0`,
+				new AuthoringScope(readScopeOptions(doc, undefined, formUuid)),
+			);
+			const reader = OP("read_note");
+			changes.push({
+				uuid: reader,
+				id: "read_note",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "op_status",
+						value: ifExpr(
+							comparison,
+							term(literal("match")),
+							term(literal("other")),
+						),
+					},
+				],
+			});
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(primary.uuid)?.placement.kind).toBe("advanced");
+			expect(placements.get(OP_ROOT)?.sharesWith).toBe(primary.uuid);
+			expect(placements.get(last)?.sharesWith).toBe(primary.uuid);
+			expect(placements.get(reader)?.placement.kind).toBe("save-to-case");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			if (linked) {
+				await seedSecondSessionCase(store);
+				await store.update({
+					appId: APP_ID,
+					caseId: SESSION_CASE,
+					patch: { parent_case_id: SECOND_SESSION_CASE },
+					parentRelationship: "child",
+				});
+			} else {
+				await store.update({
+					appId: APP_ID,
+					caseId: SESSION_CASE,
+					patch: { properties: { visit_note: "before" } },
+				});
+			}
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			expect(engine.setValue("/data/external_code", "new-code")).toBe(true);
+			expect(engine.setValue("/data/note", "first")).toBe(true);
+			expect(engine.getState("/data/extra").visible).toBe(answer !== undefined);
+			if (answer) expect(engine.setValue("/data/extra", answer)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			const receipt = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				opening,
+			);
+			if (linked)
+				expect(
+					(await loadCase(store, SECOND_SESSION_CASE))?.properties,
+				).toEqual({
+					visit_note: answer,
+				});
+			const expected = {
+				external_id: "new-code",
+				properties: {
+					visit_note: linked ? "first" : (answer ?? "before"),
+					op_status: "match",
+				},
+			};
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject(expected);
+		},
+	);
+
+	it.each([
 		["owner_id", "always", "question", "worker-2", 1],
 		// HQ compares the missing owner_id child, even for the current owner.
 		["owner_id", "edit", "question", ACTOR, 1],
@@ -7941,6 +8095,13 @@ describe("engine → builder → executor acceptance", () => {
 			initial.modules[initial.moduleOrder[0]].heldKind = "advanced";
 			const primary = initial.forms[formUuid].caseOperations?.[0];
 			if (primary?.action !== "own") throw new Error("Missing the own change");
+			// An omitted final name or owner must not uncover an earlier
+			// assignment in the same Advanced load.
+			if (!calculated && !present) {
+				if (property === "case_name")
+					primary.name = term(formField(uuids.extra));
+				else primary.owner = term(formField(uuids.extra));
+			}
 			const leaf = `case-change-property('${primary.id}', '${property}', 'absolute')`;
 			const comparison = parseQueryPredicate(
 				answer && !calculated
@@ -8010,6 +8171,8 @@ describe("engine → builder → executor acceptance", () => {
 				expect(engine.getState("/data/note").visible).toBe(
 					answer !== undefined,
 				);
+				if (!present)
+					expect(engine.setValue("/data/extra", "shadowed")).toBe(true);
 				if (answer) expect(engine.setValue("/data/note", answer)).toBe(true);
 				expect(engine.validateAll()).toBe(true);
 				mutation = engine.computeSubmissionMutation({
