@@ -18,12 +18,21 @@ const guardian = {
 	relationship: "child",
 } as const;
 
-/** The survey creates and converts in one group. The registration creates
- * before the group and always connects, even when conversion is skipped. */
-function visitForm(type: "survey" | "registration", repeated = false) {
+type Visit =
+	| { type: "survey"; repeated: boolean }
+	| { type: "registration"; connect: "always" | "same" | "independent" };
+
+/** The survey creates and converts in one group. The registration
+ * creates before either group decides whether to run. */
+function visitForm(visit: Visit) {
+	const { type } = visit;
+	const repeated = type === "survey" && visit.repeated;
 	const form = testUuid("visit-form");
 	const entries = testUuid("entries");
 	const answer = testUuid("answer");
+	const other = testUuid("other");
+	const independent =
+		type === "registration" && visit.connect === "independent";
 	const member = testUuid("member");
 	const convert = testUuid("convert");
 	const connect = testUuid("connect");
@@ -46,13 +55,22 @@ function visitForm(type: "survey" | "registration", repeated = false) {
 		f({
 			kind: "group",
 			id: "connections",
-			...(type === "survey" && { relevant }),
+			...((type === "survey" || visit.connect !== "always") && {
+				relevant: eq(
+					term(formField(independent ? other : answer)),
+					literal("visit"),
+				),
+			}),
 			children: [
 				f({ kind: "case_change", id: "connect", operationUuid: connect }),
 			],
 		}),
 	];
-	const fields = [f({ kind: "text", id: "answer", uuid: answer }), ...groups];
+	const fields = [
+		f({ kind: "text", id: "answer", uuid: answer }),
+		...(independent ? [f({ kind: "text", id: "other", uuid: other })] : []),
+		...groups,
+	];
 	return buildDoc(
 		{
 			caseTypes: [
@@ -147,8 +165,11 @@ function visitForm(type: "survey" | "registration", repeated = false) {
 	);
 }
 
-async function checkOwners(type: "survey" | "registration", repeated = false) {
-	const doc = visitForm(type, repeated);
+async function checkOwners(
+	visit: Visit,
+	memberLinks: readonly (typeof guardian)[],
+) {
+	const doc = visitForm(visit);
 	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 	expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 	const first = readHqApp(await inputFor(exportedBody(doc)));
@@ -159,7 +180,7 @@ async function checkOwners(type: "survey" | "registration", repeated = false) {
 	for (const reading of [first, again]) {
 		expect(reading.defects).toEqual([]);
 		const saved = Object.values(reading.draft.doc.forms)[0];
-		expect(saved.type).toBe(type);
+		expect(saved.type).toBe(visit.type);
 		const [created, , linked] = saved.caseOperations ?? [];
 		expect(linked).toMatchObject({
 			target: { kind: "op", opUuid: created.uuid },
@@ -168,19 +189,27 @@ async function checkOwners(type: "survey" | "registration", repeated = false) {
 		});
 		const graph = new CaseRelationCatalog(reading.draft.doc.caseTypes ?? []);
 		expect(graph.edges("visit")).toEqual([guardian]);
-		expect(graph.edges("member")).toEqual(
-			type === "registration" ? [guardian] : [],
-		);
+		expect(graph.edges("member")).toEqual(memberLinks);
 	}
 }
 
 it.each([false, true])(
 	"keeps a later link only on the type assigned in the creation group (repeated %s)",
 	async (repeated) => {
-		await checkOwners("survey", repeated);
+		await checkOwners({ type: "survey", repeated }, []);
 	},
 );
 
 it("keeps both owners when the registration ID exists before the optional conversion", async () => {
-	await checkOwners("registration");
+	await checkOwners({ type: "registration", connect: "always" }, [guardian]);
+});
+
+it("keeps the registration link on visit when both groups require the same answer", async () => {
+	await checkOwners({ type: "registration", connect: "same" }, []);
+});
+
+it("keeps both owners when the two groups compare different answers to the same text", async () => {
+	await checkOwners({ type: "registration", connect: "independent" }, [
+		guardian,
+	]);
 });

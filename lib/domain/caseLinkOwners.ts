@@ -13,6 +13,7 @@ import {
 } from "./caseSelectionIdentity";
 import {
 	analyzeCaseOperationTargetOrder,
+	caseConditionByAnswer,
 	targetsOpeningChoice,
 } from "./caseTargetOrder";
 import { caseOperationLinkTypes } from "./caseTypeFormula";
@@ -88,27 +89,38 @@ function linkedCaseTypes(
 		doc.forms[formUuid].type === "registration"
 			? operations.find((op) => op.action === "own")?.uuid
 			: undefined;
-	// Only generated blocks have a wrapper that can inherit another
-	// operation's condition. A positioned block follows its own group.
-	const conditions = new Map<Uuid, ReadonlySet<Uuid>>();
-	const conditional = new Set(
-		operations
-			.filter((op) => op.condition && op.condition.kind !== "match-all")
-			.map((op) => op.uuid),
-	);
-	if (conditional.size > 0) {
-		walkCaseTypeFlow(layout, new Map(), (_, operation, position) => {
-			if (position !== "generated") return;
-			const required = new Set(
-				[...(order.guards.get(operation.uuid) ?? [])].filter((id) =>
-					conditional.has(id),
-				),
-			);
-			if (conditional.has(operation.uuid)) required.add(operation.uuid);
-			if (required.size) conditions.set(operation.uuid, required);
-		});
-	}
 	type Id = Uuid | "session" | `selection:${Uuid}`;
+	// Only generated blocks can inherit a wrapper. Both kinds of block
+	// can sit inside groups. Test a group's skipped path at its exit,
+	// never between siblings that ran together in that group.
+	const wrappers = new Map<Uuid, ReadonlySet<string>>();
+	const prerequisites = new Map<Id, ReadonlySet<string>>();
+	const byAnswer = caseConditionByAnswer(doc, formUuid);
+	const conditional = new Map<Uuid, string>();
+	for (const op of operations)
+		if (op.condition && op.condition.kind !== "match-all")
+			conditional.set(op.uuid, byAnswer(op.condition) ?? op.uuid);
+	walkCaseTypeFlow(layout, new Map(), (_, operation, position, ancestors) => {
+		const required = new Set<string>();
+		if (position === "generated" && conditional.size > 0) {
+			for (const id of order.guards.get(operation.uuid) ?? []) {
+				const guard = conditional.get(id);
+				if (guard !== undefined) required.add(guard);
+			}
+			const own = conditional.get(operation.uuid);
+			if (own !== undefined) required.add(own);
+			if (required.size) wrappers.set(operation.uuid, new Set(required));
+		}
+		for (const ancestor of ancestors) {
+			const key = byAnswer(ancestor);
+			if (key !== undefined) required.add(key);
+		}
+		if (required.size) prerequisites.set(operation.uuid, required);
+	});
+	const requiresGroup = (id: Id, condition: Parameters<typeof byAnswer>[0]) => {
+		const key = byAnswer(condition);
+		return key !== undefined && prerequisites.get(id)?.has(key) === true;
+	};
 	const selections = orderCaseSelections(doc, formUuid);
 	const address = (op: CaseOperation): Id | undefined => {
 		const target = op.target;
@@ -149,7 +161,7 @@ function linkedCaseTypes(
 		}
 		if (!effects && !op.links?.length) continue;
 		const groups = consumers.get(target) ?? new Map<string, Uuid>();
-		const key = [...(conditions.get(op.uuid) ?? [])].sort().join(",");
+		const key = JSON.stringify([...(prerequisites.get(op.uuid) ?? [])].sort());
 		const first = groups.get(key) ?? op.uuid;
 		groups.set(key, first);
 		consumers.set(target, groups);
@@ -166,100 +178,109 @@ function linkedCaseTypes(
 	};
 	for (const [id, initial] of opening) start(flow, id, initial);
 	if (own && moduleType !== undefined) start(flow, own, new Set([moduleType]));
-	walkCaseTypeFlow(layout, flow, (current, operation) => {
-		if (operation.action === "create" && consumers.has(operation.uuid)) {
-			const types = caseOperationLinkTypes(operation, operation.caseType);
-			start(current, operation.uuid, types);
-			observed.set(operation.uuid, types);
-			return;
-		}
-		const id = address(operation);
-		if (id === undefined || operation.action === "own") return;
-		const groups = consumers.get(id);
-		if (!groups) return;
-		const ownGroup = representative.get(operation.uuid);
-		// A calculation can reach the very same ID by a different path.
-		// Keep those possible types even when a named target has one origin.
-		const met = order.typeChangesMet.get(operation.uuid);
-		const aliases =
-			met &&
-			new Set(
-				met.changes.flatMap((uuid) => {
-					const change = producers.get(uuid);
-					// An untyped ID can still receive a named type in the update.
-					if (change?.caseType === undefined) return [];
-					return [
-						...caseOperationLinkTypes(
-							change,
-							change.caseType,
-							sessionGuardBlocks,
-						),
-					].filter((type) => type !== "");
-				}),
-			);
-		const includeAliases = (types: ReadonlySet<string>) =>
-			aliases?.size ? new Set([...types, ...aliases]) : types;
-		const implicitType =
-			operation.action !== "create" &&
-			operation.rename === undefined &&
-			operation.owner === undefined &&
-			operation.retype === undefined &&
-			operation.retypeExpression === undefined &&
-			!operation.writes?.length &&
-			!omitsEmptyCaseUpdate(
-				operation,
-				producers.get(id),
-				order.directTargetTypes.has(operation.uuid),
-				operation.action === "close" || operation.closeAfter === true,
-			)
-				? operation.caseType
-				: undefined;
-		const entered = ownGroup && current.get(ownGroup);
-		const incoming = entered && includeAliases(entered);
-		if (effects && incoming) {
-			const prior = effects.get(operation.uuid);
-			effects.set(operation.uuid, {
-				incoming: prior ? new Set([...prior.incoming, ...incoming]) : incoming,
-				...(implicitType !== undefined && { implicitType }),
-			});
-		}
-		// A link alone observes the type of this ID for just its own
-		// condition. Only a type change needs to advance the other groups.
-		if (
-			operation.retype === undefined &&
-			operation.retypeExpression === undefined &&
-			operationGuardKinds(operation).length === 0 &&
-			implicitType === undefined
-		) {
-			if (incoming)
-				observed.set(
-					operation.uuid,
-					joinCaseTypes(observed.get(operation.uuid), incoming),
+	walkCaseTypeFlow(
+		layout,
+		flow,
+		(current, operation) => {
+			if (operation.action === "create" && consumers.has(operation.uuid)) {
+				const types = caseOperationLinkTypes(operation, operation.caseType);
+				start(current, operation.uuid, types);
+				observed.set(operation.uuid, types);
+				return;
+			}
+			const id = address(operation);
+			if (id === undefined || operation.action === "own") return;
+			const groups = consumers.get(id);
+			if (!groups) return;
+			const ownGroup = representative.get(operation.uuid);
+			// A calculation can reach the very same ID by a different path.
+			// Keep those possible types even when a named target has one origin.
+			const met = order.typeChangesMet.get(operation.uuid);
+			const aliases =
+				met &&
+				new Set(
+					met.changes.flatMap((uuid) => {
+						const change = producers.get(uuid);
+						// An untyped ID can still receive a named type in the update.
+						if (change?.caseType === undefined) return [];
+						return [
+							...caseOperationLinkTypes(
+								change,
+								change.caseType,
+								sessionGuardBlocks,
+							),
+						].filter((type) => type !== "");
+					}),
 				);
-			return;
-		}
-		const required = conditions.get(operation.uuid);
-		const outcome = (before: ReadonlySet<string>) =>
-			implicitType !== undefined && operationGuardKinds(operation).length === 0
-				? new Set([implicitType])
-				: caseOperationLinkTypes(operation, before, sessionGuardBlocks);
-		for (const first of groups.values()) {
-			const before = current.get(first);
-			if (!before) continue;
-			const after = outcome(includeAliases(before));
-			if (ownGroup === first)
-				observed.set(
-					operation.uuid,
-					joinCaseTypes(observed.get(operation.uuid), after),
-				);
-			if (operation.condition?.kind === "match-none") continue;
-			// A conversion can be skipped if it depends on another create
-			// or condition the later link does not require.
-			const maySkip =
-				required && [...required].some((id) => !conditions.get(first)?.has(id));
-			current.set(first, maySkip ? joinCaseTypes(before, after) : after);
-		}
-	});
+			const includeAliases = (types: ReadonlySet<string>) =>
+				aliases?.size ? new Set([...types, ...aliases]) : types;
+			const implicitType =
+				operation.action !== "create" &&
+				operation.rename === undefined &&
+				operation.owner === undefined &&
+				operation.retype === undefined &&
+				operation.retypeExpression === undefined &&
+				!operation.writes?.length &&
+				!omitsEmptyCaseUpdate(
+					operation,
+					producers.get(id),
+					order.directTargetTypes.has(operation.uuid),
+					operation.action === "close" || operation.closeAfter === true,
+				)
+					? operation.caseType
+					: undefined;
+			const entered = ownGroup && current.get(ownGroup);
+			const incoming = entered && includeAliases(entered);
+			if (effects && incoming) {
+				const prior = effects.get(operation.uuid);
+				effects.set(operation.uuid, {
+					incoming: prior
+						? new Set([...prior.incoming, ...incoming])
+						: incoming,
+					...(implicitType !== undefined && { implicitType }),
+				});
+			}
+			// A link alone observes the type of this ID for just its own
+			// condition. Only a type change needs to advance the other groups.
+			if (
+				operation.retype === undefined &&
+				operation.retypeExpression === undefined &&
+				operationGuardKinds(operation).length === 0 &&
+				implicitType === undefined
+			) {
+				if (incoming)
+					observed.set(
+						operation.uuid,
+						joinCaseTypes(observed.get(operation.uuid), incoming),
+					);
+				return;
+			}
+			const required = wrappers.get(operation.uuid);
+			const outcome = (before: ReadonlySet<string>) =>
+				implicitType !== undefined &&
+				operationGuardKinds(operation).length === 0
+					? new Set([implicitType])
+					: caseOperationLinkTypes(operation, before, sessionGuardBlocks);
+			for (const first of groups.values()) {
+				const before = current.get(first);
+				if (!before) continue;
+				const after = outcome(includeAliases(before));
+				if (ownGroup === first)
+					observed.set(
+						operation.uuid,
+						joinCaseTypes(observed.get(operation.uuid), after),
+					);
+				if (operation.condition?.kind === "match-none") continue;
+				// A conversion can be skipped if it depends on another create
+				// or condition the later link does not require.
+				const maySkip =
+					required &&
+					[...required].some((id) => !prerequisites.get(first)?.has(id));
+				current.set(first, maySkip ? joinCaseTypes(before, after) : after);
+			}
+		},
+		requiresGroup,
+	);
 	return observed;
 }
 

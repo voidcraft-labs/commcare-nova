@@ -1731,6 +1731,28 @@ function previousRelations(
 	);
 }
 
+/** Case conditions belong to the form. A display condition controlling
+ * a submitted change belongs to its group, even when another group
+ * tests the same answer. Follow just the indexed readers of that answer
+ * or choice, including when the question has not arrived yet. */
+function readsCaseCondition(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	readers: ReferenceIndex["in"][string],
+): boolean {
+	if (ownRecordValue(readers, formUuid)?.case_operation_condition) return true;
+	for (const [uuid, slots] of Object.entries(readers)) {
+		if (!slots.relevant) continue;
+		const group = ownRecordValue(doc.fields, uuid);
+		if (
+			group?.kind === "group" &&
+			findContainingForm(doc, group.uuid) === formUuid
+		)
+			return true;
+	}
+	return false;
+}
+
 /** Even with case order unchanged, an answer can make two changes
  * mutually exclusive, or move a guarded change onto an Advanced load.
  * A sibling can also affect it:
@@ -1751,12 +1773,13 @@ function relationsAffectedByNewQuestion(
 	const reads = readers && ownRecordValue(readers, formUuid);
 	const form = doc.forms[formUuid];
 	const affected: Uuid[] = [];
-	// disjointCaseOperationConditions compares Text and Single choice
-	// answers outside repeats. Their arrival can rule out a shared ID.
+	// Text and Single choice answers can show whether two changes run
+	// together or rule out a shared ID.
 	const condition =
-		reads?.case_operation_condition &&
+		readers &&
 		(field.kind === "text" || field.kind === "single_select") &&
 		form?.caseOperations &&
+		readsCaseCondition(doc, formUuid, readers) &&
 		linkTypesDependOnLayout(form.caseOperations);
 	if (
 		condition ||
@@ -2255,8 +2278,7 @@ export function planReferenceIndexMaintenance(
 		const readers = ownRecordValue(index.in, entityTargetKey(target));
 		if (!readers || doc.fields[fieldUuid]?.kind !== "single_select") return;
 		const form = findContainingForm(doc, fieldUuid);
-		if (form && ownRecordValue(readers, form)?.case_operation_condition)
-			watchLayout(form);
+		if (form && readsCaseCondition(doc, form, readers)) watchLayout(form);
 	};
 	// A form can use this list directly, choose it explicitly from a
 	// different menu, or inherit it through the parent selection chain.

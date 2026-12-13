@@ -1457,6 +1457,56 @@ describe("a read no one name walks for every member", () => {
 		},
 	);
 
+	it.each([true, false])(
+		"checks the registration link in sibling groups (same condition %s)",
+		(same) => {
+			const { changed, registration } = registrationWithLink(
+				"whole change",
+				"guardian",
+			);
+			const [, convert, connect] =
+				changed.forms[registration].caseOperations ?? [];
+			if (convert?.action !== "update" || connect?.action !== "update")
+				throw new Error("Missing the conversion or the connection.");
+			delete convert.condition;
+			// Registration creates the member before either group. With
+			// different tests, "join" skips conversion but still adds guardian.
+			for (const [id, operation] of [
+				["visits", convert],
+				["connections", connect],
+			] as const) {
+				const excluded = operation === connect && !same ? "skip" : "join";
+				addFixtureField(changed, registration, {
+					uuid: U(id),
+					id,
+					kind: "group",
+					relevant: neq(formField(U("new_name")), literal(excluded)),
+				});
+				addFixtureField(changed, U(id), {
+					kind: "case_change",
+					uuid: U(operation.id),
+					id: operation.id,
+					operationUuid: operation.uuid,
+				});
+				operation.placement = {
+					kind: "save-to-case",
+					path: [id, operation.id],
+					...(operation === connect && { noImplicitUpdate: true }),
+				};
+			}
+			const catalog = appCaseRelationCatalog(changed);
+			expect(catalog.edges("visit", "guardian")).toHaveLength(1);
+			if (same) {
+				expect(codes(changed)).toEqual([]);
+				expect(catalog.edges("member", "guardian")).toEqual([]);
+				expect(memberForm(changed).relevant).toBe(printed("home"));
+			} else {
+				expect(codes(changed)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+				expect(catalog.edges("member", "guardian")).toHaveLength(1);
+			}
+		},
+	);
+
 	it.each(["none", "column", "Search"] as const)(
 		"keeps the member parent only for a separate household count (%s)",
 		async (source) => {

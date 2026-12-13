@@ -30,6 +30,7 @@ import {
 } from "./caseTypeFormula";
 import { fixedChoiceText } from "./expression/choiceValue";
 import type { Expression } from "./expression/types";
+import { walkExpressionTerms } from "./expression/walk";
 import { descendantFieldUuids, orderedFieldUuids } from "./fieldWalk";
 import { firstModuleListingForm } from "./formMembership";
 import {
@@ -341,6 +342,38 @@ export function disjointCaseOperationConditions(
 	return rootTextFields.length === 0
 		? disjointFor(undefined)
 		: rootTextFields.some(disjointFor);
+}
+
+/** Two groups can rely on the same answer even when one compares a
+ * static choice and the other compares its code. Only an exact set of
+ * values on a single root answer proves that both conditions agree.
+ * In particular, a shared bound with an unknown clause is insufficient. */
+export function caseConditionByAnswer(
+	doc: PersistableDoc,
+	formUuid: Uuid,
+): (condition: Expression) => string | undefined {
+	const roots = fieldsOutsideRepeats(doc, formUuid);
+	const keys = new Map<Expression, string | undefined>();
+	return (condition) => {
+		if (keys.has(condition)) return keys.get(condition);
+		let answer: Uuid | undefined;
+		walkExpressionTerms(condition, (term) => {
+			if (term.kind === "field") answer ??= term.uuid;
+		});
+		const field = answer && roots.has(answer) ? doc.fields[answer] : undefined;
+		let key: string | undefined;
+		if (field?.kind === "text" || field?.kind === "single_select") {
+			const bound = conditionTextValues(condition, field);
+			if (bound.exact)
+				key = JSON.stringify([
+					field.uuid,
+					bound.excluded,
+					[...bound.values].sort(),
+				]);
+		}
+		keys.set(condition, key);
+		return key;
+	};
 }
 
 /**

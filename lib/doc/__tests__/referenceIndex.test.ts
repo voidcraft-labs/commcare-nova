@@ -1908,6 +1908,125 @@ describe("incremental maintenance", () => {
 		expect(inferenceFingerprint(moved)).not.toBe(inferenceFingerprint(doc));
 	});
 
+	it.each(["text", "single_select"] as const)(
+		"rechecks links in separate groups when their common %s answer arrives",
+		(kind) => {
+			const { doc, form, members, group, link } = memberConversion("column");
+			const second = testUuid("visit-links");
+			const fieldUuid = testUuid("action");
+			const option = {
+				uuid: testUuid("visit-choice"),
+				value: "visit",
+				label: proseText("Visit"),
+			};
+			const other = {
+				uuid: testUuid("skip"),
+				value: "skip",
+				label: proseText("Skip"),
+			};
+			const answer = formField(fieldUuid);
+			const visit = eq(answer, literal("visit"));
+			// Imported blocks can be placed separately and refer to a question
+			// that arrives later in the same diff. The link writes only its ID.
+			const waiting = produce(doc, (draft) => {
+				applyMutations(draft, [
+					{
+						kind: "updateField",
+						uuid: group,
+						targetKind: "group",
+						patch: { relevant: visit },
+					},
+					{
+						kind: "addField",
+						parentUuid: form,
+						field: {
+							kind: "group",
+							uuid: second,
+							id: "visit_links",
+							relevant:
+								kind === "text"
+									? visit
+									: eq(answer, {
+											kind: "choice",
+											field: fieldUuid,
+											options: [option.uuid],
+										}),
+						},
+					},
+					{
+						kind: "moveField",
+						uuid: link.uuid,
+						toParentUuid: second,
+						after: null,
+					},
+					{
+						kind: "holdPlacements",
+						holds: [
+							{
+								target: "case-operation",
+								formUuid: form,
+								operationUuid: link.operationUuid,
+								placement: {
+									kind: "save-to-case",
+									parent: second,
+									path: [link.id],
+									noImplicitUpdate: true,
+								},
+							},
+						],
+					},
+				]);
+			});
+			const check = (current: BlueprintDoc, together: boolean) => {
+				// When both groups run together, only visits get a guardian.
+				// Members then have an open column that can reach a clinic too.
+				const readers = referencingCarrierUuids(
+					current,
+					casePropertyTargetKey("clinic", "status"),
+				);
+				expect(readers.includes(members)).toBe(together);
+				expect(current.refIndex).toEqual(buildReferenceIndex(current));
+			};
+			check(waiting, false);
+			const base = {
+				uuid: fieldUuid,
+				id: "action",
+				label: proseText("Action"),
+			};
+			const supplied = edit(waiting, {
+				kind: "addField",
+				parentUuid: form,
+				after: null,
+				field:
+					kind === "text"
+						? { ...base, kind }
+						: {
+								...base,
+								kind,
+								optionsSource: { kind: "inline", options: [option, other] },
+							},
+			});
+			check(supplied, true);
+			if (kind === "text") return;
+			const missing = edit(supplied, {
+				kind: "removeOption",
+				fieldUuid,
+				uuid: option.uuid,
+			});
+			check(missing, false);
+			check(edit(missing, { kind: "addOption", fieldUuid, option }), true);
+			check(
+				edit(supplied, {
+					kind: "updateOption",
+					fieldUuid,
+					uuid: option.uuid,
+					option: { ...option, value: "call" },
+				}),
+				false,
+			);
+		},
+	);
+
 	it("rebinds another menu's column when a group can skip changing a new case's type", () => {
 		const { doc, form, members, group, answer, link, convert } =
 			memberConversion("column");

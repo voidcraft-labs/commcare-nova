@@ -233,10 +233,8 @@ export function caseEffectLayout(
 
 /** Null denotes an open type calculation. */
 export type CaseTypeFlow = ReadonlySet<string> | null;
-export type DirectCaseTypes = Map<
-	Uuid | "session" | `selection:${Uuid}`,
-	CaseTypeFlow
->;
+type FlowKey = Uuid | "session" | `selection:${Uuid}`;
+export type DirectCaseTypes = Map<FlowKey, CaseTypeFlow>;
 
 export function joinCaseTypes(
 	left: CaseTypeFlow | undefined,
@@ -248,7 +246,9 @@ export function joinCaseTypes(
 
 /** A repeated row can start after any number of previous rows. A relevant
  * group joins its executed and skipped branches only after its last
- * submitted child, so siblings see changes earlier in the same group. */
+ * submitted child, so siblings see changes earlier in the same group.
+ * For a consumer that requires this group, only the executed branch
+ * can reach it. A repeat can still have zero rows. */
 export function walkCaseTypeFlow(
 	layout: readonly CaseEffectLayoutNode[],
 	flow: DirectCaseTypes,
@@ -256,7 +256,9 @@ export function walkCaseTypeFlow(
 		current: DirectCaseTypes,
 		operation: CaseOperation,
 		position: "positioned" | "generated",
+		ancestors: readonly Expression[],
 	) => void,
+	requiresGroup?: (key: FlowKey, condition: Expression) => boolean,
 ): void {
 	const equal = (left: CaseTypeFlow | undefined, right: CaseTypeFlow) =>
 		left === right ||
@@ -267,28 +269,37 @@ export function walkCaseTypeFlow(
 	const walk = (
 		nodes: readonly CaseEffectLayoutNode[],
 		current: DirectCaseTypes,
+		ancestors: readonly Expression[],
 	) => {
 		for (const node of nodes) {
 			if (node.kind === "positioned") {
-				apply(current, node.operation, node.kind);
+				apply(current, node.operation, node.kind, ancestors);
 			} else if (node.kind === "generated") {
 				for (const operation of node.operations)
-					apply(current, operation, node.kind);
+					apply(current, operation, node.kind, ancestors);
 			} else if (node.kind === "relevant-group") {
 				if (node.condition.kind === "match-none") continue;
 				const entered = new Map(current);
-				walk(node.children, entered);
+				walk(node.children, entered, [...ancestors, node.condition]);
 				// A new ID exists only on the executed branch. Later children
 				// of this row see the last type the group assigned to it.
-				for (const [key, after] of entered)
-					current.set(key, joinCaseTypes(current.get(key), after));
+				for (const [key, after] of entered) {
+					const before = current.get(key);
+					if (before === after) continue;
+					current.set(
+						key,
+						requiresGroup?.(key, node.condition)
+							? after
+							: joinCaseTypes(before, after),
+					);
+				}
 			} else {
 				const rowEntry = new Map(current);
 				let grew: boolean;
 				do {
 					grew = false;
 					const rowExit = new Map(rowEntry);
-					walk(node.children, rowExit);
+					walk(node.children, rowExit, ancestors);
 					// A create that first appears inside this row has a new ID
 					// on the next row and cannot supply a case outside its scope.
 					for (const [key, before] of rowEntry) {
@@ -305,5 +316,5 @@ export function walkCaseTypeFlow(
 			}
 		}
 	};
-	walk(layout, flow);
+	walk(layout, flow, []);
 }
