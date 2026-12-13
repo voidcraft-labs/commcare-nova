@@ -10,7 +10,13 @@ import { appendChild, removeElement } from "domutils";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import {
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
+import { readBackDifferences } from "@/lib/deployment/reading/readBack";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
+import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
 import { eq, formField, literal, term } from "@/lib/domain/expression";
 import type { GuardKind } from "@/lib/domain/forms";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
@@ -19,6 +25,9 @@ import { serializeXml } from "../../../serializeXml";
 import { parseXml } from "../../../xmlParse";
 import { readFormSyntax } from "../../../xpath/formSyntax";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { withCandidate } from "../../candidate";
+import { canonDocument } from "../../canon";
+import { catalogAsRead } from "../catalog";
 import { saveToCaseReading } from "../saveToCase";
 import {
 	blockTreesEqual,
@@ -372,6 +381,100 @@ describe("a block the emitter would write otherwise, read through every stage", 
 				)
 				.map(({ attribs }) => attribs?.calculate),
 		).toEqual(["'photo'", "'patient'"]);
+	});
+
+	it("keeps a lookup on its guard-only case type until HQ removes the writer", async () => {
+		const doc = app();
+		if (create.action !== "create")
+			throw new Error("Expected the create fixture.");
+		const selected = {
+			identifier: "selected",
+			targetType: "patient",
+			relationship: "child",
+		} as const;
+		doc.forms[FORM].caseOperations = [
+			{
+				...create,
+				placement: { kind: "save-to-case", path: ["nova_operations", "photo"] },
+				links: [
+					{
+						...selected,
+						target: { kind: "expression", expr: term(formField(NOTE)) },
+						nativeIndex: "lookup",
+					},
+				],
+			},
+		];
+		// Only the saved text check names archive. A successful lookup
+		// leaves the connection on the same record after its type changes.
+		const first = readHqApp(
+			await inputFor(
+				exportedBody(doc, {
+					xml: (xml) => editGuardType(xml, "text", "'archive'"),
+				}),
+			),
+		);
+		if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+		expect(first.defects).toEqual([]);
+		const adopted = first.draft.doc;
+		const form = Object.values(adopted.forms)[0];
+		const operation = form.caseOperations?.find((op) => op.action === "create");
+		expect(operation).toMatchObject({
+			caseType: "photo",
+			placement: { fixedRetypeGuardType: "archive" },
+			links: [{ ...selected, nativeIndex: "lookup" }],
+		});
+		const again = readHqApp(
+			await readBackInput(adopted, servedExport(adopted)),
+		);
+		if (again.kind !== "read") throw new Error(JSON.stringify(again.findings));
+		expect(again.defects).toEqual([]);
+
+		// This second connection is known only to Nova. A later reading must
+		// forget the writer HQ removed while carrying that declaration forward.
+		const other = { ...selected, identifier: "referral" };
+		const held = withCandidate(adopted, (draft) => {
+			const archive = draft.caseTypes?.find((type) => type.name === "archive");
+			if (!archive) throw new Error("The text check declares archive.");
+			archive.relations = [other, ...(archive.relations ?? [])];
+		});
+		const withoutWriter = withCandidate(adopted, (draft) => {
+			const change = draft.forms[form.uuid].caseOperations?.find(
+				(op) => op.uuid === operation?.uuid,
+			);
+			if (!change) throw new Error("Expected the adopted case change.");
+			delete change.links;
+		});
+		const updated = readHqApp(
+			await readBackInput(held, servedExport(withoutWriter)),
+		);
+		if (updated.kind !== "read")
+			throw new Error(JSON.stringify(updated.findings));
+		expect(updated.defects).toEqual([]);
+		const owners = (types: BlueprintDoc["caseTypes"]) => {
+			const graph = new CaseRelationCatalog(types ?? []);
+			return { archive: graph.edges("archive"), photo: graph.edges("photo") };
+		};
+		const expected = { archive: [selected], photo: [] };
+		expect({
+			first: owners(adopted.caseTypes),
+			catalog: owners(catalogAsRead(adopted)),
+			reread: owners(again.draft.doc.caseTypes),
+			differences: readBackDifferences(canonDocument(adopted), {
+				doc: again.draft.doc,
+				choices:
+					again.draft.declaration.kind === "choices"
+						? again.draft.declaration.choices
+						: [],
+			}),
+			updated: owners(updated.draft.doc.caseTypes),
+		}).toEqual({
+			first: expected,
+			catalog: expected,
+			reread: expected,
+			differences: [],
+			updated: { archive: [other], photo: [] },
+		});
 	});
 
 	it.each([
