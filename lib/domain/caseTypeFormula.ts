@@ -136,8 +136,11 @@ export function finalGuardLiteral(
 	if (fixed !== undefined) return fixed;
 	if (
 		operation.action === "update" &&
+		// A change to a new ID and a change that writes an index
+		// both need a Save to Case block even before first publish.
 		(operation.placement?.kind === "save-to-case" ||
-			(operation.placement === undefined && operation.target.kind === "op")) &&
+			(operation.placement === undefined &&
+				(operation.target.kind === "op" || !!operation.links?.length))) &&
 		operation.retype === undefined &&
 		operation.retypeExpression === undefined &&
 		operationGuardKinds(operation).length > 0 &&

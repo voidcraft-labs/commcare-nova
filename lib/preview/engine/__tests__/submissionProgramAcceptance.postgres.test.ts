@@ -67,6 +67,7 @@ import {
 	formCaseSelections,
 	formEntryRecord,
 } from "@/lib/domain/advancedEntryDatums";
+import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
@@ -1232,7 +1233,7 @@ describe("engine → builder → executor acceptance", () => {
 				appId: APP_ID,
 				restoreScope: { ownerIds: [ACTOR] },
 			});
-			return { created, saved, restored };
+			return { created, saved, restored, doc };
 		}
 
 		async function checkCreatedCase(
@@ -1264,11 +1265,12 @@ describe("engine → builder → executor acceptance", () => {
 			return saved.operations;
 		}
 
-		it.each([true, false])(
-			"uses the selected case's type after a guarded rename and a later write (guard %s)",
-			async (guarded) => {
+		it.each(["new", "saved", "no guard"] as const)(
+			"uses the selected case's type after a guarded rename and a later write (%s)",
+			async (state) => {
+				const guarded = state !== "no guard";
 				const session = { kind: "session" } as const;
-				const { created, saved, restored } = await submitVisit(
+				const { created, saved, restored, doc } = await submitVisit(
 					[
 						{
 							action: "create",
@@ -1296,10 +1298,12 @@ describe("engine → builder → executor acceptance", () => {
 							caseType: "patient",
 							target: session,
 							rename: term(answer),
-							placement: {
-								...placement("connect_member"),
-								...(!guarded && { noRenameGuard: true }),
-							},
+							...(state !== "new" && {
+								placement: {
+									...placement("connect_member"),
+									...(!guarded && { noRenameGuard: true }),
+								},
+							}),
 							links: [
 								{
 									identifier: "member",
@@ -1321,6 +1325,9 @@ describe("engine → builder → executor acceptance", () => {
 					],
 					"Pip",
 				);
+				const catalog = appCaseRelationCatalog(doc);
+				expect(catalog.edges("patient", "member")).toHaveLength(1);
+				expect(catalog.edges("pet", "member")).toHaveLength(guarded ? 0 : 1);
 				for (const database of [saved.caseDatabasePatch, restored]) {
 					expect(
 						database?.rows.find((row) => row.case_id === SESSION_CASE),
