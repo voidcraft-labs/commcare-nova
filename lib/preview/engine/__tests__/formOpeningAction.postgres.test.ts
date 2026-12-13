@@ -69,6 +69,7 @@ import {
 	eq,
 	formatDate,
 	formField,
+	idOf,
 	ifExpr,
 	literal,
 	matchAll,
@@ -4604,6 +4605,149 @@ it.each([
 	},
 );
 
+const arithmeticSave = testUuid("arithmetic-save");
+
+it("preserves a repeated case ID through a Hidden Value, id-of and a parent link", async () => {
+	const size = testUuid("row-count");
+	const repeat = testUuid("row-repeat");
+	const amount = testUuid("row-amount");
+	const total = testUuid("row-total");
+	const create = testUuid("row-create");
+	const copy = testUuid("row-copy");
+	const digits = "3000000000";
+	const generatedTotal = term({
+		kind: "form-node",
+		node: {
+			kind: "form-case-effect",
+			operation: total,
+			facet: { role: "property", name: "total" },
+		},
+		spelling: "absolute",
+	});
+	const parent = term({
+		kind: "form-node",
+		node: {
+			kind: "form-case-effect",
+			operation: arithmeticSave,
+			facet: { role: "link", name: "parent" },
+		},
+		spelling: "absolute",
+	});
+	// A repeat calculates the ID in the row. Core keeps the number when
+	// other nodes read it, but the new case and its link submit the digits.
+	await checkSignedCaseArithmetic({
+		fields: [
+			{ kind: "int", id: "size", uuid: size },
+			{
+				kind: "repeat",
+				id: "rows",
+				uuid: repeat,
+				repeat_mode: "count_bound",
+				repeat_count: term(formField(size)),
+				children: [
+					{ kind: "text", id: "amount", uuid: amount },
+					{
+						kind: "hidden",
+						id: "copy",
+						uuid: copy,
+						calculate: term({
+							kind: "form-node",
+							node: {
+								kind: "form-case-effect",
+								operation: create,
+								facet: { role: "case-id" },
+							},
+							spelling: "relative",
+						}),
+					},
+				],
+			},
+		],
+		entered: { size: "1", "rows[0]/amount": digits },
+		producer: {
+			uuid: total,
+			id: "save_total",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			forEach: { repeat },
+			writes: [
+				{
+					property: "total",
+					value: {
+						kind: "call",
+						fn: "number",
+						args: [term(formField(amount))],
+					},
+				},
+			],
+		},
+		otherCase: {
+			operation: {
+				uuid: create,
+				id: "make_parent",
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new", expr: generatedTotal },
+				forEach: { repeat },
+				name: term(literal("Parent")),
+			},
+			expectedId: digits,
+			expectedName: "Parent",
+		},
+		links: [
+			{
+				identifier: "parent",
+				relationship: "child",
+				targetType: "patient",
+				target: { kind: "op", opUuid: create },
+			},
+		],
+		writes: [
+			{
+				property: "label",
+				value: concat(term(literal("ID-")), term(formField(copy))),
+			},
+			{
+				property: "matched",
+				value: ifExpr(
+					eq(formField(copy), literal("03000000000")),
+					term(literal("yes")),
+					term(literal("no")),
+				),
+			},
+			{
+				property: "created_label",
+				value: concat(term(literal("ID-")), idOf(create)),
+			},
+			{
+				property: "parent_label",
+				value: { kind: "call", fn: "string", args: [parent] },
+			},
+		],
+		tamper: (answer) => {
+			if (answer.fieldUuid !== copy) return answer;
+			expect(answer).toMatchObject({
+				value: digits,
+				calculatedClass: "number",
+			});
+			return { ...answer, calculatedClass: "string" };
+		},
+		expected: {
+			total: digits,
+			label: "ID-3.0E9",
+			matched: "yes",
+			created_label: "ID-3.0E9",
+			parent_label: "3.0E9",
+		},
+	});
+	const saved = await h.pool().query(
+		`SELECT ancestor_id FROM case_indices
+		 WHERE case_id='selected' AND identifier='parent'`,
+	);
+	expect(saved.rows).toEqual([{ ancestor_id: digits }]);
+});
+
 it.each([
 	["boolean", "2", "1", "same", 1],
 	["number", "2", "1", "different", 1],
@@ -4915,6 +5059,7 @@ async function checkSignedCaseArithmetic({
 	fields,
 	producer,
 	otherCase,
+	links,
 	writes,
 	reads = [],
 	device = webAppsDevice(),
@@ -4928,8 +5073,10 @@ async function checkSignedCaseArithmetic({
 	otherCase?: {
 		operation: CaseOperation;
 		existingId?: string;
+		expectedId?: string;
 		expectedName: string;
 	};
+	links?: CaseOperation["links"];
 	writes: CaseOperationWrite[];
 	reads?: string[];
 	device?: PreviewDevice;
@@ -4982,12 +5129,13 @@ async function checkSignedCaseArithmetic({
 				...(producer ? [producer] : []),
 				...(otherCase ? [otherCase.operation] : []),
 				{
-					uuid: testUuid("arithmetic-save"),
+					uuid: arithmeticSave,
 					id: "save_results",
 					action: "update",
 					caseType: "patient",
 					target: { kind: "session" },
 					...(producer?.forEach && { forEach: producer.forEach }),
+					...(links && { links }),
 					writes,
 				},
 			];
@@ -5082,11 +5230,11 @@ async function checkSignedCaseArithmetic({
 		if (!ready?.mutation.operationAnswers)
 			throw new Error("Expected the answers for the case change.");
 		const answers = ready.mutation.operationAnswers;
-		const submit = async (root: typeof answers.root) => {
+		const submit = async (operationAnswers: typeof answers) => {
 			const packed = await packSubmissionWorkerHistory({
 				...ready.mutation,
 				formOpening: { module, run, evidence: opened.evidence },
-				operationAnswers: { ...answers, root },
+				operationAnswers,
 			});
 			return submitFormAction(
 				packed.mutation,
@@ -5105,7 +5253,14 @@ async function checkSignedCaseArithmetic({
 		};
 		if (tamper) {
 			expect(answers.workerHistory).toBeDefined();
-			const changed = answers.root.map(tamper);
+			const changed = {
+				...answers,
+				root: answers.root.map(tamper),
+				repeats: answers.repeats.map((scope) => ({
+					...scope,
+					iterations: scope.iterations.map((row) => row.map(tamper)),
+				})),
+			};
 			expect(await submit(changed)).toEqual({
 				kind: "error",
 				message:
@@ -5121,7 +5276,7 @@ async function checkSignedCaseArithmetic({
 		} else {
 			expect(answers.workerHistory).toBeUndefined();
 		}
-		const result = await submit(answers.root);
+		const result = await submit(answers);
 		if (result.kind !== "followup") throw new Error(JSON.stringify(result));
 		expect(
 			result.caseDatabasePatch?.rows.find((row) => row.case_id === "selected")
@@ -5133,6 +5288,7 @@ async function checkSignedCaseArithmetic({
 						{
 							case_id:
 								existing ??
+								otherCase.expectedId ??
 								opened.projection.caseCreateIds?.[otherCase.operation.uuid],
 							case_name: otherCase.expectedName,
 							properties: {},
