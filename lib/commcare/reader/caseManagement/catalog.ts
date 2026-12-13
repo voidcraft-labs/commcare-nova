@@ -354,10 +354,9 @@ function declareToldTypes(
 				if (one.day === true) return declared !== "date";
 				if (one.field.kind === "datetime") return declared !== "datetime";
 				const given = caseDataTypeForFieldKind(one.field.kind);
-				// A text answer in a block whose own type change may leave its
-				// case under this type or one that holds the property as text
-				// keeps its text on each (`caseTypeFormula.ts::
-				// textHeldBesideNumber`), as the gate's field rule holds it.
+				// A text answer can land on several types, including when an
+				// earlier conversion skips. Keep the number on the alternate
+				// type so the reader can check the two declarations together.
 				if (
 					given === "text" &&
 					one.severalTypes !== undefined &&
@@ -427,8 +426,8 @@ interface CatalogWrite {
 	readonly linked?: true;
 	/** A preload reads the property and writes nothing. */
 	readonly read?: true;
-	/** The types the writing block's own type change may leave its case
-	 *  under, where there are several. */
+	/** The types a direct ID or this block's type change can give the
+	 *  written case, where there are several. */
 	readonly severalTypes?: readonly string[];
 }
 
@@ -1183,25 +1182,12 @@ function collectCatalogFacts(
 								? [block.retype]
 								: [...new Set([...initial, block.retype])];
 				for (const type of destinations) noteType(caseTypes, type);
-				// The types the block may leave its case under, by its own type
-				// change or the type its own create chooses, which its own
-				// writes reach together: every type its calculations name,
-				// declared or not, as the gate counts them
-				// (`severalTypesOfBlockWrites`). A type the document declares
-				// nowhere holds the property nowhere, which keeps a told number
-				// beside its text. A calculation whose result is open names no
-				// bounded set, and the gate holds nothing by it.
+				// Include every type a direct ID can already have at this
+				// block, as well as every type its own calculation names.
+				// An undeclared type can hold the text beside a told number.
+				// An open calculation gives no bounded set.
 				const possible = possibleBlockWriteTypes(block, caseType);
-				const severalTypes =
-					(block.retype !== undefined ||
-						block.retypeExpression !== undefined ||
-						(block.action === "create" &&
-							(block.typeExpression !== undefined ||
-								(block.typeChoice !== undefined &&
-									!block.typeChoice.reapplyPrimaryAtEnd)))) &&
-					possible.length > 1
-						? possible
-						: undefined;
+				const severalTypes = possible.length > 1 ? possible : undefined;
 				for (const write of block.writes) {
 					// A value that is one question's answer is that question's write.
 					const field =

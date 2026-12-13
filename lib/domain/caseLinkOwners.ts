@@ -284,7 +284,7 @@ function frameChoices(doc: BlueprintDoc | PersistableDoc, entry: Uuid) {
 	});
 }
 
-type Carried = Map<Uuid, Set<string>>;
+type Carried = ReadonlyMap<Uuid, ReadonlySet<string>>;
 
 /** Conditions in the source whose expressions need the very links they
  * govern. Until they bind, allow both outcomes. Operation IDs are local
@@ -353,10 +353,7 @@ function automaticSource(
 export function automaticCarryInputs(doc: PersistableDoc, entry: Uuid) {
 	const source = automaticSource(doc, entry);
 	if (!source) return;
-	const routes = entryRoutes(doc);
-	const final = source.after(
-		routes.incoming.has(entry) ? carriedTypes(doc, entry, routes) : new Map(),
-	);
+	const final = source.after(automaticCarriedTypes(doc, entry) ?? new Map());
 	return {
 		targets: source.targets,
 		choices: source.choices.map((choice) => ({
@@ -368,6 +365,20 @@ export function automaticCarryInputs(doc: PersistableDoc, entry: Uuid) {
 
 type Carry = NonNullable<ReturnType<typeof automaticSource>>;
 const carriedByDoc = new WeakMap<PersistableDoc, Map<Uuid, Carried>>();
+
+/** The types that earlier forms can supply before any change in this
+ * form runs. A later guard can restore the same final type even when
+ * an edit changes which types receive a property write. */
+export function automaticCarriedTypes(
+	doc: PersistableDoc,
+	entry: Uuid,
+	unbound?: UnboundCaseConditions,
+): Carried | undefined {
+	if (!declaresAndroid(doc)) return;
+	const routes = entryRoutes(doc);
+	if (routes.incoming.has(entry))
+		return carriedTypes(doc, entry, routes, unbound);
+}
 
 /** HQ matches the first remaining source of the declared type and consumes
  * the destination's key, which can differ from the source's. Android keeps
@@ -415,7 +426,7 @@ function carriedTypes(
 			}
 		}
 	}
-	const incoming = new Map<Uuid, Carried>();
+	const incoming = new Map<Uuid, Map<Uuid, Set<string>>>();
 	const pending = new Set([...sources.keys()].reverse());
 	for (const source of pending) {
 		pending.delete(source);
@@ -523,12 +534,7 @@ function openingChoices(
 	const menus = new Map<Uuid, SelectionId>();
 	const { address, answerScope } = caseAddresses(doc, formUuid);
 	const directIds = new Map<string, SelectionId>();
-	let carried = incoming;
-	if (!carried && declaresAndroid(doc)) {
-		const links = entryRoutes(doc);
-		if (links.incoming.has(entry))
-			carried = carriedTypes(doc, entry, links, unbound);
-	}
+	const carried = incoming ?? automaticCarriedTypes(doc, entry, unbound);
 	const otherTypes = additionalTypes(doc, entry);
 	let worker: SelectionId | undefined;
 	let session: SelectionId | undefined;
@@ -803,6 +809,87 @@ type Order = Pick<
 	"directTargetTypes" | "typeChangesMet" | "guards" | "expressionSnapshotTypes"
 >;
 
+/** A calculation can copy an ID, keep only part of it, or embed it in
+ * a longer string. A later calculation can recover any of those sources.
+ * Concatenation alone cannot shorten a complete ID. */
+interface IdText {
+	readonly sources: ReadonlySet<Uuid>;
+	readonly matches: ReadonlySet<Uuid>;
+	readonly fragments: ReadonlySet<Uuid>;
+	readonly nonempty: boolean;
+	readonly containsWhole: boolean;
+}
+
+function calculatedIdText(
+	value: Expression,
+	created: ReadonlyMap<Uuid, IdText>,
+): IdText {
+	const sources = new Set<Uuid>();
+	const matches = new Set<Uuid>();
+	const fragments = new Set<Uuid>();
+	let nonempty = true;
+	let containsWhole = true;
+	visitAssignmentOutputs(
+		value,
+		[],
+		(output) => {
+			if (output.kind === "concat") {
+				const parts = idParts(output).map((part) =>
+					calculatedIdText(part, created),
+				);
+				const required = parts.filter((part) => part.nonempty).length;
+				const whole = parts.some((part) => part.containsWhole);
+				if (!required) nonempty = false;
+				if (!whole) containsWhole = false;
+				for (const part of parts) {
+					for (const id of part.sources) sources.add(id);
+					// A whole ID matches only if all other parts can be empty.
+					if (required === (part.nonempty ? 1 : 0))
+						for (const id of part.matches) matches.add(id);
+					// A fragment could reconstruct the ID together with other
+					// text, unless a whole ID already takes up all the space.
+					if (!whole)
+						for (const id of part.fragments) {
+							fragments.add(id);
+							matches.add(id);
+						}
+				}
+				return;
+			}
+			const copy = output.kind === "id-of" && created.get(output.opUuid);
+			if (copy) {
+				for (const id of copy.sources) sources.add(id);
+				for (const id of copy.matches) matches.add(id);
+				for (const id of copy.fragments) fragments.add(id);
+				if (!copy.nonempty) nonempty = false;
+				if (!copy.containsWhole) containsWhole = false;
+				return;
+			}
+			containsWhole = false;
+			if (
+				output.kind === "term" &&
+				output.term.kind === "literal" &&
+				output.term.value !== "" &&
+				output.term.value !== null
+			)
+				return;
+			nonempty = false;
+			// A scalar transform such as substr can return a partial ID or
+			// remove the prefix an earlier create added to it.
+			walkExpressionNodes(output, (node) => {
+				if (node.kind !== "id-of") return;
+				for (const id of created.get(node.opUuid)?.sources ?? []) {
+					sources.add(id);
+					fragments.add(id);
+					matches.add(id);
+				}
+			});
+		},
+		true,
+	);
+	return { sources, matches, fragments, nonempty, containsWhole };
+}
+
 /** A create can choose an earlier generated ID on just one branch.
  * Only a returned ID can identify that fresh case. A test of the ID
  * in a condition, for example, gives no other create access to it. */
@@ -811,10 +898,17 @@ function generatedIdAlternatives(
 	choice: ReturnType<typeof openingChoices>["choice"],
 	freshIds: ReadonlyMap<Uuid, Uuid>,
 ) {
-	// A longer value cannot equal the original ID, but it can carry the
-	// original into a later calculation that strips the extra text.
-	const sources = new Map<Uuid, Set<Uuid>>();
-	const matches = new Map<Uuid, Set<Uuid>>();
+	const created = new Map<Uuid, IdText>();
+	for (const [op, id] of freshIds) {
+		const source = new Set([id]);
+		created.set(op, {
+			sources: source,
+			matches: source,
+			fragments: new Set(),
+			nonempty: true,
+			containsWhole: true,
+		});
+	}
 	const alternatives = new Map<Uuid | SelectionId, Set<Uuid | SelectionId>>();
 	if (!freshIds.size) return alternatives;
 	const add = (id: Uuid | SelectionId, other: Uuid | SelectionId) => {
@@ -826,64 +920,9 @@ function generatedIdAlternatives(
 		if (op.target?.kind !== "new" || !op.target.expr) continue;
 		const id = choice(op);
 		if (id === undefined) continue;
-		const ids = new Set<Uuid>();
-		const origins = new Set<Uuid>();
-		type Use = "value" | "extended" | "part";
-		const collect = (output: Expression, use: Use) => {
-			// A worker's answer can be empty. Adding fixed text or a
-			// second fresh ID always makes a whole ID longer. A substring
-			// can still combine with other text to reconstruct the ID.
-			if (output.kind === "concat") {
-				const parts = idParts(output);
-				const fixed = parts.some(
-					(item) => item.kind === "term" && item.term.kind === "literal",
-				);
-				const whole = parts.filter(
-					(item) => item.kind === "id-of" && freshIds.has(item.opUuid),
-				);
-				// Fresh IDs have the same length. If this contains one whole
-				// ID it could only equal that ID, with every other part blank.
-				for (const part of parts) {
-					let role = use;
-					if (whole.length && (whole.length > 1 || whole[0] !== part))
-						role = "part";
-					else if (fixed && use === "value") role = "extended";
-					visitAssignmentOutputs(part, [], (arm) => collect(arm, role), true);
-				}
-				return;
-			}
-			walkExpressionNodes(output, (part) => {
-				if (part.kind !== "id-of") return;
-				const fresh = freshIds.get(part.opUuid);
-				if (fresh) {
-					origins.add(fresh);
-					if (use !== "part" && (use !== "extended" || output.kind !== "id-of"))
-						ids.add(fresh);
-					return;
-				}
-				const prior = sources.get(part.opUuid);
-				if (!prior) return;
-				for (const source of prior) origins.add(source);
-				if (use === "part") return;
-				// Copying an earlier value keeps only its possible matches.
-				// Transforming it can recover any ID that supplied its text.
-				const candidates =
-					output.kind === "id-of" && use === "value"
-						? matches.get(part.opUuid)
-						: prior;
-				for (const source of candidates ?? []) ids.add(source);
-			});
-		};
-		visitAssignmentOutputs(
-			op.target.expr,
-			[],
-			(output) => collect(output, "value"),
-			true,
-		);
-		if (origins.size) sources.set(op.uuid, origins);
-		if (!ids.size) continue;
-		matches.set(op.uuid, ids);
-		for (const source of ids) {
+		const text = calculatedIdText(op.target.expr, created);
+		created.set(op.uuid, text);
+		for (const source of text.matches) {
 			add(id, source);
 			add(source, id);
 		}

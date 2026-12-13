@@ -859,6 +859,8 @@ it("keeps the source of a longer ID for a later calculation that recovers it", (
 	review.target = { kind: "new", expr: longer };
 	expect(owners(visit)).toEqual(["visit"]);
 	expect(owners(clinic)).toEqual(["reviewed"]);
+	review.target = { kind: "new", expr: concat(term(literal("y")), longer) };
+	expect(owners(visit)).toEqual(["visit"]);
 	review.target = {
 		kind: "new",
 		expr: { kind: "call", fn: "substr", args: [longer, term(literal(1))] },

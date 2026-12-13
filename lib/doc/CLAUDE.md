@@ -49,6 +49,12 @@ another form relies on. If the read loses its one usable link, the Builder
 checks the whole app and names the affected form. A label edit leaves this
 part of the fingerprint unchanged.
 
+Android can pass a selected case to another form that saves an answer
+before a later guard restores the declared case type. The final links
+can stay the same. `incrementalValidationScope` compares the types passed
+to each choice of each entry, including shared entries. When those types
+change, the form that owns the saved answer checks the property again.
+
 A form can change a new case's type inside a group and connect the
 same ID in a later action. When a move or a display condition changes
 which types can receive that connection, `referenceIndex.ts` compares

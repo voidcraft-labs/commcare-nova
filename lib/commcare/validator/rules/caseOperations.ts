@@ -2972,7 +2972,10 @@ export function changesHeldAcrossUnlikeDeclarations(
 		if (operation === undefined || !sameBlockTextWalked(operation))
 			found.add(uuid);
 	}
-	if (operations.length < 2) return found;
+	// Even the first change can receive a case that the preceding form
+	// converted before handing its ID to this one.
+	if (operations.length < 2 && !linkTypesDependOnLayout(operations))
+		return found;
 	const placements = planPlacements(doc, formUuid).placements;
 	const order = analyzeCaseOperationTargetOrder(
 		doc,
@@ -3035,6 +3038,7 @@ export function changesHeldAcrossUnlikeDeclarations(
 			)
 				found.add(operation.uuid);
 		}
+		if (operations.length < 2) continue;
 		const met = order.typeChangesMet.get(operation.uuid);
 		if (met !== undefined) {
 			// The walked met shape is a type that declares the property nowhere.
@@ -3054,6 +3058,7 @@ export function changesHeldAcrossUnlikeDeclarations(
 	const own = operations.find((operation) => operation.action === "own");
 	const ownType = module.caseType;
 	if (
+		operations.length < 2 ||
 		own === undefined ||
 		ownType === undefined ||
 		!CASE_LOADING_FORM_TYPES.has(form.type)

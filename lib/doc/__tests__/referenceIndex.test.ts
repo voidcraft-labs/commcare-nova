@@ -26,12 +26,19 @@ import {
 	parseFixtureExpression,
 	resolveCaseListConfig,
 } from "@/lib/__tests__/docHelpers";
+import { readHqApp } from "@/lib/commcare/reader/caseManagement/__tests__/heldReading";
+import { changesHeldAcrossUnlikeDeclarations } from "@/lib/commcare/validator/rules/caseOperations";
+import {
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
 import {
 	mutationCommitVerdict,
 	mutationCommitVerdictWithPrevalidation,
 } from "@/lib/doc/commitVerdicts";
 import { projectFormExpression } from "@/lib/doc/expressionText";
 import { fieldPlacementVerdict } from "@/lib/doc/formSectionVerdicts";
+import { incrementalValidationScope } from "@/lib/doc/incrementalValidationScope";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { planModuleChildDependentsOnRemove } from "@/lib/doc/moduleDependents";
 import { applyMutations } from "@/lib/doc/mutations";
@@ -2173,6 +2180,113 @@ describe("incremental maintenance", () => {
 		});
 		return { doc, source, group, optional, own };
 	}
+
+	function guardedObservation(villageType: "date" | "int") {
+		const { doc, source, optional, own } = passingMember("ordinary");
+		doc.modules[chosen.villages].caseListConfig = caseListConfig([
+			{ field: "case_name", header: "Name" },
+		]);
+		const group = doc.fields[optional];
+		const link = own.links?.[0];
+		if (
+			group.kind !== "group" ||
+			!group.relevant ||
+			!link ||
+			own.placement?.kind !== "save-to-case"
+		)
+			throw new Error("Expected the optional change and saved guardian.");
+		const change: Mutation = {
+			kind: "updateField",
+			uuid: optional,
+			targetKind: "group",
+			patch: { relevant: group.relevant },
+		};
+		// Initially the source converts every village to a member. In the
+		// destination, the guardian guard writes member after the answer.
+		delete group.relevant;
+		delete link.nativeIndex;
+		delete own.placement.noImplicitUpdate;
+		own.writes = [
+			{
+				property: "observation",
+				value: term(formField(uuidByFieldId(doc, "member_note"))),
+			},
+		];
+		for (const type of doc.caseTypes ?? []) {
+			if (type.name !== "member" && type.name !== "village") continue;
+			type.properties.push({
+				name: "observation",
+				label: proseText("Observation"),
+				data_type: type.name === "member" ? "text" : villageType,
+			});
+		}
+		doc.refIndex = buildReferenceIndex(doc);
+		return { doc, source, own, change };
+	}
+
+	it("retains the unlike declarations finding for a lone write after an Android form link", async () => {
+		const { doc, own, change } = guardedObservation("int");
+		doc.modules[chosen.villages].caseListConfig = caseListConfig([
+			{ field: "observation", header: "Observation" },
+		]);
+		doc.refIndex = buildReferenceIndex(doc);
+		assertAdmittedDoc(doc);
+		const after = edit(doc, change);
+		const held = (app: BlueprintDoc) => [
+			...changesHeldAcrossUnlikeDeclarations(
+				app,
+				chosen.memberForm,
+				chosen.members,
+			),
+		];
+		expect(held(doc)).toEqual([]);
+		expect(after.forms[chosen.memberForm].caseOperations).toHaveLength(1);
+		expect(held(after)).toEqual([own.uuid]);
+		const result = readHqApp(await readBackInput(after, servedExport(after)));
+		expect(result.defects).toEqual([]);
+		expect(
+			result.kind === "read" ? [] : result.findings.map(({ code }) => code),
+		).toEqual([
+			"questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike",
+		]);
+	});
+
+	it("rechecks the receiving form when Android can pass a village to a saved answer before its guard", () => {
+		const { doc, source, change } = guardedObservation("date");
+		assertAdmittedDoc(doc);
+		const full = mutationCommitVerdict(
+			doc,
+			[change],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(full.ok ? [] : full.findings).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
+				location: expect.objectContaining({ formUuid: chosen.memberForm }),
+				details: expect.objectContaining({ reason: "type-change" }),
+			}),
+		);
+		expect(
+			mutationCommitVerdictWithPrevalidation(
+				doc,
+				[change],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			),
+		).toEqual(full);
+		const scope = (mutation: Mutation) =>
+			incrementalValidationScope(doc, [mutation], edit(doc, mutation));
+		expect(scope(change)?.formUuids).toEqual(
+			new Set([source.uuid, chosen.memberForm]),
+		);
+		expect(
+			scope({
+				kind: "updateField",
+				uuid: uuidByFieldId(doc, "household_note"),
+				targetKind: "text",
+				patch: { label: proseText("New note") },
+			})?.formUuids,
+		).toEqual(new Set([source.uuid]));
+	});
 
 	it.each(["ordinary", "shared"] as const)(
 		"rechecks a village picker when moving a type change in the %s entry passing a case on Android",
