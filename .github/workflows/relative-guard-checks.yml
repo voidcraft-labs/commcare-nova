@@ -1,0 +1,40 @@
+name: Targeted relative-guard-checks tests
+on:
+  push:
+    branches: [step7/relative-guard-checks]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 64
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - name: Verify opening, update and guard behavior
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement lib/commcare/reader/expressions/__tests__/operationIdPaths.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Check the controls on the earlier reader
+        if: ${{ !cancelled() }}
+        run: |
+          export NO_COLOR=1
+          unset FORCE_COLOR
+          git restore --source=f4d0f1b0c626645e47292132a80061f265a0598e --worktree -- lib/commcare/reader/caseManagement/saveToCase.ts
+          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/saveToCase.{boundary,roundTrip}.test.ts > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/old"|cut -c1-322|head -80
+          grep -Eq ' FAIL ' "$RUNNER_TEMP/old"

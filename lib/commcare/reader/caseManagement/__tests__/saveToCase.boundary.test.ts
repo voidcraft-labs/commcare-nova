@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
-import { eq, formField, literal, term } from "@/lib/domain/expression";
+import { eq, formField, literal, neq, term } from "@/lib/domain/expression";
 import type { GuardKind } from "@/lib/domain/forms";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
 import { expandDoc } from "../../../expander";
@@ -452,6 +452,68 @@ describe("a block the emitter would write otherwise, read through every stage", 
 		}
 	});
 
+	it.each(["relative", "current"] as const)(
+		"edits a %s type condition once for the create and its guard",
+		async (spelling) => {
+			if (create.action !== "create") throw new Error("Expected a create.");
+			const doc = app();
+			const when = (uuid: typeof NOTE, value: string) =>
+				eq(term({ kind: "field", uuid, spelling }), literal(value));
+			doc.forms[FORM].caseOperations = [
+				{
+					...create,
+					condition: neq(formField(NOTE), literal("skip")),
+					retype: "patient",
+					retypeCondition: when(NOTE, "promote"),
+				},
+			];
+			const read = async (source: BlueprintDoc, value: string) => {
+				const result = readHqApp(await inputFor(exportedBody(source)));
+				if (result.kind !== "read")
+					throw new Error(JSON.stringify(result.findings));
+				expect(result.defects).toEqual([]);
+				const saved = structuredClone(result.draft.doc);
+				const note = Object.values(saved.fields).find(
+					(field) => field.id === "note",
+				);
+				const change = Object.values(saved.forms)[0].caseOperations?.find(
+					(op) => op.action === "create",
+				);
+				if (!note || !change) throw new Error("Expected a conditional create.");
+				expect(change.retypeCondition).toEqual(when(note.uuid, value));
+				expect(change.guardTypeExpressions).toBeUndefined();
+				return { saved, change, note };
+			};
+			const { saved, change, note } = await read(doc, "promote");
+			change.retypeCondition = when(note.uuid, "transfer");
+			const xml = Object.values(expandDoc(saved)._attachments).find(
+				(item): item is string =>
+					typeof item === "string" && item.includes("SaveToCase"),
+			);
+			if (!xml) throw new Error("Missing saved form.");
+			const binds = elements(parseXml(xml) as unknown as Node)
+				.filter(
+					(node) =>
+						node.name === "bind" &&
+						node.attribs?.nodeset?.endsWith("/case/update/case_type"),
+				)
+				.map((node) => node.attribs);
+			const update = binds.find((row) =>
+				row?.nodeset.endsWith("/photo/case/update/case_type"),
+			);
+			const guard = binds.find((row) =>
+				row?.nodeset.endsWith("/nova_guard_photo_text/case/update/case_type"),
+			);
+			expect(update?.relevant).toContain("../../../../../note");
+			expect(guard?.calculate).toContain("../../../../../../note");
+			for (const condition of [update?.relevant, guard?.calculate]) {
+				expect(condition).toContain("transfer");
+				expect(condition).not.toContain("promote");
+			}
+			await read(saved, "transfer");
+		},
+	);
+
 	it("keeps a calculated guard beside a different guard’s skipped type", async () => {
 		const doc = app();
 		doc.forms[FORM].caseOperations = [
@@ -601,46 +663,122 @@ it.each(["whole expression", "case ID", "fallback"] as const)(
 	},
 );
 
-/** The source with the root create's id setvalue given `value`. */
+/** A root create takes its ID on opening. In a repeat it has a live calculation. */
 function createIdSetTo(value: string) {
 	return (xml: string) => {
 		const document = parseXml(xml) as unknown as Node;
-		for (const one of elements(document))
-			if (
-				one.name === "setvalue" &&
-				(one.attribs?.ref ?? "").endsWith("/photo/case/@case_id")
-			)
-				(one.attribs as Record<string, string>).value = value;
+		const id = "/photo/case/@case_id";
+		for (const { name, attribs } of elements(document)) {
+			if (name === "setvalue" && attribs?.ref?.endsWith(id))
+				attribs.value = value;
+			if (name === "bind" && attribs?.nodeset?.endsWith(id))
+				attribs.calculate = value;
+		}
 		return serializeXml(document as never);
 	};
 }
 
-describe("a root create's authored id", () => {
-	for (const [what, value, entry] of [
-		[
-			"blank on every opening",
-			"''",
-			"questions/savetocase-create-at-the-form-root-whose-authored-case-id-xpath",
-		],
-		[
-			"the bare answer of a question with no starting value",
-			"/data/note",
-			"questions/savetocase-create-at-the-form-root-whose-authored-case-id-xpath",
-		],
-	] as const)
-		it(`is its entry once where it is ${what}, and no operation`, async () => {
-			const reading = await readCases(app(), {
+function answerIdApp(source: "blank" | "prefilled" | "repeat") {
+	const repeat = testUuid("boundary-photos");
+	const note = f({
+		kind: "text",
+		id: "note",
+		uuid: NOTE,
+		...(source === "prefilled" && { default_value: "'photo-01'" }),
+	});
+	const fields =
+		source === "repeat"
+			? [
+					f({
+						kind: "repeat",
+						id: "photos",
+						uuid: repeat,
+						repeat_mode: "user_controlled",
+						children: [note],
+					}),
+				]
+			: [note, f({ kind: "hidden", id: "derived", calculate: "../note" })];
+	return buildDoc(
+		{
+			caseTypes: [{ name: "photo", properties: [] }],
+			modules: [
+				{
+					name: "Photos",
+					forms: [{ uuid: FORM, name: "Visit", type: "survey", fields }],
+				},
+			],
+		},
+		(doc) => {
+			doc.forms[FORM].caseOperations = [
+				source === "repeat" ? { ...create, forEach: { repeat } } : create,
+			];
+		},
+	);
+}
+
+describe("a create's authored id", () => {
+	// From /data/nova_operations/photo/case/@case_id, four parent steps
+	// reach the form root (or the row for a block inside a repeat).
+	const entry =
+		"questions/savetocase-create-at-the-form-root-whose-authored-case-id-xpath";
+	it.each([
+		"''",
+		"/data/note",
+		"current()/../../../../note",
+		"../../../../note",
+		"../../../../derived",
+	])(
+		"reports one blank opening ID for %s and holds no create",
+		async (value) => {
+			const reading = await readCases(answerIdApp("blank"), {
 				editSource: createIdSetTo(value),
 			});
-			expect(reading.findings.filter((one) => one.code === entry)).toHaveLength(
-				1,
-			);
+			expect(reading.whole).toMatchObject({
+				kind: "account",
+				defects: [],
+				findings: [{ code: entry }],
+			});
 			expect(
 				reading.forms
 					.flatMap((form) => form.form.caseOperations ?? [])
 					.filter((one) => one.action === "create"),
 			).toEqual([]);
-		});
+		},
+	);
+
+	it.each([
+		["prefilled", "note"],
+		["prefilled", "derived"],
+		["repeat", "note"],
+	] as const)(
+		"keeps the relative ID from %s answer %s",
+		async (source, answer) => {
+			const outcome = readHqApp(
+				await inputFor(
+					exportedBody(answerIdApp(source), {
+						xml: createIdSetTo(`../../../../${answer}`),
+					}),
+				),
+			);
+			if (outcome.kind !== "read")
+				throw new Error(JSON.stringify(outcome.findings));
+			expect(outcome.defects).toEqual([]);
+			const { fields, forms } = outcome.draft.doc;
+			const field = Object.values(fields).find(({ id }) => id === answer);
+			if (!field) throw new Error(`Missing ID source ${answer}.`);
+			const operation = Object.values(forms)[0].caseOperations?.find(
+				(one) => one.action === "create",
+			);
+			expect(operation?.target).toEqual({
+				kind: "new",
+				expr: term({ kind: "field", uuid: field.uuid, spelling: "relative" }),
+			});
+			if (source === "repeat")
+				expect(operation?.forEach).toEqual({
+					repeat: outcome.draft.doc.fieldParent[field.uuid],
+				});
+		},
+	);
 
 	it.each([
 		"concat('visit-', today())",
