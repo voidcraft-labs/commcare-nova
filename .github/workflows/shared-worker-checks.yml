@@ -38,6 +38,8 @@ jobs:
           sed -i '/const body = JSON.stringify(payload);/a\        console.error("Synthetic report",payload.message,payload.diagnostics.component,payload.diagnostics.operation,payload.diagnostics.failureKind);' lib/clientErrorReporter.ts
           sed -i '/const failAfterSave = (message: string, failureCode: string)/a\        console.error("Saved next screen",failureCode);' components/preview/screens/FormScreen.tsx
           sed -i '/The links read data a phone holds none of/i\        console.error("Route error",error instanceof Error ? error.message : String(error));' components/preview/screens/FormScreen.tsx
+          sed -i '/throw new Error("Preview could not evaluate the after-submit route.");/i\          console.error("Entry at route", Boolean(this.xpathRuntime), Boolean(this.activeFormUuid), this.currentEntryKey === expectedEntryKey, this.caseDatabaseWait() !== undefined);' lib/preview/engine/engineController.ts
+          sed -i '/this.recordRuntimeFault(operation, formUuid, error);/i\          console.error("Controller fault",operation,error instanceof Error ? error.name : "other");' lib/preview/engine/engineController.ts
       - name: Check a clinic, a replacement and returning to the list
         env:
           SMOKE_LANE: app
