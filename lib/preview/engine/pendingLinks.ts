@@ -2,6 +2,7 @@ import "server-only";
 import {
 	type FormLinkProjectionContext,
 	type FrameChild,
+	type FrameDatum,
 	formFrameChildren,
 	formLinkProjectionContext,
 	moduleFrameChildren,
@@ -65,6 +66,12 @@ function builtInFrame(
 	}
 }
 
+// A receipt proves scalar selections. It cannot reconstruct a query
+// or a fresh calculation made while pushing this frame.
+function scalarSelection(datum: FrameDatum): boolean {
+	return datum.requiresSelection && !datum.query && datum.maximum === undefined;
+}
+
 /** Core's SessionFrame.isSnapshotIncompatible compares the popped steps
  * in order. A menu can supply different forms' first choice. Previous
  * can also keep a specific form command and only some of its choices.
@@ -86,18 +93,12 @@ function beginsWithFrame(
 		const step = path[index];
 		if (child.type === "command")
 			return step?.type === "command" && step.id === child.id;
-		// A receipt proves scalar selections. It cannot reconstruct a
-		// query or a fresh calculation made while pushing this frame.
 		const { datum } = child;
 		if (
 			step?.type !== "datum" ||
 			step.datum.id !== datum.id ||
-			!datum.requiresSelection ||
-			!step.datum.requiresSelection ||
-			datum.query ||
-			step.datum.query ||
-			datum.maximum !== undefined ||
-			step.datum.maximum !== undefined
+			!scalarSelection(datum) ||
+			!scalarSelection(step.datum)
 		)
 			return false;
 		const expected = value(datum.id);

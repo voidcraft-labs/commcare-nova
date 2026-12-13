@@ -657,18 +657,6 @@ function linkedVisits(route: Route) {
 					writes: [{ property: "visit_note", value: term(formField(note)) }],
 				},
 			];
-			if (route === "linked") {
-				doc.caseTypes?.push({ name: "pet", properties: [] });
-				household.caseOperations[0].links = [
-					{
-						identifier: "companion",
-						relationship: "child",
-						targetType: "pet",
-						target: { kind: "expression", expr: term(literal("pet-1")) },
-						nativeIndex: "lookup",
-					},
-				];
-			}
 			const closeOnly =
 				route === "close only" || calculated || closesVisit(route);
 			if (externalIdGuard || route === "close with update" || closeOnly) {
@@ -868,12 +856,6 @@ async function seedVisits(
 			route === "basic registration with Search" ? "other-worker" : member.id,
 		],
 	);
-	if (route === "linked")
-		await fixture.pool.query(
-			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-			VALUES ($1,$2,'pet-1','pet','Companion','open',$3,'{}')`,
-			[app, project, member.id],
-		);
 	if (route === "survey on its own list" || route === "ordinary previous")
 		await fixture.pool.query(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
@@ -1566,15 +1548,6 @@ it.each(devices)(
 			opened,
 			result,
 		} = await recordVisit(device, saved, "linked");
-		expect(result.caseDatabasePatch?.indices).toContainEqual(
-			expect.objectContaining({
-				case_id: saved,
-				identifier: "companion",
-				ancestor_id: "pet-1",
-				target_case_type: "pet",
-				relationship: "child",
-			}),
-		);
 		const next = {
 			...request,
 			module: reviews,

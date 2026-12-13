@@ -452,11 +452,13 @@ export async function verifiedAutomaticCaseCarry(
 		entrySelectionSettings(doc.forms[audience.form]) === undefined;
 	// A survey or registration has no own picker, but its named choices
 	// can still receive an automatic datum.
-	const independent = own?.source.kind === "choose";
-	if (implicit && !independent) return;
+	if (implicit && own?.source.kind !== "choose") return;
 	// A link can supply this choice by name or as the implicit menu case.
 	const restart =
-		keepsResult || !independent || !primaryId || own.source.under
+		keepsResult ||
+		own?.source.kind !== "choose" ||
+		!primaryId ||
+		own.source.under
 			? undefined
 			: {
 					choices: new Map<Uuid, string>(),
