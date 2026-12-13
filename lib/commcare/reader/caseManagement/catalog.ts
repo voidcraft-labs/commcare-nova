@@ -1444,28 +1444,33 @@ export function settleLinkOwners(
 	doc: BlueprintDoc,
 	bound: BlueprintDoc = doc,
 ): BlueprintDoc {
-	const first = PROVISIONAL_LINKS.get(ctx);
-	if (!first || !doc.caseTypes) return doc;
-	const sources = new Set(first.links.map((link) => link.source?.form));
-	const owners = new Map<Uuid, ReadonlySet<string>>();
+	const prior = PROVISIONAL_LINKS.get(ctx);
+	if (!prior || !doc.caseTypes) return doc;
+	const sources = new Set(prior.links.map((link) => link.source?.form));
+	const owners = new Map<Uuid, Map<Uuid, ReadonlySet<string>>>();
 	for (const menu of bound.moduleOrder) {
 		for (const uuid of bound.formOrder[menu] ?? []) {
+			chargeWork("visit", 1);
 			if (
 				!sources.has(uuid) ||
 				!linkTypesDependOnLayout(bound.forms[uuid]?.caseOperations ?? [])
 			)
 				continue;
+			const byOperation = new Map<Uuid, ReadonlySet<string>>();
+			owners.set(uuid, byOperation);
 			for (const { operation, types } of caseOperationsWithLinkTypes(
 				bound,
 				uuid,
 				bound.modules[menu]?.caseType,
 			))
-				if (operation.links?.length) owners.set(operation.uuid, types);
+				if (operation.links?.length) byOperation.set(operation.uuid, types);
 		}
 	}
 	const affected = new Set<string>();
-	const links = first.links.map((link) => {
-		const types = link.source && owners.get(link.source.operation);
+	const links = prior.links.map((link) => {
+		chargeWork("visit", 1);
+		const types =
+			link.source && owners.get(link.source.form)?.get(link.source.operation);
 		if (
 			!types ||
 			(link.children.length === types.size &&
@@ -1484,7 +1489,10 @@ export function settleLinkOwners(
 		name,
 		properties: [],
 	}));
-	noteParents(revised, links, first.selections, ctx.input.held?.caseTypes);
+	noteParents(revised, links, prior.selections, ctx.input.held?.caseTypes);
+	// A condition that only now binds can restore an earlier owner. Compare
+	// against the catalog we just installed, including at final placement.
+	PROVISIONAL_LINKS.set(ctx, { ...prior, links });
 	return withCandidate(doc, (draft) => {
 		const catalog = draft.caseTypes;
 		if (!catalog) return;
@@ -1496,7 +1504,7 @@ export function settleLinkOwners(
 			delete type.relations;
 			Object.assign(type, next);
 		}
-		for (const [child, parent] of first.inferred)
+		for (const [child, parent] of prior.inferred)
 			if (affected.has(child)) declareScannedParent(catalog, { child, parent });
 	});
 }

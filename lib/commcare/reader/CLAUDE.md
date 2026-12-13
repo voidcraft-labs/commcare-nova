@@ -1358,9 +1358,12 @@ A change that holds one removes its line.
   The first catalog supplies provisional links for expression binding.
   After binding the targets and conditions, rebuild affected relationships
   from the actual writers, selections and retained declarations. Where
-  ownership changed, scan and bind again before committing any claims.
-  A property inferred through an earlier destination cannot justify
-  itself, and a formerly unambiguous link can now have two targets.
+  ownership changed, scan and bind again until the type receiving each
+  link agrees with the bound changes, within the expression round limit
+  and the shared work meter. A property inferred through an earlier
+  destination cannot justify itself, and a formerly unambiguous link can
+  now have two targets. Keep the original output positions in labels and
+  discover worker and place names before claiming their identities once.
   Check owners again after placing the case changes. Keep the
   parent supplied by a typed subcase count in Search or a calculation if
   no settled declaration supplies one, even if a provisional link hid it.

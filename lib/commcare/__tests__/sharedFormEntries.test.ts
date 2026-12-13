@@ -46,11 +46,13 @@ import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
+	and,
 	count,
 	eq,
 	gt,
 	literal,
 	prop,
+	sessionUserProperty,
 	term,
 } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
@@ -988,7 +990,9 @@ describe("two entries opening the same questions", () => {
 		value: { kind: "case-index", caseType: "visit", identifier: "companion" },
 	} satisfies Expression;
 
-	function calculatedCompanion(ambiguous = false) {
+	function calculatedCompanion(
+		mode: "isolated" | "worker" | "ambiguous" = "isolated",
+	) {
 		const link = (targetType: string): CaseOperationLink => ({
 			identifier: "companion",
 			relationship: "child",
@@ -1033,7 +1037,17 @@ describe("two entries opening the same questions", () => {
 				repeat_mode: "query_bound",
 				data_source: { ids_query: companionIds },
 			};
-			if (ambiguous)
+			if (mode === "worker") {
+				const note = d.fields[U("note")];
+				if (note.kind !== "label") throw new Error("Expected a note.");
+				note.label = {
+					parts: [
+						{ kind: "text", text: "Visit for " },
+						{ kind: "field-ref", uuid: U("name") },
+					],
+				};
+			}
+			if (mode === "ambiguous")
 				d.forms[VISIT_REVIEW].caseOperations = [
 					{
 						uuid: testUuid("other-companion"),
@@ -1048,19 +1062,39 @@ describe("two entries opening the same questions", () => {
 		// establish its own destination from the shared entry's calculated ID.
 		const cases = "instance('casedb')/casedb/case";
 		const ids = `${cases}[@case_type='visit']/index/companion`;
+		// The only read of role is in the condition that needs the settled link.
+		const worker =
+			mode === "worker"
+				? " and instance('commcaresession')/session/user/data/role = 'chw'"
+				: "";
 		return inputFor(
 			exportedBody(doc, {
 				xml: (xml) =>
 					xml
 						.replace(
 							'nodeset="/data/name"',
-							`nodeset="/data/name" relevant="count(${cases}[@case_id=${ids}]/village) > 0"`,
+							`nodeset="/data/name" relevant="count(${cases}[@case_id=${ids}]/village) > 0${worker}"`,
 						)
 						.replace(
 							'nodeset="/data/pets/item/pet_name"',
 							`nodeset="/data/pets/item/pet_name" relevant="count(${cases}[@case_id=current()/../@id]/district) > 0"`,
 						),
 			}),
+		);
+	}
+
+	function hasPetProperty(key: Expression, property: string) {
+		return gt(
+			count({
+				kind: "project",
+				of: {
+					kind: "cases",
+					source: "casedb",
+					where: [eq(prop("pet", "case_id"), key)],
+				},
+				value: prop("pet", property),
+			}),
+			literal(0),
 		);
 	}
 
@@ -1074,7 +1108,10 @@ describe("two entries opening the same questions", () => {
 		expect(again.caseTypes).toEqual(doc.caseTypes);
 		for (const field of ["name", "pet_name"]) {
 			const uuid = fieldNamed(doc, field);
-			expect(again.fields[uuid].relevant).toEqual(doc.fields[uuid].relevant);
+			const initial = doc.fields[uuid];
+			if (!("relevant" in initial))
+				throw new Error(`Expected the ${field} condition.`);
+			expect(again.fields[uuid]).toMatchObject({ relevant: initial.relevant });
 		}
 		const entry = Object.values(doc.forms).find(
 			(form) => form.name === "Morning visit",
@@ -1129,23 +1166,50 @@ describe("two entries opening the same questions", () => {
 			["pet_name", "district", row],
 		] as const)
 			expect(doc.fields[fieldNamed(doc, field)]).toMatchObject({
-				relevant: gt(
-					count({
-						kind: "project",
-						of: {
-							kind: "cases",
-							source: "casedb",
-							where: [eq(prop("pet", "case_id"), key)],
-						},
-						value: prop("pet", property),
-					}),
-					literal(0),
-				),
+				relevant: hasPetProperty(key, property),
 			});
 	});
 
+	it("keeps the label’s answer and binds the worker role when the companion’s village becomes readable", async () => {
+		const doc = readSharedLink(
+			await calculatedCompanion("worker"),
+			false,
+			"household",
+		);
+		const name = fieldNamed(doc, "name");
+		const note = fieldNamed(doc, "note");
+		const role = doc.userPropertyOrder?.[0];
+		if (!role) throw new Error("Expected the worker’s role.");
+		const again = readSharedLink(
+			await readBackInput(doc, servedExport(doc)),
+			false,
+			"household",
+		);
+		for (const read of [doc, again]) {
+			expect(read.userPropertyOrder).toEqual([role]);
+			expect(read.userProperties).toEqual({
+				[role]: { uuid: role, slug: "role", label: "role" },
+			});
+			expect(read.fields[name]).toMatchObject({
+				relevant: and(
+					hasPetProperty(companionIds, "village"),
+					eq(sessionUserProperty(role), literal("chw")),
+				),
+			});
+			expect(read.fields[note]).toMatchObject({
+				kind: "label",
+				label: {
+					parts: [
+						{ kind: "text", text: "Visit for " },
+						{ kind: "field-ref", uuid: name },
+					],
+				},
+			});
+		}
+	});
+
 	it("refuses to guess the companion’s properties when visits can also link to members", async () => {
-		const result = readHqApp(await calculatedCompanion(true));
+		const result = readHqApp(await calculatedCompanion("ambiguous"));
 		expect(result).toMatchObject({
 			kind: "account",
 			defects: [],

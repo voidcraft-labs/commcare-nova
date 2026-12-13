@@ -28,6 +28,7 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { fieldNamed } from "../../expressions/__tests__/expressionReadFixture";
 import { readHqApp } from "./heldReading";
 
 const guardian = {
@@ -378,8 +379,11 @@ it("reads the clinic village when only visits can link to households", async () 
 	expect(graph.edges("member")).toEqual([clinic]);
 	expect(graph.edges("visit")).toEqual([guardian]);
 	const note = Object.values(doc.fields).find((field) => field.id === "note");
-	if (!note) throw new Error("Expected the clinic note.");
-	expect(again.draft.doc.fields[note.uuid].relevant).toEqual(note.relevant);
+	if (!note || !("relevant" in note))
+		throw new Error("Expected the clinic note.");
+	expect(again.draft.doc.fields[note.uuid]).toMatchObject({
+		relevant: note.relevant,
+	});
 	expect(note).toMatchObject({
 		relevant: {
 			kind: "gt",
@@ -398,6 +402,100 @@ it("refuses the village read when a member's guardian can be a clinic or a house
 				detail: { reason: "parse:case-query-untyped" },
 			},
 		],
+	});
+});
+
+it("keeps a member’s guardian when the conversion group condition depends on another link", async () => {
+	const companion = { ...guardian, identifier: "companion", targetType: "pet" };
+	const hasProperty = (
+		caseType: string,
+		{ identifier, targetType }: typeof companion,
+		property: string,
+	) => {
+		const ids: Expression = {
+			kind: "project",
+			of: {
+				kind: "cases",
+				source: "casedb",
+				where: [eq({ kind: "case-row-type" }, { kind: "case-type", caseType })],
+			},
+			value: { kind: "case-index", caseType, identifier },
+		};
+		return gt(
+			count({
+				kind: "project",
+				of: {
+					kind: "cases",
+					source: "casedb",
+					where: [eq(prop(targetType, "case_id"), ids)],
+				},
+				value: prop(targetType, property),
+			}),
+			literal(0),
+		);
+	};
+	const conversion = hasProperty("visit", companion, "district");
+	const note = hasProperty("member", guardian, "village");
+	const followup = testUuid("add-companion");
+	const record = testUuid("record-id");
+	const doc = visitForm({ type: "registration", connect: "always" }, false, {
+		uuid: followup,
+		name: "Add companion",
+		type: "followup",
+		fields: [
+			f({ kind: "text", id: "record_id", uuid: record }),
+			f({ kind: "text", id: "note", relevant: note }),
+		],
+	});
+	const visits = doc.fields[fieldNamed(doc, "visits")];
+	if (visits.kind !== "group") throw new Error("Expected the visits group.");
+	visits.relevant = conversion;
+	doc.caseTypes?.push({
+		name: "pet",
+		properties: [{ name: "district", label: proseText("District") }],
+	});
+	doc.caseTypes
+		?.find((type) => type.name === "household")
+		?.properties.push({ name: "village", label: proseText("Village") });
+	// The ID can name a visit despite the member label. Until that link
+	// resolves, the conversion looks unconditional and the reader can lose
+	// the link that a member keeps when the group is skipped.
+	doc.forms[followup].caseOperations = [
+		...(doc.forms[followup].caseOperations ?? []),
+		{
+			uuid: testUuid("link-companion"),
+			id: "link_companion",
+			action: "update",
+			caseType: "member",
+			target: { kind: "expression", expr: term(formField(record)) },
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "link_companion"],
+				keepTargetId: true,
+				noImplicitUpdate: true,
+			},
+			links: [
+				{
+					...companion,
+					target: { kind: "expression", expr: term(literal("pet-1")) },
+					keepTargetId: true,
+				},
+			],
+		},
+	];
+	const reading = readHqApp(await inputFor(exportedBody(doc)));
+	if (reading.kind !== "read")
+		throw new Error(JSON.stringify(reading.findings));
+	expect(reading.defects).toEqual([]);
+	const adopted = reading.draft.doc;
+	const graph = new CaseRelationCatalog(adopted.caseTypes ?? []);
+	expect(graph.edges("visit", "companion")).toEqual([companion]);
+	expect(graph.edges("member", "guardian")).toEqual([guardian]);
+	expect(adopted.fields[fieldNamed(adopted, "visits")]).toMatchObject({
+		relevant: conversion,
+	});
+	expect(adopted.fields[fieldNamed(adopted, "note")]).toMatchObject({
+		relevant: note,
 	});
 });
 

@@ -39,6 +39,7 @@ import {
 	type HqPlace,
 } from "@/lib/publish/hqFindings";
 import { inventoryIndex } from "../surface/inventory";
+import { currentWorkMeter, WorkLimitReached } from "../workMeter";
 import { rootInstance } from "../xpath/formSyntax";
 import type { ClaimSite } from "./accounting";
 import { withCandidate } from "./candidate";
@@ -49,6 +50,7 @@ import {
 import type { ReadContext } from "./context";
 import { type ReaderDefectWhy, readerDefect } from "./defects";
 import {
+	EXPRESSION_ROUND_LIMIT,
 	type ExpressionClaim,
 	type ExpressionReading,
 	readExpressionsSteps,
@@ -1389,8 +1391,40 @@ export function* bindExpressionsSteps(
 	}
 	yield;
 	const searchRows = [...searchRowDependencySlots(ctx)];
-	const first = yield* readExpressionsSteps(firstDoc, pending, env, searchRows);
-	yield;
+	// A calculated entry ID or a shared condition can move a link. The new
+	// destination can itself supply a property another condition needs. Bind
+	// against the revised catalog until it agrees with the writes. Only carry
+	// original property declarations forward, never a previous inference.
+	function* withOwners(
+		catalog: BlueprintDoc,
+		layout?: ExpressionReading["bound"],
+	) {
+		for (let round = 0; ; round++) {
+			const reading = yield* readExpressionsSteps(
+				catalog,
+				pending,
+				env,
+				searchRows,
+				layout,
+			);
+			yield;
+			const next = settleLinkOwners(ctx, catalog, reading.doc);
+			if (next === catalog) return { reading, catalog };
+			if (round + 1 >= EXPRESSION_ROUND_LIMIT) {
+				// Never choose a side of a cycle. The reader's ordinary work
+				// stop discards every provisional result for this app.
+				const meter = currentWorkMeter();
+				if (meter) throw new WorkLimitReached(meter);
+				ctx.accounting.circumstance("too-intricate", appPlace(), {});
+				return { reading, catalog };
+			}
+			catalog = next;
+			layout = reading.bound;
+		}
+	}
+	// Discover worker and place names in the settled reading before claiming
+	// any of their identities. A refused expression supplies no worker names.
+	const { reading: first, catalog } = yield* withOwners(firstDoc);
 	const rows = searchRowUserFields(ctx);
 	const world = worldEntitiesFromReads(
 		{
@@ -1423,24 +1457,14 @@ export function* bindExpressionsSteps(
 	 * entities wrote nothing, the drafts give the same document, and its
 	 * reading is the first. */
 	const doc = provisionalDocument(ctx);
-	let reading =
+	const reading =
 		doc === firstDoc
 			? first
-			: yield* readExpressionsSteps(doc, pending, env, searchRows);
-	yield;
-	// An entry can calculate its selected ID. Two writes can share a condition.
-	// The first scan cannot know which case types receive their links until
-	// those expressions bind. Re-scan both successful and refused reads when
-	// ownership changes. Start from the original property declarations so a
-	// property inferred through a provisional link cannot justify itself.
-	const catalog = settleLinkOwners(ctx, doc, reading.doc);
-	if (catalog !== doc) {
-		const bound = freeze(
-			{ ...reading.doc, caseTypes: catalog.caseTypes },
-			true,
-		);
-		reading = yield* readExpressionsSteps(bound, pending, env, searchRows);
-		yield;
-	}
+			: (yield* withOwners(
+					catalog === firstDoc
+						? doc
+						: freeze({ ...doc, caseTypes: catalog.caseTypes }, true),
+					catalog === firstDoc ? undefined : first.bound,
+				)).reading;
 	applyExpressionReading(ctx, reading, searchRows);
 }

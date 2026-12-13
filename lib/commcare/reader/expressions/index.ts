@@ -51,6 +51,7 @@ import {
 	walkExpressionNodes,
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
+import { isContainerKindName } from "@/lib/domain/fields";
 import {
 	effectiveCaseSearchConfig,
 	moduleFormsReadSearch,
@@ -1084,6 +1085,7 @@ export function* readExpressionsSteps(
 	pending: readonly PendingExpression[],
 	env: ExpressionReadEnv,
 	scanOnly: readonly PendingExpression[] = [],
+	previousLayout?: ExpressionReading["bound"],
 ): Generator<void, ExpressionReading, void> {
 	const types = lookupTypes(env);
 	const contextOf = slotContexts(types);
@@ -1094,6 +1096,26 @@ export function* readExpressionsSteps(
 			contextOf(doc, registration.ref) !== undefined,
 	);
 	const sites = sitesOf(doc, pending);
+	// The effective catalog also derives edges from the live operations. Use
+	// the calculated selections, case changes and group conditions that gave
+	// us these owners while looking up names. No prior tree supplies a site
+	// (in particular an output in a label) or survives a failed rebind.
+	let layout = doc;
+	if (previousLayout) {
+		const inputs = new Map<number, Expression>();
+		previousLayout.forEach((tree, index) => {
+			if (!tree) return;
+			const ref = pending[index].ref;
+			if (
+				ref.entity === "form" ||
+				(ref.entity === "field" &&
+					ref.slot === "relevant" &&
+					isContainerKindName(doc.fields[ref.uuid]?.kind))
+			)
+				inputs.set(index, tree);
+		});
+		layout = written(doc, pending, sites, inputs);
+	}
 
 	// 1. Scan, and declare the case properties binding will find.
 	const scanned = scanReads(
@@ -1101,11 +1123,11 @@ export function* readExpressionsSteps(
 			...pending.filter((registration) => registration.usesOnly !== true),
 			...scanOnly,
 		],
-		doc,
+		layout,
 		env,
 	);
 	const known = new Set(
-		effectiveCaseTypes(doc).flatMap((type) =>
+		effectiveCaseTypes(layout).flatMap((type) =>
 			type.properties.map((property) =>
 				JSON.stringify([type.name, property.name]),
 			),
@@ -1114,7 +1136,7 @@ export function* readExpressionsSteps(
 	const missing = scanned.caseProperties.filter(
 		(read) => !known.has(JSON.stringify([read.caseType, read.property])),
 	);
-	const scannedBase = cloned(doc, (draft) => {
+	const scannedBase = cloned(layout, (draft) => {
 		const catalog = draft.caseTypes;
 		if (catalog === undefined || catalog === null) return;
 		for (const link of scanned.parentLinks) declareScannedParent(catalog, link);
@@ -1124,7 +1146,7 @@ export function* readExpressionsSteps(
 	yield;
 	// 1b. Type: a property the catalog holds untyped that a record slot
 	// compares with a value of a known type is of that type.
-	const base = withComparedTypes(
+	const forBinding = withComparedTypes(
 		scannedBase,
 		pending,
 		live,
@@ -1132,6 +1154,10 @@ export function* readExpressionsSteps(
 		env,
 		contextOf,
 	);
+	const base =
+		layout === doc
+			? forBinding
+			: freeze({ ...doc, caseTypes: forBinding.caseTypes }, true);
 	yield;
 	const declaredProperties = missing.filter((read) =>
 		(base.caseTypes ?? []).some(
@@ -1250,9 +1276,9 @@ export function* readExpressionsSteps(
 	for (;;) {
 		const start =
 			settled.size === 0
-				? base
+				? forBinding
 				: written(
-						base,
+						forBinding,
 						pending,
 						sites,
 						new Map([...settled].filter(([, tree]) => !refusedTrees.has(tree))),
@@ -1947,7 +1973,7 @@ export function* readExpressionsSteps(
 			if (term.kind !== "prop" && term.kind !== "form-case") return;
 			const caseType =
 				term.kind === "prop" && term.via !== undefined
-					? relationDestination(base, term.caseType, term.via)
+					? relationDestination(checked, term.caseType, term.via)
 					: term.caseType;
 			if (caseType !== undefined)
 				reads.add(JSON.stringify([caseType, term.property]));
