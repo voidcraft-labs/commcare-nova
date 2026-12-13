@@ -170,6 +170,9 @@ function visitParentSelections(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	visit: (child: string, parent: string, identifier?: string) => void,
+	ancestors: (
+		type: string | undefined,
+	) => ReturnType<typeof reachableCaseTypes>,
 ) {
 	const rows = entrySelectionSettings(doc.forms[formUuid]);
 	if (rows === undefined) {
@@ -187,6 +190,8 @@ function visitParentSelections(
 	}
 	const own = ownFormSelectionIndex(doc, formUuid);
 	if (own === undefined) return;
+	const source = rows[own]?.source;
+	if (source?.kind !== "choose" || !source.under) return;
 	const byId = new Map(rows.map((row) => [row.uuid, row]));
 	const seen = new Set<Uuid>();
 	// A shared entry replaces the chosen cases and their indexes but
@@ -196,12 +201,7 @@ function visitParentSelections(
 	const shared = doc.forms[formUuid].shadowOf;
 	const owner = shared && firstOrderedModuleListingForm(doc, shared.form);
 	const printed =
-		owner === undefined
-			? []
-			: reachableCaseTypes(
-					doc.modules[owner]?.caseType,
-					formReadCaseTypes(doc),
-				);
+		owner === undefined ? [] : ancestors(doc.modules[owner]?.caseType);
 	const path: string[] = [];
 	let sharedDepth = 0;
 	let row = rows[own];
@@ -239,6 +239,20 @@ function choicesByPair(doc: BlueprintDoc) {
 	const known = parentChoices.get(doc);
 	if (known) return known;
 	const result = new Map<string, ParentChoices>();
+	// An in-progress document may change between calls. Within this
+	// pass all entries can share one catalog and one path per type.
+	let catalog: ReturnType<typeof formReadCaseTypes> | undefined;
+	const paths = new Map<string, ReturnType<typeof reachableCaseTypes>>();
+	const ancestors = (type: string | undefined) => {
+		if (!type) return [];
+		let path = paths.get(type);
+		if (!path) {
+			catalog ??= formReadCaseTypes(doc);
+			path = reachableCaseTypes(type, catalog);
+			paths.set(type, path);
+		}
+		return path;
+	};
 	const visit = (child: string, parent: string, identifier?: string) => {
 		const key = pairKey(child, parent);
 		let choices = result.get(key);
@@ -258,7 +272,7 @@ function choicesByPair(doc: BlueprintDoc) {
 					form.shadowOf ||
 					doc.modules[moduleUuid]?.parentCaseModuleUuid)
 			)
-				visitParentSelections(doc, formUuid, visit);
+				visitParentSelections(doc, formUuid, visit, ancestors);
 		}
 	}
 	if (isDeeplySettled(doc)) parentChoices.set(doc, result);

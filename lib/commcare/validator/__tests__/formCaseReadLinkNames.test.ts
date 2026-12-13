@@ -485,6 +485,50 @@ describe("the index a read of the household walks", () => {
 		doc.fieldOrder[entry] = [];
 	}
 
+	it("shares the catalog within one parent choice scan and refreshes it on the next", () => {
+		const doc = members([[{ identifier: "home" }]], { advanced: true });
+		const rows = [...formCaseSelections(doc, UNDER_TEST)];
+		doc.forms[UNDER_TEST].caseSelections = rows;
+		for (let i = 0; i < 24; i++) {
+			const uuid = U(`shared_member_${i}`);
+			doc.forms[uuid] = {
+				uuid,
+				id: `shared_${i}`,
+				name: `Shared ${i}`,
+				type: "followup",
+				shadowOf: {
+					form: UNDER_TEST,
+					selections: structuredClone(rows.map(replacementFormSelection)),
+				},
+			};
+			doc.formOrder[MEMBERS].push(uuid);
+			doc.fieldOrder[uuid] = [];
+		}
+		// Count whole inventories without replacing any fields. A fresh
+		// acceptance root cannot retain a catalog across separate reads.
+		let scans = 0;
+		doc.fields = new Proxy(doc.fields, {
+			ownKeys(target) {
+				scans++;
+				return Reflect.ownKeys(target);
+			},
+		});
+		expect(ancestorWalk(doc, "member", "household")).toMatchObject({
+			kind: "one",
+			identifier: "home",
+		});
+		expect(scans).toBeLessThan(12);
+		const last =
+			doc.forms[U("shared_member_23")].shadowOf?.selections[1].source;
+		if (last?.kind !== "choose" || !last.under)
+			throw new Error("Missing the last member choice.");
+		last.under.identifier = "guardian";
+		expect(ancestorWalk(doc, "member", "household")).toMatchObject({
+			kind: "several",
+			why: { kind: "different-choices" },
+		});
+	});
+
 	function expectParentChoiceConflict(doc: BlueprintDoc) {
 		expect(codes(withoutHouseholdRead(doc))).toEqual([]);
 		expect(ancestorWalk(doc, "member", "household")).toEqual({
