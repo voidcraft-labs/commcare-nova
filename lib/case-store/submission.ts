@@ -209,6 +209,9 @@ export interface EnvelopeCaseOperation {
 	readonly allowBlankRename?: true;
 	/** Case Management emits direct update leaves only when the question is present. */
 	readonly nativeUpdateAnswerLeaves?: true;
+	/** Case Management names the owner in update, beside a separate
+	 * create owner. A hidden or unchanged answer omits just the update. */
+	readonly ownerInUpdate?: true;
 	/** The question or the generated trimmed value named by this rename. */
 	readonly nativeRenameSource?: "answer" | "trimmed";
 	/** Individual indexed case-name writes that use their saved question validation. */
