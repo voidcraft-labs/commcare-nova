@@ -45,6 +45,7 @@
  */
 
 import { entryOperationCaseType } from "../advancedEntryDatums";
+import { ancestorWalk } from "../advancedModule";
 import { caseTypesWithRelations } from "../appCaseRelations";
 import type {
 	BlueprintDoc,
@@ -354,16 +355,16 @@ export function shareInferenceAcrossMove(
 const FINGERPRINT_CACHE = new WeakMap<PersistableDoc, string>();
 
 /**
- * Every fact inference decides that can reach another form or module, as one
- * comparable string: each catalog property's existence and type, each writing
- * Hidden Value's data type, held class and clock, and every writer opinion. Two documents with the same
- * fingerprint give every slot the same inferred facts, so a commit that
- * leaves it unchanged moved no verdict through inference.
+ * The expression facts that can reach another form or module include each
+ * catalog property's existence and type, the parent link each case read
+ * follows, each writing Hidden Value's data type, held class and clock, and
+ * every writer opinion. A change to any of them needs a whole-app check.
  */
 export function inferenceFingerprint(doc: PersistableDoc): string {
 	const cached = FINGERPRINT_CACHE.get(doc);
 	if (cached !== undefined) return cached;
 	const inference = inferExpressionTypes(doc);
+	const view = withFieldParent(doc);
 	const sorted = <T>(entries: Iterable<[string, T]>) =>
 		[...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 	const isWriter = (uuid: Uuid) => inference.hiddenOpinions.has(uuid);
@@ -373,15 +374,25 @@ export function inferenceFingerprint(doc: PersistableDoc): string {
 		// Catalog order is authoring metadata, not an inferred fact: declaring a
 		// writer-only property moves it without changing any type.
 		sorted(
-			inference.caseTypes.map((caseType) => [
-				caseType.name,
-				sorted(
-					caseType.properties.map((property) => [
-						property.name,
-						property.data_type ?? null,
-					]),
-				),
-			]),
+			inference.caseTypes.map(({ name, parent_type, properties }) => {
+				const walk =
+					parent_type === undefined
+						? undefined
+						: ancestorWalk(view, name, parent_type);
+				return [
+					name,
+					[
+						parent_type ?? null,
+						walk?.kind === "one" ? walk.identifier : null,
+						sorted(
+							properties.map((property) => [
+								property.name,
+								property.data_type ?? null,
+							]),
+						),
+					],
+				];
+			}),
 		),
 		// A Hidden Value that writes no property is read only inside its own
 		// form, which a commit editing it already re-validates; only a writer's

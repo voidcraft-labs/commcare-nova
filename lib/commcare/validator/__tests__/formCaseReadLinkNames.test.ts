@@ -26,17 +26,28 @@
  */
 import { findOne } from "domutils";
 import { describe, expect, it } from "vitest";
+import { addFixtureField, caseListConfig } from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	implicitFormSelectionId,
+	proseText,
+	replacementFormSelection,
+	type Uuid,
+} from "@/lib/domain";
+import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import { ancestorWalk } from "@/lib/domain/advancedModule";
 import { possibleCaseOperationResultTypes } from "@/lib/domain/caseTypeFormula";
 import {
+	coalesce,
+	concat,
 	eq,
 	formField,
 	ifExpr,
 	literal,
 	neq,
+	prop,
 	term,
 } from "@/lib/domain/expression/builders";
 import { slotContext } from "@/lib/domain/expression/context";
@@ -44,14 +55,22 @@ import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression } from "@/lib/domain/expression/types";
 import {
 	advancedFixture,
+	chosen,
 	HOUSEHOLD_VISIT,
+	HOUSEHOLDS,
 	MEMBERS,
 	OP,
 	read,
 	U,
 	UNDER_TEST,
+	VISITS,
 } from "../../__tests__/advancedPlacementFixture";
+import { projectEntryPoint } from "../../entryPointProjection";
 import { expandDoc } from "../../expander";
+import {
+	formLinkProjectionContext,
+	selectedCaseDatumId,
+} from "../../formLinkProjection";
 import { parseXml } from "../../xmlParse";
 import { runValidation } from "../runner";
 
@@ -64,8 +83,8 @@ interface Link {
 	readonly identifier: string;
 	readonly relationship?: "child" | "extension";
 	readonly targetType?: string;
-	/** A removal, or a lookup that can clear the index on a miss. */
-	readonly removes?: true | "lookup";
+	/** A removal, or a case or worker lookup that can miss. */
+	readonly removes?: true | "lookup" | "worker";
 }
 
 interface Options {
@@ -139,6 +158,10 @@ function members(
 									identifier: link.identifier,
 									targetType: link.targetType ?? "household",
 									target: link.removes ? null : { kind: "session" },
+									...(link.removes === "worker" && {
+										target: { kind: "worker-record" },
+										keepTargetId: true,
+									}),
 									...(link.removes === "lookup" && {
 										target: {
 											kind: "expression",
@@ -336,6 +359,324 @@ describe("the index a read of the household walks", () => {
 	});
 });
 
+describe("a saved case ID beside another connection", () => {
+	const answer = U("home_id");
+	const optional = term(formField(answer));
+	const selected = chosen(HOUSEHOLDS);
+	const fixed = term(literal("household-42"));
+	const condition = eq(optional, literal("use-selection"));
+
+	function updateHome(
+		expr: Expression,
+		options: { guarded?: boolean; choice?: "required" | "optional" } = {},
+	) {
+		const doc = members(
+			[
+				[{ identifier: "home" }],
+				[{ identifier: "home" }, { identifier: "guardian" }],
+			],
+			{ update: 1 },
+		);
+		// This answer can be omitted independently of the name used on
+		// creation and the ID of the member being updated.
+		addFixtureField(doc, HOUSEHOLD_VISIT, {
+			uuid: answer,
+			id: "home_id",
+			label: proseText("Household"),
+			...(options.choice
+				? {
+						kind: "single_select" as const,
+						...(options.choice === "required" && {
+							required: { kind: "match-all" as const },
+						}),
+						optionsSource: {
+							kind: "cases" as const,
+							caseType: "household",
+							labelProperty: "case_name",
+						},
+					}
+				: { kind: "text" as const }),
+		});
+		const update = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2];
+		const home = update?.links?.[0];
+		if (update?.action !== "update" || !home)
+			throw new Error("Missing the member's household update.");
+		update.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", update.id],
+		};
+		home.target = { kind: "expression", expr };
+		if (!options.guarded) home.keepTargetId = true;
+		return doc;
+	}
+
+	it.each([
+		["an optional answer", optional],
+		["an optional branch", ifExpr(condition, selected, optional)],
+		["an answer that can be spaces", coalesce(optional, selected)],
+		[
+			"a fallback after spaces",
+			coalesce(ifExpr(condition, fixed, term(literal(" "))), selected),
+		],
+		[
+			"a branch Core trims to blank",
+			ifExpr(condition, term(literal(" ")), fixed),
+		],
+	] as const)("cannot rely on home supplied by %s", (_, expression) => {
+		const doc = updateHome(expression);
+		expect(ancestorWalk(doc, "member", "household")).toEqual({
+			kind: "several",
+			identifiers: ["home", "guardian"],
+			why: { kind: "no-name" },
+		});
+		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+	});
+
+	it.each(["plain", "numbers", "android-numbers", "app"] as const)(
+		"checks whether required Android text is trimmed by its widget (%s)",
+		(widget) => {
+			const doc = updateHome(optional);
+			doc.appSettings.runsOnlyOn = "android";
+			const field = doc.fields[answer];
+			if (field.kind !== "text") throw new Error("Missing the text question.");
+			field.required = { kind: "match-all" };
+			if (widget === "app")
+				field.androidApp = {
+					kind: "open-app",
+					action: "org.example.GET_ID",
+					send: [],
+					receive: [],
+				};
+			else if (widget !== "plain") field.keypad = widget;
+			expect(codes(doc)).toEqual(
+				widget === "plain" ? [] : ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"],
+			);
+		},
+	);
+
+	function homeFromRestoredCase() {
+		const doc = updateHome(term(prop("household", "case_id")));
+		doc.appSettings.runsOnlyOn = "android";
+		const [own, create, update] =
+			doc.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+		if (!own || !create?.links || !update?.links)
+			throw new Error("Missing the household visit changes.");
+		// Neither change needs the linked household to be present. The
+		// member and guardian can both be other cases the worker holds.
+		delete own.writes;
+		create.links[0].target = { kind: "expression", expr: fixed };
+		update.links[1].target = { kind: "expression", expr: fixed };
+		return doc;
+	}
+
+	it.each(["web-apps", "android"] as const)(
+		"reads a deep-linked case ID from the restored cases on %s",
+		(platform) => {
+			const doc = homeFromRestoredCase();
+			doc.appSettings.runsOnlyOn = platform;
+			const form = doc.forms[HOUSEHOLD_VISIT];
+			form.entryPoint = { uuid: U("visit_link"), id: "visit_link" };
+			expect(codes(doc)).toEqual(
+				platform === "web-apps" ? [] : ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"],
+			);
+		},
+	);
+
+	it.each([false, true])(
+		"checks a deep link on a second entry of the same form (%s)",
+		(linked) => {
+			const doc = homeFromRestoredCase();
+			doc.modules[HOUSEHOLDS].heldKind = "advanced";
+			const entry = U("another_visit");
+			doc.forms[entry] = {
+				uuid: entry,
+				name: "Another visit",
+				id: "another_visit",
+				type: "followup",
+				shadowOf: {
+					form: HOUSEHOLD_VISIT,
+					selections: formCaseSelections(doc, HOUSEHOLD_VISIT).map(
+						replacementFormSelection,
+					),
+				},
+			};
+			if (linked)
+				doc.forms[entry].entryPoint = { uuid: U("visit_link"), id: "visit" };
+			doc.formOrder[HOUSEHOLDS].push(entry);
+			doc.fieldOrder[entry] = [];
+			expect(codes(doc)).toEqual(
+				linked ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
+			);
+		},
+	);
+
+	it.each([
+		[false, false, []],
+		[true, false, ["visit"]],
+		[true, true, ["visit", "household"]],
+	] as const)(
+		"checks the menu link's household selection (parent %s, shared tag %s)",
+		(parent, sameTag, selections) => {
+			const doc = homeFromRestoredCase();
+			// A shared first choice alone does not bind the household.
+			doc.modules[HOUSEHOLDS] = {
+				...doc.modules[HOUSEHOLDS],
+				heldKind: "advanced",
+				...(parent && { parentCaseModuleUuid: VISITS }),
+				entryPoint: { uuid: U("households_link"), id: "households" },
+			};
+			const other = U("other_visit");
+			doc.forms[other] = {
+				uuid: other,
+				name: "Other visit",
+				id: "other_visit",
+				type: "followup",
+				caseOperations: [
+					{ uuid: OP("other_household"), id: "household", action: "own" },
+				],
+			};
+			doc.formOrder[HOUSEHOLDS].push(other);
+			addFixtureField(doc, other, {
+				uuid: U("memo"),
+				id: "memo",
+				kind: "text",
+				label: proseText("Memo"),
+			});
+			for (const form of [HOUSEHOLD_VISIT, other])
+				doc.forms[form].heldSelectionTags = {
+					[implicitFormSelectionId(form, HOUSEHOLDS)]:
+						form === other && !sameTag ? "other_household" : "household",
+				};
+			const link = projectEntryPoint(doc, {
+				kind: "module",
+				moduleUuid: HOUSEHOLDS,
+			});
+			expect(link.requiredSelections.map((row) => row.caseType)).toEqual(
+				selections,
+			);
+			expect(codes(doc)).toEqual(
+				sameTag ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
+			);
+		},
+	);
+
+	it.each(["household", "visit"] as const)(
+		"checks which case a nested menu link takes from its containing menu (%s)",
+		(caseType) => {
+			const doc = homeFromRestoredCase();
+			doc.modules[VISITS].caseType = caseType;
+			doc.modules[HOUSEHOLDS].parentModuleUuid = VISITS;
+			doc.moduleOrder = [VISITS, HOUSEHOLDS, MEMBERS];
+			doc.modules[HOUSEHOLDS].entryPoint = {
+				uuid: U("households_link"),
+				id: "households",
+			};
+			// The survey keeps the nested menu from requiring any case itself.
+			const survey = U("survey");
+			doc.forms[survey] = {
+				uuid: survey,
+				name: "Survey",
+				id: "survey",
+				type: "survey",
+			};
+			doc.formOrder[HOUSEHOLDS].push(survey);
+			addFixtureField(doc, survey, {
+				uuid: U("memo"),
+				id: "memo",
+				kind: "text",
+				label: proseText("Memo"),
+			});
+			const { requiredSelections } = projectEntryPoint(doc, {
+				kind: "module",
+				moduleUuid: HOUSEHOLDS,
+			});
+			expect(requiredSelections).toMatchObject([
+				{ moduleUuid: VISITS, caseType },
+			]);
+			const visitId = selectedCaseDatumId(
+				doc,
+				formLinkProjectionContext(doc),
+				HOUSEHOLDS,
+				HOUSEHOLD_VISIT,
+			);
+			expect(visitId).toBeDefined();
+			expect(requiredSelections[0].argumentId === visitId).toBe(
+				caseType === "household",
+			);
+			expect(codes(doc)).toEqual(
+				caseType === "household" ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
+			);
+		},
+	);
+
+	it.each([false, true])(
+		"counts a listed form link only while its menu link is active (%s)",
+		(active) => {
+			const doc = homeFromRestoredCase();
+			const route = U("clinic");
+			doc.modules[route] = {
+				uuid: route,
+				id: "clinic",
+				name: "Clinic",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Household" },
+				]),
+				...(active && { entryPoint: { uuid: U("clinic_link"), id: "clinic" } }),
+				formsFromMenu: {
+					menuUuid: HOUSEHOLDS,
+					entryPoints: [
+						{
+							formUuid: HOUSEHOLD_VISIT,
+							entryPoint: { uuid: U("clinic_visit"), id: "clinic_visit" },
+						},
+					],
+				},
+			};
+			doc.moduleOrder.push(route);
+			doc.formOrder[route] = [];
+			expect(codes(doc)).toEqual(
+				active ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
+			);
+		},
+	);
+
+	it("can still read through guardian when every member carries it", () => {
+		const doc = updateHome(optional);
+		const create = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[1];
+		if (!create?.links) throw new Error("Missing the member's first link.");
+		create.links.push({ ...create.links[0], identifier: "guardian" });
+		expect(codes(doc)).toEqual([]);
+		expect(memberForm(doc).relevant).toBe(printed("guardian"));
+	});
+
+	it.each([
+		["a guarded answer", optional, { guarded: true }],
+		["a required case choice", optional, { choice: "required" }],
+		[
+			"an optional case choice with a fallback",
+			coalesce(optional, selected),
+			{ choice: "optional" },
+		],
+		[
+			"an empty branch with a fallback",
+			coalesce(ifExpr(condition, fixed, term(literal(""))), selected),
+			{},
+		],
+		[
+			"an answer only when it equals a nonblank ID",
+			ifExpr(eq(optional, fixed), term(formField(answer)), fixed),
+			{},
+		],
+		["the visited case ID", term(prop("household", "case_id")), {}],
+		["a selection or a fixed ID", ifExpr(condition, selected, fixed), {}],
+		["an ID with a fixed prefix", concat(term(literal("id-")), optional), {}],
+	] as const)("keeps home supplied by %s", (_, expression, options) => {
+		const doc = updateHome(expression, options);
+		expect(codes(doc)).toEqual([]);
+		expect(memberForm(doc).relevant).toBe(printed("home"));
+	});
+});
+
 describe("a read no one name walks for every member", () => {
 	const doc = members([[{ identifier: "home" }], [{ identifier: "guardian" }]]);
 
@@ -368,6 +709,7 @@ describe("a read no one name walks for every member", () => {
 		[true, "clinic"],
 		["lookup", "household"],
 		["lookup", "clinic"],
+		["worker", "commcare-user"],
 	] as const)(
 		"has several names when an update can remove the common name (%s, '%s')",
 		(removes, targetType) => {

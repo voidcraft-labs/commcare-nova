@@ -11,12 +11,16 @@
 // domain terms; `lib/commcare` reads them, never the reverse.
 
 import type { BlueprintDoc } from "./blueprint";
-import { caseLinkUsesLookup } from "./caseOperationLinks";
+import { caseLinkCanClear } from "./caseOperationLinks";
 import { caseOperationLinkTypes } from "./caseTypeFormula";
 import { rootSelectionAlignment } from "./entryDatumSupplies";
 import { effectiveFilterForEmission } from "./expression/simplify";
 import { substituteUnansweredSearchInputs } from "./expression/walk";
-import { operationCaseType, usesFormEntryActions } from "./forms";
+import {
+	type CaseOperation,
+	operationCaseType,
+	usesFormEntryActions,
+} from "./forms";
 import { menuWithInheritedCaseSettings } from "./listedForms";
 import {
 	caseSelectionCardinality,
@@ -144,9 +148,9 @@ interface PairFacts {
 interface LinkFacts {
 	readonly pairs: ReadonlyMap<string, PairFacts>;
 	readonly creates: ReadonlyMap<string, number>;
-	/** A removal or a missed lookup clears this identifier on the child,
+	/** An empty submitted ID clears this identifier on the child,
 	 * regardless of the parent type or relationship on the index. */
-	readonly removed: ReadonlyMap<string, ReadonlySet<string>>;
+	removed(childType: string): ReadonlySet<string>;
 }
 
 const linkFacts = new WeakMap<BlueprintDoc, LinkFacts>();
@@ -164,6 +168,10 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 		}
 	>();
 	const creates = new Map<string, number>();
+	const writes = new Map<
+		string,
+		{ formUuid: Uuid; operation: CaseOperation }[]
+	>();
 	const removed = new Map<string, Set<string>>();
 	const pairOf = (key: string) => {
 		let pair = pairs.get(key);
@@ -203,16 +211,13 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 						(operation.action === "own" && registration);
 					if (creating)
 						creates.set(childType, (creates.get(childType) ?? 0) + 1);
+					if (operation.links?.length) {
+						const changes = writes.get(childType) ?? [];
+						changes.push({ formUuid, operation });
+						writes.set(childType, changes);
+					}
 					const byTarget = new Map<string, string[]>();
 					for (const link of operation.links ?? []) {
-						if (
-							link.target === null ||
-							caseLinkUsesLookup(doc, formUuid, operation, link)
-						) {
-							const names = removed.get(childType) ?? new Set<string>();
-							names.add(link.identifier);
-							removed.set(childType, names);
-						}
 						if (link.target === null) continue;
 						const pair = pairOf(pairKey(childType, link.targetType));
 						if (
@@ -253,7 +258,19 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 			]),
 		),
 		creates,
-		removed,
+		// Resolve blanks once per child type, after the chain names are
+		// known. Android's menu selections can read advancedChainIndex.
+		removed(childType) {
+			const known = removed.get(childType);
+			if (known) return known;
+			const names = new Set<string>();
+			for (const { formUuid, operation } of writes.get(childType) ?? [])
+				for (const link of operation.links ?? [])
+					if (caseLinkCanClear(doc, formUuid, operation, link))
+						names.add(link.identifier);
+			removed.set(childType, names);
+			return names;
+		},
 	};
 	if (isDeeplySettled(doc)) linkFacts.set(doc, facts);
 	return facts;
@@ -329,9 +346,9 @@ export function ancestorWalk(
 		linkings.filter(
 			(linking) => linking.creates && linking.identifiers.includes(name),
 		).length === createCount;
-	const removed = facts.removed.get(childType);
+	const removed = facts.removed(childType);
 	const onEveryCase = (name: string) =>
-		!removed?.has(name) &&
+		!removed.has(name) &&
 		linkings.every(
 			(linking) =>
 				linking.identifiers.includes(name) ||

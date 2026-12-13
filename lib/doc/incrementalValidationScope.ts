@@ -11,11 +11,13 @@
  * Expression inference is document-wide: a Hidden Value's type, a case
  * operation's write opinion and every effective case-property type are one
  * fixpoint over all forms, so an edit in one form can move a verdict in any
- * other form or module through it. A form outside the footprint was not
- * edited, and its verdicts read only its own content, its module, and those
- * inferred facts. A batch therefore keeps its footprint only while
- * `inferenceFingerprint` is the same before and after it; any change to an
- * inferred fact takes the absolute gate.
+ * other form or module through it. A batch keeps its footprint only while
+ * `inferenceFingerprint` is the same before and after it. Any change to an
+ * inferred type takes the absolute gate.
+ *
+ * The fingerprint also tracks the parent link each case read follows.
+ * A question edit can let a case change clear a link another form reads
+ * even when every inferred type stays the same.
  *
  * A menu's kind, ordinary or advanced, is document-wide in the same way: it
  * decides where every form of the menu keeps its case changes and the

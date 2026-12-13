@@ -624,9 +624,11 @@ keeps a type-filtered expression whose missing result removes the connection.
 A new expression link requires a successful match. A direct ID with
 `keepTargetId` has no type filter. Only a removal can carry an empty
 `targetType`, which adds no case type or relationship to the catalog.
-A removal or a lookup miss clears an identifier on the child regardless
-of the parent type or relationship in the formula. An ancestor read with
-several possible connections therefore cannot rely on that identifier.
+A removal, a lookup miss or a direct ID that trims to blank clears the
+identifier on the child, regardless of the parent type or relationship.
+When several connections could lead to a parent, an ancestor read needs
+one name that every relevant case keeps. An optional answer can clear
+its connection even if the form always writes the index.
 The possible types after the change and its last saved guard determine
 which child cases can receive the connection or lose it. A conditional
 retype can do either under its original and its new type. When an answer
