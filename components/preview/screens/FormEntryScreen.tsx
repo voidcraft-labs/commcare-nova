@@ -12,6 +12,7 @@ import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { menuOffersRecordType } from "@/lib/domain/modules";
 import {
 	parentCaseConstraint,
 	previewCaseSelectionPath,
@@ -145,9 +146,23 @@ export function FormEntryScreen({
 		screen.moduleUuid,
 		menus,
 	).selectedCase;
+	// The previous menu may offer an additional type, or a case may
+	// have changed type. Even if the local and restored rows agree, the
+	// signed opening must check the link before accepting an unlisted type.
+	const linkedType =
+		target?.formUuid === screen.formUuid &&
+		(target.openedByLink || target.opening) &&
+		target.cases?.length === 1
+			? target.cases[0].caseType
+			: undefined;
 	const hasCarriedSelection =
 		carried?.firstMenuSupplier !== undefined ||
-		carried?.recordSelection !== undefined;
+		carried?.recordSelection !== undefined ||
+		(linkedType !== undefined &&
+			!menuOffersRecordType(
+				menuWithInheritedCaseSettings(doc, screen.moduleUuid),
+				linkedType,
+			));
 	const hasLocalCases = usePreviewHasLocalCases();
 	const walks =
 		target?.formUuid === screen.formUuid &&

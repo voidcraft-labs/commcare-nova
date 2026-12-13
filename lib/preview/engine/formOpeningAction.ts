@@ -1669,8 +1669,32 @@ async function readOpening(
 					sharedMenuChoice(doc, args.form)?.selection !== choice.selection)
 			)
 				return reopen;
-			const automaticCarry =
+			let automaticCarry =
 				expected === choice.caseId && rows.has(choice.caseId);
+			if (
+				automaticCarry &&
+				keepsResult &&
+				!automatic?.previousPrefix &&
+				next.under
+			) {
+				// A linked child stays under the matched parent. Supplying
+				// another household cannot change where the child belongs.
+				const parent = next.under;
+				const step = formCaseSelections(doc, args.form).find(
+					(row) => row.uuid === choice.selection,
+				)?.source;
+				automaticCarry =
+					step?.kind === "choose" &&
+					step.under !== undefined &&
+					automatic?.choices.get(step.under.selection) === parent.caseId &&
+					snapshot.indices.some(
+						(edge) =>
+							edge.case_id === choice.caseId &&
+							edge.depth === 1 &&
+							edge.identifier === parent.identifier &&
+							edge.ancestor_id === parent.caseId,
+					);
+			}
 			// Android keeps the rewound ID. Formplayer rebuilds the original
 			// datum and looks up the ID in that list, even after a claim.
 			const kept =

@@ -57,6 +57,10 @@ import {
 import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import { adjudicateSubmissionReceipt } from "@/lib/case-store/submission";
 import { requireExpressionContext } from "@/lib/commcare/expressionContext";
+import {
+	entrySelectionDatumSources,
+	formLinkProjectionContext,
+} from "@/lib/commcare/formLinkProjection";
 import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
@@ -245,7 +249,7 @@ import {
 	type ResolvedPreviewIdentity,
 	withoutWorkerProfileRecords,
 } from "./identity";
-import { canQueueLinks, openingPathDigest } from "./pendingLinks";
+import { canQueueLinks } from "./pendingLinks";
 import {
 	defaultPreviewDevice,
 	type PreviewDevice,
@@ -4514,13 +4518,7 @@ async function submitFormWithinRequest(
 		// Previous can retain a choice other than the submitted primary.
 		// Bind that exact prefix to the entry which actually committed.
 		const retained =
-			run &&
-			generation &&
-			opening &&
-			!recordSelection &&
-			opening.choices.length &&
-			previewPlatformRules(admitted.device.platform).poppedEntrySelections ===
-				"session"
+			run && generation && opening && !recordSelection && opening.choices.length
 				? previousTaskRecordChoices(
 						committed,
 						projection.formUuid,
@@ -4561,15 +4559,18 @@ async function submitFormWithinRequest(
 						...(!recordSelection &&
 							generation &&
 							run &&
-							previewPlatformRules(admitted.device.platform)
-								.afterSubmitFrames === "stack" &&
-							canQueueLinks(committed) && {
-								openingPathDigest: openingPathDigest(
+							(committed.forms[projection.formUuid].formLinks?.length ||
+								(previewPlatformRules(admitted.device.platform)
+									.afterSubmitFrames === "stack" &&
+									canQueueLinks(committed))) && {
+								openingSelections: entrySelectionDatumSources(
 									committed,
+									formLinkProjectionContext(committed, {
+										entryMetadataOnly: true,
+									}),
 									binding.module,
 									projection.formUuid,
-									opening,
-								),
+								).map(({ id }) => opening.sessionData[id] || null),
 							}),
 					}),
 				openingCarryScope: run

@@ -112,10 +112,11 @@ the submitted opening. Only the matching prefix on the current device
 journal can supply those records again. Earlier receipts without that
 digest keep the ordinary list checks.
 
-When Android can queue another form, a signed submission records a digest
-of the menu path, selected case IDs and form. Preview matches each
+When a form can pass along a choice or Android can queue another form,
+a signed submission records the menu and the case IDs in selection
+order, including two choices from the same list. Preview matches each
 intervening entry to the landing that preceded it. For a simple entry
-without a digest, its unambiguous route and submitted primary ID can
+without saved choices, its unambiguous route and submitted primary ID can
 establish the same path. A changed row alone never proves a form link.
 
 On a form-initiated type change, the transaction preserves each untouched

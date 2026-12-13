@@ -194,20 +194,23 @@ export function buildJobNoteBlueprint(
 	link:
 		| "implicit"
 		| "explicit"
+		| "mixed"
 		| "this-form"
 		| "filtered"
 		| "filtered-form-only" = "implicit",
 ): BlueprintDoc {
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
 	const filtered = link === "filtered" || link === "filtered-form-only";
+	const readOnlyCheck = filtered || link === "mixed";
 	const jobsList = list();
 	const noteList = list();
+	if (link === "mixed") jobsList.additionalCaseTypes = ["repair"];
 	if (filtered) {
 		noteList.filter = neq(prop("job", "case_name"), literal("Valve"));
 		noteList.columns[0].visibleInDetail = false;
 	}
 	// Reading the job signs the opening without changing the device's cases.
-	const check = filtered
+	const check = readOnlyCheck
 		? f({
 				kind: "label",
 				id: "current_note",
@@ -220,9 +223,9 @@ export function buildJobNoteBlueprint(
 		{
 			appId,
 			appName: "Job notes",
-			caseTypes: [
-				{ name: "job", properties: [{ name: "note", label: "Note" }] },
-			],
+			caseTypes: ["job", ...(jobsList.additionalCaseTypes ?? [])].map(
+				(name) => ({ name, properties: [{ name: "note", label: "Note" }] }),
+			),
 			modules: [
 				{
 					name: "Jobs",
@@ -231,8 +234,8 @@ export function buildJobNoteBlueprint(
 					forms: [
 						{
 							name: "Check job",
-							type: filtered ? "followup" : "close",
-							closeCondition: filtered ? undefined : "#form/done = 'yes'",
+							type: readOnlyCheck ? "followup" : "close",
+							closeCondition: readOnlyCheck ? undefined : "#form/done = 'yes'",
 							fields: [check],
 						},
 						{
@@ -260,14 +263,14 @@ export function buildJobNoteBlueprint(
 						{
 							name: "Add note",
 							type: "followup",
-							postSubmit: filtered ? "app_home" : undefined,
+							postSubmit: readOnlyCheck ? "app_home" : undefined,
 							fields: [
 								f({
 									kind: "text",
 									id: "note",
 									label: "Note",
 									// A case preload would sign this form even without its link.
-									...(filtered && { default_value: "'New note'" }),
+									...(readOnlyCheck && { default_value: "'New note'" }),
 									...(link !== "filtered-form-only" && {
 										caseWrite: { caseType: "job", property: "note" },
 									}),
@@ -319,6 +322,7 @@ export const PREVIOUS_VISIT_NOTE = testUuid("previous-visit-note");
 export function buildPreviousSharedCaseBlueprint(
 	appId: string,
 	extraChoice: "Visit note" | "Another note",
+	completionList: "automatic" | "mixed" = "automatic",
 ): BlueprintDoc {
 	const visits = testUuid("previous-visits");
 	const list = () => {
@@ -366,7 +370,10 @@ export function buildPreviousSharedCaseBlueprint(
 				uuid: completion,
 				name: "Completion",
 				caseType: "visit",
-				caseListConfig: list(),
+				caseListConfig:
+					completionList === "mixed"
+						? { ...list(), additionalCaseTypes: ["clinic"] }
+						: list(),
 				forms: [
 					{
 						uuid: finish,
@@ -462,7 +469,7 @@ export function buildPreviousSharedCaseBlueprint(
 			],
 		},
 		(doc) => {
-			if (doc.modules[completion])
+			if (doc.modules[completion] && completionList === "automatic")
 				doc.modules[completion].autoSelectSingle = true;
 			const [households] = doc.moduleOrder;
 			const [parent] = doc.formOrder[households];

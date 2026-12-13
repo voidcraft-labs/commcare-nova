@@ -4462,14 +4462,17 @@ export class PostgresCaseStore implements CaseStore {
 				...(args.submissionReceipt.openingModuleUuid && {
 					openingModuleUuid: args.submissionReceipt.openingModuleUuid,
 				}),
+				...(args.operations?.suppliedCaseIds?.size && {
+					suppliedCaseIds: [...args.operations.suppliedCaseIds],
+				}),
 				...(args.submissionReceipt.openingCarryScope && {
 					openingCarryScope: args.submissionReceipt.openingCarryScope,
 				}),
 				...(args.submissionReceipt.previousChoicesDigest && {
 					previousChoicesDigest: args.submissionReceipt.previousChoicesDigest,
 				}),
-				...(args.submissionReceipt.openingPathDigest && {
-					openingPathDigest: args.submissionReceipt.openingPathDigest,
+				...(args.submissionReceipt.openingSelections?.length && {
+					openingSelections: args.submissionReceipt.openingSelections,
 				}),
 				caseDatabasePatch: {
 					...patch,

@@ -618,21 +618,22 @@ export function afterSubmitFrameLanding(args: {
 }
 
 /** A normal list supplies its case as a bound ID. When a link carries the
- * submitted primary, Web Apps still checks that list. Named choices, a
- * parent's list and a case supplied by the first menu have their own paths.
+ * submitted primary or a child the form created, Web Apps checks that list.
+ * Named choices, a parent's list and a case supplied by the first menu
+ * have their own paths.
  * A browser opening has to prove the match again from the signed receipt. */
-export function rechecksLinkedPrimary(
+export function rechecksLinkedCase(
 	doc: BlueprintDoc,
 	target: Extract<AfterSubmitRoute, { kind: "form" }>,
-	primaryCaseIds: readonly string[],
+	verifiedIds: readonly string[],
 	rules: Pick<PreviewPlatformRules, "automaticChoiceRewind">,
 ): boolean {
 	if (
 		rules.automaticChoiceRewind !== "recheck-list" ||
-		primaryCaseIds.length !== 1 ||
+		verifiedIds.length !== 1 ||
 		target.carried.kind !== "carried" ||
 		target.carried.caseId === "" ||
-		target.carried.caseId !== primaryCaseIds[0] ||
+		target.carried.caseId !== verifiedIds[0] ||
 		entrySelectionSettings(doc.forms[target.formUuid]) !== undefined ||
 		target.caseSelections.some((row) => row.firstMenuConsumers)
 	)
