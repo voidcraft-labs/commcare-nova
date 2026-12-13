@@ -185,8 +185,10 @@ Preview's claims.
 
 Claims keep the Search that offered each record, including every parent
 selection on the way to a form. A menu that opens directly on Results
-does not send its prompt values until the worker presses Search. Rechecking
-the selection uses the same rule even after Details or a form menu.
+omits bare prompt parameters until the worker presses Search. A separate
+filter can still read a prompt's starting value, including when the prompt
+name differs from the matched property. Rechecking the selection uses the
+same rules even after Details or a form menu.
 
 Each choice on an Advanced form can offer standalone Search. Search
 uses its own Details layout and waits for a choice even when the local
