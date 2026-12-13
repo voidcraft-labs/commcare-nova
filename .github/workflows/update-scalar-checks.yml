@@ -1,0 +1,45 @@
+name: Targeted update-scalar-checks tests
+on:
+  push:
+    branches: [step7/update-scalar-checks]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Check case binds, predicates and scopes
+        run: npm test -- --maxWorkers=2 lib/domain/expression/__tests__/recordCoercions.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase lib/case-store/sql/__tests__/{compileExpression,compileTerm,compilePredicate}.test.ts
+      - name: Check device comparisons and signed submissions on Postgres
+        if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=2 lib/case-store/sql/__tests__/{compileExpression.harness,compileTerm.harness,compilePredicate.harness,recordCoercions,readings}.postgres.test.ts lib/preview/engine/__tests__/{submissionProgramAcceptance,formOpeningAction}.postgres.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Confirm the earlier branch loses the wire types and answer spacing
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=13236e67 --worktree -- lib/case-store/sql/compileExpression.ts
+          export NO_COLOR=1
+          unset FORCE_COLOR
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'checks a signed Hidden Value in a multi-select property .choices' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received|by_filter|by_code|by_number' "$RUNNER_TEMP/old"|cut -c1-235 |head -40
+          grep -Eq ' FAIL ' "$RUNNER_TEMP/old"
+          grep -Eq 'by_filter|by_code|by_number' "$RUNNER_TEMP/old"
