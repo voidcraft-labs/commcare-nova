@@ -3,10 +3,11 @@
 from lxml import etree
 
 from proof.core.artifacts import TEMPLATE_RESTORE
+from proof.core.client import load_answer_table
 from proof.core.test_session import form_step
 from proof.editors import test_retained_case_links as links, vellum
 from proof.editors.conftest import write_evidence
-from proof.editors.test_remaining_save_to_case import CASE, VELLUM, _survey_run
+from proof.editors.test_remaining_save_to_case import CASE, VELLUM
 from proof.editors.test_save_to_case_type_expression import _built_archive
 from proof.hq import operations
 from proof.hq.check import hq_check
@@ -28,9 +29,10 @@ def _questions(name):
 
     form = XFormBuilder(name)
     form.new_question("full_name", "Household ID")
+    form.new_question("visit_limit", "How many members are scheduled for visits?", "int")
     entries = form.new_group("entries", "Members", "repeatGroup")
     entries.new_question("member_name", "Member name")
-    entries.new_question("decision", LABEL)
+    entries.new_question("decision", LABEL, constraint=". = 'skip' or position(..) < /data/visit_limit")
     declare_instances(form, (("casedb", "jr://instance/casedb"),))
     return form.tostring(xml_declaration=True).decode()
 
@@ -57,22 +59,34 @@ def _author(author):
         {"type": "Group", "id": "connections", "label": "Connections", "parent": row, "properties": visible},
         {"type": "SaveToCase", "id": "connect", "parent": f"{row}/connections", "properties": {
             "case_id": target, "case_type": "visit", "user_id": "/data/meta/userID", "useIndex": True,
-            "indexProperty": {"guardian": {"case_type": "household", "relationship": "child", "calculate": links.PARENT}},
+            "indexProperty": {
+                "guardian": {"case_type": "household", "relationship": "child", "calculate": links.PARENT},
+            },
         }},
     ]})
     assert saved.loaded and saved.saved and not saved.page_errors and not saved.question_errors(), saved
     return app_id
 
 
-def _submit(state, core_runner, app, form, answer):
+def _submit(state, core_runner, app, form, limit, decisions):
     seed = _case(links.NEW, _create("household", "Guardian household"))
     restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
     restore.append(etree.fromstring(seed.encode()))
-    run = _survey_run(core_runner, app, form, {
-        "/data/full_name": links.NEW, "/data/entries/member_name": "Sam", "/data/entries/decision": answer,
-    }, restore=etree.tostring(restore), repeat_rows=2)
+    # FormRun.java::question tries the same answers in every row. With one visit scheduled,
+    # Core accepts "visit" in the first row and only "skip" in the second.
+    table = load_answer_table()
+    table["repeats"]["add"] = 2
+    table["novaKinds"].update({
+        "household-id": [links.NEW], "visit-limit": [str(limit)], "member-name": ["Sam"],
+        "visit-decision": ["visit", "skip"],
+    })
+    trace = core_runner.session(app, restore=etree.tostring(restore), answer_table=table, question_kinds={
+        "/data/full_name": "household-id", "/data/visit_limit": "visit-limit",
+        "/data/entries/member_name": "member-name", "/data/entries/decision": "visit-decision",
+    })
+    [(run, step)] = [(run, step) for run in trace["runs"]
+                     if (step := form_step(run)) and step.get("xmlns") == form.xmlns]
     assert run["end"] == "submitted", run
-    step = form_step(run)
     payload, generated = unmarked_submission(run)
     initial = operations.process_case_blocks(state, _submission(seed))
     assert initial.refusal is None, initial.refusal
@@ -81,11 +95,11 @@ def _submit(state, core_runner, app, form, answer):
     device = etree.fromstring(step["caseDb"].encode())
     rows = etree.fromstring(step["submission"].encode()).findall("{*}entries")
     assert len(rows) == 2
-    converted = answer == "visit"
-    expected = [("guardian", "household", "child", links.NEW)] if converted else []
     results = {}
-    for row in rows:
+    for row, answer in zip(rows, decisions, strict=True):
         assert row.findtext("{*}decision") == answer
+        converted = answer == "visit"
+        expected = [("guardian", "household", "child", links.NEW)] if converted else []
         created, *changes = row.iter(f"{CASE}case")
         key = created.attrib["case_id"]
         assert key in generated and key not in results
@@ -130,8 +144,14 @@ def test_only_converted_rows_gain_a_guardian(hq, core_runner, editor_driver, tmp
             assert (held.get_module().unique_id, held.unique_id, held.xmlns) == (menu_id, form_id, xmlns)
             with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as native:
                 assert native["admitted"], native["problems"]
-                outcomes = {answer: _submit(state, core_runner, native["app"], held, answer)
-                            for answer in ("visit", "skip")}
+                outcomes = {
+                    name: _submit(state, core_runner, native["app"], held, limit, decisions)
+                    for name, limit, decisions in (
+                        ("visit", 2, ("visit", "visit")),
+                        ("skip", 0, ("skip", "skip")),
+                        ("mixed", 1, ("visit", "skip")),
+                    )
+                }
             write_evidence(f"case-link-groups-{stage}", {"source": saved.stored_source, "outcomes": outcomes})
 
         observe("original", LABEL)
