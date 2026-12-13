@@ -8,6 +8,7 @@ an open case. A second workflow links to a survey, then to another
 survey whose named ticket choice uses the same list.
 """
 
+import json
 from contextlib import contextmanager
 
 from lxml import etree
@@ -35,7 +36,7 @@ OTHER = "ticket-b"
 
 
 def _link_reports(author, app_id):
-    """Close links to Report then Review. Inspect links straight to Review on an open ticket."""
+    """Both closes link to Report then Review. Inspect links straight to Review on an open ticket."""
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, LoadUpdateAction
 
     new_advanced_module(author, app_id, REPORTS)
@@ -56,26 +57,35 @@ def _link_reports(author, app_id):
 
     _pages.change_app_model(author, app_id, "choose a ticket for the review", configure)
     reports = operations.held_app(author.state, app_id).get_module(1)
+    # workflow.py::_get_datums_matched_to_manual_values keeps this expression in the frame.
+    # As in formLinkCarriedCaseGuards, the ticket must be on the device, but may be closed.
+    copied = f"string({SESSION}case_id)"
+    held = f"count(instance('casedb')/casedb/case[@case_id = {copied} and @case_type = 'ticket']) > 0"
     # HQ pushes in link order, so the last link opens first.
-    for source, targets in enumerate(((1, 0), (1,))):
+    for source, targets in enumerate(((1, 0), (1,), (1, 0))):
         pairs = [("post_form_workflow", "form"), ("post_form_workflow_fallback", "default")]
         for index in targets:
+            manual = source == 2 and index == 1
+            datums = [{"name": "case_id_subject", "xpath": copied}] if manual else []
             pairs.extend([
-                ("form_links_xpath_expressions", ""),
+                ("form_links_xpath_expressions", held if manual else ""),
                 ("form_links_form_ids", f"{reports.unique_id}.{reports.get_form(index).unique_id}"),
-                ("datums_json", "[]"),
+                ("datums_json", json.dumps(datums)),
             ])
         _pages.save_form_attributes(author, app_id, 0, source, pairs, "link to reports")
 
     suite = etree.fromstring(operations.held_app(author.state, app_id).create_suite())
     review, report = suite.xpath("./entry[command/@id='m0-f0']/stack/create")
     [direct] = suite.xpath("./entry[command/@id='m0-f1']/stack/create")
-    assert not any(frame.get("if") for frame in (review, report, direct))
-    for frame in (review, direct):
+    assigned, intervening = suite.xpath("./entry[command/@id='m0-f2']/stack/create")
+    assert not any(frame.get("if") for frame in (review, report, direct, intervening))
+    assert assigned.get("if") == held, etree.tostring(assigned)
+    for frame, value in ((review, SESSION + "case_id"), (direct, SESSION + "case_id"), (assigned, copied)):
         assert [(item.tag, item.get("id"), item.get("value")) for item in frame] == [
-            ("command", None, "'m1'"), ("command", None, "'m1-f1'"), ("datum", "case_id_subject", SESSION + "case_id"),
+            ("command", None, "'m1'"), ("command", None, "'m1-f1'"), ("datum", "case_id_subject", value),
         ], etree.tostring(frame)
-    assert [item.get("value") for item in report] == ["'m1'", "'m1-f0'"]
+    for frame in (report, intervening):
+        assert [item.get("value") for item in frame] == ["'m1'", "'m1-f0'"]
     assert not suite.xpath("./entry[command/@id='m1-f0']/stack/*")
 
 
@@ -91,9 +101,13 @@ def tickets(runner=None, *, link_reports=False):
         _pages.rename_app(author, app_id, APP)
         _pages.turn_web_apps_on(author, app_id)
         _pages.new_case_module(author, app_id, name=MENU, case_type="ticket")
-        _pages.delete_form(author, app_id, 0, 0)  # Remove Registration so both forms choose a ticket.
+        _pages.delete_form(author, app_id, 0, 0)  # Remove Registration so every form chooses a ticket.
         _pages.new_form(author, app_id, 0, case_action="update")
-        for index, (name, workflow) in enumerate(((CLOSE, "previous_screen"), (INSPECT, "module"))):
+        forms = [(CLOSE, "previous_screen"), (INSPECT, "module")]
+        if link_reports:
+            _pages.new_form(author, app_id, 0, case_action="update")
+            forms.append(("Close and assign review", "default"))
+        for index, (name, workflow) in enumerate(forms):
             _pages.save_form_attributes(author, app_id, 0, index, [
                 ("name", name), ("post_form_workflow", workflow),
             ], name)
@@ -105,6 +119,7 @@ def tickets(runner=None, *, link_reports=False):
 
         _pages.save_case_management(author, app_id, 0, 0, change=close, what="always close the ticket")
         if link_reports:
+            _pages.save_case_management(author, app_id, 0, 2, change=close, what="close before assigning review")
             _link_reports(author, app_id)
         else:
             assert _frame(state, app_id, "m0-f0") == [("case_id", SESSION + "case_id")]

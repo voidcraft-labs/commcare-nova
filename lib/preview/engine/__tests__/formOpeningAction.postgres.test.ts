@@ -17104,7 +17104,8 @@ it.each(["open", "closed", "detached"] as const)(
 			],
 		});
 		const operations = doc.forms[close].caseOperations;
-		if (!operations) throw new Error("Expected the patient close.");
+		if (operations?.[0]?.action !== "own")
+			throw new Error("Expected the patient close.");
 		if (household === "closed")
 			operations.push({
 				uuid: testUuid("close-household"),
@@ -17206,6 +17207,12 @@ it.each(["open", "closed", "detached"] as const)(
 				expect(result.caseDatabasePatch?.rows).toContainEqual(
 					expect.objectContaining({ case_id: "home", status: "closed" }),
 				);
+			if (household === "detached")
+				expect(
+					result.caseDatabasePatch?.indices.filter(
+						(edge) => edge.case_id === caseId && edge.ancestor_id === "home",
+					),
+				).toMatchObject([{ relationship: "extension", depth: 1 }]);
 			return entry;
 		};
 		const earlier =
