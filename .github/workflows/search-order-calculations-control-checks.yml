@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 20
+          fetch-depth: 42
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -26,16 +26,22 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check shuffled selections within one page and across pages
-        run: npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'opens a bounded|last page of a shuffled Search'
+      - name: Inspect active and pending Search on Android and Web Apps
+        run: |
+          npm test -- --maxWorkers=2 lib/preview/__tests__/{caseListPhase,caseListReturn}.test.ts lib/preview/hooks/__tests__/{useCaseDataBinding,useSearchInputRunState}.test.tsx
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Confirm a manual close failed before the change
+      - uses: actions/cache/restore@v6
         if: ${{ !cancelled() }}
-        run: |
-          git restore --source=0e4c702f --worktree -- lib/preview/app-tests/run.ts
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'opens a bounded close App Test with automatic selection false' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          tail -45 "$RUNNER_TEMP/controls"
-          grep -q 'not on this page of results' "$RUNNER_TEMP/controls"
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        if: ${{ !cancelled() }}
+      - name: Keep Search order on the same page and on return
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 1
+        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/preview-sort-by.spec.ts --grep 'calculated order|deferred Search'

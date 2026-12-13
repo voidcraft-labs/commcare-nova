@@ -1677,9 +1677,14 @@ action on the worker's device cases. Inline Search opens on its fields
 instead. Back can restore a submitted Search on a newly mounted list.
 While its answers or action condition are pending, `caseListReadsResults`
 keeps the device browse list and its Register action out of view.
-Android's list load identity stays with the worker's page, sort and filter
-through Details. A fresh visit or
-another Search replaces it. This identity affects ordering alone. Search
+When a table refresh leaves the Search action undecided, `caseListSearch`
+pauses the read. If the action still applies, the worker keeps the page,
+sort and filter. `useCaseListPage` rechecks which cases the worker can
+choose on every restore change, including a new lookup manifest, and
+retires choices made before that change. Android keeps each case's order
+draws through that read and a visit to Details. A fresh list, Search,
+Preview session or replacement of the case population gets fresh draws.
+This identity affects ordering alone. Search
 still uses its own request criteria, order and cutoff before any device sort.
 When the quick filter reads a sort value, it uses the exact value that
 ordered the case. Details reads

@@ -7,18 +7,29 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildDoc, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import {
+	buildDoc,
+	caseListConfig,
+	resolveCaseListConfig,
+} from "@/lib/__tests__/docHelpers";
 import {
 	ReconcilerContext,
 	type ReconcilerContextValue,
 } from "@/lib/collab/context";
+import { createLookupManifestBroker } from "@/lib/collab/lookupManifestFrame";
 import { BlueprintDocProvider } from "@/lib/doc/provider";
 import type { BlueprintDoc, CaseListConfig, CaseType } from "@/lib/domain";
 import { literal, matchAll, term } from "@/lib/domain/expression";
+import { uuidSchema } from "@/lib/domain/uuid";
 import type {
 	CaseRowWithCalculated,
 	LoadCasesResult,
 } from "@/lib/preview/engine/caseDataBindingTypes";
+import {
+	usePreviewPlatformRules,
+	usePreviewSessionId,
+} from "@/lib/session/hooks";
 import { BuilderSessionContext } from "@/lib/session/provider";
 import { createBuilderSessionStore } from "@/lib/session/store";
 
@@ -52,6 +63,7 @@ import {
 	useCases,
 	useResetSampleCases,
 } from "../useCaseDataBinding";
+import { useCaseListPage } from "../useCaseListPage";
 
 const APP_ID = "app-hook-test";
 
@@ -359,6 +371,135 @@ describe("useCases query constraints", () => {
 				pageOffset: 50,
 			}),
 		);
+	});
+
+	it("rechecks Android Search page two on a lookup revision without redrawing the order", async () => {
+		const session = createBuilderSessionStore({ appId: APP_ID });
+		session.getState().setPreviewPlatform("android");
+		session.getState().setPreviewing(true);
+		const broker = createLookupManifestBroker();
+		const context = scopeContext("list");
+		context.subscribeAppOrganization = () => () => {};
+		context.subscribeLookupManifest = broker.subscribe;
+		const wrapper = ({ children }: { children: ReactNode }) => (
+			<BuilderSessionContext value={session}>
+				<ReconcilerContext value={context}>
+					<Doc>{children}</Doc>
+				</ReconcilerContext>
+			</BuilderSessionContext>
+		);
+		const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+		config.calculatedSorts = [
+			{
+				uuid: testUuid("visit-order"),
+				expression: { kind: "call", fn: "random", args: [] },
+				direction: "asc",
+				priority: 0,
+			},
+		];
+		const blueprint = buildDoc({
+			appId: APP_ID,
+			caseTypes: [PATIENT],
+			modules: [
+				{
+					name: "Visits",
+					caseType: PATIENT.name,
+					caseListMenuItem: {},
+					caseListConfig: config,
+					caseSearchConfig: {},
+				},
+			],
+		});
+		const moduleUuid = blueprint.moduleOrder[0];
+		const search = new Map<string, string>();
+		const reply: LoadCasesResult = {
+			kind: "rows",
+			rows: [CASE_ROW],
+			constraintSource: "worker-search",
+		};
+		vi.mocked(loadCasesAction).mockResolvedValue(reply);
+		const { result, rerender } = renderHook(
+			({ pageIndex, submission }) => {
+				const { page, selectionScopeKey, orderDrawLoad } = useCaseListPage({
+					appId: APP_ID,
+					scopeEpoch: 0,
+					moduleUuid,
+					previewSessionId: usePreviewSessionId(),
+					previewPersonaUuid: undefined,
+					standingSubmission: submission,
+					listShown: true,
+					orderDraws: usePreviewPlatformRules().orderDraws,
+					config,
+					search,
+					replacementRevision: 0,
+					pageIndex,
+				});
+				const { state } = useCases({
+					appId: APP_ID,
+					blueprint,
+					moduleUuid,
+					caseType: PATIENT.name,
+					caseListConfig: config,
+					search: true,
+					inputValues: search,
+					page,
+					requestScopeKey: selectionScopeKey,
+					orderDrawLoad,
+				});
+				return { state, selectionScopeKey };
+			},
+			{ wrapper, initialProps: { pageIndex: 0, submission: "first" } },
+		);
+		const read = async (offset: number) => {
+			await waitFor(() => expect(result.current.state.kind).toBe("rows"));
+			const request = vi.mocked(loadCasesAction).mock.lastCall?.[0];
+			expect(request).toMatchObject({
+				device: { platform: "android" },
+				page: { offset, limit: 50 },
+			});
+			return uuidSchema.parse(request?.orderDrawLoad);
+		};
+		const load = await read(0);
+		rerender({ pageIndex: 1, submission: "first" });
+		expect(await read(50)).toBe(load);
+		const selectedUnder = result.current.selectionScopeKey;
+		let release: ((value: LoadCasesResult) => void) | undefined;
+		vi.mocked(loadCasesAction).mockImplementationOnce(() =>
+			ownedActionPromise((resolve) => {
+				release = resolve;
+			}),
+		);
+		act(() => {
+			expect(
+				broker.install({
+					projectId: "project",
+					projectRevision: "2",
+					tables: [
+						{
+							id: "01890f45-0000-7000-8000-000000000001",
+							name: "Clinics",
+							tag: "clinics",
+							columnCount: 1,
+							rowCount: 2,
+							dataBytes: 100,
+							definitionRevision: "1",
+							rowsRevision: "2",
+							tableRevision: "2",
+						},
+					],
+				}),
+			).toBe(true);
+		});
+		expect(result.current.selectionScopeKey).not.toBe(selectedUnder);
+		expect(result.current.state.kind).toBe("loading");
+		await act(async () => release?.(reply));
+		expect(await read(50)).toBe(load);
+		expect(loadCasesAction).toHaveBeenCalledTimes(3);
+		rerender({ pageIndex: 0, submission: "again" });
+		const next = await read(0);
+		expect(next).not.toBe(load);
+		act(() => session.getState().setPreviewSearchRevision("new-calendar"));
+		expect(await read(0)).not.toBe(next);
 	});
 
 	it("keeps reload dependencies fixed-length when pagination appears", async () => {

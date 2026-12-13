@@ -14,6 +14,7 @@ import {
 	caseListLaunchesDefaultSearch,
 	caseListReadsResults,
 	caseListScreenStep,
+	caseListSearch,
 	caseListStep,
 	resultsConstraintContext,
 } from "../caseListPhase";
@@ -269,6 +270,51 @@ describe("caseListReadsResults", () => {
 		expect(
 			caseListReadsResults(page, { ...restoring, readsRegisteredCase: true }),
 		).toBe(true);
+	});
+
+	it("pauses reads without replacing the list when a Search action's table refreshes", () => {
+		const search = {
+			...run(true),
+			standingSearch: true,
+			submitted: new Map<string, string>(),
+		};
+		const page = step({
+			workflow: "listFirst",
+			rules: ANDROID_RULES,
+			hasSubmitted: true,
+		});
+		const first = caseListSearch(page, search, undefined);
+		expect(first.forPlace).toBe(search.submitted);
+		const refreshing = { ...search, searchRelevant: "undecided" as const };
+		const pending = caseListSearch(page, refreshing, first.forPlace);
+		expect(pending.readsList).toBe(false);
+		expect(pending.active).toBeUndefined();
+		expect(pending.forPlace).toBe(first.forPlace);
+
+		const resumed = caseListSearch(page, search, pending.forPlace);
+		expect(resumed.readsList).toBe(true);
+		expect(resumed.active).toBe(search.submitted);
+		expect(resumed.forPlace).toBe(first.forPlace);
+		// Another press starts a new list even with the same blank answers.
+		const blankAgain = new Map(search.submitted);
+		const next = caseListSearch(
+			page,
+			{ ...search, submitted: blankAgain },
+			resumed.forPlace,
+		);
+		expect(next.forPlace).toBe(blankAgain);
+		expect(next.active).toBe(blankAgain);
+
+		const hidden = caseListSearch(
+			page,
+			{ ...search, searchRelevant: false },
+			pending.forPlace,
+		);
+		expect(hidden.readsList).toBe(true);
+		expect(hidden.active).toBeUndefined();
+		expect(hidden.forPlace).toBeUndefined();
+		const checkingAgain = caseListSearch(page, refreshing, hidden.forPlace);
+		expect(checkingAgain.forPlace).toBeUndefined();
 	});
 
 	it("reads no Results before the menu's default search has run", () => {
