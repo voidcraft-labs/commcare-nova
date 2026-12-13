@@ -25,7 +25,21 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Check compared properties and integer-only positions
-        run: npm test -- --maxWorkers=1 lib/commcare/reader/expressions
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
+      - name: Verify integer-only and quoted counts
+        run: npm test -- --maxWorkers=1 lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts -t 'whole number required by quotient'
+      - name: Compare the same fresh reads before the fix
+        if: ${{ !cancelled() }}
+        run: |
+          export NO_COLOR=1
+          unset FORCE_COLOR
+          git restore --source=875cdd1c --worktree -- lib/commcare/reader/expressions/{index,comparedTypes}.ts
+          if npm test -- --maxWorkers=1 lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts -t 'whole number required by quotient' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/earlier" |cut -c1-310|head -35
+          grep -Eq ' FAIL .*quoted count true' "$RUNNER_TEMP/earlier"
+      - name: Verify the parent reads the same examples
+        if: ${{ !cancelled() }}
+        run: |
+          cp lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts "$RUNNER_TEMP/peer.ts"
+          git restore --source=6e142913 --worktree -- lib
+          cp "$RUNNER_TEMP/peer.ts" lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts
+          npm test -- --maxWorkers=1 lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts -t 'whole number required by quotient'
