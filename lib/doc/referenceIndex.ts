@@ -1731,8 +1731,9 @@ function previousRelations(
 	);
 }
 
-/** Even with case order unchanged, a newly available answer can move
- * a guarded change onto an Advanced load. A sibling can also affect it:
+/** Even with case order unchanged, an answer can make two changes
+ * mutually exclusive, or move a guarded change onto an Advanced load.
+ * A sibling can also affect it:
  * an after-submit link can carry a new case whose basic slot depends on
  * a question the form names or a free subcase block name
  * (`advancedEntryDatums.ts::givesBasicDatum`). */
@@ -1748,17 +1749,25 @@ function relationsAffectedByNewQuestion(
 	const writers = ownRecordValue(index.in, sessionGuardTarget(menuUuid));
 	const readers = ownRecordValue(index.in, entityTargetKey(field.uuid));
 	const reads = readers && ownRecordValue(readers, formUuid);
+	const form = doc.forms[formUuid];
 	const affected: Uuid[] = [];
+	// disjointCaseOperationConditions compares Text and Single choice
+	// answers outside repeats. Their arrival can rule out a shared ID.
+	const condition =
+		reads?.case_operation_condition &&
+		(field.kind === "text" || field.kind === "single_select") &&
+		form?.caseOperations &&
+		linkTypesDependOnLayout(form.caseOperations);
 	if (
-		writers &&
-		ownRecordValue(writers, formUuid) &&
-		(reads?.case_operation_rename ||
-			reads?.case_operation_owner ||
-			reads?.case_operation_write_value)
+		condition ||
+		(writers &&
+			ownRecordValue(writers, formUuid) &&
+			(reads?.case_operation_rename ||
+				reads?.case_operation_owner ||
+				reads?.case_operation_write_value))
 	)
 		affected.push(formUuid);
 	const menu = doc.modules[menuUuid];
-	const form = doc.forms[formUuid];
 	if (
 		form &&
 		!form.shadowOf &&
@@ -2240,6 +2249,15 @@ export function planReferenceIndexMaintenance(
 		if (operations && linkTypesDependOnLayout(operations))
 			before.set(uuid, relationEvidence(doc, uuid, batch));
 	};
+	// A condition comparing an answer with a choice uses that choice's
+	// current value. A reorder keeps it, as does editing another choice.
+	const watchChoice = (fieldUuid: Uuid, target = fieldUuid) => {
+		const readers = ownRecordValue(index.in, entityTargetKey(target));
+		if (!readers || doc.fields[fieldUuid]?.kind !== "single_select") return;
+		const form = findContainingForm(doc, fieldUuid);
+		if (form && ownRecordValue(readers, form)?.case_operation_condition)
+			watchLayout(form);
+	};
 	// A form can use this list directly, choose it explicitly from a
 	// different menu, or inherit it through the parent selection chain.
 	const watchSelections = (menu: Uuid) => {
@@ -2259,10 +2277,28 @@ export function planReferenceIndexMaintenance(
 		}
 	};
 	switch (mut.kind) {
+		// A shared entry can supply the same ID for two choices that are
+		// distinct on the original form. The old parent is already a carrier.
+		// Compare the incoming parent's links before the new route exists.
+		case "addForm":
+			watchLayout(mut.form.shadowOf?.form);
+			break;
+		case "updateForm":
+			if (mut.entryChange?.operation === "change-shared-form")
+				watchLayout(mut.entryChange.parentFormUuid);
+			break;
 		case "addField":
 			watchLayout(addedTo);
 			break;
+		case "addOption":
+			watchChoice(mut.fieldUuid, mut.option.uuid);
+			break;
+		case "removeOption":
+		case "updateOption":
+			watchChoice(mut.fieldUuid, mut.uuid);
+			break;
 		case "updateField":
+			if ("optionsSource" in mut.patch) watchChoice(mut.uuid);
 			if (
 				"submissionPlacement" in mut.patch ||
 				"operationUuid" in mut.patch ||

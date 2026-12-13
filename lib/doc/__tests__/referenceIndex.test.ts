@@ -60,6 +60,7 @@ import {
 } from "@/lib/domain";
 import {
 	chosen,
+	chosenCase,
 	chosenCaseDoc,
 	chosenCaseProperty,
 } from "@/lib/domain/__tests__/chosenCaseFixture";
@@ -85,6 +86,7 @@ import {
 	inferenceFingerprint,
 	shareInferenceAcrossMove,
 } from "@/lib/domain/expression/inference";
+import { replacementFormSelection } from "@/lib/domain/formEntryCases";
 import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
@@ -1416,6 +1418,209 @@ describe("incremental maintenance", () => {
 		expect([...(plan.previousRelationEvidence?.keys() ?? [])]).toEqual([
 			unrelated.field.uuid,
 		]);
+	});
+
+	function sharedVisit(conditions?: "text" | "choice") {
+		const doc = chosenCaseDoc();
+		delete doc.modules[chosen.members].parentCaseModuleUuid;
+		delete doc.modules[chosen.households].parentCaseModuleUuid;
+		doc.modules[chosen.villages].caseListConfig = resolveCaseListConfig({
+			columns: [
+				plainColumn(testUuid("guardian-village"), "village_name", "Village", {
+					via: [{ identifier: "guardian" }],
+				}),
+			],
+			searchInputs: [],
+		});
+		const choice = (caseType: string, module: Uuid) => ({
+			uuid: testUuid(`choice-${caseType}`),
+			name: caseType,
+			tag: `load_${caseType}0`,
+			caseType,
+			source: { kind: "choose" as const, module },
+		});
+		const household = choice("household", chosen.households);
+		const member = choice("member", chosen.members);
+		const parent = doc.forms[chosen.memberForm];
+		parent.caseSelections = [household, member];
+		const fieldUuid = uuidByFieldId(doc, "member_note");
+		const answer = formField(fieldUuid);
+		const option = {
+			uuid: testUuid("connect"),
+			value: "connect",
+			label: proseText("Connect"),
+		};
+		const other = {
+			uuid: testUuid("skip"),
+			value: "skip",
+			label: proseText("Skip"),
+		};
+		if (conditions === "choice")
+			doc.fields[fieldUuid] = {
+				uuid: fieldUuid,
+				id: "member_note",
+				kind: "single_select",
+				label: proseText("Action"),
+				optionsSource: { kind: "inline", options: [option, other] },
+			};
+		const connect =
+			conditions === "choice"
+				? eq(answer, {
+						kind: "choice",
+						field: fieldUuid,
+						options: [option.uuid],
+					})
+				: eq(answer, literal("connect"));
+		const householdId = {
+			kind: "expression" as const,
+			expr: chosenCase(chosen.households),
+		};
+		parent.caseOperations?.push(
+			{
+				uuid: testUuid("become-village"),
+				id: "become_village",
+				action: "update",
+				target: householdId,
+				caseType: "household",
+				retype: "village",
+				...(conditions && { condition: eq(answer, literal("convert")) }),
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "become_village"],
+					directSelectionId: true,
+				},
+			},
+			{
+				uuid: testUuid("link-guardian"),
+				id: "link_guardian",
+				action: "update",
+				target: { kind: "expression", expr: chosenCase(chosen.members) },
+				caseType: "member",
+				...(conditions && { condition: connect }),
+				links: [
+					{
+						identifier: "guardian",
+						relationship: "child",
+						targetType: "household",
+						target: householdId,
+						keepTargetId: true,
+					},
+				],
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "link_guardian"],
+					directSelectionId: true,
+					noImplicitUpdate: true,
+				},
+			},
+		);
+		doc.refIndex = buildReferenceIndex(doc);
+		const check = (current: BlueprintDoc, open: boolean) => {
+			const readers = referencingCarrierUuids(
+				current,
+				casePropertyTargetKey("member", "village_name"),
+			);
+			expect(readers.includes(chosen.villages)).toBe(open);
+			expect(current.refIndex).toEqual(buildReferenceIndex(current));
+		};
+		const edit = (current: BlueprintDoc, mutation: Mutation) =>
+			produce(current, (draft) => {
+				applyMutations(draft, [mutation]);
+			});
+		const uuid = testUuid("other-entry");
+		const shared = edit(doc, {
+			kind: "addForm",
+			moduleUuid: chosen.members,
+			form: {
+				uuid,
+				id: "other_entry",
+				type: "followup",
+				name: "Other entry",
+				shadowOf: {
+					form: parent.uuid,
+					selections: [
+						{
+							...replacementFormSelection(household),
+							source: { kind: "expression", value: term(literal("member-id")) },
+						},
+						replacementFormSelection(member),
+					],
+				},
+			},
+		});
+		return { doc, shared, uuid, parent, fieldUuid, option, other, check, edit };
+	}
+
+	it("updates a linked column when a shared entry can supply one ID for two choices", () => {
+		const { doc, shared, uuid, parent, check, edit } = sharedVisit();
+		// Two manual choices name distinct types. If a calculation picks
+		// the member's ID, the earlier change can put the link on a village.
+		check(doc, true);
+		check(shared, false);
+		check(edit(shared, { kind: "removeForm", uuid }), true);
+		const retarget = (parentFormUuid: Uuid): Mutation => ({
+			kind: "updateForm",
+			uuid,
+			patch: {},
+			entryChange: { operation: "change-shared-form", parentFormUuid },
+		});
+		const away = edit(shared, retarget(chosen.householdForm));
+		check(away, true);
+		// Retargeting copies the new parent's manual choices.
+		const back = retarget(parent.uuid);
+		const plan = planReferenceIndexMaintenance(away, back);
+		expect(plan.previousRelationEvidence?.has(parent.uuid)).toBe(true);
+		check(edit(away, back), true);
+	});
+
+	it("rules out a shared ID again when the answer separating two changes arrives", () => {
+		const { shared, parent, fieldUuid, check, edit } = sharedVisit("text");
+		check(shared, true);
+		const missing = edit(shared, { kind: "removeField", uuid: fieldUuid });
+		check(missing, false);
+		check(
+			edit(missing, {
+				kind: "addField",
+				parentUuid: parent.uuid,
+				field: shared.fields[fieldUuid],
+			}),
+			true,
+		);
+	});
+
+	it("uses the current choice value to decide whether two changes can run together", () => {
+		const { shared, fieldUuid, parent, option, other, check, edit } =
+			sharedVisit("choice");
+		check(shared, true);
+		const missing = edit(shared, {
+			kind: "removeOption",
+			fieldUuid,
+			uuid: option.uuid,
+		});
+		check(missing, false);
+		check(edit(missing, { kind: "addOption", fieldUuid, option }), true);
+		const overlap = edit(shared, {
+			kind: "updateOption",
+			fieldUuid,
+			uuid: option.uuid,
+			option: { ...option, value: "convert" },
+		});
+		check(overlap, false);
+		check(
+			edit(overlap, {
+				kind: "updateField",
+				uuid: fieldUuid,
+				targetKind: "single_select",
+				patch: { optionsSource: { kind: "inline", options: [option, other] } },
+			}),
+			true,
+		);
+		const plan = planReferenceIndexMaintenance(shared, {
+			kind: "removeOption",
+			fieldUuid,
+			uuid: other.uuid,
+		});
+		expect(plan.previousRelationEvidence?.has(parent.uuid)).toBe(false);
 	});
 
 	it("checks a parent selection only when a new question can change how a case is carried", () => {
