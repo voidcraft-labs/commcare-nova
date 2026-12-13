@@ -1,16 +1,20 @@
 import type { BlueprintDoc } from "./blueprint";
 import { normalizeCaseScalarTextValue } from "./caseScalarText";
-import { visitAssignmentOutputs } from "./expression/typeChecker";
+import { caseWriteValueField } from "./caseWriteViews";
+import { entryPointAt } from "./entryPoints";
+import { fixedChoiceText } from "./expression/choiceValue";
 import type { Expression } from "./expression/types";
 import { isDeviceCaseOptionsSource } from "./fields";
 import {
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
 	type CaseOperationLink,
+	isCaseFirstModule,
 	linkRequiresTypeGuard,
 } from "./forms";
+import { formRouteUuids } from "./listedForms";
 import { caseSelectionCardinality } from "./modules";
-import { declaresWebApps } from "./platforms";
+import { declaresAndroid, declaresWebApps } from "./platforms";
 import { moduleUuidOfForm } from "./postSubmit";
 import type { Uuid } from "./uuid";
 
@@ -56,27 +60,41 @@ function alwaysTrue(condition: Expression): boolean {
 	);
 }
 
-/** A required choice supplies a case ID or a nonempty choice value. Only
- * Android's StringWidget trims free text before checking required. Web
- * Apps can submit spaces, which Core trims when applying the index. */
-function requiresNonblankAnswer(
+/** XpathCoalesceFunc skips exactly empty text. CaseXmlParser.indexCase
+ * trims the chosen value, so spaces alone can still clear the link. */
+type IdSupply = "id" | "id-or-empty" | "unchecked";
+
+function alternatives(values: readonly IdSupply[]): IdSupply {
+	if (values.includes("unchecked")) return "unchecked";
+	return values.includes("id-or-empty") ? "id-or-empty" : "id";
+}
+
+/** Only Android's ordinary StringWidget trims text before checking
+ * required. Web Apps, StringNumberWidget and IntentWidget can send spaces. */
+function answerSupply(
 	doc: BlueprintDoc,
 	form: Uuid,
 	repeat: Uuid | undefined,
 	uuid: Uuid,
-): boolean {
+): IdSupply {
 	const field = doc.fields[uuid];
 	if (field?.kind === "single_select") {
 		const source = field.optionsSource;
 		if (source.kind !== "inline" && !isDeviceCaseOptionsSource(source))
-			return false;
-	} else if (field?.kind !== "text" || declaresWebApps(doc)) return false;
-	if (!field.required || !alwaysTrue(field.required)) return false;
+			return "unchecked";
+	} else if (
+		field?.kind !== "text" ||
+		declaresWebApps(doc) ||
+		field.keypad ||
+		field.androidApp
+	)
+		return "unchecked";
+	if (!field.required || !alwaysTrue(field.required)) return "id-or-empty";
 	// A required answer can still be absent under a display condition or
 	// inside a repeat with no row. The operation's own row already exists.
 	const seen = new Set<Uuid>();
 	for (let id = uuid; id !== form; id = doc.fieldParent[id]) {
-		if (repeat !== undefined && id === repeat) return true;
+		if (repeat !== undefined && id === repeat) return "id";
 		const node = doc.fields[id];
 		if (
 			!node ||
@@ -85,15 +103,50 @@ function requiresNonblankAnswer(
 			node.submissionPlacement ||
 			("relevant" in node && node.relevant && !alwaysTrue(node.relevant))
 		)
-			return false;
+			return "id-or-empty";
 		seen.add(id);
 	}
-	return true;
+	return "id";
 }
 
-/** Core's CaseXmlParser.indexCase removes an index by name when the
- * submitted text trims to empty. A guarded ID must resolve or the whole
- * submission fails. A saved direct formula can submit an empty ID. */
+/** An Android deep link can supply a session ID without restoring its
+ * record. Reading that ID from the case database can then return empty. */
+function restoredIdSupply(doc: BlueprintDoc, form: Uuid): IdSupply {
+	const owner = moduleUuidOfForm(doc, form);
+	if (!owner) return "id-or-empty";
+	if (!declaresAndroid(doc)) return "id";
+	const caseFirst = isCaseFirstModule(
+		(doc.formOrder[owner] ?? []).map((id) => doc.forms[id]?.type),
+		doc.modules[owner]?.caseType !== undefined,
+	);
+	return formRouteUuids(doc, owner, form).some(
+		(moduleUuid) =>
+			(caseFirst && doc.modules[moduleUuid]?.entryPoint) ||
+			entryPointAt(doc, { kind: "form", moduleUuid, formUuid: form }),
+	)
+		? "id-or-empty"
+		: "id";
+}
+
+/** In the equality branch the same unfiltered answer has the tested
+ * value. A different answer, including a filtered read, has no such fact. */
+function testedAnswer(value: Expression, test: Expression): boolean {
+	if (test.kind !== "eq" && test.kind !== "neq") return false;
+	const answer = caseWriteValueField(value);
+	if (!answer || answer.link) return false;
+	const matches = (read: Expression, expected: Expression) => {
+		const source = caseWriteValueField(read);
+		return (
+			source?.field === answer.field &&
+			!source.link &&
+			normalizeCaseScalarTextValue(fixedChoiceText(expected) ?? "") !== ""
+		);
+	};
+	return matches(test.left, test.right) || matches(test.right, test.left);
+}
+
+/** A guarded ID must resolve or the whole submission fails. A direct
+ * formula or a worker lookup without a restored row can submit an empty ID. */
 export function caseLinkCanClear(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
@@ -102,66 +155,90 @@ export function caseLinkCanClear(
 ): boolean {
 	if (
 		link.target === null ||
+		link.target.kind === "worker-record" ||
 		caseLinkUsesLookup(doc, formUuid, operation, link)
 	)
 		return true;
 	if (link.target.kind !== "expression" || !link.keepTargetId) return false;
 
-	function suppliesId(output: Expression): boolean {
-		if (output.kind === "concat") return output.parts.some(alwaysSuppliesId);
-		if (output.kind !== "term") return false;
+	function supply(output: Expression): IdSupply {
+		if (output.kind === "coalesce") {
+			for (const value of output.values) {
+				const result = supply(value);
+				if (result !== "id-or-empty") return result;
+			}
+			return "id-or-empty";
+		}
+		if (output.kind === "concat") {
+			const parts = output.parts.map(supply);
+			return parts.includes("id") ? "id" : alternatives(parts);
+		}
+		if (output.kind === "if") {
+			const { cond, then, else: otherwise } = output;
+			if (alwaysTrue(cond)) return supply(then);
+			if (cond.kind === "match-none") return supply(otherwise);
+			return alternatives([
+				cond.kind === "eq" && testedAnswer(then, cond) ? "id" : supply(then),
+				cond.kind === "neq" && testedAnswer(otherwise, cond)
+					? "id"
+					: supply(otherwise),
+			]);
+		}
+		if (output.kind === "switch")
+			return alternatives([
+				...output.cases.map(({ then }) => supply(then)),
+				supply(output.fallback),
+			]);
+		if (output.kind === "call" && output.fn === "cond") {
+			const possible: IdSupply[] = [];
+			for (let i = 0; i < output.args.length; i += 2) {
+				const test = output.args[i];
+				const branch = output.args[i + 1];
+				if (!branch) possible.push(supply(test));
+				else if (test.kind !== "match-none") possible.push(supply(branch));
+				if (alwaysTrue(test)) break;
+			}
+			return alternatives(possible);
+		}
+		if (output.kind !== "term") return "unchecked";
 		const term = output.term;
 		switch (term.kind) {
 			case "literal":
-				return (
-					term.value !== null &&
-					normalizeCaseScalarTextValue(String(term.value)) !== ""
-				);
+				if (term.value === null || term.value === "") return "id-or-empty";
+				return normalizeCaseScalarTextValue(String(term.value)) === ""
+					? "unchecked"
+					: "id";
 			case "session-datum":
 			case "selected-case-row-id":
 			case "choice":
-				return true;
+				return "id";
 			case "prop":
-				return (
-					term.property === "case_id" &&
-					(term.via === undefined || term.via.kind === "self")
-				);
+				if (term.property !== "case_id") return "unchecked";
+				return term.via === undefined || term.via.kind === "self"
+					? restoredIdSupply(doc, formUuid)
+					: "id-or-empty";
 			case "form-case": {
+				if (term.property !== "case_id") return "unchecked";
 				const menu = moduleUuidOfForm(doc, formUuid);
-				return (
-					term.property === "case_id" &&
-					menu !== undefined &&
-					term.caseType === doc.modules[menu]?.caseType
-				);
+				if (!menu || term.caseType !== doc.modules[menu]?.caseType)
+					return "id-or-empty";
+				return doc.forms[formUuid]?.type === "registration"
+					? "id"
+					: restoredIdSupply(doc, formUuid);
 			}
 			case "field":
-				return (
-					!term.filters &&
-					!term.role &&
-					requiresNonblankAnswer(
-						doc,
-						formUuid,
-						operation.forEach?.repeat,
-						term.uuid,
-					)
+				if (term.role || term.filters) return "unchecked";
+				return answerSupply(
+					doc,
+					formUuid,
+					operation.forEach?.repeat,
+					term.uuid,
 				);
 			default:
-				return false;
+				return "unchecked";
 		}
 	}
-	function alwaysSuppliesId(expression: Expression): boolean {
-		let supplied = true;
-		visitAssignmentOutputs(
-			expression,
-			[],
-			(output) => {
-				if (!suppliesId(output)) supplied = false;
-			},
-			true,
-		);
-		return supplied;
-	}
-	return !alwaysSuppliesId(link.target.expr);
+	return supply(link.target.expr) !== "id";
 }
 
 /** Give consumers of a standalone operation its form's lookup behavior.

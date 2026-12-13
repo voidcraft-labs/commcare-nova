@@ -33,6 +33,7 @@ import { type BlueprintDoc, proseText, type Uuid } from "@/lib/domain";
 import { ancestorWalk } from "@/lib/domain/advancedModule";
 import { possibleCaseOperationResultTypes } from "@/lib/domain/caseTypeFormula";
 import {
+	coalesce,
 	concat,
 	eq,
 	formField,
@@ -69,8 +70,8 @@ interface Link {
 	readonly identifier: string;
 	readonly relationship?: "child" | "extension";
 	readonly targetType?: string;
-	/** A removal, or a lookup that can clear the index on a miss. */
-	readonly removes?: true | "lookup";
+	/** A removal, or a case or worker lookup that can miss. */
+	readonly removes?: true | "lookup" | "worker";
 }
 
 interface Options {
@@ -144,6 +145,10 @@ function members(
 									identifier: link.identifier,
 									targetType: link.targetType ?? "household",
 									target: link.removes ? null : { kind: "session" },
+									...(link.removes === "worker" && {
+										target: { kind: "worker-record" },
+										keepTargetId: true,
+									}),
 									...(link.removes === "lookup" && {
 										target: {
 											kind: "expression",
@@ -350,7 +355,7 @@ describe("a saved case ID beside another connection", () => {
 
 	function updateHome(
 		expr: Expression,
-		options: { guarded?: boolean; requiredChoice?: boolean } = {},
+		options: { guarded?: boolean; choice?: "required" | "optional" } = {},
 	) {
 		const doc = members(
 			[
@@ -365,10 +370,12 @@ describe("a saved case ID beside another connection", () => {
 			uuid: answer,
 			id: "home_id",
 			label: proseText("Household"),
-			...(options.requiredChoice
+			...(options.choice
 				? {
 						kind: "single_select" as const,
-						required: { kind: "match-all" as const },
+						...(options.choice === "required" && {
+							required: { kind: "match-all" as const },
+						}),
 						optionsSource: {
 							kind: "cases" as const,
 							caseType: "household",
@@ -393,6 +400,11 @@ describe("a saved case ID beside another connection", () => {
 	it.each([
 		["an optional answer", optional],
 		["an optional branch", ifExpr(condition, selected, optional)],
+		["an answer that can be spaces", coalesce(optional, selected)],
+		[
+			"a fallback after spaces",
+			coalesce(ifExpr(condition, fixed, term(literal(" "))), selected),
+		],
 		[
 			"a branch Core trims to blank",
 			ifExpr(condition, term(literal(" ")), fixed),
@@ -407,6 +419,49 @@ describe("a saved case ID beside another connection", () => {
 		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
 	});
 
+	it.each(["plain", "numbers", "android-numbers", "app"] as const)(
+		"checks whether required Android text is trimmed by its widget (%s)",
+		(widget) => {
+			const doc = updateHome(optional);
+			doc.appSettings.runsOnlyOn = "android";
+			const field = doc.fields[answer];
+			if (field.kind !== "text") throw new Error("Missing the text question.");
+			field.required = { kind: "match-all" };
+			if (widget === "app")
+				field.androidApp = {
+					kind: "open-app",
+					action: "org.example.GET_ID",
+					send: [],
+					receive: [],
+				};
+			else if (widget !== "plain") field.keypad = widget;
+			expect(codes(doc)).toEqual(
+				widget === "plain" ? [] : ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"],
+			);
+		},
+	);
+
+	it.each(["web-apps", "android"] as const)(
+		"reads a deep-linked case ID from the restored cases on %s",
+		(platform) => {
+			const doc = updateHome(term(prop("household", "case_id")));
+			doc.appSettings.runsOnlyOn = platform;
+			const form = doc.forms[HOUSEHOLD_VISIT];
+			form.entryPoint = { uuid: U("visit_link"), id: "visit_link" };
+			const [own, create, update] = form.caseOperations ?? [];
+			if (!own || !create?.links || !update?.links)
+				throw new Error("Missing the household visit changes.");
+			// Neither change needs the linked household to be present. The
+			// member and guardian can both be other cases the worker holds.
+			delete own.writes;
+			create.links[0].target = { kind: "expression", expr: fixed };
+			update.links[1].target = { kind: "expression", expr: fixed };
+			expect(codes(doc)).toEqual(
+				platform === "web-apps" ? [] : ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"],
+			);
+		},
+	);
+
 	it("can still read through guardian when every member carries it", () => {
 		const doc = updateHome(optional);
 		const create = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[1];
@@ -418,7 +473,22 @@ describe("a saved case ID beside another connection", () => {
 
 	it.each([
 		["a guarded answer", optional, { guarded: true }],
-		["a required case choice", optional, { requiredChoice: true }],
+		["a required case choice", optional, { choice: "required" }],
+		[
+			"an optional case choice with a fallback",
+			coalesce(optional, selected),
+			{ choice: "optional" },
+		],
+		[
+			"an empty branch with a fallback",
+			coalesce(ifExpr(condition, fixed, term(literal(""))), selected),
+			{},
+		],
+		[
+			"an answer only when it equals a nonblank ID",
+			ifExpr(eq(optional, fixed), term(formField(answer)), fixed),
+			{},
+		],
 		["the visited case ID", term(prop("household", "case_id")), {}],
 		["a selection or a fixed ID", ifExpr(condition, selected, fixed), {}],
 		["an ID with a fixed prefix", concat(term(literal("id-")), optional), {}],
@@ -461,6 +531,7 @@ describe("a read no one name walks for every member", () => {
 		[true, "clinic"],
 		["lookup", "household"],
 		["lookup", "clinic"],
+		["worker", "commcare-user"],
 	] as const)(
 		"has several names when an update can remove the common name (%s, '%s')",
 		(removes, targetType) => {

@@ -32,9 +32,9 @@ jobs:
       - name: Compare the previous handling of empty answers
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=669f734658e1a420a308026291099820cbf153a7 --worktree -- lib/domain/advancedModule.ts lib/domain/caseOperationLinks.ts
+          git restore --source=cfa358ccd7f0303249b77960dbac5492a0558769 --worktree -- lib/domain/advancedModule.ts lib/domain/caseOperationLinks.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts -t 'a saved case ID beside another connection' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts -t 'a saved case ID beside another connection|has several names when an update can remove the common name' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |identifier|expected|actual' "$RUNNER_TEMP/old"|cut -c1-280|head -25
-          grep -Eq ' FAIL .*cannot rely on home supplied by an optional answer' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*a saved case ID beside another connection' "$RUNNER_TEMP/old"
