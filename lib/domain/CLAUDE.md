@@ -576,10 +576,10 @@ in the menu's parent chain, and `ancestorWalk` the index a form's read of
 an ancestor (`#<type>/<property>`) walks from each type to its catalog
 parent: a name on every case the app links between the two, a child
 link's or an extension link's alike (a read walks an index by its name). A
-name is on every such case where no link removes it and every operation that
-links the two writes it, or, for one that does not create its case, every
-operation that creates the child type writes it; a create that links nothing
-writes no name. Where the app names one, it is that name; where it names
+name can serve as a common name among several only when no link clears
+it or redirects it to a different case type. Each operation linking the
+two types must write it. An update can rely on a link every create of the
+child type writes. Where the app names one, it is that name; where it names
 several and its child links use one, it is that one, the name a parent
 selection lists a child under (an advanced chain's `index/<reference_id>`,
 a basic one's only child index), so a form reads the case a worker chose;

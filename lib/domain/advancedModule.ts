@@ -144,9 +144,9 @@ interface PairFacts {
 interface LinkFacts {
 	readonly pairs: ReadonlyMap<string, PairFacts>;
 	readonly creates: ReadonlyMap<string, number>;
-	/** An empty submitted ID clears this identifier on the child,
-	 * regardless of the parent type or relationship on the index. */
-	removed(childType: string): ReadonlySet<string>;
+	/** Each identifier's target type, or null if a write can clear the
+	 * identifier or point it at a different type. */
+	stableTargets(childType: string): ReadonlyMap<string, string | null>;
 }
 
 const linkFacts = new WeakMap<BlueprintDoc, LinkFacts>();
@@ -168,7 +168,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 		string,
 		{ formUuid: Uuid; operation: CaseOperation }[]
 	>();
-	const removed = new Map<string, Set<string>>();
+	const stableTargets = new Map<string, Map<string, string | null>>();
 	const pairOf = (key: string) => {
 		let pair = pairs.get(key);
 		if (pair === undefined) {
@@ -251,18 +251,24 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 			]),
 		),
 		creates,
-		// Resolve blanks once per child type, after the chain names are
-		// known. Android's menu selections can read advancedChainIndex.
-		removed(childType) {
-			const known = removed.get(childType);
+		// Core's Case.setIndex replaces by name alone. Even a required
+		// match can replace a link to another type. Check for blanks after
+		// the chain names are known, as Android selections read them.
+		stableTargets(childType) {
+			const known = stableTargets.get(childType);
 			if (known) return known;
-			const names = new Set<string>();
+			const targets = new Map<string, string | null>();
 			for (const { formUuid, operation } of writes.get(childType) ?? [])
-				for (const link of operation.links ?? [])
-					if (caseLinkCanClear(doc, formUuid, operation, link))
-						names.add(link.identifier);
-			removed.set(childType, names);
-			return names;
+				for (const link of operation.links ?? []) {
+					const previous = targets.get(link.identifier);
+					if (previous === null) continue;
+					const unstable =
+						(previous !== undefined && previous !== link.targetType) ||
+						caseLinkCanClear(doc, formUuid, operation, link);
+					targets.set(link.identifier, unstable ? null : link.targetType);
+				}
+			stableTargets.set(childType, targets);
+			return targets;
 		},
 	};
 	if (isDeeplySettled(doc)) linkFacts.set(doc, facts);
@@ -277,11 +283,11 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
  * HQ's own convention names `host`, `casexml/apps/case/const.py::
  * DEFAULT_CASE_INDEX_IDENTIFIERS`) count alike.
  *
- * A name is on every case the app links between the two types where no
- * operation removes it and every operation that links them writes it, or,
- * for an operation that does not create its case, every operation that
- * creates a `childType` case writes it (so every case it can link already
- * holds it); a create that links nothing to `parentType` writes no name.
+ * When choosing among several names, a common name must never be cleared
+ * or redirected to a different type. Every operation linking these types
+ * must write it, except that an update can rely on a name every create of
+ * `childType` writes. A create that links nothing to `parentType` writes
+ * no such name.
  *
  * - `one`: where the app names one, that name; where no link joins them,
  *   `parent`, HQ's own name for a subcase's index
@@ -339,9 +345,9 @@ export function ancestorWalk(
 		linkings.filter(
 			(linking) => linking.creates && linking.identifiers.includes(name),
 		).length === createCount;
-	const removed = facts.removed(childType);
+	const targets = facts.stableTargets(childType);
 	const onEveryCase = (name: string) =>
-		!removed.has(name) &&
+		targets.get(name) === parentType &&
 		linkings.every(
 			(linking) =>
 				linking.identifiers.includes(name) ||

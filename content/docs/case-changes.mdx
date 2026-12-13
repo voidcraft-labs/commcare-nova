@@ -755,6 +755,13 @@ whose name starts with a letter and holds no dots, so a column offers only
 those. Nova and an MCP agent add or remove one such link
 with `set_case_type_parent` and its `link` setting.
 
+When forms use several link names for the same parent type, a formula that
+reads that parent needs one name it can follow on every linked case. For
+example, if a visit uses both `home` and `guardian` to link to a household,
+another form can replace `home` with a link to a clinic. The formula can
+still use `guardian` if every linked visit keeps it. If no name works for
+every visit, Nova shows which formula needs attention.
+
 ## When a form's link opens the case it creates
 
 When a form's link opens the case the form creates, CommCare HQ needs that menu

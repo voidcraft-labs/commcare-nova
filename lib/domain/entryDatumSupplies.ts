@@ -6,10 +6,12 @@ import {
 import {
 	basicWorkerAction,
 	caseSlotFacts,
+	isWorkerRecordUpdate,
 	registrationMintsOwnCaseId,
 	rootBasicSubcaseCreates,
 } from "./basicCaseSlots";
 import type { BlueprintDoc } from "./blueprint";
+import { generatedCreate } from "./caseTargetOrder";
 import type { FormStructure } from "./expression/formStructure";
 import { type DatumRef, datumRefKey } from "./expression/types";
 import {
@@ -357,9 +359,15 @@ function suppliedAtEntry(
 		)
 			add({ kind: "new-case" });
 		if (saved !== undefined) {
+			// Every answer checks its entry. On an unfinished edit the slot
+			// plan walks the whole form each time, so only ask for it when
+			// an operation can supply the corresponding ID.
+			const operations = saved.caseOperations ?? [];
 			// HQ adds this datum when its Basic action has an update map.
 			// Save to Case writes address the worker in the restore directly.
-			const workerAction = basicWorkerAction(caseSlotFacts(doc, entry.form));
+			const workerAction = operations.some(isWorkerRecordUpdate)
+				? basicWorkerAction(caseSlotFacts(doc, entry.form))
+				: undefined;
 			if (
 				workerAction !== undefined &&
 				((workerAction.writes?.length ?? 0) > 0 ||
@@ -370,7 +378,10 @@ function suppliedAtEntry(
 			if (
 				mod.caseType !== undefined &&
 				(form.type === "registration" ||
-					caseSelectionCardinality(mod) === "single")
+					caseSelectionCardinality(mod) === "single") &&
+				operations.some(
+					(op) => op.action === "create" && !op.forEach && generatedCreate(op),
+				)
 			)
 				addNewChildCaseSupplies(rootBasicSubcaseCreates(doc, entry.form), add);
 		}

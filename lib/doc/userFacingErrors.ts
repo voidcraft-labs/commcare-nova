@@ -2151,7 +2151,7 @@ const USER_MESSAGE_BY_CODE: Record<
 		const childName = e.details?.childIdentifier;
 		if (typeof childName === "string" && childName !== "")
 			return `${formulaSubject(e)} reads ${q(det(e, "hashtag", "a case value"))}, but this app links a ${child} case to its ${parent} case as ${childName}, the one name a ${child} case is listed under its ${parent} case by, and not every ${child} case it links carries ${childName}${listed === "" ? "" : ` (it links them under ${listed})`}. A form reads through one name, so this read would be blank for the ${child} cases without ${childName}, or read a ${parent} case other than the one they are listed under. You can link every ${child} case to its ${parent} case as ${childName}, or remove this read.`;
-		return `${formulaSubject(e)} reads ${q(det(e, "hashtag", "a case value"))}, but this app links a ${child} case to its ${parent} case under ${named}, and no one name is on every ${child} case it links. A form reads through one name, so this read would be blank for the cases linked under another. You can link every ${child} case to its ${parent} case under one name, or remove this read.`;
+		return `${formulaSubject(e)} reads ${q(det(e, "hashtag", "a case value"))}, but this app links a ${child} case to its ${parent} case under ${named}, and no one name is on every ${child} case it links. A form reads through one name, so this read could be blank or return a value from a different case. You can link every ${child} case to its ${parent} case under one name, or remove this read.`;
 	},
 	CASE_PROPERTY_NAME_FORM_BUILDER_CANNOT_KEEP: (e) => {
 		const property = det(e, "property", "that property");

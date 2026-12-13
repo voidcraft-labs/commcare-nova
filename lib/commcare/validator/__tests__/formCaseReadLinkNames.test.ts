@@ -11,9 +11,9 @@
  * `casexml/apps/case/const.py::DEFAULT_CASE_INDEX_IDENTIFIERS`). Where no one
  * name is on every member (one create links `home`, another `guardian`; a
  * create that links no household beside an update that links another name;
- * an update that removes the one name every create writes), or where the one
- * name the child links use, the one a parent selection lists a member under,
- * is not on every member, every read of the household is
+ * an update that clears or replaces the link every create writes), or where
+ * the one name the child links use, the one a parent selection lists a member
+ * under, is not on every member, every read of the household is
  * `FORM_CASE_READ_ACROSS_SEVERAL_LINKS` at its slot, in the checker's words
  * and the builder's. Where the child links use one name that is on every
  * member, the read walks it, so an advanced form reads the household its
@@ -505,6 +505,44 @@ describe("a saved case ID beside another connection", () => {
 		expect(codes(doc)).toEqual([]);
 		expect(memberForm(doc).relevant).toBe(printed("home"));
 	});
+
+	it.each(["home", "home and guardian"])(
+		"counts a guarded clinic lookup replacing home on a member created with %s",
+		(initial) => {
+			const home = { identifier: "home" };
+			const guardian = { identifier: "guardian" };
+			const doc = members(
+				[
+					initial === "home" ? [home] : [home, guardian],
+					[guardian, { ...home, targetType: "clinic", removes: "lookup" }],
+				],
+				{ update: 1 },
+			);
+			const links = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2].links;
+			if (!links) throw new Error("Missing the member's clinic update.");
+			// Office requires a match for the very ID home looks up. A saved
+			// update always replaces home with a clinic, leaving only guardian
+			// pointing at a household.
+			const clinicId = () => term(literal("clinic-1"));
+			links[1].target = { kind: "expression", expr: clinicId() };
+			links.push({
+				identifier: "office",
+				targetType: "clinic",
+				target: { kind: "expression", expr: clinicId() },
+				relationship: "child",
+			});
+			expect(ancestorWalk(doc, "member", "clinic")).toMatchObject({
+				kind: "one",
+				identifier: "office",
+			});
+			if (initial === "home") {
+				expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+			} else {
+				expect(codes(doc)).toEqual([]);
+				expect(memberForm(doc).relevant).toBe(printed("guardian"));
+			}
+		},
+	);
 
 	it.each([
 		["a conditional ID", ifExpr(condition, fixed, optional)],
@@ -1861,10 +1899,10 @@ describe("a read no one name walks for every member", () => {
 			identifiers: "home guardian",
 		});
 		expect(finding?.message).toBe(
-			`"note"'s display condition reads the household case's "remark", but this app links a member case to its household case under several names (home and guardian), and no one name is on every member case it links. A form reads through one name, so this read would be blank for the cases linked under another. You can link every member case to its household case under one name, or remove this read.`,
+			`"note"'s display condition reads the household case's "remark", but this app links a member case to its household case under several names (home and guardian), and no one name is on every member case it links. A form reads through one name, so this read could be blank or return a value from a different case. You can link every member case to its household case under one name, or remove this read.`,
 		);
 		expect(finding === undefined ? "" : userFacingError(finding)).toBe(
-			`A formula on "note" in "Under test" reads "#household/remark", but this app links a member case to its household case under several names (home and guardian), and no one name is on every member case it links. A form reads through one name, so this read would be blank for the cases linked under another. You can link every member case to its household case under one name, or remove this read.`,
+			`A formula on "note" in "Under test" reads "#household/remark", but this app links a member case to its household case under several names (home and guardian), and no one name is on every member case it links. A form reads through one name, so this read could be blank or return a value from a different case. You can link every member case to its household case under one name, or remove this read.`,
 		);
 	});
 

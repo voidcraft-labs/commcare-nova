@@ -90,9 +90,8 @@ import type { Uuid } from "../uuid";
 import { caseWriteNumberText } from "./caseWriteNumberText";
 import {
 	type ExpressionFacts,
-	type LookupTypeIndex,
+	inferenceFieldContext,
 	recordQueryContext,
-	slotContext,
 	untypedExpressionFacts,
 } from "./context";
 import { isIsoDateText } from "./datePattern";
@@ -267,7 +266,6 @@ export interface HiddenWriterVerdict {
 	readonly findings: readonly HiddenWriterFinding[];
 }
 
-const EMPTY_LOOKUP: LookupTypeIndex = new Map();
 const INFERENCE_CACHE = new WeakMap<PersistableDoc, ExpressionInference>();
 const IN_PROGRESS = new WeakSet<PersistableDoc>();
 
@@ -766,6 +764,7 @@ const propertyKey = (caseType: string, property: string): string =>
 	`${caseType}\u0000${property}`;
 
 class Inference {
+	private readonly fieldContext: ReturnType<typeof inferenceFieldContext>;
 	private readonly relationTypes: readonly CaseType[];
 	private readonly declaredTypes: readonly CaseType[];
 	private readonly untyped: ReturnType<typeof untypedExpressionFacts>;
@@ -813,6 +812,7 @@ class Inference {
 	>();
 
 	constructor(private readonly doc: BlueprintDoc) {
+		this.fieldContext = inferenceFieldContext(doc);
 		this.relationTypes = caseTypesWithRelations(doc);
 		this.untyped = untypedExpressionFacts(doc);
 		const declared = this.relationTypes;
@@ -1343,11 +1343,9 @@ class Inference {
 		};
 		if (site.source === undefined || site.expression === undefined)
 			return unknown;
-		const ctx = slotContext(
-			this.doc,
+		const ctx = this.fieldContext(
 			{ entity: "field", uuid: site.field.uuid, slot: site.source },
-			EMPTY_LOOKUP,
-			{ facts },
+			facts,
 		);
 		if (ctx === undefined) return unknown;
 		const expression = site.expression;

@@ -392,7 +392,7 @@ export function formLogicFinding(
 			message =
 				hop.why.kind === "child-name"
 					? `${owner.slotSubject} reads the ${term.caseType} case's "${term.property}", but this app links a ${hop.childType} case to its ${hop.parentType} case as ${hop.why.identifier}, the one name a ${hop.childType} case is listed under its ${hop.parentType} case by, and not every ${hop.childType} case it links carries ${hop.why.identifier} (it links them under ${names}). A form reads through one name, so this read would be blank for the ${hop.childType} cases without ${hop.why.identifier}, or read a ${hop.parentType} case other than the one they are listed under. You can link every ${hop.childType} case to its ${hop.parentType} case as ${hop.why.identifier}, or remove this read.`
-					: `${owner.slotSubject} reads the ${term.caseType} case's "${term.property}", but this app links a ${hop.childType} case to its ${hop.parentType} case under several names (${names}), and no one name is on every ${hop.childType} case it links. A form reads through one name, so this read would be blank for the cases linked under another. You can link every ${hop.childType} case to its ${hop.parentType} case under one name, or remove this read.`;
+					: `${owner.slotSubject} reads the ${term.caseType} case's "${term.property}", but this app links a ${hop.childType} case to its ${hop.parentType} case under several names (${names}), and no one name is on every ${hop.childType} case it links. A form reads through one name, so this read could be blank or return a value from a different case. You can link every ${hop.childType} case to its ${hop.parentType} case under one name, or remove this read.`;
 			break;
 		}
 		case "unknown-search-input":
