@@ -355,6 +355,11 @@ including for each selected case. A later link or change that names that
 create uses its stored ID to locate the case. A direct reference to the
 attribute in a calculation keeps its answer type. A lookup by ID returns
 the text on the restored case, even when a number supplied the search key.
+For a lookup with the ID and case type in one predicate, Core compares
+each restored ID using the value's type. Numeric `317` can find `0317`,
+whereas Text `317` needs that spelling. If both IDs match, the scalar
+read fails before any change is saved. Keep this comparison on the
+signed restore. The resolved ID still needs its ordinary access checks.
 
 Each calculated update wraps its own result before another bind reads it.
 This applies to arithmetic over earlier updates, direct copies and the

@@ -48,6 +48,11 @@ literal `0.0001` in Core.
 An exact case ID set when a form opens follows Core's `SetValueAction`.
 Its text comes from the wrapped answer. An ID calculated in a repeat
 keeps its answer type when another expression in the row reads it.
+When a target or link selects a case by ID and type, Preview and App
+Tests both need the worker's opening records. Core compares each ID
+using the search value's type, then returns the matched ID as text.
+A direct ID keeps the calculated spelling, even when a condition
+selects a numeric Hidden Value for a link.
 A number used solely in the condition of a calculation that always returns
 text does not make its result numeric. Where **Save only if changed** also
 reads the untyped answer's class, that class must match the replay too.

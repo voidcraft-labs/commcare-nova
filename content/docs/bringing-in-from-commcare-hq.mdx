@@ -306,6 +306,11 @@ leaves its existing value in place. When a form updates several selected
 cases, CommCare can still record the update time on those cases even if
 every property stays the same.
 
+If a form looks up a case by its ID and case type, the kind of answer
+matters. The number `317` can find a case with ID `0317`. A Text answer
+keeps the leading zero significant. If the lookup finds two cases, Preview
+stops the submission without saving either change.
+
 A Save to Case update can set the owner of an existing case under its own
 condition. When a worker chooses several cases, the owner changes for the
 cases that meet the condition. Nova keeps the owner calculation and the order

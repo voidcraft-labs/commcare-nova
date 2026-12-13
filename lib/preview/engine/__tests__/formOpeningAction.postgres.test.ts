@@ -4313,13 +4313,39 @@ it.each([
 it.each([
 	["1", "ID-1", "yes"],
 	["3000000000", "ID-3.0E9", "no"],
+	["0.0001", "ID-1.0E-4", "no"],
 ] as const)(
 	"replays a Hidden Value copying a generated update of %s before formatting and comparing it",
 	async (entered, label, matched) => {
 		const amount = testUuid("generated-amount");
 		const copy = testUuid("copied-update");
 		const producer = testUuid("make-case");
+		const decimal = entered === "0.0001";
+		const submitted = decimal ? "1.0E-4" : entered;
 		await checkSignedCaseArithmetic({
+			...(decimal && {
+				otherCase: {
+					existingId: submitted,
+					alternateIds: [entered],
+					expectedName: "Other",
+				},
+				links: [
+					{
+						identifier: "parent",
+						relationship: "child",
+						targetType: "patient",
+						keepTargetId: true,
+						target: {
+							kind: "expression",
+							expr: ifExpr(
+								eq(formField(amount), literal(entered)),
+								term(formField(copy)),
+								term(literal("other")),
+							),
+						},
+					},
+				],
+			}),
 			producer: {
 				uuid: producer,
 				id: "make_case",
@@ -4376,13 +4402,21 @@ it.each([
 			tamper: (answer) => {
 				if (answer.fieldUuid !== copy) return answer;
 				expect(answer).toMatchObject({
-					value: entered,
+					value: submitted,
 					calculatedClass: "number",
 				});
 				return { ...answer, calculatedClass: "string" };
 			},
-			expected: { total: entered, label, matched },
+			expected: { total: submitted, label, matched },
 		});
+		if (decimal) {
+			const links = await h
+				.pool()
+				.query(
+					`SELECT ancestor_id FROM case_indices WHERE case_id='selected' AND identifier='parent'`,
+				);
+			expect(links.rows).toEqual([{ ancestor_id: submitted }]);
+		}
 	},
 );
 
@@ -4506,15 +4540,18 @@ it.each(["name", "ID"] as const)(
 );
 
 it.each([
-	["typed", "3000000000"],
-	["direct", "3.0E9"],
+	["typed", "3000000000", "3000000000", "3000000000"],
+	["direct", "3000000000", "3000000000", "3.0E9"],
+	["typed", "317", "0317", "0317"],
+	["typed link only", "317", "0317", "0317"],
+	["direct", "317", "317", "317"],
+	["ambiguous target", "317", "317", undefined],
+	["ambiguous link", "317", "317", undefined],
 ] as const)(
-	"reads a raw case calculation through a %s parent link",
-	async (mode, formatted) => {
+	"resolves a generated case ID for a target and parent link (%s, %s against %s)",
+	async (mode, digits, existingId, formatted) => {
 		const selection = testUuid("link-selection");
 		const total = testUuid("link-total");
-		const link = testUuid("link-parent");
-		const digits = "3000000000";
 		const generatedTotal = term({
 			kind: "form-node",
 			node: {
@@ -4528,16 +4565,33 @@ it.each([
 			kind: "form-node",
 			node: {
 				kind: "form-case-effect",
-				operation: link,
+				operation: arithmeticSave,
 				facet: { role: "link", name: "parent" },
 			},
 			spelling: "absolute",
 		});
-		// Both links submit the same ID. A typed lookup reads the restored
-		// case's text attribute. Only the direct calculation keeps the number.
+		const renameParent: CaseOperation = {
+			uuid: testUuid("rename-parent"),
+			id: "rename_parent",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "expression", expr: generatedTotal },
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "rename_parent"],
+				...((mode === "direct" || mode === "ambiguous link") && {
+					keepTargetId: true as const,
+				}),
+			},
+			rename: term(literal("Visited")),
+		};
+		// A typed lookup returns the matched ID as text. A direct calculation
+		// keeps the number and submits its exact digits. With both 317 and 0317
+		// restored, prepare a valid submission for 3170 before trying 317.
+		const controlId = formatted === undefined ? "3170" : undefined;
 		await checkSignedCaseArithmetic({
 			fields: [{ uuid: selection, kind: "text", id: "selection" }],
-			entered: { selection: digits },
+			entered: { selection: controlId ?? digits },
 			producer: {
 				uuid: total,
 				id: "save_total",
@@ -4560,48 +4614,57 @@ it.each([
 				],
 			},
 			otherCase: {
-				existingId: digits,
-				expectedName: "Other",
-				operation: {
-					uuid: link,
-					id: "link_parent",
-					action: "update",
-					caseType: "patient",
-					target: { kind: "session" },
-					placement: {
-						kind: "save-to-case",
-						path: ["nova_operations", "link_parent"],
-					},
-					links: [
-						{
-							identifier: "parent",
-							relationship: "child",
-							targetType: "patient",
-							target: { kind: "expression", expr: generatedTotal },
-							...(mode === "direct" && { keepTargetId: true as const }),
-						},
-					],
-				},
+				existingId,
+				alternateIds: [
+					...(existingId === "317" ? ["0317"] : []),
+					...(controlId ? [controlId] : []),
+				],
+				expectedName: mode === "typed link only" ? "Other" : "Visited",
+				operation: mode === "typed link only" ? undefined : renameParent,
 			},
-			writes: [
+			links: [
 				{
-					property: "parent_label",
-					value: { kind: "call", fn: "string", args: [parent] },
+					identifier: "parent",
+					relationship: "child",
+					targetType: "patient",
+					target: { kind: "expression", expr: generatedTotal },
+					...((mode === "direct" || mode === "ambiguous target") && {
+						keepTargetId: true as const,
+					}),
 				},
 			],
-			expected: { total: digits, parent_label: formatted },
+			writes:
+				formatted === undefined
+					? [{ property: "note", value: term(literal("Visited")) }]
+					: [
+							{
+								property: "parent_label",
+								value: { kind: "call", fn: "string", args: [parent] },
+							},
+						],
+			expected:
+				formatted === undefined
+					? {
+							rejectedSlot: mode === "ambiguous target" ? "target" : "link: 0",
+							fieldId: "selection",
+							fieldUuid: selection,
+							ambiguousValue: digits,
+						}
+					: { total: digits, parent_label: formatted },
 		});
 		const saved = await h.pool().query(
 			`SELECT ancestor_id, target_case_type, relationship FROM case_indices
 			 WHERE case_id='selected' AND identifier='parent'`,
 		);
-		expect(saved.rows).toEqual([
-			{
-				ancestor_id: digits,
-				target_case_type: "patient",
-				relationship: "child",
-			},
-		]);
+		if (formatted === undefined) expect(saved.rows).toEqual([]);
+		else
+			expect(saved.rows).toEqual([
+				{
+					ancestor_id: existingId,
+					target_case_type: "patient",
+					relationship: "child",
+				},
+			]);
 	},
 );
 
@@ -5071,8 +5134,9 @@ async function checkSignedCaseArithmetic({
 	fields: FieldSpec[];
 	producer?: CaseOperation;
 	otherCase?: {
-		operation: CaseOperation;
+		operation?: CaseOperation;
 		existingId?: string;
+		alternateIds?: string[];
 		expectedId?: string;
 		expectedName: string;
 	};
@@ -5083,7 +5147,14 @@ async function checkSignedCaseArithmetic({
 	before?: Record<string, string>;
 	entered: Record<string, string>;
 	tamper?: (answer: SubmissionAnswerEntry) => SubmissionAnswerEntry;
-	expected: Record<string, string>;
+	expected:
+		| Record<string, string>
+		| {
+				rejectedSlot: "target" | "link: 0";
+				fieldId: string;
+				fieldUuid: string;
+				ambiguousValue: string;
+		  };
 }) {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case arithmetic opening");
 	const app = "signed-case-arithmetic";
@@ -5127,7 +5198,7 @@ async function checkSignedCaseArithmetic({
 		(draft) => {
 			draft.forms[form].caseOperations = [
 				...(producer ? [producer] : []),
-				...(otherCase ? [otherCase.operation] : []),
+				...(otherCase?.operation ? [otherCase.operation] : []),
 				{
 					uuid: arithmeticSave,
 					id: "save_results",
@@ -5142,6 +5213,13 @@ async function checkSignedCaseArithmetic({
 		},
 	);
 	expect(runValidation(source, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	if (
+		links?.some(
+			({ target, keepTargetId }) =>
+				target?.kind === "expression" && !keepTargetId,
+		)
+	)
+		expect(formNeedsOpeningEvidence(source, form)).toBe(true);
 	await h.seedAppWithBlueprint(source, {
 		id: app,
 		owner: member.id,
@@ -5161,11 +5239,19 @@ async function checkSignedCaseArithmetic({
 		[app, project, member.id, before, neighbor],
 	);
 	const existing = otherCase?.existingId;
-	if (existing !== undefined)
+	const existingIds = [...(otherCase?.alternateIds ?? []), existing]
+		.filter((id) => id !== undefined)
+		.sort();
+	const restoredOthers = existingIds.map((case_id) => ({
+		case_id,
+		case_name: "Other",
+		properties: {},
+	}));
+	if (existingIds.length)
 		await pool.query(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-			 VALUES ($1,$2,$3,'patient','Other','open',$4,'{}')`,
-			[app, project, existing, member.id],
+			 SELECT $1,$2,id,'patient','Other','open',$4,'{}' FROM unnest($3::text[]) AS id`,
+			[app, project, existingIds, member.id],
 		);
 	const savedCases = async () =>
 		(
@@ -5251,6 +5337,13 @@ async function checkSignedCaseArithmetic({
 				packed.historyData,
 			);
 		};
+		const expectUnchanged = async () => {
+			expect(await savedCases()).toEqual([
+				...restoredOthers,
+				{ case_id: "selected", case_name: "Selected", properties: before },
+				{ case_id: "unrelated", case_name: "Unrelated", properties: neighbor },
+			]);
+		};
 		if (tamper) {
 			expect(answers.workerHistory).toBeDefined();
 			const changed = {
@@ -5266,15 +5359,43 @@ async function checkSignedCaseArithmetic({
 				message:
 					"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
 			});
-			expect(await savedCases()).toEqual([
-				...(existing === undefined
-					? []
-					: [{ case_id: existing, case_name: "Other", properties: {} }]),
-				{ case_id: "selected", case_name: "Selected", properties: before },
-				{ case_id: "unrelated", case_name: "Unrelated", properties: neighbor },
-			]);
+			await expectUnchanged();
 		} else {
 			expect(answers.workerHistory).toBeUndefined();
+		}
+		if ("rejectedSlot" in expected) {
+			const { fieldId, fieldUuid, ambiguousValue } = expected;
+			expect(answers.root).toContainEqual(
+				expect.objectContaining({ fieldUuid, value: entered[fieldId] }),
+			);
+			// The engine stops on the ambiguous lookup. Check the server guard
+			// independently by changing just that answer in the valid request.
+			expect(
+				await engine.setValueAtAsync(`/data/${fieldId}`, ambiguousValue),
+			).toBe(false);
+			const result = await submit({
+				...answers,
+				root: answers.root.map((answer) =>
+					answer.fieldUuid === fieldUuid
+						? { ...answer, value: ambiguousValue }
+						: answer,
+				),
+			});
+			expect(result, JSON.stringify(result)).toMatchObject({
+				kind: "submission-rejected",
+				rejection: {
+					kind: "expression",
+					reason: "several-values",
+					slot: expected.rejectedSlot,
+				},
+			});
+			await expectUnchanged();
+			const receipts = await pool.query(
+				"SELECT 1 FROM form_submission_intents WHERE app_id=$1 AND entry_key=$2",
+				[app, entry],
+			);
+			expect(receipts.rows).toEqual([]);
+			return;
 		}
 		const result = await submit(answers);
 		if (result.kind !== "followup") throw new Error(JSON.stringify(result));
@@ -5283,13 +5404,15 @@ async function checkSignedCaseArithmetic({
 				?.properties,
 		).toEqual(expected);
 		expect(await savedCases()).toEqual([
+			...restoredOthers.filter((row) => row.case_id !== existing),
 			...(otherCase
 				? [
 						{
 							case_id:
 								existing ??
 								otherCase.expectedId ??
-								opened.projection.caseCreateIds?.[otherCase.operation.uuid],
+								(otherCase.operation &&
+									opened.projection.caseCreateIds?.[otherCase.operation.uuid]),
 							case_name: otherCase.expectedName,
 							properties: {},
 						},

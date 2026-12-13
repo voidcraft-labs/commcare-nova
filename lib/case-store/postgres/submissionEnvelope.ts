@@ -1212,6 +1212,8 @@ interface EvalRequest {
 	readonly numberCalculation?: ReturnType<typeof propertyNumberCalculation>;
 	/** Keep both readings when another bind can still read the result. */
 	readonly generatedReading?: "binding" | "xpathString" | "shared";
+	/** A form looks up the ID and type in a single case predicate. */
+	readonly lookupType?: string;
 	readonly keepsCaseLeaf?: boolean;
 	readonly dateTimeBinding?: true;
 }
@@ -1267,6 +1269,80 @@ async function readOpeningValues(
 			SELECT null::uuid AS id, null::text AS case_id, null::timestamptz AS dismissed_at WHERE false
 		) ${lookupCtes} ${query}`;
 	return (await statement.execute(trx)).rows[0];
+}
+
+function targetLookupType(step: ProgramStep): string | undefined {
+	const { operation } = step;
+	const placement = step.physicalPlacement ?? operation.placement;
+	if (
+		step.own ||
+		operation.target.kind !== "expression" ||
+		(placement?.kind === "save-to-case" &&
+			(placement.keepTargetId || placement.directSelectionId)) ||
+		(placement?.kind === "advanced" &&
+			isSelectedEntryCaseTarget(operation.target))
+	)
+		return;
+	return step.expressionSnapshotTypes.target ?? operation.caseType;
+}
+
+function linkLookupType(step: ProgramStep, index: number): string | undefined {
+	const link = step.operation.links?.[index];
+	if (
+		link?.target?.kind !== "expression" ||
+		link.keepTargetId ||
+		step.nativeEntryLinkIds?.has(index) ||
+		advancedIndexHoldsSelectedId(
+			step.physicalPlacement ?? step.operation.placement,
+			link.target,
+		)
+	)
+		return;
+	return step.expressionSnapshotTypes.links.get(index) ?? link.targetType;
+}
+
+/** Core evaluates [@case_id = value and @case_type = type] over the
+ * restore. A number can match a differently spelled ID, or even two.
+ * The result of the lookup is the stored text. The usual target checks
+ * still authorize that exact ID against current rows before any write. */
+function calculatedLookupId(
+	program: CaseOperationProgram,
+	request: EvalRequest,
+	raw: unknown,
+): string {
+	const key = isGeneratedScalar(raw)
+		? (raw.booleanValue ?? Number(raw.submitted))
+		: raw;
+	if (
+		!program.openingReads ||
+		(typeof key !== "number" && typeof key !== "boolean")
+	)
+		return evaluatedText(raw);
+	const { rows } = program.openingReads.cases;
+	return evaluateInDeviceZone(
+		resolveViewerTimeZone(program.viewerTimeZone),
+		() => {
+			let matched: string | undefined;
+			for (const row of rows) {
+				if (
+					row.case_type !== request.lookupType ||
+					!compareEqual(row.case_id, key, program.dayNumberEpoch ?? "utc")
+				)
+					continue;
+				if (matched !== undefined)
+					throw new SubmissionRejectedError({
+						kind: "expression",
+						reason: "several-values",
+						operationUuid: request.operationUuid,
+						operationId: request.operationId,
+						slot: request.slot,
+						fieldUuids: submissionExpressionFields(request.expression),
+					});
+				matched = row.case_id;
+			}
+			return matched ?? "";
+		},
+	);
 }
 
 /**
@@ -1430,7 +1506,8 @@ async function evaluateBatch(
 											// Read the source before the generated bind wraps
 											// it. A shared row also tests this value for presence.
 											deviceCaseCalculation:
-												request.generatedReading !== undefined
+												request.generatedReading !== undefined ||
+												request.lookupType !== undefined
 													? true
 													: undefined,
 										},
@@ -1560,7 +1637,8 @@ async function evaluateBatch(
 		const record = row as Record<string, unknown>;
 		for (let offset = 0; offset < chunk.length; offset++) {
 			const request = chunk[offset];
-			const reading = request.generatedReading;
+			const reading =
+				request.lookupType === undefined ? request.generatedReading : "binding";
 			let result = record[`e${offset}`];
 			// A direct Hidden Value saved to text supplies its submitted
 			// spelling. Only its verified class can make it a number again.
@@ -1590,7 +1668,10 @@ async function evaluateBatch(
 				else if (reading === "shared") result = result.submitted;
 				else if (reading !== "binding") result = result[reading ?? "submitted"];
 			}
-			results[start + offset] = result;
+			results[start + offset] =
+				request.lookupType === undefined
+					? result
+					: calculatedLookupId(program, request, result);
 		}
 	}
 	return results;
@@ -3021,8 +3102,6 @@ interface GeneratedCaseLeaf {
 	readonly trimmed: boolean;
 	readonly sharedProperty?: string;
 	readonly sharedCondition?: EvalRequest;
-	/** A typed case selector holds an empty value when no restored row matches. */
-	readonly linkTargetType?: string;
 	readonly changed?: {
 		readonly property: string;
 		readonly via?: CaseWriteVia;
@@ -3495,9 +3574,9 @@ function generatedFormNodeBindings(
 				const raw = valuesRead[valueIndex++];
 				const text = calculatedCaseLeafText(raw);
 				const indexed =
-					task.linkTargetType === undefined
+					task.value.lookupType === undefined
 						? text
-						: restored.get(text)?.case_type === task.linkTargetType
+						: restored.get(text)?.case_type === task.value.lookupType
 							? text
 							: "";
 				const value = task.trimmed
@@ -3547,7 +3626,7 @@ function generatedFormNodeBindings(
 				// A typed link takes the ID from the matched case. Its text
 				// can have the same digits as the number used to look it up.
 				// Only a direct calculation keeps the original answer class.
-				const direct = !task.trimmed && task.linkTargetType === undefined;
+				const direct = !task.trimmed && task.value.lookupType === undefined;
 				const submitted = direct
 					? (calculatedScalarBinding(
 							raw,
@@ -3635,7 +3714,7 @@ function generatedCaseLeaf(
 		write !== undefined && usesTrimmedUpdate(producer.envelope, write);
 	let requiresAnswer = write?.requiresPresentAnswer === true;
 	let changedProperty = write?.onlyIfChanged ? write.property : undefined;
-	let linkTargetType: string | undefined;
+	let lookupType: string | undefined;
 	if (facet.role === "case-name") {
 		expression = operation.name;
 		trimmed = guardedFacet(producer.envelope, "name");
@@ -3703,16 +3782,7 @@ function generatedCaseLeaf(
 				entryId ?? (link.target === null ? "" : targetAtOpening(link.target));
 			expression =
 				typeof selected === "object" ? selected : textValue(selected ?? "");
-			if (
-				entryId === undefined &&
-				link.target?.kind === "expression" &&
-				!link.keepTargetId &&
-				!advancedIndexHoldsSelectedId(physicalPlacement, link.target)
-			) {
-				linkTargetType =
-					producer.envelope.expressionSnapshotTypes.links.get(linkIndex) ??
-					link.targetType;
-			}
+			lookupType = linkLookupType(producer.envelope, linkIndex);
 		}
 	} else if (
 		update &&
@@ -3757,7 +3827,6 @@ function generatedCaseLeaf(
 	const source = caseWriteValueField(expression);
 	const shared = update && producer.envelope.blankSavesNothing;
 	return {
-		linkTargetType,
 		...(shared && { sharedProperty: facet.name }),
 		...(shared &&
 			condition && { sharedCondition: { ...request, predicate: condition } }),
@@ -3768,7 +3837,11 @@ function generatedCaseLeaf(
 				via: write?.via,
 				target:
 					typeof target === "object"
-						? { ...request, expression: target }
+						? {
+								...request,
+								expression: target,
+								lookupType: targetLookupType(producer.envelope),
+							}
 						: (target ?? ""),
 				...(source?.link === false && { sourceAnswer: source.field }),
 			},
@@ -3784,6 +3857,7 @@ function generatedCaseLeaf(
 			...request,
 			expression,
 			generatedReading: trimmed ? "xpathString" : "binding",
+			lookupType,
 			numberCalculation:
 				write && expression === write.value
 					? propertyNumberCalculation(args.operations, producer.envelope, write)
@@ -4419,6 +4493,7 @@ async function resolveOperationProgram(
 			savedAsText?: true;
 			numberCalculation?: EvalRequest["numberCalculation"];
 			generatedReading?: EvalRequest["generatedReading"];
+			lookupType?: string;
 			keepsCaseLeaf?: boolean;
 			dateTimeBinding?: true;
 		},
@@ -4505,6 +4580,7 @@ async function resolveOperationProgram(
 				operation.placement.keepTargetId;
 			request(index, "target", {
 				expression: operation.target.expr,
+				lookupType: targetLookupType(instance.envelope),
 				...(calculated && { savedAsText: true as const, keepsCaseLeaf: true }),
 			});
 		}
@@ -4547,7 +4623,14 @@ async function resolveOperationProgram(
 				link.target?.kind === "expression" &&
 				!instance.envelope.nativeEntryLinkIds?.has(linkIndex)
 			) {
-				request(index, { link: linkIndex }, { expression: link.target.expr });
+				request(
+					index,
+					{ link: linkIndex },
+					{
+						expression: link.target.expr,
+						lookupType: linkLookupType(instance.envelope, linkIndex),
+					},
+				);
 			}
 		}
 		const closeCondition = instance.envelope.closeLeaf?.condition;
@@ -4593,7 +4676,17 @@ async function resolveOperationProgram(
 			};
 			valuesByInstance.set(slot.instance, bag);
 		}
-		const value = valueResults[slotIndex];
+		// A selected branch can supply a number even when the form
+		// declares a text result. A raw case scalar receives the same
+		// spelling as a later read of that leaf. A trim guard already
+		// applied string(), and properties have their own storage rules.
+		const raw = valueResults[slotIndex];
+		const value =
+			typeof raw === "number" &&
+			slot.kind !== "modifiedAt" &&
+			!(typeof slot.kind === "object" && "write" in slot.kind)
+				? calculatedCaseLeafText(raw)
+				: raw;
 		if (slot.kind === "name") bag.name = value;
 		else if (slot.kind === "rename") bag.rename = value;
 		else if (slot.kind === "owner") bag.owner = value;
