@@ -9,6 +9,67 @@ import {
 } from "../../lib/menuHeldCaseSeed";
 import { openBuilder } from "../../lib/pageLoads";
 
+for (const platform of ["Web Apps", "Android"]) {
+	test(`${platform} handles a standalone Search result outside the selected patient's pregnancies`, {
+		tag: "@seed:menu-held-case",
+	}, async ({ scenario, page }) => {
+		const { menuHeldCase } = seedFor(scenario, "menu-held-case");
+		const { pregnancySearch, pregnancies, refused } = MENU_HELD_CASE_SEED;
+		const { otherCaseName } = pregnancySearch;
+		const main = page.locator("main");
+		await openBuilder(page, `/build/${menuHeldCase.appId}`);
+		await page.getByRole("button", { name: "Preview", exact: true }).click();
+		if (platform === "Android") {
+			await page.getByRole("button", { name: /^Running as / }).click();
+			await page.getByRole("menuitemradio", { name: /^Android/ }).click();
+			await main.getByRole("button", { name: "Start", exact: true }).click();
+		}
+		await main
+			.getByRole("button", { name: new RegExp(`^${pregnancySearch.name}`) })
+			.click();
+		await main
+			.getByRole("button", { name: pregnancySearch.formName, exact: true })
+			.click();
+		await main
+			.getByRole("region", { name: "Patient", exact: true })
+			.getByRole("button", {
+				name: new RegExp(`^Continue with ${refused.caseName}`),
+			})
+			.click();
+
+		const list = main.getByRole("region", { name: "Pregnancy", exact: true });
+		const details = (name: string) =>
+			list.getByRole("button", {
+				name: new RegExp(`^View details for ${name}`),
+			});
+		if (platform === "Android") {
+			// Before Search, Android shows only the chosen patient's records.
+			await expect(details(pregnancies.caseName)).toBeVisible();
+			await expect(details(otherCaseName)).toHaveCount(0);
+		}
+		const find = async (name: string) => {
+			const search = list.getByRole("search");
+			await search.getByRole("textbox", { name: "Pregnancy name" }).fill(name);
+			await search
+				.getByRole("button", { name: "Search All Cases", exact: true })
+				.click();
+			await details(name).click();
+			await list.getByRole("button", { name: "Continue", exact: true }).click();
+		};
+		await find(otherCaseName);
+		if (platform === "Web Apps") {
+			await expect(main.getByText(/Search found this record/)).toBeVisible();
+			await main.getByRole("button", { name: "Choose another record" }).click();
+			await find(pregnancies.caseName);
+		}
+		await expect(
+			main.getByRole("textbox", { name: "Selected pregnancy" }),
+		).toHaveValue(
+			platform === "Android" ? otherCaseName : pregnancies.caseName,
+		);
+	});
+}
+
 /**
  * A menu screen holding a case, and a submenu that goes on with it
  * (`e2e/lib/menuHeldCaseSeed.ts`). Web Apps' trail grows one crumb per

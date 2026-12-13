@@ -99,6 +99,13 @@ export const MENU_HELD_CASE_SEED = {
 		formUuid: testUuid("menu-held-pregnancy-follow-up"),
 		formName: "Pregnancy follow-up",
 	},
+	pregnancySearch: {
+		moduleUuid: testUuid("pregnancy-search"),
+		name: "Pregnancy search",
+		formUuid: testUuid("pregnancy-search-review"),
+		formName: "Review pregnancy",
+		otherCaseName: "Second pregnancy",
+	},
 	clinic: {
 		moduleUuid: testUuid("menu-held-clinic"),
 		name: "Clinic patients",
@@ -313,6 +320,44 @@ export function buildMenuHeldCaseBlueprint(appId: string): BlueprintDoc {
 				],
 			},
 			{
+				uuid: seed.pregnancySearch.moduleUuid,
+				name: seed.pregnancySearch.name,
+				caseType: seed.pregnancies.caseType,
+				caseListConfig: {
+					columns: [
+						plainColumn(testUuid("pregnancy-column"), "case_name", "Pregnancy"),
+					],
+					searchInputs: [
+						simpleSearchInputDef(
+							testUuid("pregnancy-name-search"),
+							"pregnancy_name",
+							"Pregnancy name",
+							"text",
+							"case_name",
+						),
+					],
+				},
+				forms: [
+					{
+						uuid: seed.pregnancySearch.formUuid,
+						name: seed.pregnancySearch.formName,
+						type: "followup",
+						fields: [
+							f({
+								kind: "text",
+								id: "record_name",
+								label: proseText("Selected pregnancy"),
+							}),
+						],
+					},
+					{
+						name: "General notes",
+						type: "survey",
+						fields: [f({ kind: "text", id: "general_notes" })],
+					},
+				],
+			},
+			{
 				uuid: seed.pregnancyFollowUps.moduleUuid,
 				name: seed.pregnancyFollowUps.name,
 				caseType: seed.pregnancies.caseType,
@@ -349,6 +394,38 @@ export function buildMenuHeldCaseBlueprint(appId: string): BlueprintDoc {
 		seed.patients.moduleUuid;
 	doc.modules[seed.pregnancies.moduleUuid].parentModuleUuid =
 		seed.patients.moduleUuid;
+	// The local list follows the selected patient. The separate Search
+	// action can also find another patient's pregnancy.
+	const patient = testUuid("review-patient");
+	const review = doc.forms[seed.pregnancySearch.formUuid];
+	review.caseSelections = [
+		{
+			uuid: patient,
+			name: "Patient",
+			tag: "patient",
+			caseType: seed.caseType,
+			source: { kind: "choose", module: seed.clinic.moduleUuid },
+		},
+		{
+			uuid: testUuid("review-pregnancy"),
+			name: "Pregnancy",
+			tag: "pregnancy",
+			caseType: seed.pregnancies.caseType,
+			source: {
+				kind: "choose",
+				module: seed.pregnancySearch.moduleUuid,
+				under: { selection: patient, identifier: "parent" },
+			},
+		},
+	];
+	review.openingAssignments = [
+		{
+			uuid: testUuid("review-pregnancy-name"),
+			source: { kind: "own" },
+			field: doc.fieldOrder[review.uuid][0],
+			property: "case_name",
+		},
+	];
 	return doc;
 }
 

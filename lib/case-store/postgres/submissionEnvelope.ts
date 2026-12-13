@@ -4439,6 +4439,7 @@ async function resolveOperationProgram(
 		let instance = openedInstance;
 		let operation = instance.envelope.operation;
 		const authored = instance.envelope.savedOperation ?? operation;
+		const { implicitType, guardCaseType } = instance.envelope;
 		const omittedLoad =
 			instance.envelope.advancedLoadBlock === "omitted" &&
 			instance.sessionCaseId !== undefined &&
@@ -4573,10 +4574,13 @@ async function resolveOperationProgram(
 				retype: undefined,
 				retypeExpression: undefined,
 			};
+		const explicitlyRetypes =
+			operation.retype !== undefined ||
+			operation.retypeExpression !== undefined;
 		// The ordering update belongs to the main block, before any close
 		// or index and separate from the guards below.
-		if (instance.envelope.implicitType !== undefined)
-			operation = { ...operation, retype: instance.envelope.implicitType };
+		if (implicitType !== undefined)
+			operation = { ...operation, retype: implicitType };
 		if (operation.retypeExpression !== undefined)
 			operation = {
 				...operation,
@@ -4924,11 +4928,15 @@ async function resolveOperationProgram(
 			target.snapshotCaseType === USERCASE_CASE_TYPE &&
 			(operation.action !== "update" ||
 				closes ||
-				operation.retype ||
-				operation.retypeExpression ||
-				(instance.envelope.guardCaseType !== undefined &&
-					(operation.caseType !== USERCASE_CASE_TYPE ||
-						instance.envelope.guardCaseType !== USERCASE_CASE_TYPE)) ||
+				explicitlyRetypes ||
+				// An otherwise empty update and its guards may write the worker
+				// type back to the same worker record. Authored retypes stay forbidden.
+				[implicitType, guardCaseType].some(
+					(type) =>
+						type !== undefined &&
+						(operation.caseType !== USERCASE_CASE_TYPE ||
+							type !== USERCASE_CASE_TYPE),
+				) ||
 				authored.guardTypeExpressions?.length ||
 				operationGuardKinds(authored).some(
 					(kind) => fixedRetypeGuardType(authored, kind) !== undefined,
@@ -6036,7 +6044,6 @@ async function resolveOperationProgram(
 				: advancedLoadBlock === "update" || closes;
 		// A saved guard uses the physical block's type even when the selected
 		// record has another type. A create follows its own type calculation.
-		const guardCaseType = openedInstance.envelope.guardCaseType;
 		const defaultGuardType =
 			operation.retype ??
 			(authored.action === "create"

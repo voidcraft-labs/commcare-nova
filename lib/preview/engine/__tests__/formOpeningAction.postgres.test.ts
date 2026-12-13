@@ -7520,7 +7520,7 @@ it.each([
 				const incoming = Object.values(blueprint.forms).find(
 					(form) => form.name === "Open the assigned pair",
 				)?.formLinks?.[0];
-				if (incoming?.datums)
+				if (route === "automatic" && incoming?.datums)
 					incoming.datums = incoming.datums.filter(
 						({ name }) =>
 							name.kind !== "form-selection" || name.selection !== first.uuid,
@@ -7575,7 +7575,7 @@ it.each([
 		if (closes) {
 			// The close can also write the original form's type. Check the
 			// physical form, including when a shared choice supplies another ID.
-			const hq = expandDoc(doc);
+			const hq = expandDoc(hydratePersistedBlueprint(doc));
 			const source = hq._attachments[`${hq.modules[0].forms[0].unique_id}.xml`];
 			if (typeof source !== "string") throw new Error("Missing visit XForm");
 			const head = onlyXml(xmlChildren(readXmlEvidence(source), "head"));

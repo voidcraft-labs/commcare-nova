@@ -27,7 +27,7 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Compare each case type with the physical form
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t "applies the household form|Advanced routes apply|automatically carries|rechecks a carried ID"
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "applies the household form|Advanced routes apply|automatically carries|rechecks a carried ID|same-type ordering update|follows a case through"
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the previous type assignments
@@ -40,3 +40,25 @@ jobs:
           grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received|case_type' "$RUNNER_TEMP/earlier" |cut -c1-300|head -46
           grep -Eq ' FAIL .*applies the household form' "$RUNNER_TEMP/earlier"
           grep -Eq 'case_type' "$RUNNER_TEMP/earlier"
+          git restore --source=bb93ac01 --worktree -- lib/case-store/postgres/store.ts lib/case-store/postgres/submissionEnvelope.ts lib/case-store/submission.ts lib/commcare/xform/caseOps.ts lib/domain/forms.ts lib/preview/engine/caseDataBindingHelpers.ts
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "same-type ordering update" > "$RUNNER_TEMP/worker" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received|case_type' "$RUNNER_TEMP/worker" |cut -c1-300|head -36
+          grep -Eq ' FAIL .*implicit worker' "$RUNNER_TEMP/worker"
+      - run: git restore --worktree -- .
+        if: ${{ !cancelled() }}
+      - name: Restore browser cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        if: ${{ !cancelled() }}
+      - name: Check Search and the next case selection in Preview
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 1
+        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests e2e/tests/app/preview-menu-held-case.spec.ts
+

@@ -730,7 +730,12 @@ it.each(devices)(
 		WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
 			[app, project],
 		);
-		expect(rows.rows).toEqual(
+		expect(
+			rows.rows.filter((row) => row.case_type === "commcare-user"),
+		).toMatchObject([{ properties: { hq_user_id: member.id } }]);
+		expect(
+			rows.rows.filter((row) => row.case_type !== "commcare-user"),
+		).toEqual(
 			["clinic-1", "clinic-2", "visit-1", "visit-2"].map((id) => ({
 				case_id: id,
 				case_type: id.startsWith("visit") ? "visit" : "clinic",
@@ -829,7 +834,18 @@ it.each([
 		WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
 			[app, project],
 		);
-		expect(rows.rows).toEqual([
+		expect(
+			rows.rows.filter((row) => row.case_type === "commcare-user"),
+		).toMatchObject([
+			{
+				external_id: member.id,
+				status: "open",
+				properties: { hq_user_id: member.id },
+			},
+		]);
+		expect(
+			rows.rows.filter((row) => row.case_type !== "commcare-user"),
+		).toEqual([
 			selected,
 			...["clinic-2", "visit-1", "visit-2"].map((id) => ({
 				case_id: id,

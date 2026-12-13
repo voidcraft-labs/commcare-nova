@@ -1698,6 +1698,93 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	it.each([
+		{ assignment: "implicit worker", caseType: "commcare-user" },
+		{ assignment: "implicit foreign", caseType: "patient" },
+		{ assignment: "implicit blank", caseType: "" },
+		{ assignment: "authored", caseType: "patient", retype: "patient" },
+	])(
+		"allows only a same-type ordering update on the worker record ($assignment)",
+		async ({ caseType, retype }) => {
+			const worker = {
+				case_id: SECOND_SESSION_CASE,
+				case_type: "commcare-user",
+				case_name: "Worker",
+				status: "open" as const,
+				properties: { hq_user_id: ACTOR },
+			};
+			// A saved calculation can reach the same authenticated row by ID.
+			// Its own block still supplies the type it would write there.
+			const direct = caseType === worker.case_type;
+			const { doc, formUuid } = acceptanceDoc(() => [
+				{
+					uuid: OP_ROOT,
+					id: "check_worker",
+					action: "update",
+					caseType,
+					...(retype !== undefined && { retype }),
+					target: direct
+						? { kind: "worker-record" }
+						: { kind: "expression", expr: term(literal(worker.case_id)) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "check_worker"],
+						...(!direct && { keepTargetId: true as const }),
+					},
+				},
+			]);
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/external_code", "visited");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: worker.case_type,
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			await store.insert({ appId: APP_ID, row: worker });
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const pending = submit(doc, engine, store, undefined, undefined, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			if (direct) {
+				const receipt = await pending;
+				expect(
+					receipt.operations.find((op) => op.operationUuid === OP_ROOT),
+				).toMatchObject({ executed: true, caseId: worker.case_id });
+				expect(
+					receipt.caseDatabasePatch?.rows.find(
+						(row) => row.case_id === worker.case_id,
+					),
+				).toMatchObject(worker);
+			} else {
+				await expect(pending).rejects.toMatchObject({
+					rejection: { kind: "target", reason: "managed-worker-record" },
+				});
+			}
+			expect((await loadCase(store, SESSION_CASE))?.external_id).toBe(
+				direct ? "visited" : "seed-external",
+			);
+			expect(
+				await store.query({
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: worker.case_type,
+				}),
+			).toMatchObject([worker]);
+		},
+	);
+
 	it("applies an authored worker value before the signed Basic answer, including blank", async () => {
 		const form = testUuid("ordered-worker-followup");
 		const answer = testUuid("ordered-worker-answer");

@@ -3786,7 +3786,9 @@ function* deriveCaseOperationProgram(
 		const sharedRow = committedOperation.action === "own" && severalOwn;
 		const declaredType = committedOperation.caseType ?? record.contentCaseType;
 		const guardCaseType =
-			savedBlock && !sharedRow && operationGuardKinds(committedOperation).length
+			savedBlock &&
+			!sharedRow &&
+			operationGuardKinds(committedOperation).length > 0
 				? declaredType
 				: undefined;
 		const { create: creates, close: closesHere } = saveToCaseActions(
@@ -3807,7 +3809,7 @@ function* deriveCaseOperationProgram(
 			committedOperation.retypeExpression === undefined &&
 			!committedOperation.writes?.length &&
 			(sharedRow
-				? committedOperation.links?.length
+				? (committedOperation.links?.length ?? 0) > 0
 				: !omitsEmptyCaseUpdate(
 						committedOperation,
 						producer,
