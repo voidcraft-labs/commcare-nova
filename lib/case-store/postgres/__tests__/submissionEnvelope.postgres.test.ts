@@ -2530,12 +2530,34 @@ describe("ordered selected-case batches", () => {
 			cases: { rows: [], indices: [], propertyTypes: {} },
 			currentOwnerIds: [ACTOR],
 		};
+		// The typed lookup finds no case at entry and submits an empty ID.
+		// Even a block without a close action needs a nonempty ID on Core.
+		await expect(submit(store, request(close, opening))).rejects.toMatchObject({
+			rejection: { kind: "target", reason: "not-found-or-out-of-scope" },
+		});
+		const direct: TargetedCaseOperation = {
+			...close,
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "close_patient"],
+				keepTargetId: true,
+				noImplicitUpdate: true,
+			},
+		};
+		await expect(
+			submit(
+				makeStore(PROJECT_A, "worker-2"),
+				request(direct, { ...opening, currentOwnerIds: ["worker-2"] }),
+			),
+		).rejects.toMatchObject({
+			rejection: { kind: "target", reason: "not-found-or-out-of-scope" },
+		});
 		await expect(
 			submit(
 				store,
 				request(
 					{
-						...close,
+						...direct,
 						target: { kind: "expression", expr: term(literal("unknown-case")) },
 					},
 					opening,
@@ -2546,7 +2568,10 @@ describe("ordered selected-case batches", () => {
 		});
 		expect(await patientRow(store, "unknown-case")).toBeUndefined();
 
-		const childlessRequest = request(close, opening);
+		expect((await patientRow(store, SESSION_CASE_ID))?.modified_on).toEqual(
+			older,
+		);
+		const childlessRequest = request(direct, opening);
 		const childlessClaim = {
 			...childlessRequest,
 			submissionReceipt: receiptFor(childlessRequest),
@@ -2568,7 +2593,7 @@ describe("ordered selected-case batches", () => {
 		expect(await store.applySubmission(childlessClaim)).toEqual(childless);
 
 		const activeRequest = request(
-			{ ...close, closeCondition: predicate(true) },
+			{ ...direct, closeCondition: predicate(true) },
 			opening,
 		);
 		const activeClaim = {

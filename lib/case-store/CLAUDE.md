@@ -413,7 +413,10 @@ close action. A present childless case block records the submitted case ID
 in the receipt and advances the server-side timestamp of a separately
 authorized existing row. It supplies no device patch. HQ can make an
 untyped case when a childless block names an unknown id, so Preview
-refuses that target. A recognized empty update still loads the case and
+refuses that target. A direct ID on a childless block can name a row
+outside the opening if the worker still has access to it. A typed lookup
+that misses at opening produces a blank ID, which Core rejects even on a
+childless block. A recognized empty update still loads the case and
 advances the device timestamp. A signed opening that never held the case
 refuses a recognized authored update or close.
 The submitting device reads the time of its case block until it syncs.
