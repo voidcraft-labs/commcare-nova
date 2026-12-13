@@ -2361,6 +2361,10 @@ describe("incremental maintenance", () => {
 		"fixed suffix",
 		"literal alternative",
 		"calculated choice",
+		"whole substring",
+		"recovered substring",
+		"calculated prefix",
+		"substring condition",
 		"condition only",
 		"typed lookup",
 		"typed unlink",
@@ -2392,7 +2396,20 @@ describe("incremental maintenance", () => {
 		const prior = id(first.uuid);
 		const current = id(second.uuid);
 		const usePrior = eq(formField(note), literal("prior"));
+		const tail = (value: Expression, start: number): Expression => ({
+			kind: "call",
+			fn: "substr",
+			args: [value, term(literal(start))],
+		});
 		let expr: Expression = ifExpr(usePrior, prior, current);
+		if (mode === "whole substring") expr = tail(prior, 0);
+		if (mode === "recovered substring")
+			expr = tail(concat(term(literal("x")), prior), 1);
+		if (mode === "substring condition")
+			expr = tail(
+				ifExpr(eq(prior, current), term(literal("one")), term(literal("two"))),
+				0,
+			);
 		if (mode === "empty suffix") expr = concat(expr, term(literal("")));
 		if (mode === "nested empty prefix")
 			expr = ifExpr(
@@ -2413,16 +2430,24 @@ describe("incremental maintenance", () => {
 		if (mode === "literal alternative")
 			expr = ifExpr(usePrior, prior, term(literal("other")));
 		const unlink = mode === "typed unlink" || mode === "raw unlink";
-		if (mode === "calculated choice" || unlink) {
+		if (
+			mode === "calculated choice" ||
+			mode === "calculated prefix" ||
+			unlink
+		) {
 			const calculated = choice("calculated");
 			form.caseSelections.push({
 				...calculated,
 				source: {
 					kind: "expression",
-					value: ifExpr(eq(prior, literal("one")), prior, current),
+					value:
+						mode === "calculated prefix"
+							? concat(term(literal("x")), prior)
+							: ifExpr(eq(prior, literal("one")), prior, current),
 				},
 			});
 			expr = id(calculated.uuid);
+			if (mode === "calculated prefix") expr = tail(expr, 1);
 		}
 		if (unlink) {
 			// Keep the carried write check active for both variants. Only
@@ -2469,6 +2494,7 @@ describe("incremental maintenance", () => {
 		];
 		const allowed =
 			typed ||
+			mode === "substring condition" ||
 			mode === "condition only" ||
 			mode === "fixed prefix" ||
 			mode === "fixed suffix";

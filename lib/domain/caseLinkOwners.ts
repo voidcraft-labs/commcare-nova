@@ -659,96 +659,78 @@ function openingChoices(
 		}
 		return worker;
 	};
-	const calculate = (
-		value: Expression,
-		inForm: boolean,
-	): { from: Origins; carries: boolean; nonempty: boolean } => {
+	const choiceId = (value: Expression, inForm: boolean) => {
+		if (value.kind !== "term") return;
+		const term = value.term;
+		let id: SelectionId | undefined;
+		if (term.kind === "session-datum") {
+			const ref = term.datum;
+			if (ref.kind === "form-selection") id = selected.get(ref.selection);
+			if (ref.kind === "selected-case") id = menus.get(ref.module);
+			// The implicit menu chain omits its generated worker load.
+			if (
+				ref.kind === "worker-record" ||
+				(ref.kind === "form-selection" && !id)
+			) {
+				const uuid = implicitFormSelectionId(formUuid, "worker-record");
+				if (ref.kind === "worker-record" || ref.selection === uuid)
+					id = workerId(`selection:${uuid}`);
+			}
+		} else if (
+			inForm &&
+			(term.kind === "selected-case-row-id" ||
+				(term.kind === "form-case" &&
+					term.property === "case_id" &&
+					term.caseType === moduleType) ||
+				(term.kind === "prop" &&
+					term.property === "case_id" &&
+					!term.listedCase &&
+					(term.caseType ?? moduleType) === moduleType &&
+					(!term.via || term.via.kind === "self")))
+		)
+			id = session;
+		return id;
+	};
+	const carriedText = new Map<SelectionId, IdText>();
+	for (const uuid of carriedChoices ?? [])
+		carriedText.set(`selection:${uuid}`, wholeIdText(uuid));
+	const calculate = (value: Expression, inForm: boolean) => {
 		const ids = new Set<SelectionId>();
 		let open = false;
-		let carries = false;
-		let nonempty = true;
 		const collect = (expression: Expression): void =>
 			visitAssignmentOutputs(
 				expression,
 				[],
 				(output) => {
 					if (output.kind === "concat") {
-						// Empty text preserves the exact ID, including a choice
-						// between IDs. Follow its branches just like a bare value.
 						const parts = idParts(output);
+						if (!parts.length) return;
 						if (parts.length === 1) return collect(parts[0]);
-						if (!parts.length) {
-							nonempty = false;
-							return;
-						}
-						open = true;
-						if (!carriedIds) return;
-						// A blank answer can leave a carried ID intact. Only one
-						// part can be required for that to happen. Summarize each
-						// part once without enumerating combinations of answers.
-						const values = parts.map((part) => calculate(part, inForm));
-						const required = values.filter((part) => part.nonempty);
-						if (!required.length) nonempty = false;
-						const candidates = required.length ? required : values;
-						if (required.length < 2 && candidates.some((part) => part.carries))
-							carries = true;
-						return;
 					}
-					if (output.kind !== "term") {
-						open = true;
-						nonempty = false;
-						return;
-					}
-					const term = output.term;
 					// A blank ID fails entry or submission, so this branch
 					// cannot give the connection another owner.
-					if (term.kind === "literal") {
-						if (term.value === "" || term.value === null) nonempty = false;
-						else open = true;
-						return;
-					}
-					let id: SelectionId | undefined;
-					if (term.kind === "session-datum") {
-						const ref = term.datum;
-						if (ref.kind === "form-selection") id = selected.get(ref.selection);
-						if (ref.kind === "selected-case") id = menus.get(ref.module);
-						// The implicit menu chain omits its generated worker load.
-						if (
-							ref.kind === "worker-record" ||
-							(ref.kind === "form-selection" && !id)
-						) {
-							const uuid = implicitFormSelectionId(formUuid, "worker-record");
-							if (ref.kind === "worker-record" || ref.selection === uuid)
-								id = workerId(`selection:${uuid}`);
-						}
-					} else if (
-						inForm &&
-						(term.kind === "selected-case-row-id" ||
-							(term.kind === "form-case" &&
-								term.property === "case_id" &&
-								term.caseType === moduleType) ||
-							(term.kind === "prop" &&
-								term.property === "case_id" &&
-								!term.listedCase &&
-								(term.caseType ?? moduleType) === moduleType &&
-								(!term.via || term.via.kind === "self")))
+					if (
+						output.kind === "term" &&
+						output.term.kind === "literal" &&
+						(output.term.value === "" || output.term.value === null)
 					)
-						id = session;
-					if (id === undefined) {
-						open = true;
-						nonempty = false;
-					} else ids.add(id);
+						return;
+					const id = choiceId(output, inForm);
+					if (id === undefined) open = true;
+					else ids.add(id);
 				},
 				true,
 			);
 		collect(value);
-		// An arbitrary alternative opens the type set, but another output
-		// can still return an ID passed in from the preceding form.
-		return {
-			from: open ? null : ids,
-			carries: carries || (!!carriedIds && !ids.isDisjointFrom(carriedIds)),
-			nonempty,
-		};
+		// A calculation can recover an ID that another choice embedded
+		// in longer text. Apply the same rules as for a generated ID.
+		const text =
+			carriedIds &&
+			calculatedIdText(value, (node) => {
+				const origin = choiceId(node, inForm);
+				return origin && (carriedText.get(origin) ?? independentChoice);
+			});
+		return { from: open ? null : ids, text };
 	};
 	const bind = (
 		id: SelectionId,
@@ -766,7 +748,10 @@ function openingChoices(
 				directIds.set(key.identity, id);
 			}
 		}
-		if (calculation?.carries) carriedIds?.add(id);
+		if (calculation?.text) {
+			carriedText.set(id, calculation.text);
+			if (calculation.text.matches.size) carriedIds?.add(id);
+		}
 		if (identity) identities.set(id, identity);
 		if (from) {
 			const possible = new Set<string>();
@@ -987,10 +972,28 @@ interface IdText {
 	readonly containsWhole: boolean;
 }
 
+const independentChoice: IdText = {
+	sources: new Set(),
+	matches: new Set(),
+	fragments: new Set(),
+	nonempty: true,
+	containsWhole: false,
+};
+
+function wholeIdText(id: Uuid): IdText {
+	const source = new Set([id]);
+	return {
+		sources: source,
+		matches: source,
+		fragments: new Set(),
+		nonempty: true,
+		containsWhole: true,
+	};
+}
+
 function calculatedIdText(
 	value: Expression,
-	created: ReadonlyMap<Uuid, IdText>,
-	allocations: readonly Allocation[],
+	sourceOf: (node: Expression) => IdText | undefined,
 ): IdText {
 	const sources = new Set<Uuid>();
 	const matches = new Set<Uuid>();
@@ -1003,7 +1006,7 @@ function calculatedIdText(
 		(output) => {
 			if (output.kind === "concat") {
 				const parts = idParts(output).map((part) =>
-					calculatedIdText(part, created, allocations),
+					calculatedIdText(part, sourceOf),
 				);
 				const required = parts.filter((part) => part.nonempty).length;
 				const whole = parts.some((part) => part.containsWhole);
@@ -1024,8 +1027,7 @@ function calculatedIdText(
 				}
 				return;
 			}
-			const supplied = allocatedId(output, allocations);
-			const copy = supplied && created.get(supplied);
+			const copy = sourceOf(output);
 			if (copy) {
 				for (const id of copy.sources) sources.add(id);
 				for (const id of copy.matches) matches.add(id);
@@ -1045,15 +1047,18 @@ function calculatedIdText(
 			nonempty = false;
 			// A scalar transform such as substr can return a partial ID or
 			// remove the prefix an earlier create added to it.
-			walkExpressionNodes(output, (node) => {
-				const source = allocatedId(node, allocations);
-				if (!source) return;
-				for (const id of created.get(source)?.sources ?? []) {
+			const transformed = (text: IdText | undefined) => {
+				for (const id of text?.sources ?? []) {
 					sources.add(id);
 					fragments.add(id);
 					matches.add(id);
 				}
-			});
+			};
+			// The text can itself be a conditional. An ID used only in a
+			// condition or a character position supplies no characters.
+			if (output.kind === "call" && output.fn === "substr" && output.args[0])
+				transformed(calculatedIdText(output.args[0], sourceOf));
+			else walkExpressionNodes(output, (node) => transformed(sourceOf(node)));
 		},
 		true,
 	);
@@ -1070,16 +1075,7 @@ function generatedIdAlternatives(
 	allocations: readonly Allocation[],
 ) {
 	const created = new Map<Uuid, IdText>();
-	for (const [op, id] of freshIds) {
-		const source = new Set([id]);
-		created.set(op, {
-			sources: source,
-			matches: source,
-			fragments: new Set(),
-			nonempty: true,
-			containsWhole: true,
-		});
-	}
+	for (const [op, id] of freshIds) created.set(op, wholeIdText(id));
 	const alternatives = new Map<Uuid | SelectionId, Set<Uuid | SelectionId>>();
 	if (!freshIds.size) return alternatives;
 	const add = (id: Uuid | SelectionId, other: Uuid | SelectionId) => {
@@ -1096,7 +1092,10 @@ function generatedIdAlternatives(
 			continue;
 		const id = choice(op);
 		if (id === undefined) continue;
-		const text = calculatedIdText(op.target.expr, created, allocations);
+		const text = calculatedIdText(op.target.expr, (node) => {
+			const supplied = allocatedId(node, allocations);
+			return supplied === undefined ? undefined : created.get(supplied);
+		});
 		created.set(op.uuid, text);
 		for (const source of text.matches) {
 			add(id, source);
