@@ -352,6 +352,7 @@ async function submitMutation(
 /** Run one entry through the Preview controller, which records the worker
  * history submission replays, and return the submission it prepares. */
 async function recordWorkerSubmission(args: {
+	readonly history?: "required" | "absent";
 	readonly doc: BlueprintDoc;
 	readonly form: Uuid;
 	readonly entry: string;
@@ -406,8 +407,13 @@ async function recordWorkerSubmission(args: {
 			args.entry,
 			checked,
 		);
-		if (!submitted?.mutation.operationAnswers?.workerHistory)
-			throw new Error("The entry did not record the worker's history.");
+		if (!submitted) throw new Error("The worker could not submit the form.");
+		if (args.history === "absent")
+			expect(
+				submitted.mutation.operationAnswers?.workerHistory,
+			).toBeUndefined();
+		else
+			expect(submitted.mutation.operationAnswers?.workerHistory).toBeDefined();
 		return submitted.mutation;
 	} finally {
 		controller.dispose();
@@ -6199,6 +6205,9 @@ describe("engine → builder → executor acceptance", () => {
 				complete: true,
 			});
 			const mutation = await recordWorkerSubmission({
+				// Only a calculation that can return a number or boolean
+				// needs replay. Both arms of the text control are choices.
+				history: branch === "always-text" ? "absent" : "required",
 				doc,
 				form,
 				entry: ENTRY_KEY,
