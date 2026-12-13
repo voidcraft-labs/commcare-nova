@@ -137,7 +137,9 @@ def _check_doc(doc, guarded):
     if guarded:
         condition = destination["condition"]
         assert condition["kind"] == "neq" and condition["right"]["term"]["value"] == OTHER, condition
-        assert condition["left"]["term"]["kind"] == "session-datum", condition
+        assert condition["left"]["term"] == {
+            "kind": "form-case", "caseType": "visit", "property": "case_id",
+        }, condition
     shadow = doc["forms"][entry]["shadowOf"]
     [choice] = shadow["selections"]
     assert shadow["form"] == parent and (choice["kind"], choice["caseType"]) == ("replace", "visit")
