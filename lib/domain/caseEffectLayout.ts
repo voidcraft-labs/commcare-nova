@@ -266,6 +266,7 @@ export function walkCaseTypeFlow(
 		ancestors: readonly RelevantCaseGroup[],
 	) => void,
 	requiresGroup?: (key: FlowKey, group: RelevantCaseGroup) => boolean,
+	leaveRow?: (repeat: Uuid, current: DirectCaseTypes) => void,
 ): void {
 	const equal = (left: CaseTypeFlow | undefined, right: CaseTypeFlow) =>
 		left === right ||
@@ -305,6 +306,9 @@ export function walkCaseTypeFlow(
 					grew = false;
 					const rowExit = new Map(rowEntry);
 					walk(node.children, rowExit, ancestors);
+					// A case can survive this row even when the answer that
+					// identified it will have a new value in the next one.
+					leaveRow?.(node.repeat, rowExit);
 					// A create that first appears inside this row has a new ID
 					// on the next row and cannot supply a case outside its scope.
 					for (const [key, before] of rowEntry) {

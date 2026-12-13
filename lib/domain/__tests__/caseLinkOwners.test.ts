@@ -103,9 +103,10 @@ function linkedVisits() {
 function repeatReviews(
 	doc: ReturnType<typeof linkedVisits>["doc"],
 	form: Uuid,
+	parent = form,
 ) {
 	const repeat = testUuid("reviews");
-	addFixtureField(doc, form, {
+	addFixtureField(doc, parent, {
 		uuid: repeat,
 		id: "reviews",
 		kind: "repeat",
@@ -117,6 +118,7 @@ function repeatReviews(
 		op.forEach = { repeat };
 		if (op.placement?.kind === "save-to-case") op.placement.repeat = repeat;
 	}
+	return repeat;
 }
 
 it("keeps the Basic list’s selected type on an automatic Android form link", () => {
@@ -388,6 +390,105 @@ it.each(["literal", "authored key"] as const)(
 		}
 		create.target = { kind: "new" };
 		expect(owners()).toEqual(["visit"]);
+	},
+);
+
+it.each(["row", "outer", "shared"] as const)(
+	"follows a supplied create ID inside each repeat row (%s key)",
+	(kind) => {
+		const { doc, next, last } = linkedVisits();
+		const source = doc.forms[next.formUuid];
+		source.formLinks = [last.link];
+		const rowKey = testUuid("row-key");
+		const create: CaseOperation = {
+			uuid: testUuid("retry-row"),
+			id: "retry",
+			action: "create",
+			caseType: "clinic",
+			target:
+				kind === "row"
+					? { kind: "new", idFrom: rowKey }
+					: {
+							kind: "new",
+							idFrom:
+								kind === "outer" ? rowKey : doc.fieldOrder[next.formUuid][0],
+							shareKeyAcrossRows: true,
+						},
+			name: term(literal("Clinic")),
+		};
+		const connect: CaseOperation = {
+			uuid: testUuid("connect-row"),
+			id: "connect",
+			action: "update",
+			caseType: "visit",
+			target: { kind: "session" },
+			links: [
+				{
+					...referral,
+					identifier: "direct",
+					target: { kind: "expression", expr: term(literal("village-1")) },
+					nativeIndex: "lookup",
+				},
+			],
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "connect"],
+				noImplicitUpdate: true,
+			},
+		};
+		const review: CaseOperation = {
+			uuid: testUuid("review-row"),
+			id: "review",
+			action: "update",
+			caseType: "clinic",
+			target: { kind: "op", opUuid: create.uuid },
+			retypeExpression: term(literal("reviewed")),
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "review"],
+				noRetypeKeyGuard: true,
+			},
+		};
+		source.caseOperations = [create, connect, review];
+		const outer = kind === "outer" ? testUuid("batches") : undefined;
+		if (outer)
+			addFixtureField(doc, next.formUuid, {
+				uuid: outer,
+				id: "batches",
+				kind: "repeat",
+				repeat_mode: "user_controlled",
+				label: proseText("Batches"),
+			});
+		const repeat = repeatReviews(doc, next.formUuid, outer);
+		addFixtureField(doc, outer ?? repeat, {
+			uuid: rowKey,
+			id: "row_key",
+			kind: "text",
+			label: proseText("Visit key"),
+		});
+		const owners = (identifier: string) => {
+			const graph = appCaseRelationCatalog(doc);
+			return ["visit", "clinic", "reviewed"].filter(
+				(type) => graph.edges(type, identifier).length,
+			);
+		};
+		// The link between the blocks can see a previously reviewed
+		// visit only if this row can create a different clinic.
+		expect(owners("direct")).toEqual(
+			kind === "shared" ? ["visit", "clinic"] : ["visit", "clinic", "reviewed"],
+		);
+		expect(owners("referral")).toEqual(["visit", "reviewed"]);
+
+		// Skipping the review alone leaves a clinic. Skipping the
+		// create skips its dependent review in the same row as well.
+		const when = eq(formField(rowKey), literal("review"));
+		review.retypeCondition = when;
+		expect(owners("referral")).toEqual(["visit", "clinic", "reviewed"]);
+		delete review.retypeCondition;
+		create.condition = when;
+		if (review.placement?.kind === "save-to-case")
+			review.placement.path = ["nova_operations", "if_retry", "review"];
+		expect(owners("referral")).toEqual(["visit", "reviewed"]);
 	},
 );
 
