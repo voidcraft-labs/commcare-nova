@@ -278,6 +278,8 @@ interface SearchInputFormProps {
 	) => SearchInputValues;
 	/** Fired with the new draft bag 300 ms after the user pauses typing. */
 	readonly onChange: (next: SearchInputValues) => void;
+	/** A refresh can remove the form while a keystroke is still local. */
+	readonly onInterruptedDraft?: (next: SearchInputValues) => void;
 	/** Optional running-app submit action. When present, the form owns the
 	 *  button so pressing Enter or clicking submits its latest local draft
 	 *  immediately, without waiting for the typing debounce. */
@@ -336,6 +338,7 @@ export function SearchInputForm({
 	environment,
 	value,
 	onChange,
+	onInterruptedDraft,
 	onSubmit,
 	submitLabel = "Search",
 	localizeValidationMessage = (source) => source,
@@ -737,7 +740,7 @@ export function SearchInputForm({
 	//     `setValues(new Map(...))`), echoing parent updates back as
 	//     user typing.
 	//   - The debounce effect stamps the draft right before invoking
-	//     `onChangeRef.current(draft)` so the parent's controlled
+	//     `onChangeRef.current.onChange(draft)` so the parent's controlled
 	//     echo doesn't trigger a second emission.
 	const lastEmittedRef = useRef<SearchInputValues>(value);
 
@@ -748,10 +751,10 @@ export function SearchInputForm({
 	// `onChange`, each parent re-render under 300 ms would clean up
 	// and reschedule the pending timer, and the upward emission
 	// would never actually fire under sustained re-render pressure.
-	const onChangeRef = useRef(onChange);
+	const onChangeRef = useRef({ onChange, onInterruptedDraft });
 	useEffect(() => {
-		onChangeRef.current = onChange;
-	}, [onChange]);
+		onChangeRef.current = { onChange, onInterruptedDraft };
+	}, [onChange, onInterruptedDraft]);
 
 	// Sync external `value` changes into the local draft AND stamp
 	// `lastEmittedRef` so the debounce effect's "draft already
@@ -778,9 +781,15 @@ export function SearchInputForm({
 		if (sourceDraft === lastEmittedRef.current) return;
 		const handle = setTimeout(() => {
 			lastEmittedRef.current = sourceDraft;
-			onChangeRef.current(sourceDraft);
+			onChangeRef.current.onChange(sourceDraft);
 		}, DEBOUNCE_MS);
-		return () => clearTimeout(handle);
+		return () => {
+			clearTimeout(handle);
+			// The run only retains this draft if the form left for a
+			// same-session data refresh. Never post a canceled change.
+			if (sourceDraft !== lastEmittedRef.current)
+				onChangeRef.current.onInterruptedDraft?.(sourceDraft);
+		};
 	}, [sourceDraft]);
 
 	// One mutator routed through every per-input change handler.
@@ -938,6 +947,15 @@ export function SearchInputForm({
 		return renderRefusal(refusalReason);
 	}
 
+	const errorFor = (name: string) => {
+		if (!validationAttempted) return undefined;
+		const source = submissionErrors.get(name);
+		/* A requirement with no message marks the field invalid with no
+		 * words under it, as in Web Apps' query.js::getError. */
+		return source === undefined || source === ""
+			? source
+			: localizeValidationMessage(source);
+	};
 	const renderInput = (input: SearchInputDef) =>
 		input.kind === "hidden" ? (
 			<TextRow
@@ -945,6 +963,7 @@ export function SearchInputForm({
 				label={input.label}
 				name={input.name}
 				value={draft.get(input.name) ?? ""}
+				error={errorFor(input.name)}
 				onChange={(next) => setKey(input.name, next)}
 			/>
 		) : input.kind === "address" ? (
@@ -981,23 +1000,7 @@ export function SearchInputForm({
 						? choicesRead.value.choices.get(input.uuid)
 						: undefined
 				}
-				error={
-					validationAttempted
-						? (() => {
-								const source = submissionErrors.get(input.name);
-								/* A requirement with no message marks the
-								 * field invalid with no words under it: HQ's
-								 * build writes its text as a no-break space,
-								 * which Core keeps, so Web Apps reads a
-								 * message (`query.js::getError`), draws the
-								 * field invalid (`item.html`) and sends no
-								 * search (`inputsHaveErrors`). */
-								return source === undefined || source === ""
-									? source
-									: localizeValidationMessage(source);
-							})()
-						: undefined
-				}
+				error={errorFor(input.name)}
 			/>
 		);
 

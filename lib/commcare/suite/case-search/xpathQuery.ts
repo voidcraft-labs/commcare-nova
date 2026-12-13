@@ -163,7 +163,7 @@ export function xpathQueryRequestValues(
  * wrapper sends `match-none()` for it, and the search finds nothing.
  */
 export function buildRuntimeCsqlPromptValidations(
-	emission: ComposedXPathQuery | undefined,
+	emission: Partial<ComposedXPathQuery> | undefined,
 ): ReadonlyMap<string, RuntimeCsqlPromptValidation> {
 	if (emission === undefined) return new Map();
 	const obligations = new Map<
@@ -266,6 +266,24 @@ export function composeXPathQueryEmission(
 ): ComposedXPathQuery | undefined {
 	const clauses = composeXPathQueryClauses(caseListConfig, caseType, contexts);
 	if (clauses === undefined) return undefined;
+	return emitXPathQueryClauses(
+		caseListConfig,
+		clauses,
+		lookupNaming,
+		searchInputInstanceId,
+		datumId,
+	);
+}
+
+/** Emit already composed clauses in their original slots. Preview can
+ * inspect the guards before all server argument types are available. */
+export function emitXPathQueryClauses(
+	caseListConfig: CaseListConfig,
+	clauses: readonly XPathQueryClause[],
+	lookupNaming?: LookupWireNaming,
+	searchInputInstanceId?: `search-input:${string}`,
+	datumId?: (ref: DatumRef) => string | undefined,
+): ComposedXPathQuery {
 	const bindings = {
 		searchInputInstanceId,
 		...(datumId === undefined ? {} : { datumId }),

@@ -1,13 +1,10 @@
 /** Running-preview validation that mirrors exported CommCare search prompts. */
 
 import { isSilentRuntimeCsqlRejection } from "@/lib/commcare/csql/segment";
-import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
-import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
 import { workerPromptCheck } from "@/lib/commcare/generatedSearchWording";
 import {
 	buildRuntimeCsqlPromptValidations,
 	type ComposedXPathQuery,
-	composeXPathQueryEmission,
 } from "@/lib/commcare/suite/case-search/xpathQuery";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
@@ -28,6 +25,7 @@ import {
 	type SearchInputValues,
 	withSearchInputExpressionValues,
 } from "./runtimeBindings";
+import { previewSearchChecks } from "./searchCsqlRuntime";
 import type {
 	PreviewSearchEnvironment,
 	SearchScreenXPath,
@@ -257,23 +255,14 @@ function composedSearch(
 	caseListConfig: CaseListConfig,
 	caseType: string | undefined,
 	environment: PreviewSearchEnvironment,
-): ComposedXPathQuery | undefined | null {
-	try {
-		return composeXPathQueryEmission(
-			caseListConfig,
-			caseType,
-			moduleExpressionContexts(
-				environment.doc,
-				environment.moduleUuid,
-				environment.lookup?.naming,
-			),
-			environment.lookup?.naming,
-			undefined,
-			caseListStepDatumId(environment.doc, environment.moduleUuid),
-		);
-	} catch {
-		return null;
-	}
+): ReturnType<typeof previewSearchChecks> {
+	return previewSearchChecks(
+		environment.doc,
+		environment.moduleUuid,
+		caseListConfig,
+		caseType,
+		environment.lookup,
+	);
 }
 
 /**
@@ -338,7 +327,7 @@ function runtimeRejectionDecision(
 					includeFixtureAliases: true,
 				})),
 	]);
-	if (environment.caseDatabase !== undefined) {
+	if (environment.caseDatabase != null) {
 		instances.set(
 			"casedb",
 			caseDatabaseXPathInstance(

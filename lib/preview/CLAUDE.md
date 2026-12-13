@@ -292,6 +292,11 @@ submitted map identity so it does not reload Results.
 An admitted draft command preserves its input Map identity when no foreign keys
 need filtering. SearchInputForm uses that identity to recognize its own debounced
 acknowledgement; cloning it could overwrite a newer local answer with an older echo.
+When a data refresh interrupts the form's typing delay, the run keeps
+the unsent edit in that same scope. A waiting screen holds the prior
+submission and its identity until recovery reconciles the actual fields.
+Checks from before the refresh can no longer post answers. A new worker,
+platform or Preview session starts a new run even during the wait.
 
 The Search screen has its OWN worker runtime beside the form's. A runtime
 admits one active worker scope `(entryKey, profile)` and retires the active
@@ -332,6 +337,24 @@ without that result stops before SQL. Both paths use `engine/searchPattern.ts`
 to identify each pattern call by its position. Generated calls such as the
 two replacements in `normalize-space` still run synchronously. A branch that
 skips the authored call can finish without the worker.
+
+The Search screen waits for the device data its generated prompt checks
+read before accepting a manual Search. `pendingSearchPromptData` inspects
+the query's guards for fields the platform draws while the requested
+snapshot is missing. Android draws hidden values as fields too. The
+worker's groups, places and restored cases arrive together. Table rows
+arrive through the lookup provider. A query that reads those fixtures
+only to choose its results can open immediately. Its request waits in
+`searchWorld`. A table used by another clause can still be loading when
+an independent answer needs checking, so Preview can name its fixture by
+table identity before the definitions arrive. If a date shift needs the
+column type, Preview checks both possible server function names. They
+share the same device arguments, even within a choice or a nested shift.
+Only matching prompt checks survive this inspection. The actual request
+still requires the column type.
+`useSearchInputRunState` keeps a required guard table pending after a load
+failure. The Search pane and Results then offer the lookup provider's
+retry. An unrelated table failure leaves the prompt available.
 
 The device-casedb readiness gate is committed in a layout effect. Descendant
 form activation runs in passive effects, so the gate still arrives first, but

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import type { SearchInputDef } from "@/lib/domain";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { Module, SearchInputDef } from "@/lib/domain";
 import { PLATFORMS } from "@/lib/domain/platforms";
 import { PreviewDataRefusal, readPreviewScreen } from "../engine/dataRefusal";
 import {
@@ -9,6 +9,7 @@ import {
 	type PreviewSearchSessionValues,
 } from "../engine/identity";
 import type { SearchInputValues } from "../engine/runtimeBindings";
+import { pendingSearchPromptData } from "../engine/searchCsqlRuntime";
 import type { PreviewSearchEnvironment } from "../engine/searchExpressionEvaluation";
 import {
 	buildSearchRunState,
@@ -60,6 +61,10 @@ export interface SearchInputRunState {
 		automatic?: boolean,
 	) => Record<string, string>;
 	readonly changeDraft: (next: SearchInputValues) => void;
+	/** Keep typing canceled by a snapshot refresh before its debounce. */
+	readonly holdDraft: (next: SearchInputValues) => void;
+	/** A late check may still belong to the screen before a refresh. */
+	readonly acceptsAnswers: () => boolean;
 	readonly submit: (next: SearchInputValues, automatic?: boolean) => void;
 	/** Re-enter the submitted phase with the values of a search this screen
 	 *  did not press itself (the module's standing search context): the
@@ -82,11 +87,13 @@ export interface SearchInputRunState {
 	/** The screen has not opened yet: the session is still waiting for its
 	 *  worker (`identity.ts::awaitsPreviewIdentity`), or the lookup data that
 	 *  covers what the screen reads as it opens has not arrived
-	 *  (`searchRunState.ts::searchScreenOpeningCovered`). The screen has read
-	 *  nothing, holds no field, refuses nothing and waits, so no automatic
-	 *  search runs before its choice lists are judged, and a search pressed
-	 *  now would carry no hidden value. Their arrival opens it as above. */
+	 *  (`searchRunState.ts::searchScreenOpeningCovered`). The screen reads
+	 *  nothing, submits nothing and waits. An already opened screen keeps
+	 *  its answers and last submission while that data refreshes. */
 	readonly pending?: true;
+	readonly refreshing: boolean;
+	/** Which device load a generated prompt check still needs. */
+	readonly pendingPromptData?: "cases" | "lookup";
 }
 
 const DEFAULT_RULES = previewPlatformRules(
@@ -105,9 +112,11 @@ export function useSearchInputRunState(args: {
 		PreviewPlatformRules,
 		"hiddenSearchField" | "searchAddressPicker"
 	>;
-	/** The lookup data failed to load, so the screen opens over what the
-	 *  data it holds covers rather than waiting for data that will not
-	 *  arrive. */
+	/** The effective menu can omit Search for a particular selection. */
+	readonly projectedModule?: Module;
+	readonly lookupLoading?: boolean;
+	/** An ordinary choice list can open over the data it holds. A generated
+	 *  guard needs its table to decide whether to allow the request. */
 	readonly lookupLoadFailed?: boolean;
 	readonly waitsForConstraintCases?: boolean;
 }): SearchInputRunState {
@@ -118,6 +127,31 @@ export function useSearchInputRunState(args: {
 	 * session still waiting for its worker, or for the lookup data those
 	 * reads read, is read not at all. */
 	const waitingForWorker = awaitsPreviewIdentity(args.session);
+	const { doc, moduleUuid } = args.environment;
+	const menu = args.projectedModule ?? doc.modules[moduleUuid];
+	const rules = args.rules ?? DEFAULT_RULES;
+	const drawnInputs = useMemo(
+		() => drawnSearchInputs(args.searchInputs, rules),
+		[args.searchInputs, rules],
+	);
+	const casesMissing = args.environment.caseDatabase === null;
+	const lookup = args.environment.lookup;
+	const lookupMissing =
+		args.lookupLoading === true || args.lookupLoadFailed === true;
+	const pendingPromptData = useMemo(
+		() =>
+			pendingSearchPromptData(
+				doc,
+				menu,
+				{
+					cases: casesMissing,
+					lookup: lookupMissing,
+				},
+				lookup,
+				drawnInputs,
+			),
+		[doc, menu, casesMissing, lookupMissing, lookup, drawnInputs],
+	);
 	const ranges = useSearchRangeOpening(
 		args.scopeKey,
 		args.environment.moduleUuid,
@@ -129,6 +163,7 @@ export function useSearchInputRunState(args: {
 	const pending =
 		waitingForWorker ||
 		args.waitsForConstraintCases === true ||
+		pendingPromptData !== undefined ||
 		ranges.pending ||
 		ranges.retry !== undefined ||
 		(args.lookupLoadFailed !== true &&
@@ -167,10 +202,9 @@ export function useSearchInputRunState(args: {
 			args.environment,
 		],
 	);
-	/* A screen that waits or refuses holds no field: the state of a screen
-	 * with no inputs, which the opened screen replaces as a new revision. */
-	const webWidgets =
-		(args.rules ?? DEFAULT_RULES).hiddenSearchField === "hidden";
+	/* An initial wait or refusal holds no field. A refresh within an open
+	 * screen has no new revision to reconcile until its data arrives. */
+	const webWidgets = rules.hiddenSearchField === "hidden";
 	const desired = useMemo(() => {
 		if (read?.kind === "read")
 			return webWidgets
@@ -191,6 +225,11 @@ export function useSearchInputRunState(args: {
 		args.environment,
 	]);
 	const [stored, setStored] = useState(desired);
+	const refreshing =
+		read === undefined &&
+		!waitingForWorker &&
+		stored.scopeKey === args.scopeKey &&
+		(stored.allowedKeys.size > 0 || stored.hasSubmitted);
 	/* The new scope or revision is projected before the synchronization
 	 * effect can commit, once per stored and desired state: a projection
 	 * rebuilds its draft and submission, so a render that projected again
@@ -199,22 +238,45 @@ export function useSearchInputRunState(args: {
 	 * settle. The effect then stores that same projection, so the reference
 	 * the screen rendered is the one it keeps. */
 	const current = useMemo(
-		() => reconcileSearchRunState(stored, desired),
-		[stored, desired],
+		() => (refreshing ? stored : reconcileSearchRunState(stored, desired)),
+		[stored, desired, refreshing],
 	);
 	useEffect(() => {
+		if (refreshing) return;
 		setStored((previous) =>
 			previous === stored
 				? current
 				: reconcileSearchRunState(previous, desired),
 		);
-	}, [stored, current, desired]);
+	}, [stored, current, desired, refreshing]);
+	/* Commit the opening a callback belongs to. A check sent before a
+	 * reload cannot post its old verdict during the wait or after recovery.
+	 * The unmounting form's debounce cleanup may still save typing. */
+	const opening = useMemo(
+		() => ({
+			scopeKey: args.scopeKey,
+			ready: read?.kind === "read",
+			refreshing,
+		}),
+		[args.scopeKey, read?.kind, refreshing],
+	);
+	const active = useRef<typeof opening | undefined>(undefined);
+	useLayoutEffect(() => {
+		active.current = opening;
+		return () => {
+			active.current = undefined;
+		};
+	}, [opening]);
+	const acceptsAnswers = () => opening.ready && active.current === opening;
 	// The query reload identity must remain stable during unrelated renders.
 	const submitted = useMemo(
 		() => withHiddenValues(current.submitted, current.submittedHidden),
 		[current.submitted, current.submittedHidden],
 	);
 	return {
+		refreshing,
+		acceptsAnswers,
+		pendingPromptData,
 		retryOpening: ranges.retry,
 		openingMessage: ranges.message,
 		openingStopped: ranges.stopped,
@@ -231,21 +293,39 @@ export function useSearchInputRunState(args: {
 				...[...draft].filter(([key]) => !desired.hiddenWidgetKeys?.has(key)),
 				...desired.resolveHidden(automatic, draft),
 			]),
-		changeDraft: (next) =>
+		holdDraft: (next) => {
+			if (
+				!active.current?.refreshing ||
+				active.current.scopeKey !== args.scopeKey
+			)
+				return;
+			setStored((previous) =>
+				previous.draft === current.draft
+					? changeSearchRunDraft(previous, previous, next, false)
+					: previous,
+			);
+		},
+		changeDraft: (next) => {
+			if (!acceptsAnswers()) return;
 			setStored((previous) =>
 				changeSearchRunDraft(previous, desired, next, false),
-			),
-		submit: (next, automatic) =>
+			);
+		},
+		submit: (next, automatic) => {
+			if (!acceptsAnswers()) return;
 			setStored((previous) =>
 				changeSearchRunDraft(previous, desired, next, true, automatic),
+			);
+		},
+		restore: (values) => {
+			if (!acceptsAnswers()) return;
+			setStored((previous) => restoreSearchRun(previous, desired, values));
+		},
+		clear: () =>
+			setStored((previous) =>
+				clearSearchRun(previous, refreshing ? previous : desired),
 			),
-		restore: (values) =>
-			setStored((previous) => restoreSearchRun(previous, desired, values)),
-		clear: () => setStored((previous) => clearSearchRun(previous, desired)),
-		drawnInputs: drawnSearchInputs(
-			args.searchInputs,
-			args.rules ?? DEFAULT_RULES,
-		),
+		drawnInputs,
 		...(read?.kind === "refused" ? { refusal: read.refusal } : {}),
 		...(pending ? { pending: true as const } : {}),
 	};

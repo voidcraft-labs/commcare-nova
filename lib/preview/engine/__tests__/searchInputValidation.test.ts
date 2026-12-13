@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import {
+	promptLookupContext,
+	promptLookupRows,
+} from "@/lib/commcare/__tests__/searchPromptFixture";
+import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
+import { identityLookupWireNaming } from "@/lib/commcare/lookup/naming";
+import { composeXPathQueryEmission } from "@/lib/commcare/suite/case-search/xpathQuery";
+import {
 	advancedSearchInputDef,
 	type CaseListConfig,
 	COMMCARE_SEARCH_INVALID_MESSAGE,
@@ -24,10 +31,13 @@ import {
 	literal,
 	matchAll,
 	matchesPattern,
+	or,
 	prop,
 	sessionContext,
 	sessionUser,
 	subcasePath,
+	tableColumn,
+	tableLookup,
 	term,
 	today,
 	whenInput,
@@ -38,6 +48,11 @@ import { evaluateAsync } from "../../xpath/asyncEvaluator";
 import { toBoolean } from "../../xpath/coerce";
 import { previewDataRefusalOf } from "../dataRefusal";
 import type { PreviewSearchSessionValues } from "../identity";
+import { previewLookupData } from "../lookupEvaluation";
+import {
+	moduleSearchReadsCaseDatabase,
+	pendingSearchPromptData,
+} from "../searchCsqlRuntime";
 import type { SearchScreenXPath } from "../searchExpressionEvaluation";
 import {
 	searchFindsNothing,
@@ -78,6 +93,10 @@ function locationInput(uuid: typeof FIRST, name: string, property: string) {
 }
 
 describe("searchInputRuntimeQuoteErrors", () => {
+	if (promptLookupContext.kind !== "available")
+		throw new Error("The prompt fixture needs its lookup tables.");
+	const tables = promptLookupContext.definitions;
+
 	it("checks the answer synchronously when normalization skips the pattern", () => {
 		const username = term(sessionContext("username"));
 		const config: CaseListConfig = {
@@ -157,7 +176,7 @@ describe("searchInputRuntimeQuoteErrors", () => {
 		}
 	});
 
-	it("checks the chosen branch over the supplied worker groups", async () => {
+	it("waits for the worker's groups before checking the chosen branch", async () => {
 		const config: CaseListConfig = {
 			...resolveCaseListConfig({
 				columns: [],
@@ -175,6 +194,16 @@ describe("searchInputRuntimeQuoteErrors", () => {
 			{ id: "north", name: "North", details: [] },
 			{ id: "south", name: "South", details: [] },
 		];
+		const environment = validationEnvironment(config);
+		const { doc, moduleUuid } = environment;
+		const menu = doc.modules[moduleUuid];
+		expect(moduleSearchReadsCaseDatabase(menu)).toBe(true);
+		expect(
+			pendingSearchPromptData(doc, menu, { cases: true, lookup: false }),
+		).toBe("cases");
+		expect(
+			pendingSearchPromptData(doc, menu, { cases: false, lookup: true }),
+		).toBeUndefined();
 		for (const size of [1, 2]) {
 			const errors = await searchInputSubmissionErrorsOnDevice(
 				WEB_APPS_RULES,
@@ -183,7 +212,7 @@ describe("searchInputRuntimeQuoteErrors", () => {
 				new Map([["query", `O'Brien said "hello"`]]),
 				undefined,
 				{
-					...validationEnvironment(config),
+					...environment,
 					caseDatabase: {
 						rows: [],
 						indices: [],
@@ -194,6 +223,277 @@ describe("searchInputRuntimeQuoteErrors", () => {
 			);
 			if (size === 1) expect(errors.get("query")).toContain("quotation mark");
 			else expect(errors.size).toBe(0);
+		}
+	});
+
+	it("waits for case or place counts that choose an advanced prompt's guard", () => {
+		for (const rows of [
+			count({ kind: "cases", source: "casedb", where: [] }),
+			count({ kind: "locations", where: [] }),
+		]) {
+			const predicate = ifExpr(
+				matchesPattern(rows, "^0$"),
+				whenInput(input(FIRST), eq(prop("patient", "case_name"), input(FIRST))),
+				matchAll(),
+			);
+			const { doc, moduleUuid } = validationEnvironment(
+				resolveCaseListConfig({
+					columns: [],
+					searchInputs: [
+						advancedSearchInputDef(FIRST, "query", "Query", "text", predicate),
+					],
+				}),
+			);
+			const menu = doc.modules[moduleUuid];
+			expect(
+				pendingSearchPromptData(doc, menu, { cases: true, lookup: false }),
+			).toBe("cases");
+		}
+	});
+
+	it("waits for a lookup behind a guard and judges the answer over its rows", async () => {
+		const countRows = count({
+			kind: "table-rows",
+			tableId: tables[0].id,
+			where: [],
+		});
+		const config = resolveCaseListConfig({
+			columns: [],
+			searchInputs: [
+				advancedSearchInputDef(FIRST, "query", "Query", "text", matchAll()),
+			],
+			searchCondition: ifExpr(
+				matchesPattern(countRows, "^3$"),
+				whenInput(input(FIRST), eq(prop("patient", "case_name"), input(FIRST))),
+				matchAll(),
+			),
+		});
+		const environment = validationEnvironment(config);
+		const { doc, moduleUuid } = environment;
+		const menu = doc.modules[moduleUuid];
+		expect(moduleSearchReadsCaseDatabase(menu)).toBe(false);
+		expect(
+			pendingSearchPromptData(doc, menu, { cases: true, lookup: true }),
+		).toBe("lookup");
+		expect(
+			pendingSearchPromptData(doc, menu, { cases: true, lookup: false }),
+		).toBeUndefined();
+		const errors = await searchInputSubmissionErrorsOnDevice(
+			WEB_APPS_RULES,
+			config,
+			"patient",
+			new Map([["query", `O'Brien said "hello"`]]),
+			undefined,
+			{
+				...environment,
+				lookup: previewLookupData({
+					projectRevision: "1",
+					definitions: tables,
+					rowsByTable: promptLookupRows,
+				}),
+			},
+			{ evaluateOnDevice: evaluateOnWorker },
+		);
+		expect(errors.get("query")).toContain("quotation mark");
+	});
+
+	it("checks an independent prompt while request-only fixtures are loading", () => {
+		const config = resolveCaseListConfig({
+			columns: [],
+			searchInputs: [
+				advancedSearchInputDef(
+					FIRST,
+					"query",
+					"Query",
+					"text",
+					whenInput(
+						input(FIRST),
+						eq(prop("patient", "case_name"), input(FIRST)),
+					),
+				),
+			],
+			searchCondition: ifExpr(
+				gt(
+					count({ kind: "worker-groups", where: [] }),
+					count({
+						kind: "table-rows",
+						tableId: tables[0].id,
+						where: [],
+					}),
+				),
+				eq(prop("patient", "label"), literal("North")),
+				matchAll(),
+			),
+		});
+		const environment = validationEnvironment(config);
+		const { doc, moduleUuid } = environment;
+		const menu = doc.modules[moduleUuid];
+		expect(moduleSearchReadsCaseDatabase(menu)).toBe(true);
+		expect(
+			pendingSearchPromptData(doc, menu, { cases: true, lookup: true }),
+		).toBeUndefined();
+		const errors = searchInputRuntimeQuoteErrors(
+			config,
+			"patient",
+			new Map([["query", `O'Brien said "hello"`]]),
+			undefined,
+			{ ...environment, caseDatabase: null },
+		);
+		expect(errors.get("query")).toContain("quotation mark");
+	});
+
+	function dateLookup() {
+		const [regions] = tables;
+		const [code, label] = regions.columns;
+		const rows = promptLookupRows.get(regions.id);
+		if (!rows) throw new Error("The prompt fixture needs regions.");
+		const dates = previewLookupData({
+			projectRevision: "1",
+			definitions: [
+				{
+					...regions,
+					columns: [code, { ...label, dataType: "date" }],
+				},
+			],
+			rowsByTable: new Map([
+				[
+					regions.id,
+					rows.map((row) => ({
+						...row,
+						values: {
+							[code.id]: row.values[code.id],
+							[label.id]: "2026-01-01",
+						},
+					})),
+				],
+			]),
+		});
+		const date = tableLookup(
+			regions.id,
+			label.id,
+			eq(tableColumn(regions.id, code.id), literal("north")),
+		);
+		return { date, dates };
+	}
+
+	it.each(["and", "or"])(
+		"keeps a group's prompt check independent of a typed lookup date under %s",
+		async (operator) => {
+			const { date, dates } = dateLookup();
+			const byDate = eq(
+				prop("patient", "due_date"),
+				dateAdd(date, "days", term(literal(1))),
+			);
+			const byName = ifExpr(
+				matchesPattern(count({ kind: "worker-groups", where: [] }), "^1$"),
+				whenInput(input(FIRST), eq(prop("patient", "case_name"), input(FIRST))),
+				matchAll(),
+			);
+			const config = resolveCaseListConfig({
+				columns: [],
+				searchInputs: [
+					advancedSearchInputDef(FIRST, "query", "Query", "text", matchAll()),
+				],
+				searchCondition:
+					operator === "and" ? and(byDate, byName) : or(byDate, byName),
+			});
+			const environment = validationEnvironment(config);
+			const { doc, moduleUuid } = environment;
+			const menu = doc.modules[moduleUuid];
+			// The guard inspection never makes an untyped request exportable.
+			const untyped = identityLookupWireNaming();
+			expect(() =>
+				composeXPathQueryEmission(
+					config,
+					"patient",
+					moduleExpressionContexts(doc, moduleUuid, untyped),
+					untyped,
+				),
+			).toThrow("cannot choose between");
+			for (const lookup of [undefined, dates]) {
+				expect(
+					pendingSearchPromptData(
+						doc,
+						menu,
+						{
+							cases: true,
+							lookup: !lookup,
+						},
+						lookup,
+					),
+				).toBe("cases");
+				expect(
+					pendingSearchPromptData(
+						doc,
+						menu,
+						{
+							cases: false,
+							lookup: !lookup,
+						},
+						lookup,
+					),
+				).toBeUndefined();
+				const errors = await searchInputSubmissionErrorsOnDevice(
+					WEB_APPS_RULES,
+					config,
+					"patient",
+					new Map([["query", `O'Brien said "hello"`]]),
+					undefined,
+					{
+						...environment,
+						lookup,
+						caseDatabase: {
+							rows: [],
+							indices: [],
+							workerGroups: [{ id: "north", name: "North", details: [] }],
+						},
+					},
+					{ evaluateOnDevice: evaluateOnWorker },
+				);
+				expect(errors.get("query")).toContain("quotation mark");
+			}
+		},
+	);
+
+	it("checks a calendar quantity inside nested shifts even while their result-only table is missing", () => {
+		const { date, dates } = dateLookup();
+		const predicate = whenInput(
+			input(FIRST),
+			eq(
+				prop("patient", "due_date"),
+				dateAdd(
+					dateAdd(date, "days", term(literal(1))),
+					"months",
+					double(term(input(FIRST))),
+				),
+			),
+		);
+		const config = resolveCaseListConfig({
+			columns: [],
+			searchInputs: [
+				advancedSearchInputDef(FIRST, "months", "Months", "text", predicate),
+			],
+		});
+		const environment = validationEnvironment(config);
+		const { doc, moduleUuid } = environment;
+		expect(
+			pendingSearchPromptData(doc, doc.modules[moduleUuid], {
+				cases: false,
+				lookup: true,
+			}),
+		).toBeUndefined();
+		for (const lookup of [undefined, dates]) {
+			const check = (months: string) =>
+				searchInputRuntimeQuoteErrors(
+					config,
+					"patient",
+					new Map([["months", months]]),
+					undefined,
+					{ ...environment, lookup },
+				);
+			expect(check("1.5").get("months")).toContain("whole number");
+			expect(check("2").size).toBe(0);
+			expect(check("").size).toBe(0);
 		}
 	});
 
