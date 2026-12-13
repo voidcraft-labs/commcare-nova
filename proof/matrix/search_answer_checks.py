@@ -54,7 +54,7 @@ def built_checks(archive):
     return etree.tostring(queries[0], encoding="unicode")
 
 
-def exercise_search_checks(project, editor_driver, worker, *, configure_visits=None):
+def exercise_search_checks(project, editor_driver, worker, *, configure_visits=None, check_read=None):
     from proof.hq.conftest import nova_shaped_upload
 
     unit, app_id = project.unit, project.app_id
@@ -106,7 +106,7 @@ def exercise_search_checks(project, editor_driver, worker, *, configure_visits=N
         assert village["validation"]["rule"]["left"]["via"]["term"]["searchInputUuid"] == code["uuid"]
         assert [village["validation"]["message"], code["validation"]["message"]] == [COUNT_MESSAGE, QUOTE_MESSAGE]
 
-        for stage in ("published", "edited"):
+        for before, stage in (("source", "published"), ("published", "edited")):
             if stage == "edited":
                 label = "Code from the register"
                 code["label"] = label
@@ -119,6 +119,8 @@ def exercise_search_checks(project, editor_driver, worker, *, configure_visits=N
                 assert published["kind"] == "read", published.get("findings")
             else:
                 published = first
+            if check_read:
+                check_read(before, source, published)
             application = published["application"]
             verify(application["modules"][1]["search_config"], label)
             assert not any(place.startswith("/menu/1/search_config/properties/")
@@ -137,4 +139,6 @@ def exercise_search_checks(project, editor_driver, worker, *, configure_visits=N
             }])
             assert reread["kind"] == "read", reread.get("findings")
             assert reread["differences"] == [], reread["differences"]
+            if check_read:
+                check_read(stage, source, reread)
             worker(stage, label)

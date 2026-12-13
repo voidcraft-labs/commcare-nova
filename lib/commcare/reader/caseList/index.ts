@@ -77,7 +77,7 @@ import {
 } from "../jsonCursor";
 import { handedOff, type PendingExpression } from "../pendingExpressions";
 import { keptMediaPaths, readProjectionInputs } from "../projectionInputs";
-import { applyExpressionClaim, provisionalDocument } from "../provisional";
+import { provisionalDocument } from "../provisional";
 import { listFilterWithoutOwnerClause } from "../search/settings";
 import { sameXPathText } from "../syntaxCompare";
 import { ATTRIBUTE_PROPERTIES } from "./attributeColumns";
@@ -111,6 +111,7 @@ import {
 	CALCULATED_FIELD,
 	implicitRuleColumn,
 	ORDER_CLAIMS,
+	refuseMovedAnswerSorts,
 	retainSortComparisons,
 } from "./order";
 import { withReadTexts } from "./readTexts";
@@ -1071,6 +1072,7 @@ function listDifference(
 				return "schema:DetailColumn.case_tile_field";
 		}
 	}
+	refuseMovedAnswerSorts(ctx, doc, reading, shortStored, inputs);
 	const sortKey = sortDifference(
 		ctx,
 		reading,
@@ -1456,25 +1458,7 @@ export function lookupResultFormulasAsKeys(doc: BlueprintDoc): BlueprintDoc {
 }
 
 export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
-	// A calculated column shown on both screens is registered from one detail; the other
-	// detail's `field` holds the same tree (the join's equality), so the expression stage's
-	// claim of the registration holds it too, handed off as the registration's is (a table the
-	// catalog lacks is project data's one finding).
 	const registrations = ctx.pending.list();
-	for (const reading of caseListReadings(ctx).values())
-		for (const twin of reading.twins) {
-			const outcome = ctx.pending.outcome(twin.registration);
-			// A reader-claimed tree's claims are its registrar's; one the stage held no tree for
-			// stands under the stage's claim at both details.
-			if (
-				registrations[twin.registration]?.readerClaimed === true &&
-				outcome.expression !== undefined
-			)
-				continue;
-			const claim = outcome.claim;
-			if (claim !== undefined)
-				applyExpressionClaim(ctx, { ...claim, place: twin.place }, twin.site);
-		}
 	if (ctx.doc === undefined) return;
 	const early = EARLY_SORT_DECLARATIONS.get(ctx) ?? [];
 	if (early.length > 0)
@@ -1510,7 +1494,7 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 		ctx.doc = settleSearchResultDetailColumns(ctx.doc, module.uuid, reading);
 		const movedAnswers = settleSearchAnswerColumns(ctx, module.uuid);
 		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading);
-		const resultBindings = new Set<string>();
+		const resultBindings = new Map<string, number>();
 		for (const i of ctx.pending.of("module", module.uuid)) {
 			const next = registrations[i];
 			if (
@@ -1519,18 +1503,22 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 			)
 				continue;
 			if (ctx.pending.outcome(i).expression !== undefined)
-				resultBindings.add(
+				resultBindings.set(
 					JSON.stringify([
 						next.ref.member.columnUuid,
 						next.ref.member.branch ?? null,
 					]),
+					i,
 				);
 		}
 		for (const [index, joined] of reading.joined.columns.entries()) {
 			if (!joined.proposal.resultFormula) continue;
 			const uuid = reading.uuids[index];
+			const result = resultBindings.get(
+				JSON.stringify([uuid, "search-result"]),
+			);
 			if (
-				!resultBindings.has(JSON.stringify([uuid, "search-result"])) ||
+				result === undefined ||
 				(joined.proposal.expression !== undefined &&
 					!resultBindings.has(JSON.stringify([uuid, null])))
 			)
@@ -1541,20 +1529,13 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 				String,
 			).value;
 			// A search-only calculation shown on both details: the other detail's field.
-			for (const twin of reading.twins) {
-				const ref = registrations[twin.registration]?.ref;
-				if (
-					ref?.entity === "module" &&
-					ref.slot === "case_list_column_expression" &&
-					ref.member.columnUuid === uuid &&
-					ref.member.branch === "search-result"
-				)
-					twin.site.json.take(
-						"field",
-						COLUMN_CLAIMS.searchResultCalculation,
-						String,
-					).value;
-			}
+			ctx.pending
+				.site(result)
+				.alsoAt?.json.take(
+					"field",
+					COLUMN_CLAIMS.searchResultCalculation,
+					String,
+				).value;
 		}
 
 		const doc = ctx.doc;
@@ -1658,6 +1639,7 @@ function settleSearchAnswerColumns(
 	moduleUuid: Uuid,
 ): ReadonlySet<Uuid> {
 	const doc = ctx.doc;
+	if (!doc) return new Set();
 	const module = doc.modules[moduleUuid];
 	const settled = (module?.caseListConfig?.columns ?? []).flatMap(
 		(column, index) => {

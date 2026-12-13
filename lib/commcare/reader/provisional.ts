@@ -1119,9 +1119,16 @@ export function applyExpressionReading(
 			const source = missingChoiceSources.get(ref.uuid);
 			if (source !== undefined) covered.set(claim.source, source);
 		}
-		apply(claim.source, () =>
-			applyExpressionClaim(ctx, claim, ctx.pending.site(claim.source).at),
-		);
+		apply(claim.source, () => {
+			const { at, alsoAt } = ctx.pending.site(claim.source);
+			applyExpressionClaim(ctx, claim, at);
+			if (alsoAt !== undefined)
+				applyExpressionClaim(
+					ctx,
+					{ ...claim, place: alsoAt.json.place },
+					alsoAt,
+				);
+		});
 		if (
 			ref.entity === "field" &&
 			ref.slot === "choice_rows" &&
@@ -1269,7 +1276,7 @@ export function recordExpressionRewrite(
 	source: number,
 	rewrite: Omit<ExpressionReading["rewrites"][number], "source">,
 ): void {
-	const at = ctx.pending.site(source).at;
+	const { at, alsoAt } = ctx.pending.site(source);
 	const registration = ctx.pending.list()[source];
 	ctx.facts.rewrites.push(
 		"json" in at
@@ -1281,6 +1288,12 @@ export function recordExpressionRewrite(
 					}
 				: rewrite,
 	);
+	if (alsoAt !== undefined)
+		ctx.facts.rewrites.push({
+			...rewrite,
+			place: alsoAt.json.place,
+			pointer: `${alsoAt.json.pointer}/${pointerToken(alsoAt.key)}`,
+		});
 }
 
 /** Try the compact condition against the actual form, table and case catalog.

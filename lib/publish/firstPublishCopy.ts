@@ -57,9 +57,9 @@ export const FIRST_PUBLISH_SENTENCES: Readonly<
 	"instant-comparison":
 		"An expression that compares two dates and times now compares the moments themselves, the same in every time zone. Where one side is a date and time written as text or read from a case, CommCare answered an earlier-or-later comparison false every time, so it can now be true. In CommCare HQ's form builder these expressions will look longer.",
 	"empty-rows-guard":
-		"An expression that reads a lookup table, your places or a search answer now reads blank when there is nothing to read. Before, it stopped the form.",
+		"An expression that reads a lookup table, your places or a search answer now reads blank when there is nothing to read. This can keep a screen or form from stopping.",
 	"absent-session-value-guard":
-		"An expression that reads the screen width or the app's language now reads blank where CommCare has none to give. Before, it stopped the form.",
+		"An expression that reads the screen width or the app's language now reads blank where CommCare has none to give. This can keep a screen or form from stopping.",
 	"row-predicate-current":
 		"Inside a repeat, a choice filter that names another question of that repeat now reads this entry's answer. Before, CommCare stopped on it or used one entry's answer for every entry.",
 	"search-value-guards":

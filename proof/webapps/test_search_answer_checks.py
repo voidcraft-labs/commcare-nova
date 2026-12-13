@@ -1,5 +1,6 @@
 """Search checks, forms and calculated case columns read the answers to a completed Search."""
 
+import json
 from dataclasses import replace
 
 from lxml import etree
@@ -142,6 +143,59 @@ def test_followup_reads_the_completed_blank_search_answer(
         exercise_search_checks(project, editor_driver, worker, configure_visits=_visits_read_the_code)
 
 
+def _visit_calculations(*, guarded):
+    answers = "instance('search-input:results:inline')/input/field"
+
+    def scalar(name):
+        value = f"{answers}[@name = '{name}']"
+        return f"if(count({answers}) > 0, {value}, '')" if guarded else value
+
+    area = f"concat({scalar('region')}, ' [', {scalar('home')}, ']')"
+    missing = f"if(count({answers}[@name = 'district']), false(), true())"
+    return area, f"if({missing}, 'missing', 'present')"
+
+
+def _check_visit_calculations(stage, source, reading):
+    """Every saved field needs its own Search claim, even when both screens share one Nova column."""
+    from proof.checks import parity
+    from proof.observe.manifest import expression_tree
+
+    app = json.loads(source["source"]["body"])
+    guarded = stage != "source"
+    expected = {
+        f"/modules/2/case_details/{screen}/columns/{index}/field": expression_tree(formula)
+        for screen in ("short", "long")
+        for index, formula in enumerate(_visit_calculations(guarded=guarded), 1)
+    }
+    # Compare each save directly. The two fields keep their positions and class across publishes.
+    uses = list(parity.search_detail_uses(
+        parity.source_uses(app), parity.manifest(), [parity.SEARCH_RESULT_CALCULATION],
+    ))
+    assert {one.use.where: expression_tree(one.use.at.value) for one in uses} == expected, reading["id"]
+    claims = parity.records_of(reading["claims"])
+    assert parity.join(uses, claims, document=reading["id"]) == []
+    entries = {
+        "schema:DetailColumn.field": parity.SEARCH_RESULT_CALCULATION,
+        "instance-scheme:search-input": (
+            "expressions-and-data/search-input-results-read-in-the-case-list-of-an-inline-search"
+        ),
+    }
+    assert sorted(
+        (record.where, record.key, record.entry, record.standing) for record in claims
+        if record.artifact == "app.json" and record.where in expected and record.key in entries
+    ) == sorted((where, key, entry, "held") for where in expected for key, entry in entries.items()), reading["id"]
+
+    if "application" in reading:
+        changes = [
+            place for change in reading["firstPublishPlaces"] if change["id"] == "empty-rows-guard"
+            for place in change["places"] if place.startswith("/menu/2/case_details/")
+        ]
+        assert changes == ([] if guarded else [
+            "/menu/2/case_details/long/columns/1/field",
+            "/menu/2/case_details/short/columns/1/field",
+        ]), reading["id"]
+
+
 def _visits_show_sorted_answers(author, app_id):
     from proof.matrix.bases import _pages
     from proof.matrix.bases.case_lists import _column, _sort
@@ -156,13 +210,11 @@ def _visits_show_sorted_answers(author, app_id):
             field("region", "Region", hidden=True, default_value="'North'", exclude=True),
         ],
     )
-    answers = "instance('search-input:results:inline')/input/field"
-    area = f"concat({answers}[@name = 'region'], ' [', {answers}[@name = 'home'], ']')"
-    missing = f"if(count({answers}[@name = 'district']), false(), true())"
+    area, district = _visit_calculations(guarded=False)
     columns = [
         _column("name", "Name"),
         _column(area, "Area", useXpathExpression=True),
-        _column(f"if({missing}, 'missing', 'present')", "District answer", useXpathExpression=True),
+        _column(district, "District answer", useXpathExpression=True),
     ]
     # Sorting keeps these as ordinary calculated columns on both screens.
     _pages.save_case_list(author, app_id, 2, columns=columns, sort_elements=[
@@ -234,4 +286,7 @@ def test_sorted_results_and_details_read_the_starting_address_only_on_automatic_
                 ]
 
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
-        exercise_search_checks(project, editor_driver, worker, configure_visits=_visits_show_sorted_answers)
+        exercise_search_checks(
+            project, editor_driver, worker, configure_visits=_visits_show_sorted_answers,
+            check_read=_check_visit_calculations,
+        )

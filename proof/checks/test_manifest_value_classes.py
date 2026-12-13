@@ -11459,7 +11459,7 @@ def test_compound_search_calculation_requires_the_route_and_all_answer_nodes(
     elif route == "android":
         body["cloudcare_enabled"] = False
     field, = _app_uses(body, manifest, "schema:DetailColumn.field")
-    assert classes.standalone_result_calculation(field, manifest) is expected
+    assert classes.search_result_calculation(field, manifest) is expected
 
 
 @pytest.mark.parametrize(("result", "expected"), [
@@ -11475,7 +11475,50 @@ def test_guarded_search_result_does_not_classify_an_unrecognized_branch(manifest
         f"cond(count(current()/../../results) > 0, {result}, ./case_name)"
     )
     field, = _app_uses(body, manifest, "schema:DetailColumn.field")
-    assert classes.standalone_result_calculation(field, manifest) is expected
+    assert classes.search_result_calculation(field, manifest) is expected
+
+
+def test_inline_search_calculations_require_their_own_query_and_each_answer_path(manifest):
+    rows = "instance('search-input:results:visits')/input/field"
+    home = f"{rows}[@name = 'home']"
+    area = f"{rows}[@name = 'area']"
+    guard = f"if(count({rows}) > 0, {home}, '')"
+    shown = f"concat({area}, ' ', {guard})"
+    presence = f"if(count({home}), 'present', 'missing')"
+    module = _search_module(
+        inline_search=True, auto_launch=True, default_search=True, instance_name="visits",
+        properties=[_prompt("home", appearance="address", exclude=True), _prompt("area", hidden=True, exclude=True)],
+    )
+
+    def held(expression):
+        module["case_details"] = {
+            "doc_type": "DetailPair",
+            **{screen: {"doc_type": "Detail", "columns": [_column(expression, useXpathExpression=True)]}
+               for screen in ("short", "long")},
+        }
+        fields = _app_uses(_app([module], cloudcare_enabled=True), manifest, "schema:DetailColumn.field")
+        assert len(fields) == 2
+        return [classes.search_result_calculation(field, manifest) for field in fields]
+
+    for expression in (home, shown, presence):
+        assert held(expression) == [True, True], expression
+    for expression in (
+        shown.replace("results:visits", "results:inline"),
+        shown.replace("results:visits", "results"),
+        shown.replace("'area'", "'other'"),
+        shown.replace("@name", "@id"),
+        shown.replace("> 0", "> 1"),
+        shown.replace(", '')", ", 'unknown')"),
+        f"count({guard})",
+        f"concat({area}, instance('results:visits')/results/case)",
+    ):
+        assert held(expression) == [False, False], expression
+    config = module["search_config"]
+    config["auto_launch"] = False
+    assert held(shown) == [False, False]
+    config["auto_launch"] = True
+    config["properties"].append(_prompt("home"))
+    assert held(shown) == [False, False]
 
 
 def _search_case_choice_editor_source():

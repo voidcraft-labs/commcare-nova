@@ -1401,14 +1401,6 @@ export function joinDetailColumns(
 	return { columns, listOrder, detailOrder };
 }
 
-/** A calculated column's `field`, or a mapping condition's `key`, in the detail its expression was not registered from: the same
- *  tree, so the expression stage's claim of the registration holds it too. */
-export interface ColumnFieldTwin {
-	readonly registration: number;
-	readonly site: { readonly json: JsonCursor; readonly key: string };
-	readonly place: HqPlace;
-}
-
 /** What the second pass compares for one menu's case list. */
 export interface CaseListReading {
 	readonly module: DraftModule;
@@ -1421,8 +1413,6 @@ export interface CaseListReading {
 	readonly joined: JoinedDetails;
 	/** The registration of the list filter, where the short detail holds one. */
 	readonly filter?: number;
-	/** The `field` of each calculated column's other detail, held by its registration's claim. */
-	readonly twins: readonly ColumnFieldTwin[];
 	/** Whether every column and key was read: false where a finding stands on the list. */
 	readonly whole: boolean;
 	/** The stored columns of each detail an inert row dropped, by index: no build writes them. */
@@ -3219,9 +3209,12 @@ export function readCaseDetails(
 		if (detailed.length) config.detailTabs = detailed;
 	}
 	const named = applicationReading(ctx)?.languages.tagOf !== undefined;
-	const twins: ColumnFieldTwin[] = [];
 	joined.columns.forEach((column, index) => {
 		const uuid = uuids[index] as Uuid;
+		const other =
+			column.proposal.json === shortProposals[column.short ?? -1]?.json
+				? longProposals[column.long ?? -1]
+				: shortProposals[column.short ?? -1];
 		const built = {
 			...column.proposal.column,
 			uuid,
@@ -3271,7 +3264,8 @@ export function readCaseDetails(
 					if (source !== undefined || row.when !== undefined || known)
 						row.uuid = matched;
 					if (source) {
-						const registration = ctx.pending.register(
+						const twin = other?.conditions?.get(index);
+						ctx.pending.register(
 							{
 								ref: {
 									entity: "module",
@@ -3285,14 +3279,10 @@ export function readCaseDetails(
 								key: source.key,
 							},
 							source.at,
+							twin && twin.at.json !== source.at.json
+								? { alsoAt: twin.at }
+								: undefined,
 						);
-						const other =
-							column.proposal.json === shortProposals[column.short ?? -1]?.json
-								? longProposals[column.long ?? -1]
-								: shortProposals[column.short ?? -1];
-						const twin = other?.conditions?.get(index);
-						if (twin && twin.at.json !== source.at.json)
-							twins.push({ registration, site: twin.at, place: twin.place });
 					}
 				}
 			}
@@ -3333,20 +3323,10 @@ export function readCaseDetails(
 				: text;
 		const resultFormula = column.proposal.resultFormula;
 		const expression = column.proposal.expression;
-		// The column's other detail holds the same tree (the join's equality), so its `field`
-		// is held as the registered one is.
 		const twin =
-			column.proposal.json === shortProposals[column.short ?? -1]?.json
-				? longProposals[column.long ?? -1]
-				: shortProposals[column.short ?? -1];
-		const twinOf = (registration: number) => {
-			if (twin !== undefined && twin.json !== column.proposal.json)
-				twins.push({
-					registration,
-					site: { json: twin.json, key: "field" },
-					place: twin.json.place,
-				});
-		};
+			other && other.json !== column.proposal.json
+				? { alsoAt: { json: other.json, key: "field" } }
+				: undefined;
 		if (built.kind === "calculated" && resultFormula !== undefined) {
 			// A search-only calculation is the whole field of each detail that shows it.
 			const physical =
@@ -3355,7 +3335,7 @@ export function readCaseDetails(
 							i === 0 ? column.short !== undefined : column.long !== undefined,
 						)
 					: [column.short !== undefined ? screens[0] : screens[1]];
-			const registration = ctx.pending.register(
+			ctx.pending.register(
 				{
 					suiteDetails: physical.flatMap((screen) => screen.ids),
 					suiteSources:
@@ -3378,14 +3358,14 @@ export function readCaseDetails(
 					sharedSourceClasses: true,
 				},
 				resultFormula.at,
+				expression === undefined ? twin : undefined,
 			);
-			if (expression === undefined) twinOf(registration);
 		}
 		if (built.kind === "calculated" && expression !== undefined) {
 			const physical = screens.filter((_, i) =>
 				i === 0 ? column.short !== undefined : column.long !== undefined,
 			);
-			const registration = ctx.pending.register(
+			ctx.pending.register(
 				{
 					suiteDetails: physical.flatMap((screen) => screen.ids),
 					suiteSources:
@@ -3411,8 +3391,8 @@ export function readCaseDetails(
 					...(resultFormula !== undefined && { sharedSourceClasses: true }),
 				},
 				expression.at,
+				twin,
 			);
-			twinOf(registration);
 			(built as { expression: unknown }).expression =
 				pendingPlaceholder("value");
 		}
@@ -3536,7 +3516,6 @@ export function readCaseDetails(
 		uuids,
 		joined,
 		...(filter !== undefined && { filter }),
-		twins,
 		whole,
 		dropped,
 	});
