@@ -332,6 +332,7 @@ import {
 	reconcilePreviewCaseChoices,
 	togglePreviewCaseChoice,
 } from "@/lib/preview/orderedCaseSelection";
+import { completedDetailAnswers } from "@/lib/preview/pinnedCaseTile";
 import { searchScreenHeading } from "@/lib/preview/platform";
 import {
 	type RuntimeMessage,
@@ -1048,6 +1049,13 @@ export function CaseListScreen({
 	/* An inline Search runs before the list exists. A saved condition applies
 	 * to a Search action on the ordinary list, which inline Search omits. */
 	const formsReadSearch = mod !== undefined && moduleFormsReadSearch(mod);
+	const detailAnswers = useMemo(
+		() =>
+			formsReadSearch && searchState?.kind === "completed"
+				? completedDetailAnswers(config?.searchInputs ?? [], searchState)
+				: undefined,
+		[config, formsReadSearch, searchState],
+	);
 	const searchButtonCondition = formsReadSearch
 		? undefined
 		: searchConfig?.searchButtonDisplayCondition;
@@ -2577,12 +2585,7 @@ export function CaseListScreen({
 		...(detailOpening !== undefined && {
 			resultDetail: { ...detailOpening, previewRun: previewSessionId },
 		}),
-		// A detail in a menu whose forms read the search reads the completed
-		// search's answers, which its inline query keeps beside the results.
-		...(formsReadSearch &&
-			searchState?.kind === "completed" && {
-				searchAnswers: searchState.answers,
-			}),
+		searchAnswers: detailAnswers,
 	});
 	const retryCasesWithFocus = useCallback(async () => {
 		const pending = reloadCases();
@@ -4671,10 +4674,7 @@ export function CaseListScreen({
 								scopeKey: restoreScopeKey,
 								search: readsSearchResults && fixedResultCaseIds === undefined,
 								positionScreen: "detail",
-								...(formsReadSearch &&
-									searchState?.kind === "completed" && {
-										searchAnswers: searchState.answers,
-									}),
+								searchAnswers: detailAnswers,
 								...(detailOpening && {
 									resultDetail: {
 										...detailOpening,

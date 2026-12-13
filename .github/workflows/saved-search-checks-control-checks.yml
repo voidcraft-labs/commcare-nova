@@ -26,21 +26,16 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Validate Search choices, request parameters and returned case IDs
-        run: npm test -- --maxWorkers=2 components/preview/shared/__tests__/SearchOpeningChecks.test.tsx lib/preview/engine/__tests__/{evaluateSearch.test.ts,searchResultsSnapshot.postgres.test.ts} lib/preview/engine/__tests__/{completedSearchRequest,searchInputConstraints,searchInputValidation}.test.ts lib/preview/app-tests/__tests__/registrationReturnSearch.postgres.test.ts
+      - name: Read completed Search answers in Details and in pinned tiles
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts lib/preview/__tests__/{standingSearchRunAgain,menuProjection}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Compare the first manual press after automatic Results and the earlier pending check
+      - name: Compare prior Details projection
         if: ${{ !cancelled() }}
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          compare() {
-            git fetch --no-tags --depth=1 origin "$1"
-            git restore -s "$1" -- lib components ':!**/__tests__/**'
-            if npm test -- --maxWorkers=2 "$2" -t "$3" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-            grep -E ' FAIL |AssertionError|Tests  |Expected:|Received:|Error:' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
-            grep -F ' FAIL ' "$RUNNER_TEMP/controls" | grep -F "$3"
-          }
-          compare 76fd427a4ba956f99684d52da93ca5fdbf8a9ce6 lib/preview/engine/__tests__/evaluateSearch.test.ts 'first Search press'
-          compare ad24537ee3c9a6a0cbd11c8fec1eef1bc281f595 components/preview/shared/__tests__/SearchOpeningChecks.test.tsx 'keeps the newer Search'
+          git restore -s acced65dee3473e7948b39ba2f7c4fcdbc5229be -- lib components ':!**/__tests__/**'
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts -t 'saved address in sorted Details' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |Expected:|Received:|Error:|Market street|calculated' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
+          grep ' FAIL ' "$RUNNER_TEMP/controls" | grep 'saved address in sorted Details'
