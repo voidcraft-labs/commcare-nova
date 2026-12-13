@@ -3174,8 +3174,8 @@ export async function loadCaseDataAction(
 	viewerLocation?: ViewerLocation | null,
 	/** The device Preview runs on (`previewDevice.ts`), plain JSON. */
 	device?: PreviewDevice,
-	/** The completed search answers of a menu whose forms read the search, plain JSON: what its
-	 *  detail columns read as `#search/<name>`. */
+	/** The completed search-input instance of a menu whose forms read the search.
+	 * One value per present prompt, already projected by completedDetailAnswers. */
 	searchAnswers?: Readonly<Record<string, string>>,
 	language?: string,
 	selectionMenuUuid?: string,
@@ -3335,17 +3335,17 @@ export async function loadCaseDataAction(
 							userPropertySlugsByUuid(environment.doc),
 						),
 					};
-		const expressionInputValues =
-			caseListConfig === undefined
-				? undefined
-				: withSearchInputExpressionValues(
+		// A retained response already holds the completed instance. Rebuilding
+		// it as a widget submission would drop an automatic Search's address.
+		const retainedAnswers = resultDetailRead?.resultSnapshot?.formSearchAnswers;
+		const expressionInputValues = retainedAnswers
+			? new Map(retainedAnswers)
+			: resultDetailRead?.inputValues && caseListConfig
+				? withSearchInputExpressionValues(
 						caseListConfig.searchInputs,
-						new Map(
-							Object.entries(
-								resultDetailRead?.inputValues ?? searchAnswers ?? {},
-							),
-						),
-					);
+						searchInputValuesFromWire(resultDetailRead.inputValues),
+					)
+				: searchInputValuesFromWire(searchAnswers ?? {});
 		const searchRecord = readsSearchPopulation(
 			environment?.doc ?? context.blueprint,
 			selectionOwner ?? moduleUuid,

@@ -41,6 +41,7 @@ import {
 	caseSelectionCardinality,
 	type Module,
 	moduleFormsReadSearch,
+	type SearchInputDef,
 	type Uuid,
 } from "@/lib/domain";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
@@ -48,6 +49,7 @@ import type {
 	PreviewSearchAnswers,
 	PreviewSearchState,
 } from "@/lib/session/types";
+import { searchInputInstanceValues } from "./engine/runtimeBindings";
 import type { PreviewHeldCaseSelection } from "./menuProjection";
 import type { PreviewPlatformRules } from "./platform";
 
@@ -159,6 +161,20 @@ export interface PinnedTileSearchReading {
 	};
 }
 
+/** Details and pinned tiles read the same completed query as the menu's
+ * forms. An automatic query keeps the initialized address. A Search button
+ * press uses the posted widget values, which omit the picker. */
+export function completedDetailAnswers(
+	inputs: readonly SearchInputDef[],
+	search: Extract<PreviewSearchState, { kind: "completed" }>,
+): PreviewSearchAnswers {
+	return Object.fromEntries(
+		searchInputInstanceValues(inputs, new Map(Object.entries(search.answers)), {
+			opening: search.automatic,
+		}),
+	);
+}
+
 /**
  * Where the pinned tile reads its case. A list whose forms read the search
  * (CommCare's inline search) chooses every case from that search's results:
@@ -178,7 +194,10 @@ export function pinnedTileSearchReading(
 	if (module === undefined || !moduleFormsReadSearch(module)) return undefined;
 	if (search?.kind !== "completed") return undefined;
 	return {
-		answers: search.answers,
+		answers: completedDetailAnswers(
+			module.caseListConfig?.searchInputs ?? [],
+			search,
+		),
 		...(search.resultDetailReceipt && {
 			detailOpening: {
 				receipt: search.resultDetailReceipt,

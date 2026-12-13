@@ -38,6 +38,7 @@ import {
 	whenInput,
 } from "@/lib/domain/expression";
 import {
+	hiddenSearchInputDef,
 	moduleFormsReadSearch,
 	searchOwnerOverride,
 } from "@/lib/domain/modules";
@@ -53,6 +54,7 @@ import {
 	readForLane,
 } from "@/proof/reader/laneReading";
 import { projectCalculatedValue } from "../../columnDisplay";
+import { pinnedTileSearchReading } from "../../pinnedCaseTile";
 import { previewPlatformRules } from "../../platform";
 import { previewCaseChoiceOf } from "../../searchClaims";
 import { resolvePreviewSearchFacts } from "../../searchSettings";
@@ -3189,6 +3191,178 @@ it.each([
 	},
 	25_000,
 );
+
+it("keeps the saved address in sorted Details only for the automatic Search", {
+	timeout: 15_000,
+}, async () => {
+	const address = testUuid("sorted-address");
+	const region = testUuid("sorted-region");
+	const column = testUuid("sorted-address-column");
+	const candidate = buildDoc({
+		appId: APP,
+		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
+		caseTypes: [{ name: "patient", properties: [] }],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseSearchConfig: { formsReadSearch: true, workflow: "skipToResults" },
+				caseListConfig: {
+					// A sort keeps this an ordinary calculated column. No Search-only
+					// calculation supplies its value from a signed Details frame.
+					columns: [
+						calculatedColumn(
+							column,
+							"Area",
+							concat(
+								term(searchInput(region)),
+								term(literal(" [")),
+								term(searchInput(address)),
+								term(literal("]")),
+							),
+							{ sort: { direction: "asc", priority: 0 } },
+						),
+					],
+					searchInputs: [
+						simpleSearchInputDef(
+							testUuid("sorted-name"),
+							"name",
+							"Name",
+							"text",
+							"case_name",
+						),
+						{
+							uuid: address,
+							kind: "address",
+							type: "address",
+							name: "home",
+							label: "Home",
+							savedDefault: "Market street",
+							excludeFromRequest: true,
+						},
+						hiddenSearchInputDef(
+							region,
+							"region",
+							"Region",
+							term(literal("North")),
+						),
+					],
+				},
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ id: "note", kind: "text" })],
+					},
+				],
+			},
+		],
+	});
+	const verdict = mutationCommitVerdict(
+		candidate,
+		[],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	const doc = verdict.nextDoc;
+	const [moduleUuid] = doc.moduleOrder;
+	const menu = doc.modules[moduleUuid];
+	await h.seedProjectMember(ACTOR, PROJECT, "owner");
+	await h.seedAppWithBlueprint(doc, {
+		id: APP,
+		owner: ACTOR,
+		projectId: PROJECT,
+	});
+	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
+	await store.applySchemaChange({
+		appId: APP,
+		caseType: "patient",
+		caseTypeSchemas: buildCaseTypeMap(doc),
+	});
+	await store.insert({
+		appId: APP,
+		row: {
+			case_id: "amina",
+			case_type: "patient",
+			case_name: "Amina",
+			properties: {},
+		},
+	});
+	const scope = { appId: APP, projectId: PROJECT, actorUserId: ACTOR };
+	let current = await startAppTest(scope, {
+		requestId: "sorted-address-start",
+		expectedBlueprintSeq: 0,
+		input: {
+			purpose: "Check the address on Results and Details",
+			platform: "web-apps",
+			scenario: {
+				records: [{ id: "amina", caseType: "patient", name: "Amina" }],
+			},
+		},
+	});
+	const step = async (action: AppTestAction) => {
+		current = await continueAppTest(scope, {
+			testId: current.testId,
+			expectedStep: current.step,
+			requestId: `sorted-address-${current.step}`,
+			action,
+		});
+		return current.observation;
+	};
+	try {
+		for (const automatic of [true, false]) {
+			if (!automatic) await step({ kind: "back" });
+			const results = automatic
+				? await step({ kind: "menu", moduleUuid })
+				: await step({ kind: "search", answers: [] });
+			const calculated = {
+				[column]: automatic ? "North [Market street]" : "North []",
+			};
+			expect(results).toMatchObject({
+				screen: "results",
+				results: { rows: [{ case_id: "amina", calculated }] },
+			});
+			const selected = await step({ kind: "select", caseIds: ["amina"] });
+			expect(selected).toMatchObject({
+				screen: "details",
+				record: { case_id: "amina", calculated },
+			});
+
+			// The browser and pinned tile project the same completed Search.
+			// A stale picker value cannot survive a manual widget post.
+			const reading = pinnedTileSearchReading(menu, {
+				kind: "completed",
+				attempt: automatic ? 1 : 2,
+				submission: crypto.randomUUID(),
+				answers: { home: "Market street", region: "North" },
+				...(automatic && { automatic: true as const }),
+				matchCount: 1,
+			});
+			const detail = await loadCaseDataAction(
+				APP,
+				"patient",
+				"amina",
+				0,
+				menu.caseListConfig,
+				undefined,
+				undefined,
+				undefined,
+				undefined,
+				true,
+				undefined,
+				toRscSerializableDoc(doc),
+				moduleUuid,
+				true,
+				undefined,
+				webAppsDevice(),
+				reading?.answers,
+			);
+			expect(detail).toMatchObject({ kind: "row", row: { calculated } });
+		}
+	} finally {
+		await step({ kind: "finish" });
+	}
+});
 
 /* A standing Search run again for an edited app keeps its Details frame
  * again beside the new response (`keepStandingSearchAction`), so Details and
