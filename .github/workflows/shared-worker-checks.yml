@@ -33,19 +33,15 @@ jobs:
           key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: playwright-shell-webkit-${{ runner.os }}-
       - uses: ./.github/actions/install-playwright
-      - name: Include the synthetic worker error in this run
-        run: |
-          sed -i '/const body = JSON.stringify(payload);/a\        console.error("Synthetic report",payload.message,payload.diagnostics.component,payload.diagnostics.operation,payload.diagnostics.failureKind);' lib/clientErrorReporter.ts
-          sed -i '/const failAfterSave = (message: string, failureCode: string)/a\        console.error("Saved next screen",failureCode);' components/preview/screens/FormScreen.tsx
-          sed -i '/The links read data a phone holds none of/i\        console.error("Route error",error instanceof Error ? error.message : String(error));' components/preview/screens/FormScreen.tsx
-          sed -i '/throw new Error("Preview could not evaluate the after-submit route.");/i\          console.error("Entry at route", Boolean(this.xpathRuntime), Boolean(this.activeFormUuid), this.currentEntryKey === expectedEntryKey, this.caseDatabaseWait() !== undefined);' lib/preview/engine/engineController.ts
-          sed -i '/this.recordRuntimeFault(operation, formUuid, error);/i\          console.error("Controller fault",operation,error instanceof Error ? error.name : "other");' lib/preview/engine/engineController.ts
       - name: Check a clinic, a replacement and returning to the list
         env:
           SMOKE_LANE: app
           SMOKE_WORKERS: 1
-        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts --grep "Web Apps rechecks a shared visit"
+        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts e2e/tests/app/form-links.spec.ts
       - name: Read the worker screen
         if: failure()
-        run: find e2e/test-results -name 'error-context.md' -exec head -500 {} \;
-
+        run: find e2e/test-results -name 'error-context.md' -exec head -490 {} \;
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/previousTask.test.ts lib/preview/engine/__tests__/formLinkEvaluation.test.ts lib/session/__tests__/store.test.ts

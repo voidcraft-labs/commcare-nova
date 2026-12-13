@@ -184,6 +184,23 @@ test("Web Apps rechecks a shared visit before Previous offers either form", {
 		throw new Error("This journey needs the local smoke database.");
 	const pool = new Pool({ connectionString });
 	try {
+		// The direct opening's first receipt makes later openings use the
+		// device's local cases. The source must finish its link first.
+		const submitted = await pool.query(
+			`SELECT c.case_name, i.device_journal_order::int AS position,
+			        (i.result->>'deviceJournalHasLocalCases')::boolean AS local_cases
+			 FROM form_submission_intents i
+			 LEFT JOIN cases c ON c.app_id = i.app_id AND c.project_id = i.project_id
+			    AND c.case_id = i.result->'primaryCaseIds'->>0
+			 WHERE i.app_id = $1 ORDER BY i.device_journal_order`,
+			[appId],
+		);
+		expect(submitted.rows).toEqual([
+			{ case_name: "Clinic", position: 1, local_cases: true },
+			{ case_name: "Second visit", position: 2, local_cases: true },
+			{ case_name: "Second visit", position: 3, local_cases: true },
+			{ case_name: "First visit", position: 4, local_cases: true },
+		]);
 		const result = await pool.query(
 			`SELECT case_name, properties->>'note' AS note
 			 FROM cases WHERE app_id = $1 AND case_type IN ('visit', 'clinic')

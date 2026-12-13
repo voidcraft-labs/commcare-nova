@@ -2126,6 +2126,7 @@ function ReadyFormScreen({
 		readonly result: SubmissionSuccess;
 		readonly isCurrent: () => boolean;
 		readonly settleAttempt: (status: SubmitStatus) => void;
+		readonly publishReceipt: () => void;
 		/** Announce the landed write to every surface reading case data. */
 		readonly announceWrite: () => void;
 	}): Promise<void> => {
@@ -2161,6 +2162,7 @@ function ReadyFormScreen({
 		const announceWrite = (): void => {
 			if (announced) return;
 			announced = true;
+			args.publishReceipt();
 			args.announceWrite();
 		};
 		const retireCompletedTask = (): void => {
@@ -2756,6 +2758,9 @@ function ReadyFormScreen({
 					step.selectionUuid !== held?.selectionUuid
 				)
 					throw new Error("The preceding record selector is unavailable.");
+				// This signed entry has finished evaluating its links. Previous
+				// must check its common choice against the just-saved device.
+				args.publishReceipt();
 				const journal = session.getState().previewUnsyncedEntries;
 				const checked = await readSharedMenuCase({
 					appId: submitted.appId,
@@ -3427,9 +3432,24 @@ function ReadyFormScreen({
 			return;
 		}
 
-		/* The mutation that landed, kept beside the result: the after-submit
-		 * links need the case types of the children it created, which the
-		 * result reports only by id. */
+		/* Publishing the first local case changes FormEntryScreen from a
+		 * direct form to a signed opening. Doing that while this entry is
+		 * evaluating its links unmounts the source and cancels its worker.
+		 * Publish with the write, before anything reads the next screen. */
+		let pendingReceipt: SubmissionSuccess["deviceJournal"];
+		const publishReceipt = () => {
+			const receipt = pendingReceipt;
+			if (!receipt) return;
+			pendingReceipt = undefined;
+			const state = session.getState();
+			if (submitted.run === state.previewSessionId)
+				state.notePreviewSubmission(
+					submitted.receiptRun,
+					submitted.journalGeneration,
+					submittedEntryKey,
+					receipt,
+				);
+		};
 		let validation: EngineValidationCompletion | undefined;
 		try {
 			const submitStableAnswers = async (): Promise<
@@ -3594,20 +3614,12 @@ function ReadyFormScreen({
 			if (
 				typeof result !== "string" &&
 				"deviceJournal" in result &&
-				result.deviceJournal &&
 				!result.receiptOutsideRun
-			) {
-				const state = session.getState();
-				if (submitted.run === state.previewSessionId)
-					state.notePreviewSubmission(
-						submitted.receiptRun,
-						submitted.journalGeneration,
-						submittedEntryKey,
-						result.deviceJournal,
-					);
-			}
+			)
+				pendingReceipt = result.deviceJournal;
 
 			if (!isCurrent()) {
+				publishReceipt();
 				if (
 					result !== "stale" &&
 					result !== "invalid" &&
@@ -3743,6 +3755,7 @@ function ReadyFormScreen({
 					result,
 					isCurrent,
 					settleAttempt,
+					publishReceipt,
 					announceWrite: () => {
 						if (
 							result.kind === "survey" &&
@@ -3815,6 +3828,9 @@ function ReadyFormScreen({
 				kind: "error",
 				message: "Could not submit form. Try again.",
 			});
+		} finally {
+			// A committed write belongs to this run even if routing failed.
+			publishReceipt();
 		}
 	};
 
