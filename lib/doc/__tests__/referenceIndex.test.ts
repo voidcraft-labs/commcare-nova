@@ -2307,11 +2307,18 @@ describe("incremental maintenance", () => {
 	);
 
 	function checkReviewedNote(
-		doc: BlueprintDoc,
+		source: BlueprintDoc,
 		finish: Uuid,
 		allowed: boolean,
 		dateType = "reviewed",
 	) {
+		// A verdict freezes the candidate, including its shared declarations.
+		// Give each side of the comparison its own property catalog.
+		const doc: BlueprintDoc = {
+			...source,
+			caseTypes: structuredClone(source.caseTypes),
+			appSettings: { ...source.appSettings, runsOnlyOn: "web-apps" },
+		};
 		for (const type of doc.caseTypes ?? []) {
 			if (type.name === "household" && dateType === type.name)
 				type.properties.push({ name: "note", label: proseText("Note") });
@@ -2320,7 +2327,6 @@ describe("incremental maintenance", () => {
 		}
 		// Web Apps rechecks the episode choice. Android carries the ID of
 		// the reviewed case allocated by the preceding form.
-		doc.appSettings.runsOnlyOn = "web-apps";
 		doc.refIndex = buildReferenceIndex(doc);
 		assertAdmittedDoc(doc);
 		const result = mutationCommitVerdict(
