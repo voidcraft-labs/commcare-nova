@@ -759,8 +759,10 @@ When forms use several link names for the same parent type, a formula that
 reads that parent needs one name it can follow on every linked case. For
 example, if a visit uses both `home` and `guardian` to link to a household,
 another form can replace `home` with a link to a clinic. The formula can
-still use `guardian` if every linked visit keeps it. If no name works for
-every visit, Nova shows which formula needs attention.
+still use `guardian` if every linked visit keeps it and the menu uses it to
+choose a household. A menu that still chooses by `home` could point to a
+different household. Nova shows which formula needs attention when the
+links and the selection disagree.
 
 ## When a form's link opens the case it creates
 

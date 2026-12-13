@@ -27,7 +27,7 @@ jobs:
           npm ci
       - name: Check choice identity and case property eligibility
         run: |
-          npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/commcare/reader/__tests__/readerWork.test.ts lib/agent/authoring/__tests__/operationSemantics.test.ts lib/domain/{__tests__/{entryDatumSupplies,caseLinkOwners},expression/__tests__/{context,inference},expression/vocabulary/__tests__/characterization}.test.ts lib/commcare/validator/rules/case-search/__tests__/caseListRegistration.test.ts lib/commcare/xform/__tests__/withheldCount.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/__tests__/{formLinkProjection,linkCarriedCreates,extensionCaseEmission}.test.ts lib/domain/__tests__/advancedEntryDatums.test.ts lib/commcare/validator/rules/__tests__/advancedModule.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts
+          npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/agent/authoring/__tests__/operationSemantics.test.ts lib/domain/{__tests__/{entryDatumSupplies,caseLinkOwners},expression/__tests__/{context,inference},expression/vocabulary/__tests__/characterization}.test.ts lib/commcare/validator/rules/case-search/__tests__/caseListRegistration.test.ts lib/commcare/xform/__tests__/withheldCount.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/__tests__/{formLinkProjection,linkCarriedCreates,extensionCaseEmission}.test.ts lib/domain/__tests__/advancedEntryDatums.test.ts lib/commcare/validator/rules/__tests__/advancedModule.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Inspect the prior behavior
@@ -35,7 +35,7 @@ jobs:
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=9c119a8c --worktree -- lib/domain/{entryDatumSupplies,advancedModule,expression/context,expression/inference}.ts
-          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/agent/authoring/__tests__/operationSemantics.test.ts -t 'counts a guarded clinic lookup replacing home|inventories a converging admitted' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=130f23e9 --worktree -- lib/domain/advancedModule.ts
+          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/agent/authoring/__tests__/operationSemantics.test.ts -t 'counts a guarded clinic lookup replacing home' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-480 |head -70
           grep -q 'failed' "$RUNNER_TEMP/controls"

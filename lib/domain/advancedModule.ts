@@ -100,6 +100,16 @@ export function advancedChainIndex(
 	return { kind: "several", identifiers: [...identifiers] };
 }
 
+function savedParentLink(doc: BlueprintDoc, moduleUuid: Uuid) {
+	const module = doc.modules[moduleUuid];
+	const held = module?.parentCaseLink;
+	return module?.heldKind === "advanced" &&
+		held !== undefined &&
+		module.parentCaseModuleUuid === held.parentUuid
+		? held
+		: undefined;
+}
+
 /** An imported Advanced entry follows the index its manual load names on
  * restored cases. The app's current writes do not determine that name. */
 export function advancedMenuChainIndex(
@@ -108,14 +118,8 @@ export function advancedMenuChainIndex(
 	childType: string,
 	parentType: string,
 ): ChainIndex {
-	const module = doc.modules[moduleUuid];
-	const held = module?.parentCaseLink;
-	if (
-		module?.heldKind === "advanced" &&
-		held !== undefined &&
-		module.parentCaseModuleUuid === held.parentUuid
-	)
-		return { kind: "one", identifier: held.identifier };
+	const held = savedParentLink(doc, moduleUuid);
+	if (held) return { kind: "one", identifier: held.identifier };
 	return advancedChainIndex(doc, childType, parentType);
 }
 
@@ -130,6 +134,7 @@ interface PairLinking {
 /** What the app's case operations write between one pair of case types. */
 interface PairFacts {
 	readonly childIdentifiers: readonly string[];
+	readonly savedSelections: readonly string[];
 	/** Each operation that links the pair, in document order. */
 	readonly linkings: readonly PairLinking[];
 	/** Each identifier's relationship, from the first link that writes it,
@@ -158,6 +163,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 		string,
 		{
 			childIdentifiers: Set<string>;
+			savedSelections: Set<string>;
 			linkings: PairLinking[];
 			relationships: Map<string, "child" | "extension">;
 			created: Map<string, "child" | "extension">;
@@ -174,6 +180,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 		if (pair === undefined) {
 			pair = {
 				childIdentifiers: new Set(),
+				savedSelections: new Set(),
 				linkings: [],
 				relationships: new Map(),
 				created: new Map(),
@@ -184,6 +191,14 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 	};
 	for (const moduleUuid of doc.moduleOrder) {
 		const moduleType = doc.modules[moduleUuid]?.caseType;
+		const held = savedParentLink(doc, moduleUuid);
+		if (held && moduleType !== undefined) {
+			const parentType = doc.modules[held.parentUuid]?.caseType;
+			if (parentType !== undefined)
+				pairOf(pairKey(moduleType, parentType)).savedSelections.add(
+					held.identifier,
+				);
+		}
 		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
 			const form = doc.forms[formUuid];
 			if (form === undefined) continue;
@@ -245,6 +260,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 				key,
 				{
 					childIdentifiers: [...pair.childIdentifiers],
+					savedSelections: [...pair.savedSelections],
 					linkings: pair.linkings,
 					relationships: new Map([...pair.relationships, ...pair.created]),
 				},
@@ -353,14 +369,23 @@ export function ancestorWalk(
 				linking.identifiers.includes(name) ||
 				(!linking.creates && everyCreateWrites(name)),
 		);
+	// An imported menu can still choose by a particular name even when
+	// several child links are written. A different common name can lead
+	// to a different parent on the very same member.
 	const chain = advancedChainIndex(doc, childType, parentType);
+	const selected = new Set(pair.savedSelections);
 	if (chain.kind === "one" && names.includes(chain.identifier))
-		return onEveryCase(chain.identifier)
-			? one(chain.identifier)
+		selected.add(chain.identifier);
+	if (selected.size > 1)
+		return { kind: "several", identifiers: names, why: { kind: "no-name" } };
+	const [identifier] = selected;
+	if (identifier !== undefined)
+		return onEveryCase(identifier)
+			? one(identifier)
 			: {
 					kind: "several",
 					identifiers: names,
-					why: { kind: "child-name", identifier: chain.identifier },
+					why: { kind: "child-name", identifier },
 				};
 	const common = names.filter(onEveryCase);
 	if (common.length === 0)

@@ -582,8 +582,11 @@ two types must write it. An update can rely on a link every create of the
 child type writes. Where the app names one, it is that name; where it names
 several and its child links use one, it is that one, the name a parent
 selection lists a child under (an advanced chain's `index/<reference_id>`,
-a basic one's only child index), so a form reads the case a worker chose;
-otherwise `parent` first among the names on every case, then the first in
+a basic one's only child index), so a form reads the case a worker chose.
+When an imported Advanced menu names a selection explicitly, a common
+name must also agree with that selection. Conflicting selections cannot
+share one ancestor read. With no name fixed by a selection, Nova uses
+`parent` first among the names on every case, then the first in
 document order; `parent` where no link joins them. It is `several` where no
 one name is on every such case (`no-name`) or the child links' one name is
 not (`child-name`), which the checker refuses at every read across that hop

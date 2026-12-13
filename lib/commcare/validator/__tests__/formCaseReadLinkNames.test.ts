@@ -506,9 +506,22 @@ describe("a saved case ID beside another connection", () => {
 		expect(memberForm(doc).relevant).toBe(printed("home"));
 	});
 
-	it.each(["home", "home and guardian"])(
-		"counts a guarded clinic lookup replacing home on a member created with %s",
-		(initial) => {
+	it.each([
+		{ initial: "home", selection: undefined, expected: undefined },
+		{
+			initial: "home and guardian",
+			selection: undefined,
+			expected: "guardian",
+		},
+		{ initial: "home and guardian", selection: "home", expected: undefined },
+		{
+			initial: "home and guardian",
+			selection: "guardian",
+			expected: "guardian",
+		},
+	])(
+		"counts a guarded clinic lookup replacing home on a member created with $initial and selected by $selection",
+		({ initial, selection, expected }) => {
 			const home = { identifier: "home" };
 			const guardian = { identifier: "guardian" };
 			const doc = members(
@@ -516,8 +529,13 @@ describe("a saved case ID beside another connection", () => {
 					initial === "home" ? [home] : [home, guardian],
 					[guardian, { ...home, targetType: "clinic", removes: "lookup" }],
 				],
-				{ update: 1 },
+				{ update: 1, advanced: selection !== undefined },
 			);
+			if (selection)
+				doc.modules[MEMBERS].parentCaseLink = {
+					parentUuid: HOUSEHOLDS,
+					identifier: selection,
+				};
 			const links = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2].links;
 			if (!links) throw new Error("Missing the member's clinic update.");
 			// Office requires a match for the very ID home looks up. A saved
@@ -531,16 +549,23 @@ describe("a saved case ID beside another connection", () => {
 				target: { kind: "expression", expr: clinicId() },
 				relationship: "child",
 			});
+			if (!expected) {
+				expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+				if (selection)
+					expect(ancestorWalk(doc, "member", "household")).toMatchObject({
+						kind: "several",
+						why: { kind: "child-name", identifier: selection },
+					});
+			} else {
+				expect(codes(doc)).toEqual([]);
+				expect(memberForm(doc).relevant).toBe(
+					printed(expected, selection ? "case_id_load_member1" : "case_id"),
+				);
+			}
 			expect(ancestorWalk(doc, "member", "clinic")).toMatchObject({
 				kind: "one",
 				identifier: "office",
 			});
-			if (initial === "home") {
-				expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
-			} else {
-				expect(codes(doc)).toEqual([]);
-				expect(memberForm(doc).relevant).toBe(printed("guardian"));
-			}
 		},
 	);
 
