@@ -893,6 +893,12 @@ export function reconcileSearchRunState(
 
 	const keyIsCompatible = (key: string) =>
 		previous.keyShapes.get(key) === desired.keyShapes.get(key);
+	// A refreshed starting answer can update the draft. It is not a Search
+	// press. Keep the submission that owns the page, order and empty result.
+	const sameFields =
+		previous.hiddenRevision === desired.hiddenRevision &&
+		previous.keyShapes.size === desired.keyShapes.size &&
+		[...desired.keyShapes.keys()].every(keyIsCompatible);
 	const touched = new Set(
 		[...previous.touched].filter(
 			(key) => desired.allowedKeys.has(key) && keyIsCompatible(key),
@@ -912,11 +918,13 @@ export function reconcileSearchRunState(
 	return {
 		...desired,
 		draft,
-		submitted: new Map(
-			[...previous.submitted].filter(
-				([key]) => desired.allowedKeys.has(key) && keyIsCompatible(key),
-			),
-		),
+		submitted: sameFields
+			? previous.submitted
+			: new Map(
+					[...previous.submitted].filter(
+						([key]) => desired.allowedKeys.has(key) && keyIsCompatible(key),
+					),
+				),
 		// A hidden input that was removed or renamed must not keep feeding
 		// its old name into the query, and one that was added or re-authored
 		// should carry what the device would seed on the next screen build.

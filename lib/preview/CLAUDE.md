@@ -397,7 +397,9 @@ its submitted hidden values until the next submission or an authored hidden
 input change. Prospective validation and the next submission resolve hidden
 values against the latest identity and lookup data, even when authored input
 shapes and visible defaults have not changed. Editing a draft preserves the
-submitted map identity so it does not reload Results.
+submitted map identity so it does not reload Results. The same applies
+when refreshed starting values reach the same fields. Untouched prompts
+take their new defaults and the worker keeps the current Results page.
 An admitted draft command preserves its input Map identity when no foreign keys
 need filtering. SearchInputForm uses that identity to recognize its own debounced
 acknowledgement; cloning it could overwrite a newer local answer with an older echo.

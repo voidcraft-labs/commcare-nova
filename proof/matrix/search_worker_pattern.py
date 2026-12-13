@@ -65,7 +65,7 @@ def check_search(params, body, village):
     return {"params": params, "ids": ids}
 
 
-def exercise_saved_search(document, driver, name, configure, inspect):
+def exercise_saved_search(document, driver, name, configure, inspect, *, menu_index=1):
     """Save the HQ Search page on the source, first publish and a real edit of the reopened app."""
     from corehq import privileges
     from corehq.apps.app_manager.models import CaseSearch
@@ -78,7 +78,9 @@ def exercise_saved_search(document, driver, name, configure, inspect):
         with author.step(f"{name}:both-platforms"):
             app = operations.held_app(unit, app_id)
             app.modules = app.modules[:2]
-            app.modules[0].search_config = CaseSearch()
+            for index, menu in enumerate(app.modules):
+                if index != menu_index:
+                    menu.search_config = CaseSearch()
             app.cloudcare_enabled = True
             app.save()
         configure(author, app_id)
@@ -93,10 +95,10 @@ def exercise_saved_search(document, driver, name, configure, inspect):
                 credential = operations.seed_api_user(unit, "search@example.org", edit_locations=True, mobile_access=True)
         target = {"appId": app_id, "domain": unit.domain}
         for stage in ("source", "published", "edited"):
-            saved = pages.fresh_section_save(driver, unit, pages.CASE_SEARCH, app_id, original[1][0])
+            saved = pages.fresh_section_save(driver, unit, pages.CASE_SEARCH, app_id, original[menu_index][0])
             assert saved.save and saved.save.status == 200 and not saved.refused, (stage, saved)
             assert identities() == original
-            menu = operations.held_app(unit, app_id).modules[1]
+            menu = operations.held_app(unit, app_id).modules[menu_index]
             with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
                 answers = retain.app_reads(author, app_id, credential)
                 data, media = retain.project_data_reads(author, app_id, credential)
@@ -110,6 +112,7 @@ def exercise_saved_search(document, driver, name, configure, inspect):
                 request["emitApplication"] = target
             [read] = retain.run_bundle([request])
             assert read["kind"] == "read", read.get("findings", read)
+            assert read["declaration"] == source["declaration"]
             edit = inspect(project, stage, menu, read)
             if stage == "edited":
                 break

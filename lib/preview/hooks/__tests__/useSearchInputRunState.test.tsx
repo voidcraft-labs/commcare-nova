@@ -319,6 +319,70 @@ it("waits for the lookup data its choice lists read, then refuses an empty table
 	expect(result.current.refusal).toBeUndefined();
 });
 
+it("keeps the submitted Search when refreshing a starting answer from a table", () => {
+	if (promptLookupContext.kind !== "available")
+		throw new Error("The prompt fixture needs its lookup tables.");
+	const definitions = promptLookupContext.definitions;
+	const fields = [
+		simpleSearchInputDef(
+			testUuid("query"),
+			"query",
+			"Query",
+			"text",
+			"case_name",
+			{
+				default: ifExpr(
+					eq(
+						count({
+							kind: "table-rows",
+							tableId: definitions[0].id,
+							where: [],
+						}),
+						literal(3),
+					),
+					term(literal("Ada")),
+					term(literal("Bea")),
+				),
+			},
+		),
+	];
+	const environment = runEnvironment(fields);
+	const { result, rerender, unmount } = renderHook(
+		({ refreshed }) =>
+			useSearchInputRunState({
+				scopeKey: "people",
+				searchInputs: fields,
+				session,
+				environment: {
+					...environment,
+					lookup: previewLookupData({
+						projectRevision: refreshed ? "2" : "1",
+						definitions,
+						rowsByTable: refreshed
+							? new Map([...promptLookupRows].map(([id]) => [id, []]))
+							: promptLookupRows,
+					}),
+				},
+			}),
+		{ initialProps: { refreshed: false } },
+	);
+	try {
+		expect(result.current.draft.get("query")).toBe("Ada");
+		const draft = new Map([["query", "Carlos"]]);
+		act(() => result.current.submit(draft));
+		const submitted = result.current.submitted;
+		rerender({ refreshed: true });
+		expect(result.current.defaults.get("query")).toBe("Bea");
+		expect(result.current.draft).toEqual(draft);
+		expect(result.current.submitted).toBe(submitted);
+		act(() => result.current.submit(draft));
+		expect(result.current.submitted).not.toBe(submitted);
+		expect(result.current.submitted).toEqual(draft);
+	} finally {
+		unmount();
+	}
+});
+
 it("keeps a guarded default pending through a missing restore and a failed table load", () => {
 	if (promptLookupContext.kind !== "available")
 		throw new Error("The prompt fixture needs its lookup tables.");
