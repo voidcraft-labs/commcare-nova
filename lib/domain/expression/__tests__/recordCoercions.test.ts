@@ -15,6 +15,12 @@ import {
 import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
 import { parseQueryPredicate } from "@/lib/agent/authoring/queryExpressions";
 import { recordSlotScope } from "@/lib/agent/authoring/recordRoundTrip";
+import {
+	placementFixture,
+	own as placementOwn,
+	U,
+} from "@/lib/commcare/__tests__/placementFixture";
+import { planFormCaseWire } from "@/lib/commcare/casePlacementPlan";
 import { planPlacements } from "@/lib/commcare/placement";
 import { type BlueprintDoc, calculatedColumn, type Uuid } from "@/lib/domain";
 import type { CaseOperation } from "@/lib/domain/forms";
@@ -24,7 +30,9 @@ import { expressionSlotValue } from "@/lib/domain/referenceSlots";
 import {
 	and,
 	concat,
+	dateCoerce,
 	eq,
+	formatDate,
 	formField,
 	gt,
 	ifExpr,
@@ -331,9 +339,10 @@ function selectionDoc(...extraFields: FieldSpec[]) {
 		...extraFields,
 	]);
 }
-function selectionCondition(doc = selectionDoc()) {
-	const scope = recordSlotScope(doc, CONDITION_SLOT, new Map());
-	const context = slotContext(doc, CONDITION_SLOT, new Map());
+function selectionCondition(doc = selectionDoc(), uuid = FORM) {
+	const slot = { ...CONDITION_SLOT, uuid };
+	const scope = recordSlotScope(doc, slot, new Map());
+	const context = slotContext(doc, slot, new Map());
 	if (!scope || !context) throw new Error("Missing Save to Case condition.");
 	return (source: string) =>
 		checkExpression(parseQueryPredicate(source, scope), context).errors;
@@ -598,6 +607,83 @@ it("checks the generated Save to Case name and owner on a create", () => {
 	expect(rawOwner(owner)).toMatchObject([{ code: "incompatible-values" }]);
 });
 
+it.each([
+	["registration", "basic"],
+	["registration", "advanced"],
+	["registration", "save-to-case"],
+	["followup", "basic"],
+] as const)("checks a %s calendar day name at its %s source", (type, mode) => {
+	const day = dateCoerce(read(U("seen")));
+	const { doc, formUuid, moduleUuid } = placementFixture(type, {
+		extraRoot: [f({ kind: "datetime", id: "seen" })],
+		operations: () => [
+			placementOwn({
+				name: formatDate(day, "%Y-%m-%d"),
+				...(type === "followup" && {
+					writes: [{ property: "external_id", value: day }],
+				}),
+				placement:
+					mode === "basic"
+						? {
+								kind: "basic",
+								slot: "own",
+								...(type === "followup" && {
+									externalIdCalendarDayField: U("seen"),
+								}),
+							}
+						: mode === "advanced"
+							? { kind: "advanced", tag: "patient" }
+							: { kind: "save-to-case", path: ["changes", "patient"] },
+			}),
+			{
+				uuid: OPERATION,
+				action: "create",
+				id: "make_household",
+				caseType: "household",
+				target: { kind: "new" },
+				name: term(literal("Household")),
+			},
+		],
+	});
+	if (mode === "advanced") doc.modules[moduleUuid].heldKind = "advanced";
+	const candidate = expectAdmittedDoc({ ...doc });
+	const plan = planFormCaseWire(candidate, formUuid);
+	const check = selectionCondition(candidate, formUuid);
+	const codes = (value: string) =>
+		check(
+			`selected-any(#form/tags, if(#form/name = 'x', #form/status, ${value}))`,
+		);
+	const refused = [
+		{ code: "incompatible-values", path: ["values", 0, "if", "else"] },
+	];
+	if (type === "followup") {
+		if (plan.kind !== "basic") throw new Error("Expected a Basic update.");
+		for (const [key, name] of [
+			["name", "case_name"],
+			["external_id", "external_id"],
+		]) {
+			expect(plan.actions.update_case.update[key]?.question_path).toBe(
+				"/data/seen",
+			);
+			expect(
+				codes(`case-change-property('patient', '${name}', 'absolute')`),
+			).toMatchObject(refused);
+		}
+		return;
+	}
+	const name = codes("case-change-name('patient', 'absolute')");
+	if (mode === "save-to-case") {
+		expect(name).toEqual([]);
+		return;
+	}
+	const open =
+		plan.kind === "advanced"
+			? plan.actions.open_cases[0]
+			: plan.actions.open_case;
+	expect(open?.name_update.question_path).toBe("/data/seen");
+	expect(name).toMatchObject(refused);
+});
+
 it("accepts a formatted generated Save to Case datetime and refuses a raw date", () => {
 	const instant = testUuid("observed-at");
 	const day = testUuid("day");
@@ -716,6 +802,11 @@ it("reads the first worker update's name and owner in Case Management and the ne
 		slot: "usercase",
 	});
 	expect(placements.get(second.uuid)?.placement.kind).toBe("save-to-case");
+	const plan = planFormCaseWire(doc, FORM);
+	if (plan.kind !== "basic") throw new Error("Expected a Basic worker update.");
+	expect(plan.actions.usercase_update.update.name?.question_path).toBe(
+		"/data/copied_total",
+	);
 	const check = selectionCondition(doc);
 	for (const choice of [ownerChoice, renameChoice]) {
 		expect(check(choice(first.id))).toMatchObject([
@@ -723,6 +814,18 @@ it("reads the first worker update's name and owner in Case Management and the ne
 		]);
 		expect(check(choice(second.id))).toEqual([]);
 	}
+
+	// Both actions name the same answer. The own update generates a
+	// trimmed sibling that the worker update then reads as text.
+	const trimmed = ownerFixture();
+	trimmed.own.name = read(copied);
+	trimmed.operations.splice(-1, 0, first);
+	const shared = planFormCaseWire(trimmed.doc, FORM);
+	if (shared.kind !== "basic") throw new Error("Expected a Basic update.");
+	expect(shared.actions.usercase_update.update.name?.question_path).toBe(
+		"/data/nova_trimmed_copied_total",
+	);
+	expect(selectionCondition(trimmed.doc)(renameChoice(first.id))).toEqual([]);
 });
 
 it("reads a shared Advanced load's name and owner apart from a conditional update", () => {

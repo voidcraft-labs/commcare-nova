@@ -1733,6 +1733,7 @@ describe("engine → builder → executor acceptance", () => {
 		["", "0", "boolean", "no"],
 		["whole", "red  blue", "string", "no"],
 		["phrase", "red  blue", "string", "no"],
+		["phrase", "red blue", "string", "yes"],
 	] as const)(
 		"compares a signed mixed choice, text or Boolean for note %j",
 		async (note, value, calculatedClass, expected) => {
@@ -1751,9 +1752,9 @@ describe("engine → builder → executor acceptance", () => {
 					})),
 				},
 			});
-			// Neither branch fixes the fallback's field type. The final
-			// calculation takes its choice type from codes and retains the
-			// exact text or Boolean that the other branch returned.
+			// The fallback has no single field type. The final calculation
+			// inherits the choice type from codes. Core still reads the
+			// exact text or Boolean the fallback returned.
 			addFixtureField(doc, formUuid, {
 				uuid: U("fallback"),
 				id: "fallback",
@@ -1762,8 +1763,10 @@ describe("engine → builder → executor acceptance", () => {
 					note === "whole" || note === "phrase"
 						? ifExpr(
 								neq(formField(uuids.note), literal("")),
-								term(literal("red  blue")),
-								read("codes"),
+								term(literal(value)),
+								note === "phrase"
+									? read("codes")
+									: neq(formField(uuids.note), literal("")),
 							)
 						: neq(formField(uuids.note), literal("")),
 			});
@@ -1813,11 +1816,23 @@ describe("engine → builder → executor acceptance", () => {
 			expect(fields?.get(U("mixed"))?.type).toBe("multi_select");
 			const store = makeStore(true);
 			await seedSessionCase(store, doc);
-			const { opening, snapshot } = await openSignedPatientForm(
+			const { opening, snapshot, engine } = await openSignedPatientForm(
 				store,
 				doc,
 				formUuid,
 			);
+			// Both arms of the phrase comparison hold text, so there is no
+			// ambiguous scalar class requiring a worker-history replay.
+			if (note === "phrase") {
+				expect(engine.setValue("/data/note", note)).toBe(true);
+				expect(engine.validateAll()).toBe(true);
+				expect(engine.getState("/data/mixed").value).toBe(value);
+				await submit(doc, engine, store, undefined, undefined, opening);
+				expect(
+					(await loadCase(store, SESSION_CASE))?.properties.op_status,
+				).toBe(expected);
+				return;
+			}
 			const mutation = await recordWorkerSubmission({
 				doc,
 				form: formUuid,

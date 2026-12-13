@@ -7,6 +7,8 @@ import {
 import { ancestorWalk } from "../advancedModule";
 import {
 	basicCaseSlots,
+	basicCreatedNameCalendarDay,
+	basicOwnNameCalendarDay,
 	basicWorkerAction,
 	caseSlotFacts,
 	needsCaseBlock,
@@ -29,6 +31,7 @@ import {
 	toReachableIndex,
 } from "../caseTypes";
 import {
+	caseNameCalendarDayRead,
 	caseWriteCalendarDayRead,
 	caseWriteValueField,
 	formCaseWriteViews,
@@ -906,7 +909,13 @@ function caseCalculationSlot(
 	form: FormStructure,
 	facts: ExpressionFacts,
 	node: FormCaseEffectRef,
-): { slot: FormExpressionSlotRef; formatsInstant?: boolean } | undefined {
+):
+	| {
+			slot: FormExpressionSlotRef;
+			answer?: Expression;
+			formatsInstant?: boolean;
+	  }
+	| undefined {
 	const { facet, via = [] } = node;
 	const uuid = form.formUuid;
 	const sources =
@@ -928,6 +937,26 @@ function caseCalculationSlot(
 		uuid,
 		member: { operationUuid: operation },
 	};
+	// HQ names the question itself for a calendar day. The untyped case
+	// node holds a Date even though the authored name formats it as text.
+	if (
+		source.name?.kind === "format-date" &&
+		(facet.role === "case-name" ||
+			(facet.role === "property" &&
+				!via.length &&
+				facet.name === "case_name")) &&
+		managedCaseAction(doc, form, source)
+	) {
+		const slots = caseSlotFacts(doc, uuid);
+		const answer =
+			facet.role === "property"
+				? basicOwnNameCalendarDay(slots, source)
+				: menuEntriesAreAdvanced(doc, form.moduleUuid)
+					? caseNameCalendarDayRead(doc, source.name)
+					: basicCreatedNameCalendarDay(slots, source);
+		if (answer)
+			return { slot: { ...base, slot: "case_operation_name" }, answer };
+	}
 	if (facet.role !== "property") {
 		const slot = rawCaseFacetSlot(doc, uuid, source, facet);
 		return slot ? { slot } : undefined;
@@ -1004,6 +1033,14 @@ function caseCalculationSlot(
 			via.every((name, index) => row.via?.[index]?.identifier === name),
 	);
 	if (!write) return;
+	const slot: FormExpressionSlotRef = {
+		entity: "form",
+		uuid,
+		slot: "case_operation_write_value",
+		member: { operationUuid: operation, ...caseWriteKeyOf(write) },
+	};
+	const day = caseWriteCalendarDayRead(doc, write.value);
+	if (day && managedCaseAction(doc, form, source)) return { slot, answer: day };
 	const answer = caseWriteValueField(write.value);
 	if (
 		writesFixedTextColumn(write) &&
@@ -1016,12 +1053,6 @@ function caseCalculationSlot(
 		write.nativeScalar !== "raw"
 	)
 		return;
-	const slot: FormExpressionSlotRef = {
-		entity: "form",
-		uuid,
-		slot: "case_operation_write_value",
-		member: { operationUuid: operation, ...caseWriteKeyOf(write) },
-	};
 	if (answer?.link) return;
 	const field = answer && doc.fields[answer.field];
 	const views = field
@@ -1054,7 +1085,7 @@ function caseCalculationSlot(
 		slot,
 		formatsInstant: savesFormattedInstant(
 			write,
-			caseWriteCalendarDayRead(doc, write.value),
+			day,
 			destination?.data_type,
 			field && fieldValueType(field, facts.caseTypes, views),
 		),
@@ -1127,6 +1158,7 @@ function buildFormFacts(
 		fields,
 		calculatedSource(term, lookupTables) {
 			let slot: FieldExpressionSlotRef | FormExpressionSlotRef | undefined;
+			let answer: Expression | undefined;
 			let formatsInstant: boolean | undefined;
 			let choiceAnswer: boolean | undefined;
 			if (
@@ -1147,10 +1179,11 @@ function buildFormFacts(
 					term.node,
 				);
 				slot = calculated?.slot;
+				answer = calculated?.answer;
 				formatsInstant = calculated?.formatsInstant;
 			}
 			if (!slot) return;
-			const value = structure.expressionAt(slot);
+			const value = answer ?? structure.expressionAt(slot);
 			if (!value) return;
 			let contexts = producers.get(lookupTables);
 			if (!contexts) {
