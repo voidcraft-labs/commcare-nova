@@ -25,22 +25,39 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
-      - name: Verify returning to Search after closing the earlier record
-        run: |
-          p=lib/preview/app-tests/__tests__/journey.postgres.test.ts
-          npm test -- --maxWorkers=1 "$p" -t 'Search claim after Previous|claim|another worker|beyond the session|claim time|claim after|claim when|standalone Search|Previous.*menu'
-      - name: Compare the same claim with the earlier signed task
+      - name: Check opening fixtures and restored selection rules
+        run: npm test -- --maxWorkers=2 e2e/lib/formLinkSeeds.test.ts lib/routing/__tests__/previewSelectionsHistory.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - uses: actions/cache/restore@v6
         if: ${{ !cancelled() }}
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        if: ${{ !cancelled() }}
+      - name: Match the record in the page trail with the note that was saved
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 1
+        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts --grep 'Back to a linked picker'
+      - name: Check the record name before following the restored selection
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 1
         run: |
-          p=lib/preview/app-tests/__tests__/journey.postgres.test.ts
-          git restore --source=ab86b736 --worktree -- lib/preview/app-tests/run.ts
+          git restore --source=ab86b736 --worktree -- components/preview/screens/FormEntryScreen.tsx
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 "$p" -t 'Search claim after Previous.*Back to Details' > "$RUNNER_TEMP/previous" 2>&1; then tail -22 "$RUNNER_TEMP/previous";exit 1;fi
-          tail -55 "$RUNNER_TEMP/previous"
-          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/previous"
-      - if: ${{ !cancelled() }}
-        run: |
-          git restore --worktree -- lib/preview/app-tests/run.ts
-          npm run typecheck
+          if npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts --grep 'Back to a linked picker' > "$RUNNER_TEMP/previous" 2>&1; then
+            tail -18 "$RUNNER_TEMP/previous"
+            exit 1
+          fi
+          tail -52 "$RUNNER_TEMP/previous"
+          grep -q '1 failed' "$RUNNER_TEMP/previous"
+      - name: Inspect failed browser screens
+        if: failure()
+        run: find e2e -name error-context.md -exec head -120 {} \;

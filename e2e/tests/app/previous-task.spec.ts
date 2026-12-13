@@ -142,6 +142,7 @@ test("Web Apps goes Back to a linked picker and saves the second choice", {
 	tag: "@seed:job-filtered-link",
 }, async ({ scenario, page }) => {
 	const { appId } = seedFor(scenario, "job-filtered-link");
+	const trail = page.getByRole("navigation", { name: "Page navigation" });
 	const main = page.locator("main");
 	const submit = main.getByRole("button", { name: "Submit", exact: true });
 	const picker = main.getByRole("region", { name: "Notes", exact: true });
@@ -157,6 +158,7 @@ test("Web Apps goes Back to a linked picker and saves the second choice", {
 
 	// The command has already been chosen. Valve is open but outside its list.
 	const filter = await expectEmptyReturn(page);
+	await expect(trail).not.toContainText("Valve");
 	await filter.press("Enter");
 	await expect(pump).toBeVisible();
 	await expect(
@@ -164,12 +166,14 @@ test("Web Apps goes Back to a linked picker and saves the second choice", {
 	).toHaveCount(0);
 	await pipe.click();
 	await expect(note).toHaveValue("New note");
+	await expect(trail).toContainText("Pipe");
 
 	await page.goBack();
 	await expect(pipe).toBeVisible();
 	await expect(note).toHaveCount(0);
 	await pump.click();
 	await expect(note).toHaveValue("New note");
+	await expect(trail).toContainText("Pump");
 	await note.fill("Pump checked");
 	await submit.click();
 	await expect(main.getByRole("button", { name: /^Jobs\b/ })).toBeVisible();
