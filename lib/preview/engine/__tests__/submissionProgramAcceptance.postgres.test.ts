@@ -62,6 +62,7 @@ import {
 	OPT,
 	OWN,
 	own,
+	ownCaseLink,
 	placementFixture,
 } from "@/lib/commcare/__tests__/placementFixture";
 import { planPlacements } from "@/lib/commcare/placement";
@@ -72,11 +73,15 @@ import type { AppDatabase } from "@/lib/db/pg";
 import { addCaseOperationMutations } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
+	blueprintDocSchema,
 	type CaseOperation,
 	type CaseOperationWrite,
 	caseSelectionCardinality,
@@ -5887,6 +5892,7 @@ describe("engine → builder → executor acceptance", () => {
 		"date-selected",
 		"prefix",
 		"selected-text",
+		"always-text",
 		"single",
 		"guard",
 	])(
@@ -5895,7 +5901,12 @@ describe("engine → builder → executor acceptance", () => {
 			const form = testUuid("calculated-choice");
 			const useFallback = eq(formField(U("note")), literal("y"));
 			const day = "2026-06-15";
-			const multiple = ["string", "choices", "selected-text"].includes(branch);
+			const multiple = [
+				"string",
+				"choices",
+				"selected-text",
+				"always-text",
+			].includes(branch);
 			const asDate = branch.startsWith("date");
 			const verifiedText = multiple || branch === "single";
 			const expected = multiple ? "1 other" : asDate ? day : "1";
@@ -5923,7 +5934,12 @@ describe("engine → builder → executor acceptance", () => {
 				term(literal("no")),
 			);
 			const compared = () => {
-				if (rejects || branch === "selected-text" || branch === "guard")
+				if (
+					rejects ||
+					branch === "selected-text" ||
+					branch === "always-text" ||
+					branch === "guard"
+				)
 					return selected;
 				if (branch === "skipped")
 					return ifExpr(useFallback, term(literal("same")), selected);
@@ -6027,7 +6043,7 @@ describe("engine → builder → executor acceptance", () => {
 													: verifiedText
 														? term(literal(expected))
 														: term(literal(1)),
-												asDate || verifiedText
+												branch !== "always-text" && (asDate || verifiedText)
 													? term(literal(1))
 													: term(literal("other")),
 											),
@@ -6091,7 +6107,42 @@ describe("engine → builder → executor acceptance", () => {
 					];
 				},
 			);
-			assertAdmittedPreviewDoc(doc);
+			if (
+				rejects ||
+				branch === "skipped" ||
+				branch === "guard" ||
+				branch === "selected-text"
+			) {
+				// These previously accepted forms include a numeric branch in
+				// selected(). Refuse it on a new commit even when today's answer
+				// skips it. Replay the same signed submissions below so existing
+				// case updates still distinguish a skipped check from a failure.
+				blueprintDocSchema.parse(toPersistableDoc(doc));
+				expect(
+					mutationCommitVerdict(
+						structuredClone(doc),
+						[{ kind: "setAppName", name: doc.appName }],
+						LOOKUP_CONTEXT_UNAVAILABLE,
+					),
+				).toMatchObject({
+					ok: false,
+					findings: [
+						{
+							code: "CASE_OPERATION_EXPRESSION_TYPE",
+							details: {
+								operationUuid: OP_ROOT,
+								checkCode: "incompatible-values",
+								path:
+									branch === "guard"
+										? "if.cond.property.if.then"
+										: branch === "skipped"
+											? "if.else.if.cond.property"
+											: "if.cond.property",
+							},
+						},
+					],
+				});
+			} else assertAdmittedPreviewDoc(doc);
 			const fields = formExpressionFacts(doc, form)?.fields;
 			expect(fields?.get(U("mixed"))?.type).toBe(mixedType);
 			expect(fields?.get(U("padded_mixed"))?.type).toBe(mixedType);
@@ -6217,7 +6268,9 @@ describe("engine → builder → executor acceptance", () => {
 				codes: stored,
 				padded: ["1"],
 				compared:
-					branch === "selected-text" || branch === "guard"
+					branch === "selected-text" ||
+					branch === "always-text" ||
+					branch === "guard"
 						? "yes"
 						: ["switch", "skipped", "choices", "prefix"].includes(branch)
 							? "same"
@@ -6729,6 +6782,99 @@ describe("engine → builder → executor acceptance", () => {
 			).toBe(referral !== undefined);
 			expect((await rows("referral")).map((row) => row.case_name)).toEqual(
 				referral ? [referral] : [],
+			);
+		},
+	);
+
+	it.each(["yes", "no"])(
+		"reads the signed Advanced extension's generated worker update (open: %s)",
+		async (answer) => {
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				operations: (type) => [
+					own(),
+					childCreate("ext", type, {
+						condition: eq(read("status"), choice("status", "yes")),
+						links: [ownCaseLink(type, "extension")],
+					}),
+				],
+			});
+			doc.modules[moduleUuid].heldKind = "advanced";
+			const scope = new AuthoringScope(
+				readScopeOptions(doc, undefined, formUuid),
+			);
+			// With only extension links, HQ leaves the create unowned. Nova
+			// supplies the worker through the Advanced open action's update.
+			const create = "case-change-owner('ext', 'absolute')";
+			const update = "case-change-property('ext', 'owner_id', 'absolute')";
+			const assigned = parseQueryPredicate(
+				`${create} = '-' and count(${update}) = 1 and ${update} = '${ACTOR}'`,
+				scope,
+			);
+			const omitted = parseQueryPredicate(
+				`count(${create}) = 0 and count(${update}) = 0`,
+				scope,
+			);
+			doc.forms[formUuid].caseOperations?.push({
+				uuid: OP_ROOT,
+				id: "read_extension",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "outcome",
+						value: ifExpr(
+							assigned,
+							term(literal("assigned")),
+							ifExpr(omitted, term(literal("omitted")), term(literal("other"))),
+						),
+					},
+				],
+			});
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(OP("ext"))?.placement.kind).toBe("advanced");
+			expect(placements.get(OP_ROOT)?.placement.kind).toBe("save-to-case");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "kid",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			expect(engine.setValue("/data/name", "Sam")).toBe(true);
+			expect(engine.setValue("/data/status", answer)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			const receipt = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				opening,
+			);
+			const opened = answer === "yes";
+			const expected = { outcome: opened ? "assigned" : "omitted" };
+			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual(
+				expected,
+			);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				)?.properties,
+			).toEqual(expected);
+			const kids = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "kid",
+			});
+			expect(kids.map((row) => [row.case_name, row.owner_id])).toEqual(
+				opened ? [["Sam", ACTOR]] : [],
 			);
 		},
 	);

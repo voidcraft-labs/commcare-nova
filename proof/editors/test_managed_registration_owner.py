@@ -63,12 +63,15 @@ def _submissions(state, core_runner, app, form, mode, stage):
     # A select answer is a one-based position. The single choice is always blue.
     # XPathSelectedFunc.multiSelected matches two blank strings. An absent
     # owner update also reads as blank, even when the created owner stays '-'.
-    for note, owner, positions, codes, matched in (
-        ("no", "red", "1", "red", "yes"),
-        ("no", "red", "2", "blue", "no"),
-        ("yes", "red", "2", "blue", "yes"),
-        ("no", None, None, "", "yes"),
-        ("hide", None, None, "", "yes"),
+    # XFormCaseBlock.add_case_updates compares the answer with the absent
+    # property of the newly allocated ID in edit mode.
+    blank = "" if mode == "always" else None
+    for note, owner, positions, codes, update, matched in (
+        ("no", "red", "1", "red", "red", "yes"),
+        ("no", "red", "2", "blue", "red", "no"),
+        ("yes", "red", "2", "blue", "red", "yes"),
+        ("no", None, None, "", blank, "yes"),
+        ("hide", None, None, "", None, "yes"),
     ):
         answers = {
             "/data/selection": "Alex", "/data/note": note, OWNER: owner,
@@ -86,9 +89,6 @@ def _submissions(state, core_runner, app, form, mode, stage):
         ), (stage, answers, submission)
         assert person.findtext(f"{CASE}create/{CASE}case_name") == "Alex"
         assert person.findtext(f"{CASE}create/{CASE}owner_id") == "-"
-        # XFormCaseBlock.add_case_updates tests count(question) and, in edit
-        # mode, compares with the absent property of the newly allocated ID.
-        update = None if note == "hide" or (mode == "edit" and owner is None) else owner or ""
         assert person.findtext(f"{CASE}update/{CASE}owner_id") == update, (stage, answers, submission)
         assert visit.findtext(f"{CASE}update/{CASE}matched") == matched, (stage, answers, submission)
 
@@ -109,6 +109,7 @@ def _submissions(state, core_runner, app, form, mode, stage):
         local, server = records(f"{CASE}case", person, "person")
         # CaseXmlParser.updateCase keeps an explicit blank. HQ's
         # SqlCaseUpdateStrategy falls back to the submitter only for that blank.
+        assert person.attrib["user_id"] == "test_uuid"
         assert local.get("owner_id") == ("-" if update is None else update)
         assert server.owner_id == (person.attrib["user_id"] if update == "" else update or "-")
         local_visit, server_visit = records(f"{{*}}make_case/{CASE}case", visit, "visit")
@@ -165,4 +166,14 @@ def test_registration_owner_update_supplies_a_save_to_case_choice(hq, core_runne
         [own] = [change for change in registration["caseOperations"] if change["action"] == "own"]
         assert own["placement"] == {"kind": "basic", "slot": "own"}
         assert own.get("ownerOnlyIfChanged", False) is (mode == "edit")
+        [visit] = [change for change in registration["caseOperations"] if change["action"] == "create"]
+        [write] = visit["writes"]
+        assert write["property"] == "matched"
+        condition = write["value"]["cond"]
+        assert condition["kind"] == "multi-select-contains"
+        [token] = condition["values"]
+        assert token["kind"] == "if"
+        assert token["else"]["term"]["node"] == {
+            "kind": "form-case-effect", "operation": own["uuid"], "facet": {"role": "property", "name": "owner_id"},
+        }
         observe("edited")

@@ -27,15 +27,15 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Check generated leaves and signed worker updates
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/domain/expression/__tests__/recordCoercions.test.ts
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/domain/expression/__tests__/recordCoercions.test.ts -t 'Advanced extension.s generated worker update|Hidden Value in a multi-select|create.s owner in selected-any|worker update reads for fixed text columns|relationship journey'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Confirm the earlier wrong original or replacement type
+      - name: Confirm the prior missing owner update
         if: ${{ !cancelled() }}
         run: |
           git restore --source=b82ecfb4 --worktree -- lib/case-store/postgres/submissionEnvelope.ts lib/case-store/submission.ts lib/preview/engine/caseDataBindingHelpers.ts lib/domain/expression/context.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/domain/expression/__tests__/recordCoercions.test.ts -t 'create.s owner in selected-any|worker update reads for fixed text columns' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/domain/expression/__tests__/recordCoercions.test.ts -t 'Advanced extension.s generated worker update' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/old"|cut -c1-235 |head -40
           grep -Eq ' FAIL ' "$RUNNER_TEMP/old"

@@ -3866,9 +3866,12 @@ function generatedCaseLeaf(
 	} else if (update && facet.name === "owner_id") {
 		const laterOwner = create && !ownerInUpdate;
 		if (!laterOwner && operationFacetAnswerIsAbsent(producer, "owner")) return;
+		// Advanced opens with only extension links name the worker in a
+		// generated owner update even without an authored assignment.
 		expression =
 			(laterOwner ? operation.ownerAfterCreate?.value : operation.owner) ??
-			expression;
+			expression ??
+			(ownerInUpdate ? { kind: "acting-user" } : undefined);
 		condition =
 			(laterOwner
 				? operation.ownerAfterCreate?.condition

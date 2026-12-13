@@ -3898,8 +3898,7 @@ function* deriveCaseOperationProgram(
 				physicalPlacement: placement,
 			}),
 			...(creates &&
-				operation.owner !== undefined &&
-				(placement?.kind === "basic" ||
+				((placement?.kind === "basic" && operation.owner !== undefined) ||
 					(placement?.kind === "advanced" &&
 						advancedOpen.get(placement.tag)?.case_properties.owner_id !==
 							undefined)) && { ownerInUpdate: true as const }),
