@@ -7,7 +7,6 @@ even if the worker eventually saw exactly the same two form commands.
 """
 
 import pytest
-from lxml import etree
 
 from proof.android import observe
 from proof.android.navigation import nav
@@ -63,8 +62,7 @@ def test_pending_link_keeps_the_closed_ticket(hq, android_walk_evidence):
     paths = [["m0", f"@case:{tickets.FIRST}", "m0-f0"], ["m0", f"@case:{tickets.OTHER}", "m0-f1"]]
     walks, sent = _walk_tickets(paths, android_walk_evidence, link_reports=True)
     close, report, pending, inspect, direct = sent
-    survey = etree.fromstring(report)
-    assert survey.findtext("{*}report") and not list(survey.iter(f"{tickets.CASE_NS}case")), report
+    assert tickets.written_report(report), report
     for steps, ticket, source, review, closed in (
         (walks[0], tickets.FIRST, close, pending, True),
         (walks[1], tickets.OTHER, inspect, direct, False),
@@ -83,4 +81,4 @@ def test_pending_link_keeps_the_closed_ticket(hq, android_walk_evidence):
             cases = {case["id"]: case for case in saved["cases"]}
             assert cases[ticket]["closed"] is closed, cases
             reviews = {key: row["properties"]["review"] for key, row in cases.items() if "review" in row["properties"]}
-            assert reviews == ({ticket: note.strip()} if step is forms[-1] else {}), cases
+            assert reviews == ({ticket: note.strip()} if step["session"]["command"] == "m1-f1" else {}), cases

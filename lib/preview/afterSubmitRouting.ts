@@ -527,15 +527,20 @@ function chainSelectionCases(
 	return cases;
 }
 
-/** The selections of a frame's route, one step per module. */
+/** One step per selected datum. A collection replaces its scalar projection. */
 function routeSelectionCases(
 	caseSelections: readonly TargetCaseSelection[],
 	collection: PreviewTargetCaseCollection | undefined,
 ): AfterSubmitPathCases[] {
-	const cases: AfterSubmitPathCases[] = caseSelections.map((selection) => ({
-		moduleUuid: selection.moduleUuid,
-		caseIds: selection.caseId === "" ? [] : [selection.caseId],
-	}));
+	const cases: AfterSubmitPathCases[] = caseSelections
+		.filter(
+			(row) => row.selectionUuid || row.moduleUuid !== collection?.moduleUuid,
+		)
+		.map(({ moduleUuid, selectionUuid, caseId }) => ({
+			moduleUuid,
+			...(selectionUuid && { selectionUuid }),
+			caseIds: caseId === "" ? [] : [caseId],
+		}));
 	if (collection !== undefined)
 		cases.unshift({
 			moduleUuid: collection.moduleUuid,

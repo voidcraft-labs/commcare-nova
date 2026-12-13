@@ -239,6 +239,9 @@ export async function submitAppTest(
 		doc: context.doc,
 		moduleUuid: screen.moduleUuid,
 		formUuid: screen.formUuid,
+		reachedCaseIds: new Map(
+			screen.entryChoices?.map((row) => [row.selectionUuid, row.caseId]),
+		),
 		caseIdsOf: (moduleUuid) =>
 			moduleUuid === screen.moduleUuid
 				? screen.caseIds

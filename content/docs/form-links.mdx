@@ -198,9 +198,12 @@ describes for each case.
 
 ## On a device
 
-On Android every destination that applies runs in order; in Web Apps the
-first does. Passing a case automatically can take workers to different
-screens on the two platforms.
+Android follows the destinations that apply in the order shown. Web Apps
+follows the first one. For example, closing a ticket can open a shift
+report and then a review of the same ticket. On Android the review can
+still open on the closed ticket after the report. Leaving that path to
+work on another ticket drops the pending review. In Web Apps the worker
+finishes after the report.
 
 For example, a worker picks a clinic on a list that also shows visits.
 A link automatically carries the clinic to a form that asks for a visit.
@@ -211,6 +214,8 @@ visits. In Preview, press Enter in the empty filter to see them.
 The same difference applies when a form closes an existing case or
 opens and closes a case in one submission. Android can carry the case
 into the next form. Web Apps checks whether it still appears on the list.
+This also applies when a survey or registration asks the worker to select
+a case from another menu.
 
 If the menu asks for a visit before a form, choosing a replacement brings
 up the menu’s forms, even if the link named a particular one. If the form

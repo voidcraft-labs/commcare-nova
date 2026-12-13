@@ -23,11 +23,7 @@ import type { PreviewPlatformRules } from "./platform";
 /** One step of a session path, as Core's frame steps name them. */
 export type AfterSubmitPathStep =
 	| { readonly kind: "menu"; readonly moduleUuid: Uuid }
-	| {
-			readonly kind: "case";
-			readonly moduleUuid: Uuid;
-			readonly caseIds: readonly string[];
-	  }
+	| ({ readonly kind: "case" } & AfterSubmitPathCases)
 	| {
 			readonly kind: "form";
 			readonly moduleUuid: Uuid;
@@ -66,6 +62,9 @@ function sameStep(a: AfterSubmitPathStep, b: AfterSubmitPathStep): boolean {
 			return (
 				b.kind === "case" &&
 				a.moduleUuid === b.moduleUuid &&
+				// A menu prefix can supply different forms' own choices.
+				(a.selectionUuid === undefined ||
+					a.selectionUuid === b.selectionUuid) &&
 				a.caseIds.length === b.caseIds.length &&
 				a.caseIds.every((caseId, index) => caseId === b.caseIds[index])
 			);
@@ -114,20 +113,18 @@ export function completeAfterSubmit<Route>(
 	return { next: top.route, state: { pending: stack, snapshot: top.landing } };
 }
 
-/** The cases one session step holds for a module: the ids it selected, in
- *  order. A blank datum installs no case. */
+/** One selection step. A collection holds several ordered ids in one step.
+ * A form can also have several independent steps on the same list. */
 export interface AfterSubmitPathCases {
 	readonly moduleUuid: Uuid;
+	readonly selectionUuid?: Uuid;
 	readonly caseIds: readonly string[];
 }
 
 /**
- * A session path in Core's step order: each menu of the chain from the root
- * down to `target.moduleUuid`, each followed by the cases selected in it,
- * then the cases selected in menus outside the chain (a parent menu chosen
- * by case type), then the form when there is one. The landing of a frame and
- * the path of a submitted entry are both built here, so the stack compares
- * like with like (`afterSubmitStack.ts::pathBeginsWith`).
+ * A frame's landing and the submitted entry must agree on every menu and
+ * selection before the form. Keep a shared parent choice at its menu, then
+ * follow the entry order even where a later choice uses an earlier list.
  */
 export function afterSubmitPath(
 	doc: Pick<BlueprintDoc, "modules" | "moduleOrder">,
@@ -141,21 +138,27 @@ export function afterSubmitPath(
 		moduleUuid = moduleParent(doc, moduleUuid)
 	)
 		chain.unshift(moduleUuid);
-	const held = new Map<Uuid, readonly string[]>();
-	for (const entry of cases) {
-		if (entry.caseIds.length === 0 || held.has(entry.moduleUuid)) continue;
-		held.set(entry.moduleUuid, entry.caseIds);
+	const held = cases.filter((entry) => entry.caseIds.length > 0);
+	// A plain menu selection map has no entry order of its own. Read it from
+	// root to leaf, followed by any selections outside the structural chain.
+	if (!held.some((entry) => entry.selectionUuid)) {
+		const order = new Map(chain.map((uuid, index) => [uuid, index]));
+		held.sort(
+			(a, b) =>
+				(order.get(a.moduleUuid) ?? chain.length) -
+				(order.get(b.moduleUuid) ?? chain.length),
+		);
 	}
 	const steps: AfterSubmitPathStep[] = [];
+	let next = 0;
 	for (const moduleUuid of chain) {
 		steps.push({ kind: "menu", moduleUuid });
-		const caseIds = held.get(moduleUuid);
-		if (caseIds !== undefined)
-			steps.push({ kind: "case", moduleUuid, caseIds });
+		while (held[next]?.moduleUuid === moduleUuid) {
+			steps.push({ kind: "case", ...held[next] });
+			next++;
+		}
 	}
-	for (const [moduleUuid, caseIds] of held)
-		if (!chain.includes(moduleUuid))
-			steps.push({ kind: "case", moduleUuid, caseIds });
+	for (const entry of held.slice(next)) steps.push({ kind: "case", ...entry });
 	if (target.formUuid !== undefined)
 		steps.push({
 			kind: "form",

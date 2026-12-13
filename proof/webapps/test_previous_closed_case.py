@@ -8,8 +8,6 @@ selection uses MenuSessionRunnerService.java::advanceSessionWithSelections,
 which fully initializes the last screen.
 """
 
-from lxml import etree
-
 from proof.formplayer import previous_closed_case as tickets
 from proof.formplayer.walk import screen_kind
 from proof.webapps import steps
@@ -116,9 +114,8 @@ def test_pending_link_ends_after_the_intervening_survey(hq, formplayer_runner, e
             first, second = sent
             assert tickets.written_note(first, ticket, closed=closed) == "Checked"
             if closed:
-                survey = etree.fromstring(second)
-                assert survey.findtext("{*}report") == "Recorded" and not list(survey.iter(f"{tickets.CASE_NS}case"))
+                assert tickets.written_report(second) == "Recorded"
             else:
                 assert tickets.written_note(second, ticket, closed=False, field="review") == "Recorded"
-            assert saved.pop(ticket) == (closed, "Checked", None if closed else "Recorded")
-            assert list(saved.values()) == [(False, None, None)]
+            assert saved[ticket] == (closed, "Checked", None if closed else "Recorded")
+            assert saved[tickets.OTHER if closed else tickets.FIRST] == (False, None, None)

@@ -69,11 +69,14 @@ def _link_reports(author, app_id):
 
     suite = etree.fromstring(operations.held_app(author.state, app_id).create_suite())
     review, report = suite.xpath("./entry[command/@id='m0-f0']/stack/create")
-    assert [item.get("value") for item in review] == ["'m1'", "'m1-f1'", SESSION + "case_id"]
-    assert review.find("datum").get("id") == "case_id_subject"
+    [direct] = suite.xpath("./entry[command/@id='m0-f1']/stack/create")
+    assert not any(frame.get("if") for frame in (review, report, direct))
+    for frame in (review, direct):
+        assert [(item.tag, item.get("id"), item.get("value")) for item in frame] == [
+            ("command", None, "'m1'"), ("command", None, "'m1-f1'"), ("datum", "case_id_subject", SESSION + "case_id"),
+        ], etree.tostring(frame)
     assert [item.get("value") for item in report] == ["'m1'", "'m1-f0'"]
     assert not suite.xpath("./entry[command/@id='m1-f0']/stack/*")
-    assert _frame(author.state, app_id, "m0-f1") == [("case_id_subject", SESSION + "case_id")]
 
 
 @contextmanager
@@ -117,3 +120,9 @@ def written_note(xml, ticket, *, closed, field="note"):
     note = case.findtext(f"{CASE_NS}update/{CASE_NS}{field}")
     assert note and note == root.findtext("{*}" + field), xml
     return note
+
+
+def written_report(xml):
+    root = etree.fromstring(xml)
+    assert not list(root.iter(f"{CASE_NS}case")), xml
+    return root.findtext("{*}report")

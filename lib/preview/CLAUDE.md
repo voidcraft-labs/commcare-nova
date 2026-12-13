@@ -868,11 +868,15 @@ standalone Search or supplied by an automatic form link. Web Apps checks
 the original list again. A Search choice has to match the signed step,
 the submitted Search, the returned rows and the worker's restore. Keep
 earlier rows and answers intact when a claim adds a newly restored case.
-An automatic link can bypass the Android list only when the last receipt
-in this device journal proves which selected ID supplied the choice.
+An automatic link can bypass the Android list only when this device's
+journal proves which selected ID supplied the choice. A survey or a
+registration can receive a named selection without an own case.
 When every link condition depends only on that ID and stable operations,
-replay the projected conditions, including Otherwise. Only the first
-command reached can use this receipt. When Otherwise returns to Previous,
+replay the projected conditions, including Otherwise. An empty dispatch
+can uncover a pending Android form. Walk the journal back from its tip,
+matching each intervening submission to the form and cases the popped
+frame supplied. An unknown dispatch, changed path or stale tip cannot
+revive an earlier choice. When Otherwise returns to Previous,
 verify that the fallback ran before reusing the menu choice or earlier
 choices from the signed opening. A current worker value or a fresh
 restore cannot stand in for the value when the form was submitted.

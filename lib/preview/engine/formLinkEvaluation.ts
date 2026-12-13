@@ -866,6 +866,8 @@ export function submittedEntryPath(args: {
 	readonly doc: BlueprintDoc;
 	readonly moduleUuid: Uuid;
 	readonly formUuid: Uuid;
+	/** A named choice belongs to the entry, even on a survey with no primary. */
+	readonly reachedCaseIds: ReadonlyMap<Uuid, string> | undefined;
 	/** The case ids the entry held for a menu's selection. */
 	readonly caseIdsOf: (moduleUuid: Uuid) => readonly string[];
 }): readonly AfterSubmitPathStep[] {
@@ -878,9 +880,11 @@ export function submittedEntryPath(args: {
 	return afterSubmitPath(
 		args.doc,
 		{ moduleUuid: args.moduleUuid, formUuid: args.formUuid },
-		sources.map((source) => ({
-			moduleUuid: source.moduleUuid,
-			caseIds: args.caseIdsOf(source.moduleUuid),
-		})),
+		sources.map(({ moduleUuid, selectionUuid }) => {
+			if (!selectionUuid)
+				return { moduleUuid, caseIds: args.caseIdsOf(moduleUuid) };
+			const id = args.reachedCaseIds?.get(selectionUuid);
+			return { moduleUuid, selectionUuid, caseIds: id ? [id] : [] };
+		}),
 	);
 }
