@@ -44,7 +44,7 @@ import {
 	sharingCloses,
 	stateCondition,
 } from "./basicCaseSlots";
-import type { BlueprintDoc } from "./blueprint";
+import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import { hasSeveralCaseMapLocations } from "./caseMap";
 import {
 	orderSelectionIndex as chainLoadOfTarget,
@@ -79,13 +79,15 @@ import {
 	formLinkEntries,
 	opensWithWorkerValue,
 	operationCaseType,
+	operationGuardKinds,
 	operationSavesOnlyChanged,
 	orderedCaseOperations,
 	usesFormEntryActions,
 } from "./forms";
 import { uniqueSlug } from "./idSlug";
+import { asWalkableDoc } from "./mediaRefs";
 import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
-import type { AdvancedIneligibility } from "./placements";
+import type { AdvancedIneligibility, CasePlacement } from "./placements";
 import { isDeeplySettled } from "./settled";
 import {
 	isHeldOnlyCaseWriteName,
@@ -623,6 +625,58 @@ export function loadClause(
 	if (operation.action !== "close" && (operation.links ?? []).length > 0)
 		return "link-target";
 	return undefined;
+}
+
+/** An unplaced update of the selected case gets its own Save to Case
+ * guard unless an Advanced load can carry it. The link catalog needs this
+ * answer before it can check the chain's index names. Use the reasons the
+ * menu needs Advanced here. A blocker against that kind fails validation. */
+export function unplacedSessionGuardBlocks(
+	doc: BlueprintDoc | PersistableDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+	placements?: ReadonlyMap<
+		Uuid | "own-close",
+		{ readonly placement: CasePlacement }
+	>,
+): ReadonlySet<Uuid> {
+	const blocks = new Set<Uuid>();
+	let facts: CaseSlotFacts | undefined;
+	let advanced: boolean | undefined;
+	for (const op of operations) {
+		if (
+			op.action !== "update" ||
+			op.target.kind !== "session" ||
+			op.placement !== undefined ||
+			op.retype !== undefined ||
+			op.retypeExpression !== undefined ||
+			operationGuardKinds(op).length === 0
+		)
+			continue;
+		const planned = placements?.get(op.uuid);
+		if (planned) {
+			if (planned.placement.kind === "save-to-case") blocks.add(op.uuid);
+			continue;
+		}
+		facts ??= caseSlotFacts(
+			"fieldParent" in doc ? doc : asWalkableDoc(doc),
+			formUuid,
+		);
+		advanced ??=
+			facts.moduleUuid !== undefined &&
+			advancedKindTriggers(facts.doc, facts.moduleUuid).length > 0;
+		const load = advanced ? advancedLoadOf(facts, op) : undefined;
+		if (
+			load === undefined ||
+			facts.positionedOperations.has(op.uuid) ||
+			op.closeAfter ||
+			op.closeCondition !== undefined ||
+			op.ownerCondition !== undefined ||
+			loadClause(facts, op, load) !== undefined
+		)
+			blocks.add(op.uuid);
+	}
+	return blocks;
 }
 
 /** Each earlier change placed on an open action: the repeat it runs in and

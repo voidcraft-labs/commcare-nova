@@ -1,3 +1,4 @@
+import { unplacedSessionGuardBlocks } from "./advancedEntryDatums";
 import type { PersistableDoc } from "./blueprint";
 import {
 	type CaseTypeFlow,
@@ -78,6 +79,11 @@ function linkedCaseTypes(
 	const observed = new Map<Uuid, CaseTypeFlow>();
 	const layout = caseEffectLayout(doc, formUuid, operations, undefined, true);
 	if (!layout) return observed;
+	const sessionGuardBlocks = unplacedSessionGuardBlocks(
+		doc,
+		formUuid,
+		operations,
+	);
 	const own =
 		doc.forms[formUuid].type === "registration"
 			? operations.find((op) => op.action === "own")?.uuid
@@ -182,9 +188,13 @@ function linkedCaseTypes(
 					const change = producers.get(uuid);
 					// An untyped ID can still receive a named type in the update.
 					if (change?.caseType === undefined) return [];
-					return [...caseOperationLinkTypes(change, change.caseType)].filter(
-						(type) => type !== "",
-					);
+					return [
+						...caseOperationLinkTypes(
+							change,
+							change.caseType,
+							sessionGuardBlocks,
+						),
+					].filter((type) => type !== "");
 				}),
 			);
 		const includeAliases = (types: ReadonlySet<string>) =>
@@ -232,7 +242,7 @@ function linkedCaseTypes(
 		const outcome = (before: ReadonlySet<string>) =>
 			implicitType !== undefined && operationGuardKinds(operation).length === 0
 				? new Set([implicitType])
-				: caseOperationLinkTypes(operation, before);
+				: caseOperationLinkTypes(operation, before, sessionGuardBlocks);
 		for (const first of groups.values()) {
 			const before = current.get(first);
 			if (!before) continue;

@@ -10,6 +10,7 @@ import {
 	operationGuardKinds,
 	skippedRetypeGuardType,
 } from "./forms";
+import type { Uuid } from "./uuid";
 
 /** An overestimate of the type names a formula can emit. An open answer or
  * calculation can reach an undeclared type, so only identity-independent
@@ -66,8 +67,14 @@ export function possibleCaseOperationWriteTypes(
 export function possibleCaseOperationResultTypes(
 	operation: CaseOperation,
 	startingType: string | ReadonlySet<string> | undefined,
+	sessionGuardBlocks?: ReadonlySet<Uuid>,
 ): ReadonlySet<string> | undefined {
-	return resultTypes(operation, startingType, possibleCaseTypeFormulaOutputs);
+	return resultTypes(
+		operation,
+		startingType,
+		possibleCaseTypeFormulaOutputs,
+		sessionGuardBlocks,
+	);
 }
 
 /** A link is visible on every type its change can leave behind. When an
@@ -77,14 +84,22 @@ export function possibleCaseOperationResultTypes(
 export function caseOperationLinkTypes(
 	operation: CaseOperation,
 	startingType: string | ReadonlySet<string>,
+	sessionGuardBlocks?: ReadonlySet<Uuid>,
 ): ReadonlySet<string> {
 	const initial =
 		typeof startingType === "string" ? [startingType] : startingType;
 	return (
-		resultTypes(operation, startingType, (expression) => {
-			const { names, open } = caseTypeFormulaOutputs(expression);
-			return open || names.size === 0 ? new Set([...initial, ...names]) : names;
-		}) ?? new Set(initial)
+		resultTypes(
+			operation,
+			startingType,
+			(expression) => {
+				const { names, open } = caseTypeFormulaOutputs(expression);
+				return open || names.size === 0
+					? new Set([...initial, ...names])
+					: names;
+			},
+			sessionGuardBlocks,
+		) ?? new Set(initial)
 	);
 }
 
@@ -131,16 +146,19 @@ export function assignedCaseType(operation: CaseOperation): string | undefined {
  * the type a directly addressed case has on entry to the block. */
 export function finalGuardLiteral(
 	operation: CaseOperation,
+	sessionGuardBlocks?: ReadonlySet<Uuid>,
 ): string | undefined {
 	const fixed = fixedRetypeGuardType(operation);
 	if (fixed !== undefined) return fixed;
 	if (
 		operation.action === "update" &&
-		// A change to a new ID and a change that writes an index
-		// both need a Save to Case block even before first publish.
+		// A new ID or an index always needs a block. A prior update to
+		// the selected case can also need one before its first publish.
 		(operation.placement?.kind === "save-to-case" ||
 			(operation.placement === undefined &&
-				(operation.target.kind === "op" || !!operation.links?.length))) &&
+				(operation.target.kind === "op" ||
+					!!operation.links?.length ||
+					sessionGuardBlocks?.has(operation.uuid)))) &&
 		operation.retype === undefined &&
 		operation.retypeExpression === undefined &&
 		operationGuardKinds(operation).length > 0 &&
@@ -154,10 +172,11 @@ function resultTypes(
 	operation: CaseOperation,
 	startingType: string | ReadonlySet<string> | undefined,
 	formulaTypes: typeof possibleCaseTypeFormulaOutputs,
+	sessionGuardBlocks?: ReadonlySet<Uuid>,
 ): ReadonlySet<string> | undefined {
 	const guardExpression = guardTypeExpressionOf(operation);
 	if (guardExpression !== undefined) return formulaTypes(guardExpression);
-	const fixedGuardType = finalGuardLiteral(operation);
+	const fixedGuardType = finalGuardLiteral(operation, sessionGuardBlocks);
 	if (fixedGuardType !== undefined) return new Set([fixedGuardType]);
 	return resolveCaseOperationTypes(
 		operation,

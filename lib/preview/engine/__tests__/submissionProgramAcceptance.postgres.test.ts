@@ -1163,7 +1163,11 @@ describe("engine → builder → executor acceptance", () => {
 			path: ["nova_operations", ...path],
 		});
 
-		async function submitVisit(operations: CaseOperation[], value: string) {
+		async function submitVisit(
+			operations: CaseOperation[],
+			value: string,
+			menu: "basic" | "advanced" = "basic",
+		) {
 			const doc = buildDoc(
 				{
 					appId: APP_ID,
@@ -1201,6 +1205,8 @@ describe("engine → builder → executor acceptance", () => {
 					],
 				},
 				(draft) => {
+					if (menu === "advanced")
+						draft.modules[draft.moduleOrder[0]].heldKind = "advanced";
 					draft.forms[form].caseOperations = operations;
 				},
 			);
@@ -1265,11 +1271,33 @@ describe("engine → builder → executor acceptance", () => {
 			return saved.operations;
 		}
 
-		it.each(["new", "saved", "no guard"] as const)(
-			"uses the selected case's type after a guarded rename and a later write (%s)",
+		it.each([
+			"new with link",
+			"new literal on Advanced",
+			"new answer on Advanced",
+			"new answer on Basic",
+			"saved",
+			"no guard",
+		] as const)(
+			"links the selected case under the type its rename leaves behind (%s)",
 			async (state) => {
-				const guarded = state !== "no guard";
+				const advanced =
+					state === "new literal on Advanced" ||
+					state === "new answer on Advanced";
+				const guarded =
+					state !== "no guard" && state !== "new answer on Advanced";
+				const savedRename = state === "saved" || state === "no guard";
+				const linkOnRename = savedRename || state === "new with link";
 				const session = { kind: "session" } as const;
+				const rename = testUuid("connect-member");
+				const links = [
+					{
+						identifier: "member",
+						relationship: "child" as const,
+						targetType: "member",
+						target,
+					},
+				];
 				const { created, saved, restored, doc } = await submitVisit(
 					[
 						{
@@ -1293,25 +1321,21 @@ describe("engine → builder → executor acceptance", () => {
 						},
 						{
 							action: "update",
-							uuid: testUuid("connect-member"),
+							uuid: rename,
 							id: "connect_member",
 							caseType: "patient",
 							target: session,
-							rename: term(answer),
-							...(state !== "new" && {
+							rename:
+								state === "new literal on Advanced"
+									? term(literal("Pip"))
+									: term(answer),
+							...(savedRename && {
 								placement: {
 									...placement("connect_member"),
 									...(!guarded && { noRenameGuard: true }),
 								},
 							}),
-							links: [
-								{
-									identifier: "member",
-									relationship: "child",
-									targetType: "member",
-									target,
-								},
-							],
+							...(linkOnRename && { links }),
 						},
 						{
 							action: "update",
@@ -1319,11 +1343,19 @@ describe("engine → builder → executor acceptance", () => {
 							id: "record_remark",
 							caseType: "patient",
 							target: session,
+							// This leaf keeps the link from adding an implicit type update.
 							writes: [{ property: "remark", value: term(answer) }],
+							...(!linkOnRename && { links }),
 							placement: placement("record_remark"),
 						},
 					],
 					"Pip",
+					advanced ? "advanced" : "basic",
+				);
+				expect(
+					planPlacements(doc, form).placements.get(rename)?.placement.kind,
+				).toBe(
+					state === "new answer on Advanced" ? "advanced" : "save-to-case",
 				);
 				const catalog = appCaseRelationCatalog(doc);
 				expect(catalog.edges("patient", "member")).toHaveLength(1);

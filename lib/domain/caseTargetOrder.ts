@@ -1,3 +1,4 @@
+import { unplacedSessionGuardBlocks } from "./advancedEntryDatums";
 import type { PersistableDoc } from "./blueprint";
 import {
 	type CaseEffectLayoutNode,
@@ -656,6 +657,7 @@ function typesEnteringCaseChanges(
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 	retainOrigins = false,
+	sessionGuardBlocks = unplacedSessionGuardBlocks(doc, formUuid, operations),
 ): ReadonlyMap<Uuid, CaseTypeFlow> {
 	const incoming = new Map<Uuid, CaseTypeFlow>();
 	if (
@@ -663,7 +665,7 @@ function typesEnteringCaseChanges(
 			(op) =>
 				op.retype !== undefined ||
 				op.retypeExpression ||
-				finalGuardLiteral(op) ||
+				finalGuardLiteral(op, sessionGuardBlocks) ||
 				guardTypeExpressionOf(op),
 		)
 	)
@@ -774,7 +776,7 @@ function typesEnteringCaseChanges(
 			joinCaseTypes(incoming.get(operation.uuid), before),
 		);
 		if (
-			finalGuardLiteral(operation) === undefined &&
+			finalGuardLiteral(operation, sessionGuardBlocks) === undefined &&
 			guardTypeExpressionOf(operation) === undefined &&
 			((operation.retype === undefined &&
 				operation.retypeExpression === undefined) ||
@@ -783,8 +785,11 @@ function typesEnteringCaseChanges(
 		)
 			return;
 		const after =
-			possibleCaseOperationResultTypes(operation, before ?? undefined) ??
-			(retainOrigins ? before : null);
+			possibleCaseOperationResultTypes(
+				operation,
+				before ?? undefined,
+				sessionGuardBlocks,
+			) ?? (retainOrigins ? before : null);
 		current.set(
 			target,
 			operation.condition !== undefined &&
@@ -827,7 +832,13 @@ export function analyzeCaseOperationTargetOrder(
 	>;
 } {
 	const physical = caseOperationsInSubmissionOrder(doc, formUuid, operations);
-	const physicalInputs = typesEnteringCaseChanges(doc, formUuid, operations);
+	const physicalInputs = typesEnteringCaseChanges(
+		doc,
+		formUuid,
+		operations,
+		false,
+		unplacedSessionGuardBlocks(doc, formUuid, operations, placements),
+	);
 	// A placed native change retains the case ID even when a preceding change
 	// was skipped. A generated typed change still inherits the condition that
 	// supplied its declared type. Repeating retypes use the possible row inputs.
