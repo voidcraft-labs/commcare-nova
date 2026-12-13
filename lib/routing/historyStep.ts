@@ -112,7 +112,7 @@ export function runHistoryStep(
 	}
 	let outcome: ReturnType<BlueprintDocState["applyHistoryStep"]>;
 	commit(() => {
-		outcome = state.applyHistoryStep(action, verdict.mutations);
+		outcome = state.applyHistoryStep(action, verdict.mutations, lookupContext);
 	});
 	return {
 		kind: "applied",

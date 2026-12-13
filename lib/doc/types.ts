@@ -358,13 +358,9 @@ function caseOperationPatchSchemaFor(
 			// An inverse can put back an older table-dependent opening day
 			// with its mark. Match the value and mark the edit left, or the
 			// absence of the write if the edit removed it.
-			restoreOpeningDayAgainst: z
-				.strictObject({
-					previous: writeSchema
-						.pick({ value: true, reservedName: true })
-						.nullable(),
-					inputTypes: z.array(z.string().nullable()),
-				})
+			restoreOpeningDayAgainst: writeSchema
+				.pick({ value: true, reservedName: true })
+				.nullable()
 				.optional(),
 		}),
 		z.strictObject({

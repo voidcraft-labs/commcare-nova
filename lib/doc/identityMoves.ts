@@ -348,7 +348,7 @@ export function planConflictReplay(
 	replay: readonly (readonly Mutation[])[],
 	recorded: RecordedPlacementHolds,
 ): IdentityMovePlan {
-	const joined = joinedOpeningDayWrites(laterHoldsKept(replay.flat()));
+	const joined = joinedOpeningDayWrites(doc, laterHoldsKept(replay.flat()));
 	let admitted: AdmittedMutationBatch;
 	try {
 		// Cloned before admission: an admitted batch's frozen values carry the

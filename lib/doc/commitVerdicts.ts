@@ -100,7 +100,6 @@ import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import {
 	caseWriteAt,
 	markedLookupOpeningDay,
-	openingDayInputTypes,
 	staleOpeningDayRestore,
 	writeUpdateIn,
 } from "@/lib/doc/openingDayHistory";
@@ -749,18 +748,7 @@ export function settleLookupCaseWrites(
 				// An inverse restores exactly the value and mark the author had.
 				// Preparation has checked both ends against the recorded edit.
 				const update = writeUpdateIn(prepared.mutations, form, operation, key);
-				const restore = update?.restoreOpeningDayAgainst;
-				if (restore) {
-					const restored = caseWriteAt(doc, form, operation, key);
-					if (
-						restored &&
-						deepEqual(
-							restore.inputTypes,
-							openingDayInputTypes(doc, form, operation, restored),
-						)
-					)
-						return false;
-				}
+				if (update?.restoreOpeningDayAgainst !== undefined) return false;
 				const value = (from: BlueprintDoc) =>
 					caseWriteAt(from, form, operation, key)?.value;
 				return (

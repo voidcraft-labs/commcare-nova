@@ -289,9 +289,8 @@ the patch gets a conflict before any write. Recording a different batch
 would break exact retries, and recording only the changed document would
 leave peers and the history fold with a different app. A recorded undo can
 restore a historical date column with its old mark. The same gate checks
-`restoreOpeningDayAgainst.previous` against the locked write and the
-inverse's value and input types against the finished batch. Replaying an
-accepted row uses the patch alone.
+`restoreOpeningDayAgainst` against the locked write and the inverse's value
+against the finished batch. Replaying an accepted row uses the patch alone.
 
 **`app_changes` is permanent history.** It is the durable edit log and realtime
 catch-up source; there is no TTL or prune. Its closed kind set is `autosave`,

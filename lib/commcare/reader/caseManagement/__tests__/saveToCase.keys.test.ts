@@ -818,7 +818,7 @@ describe("a held opening day after an edit", () => {
 			const store = createBlueprintDocStore();
 			store.getState().load(doc);
 			store.getState().startTracking();
-			store.getState().commitDoc(builder.nextDoc, builder.mutations);
+			store.getState().commitDoc(builder.nextDoc, builder.mutations, TABLES);
 			historyStep(store, "undo");
 			expect(openingDays(store.getState())).toEqual(openingDays(doc));
 			historyStep(store, "redo");
@@ -891,7 +891,7 @@ describe("a held opening day after an edit", () => {
 		);
 		if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
 		prior.startTracking();
-		prior.commitDoc(edit.nextDoc, edit.mutations);
+		prior.commitDoc(edit.nextDoc, edit.mutations, TABLES);
 		expect(canSaveText(store.getState())).toBe(false);
 		historyStep(store, "undo");
 		expect(openingDays(store.getState())).toEqual(openingDays(prior));
