@@ -291,7 +291,10 @@ export function caseLinkCanClear(
 					: restoredIdSupply(doc, formUuid);
 			}
 			case "field":
-				if (term.role || term.filters) return "unchecked";
+				// A concrete answer change does not trigger an absolute
+				// wildcard read. Even a required answer can leave the index
+				// holding the blank value calculated when the form opened.
+				if (term.role || term.filters || term.rootWildcard) return "unchecked";
 				return answerSupply(
 					doc,
 					formUuid,

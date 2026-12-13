@@ -249,8 +249,9 @@ function closeWritesCommuteWithCreate(
 	return true;
 }
 
-/** One submitted answer outside all repeats is shared by every row. Pure
- * calculations of those answers and constants are shared as well. */
+/** A concrete answer outside all repeats triggers each row's calculation.
+ * A wildcard root can leave an earlier calculation unchanged when that
+ * answer changes, while a new row starts with the new answer. */
 function repeatInvariantValue(
 	value: Expression,
 	rootFields: ReadonlySet<Uuid>,
@@ -298,6 +299,7 @@ function repeatInvariantValue(
 				(term.kind === "field" &&
 					term.role === undefined &&
 					term.filters === undefined &&
+					term.rootWildcard === undefined &&
 					rootFields.has(term.uuid));
 		},
 	});

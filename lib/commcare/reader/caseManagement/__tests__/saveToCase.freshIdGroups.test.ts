@@ -9,6 +9,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
+import { caseOperationTargetsProvablyDistinct } from "@/lib/domain/caseTargetOrder";
 import { and, eq, formField, gt, literal, term } from "@/lib/domain/expression";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { readHqApp } from "./heldReading";
@@ -34,7 +35,7 @@ type Visit =
 
 /** The survey creates inside the conversion group or at the start
  * of each row. The registration creates before both groups. */
-function visitForm(visit: Visit) {
+function visitForm(visit: Visit, wildcardConversion = false) {
 	const { type } = visit;
 	const repeated = type === "survey" && visit.repeated;
 	const when = "connect" in visit ? visit.connect : "same";
@@ -64,7 +65,12 @@ function visitForm(visit: Visit) {
 		f({
 			kind: "group",
 			id: "visits",
-			relevant: relevant(),
+			relevant: wildcardConversion
+				? eq(
+						{ ...formField(answer), spelling: "absolute", rootWildcard: true },
+						literal("visit"),
+					)
+				: relevant(),
 			children: [
 				...(type === "survey" && visit.create === "group" ? [creation] : []),
 				f({ kind: "case_change", id: "convert", operationUuid: convert }),
@@ -201,8 +207,9 @@ function visitForm(visit: Visit) {
 async function checkOwners(
 	visit: Visit,
 	memberLinks: readonly (typeof guardian)[],
+	wildcardConversion = false,
 ) {
-	const doc = visitForm(visit);
+	const doc = visitForm(visit, wildcardConversion);
 	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 	expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 	const first = readHqApp(await inputFor(exportedBody(doc)));
@@ -272,6 +279,18 @@ it("keeps the registration link on visit when both groups require the same answe
 	await checkOwners({ type: "registration", connect: "same" }, []);
 });
 
+it.each([
+	{ type: "registration", connect: "same" },
+	{ type: "survey", repeated: true, create: "row", connect: "same" },
+] as const)(
+	"keeps both owners when the conversion reads a wildcard root ($type)",
+	async (visit) => {
+		// Changing a blank answer to "visit" triggers the connection. The
+		// wildcard path can leave the conversion group hidden.
+		await checkOwners(visit, [guardian], true);
+	},
+);
+
 it.each(["independent", "random"] as const)(
 	"keeps both owners when the groups can run separately (%s)",
 	(connect) => {
@@ -281,3 +300,30 @@ it.each(["independent", "random"] as const)(
 		expect(graph.edges("visit")).toEqual([guardian]);
 	},
 );
+
+it("allows a wildcard target to retain the full ID after the key answer changes", () => {
+	const answer = testUuid("key-answer");
+	const uuid = testUuid("create-keyed-member");
+	const create = {
+		uuid,
+		id: "member",
+		action: "create",
+		caseType: "member",
+		target: { kind: "new", idFrom: answer },
+		name: term(formField(answer)),
+	} as const;
+	const distinct = (field: ReturnType<typeof formField>) =>
+		caseOperationTargetsProvablyDistinct(
+			{ kind: "op", opUuid: uuid },
+			{ kind: "expression", expr: term(field) },
+			new Map([[uuid, create]]),
+		);
+	expect(distinct(formField(answer))).toBe(true);
+	expect(
+		distinct({
+			...formField(answer),
+			spelling: "absolute",
+			rootWildcard: true,
+		}),
+	).toBe(false);
+});

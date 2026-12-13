@@ -238,11 +238,14 @@ function intersectText(
 	};
 }
 
+/** Core indexes triggers by concrete path. An absolute wildcard root
+ * can read this field without running again when its answer changes. */
 function isScalarAnswer(value: Expression, field: ScalarTextField): boolean {
 	return (
 		value.kind === "term" &&
 		value.term.kind === "field" &&
 		value.term.uuid === field.uuid &&
+		value.term.rootWildcard === undefined &&
 		value.term.filters === undefined &&
 		value.term.role === undefined
 	);
@@ -1560,10 +1563,11 @@ function authoredCreateCannotEqualExpression(
 		target.expr.kind === "term" &&
 		target.expr.term.kind === "field" &&
 		target.expr.term.uuid === operation.target.idFrom &&
+		target.expr.term.rootWildcard === undefined &&
 		operation.forEach === undefined
 	) {
-		// A root key reads the same answer everywhere. A repeated key does
-		// not: a different row can contain the full prefixed id.
+		// A different row can contain the full prefixed ID. A wildcard
+		// target can also retain it after the key answer changes.
 		return true;
 	}
 	const literal = staticExpressionCaseId(target);

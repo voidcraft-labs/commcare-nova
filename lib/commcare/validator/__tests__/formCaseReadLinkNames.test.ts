@@ -477,6 +477,30 @@ describe("a saved case ID beside another connection", () => {
 		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
 	});
 
+	it("cannot rely on a required case choice read through a wildcard root", () => {
+		const doc = updateHome(
+			term({ ...formField(answer), spelling: "absolute", rootWildcard: true }),
+			{ choice: "required" },
+		);
+		const writer = withoutHouseholdRead(doc);
+		expect(codes(writer)).toEqual([]);
+		const app = expandDoc(writer);
+		const form = app.modules[0]?.forms[0] as unknown as { unique_id: string };
+		const source = (app._attachments as Record<string, string>)[
+			`${form.unique_id}.xml`
+		];
+		if (source === undefined) throw new Error("Missing the visit form.");
+		const bind = findOne(
+			(element) =>
+				element.name === "bind" &&
+				element.attribs.nodeset ===
+					"/data/nova_operations/member1/case/index/home",
+			parseXml(source).children,
+		);
+		expect(bind?.attribs.calculate).toBe("/*/home_id");
+		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+	});
+
 	it.each(["plain", "numbers", "android-numbers", "app"] as const)(
 		"checks whether required Android text is trimmed by its widget (%s)",
 		(widget) => {
