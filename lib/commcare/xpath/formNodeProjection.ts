@@ -48,15 +48,22 @@ export interface FormNodeProjection {
 	path(node: FormNodeRef): FormPath | undefined;
 }
 
-/** Resolve an emitted bind's lexical target to the coordinate from which
- * that bind evaluates its relative and current paths. */
-export function formNodeAt(
+export interface FormBindCoordinate {
+	readonly sourceNode: FormNodeRef;
+	readonly sourceSuffix?: readonly string[];
+}
+
+/** The graph names the nodes an expression can read. A bind can also
+ * stand below them, for example on a generated guard's case ID. Keep
+ * every remaining step of the writer's path to that bind. */
+export function formBindCoordinate(
 	projection: FormNodeProjection,
 	segments: readonly string[],
-): FormNodeRef | undefined {
+): FormBindCoordinate | undefined {
 	let node: FormNodeRef = projection.graph.root;
 	if (segments[0] !== projection.step(node)?.name) return undefined;
-	for (const segment of segments.slice(1)) {
+	for (let index = 1; index < segments.length; index++) {
+		const segment = segments[index];
 		const matches = (child: FormNodeRef) => {
 			const step = projection.step(child);
 			return (
@@ -67,10 +74,11 @@ export function formNodeAt(
 		const child: FormNodeRef | undefined =
 			projection.graph.children(node).find(matches) ??
 			projection.caseEffectChildren?.(node).find(matches);
-		if (child === undefined) return undefined;
+		if (child === undefined)
+			return { sourceNode: node, sourceSuffix: segments.slice(index) };
 		node = child;
 	}
-	return node;
+	return { sourceNode: node };
 }
 
 /** Each settled document's projections, by form structure and options. A

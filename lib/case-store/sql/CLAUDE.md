@@ -388,7 +388,11 @@ binary64 as Core does (`XPathArithExpr.java::evalRaw`), through
 orders above `0.21`, in a filter as in the column beside it. A number a device
 compares with `=` is equal within Core's 1e-12 (`XPathEqExpr.java::testEquality`,
 `compileExpression.ts::deviceNumbersEqual`), and one it prints reads as Core's
-`FunctionUtils.toString` (`caseScalarText`). Core's NaN stays a value in a
+`FunctionUtils.toString` (`caseScalarText`). Each numeric test in a device
+`switch` uses this same tolerance, taking the first match. Search keeps
+exact equality. A device compares a literal as printed. An annotation
+cannot quote a number or turn quoted text into a numeric literal in a
+direct test, a membership test or a branch. Core's NaN stays a value in a
 calculated column and a case datum's node test; every other consumer reads it as
 SQL `NULL` (`deviceNumber`), so a comparison with it is false and `coalesce`
 passes over it, where Postgres would order NaN above every number. A `search`

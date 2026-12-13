@@ -305,6 +305,7 @@ export function withProjectedNode(
 		...ctx,
 		rows: [],
 		contextNode: undefined,
+		inRecordPredicate: true,
 		projectedNode: projectedNodeKind(source),
 		projectedLookupColumn: projectedTableColumn(source),
 		projectedRestoredCase: projectedRestoredCase(source),
@@ -492,6 +493,9 @@ export interface ExpressionContext {
 	readonly sourceNode?: FormNodeRef;
 	readonly contextNode?: FormNodeRef;
 	readonly inFormStepTest?: true;
+	/** A relative path starts at a candidate record here. A predicate can
+	 * be explicit or generated for a case ID or related property test. */
+	readonly inRecordPredicate?: true;
 	readonly rows: readonly RowScope[];
 	readonly lookupTables: LookupTypeIndex;
 	readonly supplies: EntryDatumSupplies;
@@ -602,13 +606,17 @@ export function pushRowScope(
 	}
 	if (!("root" in row))
 		throw new Error("An authored expression row is missing its instance root.");
-	return { ...ctx, rows: [...ctx.rows, row] };
+	return {
+		...ctx,
+		rows: [...ctx.rows, row],
+		inRecordPredicate: row.root === "form" ? undefined : true,
+	};
 }
 export function withFormContextNode(
 	ctx: ExpressionContext,
 	node: FormNodeRef,
 ): ExpressionContext {
-	return { ...ctx, contextNode: node };
+	return { ...ctx, contextNode: node, inRecordPredicate: undefined };
 }
 
 /** The facts no inference decides. */
@@ -1469,6 +1477,7 @@ function resolveSlotContext(
 	let projectedNode: ExpressionContext["projectedNode"];
 	let projectedLookupColumn: ExpressionContext["projectedLookupColumn"];
 	let sourceNode: FormNodeRef | undefined;
+	let inCaseSelector = false;
 	let supplies: EntryDatumSupplies = { refs: [] };
 	let targetSupplies: EntryDatumSupplies | undefined;
 	if (slot.entity === "field") {
@@ -1803,6 +1812,19 @@ function resolveSlotContext(
 				(slot.slot === "case_operation_target_expression" &&
 					operation.target?.kind !== "new") ||
 				slot.slot === "case_operation_link_target_expression";
+			// A case selected by its type and ID evaluates the ID inside
+			// a candidate predicate. A retained direct ID stays at the bind.
+			if (slot.slot === "case_operation_link_target_expression")
+				inCaseSelector = !operation.links?.some(
+					(link) =>
+						link.identifier === slot.member.identifier && link.keepTargetId,
+				);
+			else if (target)
+				inCaseSelector = !(
+					operation.placement?.kind === "save-to-case" &&
+					(operation.placement.directSelectionId ||
+						operation.placement.keepTargetId)
+				);
 			// A write lands on the operation's case after any retype, or through
 			// `via` on the case above it; the form's own change saves to its
 			// module's case.
@@ -2447,6 +2469,7 @@ function resolveSlotContext(
 		...(sourceNode === undefined
 			? {}
 			: { sourceNode, contextNode: sourceNode }),
+		...(inCaseSelector && { inRecordPredicate: true as const }),
 		rows,
 		lookupTables,
 		supplies,

@@ -978,13 +978,13 @@ interface ProposedRow {
 				readonly readsField?: DraftField;
 		  }
 		| { readonly kind: "capture"; readonly field: DraftField }
-		/** A question's answer as it is, in a child's block the emitter
-		 *  writes from the question paths of HQ's child case action: the
-		 *  question's own term, which no expression reading binds. */
+		/** A child's direct answer or a date and time saved as a day. No
+		 *  expression reading binds these, so keep the path spelling here. */
 		| {
 				readonly kind: "answer";
 				readonly field: DraftField;
 				readonly site: ClaimSite;
+				readonly spelling?: "relative";
 				readonly calendarDay?: true;
 		  };
 	readonly condition?: { readonly text: string; readonly site: ClaimSite };
@@ -1387,6 +1387,21 @@ function fieldAt(
 	return role?.kind === "field" ? role.field : undefined;
 }
 
+/** Only a whole answer path can supply the presence check. A bare path at
+ * the top of a calculate starts at the update leaf, just like current(). */
+function rowAnswer(
+	xform: ReadXForm,
+	node: FormSyntax | undefined,
+	rowPath: readonly string[],
+): DraftField | undefined {
+	if (node === undefined) return;
+	const path = resolveContextPath(node, rowPath, xform.parsed.dataRoot.name, {
+		leadingParentsOnly: true,
+		allowRelative: true,
+	});
+	return path === undefined ? undefined : fieldAt(xform, path);
+}
+
 /**
  * The question whose trimmed value `text` reads, where it is a path alone to
  * the node the emitter writes beside a question for a case name
@@ -1675,34 +1690,35 @@ const SHARED_UPDATE_SEGMENTS: readonly SaveToCaseBlockSegment[] = [
 	"block",
 ];
 
-/** A selected ID is the same row at the enclosing group and at a property
- * leaf. Only rewrite the exact current-row path in this comparison. */
-function withSelectedPresenceReference(
+/** Compare a shared row's presence from its enclosing condition group.
+ * A form answer and the selected ID take the same route from there on.
+ * Remove only the extra climb from the property. A bare path inside a
+ * predicate starts at its candidate, while current() still starts at the
+ * bind. Never equate leaving a repeat and re-entering it with staying. */
+function presenceAtGroup(
 	text: string,
-	context: readonly string[],
-	selected: readonly string[],
+	row: readonly string[],
+	group: readonly string[],
 ): string {
 	const syntax = parse(text);
-	if (syntax === undefined) return text;
-	const parents = context.length - selected.length + 1;
-	const replacements: FormSyntax[] = [];
-	visitSyntax(syntax, (candidate) => {
-		const steps = relativeContextPathSteps(candidate);
-		if (
-			candidate.kind === "child" &&
-			steps?.length === parents + 1 &&
-			steps.at(-1) === "@id" &&
-			steps.slice(0, -1).every((step) => step === "..") &&
-			resolveContextPath(candidate, context, "data")?.join("/") ===
-				selected.join("/")
-		)
-			replacements.push(candidate);
+	if (!syntax || !group.every((name, i) => row[i] === name)) return text;
+	const climb = row.length - group.length + 1;
+	const replacements: { node: FormSyntax; path: string }[] = [];
+	const predicates = new Set<FormSyntax>();
+	let predicateEnd = -1;
+	visitSyntax(syntax, (node) => {
+		if (node.kind === "filter") predicates.add(node.where);
+		if (predicates.has(node)) predicateEnd = Math.max(predicateEnd, node.to);
+		if (node.kind !== "child") return;
+		const steps = relativeContextPathSteps(node);
+		if (steps?.length !== climb || !steps.every((step) => step === ".."))
+			return;
+		const current = resolveContextPath(node, row, "data") !== undefined;
+		if (!current && node.from < predicateEnd) return;
+		replacements.push({ node, path: current ? "current()/.." : ".." });
 	});
-	for (const candidate of replacements.reverse())
-		text =
-			text.slice(0, candidate.from) +
-			"selected-case-row-id()" +
-			text.slice(candidate.to);
+	for (const { node, path } of replacements.reverse())
+		text = text.slice(0, node.from) + path + text.slice(node.to);
 	return text;
 }
 
@@ -2891,15 +2907,11 @@ function readBlock(
 					text: untrimmed(text).text,
 					site: { element: bind, attribute: "calculate" },
 				};
-				const renameNode = parse(rename.text);
-				const renameAnswer =
-					renameNode && resolveContextPath(renameNode, rowPath, root);
 				const renameRelevant = rowCondition(
 					bind.attribs.relevant,
 					rename.text,
-					target.kind === "worker-record" &&
-						renameAnswer !== undefined &&
-						fieldAt(xform, renameAnswer) !== undefined,
+					presenceApplies &&
+						rowAnswer(xform, parse(rename.text), rowPath) !== undefined,
 				);
 				renameRequiresPresentAnswer = renameRelevant !== bind.attribs.relevant;
 				if (renameRelevant !== undefined)
@@ -2967,15 +2979,11 @@ function readBlock(
 					continue;
 				}
 				const value = untrimmed(text);
-				const ownerNode = parse(value.text);
-				const ownerAnswer =
-					ownerNode && resolveContextPath(ownerNode, rowPath, root);
 				const ownerRelevant = rowCondition(
 					relevant,
 					value.text,
-					target.kind === "worker-record" &&
-						ownerAnswer !== undefined &&
-						fieldAt(xform, ownerAnswer) !== undefined,
+					presenceApplies &&
+						rowAnswer(xform, parse(value.text), rowPath) !== undefined,
 				);
 				if (ownerRelevant !== undefined) {
 					ownerCondition = {
@@ -3047,23 +3055,15 @@ function readBlock(
 				root,
 				earlierCreates,
 			);
-			const valuePath =
-				valueNode === undefined
-					? undefined
-					: resolveContextPath(
-							valueNode,
-							[...casePath, "update", property],
-							root,
-						);
-			const readsField =
-				valuePath === undefined ? undefined : fieldAt(xform, valuePath);
+			const readsField = rowAnswer(xform, valueNode, rowPath);
 			const hasEntryTarget =
 				target.kind === "expression" && target.selectionCaseType !== undefined;
 			const condition = rowCondition(
 				bind.attribs.relevant,
 				value.text,
 				value.value === undefined &&
-					(presenceApplies || (hasEntryTarget && readsField !== undefined)),
+					readsField !== undefined &&
+					(presenceApplies || hasEntryTarget),
 			);
 			const requiresPresentAnswer =
 				hasEntryTarget && condition !== bind.attribs.relevant;
@@ -3091,14 +3091,18 @@ function readBlock(
 					clock.field.answerType = "datetime";
 				});
 			}
-			const directDay = rawDay
-				? {
-						kind: "answer" as const,
-						field: readsField,
-						calendarDay: true as const,
-						site: { element: bind, attribute: "calculate" as const },
-					}
-				: undefined;
+			// bindFieldPaths supplies current() for an answer in the same or
+			// an enclosing repeat. Only a bare path needs an explicit spelling.
+			const directAnswer = (field: DraftField): ProposedRow["value"] => ({
+				kind: "answer",
+				field,
+				site: { element: bind, attribute: "calculate" },
+				...(valueNode !== undefined &&
+					resolveContextPath(valueNode, rowPath, root) === undefined && {
+						spelling: "relative" as const,
+					}),
+				...(rawDay && { calendarDay: true as const }),
+			});
 			let answerAsIs: ProposedRow["answerAsIs"];
 			if (
 				presenceMayApply &&
@@ -3133,11 +3137,7 @@ function readBlock(
 				) {
 					writes.push({
 						property,
-						value: directDay ?? {
-							kind: "answer",
-							field: readsField,
-							site: { element: bind, attribute: "calculate" },
-						},
+						value: directAnswer(readsField),
 					});
 					continue;
 				}
@@ -3146,7 +3146,7 @@ function readBlock(
 				property,
 				...(requiresPresentAnswer && { requiresPresentAnswer: true as const }),
 				value: value.value ??
-					directDay ?? {
+					(rawDay ? directAnswer(readsField) : undefined) ?? {
 						kind: "text",
 						text: earlierId ?? value.text,
 						site: { element: bind, attribute: "calculate" },
@@ -3325,11 +3325,7 @@ function readBlock(
 		const relevant = condition?.text;
 		const tree = parse(relevant);
 		const parts = tree === undefined ? [] : disjuncts(tree);
-		const selectedRow = block.wrappers.find((wrapper) =>
-			isSelectedCaseWrapper(xform, wrapper),
-		);
-		const selected =
-			selectedRow === undefined ? [] : [...selectedRow.path, "@id"];
+		const group = block.path.slice(0, -1);
 		sharedHolds =
 			links.length > 0
 				? relevant === undefined
@@ -3338,16 +3334,8 @@ function readBlock(
 					parts.every((part, at) => {
 						const presence = presences[at];
 						return sameXPathText(
-							withSelectedPresenceReference(
-								relevant.slice(part.from, part.to),
-								block.path.slice(0, -1),
-								selected,
-							),
-							withSelectedPresenceReference(
-								presence.text,
-								presence.path,
-								selected,
-							),
+							relevant.slice(part.from, part.to),
+							presenceAtGroup(presence.text, presence.path, group),
 							{ ruleSet: "form" },
 						);
 					});
@@ -3462,7 +3450,12 @@ function blankOnOpening(
 	const node = parse(setvalue.value);
 	const root = xform.parsed.dataRoot.name;
 	const path =
-		node === undefined ? undefined : resolveContextPath(node, idPath, root);
+		node === undefined
+			? undefined
+			: resolveContextPath(node, idPath, root, {
+					leadingParentsOnly: true,
+					allowRelative: true,
+				});
 	const answer = path === undefined ? undefined : fieldAt(xform, path);
 	if (answer === undefined) return false;
 	const earlier = xform.setvalues
@@ -4082,6 +4075,88 @@ function heldRetypeGuardType(
 	return { kind: tree === type ? "fixed" : "skipped", caseType: type.value };
 }
 
+/** Compare the two copies the emitter prints from different type leaves.
+ * A read of the operation's own name can be a short climb on its update,
+ * but must leave the guard and descend back into the operation there.
+ * Only fold the paths inside those generated blocks. Above their common
+ * ancestor every climb matters, including an exit from a repeat. */
+function sameRetypeTest(
+	test: FormSyntax,
+	guard: readonly string[],
+	condition: FormSyntax | undefined,
+	update: readonly string[],
+): boolean {
+	if (!condition) return false;
+	let common = 0;
+	while (common < guard.length && guard[common] === update[common]) common++;
+	let invalid = false;
+	const project = (tree: FormSyntax, bind: readonly string[]) => {
+		const visit = (
+			node: FormSyntax,
+			predicate = false,
+			step = false,
+		): FormSyntax => {
+			// Only the head of a path starts at the bind. Within a predicate
+			// bare paths start at its candidate while current() keeps the bind.
+			const steps = !step && relativeContextPathSteps(node);
+			if (steps) {
+				const current = resolveContextPath(node, bind, "data") !== undefined;
+				if (predicate && !current) return node;
+				let up = 0;
+				while (steps[up] === "..") up++;
+				if (up > bind.length || steps.includes("..", up)) {
+					invalid = true;
+					return node;
+				}
+				const shared = Math.min(common, bind.length - up);
+				const down = bind.slice(shared, bind.length - up);
+				// A key for comparison only. The brackets cannot be part of
+				// an authored variable name.
+				return {
+					kind: "variable",
+					name: JSON.stringify([current, shared, ...down, ...steps.slice(up)]),
+					from: node.from,
+					to: node.to,
+				};
+			}
+			switch (node.kind) {
+				case "group":
+				case "negative":
+					return { ...node, value: visit(node.value, predicate, step) };
+				case "binary":
+					return {
+						...node,
+						left: visit(node.left, predicate),
+						right: visit(node.right, predicate),
+					};
+				case "filter":
+					return {
+						...node,
+						base: visit(node.base, predicate, step),
+						where: visit(node.where, true),
+					};
+				case "call":
+					return {
+						...node,
+						args: node.args.map((arg) => visit(arg, predicate)),
+					};
+				case "child":
+					return {
+						...node,
+						...(node.left && { left: visit(node.left, predicate, step) }),
+						step: visit(node.step, predicate, true),
+					};
+				default:
+					return node;
+			}
+		};
+		return visit(tree);
+	};
+	const atGuard = project(test, guard);
+	const atUpdate = project(condition, update);
+	return !invalid && sameSyntax(atGuard, atUpdate, { ruleSet: "form" });
+}
+
 /** A guard can keep a calculation of its own, including a choice unrelated
  * to the condition on the preceding type write. Generated copies and the
  * older literal fallback stay in their existing representation. */
@@ -4135,9 +4210,12 @@ function independentGuardType(
 		if (
 			condition !== undefined &&
 			test !== undefined &&
-			sameXPathText(text.slice(test.from, test.to), condition, {
-				ruleSet: "form",
-			}) &&
+			sameRetypeTest(test, from, parse(condition), [
+				...operation.block.path,
+				"case",
+				"update",
+				"case_type",
+			]) &&
 			generatedValue(active) &&
 			(heldRetypeGuardType(xform, guard)?.kind === "skipped" ||
 				(operation.kind === "create" && readsType(skipped, "create")))
@@ -6363,10 +6441,13 @@ function placeholder(expectation: "condition" | "value"): Expression {
 }
 
 /** A question's answer as it is: the question's own term. */
-function answerOf(field: DraftField): Expression | undefined {
+function answerOf(
+	field: DraftField,
+	spelling?: "relative",
+): Expression | undefined {
 	return field.uuid === undefined
 		? undefined
-		: term({ kind: "field", uuid: field.uuid });
+		: term({ kind: "field", uuid: field.uuid, ...(spelling && { spelling }) });
 }
 
 /** The operation a proposal writes into the draft, its texts as placeholders until the expression stage binds them. */
@@ -6494,7 +6575,7 @@ function operationOf(
 					? undefined
 					: term({ kind: "capture-link", field: write.value.field.uuid })
 				: write.value.kind === "answer"
-					? answerOf(write.value.field)
+					? answerOf(write.value.field, write.value.spelling)
 					: placeholder("value");
 		if (value === undefined) return undefined;
 		writes.push({

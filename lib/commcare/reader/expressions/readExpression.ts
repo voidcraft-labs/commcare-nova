@@ -140,7 +140,7 @@ import { itextIdFor } from "../../xform/itextIds";
 import { bindFormSyntax } from "../../xpath/expressionAst";
 import {
 	type FormNodeProjection,
-	formNodeAt,
+	formBindCoordinate,
 	formNodeProjection,
 } from "../../xpath/formNodeProjection";
 import {
@@ -670,10 +670,10 @@ function scopeWith(
 		form !== undefined && caseOperationSlot(pending.ref)
 			? operationPlaceReads(doc, form, pending.ref, env)
 			: undefined;
-	const sourceNode =
+	const bind =
 		place?.targetPath === undefined || sourceProjection === undefined
 			? undefined
-			: formNodeAt(sourceProjection, place.targetPath);
+			: formBindCoordinate(sourceProjection, place.targetPath);
 	const reached = reachedSlot(doc, pending);
 	const reading: FormReadingHooks = {
 		functions: READ_FUNCTIONS,
@@ -706,7 +706,7 @@ function scopeWith(
 		slot: pending.ref,
 		lookup: env.lookup,
 		...(sourceProjection === undefined ? {} : { sourceProjection }),
-		...(sourceNode === undefined ? {} : { sourceNode }),
+		...bind,
 		reading,
 	};
 }
@@ -1010,8 +1010,8 @@ function operationPlaceReads(
 }
 
 /** What the emitter's print of a slot binds beside its context: where a
- *  Save to Case block's node holds the slot, the questions its place binds,
- *  each read of which prints as that binding whatever its spelling. */
+ *  Save to Case block's node holds the slot, the questions its place binds.
+ *  A relative read keeps its own path. */
 export function slotPrint(
 	doc: BlueprintDoc,
 	ref: SlotContextRef,
@@ -1029,8 +1029,8 @@ export function slotPrintUnder(
 	naming: LookupWireNaming,
 ): SlotPrint {
 	// A select's choices from a table or from cases print every question of
-	// the form through `bindLookupFilterFieldPaths` (the slot's print above),
-	// so a read of any of them prints its binding whatever its spelling.
+	// the form through `bindLookupFilterFieldPaths` (the slot's print above)
+	// unless the read supplies its own path.
 	if (ref.entity === "field" && ref.slot === "lookup_options_source") {
 		const formUuid = slotForm(doc, ref);
 		return formUuid === undefined

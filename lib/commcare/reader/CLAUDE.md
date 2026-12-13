@@ -515,6 +515,34 @@ Questions can also read a Save to Case create's physical ID path directly, by an
 relative path or from `current()`. Such a read binds to the operation's `form-case-effect`
 node with facet `case-id` and keeps its original spelling. The checker types that node as text.
 
+Within a Save to Case bind, an expression can also reach another generated value or
+an answer by climbing from the bind's own node. `readExpression.ts::operationPlaceReads`
+supplies that node's path. The XPath binder keeps the relative spelling and resolves
+each step through the source projection, so a sibling property and a property on
+the selected case keep separate identities. A case or link ID taken from inside a
+generated case query still runs from that query's candidate row. This also
+holds for a link target. A relative answer in a direct numeric calculation
+uses the same conversion as the equivalent absolute answer.
+For a shared update, the condition group and each property test for an
+answer from different bind depths. Compare those tests from the group,
+preserving the current selected row and the context inside predicates.
+A filter on the current case in `count(self)` runs inline. The checker
+and printer both keep the form context for its relative answers.
+
+A root create evaluates its ID expression at the target of its `xforms-ready`
+action, in ready order. A later assignment cannot supply it. The
+blank-ID check resolves a direct relative answer there, just as it resolves
+the dependencies of an earlier calculation. A repeated create uses a live
+bind. For a direct answer in an update, recognize the generated presence
+check from that property's bind and retain any remaining condition. On a
+follow-up, only a change assigned to the basic slot owns the case block
+HQ appends. The empty block beside Save to Case contributes no second
+location for the authored change.
+For a conditional type change the emitter prints its test again at each
+guard. Compare both reads from their respective type leaves, keeping
+predicate-local paths and any steps out of a repeat distinct. An independent
+guard calculation stays a separate expression.
+
 A first reading is told no property's type, so a property no writer types takes the type the
 record slots that compare it give (`expressions/comparedTypes.ts`): a comparison with a value of a
 known type, through each branch of an `if`, `coalesce`, `switch` or `cond` the property stands in

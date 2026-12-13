@@ -79,7 +79,10 @@ import {
 	type CaptureUrlTarget,
 	captureUrlCalculate,
 } from "../../xform/captureUrlNode";
-import { type FormNodeProjection, formNodeAt } from "../formNodeProjection";
+import {
+	type FormNodeProjection,
+	formBindCoordinate,
+} from "../formNodeProjection";
 import { w } from "./builders";
 import {
 	emptiableRows,
@@ -200,6 +203,8 @@ type Context = WireBuildContext &
 	ComparisonContext & {
 		readonly anchor: OnDeviceCaseAnchor;
 		readonly bindings: WireTermBindings;
+		/** Physical steps below the last referenceable node of a generated bind. */
+		readonly sourceSuffix?: readonly string[];
 		/** Inside an operand of a comparison by day (a casedb system date against
 		 * a day-aligned operand): a `datetime-coerce` there is Core's `date()`. It
 		 * reaches only the operand's own branches, never their conditions. */
@@ -312,19 +317,22 @@ function prepareWire(
 ): { readonly normalized: Expression; readonly context: Context } {
 	const bindings = ctx.bindings ?? {};
 	const target = bindings.caseOperationTargetPath;
-	// The writer supplies the physical bind target. Independent checks for
-	// wire support or fixture usage can lower at the operation's enclosing
-	// row. A root operation has the form root as its enclosing context.
+	// The writer knows the complete path even during layout discovery,
+	// when the projection names only the authored part of that path.
+	const bind =
+		target !== undefined && ctx.form !== undefined
+			? formBindCoordinate(ctx.form, target)
+			: undefined;
+	if (target !== undefined && bind === undefined)
+		throw new Error("The case bind is outside the supplied form projection.");
 	const sourceNode =
-		ctx.form === undefined || ctx.form.discoveringCaseEffects
-			? undefined
-			: target !== undefined
-				? formNodeAt(ctx.form, target)
-				: ctx.types.profile.scope === "submission"
-					? (ctx.types.sourceNode ?? ctx.form.graph.root)
-					: undefined;
+		bind?.sourceNode ??
+		(ctx.types.profile.scope === "submission"
+			? (ctx.types.sourceNode ?? ctx.form?.graph.root)
+			: undefined);
 	const context: Context = {
 		...ctx,
+		sourceSuffix: bind?.sourceSuffix,
 		types:
 			sourceNode === undefined
 				? ctx.types
@@ -468,24 +476,25 @@ function related(
 			...(ctx.rewrites?.observeComparison && {
 				comparisonRelations: [...(ctx.comparisonRelations ?? []), relation.via],
 			}),
-			types: pushRowScope(ctx.types, {
-				kind: "case",
-				root:
-					ctx.root === "casedb" || ctx.root === "results"
-						? ctx.root
-						: "results:inline",
-				...(relation.destinationCaseType === undefined
-					? {}
-					: { caseType: relation.destinationCaseType }),
+			// A self count emits its condition inline. Only a traversal puts
+			// relative paths and their types in a new candidate row.
+			...(relation.via.kind !== "self" && {
+				types: pushRowScope(ctx.types, {
+					kind: "case",
+					root:
+						ctx.root === "casedb" || ctx.root === "results"
+							? ctx.root
+							: "results:inline",
+					...(relation.destinationCaseType === undefined
+						? {}
+						: { caseType: relation.destinationCaseType }),
+				}),
+				anchor: descendOnDeviceCaseAnchor(ctx.anchor, relation.via),
+				bindings: {
+					...clearLookupRowScope(ctx.bindings),
+					emitSelfProperty: undefined,
+				},
 			}),
-			anchor: descendOnDeviceCaseAnchor(ctx.anchor, relation.via),
-			bindings:
-				relation.via.kind === "self"
-					? ctx.bindings
-					: {
-							...clearLookupRowScope(ctx.bindings),
-							emitSelfProperty: undefined,
-						},
 		},
 	};
 }
@@ -667,6 +676,7 @@ function term(input: Term, ctx: Context): WireExpr {
 				ctx.form,
 				(expression, types) => emitExpression(expression, { ...ctx, types }),
 				ctx.rewrites,
+				ctx.sourceSuffix,
 			);
 		}
 		case "choice":

@@ -475,6 +475,48 @@ describe("compileExpression — round-trip — row-backed branch arithmetic", ()
 		}
 	});
 
+	test("a device switch takes the first match within tolerance while server Search uses exact numbers", async ({
+		db,
+	}) => {
+		const near = 1.0000000000005;
+		const expression = switchExpr(
+			term(literal(near)),
+			[
+				switchCase(literal(1), term(literal("near"))),
+				switchCase(literal(near), term(literal("exact"))),
+			],
+			term(literal("missing")),
+		);
+		for (const reading of ["casedb", "search"] as const) {
+			const value = compileExpression(expression, makeCtx(db, { reading }));
+			const result = await db
+				.selectNoFrom(value.as("value"))
+				.executeTakeFirstOrThrow();
+			expect(result.value).toBe(reading === "casedb" ? "near" : "exact");
+		}
+	});
+
+	test("keeps numeric and quoted switch cases distinct without a form binding", async ({
+		db,
+	}) => {
+		const expression = switchExpr(
+			term(literal("01")),
+			[
+				switchCase(literal("1"), term(literal("quoted"))),
+				switchCase(qualifiedLiteral(1, "text"), term(literal("number"))),
+			],
+			term(literal("missing")),
+		);
+		const value = compileExpression(
+			expression,
+			makeCtx(db, { reading: "casedb" }),
+		);
+		const result = await db
+			.selectNoFrom(value.as("value"))
+			.executeTakeFirstOrThrow();
+		expect(result.value).toBe("number");
+	});
+
 	test("retains the result type of a null switch discriminator", async ({
 		db,
 	}) => {

@@ -29,7 +29,7 @@ export function caseWriteNumberText(
 					source.kind !== "field" ||
 					source.role !== undefined ||
 					source.filters !== undefined ||
-					source.spelling !== undefined ||
+					(source.spelling !== undefined && source.spelling !== "relative") ||
 					source.rootWildcard
 				)
 					return;
