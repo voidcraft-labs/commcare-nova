@@ -147,6 +147,7 @@ export async function verifiedAutomaticCaseCarry(
 		.selectFrom("form_submission_intents")
 		.select([
 			"entry_key",
+			"device_journal_order",
 			"form_uuid",
 			"app_mutation_seq",
 			sql<string | null>`result->>'previousChoicesDigest'`.as(
@@ -170,28 +171,47 @@ export async function verifiedAutomaticCaseCarry(
 	const keepsResult =
 		previewPlatformRules(audience.device.platform).automaticChoiceRewind ===
 		"keep-result";
-	const stack = keepsResult && previousMenu && canQueueLinks(doc);
-	const history = await (stack ? journal : journal.limit(1)).execute();
-	const current = (row: (typeof history)[number]) =>
+	const tip = await journal.limit(1).executeTakeFirst();
+	type Receipt = NonNullable<typeof tip>;
+	const current = (row: Receipt) =>
 		row.scalar &&
 		row.blueprintDigest === audience.blueprintDigest &&
 		safePersistedSequence(row.app_mutation_seq, "app mutation sequence") ===
 			audience.revision;
-	const tip = history[0];
 	if (!tip || tip.entry_key !== range.last || !current(tip)) return;
-	const ownerOf = (row: typeof tip) => {
+	const ownerOf = (row: Receipt) => {
 		const owner = moduleUuidOfForm(doc, row.form_uuid);
 		if (!owner) return;
 		const routes = formRouteUuids(doc, owner, row.form_uuid);
 		const menu = row.openingMenu ?? (routes.length === 1 ? owner : undefined);
 		return menu && routes.includes(menu) ? menu : undefined;
 	};
-	const end = range.first
-		? history.findIndex((row) => row.entry_key === range.first) + 1
-		: history.length;
+	// A direct link needs only the tip. Read earlier receipts in small
+	// batches only while matching an actual intervening submission.
+	async function* backwards(latest: Receipt) {
+		yield latest;
+		if (latest.entry_key === range.first) return;
+		let before = latest.device_journal_order;
+		while (before !== null) {
+			const earlier: Receipt[] = await journal
+				.where("device_journal_order", "<", before)
+				.limit(16)
+				.execute();
+			if (!earlier.length) return;
+			for (const row of earlier) {
+				yield row;
+				if (row.entry_key === range.first) return;
+			}
+			if (earlier.length < 16) return;
+			before = earlier[earlier.length - 1].device_journal_order;
+		}
+	}
 	const pending =
-		stack && previousMenu && end > 1
-			? pendingFormLink(doc, history.slice(0, end), (row) => {
+		keepsResult &&
+		previousMenu &&
+		canQueueLinks(doc) &&
+		range.first !== range.last
+			? await pendingFormLink(doc, backwards(tip), (row) => {
 					if (!current(row) || row.entry_key === audience.entry) return;
 					const source = doc.forms[row.form_uuid];
 					const routeMenuUuid = ownerOf(row);

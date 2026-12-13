@@ -995,8 +995,10 @@ const devices = [
 
 async function closeVisitForReview(
 	device: PreviewDevice,
-	type: "survey" | "registration" | "followup",
+	target: "survey" | "registration" | "followup" | "compare visits",
 ) {
+	const twice = target === "compare visits";
+	const type = twice ? "followup" : target;
 	const stacked = type === "followup";
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
 	const visitNote = (uuid: Uuid) =>
@@ -1087,17 +1089,25 @@ async function closeVisitForReview(
 			doc.forms[review].caseSelections = [
 				{
 					uuid: reviewChoice,
-					name: "Visit to review",
-					tag: "review",
+					name: twice ? "First visit" : "Visit to review",
+					tag: twice ? "first" : "review",
 					caseType: "visit",
 					source: { kind: "choose", module: visits },
 				},
 			];
+			if (twice)
+				doc.forms[review].caseSelections.push({
+					uuid: second,
+					name: "Second visit",
+					tag: "second",
+					caseType: "visit",
+					source: { kind: "choose", module: visits },
+				});
 		},
 	);
 	const { pool, blueprintDigest, run, generation, submit } = await seedOpening(
 		device,
-		`review with ${type}`,
+		`review with ${target}`,
 		doc,
 	);
 	await pool.query(
@@ -1146,20 +1156,25 @@ async function closeVisitForReview(
 		receiptRange: { generation, last },
 		...frame(review, 0),
 	};
+	// Neither named choice consumes Close's differently named datum.
+	// The same visit reaches both pickers in this frame.
 	expect(linked.carried).toEqual([
 		{ selection: reviewChoice, caseId: "visit-1" },
+		...(twice ? [{ selection: second, caseId: "visit-1" }] : []),
 	]);
 	return { linked, frame, submit };
 }
 
-it.each(["visit-1", "visit-2"])(
-	"signed automatic links keep a pending Android visit only on the same path (reviewing %s)",
-	async (caseId) => {
+it.each([
+	{ target: "followup", caseId: "visit-1" },
+	{ target: "followup", caseId: "visit-2" },
+	{ target: "compare visits", caseId: "visit-1" },
+	{ target: "compare visits", caseId: "visit-2" },
+] as const)(
+	"signed automatic links keep a pending Android visit only on the same path ($target, reviewing $caseId)",
+	async ({ target, caseId }) => {
 		const device = androidDevice();
-		const { linked, frame, submit } = await closeVisitForReview(
-			device,
-			"followup",
-		);
+		const { linked, frame, submit } = await closeVisitForReview(device, target);
 		const { run, blueprintDigest, receiptRange } = linked;
 		// Both frames get their IDs at Close. Review pushes no new frame.
 		const pending = {
@@ -1176,29 +1191,43 @@ it.each(["visit-1", "visit-2"])(
 		expect(await readFormOpeningAction(pending, device)).toMatchObject({
 			kind: "record-unavailable",
 		});
-		let opened = await readFormOpeningAction(linked, device);
+		// Replacing only the second choice leaves the same visit in the
+		// first picker on the very same list. Both are part of the path.
+		const twice = target === "compare visits";
+		const changed = caseId === "visit-2";
+		const request = changed
+			? { ...linked, carried: twice ? linked.carried?.slice(0, 1) : undefined }
+			: linked;
+		let opened = await readFormOpeningAction(request, device);
 		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
-		expect(opened.projection.primaryCaseIds).toEqual(["visit-1"]);
-		let last = linked.entry;
-		if (caseId === "visit-2") {
-			// Leaving the linked entry to pick another visit invalidates
-			// the snapshot even though the same form is submitted.
-			last = testUuid("another-review");
-			const manual = { ...linked, carried: undefined, entry: last };
-			const picker = await readFormOpeningAction(manual, device);
-			if (picker.kind !== "opening") throw new Error(JSON.stringify(picker));
-			expect(picker.next?.selectionUuid).toBe(reviewChoice);
+		const picker = twice ? second : reviewChoice;
+		if (changed) {
+			expect(opened.next?.selectionUuid).toBe(picker);
+			expect(opened.projection.choices).toEqual(request.carried ?? []);
 			opened = await readFormOpeningAction(
 				{
-					...manual,
-					receiptRange: undefined,
-					previous: picker.evidence,
-					choice: { selection: reviewChoice, caseId },
+					app,
+					run,
+					blueprintDigest,
+					form: review,
+					module: reviews,
+					entry: linked.entry,
+					previous: opened.evidence,
+					choice: { selection: picker, caseId },
 				},
 				device,
 			);
 			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
 		}
+		expect(opened.projection).toMatchObject({
+			primaryCaseIds: [caseId],
+			choices: [
+				...(twice ? [{ selection: reviewChoice, caseId: "visit-1" }] : []),
+				{ selection: picker, caseId },
+			],
+			complete: true,
+		});
+		const last = linked.entry;
 		const saved = await submit(review, last, caseId, reviewNote, "Reviewed", {
 			run,
 			module: reviews,
@@ -1209,7 +1238,7 @@ it.each(["visit-1", "visit-2"])(
 		]);
 		const next = { ...pending, receiptRange: { ...receiptRange, last } };
 		const resumed = await readFormOpeningAction(next, device);
-		if (caseId === "visit-2") {
+		if (changed) {
 			expect(resumed.kind).toBe("record-unavailable");
 			return;
 		}

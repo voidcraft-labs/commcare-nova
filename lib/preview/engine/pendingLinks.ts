@@ -10,7 +10,6 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
-import { afterSubmitPath } from "../afterSubmitStack";
 import {
 	type AfterSubmitFrameChoice,
 	type FormLinkEvaluationInput,
@@ -42,11 +41,11 @@ function entryPath(
 	)) {
 		const caseIds = held(source.id);
 		if (!caseIds) return;
-		cases.push({ moduleUuid: source.moduleUuid, caseIds });
+		cases.push({ datum: source.id, module: source.moduleUuid, caseIds });
 	}
-	return canonicalJsonDigest(
-		afterSubmitPath(doc, { moduleUuid, formUuid }, cases),
-	);
+	// The same list can supply two independent choices. Keep every
+	// datum in physical order even when its menu or value repeats.
+	return canonicalJsonDigest({ moduleUuid, formUuid, cases });
 }
 
 /** Preserve the path the signed entry actually took. A form can have
@@ -77,15 +76,15 @@ interface Dispatch {
  *
  * A form command ends its landing path, so prefix compatibility is exact
  * equality here. A menu alone cannot prove which command was submitted. */
-export function pendingFormLink<
+export async function pendingFormLink<
 	T extends { readonly openingPathDigest: string | null },
 >(
 	doc: BlueprintDoc,
-	journal: readonly T[],
+	journal: AsyncIterable<T>,
 	dispatch: (receipt: T) => Dispatch | undefined,
-): { receipt: T; entry: FormLinkEntry } | undefined {
+): Promise<{ receipt: T; entry: FormLinkEntry } | undefined> {
 	const later: (Dispatch & { path: string })[] = [];
-	for (const receipt of journal) {
+	for await (const receipt of journal) {
 		const step = dispatch(receipt);
 		if (!step) return;
 		const { input, frames } = step;
@@ -109,15 +108,16 @@ export function pendingFormLink<
 				return;
 			const cases = projectTargetCaseSelections(input, input.formUuid, entry);
 			if (cases.some(({ caseId }) => !caseId)) return;
-			const landing = afterSubmitPath(
-				doc,
-				target,
-				cases.map(({ moduleUuid, caseId }) => ({
-					moduleUuid,
+			const landing = canonicalJsonDigest({
+				moduleUuid: target.moduleUuid,
+				formUuid: target.formUuid,
+				cases: cases.map(({ datumId, moduleUuid, caseId }) => ({
+					datum: datumId,
+					module: moduleUuid,
 					caseIds: [caseId],
 				})),
-			);
-			if (canonicalJsonDigest(landing) !== following.path) return;
+			});
+			if (landing !== following.path) return;
 		}
 		const path =
 			receipt.openingPathDigest ??
