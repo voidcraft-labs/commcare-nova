@@ -7,6 +7,7 @@ even if the worker eventually saw exactly the same two form commands.
 """
 
 import pytest
+from lxml import etree
 
 from proof.android import observe
 from proof.android.navigation import nav
@@ -16,20 +17,25 @@ from proof.observe.record import Blobs
 pytestmark = pytest.mark.reader("android")
 
 
-def test_previous_keeps_the_closed_ticket_for_inspection(hq, android_walk_evidence):
-    path = ["m0", f"@case:{tickets.FIRST}", "m0-f0", "m0-f1"]
+def _walk_tickets(paths, evidence, *, link_reports=False):
     blobs, sent = Blobs(), []
-    with tickets.tickets() as release:
-        record = nav(release, blobs, label="previous-closed-ticket", archive=observe.release_archive(release),
-                     paths=[path], sent=sent)
+    label = "pending-ticket-link" if link_reports else "previous-closed-ticket"
+    with tickets.tickets(link_reports=link_reports) as release:
+        record = nav(release, blobs, label=label, archive=observe.release_archive(release), paths=paths, sent=sent)
     worker = blobs.get_json(record["answer"])
-    android_walk_evidence({
+    evidence({
         "worker": worker, "hq": blobs.get_json(record["hq"]), "sent": [xml.decode() for xml in sent],
     })
     assert worker["install"] == "Installed" and worker["signIn"].startswith("Success("), worker
-    walk = worker["navs"]["path:" + "/".join(path)]
-    assert "raised" not in walk, walk
-    steps = walk["steps"]
+    walks = [worker["navs"]["path:" + "/".join(path)] for path in paths]
+    for walk in walks:
+        assert "raised" not in walk, walk
+    return [walk["steps"] for walk in walks], sent
+
+
+def test_previous_keeps_the_closed_ticket_for_inspection(hq, android_walk_evidence):
+    path = ["m0", f"@case:{tickets.FIRST}", "m0-f0", "m0-f1"]
+    [steps], sent = _walk_tickets([path], android_walk_evidence)
     first, second = [index for index, step in enumerate(steps) if "form" in step]
     [choice] = [step["list"] for step in steps[:first] if "list" in step]
     assert choice["chose"] == tickets.FIRST, choice
@@ -47,3 +53,34 @@ def test_previous_keeps_the_closed_ticket_for_inspection(hq, android_walk_eviden
         # CaseXmlParser.java::updateCase trims the spaces in the reader's text answer.
         assert selected["closed"] and selected["properties"]["note"] == note.strip(), selected
         assert not other["closed"] and "note" not in other["properties"], other
+
+
+def test_pending_link_keeps_the_closed_ticket(hq, android_walk_evidence):
+    """StackFrameStep.defineStep evaluates the review's subject before the intervening survey opens.
+
+    Recomputing it after the survey would lose the ID. Reopening the list could substitute the other ticket.
+    """
+    paths = [["m0", f"@case:{tickets.FIRST}", "m0-f0"], ["m0", f"@case:{tickets.OTHER}", "m0-f1"]]
+    walks, sent = _walk_tickets(paths, android_walk_evidence, link_reports=True)
+    close, report, pending, inspect, direct = sent
+    survey = etree.fromstring(report)
+    assert survey.findtext("{*}report") and not list(survey.iter(f"{tickets.CASE_NS}case")), report
+    for steps, ticket, source, review, closed in (
+        (walks[0], tickets.FIRST, close, pending, True),
+        (walks[1], tickets.OTHER, inspect, direct, False),
+    ):
+        [choice] = [step["list"] for step in steps if "list" in step]
+        assert choice["chose"] == ticket, steps
+        forms = [step for step in steps if "form" in step]
+        commands = ["m0-f0", "m1-f0", "m1-f1"] if closed else ["m0-f1", "m1-f1"]
+        assert [step["session"]["command"] for step in forms] == commands, steps
+        assert forms[0]["session"]["selectedCase"] == ticket, forms
+        tickets.written_note(source, ticket, closed=closed)
+        note = tickets.written_note(review, ticket, closed=False, field="review")
+        for step in forms:
+            saved = step["form"]["saved"]
+            assert step["form"]["loaded"] and saved["finishing"] and saved["resultCode"] == -1, step
+            cases = {case["id"]: case for case in saved["cases"]}
+            assert cases[ticket]["closed"] is closed, cases
+            reviews = {key: row["properties"]["review"] for key, row in cases.items() if "review" in row["properties"]}
+            assert reviews == ({ticket: note.strip()} if step is forms[-1] else {}), cases

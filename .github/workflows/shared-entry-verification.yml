@@ -2,6 +2,7 @@ name: Targeted shared-entry-verification tests
 on:
   push:
     branches: [step7/shared-entry-verification]
+    paths: ['lib/**', 'components/**']
 permissions:
   contents: read
 jobs:
