@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ExpressionSlotEditor } from "@/components/builder/shared/ExpressionSlotEditors";
 import type { EditorSearchInputDecl } from "@/components/builder/shared/searchInputPresentation";
 import { Button } from "@/components/shadcn/button";
@@ -12,9 +12,13 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/shadcn/select";
+import { searchFilterKeepsTarget } from "@/lib/doc/commitVerdicts";
 import { useBlueprintMutations } from "@/lib/doc/hooks/useBlueprintMutations";
 import { useModule } from "@/lib/doc/hooks/useEntity";
-import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
+import {
+	type ProseProjector,
+	useProseProjection,
+} from "@/lib/doc/hooks/useProseProjection";
 import type { Mutation } from "@/lib/doc/types";
 import type {
 	CaseType,
@@ -32,11 +36,9 @@ import {
 	moduleAllowsSearchIndexFallback,
 	searchOrderResetPosition,
 } from "@/lib/domain/searchOrder";
-import {
-	CANONICAL_STANDARD_CASE_PROPERTY_LABELS,
-	isDeviceOnlyCaseProperty,
-} from "@/lib/domain/standardCaseProperties";
+import { CANONICAL_STANDARD_CASE_PROPERTY_LABELS } from "@/lib/domain/standardCaseProperties";
 import { showToast } from "@/lib/ui/toastStore";
+import { searchRequestProperties } from "../searchRequestProperties";
 import { newUuid } from "../uuid";
 import { SearchResultOrder } from "./SearchResultOrder";
 
@@ -56,54 +58,11 @@ interface Props {
 	readonly onEdit: (change: SearchFilterEdit) => void;
 }
 
-export function SearchFilters({
-	moduleUuid,
-	filters,
-	requestedTypes,
-	caseTypes,
-	currentCaseType,
-	knownInputs,
-	userProperties,
-	canEdit,
-	onEdit,
-}: Props) {
-	const projectProse = useProseProjection();
-	const module = useModule(moduleUuid);
-	const { commitMany } = useBlueprintMutations();
-	const search = isOrdinaryCaseSearchConfig(module?.caseSearchConfig)
-		? module.caseSearchConfig
-		: undefined;
-	const propertyOptions = new Map<string, { value: string; label: string }>();
-	for (const type of caseTypes) {
-		if (!requestedTypes.includes(type.name)) continue;
-		for (const property of type.properties)
-			if (!propertyOptions.has(property.name))
-				propertyOptions.set(property.name, {
-					value: property.name,
-					label: projectProse(property.label) || property.name,
-				});
-	}
-	const relatedProperties = [...propertyOptions.keys()].filter(
-		(property) => !isDeviceOnlyCaseProperty(property),
-	);
-	const properties = [...propertyOptions.values()];
-	// The record's own indexed information also works for every type.
-	for (const [value, label] of Object.entries(
-		CANONICAL_STANDARD_CASE_PROPERTY_LABELS,
-	))
-		if (!propertyOptions.has(value)) properties.push({ value, label });
-	const orderProperties = properties.filter(
-		({ value }) => !isDeviceOnlyCaseProperty(value),
-	);
-	const resetIndex = searchOrderResetPosition(filters);
-	const canUseFallback =
-		module !== undefined && moduleAllowsSearchIndexFallback(module);
-	const fallbackProperties = orderProperties.map(({ value }) => value);
-	const [adding, setAdding] = useState(false);
-	const [text, setText] = useState("");
-	const [chosen, setChosen] = useState<SearchFilterTarget>({
-		kind: "record-id",
-	});
+function searchFilterOptions(
+	caseTypes: readonly CaseType[],
+	currentCaseType: string,
+	projectProse: ProseProjector,
+) {
 	// New authoring offers the dedicated owner exclusion: HQ's editor shows it
 	// to every project space. A default-filter spelling brought in from HQ
 	// keeps its place and its own label below.
@@ -163,16 +122,15 @@ export function SearchFilters({
 			});
 		}
 		for (const property of type.properties) {
-			const label = projectProse(property.label) || property.name;
-			if (!ancestors.length && ["case_id", "owner_id"].includes(property.name))
-				continue;
+			const target: SearchFilterTarget = {
+				kind: "property",
+				property: property.name,
+				...via,
+			};
+			if (!searchFilterKeepsTarget(target)) continue;
 			options.push({
-				label: ancestors.length ? `${type.name} · ${label}` : label,
-				target: {
-					kind: "property",
-					property: property.name,
-					...via,
-				},
+				label: relatedLabel(projectProse(property.label) || property.name),
+				target,
 			});
 		}
 		if (!type.parent_type) break;
@@ -185,6 +143,53 @@ export function SearchFilters({
 		const parentType: string = type.parent_type;
 		type = caseTypes.find((t) => t.name === parentType);
 	}
+	return options;
+}
+
+export function SearchFilters({
+	moduleUuid,
+	filters,
+	requestedTypes,
+	caseTypes,
+	currentCaseType,
+	knownInputs,
+	userProperties,
+	canEdit,
+	onEdit,
+}: Props) {
+	const projectProse = useProseProjection();
+	const module = useModule(moduleUuid);
+	const { commitMany } = useBlueprintMutations();
+	const search = isOrdinaryCaseSearchConfig(module?.caseSearchConfig)
+		? module.caseSearchConfig
+		: undefined;
+	const properties = useMemo(
+		() => searchRequestProperties(caseTypes, requestedTypes),
+		[caseTypes, requestedTypes],
+	);
+	const relatedProperties = [...properties.keys()];
+	const orderProperties = [...properties.values()].map(({ name, label }) => ({
+		value: name,
+		label: projectProse(label) || name,
+	}));
+	// The record's own indexed information also works for every type.
+	for (const [value, label] of Object.entries(
+		CANONICAL_STANDARD_CASE_PROPERTY_LABELS,
+	))
+		if (!properties.has(value)) orderProperties.push({ value, label });
+	const resetIndex = searchOrderResetPosition(filters);
+	const canUseFallback =
+		module !== undefined && moduleAllowsSearchIndexFallback(module);
+	const fallbackProperties = orderProperties.map(({ value }) => value);
+	const [adding, setAdding] = useState(false);
+	const [text, setText] = useState("");
+	const [chosen, setChosen] = useState<SearchFilterTarget>({
+		kind: "record-id",
+	});
+	const options = useMemo(
+		() => searchFilterOptions(caseTypes, currentCaseType, projectProse),
+		[caseTypes, currentCaseType, projectProse],
+	);
 	const labelFor = (target: SearchFilterTarget) =>
 		options.find((o) => JSON.stringify(o.target) === JSON.stringify(target))
 			?.label ??

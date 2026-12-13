@@ -18,6 +18,24 @@ import {
 	lookupReadType,
 	lookupReadTypes,
 } from "@/lib/domain/lookupRead";
+import {
+	type Platform,
+	platformPickerLine,
+	platformRefusal,
+} from "@/lib/domain/platforms";
+import { nameNeedsWebApps } from "@/lib/domain/portableName";
+
+/** A choice reads these properties on the worker's device, including when
+ * the same property can be searched on the server from either platform. */
+export function caseChoicePropertyRefusal(
+	property: string | undefined,
+	platforms: readonly Platform[],
+): string | undefined {
+	if (!property || !nameNeedsWebApps(property)) return undefined;
+	const refusal = platformRefusal("web-case-property-read", platforms);
+	return refusal && platformPickerLine(refusal);
+}
+
 export interface LookupSourceDraft {
 	readonly kind: "lookup";
 	readonly tableId: LookupTableId;

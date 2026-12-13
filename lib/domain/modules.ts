@@ -46,8 +46,10 @@ import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
 import {
 	authoredCasePropertyNameSchema,
 	caseWritePropertyNameSchema,
+	hasColumnPropertyName,
 } from "./casePropertyName";
 import type { CasePropertyDataType } from "./casePropertyTypes";
+import { CASE_LIST_LINK_NAME_PATTERN } from "./caseRelations";
 import { CASE_SELECTION_MAXIMUM } from "./caseSelectionLimits";
 import {
 	caseTileConnectionPredicateSchema,
@@ -1207,8 +1209,8 @@ export function columnRelationPath(
 }
 
 /** A translated value ordered by distance needs a physical location field.
- * The property arm reads one saved value directly. A calculation with its
- * own conditions or a type-restricted walk cannot use this representation. */
+ * Only a path HQ can store unchanged as a native column can supply it.
+ * A leading user link would read the worker's record instead. */
 export function translatedDistanceProperty(
 	column: Column,
 ): Pick<PropertyColumn, "field" | "via" | "uuid"> | undefined {
@@ -1221,12 +1223,22 @@ export function translatedDistanceProperty(
 	)
 		return undefined;
 	const source = column.expression.term;
-	if (source.kind !== "prop" || source.property === "case_id") return undefined;
+	if (
+		source.kind !== "prop" ||
+		source.property === "case_id" ||
+		!hasColumnPropertyName({ name: source.property })
+	)
+		return undefined;
 	if (
 		source.via &&
 		source.via.kind !== "self" &&
 		(source.via.kind !== "ancestor" ||
-			source.via.via.some((step) => step.throughCaseType !== undefined))
+			source.via.via[0].identifier === "user" ||
+			source.via.via.some(
+				(step) =>
+					step.throughCaseType !== undefined ||
+					!CASE_LIST_LINK_NAME_PATTERN.test(step.identifier),
+			))
 	)
 		return undefined;
 	return {

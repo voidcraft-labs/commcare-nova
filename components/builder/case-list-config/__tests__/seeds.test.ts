@@ -35,6 +35,15 @@ const properties: CaseProperty[] = [
 const patient: CaseType = { name: "patient", properties };
 
 describe("explicit case-list creation", () => {
+	it("keeps device-only locations available to columns but out of simple Search", () => {
+		const location = { name: "location_id", label: proseText("Location") };
+		const type = { ...patient, properties: [location] };
+		expect(pickSeedProperty(type, new Set(), location.name)).toBeUndefined();
+		expect(unrepresentedColumnProperties(caseListConfig([]), type)).toEqual([
+			location,
+		]);
+	});
+
 	it("uses only eligible keys when converting a condition to a simple field or adding a column", () => {
 		const restored = ["first.name", "Ωprobe", "_probe"].map((name) => ({
 			name,

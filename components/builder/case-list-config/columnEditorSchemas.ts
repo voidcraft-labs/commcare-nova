@@ -41,7 +41,7 @@ import {
 	dateCountColumn,
 	effectiveDataType,
 	formattedTextColumn,
-	hasAuthoredCasePropertyName,
+	hasColumnPropertyName,
 	idMappingColumn,
 	imageMapColumn,
 	intervalColumn,
@@ -186,7 +186,7 @@ function pickFirstProperty(
 	const ct = ctx.caseTypes.find((c) => c.name === ctx.currentCaseType);
 	if (ct === undefined) return undefined;
 	const property = ct.properties.find(
-		(property) => hasAuthoredCasePropertyName(property) && predicate(property),
+		(property) => hasColumnPropertyName(property) && predicate(property),
 	);
 	return property?.name;
 }
@@ -456,7 +456,7 @@ export function canSeedColumnKind(
 	if (caseType === undefined) return false;
 	return caseType.properties.some(
 		(property) =>
-			hasAuthoredCasePropertyName(property) &&
+			hasColumnPropertyName(property) &&
 			columnCardSchemas[kind].applicableForProperty(property),
 	);
 }

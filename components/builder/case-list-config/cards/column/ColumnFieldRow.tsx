@@ -50,14 +50,14 @@ import {
 } from "@/components/shadcn/select";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
 import { type CaseProperty, type ColumnVia, sameColumnVia } from "@/lib/domain";
-import {
-	authoredCasePropertyNameSchema,
-	hasAuthoredCasePropertyName,
-} from "@/lib/domain/casePropertyName";
+import { hasColumnPropertyName } from "@/lib/domain/casePropertyName";
 import { CASE_LIST_LINK_NAME_PATTERN } from "@/lib/domain/caseRelations";
 import { propertiesReachedByColumn } from "@/lib/domain/columnRelation";
 import { propertyDisplayLabelForName } from "@/lib/domain/propertyDisplay";
 import { columnSources } from "../../columnSources";
+
+const COLUMN_NAME_HINT =
+	"CommCare HQ can’t keep this property name in a case list field. You can choose another property or use a calculated value.";
 
 interface ColumnFieldRowProps {
 	/** The column's selected, declared case-property name. */
@@ -126,11 +126,16 @@ export function ColumnFieldRow({
 	/** What a source offers: the worker's record lists its own properties,
 	 *  any other case what the catalog's walk reaches. */
 	const sourceProperties = (one: (typeof sources)[number]) =>
-		(one.readFrom === "worker-record"
+		one.readFrom === "worker-record"
 			? (caseTypes.find((type) => type.name === one.caseType)?.properties ?? [])
-			: propertiesReachedByColumn(one, currentCaseType, caseTypes, field)
-		).filter(hasAuthoredCasePropertyName);
-	const properties = sourceProperties(source);
+			: propertiesReachedByColumn(one, currentCaseType, caseTypes, field);
+	const canChoose = (property: CaseProperty) =>
+		hasColumnPropertyName(property) && (propertyFilter?.(property) ?? true);
+	// A saved field keeps its own label until the author chooses a replacement.
+	const properties = sourceProperties(source).filter(
+		(property) => property.name === field || hasColumnPropertyName(property),
+	);
+	const nameValid = hasColumnPropertyName({ name: propertyName });
 	const chooseSource = (key: string | null) => {
 		if (key === "add-link") {
 			setLink("");
@@ -142,9 +147,7 @@ export function ColumnFieldRow({
 		setEditingLink(false);
 		setEditingName(false);
 		const keeps = sourceProperties(next).some(
-			(property) =>
-				property.name === field &&
-				(propertyFilter === undefined || propertyFilter(property)),
+			(property) => property.name === field && canChoose(property),
 		);
 		onSourceChange(
 			next.via,
@@ -183,11 +186,7 @@ export function ColumnFieldRow({
 									disabled={
 										!caseTypes
 											.find((type) => type.name === one.caseType)
-											?.properties.some(
-												(property) =>
-													hasAuthoredCasePropertyName(property) &&
-													(propertyFilter?.(property) ?? true),
-											)
+											?.properties.some(canChoose)
 									}
 									wrap
 								>
@@ -263,6 +262,11 @@ export function ColumnFieldRow({
 						else onFieldChange(next);
 					}}
 					filter={propertyFilter}
+					admit={(property) =>
+						property.name === field && !hasColumnPropertyName(property)
+							? { admitted: false, reason: COLUMN_NAME_HINT }
+							: { admitted: true }
+					}
 					invalid={fieldInvalid}
 					ariaLabel="Information from"
 				/>
@@ -276,12 +280,12 @@ export function ColumnFieldRow({
 							value={propertyName}
 							onChange={(event) => setPropertyName(event.target.value)}
 						/>
+						{propertyName && !nameValid && (
+							<p className="text-xs text-nova-rose">{COLUMN_NAME_HINT}</p>
+						)}
 						<div className="flex gap-2">
 							<Button
-								disabled={
-									!authoredCasePropertyNameSchema.safeParse(propertyName)
-										.success
-								}
+								disabled={!nameValid}
 								onClick={() => {
 									onFieldChange(propertyName);
 									setEditingName(false);

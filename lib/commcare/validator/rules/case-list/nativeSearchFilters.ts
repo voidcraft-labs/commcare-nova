@@ -45,10 +45,15 @@ import {
 	semanticCheckErrors,
 } from "../../lookupTypeContext";
 
-function matchesTargetKey(
-	target: SearchFilterTarget,
-	parsed: SearchFilterTarget | undefined,
-): boolean {
+/** Some property names select a different kind of filter. Judge the complete
+ * target, since a property on a related case can use a name reserved here. */
+export function searchFilterKeepsTarget(target: SearchFilterTarget): boolean {
+	return matchesTargetKey(target, searchFilterKey(target));
+}
+
+function matchesTargetKey(target: SearchFilterTarget, key: string): boolean {
+	const parsed =
+		readSearchFilterTarget(key) ?? literalDateRangeSearchTarget(key);
 	if (parsed?.kind !== target.kind) return false;
 	if (
 		target.kind === "attribute" &&
@@ -355,14 +360,12 @@ export function nativeSearchFilters(
 			continue;
 		}
 		const key = searchFilterKey(filter.target);
-		const parsed =
-			readSearchFilterTarget(key) ?? literalDateRangeSearchTarget(key);
 		if (keys.has(key))
 			reject(
 				`Search filter ${index + 1} on "${mod.name}" sends "${key}", which a search field there already sends.`,
 				{ reason: "key-taken", key },
 			);
-		if (!matchesTargetKey(filter.target, parsed))
+		if (!matchesTargetKey(filter.target, key))
 			reject(
 				`Search filter ${index + 1} on "${mod.name}" names record information its key "${key}" does not read back as.`,
 				{ reason: "target", key },

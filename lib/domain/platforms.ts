@@ -195,7 +195,8 @@ export interface PlatformTargetCondition {
 
 export interface PlatformFeature {
 	readonly label: string;
-	/** Who refuses it: the platform rule (`structure`) or the checker (`expression`). */
+	/** Whether a feature occurs only in slots or also in expressions. The
+	 * platform rule owns slots and the checker owns expression leaves. */
 	readonly channel: "structure" | "expression";
 	readonly webApps: PlatformBehavior;
 	readonly android: PlatformBehavior;
@@ -436,8 +437,10 @@ export const PLATFORM_FEATURES: Readonly<
 		},
 		refusal: {
 			what: "reads a case property by a name that needs Web Apps",
-			why: "Some supported Android devices cannot read the name in a calculation or condition.",
+			why: "Some supported Android devices cannot read this property name.",
 			alternative: "choose a property Android can read",
+			pickerLine:
+				"Some supported Android devices can't read this name. You can choose another property.",
 		},
 	},
 	"web-case-preload": {
