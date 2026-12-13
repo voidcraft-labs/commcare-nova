@@ -10,16 +10,22 @@ import { caseDataTypeForFieldKind } from "./caseTypes";
 import { caseWriteValueField } from "./caseWriteViews";
 import {
 	type ExpressionFacts,
-	expressionFacts,
 	type LookupTypeIndex,
 	slotContext,
+	writerExpressionFacts,
 } from "./expression/context";
+import {
+	hiddenWriterVerdicts,
+	inferExpressionTypes,
+	inferWriterAnswers,
+} from "./expression/inference";
 import {
 	type CheckOutcome,
 	checkExpression,
 	STRUCTURAL_LOOKUP_CHECK_CODES,
 	semanticCheckErrors,
 } from "./expression/typeChecker";
+import { walkExpressionTerms } from "./expression/walk";
 import {
 	type CaseOperation,
 	type CaseOperationWrite,
@@ -32,6 +38,21 @@ import {
 	isHeldOnlyCaseWriteName,
 } from "./standardCaseProperties";
 import type { Uuid } from "./uuid";
+
+/** Only the first destination of a Hidden Value is checked by the field's
+ * writer rule. A second write to Date opened needs the slot's own check. */
+export function openingDayNeedsSlotCheck(
+	doc: BlueprintDoc,
+	property: string | undefined,
+	field: Uuid,
+): boolean {
+	return (
+		property === CASE_OPENED_DAY_PROPERTY &&
+		doc.fields[field]?.kind === "hidden" &&
+		inferExpressionTypes(doc).hiddenOpinions.get(field)?.property !==
+			CASE_OPENED_DAY_PROPERTY
+	);
+}
 
 /**
  * The type errors a slot's check gives. Whether a field's answer fits the
@@ -64,9 +85,9 @@ export function slotTypeErrors(
  * (`expression/context.ts::slotContext`, `savedScalar`). A case change of
  * Nova's own saves a day there, so a write Nova's emission prints reads back
  * unmarked, and the mark stands exactly where CommCare HQ's form builder
- * saved what Nova's own authoring doesn't. The mark changes no type the
- * document infers, so `facts` may give the document's own; it is asked for
- * only where the question's kind leaves the verdict open.
+ * saved what Nova's own authoring doesn't. A direct Hidden Value can
+ * change its first typed destination when a mark changes. Judge that
+ * writer on the unmarked candidate, with the same columns as the gate.
  *
  * A data table's column types are the Project's, not the document's. Given
  * them (`lookupTables`), the verdict is exact. Without them, a value whose
@@ -90,8 +111,18 @@ export function openingDayWriteNeedsMark(
 			? undefined
 			: caseDataTypeForFieldKind(field.kind);
 	if (given !== undefined && !declaredTypeHolds(given, "date")) return true;
-	const fieldOwnsAssignment = field?.kind === "hidden" || given !== undefined;
-	const documentFacts = facts?.() ?? expressionFacts(doc);
+	const missing = inferWriterAnswers(doc, lookupTables).unresolvedLookupFields;
+	if (missing.size) {
+		let pending = false;
+		walkExpressionTerms(write.value, (term) => {
+			if (term.kind === "field" && missing.has(term.uuid)) pending = true;
+		});
+		if (pending) return undefined;
+	}
+	const sharedFacts =
+		field?.kind === "hidden"
+			? undefined
+			: (facts?.() ?? writerExpressionFacts(doc, lookupTables));
 	const errors = (marked: boolean): number | undefined => {
 		const form = doc.forms[formUuid];
 		if (form === undefined) return 0;
@@ -124,6 +155,16 @@ export function openingDayWriteNeedsMark(
 				},
 			},
 		};
+		if (
+			!marked &&
+			field?.kind === "hidden" &&
+			hiddenWriterVerdicts(judged, lookupTables).some(
+				({ writer }) =>
+					writer.field === field.uuid &&
+					writer.property === CASE_OPENED_DAY_PROPERTY,
+			)
+		)
+			return 1;
 		const typeContext = slotContext(
 			judged,
 			{
@@ -137,7 +178,7 @@ export function openingDayWriteNeedsMark(
 				},
 			},
 			lookupTables ?? new Map(),
-			{ facts: documentFacts },
+			{ facts: sharedFacts },
 		);
 		if (typeContext === undefined) return 0;
 		const outcome = checkExpression(write.value, typeContext);
@@ -147,11 +188,15 @@ export function openingDayWriteNeedsMark(
 			outcome.errors.some(({ code }) => STRUCTURAL_LOOKUP_CHECK_CODES.has(code))
 		)
 			return undefined;
+		const fieldOwnsAssignment =
+			given !== undefined ||
+			(field?.kind === "hidden" &&
+				!openingDayNeedsSlotCheck(judged, write.property, field.uuid));
 		return slotTypeErrors(outcome, fieldOwnsAssignment).length;
 	};
 	const unmarked = errors(false);
 	if (unmarked === undefined) return undefined;
-	return unmarked > (errors(true) ?? 0);
+	return unmarked > 0 && unmarked > (errors(true) ?? 0);
 }
 
 /**
@@ -207,7 +252,7 @@ export function caseWriteMarkFlips(
 ): readonly CaseWriteMarkFlip[] {
 	let facts: ExpressionFacts | undefined;
 	const documentFacts = () => {
-		facts ??= expressionFacts(doc);
+		facts ??= writerExpressionFacts(doc, lookupTables);
 		return facts;
 	};
 	return (doc.forms[formUuid]?.caseOperations ?? []).flatMap((operation) => {

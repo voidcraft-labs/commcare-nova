@@ -48,12 +48,14 @@ import {
 	CASTING_PROPERTY_TYPES,
 	type CasePropertyDataType,
 } from "@/lib/domain/casePropertyTypes";
+import type { LookupTypeIndex } from "@/lib/domain/expression/context";
 import {
+	type ExpressionInference,
 	type HiddenOpinion,
 	type HiddenWriterFinding,
 	type HiddenWriterVerdict,
 	hiddenWriterVerdicts,
-	inferExpressionTypes,
+	inferWriterAnswers,
 	type PropertyAgreement,
 } from "@/lib/domain/expression/inference";
 import type { Expression } from "@/lib/domain/expression/types";
@@ -77,13 +79,17 @@ const REASON_ORDER: readonly HiddenWriterFinding["reason"][] = [
  * of that reason, and every offending output's path. */
 export function hiddenValueWriterAgreement(
 	doc: BlueprintDoc,
+	lookupTables?: LookupTypeIndex,
 ): ValidationError[] {
-	return hiddenWriterVerdicts(doc).map((verdict) => writerError(doc, verdict));
+	return hiddenWriterVerdicts(doc, lookupTables).map((verdict) =>
+		writerError(doc, verdict, inferWriterAnswers(doc, lookupTables)),
+	);
 }
 
 function writerError(
 	doc: BlueprintDoc,
 	verdict: HiddenWriterVerdict,
+	inference: ExpressionInference,
 ): ValidationError {
 	const { writer, property } = verdict;
 	const reason =
@@ -109,7 +115,7 @@ function writerError(
 	const origin = originDetails(doc, property);
 	const clockSource =
 		reason === "clock-lost" || clockAlso
-			? clockLostOrigin(doc, writer)
+			? clockLostOrigin(doc, writer, inference)
 			: undefined;
 	const clockName =
 		clockSource === undefined ? "an earlier hidden value" : `"${clockSource}"`;
@@ -147,7 +153,7 @@ function writerError(
 			: reason === "hidden-disagreement"
 				? disagreement === "own"
 					? `${subject} saves ${gives} to ${target} from different results, so the property has no one type. ${opensOn} You can make every result of the ${change} give the same kind of value, ${instead("it")}`
-					: `${subject} saves ${valueKindPhrase(writer.opinion ?? valueTypes[0])} to ${target}, and other hidden values save ${otherHiddenPhrase(doc, writer)} there, so the property has no one type. ${opensOn} You can make every hidden value that saves there give the same kind of value, ${instead("this one")}`
+					: `${subject} saves ${valueKindPhrase(writer.opinion ?? valueTypes[0])} to ${target}, and other hidden values save ${otherHiddenPhrase(inference, writer)} there, so the property has no one type. ${opensOn} You can make every hidden value that saves there give the same kind of value, ${instead("this one")}`
 				: `${subject} saves ${gives} to ${target}, which holds ${holds} (${origin.phrase}). ${reader === undefined ? consequence : `${reader.sentence} would stop on any other kind.`} You can change the ${change} so it gives ${holds}, or save it to another property.${clockAlso ? ` Another of its results also keeps only the day because ${clockName} doesn't keep the time.` : ""}`;
 	const paths = verdict.findings
 		.filter((finding) => finding.reason === reason)
@@ -273,9 +279,12 @@ function castingReaderPhrase(
 }
 
 /** What the other Hidden Value writers of the property give instead. */
-function otherHiddenPhrase(doc: BlueprintDoc, writer: HiddenOpinion): string {
+function otherHiddenPhrase(
+	inference: ExpressionInference,
+	writer: HiddenOpinion,
+): string {
 	const others = new Set<CasePropertyDataType>();
-	for (const other of inferExpressionTypes(doc).hiddenOpinions.values())
+	for (const other of inference.hiddenOpinions.values())
 		if (
 			other.field !== writer.field &&
 			other.caseType === writer.caseType &&
@@ -292,8 +301,9 @@ function otherHiddenPhrase(doc: BlueprintDoc, writer: HiddenOpinion): string {
 function clockLostOrigin(
 	doc: BlueprintDoc,
 	writer: HiddenOpinion,
+	inference: ExpressionInference,
 ): string | undefined {
-	const lost = inferExpressionTypes(doc).clockLost;
+	const lost = inference.clockLost;
 	const seen = new Set<Uuid>([writer.field]);
 	let at: Uuid = writer.field;
 	let origin: Uuid | undefined;

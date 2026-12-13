@@ -29,6 +29,7 @@ import {
 	normalizeLookupReferenceTargetSet,
 } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { LookupOptionsSource, Uuid } from "@/lib/domain";
 import {
 	eq,
@@ -56,6 +57,7 @@ import {
 } from "@/lib/lookup/service";
 import type { LookupTableSnapshot } from "@/lib/lookup/types";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { runHistoryStep } from "@/lib/routing/historyStep";
 import { replayCanonicalAppChangeSuffix } from "../canonicalMutationFold";
 import {
 	lockLookupTablesForReferenceWrite,
@@ -590,7 +592,7 @@ describe("atomic creation", () => {
 	});
 });
 
-it("saves an opening day with its typed edit and replays the exact history row", async () => {
+async function openingDayApp(source: "time" | "historical-date") {
 	const table = await createLookupTable(
 		{ projectId: PROJECT_A, actorId: ACTOR, role: "owner" },
 		{
@@ -604,6 +606,8 @@ it("saves an opening day with its typed edit and replays the exact history row",
 	const form = testUuid("visit-form");
 	const question = testUuid("visit-time");
 	const operation = testUuid("visit-own");
+	const day = tableLookup(table.id, column.id, matchAll());
+	const time = term(formField(question));
 	const doc = buildDoc(
 		{
 			caseTypes: [
@@ -645,7 +649,7 @@ it("saves an opening day with its typed edit and replays the exact history row",
 					writes: [
 						{
 							property: "date_opened",
-							value: term(formField(question)),
+							value: source === "time" ? time : day,
 							reservedName: true,
 						},
 					],
@@ -665,20 +669,26 @@ it("saves an opening day with its typed edit and replays the exact history row",
 			readLookupDefinitionsInTransaction(tx, PROJECT_A, [table.id]),
 		)),
 	};
-	const value = tableLookup(table.id, column.id, matchAll());
-	const raw = admitMutationBatch([
-		{
-			kind: "updateForm",
-			uuid: form,
-			patch: {},
-			caseOperationPatch: {
-				operation: "update-write",
-				uuid: operation,
-				key: { property: "date_opened" },
-				patch: { value },
+	const edit = (value: typeof day | typeof time, mark = false) =>
+		admitMutationBatch([
+			{
+				kind: "updateForm",
+				uuid: form,
+				patch: {},
+				caseOperationPatch: {
+					operation: "update-write",
+					uuid: operation,
+					key: { property: "date_opened" },
+					patch: { value, ...(mark && { reservedName: true }) },
+				},
 			},
-		},
-	]);
+		]);
+	return { appId, base, context, form, day, time, edit };
+}
+
+it("saves an opening day with its typed edit and replays the exact history row", async () => {
+	const { appId, base, context, form, day, edit } = await openingDayApp("time");
+	const raw = edit(day);
 	const verdict = mutationCommitVerdict(
 		hydratePersistedBlueprint(base.blueprint),
 		raw,
@@ -703,8 +713,76 @@ it("saves an opening day with its typed edit and replays the exact history row",
 	expect((await commitGuardedBatchOpaque(request)).deduped).toBe(true);
 	const head = await loadApp(appId);
 	expect(head?.blueprint.forms[form]?.caseOperations?.[0]?.writes).toEqual([
-		{ property: "date_opened", value },
+		{ property: "date_opened", value: day },
 	]);
+	expect(await foldOpeningDays(appId, base, context, saved.seq)).toEqual(
+		head?.blueprint,
+	);
+});
+
+it("commits and folds a gated undo that restores a historical date column and its mark", async () => {
+	const { appId, base, context, form, day, time, edit } =
+		await openingDayApp("historical-date");
+	const store = createBlueprintDocStore();
+	store.getState().load(hydratePersistedBlueprint(base.blueprint));
+	store.getState().startTracking();
+	const verdict = mutationCommitVerdict(store.getState(), edit(time), context);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
+	const save = (mutations: ReturnType<typeof admitMutationBatch>) =>
+		commitGuardedBatchOpaque({
+			appId,
+			expectedProjectId: PROJECT_A,
+			batchId: crypto.randomUUID(),
+			actorUserId: ACTOR,
+			kind: "autosave",
+			mutations,
+		});
+	const saveQueued = () => {
+		const batches = store.getState().takeCommandBatches();
+		expect(batches).toHaveLength(1);
+		return save(admitMutationBatch(JSON.parse(JSON.stringify(batches[0]))));
+	};
+	await saveQueued();
+	// The time answer still needed the mark. Merely stating it explicitly
+	// in an ordinary edit to the date column cannot restore the exception.
+	await expect(save(edit(day, true))).rejects.toThrow(
+		BlueprintCommitRejectedError,
+	);
+	const undo = store.getState().undoBatch();
+	if (undo === undefined) throw new Error("Missing the opening day inverse.");
+	for (const action of ["undo", "redo", "undo"] as const) {
+		expect(
+			runHistoryStep(store.getState(), action, {
+				canEdit: true,
+				lookupCommitState: { kind: "ready", lookupContext: context },
+			}),
+		).toMatchObject({ kind: "applied" });
+		const saved = await saveQueued();
+		// A second save with a new identity would apply the inverse on
+		// top of the date column, after the time answer has gone.
+		if (action === "undo")
+			await expect(save(undo)).rejects.toThrow(BlueprintCommitRejectedError);
+		const head = await loadApp(appId);
+		expect(head?.blueprint.forms[form]?.caseOperations?.[0]?.writes).toEqual([
+			{
+				property: "date_opened",
+				value: action === "undo" ? day : time,
+				reservedName: true,
+			},
+		]);
+		expect(await foldOpeningDays(appId, base, context, saved.seq)).toEqual(
+			head?.blueprint,
+		);
+	}
+});
+
+async function foldOpeningDays(
+	appId: string,
+	base: Awaited<ReturnType<typeof openingDayApp>>["base"],
+	context: Awaited<ReturnType<typeof openingDayApp>>["context"],
+	seq: number,
+) {
 	const suffix = await h
 		.db()
 		.selectFrom("app_changes")
@@ -719,19 +797,19 @@ it("saves an opening day with its typed edit and replays the exact history row",
 		])
 		.select(sql<string>`mutations::text`.as("mutationsText"))
 		.where("app_id", "=", appId)
-		.where("batch_id", "=", request.batchId)
+		.orderBy("seq")
 		.execute();
 	const folded = replayCanonicalAppChangeSuffix({
 		baselineSnapshotText: JSON.stringify(base.blueprint),
 		baselineSeq: base.mutation_seq,
 		baselineProjectId: PROJECT_A,
-		expectedHeadSeq: saved.seq,
+		expectedHeadSeq: seq,
 		expectedFinalProjectId: PROJECT_A,
 		suffix,
 		finalLookupContext: context,
 	});
-	expect(folded.snapshot).toEqual(head?.blueprint);
-});
+	return folded.snapshot;
+}
 
 describe("lookup materialization versus resource deletion", () => {
 	it("backfills exact edges from a hydrated historical carrier and clears them when the carrier is removed", async () => {

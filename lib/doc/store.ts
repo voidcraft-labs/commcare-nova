@@ -73,6 +73,7 @@ import {
 	admitMutationBatch,
 } from "@/lib/doc/mutationAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
+import { restoreOpeningDays } from "@/lib/doc/openingDayHistory";
 import {
 	admittedHoldChanges,
 	holdChangeRestores,
@@ -90,7 +91,11 @@ import type {
 	MutationResult,
 	PlacementHoldEntry,
 } from "@/lib/doc/types";
-import { FIELD_PROSE_SLOTS, recordFromEntries } from "@/lib/domain";
+import {
+	FIELD_PROSE_SLOTS,
+	formOfField,
+	recordFromEntries,
+} from "@/lib/domain";
 import {
 	APP_GENESIS_FALLBACK_NAME,
 	NEW_APP_SETTINGS,
@@ -757,14 +762,22 @@ export function createBlueprintDocStore() {
 				Object.hasOwn(previous, key) ? previous[key] : null,
 			]),
 		);
-		return admitMutationBatch([
+		const inverse: Mutation[] = [
 			{
 				kind: "updateField",
 				uuid: mutation.uuid,
 				targetKind: mutation.targetKind,
 				patch: inversePatch,
 			} as Mutation,
-		]);
+		];
+		// A Hidden Value edit can change a table source without changing
+		// the mark or the write that reads it.
+		if (affectsCaseWriteProjection(before, mutation)) {
+			const form = formOfField(before, mutation.uuid);
+			if (form)
+				restoreOpeningDays(after, before, inverse, [before.forms[form]]);
+		}
+		return admitMutationBatch(inverse);
 	}
 
 	/**
@@ -862,13 +875,13 @@ export function createBlueprintDocStore() {
 		to: BlueprintDoc,
 		recordedNonRenameForward: AdmittedMutationBatch,
 	): AdmittedMutationBatch {
-		return admitMutationBatch(
-			diffDocsToMutations(
-				toPersistableDoc(from) as BlueprintDoc,
-				toPersistableDoc(to) as BlueprintDoc,
-				{ recordedNonRenameForward },
-			),
+		const inverse = diffDocsToMutations(
+			toPersistableDoc(from) as BlueprintDoc,
+			toPersistableDoc(to) as BlueprintDoc,
+			{ recordedNonRenameForward },
 		);
+		restoreOpeningDays(from, to, inverse);
+		return admitMutationBatch(inverse);
 	}
 
 	const store = create<BlueprintDocState>()(
