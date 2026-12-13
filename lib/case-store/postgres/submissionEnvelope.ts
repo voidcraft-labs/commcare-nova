@@ -1219,6 +1219,7 @@ interface EvalRequest {
 }
 
 type SubmissionBindings = ((instance: number) => TermBindings) & {
+	readonly openingRows?: ReadonlyMap<string, CaseRow>;
 	readonly formNodes?: (
 		requests: readonly EvalRequest[],
 	) => Promise<
@@ -1307,23 +1308,23 @@ function linkLookupType(step: ProgramStep, index: number): string | undefined {
  * still authorize that exact ID against current rows before any write. */
 function calculatedLookupId(
 	program: CaseOperationProgram,
+	openingRows: SubmissionBindings["openingRows"],
 	request: EvalRequest,
 	raw: unknown,
 ): string {
+	if (!openingRows) return evaluatedText(raw);
 	const key = isGeneratedScalar(raw)
 		? (raw.booleanValue ?? Number(raw.submitted))
 		: raw;
-	if (
-		!program.openingReads ||
-		(typeof key !== "number" && typeof key !== "boolean")
-	)
-		return evaluatedText(raw);
-	const { rows } = program.openingReads.cases;
+	if (typeof key !== "number" && typeof key !== "boolean") {
+		const id = evaluatedText(raw);
+		return openingRows.get(id)?.case_type === request.lookupType ? id : "";
+	}
 	return evaluateInDeviceZone(
 		resolveViewerTimeZone(program.viewerTimeZone),
 		() => {
 			let matched: string | undefined;
-			for (const row of rows) {
+			for (const row of openingRows.values()) {
 				if (
 					row.case_type !== request.lookupType ||
 					!compareEqual(row.case_id, key, program.dayNumberEpoch ?? "utc")
@@ -1671,7 +1672,12 @@ async function evaluateBatch(
 			results[start + offset] =
 				request.lookupType === undefined
 					? result
-					: calculatedLookupId(program, request, result);
+					: calculatedLookupId(
+							program,
+							bindingsFor.openingRows,
+							request,
+							result,
+						);
 		}
 	}
 	return results;
@@ -3117,6 +3123,7 @@ interface GeneratedCaseLeaf {
  * consumer can therefore read the one row of a singleton repeat. */
 function generatedFormNodeBindings(
 	instances: readonly PhysicalInstance[],
+	restored: SubmissionBindings["openingRows"],
 	evaluate: (
 		requests: readonly EvalRequest[],
 		nodes: ReadonlyMap<EvalRequest, NonNullable<TermBindings["formNodes"]>>,
@@ -3186,7 +3193,6 @@ function generatedFormNodeBindings(
 		return index.get(scopeOf(consumer)) ?? [];
 	};
 	const opening = program.openingReads?.cases;
-	const restored = new Map(opening?.rows.map((row) => [row.case_id, row]));
 	const worker = opening?.rows.find(
 		({ case_type, properties }) =>
 			case_type === USERCASE_CASE_TYPE && properties.hq_user_id === actor,
@@ -3574,11 +3580,7 @@ function generatedFormNodeBindings(
 				const raw = valuesRead[valueIndex++];
 				const text = calculatedCaseLeafText(raw);
 				const indexed =
-					task.value.lookupType === undefined
-						? text
-						: restored.get(text)?.case_type === task.value.lookupType
-							? text
-							: "";
+					task.value.lookupType !== undefined && !restored ? "" : text;
 				const value = task.trimmed
 					? normalizeCaseScalarTextValue(indexed)
 					: indexed;
@@ -3606,7 +3608,7 @@ function generatedFormNodeBindings(
 							? target
 							: openedAncestorId(opening?.indices ?? [], target, via);
 					const current =
-						reached === undefined ? undefined : restored.get(reached);
+						reached === undefined ? undefined : restored?.get(reached);
 					if (
 						caseUpdateIsUnchanged(
 							current,
@@ -4095,6 +4097,9 @@ async function resolveOperationProgram(
 		};
 	};
 
+	const opening = program.openingReads;
+	const openingRows =
+		opening && new Map(opening.cases.rows.map((row) => [row.case_id, row]));
 	const immediateEvaluation = (
 		requests: readonly EvalRequest[],
 		nodes: ReadonlyMap<EvalRequest, NonNullable<TermBindings["formNodes"]>>,
@@ -4110,8 +4115,10 @@ async function resolveOperationProgram(
 			nodes,
 		);
 	const bindingsFor: SubmissionBindings = Object.assign(snapshotBindings, {
+		openingRows,
 		formNodes: generatedFormNodeBindings(
 			instances,
+			openingRows,
 			immediateEvaluation,
 			args,
 			program,
@@ -4761,7 +4768,6 @@ async function resolveOperationProgram(
 				executing[index] && allocation.identity === "derived",
 		)
 		.map(([, allocation]) => allocation.caseId);
-	const opening = program.openingReads;
 	const openingWorkerLinkId = instances.some(
 		({ envelope }, index) =>
 			executing[index] &&
@@ -4873,8 +4879,6 @@ async function resolveOperationProgram(
 	}
 
 	// Resolve every executing instance's target + links.
-	const openingRows =
-		opening && new Map(opening.cases.rows.map((row) => [row.case_id, row]));
 	const resolvedInstances: ResolvedInstance[] = [];
 	const hiddenReceivedIds = new Set(opening?.cases.unsyncedReceivedCaseIds);
 	const blankEndpointIds = new Set(opening?.androidEndpointBlankCases);
