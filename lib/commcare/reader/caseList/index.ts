@@ -412,7 +412,9 @@ function columnDifference(
 				localText: readResultDetailText(a.text ?? "")?.localText,
 			});
 		if (!same && !sameResultGuard && !sameLiteralResult)
-			return "schema:DetailColumn.field";
+			throw new Error(
+				JSON.stringify({ originalText, printedText, screen, a, b }),
+			);
 	}
 	// HQ's build reads no header of a Search Only column (`detail_screen.py::Invisible`).
 	if (

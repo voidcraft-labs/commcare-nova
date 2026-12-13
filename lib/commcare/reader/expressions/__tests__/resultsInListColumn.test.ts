@@ -103,6 +103,67 @@ async function read(body: JsonObject) {
 	return outcome;
 }
 
+const promptPath =
+	"instance('search-input:results:inline')/input/field[@name = 'village']";
+it.each([
+	["address", "concat(" + promptPath + ", ' [', " + promptPath + ", ']')"],
+	[
+		"checked",
+		"if(if(count(" + promptPath + "), false(), true()), 'missing', 'present')",
+	],
+	["plain", "if(count(" + promptPath + "), 'present', 'missing')"],
+	[
+		"present",
+		"if(if(count(" +
+			promptPath +
+			"), " +
+			promptPath +
+			" = 'north', true()), 'missing', 'present')",
+	],
+])(
+	"compares sorted Search answers in both columns for %s",
+	async (_name, field) => {
+		const body = exportedBody(app(true), {
+			modules: (modules) => {
+				const details = (modules[0] as JsonObject).case_details as Record<
+					string,
+					{ columns: JsonObject[]; sort_elements?: JsonObject[] }
+				>;
+				for (const detail of [details.short, details.long]) {
+					detail.columns = [
+						{
+							...details.short.columns[0],
+							field,
+							useXpathExpression: true,
+							header: { en: "Area" },
+						},
+					];
+				}
+				details.short.sort_elements = [
+					{
+						field: "_cc_calculated_0",
+						type: "plain",
+						direction: "ascending",
+						blanks: "first",
+						display: { en: "" },
+						sort_calculation: "",
+						doc_type: "SortElement",
+					},
+				];
+				return modules;
+			},
+		});
+		body.cloudcare_enabled = true;
+		const result = readHqApp(
+			await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+			{ claims: "full" },
+		);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(result.kind).toBe("read");
+	},
+);
+
 describe("a list column that reads a search's results", () => {
 	it("records both the inline Search answer and the column that holds it", async () => {
 		const body = withColumn(

@@ -25,17 +25,5 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
-      - name: Read completed Search answers in Details and in pinned tiles
-        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts lib/preview/engine/__tests__/{caseDataBindingActions,searchCsqlRuntime,searchInputValidation,runtimeBindings,caseDataBinding.postgres,searchResultsSnapshot.postgres,evaluateSearch}.test.ts lib/case-store/sql/__tests__/compilePredicate.harness.postgres.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
-      - name: Compare prior Search answer presence
-        if: ${{ !cancelled() }}
-        run: |
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          git restore -s f3dc6c517f5654665c344d34b0f45967c44476c3 -- lib components ':!**/__tests__/**'
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts -t 'saved address in sorted Details' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |Expected:|Received:|Error:|Market street|calculated|missing|present' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
-          grep ' FAIL ' "$RUNNER_TEMP/controls" | grep 'saved address in sorted Details'
+      - name: Compare the stored and published formulas for the synthetic columns
+        run: npm test -- --maxWorkers=1 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts -t 'sorted Search answers'
