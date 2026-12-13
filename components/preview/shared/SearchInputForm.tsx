@@ -448,7 +448,7 @@ export function SearchInputForm({
 						}
 					: refreshSearchChoices(
 							searchInputs,
-							sourceDraft,
+							opening ?? sourceDraft,
 							readSession,
 							opening ? { ...environment, openingSearch: true } : environment,
 							platformRules.searchChoiceOrder,
@@ -463,7 +463,14 @@ export function SearchInputForm({
 			platformRules.searchChoiceOrder,
 		],
 	);
-	if (choicesRead.kind === "read" && choicesRead.value.answers !== sourceDraft)
+	// The manager already checked the starting selection when it opened.
+	// Copying its answers into the widgets would restore saved addresses
+	// that Web Apps leaves out of a manual submission.
+	if (
+		!opening &&
+		choicesRead.kind === "read" &&
+		choicesRead.value.answers !== sourceDraft
+	)
 		setDraft(choicesRead.value.answers);
 	const [addressScope, setAddressScope] = useState<{
 		readonly key: string;

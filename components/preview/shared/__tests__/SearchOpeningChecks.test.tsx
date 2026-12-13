@@ -10,7 +10,11 @@ import { createRef, useImperativeHandle, useMemo } from "react";
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
-import { simpleSearchInputDef } from "@/lib/domain";
+import {
+	promptLookupContext,
+	promptLookupRows,
+} from "@/lib/commcare/__tests__/searchPromptFixture";
+import { type SearchInputDef, simpleSearchInputDef } from "@/lib/domain";
 import {
 	count,
 	eq,
@@ -18,6 +22,7 @@ import {
 	input,
 	literal,
 	matchesPattern,
+	tableColumn,
 	term,
 } from "@/lib/domain/expression";
 import {
@@ -28,6 +33,11 @@ import {
 	previewAsMe,
 	previewSessionValues,
 } from "@/lib/preview/engine/identity";
+import { previewLookupData } from "@/lib/preview/engine/lookupEvaluation";
+import {
+	openSearchRunState,
+	webSearchOpeningState,
+} from "@/lib/preview/engine/searchRunState";
 import {
 	useCompletedStandingSearchAnswers,
 	useSetPreviewStandingSearchState,
@@ -163,6 +173,103 @@ function openingSearch(
 		},
 	};
 }
+
+it("keeps a choice offered by the starting address until a worker edits the Search", async () => {
+	if (promptLookupContext.kind !== "available")
+		throw new Error("Missing Search table");
+	const [table] = promptLookupContext.definitions;
+	const village = testUuid("opening-village");
+	const fields: SearchInputDef[] = [
+		{
+			uuid: village,
+			kind: "address",
+			type: "address",
+			name: "village",
+			label: "Village",
+			savedDefault: "Old address",
+		},
+		simpleSearchInputDef(
+			testUuid("opening-district"),
+			"district",
+			"District",
+			"select",
+			"district",
+			{
+				default: term(literal("south")),
+				options: {
+					kind: "query",
+					tableId: table.id,
+					rows: {
+						kind: "table-rows",
+						tableId: table.id,
+						where: [gt(count(term(input(village))), literal(0))],
+					},
+					rowLabel: term(tableColumn(table.id, table.columns[1].id)),
+					rowValue: term(tableColumn(table.id, table.columns[0].id)),
+				},
+			},
+		),
+		simpleSearchInputDef(
+			testUuid("opening-worker-name"),
+			"case_name",
+			"Name",
+			"text",
+			"case_name",
+		),
+	];
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: { ...caseListConfig([]), searchInputs: fields },
+			},
+		],
+	});
+	const session = previewSessionValues(
+		previewAsMe({ id: "worker", name: "Worker" }, doc),
+		webAppsDevice(),
+	);
+	const environment = {
+		doc,
+		moduleUuid: doc.moduleOrder[0],
+		lookup: previewLookupData({
+			projectRevision: "1",
+			definitions: [table],
+			rowsByTable: promptLookupRows,
+		}),
+	};
+	const opened = webSearchOpeningState(
+		fields,
+		openSearchRunState("people", fields, session, environment),
+	);
+	expect(opened.defaults.get("district")).toBe("south");
+	expect(opened.draft.has("village")).toBe(false);
+	const onChange = vi.fn();
+	render(
+		<SearchInputForm
+			searchInputs={fields}
+			caseType={undefined}
+			session={session}
+			environment={environment}
+			platformRules={WEB_APPS_RULES}
+			value={opened.draft}
+			openingAnswers={opened.defaults}
+			widgetAnswers={opened.widgetAnswers}
+			onChange={onChange}
+		/>,
+		{ wrapper: BuilderSessionProvider },
+	);
+	const district = screen.getByRole("combobox", { name: /District/ });
+	expect(district.textContent).toContain("South");
+	fireEvent.input(screen.getByRole("textbox", { name: /Name/ }), {
+		target: { value: "Maya" },
+	});
+	await waitFor(() =>
+		expect(onChange).toHaveBeenLastCalledWith(new Map([["case_name", "Maya"]])),
+	);
+	expect(district.textContent).toContain("Choose one");
+});
 
 it("keeps Name optional when the debounced Phone checkbox edits cancel out", async () => {
 	vi.useFakeTimers();
