@@ -6,6 +6,7 @@ import {
 	joinCaseTypes,
 	walkCaseTypeFlow,
 } from "./caseEffectLayout";
+import { generatedCaseIdConditions } from "./caseOperationDependencies";
 import { NUMERIC_DATA_TYPES } from "./casePropertyTypes";
 import { fixedChoiceText } from "./expression/choiceValue";
 import { visitAssignmentOutputs } from "./expression/typeChecker";
@@ -16,6 +17,7 @@ import {
 	fixedRetypeGuardType,
 	guardTypeExpressionOf,
 	operationGuardKinds,
+	orderedCaseOperations,
 	skippedRetypeGuardType,
 } from "./forms";
 import type { Uuid } from "./uuid";
@@ -101,20 +103,89 @@ export function caseOperationLinkTypes(
  * and group conditions of other changes to that same ID. */
 export function linkTypesDependOnLayout(
 	operations: readonly CaseOperation[],
-	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
 ): boolean {
-	return operations.some(
-		(op) =>
-			op.target?.kind === "op" &&
-			op.links?.length &&
-			!directTargetTypes?.has(op.uuid),
-	);
+	return operations.some((op) => op.target?.kind === "op" && op.links?.length);
+}
+
+/** The type at a link depends on which earlier changes have to run for
+ * the link to run. Follow each ID once per distinct set of prerequisites
+ * on its links. The first link's UUID identifies that set in the walk. */
+function linkedCaseTypes(
+	doc: PersistableDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+	moduleType: string | undefined,
+): ReadonlyMap<Uuid, CaseTypeFlow> {
+	const observed = new Map<Uuid, CaseTypeFlow>();
+	const layout = caseEffectLayout(doc, formUuid, operations, undefined, true);
+	if (!layout) return observed;
+	const own =
+		doc.forms[formUuid].type === "registration"
+			? operations.find((op) => op.action === "own")?.uuid
+			: undefined;
+	const conditions = operations.some(
+		(op) => op.condition && op.condition.kind !== "match-all",
+	)
+		? generatedCaseIdConditions(layout, own)
+		: undefined;
+	const consumers = new Map<Uuid, Map<string, Uuid>>();
+	const representative = new Map<Uuid, Uuid>();
+	for (const op of operations) {
+		if (op.target?.kind !== "op" || !op.links?.length) continue;
+		const target = op.target.opUuid;
+		const groups = consumers.get(target) ?? new Map<string, Uuid>();
+		const key = [...(conditions?.get(op.uuid) ?? [])].sort().join(",");
+		const first = groups.get(key) ?? op.uuid;
+		groups.set(key, first);
+		consumers.set(target, groups);
+		representative.set(op.uuid, first);
+	}
+	const start = (
+		flow: DirectCaseTypes,
+		id: Uuid,
+		types: ReadonlySet<string>,
+	) => {
+		for (const first of consumers.get(id)?.values() ?? [])
+			flow.set(first, types);
+	};
+	const flow: DirectCaseTypes = new Map();
+	if (own && moduleType !== undefined) start(flow, own, new Set([moduleType]));
+	walkCaseTypeFlow(layout, flow, (current, operation) => {
+		if (operation.action === "create" && consumers.has(operation.uuid)) {
+			const types = caseOperationLinkTypes(operation, operation.caseType);
+			start(current, operation.uuid, types);
+			observed.set(operation.uuid, types);
+			return;
+		}
+		if (operation.target?.kind !== "op") return;
+		const groups = consumers.get(operation.target.opUuid);
+		if (!groups) return;
+		const required = conditions?.get(operation.uuid);
+		for (const first of groups.values()) {
+			const before = current.get(first);
+			if (!before) continue;
+			const after = caseOperationLinkTypes(operation, before);
+			if (representative.get(operation.uuid) === first)
+				observed.set(
+					operation.uuid,
+					joinCaseTypes(observed.get(operation.uuid), after),
+				);
+			if (operation.condition?.kind === "match-none") continue;
+			// A conversion can be skipped if it depends on another create
+			// or condition the later link does not require.
+			const maySkip =
+				required &&
+				[...required].some((id) => !conditions?.get(first)?.has(id));
+			current.set(first, maySkip ? joinCaseTypes(before, after) : after);
+		}
+	});
+	return observed;
 }
 
 /** A later change can identify a new case by its create's UUID even when
  * the create or one of its guards can leave several types on that ID.
- * Track those IDs in submission order, including changes that assign a
- * type without writing a link. The reader's resolved targets take precedence. */
+ * The reader's physical inputs cover other targets, but a generated link
+ * can inherit conditions that narrow those inputs to its executing branch. */
 export function* caseOperationsWithLinkTypes(
 	doc: PersistableDoc,
 	formUuid: Uuid,
@@ -122,43 +193,10 @@ export function* caseOperationsWithLinkTypes(
 	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
 ) {
 	const form = doc.forms[formUuid];
-	const operations = form.caseOperations ?? [];
-	const observed = new Map<Uuid, CaseTypeFlow>();
-	if (linkTypesDependOnLayout(operations, directTargetTypes)) {
-		const layout = caseEffectLayout(doc, formUuid, operations, undefined, true);
-		// A registration's own ID is available from the opening of the form.
-		const flow: DirectCaseTypes = new Map();
-		if (form.type === "registration" && moduleType !== undefined) {
-			const own = operations.find((operation) => operation.action === "own");
-			if (own) flow.set(own.uuid, new Set([moduleType]));
-		}
-		if (layout)
-			walkCaseTypeFlow(layout, flow, (current, operation) => {
-				if (operation.action === "create") {
-					const types = caseOperationLinkTypes(operation, operation.caseType);
-					current.set(operation.uuid, types);
-					observed.set(operation.uuid, types);
-					return;
-				}
-				if (operation.target?.kind !== "op") return;
-				const target = operation.target.opUuid;
-				const before =
-					directTargetTypes?.get(operation.uuid) ?? current.get(target);
-				if (!before) return;
-				const after = caseOperationLinkTypes(operation, before);
-				observed.set(
-					operation.uuid,
-					joinCaseTypes(observed.get(operation.uuid), after),
-				);
-				if (operation.condition?.kind !== "match-none")
-					current.set(
-						target,
-						operation.condition && operation.condition.kind !== "match-all"
-							? joinCaseTypes(before, after)
-							: after,
-					);
-			});
-	}
+	const operations = orderedCaseOperations(form);
+	const observed = linkTypesDependOnLayout(operations)
+		? linkedCaseTypes(doc, formUuid, operations, moduleType)
+		: undefined;
 
 	for (const operation of operations) {
 		const declared =
@@ -166,7 +204,7 @@ export function* caseOperationsWithLinkTypes(
 		const initial = directTargetTypes?.get(operation.uuid) ?? declared;
 		if (initial === undefined) continue;
 		const types =
-			observed.get(operation.uuid) ??
+			observed?.get(operation.uuid) ??
 			caseOperationLinkTypes(operation, initial);
 		const creating =
 			operation.action === "create" ||
@@ -185,7 +223,8 @@ export function finalGuardLiteral(
 	if (fixed !== undefined) return fixed;
 	if (
 		operation.action === "update" &&
-		operation.placement?.kind === "save-to-case" &&
+		(operation.placement?.kind === "save-to-case" ||
+			(operation.placement === undefined && operation.target.kind === "op")) &&
 		operation.retype === undefined &&
 		operation.retypeExpression === undefined &&
 		operationGuardKinds(operation).length > 0 &&

@@ -33,6 +33,7 @@ import { applyMutations } from "@/lib/doc/mutations";
 import {
 	buildReferenceIndex,
 	declarersOf,
+	planReferenceIndexMaintenance,
 	referencingCarrierUuids,
 	referencingSlotsOf,
 } from "@/lib/doc/referenceIndex";
@@ -1195,6 +1196,111 @@ describe("declarations index", () => {
 });
 
 describe("incremental maintenance", () => {
+	it("checks a parent selection only when a new question can change how a case is carried", () => {
+		const doc = chosenCaseDoc();
+		const household = doc.caseTypes?.find((type) => type.name === "household");
+		if (!household) throw new Error("Expected a household case type.");
+		delete household.parent_type;
+		household.properties.push({ name: "region", label: proseText("Region") });
+		doc.modules[chosen.households].caseListConfig = resolveCaseListConfig({
+			columns: [
+				plainColumn(testUuid("village-region"), "region", "Region", {
+					via: [{ identifier: "parent" }],
+				}),
+			],
+			searchInputs: [],
+		});
+		const question = (id: string) => ({
+			kind: "text" as const,
+			id,
+			uuid: testUuid(id),
+			label: proseText(id),
+		});
+		// During a form diff the operations and after-submit link arrive
+		// before the question supplying the new member's name.
+		const name = question("member_name");
+		const note = uuidByFieldId(doc, "village_note");
+		for (const [form, caseType, targetType, identifier, answer] of [
+			[chosen.villageForm, "household", "village", "home", note],
+			[chosen.householdForm, "member", "household", "parent", name.uuid],
+		] as const)
+			doc.forms[form].caseOperations?.push({
+				uuid: testUuid(`new-${caseType}`),
+				id: `new_${caseType}`,
+				action: "create",
+				caseType,
+				target: { kind: "new" },
+				name: term(formField(answer)),
+				links: [
+					{
+						identifier,
+						targetType,
+						target: { kind: "session" },
+						relationship: "child",
+					},
+				],
+			});
+		doc.forms[chosen.householdForm].formLinks = [
+			{
+				uuid: testUuid("open-member"),
+				target: {
+					type: "form",
+					moduleUuid: chosen.members,
+					formUuid: chosen.memberForm,
+				},
+			},
+		];
+		doc.refIndex = buildReferenceIndex(doc);
+		const readsHousehold = (current: BlueprintDoc) =>
+			referencingCarrierUuids(
+				current,
+				casePropertyTargetKey("household", "region"),
+			).includes(chosen.households);
+		const add = (current: BlueprintDoc, field: ReturnType<typeof question>) =>
+			produce(current, (draft) => {
+				applyMutations(draft, [
+					{ kind: "addField", parentUuid: chosen.householdForm, field },
+				]);
+			});
+		// The advanced selection follows home. Supplying the missing answer
+		// makes a basic subcase possible, so parent now reaches the village.
+		expect(readsHousehold(doc)).toBe(true);
+		const basic = add(doc, name);
+		expect(readsHousehold(basic)).toBe(false);
+		expect(basic.refIndex).toEqual(buildReferenceIndex(basic));
+		const advanced = add(basic, question("subcase_0"));
+		expect(readsHousehold(advanced)).toBe(true);
+		expect(advanced.refIndex).toEqual(buildReferenceIndex(advanced));
+
+		// A new question can itself supply a relation without changing a
+		// case position or requiring either parent menu's layout.
+		const hint = {
+			...question("region_note"),
+			relevant: eq(
+				prop(
+					"household",
+					"region",
+					ancestorPath({
+						identifier: "parent",
+						throughCaseType: "village",
+					}),
+				),
+				literal("east"),
+			),
+		};
+		const plan = planReferenceIndexMaintenance(advanced, {
+			kind: "addField",
+			parentUuid: chosen.householdForm,
+			field: hint,
+		});
+		expect([...(plan.previousRelationEvidence?.keys() ?? [])]).toEqual([
+			hint.uuid,
+		]);
+		const withHint = add(advanced, hint);
+		expect(readsHousehold(withHint)).toBe(false);
+		expect(withHint.refIndex).toEqual(buildReferenceIndex(withHint));
+	});
+
 	it("rebinds another menu's column when a group can skip changing a new case's type", () => {
 		const form = testUuid("household-visit");
 		const members = testUuid("all-members");
@@ -1344,6 +1450,47 @@ describe("incremental maintenance", () => {
 		]);
 		expect(owners(restored)).toEqual(["household"]);
 		expect(restored.refIndex).toEqual(buildReferenceIndex(restored));
+
+		// The last question puts data-only changes behind the questions
+		// again. The link now follows the group despite its screen position.
+		const question = (id: string) => ({
+			kind: "text" as const,
+			id,
+			uuid: testUuid(id),
+			label: proseText(id),
+		});
+		const reordered = apply(doc, [
+			{ kind: "moveField", uuid: link.uuid, toParentUuid: form, after: answer },
+			{
+				kind: "addField",
+				parentUuid: form,
+				field: { ...question("away"), submissionPlacement: { parent: group } },
+			},
+			{ kind: "addField", parentUuid: form, field: question("local") },
+		]);
+		expect(owners(reordered)).toEqual(["clinic", "household"]);
+		expect(reordered.refIndex).toEqual(buildReferenceIndex(reordered));
+
+		// Removing the question the create stood before moves that block to
+		// the next surviving sibling only after the last mutation has run.
+		const anchor = question("anchor");
+		const held = produce(conditional, (draft) => {
+			draft.fields[anchor.uuid] = anchor;
+			draft.fieldParent[anchor.uuid] = form;
+			draft.fieldOrder[form].splice(1, 0, anchor.uuid);
+			draft.forms[form].caseChangeGroups = [
+				{
+					group: "nova_operations",
+					defaultPosition: "first",
+					beforeDataField: anchor.uuid,
+					beforeControlField: anchor.uuid,
+				},
+			];
+			draft.refIndex = buildReferenceIndex(draft);
+		});
+		const rebased = apply(held, [{ kind: "removeField", uuid: anchor.uuid }]);
+		expect(owners(rebased)).toEqual(["household"]);
+		expect(rebased.refIndex).toEqual(buildReferenceIndex(rebased));
 	});
 
 	it("rebuilds an ordinary-object cache before queries and incremental edits", () => {

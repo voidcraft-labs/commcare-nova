@@ -74,6 +74,7 @@ import {
 	type FormLinkTarget,
 	fieldReferenceSlotsFor,
 	formLinkEntries,
+	isContainer,
 	isOwnRecord,
 	type LocationProperty,
 	locationPropertiesOf,
@@ -101,6 +102,7 @@ import {
 	carrierCaseRelations,
 	caseTypesWithRelations,
 } from "@/lib/domain/appCaseRelations";
+import { subcaseBlockName } from "@/lib/domain/basicCaseSlots";
 import { linkTypesDependOnLayout } from "@/lib/domain/caseTypeFormula";
 import {
 	followsRestoredWritePath,
@@ -124,6 +126,7 @@ import {
 	expressionSlotValues,
 	translatedFieldProse,
 } from "@/lib/domain/referenceSlots";
+import { submitsWithoutQuestion } from "@/lib/domain/submissionLayout";
 import { translationUnitsById } from "@/lib/domain/translationUnits";
 import { findContainingForm, walkFormFieldUuids } from "./mutations/helpers";
 
@@ -1667,11 +1670,9 @@ function relationEvidence(
 	return JSON.stringify(carrierCaseRelations(doc, uuid.data, origin));
 }
 
-/** The menus that select their case under a parent menu's. The index such a
- *  menu's edge names derives from the whole app (an advanced menu's from the
- *  links the app's forms write, `appCaseRelations.ts::parentSelectionIndex`),
- *  so any mutation can change it. */
-function parentSelectingMenus(doc: BlueprintDoc): string[] {
+/** A parent selection can follow a link written anywhere in the app
+ * (`appCaseRelations.ts::parentSelectionIndex`). */
+function parentSelectingMenus(doc: BlueprintDoc): Uuid[] {
 	return doc.moduleOrder.filter(
 		(uuid) => ownRecordValue(doc.modules, uuid)?.parentCaseModuleUuid,
 	);
@@ -1681,12 +1682,72 @@ function previousRelations(
 	doc: BlueprintDoc,
 	batch: ReferenceIndexBatch,
 	carriers: Iterable<string> = [],
+	menus: readonly Uuid[] = parentSelectingMenus(doc),
 ): Map<string, string> {
 	return new Map(
-		[...carriers, ...parentSelectingMenus(doc)].map((uuid) => [
+		[...carriers, ...menus].map((uuid) => [
 			uuid,
 			relationEvidence(doc, uuid, batch),
 		]),
+	);
+}
+
+/** With case order unchanged the written links cannot change. Only the
+ * form's own menu might switch to or from an advanced parent selection:
+ * an after-submit link can carry a new case whose basic slot depends on
+ * a question the form names or a free subcase block name
+ * (`advancedEntryDatums.ts::givesBasicDatum`). */
+function menusAffectedByNewQuestion(
+	doc: BlueprintDoc,
+	index: ReferenceIndex,
+	batch: ReferenceIndexBatch,
+	formUuid: Uuid,
+	field: Field,
+): Uuid[] {
+	const form = doc.forms[formUuid];
+	if (!form || form.shadowOf || !formLinkEntries(form).length) return [];
+	const menuUuid = batch.moduleOf(doc, formUuid);
+	if (menuUuid === undefined) return [];
+	const menu = doc.modules[menuUuid];
+	if (!menu?.parentCaseModuleUuid || menu.heldKind === "advanced") return [];
+	const readers = ownRecordValue(index.in, entityTargetKey(field.uuid));
+	if (
+		(readers && ownRecordValue(readers, formUuid)) ||
+		form.caseOperations?.some((_, i) => field.id === subcaseBlockName(i))
+	)
+		return [menuUuid];
+	return [];
+}
+
+/** A form arrives before its fields. A case change positions an operation,
+ * a container can restore a missing placement parent or repeat, and even
+ * an ordinary question can be a saved group's anchor. For other questions
+ * avoid walking the growing form once for every field added. */
+function additionCanChangeCaseOrder(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	{ field, parentUuid, after }: Extract<Mutation, { kind: "addField" }>,
+): boolean {
+	if (
+		field.kind === "case_change" ||
+		isContainer(field) ||
+		field.submissionPlacement ||
+		ownRecordValue(doc.fields, field.uuid) ||
+		doc.forms[formUuid]?.caseChangeGroups?.some(
+			(group) => group.beforeDataField === field.uuid,
+		)
+	)
+		return true;
+	if (after === null || submitsWithoutQuestion(field.kind)) return false;
+	// submissionLayout moves data-only items behind the questions when an
+	// answer placed elsewhere precedes one that stays. If the last question
+	// already stays, adding another cannot turn that rule on or off.
+	const last = doc.fieldOrder[parentUuid]?.findLast((uuid) => {
+		const sibling = doc.fields[uuid];
+		return sibling && !submitsWithoutQuestion(sibling.kind);
+	});
+	return (
+		last !== undefined && doc.fields[last].submissionPlacement !== undefined
 	);
 }
 
@@ -2090,6 +2151,32 @@ export function planReferenceIndexMaintenance(
 			for (const uuid of Object.keys(dependents)) carriers.add(uuid);
 			return { carriers };
 	}
+	let addedTo: Uuid | undefined;
+	if (mut.kind === "addField") {
+		addedTo = ownRecordValue(doc.forms, mut.parentUuid)
+			? mut.parentUuid
+			: findContainingForm(doc, mut.parentUuid);
+		if (addedTo && !additionCanChangeCaseOrder(doc, addedTo, mut)) {
+			// Keep the new question's own relation hints without walking
+			// every form through each parent selection for each addition.
+			const menus = menusAffectedByNewQuestion(
+				doc,
+				index,
+				batch,
+				addedTo,
+				mut.field,
+			);
+			return {
+				carriers,
+				previousRelationEvidence: previousRelations(
+					doc,
+					batch,
+					carriers,
+					menus,
+				),
+			};
+		}
+	}
 	const before = previousRelations(doc, batch, carriers);
 	// A group can hide an intervening type change, or submitted order can
 	// move it past a link to the new case. The form supplies that evidence
@@ -2102,11 +2189,7 @@ export function planReferenceIndexMaintenance(
 	};
 	switch (mut.kind) {
 		case "addField":
-			watchLayout(
-				ownRecordValue(doc.forms, mut.parentUuid)
-					? mut.parentUuid
-					: findContainingForm(doc, mut.parentUuid),
-			);
+			watchLayout(addedTo);
 			break;
 		case "updateField":
 			if (

@@ -37,12 +37,13 @@ import {
 	joinCaseTypes,
 	walkCaseTypeFlow,
 } from "@/lib/domain/caseEffectLayout";
+import { caseOperationDependencyUuids } from "@/lib/domain/caseOperationDependencies";
 import {
 	finalGuardLiteral,
 	possibleCaseOperationResultTypes,
 	possibleCaseTypeFormulaOutputs,
 } from "@/lib/domain/caseTypeFormula";
-import { type Expression, walkExpressionNodes } from "@/lib/domain/expression";
+import type { Expression } from "@/lib/domain/expression";
 import { fixedChoiceText } from "@/lib/domain/expression/choiceValue";
 import { isConditionArm } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
@@ -141,67 +142,7 @@ export interface CaseOperationExpressionSnapshotTypes {
 	readonly links: ReadonlyMap<number, string>;
 }
 
-/** Every earlier-create identity one operation consumes, whether through a
- * target/link or an `id-of` nested anywhere in its expressions/conditions. */
-export function caseOperationDependencyUuids(
-	operation: CaseOperation,
-): ReadonlySet<Uuid> {
-	const refs = new Set<Uuid>();
-	if (operation.target?.kind === "op") refs.add(operation.target.opUuid);
-	for (const link of operation.links ?? []) {
-		if (link.target?.kind === "op") refs.add(link.target.opUuid);
-		if (link.target?.kind === "expression") {
-			collectExpressionDependencies(link.target.expr, refs);
-		}
-	}
-	const target = operation.target;
-	if (
-		(target?.kind === "expression" || target?.kind === "new") &&
-		target.expr !== undefined
-	)
-		collectExpressionDependencies(target.expr, refs);
-	for (const expression of [
-		operation.action === "create" ? operation.typeChoice?.condition : undefined,
-		operation.action === "create" ? operation.typeExpression : undefined,
-		operation.retypeExpression,
-		...(operation.guardTypeExpressions ?? []).map(({ value }) => value),
-		operation.retypeCondition,
-		operation.name,
-		operation.owner,
-		operation.rename,
-		operation.renameCondition,
-		operation.closeCondition,
-		operation.ownerCondition,
-		operation.modifiedAt,
-		operation.modifiedBy,
-		operation.ownerAfterCreate?.value,
-		operation.ownerAfterCreate?.condition,
-	]) {
-		if (expression !== undefined)
-			collectExpressionDependencies(expression, refs);
-	}
-	for (const write of operation.writes ?? []) {
-		collectExpressionDependencies(write.value, refs);
-		if (write.condition !== undefined) {
-			collectExpressionDependencies(write.condition, refs);
-		}
-	}
-	if (operation.condition !== undefined) {
-		collectExpressionDependencies(operation.condition, refs);
-	}
-	return refs;
-}
-
-function collectExpressionDependencies(
-	expression: Expression,
-	refs: Set<Uuid>,
-): void {
-	walkExpressionNodes(expression, (node) => {
-		if (node.kind === "id-of") refs.add(node.opUuid);
-	});
-}
-
-export { caseEffectLayout };
+export { caseEffectLayout, caseOperationDependencyUuids };
 
 /** Whether the form itself holds where its case blocks stand: a Case change
  *  field or a kept group position (`Form.caseChangeGroups`). A layout

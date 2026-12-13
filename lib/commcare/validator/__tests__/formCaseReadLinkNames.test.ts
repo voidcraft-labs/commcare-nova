@@ -39,7 +39,10 @@ import {
 } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import { ancestorWalk } from "@/lib/domain/advancedModule";
-import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
+import {
+	appCaseRelationCatalog,
+	carrierCaseRelations,
+} from "@/lib/domain/appCaseRelations";
 import { possibleCaseOperationResultTypes } from "@/lib/domain/caseTypeFormula";
 import {
 	coalesce,
@@ -954,9 +957,77 @@ describe("a read no one name walks for every member", () => {
 		},
 	);
 
-	it.each([true, false])(
-		"checks a later link change to the registration's own ID (conditional conversion %s)",
-		(conditional) => {
+	it("checks a later link change when only the conversion needs another conditional create", () => {
+		const changed = members(
+			[[{ identifier: "home" }], [], [{ identifier: "guardian" }]],
+			{ update: 2 },
+		);
+		const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+		const [, , create, update] = operations;
+		if (create?.action !== "create" || update?.action !== "update")
+			throw new Error("Missing the new case and its later update.");
+		create.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", create.id],
+		};
+		const answer = formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]);
+		const target = { kind: "op", opUuid: create.uuid } as const;
+		operations.splice(
+			3,
+			0,
+			{
+				uuid: OP("pet"),
+				id: "pet",
+				action: "create",
+				caseType: "pet",
+				target: { kind: "new" },
+				name: term(answer),
+				condition: neq(answer, literal("join")),
+				placement: { kind: "save-to-case", path: ["nova_operations", "pet"] },
+			},
+			{
+				uuid: OP("convert"),
+				id: "convert",
+				action: "update",
+				caseType: "member",
+				target,
+				retype: "visit",
+				links: [
+					{
+						identifier: "patient",
+						relationship: "child",
+						targetType: "pet",
+						target: { kind: "op", opUuid: OP("pet") },
+					},
+				],
+			},
+		);
+		update.target = target;
+		update.caseType = "visit";
+		update.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", update.id],
+			noImplicitUpdate: true,
+		};
+
+		// Without a pet the conversion is skipped. The later index-only
+		// change still uses the member's ID and does not assign a type.
+		const order = analyzeCaseOperationTargetOrder(
+			changed,
+			HOUSEHOLD_VISIT,
+			operations,
+		);
+		expect(order.guards.get(OP("convert"))).toEqual(new Set([OP("pet")]));
+		expect(order.guards.get(update.uuid)).toEqual(new Set());
+		expect(codes(changed)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+		const catalog = appCaseRelationCatalog(changed);
+		expect(catalog.edges("member", "guardian")).toHaveLength(1);
+		expect(catalog.edges("visit", "guardian")).toHaveLength(1);
+	});
+
+	it.each(["type", "whole change", "none"] as const)(
+		"checks a later link change to the registration's own ID (condition on %s)",
+		(condition) => {
 			const changed = members([[{ identifier: "home" }]]);
 			const registration = U("register");
 			const target = { kind: "op", opUuid: OP("register") } as const;
@@ -984,12 +1055,18 @@ describe("a read no one name walks for every member", () => {
 						caseType: "member",
 						target,
 						retype: "visit",
-						...(conditional && {
+						...(condition === "type" && {
 							retypeCondition: neq(answer, literal("join")),
+						}),
+						...(condition === "whole change" && {
+							condition: neq(answer, literal("join")),
 						}),
 						placement: {
 							kind: "save-to-case",
-							path: ["nova_operations", "convert"],
+							path:
+								condition === "whole change"
+									? ["nova_operations", "if_visit", "convert"]
+									: ["nova_operations", "convert"],
 						},
 					},
 					{
@@ -1012,7 +1089,10 @@ describe("a read no one name walks for every member", () => {
 						],
 						placement: {
 							kind: "save-to-case",
-							path: ["nova_operations", "connect"],
+							path:
+								condition === "whole change"
+									? ["nova_operations", "if_linked", "connect"]
+									: ["nova_operations", "connect"],
 						},
 					},
 				],
@@ -1025,24 +1105,37 @@ describe("a read no one name walks for every member", () => {
 				label: proseText("Name"),
 			});
 
-			// The condition applies only to the type change. The later block
-			// uses the created ID whether the new case is a member or a visit.
+			// The follow-on block inherits the condition on the whole change.
+			// A condition on the type alone leaves the later block unguarded.
 			const order = analyzeCaseOperationTargetOrder(
 				changed,
 				registration,
 				changed.forms[registration].caseOperations ?? [],
 			);
-			expect(order.guards.get(OP("connect"))).toEqual(new Set());
+			expect(order.guards.get(OP("connect"))).toEqual(
+				new Set(condition === "whole change" ? [OP("convert")] : []),
+			);
 			const catalog = appCaseRelationCatalog(changed);
-			if (conditional) {
+			const readBack = carrierCaseRelations(
+				changed,
+				registration,
+				"member",
+				order.directTargetTypes,
+			).filter(
+				({ origin, edge }) =>
+					origin === "member" && edge.identifier === "guardian",
+			);
+			if (condition === "type") {
 				expect(order.directTargetTypes.get(OP("connect"))).toEqual(
 					new Set(["member", "visit"]),
 				);
 				expect(codes(changed)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
 				expect(catalog.edges("member", "guardian")).toHaveLength(1);
+				expect(readBack).toHaveLength(1);
 			} else {
 				expect(codes(changed)).toEqual([]);
 				expect(catalog.edges("member", "guardian")).toEqual([]);
+				expect(readBack).toEqual([]);
 			}
 			expect(catalog.edges("visit", "guardian")).toHaveLength(1);
 		},

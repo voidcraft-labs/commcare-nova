@@ -25,7 +25,17 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Compare unplaced and held changes through the case catalog
-        run: npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/caseReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/operationReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts lib/commcare/reader/__tests__/assemble.test.ts
+      - name: Check the final case type on a saved link
+        run: npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/ lib/commcare/validator/__tests__/ lib/doc/__tests__/caseOperation lib/doc/__tests__/referenceIndex.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.priorGuardLinks.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/domain/__tests__/caseRelationCatalog.test.ts lib/doc/__tests__/caseRelationEdit.test.ts lib/doc/__tests__/diffDocsToMutations.caseRelations.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/doc/__tests__/incrementalValidationScope.test.ts lib/domain/__tests__/advancedModule.test.ts lib/doc/__tests__/caseChangeFacts.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
+      - name: Compare direct links across Save to Case checks and conditional groups
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=dddeca5d --worktree -- lib/doc/referenceIndex.ts lib/commcare/reader/caseManagement/saveToCase.ts lib/doc/caseOperationOrder.ts lib/domain/caseTypeFormula.ts lib/domain/caseEffectLayout.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts lib/doc/__tests__/referenceIndex.test.ts -t 'checks a later link change|checks a parent selection only when' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |expected|actual' "$RUNNER_TEMP/old"|cut -c1-300|head -24
+          grep -Eq ' FAIL .*checks a later link change' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*conversion needs another conditional create' "$RUNNER_TEMP/old"

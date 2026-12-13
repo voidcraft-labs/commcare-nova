@@ -252,7 +252,11 @@ export function joinCaseTypes(
 export function walkCaseTypeFlow(
 	layout: readonly CaseEffectLayoutNode[],
 	flow: DirectCaseTypes,
-	apply: (current: DirectCaseTypes, operation: CaseOperation) => void,
+	apply: (
+		current: DirectCaseTypes,
+		operation: CaseOperation,
+		position: "positioned" | "generated",
+	) => void,
 ): void {
 	const equal = (left: CaseTypeFlow | undefined, right: CaseTypeFlow) =>
 		left === right ||
@@ -266,9 +270,10 @@ export function walkCaseTypeFlow(
 	) => {
 		for (const node of nodes) {
 			if (node.kind === "positioned") {
-				apply(current, node.operation);
+				apply(current, node.operation, node.kind);
 			} else if (node.kind === "generated") {
-				for (const operation of node.operations) apply(current, operation);
+				for (const operation of node.operations)
+					apply(current, operation, node.kind);
 			} else if (node.kind === "relevant-group") {
 				if (node.condition.kind === "match-none") continue;
 				const entered = new Map(current);
