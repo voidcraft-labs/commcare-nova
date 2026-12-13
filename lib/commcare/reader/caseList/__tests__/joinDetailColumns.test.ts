@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { columnSort, plainColumn, tileCell } from "@/lib/domain/modules";
+import { underMeter, WorkLimitReached, WorkMeter } from "../../../workMeter";
 import type { ColumnProposal } from "../columns";
 import { joinDetailColumns } from "../details";
 import { patients, uuid } from "./fixtures";
@@ -27,6 +28,16 @@ function proposal(
 }
 
 describe("joinDetailColumns", () => {
+	it("honors the work limit even when every candidate has a different heading", () => {
+		const fields = ["name", "age", "address"];
+		const short = fields.map((field) => proposal(field, `Result ${field}`));
+		const long = fields.map((field) => proposal(field, `Detail ${field}`));
+		const meter = new WorkMeter({ limit: 8 });
+		expect(() =>
+			underMeter(meter, () => joinDetailColumns(short, long)),
+		).toThrow(WorkLimitReached);
+	});
+
 	it("joins equal columns, hides a list-only one from the detail and keeps a detail-only one off the list", () => {
 		const joined = joinDetailColumns(
 			[proposal("case_name", "Name"), proposal("notes", "Notes")],

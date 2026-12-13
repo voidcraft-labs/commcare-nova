@@ -25,7 +25,17 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Read the ordinary and Search forms of calculated columns
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__/order.searchAnswers.test.ts
+      - name: Compare Search formula joins and sorting behavior
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__/order.searchAnswers.test.ts lib/commcare/reader/caseList/__tests__/joinDetailColumns.test.ts lib/commcare/reader/__tests__/readWorkMeter.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
+      - name: Verify the controls on the previous join and order plan
+        if: ${{ !cancelled() }}
+        run: |
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          git restore --source=d7e780f2 --worktree -- lib/commcare/reader/caseList/{details,order}.ts
+          if npm test -- --maxWorkers=1 lib/commcare/reader/caseList/__tests__/order.searchAnswers.test.ts lib/commcare/reader/caseList/__tests__/joinDetailColumns.test.ts -t 'default sort on an invisible|honors the work limit' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:' "$RUNNER_TEMP/controls" | cut -c1-270 |head -26
+          grep -Eq ' FAIL .*honors the work limit' "$RUNNER_TEMP/controls"
+          grep -Eq ' FAIL .*default sort on an invisible' "$RUNNER_TEMP/controls"

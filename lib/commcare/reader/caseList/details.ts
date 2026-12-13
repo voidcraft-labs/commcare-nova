@@ -81,6 +81,7 @@ import {
 	lookupEvaluateExtrasControl,
 } from "../../suite/case-list/deviceLookup";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
+import { chargeWork } from "../../workMeter";
 import { type FormSyntax, visitSyntax } from "../../xpath/formSyntax";
 import { scannedInstances } from "../../xpath/instanceSources";
 import { w } from "../../xpath/wire/builders";
@@ -1231,6 +1232,9 @@ function sameHeader(a: ColumnProposal, b: ColumnProposal): boolean {
 		...Object.keys(a.header),
 		...Object.keys(b.header),
 	]);
+	// The join can try every free Details column, even when every
+	// comparison ends here before we reach the column's other slots.
+	chargeWork("compare", 1 + languages.size);
 	for (const language of languages)
 		if ((a.header[language] ?? "") !== (b.header[language] ?? "")) return false;
 	return true;

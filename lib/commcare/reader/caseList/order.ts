@@ -1108,7 +1108,14 @@ export function refuseMovedAnswerSorts(
 	inputs: ReadProjectionInputs,
 ): void {
 	const mod = doc.modules[reading.module.uuid];
-	if (!mod || stored.length < 2 || !moduleFormsReadSearch(mod)) return;
+	// HQ's default is the first field. No earlier column can take it.
+	if (
+		!mod ||
+		reading.sort.defaulted ||
+		stored.length < 2 ||
+		!moduleFormsReadSearch(mod)
+	)
+		return;
 	const answers = new Set(
 		mod.caseListConfig?.columns.flatMap((column) =>
 			column.sort &&
