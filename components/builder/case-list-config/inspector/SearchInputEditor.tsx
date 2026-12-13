@@ -169,7 +169,6 @@ import {
 	type Uuid,
 	type VisibleSearchInputDef,
 } from "@/lib/domain";
-import { hasAuthoredCasePropertyName } from "@/lib/domain/casePropertyName";
 import {
 	ancestorPath,
 	type Expression,
@@ -203,7 +202,6 @@ import {
 	propertyFallbackDisplayLabel,
 	propertyTypeLabel,
 } from "@/lib/domain/propertyDisplay";
-import { isDeviceOnlyCaseProperty } from "@/lib/domain/standardCaseProperties";
 import { useCanEdit } from "@/lib/session/hooks";
 import { DISCLOSURE_ROW_CLS } from "@/lib/styles";
 import { PlatformNoteRow } from "../../shared/PlatformNoteRow";
@@ -239,6 +237,7 @@ import {
 	withAddressReceiver,
 	withSearchForBlankItCanCarry,
 } from "../searchInputResolution";
+import { isSearchableCaseProperty } from "../searchRequestProperties";
 import {
 	labelFromProperty,
 	pickSeedProperty,
@@ -2544,21 +2543,11 @@ function BindingPicker({
 	// A case's location is no property HQ's case search holds, so a search
 	// field can't offer it (`CASE_LIST_SEARCH_INPUT_DEVICE_ONLY_PROPERTY`).
 	const thisCaseProperties = useMemo(
-		() =>
-			(ct?.properties ?? []).filter(
-				(property) =>
-					hasAuthoredCasePropertyName(property) &&
-					!isDeviceOnlyCaseProperty(property.name),
-			),
+		() => (ct?.properties ?? []).filter(isSearchableCaseProperty),
 		[ct],
 	);
 	const parentCaseProperties = useMemo(
-		() =>
-			(parentCt?.properties ?? []).filter(
-				(property) =>
-					hasAuthoredCasePropertyName(property) &&
-					!isDeviceOnlyCaseProperty(property.name),
-			),
+		() => (parentCt?.properties ?? []).filter(isSearchableCaseProperty),
 		[parentCt],
 	);
 	const hasAnyProperties =

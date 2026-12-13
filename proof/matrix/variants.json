@@ -24704,7 +24704,7 @@
 		"id": "hq-case-management/web-apps-case-preload",
 		"base": "hq-case-management",
 		"entry": "forms-and-case-writes/web-apps-case-preload",
-		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": false },
+		"declaration": { "runsOnlyOn": "web-apps", "splitDatetime": true },
 		"change": {
 			"op": "set-json",
 			"pointer": "/modules/0/forms/1/actions/case_preload/preload/~1data~1village_seen",

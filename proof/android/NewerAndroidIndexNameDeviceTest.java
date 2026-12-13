@@ -22,6 +22,7 @@ public class NewerAndroidIndexNameDeviceTest {
         check(sdk, "აprobe", true);
         check(sdk, "AⅣprobe", false);
         check(sdk, "中probe", false);
+        CasePropertyNameDeviceTest.checkCasePropertyPaths(sdk);
     }
 
     private static void check(int sdk, String label, boolean expected) throws Exception {

@@ -61,6 +61,7 @@ import {
 
 export { formLogicFinding } from "@/lib/commcare/validator/formLogicFindings";
 export { lookupTypeIndex } from "@/lib/commcare/validator/lookupTypeContext";
+export { searchFilterKeepsTarget } from "@/lib/commcare/validator/rules/case-list/nativeSearchFilters";
 
 import { hqOfferedChildCaseTypes } from "@/lib/commcare/hqOfferedChildTypes";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";

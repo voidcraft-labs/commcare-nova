@@ -45,7 +45,6 @@ import {
 	type CaseProperty,
 	type CaseSearchConfig,
 	type CaseType,
-	hasAuthoredCasePropertyName,
 	isStandardCaseListProperty,
 	type SearchInputDef,
 	type SearchInputGroup,
@@ -75,6 +74,7 @@ import {
 	rowHasStructuralError,
 	searchInputIcon,
 } from "../searchInputResolution";
+import { isSearchableCaseProperty } from "../searchRequestProperties";
 import type { WorkspaceSelection } from "../workspaceSelection";
 import { CaseListRegistrationSetting } from "./CaseListRegistrationSetting";
 import { AddGhostButton, AuthoredDragPreviewLabel } from "./canvasChrome";
@@ -169,7 +169,7 @@ export function SearchCanvas({
 		() =>
 			caseTypes
 				.find((caseType) => caseType.name === currentCaseType)
-				?.properties.filter(hasAuthoredCasePropertyName) ?? [],
+				?.properties.filter(isSearchableCaseProperty) ?? [],
 		[caseTypes, currentCaseType],
 	);
 

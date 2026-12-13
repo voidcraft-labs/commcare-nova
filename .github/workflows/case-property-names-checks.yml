@@ -5,11 +5,13 @@ on:
 permissions:
   contents: read
 jobs:
-  focused:
+  targeted:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -23,19 +25,17 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
-      - name: Focused checks
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/expressions/__tests__/propertyNameReads.test.ts lib/commcare/reader/caseManagement/__tests__/preloads.test.ts lib/commcare/reader/expressions/__tests__/findings.test.ts components/builder/case-operations/__tests__/seeds.test.ts lib/agent/authoring/__tests__/queryExpressions.test.ts lib/agent/tools/__tests__/renameCaseProperties.test.ts lib/commcare/validator/rules/__tests__/platforms.test.ts lib/doc/__tests__/casePropertyRename lib/domain/__tests__/casePropertyName.test.ts lib/domain/__tests__/hashtagSegments.test.ts lib/domain/__tests__/platform lib/domain/expression/__tests__/jsonSchema.test.ts lib/domain/expression/__tests__/types.test.ts lib/agent/tools/__tests__/caseProperties.test.ts lib/domain/expression/vocabulary/__tests__/registrySnapshot.test.ts lib/preview/engine/__tests__/caseDataBindingClient.test.ts lib/mcp/__tests__/servedSchemas.test.ts lib/case-store/postgres/__tests__/casePropertyRename lib/case-store/postgres/__tests__/store.postgres.test.ts lib/db/__tests__/casePropertyRenameCommit.postgres.test.ts lib/commcare/surface/__tests__ lib/commcare/reader/__tests__/claimsBindManifest.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/reader/caseManagement/__tests__/advancedActions.hqShapes.test.ts lib/commcare/reader/expressions/__tests__/csqlRead.test.ts lib/commcare/reader/search/__tests__/rows.test.ts columns.hqFormats.test.ts
+      - name: Exercise worker property names, physical ordering and Search
+        run: |
+          npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__/{columnPropertyNames,columnEditorSchemas,seeds,sortPriority,searchOrderKey}.test.ts components/builder/editor/fields/__tests__/optionsSourceModel.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts lib/commcare/validator/rules/__tests__/platforms.test.ts lib/domain/__tests__/{platforms,platformUses}.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/validator/rules/case-list/__tests__/sortComparison.test.ts lib/commcare/reader/{caseList/__tests__/columns.hqFormats,expressions/__tests__/propertyNameReads}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Compare new reader regressions with the previous implementation
+      - name: Inspect the prior behavior
+        if: ${{ !cancelled() }}
         run: |
-          base=3144606fa5762a5f672b111e601c9c57dd66aebd
-          git fetch --no-tags --depth=1 origin "$base"
-          git restore -s "$base" -- lib components ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/expressions/__tests__/propertyNameReads.test.ts lib/commcare/reader/caseManagement/__tests__/preloads.test.ts lib/doc/__tests__/casePropertyRenames.test.ts lib/agent/authoring/__tests__/queryExpressions.test.ts lib/preview/engine/__tests__/caseDataBindingClient.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
-          grep -Eq " FAIL .*propertyNameReads.test.ts" "$RUNNER_TEMP/controls"
-
+          git restore --source=3b1166c8 --worktree -- lib/domain/{modules,platformUses,platforms}.ts lib/doc/commitVerdicts.ts lib/commcare/validator/rules/{platforms,case-list/nativeSearchFilters}.ts components/builder/case-list-config/{seeds,sortPriority,columnEditorSchemas}.ts components/builder/editor/fields/optionsSourceModel.ts
+          if npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__/{columnPropertyNames,columnEditorSchemas,seeds,searchOrderKey}.test.ts components/builder/editor/fields/__tests__/optionsSourceModel.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-360 |head -70
+          grep -q 'failed' "$RUNNER_TEMP/controls"

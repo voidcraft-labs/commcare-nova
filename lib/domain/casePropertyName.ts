@@ -102,12 +102,24 @@ export const formCasePropertyNameSchema = readCasePropertyNameSchema.refine(
 	{ error: AUTHORED_NAME_PROPERTY_REFUSAL },
 );
 
-/** The pickers for writes, native columns, choices and simple Search
- * targets share the authored name schema. Formula pickers see every read. */
+/** The pickers for writes, choices and simple Search targets share the
+ * authored name schema. Formula pickers see every read. */
 export function hasAuthoredCasePropertyName(property: {
 	readonly name: string;
 }): boolean {
 	return authoredCasePropertyNameSchema.safeParse(property.name).success;
+}
+
+/** HQ's Case List editor requires an ASCII word for a property field or
+ * sort key (details/utils.js::isValidPropertyName). Keep Nova's canonical
+ * names for the standard properties here too. */
+export function hasColumnPropertyName(property: {
+	readonly name: string;
+}): boolean {
+	return (
+		BASIC_CASE_PROPERTY_NAME_PATTERN.test(property.name) &&
+		hasAuthoredCasePropertyName(property)
+	);
 }
 
 export type AuthoredCasePropertyName = z.infer<

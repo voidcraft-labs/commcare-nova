@@ -993,6 +993,10 @@ A change that holds one removes its line.
   worker path step, including `Ωprobe`, `_x` and `first.name` in a calculation.
   A link, interval or choice-label formula stays calculated if its property
   falls outside the native column's property names.
+  Test the property and each connection before projecting a calculation
+  into a distance sort. A leading user connection would select a worker.
+  A question that offers cases as choices also reads its label, sort and
+  property-match names on the device, even without a written formula.
   In a Search row HQ reads the server query's property names. Only the
   paths the device evaluates before the search can require Web Apps. The
   declaration planner and the reader use the same walk for these paths.

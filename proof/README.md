@@ -7317,6 +7317,15 @@ lexer once per run, records every native range and checks it against Nova’s su
 minimum Android and JVM runs require exact agreement. Later Android versions must retain every
 minimum-version name. Each known fingerprint must reproduce its full recorded digest.
 
+The Android Preview workflow exercises the installed parser on APIs 23, 29
+and 35. Select `nativeCaseNames`, `nativeCasePropertyNames` and
+`nativeNewerCaseNames` together. The receipts include the connection bind,
+case update, preload and direct calculation on each version. For example,
+the Georgian letter in `aაprobe` prevents a case property bind and preload
+on API 23. Both open on APIs 29 and 35. A property such as `a名字` still
+fails on all three. Android admission continues to require the API 23
+alphabet. A Web Apps declaration uses its own runtime's grammar.
+
 The HQ-authored `hq-lookup-names` app selects original values from both a dotted and a Unicode
 table. Its form condition reads the first matching zone’s dotted column next to a digit. Two variants change that
 single condition to a column where HQ interpolates the period or a table whose quoted instance

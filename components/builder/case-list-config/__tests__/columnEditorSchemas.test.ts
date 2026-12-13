@@ -29,7 +29,13 @@ describe("columnCardSchemas — defaultValue parses through schema", () => {
 			caseTypes: [
 				{
 					name: "patient",
-					properties: [{ name: "first.name", label: proseText("Name") }],
+					properties: [
+						"first.name",
+						"aΩprobe",
+						"name",
+						"external-id",
+						"date-opened",
+					].map((name) => ({ name, label: proseText(name) })),
 				},
 			],
 		};

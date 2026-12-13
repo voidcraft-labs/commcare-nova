@@ -5,15 +5,39 @@
 import {
 	type CalculatedSort,
 	type CaseListConfig,
+	type CaseProperty,
 	type Column,
 	type ColumnSort,
 	calculatedColumn,
+	caseListColumnFieldKind,
 	choicePrefixLength,
 	columnSort,
+	hasColumnPropertyName,
 	orderedColumns,
 	type SortComparison,
 	type Uuid,
 } from "@/lib/domain";
+
+/** A saved expression can sort by its position. A link sorts by the raw
+ * property even when the list displays it through an expression. */
+export function canOrderSavedColumn(
+	column: Column,
+	properties: readonly CaseProperty[],
+): boolean {
+	if (
+		column.kind === "calculated" ||
+		hasColumnPropertyName({ name: column.field })
+	)
+		return true;
+	return (
+		column.kind !== "link" &&
+		caseListColumnFieldKind(
+			column,
+			column.visibleInList === false,
+			properties.find((property) => property.name === column.field),
+		) === "expression"
+	);
+}
 
 /**
  * The column a Default order choice puts to the gate and then commits, before

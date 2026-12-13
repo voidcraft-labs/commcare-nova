@@ -45,7 +45,10 @@ import { walkExpression } from "./expression/walk";
 import { proseReadSlotRef, proseSurfaceTemplates } from "./expressionSource";
 import { choiceDisplayFeatures, fieldDisplayValues } from "./fieldDisplay";
 import type { Field } from "./fields";
-import { inlineOptionsOf } from "./fields/selectOptionsSource";
+import {
+	inlineOptionsOf,
+	isDeviceCaseOptionsSource,
+} from "./fields/selectOptionsSource";
 import { CASE_LOADING_FORM_TYPES, formBehaviorRoles } from "./forms";
 import { generatedWordingId } from "./generatedWording";
 import { basicMenuSelectionPath, menuFormUuidsOf } from "./listedForms";
@@ -360,6 +363,9 @@ export function platformFeatureUses(
 	doc: BlueprintDoc,
 	options: {
 		readonly features?: ReadonlySet<PlatformFeatureId>;
+		/** The structural gate checks slots, even for a feature that also
+		 * occurs in expressions. The checker owns the expression leaves. */
+		readonly structuralOnly?: boolean;
 		readonly activeSearchValidationCaptions?: (
 			module: Uuid,
 		) => ReadonlySet<Uuid>;
@@ -370,7 +376,8 @@ export function platformFeatureUses(
 	const wanted = (feature: PlatformFeatureId) =>
 		features === undefined || features.has(feature);
 	const lookupTables: LookupTypeIndex = options.lookupTables ?? new Map();
-	const walksExpressions = [...EXPRESSION_FEATURES].some(wanted);
+	const walksExpressions =
+		!options.structuralOnly && [...EXPRESSION_FEATURES].some(wanted);
 
 	/** The expression uses one owner's stored slots hold, each with the owner
 	 * its slot belongs to. */
@@ -1290,6 +1297,30 @@ function fieldUses(
 	}
 	for (const id of choiceDisplayFeatures(field)) {
 		if (wanted(id)) uses.push(slotUse(id, owner, "choiceLayout"));
+	}
+	// Core's ItemSetParsingUtils parses the label, sort and nodeset paths
+	// even when the author chose a property without writing an expression.
+	if (
+		wanted("web-case-property-read") &&
+		"optionsSource" in field &&
+		isDeviceCaseOptionsSource(field.optionsSource)
+	) {
+		const source = field.optionsSource;
+		const read = (slot: string, property: string | undefined) => {
+			if (property !== undefined && nameNeedsWebApps(property))
+				uses.push(
+					slotUse("web-case-property-read", owner, `optionsSource.${slot}`),
+				);
+		};
+		read("labelProperty", source.labelProperty);
+		read("sortProperty", source.sortProperty);
+		if (source.kind === "available-cases" && source.propertyMatch) {
+			read("propertyMatch.property", source.propertyMatch.property);
+			read(
+				"propertyMatch.alternateProperty",
+				source.propertyMatch.alternateProperty,
+			);
+		}
 	}
 	if (
 		settings.length > 1 &&

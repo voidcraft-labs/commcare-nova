@@ -26,7 +26,7 @@ import {
 	effectiveDataType,
 	fuzzyMode,
 	type HiddenSearchInputDef,
-	hasAuthoredCasePropertyName,
+	hasColumnPropertyName,
 	hiddenSearchInputDef,
 	plainColumn,
 	SEARCH_MODE_PROPERTY_TYPES,
@@ -40,6 +40,7 @@ import {
 	propertyDisplayLabel,
 	propertyFallbackDisplayLabel,
 } from "@/lib/domain/propertyDisplay";
+import { isSearchableCaseProperty } from "./searchRequestProperties";
 import { newUuid } from "./uuid";
 import type { CaseDisplaySurface } from "./workspaceProjection";
 
@@ -109,7 +110,7 @@ export function pickSeedProperty(
 	used: ReadonlySet<string>,
 	recovered?: string,
 ): CaseProperty | undefined {
-	const props = caseType?.properties.filter(hasAuthoredCasePropertyName) ?? [];
+	const props = caseType?.properties.filter(isSearchableCaseProperty) ?? [];
 	if (props.length === 0) return undefined;
 	const anchor =
 		recovered && props.find((property) => property.name === recovered);
@@ -236,7 +237,7 @@ export function unrepresentedColumnProperties(
 	);
 	return (caseType?.properties ?? []).filter(
 		(property) =>
-			hasAuthoredCasePropertyName(property) && !represented.has(property.name),
+			hasColumnPropertyName(property) && !represented.has(property.name),
 	);
 }
 
@@ -254,6 +255,6 @@ export function representedColumnProperties(
 	);
 	return (caseType?.properties ?? []).filter(
 		(property) =>
-			hasAuthoredCasePropertyName(property) && represented.has(property.name),
+			hasColumnPropertyName(property) && represented.has(property.name),
 	);
 }
