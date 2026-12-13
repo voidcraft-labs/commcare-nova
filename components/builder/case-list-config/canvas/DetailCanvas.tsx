@@ -8,6 +8,7 @@
 
 import { ContentFrame } from "@/components/builder/ContentFrame";
 import type { DetailTabGroup } from "@/lib/doc/caseDetailTabMutations";
+import { useDeclaredPlatforms } from "@/lib/doc/hooks/useDeclaredPlatforms";
 import type {
 	CaseListConfig,
 	CaseProperty,
@@ -76,8 +77,22 @@ export function DetailCanvas({
 }: DetailCanvasProps) {
 	const canEdit = useCanEdit();
 	const projection = projectCaseWorkspaceColumns(config);
-	const availableProperties = unrepresentedColumnProperties(config, caseType);
-	const repeatableProperties = representedColumnProperties(config, caseType);
+	// A new Details-only field is carried as a hidden raw field on a list
+	// without a tile.
+	const context = {
+		platforms: useDeclaredPlatforms(),
+		needsRawField: config.tile === undefined,
+	};
+	const availableProperties = unrepresentedColumnProperties(
+		config,
+		caseType,
+		context,
+	);
+	const repeatableProperties = representedColumnProperties(
+		config,
+		caseType,
+		context,
+	);
 	const selectedColumnUuid =
 		selection?.type === "column" ? selection.uuid : null;
 

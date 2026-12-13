@@ -41,7 +41,6 @@ import {
 	dateCountColumn,
 	effectiveDataType,
 	formattedTextColumn,
-	hasColumnPropertyName,
 	idMappingColumn,
 	imageMapColumn,
 	intervalColumn,
@@ -49,6 +48,7 @@ import {
 	mapLayerColumn,
 	mapLocationColumn,
 	overdueMarkerColumn,
+	type PropertyColumn,
 	phoneColumn,
 	plainColumn,
 	workerDistanceColumn,
@@ -68,6 +68,7 @@ import { LinkColumnCard } from "./cards/column/LinkColumnCard";
 import { MapLayerColumnCard } from "./cards/column/MapLayerColumnCard";
 import { PhoneColumnCard } from "./cards/column/PhoneColumnCard";
 import { PlainColumnCard } from "./cards/column/PlainColumnCard";
+import { type ColumnPropertyContext, columnPropertyIssue } from "./seeds";
 import { newUuid } from "./uuid";
 
 /**
@@ -82,7 +83,7 @@ import { newUuid } from "./uuid";
  * `ExpressionEditContext` but minus the `knownInputs` slot, column
  * editing has no search-input-binding shape to consume.
  */
-export interface ColumnEditContext {
+export interface ColumnEditContext extends ColumnPropertyContext {
 	readonly moduleUuid?: Uuid;
 	readonly expressionContextForColumn?: (
 		column: Column,
@@ -91,8 +92,6 @@ export interface ColumnEditContext {
 	/** The case-type the column reads against. */
 	readonly currentCaseType: string;
 	readonly userProperties?: readonly UserProperty[];
-	/** Whether this module currently has an effective Search path. */
-	readonly searchIsEffective?: boolean;
 	/** Whether the list orders by the column's mapping table: an ID mapping's
 	 * or an image map's field carries an order rule and keeps the mapping
 	 * position as its key (`caseListOrdersByMapping`). */
@@ -181,26 +180,20 @@ function applicableFor(
 
 function pickFirstProperty(
 	ctx: ColumnEditContext,
-	predicate: (p: CaseProperty) => boolean,
+	kind: ColumnKind,
 ): string | undefined {
 	const ct = ctx.caseTypes.find((c) => c.name === ctx.currentCaseType);
 	if (ct === undefined) return undefined;
-	const property = ct.properties.find(
-		(property) => hasColumnPropertyName(property) && predicate(property),
-	);
-	return property?.name;
-}
-
-function pickFirstDate(ctx: ColumnEditContext): string | undefined {
-	return pickFirstProperty(ctx, applicableFor("date"));
-}
-
-function pickFirstText(ctx: ColumnEditContext): string | undefined {
-	return pickFirstProperty(ctx, applicableFor("phone"));
-}
-
-function pickFirstAny(ctx: ColumnEditContext): string | undefined {
-	return pickFirstProperty(ctx, () => true);
+	const fits = (property: CaseProperty) =>
+		columnKindAcceptsPropertyType(kind, property.data_type) &&
+		!columnPropertyIssue(property, { kind }, ctx);
+	if (kind === "worker-distance" || kind === "map-location") {
+		const point = ct.properties.find(
+			(property) => property.data_type === "geopoint" && fits(property),
+		);
+		if (point) return point.name;
+	}
+	return ct.properties.find(fits)?.name;
 }
 
 // ── Registry ──────────────────────────────────────────────────────
@@ -226,7 +219,7 @@ export const columnCardSchemas: {
 		description: "Show the value as saved",
 		component: PlainColumnCard,
 		defaultValue: (ctx) => {
-			const field = pickFirstAny(ctx);
+			const field = pickFirstProperty(ctx, "plain");
 			return field === undefined
 				? undefined
 				: plainColumn(newUuid(), field, "");
@@ -241,7 +234,7 @@ export const columnCardSchemas: {
 		description: "Make a date easier to read",
 		component: DateColumnCard,
 		defaultValue: (ctx) => {
-			const field = pickFirstDate(ctx);
+			const field = pickFirstProperty(ctx, "date");
 			return field === undefined
 				? undefined
 				: dateColumn(
@@ -261,9 +254,7 @@ export const columnCardSchemas: {
 		description: "Show how far the worker is from this case on Android",
 		component: FormattedTextColumnCard,
 		defaultValue: (ctx) => {
-			const field =
-				pickFirstProperty(ctx, (p) => p.data_type === "geopoint") ??
-				pickFirstAny(ctx);
+			const field = pickFirstProperty(ctx, "worker-distance");
 			return field === undefined
 				? undefined
 				: workerDistanceColumn(newUuid(), field, "");
@@ -278,9 +269,7 @@ export const columnCardSchemas: {
 		description: "Place this case on a map using its saved coordinates",
 		component: FormattedTextColumnCard,
 		defaultValue: (ctx) => {
-			const field =
-				pickFirstProperty(ctx, (p) => p.data_type === "geopoint") ??
-				pickFirstAny(ctx);
+			const field = pickFirstProperty(ctx, "map-location");
 			return field === undefined
 				? undefined
 				: mapLocationColumn(newUuid(), field, "");
@@ -295,7 +284,7 @@ export const columnCardSchemas: {
 		description: "Draw a boundary or additional points around a case",
 		component: MapLayerColumnCard,
 		defaultValue: (ctx) => {
-			const field = pickFirstAny(ctx);
+			const field = pickFirstProperty(ctx, "map-layer");
 			return field === undefined
 				? undefined
 				: mapLayerColumn(newUuid(), field, "", "boundary");
@@ -310,7 +299,7 @@ export const columnCardSchemas: {
 		description: "Show emphasis, lists and links in saved text",
 		component: FormattedTextColumnCard,
 		defaultValue: (ctx) => {
-			const field = pickFirstAny(ctx);
+			const field = pickFirstProperty(ctx, "formatted-text");
 			return field === undefined
 				? undefined
 				: formattedTextColumn(newUuid(), field, "");
@@ -325,7 +314,7 @@ export const columnCardSchemas: {
 		description: "Mark cases with a missing date or a date past its deadline",
 		component: OverdueMarkerColumnCard,
 		defaultValue: (ctx) => {
-			const field = pickFirstDate(ctx);
+			const field = pickFirstProperty(ctx, "overdue-marker");
 			return field === undefined
 				? undefined
 				: overdueMarkerColumn(newUuid(), field, "", 0);
@@ -340,7 +329,7 @@ export const columnCardSchemas: {
 		description: "Show how long ago a date was or how long until it arrives",
 		component: DateCountColumnCard,
 		defaultValue: (ctx) => {
-			const field = pickFirstDate(ctx);
+			const field = pickFirstProperty(ctx, "date-count");
 			return field === undefined
 				? undefined
 				: dateCountColumn(newUuid(), field, "", "days-since");
@@ -355,7 +344,7 @@ export const columnCardSchemas: {
 		description: "Let people tap the number to call",
 		component: PhoneColumnCard,
 		defaultValue: (ctx) => {
-			const field = pickFirstText(ctx);
+			const field = pickFirstProperty(ctx, "phone");
 			return field === undefined
 				? undefined
 				: phoneColumn(newUuid(), field, "");
@@ -370,7 +359,7 @@ export const columnCardSchemas: {
 		description: "Open the address the value holds",
 		component: LinkColumnCard,
 		defaultValue: (ctx) => {
-			const field = pickFirstText(ctx);
+			const field = pickFirstProperty(ctx, "link");
 			return field === undefined
 				? undefined
 				: linkColumn(newUuid(), field, "", "Open");
@@ -385,7 +374,7 @@ export const columnCardSchemas: {
 		description: "Replace saved values with friendly labels",
 		component: IdMappingCard,
 		defaultValue: (ctx) => {
-			const field = pickFirstAny(ctx);
+			const field = pickFirstProperty(ctx, "id-mapping");
 			return field === undefined
 				? undefined
 				: idMappingColumn(newUuid(), field, "", []);
@@ -400,7 +389,7 @@ export const columnCardSchemas: {
 		description: "Replace saved values with images",
 		component: ImageMapColumnCard,
 		defaultValue: (ctx) => {
-			const field = pickFirstAny(ctx);
+			const field = pickFirstProperty(ctx, "image-map");
 			return field === undefined
 				? undefined
 				: imageMapColumn(newUuid(), field, "", []);
@@ -415,7 +404,7 @@ export const columnCardSchemas: {
 		description: "Show time since a date or flag overdue cases",
 		component: IntervalCard,
 		defaultValue: (ctx) => {
-			const field = pickFirstDate(ctx);
+			const field = pickFirstProperty(ctx, "interval");
 			return field === undefined
 				? undefined
 				: intervalColumn(newUuid(), field, "", 7, "days", "always", "");
@@ -449,15 +438,26 @@ export function canSeedColumnKind(
 	ctx: ColumnEditContext,
 	kind: ColumnKind,
 ): boolean {
-	if (kind === "calculated") return true;
-	const caseType = ctx.caseTypes.find(
-		(candidate) => candidate.name === ctx.currentCaseType,
-	);
-	if (caseType === undefined) return false;
-	return caseType.properties.some(
-		(property) =>
-			hasColumnPropertyName(property) &&
-			columnCardSchemas[kind].applicableForProperty(property),
+	return kind === "calculated" || pickFirstProperty(ctx, kind) !== undefined;
+}
+
+/** A change of display keeps the property, including the case it comes from. */
+export function canReuseColumnProperty(
+	ctx: ColumnEditContext,
+	column: PropertyColumn,
+	property: CaseProperty | undefined,
+	kind: ColumnKind,
+): boolean {
+	return (
+		property !== undefined &&
+		columnKindAcceptsPropertyType(kind, property.data_type) &&
+		(kind === "calculated" ||
+			!columnPropertyIssue(
+				property,
+				column.kind === kind ? column : { kind },
+				ctx,
+				column.via,
+			))
 	);
 }
 

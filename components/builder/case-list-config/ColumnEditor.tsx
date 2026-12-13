@@ -56,6 +56,7 @@ import type {
 import { columnKindPropertyRequirement } from "@/lib/domain";
 import { bindWorkerColumn } from "@/lib/domain/columnRelation";
 import {
+	PLATFORMS,
 	type PlatformFeatureId,
 	platformPickerLine,
 	platformRefusal,
@@ -69,6 +70,7 @@ import {
 import {
 	type ColumnCardSchema,
 	type ColumnEditContext,
+	canReuseColumnProperty,
 	canSeedColumnKind,
 	columnCardSchemaList,
 	columnCardSchemas,
@@ -108,6 +110,8 @@ interface ColumnEditorProps {
 	readonly userProperties?: readonly UserProperty[];
 	/** Whether the module currently emits the Search workflow. */
 	readonly searchIsEffective?: boolean;
+	/** A hidden list field or a Details order field stores the raw name. */
+	readonly needsRawField?: boolean;
 	/** Whether the list orders by this column's mapping table. */
 	readonly ordersByMapping?: boolean;
 	/**
@@ -142,6 +146,7 @@ export function ColumnEditor({
 	currentCaseType,
 	userProperties = [],
 	searchIsEffective = false,
+	needsRawField = false,
 	ordersByMapping = false,
 	onValidityChange,
 }: ColumnEditorProps) {
@@ -156,6 +161,7 @@ export function ColumnEditor({
 		} else onChange(bindWorkerColumn(next, userProperties));
 	};
 	const projectProse = useProseProjection();
+	const platforms = useDeclaredPlatforms();
 	const buildContext = useExpressionSlotContextBuilder();
 	const noteFeatures = useOwnerPlatformFeatures(
 		moduleUuid === undefined
@@ -190,6 +196,9 @@ export function ColumnEditor({
 			currentCaseType,
 			userProperties,
 			searchIsEffective,
+			needsRawField,
+			sort: value.sort,
+			platforms,
 			ordersByMapping,
 		}),
 		[
@@ -199,6 +208,9 @@ export function ColumnEditor({
 			currentCaseType,
 			userProperties,
 			searchIsEffective,
+			needsRawField,
+			value.sort,
+			platforms,
 			ordersByMapping,
 		],
 	);
@@ -338,7 +350,7 @@ function KindPicker({
 	 * platform's reason, as the gate refuses it. */
 	const distanceRefusal = platformRefusal(
 		"worker-distance",
-		useDeclaredPlatforms(),
+		ctx.platforms ?? PLATFORMS,
 	);
 
 	const nextFor = (targetKind: ColumnKind): Column | undefined =>
@@ -399,7 +411,7 @@ function KindPicker({
 						const isApplicable =
 							currentValue.kind === "calculated"
 								? canSeedColumnKind(ctx, s.kind)
-								: property !== undefined && s.applicableForProperty(property);
+								: canReuseColumnProperty(ctx, currentValue, property, s.kind);
 						return (
 							<DropdownMenuItem
 								key={s.kind}

@@ -5,11 +5,10 @@
 import {
 	type CalculatedSort,
 	type CaseListConfig,
-	type CaseProperty,
+	type CaseType,
 	type Column,
 	type ColumnSort,
 	calculatedColumn,
-	caseListColumnFieldKind,
 	choicePrefixLength,
 	columnSort,
 	hasColumnPropertyName,
@@ -18,25 +17,19 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 
-/** A saved expression can sort by its position. A link sorts by the raw
- * property even when the list displays it through an expression. */
-export function canOrderSavedColumn(
-	column: Column,
-	properties: readonly CaseProperty[],
-): boolean {
-	if (
-		column.kind === "calculated" ||
-		hasColumnPropertyName({ name: column.field })
-	)
-		return true;
-	return (
-		column.kind !== "link" &&
-		caseListColumnFieldKind(
-			column,
-			column.visibleInList === false,
-			properties.find((property) => property.name === column.field),
-		) === "expression"
+/** New fields need native property names. Keep saved fields that have no
+ * such choice. The order gate resolves their source, including labels
+ * read from a linked case, and decides whether each field can be sorted. */
+export function orderChoiceSources(
+	unsorted: readonly Column[],
+	caseType: CaseType | undefined,
+) {
+	const properties = caseType?.properties.filter(hasColumnPropertyName) ?? [];
+	const names = new Set(properties.map((property) => property.name));
+	const saved = unsorted.filter(
+		(column) => column.kind === "calculated" || !names.has(column.field),
 	);
+	return { properties, saved };
 }
 
 /**

@@ -27,7 +27,7 @@ jobs:
           npm ci
       - name: Exercise worker property names, physical ordering and Search
         run: |
-          npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__/{columnPropertyNames,columnEditorSchemas,seeds,sortPriority,searchOrderKey}.test.ts components/builder/editor/fields/__tests__/optionsSourceModel.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts lib/commcare/validator/rules/__tests__/platforms.test.ts lib/domain/__tests__/{platforms,platformUses}.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/validator/rules/case-list/__tests__/sortComparison.test.ts lib/commcare/reader/{caseList/__tests__/columns.hqFormats,expressions/__tests__/propertyNameReads}.test.ts lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts lib/commcare/reader/caseList/__tests__/columns.relation.test.ts
+          npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__/{columnPropertyNames,columnEditorSchemas,seeds,sortPriority,searchOrderKey,columnDisplayState,tileModel,configValidity}.test.ts components/builder/editor/fields/__tests__/optionsSourceModel.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts lib/commcare/validator/rules/__tests__/platforms.test.ts lib/domain/__tests__/{platforms,platformUses}.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/validator/rules/case-list/__tests__/sortComparison.test.ts lib/commcare/reader/{caseList/__tests__/columns.hqFormats,expressions/__tests__/propertyNameReads}.test.ts lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts lib/commcare/reader/caseList/__tests__/columns.relation.test.ts lib/domain/__tests__/caseListOrder.test.ts lib/commcare/__tests__/caseListOrderParity.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Inspect the prior behavior
@@ -35,7 +35,7 @@ jobs:
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=68e083eb --worktree -- lib/commcare/validator/rules/{case-list/columnRelation,module}.ts lib/doc/userFacingErrors.ts lib/domain/platformUses.ts
-          if npm test -- --maxWorkers=2 lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts -t "names saved by the Case List editor|column property name" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=89124602 --worktree -- lib/commcare/validator/rules/case-list/columnRelation.ts components/builder/case-list-config/{seeds,sortPriority,columnEditorSchemas}.ts
+          if npm test -- --maxWorkers=1 lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts components/builder/case-list-config/__tests__/columnPropertyNames.test.ts -t "hidden native name|offers a visible .* over an expression property|linked labels|creates and repeats a label" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-360 |head -70
           grep -q 'failed' "$RUNNER_TEMP/controls"

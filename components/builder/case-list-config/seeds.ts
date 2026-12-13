@@ -17,17 +17,23 @@ import type { ProseProjector } from "@/lib/doc/hooks/useProseProjection";
 import type { Mutation, Uuid } from "@/lib/doc/types";
 import {
 	type CaseListConfig,
+	type CaseListOrderProperty,
 	type CaseProperty,
 	type CaseType,
 	type Column,
+	type ColumnKind,
+	type ColumnSort,
+	type ColumnVia,
 	calculatedColumn,
 	DATE_FORMAT_PRESET_DEFINITIONS,
 	dateColumn,
 	effectiveDataType,
 	fuzzyMode,
 	type HiddenSearchInputDef,
+	hasAuthoredCasePropertyName,
 	hasColumnPropertyName,
 	hiddenSearchInputDef,
+	hqStoresColumnAsExpression,
 	plainColumn,
 	SEARCH_MODE_PROPERTY_TYPES,
 	type SearchInputDef,
@@ -36,6 +42,12 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import { literal, now, term } from "@/lib/domain/expression";
+import {
+	PLATFORMS,
+	type Platform,
+	platformRefusal,
+} from "@/lib/domain/platforms";
+import { nameNeedsWebApps } from "@/lib/domain/portableName";
 import {
 	propertyDisplayLabel,
 	propertyFallbackDisplayLabel,
@@ -222,6 +234,38 @@ export function seedCalculatedColumn(slots?: {
 	);
 }
 
+export interface ColumnPropertyContext {
+	readonly platforms?: readonly Platform[];
+	readonly needsRawField?: boolean;
+	readonly sort?: ColumnSort;
+	readonly searchIsEffective?: boolean;
+}
+
+/** A displayed expression can read an authored property that HQ cannot keep
+ * as a raw field. A link's explicit sort still names the raw property. */
+export function columnPropertyIssue(
+	property: CaseListOrderProperty,
+	column: { readonly kind: ColumnKind; readonly showChoice?: "saved-value" },
+	context: ColumnPropertyContext,
+	via?: ColumnVia,
+) {
+	if (hasColumnPropertyName(property)) return;
+	if (
+		!hasAuthoredCasePropertyName(property) ||
+		!hqStoresColumnAsExpression(column, property) ||
+		context.needsRawField ||
+		context.sort?.savedFieldSort ||
+		(column.kind === "link" && context.sort) ||
+		(via && context.searchIsEffective)
+	)
+		return "field" as const;
+	if (nameNeedsWebApps(property.name))
+		return platformRefusal(
+			"web-case-property-read",
+			context.platforms ?? PLATFORMS,
+		);
+}
+
 /** Properties that do not already have a display definition. Existing
  * definitions absent from one screen are mixed into the shared Add
  * information chooser by meaning so restoring them preserves formatting
@@ -229,6 +273,7 @@ export function seedCalculatedColumn(slots?: {
 export function unrepresentedColumnProperties(
 	config: CaseListConfig,
 	caseType: CaseType | undefined,
+	context: ColumnPropertyContext = {},
 ): readonly CaseProperty[] {
 	const represented = new Set(
 		config.columns.flatMap((column) =>
@@ -237,7 +282,8 @@ export function unrepresentedColumnProperties(
 	);
 	return (caseType?.properties ?? []).filter(
 		(property) =>
-			hasColumnPropertyName(property) && !represented.has(property.name),
+			!represented.has(property.name) &&
+			!columnPropertyIssue(property, { kind: "plain" }, context),
 	);
 }
 
@@ -247,6 +293,7 @@ export function unrepresentedColumnProperties(
 export function representedColumnProperties(
 	config: CaseListConfig,
 	caseType: CaseType | undefined,
+	context: ColumnPropertyContext = {},
 ): readonly CaseProperty[] {
 	const represented = new Set(
 		config.columns.flatMap((column) =>
@@ -255,6 +302,7 @@ export function representedColumnProperties(
 	);
 	return (caseType?.properties ?? []).filter(
 		(property) =>
-			hasColumnPropertyName(property) && represented.has(property.name),
+			represented.has(property.name) &&
+			!columnPropertyIssue(property, { kind: "plain" }, context),
 	);
 }
