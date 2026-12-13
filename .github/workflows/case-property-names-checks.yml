@@ -36,6 +36,7 @@ jobs:
           unset FORCE_COLOR
           export NO_COLOR=1
           git restore --source=89124602 --worktree -- lib/commcare/validator/rules/case-list/columnRelation.ts components/builder/case-list-config/{seeds,sortPriority,columnEditorSchemas}.ts
-          if npm test -- --maxWorkers=1 lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts components/builder/case-list-config/__tests__/columnPropertyNames.test.ts -t "hidden native name|offers a visible .* over an expression property|linked labels|creates and repeats a label" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          sed -i 's/^\([[:space:]]*\)orderChoiceSources,$/\1canOrderSavedColumn,/;s/orderChoiceSources(\[linked\], child).saved/\[linked\].filter(item => canOrderSavedColumn(item, child.properties))/' components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
+          if npm test -- --maxWorkers=1 lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts components/builder/case-list-config/__tests__/columnPropertyNames.test.ts -t "hidden native name|offers a visible .* over an expression property|offers the parent-only choice column|sorts linked labels|creates and repeats a label" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-360 |head -70
           grep -q 'failed' "$RUNNER_TEMP/controls"
