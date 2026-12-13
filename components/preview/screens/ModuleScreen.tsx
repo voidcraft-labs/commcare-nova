@@ -717,13 +717,18 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 							// submitted device snapshot. Verify the supplier against
 							// the current entry before offering its ID for a new opening.
 							const shared = menuCaseSelections[formModuleUuid]?.sharedChoice;
-							const entryChoices = previousTaskFormChoices(
-								docApi.getState(),
-								form.uuid,
-								menuCaseSelections,
-								shared?.formUuid ??
-									(continuedWorld && taskContinuation?.previousFormUuid),
-							);
+							// The signed opening takes an ordinary implicit case as
+							// a bound ID. Only named choices travel with the entry.
+							const entryChoices =
+								form.shadowOf || form.caseSelections !== undefined
+									? previousTaskFormChoices(
+											docApi.getState(),
+											form.uuid,
+											menuCaseSelections,
+											shared?.formUuid ??
+												(continuedWorld && taskContinuation?.previousFormUuid),
+										)
+									: [];
 							if (continuedWorld || entryChoices.length > 0) {
 								const selectingModuleUuids = previousTaskFormSelectors(
 									docApi.getState(),

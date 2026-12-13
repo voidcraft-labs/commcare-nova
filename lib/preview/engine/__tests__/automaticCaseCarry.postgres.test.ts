@@ -116,6 +116,7 @@ type VisitRoute =
 	| "linked"
 	| "filtered"
 	| "conditional clinic"
+	| "saved note"
 	| "calculated visit"
 	| "otherwise clinic"
 	| "worker name"
@@ -172,6 +173,11 @@ function startCondition(route: Route) {
 			);
 		case "automatic clinic":
 			return selected("clinic-1");
+		case "saved note":
+			return eq(
+				{ kind: "form-case", caseType: "visit", property: "opening_note" },
+				literal("Ready"),
+			);
 		case "otherwise clinic":
 			return selected("clinic-2");
 		case "worker name":
@@ -1183,6 +1189,14 @@ it("carries the clinic only to Otherwise when the conditional link names another
 	expect(
 		await readFormOpeningAction({ ...linked, form: shared }, device),
 	).toMatchObject({ kind: "reopen" });
+});
+
+it("still checks the Android list when a link reads a saved property", async () => {
+	const device = androidDevice();
+	const { linked } = await beginVisit(device, "saved note");
+	expect(await readFormOpeningAction(linked, device)).toMatchObject({
+		kind: "reopen",
+	});
 });
 
 it("refuses a conditional link that only the current worker name can confirm on Android", async () => {

@@ -89,6 +89,14 @@ function readsOnlySubmittedId(node: WireExpr, id: string): boolean {
 		case "str":
 		case "num":
 			return true;
+		case "expansion":
+			// HQ's own case_id can read back as a case property. Only
+			// the exact same session path needs no case database.
+			return (
+				node.of === "case" &&
+				node.expr.k === "path" &&
+				readsOnlySubmittedId(node.expr, id)
+			);
 		case "path":
 			return (
 				node.root.k === "instance" &&

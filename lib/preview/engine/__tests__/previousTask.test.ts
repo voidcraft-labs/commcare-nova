@@ -565,6 +565,27 @@ describe("the preceding task of a form that walks its own choices", () => {
 			{ selectionUuid: testUuid("other-choice"), caseId: "clinic-1" },
 		];
 		expect(resume(unrelated)).toEqual(otherChoice);
+		// An ordinary form can ask for a second record after the command.
+		// That later choice is its primary. It has no value on this menu.
+		const ordinary = structuredClone(blueprint);
+		delete ordinary.forms[unrelated].shadowOf;
+		ordinary.forms[unrelated].caseSelections = ["destination", "next"].map(
+			(tag) => ({
+				uuid: testUuid(tag),
+				name: tag,
+				tag,
+				caseType: "record",
+				source: { kind: "choose", module: MODULE },
+			}),
+		);
+		expect(resume(unrelated, ordinary)).toEqual([
+			{ selectionUuid: testUuid("destination"), caseId: "clinic-1" },
+		]);
+		expect(
+			previousTaskCaseCarry(ordinary, FORM, MODULE, unrelated, "clinic-1"),
+		).toEqual({
+			choices: new Map([[testUuid("destination"), "clinic-1"]]),
+		});
 		expect(
 			previousTaskFormChoices(blueprint, sibling, task.selections),
 		).toEqual([]);

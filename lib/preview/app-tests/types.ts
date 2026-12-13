@@ -427,7 +427,7 @@ export type AppTestScreen =
 				readonly moduleUuid: Uuid;
 				readonly formUuid: Uuid;
 				/** The frame stopped on this menu's common choice, before a form. */
-				readonly opensMenu?: "implicit" | "explicit";
+				readonly opensMenu?: true;
 				readonly choices: readonly PreviewEntryChoice[];
 				readonly next: NonNullable<
 					import("../engine/entrySessionData").EntrySessionData["nextSelection"]

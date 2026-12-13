@@ -26,17 +26,8 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check shared menu choices and registration 
+      - name: Check signed receipt and menu mapping
         run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/previousTask.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'registration|visit link|shared primary|previous|preceding task|maps a choice|receives a clinic'
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/previousTask.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Compare registration and sibling choices before correction
-        if: ${{ !cancelled() }}
-        run: |
-          export NO_COLOR=1
-          unset FORCE_COLOR
-          git restore --source=HEAD~ --worktree -- lib/preview/engine/previousTask.ts lib/preview/engine/automaticCaseCarry.ts
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/engine/__tests__/previousTask.test.ts -t 'Android registration|maps a choice' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          tail -135 "$RUNNER_TEMP/old"
-          grep -q ' FAIL ' "$RUNNER_TEMP/old"
