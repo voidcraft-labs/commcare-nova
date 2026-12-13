@@ -14,12 +14,15 @@ const form = testUuid("wildcard-form");
 const codes = testUuid("wildcard-codes");
 const producer = testUuid("wildcard-producer");
 
-function selection(
-	calculate: string | Expression,
-	children: FieldSpec[],
-	writer?: CaseOperation,
-): BlueprintDoc {
-	const doc = buildDoc({
+const condition: Expression = {
+	kind: "multi-select-contains",
+	property: term(formField(codes)),
+	values: [literal("1")],
+	quantifier: "any",
+};
+
+function survey(fields: FieldSpec[]): BlueprintDoc {
+	return buildDoc({
 		caseTypes: [
 			{
 				name: "visit",
@@ -31,28 +34,29 @@ function selection(
 		modules: [
 			{
 				name: "Visits",
-				forms: [
-					{
-						uuid: form,
-						name: "Visit",
-						type: "survey",
-						fields: [
-							f({ kind: "group", id: "amounts", children }),
-							f({
-								kind: "hidden",
-								uuid: codes,
-								id: "codes",
-								answerType: "multi_select",
-								calculate,
-							}),
-						],
-					},
-				],
+				forms: [{ uuid: form, name: "Visit", type: "survey", fields }],
 			},
 		],
 	});
+}
+
+function selection(
+	calculate: string | Expression,
+	children: FieldSpec[],
+	options: { writer?: CaseOperation; inferType?: boolean } = {},
+): BlueprintDoc {
+	const doc = survey([
+		f({ kind: "group", id: "amounts", children }),
+		f({
+			kind: "hidden",
+			uuid: codes,
+			id: "codes",
+			...(!options.inferType && { answerType: "multi_select" }),
+			calculate,
+		}),
+	]);
 	doc.forms[form].caseOperations = [
-		...(writer ? [writer] : []),
+		...(options.writer ? [options.writer] : []),
 		{
 			uuid: testUuid("wildcard-consumer"),
 			id: "create_visit",
@@ -60,12 +64,7 @@ function selection(
 			caseType: "visit",
 			target: { kind: "new" },
 			name: term(literal("Visit")),
-			condition: {
-				kind: "multi-select-contains",
-				property: term(formField(codes)),
-				values: [literal("1")],
-				quantifier: "any",
-			},
+			condition,
 		},
 	];
 	return { ...doc };
@@ -103,6 +102,91 @@ describe("selection through wildcard children", () => {
 		expectNonText(selection("/data/amounts/*[1]/amount", fields));
 	});
 
+	it("counts the survivors of each predicate under their parent", () => {
+		expectAdmittedDoc(selection("/data/amounts/*['1']", [amount]));
+		expectAdmittedDoc(
+			selection("/data/amounts/*[position() = 2]", [amount, label]),
+		);
+		expectNonText(selection("/data/amounts/*[. != ''][1]", [label, amount]));
+	});
+
+	it("follows a metadata clock unless its destination converts dates to text", () => {
+		const copy = (position: number, inferType: boolean) =>
+			selection(
+				`if(#form/amounts/label = 'x', #form/amounts/choices, /data/meta/*[${position}])`,
+				[
+					label,
+					f({
+						kind: "multi_select",
+						id: "choices",
+						options: [
+							{ value: "1", label: "One" },
+							{ value: "2", label: "Two" },
+						],
+					}),
+				],
+				{ inferType },
+			);
+		expectAdmittedDoc(copy(1, true));
+		expectAdmittedDoc(copy(2, false));
+		expectNonText(copy(2, true));
+	});
+
+	it("checks generated validation counts beside questions", () => {
+		const fields = [
+			label,
+			f({
+				kind: "text",
+				id: "gate",
+				validate: "count(#form/amounts/label[. = 'yes']) = 1",
+			}),
+		];
+		expectAdmittedDoc(selection("/data/amounts/*[2]", fields));
+		expectNonText(selection("/data/amounts/*[3]", fields));
+	});
+
+	it("uses the installed query row order for case choices on a form without case changes", () => {
+		const filter = (step: string) =>
+			survey([
+				f({
+					kind: "repeat",
+					id: "visits",
+					placement: "count",
+					repeat_mode: "query_bound",
+					data_source: { ids_query: "'first second'" },
+					children: [amount, label, f({ kind: "text", id: "other" })],
+				}),
+				f({
+					kind: "hidden",
+					uuid: codes,
+					id: "codes",
+					answerType: "multi_select",
+					calculate: `/data/visits/item[1]/${step}`,
+				}),
+				f({
+					kind: "single_select",
+					id: "choice",
+					optionsSource: {
+						kind: "cases",
+						caseType: "visit",
+						labelProperty: "case_name",
+						filter: condition,
+					},
+				}),
+			]);
+		expectAdmittedDoc(filter("*[4]"));
+		for (const step of ["@index", "*[2]", "*[3]"])
+			expect(
+				runValidation(filter(step), LOOKUP_CONTEXT_UNAVAILABLE),
+				step,
+			).toMatchObject([
+				{
+					code: "CASE_SELECT_FILTER_INVALID",
+					details: { checkCode: "incompatible-values", path: "property" },
+				},
+			]);
+	});
+
 	it("checks a generated update in its own calculation slot", () => {
 		const saved = (value: Expression) =>
 			selection(
@@ -121,13 +205,15 @@ describe("selection through wildcard children", () => {
 				}),
 				[label],
 				{
-					uuid: producer,
-					id: "save_amount",
-					action: "create",
-					caseType: "visit",
-					target: { kind: "new" },
-					name: term(literal("Total")),
-					writes: [{ property: "total", value }],
+					writer: {
+						uuid: producer,
+						id: "save_amount",
+						action: "create",
+						caseType: "visit",
+						target: { kind: "new" },
+						name: term(literal("Total")),
+						writes: [{ property: "total", value }],
+					},
 				},
 			);
 		expectAdmittedDoc(saved(term(literal("1"))));

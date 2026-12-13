@@ -36,6 +36,7 @@ import {
 	unavailablePlatform,
 } from "../platforms";
 import { hasInterpolatedNamePeriod, isPortableName } from "../portableName";
+import { effectiveQueryRepeatPlacement } from "../queryRepeatPlacement";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
 	isDeviceOnlyCaseProperty,
@@ -5187,8 +5188,16 @@ function inferTerm(
 				);
 			}
 			if (term.kind === "repeat-row") {
-				if (term.attribute === "index")
-					return severalNodes(nodes("int", "string"), several);
+				if (term.attribute === "index") {
+					// jr-insert sets a bound integer element in a count repeat.
+					// Model iteration stores its index on an untyped attribute.
+					const count =
+						effectiveQueryRepeatPlacement(form, term.repeat) === "count";
+					return severalNodes(
+						nodes("int", count ? "number" : "string"),
+						several,
+					);
+				}
 				const query = form.expressionAt({
 					entity: "field",
 					uuid: term.repeat,
@@ -7610,10 +7619,11 @@ function selectionSourceNode(output: Expression): FormNodeRef | undefined {
 /** EvaluationContext.expandReferenceAccumulator counts surviving children
  * separately for each predicate and parent. A worker-dependent filter can
  * remove earlier siblings, and a repeat can contribute zero or more rows. */
-function filteredChildren(
-	children: readonly FormChild[],
+function filteredChildren<T>(
+	children: readonly T[],
 	predicates: readonly Expression[],
-): readonly FormChild[] {
+	repeated?: (child: T) => boolean,
+): readonly T[] {
 	let candidates = children;
 	let optional = false;
 	let atMostOne = false;
@@ -7647,9 +7657,10 @@ function filteredChildren(
 		let minimum = 0;
 		let maximum = 0;
 		candidates = candidates.filter((child) => {
-			maximum = child.repeated ? Infinity : maximum + 1;
+			const repeat = repeated?.(child);
+			maximum = repeat ? Infinity : maximum + 1;
 			const possible = minimum < wanted && wanted <= maximum;
-			if (!optional && !child.repeated) minimum++;
+			if (!optional && !repeat) minimum++;
 			return possible;
 		});
 		atMostOne = true;
@@ -7664,17 +7675,26 @@ function selectionDescendants(
 	term: FormNodeTerm,
 	scope: ExpressionContext,
 	children: ExpressionContext["formChildren"],
-): readonly FormNodeRef[] {
+): readonly (FormNodeRef | NonNullable<FormChild["held"]>)[] {
 	const { form } = scope;
 	const { node } = term;
-	if (!form || node.kind !== "form-child-path") return [];
+	if (!form) return [];
 	const graph = scope.formNodeGraph ?? formNodeGraph(form);
-	const origin =
-		term.spelling === "current" ? scope.sourceNode : scope.contextNode;
-	const path = origin && graph.path(origin);
 	const predicates = new Map(
 		term.filters?.map(({ step, where }) => [formNodeKey(step), where]),
 	);
+	// A terminal wildcard under metadata has its own identity. The graph
+	// already lists its children in the order the metadata block uses.
+	if (node.kind === "form-meta" && node.role === "children")
+		return filteredChildren(
+			graph.children({ ...node, role: "container" }),
+			predicates.get(formNodeKey(node)) ?? [],
+		);
+	if (node.kind !== "form-child-path") return [];
+	const origin =
+		term.spelling === "current" ? scope.sourceNode : scope.contextNode;
+	const path = origin && graph.path(origin);
+	const generated = new Set<NonNullable<FormChild["held"]>>();
 	let parents: FormNodeRef[] = [node.anchor];
 	for (const [index, step] of node.steps.entries()) {
 		const key = formNodeKey({
@@ -7718,14 +7738,18 @@ function selectionDescendants(
 				for (const child of filteredChildren(
 					matching,
 					predicates.get(key) ?? [],
-				))
+					(child) => !!child.repeated,
+				)) {
 					if (child.node) next.set(formNodeKey(child.node), child.node);
+					else if (child.held && index === node.steps.length - 1)
+						generated.add(child.held);
+				}
 			}
 		}
 		parents = [...next.values()];
 		if (!parents.length) break;
 	}
-	return parents;
+	return [...parents, ...generated];
 }
 
 /** XPathSelectedFunc.multiSelected needs two strings. A Hidden Value can
@@ -7753,14 +7777,17 @@ function checkSelectionOperand(
 		const node = selectionSourceNode(output);
 		if (node && "form" in scope) {
 			if (
-				node.kind === "form-child-path" &&
+				(node.kind === "form-child-path" ||
+					(node.kind === "form-meta" && node.role === "children")) &&
 				output.kind === "term" &&
 				output.term.kind === "form-node"
 			) {
 				const children = "form" in ctx ? ctx.formChildren : undefined;
 				return selectionDescendants(output.term, scope, children).some(
-					(child) =>
-						nonText(
+					(child) => {
+						if (typeof child === "string")
+							return child !== "date" || !throughDateCast;
+						return nonText(
 							termExpression(
 								child.kind === "field" || child.kind === "repeat-row"
 									? child
@@ -7768,7 +7795,8 @@ function checkSelectionOperand(
 							),
 							scope,
 							throughDateCast,
-						),
+						);
+					},
 				);
 			}
 			const source = scope.form?.calculatedSource?.(node, scope.lookupTables);

@@ -455,6 +455,9 @@ function ancestorHopsUnresolvedOf(
 export interface FormChild {
 	readonly name: string;
 	readonly node?: FormNodeRef;
+	/** A generated leaf without an addressable identity can still have
+	 * a typed bind, such as the count behind a question's validation. */
+	readonly held?: "number" | "date" | "boolean";
 	readonly attribute?: boolean;
 	readonly repeated?: boolean;
 }

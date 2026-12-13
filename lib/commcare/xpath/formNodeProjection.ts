@@ -122,7 +122,10 @@ function projectFormNodes(
 ): FormNodeProjection {
 	const authoredGraph = formNodeGraph(form);
 	let caseEffects: ReturnType<typeof caseEffectNodes> | null | undefined;
-	const effects = () => {
+	const effects = (needsChildOrder = false) => {
+		// A wildcard can read generated children even without case changes.
+		// Other callers on those forms never need to emit the layout.
+		if (!needsChildOrder && !form.caseOperationRepeats?.size) return;
 		if (caseEffects !== undefined) return caseEffects;
 		try {
 			caseEffects = caseEffectNodes(
@@ -334,7 +337,7 @@ function projectFormNodes(
 				parent.kind === "form-case-effect"
 					? caseCoordinate(parent)?.path
 					: base.path(parent);
-			const rows = path && effects()?.orderedChildren(path);
+			const rows = path && effects(true)?.orderedChildren(path);
 			if (rows) return rows;
 			return [
 				authoredGraph.children(parent).flatMap((node) => {
