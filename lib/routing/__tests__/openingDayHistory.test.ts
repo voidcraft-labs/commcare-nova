@@ -96,7 +96,7 @@ function trackedOpeningDay(historical: BlueprintDoc) {
 // The lookup chooses an answer, but the question kinds determine whether
 // that answer is a day. An older app could hold a mark in either case.
 function conditionalOpeningDay(
-	kind: "date" | "time" | "hidden" | "datetime",
+	kind: "date" | "time" | "hidden" | "datetime" | "starting day",
 	count: 1 | 2,
 ) {
 	const historical = structuredClone(heldClosed());
@@ -110,15 +110,17 @@ function conditionalOpeningDay(
 	for (const [index, uuid] of questions.entries()) {
 		const id = index === 0 ? "visit_a" : "visit_b";
 		historical.fields[uuid] =
-			kind === "hidden"
-				? { uuid, kind, id, calculate: today() }
-				: {
-						uuid,
-						kind,
-						id,
-						label: proseText(index === 0 ? "Visit A" : "Visit B"),
-						...(kind === "datetime" && { default_value: now() }),
-					};
+			kind === "starting day"
+				? { uuid, kind: "hidden", id, default_value: today() }
+				: kind === "hidden"
+					? { uuid, kind, id, calculate: today() }
+					: {
+							uuid,
+							kind,
+							id,
+							label: proseText(index === 0 ? "Visit A" : "Visit B"),
+							...(kind === "datetime" && { default_value: now() }),
+						};
 	}
 	const opening = write(historical);
 	if (!opening) throw new Error("Missing the held write.");
@@ -167,6 +169,17 @@ it.each([
 			patch: { calculate: term(literal("later")) },
 		},
 		expected: { kind: "hidden", calculate: term(literal("later")) },
+	},
+	{
+		change: "setting the answer type of a Hidden Value to Text",
+		kind: "starting day",
+		mutation: {
+			kind: "updateField",
+			uuid: CLOSED_FIELD,
+			targetKind: "hidden",
+			patch: { answerType: "text" },
+		},
+		expected: { kind: "hidden", default_value: today(), answerType: "text" },
 	},
 	{
 		// Only a visible Date and Time answer can supply its day directly.
@@ -346,6 +359,43 @@ it("keeps another edit when placement recovery joins a lookup edit and its undo"
 	if (!restored.ok) throw new Error(JSON.stringify(restored.findings));
 	expect(restored.nextDoc.appName).toBe("Updated visits");
 	expect(write(restored.nextDoc)).toEqual(write(initial));
+});
+
+it("retains the historical lookup after a condition patch in the same placement retry", () => {
+	const { store, check, step, lookupContext } = conditionalOpeningDay(
+		"date",
+		1,
+	);
+	const initial = store.getState();
+	const edit = check([replaceWithToday()]);
+	store.getState().commitDoc(edit.nextDoc, edit.mutations, lookupContext);
+	const saved = store.getState();
+	saved.takeCommandBatches();
+	step("undo");
+	const plan = planConflictReplay(
+		saved,
+		[
+			[
+				{
+					kind: "updateForm",
+					uuid: FORM,
+					patch: {},
+					caseOperationPatch: {
+						operation: "update-write",
+						uuid: HELD,
+						key: { property: "date_opened" },
+						patch: { condition: null },
+					},
+				},
+			],
+			...store.getState().takeCommandBatches(),
+		],
+		NO_RECORDED_HOLDS,
+	);
+	const restored = mutationCommitVerdict(saved, plan.batch, lookupContext);
+	if (!restored.ok) throw new Error(JSON.stringify(restored.findings));
+	expect(write(restored.nextDoc)).toEqual(write(initial));
+	expect(restored.mutations).toEqual(plan.batch);
 });
 
 it("restores a removed case change with its old mark only on undo", () => {

@@ -728,6 +728,7 @@ export function createBlueprintDocStore() {
 		before: BlueprintDoc,
 		after: BlueprintDoc,
 		forward: AdmittedMutationBatch,
+		lookupContext?: LookupValidationContext,
 	): AdmittedMutationBatch | undefined {
 		if (forward.length !== 1) return undefined;
 		const mutation = forward[0];
@@ -737,13 +738,6 @@ export function createBlueprintDocStore() {
 		 * `mutations/index.ts::dropUnneededCaseWriteMarks`): only the complete
 		 * diff puts that back. */
 		if (after.forms !== before.forms) return undefined;
-		// A Hidden Value can change the type of a lookup formula even
-		// when its mark and the form are identical at the two endpoints.
-		if (
-			mutation.targetKind === "hidden" &&
-			("calculate" in mutation.patch || "default_value" in mutation.patch)
-		)
-			return undefined;
 		const patchKeys = Object.keys(mutation.patch);
 		if (patchKeys.length === 0 || patchKeys.includes("optionsSource")) {
 			return undefined;
@@ -771,14 +765,19 @@ export function createBlueprintDocStore() {
 				Object.hasOwn(previous, key) ? previous[key] : null,
 			]),
 		);
-		return admitMutationBatch([
+		const inverse: Mutation[] = [
 			{
 				kind: "updateField",
 				uuid: mutation.uuid,
 				targetKind: mutation.targetKind,
 				patch: inversePatch,
 			} as Mutation,
-		]);
+		];
+		// A Hidden Value can change the type of a lookup formula even
+		// when its mark and the form are identical at the two endpoints.
+		if (mutation.targetKind === "hidden")
+			restoreOpeningDays(after, before, inverse, lookupContext);
+		return admitMutationBatch(inverse);
 	}
 
 	/**
@@ -801,7 +800,12 @@ export function createBlueprintDocStore() {
 				: undefined;
 		const scalarInverse =
 			rename === undefined
-				? directFieldPatchInverse(before, store.getState(), forward)
+				? directFieldPatchInverse(
+						before,
+						store.getState(),
+						forward,
+						lookupContext,
+					)
 				: undefined;
 		undoStack.push({
 			forward,

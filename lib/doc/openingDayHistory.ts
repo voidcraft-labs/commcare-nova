@@ -44,6 +44,12 @@ export function writeUpdateIn(
 	operation: Uuid,
 	key: CaseWriteKey,
 ) {
+	type UpdateForm = Extract<Mutation, { kind: "updateForm" }>;
+	type WriteUpdate = Extract<
+		NonNullable<UpdateForm["caseOperationPatch"]>,
+		{ operation: "update-write" }
+	>;
+	let first: WriteUpdate | undefined;
 	for (const mutation of batch) {
 		if (mutation.kind !== "updateForm" || mutation.uuid !== form) continue;
 		const update = mutation.caseOperationPatch;
@@ -51,9 +57,14 @@ export function writeUpdateIn(
 			update?.operation === "update-write" &&
 			update.uuid === operation &&
 			sameCaseWriteKey(update.key, key)
-		)
-			return update;
+		) {
+			// A joined recovery can change the condition of the write
+			// before an undo restores its value. Only the latter is guarded.
+			if (update.restoreOpeningDayAgainst !== undefined) return update;
+			first ??= update;
+		}
 	}
+	return first;
 }
 
 /**
