@@ -1139,7 +1139,7 @@ function fixedTextGuard(step: ProgramStep, write: CaseOperationWrite) {
 
 function usesTrimmedUpdate(step: ProgramStep, write: CaseOperationWrite) {
 	// The parent name reads a trimmed sibling. Its owner reads the
-	// question itself, before HQ normalizes the stored owner ID.
+	// question itself, including any surrounding spaces.
 	return (
 		fixedTextGuard(step, write) ||
 		(isFacetWriteThroughIndex(write) &&
@@ -6236,17 +6236,20 @@ async function resolveOperationProgram(
 					),
 				);
 			} else if (isFacetWriteThroughIndex(write)) {
-				// The name or owner of the case above, prepared as the
-				// operation's own rename and owner are: CommCare HQ writes the
-				// key into that case's block as its `case_name` or `owner_id`.
+				// HQ adds the same native update to the parent block as it
+				// does to the selected case. Only the name reads a trimmed
+				// sibling (casePlacementPlan.ts::questionPath).
 				const raw = evaluatedText(evaluated);
-				value = prepareText(
-					write.property === "case_name" ? "rename" : "owner",
-					raw,
-					instance.envelope.allowBlankNameWrites?.has(writeIndex)
-						? "allow"
-						: "reject",
-				);
+				value =
+					write.property === "owner_id"
+						? prepareText("owner", raw, "allow", "native-raw")
+						: prepareText(
+								"rename",
+								raw,
+								instance.envelope.allowBlankNameWrites?.has(writeIndex)
+									? "allow"
+									: "reject",
+							);
 			} else if (isTextScalarColumnWrite(write.property)) {
 				const text =
 					instance.envelope.basicExternalIdDay === true &&
@@ -6417,7 +6420,10 @@ async function resolveOperationProgram(
 			);
 			const deviceText =
 				lexical !== undefined &&
-				(savedNameLeaf || savedDeviceLeaf || write.nativeScalar === "raw")
+				(savedNameLeaf ||
+					savedDeviceLeaf ||
+					write.nativeScalar === "raw" ||
+					(write.via !== undefined && write.property === "owner_id"))
 					? normalizeCaseScalarTextValue(lexical)
 					: lexical;
 			const submitted: SubmittedCaseProperty = {
