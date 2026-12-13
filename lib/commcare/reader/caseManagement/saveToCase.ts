@@ -1675,34 +1675,35 @@ const SHARED_UPDATE_SEGMENTS: readonly SaveToCaseBlockSegment[] = [
 	"block",
 ];
 
-/** A selected ID is the same row at the enclosing group and at a property
- * leaf. Only rewrite the exact current-row path in this comparison. */
-function withSelectedPresenceReference(
+/** Compare a shared row's presence from its enclosing condition group.
+ * A form answer and the selected ID take the same route from there on.
+ * Remove only the extra climb from the property. A bare path inside a
+ * predicate starts at its candidate, while current() still starts at the
+ * bind. Never equate leaving a repeat and re-entering it with staying. */
+function presenceAtGroup(
 	text: string,
-	context: readonly string[],
-	selected: readonly string[],
+	row: readonly string[],
+	group: readonly string[],
 ): string {
 	const syntax = parse(text);
-	if (syntax === undefined) return text;
-	const parents = context.length - selected.length + 1;
-	const replacements: FormSyntax[] = [];
-	visitSyntax(syntax, (candidate) => {
-		const steps = relativeContextPathSteps(candidate);
-		if (
-			candidate.kind === "child" &&
-			steps?.length === parents + 1 &&
-			steps.at(-1) === "@id" &&
-			steps.slice(0, -1).every((step) => step === "..") &&
-			resolveContextPath(candidate, context, "data")?.join("/") ===
-				selected.join("/")
-		)
-			replacements.push(candidate);
+	if (!syntax || !group.every((name, i) => row[i] === name)) return text;
+	const climb = row.length - group.length + 1;
+	const replacements: { node: FormSyntax; path: string }[] = [];
+	const predicates = new Set<FormSyntax>();
+	let predicateEnd = -1;
+	visitSyntax(syntax, (node) => {
+		if (node.kind === "filter") predicates.add(node.where);
+		if (predicates.has(node)) predicateEnd = Math.max(predicateEnd, node.to);
+		if (node.kind !== "child") return;
+		const steps = relativeContextPathSteps(node);
+		if (steps?.length !== climb || !steps.every((step) => step === ".."))
+			return;
+		const current = resolveContextPath(node, row, "data") !== undefined;
+		if (!current && node.from < predicateEnd) return;
+		replacements.push({ node, path: current ? "current()/.." : ".." });
 	});
-	for (const candidate of replacements.reverse())
-		text =
-			text.slice(0, candidate.from) +
-			"selected-case-row-id()" +
-			text.slice(candidate.to);
+	for (const { node, path } of replacements.reverse())
+		text = text.slice(0, node.from) + path + text.slice(node.to);
 	return text;
 }
 
@@ -3325,11 +3326,7 @@ function readBlock(
 		const relevant = condition?.text;
 		const tree = parse(relevant);
 		const parts = tree === undefined ? [] : disjuncts(tree);
-		const selectedRow = block.wrappers.find((wrapper) =>
-			isSelectedCaseWrapper(xform, wrapper),
-		);
-		const selected =
-			selectedRow === undefined ? [] : [...selectedRow.path, "@id"];
+		const group = block.path.slice(0, -1);
 		sharedHolds =
 			links.length > 0
 				? relevant === undefined
@@ -3338,16 +3335,8 @@ function readBlock(
 					parts.every((part, at) => {
 						const presence = presences[at];
 						return sameXPathText(
-							withSelectedPresenceReference(
-								relevant.slice(part.from, part.to),
-								block.path.slice(0, -1),
-								selected,
-							),
-							withSelectedPresenceReference(
-								presence.text,
-								presence.path,
-								selected,
-							),
+							relevant.slice(part.from, part.to),
+							presenceAtGroup(presence.text, presence.path, group),
 							{ ruleSet: "form" },
 						);
 					});

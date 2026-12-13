@@ -469,24 +469,25 @@ function related(
 			...(ctx.rewrites?.observeComparison && {
 				comparisonRelations: [...(ctx.comparisonRelations ?? []), relation.via],
 			}),
-			types: pushRowScope(ctx.types, {
-				kind: "case",
-				root:
-					ctx.root === "casedb" || ctx.root === "results"
-						? ctx.root
-						: "results:inline",
-				...(relation.destinationCaseType === undefined
-					? {}
-					: { caseType: relation.destinationCaseType }),
+			// A self count emits its condition inline. Only a traversal puts
+			// relative paths and their types in a new candidate row.
+			...(relation.via.kind !== "self" && {
+				types: pushRowScope(ctx.types, {
+					kind: "case",
+					root:
+						ctx.root === "casedb" || ctx.root === "results"
+							? ctx.root
+							: "results:inline",
+					...(relation.destinationCaseType === undefined
+						? {}
+						: { caseType: relation.destinationCaseType }),
+				}),
+				anchor: descendOnDeviceCaseAnchor(ctx.anchor, relation.via),
+				bindings: {
+					...clearLookupRowScope(ctx.bindings),
+					emitSelfProperty: undefined,
+				},
 			}),
-			anchor: descendOnDeviceCaseAnchor(ctx.anchor, relation.via),
-			bindings:
-				relation.via.kind === "self"
-					? ctx.bindings
-					: {
-							...clearLookupRowScope(ctx.bindings),
-							emitSelfProperty: undefined,
-						},
 		},
 	};
 }
