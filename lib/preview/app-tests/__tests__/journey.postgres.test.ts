@@ -188,6 +188,189 @@ it("compares Save only if changed against the record this App Test form opened w
 	await step({ kind: "finish" });
 });
 
+it.each(["target", "link", "direct"] as const)(
+	"resolves a generated numeric case ID in an App Test follow-up (%s)",
+	async (mode) => {
+		const formUuid = testUuid("visit");
+		const selection = testUuid("selection");
+		const total = testUuid("save-total");
+		const target = {
+			kind: "expression" as const,
+			expr: term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation: total,
+					facet: { role: "property", name: "total" },
+				},
+				spelling: "absolute",
+			}),
+		};
+		const direct = mode === "direct";
+		const doc = buildDoc(
+			{
+				caseTypes: [
+					{ name: "patient", properties: [{ name: "total", label: "Total" }] },
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: formUuid,
+								name: "Visit",
+								type: "followup",
+								fields: [f({ uuid: selection, kind: "text", id: "selection" })],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				const form = draft.forms[formUuid];
+				form.caseOperations = [
+					{
+						uuid: total,
+						id: "save_total",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "save_total"],
+						},
+						writes: [
+							{
+								property: "total",
+								value: {
+									kind: "call",
+									fn: "number",
+									args: [term(formField(selection))],
+								},
+							},
+						],
+					},
+				];
+				// Each lookup must request opening records on its own.
+				if (mode !== "link")
+					form.caseOperations.push({
+						uuid: testUuid("rename-parent"),
+						id: "rename_parent",
+						action: "update",
+						caseType: "patient",
+						target,
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "rename_parent"],
+							...(direct && { keepTargetId: true as const }),
+						},
+						rename: term(literal("Visited")),
+					});
+				if (mode !== "target")
+					form.caseOperations.push({
+						uuid: testUuid("link-parent"),
+						id: "link_parent",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						links: [
+							{
+								identifier: "parent",
+								relationship: "child",
+								targetType: "patient",
+								target,
+								...(direct && { keepTargetId: true as const }),
+							},
+						],
+					});
+			},
+		);
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(verdict.nextDoc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		const { testId, step } = await startAppTest(scope, {
+			requestId: "start",
+			expectedBlueprintSeq: 0,
+			input: {
+				purpose: "Use a calculated number to identify another patient",
+				scenario: {
+					records: [
+						{ id: "selected", caseType: "patient", name: "Selected" },
+						{ id: "0317", caseType: "patient", name: "Other" },
+						...(direct
+							? [{ id: "317", caseType: "patient", name: "Exact" }]
+							: []),
+					],
+				},
+			},
+		});
+		const opened = await continueAppTest(scope, {
+			testId,
+			expectedStep: step,
+			requestId: "open",
+			actions: [
+				{ action: { kind: "menu", moduleUuid: doc.moduleOrder[0] } },
+				{ action: { kind: "select", caseIds: ["selected"] } },
+				{ action: { kind: "continue" } },
+				{ action: { kind: "form", formUuid } },
+				{
+					action: {
+						kind: "answer",
+						answers: [{ path: "selection", value: "317" }],
+					},
+				},
+			],
+		});
+		expect(opened.observation).toMatchObject({ screen: "form" });
+		const namespace = appTestNamespace(testId);
+		const cases = sql.id(namespace, "cases");
+		// A later arrival would make the numeric match ambiguous in a fresh
+		// restore. A direct ID must still use the exact spelling with both held.
+		if (!direct)
+			await sql`INSERT INTO ${cases}(app_id, project_id, case_id, case_type, case_name, status, opened_on, modified_on, owner_id, properties)
+				VALUES (${scope.appId}, ${scope.projectId}, '317', 'patient', 'Late', 'open', now(), now(), ${scope.actorUserId}, '{}')`.execute(
+				h.db(),
+			);
+		const saved = await continueAppTest(scope, {
+			testId,
+			expectedStep: opened.step,
+			requestId: "submit",
+			action: { kind: "submit" },
+		});
+		expect(saved.observation).toMatchObject({ savedInTest: true });
+		const result = await sql`
+			SELECT properties->>'total' AS total,
+				(SELECT case_id FROM ${cases} WHERE case_name = 'Visited') AS renamed,
+				(SELECT ancestor_id FROM ${sql.id(namespace, "case_indices")}
+				 WHERE case_id = 'selected' AND identifier = 'parent') AS linked
+			FROM ${cases} WHERE case_id = 'selected'
+		`.execute(h.db());
+		const expectedId = direct ? "317" : "0317";
+		expect(result.rows).toEqual([
+			{
+				total: "317",
+				renamed: mode === "link" ? null : expectedId,
+				linked: mode === "target" ? null : expectedId,
+			},
+		]);
+		await continueAppTest(scope, {
+			testId,
+			expectedStep: saved.step,
+			requestId: "finish",
+			action: { kind: "finish" },
+		});
+	},
+);
+
 it.each([false, true])(
 	"reads the exact App Test case ID at its ready position (positioned: %s)",
 	{

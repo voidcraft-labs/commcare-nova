@@ -3715,12 +3715,7 @@ function generatedCaseLeaf(
 	let requiresAnswer = write?.requiresPresentAnswer === true;
 	let changedProperty = write?.onlyIfChanged ? write.property : undefined;
 	let lookupType: string | undefined;
-	if (facet.role === "case-id") {
-		const selected = targetAtOpening();
-		expression =
-			typeof selected === "object" ? selected : textValue(selected ?? "");
-		lookupType = targetLookupType(producer.envelope);
-	} else if (facet.role === "case-name") {
+	if (facet.role === "case-name") {
 		expression = operation.name;
 		trimmed = guardedFacet(producer.envelope, "name");
 	} else if (facet.role === "case-type") {
@@ -4681,7 +4676,17 @@ async function resolveOperationProgram(
 			};
 			valuesByInstance.set(slot.instance, bag);
 		}
-		const value = valueResults[slotIndex];
+		// A selected branch can supply a number even when the form
+		// declares a text result. A raw case scalar receives the same
+		// spelling as a later read of that leaf. A trim guard already
+		// applied string(), and properties have their own storage rules.
+		const raw = valueResults[slotIndex];
+		const value =
+			typeof raw === "number" &&
+			slot.kind !== "modifiedAt" &&
+			!(typeof slot.kind === "object" && "write" in slot.kind)
+				? calculatedCaseLeafText(raw)
+				: raw;
 		if (slot.kind === "name") bag.name = value;
 		else if (slot.kind === "rename") bag.rename = value;
 		else if (slot.kind === "owner") bag.owner = value;
