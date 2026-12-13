@@ -74,7 +74,6 @@ import {
 	type CasePropertyRenamePlanIssue,
 	planCasePropertyRenames,
 } from "@/lib/doc/casePropertyRenames";
-import { deepEqual } from "@/lib/doc/deepEqual";
 import { incrementalValidationScope } from "@/lib/doc/incrementalValidationScope";
 import {
 	type LookupValidationContext,
@@ -97,6 +96,11 @@ import {
 } from "@/lib/doc/mutationSequenceAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
+import {
+	openingDaySourceChanged,
+	staleOpeningDayRestore,
+	writeUpdateIn,
+} from "@/lib/doc/openingDayHistory";
 import type {
 	Mutation,
 	MutationRefusal,
@@ -665,6 +669,26 @@ export function* prepareMutationCandidateSteps(
 			results: [],
 			refusedMutation: { mutationIndex: refusedAt, refusal },
 		};
+	for (const mutation of mutations) {
+		if (mutation.kind !== "updateForm") continue;
+		// An operation added whole can introduce a form's first mark without
+		// a write patch. Check it here without changing old rows' replay.
+		const added = mutation.caseOperationChange;
+		if (
+			added?.operation === "add" &&
+			added.value.writes?.some((write) => write.reservedName)
+		) {
+			pending ??= new Set();
+			pending.add(mutation.uuid);
+		}
+		if (staleOpeningDayRestore(prevDoc, nextDoc, mutation))
+			return {
+				mutations,
+				nextDoc: prevDoc,
+				results: [],
+				targetAdmissionIssue: true,
+			};
+	}
 	const moveIssue = implicitTabMembershipChange(prevDoc, nextDoc, mutations);
 	if (moveIssue)
 		return {
@@ -719,12 +743,12 @@ export function settleLookupCaseWrites(
 				types,
 			);
 			const changed = flips.filter(({ operation, key }) => {
-				const value = (from: BlueprintDoc) =>
-					from.forms[form]?.caseOperations
-						?.find((op) => op.uuid === operation)
-						?.writes?.find((write) => sameCaseWriteKey(write, key))?.value;
+				// An inverse restores exactly the value and mark the author had.
+				// Preparation has checked both ends against the recorded edit.
+				const update = writeUpdateIn(prepared.mutations, form, operation, key);
+				if (update?.restoreOpeningDayAgainst !== undefined) return false;
 				return (
-					!deepEqual(value(pending.before), value(doc)) ||
+					openingDaySourceChanged(pending.before, doc, form, operation, key) ||
 					!prior.some(
 						(old) =>
 							old.operation === operation && sameCaseWriteKey(old.key, key),

@@ -219,6 +219,13 @@ opinion yet stays comparable. A date and time whose clock may be gone carries
 `clockLost`, and an assignment of it to a date-and-time destination is
 `expected-value` reason `clock-lost`.
 
+The document alone decides the case catalog and answer binds. For a case
+write, `inferWriterAnswers` settles the Hidden Values against the Project's
+column types with that same catalog. It keeps the result for that document
+and immutable table index only. Missing column types propagate through
+calculated answers so the reducer leaves a held opening day for the gate.
+The validator and the reader check writers against the same projection.
+
 An incoming bare comparison can have the same two operands as a Nova
 comparison of moments and give a different answer. The comparison itself
 keeps `heldCoreComparison` where `instantOperand.ts::readingHoldsCoreComparison`

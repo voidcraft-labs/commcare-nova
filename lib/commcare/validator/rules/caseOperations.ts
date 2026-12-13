@@ -117,7 +117,10 @@ import {
 	possibleCaseOperationWriteTypes,
 	preservesAuthoredCreateType,
 } from "@/lib/domain/caseTypeFormula";
-import { slotTypeErrors } from "@/lib/domain/caseWriteMark";
+import {
+	openingDayNeedsSlotCheck,
+	slotTypeErrors,
+} from "@/lib/domain/caseWriteMark";
 import {
 	caseWriteCalendarDayRead,
 	caseWriteValueField,
@@ -1741,7 +1744,9 @@ function validateWrites(
 				),
 			);
 		const fieldOwnsAssignment =
-			!computesCaseType && fieldJudgesItsOwnType(ctx, write.value);
+			!computesCaseType &&
+			fieldJudgesItsOwnType(ctx, write.value) &&
+			!(read && openingDayNeedsSlotCheck(ctx.doc, write.property, read.field));
 		const writerTypes =
 			reached === undefined || fieldOwnsAssignment
 				? undefined

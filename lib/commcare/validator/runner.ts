@@ -337,7 +337,7 @@ export function* structuralValidationSteps(
 
 	// App rules always run — see SCOPE_EXEMPT_CODES for why.
 	for (const rule of APP_RULES) {
-		errors.push(...rule(doc));
+		errors.push(...rule(doc, lookupTables));
 	}
 
 	const entryPlan = entryPlanContext(doc);

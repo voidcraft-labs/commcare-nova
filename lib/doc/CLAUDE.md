@@ -63,6 +63,17 @@ parent removal and child removals before their parent.
 
 **Undo is a COMMAND LOG, not a snapshot stack.** Each authored write also records `{ forward, inverse }` — the batch applied, and the delta back — gated on `suppressionDepth` rather than the replay bracket, because history is suppressed during agent and replay brackets, while only replay suppresses persistence. Agent-generated changes are not author undo steps. `undo()` applies the inverse through the ordinary write path, so it queues for persistence like any other edit; `undoBatch()` / `redoBatch()` let the caller run the commit gate first. A command carries its own anchors, so a peer's insert cannot move where an undo lands and the history never needs rebasing. Nested replay brackets keep `remoteFrameApplyInProgress` true until the outermost replay closes. A `startTracking()` requested while any bracket is open releases the one-time birth pause only after all brackets close.
 
+An older save may have kept a mark on a date column before Nova checked
+Project column types. When undo restores that write, `openingDayHistory.ts`
+records the original value and mark on the keyed `update-write` and the
+value and mark left by the edit in `restoreOpeningDayAgainst` (null after
+removal). The gate checks both ends before it preserves this one historical
+mark. An ordinary edit, even one carrying `reservedName: true`, still drops
+an unnecessary mark. For a write that saves a Hidden Value the gate and the
+inverse also compare its calculation or starting value, including copies
+through other Hidden Values. The inverse stays one command batch through
+autosave, replay and redo.
+
 The public `Mutation` union has one strict `mutationSchema`, used identically by builder, SA/MCP, commit, accepted rows, events, streams, diffs, undo, and replay from the canonical baseline. Mutation rows before that baseline are archived audit data and never parse through the current schema. There is no `replaceForm`: a whole-form result decomposes into `updateForm` plus granular field changes. There are no `notify*` mutations or reducer metadata channels.
 
 Localization uses that same replayable dialect: `relabelSourceLanguage`,

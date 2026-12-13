@@ -26,7 +26,9 @@
  * unknown, never text: a copy chain resolves once a real writer's opinion
  * arrives and a cycle stays unknown. The checker's comparison verdicts still
  * read an untyped property as text; inference and writer agreement do not.
- * Data tables are no document fact, so inference reads none.
+ * The stored case catalog never depends on a Project's current tables.
+ * For writer admission inferWriterAnswers settles Hidden Values again with
+ * the supplied column types, keeping the document's catalog and binds.
  *
  * **What Core holds.** A Hidden Value can declare its answer type. Its automatic bind is `xsd:dateTime` when its write
  * destination is a date and time (`fieldValueType`), else `xsd:string`. A
@@ -72,6 +74,7 @@ import { orderedCaseOperations, RESERVED_CASE_OPERATION_TYPES } from "../forms";
 import { proseText } from "../prose";
 import {
 	CASE_LOCATION_PROPERTY,
+	CASE_OPENED_DAY_PROPERTY,
 	isStandardCaseListProperty,
 	isWritableStandardCaseProperty,
 	STANDARD_CASE_LIST_PROPERTY_DATA_TYPES,
@@ -98,11 +101,13 @@ import {
 	ANY_TYPE,
 	type CheckPath,
 	copiedNumericOutput,
+	inferHiddenValue,
 	inferRecordQuery,
 	isValueStorageAssignable,
 	type NodeType,
 	numericCopyDestination,
 	type ScalarHeld,
+	STRUCTURAL_LOOKUP_CHECK_CODES,
 	scalarDataType,
 	typeOf,
 	visitAssignmentOutputs,
@@ -229,6 +234,8 @@ export interface ExpressionInference {
 	>;
 	/** Every Hidden Value that writes a case property. */
 	readonly hiddenOpinions: ReadonlyMap<Uuid, HiddenOpinion>;
+	/** Answers whose calculation or starting value needs a missing column. */
+	readonly unresolvedLookupFields: ReadonlySet<Uuid>;
 }
 
 /** Why a Hidden Value writer disagrees with the property it writes. */
@@ -280,6 +287,32 @@ export function inferExpressionTypes(doc: PersistableDoc): ExpressionInference {
 		IN_PROGRESS.delete(doc);
 		IN_PROGRESS.delete(view);
 	}
+}
+
+const writerAnswers = new WeakMap<
+	PersistableDoc,
+	WeakMap<LookupTypeIndex, ExpressionInference>
+>();
+
+/** A Project snapshot supplies the types a Hidden Value can submit, even
+ * through another calculation. It cannot change a property's stored type.
+ * Keep each result with the exact immutable snapshot that supplied it. */
+export function inferWriterAnswers(
+	doc: PersistableDoc,
+	lookupTables?: LookupTypeIndex,
+): ExpressionInference {
+	const base = inferExpressionTypes(doc);
+	if (!lookupTables?.size || !base.unresolvedLookupFields.size) return base;
+	let byTables = writerAnswers.get(doc);
+	if (!byTables) {
+		byTables = new WeakMap();
+		writerAnswers.set(doc, byTables);
+	}
+	const cached = byTables.get(lookupTables);
+	if (cached) return cached;
+	const result = new Inference(withFieldParent(doc), lookupTables).run(base);
+	byTables.set(lookupTables, result);
+	return result;
 }
 
 const NAMED_BY_INFERENCE = new WeakMap<PersistableDoc, ReadonlySet<string>>();
@@ -456,13 +489,18 @@ function directHiddenDayWriter(
  */
 export function hiddenWriterVerdicts(
 	doc: PersistableDoc,
+	lookupTables?: LookupTypeIndex,
 ): readonly HiddenWriterVerdict[] {
-	const inference = inferExpressionTypes(doc);
+	const inference = inferWriterAnswers(doc, lookupTables);
 	const verdicts: HiddenWriterVerdict[] = [];
 	for (const writer of inference.hiddenOpinions.values()) {
-		const property = inference.propertyTypes
-			.get(writer.caseType)
-			?.get(writer.property) ?? { type: undefined, origin: undefined };
+		// Case metadata is read as a timestamp. Its update takes a day.
+		const property: PropertyAgreement =
+			writer.property === CASE_OPENED_DAY_PROPERTY
+				? { type: "date", origin: { kind: "standard" } }
+				: (inference.propertyTypes
+						.get(writer.caseType)
+						?.get(writer.property) ?? { type: undefined, origin: undefined });
 		const findings: HiddenWriterFinding[] = [];
 		if (property.type !== undefined) {
 			const fitted = FITTED_PROPERTY_TYPES.has(property.type);
@@ -691,6 +729,7 @@ interface OperationWrite {
 }
 /** One Hidden Value typed over one set of provisional facts. */
 interface HiddenAnalysis {
+	readonly unresolvedLookup?: boolean;
 	readonly expressionType: CasePropertyDataType | undefined;
 	readonly whole: NodeType | undefined;
 	readonly outputs: readonly (HiddenWriterOutput & {
@@ -755,7 +794,10 @@ class Inference {
 		}
 	>();
 
-	constructor(private readonly doc: BlueprintDoc) {
+	constructor(
+		private readonly doc: BlueprintDoc,
+		private readonly lookupTables: LookupTypeIndex = EMPTY_LOOKUP,
+	) {
 		this.relationTypes = caseTypesWithRelations(doc);
 		this.untyped = untypedExpressionFacts(doc);
 		const declared = this.relationTypes;
@@ -832,6 +874,10 @@ class Inference {
 					});
 				for (const write of operation.writes ?? []) {
 					if (write.property.length === 0 || write.fromLinkedRecord) continue;
+					// A marked opening day takes the answer as submitted. It
+					// cannot claim the first typed destination of a Hidden Value.
+					if (write.property === CASE_OPENED_DAY_PROPERTY && write.reservedName)
+						continue;
 					// A write through `via` lands on the case above, as a `prop`
 					// read's ancestor arm resolves it; an unresolved one has no
 					// destination to type.
@@ -975,7 +1021,17 @@ class Inference {
 		);
 	}
 
-	run(): ExpressionInference {
+	run(base?: ExpressionInference): ExpressionInference {
+		if (base) {
+			const properties = new Map<string, PropertyAgreement>();
+			for (const [type, byName] of base.propertyTypes)
+				for (const [name, agreement] of byName)
+					properties.set(propertyKey(type, name), agreement);
+			return this.finish(
+				this.settle({ hidden: base.hiddenTypes, properties, operations: [] }),
+				base,
+			);
+		}
 		let state: TypingState = {
 			hidden: new Map(
 				this.hiddenSites.map((site) => [site.field.uuid, undefined]),
@@ -1073,17 +1129,20 @@ class Inference {
 			if (site.write !== undefined && analysis !== undefined)
 				hiddenOpinions.set(site.field.uuid, analysis);
 		}
-		const properties = this.resolveProperties(
-			hiddenOpinions,
-			state.operations,
-			state.properties,
-		);
+		const properties = this.lookupTables.size
+			? state.properties
+			: this.resolveProperties(
+					hiddenOpinions,
+					state.operations,
+					state.properties,
+				);
 		const hidden = new Map<Uuid, CasePropertyDataType | undefined>();
 		for (const site of this.hiddenSites)
 			hidden.set(
 				site.field.uuid,
 				this.hiddenDataType(site, analyses.get(site.field.uuid), properties),
 			);
+		if (this.lookupTables.size) return { ...state, hidden };
 		const nextCatalog = this.concreteCatalogOf(properties);
 		const operations = this.operationWrites.map((write) =>
 			this.operationOpinion(write, nextCatalog, hidden),
@@ -1094,8 +1153,11 @@ class Inference {
 	/** Held classes and clock loss over the settled types: both are
 	 * fixpoints of their own (a copy holds what it copies), and neither moves
 	 * a data type. */
-	private finish(state: TypingState): ExpressionInference {
-		const caseTypes = this.catalog(state.properties);
+	private finish(
+		state: TypingState,
+		base?: ExpressionInference,
+	): ExpressionInference {
+		const caseTypes = base?.caseTypes ?? this.catalog(state.properties);
 		const concrete = concreteCatalog(caseTypes);
 		let held = new Map<Uuid, ScalarHeld>();
 		let clockLost = new Set<Uuid>();
@@ -1187,6 +1249,30 @@ class Inference {
 				wholeType: analysis?.expressionType,
 			});
 		}
+		const unresolvedLookupFields = new Set<Uuid>();
+		for (const [uuid, analysis] of analyses)
+			if (analysis.unresolvedLookup) unresolvedLookupFields.add(uuid);
+		if (unresolvedLookupFields.size) {
+			// Carry the missing type through copies and compound calculations.
+			const readers = new Map<Uuid, Uuid[]>();
+			for (const [uuid, dependencies] of this.siteReads)
+				for (const source of dependencies) {
+					const users = readers.get(source) ?? [];
+					users.push(uuid);
+					readers.set(source, users);
+				}
+			for (const source of unresolvedLookupFields)
+				for (const uuid of readers.get(source) ?? [])
+					unresolvedLookupFields.add(uuid);
+		}
+		const answers = {
+			hiddenTypes,
+			hiddenHeld: held,
+			clockLost,
+			hiddenOpinions,
+			unresolvedLookupFields,
+		};
+		if (base) return { ...base, ...answers };
 		return {
 			caseTypes,
 			workerCaseType: usercaseCaseType(
@@ -1195,12 +1281,9 @@ class Inference {
 					caseType === USERCASE_CASE_TYPE ? [property] : [],
 				),
 			),
-			hiddenTypes,
-			hiddenHeld: held,
-			clockLost,
+			...answers,
 			writerOpinions: this.writerOpinions(state, hiddenOpinions),
 			propertyTypes: this.propertyTypes(state.properties),
-			hiddenOpinions,
 		};
 	}
 
@@ -1289,7 +1372,7 @@ class Inference {
 		const ctx = slotContext(
 			this.doc,
 			{ entity: "field", uuid: site.field.uuid, slot: site.source },
-			EMPTY_LOOKUP,
+			this.lookupTables,
 			{ facts },
 		);
 		if (ctx === undefined) return unknown;
@@ -1311,7 +1394,7 @@ class Inference {
 			write && site.source === "calculate" && transparent
 				? numericCopyDestination(expression, ctx, destinationType)
 				: undefined;
-		const whole = typeOf(expression, ctx);
+		const { type: whole, errors } = inferHiddenValue(expression, ctx);
 		const outputs: (HiddenWriterOutput & { node: NodeType | undefined })[] = [];
 		visitAssignmentOutputs(expression, [], (output, path) => {
 			const node = typeOf(output, ctx);
@@ -1337,6 +1420,9 @@ class Inference {
 		);
 		const opinion = agreedStorageType(typed);
 		return {
+			unresolvedLookup: errors.some(({ code }) =>
+				STRUCTURAL_LOOKUP_CHECK_CODES.has(code),
+			),
 			expressionType: hiddenAssignmentType(site, whole, false),
 			whole,
 			outputs,

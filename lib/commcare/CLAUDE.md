@@ -973,6 +973,12 @@ refuses such a writer (`reader/caseManagement/catalog.ts::settleWriterTypes`). E
 property, and a starting value that reads the case's own value of the
 property (a preload) types as that property, so it holds no opinion.
 
+The writer verdict uses the same table definitions as the operation's
+expression check. A Hidden Value can read a column directly or through
+another Hidden Value. In a Save to Case block the reader checks whether
+the unmarked opening day would accept that answer, including the field's
+first destination and a later write to the opening day.
+
 ### Worker-information identity projection
 
 Custom worker information has one stable document identity and one leaf in
