@@ -330,6 +330,7 @@ export function evaluatePreviewSearchExpression(
 		session,
 		answers: searchInputInstanceValues(searchInputs, inputValues, {
 			opening: environment?.openingSearch,
+			searchAnswerSource: session.searchAnswerSource,
 		}),
 		...searchRestoredInstances(environment),
 		...(lookupData === undefined ? {} : { lookupData }),
@@ -469,7 +470,10 @@ export function emitPreviewSearchPredicate(
 								session,
 								environment,
 							),
-							{ opening: environment.openingSearch },
+							{
+								opening: environment.openingSearch,
+								searchAnswerSource: session.searchAnswerSource,
+							},
 						),
 						...(lookupData === undefined ? {} : { lookupData }),
 						...(constraintCases !== undefined && {

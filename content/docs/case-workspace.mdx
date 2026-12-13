@@ -971,6 +971,11 @@ If the worker presses **Search** with the box empty, it counts as 0
 unless they choose **Search for blank**. A form or a later Search
 that reads those answers sees the same counts in Web Apps.
 
+On Android, Search keeps a starting value of empty text when the worker
+edits another field. It still counts as one answer, so a filter can find
+only cases where that property is blank. If the worker clears the field,
+its count drops to zero.
+
 A required field still needs an answer in the box
 that the worker sees. If a check stops the search, the message stays
 until the worker changes an answer. Web Apps then checks the answers

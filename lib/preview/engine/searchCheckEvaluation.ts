@@ -56,7 +56,10 @@ export function evaluateCheck(
 					session,
 					environment,
 				),
-		{ opening: environment.openingSearch },
+		{
+			opening: environment.openingSearch,
+			searchAnswerSource: session.searchAnswerSource,
+		},
 	);
 	const test = rejection ? numericCheck(check, rejection, answers) : check;
 	const printed = serializeWire(test, {

@@ -2256,7 +2256,13 @@ Core's static casedb spec, whatever the data holds, so they carry that spec
 (`xpathInstances.ts::caseTemplate`). Search answers have no template.
 On the Search screen, a skipped or cleared widget supplies no node. A
 present empty default at opening and Web Apps' explicit **Search for blank**
-each supply one empty node. Required marks use the manager's initialized
+each supply one empty node. Android keeps an initialized empty answer in
+the query manager until that field changes. Editing another prompt leaves
+it in place. Clearing the field removes the key. Web Apps posts its
+widgets, which omit an empty text box unless **Search for blank** is
+checked. `searchInputInstanceValues` uses the platform's
+`searchAnswerSource` to make this distinction before handing the instance
+to a filter, a result screen or a form. Required marks use the manager's initialized
 answers until a field changes or Web Apps posts a request. On a manual
 Search, `searchInputValidation.ts::manualSearchSubmission` checks the
 opening errors first, including generated checks on the original answers.

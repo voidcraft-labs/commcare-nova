@@ -579,15 +579,8 @@ export async function formSearchContext(
 ): Promise<Pick<FormEvaluationContext, "searchAnswers" | "searchResults">> {
 	const moduleUuid = moduleUuidOfForm(doc, form.formUuid);
 	const module = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
-	const projected = (values: ReadonlyMap<string, string>, opening: boolean) =>
-		Array.from(
-			searchInputInstanceValues(
-				module?.caseListConfig?.searchInputs ?? [],
-				values,
-				{ opening },
-			),
-			([name, value]) => ({ name, value }),
-		);
+	const asAnswers = (values: ReadonlyMap<string, string>) =>
+		Array.from(values, ([name, value]) => ({ name, value }));
 	if (
 		moduleUuid === undefined ||
 		!module ||
@@ -597,10 +590,23 @@ export async function formSearchContext(
 	) {
 		const answers = await formsReadSearchFormAnswers(doc, form, world);
 		if (answers === undefined) return {};
+		const { searchAnswerSource } = previewPlatformRules(world.device.platform);
+		const inputs = module?.caseListConfig?.searchInputs ?? [];
+		const values = new Map(answers.map(({ name, value }) => [name, value]));
+		// Android keeps a starting answer even when it is empty. A supplied
+		// empty value clears that prompt. The completed Search below already
+		// reflects edits to each prompt.
+		if (searchAnswerSource === "manager" && form.searchAnswers) {
+			const fields = new Set(inputs.map(({ name }) => name));
+			for (const { name, value } of form.searchAnswers)
+				if (value === "") values.delete(readSearchAnswerKey(name, fields));
+		}
 		return {
-			searchAnswers: projected(
-				new Map(answers.map(({ name, value }) => [name, value])),
-				form.searchAnswers === undefined,
+			searchAnswers: asAnswers(
+				searchInputInstanceValues(inputs, values, {
+					opening: form.searchAnswers === undefined,
+					searchAnswerSource,
+				}),
 			),
 		};
 	}
@@ -675,7 +681,7 @@ export async function formSearchContext(
 		throw new FormEvaluationInputError(
 			"The search before this form did not complete. Supply answers for each of its required inputs.",
 		);
-	const searchAnswers = projected(search.inputValues, search.defaultSearch);
+	const searchAnswers = asAnswers(search.expressionValues);
 	/* An unpublished workspace has no records, so its search finds none. */
 	if (world.store === undefined)
 		return {

@@ -96,6 +96,7 @@ function appTestRouteSearchAnswers(
 				searchInputInstanceValues(inputs, values, {
 					tool: true,
 					opening: frame.searchEntry?.defaultSearch,
+					searchAnswerSource: context.rules.searchAnswerSource,
 				}),
 			),
 		);
@@ -233,10 +234,8 @@ export async function appTestRecords(
 		resultColumns.length > 0
 			? submittedSearchResultDetailAnswers(
 					resultColumns,
-					new Map(search.submitted?.map(({ name, value }) => [name, value])),
-					search.defaultSearch === true,
+					search.expressionValues,
 					menu.caseListConfig?.searchInputs,
-					"tool",
 				)
 			: undefined;
 	const boundedFlatClose =

@@ -146,12 +146,18 @@ export async function appTestDetails(
 		columns,
 		submittedSearchResultDetailAnswers(
 			columns,
-			new Map(
-				screen.source.searchAnswers?.map(({ name, value }) => [name, value]),
+			searchInputInstanceValues(
+				mod.caseListConfig?.searchInputs ?? [],
+				new Map(
+					screen.source.searchAnswers?.map((row) => [row.name, row.value]),
+				),
+				{
+					tool: true,
+					opening: screen.source.searchEntry?.defaultSearch,
+					searchAnswerSource: context.rules.searchAnswerSource,
+				},
 			),
-			screen.source.searchEntry?.defaultSearch === true,
 			mod.caseListConfig?.searchInputs,
-			"tool",
 		),
 	);
 	const retained = searched
@@ -377,7 +383,11 @@ function displayRowArgs(
 			searchInputInstanceValues(
 				selecting?.caseListConfig?.searchInputs ?? config.searchInputs,
 				new Map(source?.searchAnswers?.map((row) => [row.name, row.value])),
-				{ tool: true, opening: source?.searchEntry?.defaultSearch },
+				{
+					tool: true,
+					opening: source?.searchEntry?.defaultSearch,
+					searchAnswerSource: context.rules.searchAnswerSource,
+				},
 			),
 			context.clock.timeZone,
 			null,

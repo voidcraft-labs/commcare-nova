@@ -27,6 +27,7 @@ import {
 	type SearchInputMode,
 	type SearchInputType,
 	searchInputRuntimeValueType,
+	searchInputSendsAnswer,
 	splitMultiSelectSearchAnswer,
 	type Uuid,
 } from "@/lib/domain";
@@ -76,8 +77,8 @@ export { ISO_DATE_PATTERN };
 
 /**
  * Search-input value bag. `<name>:from` / `<name>:to` for range
- * bounds; bare `<name>` otherwise. Empty / absent → input
- * contributes nothing.
+ * bounds; bare `<name>` otherwise. A query manager retains initialized
+ * empty answers. Clearing a field on Android removes its key.
  */
 export type SearchInputValues = ReadonlyMap<string, string>;
 
@@ -86,6 +87,8 @@ interface SearchAnswerProjection {
 	readonly tool?: boolean;
 	/** Core's initialized answers, before Web Apps posts its widgets. */
 	readonly opening?: boolean;
+	/** Who supplies a manual Search. An unqualified post uses Web Apps. */
+	readonly searchAnswerSource?: PreviewPlatformRules["searchAnswerSource"];
 }
 
 type SearchInputRuntimeValueType = CasePropertyDataType;
@@ -219,9 +222,10 @@ export function searchesForBlank(
  * The values CommCare's search-input instance holds for a completed search:
  * {@link withSearchInputExpressionValues} plus the split bounds dropped, so
  * a date range is one `<name>` field, never `<name>:from` / `<name>:to`.
- * Decide presence while the checkbox is still available. A cleared widget
- * sends nothing. Both a checked blank and an initialized empty default send
- * a field with empty text. Once projected, map membership alone answers
+ * Decide presence while the checkbox is still available. Web Apps omits
+ * blank widgets unless checked. Android's QueryRequestUiController sets
+ * the initial text before attaching its listener. Only clearing a field
+ * removes its key from the manager. Once projected, map membership answers
  * `count(#search/<name>)`, including after the query passes to another screen.
  */
 export function searchInputInstanceValues(
@@ -237,7 +241,10 @@ export function searchInputInstanceValues(
 		const value = values.get(input.name);
 		if (
 			value !== undefined &&
-			(value !== "" || projection.opening || searchesForBlank(input, values))
+			(value !== "" ||
+				projection.opening ||
+				projection.searchAnswerSource === "manager" ||
+				searchesForBlank(input, values))
 		)
 			ordered.set(input.name, value);
 		values.delete(input.name);
@@ -300,11 +307,11 @@ export function bindSearchInputValuesInPredicate(
 
 /**
  * Compose every contributing search-input's runtime predicate into
- * one Expression representing the input-driven contribution. Empty /
- * absent simple inputs short-circuit per-input. Advanced predicates
+ * one Expression representing the input-driven contribution. Absent
+ * simple inputs short-circuit per-input. Advanced predicates
  * always contribute: their authored `when-input-present` nodes are
  * the sole source of input-presence gating, matching wire emission.
- * Zero-input or all-empty simple input returns `match-all` so the
+ * Zero-input or all-absent simple input returns `match-all` so the
  * caller can AND-compose unconditionally.
  *
  * `caseType` threads to every `prop(caseType, property, via?)` Term
@@ -316,6 +323,7 @@ export function composeRuntimeFilter(
 	inputValues: SearchInputValues,
 	caseType: string,
 	caseTypeSchemas?: ReadonlyMap<string, CaseType>,
+	presentSearchInputs?: ReadonlySet<Uuid>,
 ): Expression {
 	const rangeErrors = dateRangeInputErrors(searchInputs, inputValues);
 	if (rangeErrors.size > 0) throw new SearchInputValuesError(rangeErrors);
@@ -335,6 +343,7 @@ export function composeRuntimeFilter(
 			knownInputUuids,
 			searchInputs,
 			caseTypeSchemas,
+			presentSearchInputs,
 		);
 		if (clause !== undefined) clauses.push(clause);
 	}
@@ -351,6 +360,7 @@ function clauseForInput(
 	knownInputUuids: ReadonlySet<Uuid>,
 	searchInputs: readonly SearchInputDef[],
 	caseTypeSchemas?: ReadonlyMap<string, CaseType>,
+	presentSearchInputs?: ReadonlySet<Uuid>,
 ): Expression | undefined {
 	switch (input.kind) {
 		// A hidden input seeds the search-input instance for `input(...)`
@@ -365,6 +375,7 @@ function clauseForInput(
 				inputValues,
 				caseType,
 				caseTypeSchemas,
+				presentSearchInputs?.has(input.uuid),
 			);
 		case "advanced":
 			return buildAdvancedArmClause(
@@ -397,12 +408,14 @@ function buildSimpleArmClause(
 	inputValues: SearchInputValues,
 	caseType: string,
 	caseTypeSchemas?: ReadonlyMap<string, CaseType>,
+	present = false,
 ): Expression | undefined {
 	const clause = buildAnsweredSimpleClause(
 		input,
 		inputValues,
 		caseType,
 		caseTypeSchemas,
+		present,
 	);
 	if (!searchesForBlank(input, inputValues)) return clause;
 	// CommCare HQ reads the blank beside an answer as "blank, or matches", and a
@@ -416,6 +429,7 @@ function buildAnsweredSimpleClause(
 	inputValues: SearchInputValues,
 	caseType: string,
 	caseTypeSchemas?: ReadonlyMap<string, CaseType>,
+	present = false,
 ): Expression | undefined {
 	const mode = input.mode ?? defaultModeFor(input.type);
 	if (mode.kind === "range") {
@@ -429,7 +443,11 @@ function buildAnsweredSimpleClause(
 	// nothing on the deployed app, and Preview must agree rather than
 	// quietly matching the trimmed spelling.
 	const value = inputValues.get(input.name);
-	if (value === undefined || value === "") return undefined;
+	if (value === undefined) return undefined;
+	// A generated XPath comparison uses whenInput, so the node alone
+	// enables it. A native blank search uses the separate checkbox below.
+	if (value === "" && (!present || searchInputSendsAnswer(input)))
+		return undefined;
 
 	const property = prop(caseType, input.property, input.via);
 	switch (mode.kind) {

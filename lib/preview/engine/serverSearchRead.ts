@@ -407,6 +407,7 @@ export async function serverRecordsRead(
 												{
 													defaultSearch: search.defaultSearch,
 													openingSearch: search.openingSearch,
+													searchAnswerSource: rules.searchAnswerSource,
 												},
 												request.endpointCaseIds,
 												inheritedOwnerRule

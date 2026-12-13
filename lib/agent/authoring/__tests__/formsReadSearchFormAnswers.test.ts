@@ -309,6 +309,7 @@ it.each([
 function checkAnswerOnlyForm(
 	doc: ReturnType<typeof searchApp>,
 	searchAnswers?: { name: string; value: string }[],
+	device = webAppsDevice(),
 ) {
 	return formSearchContext(
 		doc,
@@ -317,7 +318,7 @@ function checkAnswerOnlyForm(
 			appId: undefined,
 			projectId: "test-project",
 			identity: workerOf(doc),
-			device: webAppsDevice(),
+			device,
 			cases: { rows: [], indices: [] },
 			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
 			store: undefined,
@@ -326,6 +327,38 @@ function checkAnswerOnlyForm(
 		},
 	);
 }
+
+it("keeps an untouched empty Android starting answer beside an edit until that prompt is cleared", async () => {
+	const region = testUuid("empty-starting-region");
+	const doc = searchApp(
+		[
+			simpleSearchInputDef(
+				testUuid("empty-region-patient"),
+				"patient_name",
+				"Patient name",
+				"text",
+				"case_name",
+			),
+			hiddenSearchInputDef(region, "region", "Region", term(literal(""))),
+		],
+		{ uuid: region },
+	);
+	const edited = { name: "patient_name", value: "Ada" };
+	const empty = { name: "region", value: "" };
+	await expect(
+		checkAnswerOnlyForm(doc, [edited], androidDevice()),
+	).resolves.toEqual({
+		searchAnswers: [edited, empty],
+	});
+	await expect(
+		checkAnswerOnlyForm(doc, [edited, empty], androidDevice()),
+	).resolves.toEqual({
+		searchAnswers: [edited],
+	});
+	await expect(checkAnswerOnlyForm(doc, [edited])).resolves.toEqual({
+		searchAnswers: [edited],
+	});
+});
 
 it("checks a later requirement after a valid Search pattern when the form reads answers alone", async () => {
 	const uuid = testUuid("checked-name");

@@ -54,7 +54,6 @@ import { localDeviceCasePatch } from "../engine/caseDatabasePatch";
 import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
 import { previewNavigationMedia } from "../engine/navigationMedia";
-import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import {
 	SearchChoiceUnavailable,
 	searchClaimMemberships,
@@ -257,21 +256,19 @@ async function appTestCompletedSearch(
 			return {
 				menu: supplier,
 				submission: `${supplier}/${index}`,
-				answers: [
-					...searchInputInstanceValues(
-						context.doc.modules[supplier].caseListConfig?.searchInputs ?? [],
-						started.search.inputValues,
-						{ opening: started.search.openingSearch },
-					),
-				],
+				answers: [...started.search.expressionValues],
 				...(needsResults && { results }),
 			};
 		}
-		const { read, refusal } = await prepareAppTestRecords(context, scope, {
-			...state,
-			selections: prior.shownWith,
-			screen: prior,
-		});
+		const { read, refusal, search } = await prepareAppTestRecords(
+			context,
+			scope,
+			{
+				...state,
+				selections: prior.shownWith,
+				screen: prior,
+			},
+		);
 		if (refusal !== undefined) throw new AppTestActionError(refusal);
 		const results = needsResults
 			? await readingSurface("search", () =>
@@ -279,17 +276,10 @@ async function appTestCompletedSearch(
 				)
 			: undefined;
 		if (needsResults && !results) throw refused();
-		const answers = searchInputInstanceValues(
-			context.doc.modules[supplier].caseListConfig?.searchInputs ?? [],
-			new Map(
-				(prior.searchAnswers ?? []).map(({ name, value }) => [name, value]),
-			),
-			{ tool: true, opening: prior.searchEntry?.defaultSearch },
-		);
 		return {
 			menu: supplier,
 			submission: `${supplier}/${index}`,
-			answers: [...answers],
+			answers: [...search.expressionValues],
 			...(results && { results }),
 		};
 	}
@@ -1725,12 +1715,7 @@ async function advanceAppTestOnScreen(
 									caseIds: [],
 									entryCases: state.deviceCases,
 									searchAnswers: Array.from(
-										searchInputInstanceValues(
-											context.doc.modules[screen.moduleUuid].caseListConfig
-												?.searchInputs ?? [],
-											read.search.inputValues,
-											{ opening: read.search.defaultSearch },
-										),
+										read.search.expressionValues,
 										([name, value]) => ({ name, value }),
 									),
 									caseListRegistrationLaunch: {

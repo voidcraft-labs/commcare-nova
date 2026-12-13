@@ -427,6 +427,8 @@ The saved Search keeps the draft keys, including the worker's choice to
 search for blank. The form and earlier Search frames keep the fields Web
 Apps received. A skipped field has no entry. An explicit blank has an entry
 with empty text, so a count still sees it after the next action.
+Android also retains a starting answer of empty text when another field
+changes. The manager removes the entry when the worker clears that prompt.
 
 When a form opens after registration, `appTestStartingSearch` asks for a
 fresh query without a widget post. The Search-first workflow checks and

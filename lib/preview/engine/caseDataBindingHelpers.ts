@@ -1255,6 +1255,7 @@ interface ComposedCaseQuery {
 function composeQueryPredicate({
 	caseListConfig,
 	inputValues,
+	bindings,
 	caseType,
 	caseTypeSchemas,
 	excludedOwnerIds,
@@ -1267,6 +1268,7 @@ function composeQueryPredicate({
 }: {
 	caseListConfig?: CaseListConfig;
 	inputValues?: SearchInputValues;
+	bindings?: TermBindings;
 	caseType: string;
 	caseTypeSchemas?: ReadonlyMap<string, CaseType>;
 	excludedOwnerIds?: readonly string[];
@@ -1312,9 +1314,11 @@ function composeQueryPredicate({
 			effectiveFilterForEmission(searchCsql.authored) !== undefined;
 		hasWorkerConstraint ||=
 			searchCsql.readsAnswers &&
-			[...(expressionInputValues?.values() ?? [])].some(
-				(value) => value !== "",
-			);
+			(bindings?.presentSearchInputs === undefined
+				? [...(expressionInputValues?.values() ?? [])].some(
+						(value) => value !== "",
+					)
+				: bindings.presentSearchInputs.size > 0);
 	} else {
 		const authoredFilter =
 			caseListConfig?.filter !== undefined &&
@@ -1376,6 +1380,7 @@ function composeQueryPredicate({
 				inputValues,
 				caseType,
 				caseTypeSchemas,
+				bindings?.presentSearchInputs,
 			),
 		);
 		if (runtimeFilter !== undefined) {

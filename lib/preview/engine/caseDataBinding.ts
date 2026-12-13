@@ -664,6 +664,7 @@ type PreparedRunningCaseRead =
 			readonly kind: "read";
 			readonly store: CaseStore;
 			readonly read: Parameters<typeof readCases>[1];
+			readonly expressionInputValues?: SearchInputValues;
 			readonly environment: PreviewSearchEnvironment | undefined;
 			readonly deviceCasePatch?: CaseDatabaseSnapshot;
 			readonly context: AuthorizedPreviewRead;
@@ -673,7 +674,7 @@ type PreparedRunningCaseRead =
 			readonly answer: Extract<LoadCasesResult, { kind: "empty" }>;
 			readonly context: AuthorizedPreviewRead;
 			readonly environment: PreviewSearchEnvironment;
-			readonly inputValues?: SearchInputValues;
+			readonly expressionInputValues?: SearchInputValues;
 	  }
 	| Exclude<LoadCasesResult, { kind: "rows" | "empty" }>;
 
@@ -905,6 +906,19 @@ async function prepareRunningCaseRead(
 	)
 		return { kind: "data-refused", reason: { kind: "project-search" } };
 	const chosenCaseIds = parseChosenCaseIds(args.chosenCaseIds);
+	// The signed response keeps the same instance that supplied Results,
+	// including when the request wrapper short-circuits to no matches.
+	const expressionInputValues =
+		inputValues === undefined || args.caseListConfig === undefined
+			? inputValues
+			: searchInputInstanceValues(
+					args.caseListConfig.searchInputs,
+					inputValues,
+					{
+						opening: openingSearch,
+						searchAnswerSource: rules.searchAnswerSource,
+					},
+				);
 	/* A blank value compared where CommCare's search cannot compare one, or
 	 * a row whose obligations the device found holding: the exported search
 	 * sends `match-none()` and finds nothing, with no message, so Preview
@@ -938,17 +952,9 @@ async function prepareRunningCaseRead(
 			},
 			context,
 			environment: requireEnvironment(),
-			inputValues,
+			expressionInputValues,
 		};
 	}
-	const expressionInputValues =
-		inputValues === undefined || args.caseListConfig === undefined
-			? inputValues
-			: searchInputInstanceValues(
-					args.caseListConfig.searchInputs,
-					inputValues,
-					{ opening: openingSearch },
-				);
 	const bindings = {
 		...previewCaseStoreBindings(
 			searchSession,
@@ -1056,6 +1062,7 @@ async function prepareRunningCaseRead(
 		store,
 		context,
 		environment,
+		expressionInputValues,
 		deviceCasePatch,
 		read: {
 			...(deviceCasePatch && !searched && { deviceCasePatch }),
@@ -1107,7 +1114,11 @@ async function prepareRunningCaseRead(
 								caseType: args.caseType,
 								moduleUuid: environment.moduleUuid,
 							},
-							{ defaultSearch: args.defaultSearch, openingSearch },
+							{
+								defaultSearch: args.defaultSearch,
+								openingSearch,
+								searchAnswerSource: rules.searchAnswerSource,
+							},
 							undefined,
 							authoredExcludedOwnerIds,
 						)
@@ -1574,20 +1585,6 @@ const replayedSelectionSchema = z
 	.max(1000)
 	.refine((ids) => new Set(ids).size === ids.length);
 
-function keptInlineSearchAnswers(
-	module: NonNullable<BlueprintDoc["modules"][string]>,
-	answers: SearchInputValues | undefined,
-	opening: boolean | undefined,
-): readonly [string, string][] {
-	return [
-		...searchInputInstanceValues(
-			module.caseListConfig?.searchInputs ?? [],
-			answers ?? new Map(),
-			{ opening },
-		),
-	];
-}
-
 /**
  * What a Search read keeps of its response: the response a form or a
  * Details screen reads, kept for the document it ran on
@@ -1606,7 +1603,6 @@ function searchResponseRetention(
 		| "searchSubmission"
 		| "previewRun"
 		| "caseIds"
-		| "defaultSearch"
 		| "viewerTimeZone"
 	>,
 	prepared: Extract<PreparedRunningCaseRead, { kind: "read" }>,
@@ -1652,12 +1648,11 @@ function searchResponseRetention(
 			: undefined;
 	const answers = prepared.read.inputValues;
 	const submittedAnswers =
-		answers === undefined
+		prepared.expressionInputValues === undefined
 			? undefined
 			: submittedSearchResultDetailAnswers(
 					resultColumns,
-					answers,
-					args.defaultSearch === true,
+					prepared.expressionInputValues,
 					module?.caseListConfig?.searchInputs,
 				);
 	const retain: NonNullable<Parameters<typeof readCases>[2]> = {};
@@ -1712,11 +1707,7 @@ function searchResponseRetention(
 			return scope && module && keptOn !== undefined
 				? keepSearchResult({ ...scope, document: keptOn }, prepared.context, {
 						...snapshot,
-						formSearchAnswers: keptInlineSearchAnswers(
-							module,
-							answers,
-							args.defaultSearch,
-						),
+						formSearchAnswers: [...(prepared.expressionInputValues ?? [])],
 					})
 				: undefined;
 		};
@@ -1819,11 +1810,7 @@ export async function loadCasesAction(
 					primaryIds: [],
 					rows: [],
 					totalMatches: 0,
-					formSearchAnswers: keptInlineSearchAnswers(
-						module,
-						prepared.inputValues,
-						args.defaultSearch,
-					),
+					formSearchAnswers: [...(prepared.expressionInputValues ?? [])],
 				},
 			);
 			return {
@@ -2324,13 +2311,7 @@ export async function loadSearchResultsSnapshotAction(
 			...snapshot,
 			...(confirmedSelectionIds && { confirmedSelectionIds }),
 			...(starting !== undefined && { fromStart: true }),
-			formSearchAnswers: keptInlineSearchAnswers(
-				environment.doc.modules[menu],
-				prepared.kind === "read"
-					? prepared.read.inputValues
-					: prepared.inputValues,
-				environment.openingSearch,
-			),
+			formSearchAnswers: [...(prepared.expressionInputValues ?? [])],
 		};
 		const fresh = uuidv4();
 		const resultReceipt = await keepSearchResult(
@@ -2536,13 +2517,7 @@ export async function keepStandingSearchAction(
 			prepared.context,
 			{
 				...snapshot,
-				formSearchAnswers: keptInlineSearchAnswers(
-					module,
-					prepared.kind === "read"
-						? prepared.read.inputValues
-						: prepared.inputValues,
-					args.defaultSearch,
-				),
+				formSearchAnswers: [...(prepared.expressionInputValues ?? [])],
 			},
 		);
 		return {
@@ -3351,6 +3326,7 @@ export async function loadCaseDataAction(
 				? searchInputInstanceValues(
 						caseListConfig.searchInputs,
 						searchInputValuesFromWire(resultDetailRead.inputValues),
+						{ searchAnswerSource: rules.searchAnswerSource },
 					)
 				: searchInputValuesFromWire(searchAnswers ?? {});
 		const searchRecord = readsSearchPopulation(

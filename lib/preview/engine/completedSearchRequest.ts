@@ -52,6 +52,7 @@ import {
 	parentPathSearchRequestKey,
 } from "@/lib/domain/modules";
 import type { Uuid } from "@/lib/domain/uuid";
+import type { PreviewPlatformRules } from "../platform";
 import { searchInputInstanceValues } from "./runtimeBindings";
 
 /** Core's extractMultipleChoices splits every answer, even text. Java's
@@ -130,6 +131,7 @@ export function completedSearchRequest(
 	query: {
 		readonly defaultSearch?: boolean;
 		readonly openingSearch?: boolean;
+		readonly searchAnswerSource?: PreviewPlatformRules["searchAnswerSource"];
 	} = {},
 	endpointCaseIds?: readonly string[],
 	authoredExcludedOwnerIds?: readonly string[],
@@ -215,6 +217,7 @@ export function completedSearchRequest(
 			? undefined
 			: searchInputInstanceValues(inputs, answers, {
 					opening: query.openingSearch,
+					searchAnswerSource: query.searchAnswerSource,
 				});
 	for (const input of inputs) {
 		// Address pickers have their own exclusion setting on the prompt.

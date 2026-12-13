@@ -758,7 +758,10 @@ export function refreshSearchChoices(
 			const instance = searchInputInstanceValues(
 				searchInputs,
 				withHiddenValues(hidden, answers ?? draft),
-				{ opening: environment.openingSearch },
+				{
+					opening: environment.openingSearch,
+					searchAnswerSource: session.searchAnswerSource,
+				},
 			);
 			const rows = resolveSearchInputChoices(
 				input,

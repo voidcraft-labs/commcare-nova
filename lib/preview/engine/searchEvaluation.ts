@@ -534,6 +534,7 @@ async function searchSnapshot(
 		: new Map<string, string>();
 	const expressionValues = searchInputInstanceValues(inputs, values, {
 		opening: openingSearch,
+		searchAnswerSource: rules.searchAnswerSource,
 	});
 	const excludedOwners = workerListExcludedOwners(
 		mod,

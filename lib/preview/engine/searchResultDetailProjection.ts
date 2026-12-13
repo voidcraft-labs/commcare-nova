@@ -3,8 +3,6 @@ import type { SearchInputDef } from "@/lib/domain";
 import type { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import type { Uuid } from "@/lib/domain/uuid";
 
-import { searchInputInstanceValues } from "./runtimeBindings";
-
 type Columns = ReturnType<typeof searchResultDetailColumns>;
 
 export type RetainedSearchCalculation = {
@@ -36,24 +34,18 @@ export function restoreSearchCalculation({
 	};
 }
 
-/** Match the query input instance. An untouched empty draft has no node.
- * Asking for blank submits one empty node, which still counts as an answer. */
+/** Read the already projected instance. A present blank must stay distinct
+ * from a missing answer when the worker opens these Results later. */
 export function submittedSearchResultDetailAnswers(
 	columns: Columns,
-	values: ReadonlyMap<string, string>,
-	defaultSearch: boolean,
+	submitted: ReadonlyMap<string, string>,
 	searchInputs: readonly SearchInputDef[] = [],
-	encoding?: "tool",
 ): ReadonlyMap<Uuid, string | null> {
 	const referencedInputs = new Set(columns.flatMap(columnInputs));
 	if (!referencedInputs.size) return new Map();
 	const referencedPrompts = searchInputs.filter((input) =>
 		referencedInputs.has(input.uuid),
 	);
-	const submitted = searchInputInstanceValues(searchInputs, values, {
-		tool: encoding === "tool",
-		opening: defaultSearch,
-	});
 	const prompts = new Map(
 		referencedPrompts.map((prompt) => [prompt.uuid, prompt]),
 	);

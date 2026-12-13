@@ -6872,6 +6872,12 @@ it("keeps the Search response an Android companion's arguments read, for the app
 								"text",
 								"case_name",
 							),
+							hiddenSearchInputDef(
+								testUuid("companion-region"),
+								"region",
+								"Region",
+								term(literal("")),
+							),
 						],
 						deviceLookup: {
 							action: "org.example.MATCH",
@@ -6953,7 +6959,7 @@ it("keeps the Search response an Android companion's arguments read, for the app
 			blueprint: toRscSerializableDoc(doc),
 			caseListConfig: doc.modules[moduleUuid].caseListConfig,
 			device,
-			inputValues: { name: "Esi" },
+			inputValues: { name: "Esi", region: "" },
 			search: true,
 			searchSubmission: submission,
 			previewRun: crypto.randomUUID(),
@@ -6977,6 +6983,12 @@ it("keeps the Search response an Android companion's arguments read, for the app
 			});
 		const before = await companion(doc);
 		if (before.kind !== "data") throw new Error(JSON.stringify(before));
+		// The companion request omits the field. Its signed response still
+		// holds the empty answer Android sent alongside the edited name.
+		expect(before.snapshot.formSearchAnswers).toEqual([
+			["name", "Esi"],
+			["region", ""],
+		]);
 		expect(before.snapshot.rows.map(({ case_id }) => case_id)).toEqual([
 			"matched",
 		]);

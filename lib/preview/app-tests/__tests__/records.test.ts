@@ -5,9 +5,14 @@ import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import { chosenCase } from "@/lib/commcare/__tests__/csqlCompositionFixture";
-import { advancedSearchInputDef, simpleSearchInputDef } from "@/lib/domain";
+import {
+	advancedSearchInputDef,
+	hiddenSearchInputDef,
+	simpleSearchInputDef,
+} from "@/lib/domain";
 import {
 	and,
+	count,
 	eq,
 	ifExpr,
 	input,
@@ -21,12 +26,17 @@ import {
 	whenInput,
 } from "@/lib/domain/expression/builders";
 import { chosenCaseId } from "@/lib/domain/expression/chosenCase";
-import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import {
+	androidDevice,
+	webAppsDevice,
+} from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { runningCaseSelectionQuery } from "../../engine/caseDataBindingHelpers";
 import { caseListStepSession } from "../../engine/entrySessionData";
 import { previewAsMe, previewSessionValues } from "../../engine/identity";
 import { SEARCH_CSQL_UNEVALUATED_MESSAGE } from "../../engine/searchCsqlRuntime";
 import {
 	recordsReadSearch,
+	type ServerSearchRequest,
 	type ServerSearchWorld,
 	searchedReading,
 	serverRecordsRead,
@@ -104,6 +114,109 @@ function membersUnder(household: string) {
 		selections,
 	};
 }
+
+it("sends untouched Android blanks through a manual Search, another edit and a retry until the worker clears them", async () => {
+	const { world, moduleUuid, config } = membersUnder("north");
+	const query = testUuid("member-name");
+	const hidden = testUuid("member-region");
+	const byName = eq(prop("member", "case_name"), input(query));
+	const blank = term(literal(""));
+	config.searchInputs = [
+		advancedSearchInputDef(
+			query,
+			"query",
+			"Name",
+			"text",
+			ifExpr(
+				eq(count({ kind: "worker-groups", where: [] }), literal(1)),
+				whenInput(input(query), byName),
+				matchAll(),
+			),
+			{ default: blank },
+		),
+		hiddenSearchInputDef(hidden, "region", "Region", blank),
+		simpleSearchInputDef(
+			testUuid("member-village"),
+			"home_village",
+			"Village",
+			"text",
+			"home_village",
+			{ default: blank },
+		),
+	];
+	const read = (
+		request: Omit<ServerSearchRequest, "moduleUuid">,
+		device = androidDevice(),
+	) =>
+		serverRecordsRead(
+			{
+				...world,
+				device,
+				deviceCases: {
+					...world.deviceCases,
+					workerGroups: [{ id: "north", name: "North", details: [] }],
+				},
+			},
+			{ moduleUuid, ...request },
+			(reason) => new Error(reason),
+		);
+	const first = await read({ answers: [] });
+	const present = eq(prop("member", "case_name"), blank);
+	expect(first.read?.searchCsql?.query).toEqual(present);
+	expect(first.read?.searchPopulation?.request?.parameters).toMatchObject([
+		{ key: "home_village", values: [""] },
+	]);
+	expect(first.search.expressionValues.get("region")).toBe("");
+	const changed = await read({
+		submitted: first.search.submitted,
+		answers: [{ name: "home_village", value: "North" }],
+	});
+	expect(changed.read?.searchCsql?.query).toEqual(present);
+	expect(changed.search.expressionValues.get("region")).toBe("");
+	const retry = await read({ submitted: changed.search.submitted });
+	expect(retry.read?.searchCsql?.query).toEqual(present);
+	expect(retry.search.expressionValues).toEqual(
+		changed.search.expressionValues,
+	);
+	const cleared = await read({
+		submitted: retry.search.submitted,
+		answers: [
+			{ name: "query", value: "" },
+			{ name: "region", value: "" },
+		],
+	});
+	expect(cleared.read?.searchCsql?.query).toEqual(matchAll());
+	expect(cleared.search.expressionValues).toEqual(
+		new Map([["home_village", "North"]]),
+	);
+	const web = await read({ answers: [] }, webAppsDevice());
+	expect(web.read?.searchCsql?.query).toEqual(matchAll());
+	expect(web.read?.searchPopulation?.request?.parameters).toEqual([]);
+	expect(web.search.expressionValues.size).toBe(0);
+});
+
+it("keeps the generated comparison for an untouched empty Android field named differently from its property", async () => {
+	const { world, moduleUuid, config } = membersUnder("north");
+	config.searchInputs = [
+		simpleSearchInputDef(
+			testUuid("member-alias"),
+			"query",
+			"Name",
+			"text",
+			"case_name",
+			{ default: term(literal("")) },
+		),
+	];
+	const { read } = await serverRecordsRead(
+		{ ...world, device: androidDevice() },
+		{ moduleUuid, answers: [] },
+		(reason) => new Error(reason),
+	);
+	if (!read) throw new Error("The members search did not reach Results.");
+	expect(runningCaseSelectionQuery(read).predicate).toEqual(
+		eq(prop("member", "case_name"), literal("")),
+	);
+});
 
 const quoted = `O'Brien said "hello"`;
 

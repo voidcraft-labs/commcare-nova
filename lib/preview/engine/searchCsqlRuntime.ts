@@ -772,7 +772,10 @@ function searchCsqlInstances(
 			answers: searchInputInstanceValues(
 				world.caseListConfig.searchInputs,
 				world.answers,
-				{ opening: world.openingSearch },
+				{
+					opening: world.openingSearch,
+					searchAnswerSource: world.session.searchAnswerSource,
+				},
 			),
 			...(world.lookup === undefined ? {} : { lookupData: world.lookup }),
 			...(world.sessionData === undefined
