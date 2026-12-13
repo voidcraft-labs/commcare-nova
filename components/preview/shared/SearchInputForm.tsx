@@ -565,11 +565,10 @@ export function SearchInputForm({
 		[platformRules.searchRangeStartingValue, searchInputs, sourceDraft],
 	);
 	const draft = displayed.draft;
-	// The first press can refresh choices that read earlier Search answers.
-	const submissionEnvironment =
-		opening && searchInputs.some((field) => "options" in field)
-			? environment
-			: checkEnvironment;
+	// A press can refresh choices that read earlier Search answers.
+	const submissionEnvironment = searchInputs.some((field) => "options" in field)
+		? environment
+		: checkEnvironment;
 	const judgeSubmission = useCallback(
 		async (candidate: SearchInputValues, quiet = false) => {
 			const request = ++validationRequestRef.current;
