@@ -53,16 +53,14 @@ import type {
 	CaseType,
 	PersistableDoc,
 } from "../blueprint";
+import { linkTypesDependOnLayout } from "../caseLinkOwners";
 import { fieldPreload } from "../casePreload";
 import {
 	CASTING_PROPERTY_TYPES,
 	type CasePropertyDataType,
 } from "../casePropertyTypes";
 import { declaredCaseRelations } from "../caseRelations";
-import {
-	linkTypesDependOnLayout,
-	possibleCaseOperationWriteTypes,
-} from "../caseTypeFormula";
+import { possibleCaseOperationWriteTypes } from "../caseTypeFormula";
 import { caseDataTypeForFieldKind } from "../caseTypes";
 import {
 	caseWriteCalendarDayRead,

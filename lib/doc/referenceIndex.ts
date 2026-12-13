@@ -103,7 +103,7 @@ import {
 	caseTypesWithRelations,
 } from "@/lib/domain/appCaseRelations";
 import { subcaseBlockName } from "@/lib/domain/basicCaseSlots";
-import { linkTypesDependOnLayout } from "@/lib/domain/caseTypeFormula";
+import { linkTypesDependOnLayout } from "@/lib/domain/caseLinkOwners";
 import {
 	followsRestoredWritePath,
 	linkedWritePropertyScope,

@@ -1,7 +1,3 @@
-import {
-	type CaseEffectLayoutNode,
-	walkCaseTypeFlow,
-} from "./caseEffectLayout";
 import { deepEqual } from "./deepEqual";
 import type { Expression } from "./expression/types";
 import { walkExpressionNodes } from "./expression/walk";
@@ -11,7 +7,6 @@ import {
 	type CaseOperationLink,
 	type CaseTarget,
 	linksCaseIdWithoutTypeAssertion,
-	targetsCaseIdWithoutTypeAssertion,
 } from "./forms";
 import type { Uuid } from "./uuid";
 
@@ -121,57 +116,4 @@ function collectExpressionDependencies(
 	walkExpressionNodes(expression, (node) => {
 		if (node.kind === "id-of") refs.add(node.opUuid);
 	});
-}
-
-/** Conditions a generated change inherits by using an earlier ID.
- * An explicit create supplies its allocation conditions to every consumer.
- * The registration's own ID has no separate allocation block, so consumers
- * inherit the conditions of the most recent type assignment on that ID
- * (caseOperationOrder.ts::analyzeCaseOperationTargetOrder). */
-export function generatedCaseIdConditions(
-	layout: readonly CaseEffectLayoutNode[],
-	registration: Uuid | undefined,
-	assignedCaseType: (op: CaseOperation) => string | undefined,
-): ReadonlyMap<Uuid, ReadonlySet<Uuid>> {
-	const byId = new Map<Uuid, ReadonlySet<Uuid>>();
-	const byChange = new Map<Uuid, ReadonlySet<Uuid>>();
-	const assigned: { target: KnownTarget; conditions: ReadonlySet<Uuid> }[] = [];
-	walkCaseTypeFlow(layout, new Map(), (_, operation, position) => {
-		if (operation.action === "own") return;
-		const required = new Set<Uuid>();
-		for (const id of caseOperationDependencyUuids(operation))
-			for (const condition of byId.get(id) ?? []) required.add(condition);
-		const inherit = (target: KnownTarget) => {
-			if (target.kind === "op") return;
-			const prior = assigned.findLast((change) =>
-				sameCaseOperationTargetIdentity(change.target, target),
-			);
-			for (const id of prior?.conditions ?? []) required.add(id);
-		};
-		if (
-			operation.action !== "create" &&
-			operation.target.kind !== "new" &&
-			!targetsCaseIdWithoutTypeAssertion(operation)
-		)
-			inherit(operation.target);
-		for (const link of operation.links ?? [])
-			if (linkAssertsCaseType(link, operation.placement)) inherit(link.target);
-		if (operation.condition && operation.condition.kind !== "match-all")
-			required.add(operation.uuid);
-		// A positioned change stands directly among the form's children.
-		// Only generated changes have a wrapper for inherited conditions.
-		if (position === "generated" && required.size)
-			byChange.set(operation.uuid, required);
-		if (operation.action === "create") byId.set(operation.uuid, required);
-		else if (
-			operation.target.kind !== "new" &&
-			assignedCaseType(operation) !== undefined
-		) {
-			if (operation.target.kind === "op") {
-				if (operation.target.opUuid === registration)
-					byId.set(operation.target.opUuid, required);
-			} else assigned.push({ target: operation.target, conditions: required });
-		}
-	});
-	return byChange;
 }

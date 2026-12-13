@@ -11,8 +11,8 @@
 // domain terms; `lib/commcare` reads them, never the reverse.
 
 import type { BlueprintDoc } from "./blueprint";
+import { caseOperationsWithLinkTypes } from "./caseLinkOwners";
 import { caseLinkCanClear } from "./caseOperationLinks";
-import { caseOperationsWithLinkTypes } from "./caseTypeFormula";
 import { rootSelectionAlignment } from "./entryDatumSupplies";
 import { effectiveFilterForEmission } from "./expression/simplify";
 import { substituteUnansweredSearchInputs } from "./expression/walk";

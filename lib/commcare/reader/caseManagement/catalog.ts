@@ -21,6 +21,7 @@ import {
 } from "@/lib/domain";
 import { caseChoiceRelations } from "@/lib/domain/appCaseRelations";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import { caseOperationsWithLinkTypes } from "@/lib/domain/caseLinkOwners";
 import { casePropertyShowsOptionLabels } from "@/lib/domain/caseListOrder";
 import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
 import {
@@ -28,7 +29,6 @@ import {
 	relationMetadata,
 } from "@/lib/domain/caseRelations";
 import {
-	caseOperationsWithLinkTypes,
 	caseTypeFormulaOutputs,
 	possibleCaseOperationResultTypes,
 	possibleCaseOperationWriteTypes,

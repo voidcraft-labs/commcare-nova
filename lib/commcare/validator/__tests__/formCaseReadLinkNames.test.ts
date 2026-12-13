@@ -758,7 +758,7 @@ describe("a read no one name walks for every member", () => {
 		expect(codes(changed)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
 	});
 
-	it.each(["conditional", "always"] as const)(
+	it.each(["conditional", "always", "alias"] as const)(
 		"checks a home lookup on the selected case after a type change (%s)",
 		(change) => {
 			const changed = members(
@@ -769,7 +769,8 @@ describe("a read no one name walks for every member", () => {
 			const [own] = operations;
 			if (own?.action !== "own") throw new Error("Missing the member load.");
 			delete own.writes;
-			const conditional = change === "conditional";
+			const alias = change === "alias";
+			const severalTypes = change !== "always";
 			// A miss clears home by name regardless of its relationship. A hit
 			// writes an extension so the catalogs can distinguish this writer
 			// from the child link every member receives at creation.
@@ -784,9 +785,13 @@ describe("a read no one name walks for every member", () => {
 					id: "convert",
 					action: "update",
 					caseType: "member",
-					target: { kind: "session" },
+					// The selected case and a read of that member's ID can
+					// address the same row through different expressions.
+					target: alias
+						? { kind: "expression", expr: term(prop("member", "case_id")) }
+						: { kind: "session" },
 					retype: "visit",
-					...(conditional && {
+					...(change === "conditional" && {
 						retypeCondition: neq(formField(U("name")), literal("stay")),
 					}),
 					placement: {
@@ -798,7 +803,7 @@ describe("a read no one name walks for every member", () => {
 					uuid: OP("connect"),
 					id: "connect",
 					action: "update",
-					caseType: "visit",
+					caseType: alias ? "member" : "visit",
 					target: { kind: "session" },
 					links: [
 						{
@@ -822,11 +827,15 @@ describe("a read no one name walks for every member", () => {
 				operations,
 			);
 			expect(order.directTargetTypes.get(OP("connect"))).toEqual(
-				conditional ? new Set(["member", "visit"]) : undefined,
+				severalTypes ? new Set(["member", "visit"]) : undefined,
 			);
+			if (alias)
+				expect(order.typeChangesMet.get(OP("connect"))?.changes).toEqual([
+					OP("convert"),
+				]);
 
 			// Omit just the read so the exported writer can be inspected on
-			// both branches, including where the gate must reject the read.
+			// every branch, including where the gate must reject the read.
 			const note = changed.fields[U("note")];
 			if (note.kind !== "label" || !note.relevant)
 				throw new Error("Missing the household read.");
@@ -847,7 +856,7 @@ describe("a read no one name walks for every member", () => {
 				)?.attribs;
 			expect(bind("index/home")?.calculate).toBeDefined();
 			expect(bind("update/case_type")?.calculate).toBe(
-				conditional ? undefined : "'visit'",
+				severalTypes ? undefined : "'visit'",
 			);
 			for (const catalog of [
 				appCaseRelationCatalog(writer),
@@ -855,11 +864,11 @@ describe("a read no one name walks for every member", () => {
 			]) {
 				expect(catalog.edges("member", "home")).toEqual([
 					{ ...home, relationship: "child" },
-					...(conditional ? [home] : []),
+					...(severalTypes ? [home] : []),
 				]);
 				expect(catalog.edges("visit", "home")).toEqual([home]);
 			}
-			if (conditional) {
+			if (severalTypes) {
 				expect(ancestorWalk(changed, "member", "household")).toEqual({
 					kind: "several",
 					identifiers: ["home", "guardian"],

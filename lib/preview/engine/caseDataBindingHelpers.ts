@@ -203,7 +203,7 @@ import {
 	captureContentType,
 	committedCapturePath,
 } from "@/lib/domain/captureFormats";
-import { directLinkEffects } from "@/lib/domain/caseTypeFormula";
+import { directLinkEffects } from "@/lib/domain/caseLinkOwners";
 import {
 	captureLinkSavedBy,
 	caseWriteCalendarDayRead,
@@ -3452,6 +3452,7 @@ function* deriveCaseOperationProgram(
 		guards,
 		expressionSnapshotTypes: snapshotTypes,
 		directTargetTypes,
+		aliasTargetTypes,
 	} = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
@@ -3496,12 +3497,11 @@ function* deriveCaseOperationProgram(
 	);
 	// The submitted block is determined before individual answer leaves
 	// can be hidden. An empty submitted write is not an implicit type change.
-	const linkEffects = directLinkEffects(
-		doc,
-		formUuid,
-		record.contentCaseType,
+	const linkEffects = directLinkEffects(doc, formUuid, record.contentCaseType, {
 		directTargetTypes,
-	);
+		aliasTargetTypes,
+		guards,
+	});
 	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
 	const ownCase =
 		own === undefined || record.caseType === undefined || form.type === "survey"

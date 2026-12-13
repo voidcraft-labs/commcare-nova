@@ -1,6 +1,7 @@
 import { menuEmittedAdvanced } from "./advancedEntryDatums";
 import { advancedMenuChainIndex } from "./advancedModule";
 import type { BlueprintDoc, PersistableDoc } from "./blueprint";
+import { caseOperationsWithLinkTypes } from "./caseLinkOwners";
 import {
 	type CaseRelation,
 	CaseRelationCatalog,
@@ -9,7 +10,6 @@ import {
 	relationMetadata,
 } from "./caseRelations";
 import {
-	caseOperationsWithLinkTypes,
 	possibleCaseOperationResultTypes,
 	possibleCaseOperationWriteTypes,
 } from "./caseTypeFormula";
