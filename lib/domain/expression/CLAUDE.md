@@ -342,9 +342,13 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   device tests the whole value as one choice, and a value of no type (a `null`)
   is refused there too, since it prints as the blank text does.
   Both operands must give Core strings in every result branch. This includes
-  branches of a Hidden Value or a generated case update that supplies
-  a choice, even through copies of that value. `calculatedSource` checks
-  those branches in the slot where the calculation runs. A Hidden Value
+  branches of a Hidden Value, a generated case change or a Connect
+  calculation, even through copies of that value. `calculatedSource` checks
+  those branches in the slot where the calculation runs. A form can copy
+  a case ID or read through a wildcard root even where the submission
+  rule can read only the copy. A calculated ID in a repeat keeps its class
+  through a copy or `id-of`. A root create sets its ID as text at opening,
+  and a lookup by ID also returns text. A Hidden Value
   bound to one or several choices converts a calculated Date to text.
   Numbers and Booleans keep their classes (`Recalculate.java::wrapData`).
   The checker follows a shared calculation separately through a choice
