@@ -155,6 +155,7 @@ import {
 	type GeneratedScalar,
 	holdsMultipleChoices,
 	operandRow,
+	propertyRow,
 	recordQueryContextFor,
 	storedTextDataType,
 	type TermCompileContext,
@@ -860,7 +861,7 @@ function blankAnswer(expr: DomainExpression, ctx: ExpressionCompileContext) {
 
 /** A choice list can share a branch with ordinary text. Follow the possible
  * results, since the first branch alone can give the expression its type. */
-function canReturnMultiSelect(
+export function canReturnMultiSelect(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): boolean {
@@ -878,6 +879,25 @@ function canReturnMultiSelect(
 			"multi_select"
 		);
 	return selectedValues(expr).some((value) => canReturnMultiSelect(value, ctx));
+}
+
+/** XPathPathExpr unpacks a SelectMultiData as one space-separated string.
+ * Compile each result branch as a scalar before SQL combines it with text. */
+export function multiSelectComparisonText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	if (ctx.reading === "search" || !canReturnMultiSelect(expr, ctx)) return;
+	return deviceSelectionText(expr, ctx);
+}
+
+/** Comparison reads the wire spelling of each arm, including a quoted
+ * literal. Only selected() requires the reached value itself to be text. */
+export function deviceSelectionText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return sql<string>`coalesce((${compileCaseScalar(expr, ctx)}) #>> '{}', '')`;
 }
 
 /** A Hidden Value can submit 1 or 0 while its node holds BooleanData.
@@ -1064,13 +1084,10 @@ function heldComparisonText(
 		if (term.kind === "table-column")
 			return compileLookupColumnTerm(term, ctx, "text");
 		if (term.kind === "prop") {
-			const row = term.listedCase
-				? { ...ctx, anchorAlias: ctx.listedCaseAlias ?? ctx.anchorAlias }
-				: ctx;
 			if (ctx.reading === "results")
-				return compileDeviceTextExpression(expr, row);
+				return compileDeviceTextExpression(expr, propertyRow(term, ctx));
 			if (!RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(term.property))
-				return compileStoredText(term, row);
+				return compileStoredText(term, ctx);
 		}
 	}
 	if (expr.kind === "table-lookup")
@@ -3170,14 +3187,30 @@ function compileConcat(
  * move the worker's calendar day. Only this reading promotes. Homogeneous
  * calendar branches remain dates. Bare comparisons from HQ read their own
  * held values in compileHeldComparison and skip promotion entirely. */
-export function compileTemporalValues(
+export function compileComparisonValues(
 	values: readonly DomainExpression[],
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown>[] {
 	const promotions = temporalBranchPromotions(values, ctx);
+	const choices =
+		ctx.reading !== "search" &&
+		values.some((value) => canReturnMultiSelect(value, ctx));
 	return values.map((value, index) =>
-		compileBranchValue(value, ctx, promotions[index]),
+		compileComparisonValue(value, ctx, promotions[index], choices),
 	);
+}
+
+function compileComparisonValue(
+	value: DomainExpression,
+	ctx: ExpressionCompileContext,
+	promoteDate: boolean,
+	choices: boolean,
+) {
+	// Both operands compare as text, including branches that return a
+	// Boolean literal (quoted on the wire) or a typed choice literal.
+	return choices
+		? deviceSelectionText(value, ctx)
+		: compileBranchValue(value, ctx, promoteDate);
 }
 
 function temporalBranchPromotions(
@@ -3462,10 +3495,12 @@ function switchNeedsCaseScalar(
 	ctx: ExpressionCompileContext,
 ) {
 	if (canReturnNumericCaseText(on, ctx, "comparison")) return true;
-	if (ctx.formFieldTypes === undefined) return false;
+	const selection = canReturnMultiSelect(on, ctx);
+	if (!selection && ctx.formFieldTypes === undefined) return false;
 	const type = scalarDataType(typeOf(on, recordQueryContextFor(ctx))?.data);
 	const numeric = type === "int" || type === "decimal";
-	if (!numeric && type !== "text" && type !== "single_select") return false;
+	if (!selection && !numeric && type !== "text" && type !== "single_select")
+		return false;
 	return cases.some(
 		({ when }) =>
 			when.kind === "literal" &&
@@ -3541,14 +3576,20 @@ function switchDispatch(
 		// Each test compiles its own draw of the subject, typed as the whole
 		// list types it.
 		const promotions = temporalBranchPromotions(compared, ctx);
+		const choices = ctx.reading !== "search" && canReturnMultiSelect(on, ctx);
 		const clauses = compared.slice(1).map((value, index) => {
-			const subject = compileBranchValue(on, ctx, promotions[0]);
-			const match = compileBranchValue(value, ctx, promotions[index + 1]);
+			const subject = compileComparisonValue(on, ctx, promotions[0], choices);
+			const match = compileComparisonValue(
+				value,
+				ctx,
+				promotions[index + 1],
+				choices,
+			);
 			return sql`when ${eb(subject, "=", match)} then ${eb.lit(index)}`;
 		});
 		return sql`(case ${sql.join(clauses, sql` `)} else ${eb.lit(cases.length)} end)`;
 	}
-	const comparisonValues = compileTemporalValues(compared, ctx);
+	const comparisonValues = compileComparisonValues(compared, ctx);
 	let dispatch = eb.case(comparisonValues[0]);
 	for (let index = 0; index < cases.length; index++) {
 		dispatch = dispatch
@@ -3784,6 +3825,10 @@ export function compileRestoredCaseCollection(
 		caseDatumPosition: undefined,
 		anchorAlias: rowAlias,
 		listedCaseAlias: ctx.listedCaseAlias ?? ctx.anchorAlias,
+		listedCaseType:
+			ctx.listedCaseAlias === undefined
+				? ctx.currentCaseType
+				: ctx.listedCaseType,
 		relationPathDepth: depth,
 		currentCaseType: row?.kind === "case" ? row.caseType : undefined,
 	};

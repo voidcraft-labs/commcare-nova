@@ -306,6 +306,7 @@ export interface TermCompileContext {
 	projectId: string;
 	/** The case displayed by a calculated column, outside any nested predicate. */
 	readonly listedCaseAlias?: string;
+	readonly listedCaseType?: string;
 	/** The outer query's alias for `cases`. Property reads emit `<anchorAlias>.<col>`. */
 	anchorAlias: string;
 	/**
@@ -406,6 +407,16 @@ export function operandRow(ctx: TermCompileContext): readonly unknown[] {
 		ctx.locationRowAlias,
 		ctx.listedCaseAlias,
 	];
+}
+
+/** The operation has already bound its own iteration's answers. Only
+ * current() asks for the enclosing iteration inside a path filter. */
+function canBindFormFieldPath(field: FormFieldRef, bindings: TermBindings) {
+	return (
+		field.role === undefined &&
+		field.filters === undefined &&
+		(field.spelling !== "current" || bindings.originFormFields !== undefined)
+	);
 }
 
 export function formAnswersFor(field: FormFieldRef, bindings: TermBindings) {
@@ -577,9 +588,7 @@ export function compileTerm(
 			);
 		case "prop": {
 			if (term.searchStoredKey) return compileStoredText(term, ctx);
-			const propertyContext = term.listedCase
-				? { ...ctx, anchorAlias: ctx.listedCaseAlias ?? ctx.anchorAlias }
-				: ctx;
+			const propertyContext = propertyRow(term, ctx);
 			return displayedCaseProperty(
 				term.property,
 				compilePropertyRef(term, propertyContext),
@@ -638,19 +647,14 @@ export function compileTerm(
 				"",
 			);
 		case "field": {
-			const bracket = ctx.bindings.originFormFields !== undefined;
-			if (
-				term.role !== undefined ||
-				(!bracket && term.spelling !== undefined) ||
-				term.filters !== undefined
-			)
+			if (!canBindFormFieldPath(term, ctx.bindings))
 				throw new Error(
 					compilerBugMessage({
 						where: "compileTerm",
 						invariant:
-							"a form path with a role, spelling or filters reached a server query",
+							"a form path outside the answer binding scope reached a server query",
 						detail:
-							"Only a plain field read, bound to its answer through `TermBindings.formFields`, reaches an operation program.",
+							"Only unfiltered question reads have answer bindings. A current() path requires a form bracket.",
 					}),
 				);
 			const answers = formAnswersFor(term, ctx.bindings);
@@ -1747,13 +1751,28 @@ export function compileSearchIndexTexts(
 	return [physical, compileStoredText(headerTerm, ctx, true)];
 }
 
+/** A Results column can compare each candidate with the case on display.
+ * A typed read and a read of the same leaf's original text use the same row. */
+export function propertyRow<T extends TermCompileContext>(
+	term: Extract<Term, { kind: "prop" }>,
+	ctx: T,
+): T {
+	if (!term.listedCase || ctx.listedCaseAlias === undefined) return ctx;
+	return {
+		...ctx,
+		anchorAlias: ctx.listedCaseAlias,
+		currentCaseType: ctx.listedCaseType ?? ctx.currentCaseType,
+	};
+}
+
 export function compileStoredText(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
-	ctx: TermCompileContext,
+	context: TermCompileContext,
 	indexedHeader = false,
 ): AliasableExpression<unknown> {
 	if (term.kind === "case-row-type")
-		return scalarColumnRef(ctx.anchorAlias, "case_type");
+		return scalarColumnRef(context.anchorAlias, "case_type");
+	const ctx = propertyRow(term, context);
 	const { property, via } = term;
 	const read = indexedHeader
 		? "search-nested-header"
@@ -1805,9 +1824,10 @@ export function compileStoredText(
  */
 export function storedTextDataType(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
-	ctx: TermCompileContext,
+	context: TermCompileContext,
 ): CasePropertyDataType | undefined {
 	if (term.kind === "case-row-type") return undefined;
+	const ctx = propertyRow(term, context);
 	const { property, via } = term;
 	if (reservedColumnFor(property, ctx) !== undefined) return undefined;
 	const caseType = term.caseType ?? ctx.currentCaseType;
@@ -2186,13 +2206,7 @@ export function boundComparandValue(
 			return id === undefined ? undefined : { value: id };
 		}
 		case "field":
-			if (
-				term.role !== undefined ||
-				(term.spelling !== undefined &&
-					ctx.bindings.originFormFields === undefined) ||
-				term.filters !== undefined
-			)
-				return undefined;
+			if (!canBindFormFieldPath(term, ctx.bindings)) return undefined;
 			return bound(term.uuid, formAnswersFor(term, ctx.bindings));
 		default:
 			return undefined;

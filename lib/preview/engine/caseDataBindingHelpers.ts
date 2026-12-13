@@ -78,7 +78,11 @@ import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
 import { textHeldBesideNumberWriteIndexes } from "@/lib/domain/expression/textHeldBesideNumber";
 import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
-import { operationGuardKinds } from "@/lib/domain/forms";
+import {
+	loadUpdateKey,
+	operationGuardKinds,
+	updateSourcesByLoad,
+} from "@/lib/domain/forms";
 import { locationPropertiesOf } from "@/lib/domain/organization";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { needsDevicePrimaryTree } from "./deviceInstanceTemplate";
@@ -139,7 +143,10 @@ import {
 import { planPlacements } from "@/lib/commcare/placement";
 import { advancedLoadDatumId } from "@/lib/commcare/session";
 import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
-import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
+import {
+	generatedNodePaths,
+	planGeneratedNodes,
+} from "@/lib/commcare/xform/generatedNodes";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
@@ -3470,14 +3477,24 @@ function* deriveCaseOperationProgram(
 				)
 			: undefined;
 	const caseWire = planFormCaseWire(doc, formUuid, { captures: true });
-	const advancedPlacements =
-		caseWire.kind === "advanced" ? plannedPlacements : undefined;
+	let generatedPaths: ReturnType<typeof generatedNodePaths> | undefined;
 	const advancedLoads = new Map(
 		caseWire.kind === "advanced"
 			? caseWire.actions.load_update_cases.map(
 					(load) => [load.case_tag, load] as const,
 				)
 			: [],
+	);
+	// planFormCaseWire merges a load's case properties in committed order.
+	// Keep the same source for both the submitted write and a later read,
+	// even if the winning answer is absent or unchanged.
+	const advancedUpdateSources = updateSourcesByLoad(
+		operations.flatMap((operation) => {
+			const placement = plannedPlacements.get(operation.uuid)?.placement;
+			return placement?.kind === "advanced" && advancedLoads.has(placement.tag)
+				? [[placement.tag, operation] as const]
+				: [];
+		}),
 	);
 	const advancedOpen = new Map(
 		caseWire.kind === "advanced"
@@ -3621,7 +3638,7 @@ function* deriveCaseOperationProgram(
 			entryUuid,
 			committedOperation,
 		);
-		const boundOperation: CaseOperation =
+		let boundOperation: CaseOperation =
 			actualType !== undefined &&
 			workerSelection !== undefined &&
 			committedOperation.action === "update"
@@ -3644,6 +3661,31 @@ function* deriveCaseOperationProgram(
 						committedOperation.caseType !== actualType
 					? { ...committedOperation, caseType: actualType }
 					: committedOperation;
+		const sources = advancedUpdateSources.get(committedOperation.uuid);
+		if (sources) {
+			const supplies = (key: string) =>
+				sources.get(key) === committedOperation.uuid;
+			boundOperation = {
+				...boundOperation,
+				...(boundOperation.writes && {
+					writes: boundOperation.writes.filter(({ property, via }) =>
+						supplies(loadUpdateKey(property, via)),
+					),
+				}),
+				...(!supplies("case_name") && {
+					name: undefined,
+					nameOnlyIfChanged: undefined,
+					rename: undefined,
+					renameCondition: undefined,
+					renameOnlyIfChanged: undefined,
+				}),
+				...(!supplies("owner_id") && {
+					owner: undefined,
+					ownerCondition: undefined,
+					ownerOnlyIfChanged: undefined,
+				}),
+			};
+		}
 		const route = boundOperation.writes?.find(
 			(write) => !write.fromLinkedRecord && isParentUserWritePath(write.via),
 		);
@@ -3657,9 +3699,9 @@ function* deriveCaseOperationProgram(
 			throw new CaptureSubmissionRejectedError(
 				"The linked cases no longer match this form. Reopen it to load the current case types.",
 			);
-		const placement = advancedPlacements?.get(
-			committedOperation.uuid,
-		)?.placement;
+		const placement = plannedPlacements.get(committedOperation.uuid)?.placement;
+		const basicWorker =
+			placement?.kind === "basic" && placement.slot === "usercase";
 		const load =
 			placement?.kind === "advanced"
 				? advancedLoads.get(placement.tag)
@@ -3667,6 +3709,7 @@ function* deriveCaseOperationProgram(
 		const advancedWorkerLoad = load?.auto_select?.mode === "usercase";
 		const nativeUpdateAnswerLeaves =
 			load !== undefined ||
+			basicWorker ||
 			(boundOperation.action === "own" &&
 				form.type !== "registration" &&
 				caseWire.kind === "basic" &&
@@ -3787,6 +3830,22 @@ function* deriveCaseOperationProgram(
 				: operation.action === "create" || operation.action === "update"
 					? operation.rename
 					: undefined;
+		// A rename can read the question itself or a trimmed sibling supplied
+		// by another action. Follow the path chosen for this exact update.
+		const renamePath =
+			operation.rename === undefined
+				? undefined
+				: basicWorker && caseWire.kind === "basic"
+					? caseWire.actions.usercase_update.update.name?.question_path
+					: load?.case_properties.name?.question_path;
+		let nativeRenameSource: EnvelopeCaseOperation["nativeRenameSource"];
+		if (renamePath !== undefined) {
+			generatedPaths ??= generatedNodePaths(doc, formUuid, null);
+			nativeRenameSource =
+				generatedPaths.get(renamePath)?.purpose === "trimmed"
+					? "trimmed"
+					: "answer";
+		}
 		const blankNameWrites = new Set(
 			operation.writes?.flatMap(({ property, value, via }, index) =>
 				property === "case_name" &&
@@ -3817,7 +3876,11 @@ function* deriveCaseOperationProgram(
 			...(usesSavedNameRules(rename) && {
 				allowBlankRename: true as const,
 			}),
-			...(placement !== undefined && { physicalPlacement: placement }),
+			...(placement !== undefined &&
+				(caseWire.kind === "advanced" || basicWorker) && {
+					physicalPlacement: placement,
+				}),
+			...(nativeRenameSource !== undefined && { nativeRenameSource }),
 			...(nativeEntryLinkIds.size > 0 && { nativeEntryLinkIds }),
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
 			...(advancedWorkerLoad && { advancedWorkerLoad: true as const }),
@@ -4005,6 +4068,7 @@ function* deriveCaseOperationProgram(
 			formUuid,
 			...(startedAt !== undefined && { formStartedAt: startedAt }),
 			operations: envelopeOperations,
+			...(advancedUpdateSources.size > 0 && { advancedUpdateSources }),
 			...(ownCase === undefined ? {} : { ownCase }),
 			...(entryCaseKeys.size > 0 && { entryCaseKeys }),
 			...(formFacts !== undefined &&

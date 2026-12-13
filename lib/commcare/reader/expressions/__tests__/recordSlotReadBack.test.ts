@@ -39,9 +39,19 @@ import { mintingResolver } from "@/lib/commcare/reader/identity";
 import { readHqApp } from "@/lib/commcare/reader/index";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import {
+	acceptanceInput,
+	readClean,
+	readingInput,
+} from "@/lib/deployment/reading/__tests__/acceptanceInput";
+import {
 	readBackInput,
 	servedExport,
 } from "@/lib/deployment/reading/__tests__/novaReading";
+import {
+	servedSource,
+	unsummarized,
+} from "@/lib/deployment/reading/__tests__/servedReading";
+import { acceptReading } from "@/lib/deployment/reading/acceptance";
 import { readBackDifferences } from "@/lib/deployment/reading/readBack";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -50,7 +60,21 @@ import {
 	type SearchInputDef,
 	simpleSearchInputDef,
 } from "@/lib/domain";
+import { effectiveDataType } from "@/lib/domain/casePropertyTypes";
 import { type Expression, prop, term } from "@/lib/domain/expression";
+import {
+	and,
+	eq,
+	formField,
+	gt,
+	ifExpr,
+	isIn,
+	literal,
+	neq,
+	switchCase,
+	switchExpr,
+} from "@/lib/domain/expression/builders";
+import { calculatedColumn } from "@/lib/domain/modules";
 import { uuid } from "../../caseList/__tests__/fixtures";
 
 /** A follow-up of `visit` cases (`visit_time` a time, `seen` a date,
@@ -173,8 +197,41 @@ function deviceSwitch(whens: readonly number[]): Expression {
 	};
 }
 
+// The wire repeats the equalities in each lowered operand. Turning them
+// into a switch would lose the per-test conversion of case names to numbers.
+const visitName = prop("visit", "case_name");
+const byName = (first: Expression, second: Expression, fallback: Expression) =>
+	ifExpr(
+		eq(visitName, literal(1)),
+		first,
+		ifExpr(eq(visitName, literal(2)), second, fallback),
+	);
+
 const CASES: readonly { readonly name: string; readonly doc: BlueprintDoc }[] =
 	[
+		{
+			name: "a list filter comparing a numeric branch of a case name",
+			doc: visitDoc({
+				filter: eq(
+					byName(
+						term(literal("one")),
+						term(literal("two")),
+						term(literal("other")),
+					),
+					literal("two"),
+				),
+			}),
+		},
+		{
+			name: "a numeric branch of a case name inside a lowered comparison of moments",
+			doc: visitDoc({
+				display: {
+					kind: "lt",
+					left: byName(lastSeen, now, moment),
+					right: now,
+				},
+			}),
+		},
 		{
 			name: "a membership of a time literal in a coalesce of a time literal and a time",
 			doc: visitDoc({
@@ -452,7 +509,190 @@ const CASES: readonly { readonly name: string; readonly doc: BlueprintDoc }[] =
 		},
 	];
 
-describe("record slots whose temporal values print alike in two spellings", () => {
+it("keeps a Whole Number blank when Save to Case folds repeated comparisons", async () => {
+	const count = formField(uuid(1));
+	const first = term(literal("A"));
+	const blank = term(literal("B"));
+	const second = term(literal("C"));
+	const other = term(literal("D"));
+	const last = ifExpr(eq(count, literal(2)), second, other);
+	// The inner two tests become a switch before the first is considered.
+	const chain = ifExpr(
+		eq(count, literal(1)),
+		first,
+		ifExpr(eq(count, literal(null)), blank, last),
+	);
+	const grouped = switchExpr(
+		term(count),
+		[
+			switchCase(literal(1), first),
+			switchCase(literal(null), blank),
+			switchCase(literal(2), second),
+		],
+		other,
+	);
+	const member = ifExpr(isIn(count, literal(1), literal(null)), first, other);
+	// The quoted integer needs its own equality, even beside a numeric test.
+	const quoted = ifExpr(eq(count, literal("1")), first, last);
+	const writes = [
+		{ property: "by_branch", value: chain },
+		{ property: "by_group", value: grouped },
+		{ property: "by_membership", value: member },
+		{ property: "by_text", value: quoted },
+	];
+	const formId = uuid(2);
+	const doc = buildDoc(
+		{
+			caseTypes: [
+				{
+					name: "visit",
+					properties: writes.map(({ property }) => ({
+						name: property,
+						label: property,
+					})),
+				},
+			],
+			modules: [
+				{
+					name: "Visits",
+					caseType: "visit",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: formId,
+							name: "Check",
+							type: "followup",
+							fields: [f({ kind: "int", id: "count", uuid: count.uuid })],
+						},
+					],
+				},
+			],
+		},
+		(built) => {
+			const form = built.forms[formId];
+			if (!form) throw new Error("Missing follow-up form.");
+			form.caseOperations = [
+				{ uuid: uuid(3), id: "visit", action: "own", writes },
+			];
+		},
+	);
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const back = readHqApp(await readBackInput(doc, servedExport(doc)));
+	expect(back.defects).toEqual([]);
+	if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+	const { doc: read, declaration } = back.draft;
+	const own = read.forms[formId]?.caseOperations?.[0];
+	expect(own?.placement?.kind).toBe("save-to-case");
+	expect(own?.writes?.map(({ value }) => value)).toEqual([
+		grouped,
+		grouped,
+		member,
+		quoted,
+	]);
+	expect(
+		readBackDifferences(canonDocument(doc), {
+			doc: read,
+			choices: declaration.kind === "choices" ? declaration.choices : [],
+		}),
+	).toEqual([]);
+});
+
+it("keeps unwritten case codes as Text across numeric and exact comparisons", async () => {
+	const code = prop("visit", "visit_code");
+	const route = prop("visit", "route");
+	const count = prop("visit", "visit_count");
+	const target = prop("visit", "target");
+	const label = ifExpr(
+		eq(code, literal(1)),
+		term(literal("Booked")),
+		ifExpr(
+			eq(code, literal("waiting")),
+			term(literal("Pending")),
+			term(literal("Other")),
+		),
+	);
+	// Both 1 and 01 pass the route test. Only 01 takes the first route.
+	const destination = ifExpr(
+		eq(route, literal("01")),
+		term(literal("North")),
+		term(literal("South")),
+	);
+	// A blank must leave the count numeric. Otherwise the ordering of
+	// two unwritten properties could choose dates for both.
+	const filter = and(
+		eq(route, literal(1)),
+		eq(count, literal(1)),
+		neq(count, literal(null)),
+	);
+	const displayCondition = gt(count, target);
+	const doc = buildDoc({
+		caseTypes: [
+			{
+				name: "visit",
+				properties: [
+					{ name: "visit_code", label: "Visit code" },
+					{ name: "route", label: "Route" },
+					{ name: "visit_count", label: "Visit count", data_type: "int" },
+					{ name: "target", label: "Target", data_type: "decimal" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Visits",
+				caseType: "visit",
+				caseListConfig: {
+					columns: [
+						calculatedColumn(uuid(1), "Booking", label),
+						calculatedColumn(uuid(2), "Destination", destination),
+					],
+					filter,
+					searchInputs: [],
+				},
+				forms: [
+					{
+						name: "Check",
+						type: "followup",
+						displayCondition,
+						fields: [f({ kind: "text", id: "answer" })],
+					},
+				],
+			},
+		],
+	});
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const source = await servedSource(doc);
+	const reader = readingInput(source, unsummarized(source));
+	const first = readClean(reader);
+	expect(first.defects).toEqual([]);
+	const accepted = acceptReading(acceptanceInput(reader, first));
+	if (!accepted.ok) throw new Error(JSON.stringify(accepted.differences));
+	const broughtIn = accepted.declarations.find((one) => one.preselected)?.doc;
+	if (!broughtIn) throw new Error("No accepted document.");
+	const visit = broughtIn.caseTypes?.find((type) => type.name === "visit");
+	const types = new Map(
+		visit?.properties.map((property) => [
+			property.name,
+			effectiveDataType(property),
+		]),
+	);
+	expect(types.get("visit_code")).toBe("text");
+	expect(types.get("route")).toBe("text");
+	expect(types.get("visit_count")).toBe("int");
+	expect(types.get("target")).toBe("decimal");
+	const [menu] = Object.values(broughtIn.modules);
+	expect(menu?.caseListConfig?.filter).toEqual(filter);
+	expect(menu?.caseListConfig?.columns).toMatchObject([
+		{ kind: "calculated", expression: label },
+		{ kind: "calculated", expression: destination },
+	]);
+	const [form] = Object.values(broughtIn.forms);
+	expect(form?.displayCondition).toEqual(displayCondition);
+});
+
+describe("record slots whose values print alike in two spellings", () => {
 	for (const one of CASES)
 		it(one.name, { timeout: 30_000 }, async () => {
 			expect(

@@ -21,7 +21,9 @@ import { entryOperationCaseType } from "./advancedEntryDatums";
 
 import type { BlueprintDoc, CaseType } from "./blueprint";
 import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
+import type { CasePropertyDataType } from "./casePropertyTypes";
 import { columnPropertyScope } from "./columnRelation";
+import { copiesRestoredCalendarDay } from "./expression/chosenCase";
 import { isClockKeepingDate } from "./expression/datePattern";
 import { resolveRelationDestination } from "./expression/relationDestination";
 import type {
@@ -31,6 +33,7 @@ import type {
 	RelationStep,
 } from "./expression/types";
 import { formOfField } from "./fieldForm";
+import type { fieldValueType } from "./fieldValueType";
 import { firstOrderedModuleListingForm } from "./formMembership";
 import {
 	CASE_LOADING_FORM_TYPES,
@@ -444,6 +447,23 @@ export function captureLinkSavedBy(
 		seen.add(source.field);
 		source = caseWriteValueField(field.calculate);
 	}
+}
+
+/** Whether a Save to Case row applies the timestamp formatter. Only
+ * the typed leaves change. A stored value can pass through as it is. */
+export function savesFormattedInstant(
+	write: CaseOperationWrite,
+	calendarDay: Expression | undefined,
+	destination: CasePropertyDataType | undefined,
+	sourceType: ReturnType<typeof fieldValueType>,
+): boolean {
+	return (
+		calendarDay === undefined &&
+		!copiesRestoredCalendarDay(write.value) &&
+		!write.untypedAnswer &&
+		(destination === "datetime" ||
+			(destination === "text" && sourceType === "datetime"))
+	);
 }
 
 /** An untyped HQ action leaf reads this datetime question directly and

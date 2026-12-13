@@ -6,14 +6,33 @@
 
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
+import { expectAdmittedDoc } from "@/lib/agent/__tests__/admittedFixture";
+import { parseQueryPredicate } from "@/lib/agent/authoring/queryExpressions";
+import { recordSlotScope } from "@/lib/agent/authoring/recordRoundTrip";
+import {
+	placementFixture,
+	own as placementOwn,
+	U,
+} from "@/lib/commcare/__tests__/placementFixture";
+import { planFormCaseWire } from "@/lib/commcare/casePlacementPlan";
+import { planPlacements } from "@/lib/commcare/placement";
 import { type BlueprintDoc, calculatedColumn, type Uuid } from "@/lib/domain";
+import type { CaseOperation } from "@/lib/domain/forms";
 import { advancedSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
+import { expressionSlotValue } from "@/lib/domain/referenceSlots";
 import {
 	and,
 	concat,
+	dateCoerce,
 	eq,
+	formatDate,
 	formField,
 	gt,
 	ifExpr,
@@ -22,6 +41,7 @@ import {
 	neq,
 	not,
 	prop,
+	qualifiedLiteral,
 	term,
 } from "../builders";
 import { slotContext } from "../context";
@@ -39,6 +59,7 @@ const TEXT_HIDDEN = testUuid("record-coercions-text-hidden");
 const NUMBER_HIDDEN = testUuid("record-coercions-number-hidden");
 const NOTE = testUuid("record-coercions-note");
 const CHOICE = testUuid("record-coercions-choice");
+const MAYBE_CODES = testUuid("record-coercions-maybe-codes");
 
 const SITE = {
 	name: "site",
@@ -51,6 +72,13 @@ const SITE = {
 			data_type: "decimal" as const,
 		},
 		{ name: "note", label: proseText("Note"), data_type: "text" as const },
+		{ name: "total", label: proseText("Total"), data_type: "text" as const },
+		{ name: "day", label: proseText("Day"), data_type: "date" as const },
+		{
+			name: "observed_at",
+			label: proseText("Observed at"),
+			data_type: "datetime" as const,
+		},
 		{
 			name: "cut_water",
 			label: proseText("Cut water"),
@@ -76,6 +104,7 @@ function fixture(
 	condition: Expression,
 	column: Expression,
 	search: Expression,
+	extraFields: FieldSpec[] = [],
 ) {
 	const doc = buildDoc({
 		caseTypes: [SITE, { name: "referral", properties: [] }],
@@ -125,6 +154,7 @@ function fixture(
 								id: "referral_count",
 								calculate: "count(#form/note)",
 							}),
+							...extraFields,
 						],
 					},
 				],
@@ -283,6 +313,693 @@ describe("a read standing as a case change's condition", () => {
 			"record-position:condition-expected",
 		]);
 	});
+});
+
+const mixed = "if(#form/note = 'x', #form/choice, #form/create_referral)";
+function selectionDoc(...extraFields: FieldSpec[]) {
+	return fixture(ALWAYS, PLAIN, ALWAYS, [
+		f({
+			kind: "multi_select",
+			id: "codes",
+			label: "Codes",
+			options: [
+				{ value: "1", label: "Yes" },
+				{ value: "01", label: "Pending" },
+				{ value: "0", label: "No" },
+			],
+		}),
+		f({ kind: "hidden", id: "copy", calculate: "#form/choice" }),
+		f({ kind: "hidden", id: "mixed", calculate: mixed }),
+		f({
+			kind: "hidden",
+			id: "maybe_codes",
+			uuid: MAYBE_CODES,
+			calculate: "if(#form/note = 'x', #form/codes, number(#form/note))",
+		}),
+		...extraFields,
+	]);
+}
+function selectionCondition(doc = selectionDoc(), uuid = FORM) {
+	const slot = { ...CONDITION_SLOT, uuid };
+	const scope = recordSlotScope(doc, slot, new Map());
+	const context = slotContext(doc, slot, new Map());
+	if (!scope || !context) throw new Error("Missing Save to Case condition.");
+	return (source: string) =>
+		checkExpression(parseQueryPredicate(source, scope), context).errors;
+}
+
+it("keeps a yes or no Hidden Value out of both sides of a Save to Case selection", () => {
+	const check = selectionCondition();
+	expect(check("selected-any(#form/codes, '1')")).toEqual([]);
+	expect(check("selected-any(#form/codes, #form/copy)")).toEqual([]);
+	expect(
+		check(
+			"selected-any(#form/codes, if(#form/note = 'x', #form/choice, #form/copy))",
+		),
+	).toEqual([]);
+	for (const source of [
+		"selected-any(#form/create_referral, '1')",
+		`selected-any(#form/codes, ${mixed})`,
+		"selected-any(#form/codes, #form/mixed)",
+	])
+		expect(check(source), source).toMatchObject([
+			{ code: "incompatible-values" },
+		]);
+});
+
+it("checks a numeric branch of a Hidden Value used as the selected codes", () => {
+	const check = selectionCondition(
+		selectionDoc(
+			f({
+				kind: "hidden",
+				id: "text_codes",
+				calculate: "if(#form/note = 'x', #form/codes, '1')",
+			}),
+		),
+	);
+	expect(check("selected-any(#form/text_codes, '1')")).toEqual([]);
+	expect(check("selected-any(#form/maybe_codes, '1')")).toMatchObject([
+		{ code: "incompatible-values" },
+	]);
+});
+
+it("admits calculated dates held as choice text on both sides of a Save to Case selection", () => {
+	const codes = testUuid("calculated-codes");
+	const token = testUuid("calculated-token");
+	const fields = [
+		f({ kind: "date", id: "day" }),
+		f({ kind: "hidden", id: "raw_day", calculate: "today()" }),
+		f({
+			uuid: codes,
+			kind: "hidden",
+			id: "codes",
+			answerType: "multi_select",
+			calculate: "#form/raw_day",
+		}),
+		f({
+			uuid: token,
+			kind: "hidden",
+			id: "token",
+			answerType: "single_select",
+			calculate: "if(#form/day = '', today(), #form/day)",
+		}),
+	];
+	const doc = buildDoc({
+		caseTypes: [{ name: "referral", properties: [] }],
+		modules: [
+			{
+				name: "Visits",
+				forms: [{ uuid: FORM, name: "Visit", type: "survey", fields }],
+			},
+		],
+	});
+	doc.forms[FORM].caseOperations = [
+		{
+			uuid: OPERATION,
+			id: "referral",
+			action: "create",
+			caseType: "referral",
+			target: { kind: "new" },
+			name: term(literal("Referral")),
+			condition: {
+				kind: "multi-select-contains",
+				property: read(codes),
+				values: [read(token)],
+				quantifier: "any",
+			},
+		},
+	];
+	expectAdmittedDoc({ ...doc });
+});
+
+it("keeps numbers, Booleans and a second path to a date outside the choice cast", () => {
+	const check = selectionCondition(
+		selectionDoc(
+			f({
+				kind: "hidden",
+				id: "raw",
+				calculate: "if(#form/note = 'x', today(), '1')",
+			}),
+			f({
+				kind: "hidden",
+				id: "cast",
+				answerType: "multi_select",
+				calculate: "#form/raw",
+			}),
+			f({
+				kind: "hidden",
+				id: "both",
+				calculate: "if(#form/note = 'y', #form/cast, #form/raw)",
+			}),
+			...["number(#form/note)", "#form/create_referral"].map((value, i) =>
+				f({
+					kind: "hidden",
+					id: `bad_${i}`,
+					answerType: "multi_select",
+					calculate: `if(#form/note = 'x', today(), ${value})`,
+				}),
+			),
+		),
+	);
+	expect(check("selected-any(#form/cast, '1')")).toEqual([]);
+	for (const id of ["both", "bad_0", "bad_1"])
+		expect(check(`selected-any(#form/${id}, '1')`), id).toMatchObject([
+			{ code: "incompatible-values", path: ["property"] },
+		]);
+});
+
+const saveAmount = {
+	uuid: testUuid("save-amount"),
+	id: "save_amount",
+	action: "update",
+	caseType: "site",
+	target: { kind: "session" },
+} as const;
+const total = term({
+	kind: "form-node",
+	node: {
+		kind: "form-case-effect",
+		operation: saveAmount.uuid,
+		facet: { role: "property", name: "total" },
+	},
+	spelling: "absolute",
+});
+const withFallback = (fallback: string) =>
+	`selected-any(#form/codes, if(#form/note = 'yes', #form/choice, ${fallback}))`;
+const generatedChoice = (property: string) =>
+	withFallback(
+		`case-change-property('save_amount', '${property}', 'absolute')`,
+	);
+const numericNote: Expression = {
+	kind: "call",
+	fn: "number",
+	args: [read(NOTE)],
+};
+const numericSave = {
+	...saveAmount,
+	writes: [{ property: "total", value: numericNote }],
+};
+function afterSave(operation: CaseOperation) {
+	const doc = selectionDoc();
+	doc.forms[FORM].caseOperations?.splice(-1, 0, operation);
+	return selectionCondition(doc);
+}
+
+it("checks what a generated Save to Case property holds even when copied", () => {
+	const withTotal = (value: Expression) => {
+		const doc = selectionDoc(
+			f({ kind: "hidden", id: "copied_total", calculate: total }),
+		);
+		doc.forms[FORM].caseOperations?.splice(-1, 0, {
+			...saveAmount,
+			writes: [
+				{ property: "total", value },
+				{ property: "note", value: total },
+				{ property: "observed_at", value: total },
+			],
+		});
+		return selectionCondition(doc);
+	};
+	const text = withTotal(read(NOTE));
+	const number = withTotal(numericNote);
+	const mixedCodes = withTotal(read(MAYBE_CODES));
+	for (const source of [
+		"selected-any(#form/copied_total, '1')",
+		generatedChoice("total"),
+		generatedChoice("note"),
+		generatedChoice("observed_at"),
+		withFallback("#form/copied_total"),
+	]) {
+		expect(text(source), source).toEqual([]);
+		for (const check of [number, mixedCodes])
+			expect(check(source), source).toMatchObject([
+				{ code: "incompatible-values" },
+			]);
+	}
+});
+
+it("distinguishes a generated Save to Case link lookup from a raw target ID", () => {
+	const link = (raw: boolean) =>
+		afterSave({
+			...numericSave,
+			links: [
+				{
+					identifier: "parent",
+					targetType: "referral",
+					relationship: "child",
+					target: { kind: "expression", expr: total },
+					...(raw && { keepTargetId: true as const }),
+				},
+			],
+		});
+	const source = withFallback(
+		"case-change-link('save_amount', 'parent', 'absolute')",
+	);
+	expect(link(false)(source)).toEqual([]);
+	expect(link(true)(source)).toMatchObject([{ code: "incompatible-values" }]);
+});
+
+it("checks the generated Save to Case rename and owner calculations independently", () => {
+	const update = (raw: "name" | "owner") =>
+		afterSave({
+			...numericSave,
+			rename: total,
+			owner: total,
+			placement: {
+				kind: "save-to-case",
+				path: ["save_amount"],
+				...(raw === "name"
+					? { rawRename: true as const, noRenameGuard: true as const }
+					: { nativeOwnerUpdate: { position: 1, raw: true as const } }),
+			},
+		});
+	const rawName = update("name");
+	const rawOwner = update("owner");
+	const name = generatedChoice("case_name");
+	const owner = generatedChoice("owner_id");
+	expect(rawName(name)).toMatchObject([{ code: "incompatible-values" }]);
+	expect(rawName(owner)).toEqual([]);
+	expect(rawOwner(name)).toEqual([]);
+	expect(rawOwner(owner)).toMatchObject([{ code: "incompatible-values" }]);
+});
+
+it("checks the generated Save to Case name and owner on a create", () => {
+	const create = (raw: "name" | "owner") =>
+		afterSave({
+			...numericSave,
+			action: "create",
+			target: { kind: "new" },
+			name: total,
+			owner: total,
+			placement: {
+				kind: "save-to-case",
+				path: ["save_amount"],
+				createScalars: raw === "name" ? { rawName: true } : { rawOwner: true },
+			},
+		});
+	const rawName = create("name");
+	const rawOwner = create("owner");
+	const name = withFallback("case-change-name('save_amount', 'absolute')");
+	const owner = withFallback("case-change-owner('save_amount', 'absolute')");
+	expect(rawName(name)).toMatchObject([{ code: "incompatible-values" }]);
+	expect(rawName(owner)).toEqual([]);
+	expect(rawOwner(name)).toEqual([]);
+	expect(rawOwner(owner)).toMatchObject([{ code: "incompatible-values" }]);
+});
+
+it.each([
+	["registration", "basic"],
+	["registration", "advanced"],
+	["registration", "save-to-case"],
+	["followup", "basic"],
+] as const)("checks a %s calendar day name at its %s source", (type, mode) => {
+	const day = dateCoerce(read(U("seen")));
+	const { doc, formUuid, moduleUuid } = placementFixture(type, {
+		extraRoot: [f({ kind: "datetime", id: "seen" })],
+		operations: () => [
+			placementOwn({
+				name: formatDate(day, "%Y-%m-%d"),
+				...(type === "followup" && {
+					writes: [{ property: "external_id", value: day }],
+				}),
+				placement:
+					mode === "basic"
+						? {
+								kind: "basic",
+								slot: "own",
+								...(type === "followup" && {
+									externalIdCalendarDayField: U("seen"),
+								}),
+							}
+						: mode === "advanced"
+							? { kind: "advanced", tag: "patient" }
+							: { kind: "save-to-case", path: ["changes", "patient"] },
+			}),
+			{
+				uuid: OPERATION,
+				action: "create",
+				id: "make_household",
+				caseType: "household",
+				target: { kind: "new" },
+				name: term(literal("Household")),
+			},
+		],
+	});
+	if (mode === "advanced") doc.modules[moduleUuid].heldKind = "advanced";
+	const candidate = expectAdmittedDoc({ ...doc });
+	const plan = planFormCaseWire(candidate, formUuid);
+	const check = selectionCondition(candidate, formUuid);
+	const codes = (value: string) =>
+		check(
+			`selected-any(#form/tags, if(#form/name = 'x', #form/status, ${value}))`,
+		);
+	const refused = [
+		{ code: "incompatible-values", path: ["values", 0, "if", "else"] },
+	];
+	if (type === "followup") {
+		if (plan.kind !== "basic") throw new Error("Expected a Basic update.");
+		for (const [key, name] of [
+			["name", "case_name"],
+			["external_id", "external_id"],
+		]) {
+			expect(plan.actions.update_case.update[key]?.question_path).toBe(
+				"/data/seen",
+			);
+			expect(
+				codes(`case-change-property('patient', '${name}', 'absolute')`),
+			).toMatchObject(refused);
+		}
+		return;
+	}
+	const name = codes("case-change-name('patient', 'absolute')");
+	if (mode === "save-to-case") {
+		expect(name).toEqual([]);
+		return;
+	}
+	const open =
+		plan.kind === "advanced"
+			? plan.actions.open_cases[0]
+			: plan.actions.open_case;
+	expect(open?.name_update.question_path).toBe("/data/seen");
+	expect(name).toMatchObject(refused);
+});
+
+it("accepts a formatted generated Save to Case datetime and refuses a raw date", () => {
+	const instant = testUuid("observed-at");
+	const day = testUuid("day");
+	const doc = selectionDoc(
+		f({ uuid: instant, kind: "datetime", id: "observed_at" }),
+		f({ uuid: day, kind: "date", id: "day" }),
+	);
+	doc.forms[FORM].caseOperations?.splice(-1, 0, {
+		...saveAmount,
+		writes: [
+			{ property: "observed_at", value: read(instant) },
+			{ property: "day", value: read(day) },
+		],
+	});
+	const check = selectionCondition(doc);
+	expect(check(generatedChoice("observed_at"))).toEqual([]);
+	expect(check(generatedChoice("day"))).toMatchObject([
+		{ code: "incompatible-values" },
+	]);
+});
+
+function selectionDocWithParent(...fields: FieldSpec[]): BlueprintDoc {
+	return {
+		...selectionDoc(...fields),
+		caseTypes: [
+			{ ...SITE, parent_type: "district" },
+			{ ...SITE, name: "district" },
+			{ name: "referral", properties: [] },
+		],
+	};
+}
+
+const copied = testUuid("copied-total");
+function ownerFixture() {
+	const doc = selectionDocWithParent(
+		f({ uuid: copied, kind: "hidden", id: "copied_total", calculate: total }),
+	);
+	const operations = doc.forms[FORM].caseOperations;
+	const own = operations?.find((operation) => operation.action === "own");
+	if (!operations || !own) throw new Error("Missing own case.");
+	operations.splice(-1, 0, numericSave);
+	return { doc, operations, own };
+}
+const ownerChoice = (id: string) =>
+	withFallback(`case-change-property('${id}', 'owner_id', 'absolute')`);
+const renameChoice = (id: string) =>
+	withFallback(`case-change-property('${id}', 'case_name', 'absolute')`);
+
+it("checks a Hidden Value saved as the owner in Case Management and Save to Case", () => {
+	const check = (
+		mode: "basic" | "shared" | "save-to-case" | "new" | "advanced",
+	) => {
+		const { doc, own } = ownerFixture();
+		own.id = "save_site";
+		own.owner = read(copied);
+		if (mode === "basic") {
+			own.placement = { kind: "basic", slot: "own" };
+			own.writes = [
+				{
+					property: "owner_id",
+					via: [{ identifier: "parent" }],
+					value: read(copied),
+				},
+				{
+					property: "case_name",
+					via: [{ identifier: "parent" }],
+					value: read(copied),
+				},
+			];
+		} else if (mode === "shared") {
+			const config = doc.modules[MODULE].caseListConfig;
+			if (!config) throw new Error("Missing case list.");
+			config.selection = { kind: "multiple", maximum: 3 };
+		} else if (mode === "advanced") {
+			doc.modules[MODULE].heldKind = "advanced";
+			own.placement = { kind: "advanced", tag: "site" };
+		} else if (mode === "save-to-case") {
+			own.placement = { kind: "save-to-case", path: ["updates", "save_site"] };
+		}
+		return selectionCondition(doc);
+	};
+	const owner = ownerChoice("save_site");
+	const parent = (property: string) =>
+		withFallback(
+			`case-change-property('save_site', '${property}', 'absolute', 'parent')`,
+		);
+	const basic = check("basic");
+	const incompatible = [{ code: "incompatible-values" }];
+	expect(check("save-to-case")(owner)).toEqual([]);
+	expect(basic(owner)).toMatchObject(incompatible);
+	expect(basic(parent("owner_id"))).toMatchObject(incompatible);
+	expect(basic(parent("case_name"))).toEqual([]);
+	expect(check("new")(owner)).toMatchObject(incompatible);
+	expect(check("advanced")(owner)).toMatchObject(incompatible);
+	expect(check("shared")(owner)).toMatchObject(incompatible);
+});
+
+it("reads the first worker update's name and owner in Case Management and the next in Save to Case", () => {
+	const { doc, operations } = ownerFixture();
+	const worker = (id: string): CaseOperation => ({
+		uuid: testUuid(id),
+		id,
+		action: "update",
+		caseType: "commcare-user",
+		target: { kind: "worker-record" },
+		owner: read(copied),
+		rename: read(copied),
+	});
+	const first = worker("first_worker");
+	const second = worker("second_worker");
+	operations.splice(-1, 0, first, second);
+	const { placements } = planPlacements(doc, FORM);
+	expect(placements.get(numericSave.uuid)?.placement.kind).toBe("save-to-case");
+	expect(placements.get(first.uuid)?.placement).toEqual({
+		kind: "basic",
+		slot: "usercase",
+	});
+	expect(placements.get(second.uuid)?.placement.kind).toBe("save-to-case");
+	const plan = planFormCaseWire(doc, FORM);
+	if (plan.kind !== "basic") throw new Error("Expected a Basic worker update.");
+	expect(plan.actions.usercase_update.update.name?.question_path).toBe(
+		"/data/copied_total",
+	);
+	const check = selectionCondition(doc);
+	for (const choice of [ownerChoice, renameChoice]) {
+		expect(check(choice(first.id))).toMatchObject([
+			{ code: "incompatible-values", path: ["values", 0, "if", "else"] },
+		]);
+		expect(check(choice(second.id))).toEqual([]);
+	}
+
+	// Both actions name the same answer. The own update generates a
+	// trimmed sibling that the worker update then reads as text.
+	const trimmed = ownerFixture();
+	trimmed.own.name = read(copied);
+	trimmed.operations.splice(-1, 0, first);
+	const shared = planFormCaseWire(trimmed.doc, FORM);
+	if (shared.kind !== "basic") throw new Error("Expected a Basic update.");
+	expect(shared.actions.usercase_update.update.name?.question_path).toBe(
+		"/data/nova_trimmed_copied_total",
+	);
+	expect(selectionCondition(trimmed.doc)(renameChoice(first.id))).toEqual([]);
+});
+
+it("reads a shared Advanced load's name and owner apart from a conditional update", () => {
+	const { doc, operations, own } = ownerFixture();
+	doc.modules[MODULE].heldKind = "advanced";
+	const update: CaseOperation = {
+		...saveAmount,
+		uuid: testUuid("save-owner"),
+		id: "save_owner",
+		owner: read(copied),
+		rename: read(copied),
+	};
+	const conditional: CaseOperation = {
+		...update,
+		uuid: testUuid("conditional-owner"),
+		id: "conditional_owner",
+		ownerCondition: eq(read(NOTE), literal("yes")),
+	};
+	operations.splice(-1, 0, update, conditional);
+	const { placements } = planPlacements(doc, FORM);
+	expect(placements.get(numericSave.uuid)?.placement.kind).toBe("save-to-case");
+	expect(placements.get(own.uuid)?.placement.kind).toBe("advanced");
+	expect(placements.get(update.uuid)).toMatchObject({
+		placement: { kind: "advanced" },
+		sharesWith: own.uuid,
+	});
+	expect(placements.get(conditional.uuid)?.placement.kind).toBe("save-to-case");
+	const check = selectionCondition(doc);
+	for (const choice of [ownerChoice, renameChoice]) {
+		expect(check(choice(own.id))).toMatchObject([
+			{ code: "incompatible-values" },
+		]);
+		expect(check(choice(conditional.id))).toEqual([]);
+	}
+});
+
+it("reads a formatted generated Save to Case datetime on a parent and preserves the raw day", () => {
+	const instant = testUuid("visit-instant");
+	const day = testUuid("visit-day");
+	const doc = selectionDocWithParent(
+		f({ uuid: instant, kind: "datetime", id: "visit_time" }),
+		f({ uuid: day, kind: "date", id: "visit_day" }),
+	);
+	doc.forms[FORM].caseOperations?.splice(-1, 0, {
+		action: "own",
+		uuid: testUuid("visit-own"),
+		id: "update_district",
+		writes: [
+			{
+				property: "observed_at",
+				via: [{ identifier: "parent" }],
+				value: read(instant),
+			},
+			{ property: "day", via: [{ identifier: "parent" }], value: read(day) },
+		],
+	});
+	const check = selectionCondition(doc);
+	const saved = (property: string) =>
+		check(
+			withFallback(
+				`case-change-property('update_district', '${property}', 'absolute', 'parent')`,
+			),
+		);
+	expect(saved("observed_at")).toEqual([]);
+	expect(saved("day")).toMatchObject([{ code: "incompatible-values" }]);
+});
+
+// Cycle detection runs separately. Type inference must still terminate.
+function calculationType(doc: BlueprintDoc, slot: ExpressionSlotRef) {
+	const context = slotContext(doc, slot, new Map());
+	const value = expressionSlotValue(doc, slot);
+	if (!context || !value) throw new Error("Missing calculation.");
+	return checkExpression(value, context).type;
+}
+
+it("finishes typing a generated Save to Case write that tests its own selection", () => {
+	const value = concat(
+		term(literal("x")),
+		ifExpr(
+			{
+				kind: "multi-select-contains",
+				property: total,
+				values: [literal("1")],
+				quantifier: "any",
+			},
+			term(literal("a")),
+			term(literal("b")),
+		),
+	);
+	const doc = selectionDoc();
+	doc.forms[FORM].caseOperations?.splice(-1, 0, {
+		...saveAmount,
+		writes: [{ property: "total", value }],
+	});
+	expect(
+		calculationType(doc, {
+			entity: "form",
+			uuid: FORM,
+			slot: "case_operation_write_value",
+			member: { operationUuid: saveAmount.uuid, property: "total" },
+		}),
+	).toMatchObject({ data: "text", held: "string" });
+});
+
+it("finishes checking a Hidden Value that tests its own selection", () => {
+	const uuid = testUuid("self-selection");
+	const doc = selectionDoc(
+		f({
+			kind: "hidden",
+			uuid,
+			id: "x",
+			calculate: "concat('', selected(#form/x, 'red'))",
+		}),
+	);
+	expect(
+		calculationType(doc, { entity: "field", uuid, slot: "calculate" }),
+	).toMatchObject({ data: "text", held: "string" });
+});
+
+it("reads a guarded generated Save to Case external ID as text and a raw number as numeric", () => {
+	const check = (nativeScalar?: "raw" | "trimmed") => {
+		const doc = selectionDoc();
+		doc.forms[FORM].caseOperations?.splice(-1, 0, {
+			uuid: testUuid("save-id"),
+			id: "save_id",
+			action: "update",
+			caseType: "site",
+			target: { kind: "session" },
+			writes: [
+				{
+					property: "external_id",
+					value: { kind: "call", fn: "number", args: [read(NOTE)] },
+					...(nativeScalar && { nativeScalar }),
+				},
+			],
+		});
+		return selectionCondition(doc)(
+			"selected-any(#form/codes, if(#form/note = 'yes', #form/choice, case-change-property('save_id', 'external_id', 'absolute')))",
+		);
+	};
+	expect(check()).toEqual([]);
+	expect(check("trimmed")).toEqual([]);
+	expect(check("raw")).toMatchObject([{ code: "incompatible-values" }]);
+});
+
+it("compares a whole multi-select answer by its quoted codes even through branches", () => {
+	const check = selectionCondition();
+	const comparisons = (code: string) => [
+		`#form/codes = literal(${code}, 'multi_select')`,
+		`literal(${code}, 'text') != #form/codes`,
+		`in(#form/codes, '0', literal(${code}, 'text'))`,
+		`switch(#form/codes, literal(${code}, 'multi_select'), 'yes', 'no') = 'yes'`,
+		`#form/codes != if(#form/note = 'x', '0', literal(${code}, 'text'))`,
+		`if(#form/note = 'x', '0', #form/codes) = literal(${code}, 'text')`,
+		`in(if(#form/note = 'x', #form/codes, literal(${code}, 'text')), '1', '0')`,
+		`switch(coalesce(#form/codes, literal(${code}, 'text')), '1', 'yes', 'no') = 'yes'`,
+	];
+	for (const source of comparisons("'01'"))
+		expect(check(source), source).toEqual([]);
+	for (const source of comparisons("1"))
+		expect(check(source), source).toMatchObject([
+			{ code: "incompatible-values" },
+		]);
+	expect(check("#form/note = 1")).toEqual([]);
+	expect(check("1 != #form/choice")).toEqual([]);
+	expect(check("1 = if(#form/note = 'x', '0', #form/codes)")).toEqual([]);
+	expect(check("in(if(#form/note = 'x', '0', #form/codes), 1)")).toEqual([]);
+});
+
+it("keeps server Search comparisons on the indexed value", () => {
+	const tags = prop("site", "tags");
+	const number = qualifiedLiteral(1, "multi_select");
+	expect(findings(SEARCH_SLOT, eq(tags, number))).toEqual([]);
+	expect(findings(SEARCH_SLOT, isIn(tags, number))).toEqual([]);
 });
 
 describe("the comparisons CommCare coerces", () => {
