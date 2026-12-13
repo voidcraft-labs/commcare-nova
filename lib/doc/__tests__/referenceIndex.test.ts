@@ -2310,10 +2310,13 @@ describe("incremental maintenance", () => {
 		doc: BlueprintDoc,
 		finish: Uuid,
 		allowed: boolean,
+		dateType = "reviewed",
 	) {
 		for (const type of doc.caseTypes ?? []) {
+			if (type.name === "household" && dateType === type.name)
+				type.properties.push({ name: "note", label: proseText("Note") });
 			const note = type.properties.find((item) => item.name === "note");
-			if (note) note.data_type = type.name === "reviewed" ? "date" : "text";
+			if (note) note.data_type = type.name === dateType ? "date" : "text";
 		}
 		// Web Apps rechecks the episode choice. Android carries the ID of
 		// the reviewed case allocated by the preceding form.
@@ -2363,6 +2366,7 @@ describe("incremental maintenance", () => {
 		"calculated choice",
 		"whole substring",
 		"recovered substring",
+		"recovered middle",
 		"calculated prefix",
 		"substring condition",
 		"condition only",
@@ -2403,6 +2407,16 @@ describe("incremental maintenance", () => {
 		});
 		let expr: Expression = ifExpr(usePrior, prior, current);
 		if (mode === "whole substring") expr = tail(prior, 0);
+		if (mode === "recovered middle")
+			expr = {
+				kind: "call",
+				fn: "substr",
+				args: [
+					concat(term(literal("🌲")), prior, term(literal("-x"))),
+					term(literal(2)),
+					term(literal(-2)),
+				],
+			};
 		if (mode === "recovered substring")
 			expr = tail(concat(term(literal("x")), prior), 1);
 		if (mode === "substring condition")
@@ -2499,6 +2513,17 @@ describe("incremental maintenance", () => {
 			mode === "fixed prefix" ||
 			mode === "fixed suffix";
 		checkReviewedNote(doc, finish, allowed);
+		// Even when the ID can come from the reviewed episode, a complete
+		// copy of it cannot name the household. Keep its date out of the
+		// agreement for the two episode types' text.
+		if (
+			mode === "whole substring" ||
+			mode === "recovered substring" ||
+			mode === "recovered middle" ||
+			mode === "calculated prefix" ||
+			mode === "two choices"
+		)
+			checkReviewedNote(doc, finish, true, "household");
 	});
 
 	function checkReceivingForm(guarded: boolean) {

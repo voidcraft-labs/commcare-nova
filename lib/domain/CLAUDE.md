@@ -674,6 +674,10 @@ exists. Only the worker record lookup also checks its type. Follow each
 reachable branch to the earlier choice that supplies its ID, including
 an ID passed in by another form. A saved calculation that uses the
 selected case’s ID directly follows that same case across type changes.
+Empty text leaves the ID intact. So does removing exactly the fixed
+prefix and suffix around an ID with `substr`. The offsets count UTF-16
+units, as they do in Core. A formula that can return part of an ID
+can still supply it to another expression that reconstructs the ID.
 Two independent choices can name the same case when their opening types
 overlap. Keep both outcomes. A typed lookup tests the type at opening,
 even after a change on that same ID. An arbitrary unfiltered ID can reach

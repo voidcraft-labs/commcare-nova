@@ -625,6 +625,50 @@ function copiedCreateId(
 	return copy && allocatedId(copy, allocations);
 }
 
+/** Core's XPathSubstrFunc uses UTF-16 offsets, including negative ends
+ * counted from the right. Removing exactly the surrounding literal text
+ * recovers the middle expression regardless of the length of its ID. */
+function wrappedId(value: Expression) {
+	const parts = idParts(value);
+	let prefix = 0;
+	let suffix = 0;
+	let middle: Expression | undefined;
+	for (const part of parts) {
+		if (
+			part.kind === "term" &&
+			part.term.kind === "literal" &&
+			typeof part.term.value === "string"
+		) {
+			if (middle) suffix += part.term.value.length;
+			else prefix += part.term.value.length;
+		} else if (middle) return;
+		else middle = part;
+	}
+	return middle && { prefix, suffix, middle };
+}
+
+function substringBounds(value: Expression) {
+	if (value.kind !== "call" || value.fn !== "substr") return;
+	const [text, start, end] = value.args;
+	if (
+		!text ||
+		start?.kind !== "term" ||
+		start.term.kind !== "literal" ||
+		typeof start.term.value !== "number" ||
+		start.term.value < 0
+	)
+		return;
+	if (!end) return { text, prefix: start.term.value, suffix: 0 };
+	if (
+		end.kind !== "term" ||
+		end.term.kind !== "literal" ||
+		typeof end.term.value !== "number" ||
+		end.term.value >= 0
+	)
+		return;
+	return { text, prefix: start.term.value, suffix: -end.term.value };
+}
+
 function openingChoices(
 	doc: PersistableDoc,
 	formUuid: Uuid,
@@ -692,6 +736,10 @@ function openingChoices(
 		return id;
 	};
 	const carriedText = new Map<SelectionId, IdText>();
+	const wrappedChoices = new Map<
+		SelectionId,
+		{ prefix: number; suffix: number; source: SelectionId }
+	>();
 	for (const uuid of carriedChoices ?? [])
 		carriedText.set(`selection:${uuid}`, wholeIdText(uuid));
 	const calculate = (value: Expression, inForm: boolean) => {
@@ -702,6 +750,27 @@ function openingChoices(
 				expression,
 				[],
 				(output) => {
+					const bounds = substringBounds(output);
+					if (bounds) {
+						if (!bounds.prefix && !bounds.suffix) return collect(bounds.text);
+						const inner = wrappedId(bounds.text);
+						if (
+							inner &&
+							inner.prefix === bounds.prefix &&
+							inner.suffix === bounds.suffix
+						)
+							return collect(inner.middle);
+						const id = choiceId(bounds.text, inForm);
+						const previous = id && wrappedChoices.get(id);
+						if (
+							previous &&
+							previous.prefix === bounds.prefix &&
+							previous.suffix === bounds.suffix
+						) {
+							ids.add(previous.source);
+							return;
+						}
+					}
 					if (output.kind === "concat") {
 						const parts = idParts(output);
 						if (!parts.length) return;
@@ -789,6 +858,16 @@ function openingChoices(
 				kind: "expression",
 				expr: source.value,
 			});
+			if (source.value.kind === "concat") {
+				const inner = wrappedId(source.value);
+				const original = inner && choiceId(inner.middle, false);
+				if (inner && original && (inner.prefix || inner.suffix))
+					wrappedChoices.set(id, {
+						prefix: inner.prefix,
+						suffix: inner.suffix,
+						source: original,
+					});
+			}
 		} else id = bind(id, null);
 		selected.set(row.uuid, id);
 	}
