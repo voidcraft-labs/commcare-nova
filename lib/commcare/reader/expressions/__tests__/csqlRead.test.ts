@@ -25,6 +25,13 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { lookupTableDefinition } from "@/lib/__tests__/lookupFixtures";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { blueprintDocSchema } from "@/lib/domain/blueprint";
 import {
 	and,
 	datetimeLiteral,
@@ -49,6 +56,7 @@ import {
 	advancedSearchInputDef,
 	type CaseListConfig,
 } from "@/lib/domain/modules";
+import { contentRunsOn } from "@/lib/domain/platformUses";
 import { proseText } from "@/lib/domain/prose";
 import { readsSearchField } from "@/lib/domain/searchConditions";
 import { emitCsql } from "../../../csql/emitter";
@@ -143,9 +151,29 @@ it.each([
 		claims: 1,
 		platforms: ["web-apps"],
 	},
+	{
+		reader: "the device selecting the first restored case",
+		text: `concat("village = '", instance('casedb')/casedb/case[1]/Აprobe, "'")`,
+		anchor: "village",
+		restored: { kind: "restored-property", name: "Აprobe" },
+		claims: 1,
+		platforms: ["web-apps"],
+	},
+	{
+		reader: "the device reading a case attribute",
+		text: `concat("village = '", instance('casedb')/casedb/case[1]/@external_id, "'")`,
+		anchor: "village",
+		restored: {
+			kind: "restored-property",
+			name: "external_id",
+			attribute: true,
+		},
+		claims: 0,
+		platforms: [undefined, "android", "web-apps"],
+	},
 ])(
 	"offers only valid platforms when $reader parses the Search property name",
-	async ({ text, anchor, claims, platforms }) => {
+	async ({ text, anchor, restored, claims, platforms }) => {
 		const body = bodyWithSearchRow(text);
 		const result = readHqApp(await inputFor(body));
 		if (result.kind !== "read")
@@ -159,6 +187,7 @@ it.each([
 		expect(condition).toMatchObject({
 			kind: "eq",
 			left: term(prop("patient", anchor)),
+			...(restored && { right: { kind: "project", value: restored } }),
 		});
 		if (!condition) throw new Error("The search condition is missing.");
 		expect(
@@ -180,6 +209,25 @@ it.each([
 		}
 	},
 );
+
+it("still admits a saved Android Search that reads the first restored case when new imports require Web Apps", () => {
+	const saved = csqlVectorDoc();
+	saved.appSettings.runsOnlyOn = "android";
+	const list = saved.modules[saved.moduleOrder[0]].caseListConfig;
+	if (!list) throw new Error("The Search menu is missing.");
+	list.searchCondition = eq(village, {
+		kind: "project",
+		of: { kind: "cases", source: "casedb", where: [], first: true },
+		value: { kind: "restored-property", name: "Აprobe" },
+	});
+	const loaded = hydratePersistedBlueprint(
+		blueprintDocSchema.parse(toPersistableDoc(saved)),
+	);
+	const verdict = mutationCommitVerdict(loaded, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	expect(verdict.nextDoc.appSettings.runsOnlyOn).toBe("android");
+	expect(contentRunsOn(verdict.nextDoc)).toEqual(["web-apps"]);
+});
 
 it("discovers a table and the place fixture from a Search request before binding the row", async () => {
 	const body = bodyWithSearchRow(
@@ -237,6 +285,29 @@ it.each([
 );
 
 describe("a search filter row's CSQL", () => {
+	it("refuses the exact restored property lost in Preview when the device supplies a Search value", () => {
+		const read = (name: string) =>
+			readSearchFilterRow(
+				`concat("village = '", instance('casedb')/casedb/case[1]/${name}, "'")`,
+				filter,
+				env,
+			);
+		expect(read("__proto__x")).toMatchObject({
+			ok: true,
+			predicate: {
+				right: { value: { kind: "restored-property", name: "__proto__x" } },
+			},
+		});
+		expect(read("__proto__")).toMatchObject({
+			ok: false,
+			claim: {
+				entryId:
+					"expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names",
+				detail: { reason: "name:case-property" },
+			},
+		});
+	});
+
 	it.each(CSQL_READER_VECTORS)("reads $id as its vector says", (vector) => {
 		const reading = readSearchFilterRow(csqlRow(vector.csql), filter, env);
 		if ("held" in vector.reads) {

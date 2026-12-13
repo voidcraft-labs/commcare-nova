@@ -1005,11 +1005,15 @@ A change that holds one removes its line.
   In a Search row HQ reads the server query's property names. Only the
   paths the device evaluates before the search can require Web Apps. The
   declaration planner and the reader use the same walk for these paths.
+  A child read across restored case types (`restored-property`) counts even
+  if a position selects a single case. Both Search rows and registered
+  expressions check the child's name. Attributes retain their own rules.
   Case Management preloads still need an ASCII letter first
   (`helpers/validators.py::validate_property`). HQ's own XPath checks on
   form and menu display conditions and some Search options reject Unicode
   path steps. Its path interpolation replaces a period away from a digit
-  in some slots (`xpath.py::dot_interpolate`). The exact key `__proto__`
+  in some slots, including a Children tab's filter
+  (`xpath.py::dot_interpolate`). The exact key `__proto__`
   disappears when React decodes Preview's case snapshots. This key and those slot-specific limits
   keep the `expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names`
   finding, reason `name:case-property` (`expressions/findings.ts::nameGrammarEntry`).

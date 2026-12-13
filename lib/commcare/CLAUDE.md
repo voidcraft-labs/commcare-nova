@@ -3194,7 +3194,10 @@ that cannot rewrite literal data or resolved property and lookup names.
 ### Long detail and persistent context
 
 The HQ writer and suite compiler use the same tab partition, selected-case
-condition and typed row source. Direct fixture fields keep HQ's property-header
+condition and typed row source. HQ interpolates a Children tab's
+`nodeset_filter` with no case path (`suite_xml/sections/details.py`).
+The writer and reader use `no-case` there. A custom `nodeset` and the
+tab's calculations keep ordinary path steps. Direct fixture fields keep HQ's property-header
 identity. Calculations use a calculated header identity. The long detail emits
 localized nested detail titles in the physical column order. A custom long
 tile uses its own geometry on each span. Named short tiles use the fixed

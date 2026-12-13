@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 20
+          fetch-depth: 42
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -26,18 +26,17 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Exercise worker property names, physical ordering and Search
+      - name: Check names on tab filters and untyped Search rows
         run: |
-          npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/doc/__tests__/{caseColumnOptionHistory,detailTabMembership,casePropertyRenameImpact,casePropertyRenames}.test.ts
+          npm test -- --maxWorkers=2 lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/expressions/__tests__/csqlRead.test.ts lib/commcare/reader/expressions/__tests__/propertyNameReads.test.ts lib/domain/__tests__/platform.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-
-      - name: Check for a changed case after a second Hide or return to rows
+      - name: Check the same behavior on earlier sources
         if: ${{ !cancelled() }}
         run: |
+          git restore --source=b02adca9 --worktree -- lib components ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=d176c226 --worktree -- components/builder/case-list-config lib ':!**/__tests__/**'
-          if npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/doc/__tests__/caseColumnOptionHistory.test.ts lib/commcare/reader/__tests__/heldTexts.test.ts -t 'creating the first Details tabs' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360 |head -35
-          grep -q 'failed' "$RUNNER_TEMP/controls"
+          if npm test -- --maxWorkers=2 lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/expressions/__tests__/csqlRead.test.ts -t "refuses a period HQ|keeps a dotted restored|requires Web Apps when an untyped|offers only valid platforms when|still admits a saved Android Search|refuses the exact restored property" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360| head -60
+          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"

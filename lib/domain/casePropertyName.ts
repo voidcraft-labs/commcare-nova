@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { isPortableName } from "./portableName";
+import {
+	hasInterpolatedNamePeriod,
+	isPortableName,
+	pathStepIssue,
+} from "./portableName";
 import { submittedElementNameNeedsAndroid } from "./submittedAnswerName";
 
 /**
@@ -42,6 +46,15 @@ export function isWorkerCasePropertyName(value: string): boolean {
  * snapshots. An absent property would silently change what the form reads. */
 export function isReadableCasePropertyName(value: string): boolean {
 	return value !== "__proto__" && isWorkerCasePropertyName(value);
+}
+
+/** HQ interpolates the filter it adds to a Children tab's case query.
+ * A custom tab's rows and the calculations shown on either tab go straight
+ * to the worker. Keep the check local to case property reads. */
+export function casePropertyPathIssue(name: string, slot: string) {
+	if (slot === "case_detail_tab_filter" && hasInterpolatedNamePeriod(name))
+		return "interpolated-period";
+	return pathStepIssue(name, slot);
 }
 
 /** HQ's validate_property checks every part of a Case Management path.

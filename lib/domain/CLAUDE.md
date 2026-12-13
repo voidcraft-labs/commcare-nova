@@ -309,7 +309,13 @@ formula can name a restored case property a supported worker reads as a
 single path step except for the exact key `__proto__`, which React drops
 from Preview's case snapshots. The slot and platform checks apply at the
 read, including a direct reference in wording or a current translation.
-A name only Formplayer's JVM accepts needs Web Apps. The native property pickers,
+A name only Formplayer's JVM accepts needs Web Apps. A query across restored
+case types can also name a child directly (`restored-property`). HQ bring-in
+and the platform declaration planner check that name even when a position
+selects one case. The persisted expression gate keeps the XML name grammar
+of existing untyped reads. A Children tab's filter passes through HQ's path
+interpolation, so `first.name` can be shown in a calculation there but cannot
+be a typed case property in its filter. The native property pickers,
 Case Management preloads and writes keep the ASCII initial required by HQ.
 The HQ Data Dictionary has a 255-character limit on the names it can catalog.
 The form editor and case transaction can keep longer keys. Save to Case

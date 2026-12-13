@@ -12,6 +12,7 @@ import {
 /** One semantic walk over the stored expression tree. Slot admission, scalar
  * rules and native held classes share the same lexical contexts and cache. */
 
+import { casePropertyPathIssue } from "../casePropertyName";
 import {
 	CASTING_PROPERTY_TYPES,
 	type CasePropertyDataType,
@@ -35,11 +36,7 @@ import {
 	platformRefusalMessage,
 	unavailablePlatform,
 } from "../platforms";
-import {
-	hasInterpolatedNamePeriod,
-	isPortableName,
-	pathStepIssue,
-} from "../portableName";
+import { hasInterpolatedNamePeriod, isPortableName } from "../portableName";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
 	isDeviceOnlyCaseProperty,
@@ -2298,7 +2295,7 @@ function termAdmission(
 		// inferred type, and before propertyType reports a generic error.
 		const unavailable = leafPlatformRefusal(termExpression(term), ctx);
 		if (unavailable !== undefined) return unavailable;
-		const issue = pathStepIssue(term.property, ctx.slot.slot);
+		const issue = casePropertyPathIssue(term.property, ctx.slot.slot);
 		if (issue)
 			return refusal(
 				"arm-unavailable",
