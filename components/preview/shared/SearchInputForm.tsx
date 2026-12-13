@@ -393,11 +393,31 @@ export function SearchInputForm({
 	const awaitingWorker =
 		session !== undefined && awaitsPreviewIdentity(session);
 	const readSession = awaitingWorker ? undefined : session;
-	/* What a check is judged against. A refusal judged against one of them
-	 * stands only while every one is still the same. */
+	// Settling older Results rebuilds the route's completed answers and
+	// form command. Only choice lists read those. A change that withdraws
+	// a choice changes the draft below. Checks read these instances alone.
+	const { doc, moduleUuid, lookup, sessionData, caseDatabase, openingSearch } =
+		environment;
+	const checkEnvironment = useMemo<PreviewSearchEnvironment>(
+		() => ({
+			doc,
+			moduleUuid,
+			lookup,
+			sessionData,
+			caseDatabase,
+			openingSearch,
+		}),
+		[doc, moduleUuid, lookup, sessionData, caseDatabase, openingSearch],
+	);
 	const judgedWorld = useMemo<SearchCheckWorld>(
-		() => ({ scopeKey, searchInputs, filter, environment, session }),
-		[scopeKey, searchInputs, filter, environment, session],
+		() => ({
+			scopeKey,
+			searchInputs,
+			filter,
+			environment: checkEnvironment,
+			session,
+		}),
+		[scopeKey, searchInputs, filter, checkEnvironment, session],
 	);
 	/* A check that reads data the worker's device lacks (a place key of a
 	 * worker assigned nowhere) is Core's refusal of the Search screen, which
@@ -560,7 +580,7 @@ export function SearchInputForm({
 					caseType?.name,
 					candidate,
 					session,
-					environment,
+					checkEnvironment,
 					{
 						evaluateOnDevice,
 						language,
@@ -613,7 +633,7 @@ export function SearchInputForm({
 			opening,
 			evaluateOnDevice,
 			filter,
-			environment,
+			checkEnvironment,
 			judgedWorld,
 			platformRules,
 			scopeKey,
@@ -631,7 +651,7 @@ export function SearchInputForm({
 		return () => {
 			validationRequestRef.current += 1;
 		};
-	}, [judgeSubmission]);
+	}, [judgeSubmission, choicesRead.kind]);
 
 	// Once feedback is visible, keep it in step with the corrected draft. This
 	// path runs only after the worker has attempted Search; ordinary typing pays
@@ -661,8 +681,10 @@ export function SearchInputForm({
 	const markAnswers = opening ?? draft;
 	const markEnvironment = useMemo(
 		() =>
-			opening ? { ...environment, openingSearch: true as const } : environment,
-		[environment, opening],
+			opening
+				? { ...checkEnvironment, openingSearch: true as const }
+				: checkEnvironment,
+		[checkEnvironment, opening],
 	);
 	const requiredRead = useMemo(
 		() =>

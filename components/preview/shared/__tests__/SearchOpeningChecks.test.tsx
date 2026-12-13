@@ -6,7 +6,7 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import { createRef, useImperativeHandle } from "react";
+import { createRef, useImperativeHandle, useMemo } from "react";
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
@@ -29,9 +29,15 @@ import {
 	previewSessionValues,
 } from "@/lib/preview/engine/identity";
 import {
+	useCompletedStandingSearchAnswers,
+	useSetPreviewStandingSearchState,
+} from "@/lib/preview/hooks/usePreviewStandingSearch";
+import {
 	type SearchInputRunState,
 	useSearchInputRunState,
 } from "@/lib/preview/hooks/useSearchInputRunState";
+import { beginSearch, settleSearch } from "@/lib/session/previewSearchState";
+import { BuilderSessionProvider } from "@/lib/session/provider";
 import { type SearchFormClear, SearchInputForm } from "../SearchInputForm";
 
 vi.mock("@/lib/preview/engine/openSearchRangesAction", () => ({
@@ -82,7 +88,7 @@ function openingSearch(
 				name: "People",
 				caseType: "person",
 				caseListConfig: { ...caseListConfig([]), searchInputs: fields },
-				caseSearchConfig: {},
+				caseSearchConfig: { formsReadSearch: true, searchOnClear: true },
 			},
 		],
 	});
@@ -90,12 +96,23 @@ function openingSearch(
 		previewAsMe({ id: "worker", name: "Worker" }, doc),
 		webAppsDevice(),
 	);
-	const environment = { doc, moduleUuid: doc.moduleOrder[0] };
+	const moduleUuid = doc.moduleOrder[0];
 	const onSubmit = vi.fn();
 	const onChange = vi.fn();
-	const runRef = createRef<SearchInputRunState>();
+	const runRef = createRef<
+		SearchInputRunState & {
+			answers: ReturnType<typeof useCompletedStandingSearchAnswers>;
+			setStanding: ReturnType<typeof useSetPreviewStandingSearchState>;
+		}
+	>();
 	const clearRef = createRef<SearchFormClear>();
 	function ControlledSearch({ scope }: { scope: string }) {
+		const answers = useCompletedStandingSearchAnswers(doc);
+		const setStanding = useSetPreviewStandingSearchState();
+		const environment = useMemo(
+			() => ({ doc, moduleUuid, earlierSearchAnswers: answers }),
+			[answers],
+		);
 		const current = useSearchInputRunState({
 			scopeKey: scope,
 			searchInputs: fields,
@@ -103,7 +120,7 @@ function openingSearch(
 			environment,
 			rules: WEB_APPS_RULES,
 		});
-		useImperativeHandle(runRef, () => current);
+		useImperativeHandle(runRef, () => ({ ...current, answers, setStanding }));
 		return (
 			<SearchInputForm
 				clearRef={clearRef}
@@ -127,11 +144,15 @@ function openingSearch(
 			/>
 		);
 	}
-	const { unmount, rerender } = render(<ControlledSearch scope="people" />);
+	const { unmount, rerender } = render(<ControlledSearch scope="people" />, {
+		wrapper: BuilderSessionProvider,
+	});
 	if (!runRef.current) throw new Error("Search did not open");
 	return {
 		message,
+		moduleUuid,
 		run: runRef.current,
+		standingAnswers: () => runRef.current?.answers,
 		onSubmit,
 		onChange,
 		unmount,
@@ -275,6 +296,51 @@ it("keeps a pending press when the parent acknowledges the same edit", async () 
 		vi.useRealTimers();
 	}
 });
+
+it.each([
+	{ kind: "completed", matchCount: 1 },
+	{ kind: "failed", reason: "error" },
+] as const)(
+	"keeps the newer Search when older Results are $kind",
+	async (outcome) => {
+		const previous = window.history.state;
+		const search = pendingCheck();
+		const { moduleUuid, run, name, submit, onSubmit } = search;
+		try {
+			// On desktop Web Apps the pane stays open beside inline Results.
+			const first = beginSearch(undefined, run.requestAnswers(run.draft));
+			act(() => {
+				run.submit(run.draft);
+				run.setStanding(moduleUuid, first);
+			});
+			const before = search.standingAnswers();
+			search.hold();
+			try {
+				fireEvent.input(name, { target: { value: "Maya" } });
+				fireEvent.click(submit);
+				await search.started;
+				act(() => {
+					run.setStanding(moduleUuid, settleSearch(first, 1, outcome));
+				});
+				const after = search.standingAnswers();
+				expect(after).not.toBe(before);
+				expect(after?.get(moduleUuid)?.case_name).toBe(
+					outcome.kind === "completed" ? "Ada" : undefined,
+				);
+				expect(submit.disabled).toBe(true);
+			} finally {
+				await search.release(true);
+			}
+			expect(onSubmit).toHaveBeenCalledOnce();
+			expect(onSubmit).toHaveBeenCalledWith(
+				new Map([...run.draft, ["case_name", "Maya"]]),
+			);
+		} finally {
+			search.unmount();
+			window.history.replaceState(previous, "");
+		}
+	},
+);
 
 it.each(["edit", "reopen", "clear"] as const)(
 	"retires a pending opening check on %s",

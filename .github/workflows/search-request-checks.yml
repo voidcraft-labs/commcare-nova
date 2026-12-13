@@ -32,9 +32,9 @@ jobs:
       - name: Verify the stale response on the earlier form
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=c6835e17fc3b6aa81c13b2e59d161d7ca87dd9ef --worktree -- components/preview/shared/SearchInputForm.tsx
+          git restore --source=caf41a20 --worktree -- components/preview/shared/SearchInputForm.tsx
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 components/preview/shared/__tests__/SearchOpeningChecks.test.tsx -t 'pending opening check|Search available|pending press' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 components/preview/shared/__tests__/SearchOpeningChecks.test.tsx -t 'keeps the newer Search' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |expected|actual' "$RUNNER_TEMP/old"|cut -c1-300|head -24
-          grep -Eq ' FAIL .*pending opening check| FAIL .*Search available' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*keeps the newer Search' "$RUNNER_TEMP/old"
