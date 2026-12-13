@@ -1012,14 +1012,29 @@ async function observeAppTestWithEvaluation(
 function afterSearchClaim(
 	prior: AppTestCaseSnapshot,
 	restored: AppTestCaseSnapshot,
+	selected: readonly PreviewCaseChoice[],
+	refreshed: boolean,
 ) {
-	return prior === restored
-		? prior
-		: retainSubmittedCases(
-				overlayCaseDatabasePatch(restored, prior),
-				prior,
-				restored.submittedCaseIds,
-			);
+	// A Sync while a form was open may have learned unrelated records.
+	// Keep its own snapshot when every choice was already available.
+	if (
+		prior === restored ||
+		(!refreshed && !missingSearchChoice(prior, selected))
+	)
+		return prior;
+	return retainSubmittedCases(
+		overlayCaseDatabasePatch(restored, prior),
+		prior,
+		restored.submittedCaseIds,
+	);
+}
+
+function missingSearchChoice(
+	cases: AppTestCaseSnapshot,
+	selected: readonly PreviewCaseChoice[],
+) {
+	const known = new Set(cases.rows.map((row) => row.case_id));
+	return selected.some(({ caseId }) => !known.has(caseId));
 }
 
 /**
@@ -1178,13 +1193,10 @@ async function postAppTestClaims(
 	// A sibling session may have claimed a result since this device's
 	// last restore. After Back the device can also hold a result that
 	// the earlier task doesn't yet have, with no second claim to post.
-	const needsRestore = () => {
-		if (claim && (claim.created.length || context.rules.claimThenSync))
-			return true;
-		const known = new Set(next.deviceCases.rows.map((row) => row.case_id));
-		return selected.some(({ caseId }) => !known.has(caseId));
-	};
-	const deviceCases = needsRestore()
+	const refresh =
+		Boolean(claim && (claim.created.length || context.rules.claimThenSync)) ||
+		missingSearchChoice(next.deviceCases, selected);
+	const deviceCases = refresh
 		? await context.store.readDeviceCaseDatabase({
 				appId: scope.appId,
 				restoreScope: context.restoreScope,
@@ -1197,7 +1209,7 @@ async function postAppTestClaims(
 			entryCases:
 				screen.entryCases === before.deviceCases
 					? deviceCases
-					: afterSearchClaim(screen.entryCases, deviceCases),
+					: afterSearchClaim(screen.entryCases, deviceCases, selected, refresh),
 		};
 	else if (
 		(screen.kind === "menu" || screen.kind === "records") &&
@@ -1208,7 +1220,12 @@ async function postAppTestClaims(
 		// menu choice can lead to another list or a form menu first.
 		resumed = {
 			...screen,
-			taskCases: afterSearchClaim(screen.taskCases, deviceCases),
+			taskCases: afterSearchClaim(
+				screen.taskCases,
+				deviceCases,
+				selected,
+				refresh,
+			),
 		};
 	return { context, state: { ...next, deviceCases, screen: resumed } };
 }
@@ -1226,17 +1243,23 @@ async function selectAppTestEntryRecord(
 	const atList = { ...state, screen: source };
 	let current: AppTestSessionState = atList;
 	if (appTestEntrySearch(context, source)) {
+		const selected = [previewCaseChoiceOf(row)];
 		const claimed = await postAppTestClaims(
 			context,
 			scope,
 			atList,
 			atList,
-			[previewCaseChoiceOf(row)],
+			selected,
 			source,
 		);
 		const priorCases = source.taskCases ?? state.deviceCases;
 		const deviceCases = claimed.state.deviceCases;
-		const taskCases = afterSearchClaim(priorCases, deviceCases);
+		const taskCases = afterSearchClaim(
+			priorCases,
+			deviceCases,
+			selected,
+			deviceCases !== state.deviceCases,
+		);
 		const held = taskCases.rows.find(({ case_id }) => case_id === row.case_id);
 		if (!held || normalizeCaseScalarTextValue(held.case_type) !== row.case_type)
 			throw new AppTestActionError(new SearchChoiceUnavailable().message);
