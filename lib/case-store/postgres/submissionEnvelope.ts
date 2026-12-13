@@ -4923,8 +4923,9 @@ async function resolveOperationProgram(
 				closes ||
 				operation.retype ||
 				operation.retypeExpression ||
-				(instance.envelope.assignsTypeInGuard &&
-					operation.caseType !== USERCASE_CASE_TYPE) ||
+				(instance.envelope.guardCaseType !== undefined &&
+					(operation.caseType !== USERCASE_CASE_TYPE ||
+						instance.envelope.guardCaseType !== USERCASE_CASE_TYPE)) ||
 				operation.guardTypeExpressions?.length ||
 				operationGuardKinds(operation).some(
 					(kind) => fixedRetypeGuardType(operation, kind) !== undefined,
@@ -6047,9 +6048,12 @@ async function resolveOperationProgram(
 		// A saved guard writes the type declared by the block, even if
 		// its writes reached a case of another type. A create's own guard
 		// follows the type its calculation chose.
+		const guardCaseType = openedInstance.envelope.guardCaseType;
 		const defaultGuardType =
 			operation.retype ??
-			(authored.action === "create" ? operation.caseType : authored.caseType);
+			(authored.action === "create"
+				? operation.caseType
+				: (guardCaseType ?? authored.caseType));
 		const guardEffects =
 			authored.placement?.kind === "save-to-case" &&
 			(authored.placement.fixedGuardTypes !== undefined ||
@@ -6081,7 +6085,7 @@ async function resolveOperationProgram(
 			(skippedRetypes.has(index)
 				? skippedRetypeGuardType(authored)
 				: undefined) ??
-			(instance.envelope.assignsTypeInGuard ? defaultGuardType : undefined);
+			(guardCaseType !== undefined ? defaultGuardType : undefined);
 		if (operation.action === "create") deviceCreates.add(target.caseId);
 		if (
 			operation.action === "create" ||

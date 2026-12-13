@@ -383,19 +383,25 @@ async function openPatientForm(
 		revision: 0,
 		blueprintDigest: "0".repeat(64),
 	};
+	const selection = formEntryRecord(doc, formUuid).selection?.uuid;
+	const patient = { caseId: SESSION_CASE, caseName: "Selected patient" };
 	const entry = entrySessionData(doc, formUuid, {
 		appId: APP_ID,
 		entryKey: ENTRY_KEY,
 		caseDatabase: snapshot,
 		session: IDENTITY.session,
-		boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
+		boundCases: selection ? [] : [patient],
+		...(selection && {
+			entryChoices: [{ selectionUuid: selection, ...patient }],
+		}),
 		menuSelections: {},
 	});
+	if (selection) expect(entry.reachedCaseIds.get(selection)).toBe(SESSION_CASE);
 	const secret = "synthetic worker relationship opening key";
 	const signed = await signFormOpening(secret, audience, {
 		cases: openingCaseData(snapshot),
 		lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
-		choices: [],
+		choices: selection ? [{ selection, caseId: SESSION_CASE }] : [],
 		primaryCaseIds: [SESSION_CASE],
 		datums: { ...entry.datumsByRef },
 		resolvedEntries: { ...entry.resolvedEntryValues },
@@ -5425,6 +5431,181 @@ describe("engine → builder → executor acceptance", () => {
 			]),
 		);
 	});
+
+	it.each([
+		["own", "guard", "hit", "doctor"],
+		["session", "guard", "hit", "doctor"],
+		["own", "guard", "miss", "patient"],
+		["own", "lookup", "hit", "patient"],
+		["own", "lookup", "miss", "patient"],
+		["own", "implicit update", "hit", "doctor"],
+	] as const)(
+		"applies a shared form's %s connection to the selected patient (%s, %s) leaving a %s",
+		async (target, mode, match, expectedType) => {
+			const parent = testUuid("shared-contact-form");
+			const shared = testUuid("patient-contact-entry");
+			const selection = testUuid("contact-selection");
+			const answer = testUuid("contact-id");
+			const lists = () =>
+				caseListConfig([{ field: "case_name", header: "Name" }]);
+			const doc = buildDoc(
+				{
+					appId: APP_ID,
+					caseTypes: ["doctor", "patient"].map((name) => ({
+						name,
+						properties: [{ name: "contact_code", label: "Contact code" }],
+					})),
+					modules: [
+						{
+							name: "Doctors",
+							caseType: "doctor",
+							caseListConfig: lists(),
+							forms: [
+								{
+									uuid: parent,
+									name: "Doctor contact",
+									type: "followup",
+									fields: [f({ uuid: answer, kind: "text", id: "contact_id" })],
+								},
+								{
+									uuid: shared,
+									name: "Patient contact",
+									type: "followup",
+									fields: [],
+								},
+							],
+						},
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: lists(),
+							forms: [
+								{
+									name: "Review",
+									type: "followup",
+									fields: [f({ kind: "text", id: "note" })],
+								},
+							],
+						},
+					],
+				},
+				(draft) => {
+					const [doctors, patients] = draft.moduleOrder;
+					draft.forms[parent].caseSelections = [
+						{
+							uuid: selection,
+							name: "Doctor",
+							tag: "provider",
+							caseType: "doctor",
+							source: { kind: "choose", module: doctors },
+						},
+					];
+					draft.forms[shared].shadowOf = {
+						form: parent,
+						selections: [
+							{
+								kind: "replace",
+								selection,
+								caseType: "patient",
+								source: { kind: "choose", module: patients },
+							},
+						],
+					};
+					const value = term(formField(answer));
+					draft.forms[parent].caseOperations = [
+						{
+							uuid: OP_ROOT,
+							id: "connect",
+							...(target === "own"
+								? { action: "own" as const }
+								: {
+										action: "update" as const,
+										caseType: "doctor",
+										target: { kind: "session" as const },
+									}),
+							// A property in the main block isolates the sibling guard.
+							// With no property the block itself writes the doctor's type.
+							...(mode !== "implicit update" && {
+								writes: [{ property: "contact_code", value }],
+							}),
+							links: [
+								{
+									identifier: "contact",
+									relationship: "child",
+									targetType: "patient",
+									target: { kind: "expression", expr: value },
+									...(mode !== "guard" && { nativeIndex: "lookup" as const }),
+								},
+							],
+						},
+					];
+				},
+			);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await seedSecondSessionCase(store);
+			const contact = {
+				case_id: SESSION_CASE,
+				identifier: "contact",
+				ancestor_id: SECOND_SESSION_CASE,
+				target_case_type: "patient",
+			};
+			if (match === "miss") {
+				const db = dbHandle.db as unknown as Kysely<Database>;
+				await db
+					.insertInto("case_indices")
+					.values({ ...contact, relationship: "child", depth: 1 })
+					.execute();
+			}
+			const { engine, opening } = await openPatientForm(doc, shared, store);
+			const id = match === "hit" ? SECOND_SESSION_CASE : "missing-contact";
+			engine.setValue("/data/contact_id", id);
+			const save = () =>
+				submit(doc, engine, store, undefined, undefined, opening);
+			// Only the patient schema is ready. A plain lookup can proceed,
+			// but an assignment to doctor needs that schema locked as well.
+			if (mode !== "lookup") {
+				if (match === "hit" && target === "own")
+					await expect(save()).rejects.toMatchObject({
+						name: "SchemaNotSyncedError",
+						caseType: "doctor",
+					});
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType: "doctor",
+					caseTypeSchemas: buildCaseTypeMap(doc),
+				});
+			}
+			const applied = save();
+			const refused = mode === "guard" && match === "miss";
+			if (refused)
+				await expect(applied).rejects.toMatchObject({
+					rejection: {
+						kind: "target",
+						slot: "link:contact",
+						reason: "not-found-or-out-of-scope",
+					},
+				});
+			const snapshots = refused ? [] : [(await applied).caseDatabasePatch];
+			snapshots.push(
+				await store.readDeviceCaseDatabase({
+					appId: APP_ID,
+					restoreScope: { ownerIds: [ACTOR] },
+				}),
+			);
+			for (const snapshot of snapshots) {
+				const row = snapshot?.rows.find((one) => one.case_id === SESSION_CASE);
+				expect(row?.case_type).toBe(expectedType);
+				expect(row?.properties).toEqual(
+					refused || mode === "implicit update" ? {} : { contact_code: id },
+				);
+				expect(
+					snapshot?.indices.filter((link) => link.case_id === SESSION_CASE),
+				).toMatchObject(match === "hit" || refused ? [contact] : []);
+			}
+		},
+	);
 
 	it("submits a shared entry’s parent answers to the case selected by that entry", async () => {
 		const doc = hydratePersistedBlueprint(sharedVisitEntries().doc);

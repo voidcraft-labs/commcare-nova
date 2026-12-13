@@ -123,7 +123,10 @@ import type {
 	Term,
 } from "@/lib/domain/expression/types";
 import { walkExpression } from "@/lib/domain/expression/walk";
-import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
+import {
+	entrySelectionSettings,
+	formContentUuid,
+} from "@/lib/domain/formEntryCases";
 import { openingAssignmentPropertyType } from "@/lib/domain/formOpeningAssignments";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import {
@@ -2266,8 +2269,12 @@ export function planReferenceIndexMaintenance(
 	// A group can hide an intervening type change, or submitted order can
 	// move it past a link to the new case. The form supplies that evidence
 	// even though only the edited field needs its own edges re-extracted.
-	const watchLayout = (uuid: Uuid | undefined) => {
-		if (uuid === undefined || before.has(uuid)) return;
+	const watchLayout = (entry: Uuid | undefined) => {
+		if (entry === undefined) return;
+		// A shared entry chooses the list and the types it offers. Its
+		// parent holds the changes that can write a link on those types.
+		const uuid = formContentUuid(doc, entry);
+		if (before.has(uuid)) return;
 		const operations = ownRecordValue(doc.forms, uuid)?.caseOperations;
 		if (operations && linkTypesDependOnLayout(operations))
 			before.set(uuid, relationEvidence(doc, uuid, batch));
