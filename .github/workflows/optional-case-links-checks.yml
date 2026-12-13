@@ -1,0 +1,40 @@
+name: Targeted optional-case-links-checks tests
+on:
+  push:
+    branches: [step7/optional-case-links-checks]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - name: Follow parent links after a direct answer changes
+        run: npm test -- --maxWorkers=2 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/__tests__/multiSelectEmission.test.ts lib/doc/__tests__/caseChangeFacts.test.ts lib/domain/__tests__/advancedModule.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Compare the previous handling of empty answers
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=669f734658e1a420a308026291099820cbf153a7 --worktree -- lib/domain/advancedModule.ts lib/domain/caseOperationLinks.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts -t 'a saved case ID beside another connection' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |identifier|expected|actual' "$RUNNER_TEMP/old"|cut -c1-280|head -25
+          grep -Eq ' FAIL .*cannot rely on home supplied by an optional answer' "$RUNNER_TEMP/old"

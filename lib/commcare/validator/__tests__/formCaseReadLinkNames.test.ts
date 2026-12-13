@@ -26,17 +26,20 @@
  */
 import { findOne } from "domutils";
 import { describe, expect, it } from "vitest";
+import { addFixtureField } from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import { type BlueprintDoc, proseText, type Uuid } from "@/lib/domain";
 import { ancestorWalk } from "@/lib/domain/advancedModule";
 import { possibleCaseOperationResultTypes } from "@/lib/domain/caseTypeFormula";
 import {
+	concat,
 	eq,
 	formField,
 	ifExpr,
 	literal,
 	neq,
+	prop,
 	term,
 } from "@/lib/domain/expression/builders";
 import { slotContext } from "@/lib/domain/expression/context";
@@ -44,7 +47,9 @@ import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression } from "@/lib/domain/expression/types";
 import {
 	advancedFixture,
+	chosen,
 	HOUSEHOLD_VISIT,
+	HOUSEHOLDS,
 	MEMBERS,
 	OP,
 	read,
@@ -333,6 +338,94 @@ describe("the index a read of the household walks", () => {
 		const doc = members([[{ identifier: "parent" }]]);
 		expect(codes(doc)).toEqual([]);
 		expect(memberForm(doc).relevant).toBe(printed("parent"));
+	});
+});
+
+describe("a saved case ID beside another connection", () => {
+	const answer = U("home_id");
+	const optional = term(formField(answer));
+	const selected = chosen(HOUSEHOLDS);
+	const fixed = term(literal("household-42"));
+	const condition = eq(optional, literal("use-selection"));
+
+	function updateHome(
+		expr: Expression,
+		options: { guarded?: boolean; requiredChoice?: boolean } = {},
+	) {
+		const doc = members(
+			[
+				[{ identifier: "home" }],
+				[{ identifier: "home" }, { identifier: "guardian" }],
+			],
+			{ update: 1 },
+		);
+		// This answer can be omitted independently of the name used on
+		// creation and the ID of the member being updated.
+		addFixtureField(doc, HOUSEHOLD_VISIT, {
+			uuid: answer,
+			id: "home_id",
+			label: proseText("Household"),
+			...(options.requiredChoice
+				? {
+						kind: "single_select" as const,
+						required: { kind: "match-all" as const },
+						optionsSource: {
+							kind: "cases" as const,
+							caseType: "household",
+							labelProperty: "case_name",
+						},
+					}
+				: { kind: "text" as const }),
+		});
+		const update = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2];
+		const home = update?.links?.[0];
+		if (update?.action !== "update" || !home)
+			throw new Error("Missing the member's household update.");
+		update.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", update.id],
+		};
+		home.target = { kind: "expression", expr };
+		if (!options.guarded) home.keepTargetId = true;
+		return doc;
+	}
+
+	it.each([
+		["an optional answer", optional],
+		["an optional branch", ifExpr(condition, selected, optional)],
+		[
+			"a branch Core trims to blank",
+			ifExpr(condition, term(literal(" ")), fixed),
+		],
+	] as const)("cannot rely on home supplied by %s", (_, expression) => {
+		const doc = updateHome(expression);
+		expect(ancestorWalk(doc, "member", "household")).toEqual({
+			kind: "several",
+			identifiers: ["home", "guardian"],
+			why: { kind: "no-name" },
+		});
+		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+	});
+
+	it("can still read through guardian when every member carries it", () => {
+		const doc = updateHome(optional);
+		const create = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[1];
+		if (!create?.links) throw new Error("Missing the member's first link.");
+		create.links.push({ ...create.links[0], identifier: "guardian" });
+		expect(codes(doc)).toEqual([]);
+		expect(memberForm(doc).relevant).toBe(printed("guardian"));
+	});
+
+	it.each([
+		["a guarded answer", optional, { guarded: true }],
+		["a required case choice", optional, { requiredChoice: true }],
+		["the visited case ID", term(prop("household", "case_id")), {}],
+		["a selection or a fixed ID", ifExpr(condition, selected, fixed), {}],
+		["an ID with a fixed prefix", concat(term(literal("id-")), optional), {}],
+	] as const)("keeps home supplied by %s", (_, expression, options) => {
+		const doc = updateHome(expression, options);
+		expect(codes(doc)).toEqual([]);
+		expect(memberForm(doc).relevant).toBe(printed("home"));
 	});
 });
 

@@ -11,7 +11,7 @@
 // domain terms; `lib/commcare` reads them, never the reverse.
 
 import type { BlueprintDoc } from "./blueprint";
-import { caseLinkUsesLookup } from "./caseOperationLinks";
+import { caseLinkCanClear } from "./caseOperationLinks";
 import { caseOperationLinkTypes } from "./caseTypeFormula";
 import { rootSelectionAlignment } from "./entryDatumSupplies";
 import { effectiveFilterForEmission } from "./expression/simplify";
@@ -144,7 +144,7 @@ interface PairFacts {
 interface LinkFacts {
 	readonly pairs: ReadonlyMap<string, PairFacts>;
 	readonly creates: ReadonlyMap<string, number>;
-	/** A removal or a missed lookup clears this identifier on the child,
+	/** An empty submitted ID clears this identifier on the child,
 	 * regardless of the parent type or relationship on the index. */
 	readonly removed: ReadonlyMap<string, ReadonlySet<string>>;
 }
@@ -205,10 +205,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 						creates.set(childType, (creates.get(childType) ?? 0) + 1);
 					const byTarget = new Map<string, string[]>();
 					for (const link of operation.links ?? []) {
-						if (
-							link.target === null ||
-							caseLinkUsesLookup(doc, formUuid, operation, link)
-						) {
+						if (caseLinkCanClear(doc, formUuid, operation, link)) {
 							const names = removed.get(childType) ?? new Set<string>();
 							names.add(link.identifier);
 							removed.set(childType, names);
