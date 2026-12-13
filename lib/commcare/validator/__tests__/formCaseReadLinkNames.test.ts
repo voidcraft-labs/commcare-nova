@@ -786,7 +786,11 @@ describe("a saved case ID beside another connection", () => {
 
 	function updateHome(
 		expr: Expression,
-		options: { guarded?: boolean; choice?: "required" | "optional" } = {},
+		options: {
+			guarded?: boolean;
+			choice?: "required" | "optional";
+			condition?: Expression;
+		} = {},
 	) {
 		const doc = members(
 			[
@@ -819,9 +823,12 @@ describe("a saved case ID beside another connection", () => {
 		const home = update?.links?.[0];
 		if (update?.action !== "update" || !home)
 			throw new Error("Missing the member's household update.");
+		if (options.condition) update.condition = options.condition;
 		update.placement = {
 			kind: "save-to-case",
-			path: ["nova_operations", update.id],
+			path: options.condition
+				? ["nova_operations", `nova_condition_${update.id}`, update.id]
+				: ["nova_operations", update.id],
 		};
 		home.target = { kind: "expression", expr };
 		if (!options.guarded) home.keepTargetId = true;
@@ -1029,11 +1036,98 @@ describe("a saved case ID beside another connection", () => {
 		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
 	});
 
+	it("keeps home when the update requires the saved answer to equal a nonblank ID", () => {
+		// A blank answer skips the whole update. The member still has
+		// the home link from creation, without a guardian link.
+		const doc = updateHome(optional, { condition: eq(optional, fixed) });
+		blueprintDocSchema.parse(toPersistableDoc(doc));
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		expect(memberForm(doc).relevant).toBe(printed("home"));
+	});
+
+	function expectAmbiguousRead(doc: BlueprintDoc) {
+		blueprintDocSchema.parse(toPersistableDoc(doc));
+		expect(codes(withoutHouseholdRead(doc))).toEqual([]);
+		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+	}
+
+	it("keeps the declared links of an update that never runs without relying on it to set either ID", () => {
+		const skipped = () =>
+			updateHome(optional, { condition: { kind: "match-none" } });
+		const doc = skipped();
+		blueprintDocSchema.parse(toPersistableDoc(doc));
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		expect(memberForm(doc).relevant).toBe(printed("home"));
+		expect(appCaseRelationCatalog(doc).edges("member", "guardian")).toEqual([
+			{
+				identifier: "guardian",
+				targetType: "household",
+				relationship: "child",
+			},
+		]);
+
+		// Without the initial link, neither name has an active writer.
+		const alone = skipped();
+		const create = alone.forms[HOUSEHOLD_VISIT].caseOperations?.[1];
+		if (create?.action !== "create") throw new Error("Missing the member.");
+		delete create.links;
+		expectAmbiguousRead(alone);
+	});
+
+	const wildcard = term({
+		...formField(answer),
+		spelling: "absolute",
+		rootWildcard: true,
+	});
+	it.each([
+		["the update always runs", optional, { kind: "match-all" }],
+		["the update excludes just one ID", optional, neq(optional, fixed)],
+		["the tested ID trims to blank", optional, eq(optional, literal(" "))],
+		["the condition reads a wildcard", optional, eq(wildcard, fixed)],
+		["the link reads a wildcard", wildcard, eq(optional, fixed)],
+	] as const)("cannot rely on home when %s", (_, value, when) => {
+		expectAmbiguousRead(updateHome(value, { condition: when }));
+	});
+
+	it.each(["another", "a repeated"])(
+		"cannot rely on home when the update tests %s answer",
+		(source) => {
+			const repeated = source === "a repeated";
+			const other = U("other_id");
+			const tested = term(formField(other));
+			const doc = updateHome(repeated ? tested : optional, {
+				condition: eq(tested, fixed),
+			});
+			const parent = repeated ? U("entries") : HOUSEHOLD_VISIT;
+			if (repeated) {
+				addFixtureField(doc, HOUSEHOLD_VISIT, {
+					uuid: parent,
+					id: "entries",
+					kind: "repeat",
+					repeat_mode: "user_controlled",
+					label: proseText("Entries"),
+				});
+				const update = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2];
+				if (
+					update?.action !== "update" ||
+					update.placement?.kind !== "save-to-case"
+				)
+					throw new Error("Missing the saved household update.");
+				update.forEach = { repeat: parent };
+				update.placement.repeat = parent;
+			}
+			addFixtureField(doc, parent, {
+				uuid: other,
+				id: "other_id",
+				kind: "text",
+				label: proseText("Another household"),
+			});
+			expectAmbiguousRead(doc);
+		},
+	);
+
 	it("cannot rely on a required case choice read through a wildcard root", () => {
-		const doc = updateHome(
-			term({ ...formField(answer), spelling: "absolute", rootWildcard: true }),
-			{ choice: "required" },
-		);
+		const doc = updateHome(wildcard, { choice: "required" });
 		const writer = withoutHouseholdRead(doc);
 		expect(codes(writer)).toEqual([]);
 		const app = expandDoc(writer);

@@ -694,6 +694,9 @@ carries `selections` that Formplayer replays on every request
 `MenuSessionRunnerService.advanceSessionWithSelections`); Android has no
 address, and shows the session as it stands
 (`lib/routing/previewSelectionsHistory.ts`, `rules.poppedEntrySelections`).
+A pending picker on a form link has its own history entry. Back restores
+its signed opening even when the form normally needs no signature. The
+worker can choose again without replaying the link.
 
 A form's entry is where the builder's address and Web Apps' part. Web Apps
 writes the form session onto the form's address as the form opens
@@ -901,6 +904,10 @@ choices from the signed opening. A current worker value or a fresh
 restore cannot stand in for the value when the form was submitted.
 An ambiguous source or route retains the list checks. The opening pins
 the actual type of each primary ID. No other restored row can replace it.
+An Android link can carry a case the first menu offers as an additional
+type. When that form makes no change to the case, use its opening row
+to identify the type. A receiving menu that normally lists only another
+type needs a signed opening even for a form with no preloads.
 When a worker picks a sibling form after Previous on Android, check
 its display condition against the submitted case in the saved snapshot.
 The menu must already supply the case the condition reads. A later

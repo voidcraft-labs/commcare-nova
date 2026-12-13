@@ -7,7 +7,13 @@ import {
 	type ModuleSpec,
 } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
-import { eq, literal, matchAll, prop } from "@/lib/domain/expression/builders";
+import {
+	eq,
+	literal,
+	matchAll,
+	neq,
+	prop,
+} from "@/lib/domain/expression/builders";
 import { buildUrl } from "@/lib/routing/location";
 
 export const PREVIOUS_TASK_SEED = {
@@ -185,27 +191,52 @@ export function previousTaskRoutes(appId: string) {
  * Inspect can save a local change before the worker starts the self-link. */
 export function buildJobNoteBlueprint(
 	appId: string,
-	link: "implicit" | "explicit" | "this-form" = "implicit",
+	link:
+		| "implicit"
+		| "explicit"
+		| "mixed"
+		| "this-form"
+		| "filtered"
+		| "filtered-form-only" = "implicit",
 ): BlueprintDoc {
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+	const filtered = link === "filtered" || link === "filtered-form-only";
+	const readOnlyCheck = filtered || link === "mixed";
+	const jobsList = list();
+	const noteList = list();
+	if (link === "mixed") jobsList.additionalCaseTypes = ["repair"];
+	if (filtered) {
+		noteList.filter = neq(prop("job", "case_name"), literal("Valve"));
+		noteList.columns[0].visibleInDetail = false;
+	}
+	// Reading the job signs the opening without changing the device's cases.
+	const check = readOnlyCheck
+		? f({
+				kind: "label",
+				id: "current_note",
+				label: {
+					parts: [{ kind: "value", expression: "concat('Check ', #job/note)" }],
+				},
+			})
+		: f({ kind: "text", id: "done", label: "Done" });
 	return buildDoc(
 		{
 			appId,
 			appName: "Job notes",
-			caseTypes: [
-				{ name: "job", properties: [{ name: "note", label: "Note" }] },
-			],
+			caseTypes: ["job", ...(jobsList.additionalCaseTypes ?? [])].map(
+				(name) => ({ name, properties: [{ name: "note", label: "Note" }] }),
+			),
 			modules: [
 				{
 					name: "Jobs",
 					caseType: "job",
-					caseListConfig: list(),
+					caseListConfig: jobsList,
 					forms: [
 						{
 							name: "Check job",
-							type: "close",
-							closeCondition: "#form/done = 'yes'",
-							fields: [f({ kind: "text", id: "done", label: "Done" })],
+							type: readOnlyCheck ? "followup" : "close",
+							closeCondition: readOnlyCheck ? undefined : "#form/done = 'yes'",
+							fields: [check],
 						},
 						{
 							name: "Inspect",
@@ -227,17 +258,22 @@ export function buildJobNoteBlueprint(
 				{
 					name: "Notes",
 					caseType: "job",
-					caseListConfig: list(),
+					caseListConfig: noteList,
 					forms: [
 						{
 							name: "Add note",
 							type: "followup",
+							postSubmit: readOnlyCheck ? "app_home" : undefined,
 							fields: [
 								f({
 									kind: "text",
 									id: "note",
 									label: "Note",
-									caseWrite: { caseType: "job", property: "note" },
+									// A case preload would sign this form even without its link.
+									...(readOnlyCheck && { default_value: "'New note'" }),
+									...(link !== "filtered-form-only" && {
+										caseWrite: { caseType: "job", property: "note" },
+									}),
 								}),
 							],
 						},
@@ -248,6 +284,11 @@ export function buildJobNoteBlueprint(
 		(candidate) => {
 			const [jobs, notes] = candidate.moduleOrder;
 			const [note] = candidate.formOrder[notes];
+			if (filtered) {
+				// Browse asks for a different case, so the command comes first.
+				candidate.modules[notes].heldKind = "advanced";
+				candidate.modules[notes].caseListMenuItem = { label: "Browse" };
+			}
 			if (link === "explicit") {
 				candidate.forms[note].caseSelections = [
 					{

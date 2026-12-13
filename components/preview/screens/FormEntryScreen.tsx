@@ -146,9 +146,9 @@ export function FormEntryScreen({
 		screen.moduleUuid,
 		menus,
 	).selectedCase;
-	// A new case may already have changed type when its ID reaches the
-	// next form. Even if the local and restored rows agree, the signed
-	// opening must check the link before accepting an unlisted type.
+	// The previous menu may offer an additional type, or a case may
+	// have changed type. Even if the local and restored rows agree, the
+	// signed opening must check the link before accepting an unlisted type.
 	const linkedType =
 		target?.formUuid === screen.formUuid &&
 		(target.openedByLink || target.opening) &&
@@ -166,7 +166,12 @@ export function FormEntryScreen({
 	const hasLocalCases = usePreviewHasLocalCases();
 	const walks =
 		target?.formUuid === screen.formUuid &&
-		(target.menuChoiceOnRewind !== undefined ||
+		// Restore the picker while a choice is pending. A completed
+		// selection alone must not reuse an earlier submission's entry.
+		((target.opening?.next !== undefined &&
+			target.opening.binding.run === run &&
+			target.opening.binding.module === screen.moduleUuid) ||
+			target.menuChoiceOnRewind !== undefined ||
 			(target.entryChoices !== undefined &&
 				(target.openedByLink || entryWalksChoices(doc, screen.formUuid))));
 	const noMatchesAdmission = useCaseListRegistrationAdmission(
@@ -399,9 +404,9 @@ function ConfiguredFormEntry({
 	 * holds, as `FormScreen` does for a form that needs no opening. A
 	 * rewound menu is waiting for the worker to choose a replacement. */
 	const autoSelect =
+		!stored &&
 		held === undefined &&
 		target?.menuChoiceOnRewind === undefined &&
-		target?.opening?.next === undefined &&
 		!ownChoices &&
 		form !== undefined &&
 		CASE_LOADING_FORM_TYPES.has(form.type) &&
@@ -781,10 +786,11 @@ function ConfiguredFormEntry({
 			? loaded
 			: undefined;
 	const projection = opening?.projection;
-	// A separate Browse command can put this choice after the form command.
-	// The trail keeps the form, but the link's rejected case must disappear.
+	// A separate Browse command puts the choice after the form command.
+	// The link's rejected record must disappear from the trail. Back
+	// restores the signed picker without launching the link again.
 	const retryingLinkedCase =
-		target?.openedByLink &&
+		(target?.openedByLink || stored?.next !== undefined) &&
 		!ownChoices &&
 		opening?.next?.moduleUuid === screen.moduleUuid;
 	/* Each opening this entry loads is saved on the session once. A later

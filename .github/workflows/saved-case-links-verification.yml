@@ -25,15 +25,51 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Compare numeric case IDs with the previous calculation
+      - uses: ./.github/actions/pull-test-image
+      - name: Check signed link choices and repeat rows
         run: |
-          npm test -- --maxWorkers=2 lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/__tests__/sharedEntryNavigation.test.ts
-          git restore --source=dd93b462 --worktree -- lib/domain/caseLinkOwners.ts
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/doc/__tests__/referenceIndex.test.ts -t 'numeric cast returns' > "$RUNNER_TEMP/previous" 2>&1; then tail -20 "$RUNNER_TEMP/previous"; exit 1; fi
-          grep -E 'FAIL +|Tests +|^AssertionError|^Error:|Test Files' "$RUNNER_TEMP/previous" | head -48
-          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/previous"
-          git restore --worktree -- lib/domain/caseLinkOwners.ts
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/preview/engine/__tests__/evaluateForm.test.ts e2e/lib/formLinkSeeds.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
+      - name: Check the same behavior on earlier sources
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=0acb49c6 --worktree -- lib/domain/caseOperationLinks.ts lib/domain/caseLinkOwners.ts lib/domain/advancedModule.ts lib/preview/engine/automaticCaseCarry.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts -t 'allocated child ID|a saved case ID beside another connection' > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360| head -60
+          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"
+          git restore --worktree -- lib/domain/caseOperationLinks.ts lib/domain/caseLinkOwners.ts lib/domain/advancedModule.ts lib/preview/engine/automaticCaseCarry.ts
+      - uses: actions/cache/restore@v6
+        if: ${{ !cancelled() }}
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        if: ${{ !cancelled() }}
+      - name: Check the carried repair and saved note
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 1
+        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts --grep 'Android saves a note on an unchanged repair'
+      - name: Compare the earlier case opening in the same browser
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 1
+        run: |
+          git restore --source=0acb49c6 --worktree -- components/preview/screens/FormScreen.tsx
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts --grep 'Android saves a note on an unchanged repair' > "$RUNNER_TEMP/previous" 2>&1; then
+            tail -18 "$RUNNER_TEMP/previous"
+            exit 1
+          fi
+          tail -52 "$RUNNER_TEMP/previous"
+          grep -q '1 failed' "$RUNNER_TEMP/previous"
+      - name: Inspect failed browser screens
+        if: failure()
+        run: find e2e -name error-context.md -exec head -120 {} \;

@@ -876,15 +876,19 @@ export async function createSmokeBuilders(
 		return appId;
 	}
 
-	async function seedJobLink(link: "implicit" | "this-form") {
+	async function seedJobLink(
+		link: Parameters<typeof buildJobNoteBlueprint>[1],
+	) {
 		const appId = await seedRuntimeApp("Job notes", (id) =>
 			buildJobNoteBlueprint(id, link),
 		);
-		for (const name of ["Valve", "Pipe"]) {
+		const jobs = ["Valve", "Pipe"];
+		if (link === "filtered" || link === "filtered-form-only") jobs.push("Pump");
+		for (const name of jobs) {
 			await caseStore.insert({
 				appId,
 				row: {
-					case_type: "job",
+					case_type: link === "mixed" && name === "Valve" ? "repair" : "job",
 					case_name: name,
 					status: "open",
 					properties: { note: `${name} inspection` },
@@ -1541,6 +1545,9 @@ export async function createSmokeBuilders(
 		},
 
 		"job-note-link": () => seedJobLink("implicit"),
+		"job-repair-link": () => seedJobLink("mixed"),
+		"job-filtered-link": () => seedJobLink("filtered"),
+		"job-form-only-link": () => seedJobLink("filtered-form-only"),
 		"job-self-link": () => seedJobLink("this-form"),
 		"previous-task": async () => {
 			const { appId, baseSeq } = await createExplicitBlankApp(

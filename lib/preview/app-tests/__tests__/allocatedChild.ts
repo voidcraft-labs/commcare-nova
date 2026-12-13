@@ -1,7 +1,30 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
-import { formField, literal, matchNone, term } from "@/lib/domain/expression";
+import {
+	concat,
+	type Expression,
+	formField,
+	literal,
+	matchNone,
+	term,
+} from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
+
+export function wholeChildId(id: Expression): Expression {
+	return { kind: "call", fn: "substr", args: [id, term(literal(0))] };
+}
+
+export function nestedChildId(id: Expression): Expression {
+	return concat(term(literal("")), {
+		kind: "call",
+		fn: "substr",
+		args: [
+			concat(term(literal("🌲")), wholeChildId(id), term(literal("-x"))),
+			term(literal(2)),
+			term(literal(-2)),
+		],
+	});
+}
 
 /** Save to Case uses the child's allocated ID. The automatic link sees
  * a reviewed case, while the manual link sees a closed episode. */
@@ -10,7 +33,7 @@ export function allocatedChildDoc(
 	options: {
 		autoSelectSingle?: boolean;
 		skipCreate?: boolean;
-		literalId?: string;
+		createId?: (childId: Expression) => Expression;
 		manualLink?: { literalId?: string };
 		underHousehold?: boolean;
 	} = {},
@@ -162,9 +185,7 @@ export function allocatedChildDoc(
 					...(options.skipCreate && { condition: matchNone() }),
 					target: {
 						kind: "new",
-						expr: options.literalId
-							? term(literal(options.literalId))
-							: childId,
+						expr: options.createId?.(childId) ?? childId,
 					},
 				},
 			];

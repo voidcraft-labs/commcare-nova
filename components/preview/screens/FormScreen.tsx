@@ -2720,12 +2720,16 @@ function ReadyFormScreen({
 			const linkedChange =
 				linkedCase &&
 				submission.childCases.find((row) => row.caseId === linkedCase.caseId);
-			const linkedType =
+			// A read-only visit still passes the type of the case it opened.
+			// For a registration's own ID, only the submitted rows can prove
+			// the form actually created the case.
+			const linkedRows =
 				result.kind === "registration" && linkedCase?.caseId === result.caseId
-					? caseDatabasePatch.rows.find(
-							(row) => row.case_id === linkedCase.caseId,
-						)?.case_type
-					: linkedChange?.caseType;
+					? caseDatabasePatch.rows
+					: refreshedCaseDatabase.rows;
+			const linkedType =
+				linkedCase &&
+				linkedRows.find((row) => row.case_id === linkedCase.caseId)?.case_type;
 			// The patch includes updates to other cases too. Ask to recheck
 			// a child only when the entry allocated its ID. The signed opening
 			// verifies that a create actually used that allocation.

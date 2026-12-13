@@ -589,9 +589,7 @@ function idParts(value: Expression) {
 	return parts;
 }
 
-/** A string assembled from one ID and empty text is still that exact ID.
- * Keep every other calculation separate until its possible sources are
- * compared in submission order. */
+/** Match an unwrapped ID to the operation that allocated it. */
 function allocatedId(
 	value: Expression,
 	allocations: readonly Allocation[],
@@ -610,12 +608,15 @@ function allocatedId(
 	)?.operationUuid;
 }
 
-/** Strip only concatenated empty text. Two nonempty parts or a formula
- * that could change the value cannot prove which datum supplied the ID. */
+/** Follow only wrappers that preserve the whole ID for every input.
+ * An ID reconstructed by coincidence cannot identify its supplier. */
 export function copiedIdExpression(value: Expression): Expression | undefined {
-	if (value.kind !== "concat") return value;
-	const parts = idParts(value);
-	return parts.length === 1 ? parts[0] : undefined;
+	if (value.kind === "concat") {
+		const parts = idParts(value);
+		return parts.length === 1 ? copiedIdExpression(parts[0]) : undefined;
+	}
+	const operand = copiedIdOperand(value);
+	return operand ? copiedIdExpression(operand) : value;
 }
 
 function copiedCreateId(
@@ -675,6 +676,19 @@ function substringBounds(value: Expression) {
 function copiedIdOperand(value: Expression) {
 	if (value.kind !== "call") return;
 	if (value.fn === "string") return value.args[0];
+	if (value.fn === "substr") {
+		const bounds = substringBounds(value);
+		if (!bounds) return;
+		if (!bounds.prefix && !bounds.suffix) return bounds.text;
+		const inner = wrappedId(bounds.text);
+		if (
+			inner &&
+			inner.prefix === bounds.prefix &&
+			inner.suffix === bounds.suffix
+		)
+			return inner.middle;
+		return;
+	}
 	const passed = FUNCTION_REGISTRY.get(value.fn)?.passThrough?.(
 		value.args.length,
 	);
@@ -795,14 +809,6 @@ function openingChoices(
 					if (copy) return collect(copy);
 					const bounds = substringBounds(output);
 					if (bounds) {
-						if (!bounds.prefix && !bounds.suffix) return collect(bounds.text);
-						const inner = wrappedId(bounds.text);
-						if (
-							inner &&
-							inner.prefix === bounds.prefix &&
-							inner.suffix === bounds.suffix
-						)
-							return collect(inner.middle);
 						const id = choiceId(bounds.text, inForm);
 						const previous = id && wrappedChoices.get(id);
 						if (

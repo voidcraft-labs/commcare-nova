@@ -26,6 +26,7 @@ import {
 } from "@/lib/domain";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
+	concat,
 	datumRefKey,
 	eq,
 	formField,
@@ -38,7 +39,11 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { carriedFormChoices } from "../../afterSubmitRouting";
-import { allocatedChildDoc } from "../../app-tests/__tests__/allocatedChild";
+import {
+	allocatedChildDoc,
+	nestedChildId,
+	wholeChildId,
+} from "../../app-tests/__tests__/allocatedChild";
 import { loadCasesAction, submitFormAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
@@ -2128,11 +2133,16 @@ type EpisodeTarget =
 	| "closed household first"
 	| "under household";
 type HouseholdRoute = "original" | "listing";
-type ChildLink = "child ID" | "manual child ID";
+type ChildLink =
+	| "child ID"
+	| "whole substring"
+	| "nested substring"
+	| "manual child ID";
 type ChildSource =
 	| ChildLink
 	| "skipped create"
 	| "literal ID"
+	| "literal suffix"
 	| "literal link ID";
 
 async function linkAllocatedChild(
@@ -2150,7 +2160,22 @@ async function linkAllocatedChild(
 			autoSelectSingle: target === "automatic",
 			underHousehold,
 			skipCreate: source === "skipped create",
-			literalId: source === "literal ID" ? caseId : undefined,
+			createId: (id) => {
+				if (source === "whole substring") return wholeChildId(id);
+				if (source === "nested substring") return nestedChildId(id);
+				if (source === "literal ID") return term(literal(caseId));
+				// The result matches, but this slice discards the entire child ID.
+				if (source === "literal suffix")
+					return {
+						kind: "call",
+						fn: "substr",
+						args: [
+							concat(id, term(literal(caseId))),
+							term(literal(caseId.length)),
+						],
+					};
+				return id;
+			},
 			manualLink: manual
 				? { literalId: source === "literal link ID" ? caseId : undefined }
 				: undefined,
@@ -2375,6 +2400,13 @@ it("keeps the allocated child ID on Android after Save to Case changes its type"
 	await verifyAndroidAllocatedChild("child ID");
 });
 
+it.each(["whole substring", "nested substring"] as const)(
+	"keeps the allocated child ID on Android when Save to Case copies it with a %s",
+	async (source) => {
+		await verifyAndroidAllocatedChild(source);
+	},
+);
+
 it("keeps the closed episode on Android when a link explicitly copies the child ID", async () => {
 	await verifyAndroidAllocatedChild("manual child ID");
 });
@@ -2555,7 +2587,7 @@ it.each([
 	},
 );
 
-it.each(["skipped create", "literal ID"] as const)(
+it.each(["skipped create", "literal ID", "literal suffix"] as const)(
 	"refuses an unrelated record matching the allocated child ID on Android (%s)",
 	async (source) => {
 		const device = androidDevice();

@@ -151,8 +151,8 @@ function submittedChildIds(
 	if (!allocated.size) return { allocated, created };
 	const datumId = entryDatumIdResolver(rows);
 	const form = doc.forms[formContentUuid(doc, entry.form)];
-	// An id-of can only read an earlier create. Follow exact copies in
-	// operation order, all the way back to the child that allocated the ID.
+	// Follow exact copies through the same expressions as case type inference.
+	// An id-of can only read an earlier create, so one ordered pass suffices.
 	for (const operation of form.caseOperations ?? []) {
 		if (
 			operation.action !== "create" ||
