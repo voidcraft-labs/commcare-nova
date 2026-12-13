@@ -513,26 +513,7 @@ function rebind(
 	if ("kind" in ctx) {
 		if (row.kind === "repeat")
 			throw new Error("A record query cannot bind a form repeat row.");
-		const queryRow: RecordQueryRowScope =
-			row.kind === "case"
-				? { kind: "case", caseType: row.caseType }
-				: row.kind === "worker-group"
-					? { kind: "worker-group" }
-					: row.kind === "location"
-						? { kind: "location" }
-						: {
-								kind: "table",
-								tableId: row.tableId,
-								...(row.capturedCase === undefined
-									? {}
-									: {
-											capturedCase: {
-												kind: "case",
-												caseType: row.capturedCase.caseType,
-											},
-										}),
-							};
-		return pushRowScope(ctx, queryRow);
+		return pushRowScope(ctx, row);
 	}
 	if (!("root" in row))
 		throw new Error("An authored expression row is missing its instance root.");
@@ -3163,7 +3144,7 @@ export function expressionRowScope(
 				...(capturedCase === undefined
 					? {}
 					: {
-							capturedCase: { kind: "case", caseType: capturedCase.caseType },
+							capturedCase,
 						}),
 			};
 		return {
@@ -3254,8 +3235,6 @@ export function expressionRowScope(
 		}
 		caseType ??= selectionType;
 	}
-	if ("kind" in ctx)
-		return { kind: "case", ...(caseType === undefined ? {} : { caseType }) };
 	return {
 		kind: "case",
 		root: expression.source === "casedb" ? "casedb" : "results:inline",

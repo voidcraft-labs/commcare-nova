@@ -450,6 +450,7 @@ export function recordQueryContextFor(
 	return recordQueryContext({
 		caseTypes: [...ctx.caseTypeSchemas.values()],
 		currentCaseType: ctx.currentCaseType,
+		caseRoot: ctx.reading === "search" ? undefined : ctx.reading,
 		lookupTables: new Map(
 			[...(ctx.lookupTableSchemas ?? [])].map(([tableId, columns]) => [
 				tableId as LookupTableId,

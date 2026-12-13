@@ -345,7 +345,7 @@ public class InstantOrderingRuntimeTest {
                 assertDraws(setup, row.getString("clock"), row.getString("xpath"), row.getInt("draws"), null);
                 checked++;
             }
-            assertEquals(setup.label, 7, checked);
+            assertEquals(setup.label, 8, checked);
             JSONArray failing = input.getJSONArray("failingFallbacks");
             assertEquals(6, failing.length());
             for (int i = 0; i < failing.length(); i++) {

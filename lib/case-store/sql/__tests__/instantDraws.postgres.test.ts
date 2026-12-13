@@ -463,6 +463,52 @@ test("native comparisons retain their text and only the conversion repeats a rea
 		2,
 		false,
 	);
+	const local = datetimeCoerce(
+		concat(term(literal("2026-01-15T")), term(literal("05:00:00"))),
+	);
+	const passed = (value: Expression): Expression => ({
+		kind: "call",
+		fn: "sleep",
+		args: [{ kind: "call", fn: "random", args: [] }, value],
+	});
+	const matches = (value: Expression, text: string): Expression => ({
+		...eq(value, datetimeLiteral(text)),
+		heldCoreComparison: true,
+	});
+	const formatted = "2026-01-15T05:00:00.000Z";
+	await check("raw call", matches(passed(local), formatted), 1, false);
+	// The conversion checks the call for blank, then coalesce reads it
+	// eagerly and again to select the value that format-date receives.
+	const converted = datetimeCoerce(passed(local));
+	await check("converted call", matches(converted, formatted), 3, true);
+	await check(
+		"same moment without milliseconds",
+		matches(converted, "2026-01-15T05:00:00Z"),
+		3,
+		false,
+		"bracket",
+	);
+	const day = passed(dateCoerce(local));
+	await check("plain day", eq(day, dateLiteral("2026-01-15")), 1, true);
+	await check(
+		"converted day",
+		matches(datetimeCoerce(day), "2026-01-15T00:00:00.000Z"),
+		3,
+		true,
+	);
+	const chosen: Expression = {
+		kind: "call",
+		fn: "cond",
+		args: [term(literal(1)), local, term(utc)],
+	};
+	await check(
+		"stable conditional formats the selected clock in the worker's zone",
+		matches(datetimeCoerce(chosen), "2026-01-15T05:00:00.000+05:30"),
+		0,
+		true,
+		"bracket",
+		"Asia/Kolkata",
+	);
 	// uuid(1) consumes one base-36 digit from the same Postgres stream.
 	const uuid: Expression = {
 		kind: "call",
