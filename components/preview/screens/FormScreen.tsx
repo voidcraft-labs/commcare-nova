@@ -76,6 +76,7 @@ import {
 } from "@/lib/domain/generatedWording";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { LanguageTag } from "@/lib/domain/localization";
+import { menuOffersRecordType } from "@/lib/domain/modules";
 import {
 	afterSubmitFrameLanding,
 	afterSubmitRoute,
@@ -1200,7 +1201,7 @@ function ReadyFormScreen({
 	 *  otherwise the menu's exact own-type selection (including deliberate
 	 *  same-type structural inheritance) wins before the first auto-selected
 	 *  row. A different-type menu parent constrains that fallback query above. */
-	const effectiveCases = useMemo(
+	const effectiveCases = useMemo<readonly PreviewCaseChoice[] | undefined>(
 		() =>
 			explicitCases ??
 			menuCaseContext.selectedCase?.cases ??
@@ -1209,6 +1210,7 @@ function ReadyFormScreen({
 				: [
 						{
 							caseId: autoRow.case_id,
+							caseType: autoRow.case_type,
 							caseName: autoRow.case_name || "Case",
 						},
 					]),
@@ -1225,6 +1227,15 @@ function ReadyFormScreen({
 		!severalCaseForm && effectiveCaseIds?.length === 1
 			? effectiveCaseIds[0]
 			: undefined;
+	/* A mixed list can supply a row of another type. Read and watch that
+	 * row where it is stored. The form's references still bind by depth
+	 * under the declared type, just as they do in an opening snapshot. */
+	const chosenType =
+		effectiveCaseId === undefined ? undefined : effectiveCases?.[0]?.caseType;
+	const preloadType =
+		chosenType && menuOffersRecordType(entryRecord.menu, chosenType)
+			? chosenType
+			: recordType;
 	/* The cases this form's session holds, in the order they were chosen:
 	 * those chosen before its own, then its own, chosen on the list a menu
 	 * after its case names, else the list that chose the menu's case, else
@@ -1272,7 +1283,7 @@ function ReadyFormScreen({
 		(carriedTargetMatches ? previewCaseTarget?.caseDatabase : undefined);
 	const replacementRevision = useCaseDataReplacementRevision(
 		appId,
-		mod?.caseType,
+		preloadType ?? mod?.caseType,
 	);
 	/* A form retained by Activity may outlive the case population it was
 	 * opened from. Associate the replacement revision with the current case
@@ -1329,7 +1340,7 @@ function ReadyFormScreen({
 	 * the auto-select list query doesn't carry. */
 	const { state: caseDataState } = useCaseData({
 		appId,
-		caseType: recordType,
+		caseType: preloadType,
 		caseId: openedCases ? undefined : effectiveCaseId,
 		ancestorDepth: Math.max(0, reachableChain.length - 1),
 		// A case-loading form runs on the worker's device, so it may only

@@ -481,8 +481,9 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 				recordSelection: selected.recordSelection,
 				recordSelectionCount: selected.recordSelectionCount ?? cases.length,
 			}),
-			cases: cases.map(({ caseId, caseName }) => ({
+			cases: cases.map(({ caseId, caseType, caseName }) => ({
 				caseId,
+				...(caseType !== undefined && { caseType }),
 				...(caseName !== undefined && { caseName }),
 			})),
 			formChosenAfterCase: previewMenuScreenChoice(

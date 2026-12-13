@@ -111,6 +111,7 @@ test("Web Apps rechecks a shared visit before Previous offers either form", {
 }, async ({ scenario, page }) => {
 	const { appId } = seedFor(scenario, "previous-shared-case");
 	const main = page.locator("main");
+	const trail = page.getByRole("navigation", { name: "Page navigation" });
 	const start = main.getByRole("button", { name: /^Visits and clinics\b/ });
 	const clinic = main.getByRole("button", { name: /^Continue with Clinic\b/ });
 	const first = main.getByRole("button", {
@@ -125,9 +126,10 @@ test("Web Apps rechecks a shared visit before Previous offers either form", {
 		exact: true,
 	});
 	const submit = main.getByRole("button", { name: "Submit", exact: true });
-	const expectMenu = async () => {
+	const expectMenu = async (caseName: string) => {
 		await expect(visit).toBeVisible();
 		await expect(sibling).toBeVisible();
+		await expect(trail).toContainText(caseName);
 		await expect(first).toHaveCount(0);
 		await expect(second).toHaveCount(0);
 	};
@@ -141,7 +143,11 @@ test("Web Apps rechecks a shared visit before Previous offers either form", {
 	await start.click();
 	await clinic.click();
 	await main.getByRole("button", { name: "Begin visit", exact: true }).click();
-	await main.getByRole("textbox", { name: "Opening note" }).fill("Ready");
+	// The mixed list binds its clinic even though the form declares a visit.
+	const opening = main.getByRole("textbox", { name: "Opening note" });
+	await expect(opening).toBeEditable();
+	await expect(trail).toContainText("Clinic");
+	await opening.fill("Ready");
 	await submit.click();
 
 	// The clinic ID is absent from Visits. Choosing a replacement still
@@ -149,16 +155,15 @@ test("Web Apps rechecks a shared visit before Previous offers either form", {
 	await expect(first).toBeVisible();
 	await expect(second).toBeVisible();
 	await expect(clinic).toHaveCount(0);
+	await expect(visit).toHaveCount(0);
+	await expect(sibling).toHaveCount(0);
 	await second.click();
-	await expectMenu();
+	await expectMenu("Second visit");
 	await visit.click();
 	await saveNote("Open");
 
 	// The same record still qualifies. Previous goes straight to its menu.
-	await expectMenu();
-	await expect(
-		page.getByRole("navigation", { name: "Page navigation" }),
-	).toContainText("Second visit");
+	await expectMenu("Second visit");
 	await visit.click();
 	await saveNote("Seen");
 
@@ -169,7 +174,7 @@ test("Web Apps rechecks a shared visit before Previous offers either form", {
 	await expect(visit).toHaveCount(0);
 	await expect(sibling).toHaveCount(0);
 	await first.click();
-	await expectMenu();
+	await expectMenu("First visit");
 	await sibling.click();
 	await saveNote("Reviewed");
 	await expect(start).toBeVisible();
