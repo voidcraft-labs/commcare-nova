@@ -1129,6 +1129,14 @@ test("each reading gives the system dates the class its runtime holds them in, a
 	// A bare case path instead supplies a nodeset and reads as a whole day.
 	const fractional = (value: Expression) =>
 		sql<boolean>`${compilePredicate(hasFractionalDay(value), dayContext)}`;
+	const wholeDay = (epoch: "utc" | "device-zone") => {
+		const worker = context(db, "Pacific/Auckland");
+		worker.bindings.dayNumberEpoch = epoch;
+		return compileExpression(
+			{ kind: "call", fn: "floor", args: [opened] },
+			worker,
+		);
+	};
 	const drawn = ifExpr(
 		gt(literal(1), { kind: "call", fn: "random", args: [] }),
 		modified,
@@ -1156,6 +1164,13 @@ test("each reading gives the system dates the class its runtime holds them in, a
 				compileExpression(pick, dayContext).as("picked"),
 				fractional(opened).as("path"),
 				fractional(dateCoerce(opened)).as("date"),
+				fractional(coalesce(opened, modified)).as("selected"),
+				fractional(coalesce(term(literal("")), opened)).as("fallback"),
+				fractional(
+					coalesce(ifExpr(eq(opened, modified), opened, modified), modified),
+				).as("nested"),
+				wholeDay("utc").as("web"),
+				wholeDay("device-zone").as("android"),
 			])
 			.executeTakeFirstOrThrow(),
 	).toEqual({
@@ -1163,6 +1178,11 @@ test("each reading gives the system dates the class its runtime holds them in, a
 		later: false,
 		picked: "same",
 		path: false,
+		selected: true,
+		fallback: false,
+		nested: true,
+		web: 20454,
+		android: 20455,
 		date: true,
 	});
 	// HQ's results instance writes `date_opened` as the UTC day and

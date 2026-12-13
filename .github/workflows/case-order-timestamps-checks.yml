@@ -27,26 +27,16 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Verify the date filters emitted for Core
-        run: npm test -- --maxWorkers=2 lib/commcare/__tests__/temporalPrintPaths.test.ts lib/case-store/sql/__tests__/{readings,instantDraws}.postgres.test.ts
+        run: npm test -- --maxWorkers=2 lib/case-store/sql/__tests__/{readings,instantDraws,coreDayNumber,compileExpression.harness,recordCoercions}.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Distinguish case paths from direct Date values before the change
+      - name: Check earlier whole-day numbers and selection through coalesce
         if: ${{ !cancelled() }}
         run: |
-          git restore -s 0f278471 --worktree -- lib/case-store/sql/compileExpression.ts
+          git restore -s 97709d10 --worktree -- lib/case-store/sql/compileExpression.ts
           unset FORCE_COLOR
           export NO_COLOR=1
           if npm test -- --maxWorkers=1 lib/case-store/sql/__tests__/readings.postgres.test.ts -t 'each reading gives' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          tail -36 "$RUNNER_TEMP/controls" | cut -c1-280
-          grep -q '"path": true' "$RUNNER_TEMP/controls"
-      - name: Compare the previous handling of converted calls with the scalar helpers linked
-        if: ${{ !cancelled() }}
-        run: |
-          f=lib/case-store/sql/compileExpression.ts
-          git restore -s f7c928d1 --worktree -- "$f"
-          sed -i 's/compileCaseNodeTestTruth(/compileScalarTest(/g;s/caseNodeTestEquality(/caseScalarEquality(/g' "$f"
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/case-store/sql/__tests__/instantDraws.postgres.test.ts -t 'native comparisons retain their text' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          tail -36 "$RUNNER_TEMP/controls" | cut -c1-280
-          grep -q 'converted call' "$RUNNER_TEMP/controls"
+          tail -52 "$RUNNER_TEMP/controls" | cut -c1-280
+          grep -q '"web": 20455' "$RUNNER_TEMP/controls"
+          grep -q '"selected": false' "$RUNNER_TEMP/controls"

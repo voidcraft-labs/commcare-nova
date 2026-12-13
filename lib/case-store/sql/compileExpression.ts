@@ -1526,7 +1526,12 @@ export function compileHeldComparison(
 	return eb(ordered(left), operator, ordered(right));
 }
 
-type CaseNodeReading = "whole" | "fractional" | "comparison" | "coerced";
+type CaseNodeReading =
+	| "whole"
+	| "fractional"
+	| "unpacked-fractional"
+	| "comparison"
+	| "coerced";
 
 /** A bare comparison sees a literal's quoted spelling, the device's case
  * or fixture text, and a Date's viewer-local day. A Search result carries
@@ -1638,8 +1643,12 @@ function compileCaseNodeTestValue(
 	ctx: ExpressionCompileContext,
 	reading?: CaseNodeReading,
 ): AliasableExpression<unknown> {
-	const branch: BranchCompiler = (value, inner) =>
-		compileCaseNodeTestValue(value, inner, reading);
+	const branch: BranchCompiler = (value, inner, _promote, unpack) =>
+		compileCaseNodeTestValue(
+			value,
+			inner,
+			unpack && reading === "fractional" ? "unpacked-fractional" : reading,
+		);
 	const comparison = reading === "comparison" || reading === "coerced";
 	const truth = (value: DomainExpression, inner = ctx) =>
 		compileScalarTest(value, inner, comparison ? "comparison" : undefined);
@@ -1739,7 +1748,11 @@ function compileCaseNodeTestValue(
 	} else if (scalar === "date" && reading) {
 		// Core's toDouble sees the nodeset before toNumeric unpacks it.
 		// Only a Date passed directly can contribute a fractional day.
-		const days = typeof held === "object" ? "whole" : reading;
+		const days =
+			reading === "whole" ||
+			(reading === "fractional" && typeof held === "object")
+				? "whole"
+				: "fractional";
 		return sql`jsonb_build_array(${compileNumberDate(expr, ctx, days)})`;
 	}
 	if (scalar === "boolean") return booleanScalar(expr, ctx);
@@ -1828,18 +1841,15 @@ function compileNumberDate(
 			? compileDateFormattingInstant(expr, ctx)
 			: compilePinnedInstant(compileExpression(expr, ctx), zone);
 	const epoch = sql`timestamp '1970-01-01'`;
-	// DateUtils.fractionalDaysSinceEpoch reads java.util.Date's offset,
-	// which is the JVM's even when Formplayer installs a browser zone.
+	// The JVM sets the epoch even when Formplayer installs a browser zone.
+	const epochZone = ctx.bindings.dayNumberEpoch === "utc" ? "UTC" : zone;
 	if (dateNumber === "fractional") {
-		const local = javaLocalTimestamp(
-			ctx.bindings.dayNumberEpoch === "utc" ? "UTC" : zone,
-			instant,
-		);
+		const local = javaLocalTimestamp(epochZone, instant);
 		return sql`(extract(epoch from (${local} - ${epoch})) / 86400)::float8`;
 	}
 	const local = javaLocalTimestamp(zone, instant);
 	const midnight = javaWallInstant(zone, sql`date_trunc('day', ${local})`);
-	const origin = javaWallInstant(zone, epoch);
+	const origin = javaWallInstant(epochZone, epoch);
 	return sql`floor(extract(epoch from (${midnight} - ${origin})) / 86400 + 0.5)::float8`;
 }
 
@@ -3815,6 +3825,7 @@ type BranchCompiler = (
 	value: DomainExpression,
 	ctx: ExpressionCompileContext,
 	promoteDate: boolean,
+	unpack?: "unpack",
 ) => AliasableExpression<unknown>;
 
 /** JavaRosa cond() checks each condition until one holds and evaluates only
@@ -3989,10 +4000,18 @@ function compileCoalescePass(
 		// nulls instead, retaining the original positions for blank handling.
 		if (v.kind === "term" && v.term.kind === "literal" && v.term.value === null)
 			continue;
-		let compiled = branch(v, valueContext, promotions[index]);
+		// XpathCoalesceFunc returns an unpacked value for each non-final
+		// candidate. Only the fallback can still be a nodeset.
+		const fallback = index === values.length - 1;
+		let compiled = branch(
+			v,
+			valueContext,
+			promotions[index],
+			fallback ? undefined : "unpack",
+		);
 		// Nothing after the fallback consumes it as a guard. Keep it inside
 		// COALESCE so an unknown bound parameter inherits the preceding type.
-		if (index === values.length - 1) {
+		if (fallback) {
 			valueExprs.push(compiled);
 			break;
 		}
