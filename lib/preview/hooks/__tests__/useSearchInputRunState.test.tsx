@@ -30,6 +30,10 @@ import {
 	whenInput,
 } from "@/lib/domain/expression";
 import {
+	caseListReadsResults,
+	caseListScreenStep,
+} from "@/lib/preview/caseListPhase";
+import {
 	ANDROID_RULES,
 	androidDevice,
 	WEB_APPS_RULES,
@@ -94,6 +98,91 @@ it("keeps the query reference stable across draft renders and masks an old scope
 			.every((item) => item.submitted.size === 0),
 	).toBe(true);
 });
+
+it.each(["case_name", "phone"] as const)(
+	"runs Android Search again after no matches with the same answer against %s",
+	(property) => {
+		const screen = (target: string) => {
+			const fields = [
+				simpleSearchInputDef(
+					testUuid("phone"),
+					"phone",
+					"Phone",
+					"text",
+					target,
+				),
+			];
+			const doc = buildDoc({
+				caseTypes: [
+					{
+						name: "person",
+						properties: [{ name: "phone", label: "Phone", data_type: "text" }],
+					},
+				],
+				modules: [
+					{
+						uuid: "people",
+						name: "People",
+						caseType: "person",
+						caseListConfig: { ...caseListConfig([]), searchInputs: fields },
+					},
+				],
+			});
+			return {
+				searchInputs: fields,
+				environment: { doc, moduleUuid: doc.moduleOrder[0] },
+			};
+		};
+		const android = previewSessionValues(
+			previewAsMe({ id: "worker" }),
+			androidDevice(),
+		);
+		const { result, rerender, unmount } = renderHook(
+			(props) =>
+				useSearchInputRunState({
+					...props,
+					scopeKey: "people",
+					session: android,
+					rules: ANDROID_RULES,
+				}),
+			{ initialProps: screen("case_name") },
+		);
+		try {
+			const draft = new Map([["phone", `O'Brien said "hello"`]]);
+			const opening = result.current.defaults;
+			act(() => result.current.submit(draft));
+			const empty = result.current.submitted;
+			const reads = () =>
+				caseListReadsResults(
+					caseListScreenStep({
+						workflow: "listFirst",
+						formsReadSearch: false,
+						searchRelevant: true,
+						hasSubmitted: result.current.hasSubmitted,
+						submittedFoundNothing: empty === result.current.submitted,
+						rules: ANDROID_RULES,
+					}),
+					{
+						hasSubmitted: result.current.hasSubmitted,
+						readsRegisteredCase: false,
+					},
+				);
+			expect(reads()).toBe(false);
+			rerender(screen(property));
+			expect(result.current.submitted).toBe(empty);
+			act(() => result.current.submit(result.current.draft));
+			expect(reads()).toBe(true);
+			expect(result.current.draft).toBe(draft);
+			expect(result.current.defaults).toBe(opening);
+			expect(result.current.submitted).toEqual(draft);
+			const repeated = result.current.submitted;
+			rerender(screen(property));
+			expect(result.current.submitted).toBe(repeated);
+		} finally {
+			unmount();
+		}
+	},
+);
 
 it("hands a new revision of the screen one query reference, from its first render through the commit that stores it", () => {
 	/* A screen that adjusts its own state during render when the query
