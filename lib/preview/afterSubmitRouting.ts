@@ -14,7 +14,10 @@ import {
 	menuWithInheritedCaseSettings,
 	routeContainsForm,
 } from "@/lib/domain/listedForms";
-import { menuOffersRecordType } from "@/lib/domain/modules";
+import {
+	menuOffersRecordType,
+	moduleOwnFormsReadSearch,
+} from "@/lib/domain/modules";
 import type {
 	PreviewCaseChoice,
 	PreviewEntryChoice,
@@ -630,10 +633,14 @@ export function rechecksLinkedPrimary(
 	)
 		return false;
 	const own = ownFormChoice(doc, target.formUuid);
+	// HQ's WorkflowQueryMeta.to_stack_datum supplies an inline Search
+	// with this case ID. Only a local list needs a browse check. An
+	// Advanced menu can retain the inline setting without using it.
 	return (
 		own?.source.kind === "choose" &&
 		own.source.module === target.moduleUuid &&
-		!own.source.under
+		!own.source.under &&
+		!moduleOwnFormsReadSearch(doc.modules[target.moduleUuid])
 	);
 }
 

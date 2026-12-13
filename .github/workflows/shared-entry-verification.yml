@@ -26,35 +26,18 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Exercise signed link selection and device journeys
+      - name: Check the same saved Search flag on Basic and Advanced linked menus
         run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{linkedPrimary,automaticCaseCarry,formOpeningAction,searchResultReceipt}.postgres.test.ts e2e/lib/formLinkSeeds.test.ts lib/preview/__tests__/platformRuleReaders.test.ts
-          npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'saves a linked follow-up only on the Android device|returns to the .* case-first ticket list|follows an .* visit link|receives a clinic through'
+          npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'follows an existing job across menus with inline Search saved'
+          npm test -- --maxWorkers=2 lib/commcare/__tests__/formLinkSearchBinding.test.ts lib/preview/__tests__/afterSubmitRouting.test.ts lib/preview/engine/__tests__/linkedPrimary.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - uses: actions/cache/restore@v6
-        if: ${{ !cancelled() }}
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-        if: ${{ !cancelled() }}
-      - name: Reopen the Basic list in browser Preview
-        if: ${{ !cancelled() }}
-        env:
-          SMOKE_LANE: app
-          SMOKE_WORKERS: 1
-        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts
-      - name: Inspect failed browser screens
-        if: failure()
-        run: find e2e -name error-context.md -exec head -120 {} \;
-      - name: Compare earlier linked openings
+      - name: Compare routing before the inline check
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=c25430cb --worktree -- lib components ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/linkedPrimary.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'linked Basic picker|saves a linked follow-up only on the Android device' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=058eea6c --worktree -- lib/preview/afterSubmitRouting.ts lib/preview/engine/formOpeningAction.ts
+          if npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'follows an existing job across menus with inline Search saved' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360 |head -35
           grep -q 'failed' "$RUNNER_TEMP/controls"

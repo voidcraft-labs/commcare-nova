@@ -33,6 +33,7 @@ import {
 	formLinkEntries,
 	menuOffersRecordType,
 	moduleFormsReadSearch,
+	moduleOwnFormsReadSearch,
 	resolveFormLinkTarget,
 	suppliedCreationIssue,
 	type Uuid,
@@ -1257,6 +1258,9 @@ async function readOpening(
 			return reopen;
 		const implicit = entrySelectionSettings(owner) === undefined;
 		const keepsResult = platformRules.automaticChoiceRewind === "keep-result";
+		// An inline query still checks its bound ID, but never offers a
+		// local picker just because the form needs a signed opening.
+		const inline = moduleOwnFormsReadSearch(doc.modules[args.module]);
 		const automatic =
 			receiptRange &&
 			!args.androidEntryPoint &&
@@ -1268,6 +1272,7 @@ async function readOpening(
 			(implicit
 				? !previous &&
 					!chain.length &&
+					(keepsResult || !inline) &&
 					!args.carried?.length &&
 					bound.length === 1
 				: (args.carried ?? prior.carried)?.length && !args.bound?.length)
