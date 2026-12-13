@@ -501,7 +501,8 @@ const WHEN = testUuid("stc-when");
 
 /** A follow-up whose blocks create patients, with a text and a date-and-time
  *  question, and `operations` after its own arm. */
-function stampsApp(operations: CaseOperation[]): BlueprintDoc {
+function stampsApp(operations: CaseOperation[], repeat?: Uuid): BlueprintDoc {
+	const when = f({ kind: "datetime", id: "when", uuid: WHEN });
 	return buildDoc(
 		{
 			caseTypes: [
@@ -527,7 +528,15 @@ function stampsApp(operations: CaseOperation[]): BlueprintDoc {
 							type: "followup",
 							fields: [
 								f({ kind: "text", id: "seen", uuid: SEEN }),
-								f({ kind: "datetime", id: "when", uuid: WHEN }),
+								repeat === undefined
+									? when
+									: f({
+											kind: "repeat",
+											id: "visits",
+											uuid: repeat,
+											repeat_mode: "user_controlled",
+											children: [when],
+										}),
 							],
 						},
 					],
@@ -549,7 +558,7 @@ function stampsApp(operations: CaseOperation[]): BlueprintDoc {
 function stampedCreate(
 	id: string,
 	writes: CaseOperation["writes"],
-): CaseOperation {
+): CaseOperation & { action: "create" } {
 	return {
 		uuid: testUuid(`stc-${id}`),
 		id,
@@ -558,7 +567,7 @@ function stampedCreate(
 		target: { kind: "new" },
 		name: term(formField(SEEN)),
 		writes,
-	} as CaseOperation;
+	};
 }
 
 describe("a value read through its wrapper", () => {
@@ -855,7 +864,42 @@ describe("the worker's record and the own arm in a block", () => {
 			{ property: "note", value },
 			{ property: "seen_by", value, condition },
 		];
-		const first = await readExport(visitApp([{ ...ownVisited, writes }]));
+		const original = visitApp([{ ...ownVisited, writes }]);
+		const reading = await readCases(original, {
+			input: (input) => ({
+				...input,
+				resolver: matchingResolver(
+					original.appId,
+					externalIdentityMap(original, DERIVED_WIRE_IDENTITY),
+				),
+			}),
+		});
+		const [proposal] = saveToCaseReading(reading.forms[0])?.proposals ?? [];
+		const path = "../../../../../seen";
+		expect({
+			action: proposal?.action,
+			rows: proposal?.writes.map(({ property, value, condition }) => ({
+				property,
+				value: value.kind === "text" ? value.text : value.kind,
+				field: value.kind === "text" && value.readsField?.id,
+				condition: condition?.text,
+			})),
+		}).toEqual({
+			action: "own",
+			rows: [
+				{ property: "note", value: path, field: "seen" },
+				{
+					property: "seen_by",
+					value: path,
+					field: "seen",
+					condition: `(${path} = 'a' or ${path} = 'b')`,
+				},
+			],
+		});
+		const outcome = reading.whole;
+		expect(outcome?.kind === "account" ? outcome.findings : []).toEqual([]);
+		if (outcome?.kind !== "read") throw new Error("The export did not read.");
+		const first = outcome.draft.doc;
 		const edit = mutationCommitVerdict(
 			first,
 			[
@@ -975,6 +1019,25 @@ describe("the worker's record and the own arm in a block", () => {
 		const writes = [{ property: "seen_on", value }];
 		const doc = await readExport(stampsApp([stampedCreate("visit", writes)]));
 		const create = doc.forms[testUuid("stc-stamps")].caseOperations?.find(
+			(operation) => operation.action === "create",
+		);
+		expect(create?.writes).toEqual(writes);
+	});
+
+	it("keeps the default answer spelling when a repeat supplies current() for the visit day", async () => {
+		const repeat = testUuid("stc-visits");
+		const writes = [
+			{ property: "seen_on", value: dateCoerce(term(formField(WHEN))) },
+		];
+		const doc = stampsApp(
+			[{ ...stampedCreate("visit", writes), forEach: { repeat } }],
+			repeat,
+		);
+		const body = exportedBody(doc);
+		const [xml] = Object.values(body._attachments as Record<string, string>);
+		expect(xml).toContain('calculate="current()/../../../../../when"');
+		const read = await readExport(doc, body);
+		const create = read.forms[testUuid("stc-stamps")].caseOperations?.find(
 			(operation) => operation.action === "create",
 		);
 		expect(create?.writes).toEqual(writes);

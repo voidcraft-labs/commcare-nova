@@ -452,19 +452,36 @@ describe("a block the emitter would write otherwise, read through every stage", 
 		}
 	});
 
-	it.each(["relative", "current"] as const)(
-		"edits a %s type condition once for the create and its guard",
-		async (spelling) => {
+	it.each(["answer", "created name"] as const)(
+		"edits a relative type condition on the %s once for the create and its guard",
+		async (source) => {
 			if (create.action !== "create") throw new Error("Expected a create.");
 			const doc = app();
-			const when = (uuid: typeof NOTE, value: string) =>
-				eq(term({ kind: "field", uuid, spelling }), literal(value));
+			const when = (
+				field: typeof NOTE,
+				operation: typeof NOTE,
+				value: string,
+			) =>
+				eq(
+					source === "answer"
+						? term({ kind: "field", uuid: field, spelling: "relative" })
+						: term({
+								kind: "form-node",
+								node: {
+									kind: "form-case-effect",
+									operation,
+									facet: { role: "case-name" },
+								},
+								spelling: "relative",
+							}),
+					literal(value),
+				);
 			doc.forms[FORM].caseOperations = [
 				{
 					...create,
 					condition: neq(formField(NOTE), literal("skip")),
 					retype: "patient",
-					retypeCondition: when(NOTE, "promote"),
+					retypeCondition: when(NOTE, create.uuid, "promote"),
 				},
 			];
 			const read = async (source: BlueprintDoc, value: string) => {
@@ -480,12 +497,14 @@ describe("a block the emitter would write otherwise, read through every stage", 
 					(op) => op.action === "create",
 				);
 				if (!note || !change) throw new Error("Expected a conditional create.");
-				expect(change.retypeCondition).toEqual(when(note.uuid, value));
+				expect(change.retypeCondition).toEqual(
+					when(note.uuid, change.uuid, value),
+				);
 				expect(change.guardTypeExpressions).toBeUndefined();
 				return { saved, change, note };
 			};
 			const { saved, change, note } = await read(doc, "promote");
-			change.retypeCondition = when(note.uuid, "transfer");
+			change.retypeCondition = when(note.uuid, change.uuid, "transfer");
 			const xml = Object.values(expandDoc(saved)._attachments).find(
 				(item): item is string =>
 					typeof item === "string" && item.includes("SaveToCase"),
@@ -504,13 +523,36 @@ describe("a block the emitter would write otherwise, read through every stage", 
 			const guard = binds.find((row) =>
 				row?.nodeset.endsWith("/nova_guard_photo_text/case/update/case_type"),
 			);
-			expect(update?.relevant).toContain("../../../../../note");
-			expect(guard?.calculate).toContain("../../../../../../note");
+			expect(update?.relevant).toContain(
+				source === "answer" ? "../../../../../note" : "../../create/case_name",
+			);
+			expect(guard?.calculate).toContain(
+				source === "answer"
+					? "../../../../../../note"
+					: "../../../../../photo/case/create/case_name",
+			);
 			for (const condition of [update?.relevant, guard?.calculate]) {
 				expect(condition).toContain("transfer");
 				expect(condition).not.toContain("promote");
 			}
 			await read(saved, "transfer");
+			// An edit made only on the final guard belongs to that guard.
+			if (!guard?.calculate) throw new Error("Missing guard calculation.");
+			const independent = guard.calculate.replace("transfer", "hold");
+			const changed = readHqApp(
+				await inputFor(
+					exportedBody(saved, {
+						xml: (body) => editGuardType(body, "text", independent),
+					}),
+				),
+			);
+			if (changed.kind !== "read")
+				throw new Error(JSON.stringify(changed.findings));
+			expect(
+				Object.values(changed.draft.doc.forms)[0].caseOperations?.find(
+					(op) => op.action === "create",
+				)?.guardTypeExpressions,
+			).toMatchObject([{ guard: "text" }]);
 		},
 	);
 
@@ -678,13 +720,15 @@ function createIdSetTo(value: string) {
 	};
 }
 
-function answerIdApp(source: "blank" | "prefilled" | "repeat") {
+function answerIdApp(source: "blank" | "prefilled" | "late" | "repeat") {
 	const repeat = testUuid("boundary-photos");
 	const note = f({
 		kind: "text",
 		id: "note",
 		uuid: NOTE,
-		...(source === "prefilled" && { default_value: "'photo-01'" }),
+		...((source === "prefilled" || source === "late") && {
+			default_value: "'photo-01'",
+		}),
 	});
 	const fields =
 		source === "repeat"
@@ -709,10 +753,35 @@ function answerIdApp(source: "blank" | "prefilled" | "repeat") {
 			],
 		},
 		(doc) => {
-			doc.forms[FORM].caseOperations = [
+			if (create.action !== "create") throw new Error("Expected a create.");
+			const form = doc.forms[FORM];
+			form.caseOperations = [
 				source === "repeat" ? { ...create, forEach: { repeat } } : create,
 			];
+			// Root operations normally precede the answers. Core runs ready
+			// actions in order, so only a later group can see the starting value.
+			if (source === "prefilled")
+				form.caseChangeGroups = [
+					{
+						group: "nova_operations",
+						defaultPosition: "first",
+						beforeDataField: "end",
+						beforeControlField: "end",
+					},
+				];
 		},
+	);
+}
+
+function readyActions(doc: BlueprintDoc) {
+	const xml = Object.values(expandDoc(doc)._attachments).find(
+		(text): text is string =>
+			typeof text === "string" && text.includes("SaveToCase"),
+	);
+	if (!xml) throw new Error("Missing Save to Case form.");
+	return elements(parseXml(xml) as unknown as Node).filter(
+		(node) =>
+			node.name === "setvalue" && node.attribs?.event === "xforms-ready",
 	);
 }
 
@@ -722,15 +791,17 @@ describe("a create's authored id", () => {
 	const entry =
 		"questions/savetocase-create-at-the-form-root-whose-authored-case-id-xpath";
 	it.each([
-		"''",
-		"/data/note",
-		"current()/../../../../note",
-		"../../../../note",
-		"../../../../derived",
-	])(
-		"reports one blank opening ID for %s and holds no create",
-		async (value) => {
-			const reading = await readCases(answerIdApp("blank"), {
+		["blank", "''"],
+		["blank", "/data/note"],
+		["blank", "current()/../../../../note"],
+		["blank", "../../../../note"],
+		["blank", "../../../../derived"],
+		["late", "../../../../note"],
+		["late", "../../../../derived"],
+	] as const)(
+		"reports one blank opening ID with a %s answer for %s and holds no create",
+		async (source, value) => {
+			const reading = await readCases(answerIdApp(source), {
 				editSource: createIdSetTo(value),
 			});
 			expect(reading.whole).toMatchObject({
@@ -777,6 +848,10 @@ describe("a create's authored id", () => {
 				expect(operation?.forEach).toEqual({
 					repeat: outcome.draft.doc.fieldParent[field.uuid],
 				});
+			else
+				expect(
+					readyActions(outcome.draft.doc).map((one) => one.attribs?.ref),
+				).toEqual(["/data/note", "/data/nova_operations/photo/case/@case_id"]);
 		},
 	);
 
@@ -800,16 +875,8 @@ describe("a create's authored id", () => {
 			).toMatchObject({
 				target: { kind: "new", expr: { kind: "concat" } },
 			});
-			const emitted = Object.values(expandDoc(held)._attachments).find(
-				(xml): xml is string =>
-					typeof xml === "string" && xml.includes("SaveToCase"),
-			);
-			if (emitted === undefined)
-				throw new Error("The raw form source is absent.");
-			const opening = elements(parseXml(emitted) as unknown as Node).find(
-				(node) =>
-					node.name === "setvalue" &&
-					node.attribs?.ref?.endsWith("/photo/case/@case_id"),
+			const opening = readyActions(held).find((node) =>
+				node.attribs?.ref?.endsWith("/photo/case/@case_id"),
 			);
 			expect(opening?.attribs).toMatchObject({ event: "xforms-ready", value });
 		},

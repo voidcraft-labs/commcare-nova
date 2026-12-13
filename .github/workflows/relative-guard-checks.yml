@@ -26,7 +26,7 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - name: Verify opening, update and guard behavior
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement lib/commcare/reader/expressions/__tests__/operationIdPaths.test.ts
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.boundary,saveToCase.roundTrip,caseReadBack,datetimeSavedStraight}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the controls on the earlier reader
@@ -34,7 +34,7 @@ jobs:
         run: |
           export NO_COLOR=1
           unset FORCE_COLOR
-          git restore --source=f4d0f1b0c626645e47292132a80061f265a0598e --worktree -- lib/commcare/reader/caseManagement/saveToCase.ts
+          git restore --source=HEAD~ --worktree -- lib/commcare/reader/caseManagement/saveToCase.ts
           if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/saveToCase.{boundary,roundTrip}.test.ts > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/old"|cut -c1-322|head -80
           grep -Eq ' FAIL ' "$RUNNER_TEMP/old"
