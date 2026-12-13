@@ -492,13 +492,8 @@ it.each(["row", "outer", "shared"] as const)(
 	},
 );
 
-it("filters typed changes by their opening type through a chain of updates", () => {
-	const { doc, last } = linkedVisits();
-	const form = doc.forms[last.formUuid];
-	const target = {
-		kind: "expression" as const,
-		expr: term(literal("visit-1")),
-	};
+function visitChanges(expr: ReturnType<typeof term>) {
+	const target = { kind: "expression" as const, expr };
 	const convert: CaseOperation = {
 		uuid: testUuid("convert-visit"),
 		id: "convert",
@@ -512,9 +507,16 @@ it("filters typed changes by their opening type through a chain of updates", () 
 		id: "review",
 		action: "update",
 		caseType: "clinic",
-		target,
+		target: { ...target },
 		retype: "reviewed",
 	};
+	return { convert, review };
+}
+
+it("filters typed changes by their opening type through a chain of updates", () => {
+	const { doc, last } = linkedVisits();
+	const form = doc.forms[last.formUuid];
+	const { convert, review } = visitChanges(term(literal("visit-1")));
 	const connect: CaseOperation = {
 		uuid: testUuid("connect-visit"),
 		id: "connect",
@@ -544,6 +546,158 @@ it("filters typed changes by their opening type through a chain of updates", () 
 	expect(owners()).toEqual(["visit", "reviewed"]);
 	review.condition = { kind: "match-none" };
 	expect(owners()).toEqual(["visit", "clinic"]);
+});
+
+it("carries the last change when two typed lookups read the same answer", () => {
+	const { doc, next, last } = linkedVisits();
+	const form = doc.forms[next.formUuid];
+	form.formLinks = [last.link];
+	const answer = doc.fieldOrder[next.formUuid][0];
+	const { convert, review } = visitChanges(term(formField(answer)));
+	const owners = () => {
+		const graph = appCaseRelationCatalog(doc);
+		return ["visit", "clinic", "reviewed"].filter(
+			(type) => graph.edges(type, "referral").length,
+		);
+	};
+	// The answer may name a different visit. If it names the selected
+	// one, both lookups see its opening type, even after the first change.
+	form.caseOperations = [convert];
+	expect(owners()).toEqual(["visit", "clinic"]);
+	form.caseOperations = [convert, review];
+	expect(owners()).toEqual(["visit", "reviewed"]);
+	review.condition = { kind: "match-none" };
+	expect(owners()).toEqual(["visit", "clinic"]);
+});
+
+it.each(["literal", "answer"] as const)(
+	"uses the type left by a change at the same direct ID (%s)",
+	(kind) => {
+		const { doc, last } = linkedVisits();
+		const form = doc.forms[last.formUuid];
+		const answer = doc.fieldOrder[last.formUuid][0];
+		const target = () => ({
+			kind: "expression" as const,
+			expr: term(kind === "literal" ? literal("visit-1") : formField(answer)),
+		});
+		const convert: CaseOperation = {
+			uuid: testUuid("review-direct"),
+			id: "review",
+			action: "update",
+			caseType: "visit",
+			target: target(),
+			retype: "reviewed",
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "review"],
+				keepTargetId: true,
+			},
+		};
+		const connect: CaseOperation = {
+			uuid: testUuid("refer-direct"),
+			id: "refer",
+			action: "update",
+			caseType: "visit",
+			target: target(),
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "refer"],
+				keepTargetId: true,
+				...(kind === "literal" && { noImplicitUpdate: true as const }),
+			},
+			...(kind === "answer" && {
+				writes: [{ property: "note", value: term(literal("visited")) }],
+			}),
+			links: form.caseOperations?.[0].links,
+		};
+		const all = ["visit", "clinic", "reviewed", "village"];
+		const owners = () => {
+			const graph = appCaseRelationCatalog(doc);
+			return all.filter((type) => graph.edges(type, "referral").length);
+		};
+		form.caseOperations = [connect, convert];
+		expect(owners()).toEqual(all);
+		form.caseOperations = [convert, connect];
+		expect(owners()).toEqual(["reviewed"]);
+		// A successful typed lookup still changes that exact ID.
+		delete convert.placement;
+		expect(owners()).toEqual(["reviewed"]);
+		connect.target = {
+			kind: "expression",
+			expr: term(
+				kind === "literal"
+					? literal("visit-2")
+					: { ...formField(answer), rootWildcard: true },
+			),
+		};
+		expect(owners()).toEqual(all);
+	},
+);
+
+it("keeps an answer’s ID through nested rows until the supplying row ends", () => {
+	const { doc, next, last } = linkedVisits();
+	const form = doc.forms[next.formUuid];
+	form.formLinks = [last.link];
+	const row = repeatReviews(doc, next.formUuid);
+	const key = testUuid("visit-id");
+	addFixtureField(doc, row, {
+		uuid: key,
+		id: "visit_id",
+		kind: "text",
+		label: proseText("Visit ID"),
+	});
+	const { convert, review } = visitChanges(term(formField(key)));
+	const here = { ...referral, identifier: "here" };
+	const connect: CaseOperation = {
+		uuid: testUuid("refer-here"),
+		id: "refer",
+		action: "update",
+		caseType: "visit",
+		target: { kind: "session" },
+		links: [
+			{
+				...here,
+				target: { kind: "expression", expr: term(literal("village-1")) },
+				nativeIndex: "lookup",
+			},
+		],
+	};
+	const place = (op: CaseOperation, repeat: Uuid) => {
+		if (op.action !== "update") throw new Error("Expected an update");
+		op.forEach = { repeat };
+		op.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", op.id],
+			repeat,
+			...(op === connect
+				? { noImplicitUpdate: true as const }
+				: { keepTargetId: true as const }),
+		};
+	};
+	form.caseOperations = [convert, connect, review];
+	for (const op of form.caseOperations) place(op, row);
+	const check = () => {
+		const graph = appCaseRelationCatalog(doc);
+		expect(graph.edges("clinic", "here")).toEqual([here]);
+		// A previous row can review the selected visit while this row
+		// changes another one. No row can leave the selected visit a clinic.
+		expect(graph.edges("reviewed", "here")).toEqual([here]);
+		expect(graph.edges("clinic", "referral")).toEqual([]);
+		expect(graph.edges("reviewed", "referral")).toEqual([referral]);
+	};
+	check();
+	const inner = testUuid("details");
+	addFixtureField(doc, row, {
+		uuid: inner,
+		id: "details",
+		kind: "repeat",
+		repeat_mode: "user_controlled",
+		label: proseText("Details"),
+	});
+	// Zero or more changes in this nested repeat all use the ID that
+	// the enclosing row reviews after its children.
+	place(convert, inner);
+	check();
 });
 
 function sharedReview() {

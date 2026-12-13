@@ -409,6 +409,37 @@ function carriedTypes(doc: PersistableDoc, entry: Uuid, routes: Routes) {
  * null means an arbitrary restored ID, checked for existence alone. */
 type Origins = ReadonlySet<SelectionId> | null;
 
+/** A bare answer names the same case wherever its supplying row is in
+ * scope. A wildcard can miss an answer change, and a filter or a formula
+ * can return a different value at each use. */
+function caseAddresses(doc: PersistableDoc, formUuid: Uuid) {
+	let parents: ReadonlyMap<Uuid, Uuid> | undefined;
+	const answerScope = (answer: Uuid) => {
+		parents ??= submissionLayout(formUuid, doc.fields, doc.fieldOrder).parents;
+		let row = parents.get(answer);
+		while (row && row !== formUuid && doc.fields[row]?.kind !== "repeat")
+			row = parents.get(row);
+		return row;
+	};
+	const address = (value: Expression, repeat?: Uuid) => {
+		if (value.kind !== "term") return;
+		const term = value.term;
+		if (term.kind === "literal" && typeof term.value === "string" && term.value)
+			return { identity: `literal:${term.value}`, scope: formUuid };
+		if (term.kind !== "field" || term.role || term.filters || term.rootWildcard)
+			return;
+		const scope = answerScope(term.uuid);
+		if (!scope) return;
+		if (scope !== formUuid) {
+			let row = repeat;
+			while (row && row !== scope) row = parents?.get(row);
+			if (!row) return;
+		}
+		return { identity: `field:${term.uuid}`, scope };
+	};
+	return { address, answerScope };
+}
+
 function openingChoices(
 	doc: PersistableDoc,
 	formUuid: Uuid,
@@ -423,6 +454,8 @@ function openingChoices(
 	const keyed = new Map<Uuid, CaseOperation>();
 	const selected = new Map<Uuid, SelectionId>();
 	const menus = new Map<Uuid, SelectionId>();
+	const { address, answerScope } = caseAddresses(doc, formUuid);
+	const directIds = new Map<string, SelectionId>();
 	let carried = incoming;
 	if (!carried && declaresAndroid(doc)) {
 		const links = entryRoutes(doc);
@@ -492,8 +525,21 @@ function openingChoices(
 		);
 		return open ? null : ids;
 	};
-	const bind = (id: SelectionId, from: Origins, identity?: KnownTarget) => {
+	const bind = (
+		id: SelectionId,
+		from: Origins,
+		identity?: KnownTarget,
+		repeat?: Uuid,
+	) => {
 		if (from?.size === 1) return [...from][0];
+		if (identity?.kind === "expression") {
+			const key = address(identity.expr, repeat);
+			if (key) {
+				const earlier = directIds.get(key.identity);
+				if (earlier) return earlier;
+				directIds.set(key.identity, id);
+			}
+		}
 		if (identity) identities.set(id, identity);
 		if (from) {
 			const possible = new Set<string>();
@@ -554,6 +600,7 @@ function openingChoices(
 		);
 	}
 	const lookups = new Map<Uuid, Origins>();
+	const typedChanges = new Map<Uuid, string>();
 	const supplied = new Map<Uuid, SelectionId>();
 	const created = new Map<SelectionId, CaseOperation>();
 	for (const op of operations) {
@@ -575,6 +622,7 @@ function openingChoices(
 							value
 								? { kind: "expression", expr: value }
 								: { kind: "op", opUuid: op.uuid },
+							op.forEach?.repeat,
 						);
 			if (id !== undefined) {
 				supplied.set(op.uuid, id);
@@ -583,16 +631,27 @@ function openingChoices(
 		} else if (op.target?.kind === "expression") {
 			const from = calculate(op.target.expr, true);
 			if (directChoice(op)) {
-				targets.set(op.uuid, bind(`selection:${op.uuid}`, from, op.target));
-			} else if (
-				from?.size === 1 &&
-				(op.retype !== undefined || op.retypeExpression !== undefined)
-			) {
-				// A typed lookup of exactly that ID can only change that case.
-				// A miss produces a blank block ID and refuses submission.
-				targets.set(op.uuid, [...from][0]);
-			} else lookups.set(op.uuid, from);
+				targets.set(
+					op.uuid,
+					bind(`selection:${op.uuid}`, from, op.target, op.forEach?.repeat),
+				);
+			} else {
+				lookups.set(op.uuid, from);
+				if (op.retype === undefined && op.retypeExpression === undefined)
+					continue;
+				if (from?.size === 1) targets.set(op.uuid, [...from][0]);
+				else {
+					const key = address(op.target.expr, op.forEach?.repeat);
+					if (key) typedChanges.set(op.uuid, key.identity);
+				}
+			}
 		}
+	}
+	// A typed change can precede the first unfiltered use of the same ID.
+	// A miss produces a blank block ID and refuses submission.
+	for (const [uuid, key] of typedChanges) {
+		const id = directIds.get(key);
+		if (id) targets.set(uuid, id);
 	}
 	const choice = (op: CaseOperation) =>
 		op.target?.kind === "op"
@@ -607,6 +666,8 @@ function openingChoices(
 		identities,
 		keyed,
 		created,
+		address,
+		answerScope,
 	};
 }
 
@@ -647,7 +708,6 @@ type Order = Pick<
  * opening types overlap. Only a typed lookup filters on the snapshot the
  * form reads. */
 function openingAliases(
-	doc: PersistableDoc,
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 	opening: ReturnType<typeof openingChoices>,
@@ -657,17 +717,13 @@ function openingAliases(
 	const possible = new Map<Uuid, SelectionId[]>();
 	const origins = new Map<string, AliasOrigin>();
 	const local = new Map<Uuid, Set<string>>();
-	let parents: ReadonlyMap<Uuid, Uuid> | undefined;
 	const keyRow = (create: CaseOperation) => {
 		const target = create.target;
 		if (target?.kind !== "new" || !target.shareKeyAcrossRows || !target.idFrom)
 			return create.forEach?.repeat;
 		// A shared key belongs to its outer answer's row, or to the
 		// whole form when that answer stands outside every repeat.
-		parents ??= submissionLayout(formUuid, doc.fields, doc.fieldOrder).parents;
-		let row = parents.get(target.idFrom);
-		while (row && row !== formUuid && doc.fields[row]?.kind !== "repeat")
-			row = parents.get(row);
+		const row = opening.answerScope(target.idFrom);
 		return row === formUuid ? undefined : row;
 	};
 	const { types, choice, lookups, selected, identities, keyed } = opening;
@@ -714,23 +770,25 @@ function openingAliases(
 		// cannot reintroduce an alias this entry's opening types ruled out.
 		possible.set(operation.uuid, aliases);
 		if (!aliases.length) continue;
-		const value = identity?.kind === "expression" ? identity.expr : undefined;
+		const key =
+			identity?.kind === "expression"
+				? opening.address(identity.expr, operation.forEach?.repeat)
+				: undefined;
 		const uuid = operation.uuid;
-		if (value?.kind === "term" && value.term.kind === "literal") {
-			origins.set(uuid, {
-				identity: JSON.stringify(value.term.value),
-				operation: uuid,
-			});
+		let repeat: Uuid | undefined;
+		if (key) {
+			origins.set(uuid, { identity: key.identity, operation: uuid });
+			if (key.scope !== formUuid) repeat = key.scope;
 		} else if (id) {
 			const create = opening.created.get(id);
 			if (!create && !stable.has(id)) continue;
 			origins.set(uuid, { identity: id, operation: uuid });
-			const repeat = create && keyRow(create);
-			if (!repeat) continue;
-			const changes = local.get(repeat) ?? new Set<string>();
-			changes.add(uuid);
-			local.set(repeat, changes);
+			repeat = create && keyRow(create);
 		}
+		if (!repeat) continue;
+		const changes = local.get(repeat) ?? new Set<string>();
+		changes.add(uuid);
+		local.set(repeat, changes);
 	}
 	const leaveRow = (repeat: Uuid, current: DirectCaseTypes) => {
 		const forget = local.get(repeat);
@@ -885,7 +943,6 @@ function linkedCaseTypes(
 	// before a form link and one in a previous row of a repeat. A typed
 	// lookup reads the opening snapshot. A raw ID has no such filter.
 	const { possible, origins, leaveRow } = openingAliases(
-		doc,
 		formUuid,
 		operations,
 		opening,
