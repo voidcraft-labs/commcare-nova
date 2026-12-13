@@ -317,6 +317,12 @@ bound spelling stays with the condition so publishing does not retokenize it.
 
 ## Case-list sort keys
 
+A calculated Search results column can compare each candidate with
+the row on display. Inside a nested predicate, `listedCase` keeps the
+displayed row's alias and case type for both a typed value and its stored
+text. A whole multi-select answer and a test for one of its choices use
+that same row.
+
 A Results read orders by the case list's order plan
 (`lib/domain/caseListOrder.ts`), each rule one `SortKey` of `lib/case-store/store.ts`. Each key compiles under the read's columns reading (`QueryArgs.reading.columns`, "Readings").
 Most keys are an `Expression` this compiler already compiles (a property,

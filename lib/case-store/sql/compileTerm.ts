@@ -306,6 +306,7 @@ export interface TermCompileContext {
 	projectId: string;
 	/** The case displayed by a calculated column, outside any nested predicate. */
 	readonly listedCaseAlias?: string;
+	readonly listedCaseType?: string;
 	/** The outer query's alias for `cases`. Property reads emit `<anchorAlias>.<col>`. */
 	anchorAlias: string;
 	/**
@@ -587,9 +588,7 @@ export function compileTerm(
 			);
 		case "prop": {
 			if (term.searchStoredKey) return compileStoredText(term, ctx);
-			const propertyContext = term.listedCase
-				? { ...ctx, anchorAlias: ctx.listedCaseAlias ?? ctx.anchorAlias }
-				: ctx;
+			const propertyContext = propertyRow(term, ctx);
 			return displayedCaseProperty(
 				term.property,
 				compilePropertyRef(term, propertyContext),
@@ -1752,13 +1751,28 @@ export function compileSearchIndexTexts(
 	return [physical, compileStoredText(headerTerm, ctx, true)];
 }
 
+/** A Results column can compare each candidate with the case on display.
+ * A typed read and a read of the same leaf's original text use the same row. */
+export function propertyRow<T extends TermCompileContext>(
+	term: Extract<Term, { kind: "prop" }>,
+	ctx: T,
+): T {
+	if (!term.listedCase || ctx.listedCaseAlias === undefined) return ctx;
+	return {
+		...ctx,
+		anchorAlias: ctx.listedCaseAlias,
+		currentCaseType: ctx.listedCaseType ?? ctx.currentCaseType,
+	};
+}
+
 export function compileStoredText(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
-	ctx: TermCompileContext,
+	context: TermCompileContext,
 	indexedHeader = false,
 ): AliasableExpression<unknown> {
 	if (term.kind === "case-row-type")
-		return scalarColumnRef(ctx.anchorAlias, "case_type");
+		return scalarColumnRef(context.anchorAlias, "case_type");
+	const ctx = propertyRow(term, context);
 	const { property, via } = term;
 	const read = indexedHeader
 		? "search-nested-header"
@@ -1810,9 +1824,10 @@ export function compileStoredText(
  */
 export function storedTextDataType(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
-	ctx: TermCompileContext,
+	context: TermCompileContext,
 ): CasePropertyDataType | undefined {
 	if (term.kind === "case-row-type") return undefined;
+	const ctx = propertyRow(term, context);
 	const { property, via } = term;
 	if (reservedColumnFor(property, ctx) !== undefined) return undefined;
 	const caseType = term.caseType ?? ctx.currentCaseType;
