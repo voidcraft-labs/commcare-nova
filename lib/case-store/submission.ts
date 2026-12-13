@@ -209,6 +209,8 @@ export interface EnvelopeCaseOperation {
 	readonly allowBlankRename?: true;
 	/** Case Management emits direct update leaves only when the question is present. */
 	readonly nativeUpdateAnswerLeaves?: true;
+	/** The question or the generated trimmed value named by this rename. */
+	readonly nativeRenameSource?: "answer" | "trimmed";
 	/** Individual indexed case-name writes that use their saved question validation. */
 	readonly allowBlankNameWrites?: ReadonlySet<number>;
 	/** Direct writes whose own block's type change may leave the case under a

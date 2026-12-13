@@ -1140,8 +1140,8 @@ function usesTrimmedUpdate(step: ProgramStep, write: CaseOperationWrite) {
 	);
 }
 
-/** A managed case name reads a trimmed sibling. Save to Case normally
- * applies replace() on the value itself. Both give a later bind text. */
+/** A managed rename can read the answer directly. A trimmed sibling or
+ * Save to Case's usual replace() gives a later bind text instead. */
 function guardedFacet(
 	step: ProgramStep,
 	facet: "name" | "rename" | "owner" | "laterOwner",
@@ -1152,6 +1152,8 @@ function guardedFacet(
 			facet === "rename" &&
 			sharedReadsTrimmedText(step, "case_name", operation.rename)
 		);
+	if (facet === "rename" && step.nativeRenameSource !== undefined)
+		return step.nativeRenameSource === "trimmed";
 	if (writesFromBasicUserProperties(step) || step.advancedWorkerLoad)
 		return false;
 	const physical = step.physicalPlacement ?? operation.placement;
@@ -3926,14 +3928,14 @@ function caseUpdateIsUnchanged(
 	const beforeValue = row && caseWriteComparisonValue(row, property, zone);
 	// The update names the child owner_id, not the @owner_id attribute.
 	// An absent child unpacks to the empty string in Core.
-	const before = storedText(
+	const stored = storedText(
 		row &&
 			(property === "owner_id"
 				? beforeValue
 				: restoredCaseValue(row, property, beforeValue)),
 	);
-	if (property === "case_name")
-		return normalizeCaseScalarTextValue(before) === value;
+	const before =
+		property === "case_name" ? normalizeCaseScalarTextValue(stored) : stored;
 	if (trimmed) return before === value;
 	if (value === "") return before === "";
 	// A class supplied for a marked update cannot change the type of
@@ -5856,8 +5858,7 @@ async function resolveOperationProgram(
 							savedRename?.noRenameGuard
 							? "allow"
 							: "reject",
-						writesFromBasicUserProperties(instance.envelope) ||
-							instance.envelope.advancedWorkerLoad
+						instance.envelope.nativeRenameSource === "answer"
 							? "native-raw"
 							: savedRename?.rawRename
 								? savedRename.noRenameGuard
@@ -5923,15 +5924,26 @@ async function resolveOperationProgram(
 			}
 			return snapshots.get(caseId);
 		};
-		// A rename saved only when changed is compared with the case's name
-		// when the form opened, as HQ's `case/update/case_name` relevance
-		// compares the casedb `case_name` with the trimmed answer.
+		// Compare with the opening name using the same answer or generated
+		// sibling that a later calculation reads from this rename.
+		const renameAnswer = caseWriteValueField(operation.rename);
 		if (
 			operation.renameOnlyIfChanged === true &&
 			preparedRename !== undefined &&
-			normalizeCaseScalarTextValue(
-				(await storedValuesOf(target.caseId))?.case_name ?? "",
-			) === preparedRename
+			caseUpdateIsUnchanged(
+				await storedValuesOf(target.caseId),
+				{
+					property: "case_name",
+					sourceAnswer:
+						renameAnswer?.link === false ? renameAnswer.field : undefined,
+				},
+				guardedFacet(instance.envelope, "rename"),
+				instance,
+				program,
+				viewerZone(),
+				bag?.rename,
+				preparedRename,
+			)
 		)
 			preparedRename = undefined;
 		const emptyBlocks = new Set<string>();
@@ -7747,8 +7759,7 @@ async function applyMutationEffect(
 						scalars.case_name !== undefined) && {
 						allowBlankName: true,
 					}),
-					...((writesFromBasicUserProperties(entry.instance.envelope) ||
-						entry.instance.envelope.advancedWorkerLoad ||
+					...((entry.instance.envelope.nativeRenameSource === "answer" ||
 						savedRename?.rawRename ||
 						scalars.case_name !== undefined) && { keepNameText: true }),
 					patch: {

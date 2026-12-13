@@ -30,14 +30,14 @@ jobs:
         run: npm test -- --maxWorkers=1 lib/domain/expression/__tests__/recordCoercions.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check the earlier compiler and placement controls
+      - name: Follow the actual question supplying the case name
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=f8dc8c239a4fdbbdcbf6f103baec4937c53e8235 --worktree -- lib/case-store/postgres/submissionEnvelope.ts lib/case-store/sql/compileExpression.ts lib/case-store/sql/compileTerm.ts lib/case-store/submission.ts lib/domain/expression/context.ts lib/domain/expression/typeChecker.ts lib/domain/forms.ts lib/preview/engine/caseDataBindingHelpers.ts
+          git restore --source=8c74288a --worktree -- lib/case-store/postgres/submissionEnvelope.ts lib/case-store/submission.ts lib/preview/engine/caseDataBindingHelpers.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/domain/expression/__tests__/recordCoercions.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'compares a signed mixed choice|uses only the last source|calculated dates held|calendar day name|reads the first worker update|reads a shared Advanced load' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'reads the signed .* worker rename|uses only the last source' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |expected|actual|op_status|owner_id' "$RUNNER_TEMP/old"|cut -c1-290|head -35
-          grep -Eq ' FAIL .*compares a signed mixed choice' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*(worker rename|uses only the last source)' "$RUNNER_TEMP/old"
 
 

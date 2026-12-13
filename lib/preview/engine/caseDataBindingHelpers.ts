@@ -143,7 +143,10 @@ import {
 import { planPlacements } from "@/lib/commcare/placement";
 import { advancedLoadDatumId } from "@/lib/commcare/session";
 import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
-import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
+import {
+	generatedNodePaths,
+	planGeneratedNodes,
+} from "@/lib/commcare/xform/generatedNodes";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
@@ -3474,8 +3477,7 @@ function* deriveCaseOperationProgram(
 				)
 			: undefined;
 	const caseWire = planFormCaseWire(doc, formUuid, { captures: true });
-	const advancedPlacements =
-		caseWire.kind === "advanced" ? plannedPlacements : undefined;
+	let generatedPaths: ReturnType<typeof generatedNodePaths> | undefined;
 	const advancedLoads = new Map(
 		caseWire.kind === "advanced"
 			? caseWire.actions.load_update_cases.map(
@@ -3488,7 +3490,7 @@ function* deriveCaseOperationProgram(
 	// even if the winning answer is absent or unchanged.
 	const advancedUpdateSources = updateSourcesByLoad(
 		operations.flatMap((operation) => {
-			const placement = advancedPlacements?.get(operation.uuid)?.placement;
+			const placement = plannedPlacements.get(operation.uuid)?.placement;
 			return placement?.kind === "advanced" && advancedLoads.has(placement.tag)
 				? [[placement.tag, operation] as const]
 				: [];
@@ -3697,9 +3699,9 @@ function* deriveCaseOperationProgram(
 			throw new CaptureSubmissionRejectedError(
 				"The linked cases no longer match this form. Reopen it to load the current case types.",
 			);
-		const placement = advancedPlacements?.get(
-			committedOperation.uuid,
-		)?.placement;
+		const placement = plannedPlacements.get(committedOperation.uuid)?.placement;
+		const basicWorker =
+			placement?.kind === "basic" && placement.slot === "usercase";
 		const load =
 			placement?.kind === "advanced"
 				? advancedLoads.get(placement.tag)
@@ -3707,6 +3709,7 @@ function* deriveCaseOperationProgram(
 		const advancedWorkerLoad = load?.auto_select?.mode === "usercase";
 		const nativeUpdateAnswerLeaves =
 			load !== undefined ||
+			basicWorker ||
 			(boundOperation.action === "own" &&
 				form.type !== "registration" &&
 				caseWire.kind === "basic" &&
@@ -3827,6 +3830,22 @@ function* deriveCaseOperationProgram(
 				: operation.action === "create" || operation.action === "update"
 					? operation.rename
 					: undefined;
+		// A rename can read the question itself or a trimmed sibling supplied
+		// by another action. Follow the path chosen for this exact update.
+		const renamePath =
+			operation.rename === undefined
+				? undefined
+				: basicWorker && caseWire.kind === "basic"
+					? caseWire.actions.usercase_update.update.name?.question_path
+					: load?.case_properties.name?.question_path;
+		let nativeRenameSource: EnvelopeCaseOperation["nativeRenameSource"];
+		if (renamePath !== undefined) {
+			generatedPaths ??= generatedNodePaths(doc, formUuid, null);
+			nativeRenameSource =
+				generatedPaths.get(renamePath)?.purpose === "trimmed"
+					? "trimmed"
+					: "answer";
+		}
 		const blankNameWrites = new Set(
 			operation.writes?.flatMap(({ property, value, via }, index) =>
 				property === "case_name" &&
@@ -3857,7 +3876,11 @@ function* deriveCaseOperationProgram(
 			...(usesSavedNameRules(rename) && {
 				allowBlankRename: true as const,
 			}),
-			...(placement !== undefined && { physicalPlacement: placement }),
+			...(placement !== undefined &&
+				(caseWire.kind === "advanced" || basicWorker) && {
+					physicalPlacement: placement,
+				}),
+			...(nativeRenameSource !== undefined && { nativeRenameSource }),
 			...(nativeEntryLinkIds.size > 0 && { nativeEntryLinkIds }),
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
 			...(advancedWorkerLoad && { advancedWorkerLoad: true as const }),

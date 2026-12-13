@@ -8065,6 +8065,9 @@ describe("engine → builder → executor acceptance", () => {
 		["owner_id", "always", "question", "", 1],
 		["owner_id", "always", "question", undefined, 0],
 		["case_name", "always", "question", undefined, 0],
+		["case_name", "always", "question", "  Pat  ", 1],
+		["case_name", "edit", "question", "  Ada  ", 1],
+		["case_name", "edit", "question", "Ada", 0],
 		// Only Boolean false equals the missing child. Both branches submit "0".
 		["owner_id", "edit", "boolean", "0", 0],
 		["owner_id", "edit", "string", "0", 1],
@@ -8088,7 +8091,10 @@ describe("engine → builder → executor acceptance", () => {
 						: {
 								owner: calculated ? read("next_owner") : term(formField(note)),
 							}),
-					...(mode === "edit" && { ownerOnlyIfChanged: true as const }),
+					...(mode === "edit" &&
+						(property === "case_name"
+							? { renameOnlyIfChanged: true as const }
+							: { ownerOnlyIfChanged: true as const })),
 				},
 			]);
 			if (answer === undefined) {
@@ -8119,7 +8125,7 @@ describe("engine → builder → executor acceptance", () => {
 			}
 			const leaf = `case-change-property('${primary.id}', '${property}', 'absolute')`;
 			const comparison = parseQueryPredicate(
-				answer && !calculated
+				present && answer && !calculated
 					? `${leaf} = '${answer}'`
 					: `count(${leaf}) = ${present}`,
 				new AuthoringScope(readScopeOptions(initial, undefined, formUuid)),
@@ -8203,17 +8209,117 @@ describe("engine → builder → executor acceptance", () => {
 				undefined,
 				opening,
 			);
+			const owner = property === "owner_id" && present ? answer : ACTOR;
+			const name = property === "case_name" && present ? answer : "Ada";
 			expect(
 				receipt.caseDatabasePatch?.rows.find(
 					(row) => row.case_id === SESSION_CASE,
-				)?.owner_id,
-			).toBe(present ? answer : ACTOR);
+				),
+			).toMatchObject({ owner_id: owner, case_name: name?.trim() });
 			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
 				external_id: "new-code",
-				owner_id: present && answer ? answer : ACTOR,
-				case_name: "Ada",
+				owner_id: owner || ACTOR,
+				case_name: name,
 				properties: { op_status: "match" },
 			});
+		},
+	);
+
+	it.each([
+		["basic", "answer", "  Pat  "],
+		["basic", "trimmed", "Pat"],
+		["advanced", "answer", "  Pat  "],
+		["advanced", "trimmed", "Pat"],
+	] as const)(
+		"reads the signed %s worker rename from the planned %s source",
+		async (carrier, source, expected) => {
+			// The patient's external ID supplies a trimmed sibling. The note
+			// has the same answer but no other action generates one for it.
+			const leaf = term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation: OP_ROOT,
+					facet: { role: "property", name: "case_name" },
+				},
+				spelling: "absolute",
+			});
+			const { doc, formUuid } = acceptanceDoc(({ externalCode, note }) => [
+				{
+					uuid: OP_ROOT,
+					id: "rename_worker",
+					action: "update",
+					caseType: "commcare-user",
+					target: { kind: "worker-record" },
+					rename: term(formField(source === "trimmed" ? externalCode : note)),
+				},
+				{
+					uuid: OP("copy_worker_name"),
+					id: "copy_worker_name",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{
+							property: "op_status",
+							value: concat(term(literal("[")), leaf, term(literal("]"))),
+						},
+					],
+				},
+			]);
+			if (carrier === "advanced")
+				doc.modules[doc.moduleOrder[0]].heldKind = carrier;
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(OP_ROOT)?.placement.kind).toBe(carrier);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "commcare-user",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: SECOND_SESSION_CASE,
+					case_type: "commcare-user",
+					case_name: "Worker",
+					status: "open",
+					properties: { hq_user_id: ACTOR },
+				},
+			});
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			expect(engine.setValue("/data/external_code", "  Pat  ")).toBe(true);
+			expect(engine.setValue("/data/note", "  Pat  ")).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			const receipt = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				opening,
+			);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+				external_id: "Pat",
+				properties: { op_status: `[${expected}]` },
+			});
+			const [worker] = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "commcare-user",
+			});
+			expect(worker.case_name).toBe(expected);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SECOND_SESSION_CASE,
+				)?.case_name,
+			).toBe("Pat");
 		},
 	);
 
