@@ -119,7 +119,6 @@ import { readFormSyntax, readStoredNameSyntax } from "../syntaxRead";
 import { switchOfIfChain, typedRelations } from "./canonical";
 import {
 	agreedComparedTypes,
-	type ComparedEvidence,
 	type ComparedType,
 	comparedTypes,
 	withPropertyTypes,
@@ -3276,7 +3275,7 @@ function comparedRowTypes(
 			?.properties.find((one) => one.name === property);
 		return declared !== undefined && declared.data_type === undefined;
 	};
-	const found: ComparedEvidence[] = [];
+	const found: ComparedType[] = [];
 	for (const proposals of [true, false]) {
 		const { bound } = bindCsql(parts, context, env, { text, proposals });
 		if ("kind" in bound) found.push(...comparedTypes(bound, context, untyped));

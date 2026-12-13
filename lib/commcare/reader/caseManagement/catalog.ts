@@ -92,7 +92,6 @@ import { defineClaims, refuse, take } from "../claims";
 import type { DraftApp, DraftForm, ReadContext } from "../context";
 import {
 	agreedComparedTypes,
-	type ComparedEvidence,
 	type ComparedType,
 	comparedTypes,
 } from "../expressions/comparedTypes";
@@ -1673,7 +1672,7 @@ function recordComparedTypes(
 	doc: BlueprintDoc,
 	untyped: (caseType: string, property: string) => boolean,
 ): ComparedType[] {
-	const found: ComparedEvidence[] = [];
+	const found: ComparedType[] = [];
 	const effective = effectiveCaseTypes(doc);
 	const typeOfProperty = (caseType: string, property: string) =>
 		effective

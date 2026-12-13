@@ -550,9 +550,10 @@ export class AuthoringScope implements QueryBindings, QueryPrintContext {
 				? saved.optionsSource
 				: undefined);
 		if (source?.kind !== "inline") return value;
-		// Only bind text the option identities print back exactly (formChoice).
 		const values =
-			kind === "multi_select" ? value.value.split(" ") : [value.value];
+			kind === "multi_select"
+				? value.value.split(/\s+/u).filter(Boolean)
+				: [value.value];
 		const options = values.map(
 			(selected) =>
 				source.options.find((option) => option.value === selected)?.uuid,

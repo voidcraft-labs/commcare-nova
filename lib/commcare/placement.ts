@@ -64,7 +64,6 @@ import {
 	type ConditionScope,
 	caseSlotFacts,
 	isWorkerRecordUpdate,
-	needsCaseBlock,
 	ownSlotReasons,
 	type PlannedBasicSubcase,
 	type StatedCondition,
@@ -1037,7 +1036,21 @@ function corePlan(
 		exclude: new Set([
 			...exclude,
 			...authoredCaseChangePaths(doc, formUuid).keys(),
-			...f.operations.filter(needsCaseBlock).map((operation) => operation.uuid),
+			...f.operations
+				.filter(
+					(operation) =>
+						(operation.action === "create" &&
+							(operation.typeCalculation !== undefined ||
+								operation.typeChoice !== undefined ||
+								operation.typeExpression !== undefined)) ||
+						operation.closeAfter === true ||
+						operation.retype !== undefined ||
+						operation.retypeExpression !== undefined ||
+						operation.closeCondition !== undefined ||
+						operation.ownerCondition !== undefined ||
+						operation.ownerAfterCreate !== undefined,
+				)
+				.map((operation) => operation.uuid),
 		]),
 		carried: new Set(carriedCreates(doc, formUuid).keys()),
 		...(forceBasic !== undefined && { forceBasic }),

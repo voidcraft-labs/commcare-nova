@@ -41,7 +41,6 @@ import {
 	caseSlotFacts,
 	heldOwnOrCreateBlockExpresses,
 	isWorkerRecordUpdate,
-	needsCaseBlock,
 	sharingCloses,
 	stateCondition,
 } from "./basicCaseSlots";
@@ -77,7 +76,6 @@ import {
 	operationCaseType,
 	operationSavesOnlyChanged,
 	orderedCaseOperations,
-	updateSourcesByLoad,
 	usesFormEntryActions,
 } from "./forms";
 import { uniqueSlug } from "./idSlug";
@@ -1287,7 +1285,6 @@ function heldWorkerBlockExpresses(
  *  took). */
 interface EntryActionPlan {
 	readonly actions: AdvancedEntryActions;
-	readonly updateSources: ReturnType<typeof updateSourcesByLoad>;
 	/** By chain load, root first. */
 	readonly chainHeld: readonly (string | undefined)[];
 	readonly workerHeld: string | undefined;
@@ -1296,16 +1293,6 @@ interface EntryActionPlan {
 }
 
 const actions = new WeakMap<BlueprintDoc, Map<Uuid, EntryActionPlan>>();
-
-/** Before a publish records action tags, a read of the primary change
- * can already name an update supplied by another change on that load. */
-export function advancedUpdateSources(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-	operation: Uuid,
-) {
-	return entryActionPlan(doc, formUuid).updateSources.get(operation);
-}
 
 /**
  * The open actions and the worker's load of `formUuid` planned as an
@@ -1351,7 +1338,6 @@ function entryActionPlan(doc: BlueprintDoc, formUuid: Uuid): EntryActionPlan {
 		{ readonly repeat: Uuid | undefined; readonly indexed: boolean }
 	>();
 	const opens: AdvancedEntryOpen[] = [];
-	const loadUpdates: [string | number, CaseOperation][] = [];
 	let workerLoad = opensWithWorkerValue(doc.forms[formUuid]);
 	const chainHeld: (string | undefined)[] = advancedLoadChain(
 		doc,
@@ -1385,8 +1371,6 @@ function entryActionPlan(doc: BlueprintDoc, formUuid: Uuid): EntryActionPlan {
 			continue;
 		const load = advancedLoadOf(f, op);
 		if (load !== undefined && loadClause(f, op, load) === undefined) {
-			if (!f.positionedOperations.has(op.uuid) && !needsCaseBlock(op))
-				loadUpdates.push([load.kind === "worker" ? "worker" : load.index, op]);
 			if (load.kind === "worker") {
 				workerLoad = true;
 				workerHeld ??= heldTagOf(op);
@@ -1413,7 +1397,6 @@ function entryActionPlan(doc: BlueprintDoc, formUuid: Uuid): EntryActionPlan {
 	}
 	const result: EntryActionPlan = {
 		actions: { opens, workerLoad },
-		updateSources: updateSourcesByLoad(loadUpdates),
 		chainHeld,
 		workerHeld,
 		openHeld,

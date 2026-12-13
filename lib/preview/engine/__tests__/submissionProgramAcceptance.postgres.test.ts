@@ -333,7 +333,7 @@ async function recordWorkerSubmission(args: {
 	readonly caseId: string;
 	readonly entryChoices: EntrySessionInput["entryChoices"];
 	readonly heldEntryValues: EntrySessionInput["heldEntryValues"];
-	readonly edits?: readonly [Uuid, string][];
+	readonly answers?: Readonly<Record<string, string>>;
 }) {
 	const record = formEntryRecord(args.doc, args.form);
 	const caseData =
@@ -370,8 +370,8 @@ async function recordWorkerSubmission(args: {
 				},
 			),
 		).toBe(true);
-		for (const [field, value] of args.edits ?? [])
-			expect(await controller.onValueChangeAsync(field, value)).toBe(true);
+		for (const [path, value] of Object.entries(args.answers ?? {}))
+			expect(await controller.setValueAtAsync(path, value)).toBe(true);
 		const checked = await controller.validateAllAsync();
 		expect(checked.kind).toBe("valid");
 		const submitted = await controller.computeSubmissionMutationAsync(
@@ -5502,10 +5502,7 @@ describe("engine → builder → executor acceptance", () => {
 			caseId: SESSION_CASE,
 			entryChoices,
 			heldEntryValues: entry.resolvedEntryValues,
-			edits: [
-				[U("codes"), "other"],
-				[U("note"), "y"],
-			],
+			answers: { "/data/codes": "other", "/data/note": "y" },
 		});
 		expect(
 			mutation.operationAnswers?.root.find(

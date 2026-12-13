@@ -175,22 +175,6 @@ cases that lack the property.
 `is-blank` is `coalesce(text, '') = ''`, so absent, JSON `null` and empty text
 all read blank.
 
-On a device, `=`, `!=`, each `in` member and each `switch` test compare the
-whole multiple-choice answer. Core's `XPathPathExpr` reads `SelectMultiData`
-through `XFormAnswerDataSerializer.java::serializeAnswerData`, joining the
-choice values in answer order with one space. An empty selection reads as
-blank. So `red blue` differs from both `red` and `blue red`, while
-`selected(answer, 'red')` holds. `compileExpression.ts::multiSelectComparisonText`
-keeps this reading on either side, including a branch that chooses between
-an answer and text. The submission still writes the JSONB array. HQ Search
-keeps its own indexed comparison rules.
-
-For membership, Core's `XPathSelectedFunc` accepts a literal or the answer
-to a single-choice question. `compileDeviceSelection` trims the token as
-Java does and looks for the whole space-delimited phrase in the answer.
-Two blanks match. A Boolean literal prints as quoted text, while a numeric
-literal stays a number even with a text annotation and fails validation.
-
 On submission, a Hidden Value inferred as Text can hold a number or a
 Boolean, just as a numeric answer can hold copied text. The class in
 `formFieldHeld` decides which one Core reads. A generated case update can
@@ -202,12 +186,6 @@ equals true but differs from 1. Ordering reads true as 1. A number held as
 `1.0E-4` equals `0.0001`. The string with that spelling fails Core’s text
 conversion to a number. A blank numeric question matches a blank switch
 case. A numeric NaN in a calculation matches neither blank nor itself.
-When a form updates a parent, a later calculation sees the trimmed case
-name and the original answer for the owner. A managed owner update
-reads the question directly. Storage normalization happens afterward.
-On an Advanced load, the form path names the first case change. The
-update map takes each property from the last change that supplies it
-on that load. Linked parent updates keep their separate paths.
 
 A read standing where a condition belongs is Core's `toBoolean` of the value it
 unpacks to (`compilePredicate.ts::compileBareRead`): a form answer's truth is
@@ -663,17 +641,11 @@ do not use an alternate valid path that reaches the same destination.
 
 ### Submission value bindings
 
-An absolute question path, a relative path to the same question and its
-`#form` spelling all read the answer from the operation's active iteration
-(`TreeReference.java::contextualize`).
 A form field binding follows its canonical semantic type, including Hidden
 Values whose calculation inherits multi-select. The instance carries such
 calculations as space-separated text; the term compiler converts that lexical
 value to a JSONB array before SQL evaluation, just as it does visible
-multi-select arrays. Only U+0020 separates choices (`DataUtil.java::splitOnSpaces`).
-Other text bindings remain text. When a Hidden Value can return either
-choices or a Boolean or number, the verified result class takes precedence
-over the inferred choice type before any tokenization.
+multi-select arrays. Other text bindings remain text.
 
 A Whole number answer loses the sign of zero in Core's `IntegerData` before
 XPath reads it. The term compiler binds `-0` as `0` for that question.

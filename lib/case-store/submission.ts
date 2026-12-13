@@ -209,8 +209,6 @@ export interface EnvelopeCaseOperation {
 	readonly allowBlankRename?: true;
 	/** Case Management emits direct update leaves only when the question is present. */
 	readonly nativeUpdateAnswerLeaves?: true;
-	/** The question or the generated trimmed value named by this rename. */
-	readonly nativeRenameSource?: "answer" | "trimmed";
 	/** Individual indexed case-name writes that use their saved question validation. */
 	readonly allowBlankNameWrites?: ReadonlySet<number>;
 	/** Direct writes whose own block's type change may leave the case under a
@@ -287,11 +285,13 @@ export interface CaseOperationProgram {
 	readonly formStartedAt?: string;
 	/** The authored-key identity scope half the operations share. */
 	readonly formUuid: Uuid;
-	/** The form's operations in array order, the own arm first. */
+	/**
+	 * The form's operations in array order, the own arm first. The array is
+	 * the wire's meaning: the validator keeps every other operation from
+	 * writing, retyping or closing what the own arm writes, so running them in
+	 * this order matches every placement HQ holds them in.
+	 */
 	readonly operations: ReadonlyArray<EnvelopeCaseOperation>;
-	/** For each operation on an Advanced load, the change supplying each
-	 * update on that load before answer relevance removes any leaves. */
-	readonly advancedUpdateSources?: ReadonlyMap<Uuid, ReadonlyMap<string, Uuid>>;
 	/** The own arm's case type, form type and conditions. */
 	readonly ownCase?: OwnCaseProgram;
 	/**

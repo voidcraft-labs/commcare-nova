@@ -4,10 +4,13 @@ import {
 	menuEmittedAdvanced,
 } from "./advancedEntryDatums";
 import {
-	basicWorkerAction,
+	appendedNameTaken,
 	caseSlotFacts,
+	isWorkerRecordUpdate,
 	registrationMintsOwnCaseId,
 	rootBasicSubcaseCreates,
+	USERCASE_BLOCK_NAME,
+	usercaseSlotReasons,
 } from "./basicCaseSlots";
 import type { BlueprintDoc } from "./blueprint";
 import type { FormStructure } from "./expression/formStructure";
@@ -351,7 +354,16 @@ function suppliedAtEntry(
 		if (saved !== undefined) {
 			// HQ adds this datum when its Basic action has an update map.
 			// Save to Case writes address the worker in the restore directly.
-			const workerAction = basicWorkerAction(caseSlotFacts(doc, entry.form));
+			const facts = caseSlotFacts(doc, entry.form);
+			const workerAction = facts.operations.find(
+				(operation) =>
+					isWorkerRecordUpdate(operation) &&
+					operation.placement?.kind !== "save-to-case" &&
+					!facts.positionedOperations.has(operation.uuid) &&
+					usercaseSlotReasons(facts, operation).length === 0 &&
+					(operation.placement?.kind === "basic" ||
+						!appendedNameTaken(facts, USERCASE_BLOCK_NAME, undefined)),
+			);
 			if (
 				workerAction !== undefined &&
 				((workerAction.writes?.length ?? 0) > 0 ||

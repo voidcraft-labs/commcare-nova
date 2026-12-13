@@ -53,7 +53,6 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { reachedPropertyType } from "@/lib/domain/columnRelation";
-import { selectAnswerTokens } from "@/lib/domain/expression/choiceValue";
 import {
 	type RecordQueryContext,
 	recordFieldHeld,
@@ -306,7 +305,6 @@ export interface TermCompileContext {
 	projectId: string;
 	/** The case displayed by a calculated column, outside any nested predicate. */
 	readonly listedCaseAlias?: string;
-	readonly listedCaseType?: string;
 	/** The outer query's alias for `cases`. Property reads emit `<anchorAlias>.<col>`. */
 	anchorAlias: string;
 	/**
@@ -409,35 +407,10 @@ export function operandRow(ctx: TermCompileContext): readonly unknown[] {
 	];
 }
 
-/** The operation has already bound its own iteration's answers. Only
- * current() asks for the enclosing iteration inside a path filter. */
-function canBindFormFieldPath(field: FormFieldRef, bindings: TermBindings) {
-	return (
-		field.role === undefined &&
-		field.filters === undefined &&
-		(field.spelling !== "current" || bindings.originFormFields !== undefined)
-	);
-}
-
 export function formAnswersFor(field: FormFieldRef, bindings: TermBindings) {
 	return field.spelling === "current"
 		? bindings.originFormFields
 		: bindings.formFields;
-}
-
-/** A Hidden Value may inherit a choice type from one possible answer but
- * hold a Boolean or number from the arm that ran. Its submitted spelling
- * alone cannot distinguish that result from an option with the same code. */
-export function holdsMultipleChoices(
-	field: FormFieldRef,
-	ctx: TermCompileContext,
-) {
-	const held = recordFieldHeld(field, ctx);
-	if (held !== undefined && held !== "string") return false;
-	return (
-		ctx.formFieldTypes?.get(field.uuid) === "multi_select" ||
-		Array.isArray(formAnswersFor(field, ctx.bindings)?.get(field.uuid))
-	);
 }
 
 /** SQL has typed runtime bindings and row schemas, without an authored slot. */
@@ -495,7 +468,6 @@ const eb = expressionBuilder<Database, keyof Database>();
 export function compileTerm(
 	term: Term,
 	ctx: TermCompileContext,
-	choices: "array" | "comparison" = "array",
 ): AliasableExpression<unknown> {
 	switch (term.kind) {
 		case "case-type":
@@ -588,7 +560,9 @@ export function compileTerm(
 			);
 		case "prop": {
 			if (term.searchStoredKey) return compileStoredText(term, ctx);
-			const propertyContext = propertyRow(term, ctx);
+			const propertyContext = term.listedCase
+				? { ...ctx, anchorAlias: ctx.listedCaseAlias ?? ctx.anchorAlias }
+				: ctx;
 			return displayedCaseProperty(
 				term.property,
 				compilePropertyRef(term, propertyContext),
@@ -647,14 +621,19 @@ export function compileTerm(
 				"",
 			);
 		case "field": {
-			if (!canBindFormFieldPath(term, ctx.bindings))
+			const bracket = ctx.bindings.originFormFields !== undefined;
+			if (
+				term.role !== undefined ||
+				(!bracket && term.spelling !== undefined) ||
+				term.filters !== undefined
+			)
 				throw new Error(
 					compilerBugMessage({
 						where: "compileTerm",
 						invariant:
-							"a form path outside the answer binding scope reached a server query",
+							"a form path with a role, spelling or filters reached a server query",
 						detail:
-							"Only unfiltered question reads have answer bindings. A current() path requires a form bracket.",
+							"Only a plain field read, bound to its answer through `TermBindings.formFields`, reaches an operation program.",
 					}),
 				);
 			const answers = formAnswersFor(term, ctx.bindings);
@@ -670,18 +649,14 @@ export function compileTerm(
 				if (typeof value === "string" && /^-0+$/.test(value))
 					return eb.val("0");
 			}
-			// A Hidden Value can inherit a choice type while the reached
-			// branch holds text. Compare that exact string. Tokenize only
-			// for consumers of the stored choice array.
-			if (holdsMultipleChoices(term, ctx)) {
+			// Hidden calculations retain the instance's lexical text even when
+			// their inferred answer type is multi-select. Use the canonical
+			// semantic type, not the visible question kind, at the SQL boundary.
+			if (type === "multi_select") {
 				const value = answers?.get(term.uuid);
 				if (typeof value === "string")
 					return eb.cast(
-						eb.val(
-							JSON.stringify(
-								choices === "comparison" ? value : selectAnswerTokens(value),
-							),
-						),
+						eb.val(JSON.stringify(value.split(/\s+/).filter(Boolean))),
 						"jsonb",
 					);
 			}
@@ -1751,28 +1726,13 @@ export function compileSearchIndexTexts(
 	return [physical, compileStoredText(headerTerm, ctx, true)];
 }
 
-/** A Results column can compare each candidate with the case on display.
- * A typed read and a read of the same leaf's original text use the same row. */
-export function propertyRow<T extends TermCompileContext>(
-	term: Extract<Term, { kind: "prop" }>,
-	ctx: T,
-): T {
-	if (!term.listedCase || ctx.listedCaseAlias === undefined) return ctx;
-	return {
-		...ctx,
-		anchorAlias: ctx.listedCaseAlias,
-		currentCaseType: ctx.listedCaseType ?? ctx.currentCaseType,
-	};
-}
-
 export function compileStoredText(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
-	context: TermCompileContext,
+	ctx: TermCompileContext,
 	indexedHeader = false,
 ): AliasableExpression<unknown> {
 	if (term.kind === "case-row-type")
-		return scalarColumnRef(context.anchorAlias, "case_type");
-	const ctx = propertyRow(term, context);
+		return scalarColumnRef(ctx.anchorAlias, "case_type");
 	const { property, via } = term;
 	const read = indexedHeader
 		? "search-nested-header"
@@ -1824,10 +1784,9 @@ export function compileStoredText(
  */
 export function storedTextDataType(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
-	context: TermCompileContext,
+	ctx: TermCompileContext,
 ): CasePropertyDataType | undefined {
 	if (term.kind === "case-row-type") return undefined;
-	const ctx = propertyRow(term, context);
 	const { property, via } = term;
 	if (reservedColumnFor(property, ctx) !== undefined) return undefined;
 	const caseType = term.caseType ?? ctx.currentCaseType;
@@ -2206,7 +2165,13 @@ export function boundComparandValue(
 			return id === undefined ? undefined : { value: id };
 		}
 		case "field":
-			if (!canBindFormFieldPath(term, ctx.bindings)) return undefined;
+			if (
+				term.role !== undefined ||
+				(term.spelling !== undefined &&
+					ctx.bindings.originFormFields === undefined) ||
+				term.filters !== undefined
+			)
+				return undefined;
 			return bound(term.uuid, formAnswersFor(term, ctx.bindings));
 		default:
 			return undefined;

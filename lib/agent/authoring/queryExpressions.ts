@@ -19,10 +19,8 @@ import {
 } from "@/lib/domain/expression/searchSubcaseCount";
 import {
 	expressionRowScope,
-	literalType,
 	scalarDataType,
 	typeOf,
-	typesCompatible,
 } from "@/lib/domain/expression/typeChecker";
 import {
 	type Choice,
@@ -36,7 +34,6 @@ import {
 	isExpression,
 	isRelationPath,
 	type Literal,
-	literalSchema,
 	locationRowFieldSchema,
 	propertyRefSchema,
 	type RelationPath,
@@ -1360,32 +1357,11 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		if (stored !== undefined) return stored;
 		return { kind: "term", term: term(node) };
 	}
-	/** As in the form parser, a property is a bare reference and a question
-	 *  is a field expression. The checker requires a multi-select answer. */
-	function selectionSubject(node: Node): ObjectValue {
-		const subject = term(node);
-		if (subject.kind === "prop") return subject;
-		if (subject.kind === "field") return { kind: "term", term: subject };
-		throw new AuthoringInputError(
-			"Choose a multi-select question or a record property.",
-		);
-	}
-	function selectionValue(node: Node, subject: ObjectValue): ObjectValue {
+	/** A selection value: a literal is one choice as written, anything else a
+	 *  value worked out when the condition runs. */
+	function selectionValue(node: Node): ObjectValue {
 		if (isCall(node, "server-number")) return term(node);
-		if (!isLiteralNode(node)) return value(node);
-		const fixed = literal(node);
-		if (subject.kind === "prop") return fixed;
-		// A choice must not hide an incompatible declared type. A record
-		// Boolean literal reaches selected() as the text "true" or "false".
-		const token = literalSchema.parse(fixed);
-		if (!typesCompatible("multi_select", literalType(token))) return fixed;
-		const named = choiceFor(
-			typeof token.value === "boolean"
-				? { ...token, value: String(token.value) }
-				: token,
-			subject,
-		);
-		return named.kind === "choice" ? named : fixed;
+		return isLiteralNode(node) ? literal(node) : value(node);
 	}
 
 	function property(node: Node): ObjectValue {
@@ -1556,16 +1532,12 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			name === "search-selected-all"
 		) {
 			arity(name, args);
-			const subject =
-				name === "search-selected-all"
-					? property(args[0])
-					: selectionSubject(args[0]);
 			return {
 				kind: "multi-select-contains",
 				quantifier: name === "selected-any" ? "any" : "all",
 				...(name === "search-selected-all" && { searchGrouped: true }),
-				property: subject,
-				values: args.slice(1).map((node) => selectionValue(node, subject)),
+				property: property(args[0]),
+				values: args.slice(1).map(selectionValue),
 			};
 		}
 		if (name === "within-distance") {

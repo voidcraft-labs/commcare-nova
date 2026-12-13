@@ -40,11 +40,7 @@ import {
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import type { RuleSet } from "@/lib/domain/expression/profiles";
 import { isSearchPromptDeviceExpression } from "@/lib/domain/expression/profiles";
-import {
-	coercedEquality,
-	literalShape,
-	literalType,
-} from "@/lib/domain/expression/ruleSets";
+import { literalShape } from "@/lib/domain/expression/ruleSets";
 import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
 import {
 	type ComparisonKind,
@@ -80,12 +76,10 @@ import {
 	literalInstanceId,
 	visitSyntax,
 } from "../../xpath/formSyntax";
-import { formChoice, formUserProperty } from "../../xpath/referenceBindings";
+import { formUserProperty } from "../../xpath/referenceBindings";
 import { mayHoldInstantText } from "../../xpath/wire/instant";
-import { literalArguments } from "../../xpath/wire/serialize";
 import { sameJson } from "../jsonCursor";
 import { nestedIf } from "../syntaxCompare";
-import { literalMode } from "./literalMode";
 
 /** One member per fold of the three tables, in table order. */
 export type FoldId =
@@ -722,7 +716,7 @@ function typedBranchLiterals(
 		if (type === "date" || type === "datetime") typed.add(type);
 	}
 	return branches.map((branch) =>
-		retypedBranch(branch.syntax, branch.bound, typed, api, context),
+		retypedBranch(branch.syntax, branch.bound, typed, api),
 	);
 }
 
@@ -752,7 +746,7 @@ function typedBranchesCompared(
 	}
 	if (type !== "date" && type !== "datetime") return undefined;
 	const bound = api.bind(branchSide, context);
-	const typed = retypedBranch(branchSide, bound, new Set([type]), api, context);
+	const typed = retypedBranch(branchSide, bound, new Set([type]), api);
 	if (typed === bound) return undefined;
 	const kind = COMPARISONS.get(test.op) as ComparisonKind;
 	return api.remember(
@@ -774,7 +768,6 @@ function retypedBranch(
 	bound: Expression,
 	typed: ReadonlySet<string>,
 	api: FoldApi,
-	context: ExpressionContext,
 ): Expression {
 	const shape = branchLiteralShape({ syntax, bound });
 	if (shape !== undefined)
@@ -785,7 +778,7 @@ function retypedBranch(
 				)
 			: bound;
 	const inner = (at: FormSyntax | undefined, value: Expression) =>
-		at === undefined ? value : retypedBranch(at, value, typed, api, context);
+		at === undefined ? value : retypedBranch(at, value, typed, api);
 	if (bound.kind === "if") {
 		const branchIf = call(syntax, "if", 3);
 		if (branchIf === undefined) return bound;
@@ -816,7 +809,7 @@ function retypedBranch(
 			: api.remember({ kind: "coalesce", values: [first, ...rest] }, syntax);
 	}
 	if (bound.kind === "switch") {
-		const chain = switchChain(syntax, context);
+		const chain = switchChain(syntax);
 		if (chain === undefined || chain.tests.length !== bound.cases.length)
 			return bound;
 		const cases = bound.cases.map((entry, index) => {
@@ -878,7 +871,7 @@ function branchLiteralShape(branch: {
 const typedBranchLiteral: Fold = {
 	id: "typed-branch-literal",
 	ruleSets: ["record"],
-	propose(node, context, api, env) {
+	propose(node, context, api) {
 		const branchIf = call(node, "if", 3);
 		const values = call(node, "coalesce");
 		const positions =
@@ -889,11 +882,6 @@ const typedBranchLiteral: Fold = {
 					: undefined;
 		const args = (branchIf ?? values)?.args;
 		if (positions === undefined || args === undefined) return undefined;
-		// A blank gives the other arm of an if no date type. Let blankBranch
-		// bind that arm once, even if it contains date-shaped labels of its own.
-		// A coalesce can have other siblings that do give a date type.
-		if (branchIf && positions.some((index) => stringValue(args[index]) === ""))
-			return undefined;
 		if (!positions.some((index) => givesDateShapedLiteral(args[index])))
 			return undefined;
 		const bound = args.map((arg) => api.bind(arg as FormSyntax, context));
@@ -905,12 +893,8 @@ const typedBranchLiteral: Fold = {
 			context,
 			api,
 		);
-		if (branches.every((branch, at) => branch === bound[positions[at] ?? 0])) {
-			if (branchIf === undefined) return undefined;
-			// This is already the plain if. Declining would bind the nested
-			// results again at every level of a chain that cannot be a switch.
-			env.ownReading();
-		}
+		if (branches.every((branch, at) => branch === bound[positions[at] ?? 0]))
+			return undefined;
 		if (branchIf !== undefined)
 			return api.remember(
 				{
@@ -949,7 +933,7 @@ export function untextualType(type: string | undefined): boolean {
 const blankBranch: Fold = {
 	id: "blank-branch",
 	ruleSets: ["record"],
-	propose(node, context, api, env) {
+	propose(node, context, api) {
 		const branchIf = call(node, "if", 3);
 		const values = call(node, "coalesce");
 		const args = (branchIf ?? values)?.args;
@@ -968,12 +952,9 @@ const blankBranch: Fold = {
 				return false;
 			}
 		});
-		if (!typed) {
-			if (branchIf === undefined) return undefined;
-			env.ownReading();
-		}
+		if (!typed) return undefined;
 		const branches = bound.map((one, at) =>
-			typed && positions.includes(at) && stringValue(args[at]) === ""
+			positions.includes(at) && stringValue(args[at]) === ""
 				? api.term({ kind: "literal", value: null }, args[at] as FormSyntax)
 				: one,
 		);
@@ -2066,17 +2047,17 @@ function instantOperandProposal(
 				api,
 				opposite,
 			);
-		const chain = record ? switchChain(text, context) : undefined;
+		const chain = record ? switchChain(text) : undefined;
 		if (chain !== undefined) {
 			// A record `switch` prints its cases' tests as written and each
 			// result as an operand text, as `if` does. As in switchFold,
-			// bare dates and numeric conversions need their own comparisons.
+			// bare date equalities need their own comparison nodes.
 			const on = api.bind(chain.subject, context);
 			const tests = chain.tests.map((test) => ({
 				when: caseLiteral(test.value, on, context),
 				result: test.then,
 			}));
-			if (!tests.some((test) => needsSeparateTest(on, test.when, context))) {
+			if (!tests.some((test) => holdsBareEquality(on, test.when, context))) {
 				const [head, ...rest] = tests.map(
 					(test): SwitchCase => ({
 						when: test.when,
@@ -2523,43 +2504,25 @@ const whenInputPresent: Fold = {
 	},
 };
 
-/** A literal the source writes as one side of an equality. A printed choice
- * containing both delimiters uses the same constant pieces as protectedLiteral.
- * A calculation with any nonliteral argument stays a calculation. */
+/** A literal the source writes as one side of an equality: a string or a
+ *  number, as the binder binds either. */
 function literalValue(
 	node: FormSyntax | undefined,
-	context: ExpressionContext,
 ): string | number | undefined {
-	const concat = call(node, "concat");
-	if (concat !== undefined && concat.args.length >= 2) {
-		const pieces = concat.args.map(literalPiece);
-		if (pieces.includes(undefined)) return undefined;
-		// Only accept the printer's own split. An authored concat has its
-		// own withdrawal site and must not also claim a switch at each level.
-		const text = pieces.join("");
-		const printed = literalArguments(text, literalMode(context), false);
-		return printed.length === pieces.length &&
-			printed.every((arg, index) => arg.text === pieces[index])
-			? text
-			: undefined;
-	}
 	return stringValue(node) ?? numberValue(node);
 }
 
-/** Bind a quoted choice by identity as the individual comparison would.
- * Keep numeric literals numeric even when a choice uses that spelling. */
+/** A value of an `in` or a case of a `switch`: a string typed by its own
+ *  shape where it stands against a date or a date and time, a number as it
+ *  is. */
 function caseLiteral(
 	value: string | number,
 	on: Expression,
 	context: ExpressionContext,
-): SwitchCase["when"] {
-	if (typeof value === "number") return { kind: "literal", value };
-	const subject = termOf(on);
-	if (subject?.kind === "field" && subject.role === undefined) {
-		const choice = formChoice(value, subject.uuid, context);
-		if (choice !== undefined) return choice;
-	}
-	return shapedLiteral(value, on, context, false);
+): Literal {
+	return typeof value === "string"
+		? shapedLiteral(value, on, context, false)
+		: { kind: "literal", value };
 }
 
 /** A membership or switch has no individual operator on which to keep a
@@ -2572,28 +2535,6 @@ function holdsBareEquality(
 	return readingHoldsCoreComparison(
 		{ kind: "eq", left, right: { kind: "term", term: value } },
 		context,
-	);
-}
-
-/** A record equality can compare a Text answer with a number or a whole
- * number with its canonical text. A switch requires matching types. Keep
- * the original tests so each comparison keeps its own conversion. A
- * membership already checks each of its values as an equality. */
-function needsSeparateTest(
-	on: Expression,
-	when: SwitchCase["when"],
-	context: ExpressionContext,
-): boolean {
-	if (holdsBareEquality(on, when, context)) return true;
-	if (when.kind !== "literal") return false;
-	const type = scalarDataType(typeOf(on, context)?.data);
-	if (type === undefined) return false;
-	const subject = termOf(on);
-	return (
-		coercedEquality(
-			subject?.kind === "literal" ? { type, literal: subject } : { type },
-			{ type: literalType(when), literal: when },
-		) !== undefined
 	);
 }
 
@@ -2635,7 +2576,7 @@ const inFold: Fold = {
 		}
 		const values: (string | number)[] = [];
 		for (const test of tests) {
-			const value = literalValue(test?.right, context);
+			const value = literalValue(test?.right);
 			if (
 				test === undefined ||
 				value === undefined ||
@@ -2959,10 +2900,7 @@ function withinRadius(
 /** A record `switch` as it prints: a chain of at least two `if`s, each
  *  testing one subject's equality with a literal, the last one's else the
  *  fallback. */
-function switchChain(
-	node: FormSyntax,
-	context: ExpressionContext,
-):
+function switchChain(node: FormSyntax):
 	| {
 			readonly subject: FormSyntax;
 			readonly tests: readonly {
@@ -2983,7 +2921,7 @@ function switchChain(
 	for (;;) {
 		const branch = call(at, "if", 3);
 		const test = binary(branch?.args[0], "=");
-		const value = literalValue(test?.right, context);
+		const value = literalValue(test?.right);
 		if (branch === undefined || test === undefined || value === undefined)
 			break;
 		if (subject === undefined) subject = test.left;
@@ -3005,7 +2943,7 @@ const switchFold: Fold = {
 	id: "switch",
 	ruleSets: ["record"],
 	propose(node, context, api) {
-		const chain = switchChain(node, context);
+		const chain = switchChain(node);
 		if (chain === undefined) return undefined;
 		const { subject, tests, fallback: at } = chain;
 		// Over moments each case's test prints lowered to microseconds, which
@@ -3029,18 +2967,6 @@ const switchFold: Fold = {
 			)
 		)
 			return undefined;
-		// Decline before binding the results. The ordinary if binder will
-		// visit each of them, and a result may itself contain another chain.
-		const values = tests.map((test, index) =>
-			lowered?.[index]?.kind === "eq"
-				? (termOf(lowered[index].right) as Literal)
-				: caseLiteral(test.value, on, context),
-		);
-		if (
-			lowered === undefined &&
-			values.some((value) => needsSeparateTest(on, value, context))
-		)
-			return undefined;
 		const results = typedBranchLiterals(
 			[...tests.map((test) => test.then), at].map((syntax) => ({
 				syntax,
@@ -3049,15 +2975,23 @@ const switchFold: Fold = {
 			context,
 			api,
 		);
-		const cases = values.map(
-			(when, index): SwitchCase => ({
-				when,
+		const cases = tests.map(
+			(test, index): SwitchCase => ({
+				when:
+					lowered?.[index]?.kind === "eq"
+						? (termOf(lowered[index].right) as Literal)
+						: caseLiteral(test.value, on, context),
 				// biome-ignore lint/suspicious/noThenProperty: The persisted branch is data, not a callable thenable.
 				then: results[index] as Expression,
 			}),
 		);
 		const [head, ...rest] = cases;
 		if (head === undefined) return undefined;
+		if (
+			lowered === undefined &&
+			cases.some((test) => holdsBareEquality(on, test.when, context))
+		)
+			return undefined;
 		return api.remember(
 			{
 				kind: "switch",

@@ -35,11 +35,8 @@ import {
 	isIn,
 	literal,
 	matchAll,
-	multiSelectAll,
-	multiSelectAny,
 	now,
 	prop,
-	qualifiedLiteral,
 	relationStep,
 	sessionUser,
 	switchCase,
@@ -351,66 +348,6 @@ describe("a value in place of a choice", () => {
 		property: prop("member", "tags"),
 		values: [value],
 		quantifier: "any",
-	});
-	it("keeps quoted choice values on devices and numeric tokens in server Search", () => {
-		const tags = prop("member", "tags");
-		const quoted = multiSelectAll(
-			tags,
-			literal(false),
-			qualifiedLiteral("1", "text"),
-			qualifiedLiteral("2.5", "multi_select"),
-		);
-		const numbers = multiSelectAll(
-			tags,
-			literal(false),
-			qualifiedLiteral(1, "text"),
-			qualifiedLiteral(2.5, "multi_select"),
-		);
-		for (const slot of [DISPLAY, FILTER(chosen.members)]) {
-			expect(findings(slot, quoted)).toEqual([]);
-			expect(findings(slot, numbers)).toMatchObject([
-				{ code: "incompatible-values", path: ["values", 1] },
-				{ code: "incompatible-values", path: ["values", 2] },
-			]);
-		}
-		expect(findings(PREDICATE, numbers)).toEqual([]);
-		const server = multiSelectAny(tags, literal(1), {
-			kind: "literal",
-			value: "2.50",
-			serverNumber: true,
-		});
-		expect(findings(PREDICATE, server)).toEqual([]);
-	});
-	it("checks the selection a call returns and leaves its numeric wait alone", () => {
-		const filter = FILTER(chosen.villages);
-		const selection = (value: string | number): Expression => ({
-			kind: "multi-select-contains",
-			property: {
-				kind: "call",
-				fn: "sleep",
-				args: [term(literal(0)), term(qualifiedLiteral(value, "multi_select"))],
-			},
-			quantifier: "any",
-			values: [literal("1")],
-		});
-		expect(findings(filter, selection("1"))).toEqual([]);
-		expect(findings(filter, selection(1))).toMatchObject([
-			{ code: "incompatible-values", path: ["property", "call", "args", 1] },
-		]);
-	});
-	it("checks the value a choice calculation returns, leaving its numeric test alone", () => {
-		const choice = (fallback: string | number) =>
-			selected(
-				ifExpr(
-					eq(member("age"), term(literal(1))),
-					term(qualifiedLiteral("a", "single_select")),
-					term(qualifiedLiteral(fallback, "single_select")),
-				),
-			);
-		expect(findings(DISPLAY, choice("2"))).toEqual([]);
-		expect(findings(DISPLAY, choice(2))).toMatchObject([
-			{ code: "incompatible-values", path: ["values", 0, "if", "else"] },
-		]);
 	});
 	it("takes text or a choice, and on a device a single choice", () => {
 		expect(codes(PREDICATE, selected(lookup))).toEqual([]);

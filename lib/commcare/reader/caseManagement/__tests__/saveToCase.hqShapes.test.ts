@@ -38,34 +38,14 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
-import { committed } from "@/lib/deployment/hqChanges/__tests__/hqChangeReadings";
-import {
-	acceptanceInput,
-	readingInput,
-} from "@/lib/deployment/reading/__tests__/acceptanceInput";
-import {
-	servedSource,
-	unsummarized,
-} from "@/lib/deployment/reading/__tests__/servedReading";
-import { acceptReading } from "@/lib/deployment/reading/acceptance";
 import { type BlueprintDoc, effectiveCaseTypes, type Uuid } from "@/lib/domain";
-import {
-	arith,
-	formField,
-	ifExpr,
-	literal,
-	qualifiedLiteral,
-	slotContext,
-	term,
-} from "@/lib/domain/expression";
-import { expressionSlotValue } from "@/lib/domain/referenceSlots";
+import { arith, formField, literal, term } from "@/lib/domain/expression";
 import { saveToCaseShapesApp } from "@/proof/targeted/documents/saveToCaseShapes";
 import { serializeXml } from "../../../serializeXml";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { parseXml } from "../../../xmlParse";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
-import { canonicalExpression } from "../../expressions/canonical";
 import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
@@ -169,22 +149,20 @@ function writtenByTheBuilder(
 	};
 }
 
-function blockBind(document: ReturnType<typeof parseXml>, nodeset: string) {
-	const bind = elementsOf(document).find(
-		(one) => one.name === "bind" && one.attribs.nodeset?.endsWith(nodeset),
-	);
-	if (bind === undefined)
-		throw new Error(`The form's source has no bind on ${nodeset}.`);
-	return bind.attribs;
-}
-
 /** The value's bind of the one form of an export. */
 function valueBind(
 	body: Record<string, unknown>,
 	nodeset = UPDATE,
 ): Record<string, string> {
 	const [xml] = Object.values(body._attachments as Record<string, string>);
-	return blockBind(parseXml(xml as string), nodeset);
+	const bind = elementsOf(
+		parseXml(xml as string) as { children?: unknown[] },
+	).find(
+		(one) => one.name === "bind" && one.attribs.nodeset?.endsWith(nodeset),
+	);
+	if (bind === undefined)
+		throw new Error("The export has no bind on the block's value.");
+	return bind.attribs;
 }
 
 async function readBody(doc: BlueprintDoc, body: Record<string, unknown>) {
@@ -246,7 +224,13 @@ it.each([
 		const storedBody = exportedBody(doc, {
 			xml(source) {
 				const xml = parseXml(source);
-				blockBind(xml, NAME).calculate = calculate;
+				const bind = elementsOf(xml as { children?: unknown[] }).find(
+					(node) =>
+						node.name === "bind" && node.attribs.nodeset?.endsWith(NAME),
+				);
+				if (bind === undefined)
+					throw new Error("The form has no case name bind.");
+				bind.attribs.calculate = calculate;
 				return serializeXml(xml);
 			},
 		});
@@ -458,300 +442,6 @@ describe("a Save to Case calculation over form answers", () => {
 		expect(outcome.findings.map((finding) => finding.code)).toContain(
 			"unrecognized",
 		);
-	});
-});
-
-type AnswerKind = "text" | "single_select" | "multi_select" | "int";
-
-/** Start with HQ's calculation on a property row, before Nova has assigned
- *  identities or inferred a type for the saved property. */
-async function calculatedWrite(kind: AnswerKind, calculate: string) {
-	const selection = f({
-		kind,
-		id: "selection",
-		...((kind === "single_select" || kind === "multi_select") && {
-			options: [
-				{ value: "1", label: "One" },
-				{ value: "2", label: "Two" },
-				{ value: "3", label: "Three" },
-			],
-		}),
-	});
-	const name = f({ kind: "text", uuid: id("k"), id: "k", label: "Name" });
-	const doc = buildDoc(
-		{
-			caseTypes: [
-				{
-					name: "clinic",
-					properties: [{ name: "clinic_name", label: "Clinic name" }],
-				},
-			],
-			modules: [
-				{
-					name: "Survey",
-					forms: [
-						{
-							uuid: FORM,
-							name: "Survey",
-							type: "survey",
-							fields: [name, selection],
-						},
-					],
-				},
-			],
-		},
-		(built) => {
-			const form = built.forms[FORM];
-			if (form === undefined) throw new Error("Missing survey.");
-			form.caseOperations = [
-				{
-					uuid: MAKE,
-					id: "make_clinic",
-					action: "create",
-					caseType: "clinic",
-					target: { kind: "new" },
-					name: term(formField(id("k"))),
-					writes: [
-						{ property: "clinic_name", value: term(formField(id("k"))) },
-					],
-				},
-			];
-		},
-	);
-	const source = await servedSource(doc, (xml) => {
-		const document = parseXml(xml);
-		blockBind(document, UPDATE).calculate = calculate;
-		return serializeXml(document);
-	});
-	return readingInput(source, unsummarized(source));
-}
-
-function acceptedDocument(reader: ReturnType<typeof readingInput>) {
-	const first = readHqApp(reader);
-	expect(first.defects).toEqual([]);
-	if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
-
-	// Acceptance rebuilds the document and reads its export back under the
-	// original identities. The wire also has to retain each literal's type.
-	const accepted = acceptReading(acceptanceInput(reader, first));
-	if (!accepted.ok) throw new Error(JSON.stringify(accepted.differences));
-	const doc = accepted.declarations.find((one) => one.preselected)?.doc;
-	if (!doc) throw new Error("No accepted document.");
-	return doc;
-}
-
-async function acceptedWrite(kind: AnswerKind, calculate: string) {
-	const doc = acceptedDocument(await calculatedWrite(kind, calculate));
-	expect(valueBind(exportedBody(doc)).calculate).toBe(calculate);
-	return doc;
-}
-
-describe("a Save to Case calculation that tests one answer repeatedly", () => {
-	const numeric =
-		"if(/data/selection = 1, 'A', if(/data/selection = 2, 'B', 'C'))";
-	const quoted =
-		"if(/data/selection = '1', 'A', if(/data/selection = '2', 'B', 'C'))";
-
-	it.each<[AnswerKind, string, "if" | "switch"]>([
-		["text", numeric, "if"],
-		["single_select", numeric, "if"],
-		["int", quoted, "if"],
-		[
-			"int",
-			"if(/data/selection = '1', 'A', if(/data/selection = '', 'B', if(/data/selection = 2, 'C', 'D')))",
-			"if",
-		],
-		["multi_select", quoted, "switch"],
-		["multi_select", "if(selected(/data/selection, '1'), 'yes', 'no')", "if"],
-		[
-			"multi_select",
-			"if(selected(/data/selection, '1'), 'A', if(selected(/data/selection, '2'), 'B', 'C'))",
-			"if",
-		],
-		[
-			"int",
-			"if(/data/selection = 1, 'A', if(/data/selection = 0, 'B', if(/data/selection = 2, 'C', 'D')))",
-			"switch",
-		],
-		[
-			"text",
-			`if(/data/selection = '01', ${numeric}, if(/data/selection = 2, 'B', 'C'))`,
-			"if",
-		],
-		[
-			"text",
-			"if(/data/selection = '1', 'A', if(/data/selection = 2, 'B', 'C'))",
-			"if",
-		],
-		[
-			"int",
-			"if(/data/selection = '1', 'A', if(/data/selection = 2, 'B', if(/data/selection = 3, 'C', 'D')))",
-			"if",
-		],
-		["text", quoted, "switch"],
-	])(
-		"accepts and preserves a %s answer in %s",
-		async (kind, calculate, expected) => {
-			const doc = await acceptedWrite(kind, calculate);
-			const [form] = Object.values(doc.forms);
-			expect(form?.caseOperations?.[0]?.writes).toMatchObject([
-				{ property: "clinic_name", value: { kind: expected } },
-			]);
-		},
-	);
-
-	it.each<["single_select" | "multi_select", string, string]>([
-		[
-			"single_select",
-			"if(/data/selection = 1, 'A', if(/data/selection = '2', 'B', if(/data/selection = '3', 'C', 'D')))",
-			`if(/data/selection = 1, 'A', if(/data/selection = concat('it', "'", 's"two"'), 'B', if(/data/selection = 'code_3', 'C', 'D')))`,
-		],
-		[
-			"single_select",
-			"if(/data/selection = 1 or /data/selection = '2' or /data/selection = '3', 'A', 'B')",
-			`if(/data/selection = 1 or /data/selection = concat('it', "'", 's"two"') or /data/selection = 'code_3', 'A', 'B')`,
-		],
-		[
-			"multi_select",
-			quoted,
-			`if(/data/selection = 'code_1', 'A', if(/data/selection = concat('it', "'", 's"two"'), 'B', 'C'))`,
-		],
-	])(
-		"follows edits to quoted choices in %s and preserves the comparisons in %s",
-		async (kind, calculate, expected) => {
-			const doc = await acceptedWrite(kind, calculate);
-			const field = Object.values(doc.fields).find(
-				(one) => one.id === "selection",
-			);
-			if (field?.kind !== kind || field.optionsSource?.kind !== "inline")
-				throw new Error("Missing the question's inline choices.");
-			const edited = committed(
-				doc,
-				field.optionsSource.options.map((option) => ({
-					kind: "updateOption" as const,
-					fieldUuid: field.uuid,
-					uuid: option.uuid,
-					option: {
-						...option,
-						value: option.value === "2" ? `it's"two"` : `code_${option.value}`,
-					},
-				})),
-			);
-			const published = exportedBody(edited);
-			expect(valueBind(published).calculate).toBe(expected);
-			const again = await readBody(edited, published);
-			if (again.kind !== "read")
-				throw new Error(JSON.stringify(again.findings));
-			const [form] = Object.values(edited.forms);
-			if (!form) throw new Error("Missing edited survey.");
-			expect(again.draft.doc.forms[form.uuid]?.caseOperations).toEqual(
-				form.caseOperations,
-			);
-		},
-	);
-
-	it("binds Boolean and typed selected-all tokens on readback and keeps unmatched text exact", async () => {
-		const doc = await acceptedWrite(
-			"multi_select",
-			"if(selected(/data/selection, '1'), 'yes', 'no')",
-		);
-		const [form] = Object.values(doc.forms);
-		const operation = form?.caseOperations?.[0];
-		const field = Object.values(doc.fields).find(
-			(one) => one.id === "selection",
-		);
-		if (
-			!form ||
-			!operation ||
-			field?.kind !== "multi_select" ||
-			field.optionsSource?.kind !== "inline"
-		)
-			throw new Error("Missing the calculation or its inline choices.");
-		const [one, two] = field.optionsSource.options;
-		if (!one || !two) throw new Error("Missing the choices to rename.");
-		const rename = (option: typeof one, value: string) => ({
-			kind: "updateOption" as const,
-			fieldUuid: field.uuid,
-			uuid: option.uuid,
-			option: { ...option, value },
-		});
-
-		// Start with stored literals. Parsing authored text here would already
-		// bind the two exact values to choices before the reader saw them.
-		const value = ifExpr(
-			{
-				kind: "multi-select-contains",
-				property: term(formField(field.uuid)),
-				quantifier: "all",
-				values: [
-					literal(true),
-					qualifiedLiteral("1", "text"),
-					qualifiedLiteral("true  1", "multi_select"),
-				],
-			},
-			term(literal("yes")),
-			term(literal("no")),
-		);
-		const authored = committed(doc, [
-			rename(two, "true"),
-			{
-				kind: "updateForm",
-				uuid: form.uuid,
-				patch: {},
-				caseOperationPatch: {
-					operation: "update-write",
-					uuid: operation.uuid,
-					key: { property: "clinic_name" },
-					patch: { value },
-				},
-			},
-		]);
-		const slot = {
-			entity: "form",
-			uuid: form.uuid,
-			slot: "case_operation_write_value",
-			member: { operationUuid: operation.uuid, property: "clinic_name" },
-		} as const;
-		expect(expressionSlotValue(authored, slot)).toEqual(value);
-		const source = await servedSource(authored);
-		const read = acceptedDocument(
-			readingInput(source, unsummarized(source), {
-				held: heldAppOf(authored),
-				resolver: matchingResolver(
-					authored.appId,
-					externalIdentityMap(authored, DERIVED_WIRE_IDENTITY),
-				),
-			}),
-		);
-		const context = slotContext(read, slot, new Map());
-		if (!context) throw new Error("Missing the saved calculation.");
-		expect(expressionSlotValue(read, slot)).toEqual(
-			canonicalExpression(value, context),
-		);
-		const renamed = committed(read, [
-			rename(one, "first"),
-			rename(two, "confirmed"),
-		]);
-		expect(valueBind(exportedBody(renamed)).calculate).toBe(
-			"if(selected(/data/selection, 'confirmed') and selected(/data/selection, 'first') and selected(/data/selection, 'true  1'), 'yes', 'no')",
-		);
-	});
-
-	it("still refuses a Whole Number compared with '01'", async () => {
-		const result = readHqApp(
-			await calculatedWrite(
-				"int",
-				"if(/data/selection = '1', 'A', if(/data/selection = '01', 'B', 'C'))",
-			),
-		);
-		expect(result.defects).toEqual([]);
-		const findings = result.kind === "account" ? result.findings : [];
-		expect(findings).toMatchObject([
-			{
-				code: "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
-				detail: { reason: "incompatible-values" },
-			},
-		]);
 	});
 });
 

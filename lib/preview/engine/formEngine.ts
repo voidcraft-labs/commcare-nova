@@ -4580,7 +4580,10 @@ export class FormEngine {
 						: "string";
 			return {
 				fieldUuid: field.uuid as string,
-				value: field.kind === "multi_select" ? selectAnswerTokens(raw) : raw,
+				value:
+					field.kind === "multi_select"
+						? raw.split(/\s+/).filter(Boolean)
+						: raw,
 				...(participates ? {} : { absent: true as const }),
 				...(field.kind === "hidden" &&
 					field.calculate &&

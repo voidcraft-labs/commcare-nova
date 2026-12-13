@@ -88,10 +88,8 @@ import {
 	type SaveToCaseBlockSegment,
 } from "@/lib/domain/basicCaseSlots";
 import { CASE_SCALAR_BOUNDARY_CODE_UNIT_PATTERN } from "@/lib/domain/caseScalarText";
-import {
-	caseWriteCalendarDayRead,
-	savesFormattedInstant,
-} from "@/lib/domain/caseWriteViews";
+import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
+import { copiesRestoredCalendarDay } from "@/lib/domain/expression/chosenCase";
 import type {
 	Expression,
 	FormExpressionSlotRef,
@@ -1993,12 +1991,12 @@ export function buildCaseOperations(
 							caseTypes,
 							formCaseWriteViews(doc, formUuid).get(sourceField.uuid) ?? [],
 						);
-					const savesInstant = savesFormattedInstant(
-						write,
-						calendarDay,
-						destination?.data_type,
-						sourceType,
-					);
+					const savesInstant =
+						calendarDay === undefined &&
+						!copiesRestoredCalendarDay(write.value) &&
+						!write.untypedAnswer &&
+						(destination?.data_type === "datetime" ||
+							(destination?.data_type === "text" && sourceType === "datetime"));
 					if (savesInstant) notePlace(valueSlot, operationBindings(writePath));
 					value = savesInstant
 						? datetimeCaseValue(
