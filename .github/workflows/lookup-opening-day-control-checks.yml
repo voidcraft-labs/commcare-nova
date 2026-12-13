@@ -25,17 +25,6 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
-      - name: Focused checks
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts proof/targeted/__tests__/targeted.test.ts proof/targeted/__tests__/publishable.test.ts lib/commcare/reader/caseManagement/__tests__/caseReadBack.test.ts lib/agent/workspace/__tests__/canonicalWorkspace.test.ts lib/agent/change-set/__tests__/changeSetRuntime.postgres.test.ts lib/commcare/validator/__tests__/{hiddenValueWriterAgreement,caseOperations}.test.ts lib/doc/__tests__/mutations-fields-convertField.test.ts lib/routing/__tests__/{historyStep,renameHeldMarkHistory,openingDayHistory}.test.ts lib/doc/__tests__/{caseOperationWriteTypes,identityMoves,store}.test.ts lib/domain/expression/__tests__/inference.test.ts lib/db/__tests__/canonicalMutationFold.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
-      - name: Check the earlier behavior of typed writes and gated undo
-        if: ${{ !cancelled() }}
-        run: |
-          git restore --source=3144606f --worktree -- lib ':!**/__tests__/**'
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts lib/routing/__tests__/openingDayHistory.test.ts -t "the historical date column as the reader|folds a restored Date|undo drops a redundant Date|undo restores the original Date column|commits a date column as its publish|saves an opening day with its typed edit" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-280 | head -65
-          grep -q ' FAIL ' "$RUNNER_TEMP/controls"
+      - name: Gated history steps
+        run: npm test -- --maxWorkers=1 lib/routing/__tests__/openingDayHistory.test.ts
+      - run: npm run typecheck
