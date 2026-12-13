@@ -52,6 +52,7 @@ import {
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
+import { caseChoiceValueTokens } from "@/lib/domain/caseScalarText";
 import { reachedPropertyType } from "@/lib/domain/columnRelation";
 import {
 	type RecordQueryContext,
@@ -413,6 +414,21 @@ export function formAnswersFor(field: FormFieldRef, bindings: TermBindings) {
 		: bindings.formFields;
 }
 
+/** A Hidden Value may inherit a choice type from one possible answer but
+ * hold a Boolean or number from the arm that ran. Its submitted spelling
+ * alone cannot distinguish that result from an option with the same code. */
+export function holdsMultipleChoices(
+	field: FormFieldRef,
+	ctx: TermCompileContext,
+) {
+	const held = recordFieldHeld(field, ctx);
+	if (held === "number" || held === "boolean") return false;
+	return (
+		ctx.formFieldTypes?.get(field.uuid) === "multi_select" ||
+		Array.isArray(formAnswersFor(field, ctx.bindings)?.get(field.uuid))
+	);
+}
+
 /** SQL has typed runtime bindings and row schemas, without an authored slot. */
 export function recordQueryContextFor(
 	ctx: TermCompileContext,
@@ -468,6 +484,7 @@ const eb = expressionBuilder<Database, keyof Database>();
 export function compileTerm(
 	term: Term,
 	ctx: TermCompileContext,
+	choices: "array" | "comparison" = "array",
 ): AliasableExpression<unknown> {
 	switch (term.kind) {
 		case "case-type":
@@ -649,14 +666,18 @@ export function compileTerm(
 				if (typeof value === "string" && /^-0+$/.test(value))
 					return eb.val("0");
 			}
-			// Hidden calculations retain the instance's lexical text even when
-			// their inferred answer type is multi-select. Use the canonical
-			// semantic type, not the visible question kind, at the SQL boundary.
-			if (type === "multi_select") {
+			// A Hidden Value can inherit a choice type while the reached
+			// branch holds text. Compare that exact string. Tokenize only
+			// for consumers of the stored choice array.
+			if (holdsMultipleChoices(term, ctx)) {
 				const value = answers?.get(term.uuid);
 				if (typeof value === "string")
 					return eb.cast(
-						eb.val(JSON.stringify(value.split(/\s+/).filter(Boolean))),
+						eb.val(
+							JSON.stringify(
+								choices === "comparison" ? value : caseChoiceValueTokens(value),
+							),
+						),
 						"jsonb",
 					);
 			}

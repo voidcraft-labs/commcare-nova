@@ -94,6 +94,7 @@ import {
 	double,
 	eq,
 	formatDate,
+	formExpressionFacts,
 	formField,
 	gt,
 	ifExpr,
@@ -333,6 +334,7 @@ async function recordWorkerSubmission(args: {
 	readonly caseId: string;
 	readonly entryChoices: EntrySessionInput["entryChoices"];
 	readonly heldEntryValues: EntrySessionInput["heldEntryValues"];
+	readonly answers?: Readonly<Record<string, string>>;
 }) {
 	const record = formEntryRecord(args.doc, args.form);
 	const caseData =
@@ -369,6 +371,8 @@ async function recordWorkerSubmission(args: {
 				},
 			),
 		).toBe(true);
+		for (const [path, value] of Object.entries(args.answers ?? {}))
+			expect(await controller.setValueAtAsync(path, value)).toBe(true);
 		const checked = await controller.validateAllAsync();
 		expect(checked.kind).toBe("valid");
 		const submitted = await controller.computeSubmissionMutationAsync(
@@ -5345,6 +5349,271 @@ describe("engine → builder → executor acceptance", () => {
 				),
 			).toMatchObject(expected);
 			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
+		},
+	);
+	it.each(["if", "switch", "date"])(
+		"saves a signed Hidden Value as one choice in a multi-select property (%s)",
+		async (branch) => {
+			const form = testUuid("calculated-choice");
+			const useFallback = eq(formField(U("note")), literal("y"));
+			const day = "2026-06-15";
+			const expected = branch === "date" ? day : "1";
+			const options = [
+				{ value: day, label: "Visit day" },
+				{ value: "1", label: "One" },
+				{ value: "other", label: "Other" },
+			];
+			// The fallback has no single type. The next calculation takes its
+			// type from codes but can hold a number or date at submission.
+			const doc = buildDoc(
+				{
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [
+								{
+									name: "codes",
+									label: "Codes",
+									data_type: "multi_select",
+									options,
+								},
+								{ name: "compared", label: "Comparison", data_type: "text" },
+								{
+									name: "padded",
+									label: "Padded code",
+									data_type: "multi_select",
+									options,
+								},
+							],
+						},
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [
+								{
+									uuid: form,
+									name: "Visit",
+									type: "followup",
+									fields: [
+										{ uuid: U("note"), id: "note", kind: "text" },
+										{ uuid: U("visit_day"), id: "visit_day", kind: "date" },
+										{
+											uuid: U("codes"),
+											id: "codes",
+											kind: "multi_select",
+											options,
+										},
+										{
+											uuid: U("padded"),
+											id: "padded",
+											kind: "hidden",
+											calculate: ifExpr(
+												useFallback,
+												term(literal(" 1 ")),
+												read("codes"),
+											),
+										},
+										{
+											uuid: U("padded_mixed"),
+											id: "padded_mixed",
+											kind: "hidden",
+											calculate: ifExpr(
+												eq(formField(U("note")), literal("x")),
+												read("codes"),
+												read("padded"),
+											),
+										},
+										{
+											uuid: U("fallback"),
+											id: "fallback",
+											kind: "hidden",
+											calculate: ifExpr(
+												useFallback,
+												branch === "date"
+													? read("visit_day")
+													: term(literal(1)),
+												branch === "date"
+													? term(literal(1))
+													: term(literal("other")),
+											),
+										},
+										{
+											uuid: U("mixed"),
+											id: "mixed",
+											kind: "hidden",
+											calculate: ifExpr(
+												eq(formField(U("note")), literal("x")),
+												read("codes"),
+												read("fallback"),
+											),
+										},
+									],
+								},
+							],
+						},
+					],
+				},
+				(draft) => {
+					draft.forms[form].caseOperations = [
+						{
+							uuid: OP_ROOT,
+							id: "save_codes",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "save_codes"],
+							},
+							writes: [
+								{
+									property: "codes",
+									value:
+										branch !== "switch"
+											? ifExpr(useFallback, read("mixed"), read("codes"))
+											: switchExpr(
+													read("mixed"),
+													[switchCase(literal("other"), read("codes"))],
+													read("mixed"),
+												),
+								},
+								{
+									property: "padded",
+									value: ifExpr(
+										useFallback,
+										read("padded_mixed"),
+										read("codes"),
+									),
+								},
+								{
+									property: "compared",
+									value: ifExpr(
+										eq(formField(U("mixed")), formField(U("codes"))),
+										term(literal("same")),
+										term(literal("different")),
+									),
+								},
+							],
+						},
+					];
+				},
+			);
+			assertAdmittedPreviewDoc(doc);
+			const fields = formExpressionFacts(doc, form)?.fields;
+			expect(fields?.get(U("mixed"))?.type).toBe("multi_select");
+			expect(fields?.get(U("padded_mixed"))?.type).toBe("multi_select");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const device = webAppsDevice();
+			const entryChoices = formCaseSelections(doc, form).map(({ uuid }) => ({
+				selectionUuid: uuid,
+				caseId: SESSION_CASE,
+				caseName: "Ada",
+			}));
+			const entry = entrySessionData(doc, form, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [],
+				menuSelections: {},
+				entryChoices,
+			});
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic calculated choice";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: entryChoices.map(({ selectionUuid, caseId }) => ({
+					selection: selectionUuid,
+					caseId,
+				})),
+				primaryCaseIds: [SESSION_CASE],
+				datums: { ...entry.datumsByRef },
+				resolvedEntries: { ...entry.resolvedEntryValues },
+				sessionData: entry.data,
+				complete: true,
+			});
+			const mutation = await recordWorkerSubmission({
+				doc,
+				form,
+				entry: ENTRY_KEY,
+				device,
+				caseDatabase: snapshot,
+				caseId: SESSION_CASE,
+				entryChoices,
+				heldEntryValues: entry.resolvedEntryValues,
+				answers: {
+					"/data/codes": branch === "switch" ? "1" : "other",
+					"/data/visit_day": day,
+					"/data/note": "y",
+				},
+			});
+			expect(
+				mutation.operationAnswers?.root.find(
+					({ fieldUuid }) => fieldUuid === U("mixed"),
+				),
+			).toMatchObject({
+				value: expected,
+				calculatedClass: branch === "date" ? "date" : "number",
+			});
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = await buildCaseOperationProgramWithRuntime({
+				device,
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening: await verifyFormOpening(secret, audience, signed),
+			});
+			const result = await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: audience.revision,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				)?.properties.codes,
+			).toEqual([expected]);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
+				codes: [expected],
+				padded: ["1"],
+				compared: branch === "switch" ? "same" : "different",
+			});
 		},
 	);
 	it.each([

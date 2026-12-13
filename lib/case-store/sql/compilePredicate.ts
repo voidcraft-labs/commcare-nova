@@ -818,7 +818,8 @@ function compileEquality(
 				type === "decimal" ||
 				type === "boolean" ||
 				type === "text" ||
-				type === "single_select";
+				type === "single_select" ||
+				type === "multi_select";
 			if (supported(operand(left)) && supported(operand(right))) {
 				return caseScalarEquality(
 					compileCaseScalar(left, context),

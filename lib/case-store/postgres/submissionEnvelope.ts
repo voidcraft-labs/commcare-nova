@@ -1724,6 +1724,12 @@ export function storageValueFromEvaluation(
 	switch (dataType) {
 		case "multi_select": {
 			if (Array.isArray(value)) return value.map((entry) => String(entry));
+			// A calculated answer can take its type from a list of choices
+			// but return a number. Store the code the device submitted.
+			if (typeof value === "number") {
+				const code = submittedNumberText(value);
+				return code === undefined ? undefined : [code];
+			}
 			// One choice saved to a list of choices (`ruleSets.ts::
 			// isValueStorageAssignable`): the list a device reads from the
 			// text it stores, its values split on spaces.
@@ -1736,7 +1742,7 @@ export function storageValueFromEvaluation(
 					where: "case-store.submissionEnvelope.storageValueFromEvaluation",
 					invariant: `a multi-select write evaluated to a non-array ${typeof value}`,
 					detail:
-						"Directional storage assignment admits a semantically multi-select value, including a calculated answer, for a multi-select property. The term compiler serializes that binding as a JSONB array. A scalar arriving here means its declared type or runtime representation was lost upstream.",
+						"A list of choices expects a token array, submitted text or a calculated number. Another shape means its runtime representation was lost upstream.",
 				}),
 			);
 		}
