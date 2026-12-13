@@ -27,6 +27,7 @@ import {
 	moduleOwnFormsReadSearch,
 	standaloneSearchResultTypeScope,
 } from "@/lib/domain/modules";
+import type { Platform } from "@/lib/domain/platforms";
 import { effectivePostSubmit } from "@/lib/domain/postSubmit";
 import type {
 	PreviewEntryChoice,
@@ -482,7 +483,7 @@ export function resolvePreviousTask(args: {
 	readonly doc: BlueprintDoc;
 	readonly formUuid: Uuid;
 	readonly submittedCaseIds: readonly string[];
-	readonly platform: "android" | "web-apps";
+	readonly platform: Platform;
 	readonly selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
 	/** The choices the submitting entry walked, when it walked its own. */
 	readonly entryChoices?: readonly PreviewEntryChoice[];
@@ -597,7 +598,7 @@ export function resolvePreviousTask(args: {
 			if (common)
 				selections[retained.moduleUuid] = {
 					caseType: retained.caseType,
-					...(args.platform === "web-apps" && {
+					...(!keepsSession && {
 						sharedChoice: {
 							formUuid: args.formUuid,
 							selectionUuid: walked.selectionUuid,

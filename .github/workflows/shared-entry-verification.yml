@@ -26,17 +26,20 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check signed receipt and menu mapping
-        run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/previousTask.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts
+      - name: Restore browser cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+      - name: Verify recovery and policy checks
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{searchResultReceipt,automaticCaseCarry}.postgres.test.ts lib/db/__tests__/persistedJson.test.ts lib/preview/__tests__/platformRuleReaders.test.ts
+      - name: Test browser bundles
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: browser
+          SMOKE_WORKERS: 2
+        run: npm run test:smoke -- --project=browser --fail-on-flaky-tests --retries=0 e2e/tests/browser/preview-{identity-pending,refusal-backstop,section-paging-lifecycle,platforms}.spec.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Verify previous behavior on an Android fallback
-        if: ${{ !cancelled() }}
-        run: |
-          export NO_COLOR=1
-          unset FORCE_COLOR
-          git restore --source=HEAD~ --worktree -- lib/preview/engine/automaticCaseCarry.ts
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'dependent member choice.*otherwise|without a submitted primary case .*true' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          tail -103 "$RUNNER_TEMP/old"
-          grep -q ' FAIL ' "$RUNNER_TEMP/old"

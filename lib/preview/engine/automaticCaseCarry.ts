@@ -27,6 +27,7 @@ import {
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { formRouteUuids } from "@/lib/domain/listedForms";
 import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
+import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import { previewPlatformRules } from "../platform";
 import type { DeviceReceiptRange } from "./deviceJournal";
 import { evaluateAfterSubmit, frameChoiceEntry } from "./formLinkEvaluation";
@@ -165,7 +166,8 @@ export async function verifiedAutomaticCaseCarry(
 		!receipt?.scalar ||
 		receipt.blueprintDigest !== audience.blueprintDigest ||
 		receipt.entry_key !== range.last ||
-		Number(receipt.app_mutation_seq) !== audience.revision
+		safePersistedSequence(receipt.app_mutation_seq, "app mutation sequence") !==
+			audience.revision
 	)
 		return;
 
