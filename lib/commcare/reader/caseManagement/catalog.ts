@@ -95,7 +95,6 @@ import {
 	type ComparedType,
 	comparedTypes,
 } from "../expressions/comparedTypes";
-import { lookupTypes } from "../expressions/readExpression";
 import { appPlace } from "../place";
 import type { ReaderKnownCaseTypes } from "../types";
 import type { DraftField } from "../xform";
@@ -642,8 +641,7 @@ export function reconcileKnownWriterTypes(
 			)
 				note(caseType, property);
 		}
-	const tables = lookupTypes({ lookup: ctx.input.lookup.definitions });
-	for (const { writer, findings } of hiddenWriterVerdicts(doc, tables))
+	for (const { writer, findings } of hiddenWriterVerdicts(doc))
 		if (
 			findings.some(
 				({ reason }) => reason === "type" || reason === "clock-lost",
@@ -1424,10 +1422,7 @@ export function settleWriterTypes(
 	let verdicts: ReturnType<typeof hiddenWriterVerdicts>;
 	try {
 		inference = inferExpressionTypes(doc);
-		verdicts = hiddenWriterVerdicts(
-			doc,
-			lookupTypes({ lookup: ctx.input.lookup.definitions }),
-		);
+		verdicts = hiddenWriterVerdicts(doc);
 	} catch (error) {
 		rethrowWorkStop(error);
 		return;

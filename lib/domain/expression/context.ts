@@ -94,11 +94,7 @@ import {
 	type FormStructureField,
 	formStructure,
 } from "./formStructure";
-import {
-	type ExpressionInference,
-	inferExpressionTypes,
-	inferWriterAnswers,
-} from "./inference";
+import { inferExpressionTypes } from "./inference";
 import { type RuleSet, type SlotProfile, slotProfile } from "./profiles";
 import { resolveRelationDestination } from "./relationDestination";
 import { simplifyForEmission } from "./simplify";
@@ -663,30 +659,6 @@ export function expressionFacts(doc: BlueprintDoc): ExpressionFacts {
 	return result;
 }
 
-const writerFacts = new WeakMap<ExpressionInference, ExpressionFacts>();
-
-/** The values available for case assignments with this Project's types.
- * Reuse the document facts unless an answer actually reads a table. */
-export function writerExpressionFacts(
-	doc: BlueprintDoc,
-	lookupTables?: LookupTypeIndex,
-): ExpressionFacts {
-	const base = expressionFacts(doc);
-	if (!lookupTables?.size) return base;
-	const inferred = inferWriterAnswers(doc, lookupTables);
-	if (inferred.hiddenTypes === base.hiddenTypes) return base;
-	const cached = writerFacts.get(inferred);
-	if (cached) return cached;
-	const result = {
-		...base,
-		hiddenTypes: inferred.hiddenTypes,
-		hiddenHeld: inferred.hiddenHeld,
-		clockLost: inferred.clockLost,
-	};
-	writerFacts.set(inferred, result);
-	return result;
-}
-
 /** Standard properties are the same typed catalog facts for authored slots and SQL. */
 export function withStandardCaseProperties(
 	caseTypes: readonly CaseType[],
@@ -1027,19 +999,15 @@ export function slotContext(
 		readonly facts?: ExpressionFacts;
 	} = {},
 ): ExpressionContext | undefined {
-	const facts =
-		options.facts ??
-		(slot.slot === "case_operation_write_value"
-			? writerExpressionFacts(doc, lookupTables)
-			: expressionFacts(doc));
+	const facts = options.facts ?? expressionFacts(doc);
 	const formUuid = options.form?.formUuid ?? ownerForm(doc, slot);
 	let form =
 		options.form === undefined
 			? formUuid === undefined
 				? undefined
-				: options.facts === undefined && facts === documentFacts.get(doc)
+				: options.facts === undefined
 					? formExpressionFacts(doc, formUuid)
-					: provisionalFormExpressionFacts(doc, formUuid, facts)
+					: provisionalFormExpressionFacts(doc, formUuid, options.facts)
 			: buildFormFacts(doc, options.form, facts);
 	const moduleUuid = slot.entity === "module" ? slot.uuid : form?.moduleUuid;
 	const module =

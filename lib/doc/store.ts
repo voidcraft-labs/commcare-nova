@@ -91,11 +91,7 @@ import type {
 	MutationResult,
 	PlacementHoldEntry,
 } from "@/lib/doc/types";
-import {
-	FIELD_PROSE_SLOTS,
-	formOfField,
-	recordFromEntries,
-} from "@/lib/domain";
+import { FIELD_PROSE_SLOTS, recordFromEntries } from "@/lib/domain";
 import {
 	APP_GENESIS_FALLBACK_NAME,
 	NEW_APP_SETTINGS,
@@ -762,22 +758,14 @@ export function createBlueprintDocStore() {
 				Object.hasOwn(previous, key) ? previous[key] : null,
 			]),
 		);
-		const inverse: Mutation[] = [
+		return admitMutationBatch([
 			{
 				kind: "updateField",
 				uuid: mutation.uuid,
 				targetKind: mutation.targetKind,
 				patch: inversePatch,
 			} as Mutation,
-		];
-		// A Hidden Value edit can change a table source without changing
-		// the mark or the write that reads it.
-		if (affectsCaseWriteProjection(before, mutation)) {
-			const form = formOfField(before, mutation.uuid);
-			if (form)
-				restoreOpeningDays(after, before, inverse, [before.forms[form]]);
-		}
-		return admitMutationBatch(inverse);
+		]);
 	}
 
 	/**

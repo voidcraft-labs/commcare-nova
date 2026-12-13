@@ -69,10 +69,8 @@ records the original value and mark on the keyed `update-write` and the
 value and mark left by the edit in `restoreOpeningDayAgainst` (null after
 removal). The gate checks both ends before it preserves this one historical
 mark. An ordinary edit, even one carrying `reservedName: true`, still drops
-an unnecessary mark. For a write that saves a Hidden Value the gate and the
-inverse also compare its calculation or starting value, including copies
-through other Hidden Values. The inverse stays one command batch through
-autosave, replay and redo.
+an unnecessary mark. This check covers a table read in the write's own value.
+The inverse stays one command batch through autosave, replay and redo.
 
 The public `Mutation` union has one strict `mutationSchema`, used identically by builder, SA/MCP, commit, accepted rows, events, streams, diffs, undo, and replay from the canonical baseline. Mutation rows before that baseline are archived audit data and never parse through the current schema. There is no `replaceForm`: a whole-form result decomposes into `updateForm` plus granular field changes. There are no `notify*` mutations or reducer metadata channels.
 

@@ -441,10 +441,6 @@ commit gate finishes the judgment against the Project's definitions
 text column to a date column removes the mark in that edit. A text column
 still needs the mark even when every row happens to spell a date. The
 reader uses the same rule with the table definitions of the reading.
-This includes a Hidden Value that reads the column or copies another
-calculation. A marked opening day accepts the submitted answer and leaves
-the first typed destination available for another property. The unmarked
-write takes a date even though the catalog exposes the stored timestamp.
 
 `date_opened` and `last_modified` retain datetime storage and server-search
 semantics. Native casedb exposes them as calendar-only DateData, so form and
