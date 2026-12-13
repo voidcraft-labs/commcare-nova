@@ -20,6 +20,7 @@ export const SMOKE_PROFILES = [
 	"form-links",
 	"job-note-link",
 	"job-filtered-link",
+	"job-form-only-link",
 	"job-self-link",
 	"previous-task",
 	"previous-shared-case",

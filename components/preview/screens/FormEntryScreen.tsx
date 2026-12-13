@@ -151,9 +151,10 @@ export function FormEntryScreen({
 	const hasLocalCases = usePreviewHasLocalCases();
 	const walks =
 		target?.formUuid === screen.formUuid &&
-		// Back restores the signed choices, including a pending picker.
-		// The original form link only launches the first arrival.
-		((target.opening?.binding.run === run &&
+		// Restore the picker while a choice is pending. A completed
+		// selection alone must not reuse an earlier submission's entry.
+		((target.opening?.next !== undefined &&
+			target.opening.binding.run === run &&
 			target.opening.binding.module === screen.moduleUuid) ||
 			target.menuChoiceOnRewind !== undefined ||
 			(target.entryChoices !== undefined &&

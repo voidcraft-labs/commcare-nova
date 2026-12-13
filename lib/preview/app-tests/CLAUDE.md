@@ -206,7 +206,8 @@ Preview's claims.
 When Previous returns to a case list, a Search claim there also adds the
 newly restored records to the list's retained task. A form the worker
 chooses next sees the claimed record and the earlier choices keep the
-values they had on submission.
+values they had on submission. Selecting a case that the task already
+holds without a new claim or restore leaves its snapshot unchanged.
 
 Claims keep the Search that offered each record, including every parent
 selection on the way to a form. A menu that opens directly on Results

@@ -138,10 +138,7 @@ test("Web Apps offers Add note after replacing a closed job on a Basic list", {
 	).toHaveText("Pipe");
 });
 
-test("Web Apps goes Back to a linked picker and saves the second choice", {
-	tag: "@seed:job-filtered-link",
-}, async ({ scenario, page }) => {
-	const { appId } = seedFor(scenario, "job-filtered-link");
+async function openLinkedPipeNote(page: Page, appId: string) {
 	const trail = page.getByRole("navigation", { name: "Page navigation" });
 	const main = page.locator("main");
 	const submit = main.getByRole("button", { name: "Submit", exact: true });
@@ -165,18 +162,38 @@ test("Web Apps goes Back to a linked picker and saves the second choice", {
 		picker.getByRole("button", { name: /^Continue with Valve\b/ }),
 	).toHaveCount(0);
 	await pipe.click();
-	await expect(note).toHaveValue("New note");
-	await expect(trail).toContainText("Pipe");
 
-	await page.goBack();
-	await expect(pipe).toBeVisible();
-	await expect(note).toHaveCount(0);
-	await pump.click();
-	await expect(note).toHaveValue("New note");
-	await expect(trail).toContainText("Pump");
-	await note.fill("Pump checked");
-	await submit.click();
-	await expect(main.getByRole("button", { name: /^Jobs\b/ })).toBeVisible();
+	const expectPipe = async () => {
+		await expect(note).toHaveValue("New note");
+		await expect(trail).toContainText("Pipe");
+	};
+	await expectPipe();
+	return {
+		expectPipe,
+		async goBackAndChoosePump() {
+			await page.goBack();
+			await expect(pipe).toBeVisible();
+			await expect(note).toHaveCount(0);
+			await expect(trail).not.toContainText("Pipe");
+			await pump.click();
+			await expect(note).toHaveValue("New note");
+			await expect(trail).toContainText("Pump");
+		},
+		async save(value: string) {
+			await note.fill(value);
+			await submit.click();
+			await expect(main.getByRole("button", { name: /^Jobs\b/ })).toBeVisible();
+		},
+	};
+}
+
+test("Web Apps goes Back to a linked picker and saves the second choice", {
+	tag: "@seed:job-filtered-link",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "job-filtered-link");
+	const form = await openLinkedPipeNote(page, appId);
+	await form.goBackAndChoosePump();
+	await form.save("Pump checked");
 
 	const pool = smokeDatabase();
 	try {
@@ -189,6 +206,41 @@ test("Web Apps goes Back to a linked picker and saves the second choice", {
 			{ case_name: "Pipe", status: "open", note: "Pipe inspection" },
 			{ case_name: "Pump", status: "open", note: "Pump checked" },
 			{ case_name: "Valve", status: "open", note: "Valve inspection" },
+		]);
+	} finally {
+		await pool.end();
+	}
+});
+
+test("Web Apps lets a worker change jobs on Back after a linked submission", {
+	tag: "@seed:job-form-only-link",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "job-form-only-link");
+	const form = await openLinkedPipeNote(page, appId);
+	await form.save("Pipe checked");
+
+	// Home ended the task. Back reopens Pipe with fresh answers, then
+	// the picker. Neither step can reuse the submission already spent on Pipe.
+	await page.goBack();
+	await form.expectPipe();
+	await form.goBackAndChoosePump();
+	await form.save("Pump checked");
+
+	const pool = smokeDatabase();
+	try {
+		// These answers stay on the forms. Each job needs its own receipt.
+		const saved = await pool.query(
+			`SELECT c.case_name, c.properties->>'note' AS note
+			 FROM form_submission_intents i JOIN cases c
+			   ON c.app_id = i.app_id AND c.project_id = i.project_id
+			   AND c.case_id = i.result->'primaryCaseIds'->>0
+			 WHERE i.app_id = $1 ORDER BY i.device_journal_order`,
+			[appId],
+		);
+		expect(saved.rows).toEqual([
+			{ case_name: "Valve", note: "Valve inspection" },
+			{ case_name: "Pipe", note: "Pipe inspection" },
+			{ case_name: "Pump", note: "Pump inspection" },
 		]);
 	} finally {
 		await pool.end();

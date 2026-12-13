@@ -191,10 +191,15 @@ export function previousTaskRoutes(appId: string) {
  * Inspect can save a local change before the worker starts the self-link. */
 export function buildJobNoteBlueprint(
 	appId: string,
-	link: "implicit" | "explicit" | "this-form" | "filtered" = "implicit",
+	link:
+		| "implicit"
+		| "explicit"
+		| "this-form"
+		| "filtered"
+		| "filtered-form-only" = "implicit",
 ): BlueprintDoc {
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
-	const filtered = link === "filtered";
+	const filtered = link === "filtered" || link === "filtered-form-only";
 	const jobsList = list();
 	const noteList = list();
 	if (filtered) {
@@ -263,7 +268,9 @@ export function buildJobNoteBlueprint(
 									label: "Note",
 									// A case preload would sign this form even without its link.
 									...(filtered && { default_value: "'New note'" }),
-									caseWrite: { caseType: "job", property: "note" },
+									...(link !== "filtered-form-only" && {
+										caseWrite: { caseType: "job", property: "note" },
+									}),
 								}),
 							],
 						},
