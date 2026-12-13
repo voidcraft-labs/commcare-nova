@@ -1256,6 +1256,7 @@ export function searchResultsXPathInstance(
 export interface CompletedFormSearch {
 	readonly menu: Uuid;
 	readonly submission: string;
+	/** One entry per retained answer, including an explicitly blank field. */
 	readonly answers: readonly [string, string][];
 	/** The response is a rerun from the Search's starting values
 	 * (`SearchResultsSnapshot.fromStart`). */

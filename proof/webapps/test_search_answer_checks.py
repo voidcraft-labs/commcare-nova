@@ -79,19 +79,25 @@ def test_saved_search_checks_distinguish_an_omitted_code_from_an_explicit_blank(
 
 def _visits_read_the_code(author, app_id):
     from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from proof.hq import operations
     from proof.matrix import ops
     from proof.matrix.bases.search import field, save_search
     from proof.matrix.variants.expressions_and_data import SEARCH_VISIT_SUMMARY_BIND, _shown_when
+
+    # Edit the existing follow-up. Its namespace is the key used by the
+    # adopted app's identity rows when the published form comes back.
+    namespace = operations.held_app(author.state, app_id).get_module(2).get_form(0).xmlns
 
     def visit(name):
         form = XFormBuilder(name)
         form.new_question("note", "Visit note")
         form.new_question("visit_summary", "Code included")
-        return form.tostring(xml_declaration=True).decode("utf-8")
+        return form.tostring(xml_declaration=True).decode("utf-8").replace(form.xmlns, namespace)
 
     save_search(author, app_id, 2, auto_launch=True, inline_search=True, step="search:completed-code",
                 fields=[field("village", "Village"), field("client_code", "Client code", allow_blank_value=True)])
     ops.upload_form_source(author, app_id, 2, 0, visit, "inline-answer-form")
+    assert operations.held_app(author.state, app_id).get_module(2).get_form(0).xmlns == namespace
     _shown_when(
         author, app_id, 2, 0, SEARCH_VISIT_SUMMARY_BIND,
         "count(instance('search-input:results:inline')/input/field[@name = 'client_code']) = 1",

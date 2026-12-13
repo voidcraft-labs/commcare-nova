@@ -46,6 +46,7 @@ export function submittedSearchResultDetailAnswers(
 	encoding?: "tool",
 ): ReadonlyMap<Uuid, string | null> {
 	const referencedInputs = new Set(columns.flatMap(columnInputs));
+	if (!referencedInputs.size) return new Map();
 	const referencedPrompts = searchInputs.filter((input) =>
 		referencedInputs.has(input.uuid),
 	);

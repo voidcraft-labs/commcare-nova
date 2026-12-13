@@ -3120,15 +3120,10 @@ function compileSelfViaQuantifier(
  * bindings resolve before compilation, so input-bound → compile
  * `clause`; input-absent → `lit(true)` (the AND-chain identity).
  *
- * "Bound" means `searchInputs.has(searchInputUuid)` regardless of value — an
- * empty-string binding is still bound and the wrapped clause runs.
- * This diverges from CCHQ's wire `count(input)` semantic (which
- * returns 0 for empty strings and skips the clause). Deliberate:
- * Postgres keeps the boundary at "did the request include a value
- * for this input"; "is the value semantically empty" is a clause-
- * specific concern (`is-blank` handles it when authors want).
- * Callers wanting CCHQ-aligned semantics strip blanks before
- * passing bindings.
+ * The wire counts field nodes. The caller omits an unanswered field
+ * and can supply an empty string for Search for blank. That field
+ * still counts as one and the wrapped clause runs. `is-blank` checks
+ * the value separately.
  */
 function compileWhenInputPresent(
 	pred: Extract<DomainExpression, { kind: "when-input-present" }>,

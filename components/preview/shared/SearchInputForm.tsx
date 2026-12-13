@@ -430,6 +430,14 @@ export function SearchInputForm({
 	// handlers update it synchronously so the rendered inputs stay
 	// responsive; one debounced effect emits upward.
 	const [sourceDraft, setDraft] = useState<SearchInputValues>(value);
+	// A local edit replaces the opening response before the debounce fires.
+	// When the parent acknowledges it, the run retires openingAnswers even
+	// if the worker has already returned every widget to its initial value.
+	const opening =
+		sourceDraft === value &&
+		(!validationAttempted || validationState.openingBlocked)
+			? openingAnswers
+			: undefined;
 	const choicesRead = useMemo(
 		() =>
 			readPreviewScreen(() =>
@@ -440,9 +448,9 @@ export function SearchInputForm({
 						}
 					: refreshSearchChoices(
 							searchInputs,
-							sourceDraft,
+							opening ?? sourceDraft,
 							readSession,
-							environment,
+							opening ? { ...environment, openingSearch: true } : environment,
 							platformRules.searchChoiceOrder,
 						),
 			),
@@ -451,10 +459,18 @@ export function SearchInputForm({
 			sourceDraft,
 			readSession,
 			environment,
+			opening,
 			platformRules.searchChoiceOrder,
 		],
 	);
-	if (choicesRead.kind === "read" && choicesRead.value.answers !== sourceDraft)
+	// The manager already checked the starting selection when it opened.
+	// Copying its answers into the widgets would restore saved addresses
+	// that Web Apps leaves out of a manual submission.
+	if (
+		!opening &&
+		choicesRead.kind === "read" &&
+		choicesRead.value.answers !== sourceDraft
+	)
 		setDraft(choicesRead.value.answers);
 	const [addressScope, setAddressScope] = useState<{
 		readonly key: string;
@@ -549,14 +565,6 @@ export function SearchInputForm({
 		[platformRules.searchRangeStartingValue, searchInputs, sourceDraft],
 	);
 	const draft = displayed.draft;
-	// A local edit replaces the opening response before the debounce fires.
-	// When the parent acknowledges it, the run retires openingAnswers even
-	// if the worker has already returned every widget to its initial value.
-	const opening =
-		sourceDraft === value &&
-		(!validationAttempted || validationState.openingBlocked)
-			? openingAnswers
-			: undefined;
 	const judgeSubmission = useCallback(
 		async (candidate: SearchInputValues, quiet = false) => {
 			const request = ++validationRequestRef.current;

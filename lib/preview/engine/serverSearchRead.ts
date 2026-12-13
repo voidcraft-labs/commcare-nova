@@ -82,6 +82,8 @@ export interface ServerSearchWorld {
 /** What the worker did on the records screen. */
 export interface ServerSearchRequest {
 	readonly completeForForm?: boolean;
+	/** The registered case opened a Visit through the menu's original query. */
+	readonly registrationReturn?: true;
 	readonly selectingForModuleUuid?: Uuid;
 	readonly advancedListItem?: boolean;
 	readonly formEntry?: {
@@ -182,6 +184,7 @@ export async function serverRecordsRead(
 			entry: request.entry,
 			answers: request.answers,
 			completeForForm: request.completeForForm,
+			registrationReturn: request.registrationReturn,
 		},
 		{
 			identity: world.identity,
@@ -252,7 +255,7 @@ export async function serverRecordsRead(
 					moduleUuid: request.moduleUuid,
 					caseListConfig: searchConfig,
 					answers: search.inputValues,
-					openingSearch: search.defaultSearch,
+					openingSearch: search.openingSearch,
 					session,
 					sessionData: request.formEntry?.sessionData ?? step.data,
 					caseDatabase: world.deviceCases,

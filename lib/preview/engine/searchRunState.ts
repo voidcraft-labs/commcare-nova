@@ -128,14 +128,14 @@ export function webSearchOpeningState(
 	const hiddenWidgetKeys = new Set(hiddenWidgets.map((input) => input.name));
 	const keyShapes = new Map(opened.keyShapes);
 	for (const input of hiddenWidgets)
-		keyShapes.set(input.name, input.uuid + ":hidden");
+		keyShapes.set(input.name, `${input.uuid}:hidden`);
 	const widgetAnswers = (draft: SearchInputValues, cleared = false) => {
 		if (hiddenWidgets.every((input) => draft.has(input.name))) return draft;
 		const seeded = cleared
 			? new Map<string, string>()
 			: webSearchOpeningValues(hiddenWidgets, opened.resolveHidden());
 		const answers = new Map(draft);
-		// An explicit blank prevents a later query refresh from reseeding the
+		// A cleared widget prevents a later query refresh from reseeding the
 		// manager's raw default. The input instance omits unanswered fields.
 		for (const input of hiddenWidgets)
 			if (!answers.has(input.name))
@@ -150,15 +150,7 @@ export function webSearchOpeningState(
 		widgetAnswers,
 		draft: webSearchOpeningValues(inputs, opened.draft),
 		resolveHidden: (automatic, draft = new Map()) => {
-			if (automatic) {
-				const manager = new Map(opened.resolveHidden());
-				for (const input of inputs) {
-					if (input.kind !== "address") continue;
-					const start = opened.defaults.get(input.name);
-					if (start !== undefined) manager.set(input.name, start);
-				}
-				return manager;
-			}
+			if (automatic) return opened.resolveHidden(true);
 			return new Map(
 				[...widgetAnswers(draft)].filter(
 					([key, value]) => hiddenWidgetKeys.has(key) && value !== "",
@@ -429,7 +421,7 @@ export function buildSearchRunState(
 		if (input.kind === "address") continue;
 		if (input.kind === "hidden") {
 			if (session.hiddenSearchField === "editable")
-				keyShapes.set(input.name, input.uuid + ":hidden");
+				keyShapes.set(input.name, `${input.uuid}:hidden`);
 			continue;
 		}
 		const shape = `${input.uuid}:${input.type}`;
@@ -470,10 +462,24 @@ export function buildSearchRunState(
 		revision,
 		hiddenRevision,
 		widgetAnswers: (draft) => draft,
-		resolveHidden: () =>
-			session.hiddenSearchField === "editable"
-				? new Map()
-				: resolveSearchHiddenValues(searchInputs, session, environment),
+		resolveHidden: (automatic) => {
+			if (session.hiddenSearchField === "editable") return new Map();
+			const hidden = resolveSearchHiddenValues(
+				searchInputs,
+				session,
+				environment,
+			);
+			if (!automatic) return hidden;
+			// A manager can run before Web Apps draws any widgets. An address
+			// belongs to the manager even though no editable key can carry it.
+			const manager = new Map(hidden);
+			for (const input of searchInputs) {
+				if (input.kind !== "address") continue;
+				const value = defaults.get(input.name);
+				if (value !== undefined) manager.set(input.name, value);
+			}
+			return manager;
+		},
 		allowedKeys,
 		keyShapes,
 		defaults,
