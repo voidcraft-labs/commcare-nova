@@ -28,16 +28,34 @@ jobs:
       - uses: ./.github/actions/pull-test-image
       - name: Check pending and explicitly supplied records against the exact selected IDs
         run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/preview/engine/__tests__/formLinkEvaluation.test.ts lib/preview/__tests__/afterSubmitStack.test.ts
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/engine/__tests__/formLinkEvaluation.test.ts -t 'queued explicit ID|wrapped visit ID|childless Previous|linked Basic patient|pending ticket or explicit ID|signed automatic links|dependent member choice|Android registration|previous task|opens Finish|linked visit'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the same behavior on earlier sources
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=775ed784 --worktree -- lib/preview/engine/automaticCaseCarry.ts lib/preview/engine/formLinkEvaluation.ts lib/preview/engine/pendingLinks.ts lib/preview/engine/formOpeningAction.ts lib/preview/engine/caseDataBinding.ts lib/preview/afterSubmitRouting.ts lib/preview/engine/previousTask.ts lib/preview/engine/postSubmissionEvaluation.ts lib/case-store/postgres/store.ts lib/case-store/submission.ts
+          git restore --source=57825d89 --worktree -- components/preview/screens/FormEntryScreen.tsx components/preview/screens/FormScreen.tsx lib/preview/engine/automaticCaseCarry.ts lib/preview/engine/formLinkEvaluation.ts lib/preview/engine/pendingLinks.ts lib/preview/engine/formOpeningAction.ts lib/preview/engine/caseDataBinding.ts lib/case-store/postgres/store.ts lib/case-store/submission.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'pending ticket or explicit ID|only under the household that supplied it|closed episode on Android|keeps the allocated child ID on Android after' > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/engine/__tests__/formLinkEvaluation.test.ts -t 'queued explicit ID|wrapped visit ID|childless Previous|linked Basic patient' > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
           tail -20 "$RUNNER_TEMP/controls" |cut -c1-220
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360| head -60
           grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"
+          git restore --worktree -- components/preview/screens/FormEntryScreen.tsx components/preview/screens/FormScreen.tsx lib/preview/engine/automaticCaseCarry.ts lib/preview/engine/formLinkEvaluation.ts lib/preview/engine/pendingLinks.ts lib/preview/engine/formOpeningAction.ts lib/preview/engine/caseDataBinding.ts lib/case-store/postgres/store.ts lib/case-store/submission.ts
+      - uses: actions/cache/restore@v6
+        if: ${{ !cancelled() }}
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        if: ${{ !cancelled() }}
+      - name: Check the carried repair and saved note
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 1
+        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts --grep 'Android saves a note on an unchanged repair|Browse has its own menu item'
+      - name: Inspect failed browser screens
+        if: failure()
+        run: find e2e -name error-context.md -exec head -120 {} \;

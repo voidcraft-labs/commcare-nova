@@ -49,11 +49,14 @@ import {
 	entryFrameDatums,
 	entrySelectionDatumSources,
 	type FormLinkProjectionContext,
+	type FrameChild,
 	formLinkProjectionContext,
 	formLinkTargetDatumIds,
 	matchFrameToSource,
+	moduleFrameChildren,
 	owningModuleOf,
 	type ProjectedFormLink,
+	previousEntryFrameChildren,
 	projectAfterSubmit,
 	projectFormLinkSessionExpression,
 	selectedCaseDatumId,
@@ -71,12 +74,14 @@ import {
 	formLinkEntries,
 	guardedLinkDatums,
 	materializableCaseTypes,
+	menuScreenOf,
 	type OtherwiseDestination,
 	type PostSubmitDestination,
 	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
 import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
+import { copiedIdExpression } from "@/lib/domain/copiedIdExpression";
 import type {
 	Expression,
 	FormExpressionSlotRef,
@@ -282,12 +287,37 @@ interface CandidateFrame {
 	readonly choice: AfterSubmitFrameChoice;
 }
 
+/** As in derivePostSubmitStack, a childless Previous or parent menu
+ * pushes nothing. An explicit first menu pushes an empty frame. Keep the
+ * actual steps for Android's replay of pending links. */
+export function builtInFrame(
+	input: FormLinkEvaluationInput,
+	destination: PostSubmitDestination,
+	context?: FormLinkProjectionContext,
+): readonly FrameChild[] | undefined {
+	if (destination === "app_home") return;
+	if (destination === "firstMenu") return [];
+	const { doc, formUuid } = input;
+	const ctx =
+		context ?? formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const menu = input.routeMenuUuid ?? owningModuleOf(ctx, formUuid);
+	if (!menu) throw new Error("The submitted form's menu is unavailable.");
+	if (destination === "previous") {
+		const previous = previousEntryFrameChildren(doc, ctx, menu, formUuid);
+		return previous.length ? previous : undefined;
+	}
+	// The module frame is the parent's frame followed by this menu's
+	// command, when it has one.
+	const frame = moduleFrameChildren(doc, ctx, menu);
+	if (destination === "module") return frame;
+	if (menuScreenOf(doc, menu).kind === "menu") frame.pop();
+	return frame.length ? frame : undefined;
+}
+
 /**
  * Every frame this submission can push, in emitted order, each with the
- * `xpath` the projection prints for it. A form without destinations pushes
- * its after-submit's frame, which holds, and none for `app_home` (HQ's
- * `default`, which builds no frame,
- * `suite_xml/post_process/workflow.py::_get_static_stack_frame`).
+ * `xpath` the projection prints for it. A plain after-submit destination
+ * and a built-in Otherwise use the same static frame.
  */
 function candidateFrames(
 	input: FormLinkEvaluationInput,
@@ -304,7 +334,7 @@ function candidateFrames(
 		);
 	if (form.formLinks === undefined) {
 		const destination = effectivePostSubmit(doc, formUuid);
-		return destination === undefined || destination === "app_home"
+		return destination === undefined || !builtInFrame(input, destination)
 			? []
 			: [{ source: undefined, choice: { kind: "post-submit", destination } }];
 	}
@@ -337,11 +367,13 @@ function candidateFrames(
 					return;
 			}
 			for (const { name, xpath } of link.datums ?? []) {
+				const copy = copiedLinkDatum(xpath);
 				if (
 					!input.caseDatabase ||
+					!copy ||
 					!expressionLookupsCovered(xpath, undefined) ||
 					!canReplay(
-						projectFormLinkSessionExpression(doc, ctx, formUuid, xpath, {
+						projectFormLinkSessionExpression(doc, ctx, formUuid, copy, {
 							entity: "form",
 							uuid: formUuid,
 							slot: "form_link_datum_xpath",
@@ -385,7 +417,10 @@ function candidateFrames(
 			choice: { kind: "destination", link: authored, index },
 		};
 	});
-	if (projected.fallback.kind === "built-in")
+	if (
+		projected.fallback.kind === "built-in" &&
+		builtInFrame(input, projected.fallback.destination, ctx)
+	)
 		frames.push({
 			source: serializeWire(projected.fallback.xpath, { target: "preview" })
 				.text,
@@ -757,6 +792,16 @@ function targetSelectionPlan(
 	};
 }
 
+/** Only a copy that preserves the complete session ID proves its supplier.
+ * The projected link still evaluates the authored expression and its guards. */
+export function copiedLinkDatum(xpath: Expression) {
+	const copy = copiedIdExpression(xpath);
+	return copy?.kind === "term" &&
+		(copy.term.kind === "session-datum" || copy.term.kind === "form-case")
+		? copy
+		: undefined;
+}
+
 /** The carried ID may also be a literal or come from a different picker.
  * Match the two forms' own selection datums on this exact link. */
 function carriesPrimarySelection(
@@ -791,24 +836,15 @@ function carriesPrimarySelection(
 	const manual = entry.link.datums?.find(
 		({ name }) => targetDatumId(name) === to,
 	);
-	if (
-		manual?.xpath.kind !== "term" ||
-		(manual.xpath.term.kind !== "session-datum" &&
-			manual.xpath.term.kind !== "form-case")
-	)
-		return false;
-	const value = projectFormLinkSessionExpression(
-		doc,
-		ctx,
-		formUuid,
-		manual.xpath,
-		{
-			entity: "form",
-			uuid: formUuid,
-			slot: "form_link_datum_xpath",
-			member: { linkUuid: entry.link.uuid, datum: manual.name },
-		},
-	);
+	if (!manual) return false;
+	const copy = copiedLinkDatum(manual.xpath);
+	if (!copy) return false;
+	const value = projectFormLinkSessionExpression(doc, ctx, formUuid, copy, {
+		entity: "form",
+		uuid: formUuid,
+		slot: "form_link_datum_xpath",
+		member: { linkUuid: entry.link.uuid, datum: manual.name },
+	});
 	return sessionDatumId(value) === from.id;
 }
 

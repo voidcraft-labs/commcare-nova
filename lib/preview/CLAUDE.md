@@ -869,19 +869,36 @@ the original list again. A Search choice has to match the signed step,
 the submitted Search, the returned rows and the worker's restore. Keep
 earlier rows and answers intact when a claim adds a newly restored case.
 An automatic link can bypass the Android list only when this device's
-journal proves which selected ID supplied the choice. A survey or a
+journal proves which ID supplied the choice. Use the menu from the
+signed opening, or a unique route if the receipt has none. A survey or
 registration can receive a named selection without an own case.
-When every link condition depends only on that ID and stable operations,
+An explicit link can copy an entire ID, including a copy wrapped in
+`string()`. Matching the result of a literal or a partial ID is insufficient.
+For a Basic list with parents, bind each supplied choice to its position
+in the signed path and verify the parent indices.
+
+For a child, use the ID from the verified entry point or derive it
+from the entry key and the exact session datum. The receipt must show
+that its create ran or that a Save to Case block created the child
+using that datum. A skipped child action can still supply the ID.
+A condition can read an allocated ID even if no create used it.
+When every link condition depends only on submitted IDs and stable operations,
 replay the projected conditions, including Otherwise. An empty dispatch
 can uncover a pending Android form. Walk the journal back from its tip,
 matching each intervening submission to the form and cases the popped
 frame supplied. An unknown dispatch, changed path or stale tip cannot
-revive an earlier choice. When Otherwise returns to Previous,
+revive an earlier choice. Previous and a parent menu without any frame
+steps push nothing, so an earlier link can run immediately. An explicit
+return to the first menu still pushes its frame. When Otherwise returns to Previous,
 verify that the fallback ran before reusing the menu choice or earlier
 choices from the signed opening. A current worker value or a fresh
 restore cannot stand in for the value when the form was submitted.
 An ambiguous source or route retains the list checks. The opening pins
 the actual type of each primary ID. No other restored row can replace it.
+An Android link can carry a case the first menu offers as an additional
+type. When that form makes no change to the case, use its opening row
+to identify the type. A receiving menu that normally lists only another
+type needs a signed opening even for a form with no preloads.
 When a worker picks a sibling form after Previous on Android, check
 its display condition against the submitted case in the saved snapshot.
 The menu must already supply the case the condition reads. A later
@@ -2362,18 +2379,23 @@ references but has not requested a full list. Core's
 show an empty list with eligible records still available. Search and
 automatic selection still follow the list settings. A fresh list request,
 including a blank filter submission, reads the eligible records. The
-empty response belongs only to that arrival and that choice. A signed
-restart for an unavailable primary case never licenses using it as a
-replacement.
+empty response belongs only to that arrival and that choice. When a
+link supplies the same new case to several independent choices, each
+picker checks that ID against its own list. The first rejection drops
+the rest of the carried choices. A signed restart for an unavailable
+case never licenses using it as a replacement.
 
 Where the rejected choice precedes the form command, its replacement
 opens the menu. This includes an ordinary case-first list whether or
-not it opens a sole match automatically. A link can supply that list
-with the submitted primary ID, including one the registration just
-created and closed. Even a link to the same form starts a new entry.
-Its signed restart retains the Basic list's case types and Search.
-Each form uses its own selection identity for the same physical
-datum, even when two named choices have different source forms. A second
+not it opens a sole match automatically. A link can supply the submitted
+primary ID or a newly created case, even one the form just closed.
+Even a link to the same form starts a new entry. A Basic list offers
+all its configured case types. A replacement can come from the list's
+standalone Search. Verify the signed pending choice and the Search
+result before a claim, then check the claimed case against the original list.
+
+Each form uses its own selection identity for the same physical datum,
+even when two named choices have different source forms. A second
 picker after the command still needs a separate answer. Android can keep
 the exact new case a registration just closed when its link supplies that
 ID, or the submitted primary that Previous kept on this menu.

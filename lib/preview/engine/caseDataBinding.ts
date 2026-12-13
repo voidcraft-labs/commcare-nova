@@ -92,6 +92,7 @@ import {
 	afterEmptySearchRegistrationFormOf,
 	caseListConfigSchema,
 	effectiveAppLocalization,
+	formLinkEntries,
 	ownRecordValue,
 	personasOf,
 	recordFromEntries,
@@ -4525,6 +4526,35 @@ async function submitFormWithinRequest(
 						opening.choices,
 					)
 				: undefined;
+		const source = committed.forms[projection.formUuid];
+		const stacked = !!(
+			generation &&
+			run &&
+			!recordSelection &&
+			previewPlatformRules(admitted.device.platform).afterSubmitFrames ===
+				"stack" &&
+			canQueueLinks(committed)
+		);
+		const selections =
+			opening &&
+			binding &&
+			!recordSelection &&
+			generation &&
+			run &&
+			(source.formLinks?.length || stacked)
+				? entrySelectionDatumSources(
+						committed,
+						formLinkProjectionContext(committed, { entryMetadataOnly: true }),
+						binding.module,
+						projection.formUuid,
+					).map(({ id }) => opening.sessionData[id] || null)
+				: undefined;
+		// A later form can change a case before Android returns to the
+		// link. Preserve only the inputs to HQ's ID and type guards.
+		const guardIds =
+			stacked && formLinkEntries(source).some(({ link }) => link.datums?.length)
+				? new Set(selections)
+				: undefined;
 		const result = await store.applySubmission({
 			...envelope,
 			...(opening?.boundedFlatClose && ({ boundedFlatClose: true } as const)),
@@ -4556,23 +4586,15 @@ async function submitFormWithinRequest(
 				...(opening &&
 					binding && {
 						openingModuleUuid: binding.module,
-						...(!recordSelection &&
-							generation &&
-							run &&
-							(committed.forms[projection.formUuid].formLinks?.length ||
-								(previewPlatformRules(admitted.device.platform)
-									.afterSubmitFrames === "stack" &&
-									canQueueLinks(committed))) && {
-								openingSelections: entrySelectionDatumSources(
-									committed,
-									formLinkProjectionContext(committed, {
-										entryMetadataOnly: true,
-									}),
-									binding.module,
-									projection.formUuid,
-								).map(({ id }) => opening.sessionData[id] || null),
-							}),
 					}),
+				openingSelections: selections,
+				...(guardIds && {
+					linkGuardTypes: (opening?.cases.rows ?? []).flatMap((row) =>
+						guardIds.has(row.case_id)
+							? [[row.case_id, row.case_type] as const]
+							: [],
+					),
+				}),
 				openingCarryScope: run
 					? openingCarryScope({
 							...receiptAudience,

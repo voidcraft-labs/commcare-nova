@@ -5,20 +5,17 @@ import {
 	type FrameDatum,
 	formFrameChildren,
 	formLinkProjectionContext,
-	moduleFrameChildren,
-	previousEntryFrameChildren,
 	targetFrameChildren,
 } from "@/lib/commcare/formLinkProjection";
 import {
 	type BlueprintDoc,
 	type FormLinkEntry,
-	menuScreenOf,
-	type PostSubmitDestination,
 	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
 import {
 	type AfterSubmitFrameChoice,
+	builtInFrame,
 	type FormLinkEvaluationInput,
 	frameChoiceEntry,
 	projectTargetCaseSelections,
@@ -35,35 +32,6 @@ export function canQueueLinks(doc: BlueprintDoc): boolean {
 interface Dispatch {
 	readonly input: FormLinkEvaluationInput & { readonly routeMenuUuid: Uuid };
 	readonly frames: readonly AfterSubmitFrameChoice[];
-}
-
-/** Only firstMenu pushes an empty frame. A Previous with no steps left
- * pushes nothing, so it consumes no later submission. */
-function builtInFrame(
-	ctx: FormLinkProjectionContext,
-	input: Dispatch["input"],
-	destination: PostSubmitDestination,
-): readonly FrameChild[] | undefined {
-	const { doc, routeMenuUuid: menu, formUuid } = input;
-	switch (destination) {
-		case "app_home":
-			return;
-		case "firstMenu":
-			return [];
-		case "previous": {
-			const previous = previousEntryFrameChildren(doc, ctx, menu, formUuid);
-			return previous.length ? previous : undefined;
-		}
-		case "module":
-			return moduleFrameChildren(doc, ctx, menu);
-		case "parentMenu": {
-			// The module frame is the parent's frame followed by this
-			// menu's command, when it has one. Keep the raw datum metadata.
-			const parent = moduleFrameChildren(doc, ctx, menu);
-			if (menuScreenOf(doc, menu).kind === "menu") parent.pop();
-			return parent.length ? parent : undefined;
-		}
-	}
 }
 
 // A receipt proves scalar selections. It cannot reconstruct a query
@@ -127,7 +95,7 @@ export async function pendingFormLink<T>(
 		for (let index = frames.length - 1; index >= 0; index--) {
 			const choice = frames[index];
 			if (choice.kind === "otherwise" || choice.kind === "post-submit") {
-				const frame = builtInFrame(ctx, input, choice.destination);
+				const frame = builtInFrame(input, choice.destination, ctx);
 				if (!frame) continue;
 				const following = later.pop();
 				if (

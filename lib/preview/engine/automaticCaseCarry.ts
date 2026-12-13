@@ -44,6 +44,7 @@ import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import { previewPlatformRules } from "../platform";
 import type { DeviceReceiptRange } from "./deviceJournal";
 import {
+	copiedLinkDatum,
 	frameChoiceEntry,
 	replayAfterSubmit,
 	sessionDatumId,
@@ -208,6 +209,7 @@ export async function verifiedAutomaticCaseCarry(
 ): Promise<
 	| {
 			readonly bound?: string;
+			readonly parents?: ReadonlyMap<Uuid, string>;
 			/** The receipt proves the whole ordered prefix, even if the
 			 * worker chose a child through Search outside the parent list. */
 			readonly previousPrefix?: true;
@@ -236,6 +238,9 @@ export async function verifiedAutomaticCaseCarry(
 			sql<string | null>`result->>'blueprintDigest'`.as("blueprintDigest"),
 			sql<readonly (string | null)[] | null>`result->'openingSelections'`.as(
 				"openingSelections",
+			),
+			sql<readonly [string, string][] | null>`result->'linkGuardTypes'`.as(
+				"linkGuardTypes",
 			),
 			sql<boolean>`result->'recordSelection' is null`.as("scalar"),
 			sql<Uuid | null>`result->>'openingModuleUuid'`.as("openingMenu"),
@@ -346,11 +351,25 @@ export async function verifiedAutomaticCaseCarry(
 					if (!source || !routeMenuUuid) return;
 					const { ids, allocated } = supplied(row, routeMenuUuid);
 					const sessionDatums = new Map([...allocated, ...ids]);
+					// Only the generated held-case guards can read these rows.
+					// Use the ID and type at the time the link was pushed. A
+					// later form can change the type before the link is popped.
+					const types = row.linkGuardTypes && new Map(row.linkGuardTypes);
+					const cases =
+						types &&
+						previousMenu.caseDatabase.rows.flatMap((current) => {
+							const type = types.get(current.case_id);
+							return type === undefined
+								? []
+								: [{ ...current, case_type: type }];
+						});
+					if (cases && cases.length !== types?.size) return;
 					const input = {
 						doc,
 						formUuid: source.uuid,
 						routeMenuUuid,
 						session: previousMenu.session,
+						...(cases && { caseDatabase: { rows: cases, indices: [] } }),
 						usercase: {},
 						sessionDatums,
 					};
@@ -590,16 +609,13 @@ export async function verifiedAutomaticCaseCarry(
 			formLinkTargetDatumIds(doc, ctx, route),
 		);
 		for (const { name, xpath } of link.datums) {
-			if (
-				xpath.kind !== "term" ||
-				(xpath.term.kind !== "session-datum" && xpath.term.kind !== "form-case")
-			)
-				continue;
+			const copy = copiedLinkDatum(xpath);
+			if (!copy) continue;
 			const value = projectFormLinkSessionExpression(
 				doc,
 				ctx,
 				source.uuid,
-				xpath,
+				copy,
 				{
 					entity: "form",
 					uuid: source.uuid,
@@ -615,6 +631,9 @@ export async function verifiedAutomaticCaseCarry(
 	if (!target || !ids.size) return sharedRestart;
 	// The implicit menu case is bound directly. Named choices can each
 	// receive the same ID, but only where their exact datum matched.
+	const implicitPath = implicit
+		? entrySelectionDatumSources(doc, ctx, audience.module, audience.form)
+		: [];
 	const destinations = implicit
 		? entryDatumIds(doc, ctx, audience.module, audience.form)
 		: formLinkTargetDatumIds(doc, ctx, target);
@@ -625,10 +644,25 @@ export async function verifiedAutomaticCaseCarry(
 	);
 	const choices = new Map<Uuid, string>();
 	const rechecks = sharedRestart?.rechecks ?? new Map<Uuid, Set<string>>();
+	// Bind a Basic list to the parent choices this link actually supplied.
+	// A second parent index on the child is not evidence of that choice.
+	const parents = new Map<Uuid, string>();
+	if (implicit && certain && keepsResult) {
+		for (const { id, moduleUuid } of implicitPath.slice(0, -1)) {
+			for (const from of sources.get(id) ?? []) {
+				const value = ids.get(from)?.value;
+				if (value) parents.set(moduleUuid, value);
+			}
+		}
+	}
 	for (const row of destinations) {
 		if (!row.scalar) continue;
-		const ref = row.refs.find((ref) => ref.kind === "form-selection");
-		if (!ref || !allowed.has(ref.selection)) continue;
+		const selection = implicit
+			? row.id === implicitPath.at(-1)?.id
+				? own?.uuid
+				: undefined
+			: row.refs.find((ref) => ref.kind === "form-selection")?.selection;
+		if (!selection || !allowed.has(selection)) continue;
 		for (const sourceId of sources.get(row.id) ?? []) {
 			const caseId = ids.get(sourceId)?.value;
 			if (!caseId) continue;
@@ -638,13 +672,13 @@ export async function verifiedAutomaticCaseCarry(
 			if (!certain || (!keepsResult && (created || implicit))) {
 				// The submitted primary can fill an earlier picker too.
 				// Stop at the first list that rejects its exact ID.
-				const candidates = rechecks.get(ref.selection) ?? new Set<string>();
+				const candidates = rechecks.get(selection) ?? new Set<string>();
 				candidates.add(caseId);
-				rechecks.set(ref.selection, candidates);
+				rechecks.set(selection, candidates);
 				continue;
 			}
-			if (!implicit) choices.set(ref.selection, caseId);
-			else if (ref.selection === own?.uuid) return { bound: caseId, choices };
+			if (!implicit) choices.set(selection, caseId);
+			else return { bound: caseId, choices, parents };
 		}
 	}
 	return { choices, rechecks };

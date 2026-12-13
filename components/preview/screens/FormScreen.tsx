@@ -2347,6 +2347,7 @@ function ReadyFormScreen({
 			submitted.links === undefined &&
 			submitted.destination !== undefined &&
 			submitted.destination !== "previous" &&
+			submitted.destination !== "parentMenu" &&
 			session.getState().previewAfterSubmitStack.pending.length === 0
 		) {
 			retireCompletedTask();

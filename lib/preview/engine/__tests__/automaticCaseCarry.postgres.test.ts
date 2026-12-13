@@ -28,6 +28,7 @@ import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	concat,
 	datumRefKey,
+	type Expression,
 	eq,
 	formField,
 	literal,
@@ -152,6 +153,9 @@ type ManualRoute =
 	| "selected visit ID"
 	| "selected visit ID with a draw"
 	| "current visit ID"
+	| "string(ID)"
+	| "substr(ID, 0)"
+	| "truncated ID"
 	| "literal visit ID";
 type Route =
 	| VisitRoute
@@ -179,8 +183,44 @@ function manualVisit(route: Route): route is ManualRoute {
 		route === "selected visit ID" ||
 		route === "selected visit ID with a draw" ||
 		route === "current visit ID" ||
+		route === "string(ID)" ||
+		route === "substr(ID, 0)" ||
+		route === "truncated ID" ||
 		route === "literal visit ID"
 	);
+}
+
+function manualVisitId(route: ManualRoute): Expression {
+	const id = term({
+		kind: "session-datum",
+		datum: { kind: "selected-case", module: startMenu },
+	});
+	switch (route) {
+		case "current visit ID":
+			return term({
+				kind: "form-case",
+				caseType: "visit",
+				property: "case_id",
+			});
+		case "literal visit ID":
+			return term(literal("visit-1"));
+		case "string(ID)":
+			return { kind: "call", fn: "string", args: [id] };
+		case "substr(ID, 0)":
+			return { kind: "call", fn: "substr", args: [id, term(literal(0))] };
+		case "truncated ID":
+			// Both visits would produce visit-1 after replacing the last digit.
+			return concat(
+				{
+					kind: "call",
+					fn: "substr",
+					args: [id, term(literal(0)), term(literal(-1))],
+				},
+				term(literal("1")),
+			);
+		default:
+			return id;
+	}
 }
 
 function visitIdInput() {
@@ -487,20 +527,7 @@ function linkedVisits(route: Route) {
 				link.datums = [
 					{
 						name: { kind: "selected-case", module: automatic },
-						xpath:
-							route === "selected visit ID" ||
-							route === "selected visit ID with a draw"
-								? term({
-										kind: "session-datum",
-										datum: { kind: "selected-case", module: startMenu },
-									})
-								: route === "current visit ID"
-									? term({
-											kind: "form-case",
-											caseType: "visit",
-											property: "case_id",
-										})
-									: term(literal("visit-1")),
+						xpath: manualVisitId(route),
 					},
 				];
 			}
@@ -1018,7 +1045,13 @@ const devices = [
 async function closeVisitForReview(
 	device: PreviewDevice,
 	target: "survey" | "registration" | "followup" | "compare visits",
-	{ register = false, pendingFinish = false, finishFromReview = false } = {},
+	{
+		register = false,
+		pendingFinish = false,
+		finishFromReview = false,
+		explicitFinish = false,
+		retypeInReview = false,
+	} = {},
 ) {
 	const twice = target === "compare visits";
 	const type = twice ? "followup" : target;
@@ -1050,6 +1083,17 @@ async function closeVisitForReview(
 	];
 	const finishLink = {
 		target: { type: "form" as const, moduleUuid: visits, formUuid: finish },
+		...(explicitFinish && {
+			datums: [
+				{
+					name: { kind: "selected-case" as const, module: visits },
+					xpath: term({
+						kind: "session-datum",
+						datum: { kind: "selected-case", module: visits },
+					}),
+				},
+			],
+		}),
 	};
 	if (pendingFinish) links.push(finishLink);
 	const doc = buildDoc(
@@ -1061,6 +1105,14 @@ async function closeVisitForReview(
 					properties: [{ name: "note", label: "Note" }],
 				},
 				{ name: "household", properties: [] },
+				...(retypeInReview
+					? [
+							{
+								name: "reviewed",
+								properties: [{ name: "note", label: "Note" }],
+							},
+						]
+					: []),
 			],
 			modules: [
 				{
@@ -1132,6 +1184,23 @@ async function closeVisitForReview(
 					caseType: "visit",
 					source: { kind: "choose", module: visits },
 				});
+			if (retypeInReview)
+				doc.forms[review].caseOperations = [
+					{
+						uuid: testUuid("retype-reviewed-visit"),
+						id: "mark_reviewed",
+						action: "update",
+						caseType: "visit",
+						target: {
+							kind: "expression",
+							expr: term({
+								kind: "session-datum",
+								datum: { kind: "form-selection", selection: reviewChoice },
+							}),
+						},
+						retype: "reviewed",
+					},
+				];
 		},
 	);
 	const { pool, blueprintDigest, run, generation, submit } = await seedOpening(
@@ -1292,19 +1361,31 @@ it.each(["visit-1", "visit-2"])(
 );
 
 it.each([
-	{ target: "followup", caseId: "visit-1" },
-	{ target: "followup", caseId: "visit-2" },
-	{ target: "compare visits", caseId: "visit-1" },
-	{ target: "compare visits", caseId: "visit-2" },
-	{ target: "survey", caseId: "visit-1" },
+	{ target: "followup", caseId: "visit-1", link: "automatic" },
+	{ target: "followup", caseId: "visit-2", link: "automatic" },
+	{ target: "compare visits", caseId: "visit-1", link: "automatic" },
+	{ target: "compare visits", caseId: "visit-2", link: "automatic" },
+	{ target: "survey", caseId: "visit-1", link: "automatic" },
+	{ target: "survey", caseId: "visit-1", link: "queued explicit ID" },
+	{ target: "survey", caseId: "visit-2", link: "queued explicit ID" },
+	{
+		target: "survey",
+		caseId: "visit-1",
+		link: "queued explicit ID before retype",
+	},
 ] as const)(
-	"signed automatic links keep a pending Android visit only on the same path ($target, reviewing $caseId)",
-	async ({ target, caseId }) => {
+	"signed automatic links keep a pending Android visit only on the same path ($target, reviewing $caseId, $link)",
+	async ({ target, caseId, link }) => {
 		const device = androidDevice();
+		const retypeInReview = link === "queued explicit ID before retype";
 		const { linked, frame, submit, submitUnbound } = await closeVisitForReview(
 			device,
 			target,
-			{ pendingFinish: true },
+			{
+				pendingFinish: true,
+				explicitFinish: link !== "automatic",
+				retypeInReview,
+			},
 		);
 		const { run, blueprintDigest, receiptRange } = linked;
 		// Both frames get their IDs at Close. Review pushes no new frame.
@@ -1372,6 +1453,14 @@ it.each([
 				kind: "survey",
 				deviceJournal: { order: "2" },
 			});
+			if (retypeInReview)
+				expect(saved).toMatchObject({
+					caseDatabasePatch: {
+						rows: [
+							{ case_id: caseId, case_type: "reviewed", status: "closed" },
+						],
+					},
+				});
 		} else {
 			const saved = await submit(
 				review,
@@ -1396,6 +1485,16 @@ it.each([
 			primaryCaseIds: ["visit-1"],
 			complete: true,
 		});
+		if (retypeInReview) {
+			// Close checked the type before pushing Finish. Review changed
+			// the row afterwards, while the queued ID stayed the same.
+			expect(
+				restoreOpeningCases(resumed.projection.cases).rows.find(
+					(row) => row.case_id === caseId,
+				),
+			).toMatchObject({ case_type: "reviewed", status: "closed" });
+			return;
+		}
 		const done = await submit(finish, next.entry, caseId, finalNote, "Done", {
 			run,
 			module: visits,
@@ -2653,6 +2752,23 @@ it("restarts the automatic picker when a conditional link carries a clinic into 
 	const { linked } = await beginVisit(device, "automatic clinic");
 	await verifyAutomaticRetry(device, linked, "clinic-1");
 });
+
+it.each(["string(ID)", "substr(ID, 0)", "truncated ID"] as const)(
+	"opens Android Finish only when the wrapped visit ID preserves the entire selection (%s)",
+	async (route) => {
+		const device = androidDevice();
+		const { linked } = await beginVisit(device, route);
+		expect(linked.bound).toEqual(["visit-1"]);
+		expect(await readFormOpeningAction(linked, device)).toMatchObject(
+			route === "truncated ID"
+				? { kind: "record-unavailable" }
+				: {
+						kind: "opening",
+						projection: { primaryCaseIds: ["visit-1"], complete: true },
+					},
+		);
+	},
+);
 
 it.each(["selected visit ID", "current visit ID"] as const)(
 	"opens Android Finish on the closed visit when its link copies the %s (pending ticket or explicit ID)",
