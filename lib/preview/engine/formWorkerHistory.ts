@@ -128,7 +128,7 @@ export function caseCalculationRoots(
 						const source = doc.forms[formUuid]?.caseOperations?.find(
 							(operation) => operation.uuid === node.operation,
 						);
-						if (source && rawCaseFacetSlot(formUuid, source, facet)) {
+						if (source && rawCaseFacetSlot(doc, formUuid, source, facet)) {
 							found = true;
 							return;
 						}

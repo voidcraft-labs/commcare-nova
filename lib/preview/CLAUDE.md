@@ -45,6 +45,9 @@ a trimmed name or the result of looking up a case by ID. A comparison
 alone can need the replayed class. The number `0.0001` and the string `1.0E-4`
 have the same submitted spelling. Only the number equals the numeric
 literal `0.0001` in Core.
+An exact case ID set when a form opens follows Core's `SetValueAction`.
+Its text comes from the wrapped answer. An ID calculated in a repeat
+keeps its answer type when another expression in the row reads it.
 A number used solely in the condition of a calculation that always returns
 text does not make its result numeric. Where **Save only if changed** also
 reads the untyped answer's class, that class must match the replay too.

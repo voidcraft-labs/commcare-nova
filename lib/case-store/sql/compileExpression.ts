@@ -295,12 +295,15 @@ export function compileExpression(
 			return expr.clock === "form-start"
 				? eb.cast(eb.val(ctx.bindings.formStartedAt ?? null), "timestamptz")
 				: compileNow();
-		case "id-of":
+		case "id-of": {
+			const calculated = generatedScalar(expr, ctx);
+			if (calculated) return eb.val(calculated.xpathString);
 			return compileBoundRef(
 				expr.opUuid,
 				ctx.bindings.operationIds,
 				`case-operation id '${expr.opUuid}'`,
 			);
+		}
 		case "acting-user":
 			return compileBoundValue(ctx.bindings.actingUserId, "the acting user id");
 		case "unowned":
@@ -807,6 +810,8 @@ export function canReturnNumericCaseText(
 	if (expr.kind === "call" && expr.fn === "sleep" && expr.args[1] !== undefined)
 		return canReturnNumericCaseText(expr.args[1], ctx, use);
 	switch (expr.kind) {
+		case "id-of":
+			return generatedScalar(expr, ctx) !== undefined;
 		case "term": {
 			if (expr.term.kind === "form-node")
 				return (
@@ -2239,6 +2244,8 @@ function generatedScalar(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ) {
+	if (expr.kind === "id-of")
+		return ctx.bindings.calculatedOperationIds?.get(expr.opUuid);
 	if (expr.kind !== "term" || expr.term.kind !== "form-node") return;
 	const nodes = ctx.bindings.formNodes?.get(formNodeReadKey(expr.term));
 	if (nodes?.length === 1 && typeof nodes[0] !== "string") return nodes[0];

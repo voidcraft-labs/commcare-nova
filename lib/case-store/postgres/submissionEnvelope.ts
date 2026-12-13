@@ -687,6 +687,8 @@ function planPhysicalInstances(
 
 interface CreateAllocation {
 	readonly caseId: string;
+	/** A repeated calculation can hold a number while submitting these digits. */
+	readonly calculatedId?: GeneratedScalar;
 	readonly identity: "fresh" | "derived" | "exact";
 	/** The id the entry's session minted for this case (`entryCaseKeys`):
 	 * a row already holding it refuses the submission, never merges. */
@@ -947,7 +949,10 @@ async function allocateRepeatedExactIdentities(
 						operationId: operation.id,
 						expression: operation.target.expr,
 						slot: "case ID",
-					},
+						generatedReading: "binding",
+						savedAsText: true,
+						keepsCaseLeaf: true,
+					} satisfies EvalRequest,
 					dependencies,
 					predicate,
 				},
@@ -1005,8 +1010,11 @@ async function allocateRepeatedExactIdentities(
 			requests,
 		);
 		for (const [offset, request] of requests.entries()) {
+			const raw = values[offset];
+			const caseId = calculatedCaseLeafText(raw);
 			allocations.set(request.instance, {
-				caseId: evaluatedText(values[offset]),
+				caseId,
+				calculatedId: calculatedScalarBinding(raw, caseId),
 				identity: "exact",
 			});
 		}
@@ -1031,15 +1039,16 @@ async function allocateRepeatedExactIdentities(
  * uncorrelated reference here surfaces as the compiler's missing-binding
  * invariant.
  */
-function operationIdsFor(
+function operationBindingsFor(
 	instances: readonly PhysicalInstance[],
 	allocations: ReadonlyMap<number, CreateAllocation>,
 	consumerIndex: number,
 	includeOpenedIds = false,
-): ReadonlyMap<Uuid, string> {
+) {
 	const consumer = instances[consumerIndex];
-	if (consumer === undefined) return new Map();
-	const ids = new Map<Uuid, string>();
+	const operationIds = new Map<Uuid, string>();
+	const calculatedOperationIds = new Map<Uuid, GeneratedScalar>();
+	if (consumer === undefined) return { operationIds, calculatedOperationIds };
 	for (const [index, allocation] of allocations) {
 		// A local case block supplies its ID in physical order. The signed
 		// entry supplies its own IDs before any effect, so a formula can
@@ -1065,10 +1074,14 @@ function operationIdsFor(
 				(producer.scopeRepeat === consumer.scopeRepeat &&
 					producer.iteration === consumer.iteration) ||
 				enclosing);
-		if (correlated)
-			ids.set(producer.envelope.operation.uuid, allocation.caseId);
+		if (correlated) {
+			const uuid = producer.envelope.operation.uuid;
+			operationIds.set(uuid, allocation.caseId);
+			if (allocation.calculatedId)
+				calculatedOperationIds.set(uuid, allocation.calculatedId);
+		}
 	}
-	return ids;
+	return { operationIds, calculatedOperationIds };
 }
 
 // ---------------------------------------------------------------
@@ -1794,6 +1807,18 @@ function calculatedCaseLeafText(value: unknown): string {
 	return typeof value === "number"
 		? (submittedNumberText(value) ?? "")
 		: evaluatedText(value);
+}
+
+/** The submitted ID or property stays the lookup key. A calculation that
+ * reads the same node sees the class returned by XPathPathExpr instead. */
+function calculatedScalarBinding(
+	raw: unknown,
+	submitted: string,
+	numeric = false,
+): GeneratedScalar | undefined {
+	if (submitted !== "" && (typeof raw === "number" || numeric))
+		return { submitted, xpathString: xpathToString(Number(submitted)) };
+	if (isGeneratedScalar(raw) && raw.submitted === submitted) return raw;
 }
 
 // ---------------------------------------------------------------
@@ -3095,10 +3120,17 @@ function generatedFormNodeBindings(
 		switch (target.kind) {
 			case "new":
 				return allocations.get(instance)?.caseId;
-			case "op":
-				return operationIdsFor(instances, allocations, instance, true).get(
-					target.opUuid,
+			case "op": {
+				const ids = operationBindingsFor(
+					instances,
+					allocations,
+					instance,
+					true,
 				);
+				return ids.calculatedOperationIds.has(target.opUuid)
+					? { kind: "id-of" as const, opUuid: target.opUuid }
+					: ids.operationIds.get(target.opUuid);
+			}
 			case "worker-record":
 				return worker?.case_id;
 			case "session":
@@ -3516,19 +3548,13 @@ function generatedFormNodeBindings(
 				// can have the same digits as the number used to look it up.
 				// Only a direct calculation keeps the original answer class.
 				const direct = !task.trimmed && task.linkTargetType === undefined;
-				let submitted: string | GeneratedScalar = value;
-				if (
-					direct &&
-					value !== "" &&
-					(typeof raw === "number" ||
-						task.value.numberCalculation !== undefined)
-				)
-					submitted = {
-						submitted: value,
-						xpathString: xpathToString(Number(value)),
-					};
-				else if (direct && isGeneratedScalar(raw) && raw.submitted === value)
-					submitted = raw;
+				const submitted = direct
+					? (calculatedScalarBinding(
+							raw,
+							value,
+							task.value.numberCalculation !== undefined,
+						) ?? value)
+					: value;
 				// Relevance is presence AND condition. Even a path filter
 				// inside the condition must wait until the source is present.
 				if (task.sharedCondition) {
@@ -3971,7 +3997,7 @@ async function resolveOperationProgram(
 			...(program.formStartedAt !== undefined && {
 				formStartedAt: program.formStartedAt,
 			}),
-			operationIds: operationIdsFor(instances, allocations, index, true),
+			...operationBindingsFor(instances, allocations, index, true),
 			...(instance.perSelectedCase && {
 				selectedCaseRowId: instance.sessionCaseId,
 			}),
@@ -5038,7 +5064,11 @@ async function resolveOperationProgram(
 					};
 				}
 				case "op": {
-					const producerIds = operationIdsFor(instances, allocations, index);
+					const { operationIds: producerIds } = operationBindingsFor(
+						instances,
+						allocations,
+						index,
+					);
 					const caseId = producerIds.get(target.opUuid);
 					if (caseId === "")
 						throw new SubmissionRejectedError({
@@ -5437,12 +5467,12 @@ async function resolveOperationProgram(
 				if (linkTarget.kind === "op") {
 					// A native index can record the ID of a root case HQ
 					// appends after this repeat's block.
-					const caseId = operationIdsFor(
+					const caseId = operationBindingsFor(
 						instances,
 						allocations,
 						index,
 						true,
-					).get(linkTarget.opUuid);
+					).operationIds.get(linkTarget.opUuid);
 					if (caseId === undefined) {
 						throw new Error(
 							compilerBugMessage({

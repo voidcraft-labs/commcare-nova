@@ -349,6 +349,13 @@ submits the same digits. A conditional returns the selected value, so a
 later comparison or calculation still uses its type. An empty leaf counts
 as one node, and an omitted update as none.
 
+A case ID calculated in a repeat has both a stored ID and a value for
+expressions that read the attribute. Keep both on the same allocation,
+including for each selected case. A later link or change that names that
+create uses its stored ID to locate the case. A direct reference to the
+attribute in a calculation keeps its answer type. A lookup by ID returns
+the text on the restored case, even when a number supplied the search key.
+
 Each calculated update wraps its own result before another bind reads it.
 This applies to arithmetic over earlier updates, direct copies and the
 verified number in a Hidden Value. For example, dividing one by ten billion

@@ -9,6 +9,7 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import {
 	concat,
 	formField,
@@ -66,6 +67,37 @@ function fixture() {
 		session: { appId: "eval", menuSelections: {} },
 	};
 	return { doc, formUuid: form.uuid, context };
+}
+
+function openVisit(doc: BlueprintDoc, formUuid: Uuid) {
+	assertAdmittedPreviewDoc(doc);
+	const identity = previewAsMe({ id: "member", name: "Member" }, doc);
+	if (!identity) throw new Error("Expected the worker's identity.");
+	const cases = { rows: [person("p-1", "after-HQ-preload")], indices: [] };
+	const entryKey = "11111111-1111-4111-8111-111111111111";
+	const device = webAppsDevice();
+	return evaluateAuthorizedFormOpeningSnapshot(
+		doc,
+		{ formUuid, caseIds: ["p-1"], answers: [] },
+		{
+			identity,
+			device,
+			cases,
+			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		},
+		{
+			entryKey,
+			includeActivity: false,
+			session: entrySessionData(doc, formUuid, {
+				appId: doc.appId,
+				entryKey,
+				boundCases: [{ caseId: "p-1" }],
+				menuSelections: {},
+				caseDatabase: cases,
+				session: previewSessionValues(identity, device),
+			}),
+		},
+	);
 }
 
 it.each([
@@ -173,38 +205,7 @@ it.each([
 				name: term(literal("Second case")),
 			},
 		];
-		assertAdmittedPreviewDoc(doc);
-		const identity = previewAsMe({ id: "member", name: "Member" }, doc);
-		if (!identity) throw new Error("Expected the worker's identity.");
-		const cases = { rows: [person("p-1", "after-HQ-preload")], indices: [] };
-		const entryKey = "11111111-1111-4111-8111-111111111111";
-		const device = webAppsDevice();
-		const opened = await evaluateAuthorizedFormOpeningSnapshot(
-			doc,
-			{ formUuid, caseIds: ["p-1"], answers: [] },
-			{
-				identity,
-				device,
-				cases,
-				lookup: {
-					projectRevision: "0",
-					definitions: [],
-					rowsByTable: new Map(),
-				},
-			},
-			{
-				entryKey,
-				includeActivity: false,
-				session: entrySessionData(doc, formUuid, {
-					appId: doc.appId,
-					entryKey,
-					boundCases: [{ caseId: "p-1" }],
-					menuSelections: {},
-					caseDatabase: cases,
-					session: previewSessionValues(identity, device),
-				}),
-			},
-		);
+		const opened = await openVisit(doc, formUuid);
 		const defaultAnswer = opened.openingCheckpoint?.state["/data/key"]?.value;
 		if (volatile) expect(defaultAnswer).toMatch(/^[0-9a-f-]{36}$/);
 		else expect(defaultAnswer).toBe("after-HQ-preload");
@@ -219,6 +220,119 @@ it.each([
 		});
 	},
 );
+
+it("keeps the digits of a generated total as the root case ID at opening", async () => {
+	const formUuid = testUuid("total-visit");
+	const answer = testUuid("total-answer");
+	const save = testUuid("save-total");
+	const create = testUuid("create-person");
+	const digits = "3000000000";
+	const total = term({
+		kind: "form-node",
+		node: {
+			kind: "form-case-effect",
+			operation: save,
+			facet: { role: "property", name: "total" },
+		},
+		spelling: "absolute",
+	});
+	const doc = buildDoc(
+		{
+			appId: "eval",
+			caseTypes: [
+				{
+					name: "person",
+					properties: [{ name: "total", label: "Total", data_type: "text" }],
+				},
+			],
+			modules: [
+				{
+					name: "People",
+					caseType: "person",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: formUuid,
+							name: "Visit",
+							type: "followup",
+							fields: [
+								f({
+									kind: "text",
+									uuid: answer,
+									id: "answer",
+									default_value: term(literal(digits)),
+								}),
+								f({
+									kind: "case_change",
+									id: "save_total",
+									operationUuid: save,
+								}),
+								f({
+									kind: "case_change",
+									id: "create_person",
+									operationUuid: create,
+								}),
+								f({
+									kind: "hidden",
+									id: "formatted",
+									default_value: concat(term(literal("ID-")), total),
+								}),
+							],
+						},
+					],
+				},
+			],
+		},
+		(draft) => {
+			const form = draft.forms[formUuid];
+			form.caseOperations = [
+				{
+					uuid: save,
+					id: "save_total",
+					action: "update",
+					caseType: "person",
+					target: { kind: "session" },
+					writes: [
+						{
+							property: "total",
+							value: {
+								kind: "call",
+								fn: "number",
+								args: [term(formField(answer))],
+							},
+						},
+					],
+				},
+				{
+					uuid: create,
+					id: "create_person",
+					action: "create",
+					caseType: "person",
+					target: { kind: "new", expr: total },
+					name: term(literal("New person")),
+				},
+			];
+			form.openingAssignments = [
+				{
+					uuid: testUuid("total-preload"),
+					field: answer,
+					source: { kind: "own" },
+					property: "case_name",
+				},
+			];
+		},
+	);
+	const opened = await openVisit(doc, formUuid);
+	// SetValueAction casts the total through LongData. XPath concat formats
+	// the same number before the later preload replaces the original answer.
+	const checkpoint = opened.openingCheckpoint;
+	expect(checkpoint?.state["/data/answer"]?.value).toBe("after-HQ-preload");
+	expect(checkpoint?.state["/data/formatted"]?.value).toBe("ID-3.0E9");
+	expect(opened.caseCreateIds).toEqual({ [create]: digits });
+	expect(checkpoint?.caseCreateIds).toEqual({ [create]: digits });
+});
 
 async function refusal(promise: Promise<unknown>): Promise<string> {
 	try {

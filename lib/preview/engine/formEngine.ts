@@ -7464,7 +7464,7 @@ export class FormEngine {
 		if (source !== undefined) {
 			const value = yield { source, path };
 			if (isAsyncNodesetValues(value)) throw new Error("Expected one case ID.");
-			caseId = xpathToString(value);
+			caseId = setvalueText(value, "untyped") ?? "";
 			this.openingCreateIds.set(create.uuid, caseId);
 		}
 		this.openingOperationIdBindings.set(create.uuid, w.str(caseId));
@@ -7486,7 +7486,10 @@ export class FormEngine {
 		const result = yield { source, path };
 		if (isAsyncNodesetValues(result))
 			throw new Error("Expected a scalar generated case value.");
-		const value = xpathToString(result);
+		const value =
+			action.createdCase === undefined
+				? xpathToString(result)
+				: (setvalueText(result, "untyped") ?? "");
 		this.instance.set(path, value);
 		if (action.createdCase !== undefined) {
 			this.openingCreateIds.set(action.createdCase, value);
