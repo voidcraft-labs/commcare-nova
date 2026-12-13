@@ -1,4 +1,8 @@
-"""Android accepts the Basic child ID the frame supplies, even after the case changes type."""
+"""Android keeps the supplied child ID through a type change or a close.
+
+AndroidSessionWrapper.terminateSession uses CommCareSession.finishExecuteAndPop.
+The linked form must update that exact case even when the menu omits it.
+"""
 
 from collections import Counter
 
@@ -11,7 +15,7 @@ from proof.observe.record import Blobs
 pytestmark = pytest.mark.reader("android")
 
 
-def _device(worker, label):
+def _device(worker, label, *, closed):
     assert worker["install"] == "Installed" and worker["signIn"].startswith("Success("), worker
     walks = worker["walks"]
     carried = None
@@ -44,8 +48,8 @@ def _device(worker, label):
                 # Cases.java normalizes generated IDs. The session and HQ use the actual ID.
                 created = [case for key, case in cases.items() if key.startswith("@device-case:")]
                 if linked:
-                    [reviewed] = created
-                    child._check_case(reviewed, "reviewed", referred=referred)
+                    [episode] = created
+                    child._check_case(episode, "episode" if closed else "reviewed", closed=closed, referred=referred)
                 else:
                     assert not created, cases
             if linked:
@@ -54,18 +58,19 @@ def _device(worker, label):
     return carried
 
 
-def _received(stored, carried, review_xmlns, refer_xmlns):
+def _received(stored, carried, review_xmlns, refer_xmlns, *, closed):
     transactions = Counter()
     for receipt in stored:
         form = receipt["form"]
         assert form["normal"] and form["xmlns"] in (review_xmlns, refer_xmlns), receipt
         review = form["xmlns"] == review_xmlns
-        key, instance = child._submission(form["xml"].encode(), form["xmlns"], review=review)
+        key, instance = child._submission(form["xml"].encode(), form["xmlns"], review=review, closed=closed)
         assert instance and instance == receipt["instanceID"], receipt
         case = receipt["cases"][key]
         assert case["forms"].count(instance) == 1, receipt
         # DevicePeer reads the final state of each isolated walk, including both forms of the linked one.
-        child._check_case(case, "reviewed" if key == carried else "episode", referred=True)
+        kind = "reviewed" if key == carried and not closed else "episode"
+        child._check_case(case, kind, closed=closed and key == carried, referred=True)
         if review:
             assert key == carried, receipt
             child._check_case(receipt["cases"][child.HOME], "household")
@@ -75,6 +80,14 @@ def _received(stored, carried, review_xmlns, refer_xmlns):
 
 
 def test_android_refers_the_newly_reviewed_child_without_a_second_choice(hq, editor_driver, android_evidence):
+    _android(editor_driver, android_evidence, closed=False)
+
+
+def test_android_refers_the_explicitly_linked_closed_child_without_a_second_choice(hq, editor_driver, android_evidence):
+    _android(editor_driver, android_evidence, closed=True)
+
+
+def _android(editor_driver, android_evidence, *, closed):
     def walk(state, app_id, stage, label, review_xmlns, refer_xmlns):
         with formplayer.serve(
             state, None, app_id, database=child.DATABASE, platforms={"android"}, label=stage,
@@ -86,7 +99,7 @@ def test_android_refers_the_newly_reviewed_child_without_a_second_choice(hq, edi
             )
             worker = blobs.get_json(record["answer"])
         android_evidence(stage, {"worker": worker, "stored": stored})
-        carried = _device(worker, label)
-        _received(stored, carried, review_xmlns, refer_xmlns)
+        carried = _device(worker, label, closed=closed)
+        _received(stored, carried, review_xmlns, refer_xmlns, closed=closed)
 
-    child._journey(editor_driver, android_evidence, walk)
+    child._journey(editor_driver, android_evidence, walk, closed=closed)
