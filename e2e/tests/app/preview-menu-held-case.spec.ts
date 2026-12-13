@@ -16,7 +16,7 @@ for (const [platform, resultsFirst] of [
 	["Android", false],
 ] as const) {
 	const opening = resultsFirst ? " with Results first" : "";
-	test(`${platform}${opening} handles a standalone Search result outside the selected patient's pregnancies`, {
+	test(`${platform}${opening} claims a standalone Search result outside the selected patient's pregnancies`, {
 		tag: "@seed:menu-held-case",
 	}, async ({ scenario, page }) => {
 		const { appId } = seedFor(scenario, "menu-held-case").menuHeldCase;
@@ -110,6 +110,15 @@ for (const [platform, resultsFirst] of [
 		).toHaveValue(
 			platform === "Android" ? otherCaseName : pregnancies.caseName,
 		);
+		// Search claimed the other worker's pregnancy on the form's step,
+		// even where Web Apps refused it on the original list afterwards.
+		await page.getByRole("button", { name: /^Running as / }).click();
+		await expect(
+			page.getByRole("menuitem", {
+				name: "Release 1 claimed case",
+				exact: true,
+			}),
+		).toBeVisible();
 	});
 }
 

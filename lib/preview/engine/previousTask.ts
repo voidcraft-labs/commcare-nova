@@ -123,6 +123,8 @@ export function previousTaskCaseCarry(
 	caseId: string,
 ): { choices: ReadonlyMap<Uuid, string> } | undefined {
 	if (effectivePostSubmit(doc, source) !== "previous") return;
+	const condition = doc.forms[form]?.displayCondition;
+	if (condition && condition.kind !== "match-all") return;
 	const selection = sharedFormMenuSelection(doc, source, module, form);
 	if (!selection) return;
 	return { choices: new Map([[selection, caseId]]) };
@@ -141,7 +143,6 @@ function sharedFormMenuSelection(
 	if (
 		!target?.shadowOf ||
 		target.hiddenFromMenu ||
-		(target.displayCondition && target.displayCondition.kind !== "match-all") ||
 		target.shadowOf.form !== doc.forms[source]?.shadowOf?.form
 	)
 		return;
@@ -345,6 +346,9 @@ export function resolvePreviousTask(args: {
 					(args.submittedCaseIds.length !== 1 ||
 						args.submittedCaseIds[0] !== walked.caseId)) ||
 				(row.case_type !== retained.caseType &&
+					// The Web Apps menu rechecks this ID against its list
+					// before offering a command, even after a type change.
+					!common &&
 					!(primary && keepsSession) &&
 					!priorSearch)
 			)

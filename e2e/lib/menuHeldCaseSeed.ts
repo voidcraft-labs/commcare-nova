@@ -102,6 +102,7 @@ export const MENU_HELD_CASE_SEED = {
 	pregnancySearch: {
 		moduleUuid: testUuid("pregnancy-search"),
 		name: "Pregnancy search",
+		listUuid: testUuid("pregnancy-records"),
 		formUuid: testUuid("pregnancy-search-review"),
 		formName: "Review pregnancy",
 		otherCaseName: "Second pregnancy",
@@ -320,9 +321,10 @@ export function buildMenuHeldCaseBlueprint(appId: string): BlueprintDoc {
 				],
 			},
 			{
-				uuid: seed.pregnancySearch.moduleUuid,
-				name: seed.pregnancySearch.name,
+				uuid: seed.pregnancySearch.listUuid,
+				name: "Pregnancy records",
 				caseType: seed.pregnancies.caseType,
+				parentCaseModuleUuid: seed.patients.moduleUuid,
 				caseListConfig: {
 					columns: [
 						plainColumn(testUuid("pregnancy-column"), "case_name", "Pregnancy"),
@@ -336,6 +338,24 @@ export function buildMenuHeldCaseBlueprint(appId: string): BlueprintDoc {
 							"case_name",
 						),
 					],
+				},
+				forms: [
+					{
+						name: "Update pregnancy",
+						type: "followup",
+						fields: [f({ kind: "text", id: "update_note" })],
+					},
+				],
+			},
+			{
+				uuid: seed.pregnancySearch.moduleUuid,
+				name: seed.pregnancySearch.name,
+				caseType: seed.pregnancies.caseType,
+				caseListConfig: {
+					columns: [
+						plainColumn(testUuid("review-column"), "case_name", "Pregnancy"),
+					],
+					searchInputs: [],
 				},
 				forms: [
 					{
@@ -394,8 +414,9 @@ export function buildMenuHeldCaseBlueprint(appId: string): BlueprintDoc {
 		seed.patients.moduleUuid;
 	doc.modules[seed.pregnancies.moduleUuid].parentModuleUuid =
 		seed.patients.moduleUuid;
-	// The local list follows the selected patient. The separate Search
-	// action can also find another patient's pregnancy.
+	// Pregnancy records normally asks Patients for the parent. This form
+	// uses its own Clinic patients choice. Its local list follows that
+	// patient, while standalone Search can find another patient's pregnancy.
 	const patient = testUuid("review-patient");
 	const review = doc.forms[seed.pregnancySearch.formUuid];
 	review.caseSelections = [
@@ -413,7 +434,7 @@ export function buildMenuHeldCaseBlueprint(appId: string): BlueprintDoc {
 			caseType: seed.pregnancies.caseType,
 			source: {
 				kind: "choose",
-				module: seed.pregnancySearch.moduleUuid,
+				module: seed.pregnancySearch.listUuid,
 				under: { selection: patient, identifier: "parent" },
 			},
 		},
@@ -440,7 +461,7 @@ export function menuHeldCaseClinicRoute(appId: string): string {
 export function pregnancySearchRoute(appId: string): string {
 	return buildUrl(`/build/${appId}`, {
 		kind: "search-config",
-		moduleUuid: MENU_HELD_CASE_SEED.pregnancySearch.moduleUuid,
+		moduleUuid: MENU_HELD_CASE_SEED.pregnancySearch.listUuid,
 	});
 }
 

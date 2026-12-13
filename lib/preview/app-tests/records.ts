@@ -26,6 +26,7 @@ import {
 } from "../engine/caseDataBindingHelpers";
 import type { LoadCasesResult } from "../engine/caseDataBindingTypes";
 import { previewNavigationMedia } from "../engine/navigationMedia";
+import { sharedMenuChoice } from "../engine/previousTask";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import { searchOutcomeFromLoad } from "../engine/searchPhase";
 import {
@@ -121,25 +122,37 @@ export async function recheckAppTestEntryChoice(
 	return rows.some((row) => row.case_id === caseId) ? undefined : screen;
 }
 
-/** Links and Previous supply choices in a new entry. Web Apps rebuilds
- * them in order. A later choice cannot supply context for an earlier one. */
-export async function resumeAppTestForm(
+/** Web Apps rebuilds link and Previous choices in order. If the list
+ * rejects a common choice, the worker has not reached a form command yet.
+ * A replacement therefore opens the menu even on a link to a form. */
+export async function resumeAppTestEntry(
 	context: AppTestContext,
 	scope: AppTestScope,
 	state: AppTestSessionState,
-	target: { moduleUuid: Uuid; formUuid: Uuid },
+	target: {
+		kind: "menu" | "form" | "record-selection";
+		moduleUuid: Uuid;
+		formUuid: Uuid;
+	},
 	carried: readonly PreviewEntryChoice[],
 	cases: AppTestSessionState["deviceCases"],
 ): Promise<AppTestSessionState> {
-	const open = (choices: readonly PreviewEntryChoice[]) =>
-		appTestFormOpening(
-			context,
-			state,
-			target.moduleUuid,
-			target.formUuid,
-			choices,
-			cases,
-		);
+	const open = (choices: readonly PreviewEntryChoice[]): AppTestScreen =>
+		target.kind === "menu" && choices.length > 0
+			? {
+					kind: "menu",
+					moduleUuid: target.moduleUuid,
+					sharedFormUuid: target.formUuid,
+					taskCases: cases,
+				}
+			: appTestFormOpening(
+					context,
+					state,
+					target.moduleUuid,
+					target.formUuid,
+					choices,
+					cases,
+				);
 	if (context.rules.automaticChoiceRewind === "keep-result" || !carried.length)
 		return { ...state, screen: open(carried) };
 	const pending = new Map(carried.map((row) => [row.selectionUuid, row]));
@@ -160,6 +173,16 @@ export async function resumeAppTestForm(
 			for (const row of formCaseSelections(context.doc, target.formUuid))
 				if (row.source.kind === "choose" && pending.has(row.uuid))
 					delete selections[row.source.module];
+			const common =
+				target.kind === "form"
+					? sharedMenuChoice(context.doc, target.formUuid)
+					: undefined;
+			if (
+				target.kind === "menu" ||
+				(common?.menu === target.moduleUuid &&
+					common.selection === choice.selectionUuid)
+			)
+				retry.formEntry = { ...entry, opensMenu: true };
 			return { ...state, screen: retry, selections };
 		}
 		pending.delete(choice.selectionUuid);

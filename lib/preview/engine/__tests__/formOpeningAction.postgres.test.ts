@@ -122,6 +122,7 @@ import { EngineController } from "../engineController";
 import { caseListStepSession } from "../entrySessionData";
 import {
 	authorizeSavedFormReceiptRun,
+	claimFormSearchResultAction,
 	readFormOpeningAction,
 } from "../formOpeningAction";
 import { FORM_RECORDS_CHANGED } from "../formOpeningMessages";
@@ -7094,6 +7095,12 @@ it.each([
 					blueprint.caseTypes?.push({ name: "outreach", properties: [] });
 				if (searching) {
 					blueprint.appSettings.runsOnlyOn = platform;
+					if (source === "Search" && actualType === "visitor") {
+						// This list normally asks for a person first. The shared
+						// form uses it directly after its own independent choice.
+						visitors.caseListMenuItem = { label: "All visitors" };
+						visitors.parentCaseModuleUuid = menu;
+					}
 					const defaults = new Map([
 						["cleared Search", "other-visitor"],
 						["hidden Search", replacement],
@@ -7218,7 +7225,8 @@ it.each([
 			module: source === "shortcut Search" ? shortcut : request.module,
 			entry: testUuid("replacement-entry"),
 		};
-		let opened = await readFormOpeningAction(launch, device);
+		const initial = await readFormOpeningAction(launch, device);
+		let opened = initial;
 		for (const caseId of source === "manual"
 			? ["training-1", replacement]
 			: ["training-1"]) {
@@ -7308,13 +7316,53 @@ it.each([
 			if (access === "claim") {
 				// Seeing a result doesn't bring it into the worker's restore.
 				expect(await choose(result)).toMatchObject({ kind: "reopen" });
-				const claim = await claimSearchedCasesAction({
-					appId: app,
-					device,
-					caseIds: [replacement],
-					sources: [{ moduleUuid, answers, caseIds: [replacement] }],
-					prior: [],
-				});
+				const choice = { selection, caseId: replacement, search: result };
+				const claimRequest = { ...launch, previous, choice };
+				if (source === "Search" && actualType === "visitor") {
+					// The ordinary menu still needs its parent. Only the signed
+					// picker can supply this Search without a menu selection.
+					expect(
+						await claimSearchedCasesAction({
+							appId: app,
+							device,
+							caseIds: [replacement],
+							sources: [{ moduleUuid, answers, caseIds: [replacement] }],
+							prior: [],
+						}),
+					).toMatchObject({ kind: "refused" });
+					if (initial.kind !== "opening" || !initial.next)
+						throw new Error("Expected the earlier person choice.");
+					const differentChoice = (change: Partial<typeof choice>) => ({
+						...claimRequest,
+						choice: { ...choice, ...change },
+					});
+					for (const invalid of [
+						{ ...claimRequest, run: testUuid("stale-run") },
+						{ ...claimRequest, previous: initial.evidence },
+						differentChoice({ selection: initial.next.selectionUuid }),
+						differentChoice({ caseId: "protected-other-worker" }),
+						differentChoice({
+							search: {
+								...result,
+								answers: [{ name: "case_id", value: "other-visitor" }],
+							},
+						}),
+						differentChoice({ search: { ...result, caseType: "outreach" } }),
+						differentChoice({
+							search: { ...result, moduleUuid: launch.module },
+						}),
+					]) {
+						expect(
+							await claimFormSearchResultAction(invalid, device),
+						).toMatchObject({ kind: "refused" });
+					}
+					const claims = await pool.query(
+						`SELECT case_id FROM cases WHERE app_id=$1 AND case_type='commcare-case-claim'`,
+						[app],
+					);
+					expect(claims.rows).toEqual([]);
+				}
+				const claim = await claimFormSearchResultAction(claimRequest, device);
 				expect(claim, JSON.stringify(claim)).toMatchObject({
 					kind: "claimed",
 					created: [replacement],

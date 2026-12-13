@@ -248,6 +248,7 @@ import {
 import {
 	type CaseQueryConstraintContext,
 	type CaseRowWithCalculated,
+	type ClaimSearchedCasesResult,
 	isPreviewUnavailable,
 } from "@/lib/preview/engine/caseDataBindingTypes";
 import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
@@ -482,6 +483,9 @@ interface CaseListScreenProps {
 			readonly caseType: string;
 			readonly identifier: string;
 		};
+		readonly claimSearchResult: (
+			choice: PreviewCaseChoice,
+		) => Promise<ClaimSearchedCasesResult>;
 		readonly onChoose: (choice: PreviewCaseChoice, automatic: boolean) => void;
 	};
 	/** Passed from PreviewShell so the component stays valid while Activity hides it. */
@@ -900,7 +904,7 @@ export function CaseListScreen({
 		claim: claimSearchedCases,
 		inFlightCaseIds,
 		selectionWaitingForRestore,
-	} = useClaimSearchedCases();
+	} = useClaimSearchedCases(entryStep?.claimSearchResult);
 	const formMenuItem = useCallback(
 		(
 			form: (typeof caseLoadingForms)[number],

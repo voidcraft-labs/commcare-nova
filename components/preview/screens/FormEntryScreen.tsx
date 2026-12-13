@@ -22,7 +22,10 @@ import {
 	viewerTimeZone,
 } from "@/lib/preview/engine/caseDataBindingClient";
 import { entryWalksChoices } from "@/lib/preview/engine/entrySessionData";
-import { readFormOpeningAction } from "@/lib/preview/engine/formOpeningAction";
+import {
+	claimFormSearchResultAction,
+	readFormOpeningAction,
+} from "@/lib/preview/engine/formOpeningAction";
 import {
 	FORM_RECORDS_UNLOADED,
 	FORM_SEARCH_UNRUN,
@@ -953,6 +956,30 @@ function ConfiguredFormEntry({
 		);
 	const next = opening.next;
 	if (next) {
+		const choiceRequest = (row: PreviewCaseChoice) => ({
+			app,
+			form: screen.formUuid,
+			module: screen.moduleUuid,
+			run,
+			entry: opening.entry,
+			blueprintDigest: opening.blueprintDigest,
+			persona,
+			viewerTimeZone: viewerTimeZone(),
+			navigationWidth: withNavigationWidth(device).windowWidth,
+			previous: opening.binding.evidence,
+			choice: {
+				selection: next.selectionUuid,
+				caseId: row.caseId,
+				androidLookup: row.androidLookup,
+				...(row.searchSource && {
+					search: {
+						...row.searchSource,
+						answers: [...row.searchSource.answers],
+						caseType: row.caseType ?? "",
+					},
+				}),
+			},
+		});
 		const choose = async (row: PreviewCaseChoice, automatic: boolean) => {
 			if (pending.current) return;
 			pending.current = true;
@@ -964,33 +991,7 @@ function ConfiguredFormEntry({
 				session.getState().previewCaseTarget?.opening?.binding.evidence
 					.signature === opening.binding.evidence.signature;
 			try {
-				const result = await readFormOpeningAction(
-					{
-						app,
-						form: screen.formUuid,
-						module: screen.moduleUuid,
-						run,
-						entry: opening.entry,
-						blueprintDigest: opening.blueprintDigest,
-						persona,
-						viewerTimeZone: viewerTimeZone(),
-						navigationWidth: withNavigationWidth(device).windowWidth,
-						previous: opening.binding.evidence,
-						choice: {
-							selection: next.selectionUuid,
-							caseId: row.caseId,
-							androidLookup: row.androidLookup,
-							...(row.searchSource && {
-								search: {
-									...row.searchSource,
-									answers: [...row.searchSource.answers],
-									caseType: row.caseType ?? "",
-								},
-							}),
-						},
-					},
-					device,
-				);
+				const result = await readFormOpeningAction(choiceRequest(row), device);
 				if (!isCurrent()) return;
 				if (result.kind !== "opening") {
 					setChoiceFailure(result);
@@ -1049,6 +1050,8 @@ function ConfiguredFormEntry({
 						sessionData: projection.sessionData,
 						caseListLookupCounts: projection.caseListLookupCounts,
 						selectedCases: projection.selectedCases,
+						claimSearchResult: (row) =>
+							claimFormSearchResultAction(choiceRequest(row), device),
 						onChoose: (row, automatic) => {
 							void choose(row, automatic);
 						},

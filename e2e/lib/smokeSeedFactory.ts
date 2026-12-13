@@ -2085,7 +2085,14 @@ export async function createSmokeBuilders(
 					properties: { [seed.property]: seed.opens.value },
 				},
 			});
-			await caseStore.insert({
+			// The other patient's pregnancy can only enter this worker's
+			// restore through the Search result's claim.
+			const otherWorker = await withProjectContext(
+				seedProjectId,
+				SEED.userId,
+				SEED.viewerUserId,
+			);
+			await otherWorker.insert({
 				appId,
 				row: {
 					case_type: seed.pregnancies.caseType,

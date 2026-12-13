@@ -55,7 +55,10 @@ import {
 	previewParentCaseBeforeMenu,
 	previewParentCaseListHasDetails,
 } from "../engine/parentCaseSelection";
-import { previousTaskFormSelectors } from "../engine/previousTask";
+import {
+	previousTaskFormChoices,
+	previousTaskFormSelectors,
+} from "../engine/previousTask";
 import {
 	combineNavigationVisibility,
 	dependentMenuSelectionUuids,
@@ -652,8 +655,20 @@ export function enterAppTestForm(
 		entry.form.caseSelections !== undefined ||
 		entry.form.shadowOf !== undefined ||
 		(selection === undefined && entryWalksChoices(context.doc, formUuid))
-	)
-		return appTestFormOpening(context, state, moduleUuid, formUuid, []);
+	) {
+		// The menu already collected this choice. Opening a sibling consumes
+		// the common datum without replaying the list or the form command.
+		const choices =
+			state.screen.kind === "menu" && state.screen.moduleUuid === moduleUuid
+				? previousTaskFormChoices(
+						context.doc,
+						formUuid,
+						state.selections,
+						state.screen.sharedFormUuid,
+					)
+				: [];
+		return appTestFormOpening(context, state, moduleUuid, formUuid, choices);
+	}
 	if (state.screen.kind === "menu" && state.screen.taskCases) {
 		const [first, ...remaining] = previousTaskFormSelectors(
 			context.doc,
@@ -732,7 +747,7 @@ export function selectAppTestRecords(
 			"Open a record list before selecting records.",
 		);
 	const searchSource = appTestSearchSource(screen);
-	if (screen.formEntry) {
+	if (screen.formEntry && !screen.formEntry.opensMenu) {
 		const entry = screen.formEntry;
 		if (rows.length !== 1)
 			throw new AppTestActionError("Choose one record for this form.");
@@ -775,6 +790,7 @@ export function selectAppTestRecords(
 		);
 	const selections = { ...state.selections };
 	const selectsForMenu =
+		screen.formEntry?.opensMenu ||
 		!!screen.returnModules?.length ||
 		(screen.retainedFormTarget !== undefined &&
 			screen.retainedFormTarget.moduleUuid !== screen.moduleUuid) ||
@@ -797,6 +813,17 @@ export function selectAppTestRecords(
 		))
 			delete selections[uuid];
 	}
+	if (screen.formEntry?.opensMenu)
+		return {
+			...state,
+			selections,
+			screen: {
+				kind: "menu",
+				moduleUuid: screen.moduleUuid,
+				sharedFormUuid: screen.formEntry.formUuid,
+				taskCases: screen.taskCases,
+			},
+		};
 	const next: AppTestSessionState = {
 		...state,
 		selections,

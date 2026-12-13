@@ -81,7 +81,10 @@ import { androidListLookupResult } from "./androidListLookup";
 import { verifiedAutomaticCaseCarry } from "./automaticCaseCarry";
 import { loadCasesAction } from "./caseDataBinding";
 import { readCaseDatabaseSnapshot } from "./caseDataBindingHelpers";
-import type { ParentCaseSelection } from "./caseDataBindingTypes";
+import type {
+	ClaimSearchedCasesResult,
+	ParentCaseSelection,
+} from "./caseDataBindingTypes";
 import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
 import { deviceReceiptRangeSchema } from "./deviceJournal";
 import { readRetainedEndpointCaseFixture } from "./endpointCaseFixture";
@@ -130,6 +133,7 @@ import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import { atNavigationWidth, type PreviewDevice } from "./previewDevice";
 import {
 	SearchChoiceUnavailable,
+	searchClaimFailure,
 	searchClaimInputSchema,
 	searchClaimSelection,
 } from "./searchClaimSelection";
@@ -216,6 +220,23 @@ const requestSchema = z.strictObject({
 	receiptRange: deviceReceiptRangeSchema.optional(),
 });
 
+// Only a manual choice on an already signed opening can post this claim.
+const claimRequestSchema = requestSchema
+	.pick({
+		app: true,
+		module: true,
+		form: true,
+		run: true,
+		entry: true,
+		blueprintDigest: true,
+		persona: true,
+		viewerTimeZone: true,
+		navigationWidth: true,
+		previous: true,
+		choice: true,
+	})
+	.required({ previous: true, choice: true });
+
 function validSelectionIds(ids: readonly string[], maximum: number): boolean {
 	return ids.length <= maximum && new Set(ids).size === ids.length;
 }
@@ -276,12 +297,30 @@ export async function readFormOpeningAction(
 	device: PreviewDevice,
 ) {
 	const result = await readOpening(input, device);
-	if (result.kind === "receipt-run-ready")
+	if (result.kind === "receipt-run-ready" || result.kind === "claim-result")
 		return {
 			kind: "reopen",
 			message: FORM_RECORDS_UNLOADED,
 		} as const;
 	return result;
+}
+
+/** Claim the result on the signed step before rewinding it into the form.
+ * Web Apps can still refuse it on the original list after the claim lands. */
+export async function claimFormSearchResultAction(
+	input: z.input<typeof claimRequestSchema>,
+	device: PreviewDevice,
+): Promise<ClaimSearchedCasesResult> {
+	const result = await readOpening(input, device, "claim");
+	if (result.kind === "claim-result") return result.claim;
+	if (result.kind === "unauthenticated") return result;
+	return {
+		kind: "refused",
+		message:
+			"message" in result
+				? result.message
+				: new SearchChoiceUnavailable().message,
+	};
 }
 
 export async function authorizeSavedFormReceiptRun(
@@ -296,8 +335,11 @@ export async function authorizeSavedFormReceiptRun(
 async function readOpening(
 	input: z.input<typeof requestSchema>,
 	device: PreviewDevice,
+	operation: "open" | "claim" = "open",
 ) {
-	const parsed = requestSchema.safeParse(input);
+	const parsed = (
+		operation === "claim" ? claimRequestSchema : requestSchema
+	).safeParse(input);
 	const reopen = {
 		kind: "reopen",
 		message: FORM_RECORDS_CHANGED,
@@ -331,8 +373,9 @@ async function readOpening(
 			menu,
 			laterLists,
 		}) as const;
-	if (!parsed.success) return reopen;
-	const args = parsed.data;
+	if (!parsed.success || (operation === "claim" && !parsed.data.choice?.search))
+		return reopen;
+	const args: z.output<typeof requestSchema> = parsed.data;
 	try {
 		const context = await resolveAuthorizedPreviewContext({
 			workerSession: true,
@@ -1481,7 +1524,7 @@ async function readOpening(
 				);
 				if (!language) return reopen;
 				const { lookup } = prior;
-				const { query } = await searchClaimSelection(
+				const membership = await searchClaimSelection(
 					{
 						doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
 						appId: args.app,
@@ -1515,15 +1558,33 @@ async function readOpening(
 				// and the Search datum. A supporting or request-only case can
 				// be in the response without being offered to the worker.
 				const [offered] = await context.store.query({
-					...query,
+					...membership.query,
 					caseIds: [choice.caseId],
 				});
 				if (
-					!offered?.heldOnDevice ||
+					offered?.heldOnDevice === undefined ||
 					offered.case_id !== choice.caseId ||
 					offered.case_type !== search.caseType
 				)
 					return reopen;
+				if (operation === "claim") {
+					// A sibling session may already have restored the result. Only
+					// an unheld case needs a claim. The store rechecks membership
+					// in the same transaction as the write.
+					const posted = offered.heldOnDevice
+						? { created: [], alreadyClaimed: [] }
+						: await context.store.claimCases({
+								appId: args.app,
+								caseIds: [choice.caseId],
+								fromSearches: [membership],
+								expectedAppMutationSeq: audience.revision,
+							});
+					return {
+						kind: "claim-result",
+						claim: { kind: "claimed", ...posted },
+					} as const;
+				}
+				if (!offered.heldOnDevice) return reopen;
 				if (!rows.has(choice.caseId)) {
 					// A claim posted at Results may have brought new cases onto
 					// the device. Keep the earlier values and submitted patches
@@ -1838,6 +1899,16 @@ async function readOpening(
 			error instanceof FlatClosePayloadTooLargeError
 		)
 			return { kind: "error", message: error.message } as const;
+		if (
+			error instanceof Error &&
+			error.name === "CaptureSubmissionRejectedError"
+		)
+			return reopen;
+		if (operation === "claim")
+			return {
+				kind: "claim-result",
+				claim: searchClaimFailure(error, args.app),
+			} as const;
 		if (error instanceof AppAccessError)
 			return { kind: "error", message: "App not found." } as const;
 		if (
@@ -1857,11 +1928,6 @@ async function readOpening(
 				reason: error.reason,
 				message: error.message,
 			} as const;
-		if (
-			error instanceof Error &&
-			error.name === "CaptureSubmissionRejectedError"
-		)
-			return reopen;
 		throw error;
 	}
 }
