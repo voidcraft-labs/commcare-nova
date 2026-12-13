@@ -3497,11 +3497,13 @@ function* deriveCaseOperationProgram(
 	);
 	// The submitted block is determined before individual answer leaves
 	// can be hidden. An empty submitted write is not an implicit type change.
-	const linkEffects = directLinkEffects(doc, formUuid, record.contentCaseType, {
-		directTargetTypes,
-		typeChangesMet,
-		guards,
-	});
+	const linkEffects = directLinkEffects(
+		doc,
+		formUuid,
+		record.contentCaseType,
+		{ directTargetTypes, typeChangesMet, guards },
+		entryUuid,
+	);
 	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
 	const ownCase =
 		own === undefined || record.caseType === undefined || form.type === "survey"
@@ -3778,9 +3780,16 @@ function* deriveCaseOperationProgram(
 						? "childless"
 						: "omitted";
 		const directTypes = directTargetTypes.get(operation.uuid);
-		const linkEffect = authoredCaseChanges.has(operation.uuid)
-			? linkEffects.get(operation.uuid)
-			: undefined;
+		const savedBlock =
+			authoredCaseChanges.has(operation.uuid) &&
+			(committedOperation.action !== "own" || sharedLeaves === undefined);
+		const linkEffect = savedBlock ? linkEffects.get(operation.uuid) : undefined;
+		// Each entry chooses which record receives the answers. The one
+		// physical form still supplies the type written by a saved guard.
+		const guardCaseType =
+			savedBlock && operationGuardKinds(committedOperation).length > 0
+				? (committedOperation.caseType ?? record.contentCaseType)
+				: undefined;
 		const targetTypes = linkEffect
 			? new Set([...(directTypes ?? []), ...linkEffect.incoming])
 			: directTypes;
@@ -3840,11 +3849,7 @@ function* deriveCaseOperationProgram(
 			...(nativeUpdateAnswerLeaves && {
 				nativeUpdateAnswerLeaves: true as const,
 			}),
-			...(authoredCaseChanges.has(operation.uuid) &&
-				boundOperation.action !== "own" &&
-				operationGuardKinds(boundOperation).length > 0 && {
-					assignsTypeInGuard: true as const,
-				}),
+			...(guardCaseType !== undefined && { guardCaseType }),
 			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&
 				(ownSaveToCase ||

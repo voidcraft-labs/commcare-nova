@@ -178,7 +178,7 @@ export interface EnvelopeCaseOperation {
 	/** Admitted storage types for the selected or created case this block references. */
 	readonly directTargetTypes?: ReadonlySet<string>;
 	/** A Save to Case link with no other update leaves can write its
-	 * declared type to the case an earlier operation created. */
+	 * declared type to a selected or newly created case. */
 	readonly implicitType?: string;
 	/**
 	 * For each write with a `via`, keyed by the write's array index, the case
@@ -200,8 +200,9 @@ export interface EnvelopeCaseOperation {
 	readonly advancedLoadBlock?: "omitted" | "childless" | "update";
 	/** The native load takes the current worker record from its authenticated opening. */
 	readonly advancedWorkerLoad?: true;
-	/** Save to Case emits a sibling that writes the effective case type. */
-	readonly assignsTypeInGuard?: true;
+	/** The default type in a Save to Case guard comes from the physical
+	 * form, even when a shared entry selects a different type. */
+	readonly guardCaseType?: string;
 	/** An untyped basic external-ID leaf serializes the datetime's calendar day. */
 	readonly basicExternalIdDay?: true;
 	/** A present, blank calendar-day source clears this Basic follow-up's case name. */
