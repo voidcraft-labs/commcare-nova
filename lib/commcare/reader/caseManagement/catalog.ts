@@ -86,6 +86,7 @@ import {
 	CASE_SCALAR_PROPERTY_NAMES,
 	isStandardCaseListProperty,
 } from "@/lib/domain/standardCaseProperties";
+import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
 import { planPlacements } from "../../placement";
 import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { withCandidate } from "../candidate";
@@ -97,6 +98,7 @@ import {
 	type ComparedType,
 	comparedTypes,
 } from "../expressions/comparedTypes";
+import type { ScannedReads } from "../expressions/scanReads";
 import { appPlace } from "../place";
 import type { ReaderKnownCaseTypes } from "../types";
 import type { DraftField } from "../xform";
@@ -118,7 +120,7 @@ type CatalogType = Catalog[number];
 /** System-owned schemas do not become authored case-type declarations. A menu
  *  that lists worker records reads the derived worker schema. */
 const NOT_CATALOGUED: ReadonlySet<string> = new Set([
-	"commcare-user",
+	USERCASE_CASE_TYPE,
 	"user-owner-mapping-case",
 ]);
 
@@ -1330,7 +1332,7 @@ function finishCaseCatalog(
 	for (const link of links) noteType(caseTypes, link.parent);
 	noteParents(caseTypes, links, selections, ctx.input.held?.caseTypes);
 	if (links.some((link) => link.source))
-		PROVISIONAL_LINKS.set(ctx, { links, selections, initial: caseTypes });
+		PROVISIONAL_LINKS.set(ctx, { links, selections, inferred: new Map() });
 	const selects = selectTypes(
 		writes.flatMap((one) =>
 			one.read === true
@@ -1389,9 +1391,52 @@ const PROVISIONAL_LINKS = new WeakMap<
 	{
 		readonly links: readonly ReadLink[];
 		readonly selections: readonly SelectedRelation[];
-		readonly initial: Catalog;
+		readonly inferred: Map<string, string>;
 	}
 >();
+
+type ScannedParent = ScannedReads["parentLinks"][number];
+
+function validReadParent({ child, parent }: ScannedParent): boolean {
+	return (
+		CASE_TYPE_PATTERN.test(child) &&
+		CASE_TYPE_PATTERN.test(parent) &&
+		child !== USERCASE_CASE_TYPE &&
+		parent !== USERCASE_CASE_TYPE
+	);
+}
+
+/** A typed walk through `parent` supplies a default only where no other
+ * source gave the child a parent. Search rows and expressions agree. */
+export function declareScannedParent(
+	catalog: Draft<Catalog>,
+	link: ScannedParent,
+): void {
+	if (!validReadParent(link)) return;
+	let child = catalog.find((type) => type.name === link.child);
+	if (child?.parent_type !== undefined) return;
+	if (child === undefined) {
+		child = { name: link.child, properties: [] };
+		catalog.push(child);
+	}
+	if (!catalog.some((type) => type.name === link.parent))
+		catalog.push({ name: link.parent, properties: [] });
+	child.parent_type = link.parent;
+	child.relationship = "child";
+}
+
+/** Remember the first valid walk even when a provisional writer already
+ * supplies its parent. The writer may belong to another type after binding. */
+export function rememberReadParents(
+	ctx: ReadContext,
+	links: ScannedReads["parentLinks"],
+): void {
+	const inferred = PROVISIONAL_LINKS.get(ctx)?.inferred;
+	if (inferred === undefined) return;
+	for (const link of links)
+		if (!inferred.has(link.child) && validReadParent(link))
+			inferred.set(link.child, link.parent);
+}
 
 export function settleLinkOwners(
 	ctx: ReadContext,
@@ -1438,24 +1483,19 @@ export function settleLinkOwners(
 		properties: [],
 	}));
 	noteParents(revised, links, first.selections, ctx.input.held?.caseTypes);
-	const initialParents = new Set(
-		first.initial
-			.filter((type) => type.parent_type !== undefined)
-			.map((type) => type.name),
-	);
 	return withCandidate(doc, (draft) => {
-		for (const [index, type] of (draft.caseTypes ?? []).entries()) {
+		const catalog = draft.caseTypes;
+		if (!catalog) return;
+		for (const [index, type] of catalog.entries()) {
 			if (!affected.has(type.name)) continue;
 			const { name: _name, properties: _properties, ...next } = revised[index];
-			// The Search and expression readers can add a parent inferred
-			// from a subcase query where no link supplied one.
-			if (next.parent_type !== undefined || initialParents.has(type.name)) {
-				delete type.parent_type;
-				delete type.relationship;
-			}
+			delete type.parent_type;
+			delete type.relationship;
 			delete type.relations;
 			Object.assign(type, next);
 		}
+		for (const [child, parent] of first.inferred)
+			if (affected.has(child)) declareScannedParent(catalog, { child, parent });
 	});
 }
 
@@ -2079,24 +2119,9 @@ export function catalogAsRead(
 		for (const read of reads) noteProperty(draft, read.caseType, read.property);
 		// A walk to the cases under a case names the child type and its parent
 		// where the catalog says neither.
-		for (const link of subcases) {
-			if (
-				!CASE_TYPE_PATTERN.test(link.child) ||
-				!CASE_TYPE_PATTERN.test(link.parent) ||
-				NOT_CATALOGUED.has(link.child) ||
-				NOT_CATALOGUED.has(link.parent)
-			)
-				continue;
-			const known = draft.find((type) => type.name === link.child);
-			if (known?.parent_type !== undefined) continue;
-			if (known === undefined) draft.push({ name: link.child, properties: [] });
-			if (!draft.some((type) => type.name === link.parent))
-				draft.push({ name: link.parent, properties: [] });
-			const child = draft.find((type) => type.name === link.child);
-			if (child === undefined) continue;
-			child.parent_type = link.parent;
-			child.relationship = "child";
-		}
+		for (const link of subcases)
+			if (!NOT_CATALOGUED.has(link.child) && !NOT_CATALOGUED.has(link.parent))
+				declareScannedParent(draft, link);
 		declareSelectTypes(draft, selects);
 		// Every property kept keeps the type the document declares for it, as a
 		// reading of its export is told it (`ReaderInput.held.caseTypes`) and

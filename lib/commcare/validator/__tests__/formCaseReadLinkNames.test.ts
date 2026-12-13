@@ -35,7 +35,9 @@ import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
+	advancedSearchInputDef,
 	type BlueprintDoc,
+	calculatedColumn,
 	implicitFormSelectionId,
 	proseText,
 	replacementFormSelection,
@@ -52,13 +54,19 @@ import { possibleCaseOperationResultTypes } from "@/lib/domain/caseTypeFormula";
 import {
 	coalesce,
 	concat,
+	count,
+	double,
 	eq,
 	formField,
+	gt,
 	ifExpr,
+	input,
 	literal,
 	neq,
 	prop,
+	subcasePath,
 	term,
+	whenInput,
 } from "@/lib/domain/expression/builders";
 import { slotContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
@@ -283,6 +291,14 @@ async function readLinkCatalogs(writer: BlueprintDoc) {
 	const again = readHqApp(await readBackInput(adopted, servedExport(adopted)));
 	if (again.kind !== "read") throw new Error(JSON.stringify(again.findings));
 	return [first, again].map((reading) => {
+		for (const form of Object.values(reading.draft.doc.forms))
+			if (form.type === "registration")
+				console.log(
+					"RETAINED",
+					reading === first,
+					JSON.stringify(form.caseOperations),
+					JSON.stringify(reading.draft.doc.caseTypes),
+				);
 		expect(reading.defects).toEqual([]);
 		return new CaseRelationCatalog(reading.draft.doc.caseTypes ?? []);
 	});
@@ -1303,85 +1319,96 @@ describe("a read no one name walks for every member", () => {
 		},
 	);
 
+	function registrationWithLink(
+		condition: "type" | "whole change" | "none",
+		identifier: "parent" | "guardian",
+	) {
+		const changed = members([[{ identifier: "home" }]]);
+		const registration = U("register");
+		const target = { kind: "op", opUuid: OP("register") } as const;
+		const answer = formField(U("new_name"));
+		changed.forms[registration] = {
+			uuid: registration,
+			name: "Register",
+			id: "register",
+			type: "registration",
+			caseOperations: [
+				{
+					uuid: target.opUuid,
+					id: "register",
+					action: "own",
+					name: term(answer),
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "register"],
+					},
+				},
+				{
+					uuid: OP("convert"),
+					id: "convert",
+					action: "update",
+					caseType: "member",
+					target,
+					retype: "visit",
+					...(condition === "type" && {
+						retypeCondition: neq(answer, literal("join")),
+					}),
+					...(condition === "whole change" && {
+						condition: neq(answer, literal("join")),
+					}),
+					placement: {
+						kind: "save-to-case",
+						path:
+							condition === "whole change"
+								? ["nova_operations", "if_visit", "convert"]
+								: ["nova_operations", "convert"],
+					},
+				},
+				{
+					uuid: OP("connect"),
+					id: "connect",
+					action: "update",
+					caseType: "visit",
+					target,
+					links: [
+						{
+							identifier,
+							targetType: "household",
+							relationship: "child",
+							target: {
+								kind: "expression",
+								expr: term(literal("household-42")),
+							},
+							keepTargetId: true,
+						},
+					],
+					placement: {
+						kind: "save-to-case",
+						path:
+							condition === "whole change"
+								? ["nova_operations", "if_linked", "connect"]
+								: ["nova_operations", "connect"],
+					},
+				},
+			],
+		};
+		changed.formOrder[MEMBERS].push(registration);
+		addFixtureField(changed, registration, {
+			uuid: U("new_name"),
+			id: "new_name",
+			kind: "text",
+			label: proseText("Name"),
+		});
+		return { changed, registration };
+	}
+
 	it.each(["type", "whole change", "none"] as const)(
 		"checks a later link change to the registration's own ID (condition on %s)",
 		async (condition) => {
-			const changed = members([[{ identifier: "home" }]]);
-			const registration = U("register");
-			const target = { kind: "op", opUuid: OP("register") } as const;
-			const answer = formField(U("new_name"));
-			changed.forms[registration] = {
-				uuid: registration,
-				name: "Register",
-				id: "register",
-				type: "registration",
-				caseOperations: [
-					{
-						uuid: target.opUuid,
-						id: "register",
-						action: "own",
-						name: term(answer),
-						placement: {
-							kind: "save-to-case",
-							path: ["nova_operations", "register"],
-						},
-					},
-					{
-						uuid: OP("convert"),
-						id: "convert",
-						action: "update",
-						caseType: "member",
-						target,
-						retype: "visit",
-						...(condition === "type" && {
-							retypeCondition: neq(answer, literal("join")),
-						}),
-						...(condition === "whole change" && {
-							condition: neq(answer, literal("join")),
-						}),
-						placement: {
-							kind: "save-to-case",
-							path:
-								condition === "whole change"
-									? ["nova_operations", "if_visit", "convert"]
-									: ["nova_operations", "convert"],
-						},
-					},
-					{
-						uuid: OP("connect"),
-						id: "connect",
-						action: "update",
-						caseType: "visit",
-						target,
-						links: [
-							{
-								identifier: "guardian",
-								targetType: "household",
-								relationship: "child",
-								target: {
-									kind: "expression",
-									expr: term(literal("household-42")),
-								},
-								keepTargetId: true,
-							},
-						],
-						placement: {
-							kind: "save-to-case",
-							path:
-								condition === "whole change"
-									? ["nova_operations", "if_linked", "connect"]
-									: ["nova_operations", "connect"],
-						},
-					},
-				],
-			};
-			changed.formOrder[MEMBERS].push(registration);
-			addFixtureField(changed, registration, {
-				uuid: U("new_name"),
-				id: "new_name",
-				kind: "text",
-				label: proseText("Name"),
-			});
+			const { changed, registration } = registrationWithLink(
+				condition,
+				"guardian",
+			);
 
 			// The follow-on block inherits the condition on the whole change.
 			// A condition on the type alone leaves the later block unguarded.
@@ -1432,6 +1459,51 @@ describe("a read no one name walks for every member", () => {
 					condition === "type" ? [guardian] : [],
 				);
 				expect(declared.edges("visit", "guardian")).toEqual([guardian]);
+			}
+		},
+	);
+
+	it.each(["none", "column", "Search"] as const)(
+		"keeps the member parent only for a separate household count (%s)",
+		async (source) => {
+			const { changed } = registrationWithLink("whole change", "parent");
+			const writer = withoutHouseholdRead(changed);
+			// Neither a parent selection nor the registration supplies a
+			// member parent. The registration connects only converted visits.
+			delete writer.modules[MEMBERS].parentCaseModuleUuid;
+			const households = writer.modules[HOUSEHOLDS];
+			const list = households.caseListConfig;
+			if (!list) throw new Error("Missing the household list.");
+			const total = count(subcasePath("parent", "member"));
+			const id = U("member_count");
+			if (source === "column") {
+				list.columns.push(calculatedColumn(id, "Members", total));
+				list.listColumnOrder.push(id);
+				list.detailColumnOrder.push(id);
+			} else if (source === "Search") {
+				// Only the Search row, never a device list filter, reads the count.
+				households.caseSearchConfig = {};
+				list.searchInputs.push(
+					advancedSearchInputDef(
+						id,
+						"member_count",
+						"More members than",
+						"text",
+						whenInput(input(id), gt(total, double(term(input(id))))),
+					),
+				);
+			}
+			expect(codes(writer)).toEqual([]);
+			const parent = {
+				identifier: "parent",
+				targetType: "household",
+				relationship: "child",
+			};
+			for (const declared of await readLinkCatalogs(writer)) {
+				expect(declared.edges("visit", "parent")).toEqual([parent]);
+				expect(declared.edges("member", "parent")).toEqual(
+					source === "none" ? [] : [parent],
+				);
 			}
 		},
 	);
