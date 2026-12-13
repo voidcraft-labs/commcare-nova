@@ -17,7 +17,12 @@ import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { NO_RECORDED_HOLDS } from "@/lib/doc/placementHolds";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
-import type { BlueprintDoc, Expression, PersistableDoc } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	caseOperationSchema,
+	type Expression,
+	type PersistableDoc,
+} from "@/lib/domain";
 import {
 	formField,
 	ifExpr,
@@ -477,7 +482,10 @@ it.each([
 				kind: "updateForm",
 				uuid: FORM,
 				patch: {},
-				caseOperationChange: { operation: "add", value: operation },
+				caseOperationChange: {
+					operation: "add",
+					value: caseOperationSchema.parse(operation),
+				},
 			},
 		]);
 		const expected = marked
