@@ -94,6 +94,7 @@ import {
 	double,
 	eq,
 	formatDate,
+	formExpressionFacts,
 	formField,
 	gt,
 	ifExpr,
@@ -5418,6 +5419,16 @@ describe("engine → builder → executor acceptance", () => {
 											),
 										},
 										{
+											uuid: U("padded_mixed"),
+											id: "padded_mixed",
+											kind: "hidden",
+											calculate: ifExpr(
+												eq(formField(U("note")), literal("x")),
+												read("codes"),
+												read("padded"),
+											),
+										},
+										{
 											uuid: U("fallback"),
 											id: "fallback",
 											kind: "hidden",
@@ -5473,7 +5484,11 @@ describe("engine → builder → executor acceptance", () => {
 								},
 								{
 									property: "padded",
-									value: ifExpr(useFallback, read("padded"), read("codes")),
+									value: ifExpr(
+										useFallback,
+										read("padded_mixed"),
+										read("codes"),
+									),
 								},
 								{
 									property: "compared",
@@ -5489,6 +5504,9 @@ describe("engine → builder → executor acceptance", () => {
 				},
 			);
 			assertAdmittedPreviewDoc(doc);
+			const fields = formExpressionFacts(doc, form)?.fields;
+			expect(fields?.get(U("mixed"))?.type).toBe("multi_select");
+			expect(fields?.get(U("padded_mixed"))?.type).toBe("multi_select");
 			const store = makeStore(true);
 			await seedSessionCase(store, doc);
 			const snapshot = await store.readDeviceCaseDatabase({
