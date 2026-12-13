@@ -42,7 +42,11 @@ import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import { previewPlatformRules } from "../platform";
 import type { DeviceReceiptRange } from "./deviceJournal";
-import { evaluateAfterSubmit, frameChoiceEntry } from "./formLinkEvaluation";
+import {
+	evaluateAfterSubmit,
+	frameChoiceEntry,
+	sessionDatumId,
+} from "./formLinkEvaluation";
 import type {
 	FormOpeningAudience,
 	FormOpeningProjection,
@@ -80,24 +84,6 @@ const receiptFunctions: ReadonlySet<string> = new Set([
 ]);
 
 type SubmittedIds = ReadonlyMap<string, { readonly value: string }>;
-
-// HQ's own case_id can read back as a case property. Only the exact
-// session path needs no case database and proves a direct copy.
-function sessionDatumId(node: WireExpr): string | undefined {
-	const path = node.k === "expansion" && node.of === "case" ? node.expr : node;
-	if (
-		path.k === "path" &&
-		path.root.k === "instance" &&
-		path.root.decl.id === "commcaresession" &&
-		path.steps.length === 3 &&
-		path.steps.every(
-			(step) => step.axis === "child" && step.predicates.length === 0,
-		) &&
-		path.steps[0].name === "session" &&
-		path.steps[1].name === "data"
-	)
-		return path.steps[2].name;
-}
 
 function readsOnlySubmittedIds(node: WireExpr, ids: SubmittedIds): boolean {
 	switch (node.k) {
@@ -386,8 +372,7 @@ export async function verifiedAutomaticCaseCarry(
 	)
 		return;
 	const own = ownFormChoice(doc, audience.form);
-	if (own?.source.kind !== "choose" || (keepsResult && own.source.under))
-		return;
+	if (own?.source.kind !== "choose") return;
 	const implicit =
 		entrySelectionSettings(doc.forms[audience.form]) === undefined;
 	// A link can supply this choice by name or as the implicit menu case.
@@ -570,10 +555,7 @@ export async function verifiedAutomaticCaseCarry(
 		: formLinkTargetDatumIds(doc, ctx, target);
 	const allowed = new Set(
 		formCaseSelections(doc, audience.form)
-			.filter(
-				(row) =>
-					row.source.kind === "choose" && (!keepsResult || !row.source.under),
-			)
+			.filter((row) => row.source.kind === "choose")
 			.map((row) => row.uuid),
 	);
 	const choices = new Map<Uuid, string>();

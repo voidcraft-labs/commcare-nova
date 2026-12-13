@@ -47,6 +47,7 @@ import {
 	linkedFirstMenuCases,
 	moduleFirstMenuCases,
 } from "../engine/frameLanding";
+import type { PostSubmissionFrame } from "../engine/postSubmissionEvaluation";
 import { registrationReturnSearchesFromStart } from "../registrationReturnSearch";
 import { type AppTestContext, appTestFlatSelection } from "./context";
 import { appTestDataRefusal } from "./dataRefusal";
@@ -454,6 +455,52 @@ export async function submitAppTest(
 					: { searchResults: formContext.searchResults }),
 			},
 		);
+		// Decide while we have the receipt that supplied this frame. A
+		// pending Android link can run after another form has submitted.
+		const prepareFrame = (frame: PostSubmissionFrame): PostSubmissionFrame => {
+			const target = frame.route;
+			if (
+				frame.replayChoice ||
+				frame.collection ||
+				target.kind !== "form" ||
+				target.carried.kind !== "carried" ||
+				!target.carried.caseId ||
+				entryWalksChoices(context.doc, target.formUuid)
+			)
+				return frame;
+			const linkedId = target.carried.caseId;
+			// A registration or child datum can allocate an ID even when
+			// the create never runs. Only a saved case can supply the list.
+			const created =
+				(mutation.kind === "registration" &&
+					result.primaryCaseIds.length === 1 &&
+					result.primaryCaseIds[0] === linkedId &&
+					patch.rows.some((row) => row.case_id === linkedId)) ||
+				(built.program?.entryCaseKeys?.size &&
+					carriesSubmittedChild(
+						context.doc,
+						{
+							app: scope.appId,
+							form: screen.formUuid,
+							module: screen.moduleUuid,
+							key: enteredKey,
+							operations: result.operations,
+							suppliedCaseIds: built.program.suppliedCaseIds,
+						},
+						linkedId,
+					));
+			const replay =
+				context.rules.automaticChoiceRewind === "keep-result"
+					? created
+					: (mutation.kind !== "registration" || created) &&
+						rechecksLinkedCase(
+							context.doc,
+							target,
+							created ? [linkedId] : result.primaryCaseIds,
+							context.rules,
+						);
+			return replay ? { ...frame, replayChoice: true } : frame;
+		};
 		/* The session's platform decides which pushed frame runs: Android
 		 * runs the top one and keeps the rest pending, Web Apps opens the top
 		 * one alone (`afterSubmitStack.ts`). */
@@ -461,7 +508,7 @@ export async function submitAppTest(
 			state.afterSubmitStack,
 			submittedPath,
 			pushed.frames.map((frame) => ({
-				route: frame,
+				route: prepareFrame(frame),
 				landing: afterSubmitFrameLanding({
 					doc: context.doc,
 					route: frame.route,
@@ -665,45 +712,7 @@ export async function submitAppTest(
 			case "form": {
 				const target = next.route;
 				const walks = entryWalksChoices(context.doc, target.formUuid);
-				const linkedId =
-					!walks && !next.collection && target.carried.kind === "carried"
-						? target.carried.caseId
-						: undefined;
-				// A registration or child datum can allocate an ID even when
-				// the create never runs. Only a saved case can supply the list.
-				const created =
-					linkedId &&
-					((mutation.kind === "registration" &&
-						result.primaryCaseIds.length === 1 &&
-						result.primaryCaseIds[0] === linkedId &&
-						patch.rows.some((row) => row.case_id === linkedId)) ||
-						(built.program?.entryCaseKeys?.size &&
-							carriesSubmittedChild(
-								context.doc,
-								{
-									app: scope.appId,
-									form: screen.formUuid,
-									module: screen.moduleUuid,
-									key: enteredKey,
-									operations: result.operations,
-									suppliedCaseIds: built.program.suppliedCaseIds,
-								},
-								linkedId,
-							)));
-				// Android keeps the new ID. Web Apps checks an implicit
-				// choice on the local list, except when inline Search supplies it.
-				const replay =
-					linkedId &&
-					(context.rules.automaticChoiceRewind === "keep-result"
-						? created
-						: (mutation.kind !== "registration" || created) &&
-							rechecksLinkedCase(
-								context.doc,
-								target,
-								created ? [linkedId] : result.primaryCaseIds,
-								context.rules,
-							));
-				if (walks || replay) {
+				if (walks || ("replayChoice" in next && next.replayChoice)) {
 					// An implicit menu choice has no named selection on the
 					// frame. Bind its single carried ID to the form's own datum.
 					const own = ownFormChoice(context.doc, target.formUuid);

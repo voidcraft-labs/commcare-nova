@@ -6753,9 +6753,18 @@ it.each([
 ] as const)(
 	"%s follows an allocated child ID after Save to Case changes its type (%s)",
 	async (platform, listed) => {
-		const { doc, households, episodes, start, finish } = allocatedChildDoc(
-			scope.appId,
-		);
+		const { doc, households, episodes, start, finish, inspect } =
+			allocatedChildDoc(scope.appId);
+		if (platform === "android") {
+			// The second link carries the submitted primary. Finish never
+			// created this case, and the list still excludes reviewed cases.
+			doc.forms[finish].formLinks = [
+				{
+					uuid: testUuid("inspect-reviewed-episode"),
+					target: { type: "form", moduleUuid: episodes, formUuid: inspect },
+				},
+			];
+		}
 		if (listed === "episodes and reviewed cases") {
 			const list = doc.modules[episodes].caseListConfig;
 			if (!list) throw new Error("Expected an episode list");
@@ -6846,6 +6855,12 @@ it.each([
 				},
 			},
 		});
+		if (platform === "android")
+			expect(current.observation).toMatchObject({
+				screen: "form",
+				route: { formUuid: inspect, selectedRecordIds: [caseId] },
+				questions: [{ path: "comment" }],
+			});
 		await step({ kind: "finish" });
 	},
 );

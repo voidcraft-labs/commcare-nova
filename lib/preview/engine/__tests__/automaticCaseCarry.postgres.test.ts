@@ -2382,6 +2382,33 @@ it("keeps the Android child ID when the household form opened through another me
 	await verifyAndroidAllocatedChild("child ID", "listing");
 });
 
+it("keeps the Android child ID only under the household that supplied it", async () => {
+	const device = androidDevice();
+	const { linked, caseId } = await linkAllocatedChild(
+		device,
+		"under household",
+	);
+	const home = { selection: priorRecord, caseId: "home" };
+	const child = { selection: currentEpisode, caseId };
+	expect(linked.carried).toEqual([home, child]);
+	for (const carried of [
+		[{ ...home, caseId: "away" }, child],
+		[home, { ...child, caseId: "other" }],
+	]) {
+		expect(
+			await readFormOpeningAction({ ...linked, carried }, device),
+		).toMatchObject({ kind: "reopen" });
+	}
+	expect(await readFormOpeningAction(linked, device)).toMatchObject({
+		kind: "opening",
+		projection: {
+			primaryCaseIds: [caseId],
+			choices: [home, child],
+			complete: true,
+		},
+	});
+});
+
 async function verifyWebAppsAllocatedChild(
 	source: ChildLink,
 	autoSelectSingle = false,
@@ -2907,11 +2934,14 @@ it.each([
 	{ device: androidDevice(), route: "allocated child ID active link" },
 	{ device: androidDevice(), route: "skipped child create otherwise" },
 	{ device: webAppsDevice(), route: "closed household" },
+	...devices.map(({ device }) => ({ device, route: "retyped household" })),
 ])(
 	"resumes Previous before a dependent member choice on $device.platform ($route)",
 	async ({ device, route }) => {
 		const skipped = route === "skipped child create otherwise";
 		const closed = route === "closed household";
+		const retyped = route === "retyped household";
+		const createFlag = testUuid("create-household-flag");
 		const allocated =
 			skipped ||
 			route === "allocated child ID otherwise" ||
@@ -2944,6 +2974,14 @@ it.each([
 						properties: [{ name: "first_note", label: "First note" }],
 					},
 					{ name: "member", parent_type: "household", properties: [] },
+					...(retyped
+						? [
+								{
+									name: "reviewed",
+									properties: [{ name: "first_note", label: "First note" }],
+								},
+							]
+						: []),
 				],
 				modules: [
 					{
@@ -2951,9 +2989,10 @@ it.each([
 						caseType: "household",
 						caseListConfig: {
 							...list(),
-							...(!closed && {
-								filter: eq(prop("household", "first_note"), literal("Open")),
-							}),
+							...(!closed &&
+								!retyped && {
+									filter: eq(prop("household", "first_note"), literal("Open")),
+								}),
 						},
 						forms: [
 							{
@@ -2974,7 +3013,19 @@ it.each([
 								name: "Visit",
 								type: "followup",
 								postSubmit: "previous",
-								fields: [f({ uuid: note, kind: "text", id: "note" })],
+								fields: [
+									f({ uuid: note, kind: "text", id: "note" }),
+									...(skipped
+										? [
+												f({
+													uuid: createFlag,
+													kind: "hidden",
+													id: "create_flag",
+													calculate: term(literal("Skip")),
+												}),
+											]
+										: []),
+								],
 							},
 							{
 								name: "Other work",
@@ -3009,11 +3060,15 @@ it.each([
 				];
 				form.caseOperations = [
 					{
-						action: "update",
+						...(closed
+							? { action: "close" as const }
+							: {
+									action: "update" as const,
+									...(retyped && { retype: "reviewed" }),
+								}),
 						id: "finish_household",
 						uuid: testUuid("finish-household"),
 						caseType: "household",
-						...(closed && { closeAfter: true as const }),
 						target: {
 							kind: "expression",
 							expr: term({
@@ -3031,12 +3086,12 @@ it.each([
 						uuid: newHousehold,
 						caseType: "household",
 						...(skipped && {
-							condition: eq(formField(note), literal("Create")),
+							condition: eq(formField(createFlag), literal("Create")),
 						}),
 						target: { kind: "new" },
 						name: term(formField(note)),
 					});
-				if (route !== "direct" && !closed) {
+				if (route !== "direct" && !closed && !retyped) {
 					delete form.postSubmit;
 					// Even when the create is skipped, only the exact allocated ID
 					// reaches Otherwise. An empty session value takes the link.
@@ -3069,10 +3124,10 @@ it.each([
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
 		VALUES ($1,$2,'a','household','A','open',$3,'{"first_note":"Open"}'),
 		       ($1,$2,'b','household','B','open',$3,'{"first_note":"Open"}'),
-		       ($1,$2,'c','household','C','open',$3,'{"first_note":"Done"}'),
+		       ($1,$2,'c','household','C',$4,$3,'{"first_note":"Done"}'),
 		       ($1,$2,'child-a','member','Amy','open',$3,'{}'),
 		       ($1,$2,'child-b','member','Bea','open',$3,'{}')`,
-			[app, project, member.id],
+			[app, project, member.id, retyped || closed ? "closed" : "open"],
 		);
 		await pool.query(
 			`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
@@ -3111,6 +3166,11 @@ it.each([
 		});
 		if (!result.caseDatabasePatch)
 			throw new Error("Expected a household update");
+		if (retyped)
+			expect(
+				result.caseDatabasePatch.rows.find((row) => row.case_id === "a")
+					?.case_type,
+			).toBe("reviewed");
 		if (closed)
 			expect(
 				result.caseDatabasePatch.rows.find((row) => row.case_id === "a")
@@ -3136,6 +3196,7 @@ it.each([
 			formUuid: visit,
 			platform: device.platform,
 			submittedCaseIds: result.caseIds,
+			submittedRows: result.caseDatabasePatch.rows,
 			selections: {},
 			entryChoices: openingEntryChoices(opened.projection),
 			caseDatabase: overlayCaseDatabasePatch(
@@ -3168,7 +3229,7 @@ it.each([
 		if (device.platform === "web-apps") {
 			expect(resumed.projection.choices).toEqual([]);
 			expect(resumed.next?.selectionUuid).toBe(home);
-			if (closed) {
+			if (closed || retyped) {
 				expect(
 					await readFormOpeningAction(
 						{ ...again, receiptRange: undefined },

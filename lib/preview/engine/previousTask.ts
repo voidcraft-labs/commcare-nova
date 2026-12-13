@@ -484,6 +484,11 @@ export function resolvePreviousTask(args: {
 	readonly doc: BlueprintDoc;
 	readonly formUuid: Uuid;
 	readonly submittedCaseIds: readonly string[];
+	/** Only this submission can explain a type change to an earlier choice. */
+	readonly submittedRows?: readonly {
+		readonly case_id: string;
+		readonly case_type: string;
+	}[];
 	readonly platform: Platform;
 	readonly selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
 	/** The choices the submitting entry walked, when it walked its own. */
@@ -558,6 +563,14 @@ export function resolvePreviousTask(args: {
 					choice.selection === walked.selectionUuid &&
 					choice.caseId === walked.caseId,
 			);
+			const changedChoice =
+				retainedChoice &&
+				row &&
+				args.submittedRows?.some(
+					(saved) =>
+						saved.case_id === walked.caseId &&
+						saved.case_type === row.case_type,
+				);
 			// Surveys may ask for a case of the menu's own type, but they
 			// never submit a primary case ID.
 			const own = ownFormChoice(args.doc, args.formUuid);
@@ -594,6 +607,7 @@ export function resolvePreviousTask(args: {
 					!common &&
 					!rechecksBeforeCommand &&
 					!rechecksAfterCommand &&
+					!changedChoice &&
 					!(primary && keepsSession) &&
 					!priorSearch)
 			)

@@ -45,6 +45,7 @@ import type { CompletedFormSearch } from "./xpathInstances";
 import { homeSelectionConsumers } from "@/lib/commcare";
 import {
 	entryDatumIdResolver,
+	entryDatumIds,
 	entryFrameDatums,
 	entrySelectionDatumSources,
 	type FormLinkProjectionContext,
@@ -59,6 +60,7 @@ import {
 	targetFrameChildren,
 } from "@/lib/commcare/formLinkProjection";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
+import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	type BlueprintDoc,
 	effectivePostSubmit,
@@ -74,6 +76,7 @@ import {
 	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
+import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
 import type {
 	Expression,
 	FormExpressionSlotRef,
@@ -672,6 +675,24 @@ export function carriedCaseFromSelections(
 			};
 }
 
+// HQ's own case_id can read back as a case property. Only the exact
+// session path needs no case database and proves a direct copy.
+export function sessionDatumId(node: WireExpr): string | undefined {
+	const path = node.k === "expansion" && node.of === "case" ? node.expr : node;
+	if (
+		path.k === "path" &&
+		path.root.k === "instance" &&
+		path.root.decl.id === "commcaresession" &&
+		path.steps.length === 3 &&
+		path.steps.every(
+			(step) => step.axis === "child" && step.predicates.length === 0,
+		) &&
+		path.steps[0].name === "session" &&
+		path.steps[1].name === "data"
+	)
+		return path.steps[2].name;
+}
+
 /** The selection datums a frame's target installs, and the automatic match
  *  of each to a source datum when the link names no datums. */
 function targetSelectionPlan(
@@ -715,12 +736,70 @@ function targetSelectionPlan(
 				)
 			: undefined;
 	return {
+		ctx,
+		sourceModuleUuid,
+		target,
 		targetDatumId,
 		targetSelections,
 		choices,
 		automaticMatches,
 		home: homeSelectionConsumers(doc, ctx, targetChildren),
 	};
+}
+
+/** The carried ID may also be a literal or come from a different picker.
+ * Match the two forms' own selection datums on this exact link. */
+function carriesPrimarySelection(
+	input: FormLinkEvaluationInput,
+	entry: FormLinkEntry,
+	plan: ReturnType<typeof targetSelectionPlan>,
+): boolean {
+	const { doc, formUuid, routeMenuUuid } = input;
+	const submitted = ownFormChoice(doc, formUuid);
+	if (submitted?.source.kind !== "choose") return false;
+	const { ctx, sourceModuleUuid, target, targetDatumId, automaticMatches } =
+		plan;
+	if (target.type !== "form") return false;
+	const own = ownFormChoice(doc, target.formUuid);
+	if (own?.source.kind !== "choose" || own.source.under) return false;
+	const to = selectedCaseDatumId(doc, ctx, target.moduleUuid, target.formUuid);
+	const from = entryDatumIds(
+		doc,
+		ctx,
+		routeMenuUuid ?? sourceModuleUuid,
+		formUuid,
+	).find(
+		(row) =>
+			row.scalar &&
+			row.refs.some(
+				(ref) =>
+					ref.kind === "form-selection" && ref.selection === submitted.uuid,
+			),
+	);
+	if (!to || !from) return false;
+	if (automaticMatches) return automaticMatches.get(to) === from.id;
+	const manual = entry.link.datums?.find(
+		({ name }) => targetDatumId(name) === to,
+	);
+	if (
+		manual?.xpath.kind !== "term" ||
+		(manual.xpath.term.kind !== "session-datum" &&
+			manual.xpath.term.kind !== "form-case")
+	)
+		return false;
+	const value = projectFormLinkSessionExpression(
+		doc,
+		ctx,
+		formUuid,
+		manual.xpath,
+		{
+			entity: "form",
+			uuid: formUuid,
+			slot: "form_link_datum_xpath",
+			member: { linkUuid: entry.link.uuid, datum: manual.name },
+		},
+	);
+	return sessionDatumId(value) === from.id;
 }
 
 function firstMenuRecipients(
@@ -798,14 +877,27 @@ export function projectTargetCaseSelections(
 }
 
 export async function projectTargetCaseSelectionsAsync(
+	...args: Parameters<typeof projectTargetCaseFrameAsync>
+): Promise<readonly TargetCaseSelection[]> {
+	return (await projectTargetCaseFrameAsync(...args)).selections;
+}
+
+/** The frame and its source match use the same physical datum plan. */
+export async function projectTargetCaseFrameAsync(
 	input: FormLinkEvaluationInput,
 	formUuid: Uuid,
 	entry: FormLinkEntry,
 	evaluateAsync: FormLinkAsyncEvaluator,
 	world?: FormLinkWorkerWorld,
-): Promise<readonly TargetCaseSelection[]> {
+) {
+	const plan = targetSelectionPlan(
+		input.doc,
+		formUuid,
+		entry,
+		input.routeMenuUuid,
+	);
 	const { targetDatumId, targetSelections, automaticMatches, home, choices } =
-		targetSelectionPlan(input.doc, formUuid, entry, input.routeMenuUuid);
+		plan;
 	const { link } = entry;
 	const projected: TargetCaseSelection[] = [];
 	for (const datum of targetSelections) {
@@ -843,7 +935,10 @@ export async function projectTargetCaseSelectionsAsync(
 			...(held.caseName !== undefined && { caseName: held.caseName }),
 		});
 	}
-	return projected;
+	return {
+		selections: projected,
+		carriesPrimary: () => carriesPrimarySelection(input, entry, plan),
+	};
 }
 
 export async function carriedCaseForAsync(
