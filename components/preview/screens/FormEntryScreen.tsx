@@ -150,7 +150,11 @@ export function FormEntryScreen({
 	const hasLocalCases = usePreviewHasLocalCases();
 	const walks =
 		target?.formUuid === screen.formUuid &&
-		(target.menuChoiceOnRewind !== undefined ||
+		// Back restores the signed choices, including a pending picker.
+		// The original form link only launches the first arrival.
+		((target.opening?.binding.run === run &&
+			target.opening.binding.module === screen.moduleUuid) ||
+			target.menuChoiceOnRewind !== undefined ||
 			(target.entryChoices !== undefined &&
 				(target.openedByLink || entryWalksChoices(doc, screen.formUuid))));
 	const noMatchesAdmission = useCaseListRegistrationAdmission(
@@ -383,6 +387,7 @@ function ConfiguredFormEntry({
 	 * holds, as `FormScreen` does for a form that needs no opening. A
 	 * rewound menu is waiting for the worker to choose a replacement. */
 	const autoSelect =
+		!stored &&
 		held === undefined &&
 		target?.menuChoiceOnRewind === undefined &&
 		!ownChoices &&

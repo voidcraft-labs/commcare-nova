@@ -694,6 +694,9 @@ carries `selections` that Formplayer replays on every request
 `MenuSessionRunnerService.advanceSessionWithSelections`); Android has no
 address, and shows the session as it stands
 (`lib/routing/previewSelectionsHistory.ts`, `rules.poppedEntrySelections`).
+A pending picker on a form link has its own history entry. Back restores
+its signed opening even when the form normally needs no signature. The
+worker can choose again without replaying the link.
 
 A form's entry is where the builder's address and Web Apps' part. Web Apps
 writes the form session onto the form's address as the form opens

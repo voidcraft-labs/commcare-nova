@@ -1174,14 +1174,17 @@ async function postAppTestClaims(
 	});
 	// Android follows every claim with a sync. On Web Apps a sibling
 	// session may have claimed a case after this session's last restore.
-	if (created.length === 0 && !context.rules.claimThenSync) {
+	const needsRestore = () => {
+		if (created.length || context.rules.claimThenSync) return true;
 		const known = new Set(next.deviceCases.rows.map((row) => row.case_id));
-		if (posted.every((id) => known.has(id))) return { context, state: next };
-	}
-	const deviceCases = await context.store.readDeviceCaseDatabase({
-		appId: scope.appId,
-		restoreScope: context.restoreScope,
-	});
+		return posted.some((id) => !known.has(id));
+	};
+	const deviceCases = needsRestore()
+		? await context.store.readDeviceCaseDatabase({
+				appId: scope.appId,
+				restoreScope: context.restoreScope,
+			})
+		: next.deviceCases;
 	let resumed = screen;
 	if (screen.kind === "form")
 		resumed = {
