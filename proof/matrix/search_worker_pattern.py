@@ -65,28 +65,62 @@ def check_search(params, body, village):
     return {"params": params, "ids": ids}
 
 
-def _configure(author, app_id):
+def exercise_saved_search(document, driver, name, configure, inspect):
+    """Save the HQ Search page on the source, first publish and a real edit of the reopened app."""
+    from corehq import privileges
     from corehq.apps.app_manager.models import CaseSearch
 
-    # Retain the Clients registration and Active clients. The full corpus
-    # app also has a single-date Search field that requires Web Apps.
-    with author.step("pattern:both-platforms"):
-        app = operations.held_app(author.state, app_id)
-        app.modules = app.modules[:2]
-        app.modules[0].search_config = CaseSearch()
-        app.cloudcare_enabled = True
-        app.save()
-    save_list(
-        author, app_id, 1, columns=[_column("name", "Name")],
-        sort_elements=[_sort("priority", "int", "ascending", "last")], filter=ACTIVE_FILTER,
-    )
-    variant, = [row for row in registry.load_variants() if row.id == VARIANT]
-    change = variant.change
-    ops.set_json(author, app_id, change["pointer"], change["value"])
-    ops.set_json(author, app_id, "/modules/1/search_config/default_properties/-", {
-        "property": "commcare_sort", "doc_type": "DefaultCaseSearchProperty", "defaultValue": f"'{ORDER}'",
-    })
-    return change["value"]["defaultValue"]
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        unit, app_id = project.unit, project.app_id
+        author = Authoring(unit, {}, document.id, driver, unit.operation)
+        # Retain the Clients registration and Active clients. The full corpus
+        # app also has a single-date Search field that requires Web Apps.
+        with author.step(f"{name}:both-platforms"):
+            app = operations.held_app(unit, app_id)
+            app.modules = app.modules[:2]
+            app.modules[0].search_config = CaseSearch()
+            app.cloudcare_enabled = True
+            app.save()
+        configure(author, app_id)
+
+        def identities():
+            app = operations.held_app(unit, app_id)
+            return [(menu.unique_id, [(f.unique_id, f.xmlns) for f in menu.forms]) for menu in app.modules]
+
+        original = identities()
+        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+            with author.step(f"{name}:reader"):
+                credential = operations.seed_api_user(unit, "search@example.org", edit_locations=True, mobile_access=True)
+        target = {"appId": app_id, "domain": unit.domain}
+        for stage in ("source", "published", "edited"):
+            saved = pages.fresh_section_save(driver, unit, pages.CASE_SEARCH, app_id, original[1][0])
+            assert saved.save and saved.save.status == 200 and not saved.refused, (stage, saved)
+            assert identities() == original
+            menu = operations.held_app(unit, app_id).modules[1]
+            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
+                answers = retain.app_reads(author, app_id, credential)
+                data, media = retain.project_data_reads(author, app_id, credential)
+            source = retain.reading_input(answers, data, media, BASE, claims="full")
+            source["declaration"] = {"runsOnlyOn": None, "splitDatetime": False}
+            request = {
+                "id": f"{name}-{stage}", "mode": "first-read", "input": source,
+                "holds": [{"key": "app", "pointer": "", "value": None}],
+            }
+            if stage == "source":
+                request["emitApplication"] = target
+            [read] = retain.run_bundle([request])
+            assert read["kind"] == "read", read.get("findings", read)
+            edit = inspect(project, stage, menu, read)
+            if stage == "edited":
+                break
+            if stage == "published":
+                [read] = retain.run_bundle([{**request, "emitApplication": {**target, "mutations": [edit]}}])
+                assert read["kind"] == "read", read.get("findings", read)
+            application = read["application"]
+            with author.step(f"{name}:publish-{stage}"):
+                result = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
+            assert result.status == 200 and result.response["success"], result
+            assert result.response["app_id"] == app_id, result
 
 
 def _pattern(condition):
@@ -97,67 +131,35 @@ def _pattern(condition):
 
 
 def exercise_search(document, driver, observe):
-    """HQ authoring, first publish, and a real edit to the freshly reopened app."""
-    from corehq import privileges
-
     workers = _workers(document)
-    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
-        unit, app_id = project.unit, project.app_id
-        author = Authoring(unit, {}, document.id, driver, unit.operation)
-        expression = _configure(author, app_id)
+    variant, = [row for row in registry.load_variants() if row.id == VARIANT]
+    change = variant.change
 
-        def identities():
-            app = operations.held_app(unit, app_id)
-            return [(menu.unique_id, [(f.unique_id, f.xmlns) for f in menu.forms]) for menu in app.modules]
+    def configure(author, app_id):
+        save_list(
+            author, app_id, 1, columns=[_column("name", "Name")],
+            sort_elements=[_sort("priority", "int", "ascending", "last")], filter=ACTIVE_FILTER,
+        )
+        ops.set_json(author, app_id, change["pointer"], change["value"])
+        ops.set_json(author, app_id, "/modules/1/search_config/default_properties/-", {
+            "property": "commcare_sort", "doc_type": "DefaultCaseSearchProperty", "defaultValue": f"'{ORDER}'",
+        })
 
-        original = identities()
-        with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
-            with author.step("pattern:reader"):
-                credential = operations.seed_api_user(unit, "search@example.org", edit_locations=True, mobile_access=True)
-        target = {"appId": app_id, "domain": unit.domain}
-        for stage, pattern, villages in (
-            ("source", "^a", ("north", "south")),
-            ("published", "^a", ("north", "south")),
-            ("edited", "^b", ("south", "north")),
-        ):
-            saved = pages.fresh_section_save(driver, unit, pages.CASE_SEARCH, app_id, original[1][0])
-            assert saved.save and saved.save.status == 200 and not saved.refused, (stage, saved)
-            assert identities() == original
-            menu = operations.held_app(unit, app_id).modules[1]
-            assert same(menu.case_details.short.filter, ACTIVE_FILTER), menu.case_details.short.filter
+    def inspect(project, stage, menu, read):
+        assert same(menu.case_details.short.filter, ACTIVE_FILTER), menu.case_details.short.filter
+        if stage == "source":
             rows = menu.search_config.default_properties
-            if stage == "source":
-                assert [row.defaultValue for row in rows if row.property == "_xpath_query"][-1] == expression
+            assert [row.defaultValue for row in rows if row.property == "_xpath_query"][-1] == change["value"]["defaultValue"]
+        doc = read["held"][0]["found"]
+        module = doc["moduleOrder"][1]
+        condition = doc["modules"][module]["caseListConfig"]["searchCondition"]
+        pattern, villages = ("^b", ("south", "north")) if stage == "edited" else ("^a", ("north", "south"))
+        assert _pattern(condition)["pattern"] == pattern, condition
+        for worker, village in zip(workers, villages, strict=True):
+            observe(project, stage, worker, village)
+        if stage == "published":
+            changed = deepcopy(condition)
+            _pattern(changed)["pattern"] = "^b"
+            return {"kind": "setCaseListMeta", "uuid": module, "patch": {"searchCondition": changed}}
 
-            with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
-                answers = retain.app_reads(author, app_id, credential)
-                data, media = retain.project_data_reads(author, app_id, credential)
-            source = retain.reading_input(answers, data, media, BASE, claims="full")
-            source["declaration"] = {"runsOnlyOn": None, "splitDatetime": False}
-            request = {
-                "id": f"worker-pattern-{stage}", "mode": "first-read", "input": source,
-                "holds": [{"key": "app", "pointer": "", "value": None}],
-            }
-            if stage == "source":
-                request["emitApplication"] = target
-            [read] = retain.run_bundle([request])
-            assert read["kind"] == "read", read.get("findings", read)
-            doc = read["held"][0]["found"]
-            module = doc["moduleOrder"][1]
-            condition = doc["modules"][module]["caseListConfig"]["searchCondition"]
-            assert _pattern(condition)["pattern"] == pattern, condition
-            for worker, village in zip(workers, villages, strict=True):
-                observe(project, stage, worker, village)
-            if stage == "edited":
-                break
-            if stage == "published":
-                changed = deepcopy(condition)
-                _pattern(changed)["pattern"] = "^b"
-                [read] = retain.run_bundle([{**request, "emitApplication": {**target, "mutations": [{
-                    "kind": "setCaseListMeta", "uuid": module, "patch": {"searchCondition": changed},
-                }]}}])
-                assert read["kind"] == "read", read.get("findings", read)
-            application = read["application"]
-            with author.step(f"pattern:publish-{stage}"):
-                result = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
-            assert result.status == 200 and result.response["success"], result
+    exercise_saved_search(document, driver, "worker-pattern", configure, inspect)
