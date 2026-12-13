@@ -1207,7 +1207,7 @@ function sameProposal(
 		if (resultA !== resultB) {
 			if (resultA === undefined || resultB === undefined) return false;
 			if (!sameXPathText(resultA, resultB)) {
-				if (!searchOnly || !inputInstance) return false;
+				if (!inputInstance) return false;
 				if (
 					!sameXPathText(
 						withoutAnswerGuards(resultA, inputInstance),
@@ -3418,7 +3418,6 @@ export function readCaseDetails(
 			// Equal spellings share one registration. With different guards each
 			// screen owns its claims and any change the first publish makes.
 			if (
-				expression === undefined &&
 				other?.resultFormula &&
 				!sameXPathText(resultFormula.text, other.resultFormula.text)
 			) {
@@ -3427,19 +3426,14 @@ export function readCaseDetails(
 					detail: register(other.resultFormula, [screens[1]]),
 				};
 			} else {
-				const physical =
-					expression === undefined
-						? screens.filter((_, i) =>
-								i === 0
-									? column.short !== undefined
-									: column.long !== undefined,
-							)
-						: [column.short !== undefined ? screens[0] : screens[1]];
+				const physical = screens.filter((_, i) =>
+					i === 0 ? column.short !== undefined : column.long !== undefined,
+				);
 				column.resultSources = {
 					result: register(
 						resultFormula,
 						physical,
-						expression === undefined ? twin : undefined,
+						other?.resultFormula ? twin : undefined,
 					),
 				};
 			}

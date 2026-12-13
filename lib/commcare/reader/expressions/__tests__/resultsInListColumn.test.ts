@@ -440,6 +440,69 @@ describe("a list column that reads a search's results", () => {
 		);
 	});
 
+	it.each([false, true])(
+		"accounts for both screens when the Search branch and ordinary branch share a field (Details guarded %s)",
+		async (guarded) => {
+			const answer =
+				"instance('search-input:results')/input/field[@name = 'village']";
+			const source = `if(count(current()/../../results) > 0, concat(./case_name, ' / ', ${answer}), ./case_name)`;
+			const columns = [["Location", source]] as const;
+			const body = sortedBody(app(false), columns, columns);
+			body.modules[0].case_details.short.sort_elements = [];
+			if (guarded)
+				body.modules[0].case_details.long.columns[1].field = source.replace(
+					answer,
+					`if(count(instance('search-input:results')/input/field) > 0, ${answer}, '')`,
+				);
+			const result = readHqApp(
+				await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+				{ claims: "full" },
+			);
+			expect(result.defects).toEqual([]);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const fields = [`${longPath}/1/field`, `${shortPath}/1/field`];
+			for (const key of [
+				"schema:DetailColumn.field",
+				"instance-scheme:search-input",
+			]) {
+				expect(
+					[...result.claims.records()]
+						.filter(
+							(c) =>
+								c.key === key &&
+								fields.includes(c.where) &&
+								c.standing === "held",
+						)
+						.map((c) => c.where)
+						.sort(),
+				).toEqual(fields);
+			}
+			const { doc, facts } = result.draft;
+			expect(
+				facts.rewrites
+					.filter((r) => r.id === "empty-rows-guard")
+					.map((r) => r.pointer)
+					.sort(),
+			).toEqual(guarded ? [fields[1]] : fields);
+			const published = servedExport(doc, {
+				root: { cloudcare_enabled: true },
+			});
+			const { short, long } = (published.body as AppJson).modules[0]
+				.case_details;
+			expect(short.columns[1].field).toEqual(long.columns[1].field);
+			expect(short.columns[1].field).toContain(
+				"if(count(instance('search-input:results')/input/field) > 0",
+			);
+			const back = readHqApp(await readBackInput(doc, published));
+			if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+			expect(back.draft.facts.rewrites).toEqual([]);
+			expect(back.draft.doc.modules[doc.moduleOrder[0]].caseListConfig).toEqual(
+				doc.modules[doc.moduleOrder[0]].caseListConfig,
+			);
+		},
+	);
+
 	it.each(["home", "away"])(
 		"checks the rest of a partly guarded calculation before sharing a column (%s)",
 		async (suffix) => {
