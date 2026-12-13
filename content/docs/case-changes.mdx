@@ -32,6 +32,12 @@ the ID the original form assigned it. A calculated ID can keep part of a
 longer string. For example, if an HQ form uses `substr` to keep the final five
 characters of a generated value, Nova keeps that calculation when you republish.
 
+Some forms read a question’s starting value for the case ID as the form
+opens. A later answer won’t change that ID. If the create always runs
+and the ID is always blank when the form reads it, Nova flags the
+problem before bringing the app in. A create inside a repeat can use
+the answer in its own row.
+
 A form that updates several selected cases can also create a case with a
 calculated ID. If that ID belongs to a selected case, what happens to it
 follows the order of the saved case changes. The shared update still reaches
@@ -700,6 +706,9 @@ A form brought in from CommCare HQ can have a separate calculation that sets the
 after a Save to Case change. If the calculation uses another question,
 changing that answer can determine the final type even when the earlier type
 change has its own condition. Preview runs both changes in their saved order.
+
+When the final check repeats the same condition, editing the condition
+once updates both places. A separate calculation keeps its own rule.
 
 A type change keeps existing answers in their original form. For example,
 `007` stays `007` when the new type treats it as a number. A numeric comparison

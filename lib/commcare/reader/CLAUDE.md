@@ -529,6 +529,20 @@ preserving the current selected row and the context inside predicates.
 A filter on the current case in `count(self)` runs inline. The checker
 and printer both keep the form context for its relative answers.
 
+A root create evaluates its ID expression at the target of its `xforms-ready`
+action, in ready order. A later assignment cannot supply it. The
+blank-ID check resolves a direct relative answer there, just as it resolves
+the dependencies of an earlier calculation. A repeated create uses a live
+bind. For a direct answer in an update, recognize the generated presence
+check from that property's bind and retain any remaining condition. On a
+follow-up, only a change assigned to the basic slot owns the case block
+HQ appends. The empty block beside Save to Case contributes no second
+location for the authored change.
+For a conditional type change the emitter prints its test again at each
+guard. Compare both reads from their respective type leaves, keeping
+predicate-local paths and any steps out of a repeat distinct. An independent
+guard calculation stays a separate expression.
+
 A first reading is told no property's type, so a property no writer types takes the type the
 record slots that compare it give (`expressions/comparedTypes.ts`): a comparison with a value of a
 known type, through each branch of an `if`, `coalesce`, `switch` or `cond` the property stands in

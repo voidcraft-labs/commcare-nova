@@ -47,6 +47,7 @@ import {
 	eq,
 	formField,
 	gt,
+	isIn,
 	literal,
 	now,
 	or,
@@ -501,7 +502,8 @@ const WHEN = testUuid("stc-when");
 
 /** A follow-up whose blocks create patients, with a text and a date-and-time
  *  question, and `operations` after its own arm. */
-function stampsApp(operations: CaseOperation[]): BlueprintDoc {
+function stampsApp(operations: CaseOperation[], repeat?: Uuid): BlueprintDoc {
+	const when = f({ kind: "datetime", id: "when", uuid: WHEN });
 	return buildDoc(
 		{
 			caseTypes: [
@@ -527,7 +529,15 @@ function stampsApp(operations: CaseOperation[]): BlueprintDoc {
 							type: "followup",
 							fields: [
 								f({ kind: "text", id: "seen", uuid: SEEN }),
-								f({ kind: "datetime", id: "when", uuid: WHEN }),
+								repeat === undefined
+									? when
+									: f({
+											kind: "repeat",
+											id: "visits",
+											uuid: repeat,
+											repeat_mode: "user_controlled",
+											children: [when],
+										}),
 							],
 						},
 					],
@@ -549,7 +559,7 @@ function stampsApp(operations: CaseOperation[]): BlueprintDoc {
 function stampedCreate(
 	id: string,
 	writes: CaseOperation["writes"],
-): CaseOperation {
+): CaseOperation & { action: "create" } {
 	return {
 		uuid: testUuid(`stc-${id}`),
 		id,
@@ -558,7 +568,7 @@ function stampedCreate(
 		target: { kind: "new" },
 		name: term(formField(SEEN)),
 		writes,
-	} as CaseOperation;
+	};
 }
 
 describe("a value read through its wrapper", () => {
@@ -850,12 +860,43 @@ describe("the worker's record and the own arm in a block", () => {
 
 	it("keeps one presence check and the authored condition after renaming a relative answer", async () => {
 		const value = term({ kind: "field", uuid: SEEN, spelling: "relative" });
-		const condition = or(eq(value, literal("a")), eq(value, literal("b")));
+		const condition = isIn(value, literal("a"), literal("b"));
 		const writes = [
 			{ property: "note", value },
 			{ property: "seen_by", value, condition },
 		];
-		const first = await readExport(visitApp([{ ...ownVisited, writes }]));
+		async function readVisit(doc: BlueprintDoc, question: string) {
+			const body = exportedBody(doc);
+			const [xml] = Object.values(body._attachments as Record<string, string>);
+			const nodes = parseXml(xml).children;
+			// HQ also appends /data/case. The answer starts five steps below
+			// the root in the form's own Save to Case block.
+			const answer = `../../../../../${question}`;
+			for (const { property, condition } of writes) {
+				const path = `/data/nova_operations/patient/case/update/${property}`;
+				const bind = findOne(
+					(node) => node.name === "bind" && node.attribs.nodeset === path,
+					nodes,
+					true,
+				);
+				expect(bind?.attribs.calculate).toBe(answer);
+				const present = `count(${answer}) > 0`;
+				expect(bind?.attribs.relevant).toBe(
+					condition === undefined
+						? present
+						: `${present} and (${answer} = 'a' or ${answer} = 'b')`,
+				);
+			}
+			const read = await readExport(doc, body);
+			const own = read.forms[PATIENT_FORM].caseOperations?.[0];
+			expect(own?.action).toBe("own");
+			expect(own?.writes).toEqual(writes);
+			return read;
+		}
+		const first = await readVisit(
+			visitApp([{ ...ownVisited, writes }]),
+			"seen",
+		);
 		const edit = mutationCommitVerdict(
 			first,
 			[
@@ -869,31 +910,7 @@ describe("the worker's record and the own arm in a block", () => {
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
 		expect(edit.ok ? [] : edit.findings).toEqual([]);
-		const body = exportedBody(edit.nextDoc);
-		const [xml] = Object.values(body._attachments as Record<string, string>);
-		const nodes = parseXml(xml).children;
-		const answer = "../../../../../observed";
-		for (const { property, condition } of writes) {
-			const bind = findOne(
-				(node) =>
-					node.name === "bind" &&
-					node.attribs.nodeset?.endsWith(`/case/update/${property}`) === true,
-				nodes,
-				true,
-			);
-			expect(bind?.attribs.calculate).toBe(answer);
-			const present = `count(${answer}) > 0`;
-			expect(bind?.attribs.relevant).toBe(
-				condition === undefined
-					? present
-					: `${present} and (${answer} = 'a' or ${answer} = 'b')`,
-			);
-		}
-		for (const doc of [first, await readExport(edit.nextDoc, body)]) {
-			const own = doc.forms[PATIENT_FORM].caseOperations?.[0];
-			expect(own?.action).toBe("own");
-			expect(own?.writes).toEqual(writes);
-		}
+		await readVisit(edit.nextDoc, "observed");
 	});
 
 	it("keeps the worker's name and owner presence checks separate from authored conditions", async () => {
@@ -975,6 +992,25 @@ describe("the worker's record and the own arm in a block", () => {
 		const writes = [{ property: "seen_on", value }];
 		const doc = await readExport(stampsApp([stampedCreate("visit", writes)]));
 		const create = doc.forms[testUuid("stc-stamps")].caseOperations?.find(
+			(operation) => operation.action === "create",
+		);
+		expect(create?.writes).toEqual(writes);
+	});
+
+	it("keeps the default answer spelling when a repeat supplies current() for the visit day", async () => {
+		const repeat = testUuid("stc-visits");
+		const writes = [
+			{ property: "seen_on", value: dateCoerce(term(formField(WHEN))) },
+		];
+		const doc = stampsApp(
+			[{ ...stampedCreate("visit", writes), forEach: { repeat } }],
+			repeat,
+		);
+		const body = exportedBody(doc);
+		const [xml] = Object.values(body._attachments as Record<string, string>);
+		expect(xml).toContain('calculate="current()/../../../../../when"');
+		const read = await readExport(doc, body);
+		const create = read.forms[testUuid("stc-stamps")].caseOperations?.find(
 			(operation) => operation.action === "create",
 		);
 		expect(create?.writes).toEqual(writes);
@@ -1162,7 +1198,7 @@ describe("a several-case form's shared update of every chosen case", () => {
 			);
 			// The shared row tests the string of its source. The untyped leaf
 			// calculates the number itself, with no fixed-column trim wrapper.
-			const answer = relative ? "../".repeat(8) + "village" : "/data/village";
+			const answer = relative ? `${"../".repeat(8)}village` : "/data/village";
 			expect(external?.attribs.calculate).toBe(`number(${answer})`);
 			expect(external?.attribs.relevant).toBe(
 				`string(number(${answer})) != ''`,

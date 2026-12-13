@@ -138,7 +138,7 @@ def test_relative_ready_case_id_uses_the_opening_answer(hq, core_runner, editor_
 
 
 def test_relative_worker_update_keeps_answer_presence(hq, core_runner, editor_driver, tmp_path):
-    """An absent answer and an explicit decision to keep the old value both omit the write."""
+    """A visible blank clears the property. A hidden answer or a declined update leaves it alone."""
     path = f"{PATH}/update/visits"
 
     def source(xmlns):
@@ -163,17 +163,22 @@ def test_relative_worker_update_keeps_answer_presence(hq, core_runner, editor_dr
         assert bind.get("relevant") == f"count({value}) > 0 and /data/decision != 'keep'"
         restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
         restore.append(etree.fromstring(_initial().encode()))
-        for decision in ("save", "keep", "hidden"):
-            answers = {"/data/decision": decision, f"/data/{name}": "clinic"}
+        for decision, answer, written in (
+            ("save", "clinic", "clinic"),
+            ("save", "", ""),
+            ("keep", "clinic", None),
+            ("hidden", "clinic", None),
+        ):
+            answers = {"/data/decision": decision, f"/data/{name}": answer}
             run = _survey_run(core_runner, app, form, answers, restore=etree.tostring(restore))
             assert run["end"] == "submitted", run
             submission, _ = unmarked_submission(run)
             sent = etree.fromstring(submission)
-            assert sent.findtext(f"{{*}}{name}") == (None if decision == "hidden" else "clinic")
+            assert sent.findtext(f"{{*}}{name}") == (None if decision == "hidden" else answer)
             [block] = sent.iter(f"{{{CASE}}}case")
             assert block.get("case_id") == WORKER_CASE
-            assert block.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") == ("clinic" if decision == "save" else None)
-            expected = "clinic" if decision == "save" else "before"
+            assert block.findtext(f"{{{CASE}}}update/{{{CASE}}}visits") == written
+            expected = "before" if written is None else written
             [device] = etree.fromstring(form_step(run)["caseDb"].encode()).xpath("case[@case_id=$id]", id=WORKER_CASE)
             assert device.findtext("visits") == expected
             seeded = operations.process_case_blocks(state, _submission(_initial()))

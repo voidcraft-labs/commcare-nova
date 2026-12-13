@@ -984,7 +984,7 @@ interface ProposedRow {
 				readonly kind: "answer";
 				readonly field: DraftField;
 				readonly site: ClaimSite;
-				readonly spelling?: "relative" | "current";
+				readonly spelling?: "relative";
 				readonly calendarDay?: true;
 		  };
 	readonly condition?: { readonly text: string; readonly site: ClaimSite };
@@ -3091,15 +3091,15 @@ function readBlock(
 					clock.field.answerType = "datetime";
 				});
 			}
+			// bindFieldPaths supplies current() for an answer in the same or
+			// an enclosing repeat. Only a bare path needs an explicit spelling.
 			const directAnswer = (field: DraftField): ProposedRow["value"] => ({
 				kind: "answer",
 				field,
 				site: { element: bind, attribute: "calculate" },
 				...(valueNode !== undefined &&
-					relativeContextPathSteps(valueNode) !== undefined && {
-						spelling: resolveContextPath(valueNode, rowPath, root)
-							? "current"
-							: "relative",
+					resolveContextPath(valueNode, rowPath, root) === undefined && {
+						spelling: "relative" as const,
 					}),
 				...(rawDay && { calendarDay: true as const }),
 			});
@@ -4075,11 +4075,11 @@ function heldRetypeGuardType(
 	return { kind: tree === type ? "fixed" : "skipped", caseType: type.value };
 }
 
-/** The emitter prints the same condition at two different type leaves.
- * Compare the paths from their common ancestor. A shorter climb still
- * names a node inside one block, even if both paths have identical text.
- * Keep every step above that ancestor, including exits from a repeat.
- * In a predicate only current() still starts at the type leaf. */
+/** Compare the two copies the emitter prints from different type leaves.
+ * A read of the operation's own name can be a short climb on its update,
+ * but must leave the guard and descend back into the operation there.
+ * Only fold the paths inside those generated blocks. Above their common
+ * ancestor every climb matters, including an exit from a repeat. */
 function sameRetypeTest(
 	test: FormSyntax,
 	guard: readonly string[],
@@ -4089,14 +4089,36 @@ function sameRetypeTest(
 	if (!condition) return false;
 	let common = 0;
 	while (common < guard.length && guard[common] === update[common]) common++;
-	const project = (tree: FormSyntax, path: readonly string[]) => {
-		const climb = path.length - common;
-		let local = false;
+	let invalid = false;
+	const project = (tree: FormSyntax, bind: readonly string[]) => {
 		const visit = (
 			node: FormSyntax,
 			predicate = false,
 			step = false,
 		): FormSyntax => {
+			// Only the head of a path starts at the bind. Within a predicate
+			// bare paths start at its candidate while current() keeps the bind.
+			const steps = !step && relativeContextPathSteps(node);
+			if (steps) {
+				const current = resolveContextPath(node, bind, "data") !== undefined;
+				if (predicate && !current) return node;
+				let up = 0;
+				while (steps[up] === "..") up++;
+				if (up > bind.length || steps.includes("..", up)) {
+					invalid = true;
+					return node;
+				}
+				const shared = Math.min(common, bind.length - up);
+				const down = bind.slice(shared, bind.length - up);
+				// A key for comparison only. The brackets cannot be part of
+				// an authored variable name.
+				return {
+					kind: "variable",
+					name: JSON.stringify([current, shared, ...down, ...steps.slice(up)]),
+					from: node.from,
+					to: node.to,
+				};
+			}
 			switch (node.kind) {
 				case "group":
 				case "negative":
@@ -4114,49 +4136,25 @@ function sameRetypeTest(
 						where: visit(node.where, true),
 					};
 				case "call":
-					if (node.name === "current") local = true;
 					return {
 						...node,
 						args: node.args.map((arg) => visit(arg, predicate)),
 					};
-				case "child": {
-					const steps = relativeContextPathSteps(node);
-					if (
-						!step &&
-						steps?.length === climb &&
-						steps.every((s) => s === "..")
-					) {
-						if (resolveContextPath(node, path, "data") !== undefined)
-							return {
-								kind: "call",
-								name: "current",
-								args: [],
-								from: node.from,
-								to: node.to,
-							};
-						if (!predicate)
-							return { kind: "self", from: node.from, to: node.to };
-					}
+				case "child":
 					return {
 						...node,
 						...(node.left && { left: visit(node.left, predicate, step) }),
 						step: visit(node.step, predicate, true),
 					};
-				}
-				case "self":
-				case "parent":
-				case "name":
-				case "axis":
-					if (!predicate && !step) local = true;
+				default:
+					return node;
 			}
-			return node;
 		};
-		const result = visit(tree);
-		return local ? undefined : result;
+		return visit(tree);
 	};
-	const left = project(test, guard);
-	const right = project(condition, update);
-	return !!left && !!right && sameSyntax(left, right, { ruleSet: "form" });
+	const atGuard = project(test, guard);
+	const atUpdate = project(condition, update);
+	return !invalid && sameSyntax(atGuard, atUpdate, { ruleSet: "form" });
 }
 
 /** A guard can keep a calculation of its own, including a choice unrelated
@@ -6445,7 +6443,7 @@ function placeholder(expectation: "condition" | "value"): Expression {
 /** A question's answer as it is: the question's own term. */
 function answerOf(
 	field: DraftField,
-	spelling?: "relative" | "current",
+	spelling?: "relative",
 ): Expression | undefined {
 	return field.uuid === undefined
 		? undefined
