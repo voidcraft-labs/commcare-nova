@@ -1736,8 +1736,12 @@ function compileCaseNodeTestValue(
 			);
 		const text = heldComparisonText(expr, ctx, scalar === "date");
 		if (text !== undefined) return sql`to_jsonb((${text})::text)`;
-	} else if (scalar === "date" && reading)
-		return sql`jsonb_build_array(${compileNumberDate(expr, ctx, reading)})`;
+	} else if (scalar === "date" && reading) {
+		// Core's toDouble sees the nodeset before toNumeric unpacks it.
+		// Only a Date passed directly can contribute a fractional day.
+		const days = typeof held === "object" ? "whole" : reading;
+		return sql`jsonb_build_array(${compileNumberDate(expr, ctx, days)})`;
+	}
 	if (scalar === "boolean") return booleanScalar(expr, ctx);
 	// A number read as a device number. A bound answer reaches the cast as
 	// text, gated by the branch that reads it (`numericBranchOperand`): a

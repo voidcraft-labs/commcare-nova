@@ -104,7 +104,7 @@ export const passedClockFilters = [
 	{
 		reader: "America/New_York",
 		utc: "2026-01-15T10:00:00Z",
-		suffix: "-05:00",
+		suffix: "-05",
 		shifted: "20:00",
 		draws: 56,
 	},
@@ -118,7 +118,7 @@ export const passedClockFilters = [
 	{
 		reader: "Pacific/Kiritimati",
 		utc: "2026-01-14T15:00:00Z",
-		suffix: "+14:00",
+		suffix: "+14",
 		shifted: "15:00",
 		draws: 56,
 	},

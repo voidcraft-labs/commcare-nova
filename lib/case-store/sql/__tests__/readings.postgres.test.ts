@@ -1027,16 +1027,19 @@ test("compares restored numeric leaves by text until the XPath operator requests
 	expect(await ids(eq(legacy, literal(7)), "casedb")).toEqual([CHILD, SECOND]);
 });
 
+function hasFractionalDay(value: Expression) {
+	return gt(
+		{ kind: "call", fn: "abs", args: [value] },
+		{ kind: "call", fn: "floor", args: [value] },
+	);
+}
+
 test("date reads milliseconds from a saved clock while ordering keeps microseconds", async ({
 	db,
 }) => {
 	const ctx = context(db, "UTC");
 	const stamp = term(prop("visit", "attempt_at"));
-	const day = dateCoerce(stamp);
-	const fractional = gt(
-		{ kind: "call", fn: "abs", args: [day] },
-		{ kind: "call", fn: "floor", args: [day] },
-	);
+	const fractional = hasFractionalDay(dateCoerce(stamp));
 	const later = gt(stamp, datetimeLiteral("2026-01-15T00:00:00Z"));
 	for (const fraction of ["000000", "000999", "001000"]) {
 		const row = {
@@ -1121,6 +1124,11 @@ test("each reading gives the system dates the class its runtime holds them in, a
 	// A fresh choice between two restored days still compares calendar days.
 	// Treating either as an ISO timestamp would look for a missing hour.
 	const dayContext = context(db, "America/New_York");
+	dayContext.bindings.dayNumberEpoch = "utc";
+	// On Web Apps, a Date at New York midnight is 05:00 in the JVM.
+	// A bare case path instead supplies a nodeset and reads as a whole day.
+	const fractional = (value: Expression) =>
+		sql<boolean>`${compilePredicate(hasFractionalDay(value), dayContext)}`;
 	const drawn = ifExpr(
 		gt(literal(1), { kind: "call", fn: "random", args: [] }),
 		modified,
@@ -1146,9 +1154,17 @@ test("each reading gives the system dates the class its runtime holds them in, a
 					"later",
 				),
 				compileExpression(pick, dayContext).as("picked"),
+				fractional(opened).as("path"),
+				fractional(dateCoerce(opened)).as("date"),
 			])
 			.executeTakeFirstOrThrow(),
-	).toEqual({ atOrAfter: true, later: false, picked: "same" });
+	).toEqual({
+		atOrAfter: true,
+		later: false,
+		picked: "same",
+		path: false,
+		date: true,
+	});
 	// HQ's results instance writes `date_opened` as the UTC day and
 	// `last_modified` as its instant text.
 	expect(await read("results")).toEqual({
