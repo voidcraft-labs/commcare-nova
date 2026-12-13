@@ -1,12 +1,226 @@
 import { expect, it } from "vitest";
-import type { SubmissionMutation } from "../caseDataBindingTypes";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc } from "@/lib/__tests__/docHelpers";
+import type { CaseOperation } from "@/lib/domain";
 import {
+	count,
+	eq,
+	formField,
+	ifExpr,
+	literal,
+	term,
+} from "@/lib/domain/expression";
+import type { SubmissionMutation } from "../caseDataBindingTypes";
+import { operationFormFieldRefs } from "../caseOperationInputs";
+import {
+	caseCalculationRoots,
 	decodeWorkerAnswer,
 	encodeWorkerAnswer,
 	type FormWorkerAnswer,
+	formNeedsWorkerHistory,
 } from "../formWorkerHistory";
 import { unpackSubmissionWorkerHistory } from "../workerHistoryArchive";
 import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
+
+it.each(["relative", "absolute"] as const)(
+	"includes the %s candidate read in replay while current() stays in the origin",
+	(spelling) => {
+		const rows = testUuid("rows");
+		const hidden = testUuid("row-hidden");
+		const requested = testUuid("requested");
+		const labels = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: testUuid("save-row"),
+				facet: { role: "property", name: "label" },
+			},
+			spelling: "absolute",
+			filters: [
+				{
+					step: { kind: "field", uuid: rows },
+					where: [
+						eq(
+							{ ...formField(hidden), spelling },
+							{ ...formField(requested), spelling: "current" },
+						),
+					],
+				},
+			],
+		});
+		const operation: CaseOperation = {
+			uuid: testUuid("count-labels"),
+			id: "count_labels",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			writes: [{ property: "matches", value: count(labels) }],
+		};
+		expect(operationFormFieldRefs([operation], undefined, [])).toEqual(
+			new Set([requested]),
+		);
+		expect(operationFormFieldRefs([operation], "all", [])).toEqual(
+			new Set([hidden, requested]),
+		);
+	},
+);
+
+it.each([
+	{ role: "case-name" },
+	{ role: "case-id" },
+	{ role: "owner-id" },
+	{ role: "link", name: "parent" },
+] as const)(
+	"replays a copied $role only when the case block keeps the answer itself",
+	(facet) => {
+		const form = testUuid("direct-case-copy");
+		const change = testUuid("case-change");
+		const answer = testUuid("case-value");
+		const copy = testUuid("copied-value");
+		for (const raw of [true, false]) {
+			const value = term(formField(answer));
+			const operation: CaseOperation =
+				facet.role === "case-id"
+					? {
+							uuid: change,
+							id: "close_case",
+							action: "close",
+							caseType: "patient",
+							target: { kind: "expression", expr: value },
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "close_case"],
+								keepTargetId: raw ? true : undefined,
+							},
+						}
+					: {
+							uuid: change,
+							id: "make_case",
+							action: "create",
+							target: { kind: "new" },
+							caseType: "patient",
+							name: value,
+							owner: value,
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "make_case"],
+								createScalars: raw
+									? { rawName: true, rawOwner: true }
+									: undefined,
+							},
+							links: [
+								{
+									identifier: "parent",
+									relationship: "child",
+									targetType: "patient",
+									target: { kind: "expression", expr: value },
+									keepTargetId: raw ? true : undefined,
+								},
+							],
+						};
+			const doc = buildDoc(
+				{
+					caseTypes: [{ name: "patient", properties: [] }],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							forms: [
+								{
+									uuid: form,
+									name: "Visit",
+									type: "followup",
+									closeCondition: eq(formField(copy), literal("01")),
+									fields: [
+										{ uuid: answer, kind: "text", id: "value" },
+										{
+											uuid: copy,
+											kind: "hidden",
+											id: "copy",
+											calculate: term({
+												kind: "form-node",
+												node: {
+													kind: "form-case-effect",
+													operation: change,
+													facet,
+												},
+												spelling: "absolute",
+											}),
+										},
+									],
+								},
+							],
+						},
+					],
+				},
+				(draft) => {
+					const source = draft.forms[form];
+					source.caseOperations = [...(source.caseOperations ?? []), operation];
+				},
+			);
+			expect(formNeedsWorkerHistory(doc, form)).toBe(raw);
+		}
+	},
+);
+
+it.each([
+	[1, true],
+	["2", false],
+] as const)(
+	"checks a copied Hidden Value with a %j branch only when it can hold a number",
+	(branch, needsHistory) => {
+		const form = testUuid("copy-form");
+		const visits = testUuid("visits");
+		const source = testUuid("source");
+		const copy = testUuid("copy");
+		const doc = buildDoc({
+			caseTypes: [{ name: "patient", properties: [] }],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					forms: [
+						{
+							uuid: form,
+							name: "Visit",
+							type: "followup",
+							closeCondition: eq(formField(copy), literal("01")),
+							fields: [
+								{ uuid: visits, kind: "int", id: "visits" },
+								{
+									uuid: source,
+									kind: "hidden",
+									id: "source",
+									calculate: ifExpr(
+										eq(formField(visits), literal(1)),
+										term(literal(branch)),
+										term(literal("1")),
+									),
+								},
+								{
+									uuid: copy,
+									kind: "hidden",
+									id: "copy",
+									// depend() returns its first argument and tracks
+									// the number in its second argument as a trigger.
+									calculate: {
+										kind: "call",
+										fn: "depend",
+										args: [term(formField(source)), term(formField(visits))],
+									},
+								},
+							],
+						},
+					],
+				},
+			],
+		});
+		expect(formNeedsWorkerHistory(doc, form)).toBe(needsHistory);
+		expect(caseCalculationRoots(doc, form, new Set([copy]))).toEqual(
+			new Set(needsHistory ? [copy] : []),
+		);
+	},
+);
 
 it("keeps a narrative's complete edit history within the form submission body limit", () => {
 	const path = "/data/visits[0]/worker_narrative";

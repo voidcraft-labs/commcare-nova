@@ -864,6 +864,20 @@ raise a multiple-node error on a later read of the same path. An aggregate
 such as a count of answers matching a predicate gives the form a defined
 condition across several rows.
 
+A Save to Case calculation that converts Text or uses `number()` can write
+the result to an ordinary case property as untyped text. The calculation
+can use numeric literals, whole-number, decimal and Text answers, negation,
+addition, subtraction, multiplication, division and remainder. Core converts
+the operands to numbers and rounds only when serializing the final value.
+Preview keeps the same operation order, including nested calculations, and
+checks typed numeric answers separately from text conversion. A nonnumeric
+result writes a blank to an untyped leaf. A guarded external or location ID
+converts the result to text before submission, so it keeps `NaN`. A shared
+update uses the sources' text to decide whether to submit the group, then
+writes each unconverted result only when its condition holds. When every
+condition fails, a relevant group still submits an empty update and advances
+the selected case's timestamp. An irrelevant group submits no update.
+
 A type change retains stored properties, including ones missing from the
 destination's declarations. A later write validates its submitted leaves
 against the destination that actually receives them. Copies of restored values
@@ -1150,7 +1164,8 @@ shape:
   dereferences unguarded. Pairing every non-create block with an `<update/>` (its
   writes, or an idempotent `case_type`) routes through
   `loadCase(errorIfMissing=true)` and yields a clean readable error instead. An
-  empty `<update/>` is a no-op on both runtimes. Attachment-carrying blocks share
+  empty `<update/>` leaves properties alone and records the update time.
+  Attachment-carrying blocks share
   the same null-deref shape and the same guard.
 - `<create>` accepts only `case_type`, `case_name`, and `owner_id` children and
   rejects extras, so any additional create-time property write emits in the

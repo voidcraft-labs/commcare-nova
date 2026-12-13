@@ -103,6 +103,7 @@ import { expressionRowScope } from "./typeChecker";
 import {
 	datumRefKey,
 	type Expression,
+	type FormFieldRef,
 	type FormNodeRef,
 	formReadNode,
 	isQueriedChoiceSlot,
@@ -482,10 +483,28 @@ export interface RecordQueryContext {
 		 * its type gives. */
 		readonly calculationOf?: (id: Uuid) => Expression | undefined;
 		readonly formFieldHeld: ReadonlyMap<Uuid, ScalarHeld>;
+		/** Inside a form bracket, current() keeps the original row's classes. */
+		readonly originFormFieldHeld?: ReadonlyMap<Uuid, ScalarHeld>;
 		readonly knownInputs: readonly SearchInputDecl[];
 		readonly operationIds: ReadonlySet<Uuid>;
 	};
 }
+
+/** One field can have different classes in the two rows of a single test. */
+export function recordFieldHeld(
+	field: FormFieldRef,
+	bindings: {
+		readonly formFieldHeld?: ReadonlyMap<Uuid, ScalarHeld>;
+		readonly originFormFieldHeld?: ReadonlyMap<Uuid, ScalarHeld>;
+	},
+): ScalarHeld | undefined {
+	const classes =
+		field.spelling === "current" && bindings.originFormFieldHeld !== undefined
+			? bindings.originFormFieldHeld
+			: bindings.formFieldHeld;
+	return classes?.get(field.uuid);
+}
+
 export type TypingContext = ExpressionContext | RecordQueryContext;
 export function activeRowScope(ctx: ExpressionContext): RowScope | undefined;
 export function activeRowScope(
@@ -698,6 +717,7 @@ export function recordQueryContext(input: {
 	readonly formFieldTypes?: RecordQueryContext["bindings"]["formFieldTypes"];
 	readonly calculationOf?: RecordQueryContext["bindings"]["calculationOf"];
 	readonly formFieldHeld?: RecordQueryContext["bindings"]["formFieldHeld"];
+	readonly originFormFieldHeld?: RecordQueryContext["bindings"]["originFormFieldHeld"];
 	readonly knownInputs?: readonly SearchInputDecl[];
 	readonly organizationLevels?: Readonly<Record<string, OrganizationLevel>>;
 	readonly userPropertySlugs?: ReadonlyMap<Uuid, string>;
@@ -727,6 +747,7 @@ export function recordQueryContext(input: {
 			formFieldTypes: input.formFieldTypes ?? new Map(),
 			calculationOf: input.calculationOf,
 			formFieldHeld: input.formFieldHeld ?? new Map(),
+			originFormFieldHeld: input.originFormFieldHeld,
 			knownInputs: input.knownInputs ?? [],
 			operationIds: input.operationIds ?? new Set(),
 		},

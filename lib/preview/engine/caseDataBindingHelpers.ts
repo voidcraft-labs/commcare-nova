@@ -9,6 +9,7 @@ import {
 	joinDatumOwnerPredicate,
 } from "./completedSearchRequest";
 import { verifySubmissionCaseCalculations } from "./evaluateForm";
+import { caseCalculationRoots } from "./formWorkerHistory";
 import {
 	type CaseCalculationVerification,
 	requireNoCaseCalculations,
@@ -75,6 +76,7 @@ import {
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
 import { textHeldBesideNumberWriteIndexes } from "@/lib/domain/expression/textHeldBesideNumber";
+import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationGuardKinds } from "@/lib/domain/forms";
 import { locationPropertiesOf } from "@/lib/domain/organization";
@@ -2530,13 +2532,11 @@ function caseOperationAnswerScopes(
 	formUuid: Uuid,
 	answers: SubmissionOperationAnswers,
 	operations: readonly CaseOperation[],
-	ownConditions: readonly Expression[],
+	referencedByScope: ReadonlyMap<Uuid | undefined, ReadonlySet<Uuid>>,
 	appendedRoot: readonly Uuid[] | undefined,
 	placements: ReadonlyMap<Uuid, CasePlacement>,
-	consumedFields: ReadonlySet<Uuid>,
-	verifiedClasses:
-		| ReadonlyMap<SubmissionAnswerEntry, "number" | "string">
-		| undefined,
+	calculationRoots: ReadonlySet<Uuid>,
+	verifiedClasses: ReadonlyMap<SubmissionAnswerEntry, ScalarHeld> | undefined,
 	hasSignedOpening: boolean,
 	serverEvaluatedAnswers = false,
 ): Pick<CaseOperationProgram, "scopes" | "scopeOrder" | "effectOrder"> {
@@ -2544,10 +2544,7 @@ function caseOperationAnswerScopes(
 	const bindings = (entries: readonly SubmissionAnswerEntry[]) => {
 		const formFields = new Map<Uuid, SubmissionAnswerEntry["value"]>();
 		const absentFields = new Set<Uuid>();
-		const calculatedClasses = new Map<
-			Uuid,
-			NonNullable<SubmissionAnswerEntry["calculatedClass"]>
-		>();
+		const calculatedClasses = new Map<Uuid, ScalarHeld>();
 		const untypedAnswerClasses = new Map<
 			Uuid,
 			NonNullable<SubmissionAnswerEntry["untypedAnswerClass"]>
@@ -2569,15 +2566,19 @@ function caseOperationAnswerScopes(
 				absent ||
 				typeof value !== "string" ||
 				value === "" ||
-				!consumedFields.has(field)
+				!calculationRoots.has(field)
 			)
 				continue;
 			const authored = fields?.get(field);
 			if (authored?.hiddenValueSource !== "calculate") continue;
-			if (authored.type !== "decimal" && authored.type !== "int") continue;
 			const verified = verifiedClasses?.get(entry);
+			// A text destination cannot tell a numeric branch from a string
+			// with exactly the same spelling. Only the replay or a server
+			// evaluation can supply that class.
 			if (
-				(calculatedClass === "string" || hasSignedOpening) &&
+				(authored.type === "text" ||
+					(calculatedClass !== undefined && calculatedClass !== "number") ||
+					hasSignedOpening) &&
 				!serverEvaluatedAnswers &&
 				verified === undefined
 			)
@@ -2587,7 +2588,12 @@ function caseOperationAnswerScopes(
 			const held = verified ?? calculatedClass;
 			if (
 				held === "string" ||
-				(held === "number" && Number.isFinite(Number(value)))
+				held === "date" ||
+				held === "boolean" ||
+				(held === "number" &&
+					(Number.isFinite(Number(value)) ||
+						((verified !== undefined || serverEvaluatedAnswers) &&
+							(value === "Infinity" || value === "-Infinity"))))
 			)
 				calculatedClasses.set(field, held);
 		}
@@ -2728,11 +2734,7 @@ function caseOperationAnswerScopes(
 			scope === undefined ? [] : (form?.fields.get(scope)?.repeats ?? []);
 		const context = scope === undefined ? [] : [...path, scope];
 		if (form !== undefined) {
-			for (const field of operationFormFieldRefs(
-				operations,
-				scope,
-				ownConditions,
-			)) {
+			for (const field of referencedByScope.get(scope) ?? []) {
 				const repeats = form.fields.get(field)?.repeats;
 				const last = repeats?.at(-1);
 				if (
@@ -3300,7 +3302,7 @@ function* deriveCaseOperationProgram(
 ): Generator<
 	CaseCalculationVerification,
 	BuiltSubmissionOperations,
-	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
+	ReadonlyMap<SubmissionAnswerEntry, ScalarHeld> | undefined
 > {
 	const { mutation } = args;
 	const entryUuid = args.projection.formUuid;
@@ -3897,16 +3899,21 @@ function* deriveCaseOperationProgram(
 			operationFormFieldRefs(scheduledOperations, repeat, ownConditions),
 		]),
 	);
-	const consumedFields = new Set(
-		[...referencedByScope.values()].flatMap((fields) => [...fields]),
+	// A filter can be the only reader of a Hidden Value inside a repeat.
+	// Verify it in each candidate row without adding it to the origin's bag.
+	const consumedFields = operationFormFieldRefs(
+		scheduledOperations,
+		"all",
+		ownConditions,
 	);
+	const calculationRoots = caseCalculationRoots(doc, formUuid, consumedFields);
 	const verifyOpeningCalculations = args.opening !== undefined;
 	const { scopes, scopeOrder, effectOrder } = caseOperationAnswerScopes(
 		doc,
 		formUuid,
 		answers,
 		scheduledOperations,
-		ownConditions,
+		referencedByScope,
 		appendedRoot,
 		new Map(
 			envelopeOperations.flatMap(({ operation, physicalPlacement }) =>
@@ -3915,7 +3922,7 @@ function* deriveCaseOperationProgram(
 					: [[operation.uuid, physicalPlacement] as const],
 			),
 		),
-		consumedFields,
+		calculationRoots,
 		verifyOpeningCalculations && !args.serverEvaluatedAnswers
 			? yield {
 					doc,
@@ -3923,7 +3930,7 @@ function* deriveCaseOperationProgram(
 					entryUuid,
 					entryKey: mutation.entryKey,
 					answers,
-					consumedFields,
+					calculationRoots,
 					opening: args.opening,
 					searchFrames: args.searchFrames,
 					device: args.device,

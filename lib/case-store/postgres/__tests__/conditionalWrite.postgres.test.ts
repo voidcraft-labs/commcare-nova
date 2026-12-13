@@ -11,7 +11,8 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { withAppTestNamespace } from "@/lib/case-store/appTestNamespace";
 import type { AppDatabase } from "@/lib/db/pg";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
-import type { CaseType } from "@/lib/domain";
+import { createBlueprintDocStore } from "@/lib/doc/store";
+import type { BlueprintDoc, CaseType } from "@/lib/domain";
 import {
 	arith,
 	concat,
@@ -34,11 +35,18 @@ import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBa
 import { readLookupDefinitionsInTransaction } from "@/lib/lookup/definitionSnapshot";
 import type { LookupFixtureRow } from "@/lib/lookup/types";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
 import { seedAppTest } from "@/lib/preview/app-tests/seed";
 import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { engineFor } from "@/lib/preview/engine/__tests__/fixtures/submissionProgram";
 import { validateCaptureSubmissionProjection } from "@/lib/preview/engine/captureSubmissionValidation";
-import { buildCaseOperationProgramFromDoc } from "@/lib/preview/engine/caseDataBindingHelpers";
+import {
+	buildCaseOperationProgramFromDoc,
+	buildCaseOperationProgramWithRuntime,
+} from "@/lib/preview/engine/caseDataBindingHelpers";
+import { EngineController } from "@/lib/preview/engine/engineController";
+import { createInProcessXPathWorkerFactory } from "@/lib/preview/xpath/inProcessWorkerClient";
+import { XPathRuntime } from "@/lib/preview/xpath/workerClient";
 import { buildSimpleBlueprint } from "../../__tests__/fixtures/simpleBlueprint";
 import { HeuristicCaseGenerator } from "../../sample/heuristic";
 import { setupPerTestDatabase } from "../../sql/__tests__/perTestDatabase";
@@ -980,6 +988,9 @@ describe("conditional numeric writes", () => {
 		["7.5", "0", "Infinity"],
 		["-7.5", "0", "-Infinity"],
 		["0", "0", ""],
+		["", "", ""],
+		["", "30", ""],
+		["7.5", "", ""],
 	] as const)(
 		"keeps the native result of %s divided by %s",
 		async (volume, duration, written) => {
@@ -995,7 +1006,7 @@ describe("conditional numeric writes", () => {
 	);
 
 	it.each([
-		["", "", "22P02"],
+		["invalid decimal", "30", "22P02"],
 		["7.5", "invalid decimal", "22P02"],
 	])(
 		"retains real errors and rolls back when the guard is true (%s, %s)",
@@ -1117,7 +1128,7 @@ describe("numeric answer branches", () => {
 	});
 });
 
-describe("a yes or no answer as a case change's condition", () => {
+describe("the class of a calculated answer in a case condition or write", () => {
 	// Core holds a Hidden Value calculated by a condition as `BooleanData`
 	// and reads it back as its truth (`Recalculate.wrapData`,
 	// `XPathPathExpr.unpackValue`), so the referral opens exactly when the
@@ -1172,45 +1183,14 @@ describe("a yes or no answer as a case change's condition", () => {
 				condition: term(formField(flag)),
 			},
 		];
-		const engine = engineFor(doc, FORM_UUID);
-		engine.setValue("/data/note", note);
-		const mutation = engine.computeSubmissionMutation({
-			caseIds: [],
-			entryKey: "22222222-2222-4222-8222-222222222222",
-		});
-		const built = buildCaseOperationProgramFromDoc({
-			device: webAppsDevice(),
-			blueprint: doc,
-			mutation,
-			projection: validateCaptureSubmissionProjection(mutation),
-			identity: {
-				actorUserId: ACTOR,
-				ownerId: ACTOR,
-				session: {
-					context: { userid: ACTOR, username: "worker" },
-					user: {},
-					userPropertySlugs: {},
-				},
-				usercase: {},
-			},
-		});
-		if (!built.program) throw new Error("Expected a submission program");
-		expect(built.program.formFieldHeld?.get(flag)).toBe("boolean");
-		expect(built.program.scopes[0]?.iterations[0]?.formFields.get(flag)).toBe(
-			note === "" ? "0" : "1",
-		);
-		const store = makeStore();
-		await submit(store, built.program);
-		const rows = await store.query({
-			reading: SEARCH_READING,
-			appId: APP_ID,
-			caseType: INSPECTION.name,
-		});
+		const { program, rows } = await submitSurvey(doc, note ? { note } : {});
+		expect(program.formFieldHeld?.get(flag)).toBe("boolean");
+		const answers = program.scopes[0]?.iterations[0];
+		expect(answers?.calculatedClasses?.get(flag)).toBe("boolean");
+		expect(answers?.formFields.get(flag)).toBe(note === "" ? "0" : "1");
 		expect(rows).toHaveLength(opened);
 	});
-});
 
-describe("a number or a date saved to a text property", () => {
 	// A device computes a number as a Java double and submits the text
 	// `Recalculate.wrapData` holds for it: `IntegerData` for a whole number in
 	// `int`'s range, `LongData` past it, else `DecimalData`'s
@@ -1261,6 +1241,95 @@ describe("a number or a date saved to a text property", () => {
 		});
 		expect(rows.map((row) => row.properties.note)).toEqual([text]);
 	});
+
+	// These surveys have no opening cases or lookup tables. Record the edits
+	// so submission can check which class the calculated answer actually held.
+	async function submitSurvey(
+		doc: BlueprintDoc,
+		entered: Record<string, string>,
+	) {
+		assertAdmittedPreviewDoc(doc);
+		const device = webAppsDevice();
+		const identity = {
+			actorUserId: ACTOR,
+			ownerId: ACTOR,
+			session: {
+				context: { userid: ACTOR, username: "worker" },
+				user: {},
+				userPropertySlugs: {},
+			},
+			usercase: {},
+		};
+		const entry = randomUUID();
+		const docs = createBlueprintDocStore();
+		docs.getState().load(doc);
+		const controller = new EngineController(
+			new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+		);
+		try {
+			controller.setDocStore(docs);
+			controller.setPreviewDevice(device);
+			controller.setPreviewIdentity(identity);
+			expect(
+				await controller.activateFormAsync(
+					FORM_UUID,
+					undefined,
+					{ rows: [], indices: [] },
+					undefined,
+					{
+						appId: APP_ID,
+						boundCases: [],
+						menuSelections: {},
+						openedEntryKey: entry,
+					},
+				),
+			).toBe(true);
+			for (const [id, value] of Object.entries(entered))
+				expect(await controller.setValueAtAsync(`/data/${id}`, value)).toBe(
+					true,
+				);
+			const checked = await controller.validateAllAsync();
+			expect(checked.kind).toBe("valid");
+			const ready = await controller.computeSubmissionMutationAsync(
+				{},
+				entry,
+				checked,
+			);
+			if (!ready?.mutation.operationAnswers?.workerHistory)
+				throw new Error("Expected the survey's worker history.");
+			const { mutation } = ready;
+			const built = await buildCaseOperationProgramWithRuntime({
+				device,
+				blueprint: doc,
+				mutation,
+				projection: validateCaptureSubmissionProjection(mutation),
+				identity,
+				opening: {
+					cases: { rows: [], indices: [] },
+					lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+					choices: [],
+					primaryCaseIds: [],
+					datums: {},
+					resolvedEntries: {},
+					sessionData: {},
+					workerIdentity: identity,
+					complete: true,
+				},
+			});
+			if (!built.program) throw new Error("Expected a submission program");
+			const store = makeStore();
+			await submit(store, built.program, entry);
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: INSPECTION.name,
+			});
+			return { program: built.program, rows };
+		} finally {
+			controller.dispose();
+			await controller.awaitSettled();
+		}
+	}
 
 	// A Hidden Value whose results are a whole number in one branch and a date
 	// in another, as CommCare HQ's agriculture starter app writes its expected
@@ -1332,36 +1401,9 @@ describe("a number or a date saved to a text property", () => {
 				writes: [{ property: "note", value: term(formField(estimate)) }],
 			},
 		];
-		const engine = engineFor(doc, FORM_UUID);
-		engine.setValue("/data/year", "2024");
-		engine.setValue("/data/estimate_kind", kind);
-		const mutation = engine.computeSubmissionMutation({
-			caseIds: [],
-			entryKey: "33333333-3333-4333-8333-333333333333",
-		});
-		const built = buildCaseOperationProgramFromDoc({
-			device: webAppsDevice(),
-			blueprint: doc,
-			mutation,
-			projection: validateCaptureSubmissionProjection(mutation),
-			identity: {
-				actorUserId: ACTOR,
-				ownerId: ACTOR,
-				session: {
-					context: { userid: ACTOR, username: "worker" },
-					user: {},
-					userPropertySlugs: {},
-				},
-				usercase: {},
-			},
-		});
-		if (!built.program) throw new Error("Expected a submission program");
-		const store = makeStore();
-		await submit(store, built.program);
-		const rows = await store.query({
-			reading: SEARCH_READING,
-			appId: APP_ID,
-			caseType: INSPECTION.name,
+		const { rows } = await submitSurvey(doc, {
+			year: "2024",
+			estimate_kind: kind,
 		});
 		expect(rows.map((row) => row.properties.note)).toEqual([text]);
 	});
@@ -1434,36 +1476,9 @@ describe("a number or a date saved to a text property", () => {
 				writes: [{ property: "note", value: term(formField(estimate)) }],
 			},
 		];
-		const engine = engineFor(doc, FORM_UUID);
-		engine.setValue("/data/estimate_kind", "amount");
-		engine.setValue("/data/amount", amount);
-		const mutation = engine.computeSubmissionMutation({
-			caseIds: [],
-			entryKey: "44444444-4444-4444-8444-444444444444",
-		});
-		const built = buildCaseOperationProgramFromDoc({
-			device: webAppsDevice(),
-			blueprint: doc,
-			mutation,
-			projection: validateCaptureSubmissionProjection(mutation),
-			identity: {
-				actorUserId: ACTOR,
-				ownerId: ACTOR,
-				session: {
-					context: { userid: ACTOR, username: "worker" },
-					user: {},
-					userPropertySlugs: {},
-				},
-				usercase: {},
-			},
-		});
-		if (!built.program) throw new Error("Expected a submission program");
-		const store = makeStore();
-		await submit(store, built.program);
-		const rows = await store.query({
-			reading: SEARCH_READING,
-			appId: APP_ID,
-			caseType: INSPECTION.name,
+		const { rows } = await submitSurvey(doc, {
+			estimate_kind: "amount",
+			amount,
 		});
 		expect(rows.map((row) => row.properties.note)).toEqual([text]);
 	});
@@ -1549,6 +1564,7 @@ it("keeps a typed hidden clock in Preview and saves its local day in Postgres", 
 	expect(mutation.operationAnswers?.root).toContainEqual({
 		fieldUuid: recorded,
 		value: "2025-04-06T08:24:47.321+09:00",
+		calculatedClass: "date",
 	});
 	const built = buildCaseOperationProgramFromDoc({
 		device: webAppsDevice(),

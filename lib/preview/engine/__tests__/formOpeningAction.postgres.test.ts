@@ -4,7 +4,12 @@ import { readFileSync } from "node:fs";
 import { v7 } from "uuid";
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	listIconVisits,
 	visitActionForm,
@@ -44,6 +49,8 @@ import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
+	type CaseOperationWrite,
+	type Expression,
 	effectiveCaseTypes,
 	type FormSelectionSource,
 	NEW_APP_SETTINGS,
@@ -54,6 +61,7 @@ import {
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import { deriveAuthoredCaseId } from "@/lib/domain/caseOperationIdentity";
 import {
+	arith,
 	caseListSearchText,
 	concat,
 	count,
@@ -61,12 +69,16 @@ import {
 	eq,
 	formatDate,
 	formField,
+	idOf,
+	ifExpr,
 	literal,
 	matchAll,
 	matchNone,
 	neq,
 	now,
 	prop,
+	switchCase,
+	switchExpr,
 	tableLookup,
 	term,
 } from "@/lib/domain/expression";
@@ -109,6 +121,7 @@ import {
 	blueprintRevisionDigest,
 	caseDatabaseToFormPreloads,
 } from "../caseDataBindingClient";
+import type { SubmissionAnswerEntry } from "../caseDataBindingTypes";
 import { EngineController } from "../engineController";
 import { caseListStepSession } from "../entrySessionData";
 import {
@@ -124,6 +137,7 @@ import { formNeedsWorkerHistory } from "../formWorkerHistory";
 import { firstMenuCases, firstMenuSelections } from "../frameLanding";
 import { previewAsPersona } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
+import type { PreviewDevice } from "../previewDevice";
 import { openingCarryScope, signFormOpening } from "../signedFormOpening";
 import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
 import { caseDatabaseXPathInstance } from "../xpathInstances";
@@ -2583,7 +2597,9 @@ it.each([
 		}
 		const docs = createBlueprintDocStore();
 		docs.getState().load(saved);
-		const engine = new EngineController();
+		const engine = new EngineController(
+			new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+		);
 		try {
 			engine.setDocStore(docs);
 			engine.setPreviewDevice(device);
@@ -2611,9 +2627,12 @@ it.each([
 				expect(
 					await engine.setValueAtAsync("/data/visited_on", "2026-01-30"),
 				).toBe(true);
+			const checked = await engine.validateAllAsync();
+			expect(checked.kind).toBe("valid");
 			const ready = await engine.computeSubmissionMutationAsync(
 				{ caseIds: request.bound },
 				request.entry,
+				checked,
 			);
 			if (!ready)
 				throw new Error("Preview could not prepare the signed visit.");
@@ -2624,20 +2643,55 @@ it.each([
 			expect(typeof answer?.value).toBe("string");
 			const deviceValue =
 				scalar === "date" ? String(answer?.value).slice(0, 10) : answer?.value;
-			const result = await submitFormAction(
-				{
-					...ready.mutation,
+			const submit = async (mutation: typeof ready.mutation) => {
+				const packed = await packSubmissionWorkerHistory({
+					...mutation,
 					formOpening: { run: request.run, module, evidence: opening.evidence },
-				},
-				app,
-				request.blueprintDigest,
-				Intl.DateTimeFormat().resolvedOptions().timeZone,
-				undefined,
-				undefined,
-				device,
-				undefined,
-				request.run,
-			);
+				});
+				return submitFormAction(
+					packed.mutation,
+					app,
+					request.blueprintDigest,
+					Intl.DateTimeFormat().resolvedOptions().timeZone,
+					undefined,
+					undefined,
+					device,
+					undefined,
+					request.run,
+					undefined,
+					undefined,
+					packed.historyData,
+				);
+			};
+			if (
+				sourceKind === "edited-only" &&
+				note === "number" &&
+				prior === "007"
+			) {
+				const answers = ready.mutation.operationAnswers;
+				if (!answers?.workerHistory)
+					throw new Error("Expected the signed visit's worker history.");
+				// The Save only if changed comparison also reads the class
+				// on the untyped answer. It must agree with the replay.
+				expect(
+					await submit({
+						...ready.mutation,
+						operationAnswers: {
+							...answers,
+							root: answers.root.map((entry) =>
+								entry.fieldUuid === hidden
+									? { ...entry, untypedAnswerClass: "string" as const }
+									: entry,
+							),
+						},
+					}),
+				).toEqual({
+					kind: "error",
+					message:
+						"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
+				});
+			}
+			const result = await submit(ready.mutation);
 			if (result.kind !== "followup") throw new Error(JSON.stringify(result));
 			const expected = receivedText ?? deviceValue;
 			const effects = {
@@ -4034,6 +4088,1410 @@ it.each([
 	},
 	20_000,
 );
+
+it("replays signed answers before saving mixed numeric calculations to the chosen case", async () => {
+	const ageId = testUuid("arithmetic-age");
+	const weightId = testUuid("arithmetic-weight");
+	const wholeId = testUuid("arithmetic-whole");
+	const decimalId = testUuid("arithmetic-decimal");
+	const textId = testUuid("arithmetic-text");
+	const rateId = testUuid("arithmetic-rate");
+	const smallId = testUuid("arithmetic-small");
+	const emptyId = testUuid("arithmetic-empty");
+	const invalidId = testUuid("arithmetic-invalid");
+	const hiddenCount = testUuid("arithmetic-hidden-count");
+	const age = term(formField(ageId));
+	const weight = term(formField(weightId));
+	const whole = term(formField(wholeId));
+	const decimal = term(formField(decimalId));
+	const convertedAge: Expression = { kind: "call", fn: "number", args: [age] };
+	const text = term(formField(textId));
+	const converted: Expression = { kind: "call", fn: "number", args: [text] };
+	const writes: CaseOperationWrite[] = [
+		{ property: "head", value: arith("+", age, converted) },
+		{ property: "implicit_sum", value: arith("+", age, text) },
+		{ property: "backwards", value: arith("-", text, age) },
+		{ property: "decimal_sum", value: arith("+", weight, text) },
+		{
+			property: "weighted",
+			value: arith("*", arith("-", age, converted), weight),
+		},
+		{ property: "ratio", value: arith("div", age, weight) },
+		// IntegerData loses the sign of zero, DecimalData keeps it.
+		// A conversion of the numerator must not affect either denominator.
+		{ property: "whole_zero", value: arith("div", age, whole) },
+		{
+			property: "converted_whole_zero",
+			value: arith("div", convertedAge, whole),
+		},
+		{ property: "decimal_zero", value: arith("div", age, decimal) },
+		{
+			property: "converted_decimal_zero",
+			value: arith("div", convertedAge, decimal),
+		},
+		{ property: "remainder", value: arith("mod", text, weight) },
+		{ property: "adjustment", value: { kind: "negate", value: converted } },
+		{ property: "unbounded", value: arith("div", text, arith("-", age, age)) },
+		{
+			property: "negative_infinity",
+			value: arith("div", text, {
+				kind: "negate",
+				value: arith("-", age, age),
+			}),
+		},
+		{
+			property: "small",
+			value: arith("*", text, term(formField(smallId))),
+		},
+		{
+			property: "fee",
+			value: arith("*", term(literal(3)), term(formField(rateId))),
+		},
+		{
+			property: "invalid",
+			value: arith("+", weight, term(formField(invalidId))),
+		},
+		{
+			property: "missing",
+			value: arith("+", weight, term(formField(emptyId))),
+		},
+		{
+			property: "guarded",
+			value: arith("+", weight, term(formField(emptyId))),
+			condition: neq(formField(emptyId), literal("")),
+		},
+		// Reading a numeric Hidden Value makes Preview replay the worker's
+		// answers against the signed opening before applying the case change.
+		{
+			property: "held_total",
+			value: arith("+", text, {
+				kind: "call",
+				fn: "number",
+				args: [term(formField(hiddenCount))],
+			}),
+		},
+	];
+	await checkSignedCaseArithmetic({
+		writes,
+		fields: [
+			{ uuid: ageId, kind: "int", id: "age" },
+			{ uuid: weightId, kind: "decimal", id: "weight" },
+			{ uuid: wholeId, kind: "int", id: "whole" },
+			{ uuid: decimalId, kind: "decimal", id: "fraction" },
+			{ uuid: textId, kind: "text", id: "full_name" },
+			{ uuid: rateId, kind: "text", id: "rate" },
+			{ uuid: smallId, kind: "decimal", id: "factor" },
+			{ uuid: emptyId, kind: "text", id: "optional_amount" },
+			{ uuid: invalidId, kind: "text", id: "note" },
+			{
+				uuid: hiddenCount,
+				kind: "hidden",
+				id: "hidden_count",
+				answerType: "int",
+				calculate: arith("+", age, term(literal(2))),
+			},
+		],
+		entered: {
+			age: "12",
+			weight: "2.5",
+			whole: "-0",
+			fraction: "-0",
+			full_name: "3.5",
+			rate: "0.07",
+			factor: "1.0E-4",
+			note: "Alice",
+		},
+		tamper: (answer) =>
+			answer.fieldUuid === textId ? { ...answer, value: "7" } : answer,
+		expected: {
+			head: "15.5",
+			implicit_sum: "15.5",
+			backwards: "-8.5",
+			weighted: "21.25",
+			ratio: "4.8",
+			whole_zero: "Infinity",
+			converted_whole_zero: "Infinity",
+			decimal_zero: "-Infinity",
+			converted_decimal_zero: "-Infinity",
+			remainder: "1",
+			adjustment: "-3.5",
+			unbounded: "Infinity",
+			negative_infinity: "-Infinity",
+			small: "3.5E-4",
+			fee: "0.21000000000000002",
+			decimal_sum: "6",
+			held_total: "17.5",
+			invalid: "",
+			missing: "",
+			guarded: "old",
+		},
+	});
+});
+
+it.each([
+	["Web Apps", "with scaling", webAppsDevice(), "number", "1", 0.0001],
+	["Android", "with scaling", androidDevice(), "string", "", 0.0001],
+	["Web Apps", "without scaling", webAppsDevice(), "number", undefined, 0.0001],
+	["Android", "without scaling", androidDevice(), "string", undefined, 0.0001],
+	["Web Apps", "against '01'", webAppsDevice(), "number", undefined, "01"],
+	["Android", "against '01'", androidDevice(), "string", undefined, "01"],
+] as const)(
+	"replays the %s read of a missing property before comparing a Hidden Value %s",
+	async (_, _comparison, device, held, scaled, threshold) => {
+		const selected =
+			"instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]";
+		const mixed = testUuid("arithmetic-mixed");
+		// Web Apps runs the display condition first, caching a blank scaled
+		// child. Android counts before that read. Both branches submit the
+		// same text. Only the double equals 0.0001 or turns '01' into 1.
+		const original = threshold === "01" ? "1" : "1.0E-4";
+		const number = threshold === "01" ? "1" : "0.0001";
+		const writes: CaseOperationWrite[] = [
+			{ property: "original", value: term(formField(mixed)) },
+			{
+				property: "comparison",
+				value: ifExpr(
+					eq(formField(mixed), literal(threshold)),
+					term(literal("A")),
+					ifExpr(
+						eq(formField(mixed), literal(2)),
+						term(literal("B")),
+						term(literal("C")),
+					),
+				),
+			},
+		];
+		if (scaled !== undefined)
+			writes.push({
+				property: "scaled",
+				value: arith(
+					"*",
+					{ kind: "call", fn: "number", args: [term(formField(mixed))] },
+					term(literal(10000)),
+				),
+			});
+		await checkSignedCaseArithmetic({
+			device,
+			before: { original: "old" },
+			reads: ["scaled"],
+			fields: [
+				{
+					uuid: mixed,
+					kind: "hidden",
+					id: "mixed",
+					calculate: `if(count(${selected}[@status = 'open']/scaled) = 1, ${number}, '${original}')`,
+				},
+				{ kind: "text", id: "note" },
+				{
+					kind: "text",
+					id: "reason",
+					relevant: `count(${selected}[scaled = 'yes']) > 0`,
+				},
+			],
+			writes,
+			entered: { note: "Visited" },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== mixed) return answer;
+				expect(answer).toMatchObject({
+					value: original,
+					calculatedClass: held,
+				});
+				return {
+					...answer,
+					calculatedClass: held === "number" ? "string" : "number",
+				};
+			},
+			expected: {
+				original,
+				comparison: held === "number" ? "A" : "C",
+				...(scaled !== undefined && { scaled }),
+			},
+		});
+	},
+);
+
+it.each([
+	["", ""],
+	["0", "0"],
+	["2.5", "7.5"],
+] as const)(
+	"multiplies a generated amount by an optional Decimal (%s)",
+	async (price, cost) => {
+		const amount = testUuid("cost-amount");
+		const quantity = testUuid("cost-quantity");
+		const rate = testUuid("cost-price");
+		const total = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: amount,
+				facet: { role: "property", name: "total" },
+			},
+			spelling: "absolute",
+		});
+		await checkSignedCaseArithmetic({
+			fields: [
+				{ uuid: quantity, kind: "text", id: "quantity" },
+				{ uuid: rate, kind: "decimal", id: "price" },
+			],
+			entered: { quantity: "3", ...(price !== "" && { price }) },
+			producer: {
+				uuid: amount,
+				id: "save_quantity",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(quantity))],
+						},
+					},
+				],
+			},
+			writes: [
+				{ property: "cost", value: arith("*", total, term(formField(rate))) },
+			],
+			expected: { total: "3", cost },
+		});
+	},
+);
+
+it.each([
+	["1", "ID-1", "yes"],
+	["3000000000", "ID-3.0E9", "no"],
+	["0.0001", "ID-1.0E-4", "no"],
+] as const)(
+	"replays a Hidden Value copying a generated update of %s before formatting and comparing it",
+	async (entered, label, matched) => {
+		const amount = testUuid("generated-amount");
+		const copy = testUuid("copied-update");
+		const producer = testUuid("make-case");
+		const decimal = entered === "0.0001";
+		const submitted = decimal ? "1.0E-4" : entered;
+		await checkSignedCaseArithmetic({
+			...(decimal && {
+				otherCase: {
+					existingId: submitted,
+					alternateIds: [entered],
+					expectedName: "Other",
+				},
+				links: [
+					{
+						identifier: "parent",
+						relationship: "child",
+						targetType: "patient",
+						keepTargetId: true,
+						target: {
+							kind: "expression",
+							expr: ifExpr(
+								eq(formField(amount), literal(entered)),
+								term(formField(copy)),
+								term(literal("other")),
+							),
+						},
+					},
+				],
+			}),
+			producer: {
+				uuid: producer,
+				id: "make_case",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "make_case"],
+				},
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(amount))],
+						},
+					},
+				],
+			},
+			fields: [
+				{ uuid: amount, kind: "text", id: "amount" },
+				{
+					uuid: copy,
+					kind: "hidden",
+					id: "copy",
+					calculate: term({
+						kind: "form-node",
+						node: {
+							kind: "form-case-effect",
+							operation: producer,
+							facet: { role: "property", name: "total" },
+						},
+						spelling: "absolute",
+					}),
+				},
+			],
+			writes: [
+				{
+					property: "label",
+					value: concat(term(literal("ID-")), term(formField(copy))),
+				},
+				{
+					property: "matched",
+					value: ifExpr(
+						eq(formField(copy), literal("01")),
+						term(literal("yes")),
+						term(literal("no")),
+					),
+				},
+			],
+			entered: { amount: entered },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== copy) return answer;
+				expect(answer).toMatchObject({
+					value: submitted,
+					calculatedClass: "number",
+				});
+				return { ...answer, calculatedClass: "string" };
+			},
+			expected: { total: submitted, label, matched },
+		});
+		if (decimal) {
+			const links = await h
+				.pool()
+				.query(
+					`SELECT ancestor_id FROM case_indices WHERE case_id='selected' AND identifier='parent'`,
+				);
+			expect(links.rows).toEqual([{ ancestor_id: submitted }]);
+		}
+	},
+);
+
+it.each(["name", "ID"] as const)(
+	"replays a Hidden Value copying a raw case %s before formatting and comparing it",
+	async (facet) => {
+		const amount = testUuid("raw-case-amount");
+		const total = testUuid("raw-case-total");
+		const other = testUuid("raw-case-change");
+		const copy = testUuid("raw-case-copy");
+		// The case leaf and its copy submit the digits. Only the number formats
+		// in scientific notation and compares equal to the zero-padded spelling.
+		const digits = "3000000000";
+		const generatedTotal = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: total,
+				facet: { role: "property", name: "total" },
+			},
+			spelling: "absolute",
+		});
+		const operation: CaseOperation =
+			facet === "name"
+				? {
+						uuid: other,
+						id: "make_case",
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "make_case"],
+							createScalars: { rawName: true },
+						},
+						name: generatedTotal,
+					}
+				: {
+						uuid: other,
+						id: "update_case",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "expression", expr: generatedTotal },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "update_case"],
+							keepTargetId: true,
+						},
+						rename: term(literal("Visited")),
+					};
+		await checkSignedCaseArithmetic({
+			producer: {
+				uuid: total,
+				id: "save_total",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "save_total"],
+				},
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(amount))],
+						},
+					},
+				],
+			},
+			otherCase: {
+				operation,
+				...(facet === "ID" && { existingId: digits }),
+				expectedName: facet === "name" ? digits : "Visited",
+			},
+			fields: [
+				{ uuid: amount, kind: "text", id: "amount" },
+				{
+					uuid: copy,
+					kind: "hidden",
+					id: "copy",
+					calculate: term({
+						kind: "form-node",
+						node: {
+							kind: "form-case-effect",
+							operation: other,
+							facet: { role: facet === "name" ? "case-name" : "case-id" },
+						},
+						spelling: "absolute",
+					}),
+				},
+			],
+			writes: [
+				{
+					property: "label",
+					value: concat(term(literal("ID-")), term(formField(copy))),
+				},
+				{
+					property: "matched",
+					value: ifExpr(
+						eq(formField(copy), literal("03000000000")),
+						term(literal("yes")),
+						term(literal("no")),
+					),
+				},
+			],
+			entered: { amount: digits },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== copy) return answer;
+				expect(answer).toMatchObject({
+					value: digits,
+					calculatedClass: "number",
+				});
+				return { ...answer, calculatedClass: "string" };
+			},
+			expected: { total: digits, label: "ID-3.0E9", matched: "yes" },
+		});
+	},
+);
+
+it.each([
+	["typed", "3000000000", "3000000000", "3000000000"],
+	["direct", "3000000000", "3000000000", "3.0E9"],
+	["typed", "317", "0317", "0317"],
+	["typed link only", "317", "0317", "0317"],
+	["text", "317", "317", "317"],
+	["direct", "317", "317", "317"],
+	["ambiguous target", "317", "317", undefined],
+	["ambiguous link", "317", "317", undefined],
+] as const)(
+	"resolves a generated case ID for a target and parent link (%s, %s against %s)",
+	async (mode, digits, existingId, formatted) => {
+		const selection = testUuid("link-selection");
+		const total = testUuid("link-total");
+		const generatedTotal = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: total,
+				facet: { role: "property", name: "total" },
+			},
+			spelling: "absolute",
+		});
+		const parent = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: arithmeticSave,
+				facet: { role: "link", name: "parent" },
+			},
+			spelling: "absolute",
+		});
+		const lookup: Expression =
+			mode === "text"
+				? { kind: "call", fn: "string", args: [generatedTotal] }
+				: generatedTotal;
+		const renameParent: CaseOperation = {
+			uuid: testUuid("rename-parent"),
+			id: "rename_parent",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "expression", expr: lookup },
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "rename_parent"],
+				...((mode === "direct" || mode === "ambiguous link") && {
+					keepTargetId: true as const,
+				}),
+			},
+			rename: term(literal("Visited")),
+		};
+		// A typed lookup returns the matched ID as text. A direct calculation
+		// keeps the number and submits its exact digits. With both 317 and 0317
+		// restored, prepare a valid submission for 3170 before trying 317.
+		const controlId = formatted === undefined ? "3170" : undefined;
+		await checkSignedCaseArithmetic({
+			fields: [{ uuid: selection, kind: "text", id: "selection" }],
+			entered: { selection: controlId ?? digits },
+			producer: {
+				uuid: total,
+				id: "save_total",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "save_total"],
+				},
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(selection))],
+						},
+					},
+				],
+			},
+			otherCase: {
+				existingId,
+				// Core trims the type on restore. The ID keeps its spelling.
+				...((mode === "text" || mode === "typed link only") && {
+					storedType: "  patient  ",
+				}),
+				alternateIds: [
+					...(existingId === "317" ? ["0317"] : []),
+					...(controlId ? [controlId] : []),
+				],
+				expectedName: mode === "typed link only" ? "Other" : "Visited",
+				operation: mode === "typed link only" ? undefined : renameParent,
+			},
+			links: [
+				{
+					identifier: "parent",
+					relationship: "child",
+					targetType: "patient",
+					target: { kind: "expression", expr: lookup },
+					...((mode === "direct" || mode === "ambiguous target") && {
+						keepTargetId: true as const,
+					}),
+				},
+			],
+			writes:
+				formatted === undefined
+					? [{ property: "note", value: term(literal("Visited")) }]
+					: [
+							{
+								property: "parent_label",
+								value: { kind: "call", fn: "string", args: [parent] },
+							},
+						],
+			expected:
+				formatted === undefined
+					? {
+							rejectedSlot: mode === "ambiguous target" ? "target" : "link: 0",
+							fieldId: "selection",
+							fieldUuid: selection,
+							ambiguousValue: digits,
+						}
+					: { total: digits, parent_label: formatted },
+		});
+		const saved = await h.pool().query(
+			`SELECT ancestor_id, target_case_type, relationship FROM case_indices
+			 WHERE case_id='selected' AND identifier='parent'`,
+		);
+		if (formatted === undefined) expect(saved.rows).toEqual([]);
+		else
+			expect(saved.rows).toEqual([
+				{
+					ancestor_id: existingId,
+					target_case_type: "patient",
+					relationship: "child",
+				},
+			]);
+	},
+);
+
+const arithmeticSave = testUuid("arithmetic-save");
+
+it("preserves a repeated case ID through a Hidden Value, id-of and a parent link", async () => {
+	const size = testUuid("row-count");
+	const repeat = testUuid("row-repeat");
+	const amount = testUuid("row-amount");
+	const total = testUuid("row-total");
+	const create = testUuid("row-create");
+	const copy = testUuid("row-copy");
+	const digits = "3000000000";
+	const generatedTotal = term({
+		kind: "form-node",
+		node: {
+			kind: "form-case-effect",
+			operation: total,
+			facet: { role: "property", name: "total" },
+		},
+		spelling: "absolute",
+	});
+	const parent = term({
+		kind: "form-node",
+		node: {
+			kind: "form-case-effect",
+			operation: arithmeticSave,
+			facet: { role: "link", name: "parent" },
+		},
+		spelling: "absolute",
+	});
+	// A repeat calculates the ID in the row. Core keeps the number when
+	// other nodes read it, but the new case and its link submit the digits.
+	await checkSignedCaseArithmetic({
+		fields: [
+			{ kind: "int", id: "size", uuid: size },
+			{
+				kind: "repeat",
+				id: "rows",
+				uuid: repeat,
+				repeat_mode: "count_bound",
+				repeat_count: term(formField(size)),
+				children: [
+					{ kind: "text", id: "amount", uuid: amount },
+					{
+						kind: "hidden",
+						id: "copy",
+						uuid: copy,
+						calculate: term({
+							kind: "form-node",
+							node: {
+								kind: "form-case-effect",
+								operation: create,
+								facet: { role: "case-id" },
+							},
+							spelling: "relative",
+						}),
+					},
+				],
+			},
+		],
+		entered: { size: "1", "rows[0]/amount": digits },
+		producer: {
+			uuid: total,
+			id: "save_total",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			forEach: { repeat },
+			writes: [
+				{
+					property: "total",
+					value: {
+						kind: "call",
+						fn: "number",
+						args: [term(formField(amount))],
+					},
+				},
+			],
+		},
+		otherCase: {
+			operation: {
+				uuid: create,
+				id: "make_parent",
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new", expr: generatedTotal },
+				forEach: { repeat },
+				name: term(literal("Parent")),
+			},
+			expectedId: digits,
+			expectedName: "Parent",
+		},
+		links: [
+			{
+				identifier: "parent",
+				relationship: "child",
+				targetType: "patient",
+				target: { kind: "op", opUuid: create },
+			},
+		],
+		writes: [
+			{
+				property: "label",
+				value: concat(term(literal("ID-")), term(formField(copy))),
+			},
+			{
+				property: "matched",
+				value: ifExpr(
+					eq(formField(copy), literal("03000000000")),
+					term(literal("yes")),
+					term(literal("no")),
+				),
+			},
+			{
+				property: "created_label",
+				value: concat(term(literal("ID-")), idOf(create)),
+			},
+			{
+				property: "parent_label",
+				value: { kind: "call", fn: "string", args: [parent] },
+			},
+		],
+		tamper: (answer) => {
+			if (answer.fieldUuid !== copy) return answer;
+			expect(answer).toMatchObject({
+				value: digits,
+				calculatedClass: "number",
+			});
+			return { ...answer, calculatedClass: "string" };
+		},
+		expected: {
+			total: digits,
+			label: "ID-3.0E9",
+			matched: "yes",
+			created_label: "ID-3.0E9",
+			parent_label: "3.0E9",
+		},
+	});
+	const saved = await h.pool().query(
+		`SELECT ancestor_id FROM case_indices
+		 WHERE case_id='selected' AND identifier='parent'`,
+	);
+	expect(saved.rows).toEqual([{ ancestor_id: digits }]);
+});
+
+it.each([
+	["boolean", "2", "1", "same", 1],
+	["number", "2", "1", "different", 1],
+	["boolean", "0", "1", "different", 1],
+	["boolean", "0", "0", "same", 1],
+	["boolean", "2", "0", "different", 1],
+	["boolean", "2", "1", "same", "1"],
+	["string", "2", "1", "different", "1"],
+] as const)(
+	"compares a signed %s Hidden Value with a generated case number of %s before and after copying %s (%s beside %j)",
+	async (held, amount, spelling, comparison, alternative) => {
+		const source = testUuid("amount-source");
+		const flag = testUuid("amount-flag");
+		const mixed = testUuid("amount-mixed");
+		const save = testUuid("save-amount");
+		const generated = (name: string) =>
+			term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation: save,
+					facet: { role: "property", name },
+				},
+				spelling: "absolute",
+			});
+		const hidden = term(formField(mixed));
+		const number = generated("amount");
+		const copy = generated("flag_copy");
+		const secondCopy = generated("second_copy");
+		const label = (value: Expression): Expression => ({
+			kind: "concat",
+			parts: [term(literal("flag=")), value],
+		});
+		const flagLabel = `flag=${held === "boolean" ? String(spelling === "1") : spelling}`;
+		const compare = (left: Expression, right: Expression) =>
+			ifExpr(
+				eq(left, right),
+				term(literal("same")),
+				term(literal("different")),
+			);
+		// Core compares true() with the truth of 2 even though both true()
+		// and numeric 1 submit "1". A copied false() takes the fallback in
+		// cond() even though the submitted "0" would be truthy as text.
+		await checkSignedCaseArithmetic({
+			fields: [
+				{ uuid: source, kind: "text", id: "source" },
+				{ uuid: flag, kind: "text", id: "flag" },
+				{
+					uuid: mixed,
+					kind: "hidden",
+					id: "mixed",
+					calculate: ifExpr(
+						neq(formField(flag), literal("boolean")),
+						term(literal(alternative)),
+						spelling === "1" ? matchAll() : matchNone(),
+					),
+				},
+			],
+			producer: {
+				uuid: save,
+				id: "save_amount",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "amount",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(source))],
+						},
+					},
+					{ property: "flag_copy", value: hidden },
+					{ property: "second_copy", value: copy },
+				],
+			},
+			writes: [
+				{ property: "comparison", value: compare(number, hidden) },
+				{ property: "copied", value: compare(number, copy) },
+				{ property: "copied_twice", value: compare(number, secondCopy) },
+				{ property: "matches_original", value: compare(copy, hidden) },
+				{ property: "label", value: label(hidden) },
+				{ property: "copied_label", value: label(secondCopy) },
+				{
+					property: "compared_blank",
+					value: compare(secondCopy, term(literal(null))),
+				},
+				{
+					property: "compared_empty",
+					value: compare(term(literal("")), secondCopy),
+				},
+				{
+					property: "truth",
+					value: {
+						kind: "call",
+						fn: "cond",
+						args: [secondCopy, term(literal("yes")), term(literal("no"))],
+					},
+				},
+			],
+			entered: { source: amount, flag: held },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== mixed) return answer;
+				expect(answer).toMatchObject({
+					value: spelling,
+					calculatedClass: held,
+				});
+				return {
+					...answer,
+					calculatedClass: held === "boolean" ? "number" : "boolean",
+				};
+			},
+			expected: {
+				amount,
+				flag_copy: spelling,
+				second_copy: spelling,
+				comparison,
+				copied: comparison,
+				copied_twice: comparison,
+				matches_original: "same",
+				label: flagLabel,
+				copied_label: flagLabel,
+				compared_blank: spelling === "0" ? "same" : "different",
+				compared_empty: spelling === "0" ? "same" : "different",
+				truth: spelling === "1" ? "yes" : "no",
+			},
+		});
+	},
+);
+
+it.each([
+	["blue", "direct save"],
+	["01", "direct save"],
+	["01", "filter only"],
+] as const)(
+	"counts generated case updates with each repeat row's Hidden Value class (1 and %s, %s)",
+	async (text, mode) => {
+		const size = testUuid("visit-count");
+		const repeat = testUuid("visit-rows");
+		const flag = testUuid("visit-flag");
+		const hidden = testUuid("visit-hidden");
+		const save = testUuid("save-label");
+		const direct = mode === "direct save";
+		const candidate = term({ ...formField(hidden), spelling: "relative" });
+		const current = term({ ...formField(hidden), spelling: "current" });
+		const labels = (where: Expression) =>
+			count(
+				term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation: save,
+						facet: { role: "property", name: "label" },
+					},
+					spelling: "absolute",
+					filters: [{ step: { kind: "field", uuid: repeat }, where: [where] }],
+				}),
+			);
+		const numericRow = eq(formField(flag), literal("number"));
+		// Both rows update the selected case. Keep each row's count separately
+		// so the second update cannot hide a wrong count in the first.
+		const writes: CaseOperationWrite[] = [
+			{
+				property: "from_number",
+				value: labels(eq(candidate, literal("1"))),
+				condition: numericRow,
+			},
+			{
+				property: "from_text",
+				value: labels(eq(candidate, literal("1"))),
+				condition: eq(formField(flag), literal("text")),
+			},
+			{ property: "padded", value: labels(eq(candidate, literal("01"))) },
+		];
+		if (direct)
+			writes.push(
+				{ property: "matching_origin", value: labels(eq(candidate, current)) },
+				{ property: "origin_is_one", value: labels(eq(current, literal("1"))) },
+			);
+		await checkSignedCaseArithmetic({
+			producer: {
+				uuid: save,
+				id: "save_label",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				forEach: { repeat },
+				writes: [
+					{ property: "label", value: term(formField(direct ? hidden : flag)) },
+				],
+			},
+			fields: [
+				{ kind: "int", id: "size", uuid: size },
+				{
+					kind: "repeat",
+					id: "rows",
+					uuid: repeat,
+					repeat_mode: "count_bound",
+					repeat_count: term(formField(size)),
+					children: [
+						{ kind: "text", id: "flag", uuid: flag },
+						{
+							kind: "hidden",
+							id: "mixed",
+							uuid: hidden,
+							calculate: ifExpr(
+								numericRow,
+								term(literal(1)),
+								term(literal(text)),
+							),
+						},
+					],
+				},
+			],
+			writes,
+			entered: { size: "2", "rows[0]/flag": "number", "rows[1]/flag": "text" },
+			tamper: (answer) =>
+				answer.fieldUuid === size ? { ...answer, value: "1" } : answer,
+			expected: {
+				label: direct ? text : "text",
+				from_number: "1",
+				from_text: "1",
+				padded: text === "01" ? "2" : "1",
+				...(direct && {
+					matching_origin: text === "01" ? "2" : "1",
+					origin_is_one: "0",
+				}),
+			},
+		});
+	},
+);
+
+it.each([
+	["", "blank"],
+	["2", "two"],
+	["3", "other"],
+] as const)(
+	"uses the Whole Number answer %j to choose the %s switch result",
+	async (answer, expected) => {
+		const countId = testUuid("switch-count");
+		await checkSignedCaseArithmetic({
+			fields: [{ uuid: countId, kind: "int", id: "count" }],
+			writes: [
+				{
+					property: "result",
+					value: switchExpr(
+						term(formField(countId)),
+						[
+							switchCase(literal(null), term(literal("blank"))),
+							switchCase(literal(2), term(literal("two"))),
+						],
+						term(literal("other")),
+					),
+				},
+			],
+			entered: answer === "" ? {} : { count: answer },
+			expected: { result: expected },
+		});
+	},
+);
+
+it.each([
+	["date", dateCoerce(term(literal("1970-01-08"))), "1970-01-08", "7"],
+	["boolean", matchNone(), "0", "0"],
+] as const)(
+	"replays a Hidden Value holding a %s before saving both its text and its number",
+	async (held, alternative, original, converted) => {
+		const flag = testUuid("mixed-flag");
+		const mixed = testUuid("mixed-value");
+		// A fixed date keeps the day count independent of the test clock.
+		// In UTC, Core counts 8 January 1970 as seven days after the epoch.
+		await checkSignedCaseArithmetic({
+			fields: [
+				{ uuid: flag, kind: "text", id: "flag" },
+				{
+					uuid: mixed,
+					kind: "hidden",
+					id: "mixed",
+					calculate: ifExpr(
+						eq(formField(flag), literal("yes")),
+						term(literal(1)),
+						alternative,
+					),
+				},
+			],
+			writes: [
+				{ property: "original", value: term(formField(mixed)) },
+				{
+					property: "converted",
+					value: { kind: "call", fn: "number", args: [term(formField(mixed))] },
+				},
+			],
+			entered: { flag: "no" },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== mixed) return answer;
+				expect(answer).toMatchObject({
+					value: original,
+					calculatedClass: held,
+				});
+				return { ...answer, calculatedClass: "number" };
+			},
+			expected: { original, converted },
+		});
+	},
+);
+
+async function checkSignedCaseArithmetic({
+	fields,
+	producer,
+	otherCase,
+	links,
+	writes,
+	reads = [],
+	device = webAppsDevice(),
+	before = Object.fromEntries(writes.map(({ property }) => [property, "old"])),
+	entered,
+	tamper,
+	expected,
+}: {
+	fields: FieldSpec[];
+	producer?: CaseOperation;
+	otherCase?: {
+		operation?: CaseOperation;
+		existingId?: string;
+		alternateIds?: string[];
+		storedType?: string;
+		expectedId?: string;
+		expectedName: string;
+	};
+	links?: CaseOperation["links"];
+	writes: CaseOperationWrite[];
+	reads?: string[];
+	device?: PreviewDevice;
+	before?: Record<string, string>;
+	entered: Record<string, string>;
+	tamper?: (answer: SubmissionAnswerEntry) => SubmissionAnswerEntry;
+	expected:
+		| Record<string, string>
+		| {
+				rejectedSlot: "target" | "link: 0";
+				fieldId: string;
+				fieldUuid: string;
+				ambiguousValue: string;
+		  };
+}) {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case arithmetic opening");
+	const app = "signed-case-arithmetic";
+	const form = testUuid("arithmetic-visit");
+	const properties = new Set([
+		...(producer?.writes ?? []).map(({ property }) => property),
+		...writes.map(({ property }) => property),
+		...reads,
+	]);
+	const source = buildDoc(
+		{
+			appId: app,
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [...properties].map((property) => ({
+						name: property,
+						label: property,
+						data_type: "text" as const,
+					})),
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: form,
+							name: "Visit",
+							type: "followup",
+							fields,
+						},
+					],
+				},
+			],
+		},
+		(draft) => {
+			draft.forms[form].caseOperations = [
+				...(producer ? [producer] : []),
+				...(otherCase?.operation ? [otherCase.operation] : []),
+				{
+					uuid: arithmeticSave,
+					id: "save_results",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					...(producer?.forEach && { forEach: producer.forEach }),
+					...(links && { links }),
+					writes,
+				},
+			];
+		},
+	);
+	expect(runValidation(source, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	if (
+		links?.some(
+			({ target, keepTargetId }) =>
+				target?.kind === "expression" && !keepTargetId,
+		)
+	)
+		expect(formNeedsOpeningEvidence(source, form)).toBe(true);
+	await h.seedAppWithBlueprint(source, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	const neighbor = { [writes[0].property]: "unchanged" };
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,'selected','patient','Selected','open',$3,$4),
+		        ($1,$2,'unrelated','patient','Unrelated','open',$3,$5)`,
+		[app, project, member.id, before, neighbor],
+	);
+	const existing = otherCase?.existingId;
+	const existingIds = [...(otherCase?.alternateIds ?? []), existing]
+		.filter((id) => id !== undefined)
+		.sort();
+	const restoredOthers = existingIds.map((case_id) => ({
+		case_id,
+		case_name: "Other",
+		properties: {},
+	}));
+	if (existingIds.length)
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			 SELECT $1,$2,id,$5,'Other','open',$4,'{}' FROM unnest($3::text[]) AS id`,
+			[
+				app,
+				project,
+				existingIds,
+				member.id,
+				otherCase?.storedType ?? "patient",
+			],
+		);
+	const savedCases = async () =>
+		(
+			await pool.query(
+				`SELECT case_id, case_name, properties FROM cases
+				 WHERE app_id=$1 AND project_id=$2 AND btrim(case_type)='patient' ORDER BY case_id`,
+				[app, project],
+			)
+		).rows;
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		device,
+		loadBlueprint: true,
+		required: "edit",
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error(JSON.stringify(context));
+	const doc = hydratePersistedBlueprint(context.blueprint);
+	const [module] = doc.moduleOrder;
+	const blueprintDigest = await blueprintRevisionDigest(doc);
+	const run = v7();
+	const entry = v7();
+	const opened = await readFormOpeningAction(
+		{ app, module, form, run, entry, blueprintDigest, bound: ["selected"] },
+		device,
+	);
+	if (opened.kind !== "opening" || !opened.projection.complete)
+		throw new Error(JSON.stringify(opened));
+	const snapshot = restoreOpeningCases(opened.projection.cases);
+	const selected = snapshot.rows.find(({ case_id }) => case_id === "selected");
+	if (!selected)
+		throw new Error("The selected case is missing from the restore.");
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	const engine = new EngineController(
+		new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+	);
+	try {
+		engine.setDocStore(store);
+		engine.setPreviewDevice(device);
+		engine.setPreviewIdentity(context.identity);
+		await engine.activateFormAsync(form, undefined, snapshot, undefined, {
+			appId: app,
+			boundCases: [previewCaseChoiceOf(selected)],
+			openedEntryKey: entry,
+			openingCheckpoint: opened.projection.openingCheckpoint,
+			openingIdentity: opened.projection.workerIdentity,
+			menuSelections: {},
+			heldEntryValues: opened.projection.resolvedEntries,
+			openingLookup: restoreOpeningLookup(opened.projection.lookup),
+		});
+		for (const [id, value] of Object.entries(entered)) {
+			expect(await engine.setValueAtAsync(`/data/${id}`, value)).toBe(true);
+		}
+		const checked = await engine.validateAllAsync();
+		expect(checked.kind).toBe("valid");
+		const ready = await engine.computeSubmissionMutationAsync(
+			{ caseIds: ["selected"] },
+			entry,
+			checked,
+		);
+		if (!ready?.mutation.operationAnswers)
+			throw new Error("Expected the answers for the case change.");
+		const answers = ready.mutation.operationAnswers;
+		const submit = async (operationAnswers: typeof answers) => {
+			const packed = await packSubmissionWorkerHistory({
+				...ready.mutation,
+				formOpening: { module, run, evidence: opened.evidence },
+				operationAnswers,
+			});
+			return submitFormAction(
+				packed.mutation,
+				app,
+				blueprintDigest,
+				"UTC",
+				undefined,
+				undefined,
+				device,
+				undefined,
+				run,
+				undefined,
+				undefined,
+				packed.historyData,
+			);
+		};
+		const expectUnchanged = async () => {
+			expect(await savedCases()).toEqual([
+				...restoredOthers,
+				{ case_id: "selected", case_name: "Selected", properties: before },
+				{ case_id: "unrelated", case_name: "Unrelated", properties: neighbor },
+			]);
+		};
+		if (tamper) {
+			expect(answers.workerHistory).toBeDefined();
+			const changed = {
+				...answers,
+				root: answers.root.map(tamper),
+				repeats: answers.repeats.map((scope) => ({
+					...scope,
+					iterations: scope.iterations.map((row) => row.map(tamper)),
+				})),
+			};
+			expect(await submit(changed)).toEqual({
+				kind: "error",
+				message:
+					"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
+			});
+			await expectUnchanged();
+		} else {
+			expect(answers.workerHistory).toBeUndefined();
+		}
+		if ("rejectedSlot" in expected) {
+			const { fieldId, fieldUuid, ambiguousValue } = expected;
+			expect(answers.root).toContainEqual(
+				expect.objectContaining({ fieldUuid, value: entered[fieldId] }),
+			);
+			// The engine stops on the ambiguous lookup. Check the server guard
+			// independently by changing just that answer in the valid request.
+			expect(
+				await engine.setValueAtAsync(`/data/${fieldId}`, ambiguousValue),
+			).toBe(false);
+			const result = await submit({
+				...answers,
+				root: answers.root.map((answer) =>
+					answer.fieldUuid === fieldUuid
+						? { ...answer, value: ambiguousValue }
+						: answer,
+				),
+			});
+			expect(result, JSON.stringify(result)).toMatchObject({
+				kind: "submission-rejected",
+				rejection: {
+					kind: "expression",
+					reason: "several-values",
+					slot: expected.rejectedSlot,
+				},
+			});
+			await expectUnchanged();
+			const receipts = await pool.query(
+				"SELECT 1 FROM form_submission_intents WHERE app_id=$1 AND entry_key=$2",
+				[app, entry],
+			);
+			expect(receipts.rows).toEqual([]);
+			return;
+		}
+		const result = await submit(answers);
+		if (result.kind !== "followup") throw new Error(JSON.stringify(result));
+		expect(
+			result.caseDatabasePatch?.rows.find((row) => row.case_id === "selected")
+				?.properties,
+		).toEqual(expected);
+		expect(await savedCases()).toEqual([
+			...restoredOthers.filter((row) => row.case_id !== existing),
+			...(otherCase
+				? [
+						{
+							case_id:
+								existing ??
+								otherCase.expectedId ??
+								(otherCase.operation &&
+									opened.projection.caseCreateIds?.[otherCase.operation.uuid]),
+							case_name: otherCase.expectedName,
+							properties: {},
+						},
+					]
+				: []),
+			{ case_id: "selected", case_name: "Selected", properties: expected },
+			{ case_id: "unrelated", case_name: "Unrelated", properties: neighbor },
+		]);
+	} finally {
+		engine.dispose();
+		await engine.awaitSettled();
+	}
+}
 
 const EARLIER_PREVIEW =
 	"This form was opened in an earlier version of Preview, so we couldn't check its calculated values. You can refresh the page and open the form again to submit it.";

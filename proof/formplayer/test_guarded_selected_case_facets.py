@@ -1,4 +1,4 @@
-"""A row-local owner or name guard can run beside a write for all selected cases."""
+"""Shared updates and guarded effects for cases a worker selects together."""
 
 import json
 from dataclasses import replace
@@ -26,7 +26,7 @@ BLOCK = "/data/nova_selected_cases/item/nova_operations/nova_condition_update_se
 VALUE = "/data/batch_village"
 
 
-def _shared_update_source(selected_id, destination, facets, relative, label):
+def _shared_update_form(label):
     captured = Path(__file__).resolve().parents[1] / "hq-reads/targeted-migration-case-writes/app-source.json"
     body = json.loads(captured.read_text())["body"]
     if isinstance(body, str):
@@ -37,11 +37,21 @@ def _shared_update_source(selected_id, destination, facets, relative, label):
         "//*[local-name()='nova_update_selected_cases' and *[local-name()='case']]",
     )
     holder.set(f"{{{VELLUM}}}case_type", label)
+    return root, holder
+
+
+def _shared_update_binds(root):
+    [group] = root.xpath("//*[local-name()='bind' and @nodeset=$path]", path=BLOCK.rsplit("/", 1)[0])
+    [village] = root.xpath("//*[local-name()='bind' and @nodeset=$path]", path=f"{BLOCK}/case/update/village")
+    return group, village
+
+
+def _shared_update_source(selected_id, destination, facets, relative, label):
+    root, holder = _shared_update_form(label)
     update = holder.find(f"{CASE}/{CASE_NS}update")
     [model] = root.xpath("//*[local-name()='model']")
     if not facets:
-        [group] = model.xpath("./*[local-name()='bind' and @nodeset=$path]", path=BLOCK.rsplit("/", 1)[0])
-        [village] = model.xpath("./*[local-name()='bind' and @nodeset=$path]", path=f"{BLOCK}/case/update/village")
+        group, village = _shared_update_binds(root)
         value = "current()/../../../../../../@id"
         group.set("relevant", "string(current()/../../@id) != ''")
         village.set("calculate", value)
@@ -88,6 +98,83 @@ def _build_app(unit, driver, source):
     outcome = vellum.fresh_open_and_save(driver, unit, app_id, form.unique_id)
     assert outcome.loaded and outcome.saved, (outcome.load_error, outcome.save_refusal)
     return author, app_id, etree.fromstring(outcome.stored_source.encode())
+
+
+@pytest.mark.parametrize("numeric", [False, True], ids=["text", "number"])
+def test_shared_update_group_and_village_have_separate_relevance(
+    hq, editor_driver, formplayer_runner, formplayer_documents, evidence, numeric,
+):
+    """Core's string(number(blank)) is 'NaN'. The group survives even when the village guard fails."""
+    from corehq.form_processor.models import CaseTransaction, CommCareCase, XFormInstance
+
+    document = formplayer_documents[DOCUMENT]
+    database = document_case_database(document)
+    database = replace(database, cases=tuple(
+        replace(case, properties=tuple(dict(case.properties, village=f"Previous {case.case_id}").items()))
+        if case.case_type == "sample" else case for case in database.cases
+    ))
+    root, _ = _shared_update_form("sample")
+    group, village = _shared_update_binds(root)
+    if numeric:
+        calculation = f"number({VALUE})"
+        guard = f"string({calculation}) != ''"
+        group.set("relevant", guard)
+        village.set("calculate", calculation)
+        village.set("relevant", f"{guard} and {VALUE} != ''")
+
+    config = Configuration(flags={"CASE_SEARCH_ADVANCED"}, privileges={"CLOUDCARE", "VELLUM_SAVE_TO_CASE"})
+    with hq_check(config) as (unit, _):
+        _, app_id, saved = _build_app(unit, editor_driver, etree.tostring(root, encoding="unicode"))
+        saved_group, saved_village = _shared_update_binds(saved)
+        assert saved_group.attrib["relevant"] == group.attrib["relevant"]
+        assert saved_village.attrib["calculate"] == village.attrib["calculate"]
+        assert saved_village.attrib["relevant"] == village.attrib["relevant"]
+
+        with worker_hq.serve(unit, document, app_id, runner=formplayer_runner, database=database) as served:
+            answers = ("", "007") if numeric else ("",)
+            for answer in answers:
+                stage = "answered" if answer else "blank"
+                with served.run(stage):
+                    web = apps.web(formplayer_runner, served)
+                    form, selected, offered = _opened(web, "Batch update")
+                    assert len(set(selected)) == 2 and set(offered) - set(selected)
+                    [question] = [item for item in form["tree"] if item["type"] == "question"]
+                    before = {
+                        case_id: CommCareCase.objects.get_case(case_id, served.domain).case_json
+                        for case_id in offered
+                    }
+                    assert all(properties["village"] for properties in before.values())
+                    sent = len(served.hq.submissions)
+                    reply = web.submit(form["session_id"], {question["ix"]: answer} if answer else {})
+                    assert reply.get("status") == "success", reply
+                    [submission] = served.hq.submissions[sent:]
+                    submitted = etree.fromstring(submission.instance)
+                    evidence(stage, {
+                        "selected": selected, "before": before, "submission": submission.instance.decode(),
+                    })
+                    assert submitted.findtext("{*}batch_village") == answer
+                    instance_id = submitted.findtext(f".//{INSTANCE_ID}")
+                    assert XFormInstance.objects.get_form(instance_id, served.domain).is_normal
+                    rows = submitted.findall("{*}nova_selected_cases/{*}item")
+                    assert [row.get("id") for row in rows] == selected
+                    targets = selected if numeric else []
+                    assert len(list(submitted.iter("{*}nova_condition_update_selected_cases"))) == len(targets)
+                    blocks = list(submitted.iter(CASE))
+                    assert [block.get("case_id") for block in blocks] == targets
+                    for block in blocks:
+                        [update] = block
+                        assert update.tag == f"{CASE_NS}update"
+                        assert not (update.text or "").strip()
+                        leaves = [(leaf.tag, leaf.text) for leaf in update]
+                        assert leaves == ([(f"{CASE_NS}village", "7")] if answer else [])
+                    for case_id in offered:
+                        after = CommCareCase.objects.get_case(case_id, served.domain)
+                        expected = before[case_id]
+                        if answer and case_id in targets:
+                            expected = dict(expected, village="7")
+                        assert after.case_json == expected
+                        records = CaseTransaction.objects.get_transactions(case_id)
+                        assert sum(tx.form_id == instance_id for tx in records) == int(case_id in targets)
 
 
 OWNER = ("owner_id", "'{destination}'")

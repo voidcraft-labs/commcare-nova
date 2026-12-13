@@ -175,6 +175,23 @@ cases that lack the property.
 `is-blank` is `coalesce(text, '') = ''`, so absent, JSON `null` and empty text
 all read blank.
 
+On submission, a Hidden Value inferred as Text can hold a number or a
+Boolean, just as a numeric answer can hold copied text. The class in
+`formFieldHeld` decides which one Core reads. A generated case update can
+contain a wrapped number, Boolean, ordinary text or a blank. Equality, membership,
+ordering and a switch over these values keep the chosen class through each
+branch. A path filter sees the same answer as a direct comparison. Only a
+choice array joins its codes with spaces. A calculation returning text keeps
+every space even when its other branch reads a choice list. A literal's
+wire type comes from its value. The number `1` matches the text `01`, but
+the quoted code `'1'` does not, whatever the destination type.
+For equality a Boolean on either side makes Core compare both as
+Booleans before considering numbers (`XPathEqExpr.testEquality`). So 2
+equals true but differs from 1. Ordering reads true as 1. A number held as
+`1.0E-4` equals `0.0001`. The string with that spelling fails Core’s text
+conversion to a number. A blank numeric question matches a blank switch
+case. A numeric NaN in a calculation matches neither blank nor itself.
+
 A read standing where a condition belongs is Core's `toBoolean` of the value it
 unpacks to (`compilePredicate.ts::compileBareRead`): a form answer's truth is
 decided in JavaScript from its binding and what CommCare holds it as
@@ -184,6 +201,12 @@ true where it is not zero, and a blank, which an answer left out of the form
 binds, is false; a read the row holds is true where its text is not blank. The
 record rule set admits only the yes or no; a form's own open and close
 conditions take Core's coercions and admit any read.
+
+Testing a generated case update, including through `cond()`, unpacks its
+chosen value (`XPathNodeset.unpack`, `FunctionUtils.toBoolean`). Numeric zero
+is false and the text `0` is true. Both are present and nonblank. A path
+with no matches is false. A path with several matches fails when evaluated
+as one value. A count reads how many leaves matched without unpacking them.
 
 Two equalities of types the checker otherwise keeps apart lower as Core
 compares them (`compilePredicate.ts::coercedEqualityOf`, over the domain's
@@ -488,8 +511,19 @@ so numeric fallback chains do not recursively duplicate parameters and a switch
 relation count executes once per row. Keep nested projection aliases distinct.
 Keep the final coalesce fallback inside `COALESCE`, where an unknown bound input
 inherits the preceding SQL type. Switch dispatch retains its authored comparison
-context; numeric question discriminators carry an explicit numeric cast and a
-literal null discriminator selects the fallback.
+context. A numeric question with numeric matches carries an explicit numeric
+cast. A form switch crossing text and numeric classes or testing a numeric
+question against blank uses `caseScalarEquality` for each match. A literal null
+discriminator selects the fallback.
+
+The submission spelling and XPath text of a numeric Hidden Value can differ.
+For example, a calculated whole number can submit `3000000000` and read as
+`3.0E9` in `string()`. A selection keeps a verified numeric answer numeric.
+JSONB represents infinities as strings, so `submittedNumberBranch` retains
+their two readings explicitly. A numeric NaN submits blank. When a trim
+guard applies `string()` first, it reads `NaN`, while an enclosing `coalesce`
+can still skip that numeric value. The predicate callback drops this display
+setting so comparisons in a guarded value still treat NaN as unordered.
 
 ## Blank semantics
 
@@ -507,8 +541,10 @@ For `if`, `switch` and `coalesce` result branches, an unanswered bound `int` or
 the same numeric result type, including inside nested branches. Submission storage omits
 that property on create and removes it on update; a false per-write condition
 preserves the old value instead. Text blanks remain empty strings and zero
-remains numeric. This projection is confined to direct result branches;
-arithmetic retains the coercion contract above.
+remains numeric. Inside arithmetic a blank numeric answer converts to
+NaN, including when the other operand is an earlier case update. Keep
+an ordinary calculated leaf empty on submission. Malformed nonempty
+answers still fail the write and roll back the submission.
 
 Typed temporal literals are the one intentional editor-draft exception: an optional date, time, or datetime control commits `""` while unset, and the live Results preview executes that AST immediately. `compileLiteral` must pass temporal strings through `nullif(value, '')` before the cast, so the unset draft becomes typed SQL `NULL` (and therefore no match) instead of a raw Postgres `22007` error. Non-empty malformed values still reach the cast and fail; this is not a general parse-error catch or a widening of valid temporal syntax.
 
@@ -610,11 +646,32 @@ do not use an alternate valid path that reaches the same destination.
 
 ### Submission value bindings
 
-A form field binding follows its canonical semantic type, including Hidden
-Values whose calculation inherits multi-select. The instance carries such
-calculations as space-separated text; the term compiler converts that lexical
-value to a JSONB array before SQL evaluation, just as it does visible
-multi-select arrays. Other text bindings remain text.
+A Hidden Value can inherit a list of choices from one branch and take
+another. A replayed number or Boolean keeps its class through calculation
+and comparison. A write to a list of choices stores the submitted spelling
+as a choice code. A day already carries its ISO spelling and stays a single
+choice. For a comparison with a number, the other choice answer supplies
+its exact text. At storage, trim the case value first. Only spaces
+separate its choice codes. A verified string answer still goes through
+that conversion and validation. Only a case copy can keep a legacy
+choice spelling verbatim.
+
+Core's `selected()` tests the actual string in the chosen branch. A
+number, Boolean or date fails that test when reached. Compile the
+alternatives to a common scalar type and check for text at evaluation
+time so that an unused branch cannot prevent submission. A prefix
+test instead reads the device text of each operand.
+
+A Whole number answer loses the sign of zero in Core's `IntegerData` before
+XPath reads it. The term compiler binds `-0` as `0` for that question.
+A Decimal answer keeps its sign, so `1 div -0` gives `-Infinity` for it.
+
+Inside a filter on a generated case path, a relative field reads the
+candidate row's answer and its verified class. A `current()` field keeps
+the original calculation's answer and class through nested filters
+(`XPathPathExpr.java::evalRaw`). The same Hidden Value can hold a number
+in one row and text in another. Resolve each row's classes against the
+form's declarations independently, including rows without case changes.
 
 An empty temporal operand is SQL NULL before date, datetime, and date-add
 casts, including constant operands in untaken branches. A nonempty malformed

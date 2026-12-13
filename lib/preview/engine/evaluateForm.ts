@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import type { BlueprintDoc } from "@/lib/domain";
+import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import type {
 	AuthorizedOpening,
 	evaluateAuthorizedFormOpeningSnapshot,
@@ -128,9 +129,7 @@ export async function verifySubmissionCaseCalculations(
 	if (!hasCaseCalculationsToVerify(input)) return undefined;
 	const entries = submissionCalculationEntries(input.answers);
 	const allowance = submissionReplayAllowance();
-	const matched = await runEvaluationWorker<
-		readonly [number, "number" | "string"][]
-	>(
+	const matched = await runEvaluationWorker<readonly [number, ScalarHeld][]>(
 		{ kind: "verify-submission", input, allowance },
 		{
 			ms: replayAllowedMs(allowance, 0),

@@ -29,6 +29,7 @@ import type { CaseStore, LookupTableSchemas } from "@/lib/case-store";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import {
+	CaptureSubmissionRejectedError,
 	SchemaNotSyncedError,
 	SubmissionRejectedError,
 } from "@/lib/case-store/errors";
@@ -44,6 +45,13 @@ import {
 	UNDER_TEST,
 } from "@/lib/commcare/__tests__/advancedPlacementFixture";
 import { arithmeticFixture } from "@/lib/commcare/__tests__/arithmeticFixture";
+import {
+	childCreate,
+	OP,
+	OWN,
+	own,
+	placementFixture,
+} from "@/lib/commcare/__tests__/placementFixture";
 import { planPlacements } from "@/lib/commcare/placement";
 import { serializeXml } from "@/lib/commcare/serializeXml";
 import { parseXml } from "@/lib/commcare/xmlParse";
@@ -57,6 +65,7 @@ import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
+	type CaseOperationWrite,
 	caseSelectionCardinality,
 	type Expression,
 	reachableCaseTypes,
@@ -85,13 +94,18 @@ import {
 	double,
 	eq,
 	formatDate,
+	formExpressionFacts,
 	formField,
+	gt,
 	ifExpr,
 	literal,
+	match,
 	matchesPattern,
 	matchNone,
+	neq,
 	or,
 	prop,
+	qualifiedLiteral,
 	relationStep,
 	switchCase,
 	switchExpr,
@@ -107,6 +121,7 @@ import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
 import { readLookupDefinitionsInTransaction } from "@/lib/lookup/definitionSnapshot";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
 import {
 	androidDevice,
 	webAppsDevice,
@@ -257,6 +272,24 @@ async function submit(
 		caseIds: [SESSION_CASE],
 		entryKey,
 	});
+	return submitMutation(
+		doc,
+		store,
+		mutation,
+		lookupTableSchemas,
+		viewerTimeZone,
+		opening,
+	);
+}
+
+async function submitMutation(
+	doc: BlueprintDoc,
+	store: CaseStore,
+	mutation: ReturnType<FormEngine["computeSubmissionMutation"]>,
+	lookupTableSchemas?: LookupTableSchemas,
+	viewerTimeZone?: string,
+	opening?: FormOpeningProjection,
+) {
 	const projection = validateCaptureSubmissionProjection(mutation);
 	const built = buildCaseOperationProgramFromDoc({
 		device: webAppsDevice(),
@@ -303,6 +336,7 @@ async function recordWorkerSubmission(args: {
 	readonly caseId: string;
 	readonly entryChoices: EntrySessionInput["entryChoices"];
 	readonly heldEntryValues: EntrySessionInput["heldEntryValues"];
+	readonly answers?: Readonly<Record<string, string>>;
 }) {
 	const record = formEntryRecord(args.doc, args.form);
 	const caseData =
@@ -339,6 +373,8 @@ async function recordWorkerSubmission(args: {
 				},
 			),
 		).toBe(true);
+		for (const [path, value] of Object.entries(args.answers ?? {}))
+			expect(await controller.setValueAtAsync(path, value)).toBe(true);
 		const checked = await controller.validateAllAsync();
 		expect(checked.kind).toBe("valid");
 		const submitted = await controller.computeSubmissionMutationAsync(
@@ -4917,12 +4953,15 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 	it.each([
-		["7", "19"],
-		["3.5", "15.5"],
-		["Alice", ""],
+		["12", "7", "19", "19"],
+		["12", "3.5", "15.5", "15.5"],
+		["12", "Alice", "", "NaN"],
+		["12", "", "", "NaN"],
+		["", "7", "", "NaN"],
+		["12x", "7", null, null],
 	] as const)(
-		"saves the case field using explicit number conversion from %s",
-		async (answer, expected) => {
+		"checks the whole-number answer %s independently of number() on Text %s",
+		async (whole, answer, expected, expectedId) => {
 			const formUuid = testUuid("case-write-number-form");
 			const age = testUuid("case-write-number-age");
 			const name = testUuid("case-write-number-name");
@@ -4954,6 +4993,12 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				],
 			});
+			const implicit = arith("+", term(formField(age)), term(formField(name)));
+			const explicit = arith("+", term(formField(age)), {
+				kind: "call",
+				fn: "number",
+				args: [term(formField(name))],
+			});
 			doc.forms[formUuid].caseOperations = [
 				...(doc.forms[formUuid].caseOperations ?? []),
 				{
@@ -4963,28 +5008,1075 @@ describe("engine → builder → executor acceptance", () => {
 					caseType: "patient",
 					target: { kind: "session" },
 					writes: [
-						{
-							property: "head",
-							value: arith("+", term(formField(age)), {
-								kind: "call",
-								fn: "number",
-								args: [term(formField(name))],
+						{ property: "head", value: explicit },
+						{ property: "external_id", value: implicit },
+						{ property: "location_id", value: explicit },
+					],
+				},
+			];
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/age", whole);
+			engine.setValue("/data/full_name", answer);
+			if (expected === null) {
+				// Bypass client validation. An invalid whole-number operand must
+				// reject even on a form with no Hidden Value to trigger replay.
+				await expect(submit(doc, engine, store)).rejects.toThrow(
+					CaptureSubmissionRejectedError,
+				);
+				expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+					external_id: "seed-external",
+					location_id: null,
+					properties: {},
+				});
+				return;
+			}
+			// Core's replace() converts the two IDs to text before wrapData
+			// can turn a numeric NaN into a blank untyped update.
+			const result = await submit(doc, engine, store);
+			const saved = {
+				external_id: expectedId,
+				location_id: expectedId,
+				properties: { head: expected },
+			};
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject(saved);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject(saved);
+		},
+	);
+	it.each([
+		["basic", "always", "  Ada  ", "Ada", 1],
+		["basic", "edit", "  Ada  ", "", 0],
+		["advanced", "edit", "  Ada  ", "", 0],
+		["advanced", "edit", "  Grace  ", "Grace", 1],
+	] as const)(
+		"reads the generated %s rename and child name in Save to Case (%s, %j)",
+		async (carrier, mode, answer, copied, present) => {
+			// A rename is an update property. A new case has a create leaf.
+			const nameOf = (operation: Uuid) =>
+				term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation,
+						facet:
+							operation === OWN
+								? { role: "property", name: "case_name" }
+								: { role: "case-name" },
+					},
+					spelling: "absolute",
+				});
+			const asString = (value: Expression): Expression => ({
+				kind: "call",
+				fn: "string",
+				args: [value],
+			});
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				extraRoot: [f({ kind: "text", id: "child_name" })],
+				operations: (type) => [
+					own({
+						name: read("name"),
+						...(mode === "edit" && { nameOnlyIfChanged: true }),
+					}),
+					childCreate("child", type, { name: read("child_name") }),
+					{
+						uuid: OP_ROOT,
+						id: "copy_names",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{ property: "outcome", value: asString(nameOf(OWN)) },
+							{ property: "name_count", value: count(nameOf(OWN)) },
+							{ property: "child_name", value: asString(nameOf(OP("child"))) },
+							{ property: "raw_name", value: read("name") },
+						],
+					},
+				],
+			});
+			if (carrier === "advanced") doc.modules[moduleUuid].heldKind = carrier;
+			doc.caseTypes?.[0].properties.push(
+				{ name: "name_count", label: proseText("Renames"), data_type: "int" },
+				{ name: "child_name", label: proseText("Child"), data_type: "text" },
+				{ name: "raw_name", label: proseText("Answer"), data_type: "text" },
+			);
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(OWN)?.placement.kind).toBe(carrier);
+			expect(placements.get(OP("child"))?.placement.kind).toBe(carrier);
+			expect(placements.get(OP_ROOT)?.placement.kind).toBe("save-to-case");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "kid",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const entry = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Ada" }],
+				menuSelections: {},
+			});
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the follow-up form.");
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device: webAppsDevice(), sessionData: entry.data },
+			);
+			engine.setValue("/data/name", answer);
+			engine.setValue("/data/child_name", "  Sam  ");
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: { ...entry.datumsByRef },
+				resolvedEntries: { ...entry.resolvedEntryValues },
+				sessionData: entry.data,
+				complete: true,
+			});
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+				case_name: copied || "Ada",
+				properties: {
+					outcome: copied,
+					name_count: present,
+					child_name: "Sam",
+					raw_name: answer,
+				},
+			});
+		},
+	);
+	it.each([
+		// XPathEqExpr sees a change above 1e-12 before Recalculate.wrapData
+		// narrows the generated update to an integer within 1e-9.
+		["basic", "amount", "1.0000000001", "decimal", 1, "1"],
+		["basic", "amount", "1", "decimal", 0, ""],
+		["advanced", "amount", "1.0000000001", "decimal", 1, "1"],
+		// The external ID compares the guarded text sibling of the numeric
+		// Hidden Value. "007" and "7" differ even though both name seven.
+		["basic", "external_id", "007", "number", 1, "7"],
+		["basic", "external_id", "7", "number", 0, ""],
+		// An ordinary property compares the Hidden Value itself. The number
+		// 7 equals "007", true equals any nonempty string, and "7" differs.
+		["basic", "code", "007", "number", 0, ""],
+		["advanced", "code", "007", "number", 0, ""],
+		["basic", "code", "2", "boolean", 0, ""],
+		["advanced", "code", "2", "boolean", 0, ""],
+		["basic", "code", "007", "string", 1, "7"],
+		["advanced", "code", "007", "string", 1, "7"],
+	] as const)(
+		"counts the generated %s %s update with Save only if changed (%s, %s)",
+		async (carrier, property, sample, source, present, seen) => {
+			const external = property === "external_id";
+			const blankName = eq(formField(U("name")), literal(""));
+			const calculations = {
+				number: ifExpr(blankName, term(literal(7)), term(literal("other"))),
+				boolean: blankName,
+				string: ifExpr(blankName, term(literal("7")), term(literal(8))),
+			};
+			const leaf = term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation: OWN,
+					facet: { role: "property", name: property },
+				},
+				spelling: "absolute",
+			});
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				extraRoot: [
+					source === "decimal"
+						? f({ kind: "decimal", id: "answer" })
+						: f({
+								kind: "hidden",
+								id: "answer",
+								calculate: calculations[source],
 							}),
+				],
+				operations: () => [
+					own({
+						writes: [{ property, value: read("answer"), onlyIfChanged: true }],
+					}),
+					{
+						uuid: OP_ROOT,
+						id: "read_update",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{ property: "updates", value: count(leaf) },
+							{
+								property: "outcome",
+								value: { kind: "call", fn: "string", args: [leaf] },
+							},
+						],
+					},
+				],
+			});
+			if (carrier === "advanced") doc.modules[moduleUuid].heldKind = carrier;
+			doc.caseTypes?.[0].properties.push(
+				{ name: "amount", label: proseText("Amount"), data_type: "decimal" },
+				{ name: "code", label: proseText("Code"), data_type: "text" },
+				{ name: "updates", label: proseText("Updates"), data_type: "int" },
+			);
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(OWN)?.placement.kind).toBe(carrier);
+			expect(placements.get(OP_ROOT)?.placement.kind).toBe("save-to-case");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.update({
+				appId: APP_ID,
+				caseId: SESSION_CASE,
+				patch: external
+					? { external_id: sample }
+					: { properties: { [property]: property === "amount" ? 1 : sample } },
+			});
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const entry = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Ada" }],
+				menuSelections: {},
+			});
+			const device = webAppsDevice();
+			let mutation: ReturnType<FormEngine["computeSubmissionMutation"]>;
+			if (source !== "decimal") {
+				mutation = await recordWorkerSubmission({
+					doc,
+					form: formUuid,
+					entry: ENTRY_KEY,
+					device,
+					caseDatabase: snapshot,
+					caseId: SESSION_CASE,
+					entryChoices: formCaseSelections(doc, formUuid).map(({ uuid }) => ({
+						selectionUuid: uuid,
+						caseId: SESSION_CASE,
+						caseName: "Ada",
+					})),
+					heldEntryValues: entry.resolvedEntryValues,
+				});
+				expect(
+					mutation.operationAnswers?.root.find(
+						(answer) => answer.fieldUuid === U("answer"),
+					)?.calculatedClass,
+				).toBe(source);
+			} else {
+				const input = buildEngineInput(doc, formUuid, null);
+				if (!input) throw new Error("Expected the follow-up form.");
+				const engine = new FormEngine(
+					input,
+					"patient",
+					undefined,
+					IDENTITY,
+					null,
+					snapshot,
+					{ device, sessionData: entry.data },
+				);
+				engine.setValue("/data/answer", sample);
+				expect(engine.validateAll()).toBe(true);
+				mutation = engine.computeSubmissionMutation({
+					caseIds: [SESSION_CASE],
+					entryKey: ENTRY_KEY,
+				});
+			}
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = await buildCaseOperationProgramWithRuntime({
+				device,
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening: {
+					cases: openingCaseData(snapshot),
+					lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+					choices: [],
+					primaryCaseIds: [SESSION_CASE],
+					datums: { ...entry.datumsByRef },
+					resolvedEntries: { ...entry.resolvedEntryValues },
+					sessionData: entry.data,
+					complete: true,
+				},
+			});
+			const result = await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: "0".repeat(64),
+					},
+				}),
+			);
+			const expected = {
+				external_id: external ? "7" : "seed-external",
+				properties: {
+					...(property === "amount" && { amount: present ? "1" : 1 }),
+					...(property === "code" && { code: present ? seen : sample }),
+					updates: present,
+					outcome: seen,
+				},
+			};
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject(expected);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
+		},
+	);
+	it.each([
+		"if",
+		"switch",
+		"date",
+		"string",
+		"choices",
+		"skipped",
+		"reached",
+		"date-selected",
+		"prefix",
+		"selected-text",
+		"single",
+		"guard",
+	])(
+		"checks a signed Hidden Value in a multi-select property (%s)",
+		async (branch) => {
+			const form = testUuid("calculated-choice");
+			const useFallback = eq(formField(U("note")), literal("y"));
+			const day = "2026-06-15";
+			const multiple = ["string", "choices", "selected-text"].includes(branch);
+			const asDate = branch.startsWith("date");
+			const verifiedText = multiple || branch === "single";
+			const expected = multiple ? "1 other" : asDate ? day : "1";
+			const stored = multiple ? ["1", "other"] : [expected];
+			const mixedType = branch === "single" ? "single_select" : "multi_select";
+			const rejects = branch === "reached" || branch === "date-selected";
+			// Compare what Core reads before storage converts the choice
+			// answer to tokens or an annotation supplies a SQL cast.
+			const code = {
+				kind: "form-case-effect",
+				operation: OP_ROOT,
+				facet: { role: "property", name: "visit_code" },
+			} as const;
+			const reference = {
+				kind: "form-node",
+				node: code,
+				spelling: "absolute",
+			} as const;
+			const sibling = term(reference);
+			const exact = eq(
+				read("padded_mixed"),
+				qualifiedLiteral("1", "multi_select"),
+			);
+			const filtered = term({
+				...reference,
+				filters: [{ step: code, where: [exact] }],
+			});
+			const check = (value: Expression) =>
+				ifExpr(value, term(literal("yes")), term(literal("no")));
+			const checks: CaseOperationWrite[] =
+				branch === "choices"
+					? [
+							{ property: "visit_code", value: term(literal("01")) },
+							{
+								property: "by_number",
+								value: check(eq(sibling, qualifiedLiteral(1, "text"))),
+							},
+							{
+								property: "by_code",
+								value: check(eq(sibling, qualifiedLiteral("1", "int"))),
+							},
+							{
+								property: "by_filter",
+								value: check(gt(count(filtered), literal(0))),
+							},
+						]
+					: [];
+			const selected = ifExpr(
+				{
+					kind: "multi-select-contains",
+					property:
+						branch === "guard"
+							? ifExpr(
+									eq(
+										formField(U("mixed")),
+										qualifiedLiteral("other", "multi_select"),
+									),
+									read("mixed"),
+									read("codes"),
+								)
+							: read("mixed"),
+					values: [literal(branch === "guard" ? "other" : "1")],
+					quantifier: "any",
+				},
+				term(literal("yes")),
+				term(literal("no")),
+			);
+			const compared = () => {
+				if (rejects || branch === "selected-text" || branch === "guard")
+					return selected;
+				if (branch === "skipped")
+					return ifExpr(useFallback, term(literal("same")), selected);
+				if (branch === "prefix")
+					return ifExpr(
+						match(
+							coalesce(
+								ifExpr(useFallback, read("codes"), read("mixed")),
+								read("codes"),
+							),
+							"oth",
+							"starts-with",
+						),
+						term(literal("same")),
+						term(literal("different")),
+					);
+				return ifExpr(
+					eq(formField(U("mixed")), formField(U("codes"))),
+					term(literal("same")),
+					term(literal("different")),
+				);
+			};
+			const options = [
+				{ value: day, label: "Visit day" },
+				{ value: "1", label: "One" },
+				{ value: "other", label: "Other" },
+			];
+			// The fallback has no single type. The next calculation takes its
+			// type from codes but can hold a number or date at submission.
+			const doc = buildDoc(
+				{
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [
+								{
+									name: "codes",
+									label: "Codes",
+									data_type: "multi_select",
+									options,
+								},
+								{ name: "compared", label: "Comparison", data_type: "text" },
+								...checks.map(({ property }) => ({
+									name: property,
+									label: property,
+									data_type: "text" as const,
+								})),
+								{
+									name: "padded",
+									label: "Padded code",
+									data_type: "multi_select",
+									options,
+								},
+							],
+						},
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [
+								{
+									uuid: form,
+									name: "Visit",
+									type: "followup",
+									fields: [
+										{ uuid: U("note"), id: "note", kind: "text" },
+										{ uuid: U("visit_day"), id: "visit_day", kind: "date" },
+										{
+											uuid: U("codes"),
+											id: "codes",
+											kind: mixedType,
+											options,
+										},
+										{
+											uuid: U("padded"),
+											id: "padded",
+											kind: "hidden",
+											calculate: ifExpr(
+												useFallback,
+												term(literal(" 1 ")),
+												read("codes"),
+											),
+										},
+										{
+											uuid: U("padded_mixed"),
+											id: "padded_mixed",
+											kind: "hidden",
+											calculate: ifExpr(
+												eq(formField(U("note")), literal("x")),
+												read("codes"),
+												read("padded"),
+											),
+										},
+										{
+											uuid: U("fallback"),
+											id: "fallback",
+											kind: "hidden",
+											calculate: ifExpr(
+												useFallback,
+												asDate
+													? read("visit_day")
+													: verifiedText
+														? term(literal(expected))
+														: term(literal(1)),
+												asDate || verifiedText
+													? term(literal(1))
+													: term(literal("other")),
+											),
+										},
+										{
+											uuid: U("mixed"),
+											id: "mixed",
+											kind: "hidden",
+											calculate: ifExpr(
+												branch === "choices"
+													? useFallback
+													: eq(formField(U("note")), literal("x")),
+												read("codes"),
+												read("fallback"),
+											),
+										},
+									],
+								},
+							],
+						},
+					],
+				},
+				(draft) => {
+					draft.forms[form].caseOperations = [
+						{
+							uuid: OP_ROOT,
+							id: "save_codes",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "save_codes"],
+							},
+							writes: [
+								{
+									property: "codes",
+									value:
+										branch !== "switch"
+											? ifExpr(useFallback, read("mixed"), read("codes"))
+											: switchExpr(
+													read("mixed"),
+													[switchCase(literal("other"), read("codes"))],
+													read("mixed"),
+												),
+								},
+								{
+									property: "padded",
+									value: ifExpr(
+										useFallback,
+										read("padded_mixed"),
+										read("codes"),
+									),
+								},
+								{
+									property: "compared",
+									value: compared(),
+								},
+								...checks,
+							],
+						},
+					];
+				},
+			);
+			assertAdmittedPreviewDoc(doc);
+			const fields = formExpressionFacts(doc, form)?.fields;
+			expect(fields?.get(U("mixed"))?.type).toBe(mixedType);
+			expect(fields?.get(U("padded_mixed"))?.type).toBe(mixedType);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const device = webAppsDevice();
+			const entryChoices = formCaseSelections(doc, form).map(({ uuid }) => ({
+				selectionUuid: uuid,
+				caseId: SESSION_CASE,
+				caseName: "Ada",
+			}));
+			const entry = entrySessionData(doc, form, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [],
+				menuSelections: {},
+				entryChoices,
+			});
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic calculated choice";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: entryChoices.map(({ selectionUuid, caseId }) => ({
+					selection: selectionUuid,
+					caseId,
+				})),
+				primaryCaseIds: [SESSION_CASE],
+				datums: { ...entry.datumsByRef },
+				resolvedEntries: { ...entry.resolvedEntryValues },
+				sessionData: entry.data,
+				complete: true,
+			});
+			const mutation = await recordWorkerSubmission({
+				doc,
+				form,
+				entry: ENTRY_KEY,
+				device,
+				caseDatabase: snapshot,
+				caseId: SESSION_CASE,
+				entryChoices,
+				heldEntryValues: entry.resolvedEntryValues,
+				answers: {
+					"/data/codes":
+						branch === "choices"
+							? "1 other"
+							: branch === "switch"
+								? "1"
+								: "other",
+					"/data/visit_day": day,
+					"/data/note": "y",
+				},
+			});
+			expect(
+				mutation.operationAnswers?.root.find(
+					({ fieldUuid }) => fieldUuid === U("mixed"),
+				),
+			).toMatchObject({
+				value: expected,
+				calculatedClass: verifiedText ? "string" : asDate ? "date" : "number",
+			});
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = await buildCaseOperationProgramWithRuntime({
+				device,
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening: await verifyFormOpening(secret, audience, signed),
+			});
+			const submission = store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: audience.revision,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			if (rejects) {
+				await expect(submission).rejects.toMatchObject({
+					rejection: {
+						kind: "expression",
+						reason: "invalid-value",
+						operationUuid: OP_ROOT,
+					},
+				});
+				return;
+			}
+			const result = await submission;
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				)?.properties.codes,
+			).toEqual(stored);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
+				codes: stored,
+				padded: ["1"],
+				...(branch === "choices" && {
+					visit_code: "01",
+					by_number: "yes",
+					by_code: "no",
+					by_filter: "no",
+				}),
+				compared:
+					branch === "selected-text" || branch === "guard"
+						? "yes"
+						: ["switch", "skipped", "choices", "prefix"].includes(branch)
+							? "same"
+							: "different",
+			});
+		},
+	);
+	it.each([
+		["yes", "3.0E9"],
+		["no", "3000000000"],
+	] as const)(
+		"reads a generated numeric case property as a wrapped number in a later Save to Case block (note = %s)",
+		async (answer, seenChosen) => {
+			const formUuid = testUuid("read-numeric-case-property");
+			const divisor = testUuid("guard-divisor");
+			const n = term(formField(divisor));
+			const quantity = testUuid("quantity");
+			const calculated = testUuid("calculated-quantity");
+			const tiny = testUuid("tiny");
+			const note = testUuid("note");
+			const asNumber = (field: Uuid): Expression => ({
+				kind: "call",
+				fn: "number",
+				args: [term(formField(field))],
+			});
+			const writes = [
+				{ property: "total", value: asNumber(quantity) },
+				{ property: "calculated", value: term(formField(calculated)) },
+				{ property: "original", value: term(formField(quantity)) },
+				{ property: "rounded", value: asNumber(tiny) },
+				{ property: "invalid", value: asNumber(note) },
+			];
+			// /data/nova_operations/make_case/case/update/<name> by default.
+			const leaf = (name: string, operation: Uuid = OP_ROOT) =>
+				term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation,
+						facet: { role: "property", name },
+					},
+					spelling: "absolute",
+				});
+			const readCase = testUuid("read-case-properties");
+			const asString = (value: Expression): Expression => ({
+				kind: "call",
+				fn: "string",
+				args: [value],
+			});
+			const product = arith("*", leaf("total"), term(literal(1)));
+			const scale = term(literal(10_000_000_000));
+			const reads: CaseOperationWrite[] = [
+				...writes.map(({ property }) => ({
+					property: `seen_${property}`,
+					value: asString(leaf(property)),
+				})),
+				{ property: "copy_total", value: leaf("total") },
+				{
+					property: "seen_copy",
+					value: asString(leaf("copy_total", readCase)),
+				},
+				{ property: "repeated", value: product },
+				{
+					property: "seen_repeated",
+					value: asString(leaf("repeated", readCase)),
+				},
+				{ property: "copy_product", value: leaf("repeated", readCase) },
+				{
+					property: "seen_product_copy",
+					value: asString(leaf("copy_product", readCase)),
+				},
+				{
+					property: "unit",
+					value: arith("div", leaf("total"), leaf("total")),
+				},
+				{
+					property: "fraction",
+					value: arith("div", leaf("unit", readCase), scale),
+				},
+				{
+					property: "seen_fraction",
+					value: asString(leaf("fraction", readCase)),
+				},
+				{
+					property: "zero",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						leaf("fraction", readCase),
+						term(literal("0")),
+					),
+				},
+				{
+					property: "zero_test",
+					value: {
+						kind: "call",
+						fn: "cond",
+						args: [
+							leaf("zero", readCase),
+							term(literal("Yes")),
+							term(literal("No")),
+						],
+					},
+				},
+				{
+					property: "scaled",
+					value: arith("*", leaf("fraction", readCase), scale),
+				},
+				{
+					property: "mixed",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						product,
+						leaf("original"),
+					),
+				},
+				{ property: "seen_mixed", value: asString(leaf("mixed", readCase)) },
+				{
+					property: "code",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						term(literal("01")),
+						term(literal("")),
+					),
+				},
+				{
+					property: "matched",
+					value: switchExpr(
+						leaf("code", readCase),
+						[
+							switchCase(literal(0), term(literal("zero"))),
+							switchCase(literal(1), term(literal("one"))),
+						],
+						term(literal("other")),
+					),
+				},
+				{
+					property: "chosen",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						leaf("total"),
+						leaf("original"),
+					),
+				},
+				{ property: "seen_chosen", value: asString(leaf("chosen", readCase)) },
+				{
+					property: "label",
+					value: concat(term(literal("ID-")), leaf("total")),
+				},
+				{
+					property: "total_match",
+					condition: eq(leaf("total"), literal("3000000000")),
+					value: term(literal("yes")),
+				},
+				{
+					property: "chosen_match",
+					condition: eq(leaf("chosen", readCase), literal("03000000000")),
+					value: term(literal("yes")),
+				},
+			];
+			const doc = buildDoc({
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							...[...writes, ...reads].map(({ property }) => ({
+								name: property,
+								label: property,
+								data_type: "text" as const,
+							})),
+							{
+								name: "invalid_count",
+								label: "Invalid count",
+								data_type: "int",
+							},
+							{ name: "ratio", label: "Ratio", data_type: "decimal" },
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: formUuid,
+								type: "followup",
+								name: "Visit",
+								fields: [
+									f({ uuid: quantity, id: "quantity", kind: "text" }),
+									f({ uuid: divisor, id: "divisor", kind: "int" }),
+									f({
+										uuid: calculated,
+										id: "computed_quantity",
+										kind: "hidden",
+										calculate: asNumber(quantity),
+									}),
+									f({ uuid: tiny, id: "tiny", kind: "text" }),
+									f({ uuid: note, id: "note", kind: "text" }),
+								],
+							},
+						],
+					},
+				],
+			});
+			doc.forms[formUuid].caseOperations = [
+				...(doc.forms[formUuid].caseOperations ?? []),
+				{
+					uuid: OP_ROOT,
+					id: "make_case",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "make_case"],
+					},
+					writes,
+				},
+				{
+					uuid: readCase,
+					id: "read_case",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "read_case"],
+					},
+					writes: [
+						...reads,
+						{ property: "external_id", value: leaf("total") },
+						{
+							property: "location_id",
+							value: ifExpr(
+								gt(arith("div", n, n), literal(0)),
+								product,
+								arith("*", leaf("total"), leaf("code", readCase)),
+							),
+						},
+						{ property: "invalid_count", value: count(leaf("invalid")) },
+						{
+							property: "ratio",
+							value: arith("div", leaf("total"), term(literal(1_000_000_000))),
 						},
 					],
 				},
 			];
+			assertAdmittedPreviewDoc(doc);
 			const store = makeStore();
 			await seedSessionCase(store, doc);
-			const engine = engineFor(doc, formUuid);
-			engine.setValue("/data/age", "12");
-			engine.setValue("/data/full_name", answer);
-			await submit(doc, engine, store);
-			expect((await loadCase(store, SESSION_CASE))?.properties.head).toBe(
-				expected,
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const entry = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Ada" }],
+				menuSelections: {},
+			});
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the visit form.");
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device: webAppsDevice(), sessionData: entry.data },
 			);
+			engine.setValue("/data/quantity", "3000000000");
+			engine.setValue("/data/divisor", answer === "yes" ? "2" : "0");
+			engine.setValue("/data/tiny", "0.0000000001");
+			engine.setValue("/data/note", answer);
+			await submit(doc, engine, store);
+			const saved = await loadCase(store, SESSION_CASE);
+			expect(saved?.external_id).toBe("3.0E9");
+			// Zero divided by zero is unordered, so it selects the last arm.
+			// Only replace() reads that arm's NaN as text before wrapping.
+			expect(saved?.location_id).toBe(answer === "yes" ? "3.0E9" : "NaN");
+			// Both branches submit the same digits. Only the numeric branch
+			// unpacks LongData to Double when a later calculation reads it.
+			expect(saved?.properties).toEqual({
+				total: "3000000000",
+				calculated: "3000000000",
+				seen_calculated: "3.0E9",
+				copy_total: "3000000000",
+				seen_copy: "3.0E9",
+				repeated: "3000000000",
+				seen_repeated: "3.0E9",
+				copy_product: "3000000000",
+				seen_product_copy: "3.0E9",
+				// Each leaf wraps independently. Multiplying after the
+				// division cannot recover the discarded fraction.
+				unit: "1",
+				fraction: "0",
+				seen_fraction: "0",
+				zero: "0",
+				zero_test: answer === "yes" ? "No" : "Yes",
+				scaled: "0",
+				mixed: "3000000000",
+				seen_mixed: seenChosen,
+				code: answer === "yes" ? "01" : "",
+				matched: answer === "yes" ? "one" : "other",
+				chosen: "3000000000",
+				seen_chosen: seenChosen,
+				total_match: "yes",
+				// Only a numeric comparison ignores the extra leading zero.
+				...(answer === "yes" && { chosen_match: "yes" }),
+				ratio: "3",
+				label: "ID-3.0E9",
+				seen_total: "3.0E9",
+				original: "3000000000",
+				seen_original: "3000000000",
+				rounded: "0",
+				seen_rounded: "0",
+				invalid: "",
+				seen_invalid: "",
+				invalid_count: 1,
+			});
 		},
 	);
+
 	it("creates a registration's case and its children from the committed form, each named case under the id its entry minted", async () => {
 		const { doc, formUuid } = ordinaryAuthorityDoc();
 		const store = makeStore();
@@ -5891,6 +6983,474 @@ describe("engine → builder → executor acceptance", () => {
 		).toEqual(["open", "open"]);
 	});
 
+	const sharedOwn = testUuid("shared-calculation-own");
+	const sharedText = testUuid("shared-calculation-text");
+	const sharedAge = testUuid("shared-calculation-age");
+	const sharedWeight = testUuid("shared-calculation-weight");
+	function sharedCalculationDoc(
+		writes: CaseOperationWrite[],
+		...later: CaseOperation[]
+	) {
+		const form = testUuid("shared-calculation-form");
+		const doc = buildDoc(
+			{
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "outcome", label: "Outcome", data_type: "text" },
+							{ name: "ratio", label: "Ratio", data_type: "decimal" },
+							{ name: "seen", label: "Seen", data_type: "text" },
+							{ name: "updates", label: "Updates", data_type: "int" },
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							selection: { kind: "multiple", maximum: 4 },
+						},
+						forms: [
+							{
+								uuid: form,
+								name: "Review",
+								type: "followup",
+								fields: [
+									{ uuid: sharedText, kind: "text", id: "text" },
+									{ uuid: sharedAge, kind: "int", id: "age" },
+									{ uuid: sharedWeight, kind: "decimal", id: "weight" },
+								],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+				draft.forms[form].caseOperations = [
+					{ uuid: sharedOwn, action: "own", id: "patient", writes },
+					...later,
+				];
+			},
+		);
+		return { doc, form };
+	}
+
+	// Both blocks run inside one selected row. Filter that row's update
+	// leaf, as in .../update/ratio[1].
+	function sharedUpdateLeaf(
+		property: string,
+		predicate: Expression = term(literal(1)),
+	) {
+		const leaf = {
+			kind: "form-case-effect",
+			operation: sharedOwn,
+			facet: { role: "property", name: property },
+		} as const;
+		return term({
+			kind: "form-node",
+			spelling: "absolute",
+			node: leaf,
+			filters: [{ step: leaf, where: [predicate] }],
+		});
+	}
+
+	it("reads the trimmed shared external ID in a later Save to Case update", async () => {
+		const externalId = sharedUpdateLeaf("external_id");
+		const { doc, form } = sharedCalculationDoc(
+			[{ property: "external_id", value: term(formField(sharedText)) }],
+			{
+				uuid: testUuid("copy-shared-id"),
+				id: "copy_id",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "outcome",
+						value: { kind: "call", fn: "string", args: [externalId] },
+					},
+				],
+			},
+		);
+		const engine = engineFor(doc, form);
+		const store = makeStore();
+		await seedSessionCase(store, doc);
+		await seedSecondSessionCase(store);
+		const caseIds = [SESSION_CASE, SECOND_SESSION_CASE];
+		expect(engine.setValue("/data/text", "  A-007  ")).toBe(true);
+		await submitMutation(
+			doc,
+			store,
+			engine.computeSubmissionMutation({ caseIds, entryKey: ENTRY_KEY }),
+		);
+		for (const caseId of caseIds)
+			expect(await loadCase(store, caseId)).toMatchObject({
+				external_id: "A-007",
+				properties: { outcome: "A-007" },
+			});
+	});
+
+	async function seedSharedSelection(
+		store: CaseStore,
+		doc: BlueprintDoc,
+		properties: Record<string, string | number> = { outcome: "old" },
+	) {
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		const selected = [SESSION_CASE, SECOND_SESSION_CASE];
+		const neighbor = "unselected";
+		for (const caseId of [...selected, neighbor]) {
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: caseId,
+					status: "open",
+					external_id: caseId,
+					properties,
+				},
+			});
+		}
+		return { selected, neighbor };
+	}
+
+	const sharedAnswer = term(formField(sharedText));
+	const sharedWrites = {
+		number: {
+			property: "outcome",
+			value: { kind: "call", fn: "number", args: [sharedAnswer] },
+			condition: neq(sharedAnswer, literal("")),
+		},
+		text: {
+			property: "outcome",
+			value: sharedAnswer,
+			condition: eq(sharedAnswer, literal("approved")),
+		},
+		division: {
+			property: "ratio",
+			value: arith(
+				"div",
+				term(formField(sharedAge)),
+				term(formField(sharedWeight)),
+			),
+			condition: eq(sharedAnswer, literal("approved")),
+		},
+	} satisfies Record<string, CaseOperationWrite>;
+	const priorValues = { outcome: "old", ratio: 3.5 };
+	const clearedRatio = { outcome: "old", ratio: "" };
+	it.each([
+		["number", {}, true, priorValues],
+		["text", { text: "pending" }, true, priorValues],
+		["text", {}, false, priorValues],
+		["division", { text: "pending", age: "12", weight: "" }, true, priorValues],
+		["division", { text: "pending", age: "0", weight: "0" }, true, priorValues],
+		[
+			"division",
+			{ text: "approved", age: "12", weight: "" },
+			true,
+			clearedRatio,
+		],
+		[
+			"division",
+			{ text: "approved", age: "0", weight: "0" },
+			true,
+			clearedRatio,
+		],
+	] as const)(
+		"stamps a signed shared update only for a present source and applies the leaf condition separately (%s, %j)",
+		async (source, answers, present, properties) => {
+			const { doc, form } = sharedCalculationDoc([sharedWrites[source]]);
+			const store = makeStore(true);
+			const { selected, neighbor } = await seedSharedSelection(
+				store,
+				doc,
+				priorValues,
+			);
+			const before = new Date("2024-01-01T00:00:00Z");
+			await sql`
+				UPDATE cases SET opened_on = ${before}, modified_on = ${before}
+				WHERE app_id = ${APP_ID} AND project_id = ${PROJECT}
+			`.execute(dbHandle.db);
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device: webAppsDevice(),
+				module: doc.moduleOrder[0],
+				form,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic shared update opening";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: selected,
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const engine = engineFor(doc, form);
+			for (const [id, answer] of Object.entries<string>(answers))
+				if (answer) expect(engine.setValue(`/data/${id}`, answer)).toBe(true);
+			const result = await submitMutation(
+				doc,
+				store,
+				engine.computeSubmissionMutation({
+					caseIds: selected,
+					entryKey: ENTRY_KEY,
+				}),
+				undefined,
+				undefined,
+				await verifyFormOpening(secret, audience, signed),
+			);
+
+			// Blank Text omits the group. number(blank), 12 div blank and
+			// 0 div 0 give NaN. Its nonempty string keeps the update, and
+			// only an approved division sends a blank ratio leaf.
+			const patch = result.caseDatabasePatch;
+			expect(patch?.unchangedCaseIds).toBe(present ? undefined : "all");
+			expect(patch?.rows).toHaveLength(selected.length);
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			for (const caseId of selected) {
+				const saved = rows.find((row) => row.case_id === caseId);
+				expect(saved?.properties).toEqual(properties);
+				if (present)
+					expect(saved?.modified_on?.getTime()).toBeGreaterThan(
+						before.getTime(),
+					);
+				else expect(saved?.modified_on).toEqual(before);
+				const local = patch?.rows.find((row) => row.case_id === caseId);
+				expect(local).toMatchObject({
+					modified_on: saved?.modified_on,
+					properties,
+				});
+			}
+			expect(rows.find((row) => row.case_id === neighbor)).toMatchObject({
+				modified_on: before,
+				properties: priorValues,
+			});
+		},
+	);
+
+	// The end is still negative after counting back from the end of "x".
+	// Core and the submission calculator both fail if this test runs.
+	const invalidSubstringTest = eq(
+		{
+			kind: "call",
+			fn: "substr",
+			args: [term(literal("x")), term(literal(0)), term(literal(-2))],
+		},
+		literal("x"),
+	);
+	it.each([
+		["ratio", { text: "approved", age: "12", weight: "" }, 1, ""],
+		["ratio", { text: "approved", age: "0", weight: "0" }, 1, ""],
+		["ratio", { text: "pending", age: "0", weight: "0" }, 0, ""],
+		["outcome", { text: "" }, 0, ""],
+		["outcome", { text: "ready" }, 1, "ready"],
+	] as const)(
+		"counts a blank shared update separately from an omitted leaf in a later Save to Case update (%s, %j)",
+		async (property, answers, updates, seen) => {
+			const leaf = sharedUpdateLeaf(property);
+			const reader = testUuid("read-shared-update");
+			const { doc, form } = sharedCalculationDoc(
+				[
+					property === "ratio"
+						? sharedWrites.division
+						: {
+								property,
+								value: sharedAnswer,
+								// A blank shared answer omits this row without
+								// evaluating its condition, even for a later read.
+								condition: or(
+									eq(sharedAnswer, literal("ready")),
+									invalidSubstringTest,
+								),
+							},
+				],
+				{
+					uuid: reader,
+					id: "read_update",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{ property: "updates", value: count(leaf) },
+						{
+							property: "seen",
+							value: { kind: "call", fn: "string", args: [leaf] },
+						},
+					],
+				},
+			);
+			const engine = engineFor(doc, form);
+			const { placements } = planPlacements(doc, form);
+			expect(placements.get(reader)?.placement.kind).toBe("save-to-case");
+			const store = makeStore();
+			const { selected, neighbor } = await seedSharedSelection(
+				store,
+				doc,
+				priorValues,
+			);
+			for (const [id, answer] of Object.entries<string>(answers))
+				if (answer) expect(engine.setValue(`/data/${id}`, answer)).toBe(true);
+			const result = await submitMutation(
+				doc,
+				store,
+				engine.computeSubmissionMutation({
+					caseIds: selected,
+					entryKey: ENTRY_KEY,
+				}),
+			);
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			for (const caseId of selected) {
+				const stored = rows.find((row) => row.case_id === caseId);
+				const local = result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === caseId,
+				);
+				expect(stored?.properties).toMatchObject({ updates, seen });
+				expect(local?.properties).toMatchObject({ updates, seen });
+			}
+			expect(rows.find((row) => row.case_id === neighbor)?.properties).toEqual(
+				priorValues,
+			);
+		},
+	);
+
+	it.each(["", "pending"])(
+		"runs a shared condition's generated leaf filter only for a present answer, even on a later read (%j)",
+		async (answer) => {
+			// The sibling is always present. Filtering it would fail, so only
+			// the absence of the outcome answer can skip that condition.
+			const sibling = sharedUpdateLeaf("seen", invalidSubstringTest);
+			const { doc, form } = sharedCalculationDoc(
+				[
+					{ property: "seen", value: term(literal("marker")) },
+					{
+						property: "outcome",
+						value: sharedAnswer,
+						condition: gt(count(sibling), literal(0)),
+					},
+				],
+				{
+					uuid: testUuid("read-filtered-shared-update"),
+					id: "read_update",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{ property: "updates", value: count(sharedUpdateLeaf("outcome")) },
+					],
+				},
+			);
+			const engine = engineFor(doc, form);
+			if (answer) expect(engine.setValue("/data/text", answer)).toBe(true);
+			const store = makeStore();
+			const { selected } = await seedSharedSelection(store, doc);
+			const submission = submitMutation(
+				doc,
+				store,
+				engine.computeSubmissionMutation({
+					caseIds: selected,
+					entryKey: ENTRY_KEY,
+				}),
+			);
+			if (answer) {
+				await expect(submission).rejects.toMatchObject({
+					name: "SubmissionRejectedError",
+					cause: { code: "22011" },
+					rejection: { kind: "expression", reason: "invalid-value" },
+				});
+			} else {
+				await submission;
+			}
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			for (const caseId of selected)
+				expect(rows.find((row) => row.case_id === caseId)?.properties).toEqual(
+					answer
+						? { outcome: "old" }
+						: { outcome: "old", seen: "marker", updates: 0 },
+				);
+		},
+	);
+
+	it("clears a shared calculated property and external ID on just the selected cases when number() returns NaN", async () => {
+		const number: Expression = {
+			kind: "call",
+			fn: "number",
+			args: [term(formField(sharedText))],
+		};
+		const { doc, form } = sharedCalculationDoc([
+			{ property: "outcome", value: number },
+			{ property: "external_id", value: number },
+		]);
+		const store = makeStore();
+		const { selected, neighbor } = await seedSharedSelection(store, doc);
+		const engine = engineFor(doc, form);
+		expect(engine.setValue("/data/text", "Alice")).toBe(true);
+		const result = await submitMutation(
+			doc,
+			store,
+			engine.computeSubmissionMutation({
+				caseIds: selected,
+				entryKey: ENTRY_KEY,
+			}),
+		);
+		// string(NaN) makes the shared group and both rows present. Core
+		// wraps each untyped result as blank, including the external ID.
+		const cleared = { external_id: "", properties: { outcome: "" } };
+		for (const caseId of selected) {
+			expect(
+				result.caseDatabasePatch?.rows.find((row) => row.case_id === caseId),
+			).toMatchObject(cleared);
+		}
+		const { rows } =
+			await sql`SELECT case_id, external_id, properties FROM cases
+			WHERE app_id=${APP_ID} AND project_id=${PROJECT} AND case_type='patient'
+			ORDER BY case_id`.execute(dbHandle.db);
+		expect(rows).toEqual([
+			{ case_id: SESSION_CASE, ...cleared },
+			{ case_id: SECOND_SESSION_CASE, ...cleared },
+			{
+				case_id: neighbor,
+				external_id: neighbor,
+				properties: { outcome: "old" },
+			},
+		]);
+	});
+
 	// The own change of a form whose menu chooses several cases is a Save to
 	// Case block of its own, and so is a follow-up's own write under a
 	// condition Case Management cannot state. A later block of the same case
@@ -6009,29 +7569,7 @@ describe("engine → builder → executor acceptance", () => {
 				caseIds: selected,
 				entryKey: ENTRY_KEY,
 			});
-			const projection = validateCaptureSubmissionProjection(mutation);
-			const built = buildCaseOperationProgramFromDoc({
-				device: webAppsDevice(),
-				blueprint: doc,
-				mutation,
-				projection,
-				identity: IDENTITY,
-			});
-			await store.applySubmission(
-				submissionEnvelopeArgs(mutation, APP_ID, {
-					...built,
-					submissionReceipt: {
-						...buildSubmissionReceiptIdentity({
-							appId: APP_ID,
-							identity: IDENTITY,
-							mutation,
-							projection,
-						}),
-						expectedAppMutationSeq: 0,
-						blueprintDigest: "0".repeat(64),
-					},
-				}),
-			);
+			await submitMutation(doc, store, mutation);
 			const rows = await store.query({
 				reading: SEARCH_READING,
 				appId: APP_ID,

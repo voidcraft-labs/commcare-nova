@@ -113,8 +113,8 @@ export interface OperationIterationBindings {
 	readonly formFields: ReadonlyMap<Uuid, string | readonly string[]>;
 	/** Answer classes supplied for direct untyped Case Management leaves. */
 	readonly untypedAnswerClasses?: ReadonlyMap<Uuid, ScalarHeld>;
-	/** Runtime class of a verified numeric Hidden Value in this row. */
-	readonly calculatedClasses?: ReadonlyMap<Uuid, "string" | "number">;
+	/** Runtime class of a verified Hidden Value in this row. */
+	readonly calculatedClasses?: ReadonlyMap<Uuid, ScalarHeld>;
 	/** Core's zero-based position within each enclosing repeat. */
 	readonly repeatPositions?: ReadonlyMap<Uuid, number>;
 	/** Stable identity of a concrete repeat row, when it previews a fresh case. */

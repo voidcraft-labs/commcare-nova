@@ -22,6 +22,7 @@
  * app Nova published before refused, or brought in with no word of what its
  * first publish changes.
  */
+import { findOne } from "domutils";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -931,6 +932,10 @@ function sharedUpdateApp(): BlueprintDoc {
 				property: "label",
 				value: concat(term(formField(VILLAGE)), term(literal("!"))),
 			},
+			{
+				property: "external_id",
+				value: { kind: "call", fn: "number", args: [term(formField(VILLAGE))] },
+			},
 		],
 	};
 	return buildDoc(
@@ -980,8 +985,23 @@ function sharedUpdateApp(): BlueprintDoc {
 describe("a several-case form's shared update of every chosen case", () => {
 	it("reads back as the form's own arm, each row's presence taken off and the trimmed name read as its question", async () => {
 		const doc = sharedUpdateApp();
+		const body = exportedBody(doc);
+		const [xml] = Object.values(body._attachments as Record<string, string>);
+		const external = findOne(
+			(node) =>
+				node.name === "bind" &&
+				node.attribs.nodeset?.endsWith("/case/update/external_id") === true,
+			parseXml(xml).children,
+			true,
+		);
+		// The shared row tests the string of its source. The untyped leaf
+		// calculates the number itself, with no fixed-column trim wrapper.
+		expect(external?.attribs.calculate).toBe("number(/data/village)");
+		expect(external?.attribs.relevant).toBe(
+			"string(number(/data/village)) != ''",
+		);
 		const outcome = readHqApp(
-			await inputFor(exportedBody(doc), {
+			await inputFor(body, {
 				resolver: matchingResolver(
 					"app-1",
 					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),

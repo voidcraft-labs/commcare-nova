@@ -155,6 +155,11 @@ import {
 	questionChannelScope,
 	receivedAnswer,
 } from "../displayMessages";
+import {
+	JAVA_INT_MAX,
+	JAVA_INT_MIN,
+	readNumericAnswer,
+} from "../numericAnswer";
 import { type PreviewPlatformRules, previewPlatformRules } from "../platform";
 import { runtimeMessage } from "../runtimeMessages";
 import {
@@ -332,9 +337,6 @@ function optionProseSlot(
 		member: { optionUuid },
 	};
 }
-
-const JAVA_INT_MIN = BigInt("-2147483648");
-const JAVA_INT_MAX = BigInt("2147483647");
 
 function javaIntegerLexical(
 	lexical: string,
@@ -1308,11 +1310,12 @@ export class FormEngine {
 				));
 		const initializeWorld =
 			world !== undefined && (!world.initialized || topologyChanged);
+		// A Decimal changing from 0 to -0 changes its reciprocal.
 		const changedValues =
 			world === undefined || initializeWorld
 				? []
 				: [...currentValues].flatMap(([valuePath, value]) =>
-						world.values.get(valuePath) === value
+						Object.is(world.values.get(valuePath), value)
 							? []
 							: [
 									{
@@ -4568,7 +4571,13 @@ export class FormEngine {
 					(field.kind === "hidden" && field.calculate))
 					? this.instance.calculatedScalar(concretePath)
 					: undefined;
-			const calculatedClass = typeof scalar;
+			const held = isXPathDate(scalar)
+				? "date"
+				: typeof scalar === "number"
+					? "number"
+					: typeof scalar === "boolean"
+						? "boolean"
+						: "string";
 			return {
 				fieldUuid: field.uuid as string,
 				value:
@@ -4578,17 +4587,11 @@ export class FormEngine {
 				...(participates ? {} : { absent: true as const }),
 				...(field.kind === "hidden" &&
 					field.calculate &&
-					(calculatedClass === "string" || calculatedClass === "number") && {
-						calculatedClass,
+					scalar !== undefined && {
+						calculatedClass: held,
 					}),
 				...(untypedFields.has(field.uuid) && {
-					untypedAnswerClass: isXPathDate(scalar)
-						? "date"
-						: typeof scalar === "number"
-							? "number"
-							: typeof scalar === "boolean"
-								? "boolean"
-								: "string",
+					untypedAnswerClass: held,
 				}),
 			};
 		};
@@ -7461,7 +7464,7 @@ export class FormEngine {
 		if (source !== undefined) {
 			const value = yield { source, path };
 			if (isAsyncNodesetValues(value)) throw new Error("Expected one case ID.");
-			caseId = xpathToString(value);
+			caseId = setvalueText(value, "untyped") ?? "";
 			this.openingCreateIds.set(create.uuid, caseId);
 		}
 		this.openingOperationIdBindings.set(create.uuid, w.str(caseId));
@@ -7483,7 +7486,10 @@ export class FormEngine {
 		const result = yield { source, path };
 		if (isAsyncNodesetValues(result))
 			throw new Error("Expected a scalar generated case value.");
-		const value = xpathToString(result);
+		const value =
+			action.createdCase === undefined
+				? xpathToString(result)
+				: (setvalueText(result, "untyped") ?? "");
 		this.instance.set(path, value);
 		if (action.createdCase !== undefined) {
 			this.openingCreateIds.set(action.createdCase, value);
@@ -9383,38 +9389,6 @@ function datetimeShapeMessage(value: string, language?: LanguageTag): string {
 	if (clock === "") return runtimeMessage(language, "missingTime");
 	if (datePart === "") return runtimeMessage(language, "missingDate");
 	return runtimeMessage(language, "dateTime", { value });
-}
-
-/** Numeric answers use decimal text, never JavaScript's prefix parsing. */
-function readNumericAnswer(
-	kind: "int" | "decimal",
-	raw: string,
-	language?: LanguageTag,
-): { ok: true; value: number } | { ok: false; error: string } {
-	if (kind === "int" && !/^[+-]?\d+$/.test(raw)) {
-		return { ok: false, error: runtimeMessage(language, "wholeNumber") };
-	}
-	if (
-		kind === "decimal" &&
-		!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)
-	) {
-		return { ok: false, error: runtimeMessage(language, "number") };
-	}
-	const value = Number(raw);
-	// IntegerData.cast reads a signed 32-bit integer on CommCare devices.
-	if (
-		kind === "int" &&
-		(value < Number(JAVA_INT_MIN) || value > Number(JAVA_INT_MAX))
-	) {
-		return {
-			ok: false,
-			error: runtimeMessage(language, "integerRange"),
-		};
-	}
-	if (!Number.isFinite(value)) {
-		return { ok: false, error: runtimeMessage(language, "numberTooLarge") };
-	}
-	return { ok: true, value: value === 0 ? 0 : value };
 }
 
 /** Triggerables in bind order within each dependency layer, then on-demand reads. */
