@@ -17,8 +17,10 @@ import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap, type CaseStore } from "@/lib/case-store";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
+import { searchConfigurationFromFacts } from "@/lib/case-store/searchConfiguration";
 import { setupPerTestDatabase } from "@/lib/case-store/sql/__tests__/perTestDatabase";
 import type { Database } from "@/lib/case-store/sql/database";
+import { readPreviewSearchFacts } from "@/lib/deployment/previewSearchSettings";
 import {
 	CASE_CLAIM_CASE_TYPE,
 	CASE_CLAIM_HOST_INDEX,
@@ -35,6 +37,7 @@ import {
 import { proseText } from "@/lib/domain/prose";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
+import type { PreviewSearchFacts } from "../../searchSettings";
 import {
 	readCaseData,
 	readCaseDatabaseSnapshot,
@@ -77,13 +80,18 @@ const dbHandle = setupPerTestDatabase({
 	databaseNamePrefix: "search_population_",
 });
 
-function storeAs(ownerId: string): CaseStore {
+function storeAs(ownerId: string, facts?: PreviewSearchFacts): CaseStore {
 	return new PostgresCaseStore({
 		projectId: PROJECT,
 		actorUserId: WORKER,
 		ownerId,
 		db: dbHandle.db as unknown as Kysely<Database>,
 		sampleGenerator: new HeuristicCaseGenerator(),
+		// App Tests bind the selected project's matching rules to the store.
+		readSearchConfiguration:
+			facts &&
+			(async (_tx, _scope, _selector, types) =>
+				searchConfigurationFromFacts(facts, types)),
 	});
 }
 
@@ -212,6 +220,13 @@ const list = (name: string) => ({
 
 describe("a search's population", () => {
 	it("sends Android answers as written and honors a rejected generated match", async () => {
+		const target = { kind: "local" } as const;
+		const facts = await readPreviewSearchFacts(
+			dbHandle.db,
+			{ appId: APP_ID, projectId: PROJECT },
+			target,
+		);
+		const reader = storeAs(WORKER, facts);
 		const quoted = `O'Brien said "hello"`;
 		const plain = "12345";
 		const store = storeAs(OTHER_WORKER);
@@ -253,13 +268,16 @@ describe("a search's population", () => {
 			const { read } = await serverRecordsRead(
 				{
 					...runningWorld({ ...doc, caseTypes: [PATIENT] }),
-					device: androidDevice(),
+					device: {
+						...androidDevice(),
+						searchConfiguration: { target, revision: facts.revision },
+					},
 				},
 				{ moduleUuid: doc.moduleOrder[0], answers: [{ name, value }] },
 				(reason) => new Error(reason),
 			);
 			if (!read) throw new Error("The phone did not send the Search request.");
-			return readCases(storeAs(WORKER), {
+			return readCases(reader, {
 				...read,
 				page: { offset: 0, limit: 10 },
 			});

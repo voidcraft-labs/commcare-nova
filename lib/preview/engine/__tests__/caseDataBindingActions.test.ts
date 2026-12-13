@@ -2541,6 +2541,76 @@ describe("loadCasesAction", () => {
 		},
 	);
 
+	it.each(["phone", "case_name"] as const)(
+		"checks the current Android match for a retained answer against %s",
+		async (property) => {
+			const { getSession } = await import("@/lib/auth-utils");
+			const { withProjectContext } = await import("@/lib/case-store");
+			vi.mocked(getSession).mockResolvedValueOnce({
+				user: { id: OWNER_A },
+				session: { id: "preview-session" },
+			} as unknown as Awaited<ReturnType<typeof getSession>>);
+			const phone = `O'Brien said "hello"`;
+			const querySearchResults = searchResultPages(1, [
+				{ ...buildSyntheticRow({ phone }), case_name: phone, calculated: {} },
+			]);
+			vi.mocked(withProjectContext).mockResolvedValueOnce(
+				actionStore({ query: appCaseQuery(), querySearchResults }),
+			);
+			const candidate = caseListCandidate(
+				makeCaseListConfig({
+					columns: [plainColumn(NAME_COLUMN_UUID, "case_name", "Name")],
+					searchInputs: [
+						simpleSearchInputDef(
+							testUuid("phone"),
+							"phone",
+							"Phone",
+							"text",
+							property,
+						),
+						simpleSearchInputDef(
+							testUuid("other"),
+							"other",
+							"Other",
+							"text",
+							"label",
+						),
+					],
+				}),
+				buildBlueprint([
+					{
+						name: "patient",
+						properties: [
+							{ name: "phone", label: proseText("Phone"), data_type: "text" },
+							{ name: "label", label: proseText("Label"), data_type: "text" },
+						],
+					},
+				]),
+			);
+			const { loadCasesAction } = await import("../caseDataBinding");
+			const result = await loadCasesAction({
+				appId: APP_ID,
+				caseType: "patient",
+				device: androidDevice(),
+				...candidate,
+				search: true,
+				inputValues: { phone },
+				// The direct phone match had no guard and the other prompt
+				// was blank. Editing the match keeps the submission's wire.
+				csqlRuntime: { segments: {}, choices: {} },
+			});
+			if (property === "phone")
+				expect(result).toMatchObject({
+					kind: "rows",
+					rows: [{ case_name: phone }],
+				});
+			else {
+				expect(result).toMatchObject({ kind: "empty" });
+				expect(querySearchResults).not.toHaveBeenCalled();
+			}
+		},
+	);
+
 	it("returns an honest typed refusal when a selected persona disappeared", async () => {
 		const { getSession } = await import("@/lib/auth-utils");
 		const { withProjectContext } = await import("@/lib/case-store");

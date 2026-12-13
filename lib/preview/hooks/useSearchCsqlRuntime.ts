@@ -18,7 +18,8 @@
  * works them out there, beside the case database, from the Search press on:
  * Results leaving before they are in doesn't stop them, and the module's
  * Results and forms only wait for that record (`waitsForRecord`). A search
- * action's values belong to its screen's own Search press.
+ * action's values belong to its screen's own Search press and the query
+ * the current app builds from it.
  */
 "use client";
 
@@ -191,6 +192,9 @@ export function useSubmittedSearchDeviceValues(args: {
 	) => void;
 	readonly sessionData: Readonly<Record<string, string>>;
 	readonly waitsForRecord?: boolean;
+	/** A list's Search action can keep the same submitted answers through
+	 * a live edit. Forms and registration returns keep their original run. */
+	readonly liveAction?: boolean;
 }): SubmittedSearchDeviceValues {
 	const engine = useBuilderFormEngine();
 	const deviceCases = useNavigationDeviceCases(args.doc.caseTypes ?? undefined);
@@ -219,17 +223,34 @@ export function useSubmittedSearchDeviceValues(args: {
 		deviceCasesLoad: deviceCasesLoad.status,
 		lookup: lookupStatus,
 	});
+	// An edited action can add, remove or reorder guards without changing a
+	// single answer key. Compare the emitted source before rendering Results,
+	// and retire an in-flight evaluation on that same change. A case refresh
+	// or a wording edit keeps the request the device already sent.
+	const { doc, moduleUuid } = args;
+	const live = args.liveAction === true && args.submission !== undefined;
+	const actionSource = useMemo(
+		() =>
+			live && moduleUuid !== undefined
+				? searchDeviceValuesSource(doc, moduleUuid, session)
+				: undefined,
+		[live, doc, moduleUuid, session],
+	);
 	const found = submittedSearchDeviceValues(
 		args.submission,
-		[args.kept, own],
+		[
+			args.kept,
+			actionSource === undefined || own?.values.source === actionSource
+				? own
+				: undefined,
+		],
 		world,
 	);
 	const status: SubmittedSearchDeviceValues =
 		found.kind === "unavailable"
 			? { kind: "unavailable", retry: deviceCasesLoad.retry }
 			: found;
-	/* The latest world, read when an evaluation starts; the submission's key
-	 * and the world's readiness alone decide whether one starts. */
+	/* The latest world, read when an evaluation starts. */
 	const latest = useRef({
 		args,
 		deviceCases,
@@ -269,7 +290,8 @@ export function useSubmittedSearchDeviceValues(args: {
 			input.lookupStatus.kind === "data" ? input.lookupStatus.data : undefined;
 		/* What the values are worked out from, read with the same document
 		 * and worker the evaluation reads. */
-		const source = searchDeviceValuesSource(doc, moduleUuid, input.session);
+		const source =
+			actionSource ?? searchDeviceValuesSource(doc, moduleUuid, input.session);
 		const keep = (values: PreviewSearchDeviceValues) => {
 			if (controller.signal.aborted) return;
 			setOwn({ key: pendingKey, values });
@@ -306,7 +328,7 @@ export function useSubmittedSearchDeviceValues(args: {
 				}),
 		);
 		return () => controller.abort();
-	}, [pendingKey]);
+	}, [pendingKey, actionSource]);
 	return status;
 }
 

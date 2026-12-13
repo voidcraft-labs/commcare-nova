@@ -27,15 +27,15 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Compare Android results and Web Apps validation
-        run: npm test -- --maxWorkers=1 components/preview/shared/__tests__/SearchCheckboxRows.test.tsx lib/preview/engine/__tests__/caseDataBindingActions.test.ts lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/engine/__tests__/searchPopulation.postgres.test.ts lib/preview/hooks/__tests__/useSearchInputRunState.test.tsx lib/preview/engine/__tests__/searchCsqlRuntime.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts
+        run: npm test -- --maxWorkers=1 lib/preview/hooks/__tests__/searchSubmissionValues.test.ts components/preview/shared/__tests__/SearchCheckboxRows.test.tsx lib/preview/engine/__tests__/caseDataBindingActions.test.ts lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/engine/__tests__/searchPopulation.postgres.test.ts lib/preview/hooks/__tests__/useSearchInputRunState.test.tsx lib/preview/engine/__tests__/searchCsqlRuntime.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Verify a search could open before the worker data arrived
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=ed79dfba --worktree -- components/preview/shared/SearchInputForm.tsx lib/preview/engine/caseDataBinding.ts lib/preview/engine/identity.ts lib/preview/engine/searchCsqlRuntime.ts lib/preview/engine/searchInputValidation.ts lib/preview/engine/serverSearchRead.ts
+          git restore --source=62d0a357 --worktree -- components/preview/screens/CaseListScreen.tsx components/preview/shared/SearchInputForm.tsx lib/preview/engine/caseDataBinding.ts lib/preview/engine/identity.ts lib/preview/engine/searchCsqlRuntime.ts lib/preview/engine/searchInputValidation.ts lib/preview/engine/serverSearchRead.ts lib/preview/hooks/useSearchCsqlRuntime.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 components/preview/shared/__tests__/SearchCheckboxRows.test.tsx lib/preview/engine/__tests__/caseDataBindingActions.test.ts lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/engine/__tests__/searchPopulation.postgres.test.ts -t 'sends Android answers|generated match at|rejected Android request|handles a rejected request|sends it from an Android' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/caseDataBindingActions.test.ts lib/preview/hooks/__tests__/searchSubmissionValues.test.ts -t 'checks the current Android match|rebuilds a Search action' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |expected|actual' "$RUNNER_TEMP/old"|cut -c1-300|head -20
-          grep -Eq ' FAIL .*generated match at' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*rebuilds a Search action' "$RUNNER_TEMP/old"

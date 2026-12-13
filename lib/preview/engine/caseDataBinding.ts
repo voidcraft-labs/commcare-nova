@@ -903,18 +903,25 @@ async function prepareRunningCaseRead(
 	/* A blank value compared where CommCare's search cannot compare one, or
 	 * a row whose obligations the device found holding: the exported search
 	 * sends `match-none()` and finds nothing, with no message, so Preview
-	 * answers the same before reaching the case store. */
+	 * answers the same before reaching the case store. A live edit can keep
+	 * the submitted answers but change how a field matches. Recheck guards
+	 * over those answers even with recorded device values. The worker's
+	 * own reads stay as the device judged them at submission. */
 	if (
 		args.caseListConfig !== undefined &&
 		!keyedSearch &&
 		((csqlRuntime !== undefined && searchCsqlRejected(csqlRuntime)) ||
-			((rules.searchFieldChecks || (searched && csqlRuntime === undefined)) &&
+			((rules.searchFieldChecks || searched) &&
 				searchFindsNothing(
 					args.caseListConfig,
 					args.caseType,
 					inputValues ?? new Map(),
 					searchSession,
 					requireEnvironment(),
+					{
+						sessionIndependentOnly:
+							!rules.searchFieldChecks && csqlRuntime !== undefined,
+					},
 				)))
 	) {
 		return {
