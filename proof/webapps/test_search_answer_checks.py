@@ -155,51 +155,81 @@ def _visit_calculations(*, guarded):
     return area, f"if({missing}, 'missing', 'present')"
 
 
-def _check_visit_calculations(stage, source, reading):
+def _client_calculations(screen, *, published):
+    # Clients can also open an ordinary case. Only a Search result can show the submitted village.
+    rows = "instance('search-input:results')/input/field"
+    village = f"{rows}[@name = 'village']"
+    name = "case_name" if published else "./case_name"
+
+    def location(guarded):
+        answer = f"if(count({rows}) > 0, {village}, '')" if guarded else village
+        return f"if(count(current()/../../results) > 0, concat({name}, ' / ', {answer}), {name})"
+
+    return location(published), location(published or screen == "long")
+
+
+def _check_search_calculations(stage, source, reading):
     """Every saved field needs its own Search claim, even when both screens share one Nova column."""
     from proof.checks import parity
     from proof.observe.manifest import expression_tree
 
     app = json.loads(source["source"]["body"])
-    guarded = stage != "source"
-    expected = {
-        f"/modules/2/case_details/{screen}/columns/{index}/field": expression_tree(formula)
-        for screen in ("short", "long")
-        for index, formula in enumerate(_visit_calculations(guarded=guarded), 1)
-    }
-    # Compare each save directly. The two fields keep their positions and class across publishes.
+    published = stage != "source"
+    expected = {}
+    answer_entries = {}
+    for screen in ("short", "long"):
+        for menu, formulas, entry in (
+            (0, _client_calculations(screen, published=published), "scoped-search-input-results-read"),
+            (2, _visit_calculations(guarded=published),
+             "search-input-results-read-in-the-case-list-of-an-inline-search"),
+        ):
+            for index, formula in enumerate(formulas, 1):
+                where = f"/modules/{menu}/case_details/{screen}/columns/{index}/field"
+                expected[where] = expression_tree(formula)
+                answer_entries[where] = f"expressions-and-data/{entry}"
+    # Compare each save directly. The fields keep their positions and class across publishes.
     uses = list(parity.search_detail_uses(
         parity.source_uses(app), parity.manifest(), [parity.SEARCH_RESULT_CALCULATION],
     ))
     assert {one.use.where: expression_tree(one.use.at.value) for one in uses} == expected, reading["id"]
     claims = parity.records_of(reading["claims"])
     assert parity.join(uses, claims, document=reading["id"]) == []
-    entries = {
-        "schema:DetailColumn.field": parity.SEARCH_RESULT_CALCULATION,
-        "instance-scheme:search-input": (
-            "expressions-and-data/search-input-results-read-in-the-case-list-of-an-inline-search"
-        ),
-    }
-    assert sorted(
-        (record.where, record.key, record.entry, record.standing) for record in claims
-        if record.artifact == "app.json" and record.where in expected and record.key in entries
-    ) == sorted((where, key, entry, "held") for where in expected for key, entry in entries.items()), reading["id"]
+    for key, entries in (
+        ("schema:DetailColumn.field", dict.fromkeys(expected, parity.SEARCH_RESULT_CALCULATION)),
+        ("instance-scheme:search-input", answer_entries),
+    ):
+        assert sorted(
+            (record.where, record.entry, record.standing) for record in claims
+            if record.artifact == "app.json" and record.where in expected and record.key == key
+        ) == sorted((where, entry, "held") for where, entry in entries.items()), reading["id"]
 
     if "application" in reading:
         changes = [
             place for change in reading["firstPublishPlaces"] if change["id"] == "empty-rows-guard"
-            for place in change["places"] if place.startswith("/menu/2/case_details/")
+            for place in change["places"] if place.startswith(("/menu/0/case_details/", "/menu/2/case_details/"))
         ]
-        assert changes == ([] if guarded else [
+        assert changes == ([] if published else [
+            "/menu/0/case_details/long/columns/1/field",
+            "/menu/0/case_details/short/columns/1/field",
+            "/menu/0/case_details/short/columns/2/field",
             "/menu/2/case_details/long/columns/1/field",
             "/menu/2/case_details/short/columns/1/field",
         ]), reading["id"]
 
 
-def _visits_show_sorted_answers(author, app_id):
+def _save_search_calculations(author, app_id):
     from proof.matrix.bases import _pages
     from proof.matrix.bases.case_lists import _column, _sort
     from proof.matrix.bases.search import field, save_search
+
+    # Both columns share their calculation across screens. Only the second starts guarded on Details.
+    for screen, save in (("short", _pages.save_case_list), ("long", _pages.save_case_detail)):
+        location, guarded_detail = _client_calculations(screen, published=False)
+        save(author, app_id, 0, columns=[
+            _column("name", "Name"),
+            _column(location, "Location", useXpathExpression=True),
+            _column(guarded_detail, "Client location", useXpathExpression=True),
+        ])
 
     save_search(
         author, app_id, 2, auto_launch=True, inline_search=True, default_search=True,
@@ -287,6 +317,6 @@ def test_sorted_results_and_details_read_the_starting_address_only_on_automatic_
 
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
         exercise_search_checks(
-            project, editor_driver, worker, configure_visits=_visits_show_sorted_answers,
-            check_read=_check_visit_calculations,
+            project, editor_driver, worker, configure_visits=_save_search_calculations,
+            check_read=_check_search_calculations,
         )

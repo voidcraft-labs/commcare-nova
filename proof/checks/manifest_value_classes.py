@@ -9031,7 +9031,7 @@ def search_result_calculation(use, manifest):
             return False
         instance += f":{name}"
     rows = f"instance('{instance}')/input/field"
-    rows_present = expression_tree(f"count({rows}) > 0") if inline else None
+    rows_present = expression_tree(f"count({rows}) > 0")
     offered = {}
     for prompt in search.get("properties", ()):
         name = prompt.get("name") if isinstance(prompt, dict) else None
@@ -9058,13 +9058,14 @@ def search_result_calculation(use, manifest):
                     and admissible(left, submitted=submitted) and admissible(right, submitted=submitted))
         if kind == "call":
             name, args = parts
-            if inline:
-                # The first publish guards each scalar read against an empty answer set.
-                # Presence checks still count the named nodes, even for an explicit blank.
-                if name == "if" and len(args) == 3 and args[0] == rows_present:
-                    return args[1] in paths and args[2] == ["text", ""]
-                if name == "count":
-                    return len(args) == 1 and args[0] in paths
+            # A guard still reads the submitted query. It cannot supply an answer on the ordinary case route.
+            if name == "if" and len(args) == 3 and args[0] == rows_present:
+                return submitted and args[1] in paths and args[2] == ["text", ""]
+            if name == "count" and len(args) == 1:
+                # Presence counts the named nodes, never the scalar fallback of a guarded read.
+                branch = _call_of(args[0], "if", 3)
+                if inline or (branch and branch[0] == rows_present):
+                    return submitted and args[0] in paths
             accepted = {
                 "concat": len(args) >= 2, "if": len(args) == 3, "cond": len(args) == 3,
                 "count": len(args) == 1, "string": len(args) == 1, "not": len(args) == 1,

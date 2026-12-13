@@ -11478,6 +11478,34 @@ def test_guarded_search_result_does_not_classify_an_unrecognized_branch(manifest
     assert classes.search_result_calculation(field, manifest) is expected
 
 
+def test_standalone_search_answer_guard_requires_the_submitted_branch_and_the_named_answer(manifest):
+    rows = "instance('search-input:results')/input/field"
+    village = f"{rows}[@name = 'village']"
+    guard = f"if(count({rows}) > 0, {village}, '')"
+    app = _standalone_result_detail_app("village")
+    pair = app["modules"][0]["case_details"]
+    pair["short"] = deepcopy(pair["long"])
+
+    def held(value, local="./case_name"):
+        formula = f"if(count(current()/../../results) > 0, concat(./case_name, ' / ', {value}), {local})"
+        for screen in ("short", "long"):
+            pair[screen]["columns"][0]["field"] = formula
+        fields = _app_uses(app, manifest, "schema:DetailColumn.field")
+        return [classes.search_result_calculation(field, manifest) for field in fields]
+
+    for value in (village, guard):
+        assert held(value) == [True, True]
+        assert held(guard, local=value) == [False, False]
+    for value in (
+        guard.replace("results", "results:inline", 1),
+        guard.replace("'village'", "'missing'"),
+        guard.replace("> 0", "> 1"),
+        guard.replace(", '')", ", 'unknown')"),
+        f"count({guard})",
+    ):
+        assert held(value) == [False, False], value
+
+
 def test_inline_search_calculations_require_their_own_query_and_each_answer_path(manifest):
     rows = "instance('search-input:results:visits')/input/field"
     home = f"{rows}[@name = 'home']"
