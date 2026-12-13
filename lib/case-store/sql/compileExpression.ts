@@ -155,6 +155,7 @@ import {
 	type GeneratedScalar,
 	holdsMultipleChoices,
 	operandRow,
+	propertyRow,
 	recordQueryContextFor,
 	storedTextDataType,
 	type TermCompileContext,
@@ -1046,13 +1047,10 @@ function heldComparisonText(
 		if (term.kind === "table-column")
 			return compileLookupColumnTerm(term, ctx, "text");
 		if (term.kind === "prop") {
-			const row = term.listedCase
-				? { ...ctx, anchorAlias: ctx.listedCaseAlias ?? ctx.anchorAlias }
-				: ctx;
 			if (ctx.reading === "results")
-				return compileDeviceTextExpression(expr, row);
+				return compileDeviceTextExpression(expr, propertyRow(term, ctx));
 			if (!RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(term.property))
-				return compileStoredText(term, row);
+				return compileStoredText(term, ctx);
 		}
 	}
 	if (expr.kind === "table-lookup")
@@ -3779,6 +3777,10 @@ export function compileRestoredCaseCollection(
 		caseDatumPosition: undefined,
 		anchorAlias: rowAlias,
 		listedCaseAlias: ctx.listedCaseAlias ?? ctx.anchorAlias,
+		listedCaseType:
+			ctx.listedCaseAlias === undefined
+				? ctx.currentCaseType
+				: ctx.listedCaseType,
 		relationPathDepth: depth,
 		currentCaseType: row?.kind === "case" ? row.caseType : undefined,
 	};

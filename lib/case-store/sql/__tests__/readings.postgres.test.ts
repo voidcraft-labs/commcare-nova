@@ -359,6 +359,89 @@ test("reads retained choice, text, date and decimal values using the restored ty
 	]);
 });
 
+test("counts Search results against the displayed case's multiple choices", async ({
+	db,
+}) => {
+	const visit = (case_id: string, tags: string[]) =>
+		makeCaseRow({
+			app_id: APP,
+			project_id: PROJECT,
+			case_type: "visit",
+			case_id,
+			properties: JSON.stringify({ tags }),
+		});
+	await db
+		.insertInto("cases")
+		.values([
+			visit("first", ["red", "blue"]),
+			visit("second", ["red"]),
+			visit("third", ["red", "blue"]),
+		])
+		.execute();
+	const store = new PostgresCaseStore({
+		db,
+		projectId: PROJECT,
+		actorUserId: "actor",
+		ownerId: "owner",
+		sampleGenerator: new HeuristicCaseGenerator(),
+	});
+	const tags = prop("visit", "tags");
+	const displayed = { ...tags, listedCase: true } as const;
+	const resultCount = (where: Expression) =>
+		count({
+			kind: "cases",
+			source: "search-results",
+			includeRelatedSearchRows: true,
+			where: [where],
+		});
+	// [tags = current()/tags] compares each candidate with the displayed case.
+	// [selected(current()/tags, 'blue')] keeps either the whole roster or none.
+	const same = calculatedColumn(
+		testUuid("same-tags"),
+		"Same tags",
+		resultCount(eq(tags, displayed)),
+	);
+	const blue = calculatedColumn(
+		testUuid("listed-blue"),
+		"Results when blue is selected",
+		resultCount(multiSelectAny(displayed, literal("blue"))),
+	);
+	const { rows } = await store.querySearchResults({
+		appId: APP,
+		caseType: "visit",
+		caseTypeSchemas: new Map<string, CaseType>([
+			[
+				"visit",
+				{
+					name: "visit",
+					properties: [
+						{
+							name: "tags",
+							label: proseText("Tags"),
+							data_type: "multi_select",
+						},
+					],
+				},
+			],
+		]),
+		reading: SEARCH_READING,
+		searchPopulation: {
+			heldBy: { ownerIds: ["owner"] },
+			request: { maximum: 500 },
+		},
+		calculated: [same, blue],
+	});
+	expect(
+		Object.fromEntries(
+			rows.map(({ case_id, calculated }) => [case_id, calculated]),
+		),
+	).toEqual({
+		first: { [same.uuid]: "2", [blue.uuid]: "3" },
+		second: { [same.uuid]: "1", [blue.uuid]: "0" },
+		third: { [same.uuid]: "2", [blue.uuid]: "3" },
+	});
+});
+
 // A blank value of a selection prints as `selected(P, '')`, which Core holds
 // where P is blank (`XPathSelectedFunc.multiSelected` tests whether
 // `" " + P + " "` contains two spaces in a row), over a restored case and over
