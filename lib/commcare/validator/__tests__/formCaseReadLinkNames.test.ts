@@ -27,6 +27,10 @@
 import { findOne } from "domutils";
 import { describe, expect, it } from "vitest";
 import { addFixtureField, caseListConfig } from "@/lib/__tests__/docHelpers";
+import {
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
 import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
@@ -77,6 +81,8 @@ import {
 	formLinkProjectionContext,
 	selectedCaseDatumId,
 } from "../../formLinkProjection";
+import { exportedBody, inputFor } from "../../reader/__tests__/novaExport";
+import { readHqApp } from "../../reader/caseManagement/__tests__/heldReading";
 import { catalogAsRead } from "../../reader/caseManagement/catalog";
 import { parseXml } from "../../xmlParse";
 import { runValidation } from "../runner";
@@ -258,6 +264,29 @@ const printed = (index: string, datum = "case_id") =>
 
 const codes = (doc: BlueprintDoc) =>
 	runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map((finding) => finding.code);
+
+/** Keep the same writers on branches where the household read is ambiguous. */
+function withoutHouseholdRead(doc: BlueprintDoc): BlueprintDoc {
+	const note = doc.fields[U("note")];
+	if (note.kind !== "label" || !note.relevant)
+		throw new Error("Missing the household read.");
+	const { relevant: _read, ...plain } = note;
+	return { ...doc, fields: { ...doc.fields, [note.uuid]: plain } };
+}
+
+/** Inspect the declarations the reader saved. Deriving links again from the
+ * returned operations would hide an omitted owner in the saved catalog. */
+async function readLinkCatalogs(writer: BlueprintDoc) {
+	const first = readHqApp(await inputFor(exportedBody(writer)));
+	if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+	const adopted = first.draft.doc;
+	const again = readHqApp(await readBackInput(adopted, servedExport(adopted)));
+	if (again.kind !== "read") throw new Error(JSON.stringify(again.findings));
+	return [first, again].map((reading) => {
+		expect(reading.defects).toEqual([]);
+		return new CaseRelationCatalog(reading.draft.doc.caseTypes ?? []);
+	});
+}
 
 describe("the index a read of the household walks", () => {
 	it("walks the one name every member carries", () => {
@@ -760,7 +789,7 @@ describe("a read no one name walks for every member", () => {
 
 	it.each(["conditional", "always", "alias", "untyped alias"] as const)(
 		"checks a home lookup on the selected case after a type change (%s)",
-		(change) => {
+		async (change) => {
 			const changed = members(
 				[[{ identifier: "home" }], [{ identifier: "guardian" }]],
 				{ update: 1 },
@@ -840,16 +869,7 @@ describe("a read no one name walks for every member", () => {
 					OP("convert"),
 				]);
 
-			// Omit just the read so the exported writer can be inspected on
-			// every branch, including where the gate must reject the read.
-			const note = changed.fields[U("note")];
-			if (note.kind !== "label" || !note.relevant)
-				throw new Error("Missing the household read.");
-			const { relevant: _read, ...plain } = note;
-			const writer = {
-				...changed,
-				fields: { ...changed.fields, [note.uuid]: plain },
-			};
+			const writer = withoutHouseholdRead(changed);
 			expect(codes(writer)).toEqual([]);
 			const { xml } = memberForm(writer);
 			const bind = (path: string) =>
@@ -867,6 +887,7 @@ describe("a read no one name walks for every member", () => {
 			for (const catalog of [
 				appCaseRelationCatalog(writer),
 				new CaseRelationCatalog(catalogAsRead(writer)),
+				...(alias ? await readLinkCatalogs(writer) : []),
 			]) {
 				expect(catalog.edges("member", "home")).toEqual([
 					{ ...home, relationship: "child" },
@@ -1284,7 +1305,7 @@ describe("a read no one name walks for every member", () => {
 
 	it.each(["type", "whole change", "none"] as const)(
 		"checks a later link change to the registration's own ID (condition on %s)",
-		(condition) => {
+		async (condition) => {
 			const changed = members([[{ identifier: "home" }]]);
 			const registration = U("register");
 			const target = { kind: "op", opUuid: OP("register") } as const;
@@ -1395,6 +1416,23 @@ describe("a read no one name walks for every member", () => {
 				expect(readBack).toEqual([]);
 			}
 			expect(catalog.edges("visit", "guardian")).toHaveLength(1);
+
+			const writer = withoutHouseholdRead(changed);
+			expect(codes(writer)).toEqual([]);
+			const guardian = {
+				identifier: "guardian",
+				targetType: "household",
+				relationship: "child",
+			};
+			for (const declared of [
+				new CaseRelationCatalog(catalogAsRead(writer)),
+				...(await readLinkCatalogs(writer)),
+			]) {
+				expect(declared.edges("member", "guardian")).toEqual(
+					condition === "type" ? [guardian] : [],
+				);
+				expect(declared.edges("visit", "guardian")).toEqual([guardian]);
+			}
 		},
 	);
 
