@@ -25,16 +25,16 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Verify saved links through import and subsequent edits
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement
+      - name: Verify opening ID types and link effects
+        run: npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement lib/doc/__tests__/referenceIndex.test.ts lib/commcare/__tests__/sharedFormEntries.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Contrast ambiguous lookups and shared guards with the earlier parser
+      - name: Compare link owners before following calculated IDs
         if: ${{ !cancelled() }}
         run: |
           export NO_COLOR=1
           unset FORCE_COLOR
-          git restore --source=196a96ec --worktree -- lib/commcare/reader/caseManagement/saveToCase.ts
-          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/operationReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts -t 'new type on first import|added lookup guard|second of two identical lookups' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          git restore --source=196a96ec --worktree -- lib/domain/caseLinkOwners.ts
+          if npm test -- --maxWorkers=1 lib/domain/__tests__/caseLinkOwners.test.ts > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/earlier"|cut -c1-355|head -30
-          for phase in 'new type on first import' 'added lookup guard' 'second of two identical lookups'; do grep -Eq " FAIL .*$phase" "$RUNNER_TEMP/earlier"; done
+          for phase in 'a final calculated change' 'the ID supplied' 'common clinic connection' 'between repeat rows'; do grep -Eq " FAIL .*$phase" "$RUNNER_TEMP/earlier"; done

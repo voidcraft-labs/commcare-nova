@@ -1,13 +1,22 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	caseListConfig,
+} from "@/lib/__tests__/docHelpers";
+import { ancestorWalk } from "../advancedModule";
 import {
 	appCaseRelationCatalog,
 	caseRelationsForReadBack,
 } from "../appCaseRelations";
-import { literal, term } from "../expression/builders";
-import { implicitFormSelectionId } from "../formEntryCases";
-import type { FormLink } from "../forms";
+import { eq, ifExpr, literal, prop, term } from "../expression/builders";
+import {
+	type FormSelectionSource,
+	implicitFormSelectionId,
+} from "../formEntryCases";
+import type { CaseOperation, FormLink } from "../forms";
+import { proseText } from "../prose";
 import { chosen, chosenCaseDoc } from "./chosenCaseFixture";
 
 const referral = {
@@ -142,6 +151,223 @@ it("follows an otherwise link through a cycle until a submitted type change", ()
 	expect(appCaseRelationCatalog(doc).edges("reviewed", "referral")).toEqual([
 		referral,
 	]);
+});
+
+it("carries the selected case after a final calculated change with no direct update", () => {
+	const { doc, next, last } = linkedVisits();
+	const source = doc.forms[next.formUuid];
+	source.formLinks = [last.link];
+	const change: CaseOperation = {
+		uuid: testUuid("review-opening"),
+		id: "review",
+		action: "update",
+		caseType: "visit",
+		target: { kind: "expression", expr: term(prop("visit", "case_id")) },
+		retype: "reviewed",
+	};
+	source.caseOperations = [change];
+	const edges = () => appCaseRelationCatalog(doc).edges("reviewed", "referral");
+	expect(edges()).toEqual([referral]);
+	doc.appSettings.runsOnlyOn = "web-apps";
+	expect(edges()).toEqual([]);
+	doc.appSettings.runsOnlyOn = "android";
+	change.condition = { kind: "match-none" };
+	expect(edges()).toEqual([]);
+});
+
+function sharedReview() {
+	const { doc, first, next, last } = linkedVisits();
+	const entry = testUuid("shared-review");
+	const earlier = testUuid("earlier-clinic");
+	const clinic = doc.modules[first.moduleUuid];
+	clinic.caseType = "clinic";
+	if (clinic.caseListConfig) delete clinic.caseListConfig.additionalCaseTypes;
+	const opening = term({
+		kind: "session-datum",
+		datum: { kind: "form-selection", selection: earlier },
+	});
+	const replace = (source: FormSelectionSource) => {
+		doc.forms[entry] = {
+			uuid: entry,
+			id: "shared_review",
+			name: "Review from the clinic",
+			type: "followup",
+			shadowOf: {
+				form: last.formUuid,
+				selections: [
+					{
+						kind: "add",
+						uuid: earlier,
+						name: "Clinic",
+						tag: "clinic",
+						caseType: "clinic",
+						source: { kind: "choose", module: first.moduleUuid },
+					},
+					{
+						kind: "replace",
+						selection: implicitFormSelectionId(last.formUuid, last.moduleUuid),
+						caseType:
+							source.kind === "worker-record" ? "commcare-user" : "reviewed",
+						source,
+					},
+				],
+			},
+		};
+	};
+	doc.formOrder[last.moduleUuid].push(entry);
+	doc.fieldOrder[entry] = [];
+	replace({ kind: "expression", value: opening });
+	const save = doc.forms[last.formUuid].caseOperations?.[0];
+	if (save?.action !== "own") throw new Error("Missing the referral.");
+	return { doc, first, next, save, replace, opening };
+}
+
+it("follows the ID supplied by a calculated replacement instead of its label", () => {
+	const { doc, save, replace, opening } = sharedReview();
+	const owners = () => {
+		const catalog = appCaseRelationCatalog(doc);
+		return ["visit", "clinic", "reviewed", "village", "commcare-user"].filter(
+			(type) => catalog.edges(type, "referral").length,
+		);
+	};
+	expect(owners()).toEqual(["visit", "clinic"]);
+	replace({
+		kind: "expression",
+		value: ifExpr({ kind: "match-all" }, opening, term(literal("any-id"))),
+	});
+	expect(owners()).toEqual(["visit", "clinic"]);
+	replace({ kind: "worker-record" });
+	expect(owners()).toEqual(["visit", "commcare-user"]);
+	replace({
+		kind: "expression",
+		value: ifExpr(
+			eq(opening, literal("one")),
+			opening,
+			term(literal("any-id")),
+		),
+	});
+	expect(owners()).toEqual(["visit", "clinic", "reviewed", "village"]);
+	const link = save.links?.[0];
+	if (!link) throw new Error("Missing the referral.");
+	delete link.nativeIndex;
+	expect(owners()).toEqual(["visit"]);
+});
+
+it("counts a calculated replacement that removes the common clinic connection", () => {
+	const { doc, first, next, save, replace } = sharedReview();
+	const target = {
+		kind: "expression" as const,
+		expr: term(literal("village-1")),
+	};
+	const clinic = doc.forms[first.formUuid];
+	clinic.type = "registration";
+	clinic.caseOperations = [
+		{
+			uuid: testUuid("register-clinic"),
+			id: "register",
+			action: "own",
+			name: term(literal("Main clinic")),
+			links: [{ ...referral, target, keepTargetId: true }],
+		},
+	];
+	doc.modules[next.moduleUuid].caseType = "clinic";
+	doc.forms[next.formUuid].caseOperations = [
+		{
+			uuid: testUuid("visit-clinic"),
+			id: "visit",
+			action: "own",
+			links: [
+				{ ...referral, identifier: "alternate", target, keepTargetId: true },
+			],
+		},
+	];
+	delete save.writes;
+	save.placement = {
+		kind: "save-to-case",
+		path: ["nova_operations", "save"],
+		noImplicitUpdate: true,
+	};
+	save.links = [{ ...referral, target: null }];
+	expect(ancestorWalk(doc, "clinic", "village")).toMatchObject({
+		kind: "several",
+		why: { kind: "no-name" },
+	});
+	replace({ kind: "worker-record" });
+	expect(ancestorWalk(doc, "clinic", "village")).toMatchObject({
+		kind: "one",
+		identifier: "referral",
+	});
+});
+
+it("follows a raw opening ID across a type change and between repeat rows", () => {
+	const { doc, last } = linkedVisits();
+	const form = doc.forms[last.formUuid];
+	const convert: CaseOperation = {
+		uuid: testUuid("convert"),
+		id: "convert",
+		action: "update",
+		caseType: "visit",
+		target: { kind: "session" },
+		retype: "reviewed",
+	};
+	const connect: CaseOperation = {
+		uuid: testUuid("connect"),
+		id: "connect",
+		action: "update",
+		caseType: "visit",
+		target: { kind: "expression", expr: term(prop("visit", "case_id")) },
+		placement: {
+			kind: "save-to-case",
+			path: ["nova_operations", "connect"],
+			keepTargetId: true,
+			noImplicitUpdate: true,
+		},
+		links: form.caseOperations?.[0].links,
+	};
+	form.caseOperations = [convert, connect];
+	const check = (visit: boolean, reviewed: boolean, clinic = false) => {
+		const catalog = appCaseRelationCatalog(doc);
+		expect(catalog.edges("visit", "referral")).toEqual(visit ? [referral] : []);
+		expect(catalog.edges("reviewed", "referral")).toEqual(
+			reviewed ? [referral] : [],
+		);
+		expect(catalog.edges("clinic", "referral")).toEqual(
+			clinic ? [referral] : [],
+		);
+	};
+	check(false, true);
+	connect.target = { kind: "expression", expr: term(literal("unknown-id")) };
+	check(true, true, true);
+	if (connect.placement?.kind !== "save-to-case")
+		throw new Error("Missing the saved change.");
+	delete connect.placement.keepTargetId;
+	form.caseOperations = [connect];
+	check(true, false);
+
+	// Row one can convert the case after connecting it. Row two opens
+	// with the converted type even though its own conversion comes later.
+	convert.target = { kind: "expression", expr: term(prop("visit", "case_id")) };
+	convert.caseType = "";
+	convert.placement = {
+		kind: "save-to-case",
+		path: ["nova_operations", "convert"],
+		keepTargetId: true,
+		editorCaseType: "commcare-user",
+		noRetypeKeyGuard: true,
+	};
+	connect.target = { kind: "session" };
+	form.caseOperations = [connect, convert];
+	check(true, false);
+	const repeat = testUuid("reviews");
+	addFixtureField(doc, last.formUuid, {
+		uuid: repeat,
+		id: "reviews",
+		kind: "repeat",
+		repeat_mode: "user_controlled",
+		label: proseText("Reviews"),
+	});
+	for (const op of [connect, convert]) op.forEach = { repeat };
+	check(true, true);
 });
 
 it("includes additional types only for selectable Advanced Search results on Android", () => {
