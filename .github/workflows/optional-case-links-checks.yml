@@ -26,4 +26,6 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - name: Compare the generator with the individual index-only controls
-        run: npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts
+        run: npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/caseReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/operationReadBack.test.ts lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/doc/__tests__/caseOperation lib/commcare/__tests__/caseOperationEmission.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck

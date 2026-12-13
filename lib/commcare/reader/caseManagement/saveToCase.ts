@@ -4383,15 +4383,7 @@ function createdTargetTypes(
 		.filter(
 			(change) => change.target.kind === "op" && change.target.path === path,
 		);
-	const types =
-		made.typeExpression !== undefined
-			? namedCaseTypesOf(made.typeExpression.text)
-			: made.typeChoice !== undefined && !made.typeChoice.reapplyPrimaryAtEnd
-				? [made.caseType, made.typeChoice.otherwise]
-				: made.caseType === ""
-					? []
-					: [made.caseType];
-	return caseTypesAfterChanges(xform, types, block, [made, ...changes]);
+	return caseTypesAfterChanges(xform, undefined, block, [made, ...changes]);
 }
 
 export function namedCaseTypesOf(text: string): readonly string[] {
@@ -4510,16 +4502,22 @@ export function proposedLinkTypes(
 }
 
 /** Keep every type a direct ID can hold when a prior block or its type
- * leaf may be absent. An empty set means the possible types are open. */
+ * leaf may be absent. An empty set means the possible types are open.
+ * Undefined means the ID does not exist on that branch. As in
+ * walkCaseTypeFlow, only an ID available before a group can keep its
+ * earlier type when the group is skipped. */
 function caseTypesAfterChanges(
 	xform: ReadXForm,
-	initial: readonly string[],
+	initial: readonly string[] | undefined,
 	block: ReadSaveToCaseBlock,
 	changes: readonly NonNullable<BlockRead["proposal"]>[],
 ): readonly string[] {
 	let actual = initial;
-	const entered: { path: string; never: boolean; before: readonly string[] }[] =
-		[];
+	const entered: {
+		path: string;
+		never: boolean;
+		before: readonly string[] | undefined;
+	}[] = [];
 	const moveTo = (groups: ReturnType<typeof sourceGroupConditions>) => {
 		let shared = 0;
 		while (
@@ -4529,16 +4527,25 @@ function caseTypesAfterChanges(
 			shared++;
 		while (entered.length > shared) {
 			const exited = entered.pop();
-			if (exited !== undefined)
-				actual = exited.never
-					? exited.before
-					: joinCaseTypes(exited.before, actual);
+			if (exited === undefined) break;
+			if (exited.never || actual === undefined) actual = exited.before;
+			else if (exited.before !== undefined)
+				actual = joinCaseTypes(exited.before, actual);
 		}
 		for (const group of groups.slice(shared))
 			entered.push({ ...group, before: actual });
 	};
 	for (const change of changes) {
 		moveTo(sourceGroupConditions(xform, change.block));
+		if (isCall(change.condition?.text, "false")) continue;
+		if (change.kind === "create") {
+			const { caseType, typeChoice, typeExpression } = change;
+			if (typeExpression) actual = namedCaseTypesOf(typeExpression.text);
+			else if (typeChoice && !typeChoice.reapplyPrimaryAtEnd)
+				actual = [caseType, typeChoice.otherwise];
+			else actual = caseType === "" ? [] : [caseType];
+		}
+		if (actual === undefined) continue;
 		const active =
 			change.retypeExpression !== undefined
 				? namedCaseTypesOf(change.retypeExpression.text)
@@ -4552,7 +4559,6 @@ function caseTypesAfterChanges(
 		const independent = guard?.formula;
 		const fixed = guard?.fixed;
 		const fallback = fixed ?? (alwaysChanges ? undefined : guard?.skipped);
-		if (isCall(change.condition?.text, "false")) continue;
 		if (
 			active === undefined &&
 			fixed === undefined &&
@@ -4586,7 +4592,7 @@ function caseTypesAfterChanges(
 		actual = alwaysRetypes ? result : joinCaseTypes(actual, result);
 	}
 	moveTo(sourceGroupConditions(xform, block));
-	return actual;
+	return actual ?? [];
 }
 
 function selectedRowTarget(

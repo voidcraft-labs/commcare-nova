@@ -10,14 +10,12 @@ import type {
 } from "@/lib/domain";
 import {
 	AUTHORED_CASE_ID_VERSION,
-	advancedIndexHoldsSelectedId,
 	CASE_LOADING_FORM_TYPES,
 	caseIdOriginPrefix,
 	fixedRetypeGuardType,
 	formSelectsSeveralCases,
 	guardTypeExpressionOf,
 	isSelectedEntryCaseTarget,
-	linksCaseIdWithoutTypeAssertion,
 	moduleUuidOfForm,
 	operationGuardKinds,
 	operationWithSharedLookups,
@@ -37,7 +35,11 @@ import {
 	joinCaseTypes,
 	walkCaseTypeFlow,
 } from "@/lib/domain/caseEffectLayout";
-import { caseOperationDependencyUuids } from "@/lib/domain/caseOperationDependencies";
+import {
+	caseOperationDependencyUuids,
+	linkAssertsCaseType,
+	sameCaseOperationTargetIdentity,
+} from "@/lib/domain/caseOperationDependencies";
 import {
 	finalGuardLiteral,
 	possibleCaseOperationResultTypes,
@@ -142,7 +144,11 @@ export interface CaseOperationExpressionSnapshotTypes {
 	readonly links: ReadonlyMap<number, string>;
 }
 
-export { caseEffectLayout, caseOperationDependencyUuids };
+export {
+	caseEffectLayout,
+	caseOperationDependencyUuids,
+	sameCaseOperationTargetIdentity,
+};
 
 /** Whether the form itself holds where its case blocks stand: a Case change
  *  field or a kept group position (`Form.caseChangeGroups`). A layout
@@ -1413,12 +1419,9 @@ export function analyzeCaseOperationTargetOrder(
 
 		for (const [linkIndex, link] of (operation.links ?? []).entries()) {
 			if (
-				link.target === null ||
-				link.target.kind === "new" ||
-				linksCaseIdWithoutTypeAssertion(link) ||
-				advancedIndexHoldsSelectedId(
+				!linkAssertsCaseType(
+					link,
 					placements?.get(operation.uuid)?.placement ?? operation.placement,
-					link.target,
 				)
 			)
 				continue;
@@ -1661,38 +1664,6 @@ function registrationOwnCreates(
 	const own = ownOperationOf(operations);
 	if (own !== undefined) creates.set(own.uuid, own);
 	return creates;
-}
-
-export function sameCaseOperationTargetIdentity(
-	left: KnownTarget,
-	right: KnownTarget,
-): boolean {
-	if (left.kind !== right.kind) {
-		// `id-of(create)` is the expression spelling of the exact same
-		// identity as an operation target. Validation rejects this alias in a
-		// target slot so author intent stays typed, but identity-sensitive
-		// safety (self-link/retype/remove/order) must still recognize it.
-		if (left.kind === "op" && right.kind === "expression") {
-			return isIdOf(right.expr, left.opUuid);
-		}
-		if (left.kind === "expression" && right.kind === "op") {
-			return isIdOf(left.expr, right.opUuid);
-		}
-		return false;
-	}
-	switch (left.kind) {
-		case "session":
-		case "worker-record":
-			return true;
-		case "op":
-			return right.kind === "op" && left.opUuid === right.opUuid;
-		case "expression":
-			return right.kind === "expression" && deepEqual(left.expr, right.expr);
-	}
-}
-
-function isIdOf(expression: Expression, opUuid: Uuid): boolean {
-	return expression.kind === "id-of" && expression.opUuid === opUuid;
 }
 
 function exactOperationTargetUuid(target: KnownTarget): Uuid | undefined {

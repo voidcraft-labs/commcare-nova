@@ -16,6 +16,7 @@ import {
 	caseOperationProtectsAuthoredKey,
 	fixedRetypeGuardType,
 	guardTypeExpressionOf,
+	omitsEmptyCaseUpdate,
 	operationGuardKinds,
 	orderedCaseOperations,
 	skippedRetypeGuardType,
@@ -115,6 +116,7 @@ function linkedCaseTypes(
 	formUuid: Uuid,
 	operations: readonly CaseOperation[],
 	moduleType: string | undefined,
+	directTargetTypes: ReadonlyMap<Uuid, ReadonlySet<string>> | undefined,
 ): ReadonlyMap<Uuid, CaseTypeFlow> {
 	const observed = new Map<Uuid, CaseTypeFlow>();
 	const layout = caseEffectLayout(doc, formUuid, operations, undefined, true);
@@ -130,7 +132,9 @@ function linkedCaseTypes(
 		: undefined;
 	const consumers = new Map<Uuid, Map<string, Uuid>>();
 	const representative = new Map<Uuid, Uuid>();
+	const producers = new Map<Uuid, CaseOperation>();
 	for (const op of operations) {
+		if (op.action === "create") producers.set(op.uuid, op);
 		if (op.target?.kind !== "op" || !op.links?.length) continue;
 		const target = op.target.opUuid;
 		const groups = consumers.get(target) ?? new Map<string, Uuid>();
@@ -145,6 +149,10 @@ function linkedCaseTypes(
 		id: Uuid,
 		types: ReadonlySet<string>,
 	) => {
+		// The ID itself records the inputs the emitter uses to decide
+		// whether to assign a type. The consumers below also account for
+		// the conditions under which their changes can run.
+		flow.set(id, types);
 		for (const first of consumers.get(id)?.values() ?? [])
 			flow.set(first, types);
 	};
@@ -160,12 +168,58 @@ function linkedCaseTypes(
 		if (operation.target?.kind !== "op") return;
 		const groups = consumers.get(operation.target.opUuid);
 		if (!groups) return;
+		const ownGroup = representative.get(operation.uuid);
+		const id = operation.target.opUuid;
+		const physical = current.get(id);
+		const implicit =
+			ownGroup !== undefined &&
+			operation.action !== "create" &&
+			operation.rename === undefined &&
+			operation.owner === undefined &&
+			operation.retype === undefined &&
+			operation.retypeExpression === undefined &&
+			!operation.writes?.length &&
+			!omitsEmptyCaseUpdate(
+				operation,
+				producers.get(id),
+				directTargetTypes?.has(operation.uuid) ?? (physical?.size ?? 0) > 1,
+				operation.action === "close" || operation.closeAfter === true,
+			);
+		// A link alone observes the type of this ID for just its own
+		// condition. Only a type change needs to advance the other groups.
+		if (
+			operation.retype === undefined &&
+			operation.retypeExpression === undefined &&
+			operationGuardKinds(operation).length === 0 &&
+			!implicit
+		) {
+			const before = ownGroup && current.get(ownGroup);
+			if (before)
+				observed.set(
+					operation.uuid,
+					joinCaseTypes(observed.get(operation.uuid), before),
+				);
+			return;
+		}
 		const required = conditions?.get(operation.uuid);
+		const outcome = (before: ReadonlySet<string>) =>
+			implicit && operationGuardKinds(operation).length === 0
+				? new Set([operation.caseType])
+				: caseOperationLinkTypes(operation, before);
+		if (physical && operation.condition?.kind !== "match-none") {
+			const after = caseOperationLinkTypes(operation, physical);
+			current.set(
+				id,
+				operation.condition && operation.condition.kind !== "match-all"
+					? joinCaseTypes(physical, after)
+					: after,
+			);
+		}
 		for (const first of groups.values()) {
 			const before = current.get(first);
 			if (!before) continue;
-			const after = caseOperationLinkTypes(operation, before);
-			if (representative.get(operation.uuid) === first)
+			const after = outcome(before);
+			if (ownGroup === first)
 				observed.set(
 					operation.uuid,
 					joinCaseTypes(observed.get(operation.uuid), after),
@@ -195,7 +249,7 @@ export function* caseOperationsWithLinkTypes(
 	const form = doc.forms[formUuid];
 	const operations = orderedCaseOperations(form);
 	const observed = linkTypesDependOnLayout(operations)
-		? linkedCaseTypes(doc, formUuid, operations, moduleType)
+		? linkedCaseTypes(doc, formUuid, operations, moduleType, directTargetTypes)
 		: undefined;
 
 	for (const operation of operations) {
