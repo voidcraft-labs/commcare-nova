@@ -5,7 +5,13 @@ import { sharedWorkerEntry } from "@/lib/__tests__/sharedWorkerEntry";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import { sharedFormMutations } from "@/lib/doc/scaffolds";
-import { coalesce, literal, term } from "@/lib/domain/expression";
+import { caseEntryTypes } from "@/lib/domain/caseLinkOwners";
+import {
+	coalesce,
+	type Expression,
+	literal,
+	term,
+} from "@/lib/domain/expression";
 import { sharedVisitsBlueprint } from "@/proof/targeted/documents/sharedVisitEntries";
 import {
 	formLinkActionsBuildable,
@@ -121,8 +127,19 @@ describe("navigation through shared form entries", () => {
 	it.each(["ordinary answer", "implicit update", "external ID guard"] as const)(
 		"checks a worker ID with a fallback when no menu lists workers (%s)",
 		(change) => {
-			const { doc, shared, op } = workerVisit(change, true, true);
-			const opening = (workerFirst: boolean) =>
+			const { doc, form, shared, op } = workerVisit(change, true, true);
+			const replacement = doc.forms[shared].shadowOf?.selections[1];
+			if (replacement?.source.kind !== "expression")
+				throw new Error("Expected a calculated choice.");
+			const workerId = replacement.source.value;
+			const patientId = term(literal("patient-1"));
+			const cast: Expression = { kind: "call", fn: "string", args: [workerId] };
+			const lower = (value: Expression): Expression => ({
+				kind: "call",
+				fn: "lower-case",
+				args: [value],
+			});
+			const opening = (value: Expression) =>
 				produce(doc, (draft) => {
 					const menu = draft.modules[draft.moduleOrder[1]];
 					menu.name = "Visits";
@@ -133,28 +150,42 @@ describe("navigation through shared form entries", () => {
 					if (worker?.kind !== "add" || record?.source.kind !== "expression")
 						throw new Error("Expected the worker ID and calculated choice.");
 					worker.source = { kind: "worker-record" };
-					const workerId = record.source.value;
-					const patientId = term(literal("patient-1"));
-					record.source.value = workerFirst
-						? coalesce(workerId, patientId)
-						: coalesce(patientId, workerId);
+					record.source.value = value;
 				});
-			// A nonblank literal first leaves the worker ID unreachable.
-			expect(runValidation(opening(false), LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
-				[],
-			);
-			const findings = runValidation(opening(true), LOOKUP_CONTEXT_UNAVAILABLE);
-			if (change === "ordinary answer") expect(findings).toEqual([]);
-			else
-				expect(findings).toMatchObject([
-					{
-						code: "CASE_OPERATION_TARGET_INVALID",
-						location: { formUuid: shared, field: op },
-						message: expect.stringContaining(
-							"change the worker record’s case type",
-						),
-					},
-				]);
+			// A nonblank literal first leaves the worker ID unreachable,
+			// including when the entire calculation is transformed.
+			for (const value of [
+				coalesce(patientId, workerId),
+				coalesce(patientId, cast),
+				lower(coalesce(patientId, workerId)),
+			])
+				expect(
+					runValidation(opening(value), LOOKUP_CONTEXT_UNAVAILABLE),
+				).toEqual([]);
+			for (const value of [
+				coalesce(workerId, patientId),
+				cast,
+				coalesce(cast, patientId),
+				lower(workerId),
+			]) {
+				const selected = opening(value);
+				const findings = runValidation(selected, LOOKUP_CONTEXT_UNAVAILABLE);
+				if (change === "ordinary answer") expect(findings).toEqual([]);
+				else
+					expect(findings).toMatchObject([
+						{
+							code: "CASE_OPERATION_TARGET_INVALID",
+							location: { formUuid: shared, field: op },
+							message: expect.stringContaining(
+								"change the worker record’s case type",
+							),
+						},
+					]);
+			}
+			// Lowercasing can preserve the ID or give a different record's ID.
+			expect(
+				caseEntryTypes(opening(lower(workerId)), form, shared).get(op),
+			).toEqual(new Set(["commcare-user", "patient"]));
 		},
 	);
 

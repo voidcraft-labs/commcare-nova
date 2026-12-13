@@ -37,8 +37,9 @@ import {
 import { caseOperationLinkTypes } from "./caseTypeFormula";
 import { allocatedCaseKey, entrySelections } from "./entryDatumSupplies";
 import { visitAssignmentOutputs } from "./expression/typeChecker";
-import type { Expression } from "./expression/types";
-import { walkExpressionNodes } from "./expression/walk";
+import { type Expression, isConditionArm } from "./expression/types";
+import { expressionChildren } from "./expression/walk";
+import { FUNCTION_REGISTRY } from "./expressionFunctions";
 import { formContentUuid, implicitFormSelectionId } from "./formEntryCases";
 import { firstModuleListingForm } from "./formMembership";
 import {
@@ -669,6 +670,17 @@ function substringBounds(value: Expression) {
 	return { text, prefix: start.term.value, suffix: -end.term.value };
 }
 
+/** A session ID is already text. Core's string() keeps it unchanged,
+ * as do calls that return one argument as evaluated. */
+function copiedIdOperand(value: Expression) {
+	if (value.kind !== "call") return;
+	if (value.fn === "string") return value.args[0];
+	const passed = FUNCTION_REGISTRY.get(value.fn)?.passThrough?.(
+		value.args.length,
+	);
+	if (passed?.size === 1) return value.args[[...passed][0]];
+}
+
 // Nested entries can read one choice through their own menu or the
 // containing menu. Match the entry's references before following any
 // calculated choice. A shared form body uses its original menu aliases.
@@ -724,10 +736,12 @@ function openingChoices(
 	let worker: SelectionId | undefined;
 	let session: SelectionId | undefined;
 	let anyType: Set<string> | undefined;
-	const workerId = (id: SelectionId) => {
+	const choiceText = new Map<SelectionId, IdText>();
+	const workerId = (uuid: Uuid) => {
 		if (!worker) {
-			worker = id;
-			types.set(id, new Set([USERCASE_CASE_TYPE]));
+			worker = `selection:${uuid}`;
+			types.set(worker, new Set([USERCASE_CASE_TYPE]));
+			choiceText.set(worker, wholeIdText(uuid));
 		}
 		return worker;
 	};
@@ -746,7 +760,7 @@ function openingChoices(
 			) {
 				const uuid = implicitFormSelectionId(formUuid, "worker-record");
 				if (ref.kind === "worker-record" || ref.selection === uuid)
-					id = workerId(`selection:${uuid}`);
+					id = workerId(uuid);
 			}
 		} else if (
 			inForm &&
@@ -763,13 +777,12 @@ function openingChoices(
 			id = session;
 		return id;
 	};
-	const carriedText = new Map<SelectionId, IdText>();
 	const wrappedChoices = new Map<
 		SelectionId,
 		{ prefix: number; suffix: number; source: SelectionId }
 	>();
 	for (const uuid of carriedChoices ?? [])
-		carriedText.set(`selection:${uuid}`, wholeIdText(uuid));
+		choiceText.set(`selection:${uuid}`, wholeIdText(uuid));
 	const calculate = (value: Expression, inForm: boolean) => {
 		const ids = new Set<SelectionId>();
 		let open = false;
@@ -778,6 +791,8 @@ function openingChoices(
 				expression,
 				[],
 				(output) => {
+					const copy = copiedIdOperand(output);
+					if (copy) return collect(copy);
 					const bounds = substringBounds(output);
 					if (bounds) {
 						if (!bounds.prefix && !bounds.suffix) return collect(bounds.text);
@@ -822,11 +837,12 @@ function openingChoices(
 		// A calculation can recover an ID that another choice embedded
 		// in longer text. Apply the same rules as for a generated ID.
 		const text =
-			carriedIds &&
-			calculatedIdText(value, (node) => {
-				const origin = choiceId(node, inForm);
-				return origin && (carriedText.get(origin) ?? independentChoice);
-			});
+			open || choiceText.size
+				? calculatedIdText(value, (node) => {
+						const origin = choiceId(node, inForm);
+						return origin && (choiceText.get(origin) ?? independentChoice);
+					})
+				: undefined;
 		return { ids, open, text };
 	};
 	const bind = (
@@ -847,8 +863,14 @@ function openingChoices(
 			}
 		}
 		if (calculation?.text) {
-			carriedText.set(id, calculation.text);
-			if (calculation.text.matches.size) carriedIds?.add(id);
+			choiceText.set(id, calculation.text);
+			// A transform may return an earlier ID without always doing so.
+			// Add its possible types only after checking for an exact copy.
+			for (const uuid of calculation.text.matches) {
+				const source: SelectionId = `selection:${uuid}`;
+				calculation.ids.add(source);
+				if (carriedIds?.has(source)) carriedIds.add(id);
+			}
 		}
 		if (identity) identities.set(id, identity);
 		if (open) {
@@ -887,7 +909,7 @@ function openingChoices(
 				]),
 			);
 		} else if (source.kind === "worker-record") {
-			id = workerId(id);
+			id = workerId(row.uuid);
 		} else if (source.kind === "expression") {
 			id = bind(id, calculate(source.value, false), {
 				kind: "expression",
@@ -1150,7 +1172,10 @@ function calculatedIdText(
 				}
 				return;
 			}
-			const copy = sourceOf(output);
+			const operand = copiedIdOperand(output);
+			const copy = operand
+				? calculatedIdText(operand, sourceOf)
+				: sourceOf(output);
 			if (copy) {
 				for (const id of copy.sources) sources.add(id);
 				for (const id of copy.matches) matches.add(id);
@@ -1177,11 +1202,30 @@ function calculatedIdText(
 					matches.add(id);
 				}
 			};
-			// The text can itself be a conditional. An ID used only in a
-			// condition or a character position supplies no characters.
-			if (output.kind === "call" && output.fn === "substr" && output.args[0])
-				transformed(calculatedIdText(output.args[0], sourceOf));
-			else walkExpressionNodes(output, (node) => transformed(sourceOf(node)));
+			// Recurse through returned values. A condition, an unreachable
+			// fallback or a character position supplies no ID text.
+			if (isConditionArm(output)) return;
+			if (output.kind === "call") {
+				const result = FUNCTION_REGISTRY.get(output.fn)?.returnType;
+				if (result === "boolean" || result === "number") return;
+				if (
+					output.fn === "substr" ||
+					output.fn === "selected-at" ||
+					output.fn === "substring-before" ||
+					output.fn === "substring-after"
+				) {
+					const text = output.args[0];
+					if (text) transformed(calculatedIdText(text, sourceOf));
+					return;
+				}
+			}
+			for (const child of expressionChildren(output))
+				if (
+					child.kind === "expression" &&
+					child.role.kind !== "form-step-filter" &&
+					child.role.slot !== "where"
+				)
+					transformed(calculatedIdText(child.value, sourceOf));
 		},
 		true,
 	);
