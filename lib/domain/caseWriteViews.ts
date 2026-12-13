@@ -333,6 +333,15 @@ export function rawCaseFacetSlot(
 			? source.placement.createScalars
 			: undefined;
 	switch (facet.role) {
+		case "case-id":
+			if (
+				(source.action === "update" || source.action === "close") &&
+				source.target.kind === "expression" &&
+				source.placement?.kind === "save-to-case" &&
+				source.placement.keepTargetId
+			)
+				return { ...base, slot: "case_operation_target_expression" };
+			return;
 		case "case-name":
 			if (
 				source.name &&

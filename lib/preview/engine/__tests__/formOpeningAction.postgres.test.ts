@@ -4360,103 +4360,224 @@ it.each([
 	},
 );
 
-it("replays a Hidden Value copying a raw case name before formatting and comparing it", async () => {
-	const amount = testUuid("raw-name-amount");
-	const total = testUuid("raw-name-total");
-	const create = testUuid("raw-name-create");
-	const copy = testUuid("raw-name-copy");
-	// The name and its copy both submit the digits. Only the number formats
-	// in scientific notation and compares equal to the zero-padded spelling.
-	const digits = "3000000000";
-	await checkSignedCaseArithmetic({
-		producer: {
-			uuid: total,
-			id: "save_total",
-			action: "update",
-			caseType: "patient",
-			target: { kind: "session" },
-			placement: {
-				kind: "save-to-case",
-				path: ["nova_operations", "save_total"],
+it.each(["name", "ID"] as const)(
+	"replays a Hidden Value copying a raw case %s before formatting and comparing it",
+	async (facet) => {
+		const amount = testUuid("raw-case-amount");
+		const total = testUuid("raw-case-total");
+		const other = testUuid("raw-case-change");
+		const copy = testUuid("raw-case-copy");
+		// The case leaf and its copy submit the digits. Only the number formats
+		// in scientific notation and compares equal to the zero-padded spelling.
+		const digits = "3000000000";
+		const generatedTotal = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: total,
+				facet: { role: "property", name: "total" },
+			},
+			spelling: "absolute",
+		});
+		const operation: CaseOperation =
+			facet === "name"
+				? {
+						uuid: other,
+						id: "make_case",
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "make_case"],
+							createScalars: { rawName: true },
+						},
+						name: generatedTotal,
+					}
+				: {
+						uuid: other,
+						id: "update_case",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "expression", expr: generatedTotal },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "update_case"],
+							keepTargetId: true,
+						},
+						rename: term(literal("Visited")),
+					};
+		await checkSignedCaseArithmetic({
+			producer: {
+				uuid: total,
+				id: "save_total",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "save_total"],
+				},
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(amount))],
+						},
+					},
+				],
+			},
+			otherCase: {
+				operation,
+				...(facet === "ID" && { existingId: digits }),
+				expectedName: facet === "name" ? digits : "Visited",
+			},
+			fields: [
+				{ uuid: amount, kind: "text", id: "amount" },
+				{
+					uuid: copy,
+					kind: "hidden",
+					id: "copy",
+					calculate: term({
+						kind: "form-node",
+						node: {
+							kind: "form-case-effect",
+							operation: other,
+							facet: { role: facet === "name" ? "case-name" : "case-id" },
+						},
+						spelling: "absolute",
+					}),
+				},
+			],
+			writes: [
+				{
+					property: "label",
+					value: concat(term(literal("ID-")), term(formField(copy))),
+				},
+				{
+					property: "matched",
+					value: ifExpr(
+						eq(formField(copy), literal("03000000000")),
+						term(literal("yes")),
+						term(literal("no")),
+					),
+				},
+			],
+			entered: { amount: digits },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== copy) return answer;
+				expect(answer).toMatchObject({
+					value: digits,
+					calculatedClass: "number",
+				});
+				return { ...answer, calculatedClass: "string" };
+			},
+			expected: { total: digits, label: "ID-3.0E9", matched: "yes" },
+		});
+	},
+);
+
+it.each([
+	["typed", "3000000000"],
+	["direct", "3.0E9"],
+] as const)(
+	"reads a raw case calculation through a %s parent link",
+	async (mode, formatted) => {
+		const selection = testUuid("link-selection");
+		const total = testUuid("link-total");
+		const link = testUuid("link-parent");
+		const digits = "3000000000";
+		const generatedTotal = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: total,
+				facet: { role: "property", name: "total" },
+			},
+			spelling: "absolute",
+		});
+		const parent = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: link,
+				facet: { role: "link", name: "parent" },
+			},
+			spelling: "absolute",
+		});
+		// Both links submit the same ID. A typed lookup reads the restored
+		// case's text attribute. Only the direct calculation keeps the number.
+		await checkSignedCaseArithmetic({
+			fields: [{ uuid: selection, kind: "text", id: "selection" }],
+			entered: { selection: digits },
+			producer: {
+				uuid: total,
+				id: "save_total",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "save_total"],
+				},
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(selection))],
+						},
+					},
+				],
+			},
+			otherCase: {
+				existingId: digits,
+				expectedName: "Other",
+				operation: {
+					uuid: link,
+					id: "link_parent",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "link_parent"],
+					},
+					links: [
+						{
+							identifier: "parent",
+							relationship: "child",
+							targetType: "patient",
+							target: { kind: "expression", expr: generatedTotal },
+							...(mode === "direct" && { keepTargetId: true as const }),
+						},
+					],
+				},
 			},
 			writes: [
 				{
-					property: "total",
-					value: {
-						kind: "call",
-						fn: "number",
-						args: [term(formField(amount))],
-					},
+					property: "parent_label",
+					value: { kind: "call", fn: "string", args: [parent] },
 				},
 			],
-		},
-		create: {
-			operation: {
-				uuid: create,
-				id: "make_case",
-				action: "create",
-				caseType: "patient",
-				target: { kind: "new" },
-				placement: {
-					kind: "save-to-case",
-					path: ["nova_operations", "make_case"],
-					createScalars: { rawName: true },
-				},
-				name: term({
-					kind: "form-node",
-					node: {
-						kind: "form-case-effect",
-						operation: total,
-						facet: { role: "property", name: "total" },
-					},
-					spelling: "absolute",
-				}),
-			},
-			expectedName: digits,
-		},
-		fields: [
-			{ uuid: amount, kind: "text", id: "amount" },
+			expected: { total: digits, parent_label: formatted },
+		});
+		const saved = await h.pool().query(
+			`SELECT ancestor_id, target_case_type, relationship FROM case_indices
+			 WHERE case_id='selected' AND identifier='parent'`,
+		);
+		expect(saved.rows).toEqual([
 			{
-				uuid: copy,
-				kind: "hidden",
-				id: "copy",
-				calculate: term({
-					kind: "form-node",
-					node: {
-						kind: "form-case-effect",
-						operation: create,
-						facet: { role: "case-name" },
-					},
-					spelling: "absolute",
-				}),
+				ancestor_id: digits,
+				target_case_type: "patient",
+				relationship: "child",
 			},
-		],
-		writes: [
-			{
-				property: "label",
-				value: concat(term(literal("ID-")), term(formField(copy))),
-			},
-			{
-				property: "matched",
-				value: ifExpr(
-					eq(formField(copy), literal("03000000000")),
-					term(literal("yes")),
-					term(literal("no")),
-				),
-			},
-		],
-		entered: { amount: digits },
-		tamper: (answer) => {
-			if (answer.fieldUuid !== copy) return answer;
-			expect(answer).toMatchObject({
-				value: digits,
-				calculatedClass: "number",
-			});
-			return { ...answer, calculatedClass: "string" };
-		},
-		expected: { total: digits, label: "ID-3.0E9", matched: "yes" },
-	});
-});
+		]);
+	},
+);
 
 it.each([
 	["boolean", "2", "1", "same", 1],
@@ -4768,7 +4889,7 @@ it.each([
 async function checkSignedCaseArithmetic({
 	fields,
 	producer,
-	create,
+	otherCase,
 	writes,
 	reads = [],
 	device = webAppsDevice(),
@@ -4779,7 +4900,11 @@ async function checkSignedCaseArithmetic({
 }: {
 	fields: FieldSpec[];
 	producer?: CaseOperation;
-	create?: { operation: CaseOperation; expectedName: string };
+	otherCase?: {
+		operation: CaseOperation;
+		existingId?: string;
+		expectedName: string;
+	};
 	writes: CaseOperationWrite[];
 	reads?: string[];
 	device?: PreviewDevice;
@@ -4830,7 +4955,7 @@ async function checkSignedCaseArithmetic({
 		(draft) => {
 			draft.forms[form].caseOperations = [
 				...(producer ? [producer] : []),
-				...(create ? [create.operation] : []),
+				...(otherCase ? [otherCase.operation] : []),
 				{
 					uuid: testUuid("arithmetic-save"),
 					id: "save_results",
@@ -4862,6 +4987,13 @@ async function checkSignedCaseArithmetic({
 		        ($1,$2,'unrelated','patient','Unrelated','open',$3,$5)`,
 		[app, project, member.id, before, neighbor],
 	);
+	const existing = otherCase?.existingId;
+	if (existing !== undefined)
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			 VALUES ($1,$2,$3,'patient','Other','open',$4,'{}')`,
+			[app, project, existing, member.id],
+		);
 	const savedCases = async () =>
 		(
 			await pool.query(
@@ -4955,6 +5087,9 @@ async function checkSignedCaseArithmetic({
 					"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
 			});
 			expect(await savedCases()).toEqual([
+				...(existing === undefined
+					? []
+					: [{ case_id: existing, case_name: "Other", properties: {} }]),
 				{ case_id: "selected", case_name: "Selected", properties: before },
 				{ case_id: "unrelated", case_name: "Unrelated", properties: neighbor },
 			]);
@@ -4968,11 +5103,13 @@ async function checkSignedCaseArithmetic({
 				?.properties,
 		).toEqual(expected);
 		expect(await savedCases()).toEqual([
-			...(create
+			...(otherCase
 				? [
 						{
-							case_id: opened.projection.caseCreateIds?.[create.operation.uuid],
-							case_name: create.expectedName,
+							case_id:
+								existing ??
+								opened.projection.caseCreateIds?.[otherCase.operation.uuid],
+							case_name: otherCase.expectedName,
 							properties: {},
 						},
 					]
