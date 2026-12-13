@@ -40,6 +40,7 @@ import {
 	searchInputConstraintErrors,
 	searchInputConstraintErrorsOnDevice,
 } from "./searchInputConstraints";
+import { refreshSearchChoices } from "./searchRunState";
 import {
 	caseDatabaseXPathInstance,
 	commcareSessionXPathInstance,
@@ -488,7 +489,7 @@ export async function searchInputSubmissionErrorsOnDevice(
  * widget values, which can omit a blank default or an address.
  */
 export async function manualSearchSubmission(
-	rules: Pick<PreviewPlatformRules, "searchFieldChecks">,
+	rules: Pick<PreviewPlatformRules, "searchFieldChecks" | "searchChoiceOrder">,
 	config: CaseListConfig,
 	caseType: string | undefined,
 	posted: SearchInputValues,
@@ -500,8 +501,9 @@ export async function manualSearchSubmission(
 	},
 ) {
 	const { openingAnswers, evaluateOnDevice, ...runtime } = options;
-	const settings = { ...runtime, widgetAnswers: posted };
+	let values = posted;
 	if (openingAnswers && rules.searchFieldChecks) {
+		const settings = { ...runtime, widgetAnswers: posted };
 		const opening = { ...environment, openingSearch: true as const };
 		const initialized = withSeededHiddenValues(
 			config.searchInputs,
@@ -544,14 +546,26 @@ export async function manualSearchSubmission(
 		)) {
 			if (answers.get(name)) errors.set(name, message);
 		}
-		if (errors.size > 0) return { errors, openingBlocked: true };
+		if (errors.size > 0) return { errors, openingBlocked: true, values };
+		// Even an untouched Search posts the widgets. QueryScreen.answerPrompts
+		// refreshes dependent choices against the posted values before checking
+		// the answers. A choice the saved address supplied can disappear here.
+		if (config.searchInputs.some((field) => "options" in field))
+			values = refreshSearchChoices(
+				config.searchInputs,
+				posted,
+				session,
+				environment,
+				rules.searchChoiceOrder,
+			).answers;
 	}
+	const settings = { ...runtime, widgetAnswers: values };
 	const errors = evaluateOnDevice
 		? await searchInputSubmissionErrorsOnDevice(
 				rules,
 				config,
 				caseType,
-				posted,
+				values,
 				session,
 				environment,
 				{ ...settings, evaluateOnDevice },
@@ -560,12 +574,12 @@ export async function manualSearchSubmission(
 				rules,
 				config,
 				caseType,
-				posted,
+				values,
 				session,
 				environment,
 				settings,
 			);
-	return { errors, openingBlocked: false };
+	return { errors, openingBlocked: false, values };
 }
 
 /** CSQL numeric tokens are stricter than an XPath numeric value. Preserve the
