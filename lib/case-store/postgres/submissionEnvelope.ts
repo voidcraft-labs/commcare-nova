@@ -145,7 +145,7 @@ import {
 	walkExpressionNodes,
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
-import { updateSourcesByLoad } from "@/lib/domain/forms";
+import { loadUpdateKey } from "@/lib/domain/forms";
 import {
 	caseDatetimeValue,
 	caseInstantText,
@@ -379,6 +379,14 @@ function writesFromBasicUserProperties(step: ProgramStep): boolean {
 	return (
 		step.physicalPlacement?.kind === "basic" &&
 		step.physicalPlacement.slot === "usercase"
+	);
+}
+
+function usesNativeUpdateOwner(step: ProgramStep): boolean {
+	return (
+		writesFromBasicUserProperties(step) ||
+		step.advancedWorkerLoad === true ||
+		step.nativeUpdateAnswerLeaves === true
 	);
 }
 
@@ -688,6 +696,8 @@ function planPhysicalInstances(
 
 interface CreateAllocation {
 	readonly caseId: string;
+	/** A repeated calculation can hold a number while submitting these digits. */
+	readonly calculatedId?: GeneratedScalar;
 	readonly identity: "fresh" | "derived" | "exact";
 	/** The id the entry's session minted for this case (`entryCaseKeys`):
 	 * a row already holding it refuses the submission, never merges. */
@@ -948,7 +958,10 @@ async function allocateRepeatedExactIdentities(
 						operationId: operation.id,
 						expression: operation.target.expr,
 						slot: "case ID",
-					},
+						generatedReading: "binding",
+						savedAsText: true,
+						keepsCaseLeaf: true,
+					} satisfies EvalRequest,
 					dependencies,
 					predicate,
 				},
@@ -1006,8 +1019,11 @@ async function allocateRepeatedExactIdentities(
 			requests,
 		);
 		for (const [offset, request] of requests.entries()) {
+			const raw = values[offset];
+			const caseId = calculatedCaseLeafText(raw);
 			allocations.set(request.instance, {
-				caseId: evaluatedText(values[offset]),
+				caseId,
+				calculatedId: calculatedScalarBinding(raw, caseId),
 				identity: "exact",
 			});
 		}
@@ -1032,15 +1048,16 @@ async function allocateRepeatedExactIdentities(
  * uncorrelated reference here surfaces as the compiler's missing-binding
  * invariant.
  */
-function operationIdsFor(
+function operationBindingsFor(
 	instances: readonly PhysicalInstance[],
 	allocations: ReadonlyMap<number, CreateAllocation>,
 	consumerIndex: number,
 	includeOpenedIds = false,
-): ReadonlyMap<Uuid, string> {
+) {
 	const consumer = instances[consumerIndex];
-	if (consumer === undefined) return new Map();
-	const ids = new Map<Uuid, string>();
+	const operationIds = new Map<Uuid, string>();
+	const calculatedOperationIds = new Map<Uuid, GeneratedScalar>();
+	if (consumer === undefined) return { operationIds, calculatedOperationIds };
 	for (const [index, allocation] of allocations) {
 		// A local case block supplies its ID in physical order. The signed
 		// entry supplies its own IDs before any effect, so a formula can
@@ -1066,10 +1083,14 @@ function operationIdsFor(
 				(producer.scopeRepeat === consumer.scopeRepeat &&
 					producer.iteration === consumer.iteration) ||
 				enclosing);
-		if (correlated)
-			ids.set(producer.envelope.operation.uuid, allocation.caseId);
+		if (correlated) {
+			const uuid = producer.envelope.operation.uuid;
+			operationIds.set(uuid, allocation.caseId);
+			if (allocation.calculatedId)
+				calculatedOperationIds.set(uuid, allocation.calculatedId);
+		}
 	}
-	return ids;
+	return { operationIds, calculatedOperationIds };
 }
 
 // ---------------------------------------------------------------
@@ -1118,7 +1139,7 @@ function fixedTextGuard(step: ProgramStep, write: CaseOperationWrite) {
 
 function usesTrimmedUpdate(step: ProgramStep, write: CaseOperationWrite) {
 	// The parent name reads a trimmed sibling. Its owner reads the
-	// question itself, before HQ normalizes the stored owner ID.
+	// question itself, including any surrounding spaces.
 	return (
 		fixedTextGuard(step, write) ||
 		(isFacetWriteThroughIndex(write) &&
@@ -1127,8 +1148,8 @@ function usesTrimmedUpdate(step: ProgramStep, write: CaseOperationWrite) {
 	);
 }
 
-/** A managed case name reads a trimmed sibling. Save to Case normally
- * applies replace() on the value itself. Both give a later bind text. */
+/** A managed rename can read the answer directly. A trimmed sibling or
+ * Save to Case's usual replace() gives a later bind text instead. */
 function guardedFacet(
 	step: ProgramStep,
 	facet: "name" | "rename" | "owner" | "laterOwner",
@@ -1139,6 +1160,8 @@ function guardedFacet(
 			facet === "rename" &&
 			sharedReadsTrimmedText(step, "case_name", operation.rename)
 		);
+	if (facet === "rename" && step.nativeRenameSource !== undefined)
+		return step.nativeRenameSource === "trimmed";
 	if (writesFromBasicUserProperties(step) || step.advancedWorkerLoad)
 		return false;
 	const physical = step.physicalPlacement ?? operation.placement;
@@ -1204,11 +1227,14 @@ interface EvalRequest {
 	readonly numberCalculation?: ReturnType<typeof propertyNumberCalculation>;
 	/** Keep both readings when another bind can still read the result. */
 	readonly generatedReading?: "binding" | "xpathString" | "shared";
+	/** A form looks up the ID and type in a single case predicate. */
+	readonly lookupType?: string;
 	readonly keepsCaseLeaf?: boolean;
 	readonly dateTimeBinding?: true;
 }
 
 type SubmissionBindings = ((instance: number) => TermBindings) & {
+	readonly openingRows?: ReadonlyMap<string, CaseRow>;
 	readonly formNodes?: (
 		requests: readonly EvalRequest[],
 	) => Promise<
@@ -1259,6 +1285,81 @@ async function readOpeningValues(
 			SELECT null::uuid AS id, null::text AS case_id, null::timestamptz AS dismissed_at WHERE false
 		) ${lookupCtes} ${query}`;
 	return (await statement.execute(trx)).rows[0];
+}
+
+function targetLookupType(step: ProgramStep): string | undefined {
+	const { operation } = step;
+	const placement = step.physicalPlacement ?? operation.placement;
+	if (
+		step.own ||
+		operation.target.kind !== "expression" ||
+		(placement?.kind === "save-to-case" &&
+			(placement.keepTargetId || placement.directSelectionId)) ||
+		(placement?.kind === "advanced" &&
+			isSelectedEntryCaseTarget(operation.target))
+	)
+		return;
+	return step.expressionSnapshotTypes.target ?? operation.caseType;
+}
+
+function linkLookupType(step: ProgramStep, index: number): string | undefined {
+	const link = step.operation.links?.[index];
+	if (
+		link?.target?.kind !== "expression" ||
+		link.keepTargetId ||
+		step.nativeEntryLinkIds?.has(index) ||
+		advancedIndexHoldsSelectedId(
+			step.physicalPlacement ?? step.operation.placement,
+			link.target,
+		)
+	)
+		return;
+	return step.expressionSnapshotTypes.links.get(index) ?? link.targetType;
+}
+
+/** Core evaluates [@case_id = value and @case_type = type] over the
+ * restore. A number can match a differently spelled ID, or even two.
+ * The result of the lookup is the stored text. The usual target checks
+ * still authorize that exact ID against current rows before any write. */
+function calculatedLookupId(
+	program: CaseOperationProgram,
+	openingRows: SubmissionBindings["openingRows"],
+	request: EvalRequest,
+	raw: unknown,
+): string {
+	const type = request.lookupType;
+	if (!openingRows || type === undefined) return evaluatedText(raw);
+	const key = isGeneratedScalar(raw)
+		? (raw.booleanValue ?? Number(raw.submitted))
+		: raw;
+	if (typeof key !== "number" && typeof key !== "boolean") {
+		const id = evaluatedText(raw);
+		return matchesRestoredType(openingRows.get(id)?.case_type, type) ? id : "";
+	}
+	return evaluateInDeviceZone(
+		resolveViewerTimeZone(program.viewerTimeZone),
+		() => {
+			let matched: string | undefined;
+			for (const row of openingRows.values()) {
+				if (
+					!matchesRestoredType(row.case_type, type) ||
+					!compareEqual(row.case_id, key, program.dayNumberEpoch ?? "utc")
+				)
+					continue;
+				if (matched !== undefined)
+					throw new SubmissionRejectedError({
+						kind: "expression",
+						reason: "several-values",
+						operationUuid: request.operationUuid,
+						operationId: request.operationId,
+						slot: request.slot,
+						fieldUuids: submissionExpressionFields(request.expression),
+					});
+				matched = row.case_id;
+			}
+			return matched ?? "";
+		},
+	);
 }
 
 /**
@@ -1422,7 +1523,8 @@ async function evaluateBatch(
 											// Read the source before the generated bind wraps
 											// it. A shared row also tests this value for presence.
 											deviceCaseCalculation:
-												request.generatedReading !== undefined
+												request.generatedReading !== undefined ||
+												request.lookupType !== undefined
 													? true
 													: undefined,
 										},
@@ -1552,7 +1654,8 @@ async function evaluateBatch(
 		const record = row as Record<string, unknown>;
 		for (let offset = 0; offset < chunk.length; offset++) {
 			const request = chunk[offset];
-			const reading = request.generatedReading;
+			const reading =
+				request.lookupType === undefined ? request.generatedReading : "binding";
 			let result = record[`e${offset}`];
 			// A direct Hidden Value saved to text supplies its submitted
 			// spelling. Only its verified class can make it a number again.
@@ -1582,7 +1685,15 @@ async function evaluateBatch(
 				else if (reading === "shared") result = result.submitted;
 				else if (reading !== "binding") result = result[reading ?? "submitted"];
 			}
-			results[start + offset] = result;
+			results[start + offset] =
+				request.lookupType === undefined
+					? result
+					: calculatedLookupId(
+							program,
+							bindingsFor.openingRows,
+							request,
+							result,
+						);
 		}
 	}
 	return results;
@@ -1799,6 +1910,18 @@ function calculatedCaseLeafText(value: unknown): string {
 	return typeof value === "number"
 		? (submittedNumberText(value) ?? "")
 		: evaluatedText(value);
+}
+
+/** The submitted ID or property stays the lookup key. A calculation that
+ * reads the same node sees the class returned by XPathPathExpr instead. */
+function calculatedScalarBinding(
+	raw: unknown,
+	submitted: string,
+	numeric = false,
+): GeneratedScalar | undefined {
+	if (submitted !== "" && (typeof raw === "number" || numeric))
+		return { submitted, xpathString: xpathToString(Number(submitted)) };
+	if (isGeneratedScalar(raw) && raw.submitted === submitted) return raw;
 }
 
 // ---------------------------------------------------------------
@@ -2995,14 +3118,33 @@ function operationWriteAnswerIsAbsent(
 	return answer?.link === false && producer.absentFields.has(answer.field);
 }
 
+/** The generated update and the write itself share HQ's count(answer) > 0
+ * check. A present blank still reaches the separate edit-mode comparison. */
+function operationFacetAnswerIsAbsent(
+	producer: PhysicalInstance,
+	facet: "owner" | "rename",
+): boolean {
+	if (!producer.absentFields) return false;
+	const { operation, nativeUpdateAnswerLeaves } = producer.envelope;
+	const placement = operation.placement;
+	const requiresAnswer =
+		writesFromBasicUserProperties(producer.envelope) ||
+		nativeUpdateAnswerLeaves ||
+		(placement?.kind === "save-to-case" &&
+			(facet === "owner"
+				? placement.nativeOwnerUpdate?.requiresPresentAnswer
+				: placement.renameRequiresPresentAnswer));
+	if (!requiresAnswer) return false;
+	const answer = caseWriteValueField(operation[facet]);
+	return answer?.link === false && producer.absentFields.has(answer.field);
+}
+
 interface GeneratedCaseLeaf {
 	readonly guards: readonly EvalRequest[];
 	readonly value: EvalRequest;
 	readonly trimmed: boolean;
 	readonly sharedProperty?: string;
 	readonly sharedCondition?: EvalRequest;
-	/** A typed case selector holds an empty value when no restored row matches. */
-	readonly linkTargetType?: string;
 	readonly changed?: {
 		readonly property: string;
 		readonly via?: CaseWriteVia;
@@ -3018,6 +3160,7 @@ interface GeneratedCaseLeaf {
  * consumer can therefore read the one row of a singleton repeat. */
 function generatedFormNodeBindings(
 	instances: readonly PhysicalInstance[],
+	restored: SubmissionBindings["openingRows"],
 	evaluate: (
 		requests: readonly EvalRequest[],
 		nodes: ReadonlyMap<EvalRequest, NonNullable<TermBindings["formNodes"]>>,
@@ -3037,17 +3180,6 @@ function generatedFormNodeBindings(
 		selectedCase: instance.perSelectedCase ? instance.selection : undefined,
 	});
 	const byOperation = new Map<Uuid, number[]>();
-	// HQ merges a load's update maps in form order. The path names its
-	// first operation, while another operation may supply the answer.
-	const updates = updateSourcesByLoad(
-		program.operations.flatMap((step) => {
-			const placement = step.physicalPlacement ?? step.operation.placement;
-			return placement?.kind === "advanced" &&
-				step.advancedLoadBlock !== undefined
-				? [[placement.tag, step.operation] as const]
-				: [];
-		}),
-	);
 	for (const [index, instance] of instances.entries()) {
 		const id = instance.envelope.operation.uuid;
 		const existing = byOperation.get(id);
@@ -3063,9 +3195,12 @@ function generatedFormNodeBindings(
 		consumer: FormReadCoordinates,
 	) => {
 		const { operation, facet, via } = term.node;
+		// The physical path can name a different change from the one that
+		// supplies its final answer, even when that answer is irrelevant.
+		const sources = program.advancedUpdateSources?.get(operation);
 		const id =
-			facet.role === "property" && !via
-				? (updates.get(operation)?.get(facet.name) ?? operation)
+			facet.role === "property" && sources
+				? (sources.get(loadUpdateKey(facet.name, via)) ?? operation)
 				: operation;
 		const indices = byOperation.get(id);
 		if (indices === undefined) return [];
@@ -3102,7 +3237,6 @@ function generatedFormNodeBindings(
 		return index.get(scopeOf(consumer)) ?? [];
 	};
 	const opening = program.openingReads?.cases;
-	const restored = new Map(opening?.rows.map((row) => [row.case_id, row]));
 	const worker = opening?.rows.find(
 		({ case_type, properties }) =>
 			case_type === USERCASE_CASE_TYPE && properties.hq_user_id === actor,
@@ -3115,10 +3249,17 @@ function generatedFormNodeBindings(
 		switch (target.kind) {
 			case "new":
 				return allocations.get(instance)?.caseId;
-			case "op":
-				return operationIdsFor(instances, allocations, instance, true).get(
-					target.opUuid,
+			case "op": {
+				const ids = operationBindingsFor(
+					instances,
+					allocations,
+					instance,
+					true,
 				);
+				return ids.calculatedOperationIds.has(target.opUuid)
+					? { kind: "id-of" as const, opUuid: target.opUuid }
+					: ids.operationIds.get(target.opUuid);
+			}
 			case "worker-record":
 				return worker?.case_id;
 			case "session":
@@ -3483,11 +3624,7 @@ function generatedFormNodeBindings(
 				const raw = valuesRead[valueIndex++];
 				const text = calculatedCaseLeafText(raw);
 				const indexed =
-					task.linkTargetType === undefined
-						? text
-						: restored.get(text)?.case_type === task.linkTargetType
-							? text
-							: "";
+					task.value.lookupType !== undefined && !restored ? "" : text;
 				const value = task.trimmed
 					? normalizeCaseScalarTextValue(indexed)
 					: indexed;
@@ -3515,7 +3652,7 @@ function generatedFormNodeBindings(
 							? target
 							: openedAncestorId(opening?.indices ?? [], target, via);
 					const current =
-						reached === undefined ? undefined : restored.get(reached);
+						reached === undefined ? undefined : restored?.get(reached);
 					if (
 						caseUpdateIsUnchanged(
 							current,
@@ -3532,22 +3669,17 @@ function generatedFormNodeBindings(
 						continue;
 					}
 				}
-				// SQL returns a number for arithmetic over generated nodes.
-				// Calculations over answers already supplied the wrapped text.
-				// XPathPathExpr.unpackValue reads either as the wrapped Double.
-				let submitted: string | GeneratedScalar = value;
-				if (
-					!task.trimmed &&
-					value !== "" &&
-					(typeof raw === "number" ||
-						task.value.numberCalculation !== undefined)
-				)
-					submitted = {
-						submitted: value,
-						xpathString: xpathToString(Number(value)),
-					};
-				else if (isGeneratedScalar(raw) && raw.submitted === value)
-					submitted = raw;
+				// A typed link takes the ID from the matched case. Its text
+				// can have the same digits as the number used to look it up.
+				// Only a direct calculation keeps the original answer class.
+				const direct = !task.trimmed && task.value.lookupType === undefined;
+				const submitted = direct
+					? (calculatedScalarBinding(
+							raw,
+							value,
+							task.value.numberCalculation !== undefined,
+						) ?? value)
+					: value;
 				// Relevance is presence AND condition. Even a path filter
 				// inside the condition must wait until the source is present.
 				if (task.sharedCondition) {
@@ -3626,9 +3758,8 @@ function generatedCaseLeaf(
 	let condition = write?.condition;
 	let trimmed =
 		write !== undefined && usesTrimmedUpdate(producer.envelope, write);
-	let requiresAnswer = write?.requiresPresentAnswer === true;
 	let changedProperty = write?.onlyIfChanged ? write.property : undefined;
-	let linkTargetType: string | undefined;
+	let lookupType: string | undefined;
 	if (facet.role === "case-name") {
 		expression = operation.name;
 		trimmed = guardedFacet(producer.envelope, "name");
@@ -3696,26 +3827,17 @@ function generatedCaseLeaf(
 				entryId ?? (link.target === null ? "" : targetAtOpening(link.target));
 			expression =
 				typeof selected === "object" ? selected : textValue(selected ?? "");
-			if (
-				entryId === undefined &&
-				link.target?.kind === "expression" &&
-				!link.keepTargetId &&
-				!advancedIndexHoldsSelectedId(physicalPlacement, link.target)
-			) {
-				linkTargetType =
-					producer.envelope.expressionSnapshotTypes.links.get(linkIndex) ??
-					link.targetType;
-			}
+			lookupType = linkLookupType(producer.envelope, linkIndex);
 		}
 	} else if (
 		update &&
 		facet.name === "case_name" &&
 		operation.rename !== undefined
 	) {
+		if (operationFacetAnswerIsAbsent(producer, "rename")) return;
 		expression = operation.rename;
 		condition = operation.renameCondition;
 		trimmed = guardedFacet(producer.envelope, "rename");
-		requiresAnswer = placement?.renameRequiresPresentAnswer === true;
 		if (operation.renameOnlyIfChanged) changedProperty = "case_name";
 	} else if (update && facet.name === "case_type") {
 		expression =
@@ -3725,6 +3847,7 @@ function generatedCaseLeaf(
 				: { kind: "term", term: { kind: "literal", value: operation.retype } });
 		condition = operation.retypeCondition ?? condition;
 	} else if (update && facet.name === "owner_id") {
+		if (!create && operationFacetAnswerIsAbsent(producer, "owner")) return;
 		expression =
 			(create ? operation.ownerAfterCreate?.value : operation.owner) ??
 			expression;
@@ -3733,13 +3856,9 @@ function generatedCaseLeaf(
 				? operation.ownerAfterCreate?.condition
 				: operation.ownerCondition) ?? condition;
 		trimmed = guardedFacet(producer.envelope, create ? "laterOwner" : "owner");
-		requiresAnswer =
-			placement?.nativeOwnerUpdate?.requiresPresentAnswer === true;
+		if (!create && operation.ownerOnlyIfChanged) changedProperty = "owner_id";
 	}
 	if (expression === undefined) return;
-	const answer = requiresAnswer ? caseWriteValueField(expression) : undefined;
-	if (answer?.link === false && producer.absentFields?.has(answer.field))
-		return;
 	const request = {
 		instance,
 		operationUuid: operation.uuid,
@@ -3750,7 +3869,6 @@ function generatedCaseLeaf(
 	const source = caseWriteValueField(expression);
 	const shared = update && producer.envelope.blankSavesNothing;
 	return {
-		linkTargetType,
 		...(shared && { sharedProperty: facet.name }),
 		...(shared &&
 			condition && { sharedCondition: { ...request, predicate: condition } }),
@@ -3761,7 +3879,11 @@ function generatedCaseLeaf(
 				via: write?.via,
 				target:
 					typeof target === "object"
-						? { ...request, expression: target }
+						? {
+								...request,
+								expression: target,
+								lookupType: targetLookupType(producer.envelope),
+							}
 						: (target ?? ""),
 				...(source?.link === false && { sourceAnswer: source.field }),
 			},
@@ -3777,6 +3899,7 @@ function generatedCaseLeaf(
 			...request,
 			expression,
 			generatedReading: trimmed ? "xpathString" : "binding",
+			lookupType,
 			numberCalculation:
 				write && expression === write.value
 					? propertyNumberCalculation(args.operations, producer.envelope, write)
@@ -3813,14 +3936,14 @@ function caseUpdateIsUnchanged(
 	const beforeValue = row && caseWriteComparisonValue(row, property, zone);
 	// The update names the child owner_id, not the @owner_id attribute.
 	// An absent child unpacks to the empty string in Core.
-	const before = storedText(
+	const stored = storedText(
 		row &&
 			(property === "owner_id"
 				? beforeValue
 				: restoredCaseValue(row, property, beforeValue)),
 	);
-	if (property === "case_name")
-		return normalizeCaseScalarTextValue(before) === value;
+	const before =
+		property === "case_name" ? normalizeCaseScalarTextValue(stored) : stored;
 	if (trimmed) return before === value;
 	if (value === "") return before === "";
 	// A class supplied for a marked update cannot change the type of
@@ -3990,7 +4113,7 @@ async function resolveOperationProgram(
 			...(program.formStartedAt !== undefined && {
 				formStartedAt: program.formStartedAt,
 			}),
-			operationIds: operationIdsFor(instances, allocations, index, true),
+			...operationBindingsFor(instances, allocations, index, true),
 			...(instance.perSelectedCase && {
 				selectedCaseRowId: instance.sessionCaseId,
 			}),
@@ -4014,6 +4137,9 @@ async function resolveOperationProgram(
 		};
 	};
 
+	const opening = program.openingReads;
+	const openingRows =
+		opening && new Map(opening.cases.rows.map((row) => [row.case_id, row]));
 	const immediateEvaluation = (
 		requests: readonly EvalRequest[],
 		nodes: ReadonlyMap<EvalRequest, NonNullable<TermBindings["formNodes"]>>,
@@ -4029,8 +4155,10 @@ async function resolveOperationProgram(
 			nodes,
 		);
 	const bindingsFor: SubmissionBindings = Object.assign(snapshotBindings, {
+		openingRows,
 		formNodes: generatedFormNodeBindings(
 			instances,
+			openingRows,
 			immediateEvaluation,
 			args,
 			program,
@@ -4255,18 +4383,7 @@ async function resolveOperationProgram(
 	for (const [index, instance] of instances.entries()) {
 		if (!executing[index]) continue;
 		const operation = instance.envelope.operation;
-		const basicWorker = writesFromBasicUserProperties(instance.envelope);
-		const ownerAnswer =
-			basicWorker ||
-			instance.envelope.nativeUpdateAnswerLeaves ||
-			(operation.placement?.kind === "save-to-case" &&
-				operation.placement.nativeOwnerUpdate?.requiresPresentAnswer)
-				? caseWriteValueField(operation.owner)
-				: undefined;
-		if (
-			ownerAnswer?.link === false &&
-			instance.absentFields?.has(ownerAnswer.field)
-		) {
+		if (operationFacetAnswerIsAbsent(instance, "owner")) {
 			skippedOwners.add(index);
 		} else if (operation.ownerCondition !== undefined) {
 			leafGuardSlots.push({ instance: index });
@@ -4298,17 +4415,7 @@ async function resolveOperationProgram(
 				slot: "case type change condition",
 			});
 		}
-		const renameAnswer =
-			basicWorker ||
-			instance.envelope.nativeUpdateAnswerLeaves ||
-			(operation.placement?.kind === "save-to-case" &&
-				operation.placement.renameRequiresPresentAnswer)
-				? caseWriteValueField(operation.rename)
-				: undefined;
-		if (
-			renameAnswer?.link === false &&
-			instance.absentFields?.has(renameAnswer.field)
-		) {
+		if (operationFacetAnswerIsAbsent(instance, "rename")) {
 			skippedRenames.add(index);
 		} else if (operation.renameCondition !== undefined) {
 			leafGuardSlots.push({ instance: index, rename: true });
@@ -4412,6 +4519,7 @@ async function resolveOperationProgram(
 			savedAsText?: true;
 			numberCalculation?: EvalRequest["numberCalculation"];
 			generatedReading?: EvalRequest["generatedReading"];
+			lookupType?: string;
 			keepsCaseLeaf?: boolean;
 			dateTimeBinding?: true;
 		},
@@ -4498,6 +4606,7 @@ async function resolveOperationProgram(
 				operation.placement.keepTargetId;
 			request(index, "target", {
 				expression: operation.target.expr,
+				lookupType: targetLookupType(instance.envelope),
 				...(calculated && { savedAsText: true as const, keepsCaseLeaf: true }),
 			});
 		}
@@ -4540,7 +4649,14 @@ async function resolveOperationProgram(
 				link.target?.kind === "expression" &&
 				!instance.envelope.nativeEntryLinkIds?.has(linkIndex)
 			) {
-				request(index, { link: linkIndex }, { expression: link.target.expr });
+				request(
+					index,
+					{ link: linkIndex },
+					{
+						expression: link.target.expr,
+						lookupType: linkLookupType(instance.envelope, linkIndex),
+					},
+				);
 			}
 		}
 		const closeCondition = instance.envelope.closeLeaf?.condition;
@@ -4586,7 +4702,17 @@ async function resolveOperationProgram(
 			};
 			valuesByInstance.set(slot.instance, bag);
 		}
-		const value = valueResults[slotIndex];
+		// A selected branch can supply a number even when the form
+		// declares a text result. A raw case scalar receives the same
+		// spelling as a later read of that leaf. A trim guard already
+		// applied string(), and properties have their own storage rules.
+		const raw = valueResults[slotIndex];
+		const value =
+			typeof raw === "number" &&
+			slot.kind !== "modifiedAt" &&
+			!(typeof slot.kind === "object" && "write" in slot.kind)
+				? calculatedCaseLeafText(raw)
+				: raw;
 		if (slot.kind === "name") bag.name = value;
 		else if (slot.kind === "rename") bag.rename = value;
 		else if (slot.kind === "owner") bag.owner = value;
@@ -4661,7 +4787,6 @@ async function resolveOperationProgram(
 				executing[index] && allocation.identity === "derived",
 		)
 		.map(([, allocation]) => allocation.caseId);
-	const opening = program.openingReads;
 	const openingWorkerLinkId = instances.some(
 		({ envelope }, index) =>
 			executing[index] &&
@@ -4773,8 +4898,6 @@ async function resolveOperationProgram(
 	}
 
 	// Resolve every executing instance's target + links.
-	const openingRows =
-		opening && new Map(opening.cases.rows.map((row) => [row.case_id, row]));
 	const resolvedInstances: ResolvedInstance[] = [];
 	const hiddenReceivedIds = new Set(opening?.cases.unsyncedReceivedCaseIds);
 	const blankEndpointIds = new Set(opening?.androidEndpointBlankCases);
@@ -5057,7 +5180,11 @@ async function resolveOperationProgram(
 					};
 				}
 				case "op": {
-					const producerIds = operationIdsFor(instances, allocations, index);
+					const { operationIds: producerIds } = operationBindingsFor(
+						instances,
+						allocations,
+						index,
+					);
 					const caseId = producerIds.get(target.opUuid);
 					if (caseId === "")
 						throw new SubmissionRejectedError({
@@ -5104,8 +5231,12 @@ async function resolveOperationProgram(
 					const row = evaluated === "" ? undefined : knownRows.get(evaluated);
 					if (usesCalculatedId && deviceCreates.has(evaluated))
 						return { caseId: evaluated, mergesExisting: false };
+					// A directly supplied ID can reach HQ without Core loading
+					// the case only when no action remains. Even an empty index
+					// is an action. The current access check below still applies.
 					if (
 						usesCalculatedId &&
+						(!childlessClose || placement.emptyIndex) &&
 						openingRows !== undefined &&
 						!openingRows.has(evaluated)
 					)
@@ -5456,12 +5587,12 @@ async function resolveOperationProgram(
 				if (linkTarget.kind === "op") {
 					// A native index can record the ID of a root case HQ
 					// appends after this repeat's block.
-					const caseId = operationIdsFor(
+					const caseId = operationBindingsFor(
 						instances,
 						allocations,
 						index,
 						true,
-					).get(linkTarget.opUuid);
+					).operationIds.get(linkTarget.opUuid);
 					if (caseId === undefined) {
 						throw new Error(
 							compilerBugMessage({
@@ -5587,14 +5718,26 @@ async function resolveOperationProgram(
 						: undefined,
 			);
 		}
-		// An owner saved only when changed (`CaseFacetOnlyIfChanged`) is
-		// compared with the case's `owner_id` leaf, which a case holds as an
-		// attribute, so the comparison reads "". It compares the answer
-		// before the case processor trims its text. On a case the form creates,
-		// CommCare HQ's build then leaves
-		// the create block's own owner `-` (`autoset_owner_id_for_*`).
+		// HQ compares the missing owner_id child with the answer before
+		// trimming. Boolean false equals that empty child, but the text "0"
+		// differs. A skipped edit leaves a new case's create owner intact.
+		const ownerAnswer = caseWriteValueField(operation.owner);
 		const ownerKept =
-			operation.ownerOnlyIfChanged === true && evaluatedText(bag?.owner) === "";
+			operation.ownerOnlyIfChanged === true &&
+			caseUpdateIsUnchanged(
+				undefined,
+				{
+					property: "owner_id",
+					sourceAnswer:
+						ownerAnswer?.link === false ? ownerAnswer.field : undefined,
+				},
+				false,
+				instance,
+				program,
+				viewerZone(),
+				bag?.owner,
+				evaluatedText(bag?.owner),
+			);
 		let preparedOwner: string | undefined;
 		const omittedCreateOwner =
 			operation.action === "create" &&
@@ -5653,19 +5796,16 @@ async function resolveOperationProgram(
 				)
 			)
 		) {
+			const nativeOwner = usesNativeUpdateOwner(instance.envelope);
 			preparedOwner = prepareText(
 				"owner",
 				evaluatedText(bag?.owner),
-				writesFromBasicUserProperties(instance.envelope) ||
-					instance.envelope.advancedWorkerLoad ||
-					instance.envelope.nativeUpdateAnswerLeaves ||
+				nativeOwner ||
 					instance.envelope.blankSavesNothing ||
 					(updateOwner !== undefined && !updateOwner.guarded)
 					? "allow"
 					: "reject",
-				writesFromBasicUserProperties(instance.envelope) ||
-					instance.envelope.advancedWorkerLoad ||
-					instance.envelope.nativeUpdateAnswerLeaves
+				nativeOwner
 					? "native-raw"
 					: updateOwner?.raw
 						? updateOwner.guarded
@@ -5723,8 +5863,7 @@ async function resolveOperationProgram(
 							savedRename?.noRenameGuard
 							? "allow"
 							: "reject",
-						writesFromBasicUserProperties(instance.envelope) ||
-							instance.envelope.advancedWorkerLoad
+						instance.envelope.nativeRenameSource === "answer"
 							? "native-raw"
 							: savedRename?.rawRename
 								? savedRename.noRenameGuard
@@ -5790,15 +5929,26 @@ async function resolveOperationProgram(
 			}
 			return snapshots.get(caseId);
 		};
-		// A rename saved only when changed is compared with the case's name
-		// when the form opened, as HQ's `case/update/case_name` relevance
-		// compares the casedb `case_name` with the trimmed answer.
+		// Compare with the opening name using the same answer or generated
+		// sibling that a later calculation reads from this rename.
+		const renameAnswer = caseWriteValueField(operation.rename);
 		if (
 			operation.renameOnlyIfChanged === true &&
 			preparedRename !== undefined &&
-			normalizeCaseScalarTextValue(
-				(await storedValuesOf(target.caseId))?.case_name ?? "",
-			) === preparedRename
+			caseUpdateIsUnchanged(
+				await storedValuesOf(target.caseId),
+				{
+					property: "case_name",
+					sourceAnswer:
+						renameAnswer?.link === false ? renameAnswer.field : undefined,
+				},
+				guardedFacet(instance.envelope, "rename"),
+				instance,
+				program,
+				viewerZone(),
+				bag?.rename,
+				preparedRename,
+			)
 		)
 			preparedRename = undefined;
 		const emptyBlocks = new Set<string>();
@@ -6086,17 +6236,20 @@ async function resolveOperationProgram(
 					),
 				);
 			} else if (isFacetWriteThroughIndex(write)) {
-				// The name or owner of the case above, prepared as the
-				// operation's own rename and owner are: CommCare HQ writes the
-				// key into that case's block as its `case_name` or `owner_id`.
+				// HQ adds the same native update to the parent block as it
+				// does to the selected case. Only the name reads a trimmed
+				// sibling (casePlacementPlan.ts::questionPath).
 				const raw = evaluatedText(evaluated);
-				value = prepareText(
-					write.property === "case_name" ? "rename" : "owner",
-					raw,
-					instance.envelope.allowBlankNameWrites?.has(writeIndex)
-						? "allow"
-						: "reject",
-				);
+				value =
+					write.property === "owner_id"
+						? prepareText("owner", raw, "allow", "native-raw")
+						: prepareText(
+								"rename",
+								raw,
+								instance.envelope.allowBlankNameWrites?.has(writeIndex)
+									? "allow"
+									: "reject",
+							);
 			} else if (isTextScalarColumnWrite(write.property)) {
 				const text =
 					instance.envelope.basicExternalIdDay === true &&
@@ -6267,7 +6420,10 @@ async function resolveOperationProgram(
 			);
 			const deviceText =
 				lexical !== undefined &&
-				(savedNameLeaf || savedDeviceLeaf || write.nativeScalar === "raw")
+				(savedNameLeaf ||
+					savedDeviceLeaf ||
+					write.nativeScalar === "raw" ||
+					(write.via !== undefined && write.property === "owner_id"))
 					? normalizeCaseScalarTextValue(lexical)
 					: lexical;
 			const submitted: SubmittedCaseProperty = {
@@ -6895,24 +7051,26 @@ async function applyOperationEffects(
 				userIdPosition >= 0 &&
 				userIdPosition <
 					nativeOwner.position - Number(priorTypeRow) - Number(priorRenameRow));
-		// Core trims the explicit owner of a question-driven Advanced connection
-		// in the device case database. The submitted owner keeps its spelling in HQ.
+		// Core trims an update's owner in the device database only. HQ and
+		// other binds in the form still read the submitted spelling.
+		const updateOwner =
+			operation.action === "update" &&
+			entry.preparedOwner !== undefined &&
+			usesNativeUpdateOwner(entry.instance.envelope)
+				? normalizeCaseScalarTextValue(entry.preparedOwner)
+				: entry.preparedOwner;
 		const questionRelationship = operation.links?.some(
 			(link) => link.relationshipQuestion !== undefined,
 		);
 		const lateOwner =
-			operation.action === "create"
-				? entry.preparedLaterOwner
-				: entry.preparedOwner;
+			operation.action === "create" ? entry.preparedLaterOwner : updateOwner;
 		const earlyOwner =
 			(!ownerAfterWrites ? lateOwner : undefined) ??
 			(operation.action === "create" ? entry.preparedOwner : undefined);
 		if (earlyOwner !== undefined)
 			deviceOwners.set(localId, {
 				value:
-					entry.instance.envelope.advancedWorkerLoad ||
-					questionRelationship ||
-					nativeOwner !== undefined
+					questionRelationship || nativeOwner !== undefined
 						? normalizeCaseScalarTextValue(earlyOwner)
 						: earlyOwner,
 			});
@@ -6926,9 +7084,9 @@ async function applyOperationEffects(
 		}
 		if (
 			entry.instance.envelope.sharedOwnerFollowsUserId &&
-			entry.preparedOwner !== undefined
+			updateOwner !== undefined
 		)
-			deviceOwners.set(localId, { value: entry.preparedOwner });
+			deviceOwners.set(localId, { value: updateOwner });
 		if (ownerAfterWrites && lateOwner !== undefined)
 			deviceOwners.set(localId, {
 				value:
@@ -7614,8 +7772,7 @@ async function applyMutationEffect(
 						scalars.case_name !== undefined) && {
 						allowBlankName: true,
 					}),
-					...((writesFromBasicUserProperties(entry.instance.envelope) ||
-						entry.instance.envelope.advancedWorkerLoad ||
+					...((entry.instance.envelope.nativeRenameSource === "answer" ||
 						savedRename?.rawRename ||
 						scalars.case_name !== undefined) && { keepNameText: true }),
 					patch: {
@@ -7782,7 +7939,7 @@ async function stampModified(
 }
 
 /** HQ supplies the submitting user when a case update leaves no owner.
- * Core keeps the raw answer in the local case patch until the next restore. */
+ * Core keeps the empty owner in the local case patch until the next restore. */
 function receivedCaseOwner(ownerId: string, actingUserId: string): string {
 	return receivedCaseDatetimeText(ownerId) || actingUserId;
 }

@@ -228,6 +228,8 @@ export interface TermBindings {
 
 	/** Case ids created earlier in the same submission, keyed by operation UUID. */
 	operationIds?: ReadonlyMap<string, TermBindingValue>;
+	/** IDs calculated live in a repeat retain their class in other calculations. */
+	calculatedOperationIds?: ReadonlyMap<string, GeneratedScalar>;
 
 	/** Resolved identity submitting this atomic form envelope. */
 	actingUserId?: TermBindingValue;
@@ -304,6 +306,7 @@ export interface TermCompileContext {
 	projectId: string;
 	/** The case displayed by a calculated column, outside any nested predicate. */
 	readonly listedCaseAlias?: string;
+	readonly listedCaseType?: string;
 	/** The outer query's alias for `cases`. Property reads emit `<anchorAlias>.<col>`. */
 	anchorAlias: string;
 	/**
@@ -492,6 +495,7 @@ const eb = expressionBuilder<Database, keyof Database>();
 export function compileTerm(
 	term: Term,
 	ctx: TermCompileContext,
+	choices: "array" | "comparison" = "array",
 ): AliasableExpression<unknown> {
 	switch (term.kind) {
 		case "case-type":
@@ -584,9 +588,7 @@ export function compileTerm(
 			);
 		case "prop": {
 			if (term.searchStoredKey) return compileStoredText(term, ctx);
-			const propertyContext = term.listedCase
-				? { ...ctx, anchorAlias: ctx.listedCaseAlias ?? ctx.anchorAlias }
-				: ctx;
+			const propertyContext = propertyRow(term, ctx);
 			return displayedCaseProperty(
 				term.property,
 				compilePropertyRef(term, propertyContext),
@@ -656,14 +658,30 @@ export function compileTerm(
 					}),
 				);
 			const answers = formAnswersFor(term, ctx.bindings);
-			// Hidden calculations retain the instance's lexical text even when
-			// their inferred answer type is multi-select. Use the canonical
-			// semantic type, not the visible question kind, at the SQL boundary.
+			const type = ctx.formFieldTypes?.get(term.uuid);
+			// IntegerData loses the sign of zero before XPath division reads
+			// the answer as a double. DecimalData and copied text keep it.
+			if (
+				type === "int" &&
+				!ctx.formFieldCalculations?.has(term.uuid) &&
+				(recordFieldHeld(term, ctx) ?? "number") === "number"
+			) {
+				const value = answers?.get(term.uuid);
+				if (typeof value === "string" && /^-0+$/.test(value))
+					return eb.val("0");
+			}
+			// A Hidden Value can inherit a choice type while the reached
+			// branch holds text. Compare that exact string. Tokenize only
+			// for consumers of the stored choice array.
 			if (holdsMultipleChoices(term, ctx)) {
 				const value = answers?.get(term.uuid);
 				if (typeof value === "string")
 					return eb.cast(
-						eb.val(JSON.stringify(selectAnswerTokens(value))),
+						eb.val(
+							JSON.stringify(
+								choices === "comparison" ? value : selectAnswerTokens(value),
+							),
+						),
 						"jsonb",
 					);
 			}
@@ -1733,13 +1751,28 @@ export function compileSearchIndexTexts(
 	return [physical, compileStoredText(headerTerm, ctx, true)];
 }
 
+/** A Results column can compare each candidate with the case on display.
+ * A typed read and a read of the same leaf's original text use the same row. */
+export function propertyRow<T extends TermCompileContext>(
+	term: Extract<Term, { kind: "prop" }>,
+	ctx: T,
+): T {
+	if (!term.listedCase || ctx.listedCaseAlias === undefined) return ctx;
+	return {
+		...ctx,
+		anchorAlias: ctx.listedCaseAlias,
+		currentCaseType: ctx.listedCaseType ?? ctx.currentCaseType,
+	};
+}
+
 export function compileStoredText(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
-	ctx: TermCompileContext,
+	context: TermCompileContext,
 	indexedHeader = false,
 ): AliasableExpression<unknown> {
 	if (term.kind === "case-row-type")
-		return scalarColumnRef(ctx.anchorAlias, "case_type");
+		return scalarColumnRef(context.anchorAlias, "case_type");
+	const ctx = propertyRow(term, context);
 	const { property, via } = term;
 	const read = indexedHeader
 		? "search-nested-header"
@@ -1791,9 +1824,10 @@ export function compileStoredText(
  */
 export function storedTextDataType(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
-	ctx: TermCompileContext,
+	context: TermCompileContext,
 ): CasePropertyDataType | undefined {
 	if (term.kind === "case-row-type") return undefined;
+	const ctx = propertyRow(term, context);
 	const { property, via } = term;
 	if (reservedColumnFor(property, ctx) !== undefined) return undefined;
 	const caseType = term.caseType ?? ctx.currentCaseType;

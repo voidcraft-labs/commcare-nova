@@ -155,6 +155,7 @@ import {
 	type GeneratedScalar,
 	holdsMultipleChoices,
 	operandRow,
+	propertyRow,
 	recordQueryContextFor,
 	storedTextDataType,
 	type TermCompileContext,
@@ -297,12 +298,15 @@ export function compileExpression(
 			return expr.clock === "form-start"
 				? eb.cast(eb.val(ctx.bindings.formStartedAt ?? null), "timestamptz")
 				: compileNow();
-		case "id-of":
+		case "id-of": {
+			const calculated = generatedScalar(expr, ctx);
+			if (calculated) return eb.val(calculated.xpathString);
 			return compileBoundRef(
 				expr.opUuid,
 				ctx.bindings.operationIds,
 				`case-operation id '${expr.opUuid}'`,
 			);
+		}
 		case "acting-user":
 			return compileBoundValue(ctx.bindings.actingUserId, "the acting user id");
 		case "unowned":
@@ -809,6 +813,8 @@ export function canReturnNumericCaseText(
 	if (expr.kind === "call" && expr.fn === "sleep" && expr.args[1] !== undefined)
 		return canReturnNumericCaseText(expr.args[1], ctx, use);
 	switch (expr.kind) {
+		case "id-of":
+			return generatedScalar(expr, ctx) !== undefined;
 		case "term": {
 			if (expr.term.kind === "form-node")
 				return (
@@ -973,7 +979,7 @@ export function compileCaseScalar(
 		// A JSON array here tags a number. Keep the choices as one string.
 		const text = readOnce(
 			"choice_answer",
-			compileTerm(expr.term, ctx),
+			compileTerm(expr.term, ctx, "comparison"),
 			caseLeafJsonText,
 		);
 		return sql`to_jsonb(${text})`;
@@ -1041,13 +1047,10 @@ function heldComparisonText(
 		if (term.kind === "table-column")
 			return compileLookupColumnTerm(term, ctx, "text");
 		if (term.kind === "prop") {
-			const row = term.listedCase
-				? { ...ctx, anchorAlias: ctx.listedCaseAlias ?? ctx.anchorAlias }
-				: ctx;
 			if (ctx.reading === "results")
-				return compileDeviceTextExpression(expr, row);
+				return compileDeviceTextExpression(expr, propertyRow(term, ctx));
 			if (!RESERVED_SCALAR_COLUMN_BY_PROPERTY.has(term.property))
-				return compileStoredText(term, row);
+				return compileStoredText(term, ctx);
 		}
 	}
 	if (expr.kind === "table-lookup")
@@ -1222,10 +1225,9 @@ function compileCaseNodeTestValue(
 	// where no branch reads it, and a constant cast in an untaken branch would
 	// fail as Postgres plans the read.
 	if (scalar === "number") {
-		// A blank question has no number to cast. Where the device reads
-		// the source before wrapping, arithmetic converts this blank to NaN.
-		if ((comparison || ctx.deviceCaseCalculation) && blankAnswer(expr, ctx))
-			return sql`null::jsonb`;
+		// An unanswered numeric question unpacks as blank before any
+		// arithmetic, including a final write no other bind reads.
+		if (blankAnswer(expr, ctx)) return sql`null::jsonb`;
 		return sql`jsonb_build_array((${numericBranchOperand(compileExpression(expr, ctx), ctx)})::float8::text)`;
 	}
 	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
@@ -2314,6 +2316,8 @@ function generatedScalar(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ) {
+	if (expr.kind === "id-of")
+		return ctx.bindings.calculatedOperationIds?.get(expr.opUuid);
 	if (expr.kind !== "term" || expr.term.kind !== "form-node") return;
 	const nodes = ctx.bindings.formNodes?.get(formNodeReadKey(expr.term));
 	if (nodes?.length === 1 && typeof nodes[0] !== "string") return nodes[0];
@@ -3773,6 +3777,10 @@ export function compileRestoredCaseCollection(
 		caseDatumPosition: undefined,
 		anchorAlias: rowAlias,
 		listedCaseAlias: ctx.listedCaseAlias ?? ctx.anchorAlias,
+		listedCaseType:
+			ctx.listedCaseAlias === undefined
+				? ctx.currentCaseType
+				: ctx.listedCaseType,
 		relationPathDepth: depth,
 		currentCaseType: row?.kind === "case" ? row.caseType : undefined,
 	};

@@ -294,9 +294,10 @@ both owner spellings are submitted, Core reads the last physical leaf as both
 `@owner_id` and `userid`. HQ applies the owner to its case column and stores the
 custom `userid` in its property map. Preview uses the physical form order for the
 receipt, including the question order in a several-case update.
-For an imported owner update with raw spelling, Core trims the submitted
-leaf. Postgres keeps the spelling received by HQ and applies HQ's owner
-fallback for an explicit empty value.
+For an owner update that reads the answer directly, including one on a
+linked case, Core trims the submitted leaf. Postgres keeps the spelling
+received by HQ and applies HQ's owner fallback for an explicit empty value.
+An update of the linked case's name can read a separate trimmed answer.
 
 The older bounded opening has separate limits of 101 physical close effects and 256 KiB of compact selected-case data with direct indices and property types. A read-only bounded follow-up can select up to 500 records under the same byte limit. A bounded follow-up uses the same authorized opening and selection recheck and records the submission without case changes. It checks the projected bytes before the relationship lock and again with the selected cases locked. Each raw database projection is measured and returned in one SQL snapshot. The bounded path locks schema keys without reading raw validator documents and performs the unconditional status change after checking the locked row and stored schema. The receipt replays before recalculating the live budget.
 
@@ -348,6 +349,18 @@ through successive copies. Keep each distinct from a number or Text that
 submits the same digits. A conditional returns the selected value, so a
 later comparison or calculation still uses its type. An empty leaf counts
 as one node, and an omitted update as none.
+
+A case ID calculated in a repeat has both a stored ID and a value for
+expressions that read the attribute. Keep both on the same allocation,
+including for each selected case. A later link or change that names that
+create uses its stored ID to locate the case. A direct reference to the
+attribute in a calculation keeps its answer type. A lookup by ID returns
+the text on the restored case, even when a number supplied the search key.
+For a lookup with the ID and case type in one predicate, Core compares
+each restored ID using the value's type. Numeric `317` can find `0317`,
+whereas Text `317` needs that spelling. If both IDs match, the scalar
+read fails before any change is saved. Keep this comparison on the
+signed restore. The resolved ID still needs its ordinary access checks.
 
 Each calculated update wraps its own result before another bind reads it.
 This applies to arithmetic over earlier updates, direct copies and the
@@ -401,7 +414,10 @@ close action. A present childless case block records the submitted case ID
 in the receipt and advances the server-side timestamp of a separately
 authorized existing row. It supplies no device patch. HQ can make an
 untyped case when a childless block names an unknown id, so Preview
-refuses that target. A recognized empty update still loads the case and
+refuses that target. A direct ID on a childless block can name a row
+outside the opening if the worker still has access to it. A typed lookup
+that misses at opening produces a blank ID, which Core rejects even on a
+childless block. A recognized empty update still loads the case and
 advances the device timestamp. A signed opening that never held the case
 refuses a recognized authored update or close.
 The submitting device reads the time of its case block until it syncs.

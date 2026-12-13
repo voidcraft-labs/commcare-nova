@@ -1,11 +1,7 @@
 import { hasReceivedCaseTypeSpelling } from "@/lib/case-store/receivedDatetime";
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import type { AppTestScope } from "@/lib/db/appTests";
-import {
-	formContentUuid,
-	operationSavesOnlyChanged,
-	type Uuid,
-} from "@/lib/domain";
+import { formContentUuid, type Uuid } from "@/lib/domain";
 import { isParentUserWritePath } from "@/lib/domain/caseWriteViews";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
@@ -38,7 +34,10 @@ import {
 import { evaluateForm, evaluatePostSubmission } from "../engine/evaluateForm";
 import type { FormEvaluationContext } from "../engine/formEvaluationTypes";
 import { submittedEntryPath } from "../engine/formLinkEvaluation";
-import { formReadsStartingTime } from "../engine/formOpeningSnapshot";
+import {
+	formReadsStartingTime,
+	operationNeedsOpeningRecords,
+} from "../engine/formOpeningSnapshot";
 import {
 	firstMenuSelections,
 	linkedFirstMenuCases,
@@ -110,8 +109,6 @@ export async function submitAppTest(
 			"Media capture needs a check in the running app. This test cannot submit attachment bytes.",
 		);
 	const form = context.doc.forms[formContentUuid(context.doc, screen.formUuid)];
-	// These effects choose their physical target at entry, so the
-	// submission reads the journey server's held opening, not its live data.
 	const boundedFlatClose = !!appTestFlatSelection(
 		context.doc,
 		screen.moduleUuid,
@@ -122,6 +119,8 @@ export async function submitAppTest(
 	);
 	const firstMenuSupplier =
 		state.selections[screen.moduleUuid]?.firstMenuSupplier;
+	// A calculated target or link can change with an answer. Its lookup
+	// still runs over the records the worker had when the form opened.
 	const retainsOpening =
 		firstMenuSupplier !== undefined ||
 		boundedFlatClose ||
@@ -130,16 +129,7 @@ export async function submitAppTest(
 		formContext.cases.rows.some(hasReceivedCaseTypeSpelling) ||
 		form?.caseOperations?.some(
 			(operation) =>
-				operation.ownerAfterCreate !== undefined ||
-				operationSavesOnlyChanged(operation) ||
-				operation.links?.some(
-					(link) => link.target?.kind === "worker-record",
-				) ||
-				(operation.action === "create" &&
-					operation.target.kind === "new" &&
-					operation.target.expr !== undefined) ||
-				(operation.action === "update" &&
-					operation.target.kind === "worker-record") ||
+				operationNeedsOpeningRecords(operation) ||
 				operation.writes?.some(
 					(write) => write.fromLinkedRecord || isParentUserWritePath(write.via),
 				),

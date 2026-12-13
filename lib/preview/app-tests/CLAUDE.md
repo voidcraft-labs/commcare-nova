@@ -153,6 +153,11 @@ changes an answer. The JSON checkpoint keeps positive and negative infinity
 as numbers distinct from the same text, both for Hidden Values and generated
 case updates. Core's `Recalculate.wrapData` leaves a calculated NaN blank
 and holds a calculated negative zero as integer zero.
+Case targets and links that look up an ID use the records held when the
+form opened. `operationNeedsOpeningRecords` covers the same calculations
+in Preview and App Tests. A numeric result of 317 can match the restored
+ID `0317`. A direct ID calculation keeps its submitted spelling. The
+isolated store still checks access to the resolved record before writing.
 Form and journey observations share the question participation
 projection. A non-relevant question reports its retained
 answer separately and has no participating value; an included hidden calculation

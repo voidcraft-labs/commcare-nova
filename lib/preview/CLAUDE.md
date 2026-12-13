@@ -38,10 +38,21 @@ Values a case change reads, the Hidden Values a property calculation uses
 as numeric operands and any calculated Hidden Value that can return a
 number or Boolean, even through a copy. A Boolean and the text `0` can
 both submit `0` while only the Boolean tests false. A Hidden Value copying
-a generated case property can keep a number even when it stores text. A comparison
+a generated case property can keep a number even when it stores text.
+So can a copy through an unformatted case name, owner, target ID or link ID.
+`rawCaseFacetSlot` distinguishes these values from calculated text such as
+a trimmed name or the result of looking up a case by ID. A comparison
 alone can need the replayed class. The number `0.0001` and the string `1.0E-4`
 have the same submitted spelling. Only the number equals the numeric
 literal `0.0001` in Core.
+An exact case ID set when a form opens follows Core's `SetValueAction`.
+Its text comes from the wrapped answer. An ID calculated in a repeat
+keeps its answer type when another expression in the row reads it.
+When a target or link selects a case by ID and type, Preview and App
+Tests both need the worker's opening records. Core compares each ID
+using the search value's type, then returns the matched ID as text.
+A direct ID keeps the calculated spelling, even when a condition
+selects a numeric Hidden Value for a link.
 A number used solely in the condition of a calculation that always returns
 text does not make its result numeric. Where **Save only if changed** also
 reads the untyped answer's class, that class must match the replay too.
@@ -51,6 +62,14 @@ only inside the filter. Each candidate row supplies its own verified answer
 class. Only `current()` reads the answers of the operation that requested the
 filter. The operation can run from the root without supplying repeat answers
 there, including when the repeat has no rows.
+
+Advanced changes on one load share an update map. The last source for each
+property and linked case path wins before relevance or **Save only if changed**
+can omit it. Both the write and a later calculation use that source.
+For a rename, follow the question the action names. A fixed text column can
+give it a trimmed copy of the answer. When the action uses the answer itself,
+the submission and a later calculation keep its spaces. Core trims the
+name and owner in its local case.
 
 ## Unavailable inline choice answers
 

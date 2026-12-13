@@ -915,7 +915,7 @@ const CONFIRM = testUuid("stc-confirm");
  *  shared update of every chosen patient: a new name from a question (read
  *  through its trimmed value), an answer saved as it is only when confirmed,
  *  a computed value and the acting user as owner. */
-function sharedUpdateApp(): BlueprintDoc {
+function sharedUpdateApp(relative = false): BlueprintDoc {
 	const own: CaseOperation = {
 		uuid: testUuid("stc-shared-own"),
 		id: "patient",
@@ -934,7 +934,17 @@ function sharedUpdateApp(): BlueprintDoc {
 			},
 			{
 				property: "external_id",
-				value: { kind: "call", fn: "number", args: [term(formField(VILLAGE))] },
+				value: {
+					kind: "call",
+					fn: "number",
+					args: [
+						term(
+							relative
+								? { kind: "field", uuid: VILLAGE, spelling: "relative" }
+								: formField(VILLAGE),
+						),
+					],
+				},
 			},
 		],
 	};
@@ -983,61 +993,66 @@ function sharedUpdateApp(): BlueprintDoc {
 }
 
 describe("a several-case form's shared update of every chosen case", () => {
-	it("reads back as the form's own arm, each row's presence taken off and the trimmed name read as its question", async () => {
-		const doc = sharedUpdateApp();
-		const body = exportedBody(doc);
-		const [xml] = Object.values(body._attachments as Record<string, string>);
-		const external = findOne(
-			(node) =>
-				node.name === "bind" &&
-				node.attribs.nodeset?.endsWith("/case/update/external_id") === true,
-			parseXml(xml).children,
-			true,
-		);
-		// The shared row tests the string of its source. The untyped leaf
-		// calculates the number itself, with no fixed-column trim wrapper.
-		expect(external?.attribs.calculate).toBe("number(/data/village)");
-		expect(external?.attribs.relevant).toBe(
-			"string(number(/data/village)) != ''",
-		);
-		const outcome = readHqApp(
-			await inputFor(body, {
-				resolver: matchingResolver(
-					"app-1",
-					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+	it.each(["absolute", "relative"])(
+		"recognizes the shared update and its %s answer from both presence tests",
+		async (spelling) => {
+			const relative = spelling === "relative";
+			const doc = sharedUpdateApp(relative);
+			const body = exportedBody(doc);
+			const [xml] = Object.values(body._attachments as Record<string, string>);
+			const external = findOne(
+				(node) =>
+					node.name === "bind" &&
+					node.attribs.nodeset?.endsWith("/case/update/external_id") === true,
+				parseXml(xml).children,
+				true,
+			);
+			// The shared row tests the string of its source. The untyped leaf
+			// calculates the number itself, with no fixed-column trim wrapper.
+			const answer = relative ? "../".repeat(8) + "village" : "/data/village";
+			expect(external?.attribs.calculate).toBe(`number(${answer})`);
+			expect(external?.attribs.relevant).toBe(
+				`string(number(${answer})) != ''`,
+			);
+			const outcome = readHqApp(
+				await inputFor(body, {
+					resolver: matchingResolver(
+						"app-1",
+						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+					),
+					held: heldAppOf(doc),
+				}),
+			);
+			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+			if (outcome.kind !== "read") throw new Error("The export did not read.");
+			const want = READER_CANONICAL_CHOICES.reduce(
+				(current, choice) => choice.apply(current),
+				doc,
+			);
+			expect(caseChanges(outcome.draft.doc)).toEqual(caseChanges(want));
+			// The trimmed value the name reads is generated, not a question of the form.
+			expect(
+				(outcome.draft.doc.fieldOrder[SHARED_FORM] ?? []).map(
+					(uuid) => outcome.draft.doc.fields[uuid]?.id,
 				),
-				held: heldAppOf(doc),
-			}),
-		);
-		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
-		if (outcome.kind !== "read") throw new Error("The export did not read.");
-		const want = READER_CANONICAL_CHOICES.reduce(
-			(current, choice) => choice.apply(current),
-			doc,
-		);
-		expect(caseChanges(outcome.draft.doc)).toEqual(caseChanges(want));
-		// The trimmed value the name reads is generated, not a question of the form.
-		expect(
-			(outcome.draft.doc.fieldOrder[SHARED_FORM] ?? []).map(
-				(uuid) => outcome.draft.doc.fields[uuid]?.id,
-			),
-		).toEqual(["new_name", "village", "confirm"]);
-		// Only the confirmation is a condition the expression stage reads: each
-		// row's presence and the group's are the emitter's own.
-		const reading = await readCases(doc);
-		const conditions = registered(reading).filter(
-			(one) => one.slot === "case_operation_write_condition",
-		);
-		expect(conditions).toHaveLength(1);
-		expect(
-			sameXPathText(conditions[0]?.text ?? "", "/data/confirm = 'yes'", {
-				ruleSet: "form",
-			}),
-		).toBe(true);
-		expect(
-			registered(reading).filter(
-				(one) => one.slot === "case_operation_condition",
-			),
-		).toEqual([]);
-	});
+			).toEqual(["new_name", "village", "confirm"]);
+			// Only the confirmation is a condition the expression stage reads: each
+			// row's presence and the group's are the emitter's own.
+			const reading = await readCases(doc);
+			const conditions = registered(reading).filter(
+				(one) => one.slot === "case_operation_write_condition",
+			);
+			expect(conditions).toHaveLength(1);
+			expect(
+				sameXPathText(conditions[0]?.text ?? "", "/data/confirm = 'yes'", {
+					ruleSet: "form",
+				}),
+			).toBe(true);
+			expect(
+				registered(reading).filter(
+					(one) => one.slot === "case_operation_condition",
+				),
+			).toEqual([]);
+		},
+	);
 });

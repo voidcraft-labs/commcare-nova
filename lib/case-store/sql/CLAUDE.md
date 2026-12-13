@@ -317,6 +317,12 @@ bound spelling stays with the condition so publishing does not retokenize it.
 
 ## Case-list sort keys
 
+A calculated Search results column can compare each candidate with
+the row on display. Inside a nested predicate, `listedCase` keeps the
+displayed row's alias and case type for both a typed value and its stored
+text. A whole multi-select answer and a test for one of its choices use
+that same row.
+
 A Results read orders by the case list's order plan
 (`lib/domain/caseListOrder.ts`), each rule one `SortKey` of `lib/case-store/store.ts`. Each key compiles under the read's columns reading (`QueryArgs.reading.columns`, "Readings").
 Most keys are an `Expression` this compiler already compiles (a property,
@@ -558,8 +564,10 @@ For `if`, `switch` and `coalesce` result branches, an unanswered bound `int` or
 the same numeric result type, including inside nested branches. Submission storage omits
 that property on create and removes it on update; a false per-write condition
 preserves the old value instead. Text blanks remain empty strings and zero
-remains numeric. This projection is confined to direct result branches;
-arithmetic retains the coercion contract above.
+remains numeric. Inside arithmetic a blank numeric answer converts to
+NaN, including when the other operand is an earlier case update. Keep
+an ordinary calculated leaf empty on submission. Malformed nonempty
+answers still fail the write and roll back the submission.
 
 Typed temporal literals are the one intentional editor-draft exception: an optional date, time, or datetime control commits `""` while unset, and the live Results preview executes that AST immediately. `compileLiteral` must pass temporal strings through `nullif(value, '')` before the cast, so the unset draft becomes typed SQL `NULL` (and therefore no match) instead of a raw Postgres `22007` error. Non-empty malformed values still reach the cast and fail; this is not a general parse-error catch or a widening of valid temporal syntax.
 
@@ -666,12 +674,16 @@ An absolute question path, a relative path to the same question and its
 (`TreeReference.java::contextualize`).
 A form field binding follows its canonical semantic type, including Hidden
 Values whose calculation inherits multi-select. The instance carries such
-calculations as space-separated text; the term compiler converts that lexical
-value to a JSONB array before SQL evaluation, just as it does visible
-multi-select arrays. Only U+0020 separates choices (`DataUtil.java::splitOnSpaces`).
+calculations as text. Comparisons and membership checks read that exact text,
+including repeated spaces in a text branch. The term compiler converts the
+value to a JSONB array for storage. Only U+0020 separates choices (`DataUtil.java::splitOnSpaces`).
 Other text bindings remain text. When a Hidden Value can return either
 choices or a Boolean or number, the verified result class takes precedence
 over the inferred choice type before any tokenization.
+
+A Whole number answer loses the sign of zero in Core's `IntegerData` before
+XPath reads it. The term compiler binds `-0` as `0` for that question.
+A Decimal answer keeps its sign, so `1 div -0` gives `-Infinity` for it.
 
 Inside a filter on a generated case path, a relative field reads the
 candidate row's answer and its verified class. A `current()` field keeps

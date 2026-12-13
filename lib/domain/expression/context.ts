@@ -7,6 +7,8 @@ import {
 import { ancestorWalk } from "../advancedModule";
 import {
 	basicCaseSlots,
+	basicCreatedNameCalendarDay,
+	basicOwnNameCalendarDay,
 	basicWorkerAction,
 	caseSlotFacts,
 	needsCaseBlock,
@@ -15,6 +17,7 @@ import {
 import type { BlueprintDoc, CaseType } from "../blueprint";
 import { caseListLookupCountSource } from "../caseListLookupCount";
 import type { CasePropertyDataType } from "../casePropertyTypes";
+import { caseScalarTextSiblings } from "../caseScalarTextGuard";
 import {
 	possibleCaseOperationWriteTypes,
 	severalTypesOfBlockWrites,
@@ -28,10 +31,12 @@ import {
 	toReachableIndex,
 } from "../caseTypes";
 import {
+	caseNameCalendarDayRead,
 	caseWriteCalendarDayRead,
 	caseWriteValueField,
 	formCaseWriteViews,
 	isViewAt,
+	rawCaseFacetSlot,
 	savesFormattedInstant,
 } from "../caseWriteViews";
 import { detailConditionFixtures, detailTabForColumn } from "../detailTabs";
@@ -52,6 +57,7 @@ import {
 	type CaseOperation,
 	caseOperationRunsPerSelectedCase,
 	caseWriteKeyOf,
+	loadUpdateKey,
 	operationCaseType,
 	orderedCaseOperations,
 	sameCaseWriteKey,
@@ -359,6 +365,7 @@ export interface FormExpressionFacts extends FormStructure {
 				value: Expression;
 				context: ExpressionContext;
 				formatsInstant?: boolean;
+				choiceAnswer?: boolean;
 		  }
 		| undefined;
 	readonly fields: ReadonlyMap<
@@ -873,15 +880,13 @@ function readableCaseTypesOf(
 	byKey.set(key, result);
 	return result;
 }
-/** Case Management names the answer itself for an owner update. In a
- * Save to Case block the ordinary owner calculation converts it to text.
- * Before first publish, use the same action eligibility as the planner. */
-function managedOwnerUpdate(
+/** Before first publish, use the same action eligibility as the planner. */
+function managedCaseAction(
 	doc: BlueprintDoc,
 	form: FormStructure,
 	operation: CaseOperation,
 ): boolean {
-	if (!operation.owner || needsCaseBlock(operation)) return false;
+	if (needsCaseBlock(operation)) return false;
 	const id = form.formUuid;
 	const facts = caseSlotFacts(doc, id);
 	if (facts.positionedOperations.has(operation.uuid)) return false;
@@ -912,15 +917,22 @@ function caseCalculationSlot(
 	form: FormStructure,
 	facts: ExpressionFacts,
 	node: FormCaseEffectRef,
-): { slot: FormExpressionSlotRef; formatsInstant?: boolean } | undefined {
+):
+	| {
+			slot: FormExpressionSlotRef;
+			answer?: Expression;
+			formatsInstant?: boolean;
+	  }
+	| undefined {
 	const { facet, via = [] } = node;
 	const uuid = form.formUuid;
+	const sources =
+		facet.role === "property" && menuEntriesAreAdvanced(doc, form.moduleUuid)
+			? advancedUpdateSources(doc, uuid, node.operation)
+			: undefined;
 	const operation =
-		facet.role === "property" &&
-		!via.length &&
-		menuEntriesAreAdvanced(doc, form.moduleUuid)
-			? (advancedUpdateSources(doc, uuid, node.operation)?.get(facet.name) ??
-				node.operation)
+		facet.role === "property" && sources
+			? (sources.get(loadUpdateKey(facet.name, via)) ?? node.operation)
 			: node.operation;
 	const source = doc.forms[uuid]?.caseOperations?.find(
 		(op) => op.uuid === operation,
@@ -933,40 +945,29 @@ function caseCalculationSlot(
 		uuid,
 		member: { operationUuid: operation },
 	};
-	switch (facet.role) {
-		case "case-name":
-			if (
-				!placement?.createScalars?.nameFromTrimmedAnswer &&
-				(placement?.createScalars?.rawName ||
-					(source.action === "create" && source.keepNameText))
-			)
-				return { slot: { ...base, slot: "case_operation_name" } };
-			return;
-		case "owner-id":
-			if (placement?.createScalars?.rawOwner)
-				return { slot: { ...base, slot: "case_operation_owner" } };
-			return;
-		case "case-type":
-			return { slot: { ...base, slot: "case_operation_type_expression" } };
-		case "worker-id":
-			return { slot: { ...base, slot: "case_operation_modified_by" } };
-		case "link": {
-			const link = source.links?.find((row) => row.identifier === facet.name);
-			if (link?.keepTargetId && link.target?.kind === "expression")
-				return {
-					slot: {
-						entity: "form",
-						uuid,
-						slot: "case_operation_link_target_expression",
-						member: { operationUuid: operation, identifier: facet.name },
-					},
-				};
-			return;
-		}
-		case "property":
-			break;
-		default:
-			return;
+	// HQ names the question itself for a calendar day. The untyped case
+	// node holds a Date even though the authored name formats it as text.
+	if (
+		source.name?.kind === "format-date" &&
+		(facet.role === "case-name" ||
+			(facet.role === "property" &&
+				!via.length &&
+				facet.name === "case_name")) &&
+		managedCaseAction(doc, form, source)
+	) {
+		const slots = caseSlotFacts(doc, uuid);
+		const answer =
+			facet.role === "property"
+				? basicOwnNameCalendarDay(slots, source)
+				: menuEntriesAreAdvanced(doc, form.moduleUuid)
+					? caseNameCalendarDayRead(doc, source.name)
+					: basicCreatedNameCalendarDay(slots, source);
+		if (answer)
+			return { slot: { ...base, slot: "case_operation_name" }, answer };
+	}
+	if (facet.role !== "property") {
+		const slot = rawCaseFacetSlot(doc, uuid, source, facet);
+		return slot ? { slot } : undefined;
 	}
 
 	const module = doc.modules[form.moduleUuid];
@@ -982,6 +983,31 @@ function caseCalculationSlot(
 		) {
 			if (shared && caseWriteValueField(source.name) === undefined)
 				return { slot: { ...base, slot: "case_operation_name" } };
+			if (source.rename && managedCaseAction(doc, form, source)) {
+				// A worker update or an Advanced load can rename a case from
+				// the answer itself. Another action reading that answer as a
+				// fixed text column can supply a trimmed sibling for both.
+				const answer = caseWriteValueField(source.rename);
+				if (!answer || answer.link) return;
+				const operations = new Map(
+					caseSlotFacts(doc, uuid).operations.map((op) => [op.uuid, op]),
+				);
+				const trimmed = caseScalarTextSiblings(doc, uuid, {
+					placedBasic(id) {
+						const op = operations.get(id);
+						return !!op && managedCaseAction(doc, form, op);
+					},
+				});
+				if (trimmed.has(answer.field)) return;
+				const field = doc.fields[answer.field];
+				const views = formCaseWriteViews(doc, uuid).get(answer.field) ?? [];
+				return {
+					slot: { ...base, slot: "case_operation_rename" },
+					formatsInstant:
+						!!field &&
+						fieldValueType(field, facts.caseTypes, views) === "datetime",
+				};
+			}
 			if (placement?.rawRename)
 				return {
 					slot: {
@@ -1001,7 +1027,7 @@ function caseCalculationSlot(
 			if (
 				placement?.nativeOwnerUpdate?.raw ||
 				shared ||
-				managedOwnerUpdate(doc, form, source)
+				(source.owner && managedCaseAction(doc, form, source))
 			)
 				return { slot: { ...base, slot: "case_operation_owner" } };
 		}
@@ -1015,6 +1041,14 @@ function caseCalculationSlot(
 			via.every((name, index) => row.via?.[index]?.identifier === name),
 	);
 	if (!write) return;
+	const slot: FormExpressionSlotRef = {
+		entity: "form",
+		uuid,
+		slot: "case_operation_write_value",
+		member: { operationUuid: operation, ...caseWriteKeyOf(write) },
+	};
+	const day = caseWriteCalendarDayRead(doc, write.value);
+	if (day && managedCaseAction(doc, form, source)) return { slot, answer: day };
 	const answer = caseWriteValueField(write.value);
 	if (
 		writesFixedTextColumn(write) &&
@@ -1027,12 +1061,6 @@ function caseCalculationSlot(
 		write.nativeScalar !== "raw"
 	)
 		return;
-	const slot: FormExpressionSlotRef = {
-		entity: "form",
-		uuid,
-		slot: "case_operation_write_value",
-		member: { operationUuid: operation, ...caseWriteKeyOf(write) },
-	};
 	if (answer?.link) return;
 	const field = answer && doc.fields[answer.field];
 	const views = field
@@ -1065,7 +1093,7 @@ function caseCalculationSlot(
 		slot,
 		formatsInstant: savesFormattedInstant(
 			write,
-			caseWriteCalendarDayRead(doc, write.value),
+			day,
 			destination?.data_type,
 			field && fieldValueType(field, facts.caseTypes, views),
 		),
@@ -1138,13 +1166,20 @@ function buildFormFacts(
 		fields,
 		calculatedSource(term, lookupTables) {
 			let slot: FieldExpressionSlotRef | FormExpressionSlotRef | undefined;
+			let answer: Expression | undefined;
 			let formatsInstant: boolean | undefined;
+			let choiceAnswer: boolean | undefined;
 			if (
 				term.kind === "field" &&
 				fields.get(term.uuid)?.hiddenValueSource === "calculate"
-			)
+			) {
+				const field = doc.fields[term.uuid];
+				choiceAnswer =
+					field?.kind === "hidden" &&
+					(field.answerType === "single_select" ||
+						field.answerType === "multi_select");
 				slot = { entity: "field", uuid: term.uuid, slot: "calculate" };
-			else if (isSubmissionCaseLeaf(term)) {
+			} else if (isSubmissionCaseLeaf(term)) {
 				const calculated = caseCalculationSlot(
 					doc,
 					structure,
@@ -1152,10 +1187,11 @@ function buildFormFacts(
 					term.node,
 				);
 				slot = calculated?.slot;
+				answer = calculated?.answer;
 				formatsInstant = calculated?.formatsInstant;
 			}
 			if (!slot) return;
-			const value = structure.expressionAt(slot);
+			const value = answer ?? structure.expressionAt(slot);
 			if (!value) return;
 			let contexts = producers.get(lookupTables);
 			if (!contexts) {
@@ -1175,7 +1211,7 @@ function buildFormFacts(
 				if (!context) return;
 				contexts.set(key, context);
 			}
-			return { value, context, formatsInstant };
+			return { value, context, formatsInstant, choiceAnswer };
 		},
 		selectionCaseType(selection) {
 			selections ??= new Map(
