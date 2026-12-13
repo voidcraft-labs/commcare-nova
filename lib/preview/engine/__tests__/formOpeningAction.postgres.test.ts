@@ -4311,6 +4311,56 @@ it.each([
 );
 
 it.each([
+	["", ""],
+	["0", "0"],
+	["2.5", "7.5"],
+] as const)(
+	"multiplies a generated amount by an optional Decimal (%s)",
+	async (price, cost) => {
+		const amount = testUuid("cost-amount");
+		const quantity = testUuid("cost-quantity");
+		const rate = testUuid("cost-price");
+		const total = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: amount,
+				facet: { role: "property", name: "total" },
+			},
+			spelling: "absolute",
+		});
+		await checkSignedCaseArithmetic({
+			fields: [
+				{ uuid: quantity, kind: "text", id: "quantity" },
+				{ uuid: rate, kind: "decimal", id: "price" },
+			],
+			entered: { quantity: "3", ...(price !== "" && { price }) },
+			producer: {
+				uuid: amount,
+				id: "save_quantity",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(quantity))],
+						},
+					},
+				],
+			},
+			writes: [
+				{ property: "cost", value: arith("*", total, term(formField(rate))) },
+			],
+			expected: { total: "3", cost },
+		});
+	},
+);
+
+it.each([
 	["1", "ID-1", "yes"],
 	["3000000000", "ID-3.0E9", "no"],
 	["0.0001", "ID-1.0E-4", "no"],
