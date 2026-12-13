@@ -144,7 +144,8 @@ export function FormEntryScreen({
 	const hasLocalCases = usePreviewHasLocalCases();
 	const walks =
 		target?.formUuid === screen.formUuid &&
-		target.entryChoices !== undefined &&
+		(target.entryChoices !== undefined ||
+			target.menuChoiceOnRewind !== undefined) &&
 		entryWalksChoices(doc, screen.formUuid);
 	const noMatchesAdmission = useCaseListRegistrationAdmission(
 		screen.moduleUuid,
@@ -1044,6 +1045,7 @@ function ConfiguredFormEntry({
 						appId: app,
 						doc,
 						moduleUuid: next.moduleUuid,
+						implicit: !ownChoices,
 						caseId: row.caseId,
 						chosenCaseIds: next.chosenCaseIds,
 						device,
@@ -1080,10 +1082,12 @@ function ConfiguredFormEntry({
 					setTarget(undefined);
 					setMenuSelection(screen.moduleUuid, {
 						...checked.selection,
-						sharedChoice: {
-							formUuid: screen.formUuid,
-							selectionUuid: next.selectionUuid,
-						},
+						...(ownChoices && {
+							sharedChoice: {
+								formUuid: screen.formUuid,
+								selectionUuid: next.selectionUuid,
+							},
+						}),
 					});
 					session.getState().setPreviewTaskContinuation({
 						moduleUuid: screen.moduleUuid,

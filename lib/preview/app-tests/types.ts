@@ -403,7 +403,7 @@ export type AppTestScreen =
 			moduleUuid: Uuid;
 			/** A leaf record's inline form chooser, not a persistent menu datum. */
 			selection?: PreviewMenuCaseSelection;
-			/** The entry whose choice was collected before the form command. */
+			/** The entry supplying an explicit choice shared by other forms. */
 			sharedFormUuid?: Uuid;
 			taskCases?: AppTestCaseSnapshot;
 	  }
@@ -427,7 +427,7 @@ export type AppTestScreen =
 				readonly moduleUuid: Uuid;
 				readonly formUuid: Uuid;
 				/** The frame stopped on this menu's common choice, before a form. */
-				readonly opensMenu?: true;
+				readonly opensMenu?: "implicit" | "explicit";
 				readonly choices: readonly PreviewEntryChoice[];
 				readonly next: NonNullable<
 					import("../engine/entrySessionData").EntrySessionData["nextSelection"]

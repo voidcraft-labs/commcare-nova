@@ -215,7 +215,7 @@ export async function verifiedAutomaticCaseCarry(
 	// A receipt omits the result of link conditions. A possible link
 	// can restart a shared list before either command. Beyond that list,
 	// even a restart needs an exact form and a matched primary datum.
-	const shared = !certain && sharedMenuChoice(doc, audience.form);
+	const shared = !certain && !implicit && sharedMenuChoice(doc, audience.form);
 	let target: ResolvedFormLinkTarget | undefined;
 	for (const { link } of possible) {
 		const route = resolveFormLinkTarget(doc, source.uuid, link.target, menu);

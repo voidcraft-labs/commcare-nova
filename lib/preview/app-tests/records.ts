@@ -208,7 +208,10 @@ export async function resumeAppTestEntry(
 				(common?.menu === target.moduleUuid &&
 					common.selection === choice.selectionUuid)
 			)
-				retry.formEntry = { ...entry, opensMenu: true };
+				retry.formEntry = {
+					...entry,
+					opensMenu: common?.implicit ? "implicit" : "explicit",
+				};
 			return { ...state, screen: retry, selections };
 		}
 		pending.delete(choice.selectionUuid);
