@@ -15,6 +15,7 @@ import {
 	multiSelectAny,
 	neq,
 	prop,
+	qualifiedLiteral,
 	sessionUser,
 	subcasePath,
 	term,
@@ -90,16 +91,12 @@ function makeCtx(
 afterAll(async () => {
 	await db.destroy();
 });
-it.each([5, true])(
-	"rejects non-string select token %s in an on-device clause",
+it.each([literal(5), qualifiedLiteral(5, "text")])(
+	"rejects a numeric select token %j in an on-device clause",
 	(value) => {
 		expect(() =>
 			compilePredicate(
-				multiSelectAny(
-					prop("patient", "tags"),
-					literal("urgent"),
-					literal(value),
-				),
+				multiSelectAny(prop("patient", "tags"), literal("urgent"), value),
 				makeCtx({ reading: "casedb" }),
 			),
 		).toThrow(/string-typed token literals/);

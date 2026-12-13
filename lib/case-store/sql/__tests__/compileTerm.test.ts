@@ -13,6 +13,7 @@ import {
 	formField,
 	input,
 	literal,
+	matchAll,
 	prop,
 	sessionContext,
 	sessionUser,
@@ -21,9 +22,14 @@ import {
 	chosenCaseId,
 	chosenCaseProperty,
 } from "@/lib/domain/expression/chosenCase";
+import type { FormFieldRef } from "@/lib/domain/expression/types";
 import { proseText } from "@/lib/domain/prose";
 import { compileExpression } from "../compileExpression";
-import { compileTerm, type TermCompileContext } from "../compileTerm";
+import {
+	boundComparandValue,
+	compileTerm,
+	type TermCompileContext,
+} from "../compileTerm";
 import type { Database } from "../database";
 import { subqueriesOf } from "../statementDb";
 
@@ -131,6 +137,37 @@ it("binds runtime values in their own namespaces and keeps SQL-like text in para
 		(value) => typeof value === "string",
 	)) {
 		expect(compiled.sql).not.toContain(value);
+	}
+});
+
+it("binds absolute and relative paths to the active answer and current() to the bracket origin", () => {
+	const root: TermCompileContext = {
+		...ctx,
+		reading: "casedb",
+		bindings: { formFields: new Map([[key, "origin"]]) },
+	};
+	const bracket = {
+		...root,
+		bindings: {
+			formFields: new Map([[key, "candidate"]]),
+			originFormFields: root.bindings.formFields,
+		},
+	};
+	const absolute: FormFieldRef = { ...formField(key), spelling: "absolute" };
+	const current: FormFieldRef = { ...formField(key), spelling: "current" };
+	const relative: FormFieldRef = { ...formField(key), spelling: "relative" };
+	expect(boundComparandValue(absolute, root)?.value).toBe("origin");
+	expect(boundComparandValue(relative, root)?.value).toBe("origin");
+	expect(boundComparandValue(absolute, bracket)?.value).toBe("candidate");
+	expect(boundComparandValue(relative, bracket)?.value).toBe("candidate");
+	expect(boundComparandValue(current, bracket)?.value).toBe("origin");
+	const filtered: FormFieldRef = {
+		...absolute,
+		filters: [{ step: formField(key), where: [matchAll()] }],
+	};
+	for (const path of [current, filtered]) {
+		expect(boundComparandValue(path, root)).toBeUndefined();
+		expect(() => compileTerm(path, root)).toThrow(/answer binding scope/);
 	}
 });
 

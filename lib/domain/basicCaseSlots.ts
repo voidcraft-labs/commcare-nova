@@ -199,6 +199,40 @@ export function caseSlotFacts(
  *  (`xform.py::XForm._add_usercase`). */
 export const USERCASE_BLOCK_NAME = "commcare_usercase";
 
+/** These changes need a Save to Case block even if the individual
+ * answers could otherwise be assigned by a Basic or Advanced action. */
+export function needsCaseBlock(operation: CaseOperation): boolean {
+	return (
+		(operation.action === "create" &&
+			(operation.typeCalculation !== undefined ||
+				operation.typeChoice !== undefined ||
+				operation.typeExpression !== undefined)) ||
+		operation.closeAfter === true ||
+		operation.retype !== undefined ||
+		operation.retypeExpression !== undefined ||
+		operation.closeCondition !== undefined ||
+		operation.ownerCondition !== undefined ||
+		operation.ownerAfterCreate !== undefined
+	);
+}
+
+/** An unplaced worker update can take the one Basic action. A held
+ * Save to Case block and a change placed in the form keep their own rows. */
+export function basicWorkerAction(
+	facts: CaseSlotFacts,
+): CaseOperation | undefined {
+	return facts.operations.find(
+		(operation) =>
+			isWorkerRecordUpdate(operation) &&
+			operation.placement?.kind !== "save-to-case" &&
+			!facts.positionedOperations.has(operation.uuid) &&
+			!needsCaseBlock(operation) &&
+			usercaseSlotReasons(facts, operation).length === 0 &&
+			(operation.placement?.kind === "basic" ||
+				!appendedNameTaken(facts, USERCASE_BLOCK_NAME, undefined)),
+	);
+}
+
 /** The element HQ's build appends for the basic subcase at `index`, where
  *  its repeat holds another or it runs in none
  *  (`models/form_actions.py::OpenSubCaseAction.form_element_name`). */
