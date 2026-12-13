@@ -14,13 +14,48 @@
  * nowhere either. A reading of an app Nova holds is told what its document
  * says, as it is told the project space's tables and levels.
  */
-import type { BlueprintDoc, CasePropertyDataType } from "@/lib/domain";
+import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
+import {
+	type BlueprintDoc,
+	type CasePropertyDataType,
+	orderedCaseOperations,
+	type Uuid,
+} from "@/lib/domain";
 import { caseRelationsForReadBack } from "@/lib/domain/appCaseRelations";
 import { openingAssignmentSource } from "@/lib/domain/formOpeningAssignments";
 import type { KnownIndexTarget, ReaderKnownCaseTypes } from "../types";
 
-export function knownCaseTypesOf(doc: BlueprintDoc): ReaderKnownCaseTypes {
-	const graph = caseRelationsForReadBack(doc);
+/** Direct IDs can name a case an earlier block left under several types.
+ * The catalog and the subtraction of its old writers need the same inputs. */
+export function directTargetTypesOf(
+	doc: BlueprintDoc,
+	linksOnly = false,
+): ReadonlyMap<Uuid, ReadonlySet<string>> {
+	const types = new Map<Uuid, ReadonlySet<string>>();
+	for (const form of Object.values(doc.forms)) {
+		if (
+			!form.caseOperations?.some(
+				(op) =>
+					(op.action === "update" || op.action === "close") &&
+					(!linksOnly || op.links?.some((link) => link.target !== null)),
+			)
+		)
+			continue;
+		const { directTargetTypes } = analyzeCaseOperationTargetOrder(
+			doc,
+			form.uuid,
+			orderedCaseOperations(form),
+		);
+		for (const [uuid, targets] of directTargetTypes) types.set(uuid, targets);
+	}
+	return types;
+}
+
+export function knownCaseTypesOf(
+	doc: BlueprintDoc,
+	directTargetTypes = directTargetTypesOf(doc, true),
+): ReaderKnownCaseTypes {
+	const graph = caseRelationsForReadBack(doc, directTargetTypes);
 	for (const form of Object.values(doc.forms)) {
 		for (const assignment of form.openingAssignments ?? []) {
 			let origin = openingAssignmentSource(
