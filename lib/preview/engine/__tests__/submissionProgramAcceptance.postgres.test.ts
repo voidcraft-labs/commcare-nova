@@ -5350,17 +5350,20 @@ describe("engine → builder → executor acceptance", () => {
 			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
 		},
 	);
-	it.each(["if", "switch"])(
-		"saves a signed numeric Hidden Value as one choice in a multi-select property (%s)",
+	it.each(["if", "switch", "date"])(
+		"saves a signed Hidden Value as one choice in a multi-select property (%s)",
 		async (branch) => {
 			const form = testUuid("calculated-choice");
 			const useFallback = eq(formField(U("note")), literal("y"));
+			const day = "2026-06-15";
+			const expected = branch === "date" ? day : "1";
 			const options = [
+				{ value: day, label: "Visit day" },
 				{ value: "1", label: "One" },
 				{ value: "other", label: "Other" },
 			];
 			// The fallback has no single type. The next calculation takes its
-			// type from codes, but can still hold the number 1 at submission.
+			// type from codes but can hold a number or date at submission.
 			const doc = buildDoc(
 				{
 					caseTypes: [
@@ -5391,6 +5394,7 @@ describe("engine → builder → executor acceptance", () => {
 									type: "followup",
 									fields: [
 										{ uuid: U("note"), id: "note", kind: "text" },
+										{ uuid: U("visit_day"), id: "visit_day", kind: "date" },
 										{
 											uuid: U("codes"),
 											id: "codes",
@@ -5403,8 +5407,12 @@ describe("engine → builder → executor acceptance", () => {
 											kind: "hidden",
 											calculate: ifExpr(
 												useFallback,
-												term(literal(1)),
-												term(literal("other")),
+												branch === "date"
+													? read("visit_day")
+													: term(literal(1)),
+												branch === "date"
+													? term(literal(1))
+													: term(literal("other")),
 											),
 										},
 										{
@@ -5439,7 +5447,7 @@ describe("engine → builder → executor acceptance", () => {
 								{
 									property: "codes",
 									value:
-										branch === "if"
+										branch !== "switch"
 											? ifExpr(useFallback, read("mixed"), read("codes"))
 											: switchExpr(
 													read("mixed"),
@@ -5521,7 +5529,8 @@ describe("engine → builder → executor acceptance", () => {
 				entryChoices,
 				heldEntryValues: entry.resolvedEntryValues,
 				answers: {
-					"/data/codes": branch === "if" ? "other" : "1",
+					"/data/codes": branch === "switch" ? "1" : "other",
+					"/data/visit_day": day,
 					"/data/note": "y",
 				},
 			});
@@ -5529,7 +5538,10 @@ describe("engine → builder → executor acceptance", () => {
 				mutation.operationAnswers?.root.find(
 					({ fieldUuid }) => fieldUuid === U("mixed"),
 				),
-			).toMatchObject({ value: "1", calculatedClass: "number" });
+			).toMatchObject({
+				value: expected,
+				calculatedClass: branch === "date" ? "date" : "number",
+			});
 			const projection = validateCaptureSubmissionProjection(mutation);
 			const built = await buildCaseOperationProgramWithRuntime({
 				device,
@@ -5558,10 +5570,10 @@ describe("engine → builder → executor acceptance", () => {
 				result.caseDatabasePatch?.rows.find(
 					(row) => row.case_id === SESSION_CASE,
 				)?.properties.codes,
-			).toEqual(["1"]);
+			).toEqual([expected]);
 			expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
-				codes: ["1"],
-				compared: branch === "if" ? "different" : "same",
+				codes: [expected],
+				compared: branch === "switch" ? "same" : "different",
 			});
 		},
 	);
