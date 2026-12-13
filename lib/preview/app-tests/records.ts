@@ -210,7 +210,7 @@ export async function resumeAppTestEntry(
 			)
 				retry.formEntry = {
 					...entry,
-					opensMenu: common?.implicit ? "implicit" : "explicit",
+					opensMenu: true,
 				};
 			return { ...state, screen: retry, selections };
 		}

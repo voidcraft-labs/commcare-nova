@@ -2354,8 +2354,12 @@ replacement.
 Where the rejected choice precedes the form command, its replacement
 opens the menu. This includes an ordinary case-first list that can open
 its sole match automatically. A link can supply that list with a bound
-case ID. Each form resolves the menu's case through its own implicit
-selection. A separate Browse entry asking for a different case makes
+case ID. Each form uses its own selection identity for the same physical
+datum, even when two named choices have different source forms. A second
+picker after the command still needs a separate answer. Android can keep
+the exact new case a registration just closed when its link supplies that
+ID, or the submitted primary that Previous kept on this menu.
+A separate Browse entry asking for a different case makes
 Core choose the command first. Where the choice follows the command the
 worker stays in that form. A retry must still identify the picker and rejected
 ID from the submission.

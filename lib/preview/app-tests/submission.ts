@@ -519,10 +519,16 @@ export async function submitAppTest(
 		};
 		switch (next.route.kind) {
 			case "previous-task": {
-				const { destination, entryChoices, sourceFormUuid } = next.route.task;
+				const {
+					destination,
+					entryChoices,
+					sourceFormUuid,
+					implicitMenuFormUuid,
+				} = next.route.task;
 				if (
 					destination.kind === "menu" &&
-					next.route.task.implicitMenuFormUuid
+					implicitMenuFormUuid &&
+					context.rules.automaticChoiceRewind === "recheck-list"
 				) {
 					// Replay the menu choice on its own browse screen. Its
 					// route determines which record types the list offers.
@@ -568,6 +574,7 @@ export async function submitAppTest(
 								? {
 										kind: "menu",
 										moduleUuid: destination.moduleUuid,
+										sharedFormUuid: implicitMenuFormUuid,
 										taskCases: cases,
 									}
 								: {

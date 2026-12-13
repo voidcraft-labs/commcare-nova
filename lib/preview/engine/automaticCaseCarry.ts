@@ -29,6 +29,7 @@ import {
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { formRouteUuids } from "@/lib/domain/listedForms";
 import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
+import { previewPlatformRules } from "../platform";
 import type { DeviceReceiptRange } from "./deviceJournal";
 import { evaluateAfterSubmit, frameChoiceEntry } from "./formLinkEvaluation";
 import type {
@@ -88,6 +89,14 @@ function readsOnlySubmittedId(node: WireExpr, id: string): boolean {
 		case "str":
 		case "num":
 			return true;
+		case "expansion":
+			// HQ's own case_id can read back as a case property. Only
+			// the exact same session path needs no case database.
+			return (
+				node.of === "case" &&
+				node.expr.k === "path" &&
+				readsOnlySubmittedId(node.expr, id)
+			);
 		case "path":
 			return (
 				node.root.k === "instance" &&
@@ -119,8 +128,8 @@ function readsOnlySubmittedId(node: WireExpr, id: string): boolean {
 	}
 }
 
-/** A device patch can include many records. Only the primary case of the
- * submitted form names its own selection. Check the tip of this worker's
+/** A device patch can include many records. Only the primary ID names the
+ * case the form selected or registered. Check the tip of this worker's
  * journal before interpreting that ID through the committed link. */
 export async function verifiedAutomaticCaseCarry(
 	doc: BlueprintDoc,
@@ -177,12 +186,15 @@ export async function verifiedAutomaticCaseCarry(
 
 	const source = doc.forms[receipt.form_uuid];
 	if (!source) return;
+	const keepsResult =
+		previewPlatformRules(audience.device.platform).automaticChoiceRewind ===
+		"keep-result";
 	if (receipt.previousChoicesDigest) {
 		// Even a form without a primary case can return to a later picker.
 		// Only the exact ordered prefix from this form's signed walk on this
 		// route can reopen it past the choices already made.
 		if (
-			audience.device.platform !== "android" ||
+			!keepsResult ||
 			source.uuid !== audience.form ||
 			source.formLinks?.length ||
 			effectivePostSubmit(doc, source.uuid) !== "previous" ||
@@ -198,13 +210,10 @@ export async function verifiedAutomaticCaseCarry(
 	}
 
 	// Only an independent picker can take the submitted primary ID. A
-	// registration can prove which new case Web Apps must recheck, but
-	// never supplies a selection that can bypass a list.
+	// registration supplies its new case through a link, never Previous.
 	const menu = moduleUuidOfForm(doc, receipt.form_uuid);
 	const registration =
-		source.type === "registration" &&
-		source.formLinks?.length &&
-		audience.device.platform === "web-apps";
+		source.type === "registration" && Boolean(source.formLinks?.length);
 	if (
 		!receipt.primaryId ||
 		!menu ||
@@ -221,13 +230,12 @@ export async function verifiedAutomaticCaseCarry(
 		entrySelectionSettings(doc.forms[audience.form]) === undefined;
 	// A link can supply this exact choice either by name or as the
 	// implicit case of a menu that automatically opens its only match.
-	const restart =
-		audience.device.platform === "web-apps"
-			? {
-					choices: new Map<Uuid, string>(),
-					recheck: { selection: own.uuid, caseId: receipt.primaryId },
-				}
-			: undefined;
+	const restart = keepsResult
+		? undefined
+		: {
+				choices: new Map<Uuid, string>(),
+				recheck: { selection: own.uuid, caseId: receipt.primaryId },
+			};
 	// Previous may keep the command and pop a later picker. Web Apps
 	// rechecks the retained primary wherever it appears in that walk.
 	if (
@@ -358,7 +366,9 @@ export async function verifiedAutomaticCaseCarry(
 		if (!row.scalar || !ids.has(row.id)) continue;
 		const ref = row.refs.find((ref) => ref.kind === "form-selection");
 		if (!ref || !allowed.has(ref.selection)) continue;
-		if (registration || !certain) {
+		// Web Apps must recheck even a certain registration link. Android
+		// keeps the matched new-case ID even if the form just closed it.
+		if (!certain || (registration && !keepsResult)) {
 			if (ref.selection === own.uuid) return restart;
 			continue;
 		}

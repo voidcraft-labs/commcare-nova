@@ -6562,18 +6562,24 @@ it.each([
 );
 
 it.each([
-	["web-apps", "closed registration", "both forms"],
-	["web-apps", "clinic", "both forms"],
-	["web-apps", "clinic", "Finish alone"],
-	["web-apps", "clinic", "separate Browse"],
-	["android", "visit kept open", "both forms"],
-	["android", "visit closed by Finish", "both forms"],
+	["web-apps", "implicit", "closed registration", "both forms"],
+	["web-apps", "implicit", "clinic", "both forms"],
+	["web-apps", "implicit", "clinic", "Finish alone"],
+	["web-apps", "implicit", "clinic", "separate Browse"],
+	["web-apps", "explicit", "clinic", "both forms"],
+	["web-apps", "explicit", "clinic", "Finish alone"],
+	["android", "implicit", "visit kept open", "both forms"],
+	["android", "implicit", "visit closed by Finish", "both forms"],
+	["android", "implicit", "clinic", "both forms"],
+	["android", "explicit", "visit kept open", "both forms"],
+	["android", "explicit", "visit closed by Finish", "both forms"],
+	["android", "explicit", "clinic", "both forms"],
 ] as const)(
-	"%s follows an implicit visit link from a %s with %s",
-	async (platform, route, menu) => {
+	"%s follows an %s visit link from a %s with %s",
+	async (platform, choice, route, menu) => {
 		const registration = route === "closed registration";
 		const closes = route === "visit closed by Finish";
-		const initial = platform === "android" ? "visit-1" : "clinic-1";
+		const initial = route === "clinic" ? "clinic-1" : "visit-1";
 		const start = testUuid("start");
 		const completion = testUuid("completion");
 		const finish = testUuid("finish");
@@ -6658,6 +6664,20 @@ it.each([
 			},
 			(candidate) => {
 				candidate.modules[completion].autoSelectSingle = true;
+				if (choice === "explicit") {
+					// Each form owns its choice. The common tag puts the same
+					// case before either command on the Completion menu.
+					for (const uuid of forms)
+						candidate.forms[uuid].caseSelections = [
+							{
+								uuid: testUuid(`${uuid}-visit`),
+								name: "Visit",
+								tag: "visit",
+								caseType: "visit",
+								source: { kind: "choose", module: completion },
+							},
+						];
+				}
 				if (menu === "separate Browse")
 					candidate.modules[completion].caseListMenuItem = {};
 				if (platform === "android") {
@@ -6707,7 +6727,7 @@ it.each([
 			{ kind: "answer", answers: [{ path: "opening", value: "Begin" }] },
 			{ kind: "submit" },
 		);
-		const visit = platform === "android" ? "visit-1" : "visit-2";
+		const visit = platform === "android" ? initial : "visit-2";
 		if (platform === "android") {
 			// Finish got its case through the link. Previous keeps that same
 			// choice on the menu even when only the other visit is still open.
