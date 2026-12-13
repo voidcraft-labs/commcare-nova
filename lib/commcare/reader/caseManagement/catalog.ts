@@ -1802,7 +1802,8 @@ export function catalogAsRead(
 							if (isCatalogTypeName(type)) noteType(caseTypes, type);
 					}
 				}
-				const initial = directTargetTypes.get(op.uuid) ?? caseType;
+				const initial =
+					directTargetTypes.get(formUuid)?.get(op.uuid) ?? caseType;
 				const calculatesType =
 					(op.action === "create" && op.typeExpression !== undefined) ||
 					op.retypeExpression !== undefined;

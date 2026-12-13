@@ -21,7 +21,10 @@ import {
 	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
-import { caseRelationsForReadBack } from "@/lib/domain/appCaseRelations";
+import {
+	caseRelationsForReadBack,
+	type DirectTargetTypesByForm,
+} from "@/lib/domain/appCaseRelations";
 import { openingAssignmentSource } from "@/lib/domain/formOpeningAssignments";
 import type { KnownIndexTarget, ReaderKnownCaseTypes } from "../types";
 
@@ -30,8 +33,8 @@ import type { KnownIndexTarget, ReaderKnownCaseTypes } from "../types";
 export function directTargetTypesOf(
 	doc: BlueprintDoc,
 	linksOnly = false,
-): ReadonlyMap<Uuid, ReadonlySet<string>> {
-	const types = new Map<Uuid, ReadonlySet<string>>();
+): DirectTargetTypesByForm {
+	const types = new Map<Uuid, ReadonlyMap<Uuid, ReadonlySet<string>>>();
 	for (const form of Object.values(doc.forms)) {
 		if (
 			!form.caseOperations?.some(
@@ -46,7 +49,7 @@ export function directTargetTypesOf(
 			form.uuid,
 			orderedCaseOperations(form),
 		);
-		for (const [uuid, targets] of directTargetTypes) types.set(uuid, targets);
+		if (directTargetTypes.size > 0) types.set(form.uuid, directTargetTypes);
 	}
 	return types;
 }

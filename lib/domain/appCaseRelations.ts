@@ -177,10 +177,16 @@ export function carrierCaseRelations(
 	return edges;
 }
 
+/** Operation identities are scoped to their form. */
+export type DirectTargetTypesByForm = ReadonlyMap<
+	Uuid,
+	ReadonlyMap<Uuid, ReadonlySet<string>>
+>;
+
 function visitAppRelations(
 	doc: PersistableDoc,
 	visit: (one: OwnedRelation) => void,
-	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
+	directTargetTypes?: DirectTargetTypesByForm,
 ): void {
 	const formTypes = new Map<string, string | undefined>();
 	for (const [module, forms] of Object.entries(doc.formOrder))
@@ -193,7 +199,7 @@ function visitAppRelations(
 				doc,
 				uuid as Uuid,
 				formTypes.get(uuid),
-				directTargetTypes,
+				directTargetTypes?.get(uuid as Uuid),
 			))
 				visit(one);
 }
@@ -211,7 +217,7 @@ export function appCaseRelationCatalog(
  * also removes a prior catalog copy of a writer that has since disappeared. */
 export function caseRelationsForReadBack(
 	doc: PersistableDoc,
-	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
+	directTargetTypes?: DirectTargetTypesByForm,
 ): CaseRelationCatalog {
 	const incoming = new CaseRelationCatalog([]);
 	const retained = new CaseRelationCatalog(doc.caseTypes ?? []);
