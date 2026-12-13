@@ -62,7 +62,10 @@ import { Button } from "@/components/shadcn/button";
 import { SimpleTooltip } from "@/components/shadcn/tooltip";
 import { BlueprintAuthoringLanguageContext } from "@/lib/doc/authoringLanguageContext";
 import { calculatedSortMutations } from "@/lib/doc/calculatedSortMutations";
-import { planDetailTabGroups } from "@/lib/doc/caseDetailTabMutations";
+import {
+	changedStoredWalk,
+	planDetailTabGroups,
+} from "@/lib/doc/caseDetailTabMutations";
 import { retireCaseFormContextTile } from "@/lib/doc/caseFormContextMutations";
 import {
 	columnSnapshotBatchMutations,
@@ -234,8 +237,8 @@ import {
 	keepColumnOnList,
 	LIST_SEARCH_SWITCH_LABEL,
 	listSearchSwitch,
+	planColumnHide,
 	projectCaseWorkspaceColumns,
-	removeColumnFromDisplay,
 	showColumnOnDisplay,
 	takeColumnOffList,
 } from "./workspaceProjection";
@@ -1313,20 +1316,14 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		const visible = projectCaseWorkspaceColumns(config);
 		if (surface === "list" && visible.listVisible.length <= 1) return;
 		const label = columnDisplayLabel(column);
-		const hidden = removeColumnFromDisplay(
-			config.columns,
-			column.uuid,
+		const { hidden, mutations } = planColumnHide(
+			requireRetainedModuleUuid(moduleUuid),
+			config,
+			column,
 			surface,
-			config.tile,
-		).find((candidate) => candidate.uuid === column.uuid);
-		if (hidden === undefined || hidden === column) return;
-		const outcome = commitFieldChanges(
-			columnSnapshotMutations(
-				requireRetainedModuleUuid(moduleUuid),
-				column,
-				hidden,
-			),
 		);
+		if (!hidden) return;
+		const outcome = commitFieldChanges(mutations);
 		if (!outcome.ok) return;
 		pendingCanvasFocusRef.current = surface;
 		/* Hiding from Results says what the list's search then matches, in
@@ -1374,6 +1371,19 @@ function useController(target: CaseListWorkspaceTarget | null) {
 			surface,
 		).find((candidate) => candidate.uuid === column.uuid);
 		if (shown === undefined) return;
+		if (
+			surface === "list" &&
+			column.notOnList &&
+			column.visibleInDetail === false
+		) {
+			const change = changedStoredWalk(config, config, shown);
+			if (change?.from) {
+				setWorkspaceAnnouncement(
+					`${columnDisplayLabel(column)} starts from a record in “${change.from.title}”. You can add it back in Details.`,
+				);
+				return;
+			}
+		}
 		const target = surface === "list" ? placedForResults(shown) : shown;
 		if (target === null) {
 			setWorkspaceAnnouncement(
@@ -3285,7 +3295,13 @@ function ColumnInspectorBody({
 	const hideRef = useRef<HTMLButtonElement>(null);
 	const hideHintId = useId();
 	const screenName = surfaceDisplayName(surface);
-	const hide = hideColumnControl(column, surface, config.tile);
+	const hide = useMemo(
+		() =>
+			moduleUuid === undefined
+				? hideColumnControl(column, surface, config.tile)
+				: planColumnHide(moduleUuid, config, column, surface),
+		[moduleUuid, config, column, surface],
+	);
 	const hideDisabledReason =
 		surface === "list" && visibleCount <= 1
 			? "People need at least one piece of information to choose a case. Add another before hiding this one."

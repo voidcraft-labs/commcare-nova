@@ -1,6 +1,13 @@
-import type { BlueprintDoc, CaseListConfig, Column, Uuid } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	type CaseListConfig,
+	type Column,
+	sameColumnVia,
+	type Uuid,
+} from "@/lib/domain";
 import { type DetailTab, detailTabMembership } from "@/lib/domain/detailTabs";
 import type { Expression } from "@/lib/domain/expression";
+import { detailWalkTabs } from "@/lib/domain/expression/detailRowScope";
 import { columnAddMutation } from "./caseListColumnMutations";
 import { deepEqual } from "./deepEqual";
 import { withDetailFieldLayout } from "./detailFieldVisibility";
@@ -206,6 +213,67 @@ export function reorderDetailTabFields(
 	return planDetailTabGroups(moduleUuid, config, groups);
 }
 
+function storedWalk(column: Column): boolean {
+	return (
+		column.kind !== "calculated" &&
+		column.via !== undefined &&
+		column.notOnList === true &&
+		column.visibleInDetail === false
+	);
+}
+
+// A Results-only field reads the selected case, regardless of where its
+// unused Details position happens to be.
+function walkSource(column: Column, tabs: ReadonlyMap<Uuid, DetailTab>) {
+	if (column.visibleInDetail === false && !column.notOnList) return;
+	return tabs.get(column.uuid);
+}
+
+/** Changing visibility must not silently move a stored link from the
+ * selected case to a tab's records, or vice versa. A tab can lose its first
+ * or last visible member, so check the neighboring hidden links too. The
+ * optional replacement previews the same change before the layout write. */
+export function changedStoredWalk(
+	before: CaseListConfig,
+	after: CaseListConfig,
+	replacement?: Column,
+) {
+	if (!before.detailTabs && !after.detailTabs) return;
+	if (
+		!(replacement && storedWalk(replacement)) &&
+		!before.columns.some(storedWalk) &&
+		!after.columns.some(storedWalk)
+	)
+		return;
+	const previous = new Map(
+		before.columns.map((column) => [column.uuid, column]),
+	);
+	const oldTabs = detailWalkTabs(before);
+	const nextTabs = detailWalkTabs(
+		after,
+		replacement?.visibleInDetail === false ? replacement.uuid : undefined,
+	);
+	for (const saved of after.columns) {
+		const column =
+			replacement && replacement.uuid === saved.uuid ? replacement : saved;
+		if (column.kind === "calculated" || !column.via) continue;
+		const old = previous.get(column.uuid);
+		if (
+			!old ||
+			old.kind === "calculated" ||
+			!sameColumnVia(old.via, column.via) ||
+			old.field !== column.field ||
+			(!storedWalk(old) && !storedWalk(column))
+		)
+			continue;
+		const from = walkSource(old, oldTabs);
+		const to = walkSource(column, nextTabs);
+		if (from?.uuid === to?.uuid || deepEqual(from?.rowSource, to?.rowSource))
+			continue;
+		return { column, from, to };
+	}
+}
+
 /** Recheck the old and new field identities at admission. A stale neighbor
  * from another editor may still exist after its tab membership changed. */
 export function implicitTabMembershipChange(
@@ -215,11 +283,21 @@ export function implicitTabMembershipChange(
 ): Uuid | undefined {
 	const moved = new Set<Uuid>();
 	const explicit = new Set<Uuid>();
+	const visibility = new Set<Uuid>();
 	for (const m of mutations) {
+		if (m.kind === "updateColumn" && m.visibilityPatch)
+			visibility.add(m.moduleUuid);
 		if (m.kind === "moveColumn" && m.surface === "detail")
 			moved.add(m.moduleUuid);
 		if (m.kind === "setCaseListMeta" && "detailTabs" in m.patch)
 			explicit.add(m.uuid);
+	}
+	// withDetailFieldLayout emits a detailTabs patch even for an ordinary
+	// hide. That patch is not permission to change a link's source.
+	for (const uuid of visibility) {
+		const previous = before.modules[uuid]?.caseListConfig;
+		const next = after.modules[uuid]?.caseListConfig;
+		if (previous && next && changedStoredWalk(previous, next)) return uuid;
 	}
 	for (const uuid of moved) {
 		const previous = before.modules[uuid]?.caseListConfig;

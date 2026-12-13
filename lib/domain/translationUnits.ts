@@ -6,10 +6,9 @@
 // none independently walks display slots.
 
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
-import { caseTypesWithRelations } from "./appCaseRelations";
 import type { BlueprintDoc, CaseProperty } from "./blueprint";
 import { caseMappingTextUnit } from "./caseMappingRows";
-import { columnPropertyCaseType } from "./columnRelation";
+import { columnOptionOwners } from "./columnOptionOwners";
 import { effectiveCaseTypes } from "./effectiveCaseTypes";
 import type { ItextUnit, ProseSlotRef } from "./expression/types";
 import { FIELD_ITEXT_SLOTS } from "./expression/types";
@@ -686,7 +685,7 @@ export function collectTranslationUnits(
 		}),
 	];
 	const seenCaseOptions = new Set<TranslationUnitId>();
-	let relationTypes: ReturnType<typeof caseTypesWithRelations> | undefined;
+	const optionOwners = columnOptionOwners(doc);
 	const dormantBases: TranslationUnit[] = [];
 	const dormantCaseOptions = new Set<TranslationUnitId>();
 	let hasSearchInputs = false;
@@ -1043,23 +1042,20 @@ export function collectTranslationUnits(
 				);
 			}
 			if (column.kind === "plain" && column.showChoice !== "saved-value") {
-				// A column read through a relation shows the options of the case
-				// its walk reaches.
-				if (column.via !== undefined)
-					relationTypes ??= caseTypesWithRelations(doc);
-				const caseType = columnPropertyCaseType(
-					column,
-					module.caseType,
-					relationTypes ?? doc.caseTypes ?? [],
-				);
-				const property = caseProperty(doc, caseType, column.field);
-				if (property !== undefined && caseType !== undefined) {
+				const { results, details } = optionOwners(module, column);
+				for (const caseType of new Set([results, details])) {
+					if (caseType === undefined) continue;
+					const property = caseProperty(doc, caseType, column.field);
+					if (!property) continue;
+					const shown =
+						(results === caseType && column.visibleInList !== false) ||
+						(details === caseType && column.visibleInDetail !== false);
 					addCasePropertyOptionUnits(
 						doc,
 						module,
 						property,
-						visible ? seenCaseOptions : dormantCaseOptions,
-						columnUnits,
+						shown ? seenCaseOptions : dormantCaseOptions,
+						shown ? out : dormantBases,
 						caseType,
 					);
 				}

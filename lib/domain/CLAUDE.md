@@ -691,6 +691,12 @@ the entry passes through that menu as one case (`entryDatumSupplies.ts`;
 `expression/chosenCase.ts` builds and recognizes the read, and
 `expression/typeChecker.ts::chosenCaseAdmission` refuses it everywhere else).
 
+Case-list choice labels follow the property reached on each screen.
+`columnOptionOwners` resolves Results from the menu and Details from its
+tab's row before following the link. Wording and translation units use
+the same owners, including stored labels on a hidden screen. A worker
+property does not inherit the selected case's options.
+
 ## Organization shape
 
 `organization.ts` owns two flat Blueprint collections: levels and the catalog
