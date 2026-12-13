@@ -25,5 +25,16 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Compare the stored and published formulas for the synthetic columns
-        run: npm test -- --maxWorkers=1 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts -t 'sorted Search answers'
+      - name: Read the ordinary and Search forms of calculated columns
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/{caseList,__tests__/heldLevelSettles.test.ts} lib/doc/__tests__/searchAnswerColumns.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Check the unmodified earlier column projection
+        if: ${{ !cancelled() }}
+        run: |
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          git restore -s 9d1409771bc27d4480ffe1b81a31b59144c41d44 -- lib/commcare/reader/caseList/index.ts
+          if npm test -- --maxWorkers=1 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |Expected:|Received:|Error:|schema:DetailColumn.field' "$RUNNER_TEMP/controls" | cut -c1-240 | sed -n '1,80p'
+          grep -q 'schema:DetailColumn.field' "$RUNNER_TEMP/controls"

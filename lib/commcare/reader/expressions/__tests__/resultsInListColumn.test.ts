@@ -9,13 +9,25 @@ import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { calculatedColumnTypeCheck } from "@/lib/commcare/validator/rules/case-list/calculatedColumnTypeCheck";
+import {
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
 import {
 	parseFormExpressionForSlot,
 	projectFormExpression,
 } from "@/lib/doc/expressionText";
 import { type BlueprintDoc, calculatedColumn, type Module } from "@/lib/domain";
-import { input, term } from "@/lib/domain/expression";
+import {
+	concat,
+	ifExpr,
+	input,
+	literal,
+	matchNone,
+	term,
+	whenInput,
+} from "@/lib/domain/expression";
 import { simpleSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import type { Uuid } from "@/lib/domain/uuid";
@@ -102,67 +114,6 @@ async function read(body: JsonObject) {
 		throw new Error("The column read to a document, with no finding.");
 	return outcome;
 }
-
-const promptPath =
-	"instance('search-input:results:inline')/input/field[@name = 'village']";
-it.each([
-	["address", "concat(" + promptPath + ", ' [', " + promptPath + ", ']')"],
-	[
-		"checked",
-		"if(if(count(" + promptPath + "), false(), true()), 'missing', 'present')",
-	],
-	["plain", "if(count(" + promptPath + "), 'present', 'missing')"],
-	[
-		"present",
-		"if(if(count(" +
-			promptPath +
-			"), " +
-			promptPath +
-			" = 'north', true()), 'missing', 'present')",
-	],
-])(
-	"compares sorted Search answers in both columns for %s",
-	async (_name, field) => {
-		const body = exportedBody(app(true), {
-			modules: (modules) => {
-				const details = (modules[0] as JsonObject).case_details as Record<
-					string,
-					{ columns: JsonObject[]; sort_elements?: JsonObject[] }
-				>;
-				for (const detail of [details.short, details.long]) {
-					detail.columns = [
-						{
-							...details.short.columns[0],
-							field,
-							useXpathExpression: true,
-							header: { en: "Area" },
-						},
-					];
-				}
-				details.short.sort_elements = [
-					{
-						field: "_cc_calculated_0",
-						type: "plain",
-						direction: "ascending",
-						blanks: "first",
-						display: { en: "" },
-						sort_calculation: "",
-						doc_type: "SortElement",
-					},
-				];
-				return modules;
-			},
-		});
-		body.cloudcare_enabled = true;
-		const result = readHqApp(
-			await inputFor(body, { recordDialect: recordDialectRoundTrip }),
-			{ claims: "full" },
-		);
-		if (result.kind !== "read")
-			throw new Error(JSON.stringify(result.findings));
-		expect(result.kind).toBe("read");
-	},
-);
 
 describe("a list column that reads a search's results", () => {
 	it("records both the inline Search answer and the column that holds it", async () => {
@@ -303,6 +254,105 @@ describe("a list column that reads a search's results", () => {
 			expect(reprinted.sort_elements).toEqual(printed.sort_elements);
 		},
 	);
+
+	it("keeps sorted Search answers on Results and Details and discloses only missing guards", async () => {
+		const written = app(true);
+		const config = written.modules[written.moduleOrder[0]].caseListConfig;
+		if (!config) throw new Error("The menu lost its case list.");
+		config.searchInputs.push(
+			simpleSearchInputDef(
+				"00000000-0000-4000-8000-0000000c2a03" as Uuid,
+				"name",
+				"Client",
+				"text",
+				"case_name",
+			),
+		);
+		const details = (body: JsonObject) =>
+			(body.modules as JsonObject[])[0].case_details as Record<
+				"short" | "long",
+				{ columns: JsonObject[]; sort_elements: JsonObject[] }
+			>;
+		const body = exportedBody(written, { root: { cloudcare_enabled: true } });
+		const { short, long } = details(body);
+		const rows = "instance('search-input:results:inline')/input/field";
+		const village = `${rows}[@name = 'village']`;
+		const name = `${rows}[@name = 'name']`;
+		const guard = (field: string) => `if(count(${rows}) > 0, ${field}, '')`;
+		// The first column has no guard, the second has one of two.
+		// The count needs the answer nodes themselves, even for a blank answer.
+		const presence = `if(if(count(${village}), false(), true()), 'missing', 'present')`;
+		const fields = [
+			["Village", village],
+			["Client and village", `concat(${guard(name)}, ' / ', ${village})`],
+			["Village supplied", presence],
+		];
+		for (const { columns } of [short, long])
+			for (const [header, field] of fields)
+				columns.push({
+					...columns[0],
+					header: { en: header },
+					useXpathExpression: true,
+					field,
+				});
+		short.sort_elements = fields.map((_, i) => ({
+			field: `_cc_calculated_${i + 1}`,
+			type: "plain",
+			direction: "ascending",
+			blanks: "first",
+			display: { en: "" },
+			sort_calculation: "",
+		}));
+		const first = readHqApp(
+			await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+		);
+		expect(first.defects).toEqual([]);
+		if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+		const { doc, facts } = first.draft;
+		const menu = doc.moduleOrder[0];
+		const held = doc.modules[menu].caseListConfig;
+		if (!held) throw new Error("The reading lost the case list.");
+		const [place, client] = held.searchInputs;
+		expect([place.name, client.name]).toEqual(["village", "name"]);
+		const answer = term(input(place.uuid));
+		expect(held.columns.slice(1)).toMatchObject([
+			{ expression: answer, sort: { priority: 0 } },
+			{
+				expression: concat(
+					term(input(client.uuid)),
+					term(literal(" / ")),
+					answer,
+				),
+				sort: { priority: 1 },
+			},
+			{
+				expression: ifExpr(
+					whenInput(input(place.uuid), matchNone()),
+					term(literal("missing")),
+					term(literal("present")),
+				),
+				sort: { priority: 2 },
+			},
+		]);
+		expect(facts.rewrites.map(({ id, pointer }) => [id, pointer])).toEqual([
+			["empty-rows-guard", "/modules/0/case_details/short/columns/1/field"],
+			["empty-rows-guard", "/modules/0/case_details/short/columns/2/field"],
+		]);
+		const published = servedExport(doc, { root: { cloudcare_enabled: true } });
+		const pair = details(published.body);
+		expect(pair.short.sort_elements).toEqual(short.sort_elements);
+		for (const { columns } of [pair.short, pair.long])
+			expect(columns.slice(1).map(({ field }) => field)).toEqual([
+				guard(village),
+				`concat(${guard(name)}, ' / ', ${guard(village)})`,
+				presence,
+			]);
+		const back = readHqApp(await readBackInput(doc, published));
+		expect(back.defects).toEqual([]);
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(back.draft.facts.rewrites).toEqual([]);
+		expect(back.draft.doc.modules[menu].caseListConfig).toEqual(held);
+	});
 
 	it.each([false, true])(
 		"keeps the inline result column when the long detail has tabs (%s)",
