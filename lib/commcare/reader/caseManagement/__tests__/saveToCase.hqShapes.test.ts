@@ -315,11 +315,11 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 		},
 	);
 
-	it.each(["case_type", "relationship", "extra", "active"])(
+	it.each(["case_type", "relationship", "extra", "active", "invalid type"])(
 		"keeps the strict index comparison for a changed attribute (%s)",
 		async (attribute) => {
 			const doc = clinicsInARepeat(
-				attribute === "active"
+				attribute === "active" || attribute === "invalid type"
 					? [
 							{
 								identifier: "previous",
@@ -336,6 +336,8 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 					removed(xml, (link) => {
 						if (link.name !== "previous") return;
 						if (attribute === "active") link.attribs.case_type = "";
+						else if (attribute === "invalid type")
+							link.attribs.case_type = "a.b";
 						else if (attribute === "extra") link.attribs.extra = "value";
 						else delete link.attribs[attribute];
 					}),
@@ -343,6 +345,16 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 			const result = await readBody(doc, body);
 			expect(result.kind).toBe("account");
 			expect(result.defects).toEqual([]);
+			if (attribute === "active" || attribute === "invalid type") {
+				expect(
+					result.kind === "account" &&
+						result.findings.map((finding) => finding.code),
+				).toEqual([
+					attribute === "active"
+						? "questions/savetocase-block-outside-nova-s-own-block-shape"
+						: "questions/a-savetocase-case-type-outside-the-case-type-grammar-or-longer-than-255-characters",
+				]);
+			}
 		},
 	);
 

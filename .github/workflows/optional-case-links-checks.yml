@@ -26,16 +26,14 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Verify the physical guard and selected entry
-        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
-      - name: Confirm the earlier wrong original or replacement type
+      - name: Distinguish an unsupported active connection from a refused case type
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/reader/caseManagement/__tests__/blockGateRefusals.test.ts
+      - name: Check previous reason on the same active index
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=bb174a6f --worktree -- lib/case-store/postgres/store.ts lib/case-store/postgres/submissionEnvelope.ts lib/case-store/submission.ts lib/preview/engine/caseDataBindingHelpers.ts
+          git restore --source=def39305 --worktree -- lib/commcare/reader/caseManagement/saveToCase.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'applies a shared form' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/old"|cut -c1-235 |head -40
-          grep -Eq ' FAIL ' "$RUNNER_TEMP/old"
+          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts -t 'strict index comparison' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|questions/' "$RUNNER_TEMP/old" | head -15
+          grep -Eq ' FAIL .*strict index comparison.*active' "$RUNNER_TEMP/old"
