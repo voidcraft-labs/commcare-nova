@@ -1312,13 +1312,14 @@ function calculatedLookupId(
 	request: EvalRequest,
 	raw: unknown,
 ): string {
-	if (!openingRows) return evaluatedText(raw);
+	const type = request.lookupType;
+	if (!openingRows || type === undefined) return evaluatedText(raw);
 	const key = isGeneratedScalar(raw)
 		? (raw.booleanValue ?? Number(raw.submitted))
 		: raw;
 	if (typeof key !== "number" && typeof key !== "boolean") {
 		const id = evaluatedText(raw);
-		return openingRows.get(id)?.case_type === request.lookupType ? id : "";
+		return matchesRestoredType(openingRows.get(id)?.case_type, type) ? id : "";
 	}
 	return evaluateInDeviceZone(
 		resolveViewerTimeZone(program.viewerTimeZone),
@@ -1326,7 +1327,7 @@ function calculatedLookupId(
 			let matched: string | undefined;
 			for (const row of openingRows.values()) {
 				if (
-					row.case_type !== request.lookupType ||
+					!matchesRestoredType(row.case_type, type) ||
 					!compareEqual(row.case_id, key, program.dayNumberEpoch ?? "utc")
 				)
 					continue;
