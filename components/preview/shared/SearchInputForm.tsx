@@ -45,8 +45,10 @@ import {
 	type Ref,
 	useCallback,
 	useEffect,
+	useEffectEvent,
 	useId,
 	useImperativeHandle,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -391,11 +393,31 @@ export function SearchInputForm({
 	const awaitingWorker =
 		session !== undefined && awaitsPreviewIdentity(session);
 	const readSession = awaitingWorker ? undefined : session;
-	/* What a check is judged against. A refusal judged against one of them
-	 * stands only while every one is still the same. */
+	// Settling older Results rebuilds the route's completed answers and
+	// form command. Only choice lists read those. A change that withdraws
+	// a choice changes the draft below. Checks read these instances alone.
+	const { doc, moduleUuid, lookup, sessionData, caseDatabase, openingSearch } =
+		environment;
+	const checkEnvironment = useMemo<PreviewSearchEnvironment>(
+		() => ({
+			doc,
+			moduleUuid,
+			lookup,
+			sessionData,
+			caseDatabase,
+			openingSearch,
+		}),
+		[doc, moduleUuid, lookup, sessionData, caseDatabase, openingSearch],
+	);
 	const judgedWorld = useMemo<SearchCheckWorld>(
-		() => ({ scopeKey, searchInputs, filter, environment, session }),
-		[scopeKey, searchInputs, filter, environment, session],
+		() => ({
+			scopeKey,
+			searchInputs,
+			filter,
+			environment: checkEnvironment,
+			session,
+		}),
+		[scopeKey, searchInputs, filter, checkEnvironment, session],
 	);
 	/* A check that reads data the worker's device lacks (a place key of a
 	 * worker assigned nowhere) is Core's refusal of the Search screen, which
@@ -535,7 +557,7 @@ export function SearchInputForm({
 		(!validationAttempted || validationState.openingBlocked)
 			? openingAnswers
 			: undefined;
-	const validateSubmission = useCallback(
+	const judgeSubmission = useCallback(
 		async (candidate: SearchInputValues, quiet = false) => {
 			const request = ++validationRequestRef.current;
 			const superseded = () => request !== validationRequestRef.current;
@@ -551,13 +573,14 @@ export function SearchInputForm({
 			>;
 			try {
 				const validation = await loadSearchInputValidation();
+				if (superseded()) return undefined;
 				result = await validation.manualSearchSubmission(
 					platformRules,
 					caseListConfig,
 					caseType?.name,
 					candidate,
 					session,
-					environment,
+					checkEnvironment,
 					{
 						evaluateOnDevice,
 						language,
@@ -570,11 +593,21 @@ export function SearchInputForm({
 				// or a slow pattern evaluation must not paint a failure over a
 				// newer draft that judged clean.
 				if (superseded()) return undefined;
-				throw error;
+				lastValidatedDraftRef.current = draft;
+				const refused = previewDataRefusalOf(error);
+				if (refused !== undefined) {
+					setCheckRefusal({ world: judgedWorld, reason: refused.reason });
+					return undefined;
+				}
+				setValidationFailure({
+					scopeKey,
+					message: searchCheckFailureMessage(error),
+				});
+				return undefined;
 			}
 			if (superseded()) return undefined;
 			const { errors, openingBlocked } = result;
-			lastValidatedDraftRef.current = openingBlocked ? draft : candidate;
+			lastValidatedDraftRef.current = draft;
 			setValidationFailure(undefined);
 			setCheckRefusal(undefined);
 			/* A quiet judgment (the search Web Apps runs after Clear) paints
@@ -600,7 +633,8 @@ export function SearchInputForm({
 			opening,
 			evaluateOnDevice,
 			filter,
-			environment,
+			checkEnvironment,
+			judgedWorld,
 			platformRules,
 			scopeKey,
 			searchInputs,
@@ -608,41 +642,20 @@ export function SearchInputForm({
 		],
 	);
 
-	useEffect(
-		() => () => {
+	// Only Search is disabled during a check. An edit or a replacement
+	// opening retires the pending press as soon as the new inputs commit,
+	// even before the first error, when no correction check will follow.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a request belongs to the draft, opening and device inputs captured by judgeSubmission.
+	useLayoutEffect(() => {
+		setValidating(false);
+		return () => {
 			validationRequestRef.current += 1;
-		},
-		[],
-	);
+		};
+	}, [judgeSubmission, choicesRead.kind]);
 
 	// Once feedback is visible, keep it in step with the corrected draft. This
 	// path runs only after the worker has attempted Search; ordinary typing pays
 	// no CSQL compilation cost.
-	/* The judged validation, with the one failure that is not a prompt
-	 * error caught here: the worker's Pattern engine refusing a pattern, or
-	 * the Search runtime being unavailable. Reported once per attempt and
-	 * cleared by the next judged pass. */
-	const judgeSubmission = useCallback(
-		async (candidate: SearchInputValues, quiet = false) => {
-			try {
-				return await validateSubmission(candidate, quiet);
-			} catch (error) {
-				lastValidatedDraftRef.current = candidate;
-				const refused = previewDataRefusalOf(error);
-				if (refused !== undefined) {
-					setCheckRefusal({ world: judgedWorld, reason: refused.reason });
-					return undefined;
-				}
-				setValidationFailure({
-					scopeKey,
-					message: searchCheckFailureMessage(error),
-				});
-				return undefined;
-			}
-		},
-		[judgedWorld, scopeKey, validateSubmission],
-	);
-
 	useEffect(() => {
 		if (
 			awaitingWorker ||
@@ -668,8 +681,10 @@ export function SearchInputForm({
 	const markAnswers = opening ?? draft;
 	const markEnvironment = useMemo(
 		() =>
-			opening ? { ...environment, openingSearch: true as const } : environment,
-		[environment, opening],
+			opening
+				? { ...checkEnvironment, openingSearch: true as const }
+				: checkEnvironment,
+		[checkEnvironment, opening],
 	);
 	const requiredRead = useMemo(
 		() =>
@@ -779,7 +794,7 @@ export function SearchInputForm({
 	// scheduling. Without the stamp the parent's own `setValues(...)`
 	// call would loop back through this form as a synthetic emission
 	// 300 ms later.
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (value !== lastEmittedRef.current) {
 			lastEmittedRef.current = value;
 			setDraft(value);
@@ -878,11 +893,11 @@ export function SearchInputForm({
 				: applied.answers;
 		});
 	};
-	const submit = async (candidate: SearchInputValues, quiet = false) => {
+	const submit = async (quiet = false) => {
 		if (onSubmit === undefined || awaitingWorker) return;
+		const posted = widgetAnswers(draft);
 		setValidating(true);
 		// Only the newest validation can retire the busy state.
-		const posted = widgetAnswers(candidate);
 		const judged = judgeSubmission(posted, quiet);
 		const request = validationRequestRef.current;
 		try {
@@ -893,9 +908,21 @@ export function SearchInputForm({
 			if (request === validationRequestRef.current) setValidating(false);
 		}
 	};
+	// Clear also resets the parent's run. Wait for that controlled draft
+	// to reach the widgets before judging it, so its own acknowledgement
+	// cannot retire the quiet search.
+	const searchOnClear = useRef(false);
+	const submitCleared = useEffectEvent(() => submit(true));
+	useLayoutEffect(() => {
+		if (!searchOnClear.current || sourceDraft !== lastEmittedRef.current)
+			return;
+		searchOnClear.current = false;
+		void submitCleared();
+	}, [sourceDraft]);
 	useImperativeHandle(clearRef, () => ({
 		clear(alsoSearch) {
 			validationRequestRef.current += 1;
+			searchOnClear.current = alsoSearch;
 			const cleared = widgetAnswers(new Map(), true);
 			lastEmittedRef.current = cleared;
 			setDraft(cleared);
@@ -913,7 +940,6 @@ export function SearchInputForm({
 			setCheckRefusal(undefined);
 			setValidationFailure(undefined);
 			setValidating(false);
-			if (alsoSearch) void submit(cleared, true);
 		},
 	}));
 	const submitAvailable = onSubmit !== undefined;
@@ -1036,7 +1062,7 @@ export function SearchInputForm({
 				onSubmit={async (event) => {
 					event.preventDefault();
 					if (!submitAvailable || validating || awaitingWorker) return;
-					await submit(draft);
+					await submit();
 				}}
 			>
 				<div

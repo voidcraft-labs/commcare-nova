@@ -297,6 +297,11 @@ Each field change replaces Web Apps' opening response
 this separately from which answers changed. Ticking and unticking **Search
 for blank** before the debounce fires sends Preview one unchanged draft,
 but its next check uses the widget values. A fresh scope opens a new response.
+A pending Search belongs to the answers, opening and worker data that it
+checked. An edit or a new opening retires that check and makes Search
+available again. A debounced acknowledgement of the same answers keeps
+the check. When Clear runs a search, it checks the cleared widgets after
+the parent resets its response.
 
 The Search screen has its OWN worker runtime beside the form's. A runtime
 admits one active worker scope `(entryKey, profile)` and retires the active
