@@ -4468,6 +4468,9 @@ export class PostgresCaseStore implements CaseStore {
 				...(args.submissionReceipt.previousChoicesDigest && {
 					previousChoicesDigest: args.submissionReceipt.previousChoicesDigest,
 				}),
+				...(args.submissionReceipt.openingPathDigest && {
+					openingPathDigest: args.submissionReceipt.openingPathDigest,
+				}),
 				caseDatabasePatch: {
 					...patch,
 					rows: markUnrestoredCaseRows(patch, restored),

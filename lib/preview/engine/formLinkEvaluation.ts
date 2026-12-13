@@ -289,7 +289,7 @@ interface CandidateFrame {
 function candidateFrames(
 	input: FormLinkEvaluationInput,
 	canReplay?: (predicate: NonNullable<ProjectedFormLink["xpath"]>) => boolean,
-): readonly CandidateFrame[] {
+): readonly CandidateFrame[] | undefined {
 	const { doc, formUuid } = input;
 	const form = doc.forms[formUuid];
 	if (form === undefined)
@@ -315,7 +315,7 @@ function candidateFrames(
 					!expressionLookupsCovered(entry.link.condition, undefined)),
 		)
 	)
-		return [];
+		return;
 	const projected = projectAfterSubmit(
 		doc,
 		// For receipt replay, keep worker-record reads as paths. A
@@ -327,7 +327,7 @@ function candidateFrames(
 		formUuid,
 		input.routeMenuUuid,
 	);
-	if (projected === undefined) return [];
+	if (projected === undefined) return canReplay ? undefined : [];
 	// A receipt may know less than the worker who submitted. Decide
 	// whether the whole dispatch can be replayed before evaluating any
 	// condition, including the negations used to choose Otherwise.
@@ -337,7 +337,7 @@ function candidateFrames(
 			(projected.fallback.kind === "built-in" &&
 				!canReplay(projected.fallback.xpath)))
 	)
-		return [];
+		return;
 	const print = (link: { readonly xpath?: ProjectedFormLink["xpath"] }) =>
 		link.xpath === undefined
 			? undefined
@@ -510,12 +510,22 @@ export function createFormLinkWorkerWorld(
  */
 export function evaluateAfterSubmit(args: {
 	readonly input: FormLinkEvaluationInput;
+}): readonly AfterSubmitFrameChoice[] {
+	return replayAfterSubmit(args) ?? [];
+}
+
+/** An empty dispatch lets Android pop a pending frame. An unknown
+ * dispatch cannot justify opening any earlier frame. */
+export function replayAfterSubmit(args: {
+	readonly input: FormLinkEvaluationInput;
 	readonly canReplay?: (
 		predicate: NonNullable<ProjectedFormLink["xpath"]>,
 	) => boolean;
-}): readonly AfterSubmitFrameChoice[] {
+}): readonly AfterSubmitFrameChoice[] | undefined {
+	const frames = candidateFrames(args.input, args.canReplay);
+	if (!frames) return;
 	const evalCtx = formLinkEvalContext(args.input);
-	return candidateFrames(args.input, args.canReplay).flatMap((frame) =>
+	return frames.flatMap((frame) =>
 		frame.source === undefined || toBoolean(evaluate(frame.source, evalCtx))
 			? [frame.choice]
 			: [],
@@ -528,7 +538,7 @@ export async function evaluateAfterSubmitAsync(args: {
 	readonly world?: FormLinkWorkerWorld;
 }): Promise<readonly AfterSubmitFrameChoice[]> {
 	const pushed: AfterSubmitFrameChoice[] = [];
-	for (const frame of candidateFrames(args.input)) {
+	for (const frame of candidateFrames(args.input) ?? []) {
 		if (frame.source === undefined) {
 			pushed.push(frame.choice);
 			continue;

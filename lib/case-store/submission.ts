@@ -96,6 +96,8 @@ export interface SubmissionReceiptClaim extends SubmissionReceiptIdentity {
 	readonly expectedAppMutationSeq: number;
 	/** Signed opening choices retained by Previous on this device. */
 	readonly previousChoicesDigest?: string;
+	/** Ordered menu, selected records and command of an Android entry. */
+	readonly openingPathDigest?: string;
 	readonly openingCarryScope?: string;
 	readonly openingModuleUuid?: Uuid;
 	/** Digest of the exact committed Blueprint whose after-submit topology the

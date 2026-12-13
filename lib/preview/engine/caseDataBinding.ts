@@ -245,6 +245,7 @@ import {
 	type ResolvedPreviewIdentity,
 	withoutWorkerProfileRecords,
 } from "./identity";
+import { canQueueLinks, openingPathDigest } from "./pendingLinks";
 import {
 	defaultPreviewDevice,
 	type PreviewDevice,
@@ -4554,10 +4555,22 @@ async function submitFormWithinRequest(
 							retained,
 						),
 					}),
-				...(recordSelection &&
-					opening &&
+				...(opening &&
 					binding && {
 						openingModuleUuid: binding.module,
+						...(!recordSelection &&
+							generation &&
+							run &&
+							previewPlatformRules(admitted.device.platform)
+								.afterSubmitFrames === "stack" &&
+							canQueueLinks(committed) && {
+								openingPathDigest: openingPathDigest(
+									committed,
+									binding.module,
+									projection.formUuid,
+									opening,
+								),
+							}),
 					}),
 				openingCarryScope: run
 					? openingCarryScope({

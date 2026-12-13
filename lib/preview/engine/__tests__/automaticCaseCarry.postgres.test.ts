@@ -999,6 +999,22 @@ async function closeVisitForReview(
 ) {
 	const stacked = type === "followup";
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+	const visitNote = (uuid: Uuid) =>
+		f({
+			uuid,
+			kind: "text",
+			id: "note",
+			caseWrite: { caseType: "visit", property: "note" },
+		});
+	const links = [
+		{
+			target: { type: "form" as const, moduleUuid: reviews, formUuid: review },
+		},
+	];
+	if (stacked)
+		links.push({
+			target: { type: "form", moduleUuid: visits, formUuid: finish },
+		});
 	const doc = buildDoc(
 		{
 			appId: app,
@@ -1020,48 +1036,15 @@ async function closeVisitForReview(
 							uuid: start,
 							name: "Close visit",
 							type: "close",
-							fields: [
-								f({
-									uuid: openingNote,
-									kind: "text",
-									id: "opening_note",
-									caseWrite: { caseType: "visit", property: "note" },
-								}),
-							],
-							formLinks: [
-								{
-									target: {
-										type: "form",
-										moduleUuid: reviews,
-										formUuid: review,
-									},
-								},
-								...(stacked
-									? [
-											{
-												target: {
-													type: "form" as const,
-													moduleUuid: visits,
-													formUuid: finish,
-												},
-											},
-										]
-									: []),
-							],
+							fields: [visitNote(openingNote)],
+							formLinks: links,
 						},
 						{
 							uuid: finish,
 							name: "Finish visit",
 							type: "followup",
 							postSubmit: "app_home",
-							fields: [
-								f({
-									uuid: finalNote,
-									kind: "text",
-									id: "final_note",
-									caseWrite: { caseType: "visit", property: "note" },
-								}),
-							],
+							fields: [visitNote(finalNote)],
 						},
 					],
 				},
@@ -1076,19 +1059,20 @@ async function closeVisitForReview(
 							name: "Review visit",
 							type,
 							postSubmit: "app_home",
-							fields: [
-								f({
-									uuid: reviewNote,
-									kind: "text",
-									id: "review_note",
-									...(stacked && {
-										caseWrite: { caseType: "visit", property: "note" },
-									}),
-									...(type === "registration" && {
-										caseWrite: { caseType: "household", property: "case_name" },
-									}),
-								}),
-							],
+							fields: stacked
+								? [visitNote(reviewNote)]
+								: [
+										f({
+											kind: "text",
+											id: "name",
+											...(type === "registration" && {
+												caseWrite: {
+													caseType: "household",
+													property: "case_name",
+												},
+											}),
+										}),
+									],
 						},
 						{
 							name: "Other review",
@@ -1113,7 +1097,7 @@ async function closeVisitForReview(
 	);
 	const { pool, blueprintDigest, run, generation, submit } = await seedOpening(
 		device,
-		type,
+		`review with ${type}`,
 		doc,
 	);
 	await pool.query(
@@ -1195,14 +1179,12 @@ it.each(["visit-1", "visit-2"])(
 		let opened = await readFormOpeningAction(linked, device);
 		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
 		expect(opened.projection.primaryCaseIds).toEqual(["visit-1"]);
+		let last = linked.entry;
 		if (caseId === "visit-2") {
 			// Leaving the linked entry to pick another visit invalidates
 			// the snapshot even though the same form is submitted.
-			const manual = {
-				...linked,
-				carried: undefined,
-				entry: testUuid("other"),
-			};
+			last = testUuid("another-review");
+			const manual = { ...linked, carried: undefined, entry: last };
 			const picker = await readFormOpeningAction(manual, device);
 			if (picker.kind !== "opening") throw new Error(JSON.stringify(picker));
 			expect(picker.next?.selectionUuid).toBe(reviewChoice);
@@ -1217,13 +1199,14 @@ it.each(["visit-1", "visit-2"])(
 			);
 			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
 		}
-		const last = caseId === "visit-2" ? testUuid("other") : linked.entry;
 		const saved = await submit(review, last, caseId, reviewNote, "Reviewed", {
 			run,
 			module: reviews,
 			evidence: opened.evidence,
 		});
-		expect(saved.deviceJournal).toBeDefined();
+		expect(saved.caseDatabasePatch?.rows).toMatchObject([
+			{ case_id: caseId, properties: { note: "Reviewed" } },
+		]);
 		const next = { ...pending, receiptRange: { ...receiptRange, last } };
 		const resumed = await readFormOpeningAction(next, device);
 		if (caseId === "visit-2") {
@@ -1243,16 +1226,19 @@ it.each(["visit-1", "visit-2"])(
 		expect(done.caseDatabasePatch?.rows).toMatchObject([
 			{ case_id: caseId, status: "closed", properties: { note: "Done" } },
 		]);
-		expect(
-			await readFormOpeningAction(
-				{
-					...next,
-					entry: testUuid("repeat-finish"),
-					receiptRange: { ...receiptRange, last: next.entry },
-				},
-				device,
-			),
-		).toMatchObject({ kind: "record-unavailable" });
+		// Finishing consumes the last frame. Neither that receipt nor an
+		// earlier journal ending with Review can start it again.
+		for (const tip of [next.entry, last])
+			expect(
+				await readFormOpeningAction(
+					{
+						...next,
+						entry: testUuid("repeat-finish"),
+						receiptRange: { ...receiptRange, last: tip },
+					},
+					device,
+				),
+			).toMatchObject({ kind: "record-unavailable" });
 	},
 );
 

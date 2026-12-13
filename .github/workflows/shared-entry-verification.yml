@@ -26,6 +26,17 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Observe the earlier signed opening
+      - name: Check pending visit and explicit survey and registration choices
         run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'signed automatic links'
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/engine/__tests__/formLinkEvaluation.test.ts -t 'signed automatic links|lookup|replay|signed link|Android registration|ordered choices Android Previous|claims a Search result'
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Check the same behavior on earlier sources
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=262385e6 --worktree -- lib/preview lib/case-store ':!**/__tests__/**'
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'signed automatic links' > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360| head -60
+          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"
