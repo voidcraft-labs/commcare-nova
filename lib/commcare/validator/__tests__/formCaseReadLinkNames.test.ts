@@ -38,9 +38,11 @@ import {
 	advancedSearchInputDef,
 	type BlueprintDoc,
 	calculatedColumn,
+	type FormCaseSelection,
 	implicitFormSelectionId,
 	proseText,
 	replacementFormSelection,
+	type SharedFormSelection,
 	type Uuid,
 } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
@@ -437,6 +439,38 @@ describe("the index a read of the household walks", () => {
 		);
 	});
 
+	function shareMemberForm(
+		doc: BlueprintDoc,
+		selections: SharedFormSelection[],
+	) {
+		const entry = U("shared_visit");
+		doc.forms[entry] = {
+			uuid: entry,
+			id: "shared_visit",
+			name: "Shared visit",
+			type: "followup",
+			shadowOf: { form: UNDER_TEST, selections },
+		};
+		doc.formOrder[MEMBERS].push(entry);
+		doc.fieldOrder[entry] = [];
+	}
+
+	function expectParentChoiceConflict(doc: BlueprintDoc) {
+		expect(codes(withoutHouseholdRead(doc))).toEqual([]);
+		expect(ancestorWalk(doc, "member", "household")).toEqual({
+			kind: "several",
+			identifiers: ["home", "guardian"],
+			why: { kind: "different-choices" },
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toMatchObject([
+			{
+				code: "FORM_CASE_READ_ACROSS_SEVERAL_LINKS",
+				location: { formUuid: UNDER_TEST, fieldUuid: U("note") },
+				details: { selectionConflict: "true", identifiers: "home guardian" },
+			},
+		]);
+	}
+
 	it.each([
 		["member", "guardian", "home and guardian"],
 		["member", "guardian", "home alone"],
@@ -465,16 +499,7 @@ describe("the index a read of the household walks", () => {
 			selections[1].caseType = caseType;
 			member.module = caseType === "visit" ? VISITS : MEMBERS;
 			member.under.identifier = identifier;
-			const entry = U("shared_visit");
-			doc.forms[entry] = {
-				uuid: entry,
-				id: "shared_visit",
-				name: "Shared visit",
-				type: "followup",
-				shadowOf: { form: UNDER_TEST, selections },
-			};
-			doc.formOrder[MEMBERS].push(entry);
-			doc.fieldOrder[entry] = [];
+			shareMemberForm(doc, selections);
 
 			if (identifier === "home") {
 				expect(codes(doc)).toEqual([]);
@@ -483,21 +508,71 @@ describe("the index a read of the household walks", () => {
 				);
 				return;
 			}
-			expect(codes(withoutHouseholdRead(doc))).toEqual([]);
-			expect(ancestorWalk(doc, "member", "household")).toEqual({
-				kind: "several",
-				identifiers: ["home", "guardian"],
-				why: { kind: "different-choices" },
-			});
-			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toMatchObject([
-				{
-					code: "FORM_CASE_READ_ACROSS_SEVERAL_LINKS",
-					location: { formUuid: UNDER_TEST, fieldUuid: U("note") },
-					details: { selectionConflict: "true", identifiers: "home guardian" },
-				},
-			]);
+			expectParentChoiceConflict(doc);
 		},
 	);
+
+	it("keeps home when the shared parent choice is a visit replacing an independent household", () => {
+		const doc = members([[{ identifier: "home" }]], { advanced: true });
+		const [household, member] = formCaseSelections(doc, UNDER_TEST);
+		if (member.source.kind !== "choose" || !member.source.under)
+			throw new Error("Missing the member's household choice.");
+		delete member.source.under;
+		doc.forms[UNDER_TEST].caseSelections = [household, member];
+		shareMemberForm(doc, [
+			{
+				...replacementFormSelection(household),
+				caseType: "visit",
+				source: { kind: "choose", module: VISITS },
+			},
+			{
+				...replacementFormSelection(member),
+				source: {
+					kind: "choose",
+					module: MEMBERS,
+					under: { selection: household.uuid, identifier: "guardian" },
+				},
+			},
+		]);
+
+		expect(codes(doc)).toEqual([]);
+		expect(memberForm(doc).relevant).toBe(
+			printed("home", "case_id_load_member1"),
+		);
+	});
+
+	it("detects a conflicting parent choice when the household replaces an independent visit", () => {
+		const doc = members([[{ identifier: "home" }]], { advanced: true });
+		const [household, member] = formCaseSelections(doc, UNDER_TEST);
+		const visit: FormCaseSelection = {
+			uuid: U("separate_visit"),
+			name: "Separate visit",
+			tag: "separate_visit",
+			caseType: "visit",
+			source: { kind: "choose", module: VISITS },
+		};
+		doc.forms[UNDER_TEST].caseSelections = [visit, household, member];
+		// The shared entry skips the original household choice. Its first
+		// choice supplies the household the visit is selected under.
+		shareMemberForm(doc, [
+			{
+				...replacementFormSelection(visit),
+				caseType: "household",
+				source: { kind: "choose", module: HOUSEHOLDS },
+			},
+			{
+				...replacementFormSelection(member),
+				caseType: "visit",
+				source: {
+					kind: "choose",
+					module: VISITS,
+					under: { selection: visit.uuid, identifier: "guardian" },
+				},
+			},
+		]);
+
+		expectParentChoiceConflict(doc);
+	});
 });
 
 describe("a saved case ID beside another connection", () => {

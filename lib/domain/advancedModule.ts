@@ -15,13 +15,13 @@ import { caseOperationsWithLinkTypes } from "./caseLinkOwners";
 import { caseLinkCanClear } from "./caseOperationLinks";
 import {
 	implicitSelectionChain,
-	orderCaseSelections,
 	ownFormSelectionIndex,
 } from "./caseSelectionIdentity";
 import { rootSelectionAlignment } from "./entryDatumSupplies";
 import { effectiveFilterForEmission } from "./expression/simplify";
 import { substituteUnansweredSearchInputs } from "./expression/walk";
 import { entrySelectionSettings } from "./formEntryCases";
+import { firstOrderedModuleListingForm } from "./formMembership";
 import { type CaseOperation, usesFormEntryActions } from "./forms";
 import { menuWithInheritedCaseSettings } from "./listedForms";
 import {
@@ -187,18 +187,6 @@ function visitParentSelections(
 	}
 	const own = ownFormSelectionIndex(doc, formUuid);
 	if (own === undefined) return;
-	// HQ replaces the chosen cases and their indexes, but both entries
-	// run the original form's XForm. Its reads still follow the original
-	// case types' walk even when a replacement supplies a different type.
-	const shared = doc.forms[formUuid].shadowOf;
-	const originalTypes = shared
-		? new Map(
-				orderCaseSelections(doc, shared.form).map((row) => [
-					row.uuid,
-					row.caseType,
-				]),
-			)
-		: undefined;
 	const byId = new Map(rows.map((row) => [row.uuid, row]));
 	const seen = new Set<Uuid>();
 	let row = rows[own];
@@ -212,11 +200,17 @@ function visitParentSelections(
 		const parent = byId.get(selection);
 		if (!parent) return;
 		visit(row.caseType, parent.caseType, identifier);
-		if (originalTypes) {
-			const childType = originalTypes.get(row.uuid) ?? row.caseType;
-			const parentType = originalTypes.get(parent.uuid) ?? parent.caseType;
-			if (childType !== row.caseType || parentType !== parent.caseType)
-				visit(childType, parentType, identifier);
+		// A replacement can supply the own ID from another type. The
+		// shared XForm still prints its first hop from the owner's type.
+		// Use the actual parent chosen here. Its slot might originally
+		// have picked an unrelated case, or be new to this entry.
+		const shared = doc.forms[formUuid].shadowOf;
+		if (shared && row === rows[own]) {
+			const owner = firstOrderedModuleListingForm(doc, shared.form);
+			const contentType =
+				owner === undefined ? undefined : doc.modules[owner]?.caseType;
+			if (contentType && contentType !== row.caseType)
+				visit(contentType, parent.caseType, identifier);
 		}
 		row = parent;
 	}
