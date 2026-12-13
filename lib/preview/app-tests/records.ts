@@ -34,6 +34,7 @@ import {
 } from "../engine/searchResultDetailProjection";
 import { searchResultsSnapshotFromInstance } from "../engine/searchResultsSnapshot";
 import {
+	recordsReadSearch,
 	type ServerSearchWorld,
 	serverRecordsRead,
 } from "../engine/serverSearchRead";
@@ -53,6 +54,21 @@ import {
 import type { AppTestScreen, AppTestSessionState } from "./types";
 
 type RecordsScreen = Extract<AppTestScreen, { kind: "records" }>;
+
+/** A keyed registration return and a standalone Search both show results,
+ * but only Search carries a worker's answer to the remote request. */
+export function appTestEntrySearch(
+	context: AppTestContext,
+	screen: RecordsScreen,
+): boolean {
+	const menu = context.doc.modules[screen.moduleUuid];
+	return (
+		!!screen.formEntry &&
+		screen.registeredCaseId === undefined &&
+		recordsReadSearch(menu, screen) &&
+		!moduleFormsReadSearch(menu)
+	);
+}
 
 /** Formplayer rebuilds a frame on the original browse datum. Its full
  * nodeset decides membership, including the list filter, earlier choices,

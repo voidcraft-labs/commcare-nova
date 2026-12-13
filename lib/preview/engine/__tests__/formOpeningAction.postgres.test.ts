@@ -7058,7 +7058,13 @@ it.each([
 		const replacement = "visitor-replacement";
 		const shortcut = testUuid("shortcut-to-visits");
 		const searching = source !== "manual" && source !== "calculated";
-		const { app, pool, request, device, doc } = await openPracticeForm(
+		const {
+			app,
+			pool,
+			request,
+			device: initialDevice,
+			doc,
+		} = await openPracticeForm(
 			2,
 			(blueprint) => {
 				const [menu, visitorMenu] = blueprint.moduleOrder;
@@ -7176,6 +7182,27 @@ it.each([
 					],
 				),
 		);
+		let device = initialDevice;
+		if (source === "hidden Search") {
+			// The project space supplies the hidden name field's matcher.
+			const target = { kind: "local" } as const;
+			const settings = await setPreviewSearchSettings(
+				{ appId: app, projectId: project },
+				member.id,
+				target,
+				"0",
+				{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
+			);
+			if (settings.kind !== "saved") throw new Error(JSON.stringify(settings));
+			device = {
+				...initialDevice,
+				searchConfiguration: {
+					target,
+					revision: resolvePreviewSearchFacts(settings.catalog, target)
+						.revision,
+				},
+			};
+		}
 		const launch = {
 			...request,
 			form: shared,
@@ -7219,9 +7246,9 @@ it.each([
 					},
 					device,
 				);
-			if (source === "cleared Search") {
-				// The screen omits the cleared key entirely. Verify which row
-				// that Search actually offers before handing it to the form.
+			if (source === "cleared Search" || source === "hidden Search") {
+				// Verify the screen's submitted keys offer this row before
+				// handing it to the form. A cleared prompt has no key.
 				const blueprint = hydratePersistedBlueprint(doc);
 				const results = await loadCasesAction({
 					appId: app,
@@ -7232,15 +7259,19 @@ it.each([
 					device,
 					search: true,
 					previewRun: launch.run,
-					searchSubmission: testUuid("cleared-visitor-search"),
-					inputValues: {},
+					searchSubmission: testUuid("visitor-search"),
+					inputValues: Object.fromEntries(
+						answers.map(({ name, value }) => [name, value]),
+					),
 					chosenCaseIds: opened.next.chosenCaseIds,
 					page: { offset: 0, limit: 10 },
 				});
-				expect(results).toMatchObject({
-					kind: "rows",
-					rows: [{ case_id: replacement, heldOnDevice: access === "held" }],
-				});
+				if (results.kind !== "rows") throw new Error(JSON.stringify(results));
+				expect(results.rows).toMatchObject([
+					{ case_id: replacement, heldOnDevice: access === "held" },
+				]);
+			}
+			if (source === "cleared Search") {
 				expect(
 					await choose({
 						...result,
@@ -7268,14 +7299,17 @@ it.each([
 			if (access === "claim") {
 				// Seeing a result doesn't bring it into the worker's restore.
 				expect(await choose(result)).toMatchObject({ kind: "reopen" });
-				expect(
-					await claimSearchedCasesAction({
-						appId: app,
-						device,
-						caseIds: [replacement],
-						sources: [{ moduleUuid, answers, caseIds: [replacement] }],
-					}),
-				).toMatchObject({ kind: "claimed", created: [replacement] });
+				const claim = await claimSearchedCasesAction({
+					appId: app,
+					device,
+					caseIds: [replacement],
+					sources: [{ moduleUuid, answers, caseIds: [replacement] }],
+					prior: [],
+				});
+				expect(claim, JSON.stringify(claim)).toMatchObject({
+					kind: "claimed",
+					created: [replacement],
+				});
 			}
 			if (actualType === "outreach")
 				expect(await choose()).toMatchObject({ kind: "reopen" });

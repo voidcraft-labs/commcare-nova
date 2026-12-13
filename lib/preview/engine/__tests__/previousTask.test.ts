@@ -495,6 +495,9 @@ describe("the preceding task of a form that walks its own choices", () => {
 				],
 			},
 			(draft) => {
+				// Only shared entries appear here. Their menu must already
+				// be Advanced for the replacement choice to exist.
+				draft.modules[MODULE].heldKind = "advanced";
 				for (const source of [parent, other]) {
 					const uuid = source === parent ? selection : testUuid("other-choice");
 					draft.forms[source].caseSelections = [
@@ -521,6 +524,10 @@ describe("the preceding task of a form that walks its own choices", () => {
 				}
 			},
 		);
+		expect(projectPreviousTask(blueprint, FORM)).toMatchObject({
+			destination: { kind: "menu", moduleUuid: MODULE },
+			retainedSelections: [{ moduleUuid: MODULE, selectionUuids: [selection] }],
+		});
 		const opened = {
 			doc: blueprint,
 			formUuid: FORM,

@@ -79,6 +79,7 @@ import {
 import { type AppTestContext, appTestSearchResultWorld } from "./context";
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
+import { appTestEntrySearch } from "./records";
 import type { AppTestSessionState } from "./types";
 
 /** Details addresses the selected identity, not its old Results page/filter. */
@@ -119,9 +120,7 @@ export async function appTestDetails(
 		entry
 			? formEntryParentCase(
 					entry.next.under,
-					searched &&
-						!moduleFormsReadSearch(mod) &&
-						screen.source.registeredCaseId === undefined,
+					appTestEntrySearch(context, screen.source),
 				)
 			: parentCaseConstraint(
 					context.doc,

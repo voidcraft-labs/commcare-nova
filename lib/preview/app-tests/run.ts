@@ -6,7 +6,6 @@ import {
 	assignedLocationUuids,
 	caseSelectionCardinality,
 	effectiveCaseSearchConfig,
-	moduleFormsReadSearch,
 	orderedColumns,
 	orderedOrganizationLevels,
 	type Uuid,
@@ -132,6 +131,7 @@ import {
 	selectAppTestRecords,
 } from "./navigation";
 import {
+	appTestEntrySearch,
 	appTestFormEntryRead,
 	appTestRecords,
 	appTestSearchWorld,
@@ -1189,11 +1189,10 @@ async function selectAppTestEntryRecord(
 	state: AppTestSessionState,
 	source: Extract<AppTestScreen, { kind: "records" }>,
 	row: CaseRowWithCalculated,
-	automatic = false,
 ): Promise<AppTestSessionState> {
 	const atList = { ...state, screen: source };
 	let current: AppTestSessionState = atList;
-	if (recordsReadSearch(context.doc.modules[source.moduleUuid], source)) {
+	if (appTestEntrySearch(context, source)) {
 		const claimed = await postAppTestClaims(
 			context,
 			scope,
@@ -1248,16 +1247,13 @@ async function selectAppTestEntryRecord(
 			};
 		}
 	}
-	const next = selectAppTestRecords(context, current, [row]);
-	return automatic
-		? next
-		: {
-				...next,
-				history: [
-					...state.history,
-					appTestHistoryEntry(state.screen, state.selections),
-				],
-			};
+	return {
+		...selectAppTestRecords(context, current, [row]),
+		history: [
+			...state.history,
+			appTestHistoryEntry(state.screen, state.selections),
+		],
+	};
 }
 
 function appTestManualSelection(
@@ -1346,14 +1342,7 @@ async function advanceAutomaticChoices(
 					source: read.state.screen,
 				},
 			};
-		cursor = await selectAppTestEntryRecord(
-			context,
-			scope,
-			read.state,
-			read.state.screen,
-			row,
-			true,
-		);
+		cursor = selectAppTestRecords(context, read.state, [row]);
 	}
 	return cursor;
 }
@@ -1366,9 +1355,7 @@ function appTestEntryChoiceBehavior(
 	const mod = context.doc.modules[screen.moduleUuid];
 	return entryChoiceBehavior(
 		screen.formEntry.next,
-		recordsReadSearch(mod, screen) &&
-			!moduleFormsReadSearch(mod) &&
-			screen.registeredCaseId === undefined,
+		appTestEntrySearch(context, screen),
 		mod.caseListConfig?.columns.some(
 			(column) => column.visibleInDetail !== false,
 		) ?? false,

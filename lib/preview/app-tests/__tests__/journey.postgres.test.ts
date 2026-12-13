@@ -5868,6 +5868,23 @@ it("returns invalid seed data as authoring input and retains completed actions w
 	]);
 });
 
+/** Open claims in the journey namespace and the case each host index names. */
+async function appTestClaimRows(testId: string) {
+	const namespace = appTestNamespace(testId);
+	return (
+		await sql<{ owner_id: string; host: string }>`
+			SELECT c.owner_id, i.ancestor_id AS host
+			FROM ${sql.id(namespace, "cases")} c
+			JOIN ${sql.id(namespace, "case_indices")} i
+				ON i.case_id = c.case_id AND i.depth = 1
+			WHERE c.case_type = 'commcare-case-claim'
+				AND c.status = 'open'
+				AND i.identifier = 'host'
+				AND i.relationship = 'extension'
+		`.execute(h.db())
+	).rows;
+}
+
 it.each(["web-apps", "android"] as const)(
 	"%s finds another household's member through standalone Search for an Advanced visit choice",
 	async (platform) => {
@@ -6117,7 +6134,10 @@ it.each([
 				),
 			];
 		}
-		if (platform === "android" || filtered)
+		// A list that automatically chooses one record can run on Web Apps
+		// only without confirmation. Keep both implicit link tests on that
+		// same list, including the two-match case that needs a manual choice.
+		if (platform === "android" || implicit)
 			visits.columns[0].visibleInDetail = false;
 		if (filtered)
 			visits.filter = eq(prop("visit", "case_name"), literal("Second visit"));
@@ -6278,6 +6298,7 @@ it.each([
 			}),
 		).not.toHaveProperty("error");
 		const saved = author.currentDoc();
+		if (implicit) expect(saved.appSettings.runsOnlyOn).toBeUndefined();
 		const [other] = Object.values(saved.personas ?? {});
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 		await h.seedAppWithBlueprint(saved, {
@@ -6353,7 +6374,11 @@ it.each([
 			expect(found.results).toMatchObject({
 				rows: [{ case_id: "clinic-1", heldOnDevice: false }],
 			});
+			expect(await appTestClaimRows(current.testId)).toEqual([]);
 			await choose("clinic-1");
+			expect(await appTestClaimRows(current.testId)).toMatchObject([
+				{ host: "clinic-1" },
+			]);
 			if (platform === "web-apps") {
 				const reopened = defaultSearch ? "results" : "search";
 				expect(current.observation.screen).toBe(reopened);
@@ -6490,21 +6515,7 @@ it("finds a searched record beyond the session's restore and writes its claim ro
 		);
 		return current.observation;
 	};
-	/* The journey namespace's open claim rows: who owns each and the case
-	 * its `host` index names. */
-	const claimRows = async () =>
-		(
-			await sql<{ owner_id: string; host: string }>`
-				SELECT c.owner_id, i.ancestor_id AS host
-				FROM ${sql.id(appTestNamespace(current.testId), "cases")} c
-				JOIN ${sql.id(appTestNamespace(current.testId), "case_indices")} i
-					ON i.case_id = c.case_id AND i.depth = 1
-				WHERE c.case_type = 'commcare-case-claim'
-					AND c.status = 'open'
-					AND i.identifier = 'host'
-					AND i.relationship = 'extension'
-			`.execute(h.db())
-		).rows;
+	const claimRows = () => appTestClaimRows(current.testId);
 	const alice = Object.values(doc.personas ?? {}).find(
 		(persona) => persona.name === "Alice",
 	);
