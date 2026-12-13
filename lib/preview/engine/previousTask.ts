@@ -7,7 +7,12 @@ import {
 } from "@/lib/commcare";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { moduleUuidOfForm } from "@/lib/domain";
-import { menuOffersRecordType } from "@/lib/domain/modules";
+import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
+import {
+	menuOffersRecordType,
+	standaloneSearchResultTypeScope,
+} from "@/lib/domain/modules";
+import { effectivePostSubmit } from "@/lib/domain/postSubmit";
 import type {
 	PreviewEntryChoice,
 	PreviewMenuCaseSelection,
@@ -16,6 +21,7 @@ import { previewMenuCaseContext } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import { caseRowToFormPreload } from "./caseDataBindingClient";
 import type { SessionDatumValue } from "./formLinkEvaluation";
+import type { FormOpeningProjection } from "./formOpeningSnapshot";
 import {
 	carriedFirstMenuSelection,
 	moduleFirstMenuCases,
@@ -25,11 +31,140 @@ import type { CaseDatabaseSnapshot } from "./xpathInstances";
 
 export interface PreviousTask {
 	readonly destination: PreviousTaskProjection["destination"];
+	/** Present for a shared menu whose choice the submitting form supplied. */
+	readonly sourceFormUuid?: Uuid;
 	readonly selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
 	/** The submitting entry's own choices the preceding frame keeps, in
 	 *  frame order: the walk resumes from them at the next list. */
 	readonly entryChoices: readonly PreviewEntryChoice[];
 	readonly caseDatabase: CaseDatabaseSnapshot;
+}
+
+/** Only reached choices belong to the running entry. The signed opening can
+ * drop a link value, or accept several more after a single manual choice.
+ * Names and earlier calculations come from that same opening's snapshot. */
+export function openingEntryChoices(
+	projection: Pick<FormOpeningProjection, "choices">,
+): readonly PreviewEntryChoice[] {
+	return projection.choices.map(({ selection, caseId }) => ({
+		selectionUuid: selection,
+		caseId,
+	}));
+}
+
+/** Only a direct Previous that reopens this form can resume a signed walk.
+ * The frame must retain an exact prefix of scalar choices, with at least
+ * one later choice to ask for again. Menu selections are a separate path. */
+export function previousTaskRecordChoices(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	choices: FormOpeningProjection["choices"],
+	plan?: PreviousTaskProjection,
+): FormOpeningProjection["choices"] | undefined {
+	if (choices.length < 2 || effectivePostSubmit(doc, formUuid) !== "previous")
+		return;
+	const { destination, retainedSelections } =
+		plan ?? projectPreviousTask(doc, formUuid);
+	if (
+		destination.kind !== "record-selection" ||
+		destination.formUuid !== formUuid ||
+		destination.moduleUuid !== moduleUuidOfForm(doc, formUuid) ||
+		!retainedSelections.length ||
+		retainedSelections.length >= choices.length ||
+		!retainedSelections.every(
+			(row, index) =>
+				row.cardinality === "one" &&
+				row.selectionUuids?.length === 1 &&
+				row.selectionUuids[0] === choices[index].selection &&
+				choices[index].caseId !== "",
+		)
+	)
+		return;
+	return choices.slice(0, retainedSelections.length);
+}
+
+/** A menu can stand for a shared entry's own choice when that one scalar
+ * is the common prefix retained before its form command. Two independent
+ * choices from the same list must stay separate on the entry. */
+function sharedMenuChoice(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	plan?: PreviousTaskProjection,
+) {
+	if (!doc.forms[formUuid]?.shadowOf) return;
+	const own = ownFormChoice(doc, formUuid);
+	if (own?.source.kind !== "choose" || own.source.under) return;
+	const menu = own.source.module;
+	if (menu !== moduleUuidOfForm(doc, formUuid)) return;
+	const { destination, retainedSelections } =
+		plan ?? projectPreviousTask(doc, formUuid);
+	const [kept] = retainedSelections;
+	if (
+		destination.kind === "menu" &&
+		destination.moduleUuid === menu &&
+		retainedSelections.length === 1 &&
+		kept.moduleUuid === menu &&
+		kept.cardinality === "one" &&
+		kept.caseType === own.caseType &&
+		kept.selectionUuids?.length === 1 &&
+		kept.selectionUuids[0] === own.uuid
+	)
+		return { menu, selection: own.uuid };
+}
+
+/** Reuse a submitted primary ID only on the same shared menu and supplying
+ * identity. The caller proves the submission, source route and worker from
+ * the device journal. A menu selection alone never grants this exception. */
+export function previousTaskCaseCarry(
+	doc: BlueprintDoc,
+	source: Uuid,
+	module: Uuid,
+	form: Uuid,
+	caseId: string,
+): { choices: ReadonlyMap<Uuid, string> } | undefined {
+	const target = doc.forms[form];
+	if (
+		!target?.shadowOf ||
+		target.hiddenFromMenu ||
+		(target.displayCondition && target.displayCondition.kind !== "match-all") ||
+		target.shadowOf.form !== doc.forms[source]?.shadowOf?.form ||
+		effectivePostSubmit(doc, source) !== "previous"
+	)
+		return;
+	const kept = sharedMenuChoice(doc, source);
+	if (!kept || kept.menu !== module) return;
+	const next = sharedMenuChoice(doc, form);
+	if (next?.menu !== module || next.selection !== kept.selection) return;
+	return { choices: new Map([[kept.selection, caseId]]) };
+}
+
+/** A worker choosing a form from the retained menu resumes its common
+ * choice. The next opening still checks that ID against its own evidence. */
+export function previousTaskFormChoices(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	selections: Readonly<Record<string, PreviewMenuCaseSelection>>,
+	sourceFormUuid?: Uuid,
+): readonly PreviewEntryChoice[] {
+	if (!sourceFormUuid) return [];
+	const menu = moduleUuidOfForm(doc, formUuid);
+	if (!menu) return [];
+	const held = selections[menu];
+	if (held?.cases.length !== 1 || held.caseType !== doc.modules[menu]?.caseType)
+		return [];
+	const carried = previousTaskCaseCarry(
+		doc,
+		sourceFormUuid,
+		menu,
+		formUuid,
+		held.cases[0].caseId,
+	);
+	return carried
+		? Array.from(carried.choices, ([selectionUuid, caseId]) => ({
+				selectionUuid,
+				caseId,
+			}))
+		: [];
 }
 
 /** Retire a destination's leaf selection when the new module frame omits it.
@@ -143,11 +278,27 @@ export function resolvePreviousTask(args: {
 	const rowById = new Map(
 		args.caseDatabase.rows.map((row) => [row.case_id, row]),
 	);
+	const shared = sharedMenuChoice(args.doc, args.formUuid, plan);
+	const keepsSession =
+		previewPlatformRules(args.platform).poppedEntrySelections === "session";
+	const priorChoices =
+		keepsSession &&
+		plan.destination.kind === "record-selection" &&
+		args.entryChoices
+			? previousTaskRecordChoices(
+					args.doc,
+					args.formUuid,
+					args.entryChoices.map(({ selectionUuid, caseId }) => ({
+						selection: selectionUuid,
+						caseId,
+					})),
+					plan,
+				)
+			: undefined;
 	// Formplayer resets and replays choices from the first menu. Without a
 	// command on the frame it stays there and never consumes a case datum.
 	const retainedSelections =
-		plan.destination.kind === "home" &&
-		previewPlatformRules(args.platform).poppedEntrySelections === "address"
+		plan.destination.kind === "home" && !keepsSession
 			? []
 			: plan.retainedSelections;
 	for (const retained of retainedSelections) {
@@ -158,7 +309,31 @@ export function resolvePreviousTask(args: {
 		);
 		if (walked !== undefined) {
 			const row = rowById.get(walked.caseId);
-			if (!row || row.case_type !== retained.caseType)
+			// A shared menu can only take the submitted primary. A retained
+			// form command also keeps an earlier standalone Search result by
+			// its own datum, independently of the later case the form saved.
+			const common = shared?.selection === walked.selectionUuid;
+			const menu = args.doc.modules[retained.moduleUuid];
+			const priorSearch =
+				row &&
+				row.case_type !== retained.caseType &&
+				priorChoices?.some(
+					(choice) =>
+						choice.selection === walked.selectionUuid &&
+						choice.caseId === walked.caseId,
+				) &&
+				menuOffersRecordType(menu, row.case_type) &&
+				standaloneSearchResultTypeScope(menu) === "all" &&
+				ownFormChoice(args.doc, args.formUuid)?.uuid !== walked.selectionUuid;
+			if (
+				!row ||
+				(common &&
+					(args.submittedCaseIds.length !== 1 ||
+						args.submittedCaseIds[0] !== walked.caseId)) ||
+				(row.case_type !== retained.caseType &&
+					!(common && keepsSession) &&
+					!priorSearch)
+			)
 				throw new Error(
 					"The preceding task requires a record absent from the saved device state.",
 				);
@@ -167,6 +342,18 @@ export function resolvePreviousTask(args: {
 				caseId: walked.caseId,
 				caseName: row.case_name || "Case",
 			});
+			if (common)
+				selections[retained.moduleUuid] = {
+					caseType: retained.caseType,
+					cases: [
+						{
+							caseId: row.case_id,
+							caseType: row.case_type,
+							caseName: row.case_name || "Case",
+							caseProperties: Object.fromEntries(caseRowToFormPreload(row)),
+						},
+					],
+				};
 			continue;
 		}
 		const formMenu = moduleUuidOfForm(args.doc, args.formUuid);
@@ -222,6 +409,7 @@ export function resolvePreviousTask(args: {
 	}
 	return {
 		destination: previousTaskDestination(args.doc, args.formUuid, plan),
+		...(shared && entryChoices.length > 0 && { sourceFormUuid: args.formUuid }),
 		selections,
 		entryChoices,
 		caseDatabase: args.caseDatabase,

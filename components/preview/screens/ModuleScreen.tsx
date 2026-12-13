@@ -56,7 +56,10 @@ import { entryWalksChoices } from "@/lib/preview/engine/entrySessionData";
 import { previewSessionValues } from "@/lib/preview/engine/identity";
 import { previewParentCaseBeforeMenu } from "@/lib/preview/engine/parentCaseSelection";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
-import { previousTaskFormSelectors } from "@/lib/preview/engine/previousTask";
+import {
+	previousTaskFormChoices,
+	previousTaskFormSelectors,
+} from "@/lib/preview/engine/previousTask";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { usePreviewLookupStatus } from "@/lib/preview/engine/useLookupPreviewData";
 import { useNavigationDeviceCases } from "@/lib/preview/engine/useNavigationDeviceCases";
@@ -709,6 +712,12 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 									? taskContinuation.caseDatabase
 									: undefined;
 							if (continuedWorld) {
+								const entryChoices = previousTaskFormChoices(
+									docApi.getState(),
+									form.uuid,
+									menuCaseSelections,
+									taskContinuation?.previousFormUuid,
+								);
 								const selectingModuleUuids = previousTaskFormSelectors(
 									docApi.getState(),
 									form.uuid,
@@ -718,11 +727,13 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 									moduleUuid: formModuleUuid,
 									formUuid: form.uuid,
 									returnModuleUuid: moduleUuid,
+									previousFormUuid: taskContinuation?.previousFormUuid,
 									selectingModuleUuids,
 									caseDatabase: continuedWorld,
 								});
 								setPreviewCaseTarget({
 									formUuid: form.uuid,
+									...(entryChoices.length > 0 && { entryChoices }),
 									...(launch.kind === "select-case-first"
 										? formMenuCase && { cases: formMenuCase.cases }
 										: { cases: [] }),

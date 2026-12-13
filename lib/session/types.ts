@@ -198,6 +198,8 @@ export interface PreviewFormChosenAfterCase {
 export interface PreviewTaskContinuation {
 	readonly moduleUuid: Uuid;
 	readonly formUuid?: Uuid;
+	/** The shared form whose Previous menu kept its primary choice. */
+	readonly previousFormUuid?: Uuid;
 	/** The retained menu's world survives ordinary Back from a chosen form. */
 	readonly returnModuleUuid?: Uuid;
 	readonly selectingModuleUuids: readonly Uuid[];

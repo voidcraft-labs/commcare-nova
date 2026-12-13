@@ -158,6 +158,11 @@ records, before evaluating the next task. It separately overlays the session's
 latest record catalog, preserving unrelated rows learned by Sync while the
 submitting form was open. A direct linked form keeps the entry-plus-effects
 snapshot; an ordinary new entry uses the updated session catalog.
+Each snapshot keeps the IDs changed by that session's submissions. This
+lets an Android worker save a linked form for a case the worker just closed.
+Rows a receipt repeats unchanged gain no such access. Sync replaces the
+catalog and retained selectors while a form already open keeps its entry.
+Web Apps still checks every carried choice against the destination list.
 Sync applies the production restore closure, whose owned seed reaches the
 worker's claim rows. A records screen whose module has an effective Search,
 once its search has run (`records.ts::recordsReadSearch`), reads HQ's
@@ -176,7 +181,35 @@ since Android follows every claim with a sync. Two sessions of one worker in a
 journey share that worker's claim rows, as two devices of one worker share
 HQ's, and each sees them at its next device read; the rows go with the
 namespace when the journey finishes, and a journey never reads the running
-Preview's claims. A session retained while claims were session state may still
+Preview's claims.
+
+Claims keep the Search that offered each record, including every parent
+selection on the way to a form. A menu that opens directly on Results
+does not send its prompt values until the worker presses Search. Rechecking
+the selection uses the same rule even after Details or a form menu.
+
+Each choice on an Advanced form can offer standalone Search. Search
+uses its own Details layout and waits for a choice even when the local
+list automatically opens a single match. When the worker selects a
+result or confirms Details, any claim runs before the form calculates
+later values. Earlier values stay fixed. When the local list is restricted
+to a parent, Search and Details can still show another parent's child.
+Web Apps checks the ID against the local list, even for a record already
+on the device. A failed check keeps the claim and restarts that step,
+including Search first, default results or automatic local selection
+when configured. Android keeps the offered result.
+
+The same platform rule applies when a form link or Previous supplies a
+choice, including a menu choice that opens its only match automatically.
+Web Apps walks the target choices in order and stops at the first
+missing record. Choosing another record there resumes the task. The
+next link reads the choices and opening values that reached the form,
+including that replacement. A shared form on a retained menu can reuse
+the submitted case only when it shares the submitting form's source and
+choice. Version 23 prevents resuming journeys that resolved these
+choices before their claim or skipped the destination list.
+
+A session retained while claims were session state may still
 store `claimedCaseIds`; `retainedState.ts` reads it and drops it. A case list
 menu entry's list (`navigation.ts::isCaseListMenuItemList`: the list the
 menu's entry opened, or a bare case list's landing) routes a chosen case by

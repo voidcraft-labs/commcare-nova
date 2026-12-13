@@ -2076,13 +2076,23 @@ export async function createSmokeBuilders(
 					properties: {},
 				},
 			});
-			await caseStore.insert({
+			const bea = await caseStore.insert({
 				appId,
 				row: {
 					case_type: seed.caseType,
 					case_name: seed.opens.caseName,
 					status: "open",
 					properties: { [seed.property]: seed.opens.value },
+				},
+			});
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: seed.pregnancies.caseType,
+					case_name: seed.pregnancySearch.otherCaseName,
+					status: "open",
+					parent_case_id: bea.caseId,
+					properties: {},
 				},
 			});
 			return { menuHeldCase: { appId, route: menuHeldCaseRoute(appId) } };

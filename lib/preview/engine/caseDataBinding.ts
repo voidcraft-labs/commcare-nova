@@ -251,6 +251,7 @@ import {
 	previewDeviceInput,
 	withRecordedWorkerRestore,
 } from "./previewDevice";
+import { previousTaskRecordChoices } from "./previousTask";
 import {
 	previewCaseStoreBindings,
 	type SearchInputValues,
@@ -312,6 +313,7 @@ import { serverPreviewDataRefusalOf } from "./serverDataRefusal";
 import type { ServerSearchWorld } from "./serverSearchRead";
 import {
 	openingCarryScope,
+	previousChoicesDigest,
 	requestedReceiptRun,
 	verifyFormOpening,
 	verifyFormOpeningEntry,
@@ -2779,6 +2781,7 @@ const claimSearchedCasesArgs = z
 		selections: z.array(searchClaimHandle).max(100).optional(),
 		prior: claimPriorSelectionsSchema.max(100),
 		priorSelections: z.array(priorClaimHandle).max(100).optional(),
+		viewerTimeZone: z.string().max(128).optional(),
 		personaUuid: z.string().optional(),
 		device: z.unknown().optional(),
 	})
@@ -2810,6 +2813,7 @@ export async function claimSearchedCasesAction(args: {
 	selection?: PreviewSearchClaimHandle;
 	selections?: readonly PreviewSearchClaimHandle[];
 	priorSelections?: readonly PreviewPriorClaimHandle[];
+	viewerTimeZone?: string;
 	personaUuid?: string;
 	device?: PreviewDevice;
 }): Promise<ClaimSearchedCasesResult> {
@@ -2893,7 +2897,10 @@ export async function claimSearchedCasesAction(args: {
 				? await readPreviewLookup(context.scope, [...tableIds])
 				: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
 			caseTypeSchemas: buildCaseTypeMap(doc),
-			timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+			timeZone:
+				parsed.viewerTimeZone === undefined
+					? Intl.DateTimeFormat().resolvedOptions().timeZone
+					: resolveViewerTimeZone(parsed.viewerTimeZone),
 			restoreScope: context.restoreScope,
 			selections: {},
 		};
@@ -3006,6 +3013,11 @@ export async function claimSearchedCasesAction(args: {
 			return { kind: "case-gone", message: CLAIM_CASE_GONE_MESSAGE };
 		if (err instanceof AppAccessError)
 			return claimAccessRefusal(err, CLAIM_VIEWER_MESSAGE);
+		if (err instanceof ViewerTimeZoneUnreadableError)
+			return {
+				kind: "refused",
+				message: unreadableViewerTimeZoneMessage(err.reported),
+			};
 		reportUnexpectedActionError("claimSearchedCases", err, {
 			appId: args.appId,
 		});
@@ -4533,6 +4545,22 @@ async function submitFormWithinRequest(
 						sourceRun,
 						projection.entryKey,
 					);
+		// Previous can retain a choice other than the submitted primary.
+		// Bind that exact prefix to the entry which actually committed.
+		const retained =
+			run &&
+			generation &&
+			opening &&
+			!recordSelection &&
+			opening.choices.length &&
+			previewPlatformRules(admitted.device.platform).poppedEntrySelections ===
+				"session"
+				? previousTaskRecordChoices(
+						committed,
+						projection.formUuid,
+						opening.choices,
+					)
+				: undefined;
 		const result = await store.applySubmission({
 			...envelope,
 			...(opening?.boundedFlatClose && ({ boundedFlatClose: true } as const)),
@@ -4554,6 +4582,13 @@ async function submitFormWithinRequest(
 				}),
 			submissionReceipt: {
 				...envelope.submissionReceipt,
+				...(binding &&
+					retained?.length && {
+						previousChoicesDigest: previousChoicesDigest(
+							binding.module,
+							retained,
+						),
+					}),
 				...(recordSelection &&
 					opening &&
 					binding && {

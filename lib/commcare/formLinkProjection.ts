@@ -109,7 +109,6 @@ import { carriedCreates } from "@/lib/domain/advancedEntryDatums";
 import { slotContext } from "@/lib/domain/expression/context";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import type { FormExpressionSlotRef } from "@/lib/domain/expression/types";
-import { firstOrderedModuleListingForm } from "@/lib/domain/formMembership";
 import {
 	basicMenuSelectionPath,
 	menuWithInheritedCaseSettings,
@@ -123,7 +122,10 @@ import {
 	lookupTypeIndexFromNaming,
 } from "./lookup/naming";
 import { emittedModuleKind } from "./moduleKind";
-import { ownCaseOperationFindings } from "./ownCaseOperationFindings";
+import {
+	entryCaseOperationPlace,
+	ownCaseOperationFindings,
+} from "./ownCaseOperationFindings";
 import {
 	type AdvancedLoadDatumInput,
 	advancedLoadDatumId,
@@ -2040,14 +2042,15 @@ export function formLinkTargetDatumIds(
 	const selections = targetSelectionDatums(doc, ctx, target).filter(
 		(datum) => datum.query === undefined,
 	);
+	// A shared entry keeps the parent's choice ID but supplies its own list.
+	const targetChoices =
+		target.type === "form"
+			? explicitFormCaseSelections(doc, target.formUuid)
+			: undefined;
 	const rows: EntryDatumId[] = [];
 	for (const selection of selections) {
 		const refs = new Map<string, DatumRef>();
 		const source = selection.selectionSourceModuleUuid;
-		const targetChoices =
-			target.type === "form"
-				? doc.forms[target.formUuid]?.caseSelections
-				: undefined;
 		if (
 			source !== undefined &&
 			(targetChoices?.filter(
@@ -2073,7 +2076,7 @@ export function formLinkTargetDatumIds(
 					if (row.id !== selection.id) continue;
 					const targetForm = target.type === "form" && form === target.formUuid;
 					const named =
-						targetForm && doc.forms[form]?.caseSelections !== undefined
+						targetForm && targetChoices !== undefined
 							? row.refs.find((ref) => ref.kind === "form-selection")
 							: undefined;
 					if (named) refs.set(datumRefKey(named), named);
@@ -2918,8 +2921,6 @@ export function moduleFrameActionsBuildable(
 	metadataOnly = false,
 ): boolean {
 	const projectedModules = projectedModuleSet(doc);
-	const moduleOf = (uuid: Uuid): Uuid | undefined =>
-		firstOrderedModuleListingForm(doc, uuid) as Uuid | undefined;
 	const modules = new Set<Uuid>();
 	const forms = new Set<Uuid>();
 	const pending = [...roots];
@@ -2950,10 +2951,11 @@ export function moduleFrameActionsBuildable(
 		if (!wellFormedCaseType(mod.caseType)) return false;
 	}
 	for (const uuid of forms) {
-		const form = doc.forms[uuid];
-		const moduleUuid = moduleOf(uuid);
-		if (form === undefined || moduleUuid === undefined) return false;
-		const caseType = moduleCaseTypeForActions(doc, moduleUuid);
+		const place = entryCaseOperationPlace(doc, uuid);
+		if (!place || !projectedModules.has(place.moduleUuid)) return false;
+		const { form, formUuid, caseType } = place;
+		if (!caseType && form.type !== "survey") return false;
+		if (!wellFormedCaseType(caseType)) return false;
 		if (
 			!(form.caseOperations ?? []).every(
 				(operation) =>
@@ -2964,16 +2966,7 @@ export function moduleFrameActionsBuildable(
 		// Entry metadata reads topology and declared case types. A private
 		// form may still need a name question before its case actions emit.
 		if (metadataOnly) continue;
-		if (
-			ownCaseOperationFindings({
-				form,
-				formUuid: uuid,
-				moduleUuid,
-				moduleName: doc.modules[moduleUuid]?.name ?? "",
-				caseType,
-			}).length > 0
-		)
-			return false;
+		if (ownCaseOperationFindings(place).length > 0) return false;
 		// The wire plan names the new case from the registration's own name
 		// (`CASE_CREATE_NAME_MISSING` without one), and reaches each question
 		// by its id (`INVALID_FIELD_ID` for one that is no XML name).
@@ -2984,7 +2977,7 @@ export function moduleFrameActionsBuildable(
 				?.name === undefined
 		)
 			return false;
-		for (const fieldUuid of descendantFieldUuids(doc, uuid))
+		for (const fieldUuid of descendantFieldUuids(doc, formUuid))
 			if (!XML_ELEMENT_NAME_REGEX.test(doc.fields[fieldUuid]?.id ?? ""))
 				return false;
 	}

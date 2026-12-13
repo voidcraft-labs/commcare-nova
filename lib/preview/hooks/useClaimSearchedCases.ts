@@ -39,6 +39,7 @@ import {
 	type PreviewPriorClaimHandle,
 	type PreviewSearchClaimHandle,
 } from "@/lib/preview/engine/caseDataBinding";
+import { viewerTimeZone } from "@/lib/preview/engine/caseDataBindingClient";
 import type { ClaimSearchedCasesResult } from "@/lib/preview/engine/caseDataBindingTypes";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import { useBuilderFormEngine } from "@/lib/preview/engine/provider";
@@ -232,6 +233,7 @@ export function useClaimSearchedCases(): {
 				const rawIds = new Set(sources.flatMap((source) => source.caseIds));
 				result = await claimSearchedCasesAction({
 					appId,
+					viewerTimeZone: viewerTimeZone(),
 					caseIds: ids.filter((id) => rawIds.has(id) || !sealedIds.has(id)),
 					sources,
 					prior,

@@ -197,6 +197,8 @@ import { ordinaryCaseResultCell } from "@/lib/preview/caseMap";
 import {
 	caseSelectionRouteCaseAction,
 	caseSelectionRowAction,
+	entryChoiceBehavior,
+	formEntryParentCase,
 	parentCaseConstraint as selectedParentConstraint,
 } from "@/lib/preview/caseSelectionNavigation";
 import {
@@ -1127,8 +1129,9 @@ export function CaseListScreen({
 		formActionCondition,
 		"case_list_action_condition",
 	);
-	const searchActionIsRelevant =
-		searchActionRead.kind === "read" && searchActionRead.value === true;
+	const searchRelevant =
+		searchActionRead.kind === "read" ? searchActionRead.value : false;
+	const searchActionIsRelevant = searchRelevant === true;
 	/* Search again on a skip-to-results menu opens the Search screen, which
 	 * the menu otherwise passes by; the worker's next search closes it. The
 	 * request stands and lets go as a search does (a crumb above the list, a
@@ -1148,8 +1151,7 @@ export function CaseListScreen({
 			: caseListScreenStep({
 					workflow: mod === undefined ? undefined : moduleSearchWorkflow(mod),
 					formsReadSearch,
-					searchRelevant:
-						searchActionRead.kind === "read" ? searchActionRead.value : false,
+					searchRelevant,
 					hasSubmitted: searchRun.hasSubmitted,
 					submittedFoundNothing:
 						emptySubmission !== undefined &&
@@ -1247,13 +1249,13 @@ export function CaseListScreen({
 		if (moduleUuid !== undefined)
 			setPreviewSearchState(moduleUuid, manualSearch());
 	}, [searchRun, moduleUuid, setPreviewSearchState]);
-	/* A retained flipbook submission belongs to the Search action. If a live
-	 * session/config edit makes that action irrelevant, show the ordinary case
-	 * list instead of silently keeping an inaccessible remote-search query. The
-	 * retained draft/submission resumes if the action becomes relevant again. */
-	const activeSearchInputValues = searchActionIsRelevant
-		? searchRun.submitted
-		: undefined;
+	/* The answer map starts empty, just like a Search submitted with every
+	 * prompt blank. Until a Search runs, Android browses the worker's own
+	 * cases. A retained submission applies only while its action is relevant. */
+	const activeSearchInputValues =
+		searchActionIsRelevant && searchRun.hasSubmitted
+			? searchRun.submitted
+			: undefined;
 	/* Registration can return to a list containing only the new case.
 	 * Formplayer can also return to an empty list after failing to select
 	 * a supplied case from a link, even when the Search itself found rows. */
@@ -1268,6 +1270,13 @@ export function CaseListScreen({
 	 * not the worker's restore; so do the reads of cases chosen from them. */
 	const readsSearchResults =
 		fixedResultCaseIds !== undefined || activeSearchInputValues !== undefined;
+	/* A search action's claim is its remote request's own post, posted as
+	 * soon as a result is chosen; a menu whose forms read the search posts
+	 * as the form opens. */
+	const claimsAtResult = !formsReadSearch && readsSearchResults;
+	// A registration return can also display a single keyed row. Only a
+	// standalone Search uses its own selection and rewinds into a form step.
+	const standaloneSearch = claimsAtResult && fixedResultCaseIds === undefined;
 	const readDoc = useMemo(
 		() =>
 			readsSearchResults
@@ -1426,11 +1435,11 @@ export function CaseListScreen({
 			sort: sortChoice,
 		};
 		let next = place;
+		// Search again clears the submission but keeps the pick on Web Apps.
 		if (placeSeen.search !== activeSearchInputValues)
-			next =
-				activeSearchInputValues === undefined
-					? { ...next, sort: LIST_ORDER }
-					: caseListPlaceOnSearch(next, platformRules.caseListReturn);
+			next = searchActionIsRelevant
+				? caseListPlaceOnSearch(next, platformRules.caseListReturn)
+				: { ...next, sort: LIST_ORDER };
 		if (listShown && !placeSeen.shown) {
 			const how = readBuilderHistoryArrival();
 			next = caseListPlaceOnReturn(
@@ -1750,14 +1759,26 @@ export function CaseListScreen({
 			!companionLookupDefinitionsCovered(expression, searchEnvironment.lookup),
 	);
 	const selectedParentCases = menuCaseContext?.parentCase;
+	const isFormEntry = entryStep !== undefined;
+	const under = entryStep?.under;
 	const parentCaseConstraint = useMemo(
 		() =>
-			selectedParentConstraint(
-				menuSource.doc,
-				selectionSourceUuid ?? moduleUuid,
-				selectedParentCases,
-			),
-		[menuSource.doc, moduleUuid, selectedParentCases, selectionSourceUuid],
+			isFormEntry
+				? formEntryParentCase(under, standaloneSearch)
+				: selectedParentConstraint(
+						menuSource.doc,
+						selectionSourceUuid ?? moduleUuid,
+						selectedParentCases,
+					),
+		[
+			isFormEntry,
+			under,
+			standaloneSearch,
+			menuSource.doc,
+			moduleUuid,
+			selectedParentCases,
+			selectionSourceUuid,
+		],
 	);
 	const lookupReadsResults = lookupArgumentFormulas.some((formula) => {
 		let reads = false;
@@ -1971,7 +1992,8 @@ export function CaseListScreen({
 	/* A claim is a case row the store holds, so the restore scope follows
 	 * what the worker owns and a claim never retires the choice that made
 	 * it: the device's next read holds the claimed case. */
-	const standingSubmission = submittedSearchOf(searchState)?.submission ?? "";
+	const standingSearch = submittedSearchOf(searchState);
+	const standingSubmission = standingSearch?.submission ?? "";
 	const selectionScopeKey = `${standingSubmission}\u0000${stateScopeKey}\u0000${restoreScopeKey}\u0000${previewSessionId}`;
 	const openedSearchResult = usePreviewSearchResultDetail(previewSessionId);
 	const openEntryResult =
@@ -2114,10 +2136,6 @@ export function CaseListScreen({
 		setSelectionAnnouncement(undefined);
 		setReviewSelection(false);
 	}, [previewing, selectionScopeKey]);
-	/* A search action's claim is its remote request's own post, posted as
-	 * soon as a result is chosen; a menu whose forms read the search posts
-	 * as the form opens. */
-	const claimsAtResult = !formsReadSearch && readsSearchResults;
 	/* Results and the Details opened from them are HQ's results rows; a
 	 * browse list is the device's own cases. */
 	const columnDisplayContext = useColumnDisplayContext(
@@ -2275,6 +2293,14 @@ export function CaseListScreen({
 	});
 	const csqlRuntime =
 		deviceValues.kind === "ready" ? deviceValues.value : undefined;
+	/* Back can rebuild a list before its Search prompts open. Keep the
+	 * worker's own cases and their actions off that Search while it restores. */
+	const readsList = caseListReadsResults(step, {
+		hasSubmitted: searchRun.hasSubmitted,
+		readsRegisteredCase: fixedResultCaseIds !== undefined,
+		standingSearch: standingSearch !== undefined,
+		searchRelevant,
+	});
 	const {
 		state,
 		fetching,
@@ -2298,10 +2324,7 @@ export function CaseListScreen({
 		 * menu's default search has run (`caseListReadsResults`), nor before
 		 * the device has worked out what the search sends. */
 		caseType:
-			!caseListReadsResults(step, {
-				hasSubmitted: searchRun.hasSubmitted,
-				readsRegisteredCase: fixedResultCaseIds !== undefined,
-			}) ||
+			!readsList ||
 			deviceValues.kind === "pending" ||
 			deviceValues.kind === "unavailable"
 				? undefined
@@ -2819,9 +2842,12 @@ export function CaseListScreen({
 		moduleUuid &&
 		resolveCaseFormContext(menuSource.doc.modules, moduleUuid)
 			?.inlineModuleUuid;
+	const entryChoice =
+		entryStep &&
+		entryChoiceBehavior(entryStep, standaloneSearch, detailColumns.length > 0);
 	const rowAction = caseSelectionRowAction({
-		hasDetails: entryStep
-			? entryStep.confirms
+		hasDetails: entryChoice
+			? entryChoice.confirms
 			: !inlineDetails &&
 				parentListHasDetails !== false &&
 				detailColumns.length > 0,
@@ -3212,7 +3238,7 @@ export function CaseListScreen({
 		pending: searchRun.pending === true,
 		refused: searchRun.refusal !== undefined,
 		readsRegisteredCase: fixedResultCaseIds !== undefined,
-		standingSearch: submittedSearchOf(searchState) !== undefined,
+		standingSearch: standingSearch !== undefined,
 	});
 	/* A hidden input is part of the search the automatic launch performs
 	 * (the device seeds it on every query-screen build), so editing one
@@ -3445,8 +3471,6 @@ export function CaseListScreen({
 		explicitRouteCloseRef.current = routeCaseId;
 		goOn(routeCase);
 	}, [routeCase, routeCaseAction, routeCaseId]);
-	// The entry's datum can choose a list's sole record even if it has a
-	// confirmation screen. The module's own list item has no such datum.
 	const resultDetailRequired =
 		readsSearchResults &&
 		hasSearchResultDetail &&
@@ -3492,10 +3516,13 @@ export function CaseListScreen({
 			standingSubmission,
 		],
 	);
+	// The entry's local list can choose a sole record even if it has a
+	// confirmation screen. Standalone Search waits for the worker's choice.
+	const autoSelectSingle = entryChoice?.autoSelectSingle;
 	const automaticallyChosen = useRef(false);
 	useEffect(() => {
 		if (
-			!entryStep?.autoSelectSingle ||
+			!autoSelectSingle ||
 			!current ||
 			automaticallyChosen.current ||
 			state.kind !== "rows" ||
@@ -3504,13 +3531,21 @@ export function CaseListScreen({
 			filterText
 		)
 			return;
-		if (entryStep.confirms)
+		if (rowAction === "detail")
 			automaticallyChosen.current = openChosenDetail(loadedRows[0]);
 		else {
 			automaticallyChosen.current = true;
 			routeCaseGoesOnRef.current?.(loadedRows[0], true);
 		}
-	}, [entryStep, current, state, loadedRows, filterText, openChosenDetail]);
+	}, [
+		autoSelectSingle,
+		current,
+		state,
+		loadedRows,
+		filterText,
+		rowAction,
+		openChosenDetail,
+	]);
 
 	const automaticSelectionCount =
 		state.kind === "rows"
@@ -3864,7 +3899,11 @@ export function CaseListScreen({
 		automatic = false,
 	) => {
 		if (entryStep) {
-			entryStep.onChoose(choiceOf(row), automatic);
+			const choice = choiceOf(row);
+			entryStep.onChoose(
+				standaloneSearch ? choice : { ...choice, searchSource: undefined },
+				automatic,
+			);
 			return;
 		}
 		if (openedFromCaseListMenuItem) {
@@ -5190,7 +5229,8 @@ export function CaseListScreen({
 					</p>
 				))}
 			{alwaysRegisterAction !== undefined &&
-				!(!platformRules.searchResultListActions && readsSearchResults) &&
+				(platformRules.searchResultListActions ||
+					(readsList && !readsSearchResults)) &&
 				step !== "search" &&
 				step !== "waiting" && (
 					<PreviewMenuChoice
@@ -5373,7 +5413,7 @@ export function CaseListScreen({
 					(platformRules.caseListDetailWording ? noItemsWording : undefined) ??
 					ownWording.emptyText
 				}
-				parentScoped={menuCaseContext?.parentCase !== undefined}
+				parentScoped={parentCaseConstraint !== undefined}
 				canEdit={canEdit}
 				searchErrorShown={hasSearchInputs && searchActionIsRelevant}
 				noMatchesAction={noMatchesAction}

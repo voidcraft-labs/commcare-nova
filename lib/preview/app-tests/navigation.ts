@@ -28,7 +28,10 @@ import {
 } from "@/lib/domain/listedForms";
 import type { Platform } from "@/lib/domain/platforms";
 import { previewExpressionContext } from "@/lib/preview/engine/expressionContext";
-import type { PreviewEntryChoice } from "@/lib/session/types";
+import type {
+	PreviewCaseChoice,
+	PreviewEntryChoice,
+} from "@/lib/session/types";
 import { EMPTY_AFTER_SUBMIT_STACK } from "../afterSubmitStack";
 import { caseListMenuItemSelection } from "../caseListMenuItemRoute";
 import { previewCaseSelectionPath } from "../caseSelectionNavigation";
@@ -705,6 +708,19 @@ export function enterAppTestForm(
 	};
 }
 
+/** An automatic Search displays the starting answers without sending
+ * them as filters. Keep that distinction through Details and later claims. */
+export function appTestSearchSource(
+	screen: AppTestRecordsScreen | undefined,
+): PreviewCaseChoice["searchSource"] {
+	if (!screen?.searchAnswers) return;
+	return {
+		moduleUuid: screen.moduleUuid,
+		answers: screen.searchAnswers,
+		...(screen.searchEntry?.defaultSearch && { defaultSearch: true as const }),
+	};
+}
+
 export function selectAppTestRecords(
 	context: AppTestContext,
 	state: AppTestSessionState,
@@ -715,12 +731,15 @@ export function selectAppTestRecords(
 		throw new AppTestActionError(
 			"Open a record list before selecting records.",
 		);
+	const searchSource = appTestSearchSource(screen);
 	if (screen.formEntry) {
 		const entry = screen.formEntry;
 		if (rows.length !== 1)
 			throw new AppTestActionError("Choose one record for this form.");
 		const chosen = {
 			...previewCaseChoiceOf(rows[0]),
+			...(searchSource &&
+				rows[0].heldOnDevice !== undefined && { searchSource }),
 			selectionUuid: entry.next.selectionUuid,
 			earlierValues: entry.values,
 		};
@@ -765,13 +784,7 @@ export function selectAppTestRecords(
 		caseType: mod.caseType,
 		cases: rows.map((row) => ({
 			...previewCaseChoiceOf(row),
-			...(screen.searchAnswers !== undefined &&
-				row.heldOnDevice !== undefined && {
-					searchSource: {
-						moduleUuid: screen.moduleUuid,
-						answers: screen.searchAnswers,
-					},
-				}),
+			...(searchSource && row.heldOnDevice !== undefined && { searchSource }),
 			caseName: row.case_name || "Case",
 			caseProperties: Object.fromEntries(caseRowToFormPreload(row)),
 		})),

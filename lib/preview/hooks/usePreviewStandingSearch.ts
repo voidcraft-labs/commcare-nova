@@ -10,6 +10,7 @@ import {
 	beginPreviewStandingSearch,
 	readCurrentPreviewSearchContexts,
 	readCurrentPreviewStandingSearches,
+	recordPreviewStandingSearches,
 	usePreviewSearchContexts,
 	usePreviewStandingSearches,
 } from "@/lib/routing/useClientPath";
@@ -112,26 +113,31 @@ export function useSetPreviewStandingSearchState(): (
 	const session = useBuilderSessionApi();
 	return useCallback(
 		(moduleUuid, state) => {
-			if (state !== undefined && state.kind !== "not-searched") {
-				const { previewSearchStates, previewSessionId } = session.getState();
-				const recorded = readCurrentPreviewStandingSearches();
-				const held = previewSearchesOnEntry(
-					previewSearchStates,
-					new Set(recorded),
-					readCurrentPreviewSearchContexts(previewSessionId),
-				);
-				const live = new Set(
-					Object.entries(held)
-						.filter(([uuid]) => uuid !== moduleUuid)
-						.map(([, search]) =>
-							search.kind === "not-searched" ? "" : search.submission,
-						),
-				);
+			const { previewSearchStates, previewSessionId } = session.getState();
+			const recorded = readCurrentPreviewStandingSearches();
+			const held = previewSearchesOnEntry(
+				previewSearchStates,
+				new Set(recorded),
+				readCurrentPreviewSearchContexts(previewSessionId),
+			);
+			const live = new Set(
+				Object.entries(held)
+					.filter(([uuid]) => uuid !== moduleUuid)
+					.map(([, search]) =>
+						search.kind === "not-searched" ? "" : search.submission,
+					),
+			);
+			const remaining = recorded.filter((submission) => live.has(submission));
+			if (state === undefined || state.kind === "not-searched") {
+				// A choice rejected on this entry retires its Search here too.
+				// Let the menu decide whether to open on prompts or Results.
+				recordPreviewStandingSearches(remaining, previewSessionId);
+			} else {
 				/* After a submission's end on this entry, a search written here
 				 * (a registration re-keying its menu's search to the new case,
 				 * the same search or a new one) is the landing's to carry on. */
 				beginPreviewStandingSearch(
-					recorded.filter((submission) => live.has(submission)),
+					remaining,
 					{ moduleUuid, state },
 					previewSessionId,
 				);

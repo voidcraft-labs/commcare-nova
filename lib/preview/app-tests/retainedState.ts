@@ -7,9 +7,25 @@ import type { CaseDatabaseSnapshot } from "../engine/xpathInstances";
 import { AppTestActionError } from "./errors";
 import type {
 	AppTestAfterSubmitRoute,
+	AppTestCaseSnapshot,
 	AppTestSessionState,
 	AppTestState,
 } from "./types";
+
+/** Keep the receipt history with the rows it belongs to. A Sync replaces
+ * the catalog, but a form already open still holds its own earlier rows. */
+export function retainSubmittedCases(
+	cases: CaseDatabaseSnapshot,
+	prior: AppTestCaseSnapshot,
+	changed: readonly string[] = [],
+): AppTestCaseSnapshot {
+	const submitted = new Set([...(prior.submittedCaseIds ?? []), ...changed]);
+	if (!submitted.size) return cases;
+	const submittedCaseIds = cases.rows.flatMap(({ case_id }) =>
+		submitted.has(case_id) ? [case_id] : [],
+	);
+	return submittedCaseIds.length ? { ...cases, submittedCaseIds } : cases;
+}
 
 /** A session as a checkpoint stores it: one retained while claims were
  *  session state may still carry `claimedCaseIds`. A claim is now a claim row
@@ -28,7 +44,7 @@ function restoreSession({
 	afterSubmitStack,
 	...state
 }: StoredAppTestSession): AppTestSessionState {
-	const restore = (snapshot: CaseDatabaseSnapshot): CaseDatabaseSnapshot => ({
+	const restore = (snapshot: AppTestCaseSnapshot): AppTestCaseSnapshot => ({
 		...snapshot,
 		rows: snapshot.rows.map((row) => ({
 			...row,

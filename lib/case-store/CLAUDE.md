@@ -106,6 +106,12 @@ list. Form calculations continue to use the signed opening they received.
 Dates for a local write use the worker's zone. A fresh restore uses HQ's
 calendar day, and the storage timestamps retain their instant.
 
+When Previous on Android keeps an earlier choice for the same form,
+the receipt records a digest of the menu and the ordered choices from
+the submitted opening. Only the matching prefix on the current device
+journal can supply those records again. Earlier receipts without that
+digest keep the ordinary list checks.
+
 On a form-initiated type change, the transaction preserves each untouched
 case value. Where a numeric property's declaration changes, it stores the
 source type's lexical value, such as integer `7` or decimal `7.0`. New
@@ -263,6 +269,12 @@ A positioned create hidden by its authored group supplies a blank ID to
 expressions in the same or a nested row. It creates no case and contributes
 no effect to the replay receipt.
 
+
+The signed opening identifies each primary case and its actual type.
+Include the original form's implicit type assignment and guard type in
+the schema locks. An implicit type runs in the main block, even on a
+close. A separate guard runs in its own position. Keep the distinction
+between a block with no update leaves and one whose answers were skipped.
 
 A submitted case type keeps HQ's received spelling in Postgres and Core's
 trimmed spelling in the device receipt. HQ's form receiver parses datetime

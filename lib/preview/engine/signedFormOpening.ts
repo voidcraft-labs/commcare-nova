@@ -31,6 +31,18 @@ const decompress = promisify(gunzip);
 // Keep room within the one-MiB Server Action body for answers, choices and attachments.
 const INLINE_BYTES = 256 * 1024;
 
+/** The ordered choices the submitted form leaves on the Android frame.
+ * Exclude labels and display metadata, which can change after submission. */
+export function previousChoicesDigest(
+	module: string,
+	choices: readonly { readonly selection: string; readonly caseId: string }[],
+): string {
+	return canonicalJsonDigest({
+		module,
+		choices: choices.map(({ selection, caseId }) => ({ selection, caseId })),
+	});
+}
+
 /** Authority to carry a committed receipt's patch across entries on the
  * same logical device run. The source entry is looked up by its receipt
  * key independently of the destination entry and form. */
