@@ -43,6 +43,7 @@ import {
 	proseText,
 	replacementFormSelection,
 	type SharedFormSelection,
+	tileCell,
 	type Uuid,
 } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
@@ -1027,6 +1028,88 @@ describe("a saved case ID beside another connection", () => {
 		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
 	});
 
+	const opening = (datum: Uuid) =>
+		term({ kind: "session-datum", datum: { kind: "entry-value", datum } });
+	const homeId = U("opening_home");
+	const opened = opening(homeId);
+	const generated: Expression = { kind: "call", fn: "uuid", args: [] };
+
+	it.each([
+		["an empty ID", term(literal("")), opened, true],
+		["the selected ID", selected, opened, false],
+		["a generated ID", generated, opened, false],
+		[
+			"empty text before a fallback",
+			term(literal("")),
+			coalesce(opened, selected),
+			false,
+		],
+		[
+			"spaces before a fallback",
+			term(literal(" ")),
+			coalesce(opened, selected),
+			true,
+		],
+	] as const)(
+		"checks home when the opening calculation supplies %s",
+		(_, value, expression, clears) => {
+			const doc = updateHome(expression);
+			doc.forms[HOUSEHOLD_VISIT].computedDatums = [
+				{ uuid: homeId, key: "opening_home", value },
+			];
+			expect(codes(doc)).toEqual(
+				clears ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
+			);
+		},
+	);
+
+	it.each([false, true])(
+		"checks earlier opening values on a shared entry (empty %s)",
+		(empty) => {
+			const doc = updateHome(opened);
+			doc.forms[HOUSEHOLD_VISIT].computedDatums = [
+				{ uuid: homeId, key: "opening_home", value: fixed },
+			];
+			const entry = shareVisit(doc);
+			const first = U("earlier_id");
+			doc.forms[entry].computedDatums = [
+				{
+					uuid: first,
+					key: "earlier_id",
+					value: empty ? term(literal("")) : fixed,
+				},
+				{ uuid: U("shared_home"), key: "opening_home", value: opening(first) },
+			];
+			expect(codes(doc)).toEqual(
+				empty ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
+			);
+		},
+	);
+
+	it.each([false, true])(
+		"checks home when a grouped tile has no parent (fallback %s)",
+		(fallback) => {
+			const group = term({
+				kind: "session-datum",
+				datum: { kind: "tile-group-parents", module: HOUSEHOLDS },
+			});
+			const doc = updateHome(fallback ? coalesce(group, selected) : group);
+			const list = caseListConfig([
+				{ field: "case_name", header: "Name" },
+				{ field: "remark", header: "Remark" },
+			]);
+			list.columns = list.columns.map((column, index) => ({
+				...column,
+				tile: tileCell(0, index, 4, 1),
+			}));
+			list.tile = { grouping: { identifier: "parent", headerRows: 1 } };
+			doc.modules[HOUSEHOLDS].caseListConfig = list;
+			expect(codes(doc)).toEqual(
+				fallback ? [] : ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"],
+			);
+		},
+	);
+
 	it("cannot rely on a required case choice read through a wildcard root", () => {
 		const doc = updateHome(
 			term({ ...formField(answer), spelling: "absolute", rootWildcard: true }),
@@ -1101,28 +1184,33 @@ describe("a saved case ID beside another connection", () => {
 		},
 	);
 
+	function shareVisit(doc: BlueprintDoc) {
+		doc.modules[HOUSEHOLDS].heldKind = "advanced";
+		const entry = U("another_visit");
+		doc.forms[entry] = {
+			uuid: entry,
+			name: "Another visit",
+			id: "another_visit",
+			type: "followup",
+			shadowOf: {
+				form: HOUSEHOLD_VISIT,
+				selections: formCaseSelections(doc, HOUSEHOLD_VISIT).map(
+					replacementFormSelection,
+				),
+			},
+		};
+		doc.formOrder[HOUSEHOLDS].push(entry);
+		doc.fieldOrder[entry] = [];
+		return entry;
+	}
+
 	it.each([false, true])(
 		"checks a deep link on a second entry of the same form (%s)",
 		(linked) => {
 			const doc = homeFromRestoredCase();
-			doc.modules[HOUSEHOLDS].heldKind = "advanced";
-			const entry = U("another_visit");
-			doc.forms[entry] = {
-				uuid: entry,
-				name: "Another visit",
-				id: "another_visit",
-				type: "followup",
-				shadowOf: {
-					form: HOUSEHOLD_VISIT,
-					selections: formCaseSelections(doc, HOUSEHOLD_VISIT).map(
-						replacementFormSelection,
-					),
-				},
-			};
+			const entry = shareVisit(doc);
 			if (linked)
 				doc.forms[entry].entryPoint = { uuid: U("visit_link"), id: "visit" };
-			doc.formOrder[HOUSEHOLDS].push(entry);
-			doc.fieldOrder[entry] = [];
 			expect(codes(doc)).toEqual(
 				linked ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
 			);

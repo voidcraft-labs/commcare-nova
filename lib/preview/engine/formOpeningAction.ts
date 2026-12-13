@@ -1309,7 +1309,7 @@ async function readOpening(
 			// list, and only for that choice and the exact submitted ID.
 			return (
 				selection !== undefined &&
-				automatic?.rechecks?.get(selection) === caseId &&
+				automatic?.rechecks?.get(selection)?.has(caseId) === true &&
 				rows.has(caseId)
 			);
 		}

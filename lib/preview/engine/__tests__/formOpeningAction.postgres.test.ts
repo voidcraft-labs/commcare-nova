@@ -103,6 +103,7 @@ import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransactio
 import { workerListDocument } from "@/lib/preview/workerModule";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
+import { allocatedChildDoc } from "../../app-tests/__tests__/allocatedChild";
 import {
 	launchEntryPointAction,
 	updateEndpointCaseArgumentsAction,
@@ -16996,13 +16997,8 @@ it("replays a calculation over the case list's search text the signed opening ho
 	expect(saved.rows).toEqual([{ typed: "3" }]);
 }, 20_000);
 
-/* A deep link that supplies the new case's ID opens a form whose signed
- * session names that ID. Its submission creates the case under the ID the
- * opening signed and no other, whatever else the form's opening needs. */
-it("creates a deep link's case only under the ID its signed opening holds", async () => {
+async function seedDeepLink(app: string, doc: BlueprintDoc) {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic deep link supplies");
-	const app = "deep-link-supplied-id";
-	const doc = endpointWireFixture("registration-supplied");
 	await h.seedProjectMember(member.id, project, "owner");
 	await h.pool().query(
 		`INSERT INTO auth_session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
@@ -17021,9 +17017,25 @@ it("creates a deep link's case only under the ID its signed opening holds", asyn
 		loadBlueprint: true,
 		required: "edit",
 	});
-	if (context.kind !== "ready" || !context.blueprint)
-		throw new Error("Expected the committed registration.");
+	if (
+		context.kind !== "ready" ||
+		!context.blueprint ||
+		context.baseSeq === undefined
+	)
+		throw new Error("Expected the committed app.");
 	const committed = hydratePersistedBlueprint(context.blueprint);
+	return { device, context, committed, expectedSeq: context.baseSeq };
+}
+
+/* A deep link that supplies the new case's ID opens a form whose signed
+ * session names that ID. Its submission creates the case under the ID the
+ * opening signed and no other, whatever else the form's opening needs. */
+it("creates a deep link's case only under the ID its signed opening holds", async () => {
+	const app = "deep-link-supplied-id";
+	const { device, context, committed } = await seedDeepLink(
+		app,
+		endpointWireFixture("registration-supplied"),
+	);
 	// The form records no worker history, so nothing else ties the IDs.
 	expect(formNeedsWorkerHistory(committed, ENDPOINT_FORM)).toBe(false);
 	const blueprintDigest = await blueprintRevisionDigest(committed);
@@ -17122,3 +17134,115 @@ it("creates a deep link's case only under the ID its signed opening holds", asyn
 		);
 	expect(saved.rows).toEqual([{ case_id: "planned-visit" }]);
 }, 20_000);
+
+it("reopens the Web Apps episode list when Save to Case changes the type of a child named by a deep link", async () => {
+	const app = "deep-link-supplied-child-id";
+	const { doc, households, episodes, start, finish, name } =
+		allocatedChildDoc(app);
+	const form = doc.forms[start];
+	const child = form.caseOperations?.find(
+		(op) => op.action === "create" && op.placement?.kind === "basic",
+	);
+	if (!child) throw new Error("Expected a Basic child case.");
+	const entryPointUuid = testUuid("review-episode-link");
+	form.entryPoint = { uuid: entryPointUuid, id: "review_episode" };
+	form.entryCaseCreations = [child.uuid];
+	const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
+	const { device, committed, expectedSeq } = await seedDeepLink(app, doc);
+	await h.pool().query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'home','household','Home','open',$3,'{}'),
+		       ($1,$2,'eligible','episode','Eligible','open',$3,'{}')`,
+		[app, project, member.id],
+	);
+	const caseId = "planned-episode";
+	const entrySupplies = {
+		entryPointUuid,
+		creations: [{ operationUuid: child.uuid, caseId }],
+	};
+	const launched = await launchEntryPointAction({
+		appId: app,
+		device,
+		expectedSeq,
+		selections: [{ moduleUuid: households, caseIds: ["home"] }],
+		...entrySupplies,
+	});
+	if (launched.kind !== "ready") throw new Error(JSON.stringify(launched));
+	const target = launched.launch.formTarget;
+	expect(target).toMatchObject({ formUuid: start, entrySupplies });
+	const run = launched.launch.run ?? v7();
+	const entry = v7();
+	const generation = v7();
+	const blueprintDigest = await blueprintRevisionDigest(committed);
+	const request = { app, blueprintDigest, run };
+	const opened = await readFormOpeningAction(
+		{
+			...request,
+			module: households,
+			form: start,
+			entry,
+			bound: target?.cases?.map((choice) => choice.caseId),
+			entrySupplies,
+		},
+		device,
+	);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	const saved = await submitFormAction(
+		{
+			kind: "followup",
+			formUuid: start,
+			entryKey: entry,
+			caseIds: ["home"],
+			entrySupplies,
+			formOpening: { run, module: households, evidence: opened.evidence },
+			attachmentRefs: [],
+			operationAnswers: {
+				root: [{ fieldUuid: name, value: "New episode" }],
+				repeats: [],
+			},
+		},
+		app,
+		blueprintDigest,
+		undefined,
+		undefined,
+		undefined,
+		device,
+		undefined,
+		run,
+		undefined,
+		generation,
+	);
+	if (saved.kind !== "followup") throw new Error(JSON.stringify(saved));
+	expect(saved.caseDatabasePatch?.rows).toContainEqual(
+		expect.objectContaining({ case_id: caseId, case_type: "reviewed" }),
+	);
+
+	const next = { ...request, module: episodes, form: finish, entry: v7() };
+	const linked = {
+		...next,
+		bound: [caseId],
+		receiptRange: { generation, last: entry },
+	};
+	expect(
+		await readFormOpeningAction({ ...linked, bound: ["home"] }, device),
+	).toMatchObject({ kind: "record-unavailable" });
+	const retry = await readFormOpeningAction(linked, device);
+	if (retry.kind !== "opening" || !retry.next)
+		throw new Error(JSON.stringify(retry));
+	expect(retry.next.moduleUuid).toBe(episodes);
+	expect(retry.projection.primaryCaseIds).toEqual([]);
+	expect(
+		await readFormOpeningAction(
+			{
+				...next,
+				previous: retry.evidence,
+				choice: { selection: retry.next.selectionUuid, caseId: "eligible" },
+			},
+			device,
+		),
+	).toMatchObject({
+		kind: "opening",
+		projection: { primaryCaseIds: ["eligible"], complete: true },
+	});
+});

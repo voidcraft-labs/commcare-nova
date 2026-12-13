@@ -686,6 +686,7 @@ export async function submitAppTest(
 									module: screen.moduleUuid,
 									key: enteredKey,
 									operations: result.operations,
+									suppliedCaseIds: built.program.suppliedCaseIds,
 								},
 								linkedId,
 							)));

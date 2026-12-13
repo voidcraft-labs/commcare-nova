@@ -106,6 +106,12 @@ list. Form calculations continue to use the signed opening they received.
 Dates for a local write use the worker's zone. A fresh restore uses HQ's
 calendar day, and the storage timestamps retain their instant.
 
+The receipt keeps the menu from the signed opening, including on a
+single-case form listed in multiple menus. If the form opened through a
+deep link that supplied IDs for new cases, it also keeps those validated
+IDs by creation operation. A supplied ID records the allocation. Only an
+executed create records that the worker saved the case.
+
 When Previous on Android keeps an earlier choice for the same form,
 the receipt records a digest of the menu and the ordered choices from
 the submitted opening. Only the matching prefix on the current device

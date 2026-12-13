@@ -26,6 +26,7 @@ import {
 } from "@/lib/domain";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
+	datumRefKey,
 	eq,
 	formField,
 	literal,
@@ -954,7 +955,11 @@ async function beginVisit(
 	};
 }
 
-function visitLinks(doc: BlueprintDoc, device: PreviewDevice) {
+function visitLinks(
+	doc: BlueprintDoc,
+	device: PreviewDevice,
+	routeMenuUuid?: Uuid,
+) {
 	// Use the same frame and choice projection as FormScreen. The shared
 	// entry must receive the replacement's identity, not just a menu case.
 	const identity = previewAsMe(member, doc);
@@ -971,6 +976,7 @@ function visitLinks(doc: BlueprintDoc, device: PreviewDevice) {
 		const cases = restoreOpeningCases(opening.cases);
 		const entry = entrySessionData(doc, formUuid, {
 			appId: app,
+			routeModuleUuid: routeMenuUuid,
 			session,
 			entryKey,
 			boundCases: caseIds.map((caseId) => ({ caseId })),
@@ -985,6 +991,7 @@ function visitLinks(doc: BlueprintDoc, device: PreviewDevice) {
 		const input = {
 			doc,
 			formUuid,
+			routeMenuUuid,
 			session,
 			usercase: identity.usercase,
 			sessionDatums: entry.values,
@@ -2116,22 +2123,50 @@ type EpisodeTarget =
 	| "ordinary"
 	| "automatic"
 	| "two episodes"
-	| "household first";
+	| "household first"
+	| "under household";
+type HouseholdRoute = "original" | "listing";
+type ChildLink = "child ID" | "manual child ID";
+type ChildSource =
+	| ChildLink
+	| "skipped create"
+	| "literal ID"
+	| "literal link ID";
 
 async function linkAllocatedChild(
 	device: PreviewDevice,
 	target: EpisodeTarget = "ordinary",
-	source: "child ID" | "skipped create" | "literal ID" = "child ID",
+	source: ChildSource = "child ID",
+	route?: HouseholdRoute,
 ) {
 	const last = testUuid("review-episode-entry");
 	const caseId = entryDatumCaseId(app, last, "new-child-case:episode");
+	const manual = source === "manual child ID" || source === "literal link ID";
+	const underHousehold = target === "under household";
 	const { doc, households, episodes, start, name, finish, inspect, note } =
 		allocatedChildDoc(app, {
 			autoSelectSingle: target === "automatic",
+			underHousehold,
 			skipCreate: source === "skipped create",
 			literalId: source === "literal ID" ? caseId : undefined,
+			manualLink: manual
+				? { literalId: source === "literal link ID" ? caseId : undefined }
+				: undefined,
 		});
-	const named = target === "two episodes" || target === "household first";
+	const listing = testUuid("household-shortcut");
+	if (route) {
+		doc.modules[listing] = {
+			uuid: listing,
+			id: "household_shortcut",
+			name: "Household shortcut",
+			formsFromMenu: { menuUuid: households },
+			caseListConfig: caseListConfig([{ field: "case_name", header: "Home" }]),
+		};
+		doc.moduleOrder.push(listing);
+		doc.formOrder[listing] = [];
+	}
+	const routeMenu = route === "listing" ? listing : households;
+	const named = target !== "ordinary" && target !== "automatic";
 	if (named) {
 		// The last episode choice supplies the form's own case. A link
 		// can supply the same child ID to both independent episode choices.
@@ -2151,9 +2186,32 @@ async function linkAllocatedChild(
 				name: "Current episode",
 				tag: "current",
 				caseType: "episode",
-				source: { kind: "choose", module: episodes },
+				source: {
+					kind: "choose",
+					module: episodes,
+					...(underHousehold && {
+						under: { selection: priorRecord, identifier: "parent" },
+					}),
+				},
 			},
 		];
+		const [link] = doc.forms[start].formLinks ?? [];
+		if (link.datums) {
+			const [{ xpath }] = link.datums;
+			link.datums = [
+				{
+					name: { kind: "form-selection", selection: priorRecord },
+					xpath:
+						target === "two episodes"
+							? xpath
+							: term({
+									kind: "session-datum",
+									datum: { kind: "selected-case", module: households },
+								}),
+				},
+				{ name: { kind: "form-selection", selection: currentEpisode }, xpath },
+			];
+		}
 	}
 	const { pool, blueprintDigest, run, generation, submit } = await seedOpening(
 		device,
@@ -2173,6 +2231,19 @@ async function linkAllocatedChild(
 			VALUES ($1,$2,'earlier','episode','Earlier','open',$3,'{}')`,
 			[app, project, member.id],
 		);
+	if (underHousehold) {
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,'away','household','Away','open',$3,'{}'),
+			       ($1,$2,'elsewhere','episode','Elsewhere','open',$3,'{}')`,
+			[app, project, member.id],
+		);
+		await pool.query(
+			`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+			VALUES ('eligible','home','household','parent','child',1),
+			       ('elsewhere','away','household','parent','child',1)`,
+		);
+	}
 	if (source === "skipped create")
 		await pool.query(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
@@ -2183,7 +2254,7 @@ async function linkAllocatedChild(
 	const opening = await readFormOpeningAction(
 		{
 			...request,
-			module: households,
+			module: routeMenu,
 			form: start,
 			entry: last,
 			bound: ["home"],
@@ -2192,7 +2263,7 @@ async function linkAllocatedChild(
 	);
 	if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
 	const result = await submit(start, last, "home", name, "New episode", {
-		module: households,
+		module: routeMenu,
 		run,
 		evidence: opening.evidence,
 	});
@@ -2200,8 +2271,18 @@ async function linkAllocatedChild(
 	if (!patch) throw new Error("Expected the household submission");
 	const saved = patch.rows.find((row) => row.case_id === caseId);
 	if (source === "skipped create") expect(saved).toBeUndefined();
+	else if (manual)
+		expect(saved).toMatchObject({ case_type: "episode", status: "closed" });
 	else expect(saved).toMatchObject({ case_type: "reviewed" });
-	const projected = visitLinks(doc, device)(
+	if (underHousehold)
+		expect(patch.indices).toContainEqual(
+			expect.objectContaining({
+				case_id: caseId,
+				ancestor_id: "home",
+				identifier: "parent",
+			}),
+		);
+	const projected = visitLinks(doc, device, routeMenu)(
 		start,
 		last,
 		result.caseIds,
@@ -2224,10 +2305,17 @@ async function linkAllocatedChild(
 	return { caseId, linked, destination, submit, inspect, note };
 }
 
-it("keeps the allocated child ID on Android after Save to Case changes its type", async () => {
+async function verifyAndroidAllocatedChild(
+	source: ChildLink,
+	route?: HouseholdRoute,
+) {
 	const device = androidDevice();
-	const { caseId, linked, submit, inspect, note } =
-		await linkAllocatedChild(device);
+	const { caseId, linked, submit, inspect, note } = await linkAllocatedChild(
+		device,
+		"ordinary",
+		source,
+		route,
+	);
 	for (const change of [
 		{ bound: ["other"] },
 		{ bound: ["home"] },
@@ -2250,33 +2338,88 @@ it("keeps the allocated child ID on Android after Save to Case changes its type"
 	});
 	expect(
 		saved.caseDatabasePatch?.rows.find((row) => row.case_id === caseId),
-	).toMatchObject({ case_type: "reviewed", properties: { note: "Done" } });
+	).toMatchObject({
+		...(source === "manual child ID"
+			? { case_type: "episode", status: "closed" }
+			: { case_type: "reviewed" }),
+		properties: { note: "Done" },
+	});
+}
+
+it("keeps the allocated child ID on Android after Save to Case changes its type", async () => {
+	await verifyAndroidAllocatedChild("child ID");
 });
+
+it("keeps the closed episode on Android when a link explicitly copies the child ID", async () => {
+	await verifyAndroidAllocatedChild("manual child ID");
+});
+
+it("keeps the Android child ID when the household form opened through another menu", async () => {
+	await verifyAndroidAllocatedChild("child ID", "listing");
+});
+
+async function verifyWebAppsAllocatedChild(
+	source: ChildLink,
+	autoSelectSingle = false,
+	route?: HouseholdRoute,
+) {
+	const device = webAppsDevice();
+	const { caseId, linked, inspect } = await linkAllocatedChild(
+		device,
+		autoSelectSingle ? "automatic" : "ordinary",
+		source,
+		route,
+	);
+	await verifyAutomaticRetry(device, linked, caseId, {
+		sibling: inspect,
+		unrelatedId: "other",
+		replacement: "eligible",
+		autoSelectSingle,
+	});
+}
 
 it.each([false, true])(
 	"rechecks the allocated child ID on Web Apps after a type change (auto-select %s)",
 	async (autoSelectSingle) => {
-		const device = webAppsDevice();
-		const { caseId, linked, inspect } = await linkAllocatedChild(
+		await verifyWebAppsAllocatedChild("child ID", autoSelectSingle);
+	},
+);
+
+it("rechecks the child ID on Web Apps when a second menu lists the submitted household form", async () => {
+	await verifyWebAppsAllocatedChild("child ID", false, "original");
+});
+
+it("restarts the Basic Web Apps episode list when a link explicitly copies the closed child ID", async () => {
+	await verifyWebAppsAllocatedChild("manual child ID");
+});
+
+it.each([webAppsDevice(), androidDevice()])(
+	"refuses a literal link matching the closed child ID on $platform",
+	async (device) => {
+		const { linked } = await linkAllocatedChild(
 			device,
-			autoSelectSingle ? "automatic" : "ordinary",
+			"ordinary",
+			"literal link ID",
 		);
-		await verifyAutomaticRetry(device, linked, caseId, {
-			sibling: inspect,
-			unrelatedId: "other",
-			replacement: "eligible",
-			autoSelectSingle,
+		expect(await readFormOpeningAction(linked, device)).toMatchObject({
+			kind: "record-unavailable",
 		});
 	},
 );
 
-it.each(["two episodes", "household first"] as const)(
-	"retries the first Web Apps choice that rejects the allocated child ID (%s)",
-	async (target) => {
+it.each([
+	["two episodes", "child ID"],
+	["household first", "child ID"],
+	["household first", "manual child ID"],
+	["under household", "child ID"],
+] as const)(
+	"retries the first Web Apps choice that rejects the allocated child ID (%s, %s)",
+	async (target, source) => {
 		const device = webAppsDevice();
 		const { caseId, linked, destination } = await linkAllocatedChild(
 			device,
 			target,
+			source,
 		);
 		const household = { selection: priorRecord, caseId: "home" };
 		const episode = { selection: currentEpisode, caseId };
@@ -2324,6 +2467,22 @@ it.each(["two episodes", "household first"] as const)(
 			});
 		}
 		const choice = { selection: currentEpisode, caseId: "eligible" };
+		if (target === "under household") {
+			expect(opened.next?.under).toMatchObject({
+				caseId: "home",
+				identifier: "parent",
+			});
+			expect(
+				await readFormOpeningAction(
+					{
+						...destination,
+						previous: opened.evidence,
+						choice: { ...choice, caseId: "elsewhere" },
+					},
+					device,
+				),
+			).toMatchObject({ kind: "reopen" });
+		}
 		expect(
 			await readFormOpeningAction(
 				{ ...destination, previous: opened.evidence, choice },
@@ -2718,15 +2877,29 @@ it.each([
 	{ device: androidDevice(), route: "active link" },
 	{ device: androidDevice(), route: "allocated child ID otherwise" },
 	{ device: androidDevice(), route: "allocated child ID active link" },
+	{ device: androidDevice(), route: "skipped child create otherwise" },
 ])(
 	"resumes Previous before a dependent member choice on $device.platform ($route)",
 	async ({ device, route }) => {
-		const created =
+		const skipped = route === "skipped child create otherwise";
+		const allocated =
+			skipped ||
 			route === "allocated child ID otherwise" ||
 			route === "allocated child ID active link";
 		const active =
 			route === "active link" || route === "allocated child ID active link";
 		const newHousehold = testUuid("open-household");
+		const entry = testUuid("visit-member");
+		const allocation = {
+			kind: "new-child-case",
+			caseType: "household",
+			operation: newHousehold,
+		} as const;
+		const allocatedId = entryDatumCaseId(
+			app,
+			entry,
+			"new-child-case:household",
+		);
 		const home = testUuid("household-choice");
 		const person = testUuid("member-choice");
 		const visit = testUuid("member-visit");
@@ -2818,33 +2991,29 @@ it.each([
 						writes: [{ property: "first_note", value: term(formField(note)) }],
 					},
 				];
-				if (created)
+				if (allocated)
 					form.caseOperations.push({
 						action: "create",
 						id: "new_household",
 						uuid: newHousehold,
 						caseType: "household",
+						...(skipped && { condition: matchNone() }),
 						target: { kind: "new" },
 						name: term(formField(note)),
 					});
 				if (route !== "direct") {
 					delete form.postSubmit;
-					const compareId = active ? neq : eq;
+					// Even when the create is skipped, only the exact allocated ID
+					// reaches Otherwise. An empty session value takes the link.
+					const compareId = active || skipped ? neq : eq;
 					form.formLinks = [
 						{
 							uuid: testUuid("member-link"),
 							target: { type: "module", moduleUuid: members },
-							condition: created
+							condition: allocated
 								? compareId(
-										{
-											kind: "session-datum",
-											datum: {
-												kind: "new-child-case",
-												caseType: "household",
-												operation: newHousehold,
-											},
-										},
-										literal("another-household"),
+										{ kind: "session-datum", datum: allocation },
+										literal(skipped ? allocatedId : "another-household"),
 									)
 								: eq(
 										{
@@ -2881,7 +3050,7 @@ it.each([
 			run,
 			module: members,
 			form: visit,
-			entry: testUuid("visit-member"),
+			entry,
 		};
 		const household = { selection: home, caseId: "a" };
 		const child = { selection: person, caseId: "child-a" };
@@ -2896,6 +3065,10 @@ it.each([
 			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
 		}
 		expect(opened.projection.primaryCaseIds).toEqual(["child-a"]);
+		if (allocated)
+			expect(opened.projection.datums[datumRefKey(allocation)]).toBe(
+				allocatedId,
+			);
 		const result = await submit(visit, request.entry, "child-a", note, "Done", {
 			run,
 			module: members,
@@ -2907,15 +3080,16 @@ it.each([
 			result.caseDatabasePatch.rows.find((row) => row.case_id === "a")
 				?.properties.first_note,
 		).toBe("Done");
-		if (created) {
-			const createdId = entryDatumCaseId(
-				app,
-				request.entry,
-				"new-child-case:household",
+		if (allocated) {
+			const saved = result.caseDatabasePatch.rows.find(
+				(row) => row.case_id === allocatedId,
 			);
-			expect(
-				result.caseDatabasePatch.rows.find((row) => row.case_id === createdId),
-			).toMatchObject({ case_type: "household", case_name: "Done" });
+			if (skipped) expect(saved).toBeUndefined();
+			else
+				expect(saved).toMatchObject({
+					case_type: "household",
+					case_name: "Done",
+				});
 		}
 		const task = resolvePreviousTask({
 			doc,

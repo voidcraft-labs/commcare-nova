@@ -4554,8 +4554,7 @@ async function submitFormWithinRequest(
 							retained,
 						),
 					}),
-				...(recordSelection &&
-					opening &&
+				...(opening &&
 					binding && {
 						openingModuleUuid: binding.module,
 					}),

@@ -880,11 +880,19 @@ earlier rows and answers intact when a claim adds a newly restored case.
 An automatic link can bypass the Android list only when the last receipt
 in this device journal proves which ID supplied the choice. Match the
 entry's original declared types in order, even when the case changed type.
-For a child, derive its ID from the entry key and the exact session datum.
+Use the menu from the signed opening. A receipt without it needs a
+unique route. For a child, read the verified ID supplied by the deep link
+or derive the ID from the entry key and the exact session datum.
 The receipt must show that its create ran, or that a Save to Case block
 created the case by reading that same datum. A skipped child action can
 still supply the ID. A matching value from a question or another case in
-the saved patch cannot prove which action supplied it.
+the saved patch cannot prove which action supplied it. A condition can
+still read the allocated ID when every create that uses it was skipped.
+An explicit link can copy the primary or the created child directly.
+Android checks the link's ID and type guard on the submitted rows.
+Web Apps can restart the exact choice that no longer offers that ID.
+When the choice depends on a parent, the replacement must still belong
+to the parent the worker chose.
 When every link condition depends only on those IDs and stable operations,
 replay the projected conditions, including Otherwise. Only the first
 command reached can use this receipt. When Otherwise returns to Previous,

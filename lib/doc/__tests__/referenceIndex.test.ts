@@ -2370,6 +2370,13 @@ describe("incremental maintenance", () => {
 		"fixed suffix",
 		"literal alternative",
 		"calculated choice",
+		"computed ID",
+		"computed chain",
+		"computed optional suffix",
+		"computed condition only",
+		"computed typed lookup",
+		"shared computed ID",
+		"shared fixed prefix",
 		"whole substring",
 		"recovered substring",
 		"recovered middle",
@@ -2380,7 +2387,7 @@ describe("incremental maintenance", () => {
 		"typed unlink",
 		"raw unlink",
 	] as const)("checks a calculated carried ID (%s)", (mode) => {
-		const { doc, episodes, finish, note } = allocatedChildDoc(
+		const { doc, episodes, start, finish, note } = allocatedChildDoc(
 			testUuid("calculated-child"),
 		);
 		const form = doc.forms[finish];
@@ -2405,6 +2412,15 @@ describe("incremental maintenance", () => {
 			});
 		const prior = id(first.uuid);
 		const current = id(second.uuid);
+		const opening = (key: string, value: Expression) => {
+			const uuid = testUuid(key);
+			form.computedDatums ??= [];
+			form.computedDatums.push({ uuid, key, value });
+			return term({
+				kind: "session-datum",
+				datum: { kind: "entry-value", datum: uuid },
+			});
+		};
 		const usePrior = eq(formField(note), literal("prior"));
 		const tail = (value: Expression, start: number): Expression => ({
 			kind: "call",
@@ -2412,6 +2428,58 @@ describe("incremental maintenance", () => {
 			args: [value, term(literal(start))],
 		});
 		let expr: Expression = ifExpr(usePrior, prior, current);
+		if (mode === "computed ID" || mode === "computed typed lookup")
+			expr = opening("copied_id", prior);
+		if (mode === "computed chain") {
+			const wrapped = opening("wrapped_id", concat(term(literal("x")), prior));
+			expr = opening("copied_id", tail(wrapped, 1));
+		}
+		if (mode === "computed optional suffix")
+			expr = concat(
+				prior,
+				opening(
+					"suffix",
+					ifExpr(eq(prior, literal("one")), current, term(literal(""))),
+				),
+			);
+		if (mode === "computed condition only")
+			expr = opening(
+				"destination",
+				ifExpr(eq(prior, current), term(literal("one")), term(literal("two"))),
+			);
+		if (mode === "shared computed ID" || mode === "shared fixed prefix") {
+			// Only the second entry receives the reviewed case. Its own
+			// calculation supplies the key read by the shared questions.
+			const prefixed = concat(term(literal("x")), prior);
+			const copied = mode === "shared computed ID";
+			expr = opening("copied_id", copied ? prefixed : prior);
+			const uuid = testUuid("shared-finish");
+			doc.forms[uuid] = {
+				uuid,
+				id: "shared_finish",
+				name: "Shared finish",
+				type: "followup",
+				shadowOf: {
+					form: finish,
+					selections: form.caseSelections.map(replacementFormSelection),
+				},
+				computedDatums: [
+					{
+						uuid: testUuid("local-copy"),
+						key: "copied_id",
+						value: copied ? prior : prefixed,
+					},
+				],
+			};
+			doc.formOrder[episodes].push(uuid);
+			doc.fieldOrder[uuid] = [];
+			doc.forms[start].formLinks = [
+				{
+					uuid: testUuid("open-shared-finish"),
+					target: { type: "form", moduleUuid: episodes, formUuid: uuid },
+				},
+			];
+		}
 		if (mode === "whole substring") expr = tail(prior, 0);
 		if (mode === "recovered middle")
 			expr = {
@@ -2485,7 +2553,10 @@ describe("incremental maintenance", () => {
 			};
 			own.writes = [{ property: "comment", value: term(literal("seen")) }];
 		}
-		const typed = mode === "typed lookup" || mode === "typed unlink";
+		const typed =
+			mode === "typed lookup" ||
+			mode === "computed typed lookup" ||
+			mode === "typed unlink";
 		form.caseOperations = [
 			own,
 			{
@@ -2514,6 +2585,8 @@ describe("incremental maintenance", () => {
 		];
 		const allowed =
 			typed ||
+			mode === "computed condition only" ||
+			mode === "shared fixed prefix" ||
 			mode === "substring condition" ||
 			mode === "condition only" ||
 			mode === "fixed prefix" ||
@@ -2527,6 +2600,8 @@ describe("incremental maintenance", () => {
 			mode === "recovered substring" ||
 			mode === "recovered middle" ||
 			mode === "calculated prefix" ||
+			mode === "computed chain" ||
+			mode === "shared computed ID" ||
 			mode === "two choices"
 		)
 			checkReviewedNote(doc, finish, true, "household");

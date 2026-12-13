@@ -522,6 +522,8 @@ export interface SubmissionEnvelopeResult {
 	readonly openingCarryScope?: string;
 	/** The signed menu where the worker reached a form shared by several menus. */
 	readonly openingModuleUuid?: Uuid;
+	/** Creation IDs supplied by the deep link instead of minted by this entry. */
+	readonly suppliedCaseIds?: readonly (readonly [Uuid, string])[];
 	readonly deviceJournalOrder?: string;
 	/** The immutable selection this accepted form ran over, for a linked opening. */
 	readonly recordSelection?: { readonly id: Uuid; readonly revision: Uuid };
