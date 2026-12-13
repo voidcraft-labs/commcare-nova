@@ -6,10 +6,12 @@ import {
 	INSTANCE_READS,
 	instanceReadFixture,
 } from "@/lib/commcare/__tests__/instanceReadFixture";
+import { formExpressionEmission } from "@/lib/commcare/xform/formExpressions";
 import {
 	type CaseType,
 	type SearchInputDef,
 	simpleSearchInputDef,
+	type Uuid,
 } from "@/lib/domain";
 import {
 	ancestorPath,
@@ -36,6 +38,7 @@ import {
 	now,
 	prop,
 	relationStep,
+	selfPath,
 	sessionContext,
 	sessionUserProperty,
 	subcasePath,
@@ -47,6 +50,7 @@ import {
 	today,
 } from "@/lib/domain/expression/builders";
 import { slotContext } from "@/lib/domain/expression/context";
+import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression } from "@/lib/domain/expression/types";
 import { expressionSchema } from "@/lib/domain/expression/types";
 import { w } from "../builders";
@@ -58,7 +62,7 @@ import {
 	searchInputInstance,
 	sessionInstance,
 } from "../instances";
-import { instantMicros } from "../instant";
+import { instantMicros, typedInstantText } from "../instant";
 import { casePropertyStep } from "../rowScope";
 import { serializeWire } from "../serialize";
 import { instantFixture } from "./instantFixture";
@@ -186,6 +190,79 @@ describe("domain expressions become typed wire trees", () => {
 			overrides: new Map([[originalCount, generated]]),
 		});
 		expect(tree).toEqual(w.gt(generated, w.num(0)));
+	});
+
+	it("compares repeated answers as moments inside count(self)", () => {
+		const form = testUuid("wire-visit");
+		const repeat = testUuid("wire-times");
+		const operationUuid = testUuid("wire-check-times");
+		const arrival = testUuid("wire-arrival");
+		const departure = testUuid("wire-departure");
+		const relative = (uuid: Uuid) =>
+			term({ kind: "field", uuid, spelling: "relative" });
+		const sameTime = eq(relative(arrival), relative(departure));
+		const condition = gt(count(selfPath(), sameTime), literal(0));
+		const doc = buildDoc(
+			{
+				caseTypes: [{ name: "patient", properties: [] }],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([]),
+						forms: [
+							{
+								uuid: form,
+								name: "Visit",
+								type: "followup",
+								fields: [
+									{
+										uuid: repeat,
+										id: "times",
+										kind: "repeat",
+										children: [
+											{ uuid: arrival, id: "arrival", kind: "datetime" },
+											{ uuid: departure, id: "departure", kind: "datetime" },
+										],
+									},
+								],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				draft.forms[form].caseOperations = [
+					{
+						uuid: operationUuid,
+						id: "check_times",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						forEach: { repeat },
+						writes: [
+							{ property: "flag", value: term(literal("yes")), condition },
+						],
+					},
+				];
+			},
+		);
+		const slot = {
+			entity: "form",
+			uuid: form,
+			slot: "case_operation_write_condition",
+			member: { operationUuid, property: "flag" },
+		} as const;
+		const emission = formExpressionEmission(doc, form, undefined, {});
+		const types = emission.context(slot);
+		expect(checkExpression(condition, types).errors).toEqual([]);
+		// Bare equality would treat two different times on the same day as equal.
+		const micros = (id: string) =>
+			instantMicros(typedInstantText(w.context([w.step(id)])));
+		const comparison = w.eq(micros("arrival"), micros("departure"));
+		expect(emission.lower(condition, slot)).toEqual(
+			w.gt(w.call("if", [comparison, w.num(1), w.num(0)]), w.num(0)),
+		);
 	});
 
 	it("resolves identity bindings to their exact trees without parsing text", () => {

@@ -170,6 +170,7 @@ import {
 	isRelationPath,
 	isSubmissionCaseLeaf,
 	type Literal,
+	type RelationPath,
 	type Term,
 	type TermOfKind,
 } from "./types";
@@ -536,10 +537,13 @@ function rebind(
 		throw new Error("An authored expression row is missing its instance root.");
 	return pushRowScope(ctx, row);
 }
-function withCase(
+function relationWhereContext(
 	ctx: TypingContext,
+	via: RelationPath,
 	caseType: string | undefined,
 ): TypingContext {
+	// count(self) tests its condition inline, even inside another row's filter.
+	if (via.kind === "self") return ctx;
 	const active = caseScope(ctx);
 	return rebind(ctx, {
 		kind: "case",
@@ -2316,6 +2320,19 @@ function termAdmission(
 ): CheckError | undefined {
 	const profile = ctx.profile;
 	if (
+		profile.scope === "submission" &&
+		(term.kind === "field" ||
+			term.kind === "form-node" ||
+			term.kind === "repeat-row") &&
+		term.spelling === "relative" &&
+		ctx.inRecordPredicate
+	)
+		return refusal(
+			"arm-unavailable",
+			"A relative path here starts at the record being checked. You can use the full path to the value in the form.",
+			"relative-form-read-in-record",
+		);
+	if (
 		ctx.ruleSet === "form" &&
 		term.kind === "prop" &&
 		term.via !== undefined &&
@@ -3282,7 +3299,8 @@ export function expressionChildContext(
 			caseScope(ctx)?.caseType,
 			ctx.facts.caseTypes,
 		);
-		if (destination.ok) return withCase(ctx, destination.caseType);
+		if (destination.ok)
+			return relationWhereContext(ctx, parent.via, destination.caseType);
 	}
 	return ctx;
 }
@@ -3925,10 +3943,12 @@ function inferNode(
 						),
 					);
 				else if (expression.where !== undefined)
-					inferCondition(expression.where, withCase(ctx, undefined), errors, [
-						"count",
-						"where",
-					]);
+					inferCondition(
+						expression.where,
+						relationWhereContext(ctx, expression.via, undefined),
+						errors,
+						["count", "where"],
+					);
 				return scalar("int");
 			}
 			const origin = caseScope(ctx)?.caseType;
@@ -3954,7 +3974,7 @@ function inferNode(
 				else if (expression.where !== undefined)
 					inferCondition(
 						expression.where,
-						withCase(ctx, destination.caseType),
+						relationWhereContext(ctx, expression.via, destination.caseType),
 						errors,
 						["count", "where"],
 					);
@@ -4708,8 +4728,9 @@ function checkConditionNode(
 				if (expression.where !== undefined)
 					inferCondition(
 						expression.where,
-						withCase(
+						relationWhereContext(
 							ctx,
+							expression.via,
 							expression.via.kind === "ancestor"
 								? expression.via.via.at(-1)?.throughCaseType
 								: expression.via.ofCaseType,
@@ -4744,7 +4765,7 @@ function checkConditionNode(
 			if (expression.where !== undefined)
 				inferCondition(
 					expression.where,
-					withCase(ctx, destination.caseType),
+					relationWhereContext(ctx, expression.via, destination.caseType),
 					errors,
 					[expression.kind, "where"],
 				);
