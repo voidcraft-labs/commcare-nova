@@ -662,11 +662,14 @@ export function entrySelections(
 		form && !authored && selections.length
 			? implicitTags?.(form.uuid, entry.module)
 			: undefined;
-	return selections.map((module, index) => {
+	return selections.flatMap((module, index) => {
 		const choice = authored?.[index];
 		const source = path.find((row) => row.detail === module)?.source ?? module;
 		const mod =
 			menuWithInheritedCaseSettings(doc, source) ?? doc.modules[source];
+		// A batch can remove a list before retargeting its choice. It supplies
+		// no selection in between. Keep each later choice's original index.
+		if (!mod || !doc.modules[module]) return [];
 		const scalar = caseSelectionCardinality(mod) === "single";
 		const match = alignment.matches.find(
 			(pair) =>
@@ -709,7 +712,7 @@ export function entrySelections(
 				: parentKeys.has(own)
 					? JSON.stringify(["renamed", place, scalar, mod?.caseType ?? ""])
 					: own;
-		return { module, refs, scalar, key };
+		return [{ module, refs, scalar, key }];
 	});
 }
 

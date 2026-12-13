@@ -1450,20 +1450,39 @@ export function* bindExpressionsSteps(
 		// Only carry the original property declarations and the revised
 		// connections into the next scan, never a previous inference.
 		if (next === catalog) {
-			// A group may itself read two links, only one of which binds on
+			// A condition can read two links, only one of which binds on
 			// this pass. A missing tree is no evidence the group always runs.
-			const pendingGroups = new Set<Uuid>();
+			const groups = new Set<Uuid>();
+			const changes = new Map<Uuid, Set<Uuid>>();
+			const retypes = new Map<Uuid, Set<Uuid>>();
 			pending.forEach(({ ref, usesOnly }, index) => {
+				if (usesOnly || reading.bound[index]) return;
 				if (
-					!usesOnly &&
 					ref.entity === "field" &&
 					ref.slot === "relevant" &&
-					!reading.bound[index] &&
 					isContainerKindName(catalog.fields[ref.uuid]?.kind)
 				)
-					pendingGroups.add(ref.uuid);
+					groups.add(ref.uuid);
+				if (
+					ref.entity !== "form" ||
+					(ref.slot !== "case_operation_condition" &&
+						ref.slot !== "case_operation_retype_condition")
+				)
+					return;
+				const target =
+					ref.slot === "case_operation_condition" ? changes : retypes;
+				const operations = target.get(ref.uuid) ?? new Set<Uuid>();
+				operations.add(ref.member.operationUuid);
+				target.set(ref.uuid, operations);
 			});
-			next = settleLinkOwners(ctx, catalog, reading.doc, pendingGroups);
+			next = settleLinkOwners(
+				ctx,
+				catalog,
+				reading.doc,
+				groups.size || changes.size || retypes.size
+					? { groups, changes, retypes }
+					: undefined,
+			);
 			if (next !== catalog) layout = reading.bound;
 		}
 		if (next === catalog) {

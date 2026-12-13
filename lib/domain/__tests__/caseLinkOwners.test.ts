@@ -23,7 +23,7 @@ import {
 	type FormSelectionSource,
 	implicitFormSelectionId,
 } from "../formEntryCases";
-import type { CaseOperation, FormLink } from "../forms";
+import type { CaseOperation, FormLink, TargetedCaseOperation } from "../forms";
 import { proseText } from "../prose";
 import type { Uuid } from "../uuid";
 import { chosen, chosenCaseDoc } from "./chosenCaseFixture";
@@ -751,60 +751,117 @@ it.each(["literal", "answer"] as const)(
 	},
 );
 
+function generatedVisit() {
+	const { doc, last } = linkedVisits();
+	const form = doc.forms[last.formUuid];
+	form.type = "survey";
+	const create = (id: string, caseType: string): TargetedCaseOperation => ({
+		uuid: testUuid(id),
+		id,
+		action: "create",
+		caseType,
+		target: { kind: "new" },
+		name: term(literal("New case")),
+		placement: { kind: "save-to-case", path: ["nova_operations", id] },
+	});
+	const visit = create("first", "visit");
+	const clinic = create("second", "clinic");
+	const connect: TargetedCaseOperation = {
+		uuid: testUuid("connect"),
+		id: "connect",
+		action: "update",
+		caseType: "visit",
+		target: { kind: "op", opUuid: visit.uuid },
+		links: form.caseOperations?.[0].links,
+		placement: {
+			kind: "save-to-case",
+			path: ["nova_operations", "connect"],
+			noImplicitUpdate: true,
+		},
+	};
+	const owners = (through: TargetedCaseOperation = visit) => {
+		connect.target = { kind: "op", opUuid: through.uuid };
+		connect.caseType = through.caseType;
+		const graph = appCaseRelationCatalog(doc);
+		return ["visit", "clinic", "reviewed", "village"].filter(
+			(type) => graph.edges(type, "referral").length,
+		);
+	};
+	return { doc, form, create, visit, clinic, connect, owners };
+}
+
 it.each(["root", "repeat"] as const)(
 	"follows a generated case ID reused by a second create at the %s",
 	(scope) => {
-		const { doc, last } = linkedVisits();
-		const form = doc.forms[last.formUuid];
-		form.type = "survey";
-		const create = (
-			id: string,
-			caseType: string,
-		): Extract<CaseOperation, { action: "create" }> => ({
-			uuid: testUuid(id),
-			id,
-			action: "create",
-			caseType,
-			target: { kind: "new" },
-			name: term(literal("New case")),
-			placement: { kind: "save-to-case", path: ["nova_operations", id] },
-		});
-		const visit = create("first", "visit");
-		const clinic = create("second", "clinic");
+		const { doc, form, visit, clinic, connect, owners } = generatedVisit();
 		clinic.target = {
 			kind: "new",
 			expr: { kind: "id-of", opUuid: visit.uuid },
 		};
-		const connect: CaseOperation = {
-			uuid: testUuid("connect"),
-			id: "connect",
-			action: "update",
-			caseType: "visit",
-			target: { kind: "op", opUuid: visit.uuid },
-			links: form.caseOperations?.[0].links,
-			placement: {
-				kind: "save-to-case",
-				path: ["nova_operations", "connect"],
-				noImplicitUpdate: true,
-			},
-		};
 		form.caseOperations = [visit, clinic, connect];
-		if (scope === "repeat") repeatReviews(doc, last.formUuid);
-		const owners = () => {
-			const graph = appCaseRelationCatalog(doc);
-			return ["visit", "clinic"].filter(
-				(type) => graph.edges(type, "referral").length,
-			);
-		};
+		if (scope === "repeat") repeatReviews(doc, form.uuid);
 		expect(owners()).toEqual(["clinic"]);
 		clinic.condition = eq(
-			formField(doc.fieldOrder[last.formUuid][0]),
+			formField(doc.fieldOrder[form.uuid][0]),
 			literal("overwrite"),
 		);
 		expect(owners()).toEqual(["visit", "clinic"]);
 		delete clinic.condition;
 		clinic.target = { kind: "new" };
 		expect(owners()).toEqual(["visit"]);
+	},
+);
+
+it.each(["root", "repeat"] as const)(
+	"follows a generated case ID chosen by one branch of a %s calculation",
+	(scope) => {
+		const { doc, form, create, visit, clinic, connect, owners } =
+			generatedVisit();
+		const review = create("review", "reviewed");
+		const village = create("village", "village");
+		form.caseOperations = [visit, village, clinic, review, connect];
+		let answer = doc.fieldOrder[form.uuid][0];
+		if (scope === "repeat") {
+			const repeat = repeatReviews(doc, form.uuid);
+			answer = testUuid("reuse");
+			addFixtureField(doc, repeat, {
+				uuid: answer,
+				id: "reuse",
+				kind: "text",
+				label: proseText("Reuse ID"),
+			});
+		} else {
+			const field = doc.fields[answer];
+			if (field.kind !== "text") throw new Error("Expected a Text question.");
+			field.default_value = term(literal("use"));
+			// Set the starting answer before the root create reads it.
+			form.caseChangeGroups = [
+				{
+					group: "nova_operations",
+					defaultPosition: "first",
+					beforeDataField: "end",
+				},
+			];
+		}
+		const visitId = { kind: "id-of" as const, opUuid: visit.uuid };
+		clinic.target = {
+			kind: "new",
+			expr: ifExpr(
+				eq(formField(answer), literal("use")),
+				visitId,
+				term(literal("another-id")),
+			),
+		};
+		review.target = { kind: "new", expr: visitId };
+		// A later review overwrites the clinic only when it reused this
+		// visit. A separate generated village can never be that visit.
+		expect(owners(clinic)).toEqual(["clinic", "reviewed"]);
+		expect(owners(review)).toEqual(["reviewed"]);
+		expect(owners(village)).toEqual(["village"]);
+		form.caseOperations = [visit, village, review, clinic, connect];
+		expect(owners(clinic)).toEqual(["clinic"]);
+		expect(owners(review)).toEqual(["clinic", "reviewed"]);
+		expect(owners(village)).toEqual(["village"]);
 	},
 );
 

@@ -24,6 +24,7 @@ import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import {
 	caseOperationsWithLinkTypes,
 	linkTypesDependOnLayout,
+	type UnboundCaseConditions,
 } from "@/lib/domain/caseLinkOwners";
 import { casePropertyShowsOptionLabels } from "@/lib/domain/caseListOrder";
 import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
@@ -1443,7 +1444,7 @@ export function settleLinkOwners(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 	bound: BlueprintDoc = doc,
-	pendingGroups?: ReadonlySet<Uuid>,
+	unbound?: UnboundCaseConditions,
 ): BlueprintDoc {
 	const prior = PROVISIONAL_LINKS.get(ctx);
 	if (!prior || !doc.caseTypes) return doc;
@@ -1464,7 +1465,7 @@ export function settleLinkOwners(
 				uuid,
 				bound.modules[menu]?.caseType,
 				undefined,
-				pendingGroups,
+				unbound,
 			))
 				if (operation.links?.length) byOperation.set(operation.uuid, types);
 		}

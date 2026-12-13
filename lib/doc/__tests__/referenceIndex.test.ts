@@ -67,6 +67,10 @@ import {
 	chosenCaseProperty,
 } from "@/lib/domain/__tests__/chosenCaseFixture";
 import {
+	automaticCarryInputs,
+	caseOperationsWithLinkTypes,
+} from "@/lib/domain/caseLinkOwners";
+import {
 	ancestorPath,
 	and,
 	eq,
@@ -1888,6 +1892,66 @@ describe("incremental maintenance", () => {
 		return { doc, parent, menu, check, first, aligned };
 	}
 
+	it("keeps later Android choices when replacing the first choice’s list", () => {
+		const { aligned, check } = repeatedMembers();
+		const form = chosen.householdForm;
+		const first = aligned.forms[form].caseSelections?.[0];
+		if (!first) throw new Error("Expected the first member choice.");
+		const list = testUuid("other-members");
+		const choose = (module: Uuid): Mutation => ({
+			kind: "updateForm",
+			uuid: form,
+			patch: {},
+			entryChange: {
+				operation: "edit-choice",
+				uuid: first.uuid,
+				patch: { source: { kind: "choose", module } },
+			},
+		});
+		const before = apply(aligned, [
+			{
+				kind: "addModule",
+				module: {
+					uuid: list,
+					id: "other_members",
+					name: "Other members",
+					caseType: "member",
+					caseListMenuItem: {},
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+				},
+			},
+			choose(list),
+		]);
+		const remove = { kind: "removeModule" as const, uuid: list };
+		// A document diff removes the menu before redirecting the choice.
+		// The second choice keeps its own tag and can still supply a village.
+		const choices = automaticCarryInputs(before, form)?.choices;
+		expect(choices).toHaveLength(2);
+		const between = edit(before, remove);
+		expect(automaticCarryInputs(between, form)?.choices).toEqual([
+			choices?.[1],
+		]);
+		const after = apply(before, [remove, choose(chosen.members)]);
+		expect(after.forms[form].caseSelections).toEqual(
+			aligned.forms[form].caseSelections,
+		);
+		check(after, false);
+
+		const invalid = mutationCommitVerdict(
+			before,
+			[remove],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(invalid.ok ? [] : invalid.findings).toContainEqual(
+			expect.objectContaining({
+				code: "FORM_ENTRY_SETUP",
+				location: expect.objectContaining({ formUuid: form }),
+			}),
+		);
+	});
+
 	it("rematches repeated choices when an implicit tag changes on the destination or its root", () => {
 		const { doc, parent, menu, check, first, aligned } = repeatedMembers();
 		check(doc, false);
@@ -2009,96 +2073,101 @@ describe("incremental maintenance", () => {
 		expect(shareInferenceAcrossMove(free, allowed, new Set([uuid]))).toBe(true);
 	});
 
+	function passingMember(entry: "ordinary" | "shared") {
+		const { doc, own, member } = memberUpdate("link");
+		doc.appSettings.runsOnlyOn = "android";
+		// The destination saves only the link and keeps the incoming type.
+		delete own.writes;
+		own.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", "save_guardian"],
+			noImplicitUpdate: true,
+		};
+		const menu = doc.modules[chosen.households];
+		menu.caseType = "member";
+		if (!menu.caseListConfig) throw new Error("Expected the source list.");
+		menu.caseListConfig.additionalCaseTypes = ["village"];
+		const source = doc.forms[chosen.householdForm];
+		const link = {
+			uuid: testUuid("continue"),
+			target: {
+				type: "form" as const,
+				moduleUuid: chosen.members,
+				formUuid: chosen.memberForm,
+			},
+		};
+		if (entry === "ordinary") source.formLinks = [link];
+		else {
+			// Only the shared entry continues. In an Advanced menu Search
+			// can select a village even though browsing lists just members.
+			menu.caseListConfig.searchInputs = [
+				simpleSearchInputDef(
+					testUuid("search"),
+					"name",
+					"Name",
+					"text",
+					"case_name",
+				),
+			];
+			const choice = {
+				...member,
+				uuid: testUuid("source-choice"),
+				source: { kind: "choose" as const, module: menu.uuid },
+			};
+			source.caseSelections = [choice];
+			const uuid = testUuid("shared-source");
+			doc.forms[uuid] = {
+				uuid,
+				id: "shared_source",
+				name: "Shared source",
+				type: "followup",
+				shadowOf: {
+					form: source.uuid,
+					selections: [replacementFormSelection(choice)],
+				},
+				formLinks: [link],
+			};
+			doc.formOrder[menu.uuid].push(uuid);
+			doc.fieldOrder[uuid] = [];
+		}
+		const optional = testUuid("optional");
+		addFixtureField(doc, source.uuid, {
+			kind: "group",
+			uuid: optional,
+			id: "optional",
+			relevant: eq(
+				formField(uuidByFieldId(doc, "household_note")),
+				literal("join"),
+			),
+		});
+		const group = testUuid("enrollment");
+		addFixtureField(doc, optional, {
+			kind: "group",
+			uuid: group,
+			id: "enrollment",
+		});
+		const operationUuid = testUuid("convert");
+		source.caseOperations?.push({
+			uuid: operationUuid,
+			id: "convert",
+			action: "update",
+			caseType: "member",
+			target: { kind: "session" },
+			retype: "member",
+		});
+		addFixtureField(doc, group, {
+			kind: "case_change",
+			uuid: testUuid("convert-position"),
+			id: "convert",
+			operationUuid,
+		});
+		return { doc, source, group, optional, own };
+	}
+
 	it.each(["ordinary", "shared"] as const)(
 		"rechecks a village picker when moving a type change in the %s entry passing a case on Android",
 		(entry) => {
-			const { doc, own, member } = memberUpdate("link");
-			doc.appSettings.runsOnlyOn = "android";
-			// The destination saves only the link and keeps the incoming type.
-			delete own.writes;
-			own.placement = {
-				kind: "save-to-case",
-				path: ["nova_operations", "save_guardian"],
-				noImplicitUpdate: true,
-			};
-			const menu = doc.modules[chosen.households];
-			menu.caseType = "member";
-			if (!menu.caseListConfig) throw new Error("Expected the source list.");
-			menu.caseListConfig.additionalCaseTypes = ["village"];
-			const source = doc.forms[chosen.householdForm];
-			const link = {
-				uuid: testUuid("continue"),
-				target: {
-					type: "form" as const,
-					moduleUuid: chosen.members,
-					formUuid: chosen.memberForm,
-				},
-			};
-			if (entry === "ordinary") source.formLinks = [link];
-			else {
-				// Only the shared entry continues. In an Advanced menu Search
-				// can select a village even though browsing lists just members.
-				menu.caseListConfig.searchInputs = [
-					simpleSearchInputDef(
-						testUuid("search"),
-						"name",
-						"Name",
-						"text",
-						"case_name",
-					),
-				];
-				const choice = {
-					...member,
-					uuid: testUuid("source-choice"),
-					source: { kind: "choose" as const, module: menu.uuid },
-				};
-				source.caseSelections = [choice];
-				const uuid = testUuid("shared-source");
-				doc.forms[uuid] = {
-					uuid,
-					id: "shared_source",
-					name: "Shared source",
-					type: "followup",
-					shadowOf: {
-						form: source.uuid,
-						selections: [replacementFormSelection(choice)],
-					},
-					formLinks: [link],
-				};
-				doc.formOrder[menu.uuid].push(uuid);
-				doc.fieldOrder[uuid] = [];
-			}
-			const optional = testUuid("optional");
-			addFixtureField(doc, source.uuid, {
-				kind: "group",
-				uuid: optional,
-				id: "optional",
-				relevant: eq(
-					formField(uuidByFieldId(doc, "household_note")),
-					literal("join"),
-				),
-			});
-			const group = testUuid("enrollment");
-			addFixtureField(doc, optional, {
-				kind: "group",
-				uuid: group,
-				id: "enrollment",
-			});
-			const operationUuid = testUuid("convert");
-			source.caseOperations?.push({
-				uuid: operationUuid,
-				id: "convert",
-				action: "update",
-				caseType: "member",
-				target: { kind: "session" },
-				retype: "member",
-			});
-			addFixtureField(doc, group, {
-				kind: "case_change",
-				uuid: testUuid("convert-position"),
-				id: "convert",
-				operationUuid,
-			});
+			const { doc, source, group } = passingMember(entry);
 			const picker = villagePicker("village");
 			addFixtureField(doc, group, picker);
 			doc.refIndex = buildReferenceIndex(doc);
@@ -2107,6 +2176,30 @@ describe("incremental maintenance", () => {
 			expectLostGuardian(doc, group, source.uuid, picker.uuid);
 		},
 	);
+
+	it("keeps both guardian owners while the source group condition is pending on Android", () => {
+		const { doc, optional, own } = passingMember("ordinary");
+		const unbound = produce(doc, (draft) => {
+			const group = draft.fields[optional];
+			if (group.kind !== "group") throw new Error("Expected the source group.");
+			delete group.relevant;
+		});
+		const owners = (pending?: ReadonlySet<Uuid>) =>
+			[
+				...caseOperationsWithLinkTypes(
+					unbound,
+					chosen.memberForm,
+					"member",
+					undefined,
+					pending && { groups: pending },
+				),
+			].find(({ operation }) => operation.uuid === own.uuid)?.types;
+		// The same frozen form can be read before and during binding.
+		// Only the pending condition lets a village skip the type change.
+		expect(owners()).toEqual(new Set(["member"]));
+		expect(owners(new Set([optional]))).toEqual(new Set(["member", "village"]));
+		expect(owners()).toEqual(new Set(["member"]));
+	});
 
 	it("tracks the selected case passed to another form on Android", () => {
 		const { doc, check } = sharedUpdate("link");

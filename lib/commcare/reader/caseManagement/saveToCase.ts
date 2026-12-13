@@ -88,7 +88,7 @@ import { type SourceTable, tableOf } from "../../sourceKeys";
 import { USERCASE_ID_FUNCTION } from "../../usercaseWire";
 import { caseOperationCaseTypeNameProblem } from "../../validator/rules/caseOperations";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
-import { rethrowWorkStop } from "../../workMeter";
+import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { captureUrlCalculate } from "../../xform/captureUrlNode";
 import {
 	caseScalarTextValueCalculation,
@@ -4727,10 +4727,88 @@ function markIndexLookups(
 	};
 }
 
+interface IndexGuardCandidate {
+	readonly identifier: string;
+	readonly needsGuard: boolean;
+	readonly held: boolean;
+	matches(check: FormSyntax): boolean;
+}
+
+/** Split the ordered checks at the middle link of a best assignment.
+ * score[j] is the most held names we can keep for checks from j onwards,
+ * or -1 if a check or a required link would go unmatched. Walk links
+ * backwards and checks forwards so the next link's scores are still
+ * available. At a tie take the earlier link. Carry only the position at
+ * the midpoint, so reconstructing the match never needs a quadratic table. */
+function splitIndexChecks(
+	links: readonly IndexGuardCandidate[],
+	checks: readonly FormSyntax[],
+	middle: number,
+): number | undefined {
+	const count = checks.length;
+	const score = new Int32Array(count + 1).fill(-1);
+	const split = new Int32Array(count + 1);
+	score[count] = 0;
+	for (let i = links.length - 1; i >= 0; i--) {
+		const link = links[i];
+		// Both sides need at least as many links as checks.
+		const first = Math.max(0, count - (links.length - i));
+		const last = Math.min(i, count);
+		chargeWork("visit", last - first + 1);
+		for (let j = first; j <= last; j++) {
+			const skip = link.needsGuard ? -1 : score[j];
+			const rest = j === count ? -1 : score[j + 1];
+			const take = rest + (link.held ? 1 : 0);
+			if (rest >= 0 && take >= skip && link.matches(checks[j])) {
+				score[j] = take;
+				if (i < middle) split[j] = split[j + 1];
+			} else score[j] = skip;
+			if (i === middle) split[j] = j;
+		}
+	}
+	return score[0] < 0 ? undefined : split[0];
+}
+
+/** First imports without required names and unchanged checks each need
+ * only one pass. On edits, match all checks and all required links while
+ * keeping as many of the previously checked names as the order permits. */
+function matchIndexChecks(
+	links: readonly IndexGuardCandidate[],
+	checks: readonly FormSyntax[],
+	guarded: Set<string>,
+): boolean {
+	if (checks.length === 0) return true;
+	chargeWork("visit", links.length);
+	const preferred = links.filter((link) => link.held || link.needsGuard);
+	if (preferred.length === 0) {
+		let next = 0;
+		for (const link of links) {
+			if (!link.matches(checks[next])) continue;
+			guarded.add(link.identifier);
+			if (++next === checks.length) return true;
+		}
+		return false;
+	}
+	if (
+		preferred.length === checks.length &&
+		preferred.every((link, i) => link.matches(checks[i]))
+	) {
+		for (const link of preferred) guarded.add(link.identifier);
+		return true;
+	}
+	if (links.length === 1) return false;
+	const middle = Math.floor(links.length / 2);
+	const split = splitIndexChecks(links, checks, middle);
+	return (
+		split !== undefined &&
+		matchIndexChecks(links.slice(0, middle), checks.slice(0, split), guarded) &&
+		matchIndexChecks(links.slice(middle), checks.slice(split), guarded)
+	);
+}
+
 /** A guard counts only the selectors it protects, in index order. Match
  * the complete saved selector, including the case type at form opening
- * (which may differ from the label written after a retype). For identical
- * selectors keep the held names if they still account for every check. */
+ * (which may differ from the label written after a retype). */
 function retainMixedIndexLookups(
 	xform: ReadXForm,
 	proposal: NonNullable<BlockRead["proposal"]>,
@@ -4753,43 +4831,28 @@ function retainMixedIndexLookups(
 	}
 	if (checks.length === 0 || checks.length >= lookups.length) return proposal;
 	const binds = bindsUnder(xform, proposal.block.path);
-	const candidates = lookups.map(({ identifier, target, targetType }) => ({
-		identifier,
-		// An unguarded lookup prints its label as the selector type. Only
-		// a checked link can name the type an earlier change gave the case.
-		needsGuard: target?.kind === "expression" && target.caseType !== targetType,
-		selector: parse(binds.get(`case/index/${identifier}`)?.attribs.calculate),
-		bind: [...proposal.block.path, "case", "index", identifier],
-	}));
-	const matches = (check: FormSyntax, link: (typeof candidates)[number]) =>
-		sameAtGeneratedBinds(check, guardBind, link.selector, link.bind);
-	const required = candidates.filter((one) => one.needsGuard);
-	const match = (preferred?: ReadonlySet<string>) => {
-		const guarded = new Set<string>();
-		let next = 0;
-		for (const link of candidates) {
-			const { identifier, needsGuard } = link;
-			if (preferred && !preferred.has(identifier)) {
-				if (needsGuard) return undefined;
-				continue;
-			}
-			const check = checks[guarded.size];
-			if (!check || !matches(check, link)) {
-				if (preferred || needsGuard) return undefined;
-				continue;
-			}
-			// Checks are in index order. Reserve the next required check
-			// when an identical selector still carries the opening label.
-			const reserved = required[next];
-			if (!preferred && !needsGuard && reserved && matches(check, reserved))
-				continue;
-			if (needsGuard) next++;
-			guarded.add(identifier);
-		}
-		return guarded.size === checks.length ? guarded : undefined;
-	};
-	const guarded = (held && match(held)) ?? match();
-	return guarded ? markIndexLookups(proposal, guarded) : proposal;
+	const candidates = lookups.map(
+		({ identifier, target, targetType }): IndexGuardCandidate => {
+			const selector = parse(
+				binds.get(`case/index/${identifier}`)?.attribs.calculate,
+			);
+			const path = [...proposal.block.path, "case", "index", identifier];
+			return {
+				identifier,
+				// An unguarded lookup prints its label as the selector type. Only
+				// a checked link can name the type an earlier change gave the case.
+				needsGuard:
+					target?.kind === "expression" && target.caseType !== targetType,
+				held: held?.has(identifier) ?? false,
+				matches: (check) =>
+					sameAtGeneratedBinds(check, guardBind, selector, path),
+			};
+		},
+	);
+	const guarded = new Set<string>();
+	return matchIndexChecks(candidates, checks, guarded)
+		? markIndexLookups(proposal, guarded)
+		: proposal;
 }
 
 function retainUntypedSelectedLinks(

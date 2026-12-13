@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
+	addFixtureField,
 	buildDoc,
 	caseListConfig,
 	declareWorkerProperties,
@@ -54,6 +55,7 @@ type Visit =
 	| {
 			type: "registration";
 			connect: "always" | "same" | "independent" | "random";
+			generatedConversion?: true;
 	  };
 
 /** The survey creates inside the conversion group or at the start
@@ -132,7 +134,9 @@ function visitForm(
 		...(when === "independent"
 			? [f({ kind: "text", id: "other", uuid: other })]
 			: []),
-		...groups,
+		...(type === "registration" && visit.generatedConversion
+			? groups.filter((group) => group.id !== "visits")
+			: groups),
 	];
 	const rows = f({
 		kind: "repeat",
@@ -439,15 +443,48 @@ function hasProperty(
 	);
 }
 
-function memberRegistration(conversion: Expression, followup?: FormSpec) {
+function memberRegistration(
+	conversion: Expression,
+	followup?: FormSpec,
+	site:
+		| "group condition"
+		| "retype condition"
+		| "operation condition" = "group condition",
+) {
 	const doc = visitForm(
-		{ type: "registration", connect: "always" },
+		{
+			type: "registration",
+			connect: "always",
+			...(site === "operation condition" && { generatedConversion: true }),
+		},
 		false,
 		followup,
 	);
-	const visits = doc.fields[fieldNamed(doc, "visits")];
-	if (visits.kind !== "group") throw new Error("Expected the visits group.");
-	visits.relevant = conversion;
+	if (site !== "operation condition") {
+		const visits = doc.fields[fieldNamed(doc, "visits")];
+		if (visits.kind !== "group") throw new Error("Expected the visits group.");
+		if (site === "group condition") visits.relevant = conversion;
+		else delete visits.relevant;
+	}
+	if (site !== "group condition") {
+		const form = testUuid("visit-form");
+		const convert = doc.forms[form].caseOperations?.find(
+			(op) => op.id === "convert",
+		);
+		if (convert?.action !== "update") throw new Error("Expected a conversion.");
+		// The case change can read this Hidden Value as a condition only
+		// after its calculation binds and supplies a yes or no.
+		const flag = testUuid("convert-member");
+		addFixtureField(doc, form, {
+			kind: "hidden",
+			uuid: flag,
+			id: "convert_member",
+			calculate: conversion,
+		});
+		if (site === "retype condition")
+			convert.retypeCondition = term(formField(flag));
+		else convert.condition = term(formField(flag));
+	}
 	doc.caseTypes
 		?.find((type) => type.name === "household")
 		?.properties.push({ name: "village", label: proseText("Village") });
@@ -485,9 +522,14 @@ it("keeps both guardian owners when the worker condition also reads the guardian
 	expect(graph.edges("visit")).toEqual([guardian]);
 });
 
-it.each(["another link", "both links"] as const)(
-	"keeps a member’s guardian when the conversion group condition depends on %s",
-	async (reads) => {
+it.each([
+	{ site: "group condition", reads: "another link" },
+	{ site: "group condition", reads: "both links" },
+	{ site: "retype condition", reads: "both links" },
+	{ site: "operation condition", reads: "both links" },
+] as const)(
+	"keeps a member’s guardian when the conversion $site depends on $reads",
+	async ({ site, reads }) => {
 		const companion = {
 			...guardian,
 			identifier: "companion",
@@ -499,16 +541,20 @@ it.each(["another link", "both links"] as const)(
 		const conversion = both ? and(district, village) : district;
 		const followup = testUuid("add-companion");
 		const record = testUuid("record-id");
-		const doc = memberRegistration(conversion, {
-			uuid: followup,
-			name: "Add companion",
-			type: "followup",
-			fields: [
-				f({ kind: "text", id: "record_id", uuid: record }),
-				// When both links are needed, only the conversion reads village.
-				...(both ? [] : [f({ kind: "text", id: "note", relevant: village })]),
-			],
-		});
+		const doc = memberRegistration(
+			conversion,
+			{
+				uuid: followup,
+				name: "Add companion",
+				type: "followup",
+				fields: [
+					f({ kind: "text", id: "record_id", uuid: record }),
+					// When both links are needed, only the conversion reads village.
+					...(both ? [] : [f({ kind: "text", id: "note", relevant: village })]),
+				],
+			},
+			site,
+		);
 		doc.caseTypes?.push({
 			name: "pet",
 			properties: [{ name: "district", label: proseText("District") }],
@@ -539,6 +585,14 @@ it.each(["another link", "both links"] as const)(
 				],
 			},
 		];
+		if (site !== "group condition") {
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		}
 		const reading = readHqApp(await inputFor(exportedBody(doc)));
 		if (reading.kind !== "read")
 			throw new Error(JSON.stringify(reading.findings));
@@ -548,10 +602,50 @@ it.each(["another link", "both links"] as const)(
 		expect(graph.edges("visit", "companion")).toEqual([companion]);
 		expect(graph.edges("member", "guardian")).toEqual([guardian]);
 		expect(graph.edges("visit", "guardian")).toEqual([guardian]);
-		expect(adopted.fields[fieldNamed(adopted, "visits")]).toMatchObject({
-			kind: "group",
-			relevant: conversion,
-		});
+		if (site === "group condition") {
+			expect(adopted.fields[fieldNamed(adopted, "visits")]).toMatchObject({
+				kind: "group",
+				relevant: conversion,
+			});
+		} else {
+			const flag = fieldNamed(adopted, "convert_member");
+			expect(adopted.fields[flag]).toMatchObject({
+				kind: "hidden",
+				calculate: conversion,
+			});
+			const registration = Object.values(adopted.forms).find(
+				(form) => form.type === "registration",
+			);
+			const [, convert, connect] = registration?.caseOperations ?? [];
+			expect(adopted.fields[fieldNamed(adopted, "connect")]).toMatchObject({
+				kind: "case_change",
+				operationUuid: connect.uuid,
+			});
+			if (site === "retype condition") {
+				expect(
+					adopted.fields[fieldNamed(adopted, "visits")],
+				).not.toHaveProperty("relevant");
+				expect(adopted.fields[fieldNamed(adopted, "convert")]).toMatchObject({
+					kind: "case_change",
+					operationUuid: convert.uuid,
+				});
+				expect(convert).toMatchObject({
+					action: "update",
+					retype: "visit",
+					retypeCondition: term(formField(flag)),
+				});
+			} else {
+				expect(convert).toMatchObject({
+					action: "update",
+					retype: "visit",
+					condition: term(formField(flag)),
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "nova_condition_convert", "convert"],
+					},
+				});
+			}
+		}
 		if (!both)
 			expect(adopted.fields[fieldNamed(adopted, "note")]).toMatchObject({
 				relevant: village,
