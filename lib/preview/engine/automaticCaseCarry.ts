@@ -3,11 +3,13 @@ import { sql } from "kysely";
 import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
 import { projectPreviousTask } from "@/lib/commcare";
 import {
+	entryDatumIdResolver,
 	entryDatumIds,
 	entryFrameDatums,
 	formLinkProjectionContext,
 	formLinkTargetDatumIds,
 	matchFrameToSource,
+	projectFormLinkSessionExpression,
 	targetFrameChildren,
 } from "@/lib/commcare/formLinkProjection";
 import { wireChildren } from "@/lib/commcare/xpath/wire/serialize";
@@ -69,32 +71,34 @@ const receiptFunctions: ReadonlySet<string> = new Set([
 
 type SubmittedIds = ReadonlyMap<string, { readonly value: string }>;
 
+// HQ's own case_id can read back as a case property. Only the exact
+// session path needs no case database and proves a direct copy.
+function sessionDatumId(node: WireExpr): string | undefined {
+	const path = node.k === "expansion" && node.of === "case" ? node.expr : node;
+	if (
+		path.k === "path" &&
+		path.root.k === "instance" &&
+		path.root.decl.id === "commcaresession" &&
+		path.steps.length === 3 &&
+		path.steps.every(
+			(step) => step.axis === "child" && step.predicates.length === 0,
+		) &&
+		path.steps[0].name === "session" &&
+		path.steps[1].name === "data"
+	)
+		return path.steps[2].name;
+}
+
 function readsOnlySubmittedIds(node: WireExpr, ids: SubmittedIds): boolean {
 	switch (node.k) {
 		case "str":
 		case "num":
 			return true;
 		case "expansion":
-			// HQ's own case_id can read back as a case property. Only
-			// the exact same session path needs no case database.
-			return (
-				node.of === "case" &&
-				node.expr.k === "path" &&
-				readsOnlySubmittedIds(node.expr, ids)
-			);
-		case "path":
-			return (
-				node.root.k === "instance" &&
-				node.root.decl.id === "commcaresession" &&
-				node.steps.length === 3 &&
-				node.steps.every(
-					(step) => step.axis === "child" && step.predicates.length === 0,
-				) &&
-				node.steps[0].name === "session" &&
-				node.steps[1].name === "data" &&
-				node.steps[2].name !== undefined &&
-				ids.has(node.steps[2].name)
-			);
+		case "path": {
+			const id = sessionDatumId(node);
+			return id !== undefined && ids.has(id);
+		}
 		case "call":
 			return (
 				receiptFunctions.has(node.fn) &&
@@ -127,9 +131,7 @@ export async function verifiedAutomaticCaseCarry(
 	| {
 			readonly bound?: string;
 			/** Can restart only this list, never supply a selection. */
-			readonly recheck?: FormOpeningProjection["choices"][number] & {
-				readonly created: boolean;
-			};
+			readonly recheck?: FormOpeningProjection["choices"][number];
 			readonly choices: ReadonlyMap<Uuid, string>;
 	  }
 	| undefined
@@ -257,11 +259,7 @@ export async function verifiedAutomaticCaseCarry(
 		? undefined
 		: {
 				choices: new Map<Uuid, string>(),
-				recheck: {
-					selection: own.uuid,
-					caseId: receipt.primaryId,
-					created: registration,
-				},
+				recheck: { selection: own.uuid, caseId: receipt.primaryId },
 			};
 	// Previous may keep the command and pop a later picker. Web Apps
 	// rechecks the retained primary wherever it appears in that walk.
@@ -321,8 +319,12 @@ export async function verifiedAutomaticCaseCarry(
 			entry.role === "otherwise" || entry.link.condition?.kind !== "match-none",
 	);
 	const [entry] = possible;
+	// Built-in Otherwise is not a link. HQ negates only the links with
+	// predicates, so a false link beside an unguarded one can still put
+	// Previous above that unguarded link. Replay the complete dispatch.
 	let certain =
 		possible.length === 1 &&
+		source.otherwise?.kind !== "destination" &&
 		entry.link.datums === undefined &&
 		(entry.role === "otherwise" ||
 			!entry.link.condition ||
@@ -371,10 +373,45 @@ export async function verifiedAutomaticCaseCarry(
 			shared.selection === own.uuid
 		)
 			return restart;
-		if (route.formUuid === audience.form && link.datums === undefined) {
+		if (route.formUuid !== audience.form) continue;
+		if (link.datums === undefined) {
 			target = route;
-			break;
+			continue;
 		}
+		// A manual assignment can copy the submitted ID directly. Its
+		// held-case guard checks type and ID, so even a closed case can
+		// reach this list. Never infer a copy from equal string values.
+		if (!restart || !implicit || !primary || link.datums.length !== 1) continue;
+		const [{ name, xpath }] = link.datums;
+		if (
+			xpath.kind !== "term" ||
+			(xpath.term.kind !== "session-datum" && xpath.term.kind !== "form-case")
+		)
+			continue;
+		const value = projectFormLinkSessionExpression(
+			doc,
+			ctx,
+			source.uuid,
+			xpath,
+			{
+				entity: "form",
+				uuid: source.uuid,
+				slot: "form_link_datum_xpath",
+				member: { linkUuid: link.uuid, datum: name },
+			},
+		);
+		if (sessionDatumId(value) !== primary.id) continue;
+		const destinations = formLinkTargetDatumIds(doc, ctx, route);
+		const id = entryDatumIdResolver(destinations)(name);
+		if (
+			destinations.length === 1 &&
+			destinations[0].scalar &&
+			id &&
+			entryDatumIdResolver(
+				entryDatumIds(doc, ctx, audience.module, audience.form),
+			)({ kind: "form-selection", selection: own.uuid }) === id
+		)
+			return restart;
 	}
 	if (!target) return;
 

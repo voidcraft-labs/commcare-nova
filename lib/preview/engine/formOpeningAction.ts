@@ -1310,7 +1310,6 @@ async function readOpening(
 			const retry = automatic?.recheck;
 			return (
 				retry !== undefined &&
-				(walks || !retry.created) &&
 				retry.selection === selection &&
 				retry.caseId === caseId &&
 				rows.has(caseId)

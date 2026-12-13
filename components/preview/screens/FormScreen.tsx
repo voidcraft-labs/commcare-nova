@@ -2715,8 +2715,10 @@ function ReadyFormScreen({
 			const linkedPrimary =
 				!linkedCaseCollection &&
 				route.kind === "form" &&
-				(result.kind === "followup" || result.kind === "close") &&
-				rechecksLinkedPrimary(doc, route, result.caseIds, platformRules);
+				rechecksLinkedPrimary(doc, route, resultCaseIds, platformRules) &&
+				// A registration can mint an ID and then skip the create.
+				(result.kind !== "registration" ||
+					caseDatabasePatch.rows.some((row) => row.case_id === result.caseId));
 			// Only the first arrival replays the frame. A signed opening keeps
 			// just its accepted prefix, so remember which pickers the frame
 			// tried to answer, independently of the answers it kept.
@@ -3108,6 +3110,9 @@ function ReadyFormScreen({
 					const carried = carriedFormChoices(route.caseSelections);
 					setPreviewCaseTarget({
 						formUuid: route.formUuid,
+						// A link to this same form can leave the screen mounted.
+						// The entry named on its receipt has already submitted.
+						formEntryKey: uuidv4(),
 						// Start a signed walk even if this submission changed
 						// no local rows. The bound ID is checked on opening.
 						...(linkedPrimary && { entryChoices: [] }),

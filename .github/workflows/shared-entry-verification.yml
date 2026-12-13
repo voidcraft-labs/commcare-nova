@@ -26,8 +26,12 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check the preview breadcrumb boundary
-        run: npm test -- --maxWorkers=1 lib/routing/__tests__/previewBreadcrumbs.test.ts
+      - name: Exercise signed link selection and device journeys
+        run: |
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts e2e/lib/formLinkSeeds.test.ts lib/commcare/__tests__/formLinkParity.test.ts lib/preview/__tests__/afterSubmitRouting.test.ts
+          npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'closed registration|follows an existing job across menus with inline Search saved'
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
       - uses: actions/cache/restore@v6
         if: ${{ !cancelled() }}
         with:
@@ -41,7 +45,16 @@ jobs:
         env:
           SMOKE_LANE: app
           SMOKE_WORKERS: 1
-        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts --grep 'closed job|closed visit'
+        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts --grep '@seed:job-(self|note)-link'
       - name: Inspect failed browser screens
         if: failure()
         run: find e2e -name error-context.md -exec head -120 {} \;
+      - name: Compare earlier linked openings
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=d5749378 --worktree -- lib components ':!**/__tests__/**'
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'otherwise over an unguarded link|explicitly copies|registration links to a visit|with a Basic list with clinics' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360 |head -35
+          grep -q 'failed' "$RUNNER_TEMP/controls"
