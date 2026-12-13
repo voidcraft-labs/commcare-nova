@@ -98,6 +98,16 @@ const start = testUuid("start-visit");
 const startMenu = testUuid("start-menu");
 const openingNote = testUuid("opening-note");
 
+const closedVisitLinks = {
+	"closed primary": undefined,
+	"no matching link": matchNone(),
+	"another worker's link": eq(
+		sessionContext("userid"),
+		literal("other-worker"),
+	),
+	"always matching link": matchAll(),
+};
+
 type SavedRoute = "external ID guard" | "close with update" | "close only";
 type VisitRoute =
 	| "linked"
@@ -106,27 +116,34 @@ type VisitRoute =
 	| "previous"
 	| "previous with a missing visit"
 	| "retained primary"
-	| "closed primary"
+	| keyof typeof closedVisitLinks
 	| SavedRoute;
 type Route =
 	| VisitRoute
 	| "closed registration"
+	| "conditional registration"
+	| "ordinary previous"
 	| "prefix"
 	| "survey"
 	| "survey on its own list";
+
+function closesVisit(route: Route): route is keyof typeof closedVisitLinks {
+	return Object.hasOwn(closedVisitLinks, route);
+}
 
 function twoVisits(route: Route) {
 	return (
 		route === "linked" ||
 		route === "retained primary" ||
-		route === "closed primary" ||
+		closesVisit(route) ||
 		route === "closed registration"
 	);
 }
 
 function linkedVisits(route: Route) {
 	const filtered = route === "filtered";
-	const registration = route === "closed registration";
+	const registration =
+		route === "closed registration" || route === "conditional registration";
 	const survey = route === "survey" || route === "survey on its own list";
 	const previous =
 		route === "previous" || route === "previous with a missing visit";
@@ -224,7 +241,11 @@ function linkedVisits(route: Route) {
 						{
 							uuid: review,
 							name: "Review visit",
-							type: survey ? "survey" : "followup",
+							type: survey
+								? "survey"
+								: route === "ordinary previous"
+									? "close"
+									: "followup",
 							fields: [
 								f({
 									uuid: reviewNote,
@@ -325,14 +346,32 @@ function linkedVisits(route: Route) {
 			// HQ kept this menu Advanced. Shared entries alone cannot make
 			// their menu Advanced, even when they replace a record choice.
 			doc.modules[visits].heldKind = "advanced";
-			// Surveys open directly. The ordinary inbound link cannot supply
-			// a second choice from a different list.
-			if (
+			if (route === "conditional registration") {
+				doc.forms[start].formLinks = [
+					{
+						uuid: testUuid("conditional-review"),
+						condition: eq(sessionContext("userid"), literal(member.id)),
+						target: reviewTarget,
+					},
+				];
+			}
+			const condition = closesVisit(route) && closedVisitLinks[route];
+			if (condition) {
+				doc.forms[shared].formLinks = [
+					{ uuid: testUuid("review-link"), condition, target: reviewTarget },
+				];
+				doc.forms[shared].otherwise = {
+					kind: "destination",
+					destination: "previous",
+				};
+			} else if (
 				previous ||
 				route === "retained primary" ||
 				route === "closed primary" ||
+				route === "ordinary previous" ||
 				survey
 			) {
+				// A link to Review cannot supply an extra household choice.
 				delete doc.forms[shared].formLinks;
 				delete doc.forms[shared].otherwise;
 				doc.forms[shared].postSubmit = "previous";
@@ -347,6 +386,18 @@ function linkedVisits(route: Route) {
 					source: { kind: "choose", module: reviews },
 				},
 			];
+			if (route === "ordinary previous") {
+				const form = doc.forms[review];
+				delete form.formLinks;
+				form.postSubmit = "previous";
+				form.caseSelections?.push({
+					uuid: second,
+					name: "Household",
+					tag: "household",
+					caseType: "household",
+					source: { kind: "choose", module: doc.moduleOrder[0] },
+				});
+			}
 			if (route === "prefix" || survey) {
 				doc.appSettings.runsOnlyOn = "android";
 				const records = doc.modules[visits];
@@ -423,7 +474,7 @@ function linkedVisits(route: Route) {
 				route === "external ID guard" ||
 				route === "close with update" ||
 				route === "close only" ||
-				route === "closed primary"
+				closesVisit(route)
 			) {
 				const [save] = household.caseOperations;
 				save.placement = {
@@ -445,7 +496,7 @@ function linkedVisits(route: Route) {
 						placement: {
 							kind: "save-to-case",
 							path: ["nova_operations", "shut"],
-							...((route === "close only" || route === "closed primary") && {
+							...((route === "close only" || closesVisit(route)) && {
 								noImplicitUpdate: true as const,
 							}),
 						},
@@ -538,9 +589,10 @@ async function seedOpening(
 		value: string,
 		formOpening: FormOpeningBinding,
 	) => {
+		const kind = doc.forms[formUuid].type === "close" ? "close" : "followup";
 		const result = await submitFormAction(
 			{
-				kind: "followup",
+				kind,
 				entryKey,
 				formUuid,
 				caseIds: [caseId],
@@ -562,7 +614,7 @@ async function seedOpening(
 			undefined,
 			generation,
 		);
-		if (result.kind !== "followup")
+		if (result.kind !== kind)
 			throw new Error(
 				`${doc.forms[formUuid].name} (${route}): ${JSON.stringify(result)}`,
 			);
@@ -582,7 +634,7 @@ async function seedVisits(device: PreviewDevice, route: Route) {
 		       ($1,$2,'visit-2','visit','Second visit','open',$3,'{}')`,
 		[app, project, member.id],
 	);
-	if (route === "survey on its own list")
+	if (route === "survey on its own list" || route === "ordinary previous")
 		await fixture.pool.query(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
 			VALUES ($1,$2,'household-1','household','Home','open',$3,'{}')`,
@@ -705,7 +757,7 @@ async function recordVisit(
 ) {
 	const fixture = await beginVisit(device, route);
 	const { request, linked, submit, last, run } = fixture;
-	const other = route === "closed primary" ? "visit-2" : saved;
+	const other = closesVisit(route) ? "visit-2" : saved;
 	let opened = await readFormOpeningAction(linked, device);
 	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
 	if (saved === "visit-1") {
@@ -1251,10 +1303,10 @@ it("refuses a shared sibling that reads the later visit on the Previous menu", a
 	});
 });
 
-it("asks again at the shared list when Web Apps Previous keeps the command but the visit closed", async () => {
+async function closeRecordedVisit(route: keyof typeof closedVisitLinks) {
 	const device = webAppsDevice();
-	const { doc, opened, result, request, generation, submit } =
-		await recordVisit(device, "visit-1", "closed primary");
+	const fixture = await recordVisit(device, "visit-1", route);
+	const { doc, result, opened } = fixture;
 	if (!result.caseDatabasePatch) throw new Error("Expected a visit update");
 	const cases = overlayCaseDatabasePatch(
 		restoreOpeningCases(opened.projection.cases),
@@ -1262,6 +1314,64 @@ it("asks again at the shared list when Web Apps Previous keeps the command but t
 	);
 	expect(cases.rows.find((row) => row.case_id === "visit-1")).toMatchObject({
 		status: "closed",
+	});
+	const identity = previewAsMe(member, doc);
+	if (!identity) throw new Error("Expected the Preview worker");
+	const frame = evaluateAfterSubmit({
+		input: {
+			doc,
+			formUuid: shared,
+			session: previewSessionValues(identity, device),
+			usercase: identity.usercase,
+			sessionDatums: new Map(),
+			caseDatabase: cases,
+		},
+	}).at(-1);
+	return { ...fixture, device, cases, frame };
+}
+
+it("refuses to restart from an unreachable Previous fallback on Web Apps", async () => {
+	const { device, request, generation, frame } = await closeRecordedVisit(
+		"always matching link",
+	);
+	expect(frame?.kind).toBe("destination");
+	expect(
+		await readFormOpeningAction(
+			{
+				...request,
+				entry: testUuid("unreachable-fallback"),
+				carried: [{ selection, caseId: "visit-1" }],
+				receiptRange: { generation, last: request.entry },
+			},
+			device,
+		),
+	).toMatchObject({ kind: "reopen" });
+});
+
+it.each([
+	"closed primary",
+	"no matching link",
+	"another worker's link",
+] as const)(
+	"asks again at the shared list when Web Apps Previous keeps the command but the visit closed (%s)",
+	verifyClosedVisitReturn,
+);
+
+async function verifyClosedVisitReturn(route: keyof typeof closedVisitLinks) {
+	const {
+		doc,
+		device,
+		opened,
+		result,
+		request,
+		generation,
+		submit,
+		cases,
+		frame,
+	} = await closeRecordedVisit(route);
+	expect(frame).toEqual({
+		kind: route === "closed primary" ? "post-submit" : "otherwise",
+		destination: "previous",
 	});
 	const task = resolvePreviousTask({
 		doc,
@@ -1339,13 +1449,115 @@ it("asks again at the shared list when Web Apps Previous keeps the command but t
 	expect(await readFormOpeningAction(again, device)).toMatchObject({
 		kind: "reopen",
 	});
+}
+
+it("restarts only the retained visit picker on an ordinary Web Apps form with a later household", async () => {
+	const device = webAppsDevice();
+	const { doc, blueprintDigest, run, generation, submit } = await seedVisits(
+		device,
+		"ordinary previous",
+	);
+	const request = {
+		app,
+		blueprintDigest,
+		run,
+		module: reviews,
+		form: review,
+		entry: testUuid("complete-review"),
+	};
+	const visit = { selection: reviewChoice, caseId: "visit-1" };
+	const household = { selection: second, caseId: "household-1" };
+	let opened = await readFormOpeningAction(request, device);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	for (const choice of [visit, household]) {
+		expect(opened.next?.selectionUuid).toBe(choice.selection);
+		opened = await readFormOpeningAction(
+			{ ...request, previous: opened.evidence, choice },
+			device,
+		);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	}
+	const result = await submit(
+		review,
+		request.entry,
+		visit.caseId,
+		reviewNote,
+		"Done",
+		{ run, module: reviews, evidence: opened.evidence },
+	);
+	if (!result.caseDatabasePatch) throw new Error("Expected a visit update");
+	expect(
+		result.caseDatabasePatch.rows.find((row) => row.case_id === visit.caseId),
+	).toMatchObject({ status: "closed" });
+	const task = resolvePreviousTask({
+		doc,
+		formUuid: review,
+		platform: device.platform,
+		submittedCaseIds: result.caseIds,
+		selections: {},
+		entryChoices: openingEntryChoices(opened.projection),
+		caseDatabase: overlayCaseDatabasePatch(
+			restoreOpeningCases(opened.projection.cases),
+			result.caseDatabasePatch,
+		),
+	});
+	expect(task.destination).toMatchObject({
+		kind: "record-selection",
+		formUuid: review,
+	});
+	const carried = task.entryChoices.map(({ selectionUuid, caseId }) => ({
+		selection: selectionUuid,
+		caseId,
+	}));
+	expect(carried).toEqual([visit]);
+	const again = {
+		...request,
+		entry: testUuid("next-review"),
+		carried,
+		receiptRange: { generation, last: request.entry },
+	};
+	expect(await readFormOpeningAction(again, device)).toMatchObject({
+		kind: "opening",
+		next: { selectionUuid: reviewChoice },
+		projection: {
+			choices: [],
+			carried: [],
+			primaryCaseIds: [],
+			complete: false,
+		},
+	});
+	// The very same ID on the later picker is not the verified choice.
+	const replacement = { ...visit, caseId: "visit-2" };
+	expect(
+		await readFormOpeningAction({ ...again, carried: [replacement] }, device),
+	).toMatchObject({
+		kind: "opening",
+		next: { selectionUuid: second },
+		projection: { choices: [replacement], primaryCaseIds: ["visit-2"] },
+	});
+	expect(
+		await readFormOpeningAction(
+			{
+				...again,
+				carried: [replacement, { ...household, caseId: visit.caseId }],
+			},
+			device,
+		),
+	).toMatchObject({ kind: "reopen" });
 });
 
-it("asks again when a Web Apps registration links to a visit it just closed", async () => {
+it.each(["closed registration", "conditional registration"] as const)(
+	"asks again when a Web Apps registration links to a visit it just closed (%s)",
+	verifyClosedRegistrationLink,
+);
+
+async function verifyClosedRegistrationLink(
+	route: "closed registration" | "conditional registration",
+) {
 	const device = webAppsDevice();
 	const { doc, blueprintDigest, run, generation } = await seedVisits(
 		device,
-		"closed registration",
+		route,
 	);
 	const last = testUuid("register-visit");
 	const request = { app, blueprintDigest, run };
@@ -1382,21 +1594,23 @@ it("asks again when a Web Apps registration links to a visit it just closed", as
 		result.caseDatabasePatch?.rows.find((row) => row.case_id === result.caseId),
 	).toMatchObject({ status: "closed" });
 	const projected = visitLinks(doc, device)(start, last, []);
+	const ordinary = route === "conditional registration";
+	const first = ordinary ? reviewChoice : selection;
 	expect(projected.carried).toEqual([
-		{ selection, caseId: result.caseId },
-		{ selection: second, caseId: result.caseId },
+		{ selection: first, caseId: result.caseId },
+		...(ordinary ? [] : [{ selection: second, caseId: result.caseId }]),
 	]);
 	const linked = {
 		...request,
 		...projected,
-		module: visits,
-		form: shared,
+		module: ordinary ? reviews : visits,
+		form: ordinary ? review : shared,
 		entry: testUuid("after-registration"),
 		receiptRange: { generation, last },
 	};
 	expect(await readFormOpeningAction(linked, device)).toMatchObject({
 		kind: "opening",
-		next: { selectionUuid: selection },
+		next: { selectionUuid: first },
 		projection: {
 			choices: [],
 			carried: [],
@@ -1406,11 +1620,11 @@ it("asks again when a Web Apps registration links to a visit it just closed", as
 	});
 	expect(
 		await readFormOpeningAction(
-			{ ...linked, carried: [{ selection, caseId: "clinic-1" }] },
+			{ ...linked, carried: [{ selection: first, caseId: "clinic-1" }] },
 			device,
 		),
 	).toMatchObject({ kind: "reopen" });
-});
+}
 
 it("keeps the shared primary through Android Previous and asks for the second visit again", async () => {
 	const device = androidDevice();

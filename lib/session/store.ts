@@ -330,7 +330,10 @@ export interface BuilderSessionState {
 				readonly session: string;
 				readonly move: number;
 				readonly moduleUuid: string;
+				readonly language: string;
 				readonly selectionUuids?: readonly string[];
+				/** Stays requested if a refused pick reopens the same list. */
+				readonly requested?: true;
 		  }
 		| undefined;
 

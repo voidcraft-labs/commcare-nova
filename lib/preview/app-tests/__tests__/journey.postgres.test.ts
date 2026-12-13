@@ -6213,6 +6213,7 @@ it("saves a linked follow-up only on the Android device that closed the restored
 it.each([
 	["web-apps", "basic"],
 	["web-apps", "advanced"],
+	["web-apps", "multilingual"],
 	["web-apps", "automatic"],
 	["android", "basic"],
 ] as const)(
@@ -6236,7 +6237,19 @@ it.each([
 			for (const column of menu.caseListConfig.columns)
 				column.visibleInDetail = false;
 		}
-		const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		const admitted = mutationCommitVerdict(
+			doc,
+			kind === "multilingual"
+				? [
+						{
+							kind: "addLanguage",
+							language: { language: "spa" },
+							wireCode: "es",
+						},
+					]
+				: [],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
 		if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 		await h.seedAppWithBlueprint(admitted.nextDoc, {
@@ -6324,7 +6337,18 @@ it.each([
 			expect(await step({ kind: "observe" })).toMatchObject({
 				results: { kind: "empty" },
 			});
-			await step({ kind: "page", offset: 0 });
+			if (kind === "multilingual") {
+				const chooseLanguage = (language: string) =>
+					step({ kind: "language", language: { language } });
+				expect(await chooseLanguage("eng")).toMatchObject({
+					language: { selected: { language: "eng" } },
+					results: { kind: "empty" },
+				});
+				expect(await chooseLanguage("spa")).toMatchObject({
+					language: { selected: { language: "spa" } },
+					actions: expect.arrayContaining(["select"]),
+				});
+			} else await step({ kind: "page", offset: 0 });
 			expectTickets("b");
 			await choose("b");
 			expect(current.observation).toMatchObject({

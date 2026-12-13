@@ -124,11 +124,14 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 export function ListFilterBox({
 	value,
 	onChange,
+	onSubmit,
 	resultCount,
 	scope = "results",
 }: {
 	readonly value: string;
 	readonly onChange: (next: string) => void;
+	/** Web Apps can request the list even with an untouched empty box. */
+	readonly onSubmit?: () => void;
 	/** Rows surviving the filter: read out under the box only while
 	 *  a filter is active, so the narrowing is never silent. */
 	readonly resultCount?: number;
@@ -162,6 +165,16 @@ export function ListFilterBox({
 					type="text"
 					value={value}
 					onChange={(e) => onChange(e.target.value)}
+					onKeyDown={(event) => {
+						if (
+							onSubmit &&
+							event.key === "Enter" &&
+							!event.nativeEvent.isComposing
+						) {
+							event.preventDefault();
+							onSubmit();
+						}
+					}}
 					autoComplete="off"
 					data-1p-ignore
 					className="nova-focusable min-h-11 w-full rounded-lg border-pv-input-border bg-pv-surface pr-11 pl-9 text-[14px] text-nova-text dark:bg-pv-surface"

@@ -5,6 +5,13 @@ import { pressTrailCrumb } from "../../lib/breadcrumbTrail";
 import { openBuilder } from "../../lib/pageLoads";
 import { PREVIOUS_TASK_SEED } from "../../lib/previousTaskSeed";
 
+function smokeDatabase() {
+	const connectionString = process.env.NOVA_DB_LOCAL_URL;
+	if (!connectionString)
+		throw new Error("This journey needs the local smoke database.");
+	return new Pool({ connectionString });
+}
+
 async function closeTicket(page: Page, send: "Submit" | "Finish") {
 	const { caseFirst } = PREVIOUS_TASK_SEED;
 	const main = page.locator("main");
@@ -47,6 +54,7 @@ async function expectEmptyReturn(page: Page) {
 	await expect(
 		main.getByRole("heading", { name: "No cases to show", exact: true }),
 	).toBeVisible();
+	await expect(main.getByText(/press Enter in the empty box/)).toBeVisible();
 	await expect(
 		main.getByRole("button", { name: /^(View details for|Continue with) / }),
 	).toHaveCount(0);
@@ -140,7 +148,7 @@ test("Previous resumes the source task and retains its saved record world", {
 	await expectRemainingTicket(page);
 });
 
-test("Web Apps Previous shows no rows until the worker filters for another ticket", {
+test("Web Apps Previous lets a worker request all tickets with an empty filter", {
 	tag: "@seed:previous-task",
 }, async ({ scenario, page }) => {
 	const { previousTask } = seedFor(scenario, "previous-task");
@@ -158,6 +166,9 @@ test("Web Apps Previous shows no rows until the worker filters for another ticke
 		exact: true,
 	});
 	await expect(inspect).toHaveCount(0);
+	await filter.press("Enter");
+	await expectRemainingTicket(page);
+	await expect(filter).toHaveValue("");
 	await filter.fill(caseFirst.caseName);
 	await expect(
 		main.getByRole("heading", { name: "No cases match your filter" }),
@@ -182,6 +193,32 @@ test("Web Apps Previous shows no rows until the worker filters for another ticke
 			),
 		}),
 	).toBeVisible();
+});
+
+test("changing the worker language requests the ticket list again", {
+	tag: "@seed:previous-task",
+}, async ({ scenario, page }) => {
+	const { previousTask } = seedFor(scenario, "previous-task");
+	const { otherCaseName } = PREVIOUS_TASK_SEED.caseFirst;
+	await openBuilder(page, previousTask.routes.caseFirst);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await closeTicket(page, "Submit");
+	await expectEmptyReturn(page);
+	const language = page.getByRole("button", { name: /^Worker language:/ });
+	await language.click();
+	await page
+		.getByRole("menuitemradio", { name: "Español", exact: true })
+		.click();
+	await expect(
+		page.locator("main").getByRole("button", {
+			name: new RegExp(`^Ver detalles de ${otherCaseName}`),
+		}),
+	).toBeVisible();
+	await language.click();
+	await page
+		.getByRole("menuitemradio", { name: "English", exact: true })
+		.click();
+	await expectRemainingTicket(page);
 });
 
 test("Web Apps rechecks a shared visit before Previous offers either form", {
@@ -237,6 +274,30 @@ test("Web Apps rechecks a shared visit before Previous offers either form", {
 	await filter.fill("visit");
 	await expect(first).toBeVisible();
 	await expect(second).toBeVisible();
+	// Another worker changes the first visit after this list loaded. A
+	// refused pick reopens the list on the same history entry.
+	const edits = smokeDatabase();
+	try {
+		const changeNote = async (value: string) => {
+			const changed = await edits.query(
+				`UPDATE cases SET properties = jsonb_set(properties, '{note}', to_jsonb($2::text))
+				 WHERE app_id = $1 AND case_type = 'visit' AND case_name = 'First visit'`,
+				[appId, value],
+			);
+			expect(changed.rowCount).toBe(1);
+		};
+		await changeNote("Seen");
+		await first.click();
+		await expect(
+			main.getByText("Web Apps couldn't select this record"),
+		).toBeVisible();
+		await changeNote("Open");
+	} finally {
+		await edits.end();
+	}
+	await main.getByRole("button", { name: "Choose another record" }).click();
+	await expect(first).toBeVisible();
+	await expect(second).toBeVisible();
 	await second.click();
 	await expectMenu("Second visit");
 	// The command is still ahead of the choice on the returned menu.
@@ -288,10 +349,7 @@ test("Web Apps rechecks a shared visit before Previous offers either form", {
 	await saveNote("Reviewed");
 	await expect(start).toBeVisible();
 
-	const connectionString = process.env.NOVA_DB_LOCAL_URL;
-	if (!connectionString)
-		throw new Error("This journey needs the local smoke database.");
-	const pool = new Pool({ connectionString });
+	const pool = smokeDatabase();
 	try {
 		// The direct opening's first receipt makes later openings use the
 		// device's local cases. The source must finish its link first.

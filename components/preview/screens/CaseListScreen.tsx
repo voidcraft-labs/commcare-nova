@@ -668,6 +668,7 @@ export function CaseListScreen({
 	 * another session held (another worker, platform or Preview run) is not
 	 * among them. */
 	const previewSessionId = usePreviewSessionId();
+	const sessionApi = useBuilderSessionApi();
 	const frame = usePreviewFrameChoices();
 	const frameMove =
 		useIsCurrentBuilderMove(frame?.move) &&
@@ -678,10 +679,17 @@ export function CaseListScreen({
 				frame.selectionUuids.includes(entryStep.selectionUuid)))
 			? frame.move
 			: undefined;
-	const [queriedMove, setQueriedMove] = useState<number>();
 	const requestFrameList = useCallback(() => {
-		if (frameMove !== undefined) setQueriedMove(frameMove);
-	}, [frameMove]);
+		if (
+			frame &&
+			!frame.requested &&
+			frameMove === readBuilderHistoryMove() &&
+			sessionApi.getState().previewFrameChoices === frame
+		)
+			sessionApi.setState({
+				previewFrameChoices: { ...frame, requested: true },
+			});
+	}, [frame, frameMove, sessionApi]);
 	const selectionJournal = useDeviceJournal();
 	const heldMenu = usePreviewHeldMenu(previewSessionId);
 	const heldChoices = useMemo(
@@ -2196,7 +2204,6 @@ export function CaseListScreen({
 	 * worker meanwhile drops it rather than open the menu or the form from
 	 * wherever the worker went. This screen stays mounted under `Activity`,
 	 * so its closures outlive the screen being on show. */
-	const sessionApi = useBuilderSessionApi();
 	const choiceStep = (): PreviewChoiceStep => ({
 		move: readBuilderHistoryMove(),
 		session: sessionApi.getState().previewSessionId,
@@ -2339,7 +2346,13 @@ export function CaseListScreen({
 		readsList &&
 		!readsSearchResults &&
 		accessPhase === "authorized";
-	const unqueried = frameBrowse && queriedMove !== frameMove;
+	// Web Apps' changeLang requests the same screen in the new language.
+	// Changing back must not restore the initial empty list.
+	const changedLanguage = frameBrowse && frame?.language !== language.language;
+	useEffect(() => {
+		if (current && changedLanguage) requestFrameList();
+	}, [current, changedLanguage, requestFrameList]);
+	const unqueried = frameBrowse && !changedLanguage && !frame?.requested;
 	const frameAutoSelect =
 		unqueried && (entryStep?.autoSelectSingle ?? mod?.autoSelectSingle);
 	const waitsForFilter = unqueried && !frameAutoSelect;
@@ -5378,6 +5391,7 @@ export function CaseListScreen({
 					)}
 					<ListFilterBox
 						value={filterText}
+						onSubmit={emptyFrame ? requestFrameList : undefined}
 						onChange={(text) => {
 							requestFrameList();
 							if (lookupFrame && lookupRun)
