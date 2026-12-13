@@ -71,6 +71,7 @@ export function useCompletedStandingSearchAnswers(
 											doc.modules[moduleUuid]?.caseListConfig?.searchInputs ??
 												[],
 											new Map(Object.entries(state.answers)),
+											{ opening: state.automatic },
 										),
 									),
 								] as const,

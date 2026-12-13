@@ -27,6 +27,7 @@ import { dateRangeInputErrors } from "./dateRangeInputValidation";
 import type { PreviewSearchSessionValues } from "./identity";
 import {
 	type SearchInputValues,
+	searchInputInstanceValues,
 	withSearchInputExpressionValues,
 } from "./runtimeBindings";
 import {
@@ -270,18 +271,17 @@ function runtimeRejectionApplies(
 		readsSessionData(rejection.condition)
 	)
 		return false;
-	const expressionValues = withSearchInputExpressionValues(
+	const expressionValues = searchInputInstanceValues(
 		caseListConfig.searchInputs,
 		values,
-		environment.openingSearch ? "opening" : undefined,
+		{ opening: environment.openingSearch },
 	);
 	const inputNames = new Set(rejection.inputNames ?? []);
 	const answers = new Map(
 		caseListConfig.searchInputs.flatMap((input): [string, string][] => {
 			const value = expressionValues.get(input.name);
 			if (value === undefined) return [];
-			if (value === "")
-				return environment.openingSearch ? [[input.name, ""]] : [];
+			if (value === "") return [[input.name, ""]];
 			return [
 				[
 					input.name,
@@ -296,11 +296,7 @@ function runtimeRejectionApplies(
 	const instances = new Map<string, XPathInstance>([
 		[
 			"search-input:results",
-			searchInputXPathInstance(
-				answers,
-				"search-input:results",
-				environment.openingSearch ? new Set(answers.keys()) : undefined,
-			),
+			searchInputXPathInstance(answers, "search-input:results"),
 		],
 		[
 			"commcaresession",
@@ -536,7 +532,7 @@ export async function manualSearchSubmission(
 		const answers = withSearchInputExpressionValues(
 			config.searchInputs,
 			initialized,
-			"opening",
+			{ opening: true },
 		);
 		for (const [name, message] of searchInputRuntimeQuoteErrors(
 			config,

@@ -252,6 +252,7 @@ export async function serverRecordsRead(
 					moduleUuid: request.moduleUuid,
 					caseListConfig: searchConfig,
 					answers: search.inputValues,
+					openingSearch: search.defaultSearch,
 					session,
 					sessionData: request.formEntry?.sessionData ?? step.data,
 					caseDatabase: world.deviceCases,

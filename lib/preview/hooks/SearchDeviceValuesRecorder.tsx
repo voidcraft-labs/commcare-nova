@@ -61,6 +61,7 @@ function SearchDeviceValuesJob({
 	const [submission] = useState(() => ({
 		key: search.submission,
 		answers: new Map(Object.entries(search.answers)),
+		openingSearch: search.automatic,
 	}));
 	useSubmittedSearchDeviceValues({
 		doc,

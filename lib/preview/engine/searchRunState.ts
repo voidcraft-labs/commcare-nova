@@ -135,7 +135,7 @@ export function webSearchOpeningState(
 			? new Map<string, string>()
 			: webSearchOpeningValues(hiddenWidgets, opened.resolveHidden());
 		const answers = new Map(draft);
-		// An explicit blank prevents a later query refresh from reseeding the
+		// A cleared widget prevents a later query refresh from reseeding the
 		// manager's raw default. The input instance omits unanswered fields.
 		for (const input of hiddenWidgets)
 			if (!answers.has(input.name))
@@ -390,8 +390,7 @@ export function restoreSearchRun(
 		submittedHidden: new Map(
 			[...values].filter(
 				([key]) =>
-					!base.allowedKeys.has(key) ||
-					(base.hiddenWidgetKeys?.has(key) && values.get(key) !== ""),
+					!base.allowedKeys.has(key) || base.hiddenWidgetKeys?.has(key),
 			),
 		),
 		hasSubmitted: true,
@@ -658,7 +657,7 @@ export function openSearchRunState(
 		searchInputs,
 		read,
 		session,
-		environment,
+		{ ...environment, openingSearch: true },
 		shownChoiceOrder,
 	);
 	const opened = buildSearchRunState(
@@ -700,6 +699,7 @@ export function refreshSearchChoices(
 			const instance = searchInputInstanceValues(
 				searchInputs,
 				withHiddenValues(hidden, answers ?? draft),
+				{ opening: environment.openingSearch },
 			);
 			const rows = resolveSearchInputChoices(
 				input,

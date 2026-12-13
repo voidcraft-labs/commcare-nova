@@ -430,6 +430,14 @@ export function SearchInputForm({
 	// handlers update it synchronously so the rendered inputs stay
 	// responsive; one debounced effect emits upward.
 	const [sourceDraft, setDraft] = useState<SearchInputValues>(value);
+	// A local edit replaces the opening response before the debounce fires.
+	// When the parent acknowledges it, the run retires openingAnswers even
+	// if the worker has already returned every widget to its initial value.
+	const opening =
+		sourceDraft === value &&
+		(!validationAttempted || validationState.openingBlocked)
+			? openingAnswers
+			: undefined;
 	const choicesRead = useMemo(
 		() =>
 			readPreviewScreen(() =>
@@ -442,7 +450,7 @@ export function SearchInputForm({
 							searchInputs,
 							sourceDraft,
 							readSession,
-							environment,
+							opening ? { ...environment, openingSearch: true } : environment,
 							platformRules.searchChoiceOrder,
 						),
 			),
@@ -451,6 +459,7 @@ export function SearchInputForm({
 			sourceDraft,
 			readSession,
 			environment,
+			opening,
 			platformRules.searchChoiceOrder,
 		],
 	);
@@ -549,14 +558,6 @@ export function SearchInputForm({
 		[platformRules.searchRangeStartingValue, searchInputs, sourceDraft],
 	);
 	const draft = displayed.draft;
-	// A local edit replaces the opening response before the debounce fires.
-	// When the parent acknowledges it, the run retires openingAnswers even
-	// if the worker has already returned every widget to its initial value.
-	const opening =
-		sourceDraft === value &&
-		(!validationAttempted || validationState.openingBlocked)
-			? openingAnswers
-			: undefined;
 	const judgeSubmission = useCallback(
 		async (candidate: SearchInputValues, quiet = false) => {
 			const request = ++validationRequestRef.current;

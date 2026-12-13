@@ -738,7 +738,9 @@ async function prepareRunningCaseRead(
 				message: candidate.message,
 				repair: "settings",
 			};
-		environment = candidate.environment;
+		environment = args.defaultSearch
+			? { ...candidate.environment, openingSearch: true }
+			: candidate.environment;
 	}
 	const requireEnvironment = (): PreviewSearchEnvironment => {
 		if (environment === undefined)
@@ -934,6 +936,7 @@ async function prepareRunningCaseRead(
 			: withSearchInputExpressionValues(
 					args.caseListConfig.searchInputs,
 					inputValues,
+					{ opening: args.defaultSearch },
 				);
 	const bindings = {
 		...previewCaseStoreBindings(
@@ -983,9 +986,11 @@ async function prepareRunningCaseRead(
 						ownerRule,
 						excludedTypes,
 						searchSession,
-						expressionInputValues,
+						inputValues,
 						args.caseListConfig?.searchInputs ?? [],
 						excludedLookupData,
+						undefined,
+						environment,
 					),
 				);
 	const authoredExcludedOwnerIds =
@@ -996,12 +1001,7 @@ async function prepareRunningCaseRead(
 						ownerRule,
 						excludedTypes,
 						searchSession,
-						args.caseListConfig === undefined
-							? undefined
-							: withSearchInputExpressionValues(
-									args.caseListConfig.searchInputs,
-									new Map(),
-								),
+						undefined,
 						args.caseListConfig?.searchInputs ?? [],
 						excludedLookupData,
 					),
@@ -1566,11 +1566,13 @@ const replayedSelectionSchema = z
 function keptInlineSearchAnswers(
 	module: NonNullable<BlueprintDoc["modules"][string]>,
 	answers: SearchInputValues | undefined,
+	opening: boolean | undefined,
 ): readonly [string, string][] {
 	return [
 		...searchInputInstanceValues(
 			module.caseListConfig?.searchInputs ?? [],
 			answers ?? new Map(),
+			{ opening },
 		),
 	];
 }
@@ -1699,7 +1701,11 @@ function searchResponseRetention(
 			return scope && module && keptOn !== undefined
 				? keepSearchResult({ ...scope, document: keptOn }, prepared.context, {
 						...snapshot,
-						formSearchAnswers: keptInlineSearchAnswers(module, answers),
+						formSearchAnswers: keptInlineSearchAnswers(
+							module,
+							answers,
+							args.defaultSearch,
+						),
 					})
 				: undefined;
 		};
@@ -1805,6 +1811,7 @@ export async function loadCasesAction(
 					formSearchAnswers: keptInlineSearchAnswers(
 						module,
 						prepared.inputValues,
+						args.defaultSearch,
 					),
 				},
 			);
@@ -2308,6 +2315,7 @@ export async function loadSearchResultsSnapshotAction(
 				prepared.kind === "read"
 					? prepared.read.inputValues
 					: prepared.inputValues,
+				starting !== undefined || args.defaultSearch,
 			),
 		};
 		const fresh = uuidv4();
@@ -2519,6 +2527,7 @@ export async function keepStandingSearchAction(
 					prepared.kind === "read"
 						? prepared.read.inputValues
 						: prepared.inputValues,
+					args.defaultSearch,
 				),
 			},
 		);

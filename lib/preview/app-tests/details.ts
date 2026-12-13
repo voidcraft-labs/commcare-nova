@@ -376,7 +376,7 @@ function displayRowArgs(
 			withSearchInputExpressionValues(
 				config.searchInputs,
 				new Map(answers?.map((row) => [row.name, row.value])),
-				"tool",
+				{ tool: true },
 			),
 			context.clock.timeZone,
 			null,
@@ -438,13 +438,10 @@ export async function appTestFormCaseContext(
 		(frame) =>
 			frame.kind === "records" && frame.moduleUuid === chosen.moduleUuid,
 	);
+	// The tile reads the draft keys from the list that selected this case.
+	// A registration's projected form answers belong to its empty search.
 	const answers =
-		chosen.moduleUuid === screen.moduleUuid
-			? (screen.searchAnswers ??
-				(history?.kind === "records" ? history.searchAnswers : undefined))
-			: history?.kind === "records"
-				? history.searchAnswers
-				: undefined;
+		history?.kind === "records" ? history.searchAnswers : undefined;
 	const searched = moduleFormsReadSearch(selecting) && answers !== undefined;
 	const row = await readDisplayRow(
 		context,

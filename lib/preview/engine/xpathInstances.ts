@@ -1256,6 +1256,7 @@ export function searchResultsXPathInstance(
 export interface CompletedFormSearch {
 	readonly menu: Uuid;
 	readonly submission: string;
+	/** One entry per retained answer, including an explicitly blank field. */
 	readonly answers: readonly [string, string][];
 	/** The response is a rerun from the Search's starting values
 	 * (`SearchResultsSnapshot.fromStart`). */
@@ -1383,7 +1384,7 @@ export function secondaryXPathInstances(args: {
 	readonly caseTypes?: readonly CaseType[];
 	readonly caseListLookupCounts?: readonly number[];
 	readonly sessionData?: Readonly<Record<string, string>>;
-	/** Present only for an admitted no-matches registration form. */
+	/** The entry's projected Search answers, including present empty fields. */
 	readonly searchAnswers?: ReadonlyMap<string, string>;
 	readonly searchResultsName?: string;
 	readonly searches?: readonly CompletedFormSearch[];
@@ -1534,15 +1535,10 @@ export const SEARCH_INPUT_INSTANCE_ID = "search-input:results";
 export function searchInputXPathInstance(
 	answers: ReadonlyMap<string, string>,
 	instanceId: string = INLINE_SEARCH_INPUT_INSTANCE_ID,
-	blankAnswers?: ReadonlySet<string>,
 ): XPathInstance {
 	return new StaticXPathInstance(instanceId, {
 		name: SEARCH_INPUT_ROWS.root,
-		children: orderSearchAnswers(
-			[...answers].filter(
-				([name, value]) => value !== "" || blankAnswers?.has(name),
-			),
-		).map(([name, value]) => ({
+		children: orderSearchAnswers([...answers]).map(([name, value]) => ({
 			name: SEARCH_INPUT_ROWS.row,
 			value,
 			attributes: { name },
@@ -1561,7 +1557,6 @@ export function searchInputXPathInstance(
 export function searchScreenXPathInstances(args: {
 	readonly session: PreviewSearchSessionValues;
 	readonly answers: ReadonlyMap<string, string>;
-	readonly blankAnswers?: ReadonlySet<string>;
 	readonly lookupData?: PreviewLookupData;
 	readonly sessionData?: Readonly<Record<string, string>>;
 	readonly caseDatabase?: CaseDatabaseSnapshot;
@@ -1573,7 +1568,6 @@ export function searchScreenXPathInstances(args: {
 	const searchAnswers = searchInputXPathInstance(
 		args.answers,
 		SEARCH_INPUT_INSTANCE_ID,
-		args.blankAnswers,
 	);
 	return new Map<string, XPathInstance>([
 		[

@@ -260,11 +260,8 @@ async function appTestCompletedSearch(
 				answers: [
 					...searchInputInstanceValues(
 						context.doc.modules[supplier].caseListConfig?.searchInputs ?? [],
-						new Map(
-							started.search.submitted.map(({ name, value }) => [name, value]),
-						),
-						/* The snapshot names a range's parts as a caller does. */
-						"tool",
+						started.search.inputValues,
+						{ opening: true },
 					),
 				],
 				...(needsResults && { results }),
@@ -287,7 +284,7 @@ async function appTestCompletedSearch(
 			new Map(
 				(prior.searchAnswers ?? []).map(({ name, value }) => [name, value]),
 			),
-			"tool",
+			{ tool: true, opening: prior.searchEntry?.defaultSearch },
 		);
 		return {
 			menu: supplier,
@@ -427,6 +424,7 @@ async function appTestFormContext(
 				heldEntryValues: screen.heldEntryValues,
 			},
 			searches,
+			searchAnswers: screen.searchAnswers,
 			...(searchResults === undefined ? {} : { searchResults }),
 		},
 	};
@@ -713,7 +711,6 @@ async function observeScreen(
 						language: context.language,
 						caseIds: screen.caseIds,
 						answers: [],
-						searchAnswers: screen.searchAnswers,
 					},
 					held.formContext,
 				);
@@ -1727,7 +1724,15 @@ async function advanceAppTestOnScreen(
 									formUuid: action.formUuid,
 									caseIds: [],
 									entryCases: state.deviceCases,
-									searchAnswers: read.search.submitted,
+									searchAnswers: Array.from(
+										searchInputInstanceValues(
+											context.doc.modules[screen.moduleUuid].caseListConfig
+												?.searchInputs ?? [],
+											read.search.inputValues,
+											{ opening: read.search.defaultSearch },
+										),
+										([name, value]) => ({ name, value }),
+									),
 									caseListRegistrationLaunch: {
 										hostModuleUuid: screen.moduleUuid,
 									},
@@ -2051,7 +2056,6 @@ async function advanceAppTestOnScreen(
 					language: context.language,
 					caseIds: screen.caseIds,
 					answers: [],
-					searchAnswers: screen.searchAnswers,
 				},
 				held.formContext,
 			);
@@ -2073,7 +2077,6 @@ async function advanceAppTestOnScreen(
 					caseIds: screen.caseIds,
 					answers: [],
 					screenPath: target.path,
-					searchAnswers: screen.searchAnswers,
 				},
 				{ ...held.formContext, entry: evaluated.entry },
 			);
@@ -2105,7 +2108,6 @@ async function advanceAppTestOnScreen(
 					repeats: action.kind === "answer" ? action.repeats : undefined,
 					sectionUuid:
 						action.kind === "section" ? action.sectionUuid : undefined,
-					searchAnswers: screen.searchAnswers,
 				},
 				held.formContext,
 			);

@@ -2512,9 +2512,13 @@ to `useFormEngine → engineController → FormEngine.runtimeOptions.searchAnswe
 `xpathInstances.ts::searchInputXPathInstance` synthesizes the
 `search-input:results:inline` instance beside `commcaresession`, and
 `#search/<name>` prints as the wire's
-`instance('search-input:results:inline')/input/field[@name='<name>']`, so
-`count()` sees a prompt the search left blank as no node, on the synchronous
-and the worker path alike.
+`instance('search-input:results:inline')/input/field[@name='<name>']`.
+Web Apps sends an empty string for **Search for blank** and omits a skipped
+prompt. Core's `QueryScreen.getUserInputInstance` and
+`VirtualInstances.buildSearchInputInstance` produce one field per supplied
+answer. In both engines `count()` sees one node for the explicit blank and
+zero for the skipped prompt, including in a later Search reading an earlier
+one. Android keeps only the results after Search.
 
 A form of a menu whose forms read the search receives its completed search's answers, or
 each Search field's starting value when a form link (`PreviewCaseTarget.openedByLink`,
@@ -3067,7 +3071,7 @@ Preview compares project calendars by the named Zone and Link identities from HQ
 
 The same authorized Project/destination catalog carries `caseListMap`, the team’s confirmation of Web Apps record map availability. The pinned HQ toggle is domain-scoped (`corehq/toggles/__init__.py::CASE_LIST_MAP`). Its worker list also needs an address and a populated result (`cloudcare/js/formplayer/menus/views.js`). A missing or null confirmation is unobserved, including on Local Preview. It leaves ordinary search and Android’s address-driven map independent.
 
-A form's completed search holds its answers and Results together. A separately opened form reads the original answers from its own query manager. Both pass raw answer keys to a single search-instance projection at form entry. A signed range opening belongs to the admitted worker, app language and resolved time zone. A resize keeps the opening and its already evaluated dates.
+A form's completed search holds its answers and Results together. A separately opened form reads the original answers from its own query manager. `runtimeBindings.ts::searchInputInstanceValues` converts each draft once. An automatic search or a separate opening keeps empty starting values. A press of Search drops cleared fields unless the worker chose **Search for blank**. Form and earlier Search frames hold the resulting field names and values, so an empty string in a frame always represents a present field. A signed range opening belongs to the admitted worker, app language and resolved time zone. A resize keeps the opening and its already evaluated dates.
 
 A completed search's server order (`completedSearchRequest.ts`: the filters' orders, then `requestOrder`) reaches the store as HQ's index keys, and `case-store/postgres/searchPopulation.ts` compares each as HQ's index does before the cap: exact text by binary keyword order, numbers as doubles, dates by the index's date reading, missing values first ascending and last descending. An index fallback replaces every earlier order rule, uses the property’s number, date and text keys in the chosen direction with missing values last, then applies the remaining rules. A value whose reading is uncertain stops the search only where it could change which records arrive or an order the app observes. A list's own sort reorders only what arrived. A search's own owner exclusion is evaluated with the Search answers and leaves those owners out of the server population before the cap; it replaces the shared assigned-case rule for the search only (`caseDataBinding.ts`, `serverSearchRead.ts`), and a browse keeps the worker's restore and the shared rule.
 

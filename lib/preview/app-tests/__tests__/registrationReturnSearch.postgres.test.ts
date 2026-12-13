@@ -21,7 +21,7 @@ import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
-import { input, literal, term } from "@/lib/domain/expression";
+import { count, input, literal, term } from "@/lib/domain/expression";
 import { simpleSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import { REGISTERED_CASE_NOT_FOUND } from "../../registrationReturnSearch";
@@ -198,6 +198,47 @@ function shown(observation: Record<string, unknown>, id: string) {
 		| undefined;
 	return questions?.find((question) => question.path === id)?.value;
 }
+
+it("registers with the posted blank, omitted and typed answers from the same Search", async () => {
+	const doc = structuredClone(noMatchesWireFixture("new-case"));
+	const config = doc.modules[HOST_MODULE].caseListConfig;
+	const patient = doc.caseTypes?.find((type) => type.name === "patient");
+	if (!config || !patient) throw new Error("Missing patient Search.");
+	for (const name of ["district", "ward"]) {
+		const uuid = testUuid(`registration-${name}`);
+		patient.properties.push({ name, label: proseText(name) });
+		config.searchInputs.push(
+			simpleSearchInputDef(uuid, name, name, "text", name, {
+				allowBlank: true,
+				default: term(literal("")),
+			}),
+		);
+		addFixtureField(doc, REGISTER_FORM, {
+			uuid: testUuid(`registration-count-${name}`),
+			kind: "int",
+			id: `${name}_count`,
+			label: proseText(`Count of ${name} answers`),
+			default_value: count(term(input(uuid))),
+		});
+	}
+	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	const step = await journey(verdict.nextDoc, [], "search-blank");
+	await step({ kind: "menu", moduleUuid: HOST_MODULE });
+	expect(
+		await step({
+			kind: "search",
+			answers: [
+				{ name: "district:blank", value: "true" },
+				{ name: "patient_name", value: "Maya" },
+			],
+		}),
+	).toMatchObject({ registration: { uuid: REGISTER_FORM } });
+	const form = await step({ kind: "form", formUuid: REGISTER_FORM });
+	expect(shown(form, "case_name")).toBe("Maya");
+	expect(shown(form, "district_count")).toBe("1");
+	expect(shown(form, "ward_count")).toBe("0");
+});
 
 // Each test below drives one whole journey, and every action of it is the
 // contract: the menu, the search that finds nothing, the registration, its

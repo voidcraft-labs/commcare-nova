@@ -124,7 +124,10 @@ it.each([
 			caseTypes: [
 				{
 					name: "patient",
-					properties: [{ name: "period", label: "Dates", data_type: "date" }],
+					properties: [
+						{ name: "period", label: "Dates", data_type: "date" },
+						{ name: "district", label: "District" },
+					],
 				},
 			],
 			modules: [
@@ -151,6 +154,14 @@ it.each([
 								"period",
 								{ default: term(literal("1/2/2024 to 3/9/2024")) },
 							),
+							simpleSearchInputDef(
+								testUuid("empty-district"),
+								"district",
+								"District",
+								"text",
+								"district",
+								{ default: term(literal("")) },
+							),
 						],
 					},
 					forms: [
@@ -163,6 +174,11 @@ it.each([
 									kind: "hidden",
 									id: "period_answer",
 									calculate: "#search/period",
+								}),
+								f({
+									kind: "hidden",
+									id: "district_count",
+									calculate: "count(#search/district)",
 								}),
 								...(entry === "separate"
 									? []
@@ -202,6 +218,13 @@ it.each([
 		);
 		expect(form.fields).toContainEqual(
 			expect.objectContaining({ path: "period_answer", value: expected }),
+		);
+		// Only the manual Search posts a widget, omitting its empty text.
+		expect(form.fields).toContainEqual(
+			expect.objectContaining({
+				path: "district_count",
+				value: entry === "searchFirst" ? "0" : "1",
+			}),
 		);
 		if (entry !== "separate")
 			expect(form.fields).toContainEqual(

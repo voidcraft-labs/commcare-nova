@@ -84,7 +84,6 @@ export async function submitAppTest(
 			language: context.language,
 			caseIds: screen.caseIds,
 			answers: [],
-			searchAnswers: screen.searchAnswers,
 		},
 		{ ...formContext, submitEntry: true },
 	);

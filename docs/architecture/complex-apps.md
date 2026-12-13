@@ -2428,8 +2428,10 @@ the case. If the form entry still needs a claim, Android clears the session
 and shows **Session Refresh Required**. Web Apps can post that claim before
 form entry. Standalone Search posts from a separate remote request. On Android
 the query waits for the worker and supplies its returned cases to the form.
-Web Apps supplies both the returned cases and the answers. Preview reads the
-same query frame for each platform.
+Web Apps supplies both the returned cases and the answers. A form or a
+later Search can count one answer for **Search for blank** and zero for a
+skipped field. An automatic search keeps an empty starting value as one
+answer. Preview reads the same query frame for each platform.
 
 HQ keeps the inline Search setting on an Advanced menu. An Advanced form's
 manual choices still open on the restored case lists, including when the

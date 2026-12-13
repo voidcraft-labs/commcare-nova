@@ -938,7 +938,12 @@ answer. For example, you can require a name when the phone field's count
 is greater than zero. Skipping the phone field gives a count of 0.
 Choosing **Search for blank** gives a count of 1, even though the answer
 reads as blank. A starting value that gives empty text also counts as 1
-when Search opens. A required field still needs an answer in the box
+when Search opens. An automatic search keeps that starting value.
+If the worker presses **Search** with the box empty, it counts as 0
+unless they choose **Search for blank**. A form or a later Search
+that reads those answers sees the same counts in Web Apps.
+
+A required field still needs an answer in the box
 that the worker sees. If a check stops the search, the message stays
 until the worker changes an answer. Web Apps then checks the answers
 on screen.

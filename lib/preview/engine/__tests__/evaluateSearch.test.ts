@@ -830,18 +830,24 @@ it("evaluates a child Search choice against its completed named parent query", (
 	expect(
 		slotContext(doc, slot, new Map())?.searchChoiceSuppliers?.get(parent),
 	).toBe("parent_results");
-	expect(
+	const options = (earlier: Record<string, string>) =>
 		resolveSearchInputChoices(
 			prompt,
 			{ context: {}, user: {}, userPropertySlugs: {} },
 			{
 				doc,
 				moduleUuid: child,
-				earlierSearchAnswers: new Map([[parent, { cohort: "Pilot" }]]),
+				earlierSearchAnswers: new Map([[parent, earlier]]),
 			},
 			new Map([["cohort", "Different child answer"]]),
-		),
-	).toMatchObject([{ label: "cohort", value: "Pilot" }]);
+		);
+	expect(options({ cohort: "Pilot" })).toMatchObject([
+		{ label: "cohort", value: "Pilot" },
+	]);
+	expect(options({ cohort: "" })).toMatchObject([
+		{ label: "cohort", value: "" },
+	]);
+	expect(options({ other: "Answer" })).toEqual([]);
 	const withoutInline: typeof doc = {
 		...doc,
 		modules: {
