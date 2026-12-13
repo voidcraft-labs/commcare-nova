@@ -176,8 +176,8 @@ function startCondition(route: Route) {
 			return eq(sessionContext("username"), literal(member.email));
 		case "worker record":
 			return eq(
-				{ kind: "session-user", source: "worker-record", field: "email" },
-				literal(member.email),
+				{ kind: "session-user", source: "worker-record", field: "hq_user_id" },
+				literal(member.id),
 			);
 		default:
 			return matchAll();
@@ -1195,8 +1195,8 @@ it("refuses a conditional link that only the current worker name can confirm on 
 it("refuses both a conditional link and Otherwise when Android needs the worker record", async () => {
 	const device = androidDevice();
 	const { linked } = await beginVisit(device, "worker record");
-	// The worker's email selected Record visit. Replaying with a blank
-	// email would select Check visit. The receipt proves neither value.
+	// The ID on the restored worker record selected Record visit. A blank
+	// value would select Check visit. The receipt holds no worker record.
 	for (const form of [shared, unrelated])
 		expect(
 			await readFormOpeningAction({ ...linked, form }, device),
