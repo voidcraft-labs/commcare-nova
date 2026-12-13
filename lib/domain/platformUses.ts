@@ -1041,6 +1041,14 @@ function moduleUses(
 		const target = columnOwner(column.uuid);
 		const uses: PlatformFeatureUse[] = [...byOwner(target)];
 		const slot = (path: string) => `caseListConfig.columns[${index}].${path}`;
+		// Links, intervals and option labels print the property into a
+		// device expression. A hidden column must stay valid on reveal.
+		if (
+			column.kind !== "calculated" &&
+			wanted("web-case-property-read") &&
+			nameNeedsWebApps(column.field)
+		)
+			uses.push(slotUse("web-case-property-read", target, slot("field")));
 		if (
 			column.kind === "calculated" &&
 			wanted("search-result-detail-text") &&
