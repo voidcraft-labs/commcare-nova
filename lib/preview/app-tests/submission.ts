@@ -657,13 +657,14 @@ export async function submitAppTest(
 				const target = next.route;
 				const linkedPrimary =
 					!next.collection &&
-					(mutation.kind === "followup" || mutation.kind === "close") &&
 					rechecksLinkedPrimary(
 						context.doc,
 						target,
 						result.primaryCaseIds,
 						context.rules,
-					);
+					) &&
+					(mutation.kind !== "registration" ||
+						patch.rows.some((row) => row.case_id === result.primaryCaseIds[0]));
 				if (linkedPrimary || entryWalksChoices(context.doc, target.formUuid)) {
 					// An implicit menu choice has no named selection on the
 					// frame. Bind its single carried ID to the form's own datum.
