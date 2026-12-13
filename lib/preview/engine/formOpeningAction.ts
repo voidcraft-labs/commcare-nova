@@ -318,9 +318,8 @@ export async function claimFormSearchResultAction(
 	return {
 		kind: "refused",
 		message:
-			"message" in result
-				? result.message
-				: new SearchChoiceUnavailable().message,
+			("message" in result ? result.message : undefined) ??
+			new SearchChoiceUnavailable().message,
 	};
 }
 
