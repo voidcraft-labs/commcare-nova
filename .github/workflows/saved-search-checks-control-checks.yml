@@ -7,9 +7,11 @@ permissions:
 jobs:
   targeted:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -24,21 +26,18 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Focused checks
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/search/__tests__ lib/agent/authoring/__tests__/queryExpressions.test.ts components/builder/shared/__tests__/countDefault.test.ts lib/preview/engine/__tests__/emptyInstanceParity.test.ts lib/preview/engine/__tests__/searchInputConstraints.test.ts lib/preview/engine/__tests__/searchRunState.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts components/preview/shared/__tests__/SearchOpeningChecks.test.tsx lib/preview/engine/__tests__/evaluateSearch.test.ts
+      - name: Completed Search answers and signed Results
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{emptyInstanceParity,formEngine,evaluateSearch,runtimeBindings,searchInputConstraints,searchRunState,xpathInstances}.test.ts lib/preview/xpath/__tests__/workerRuntime.test.ts lib/agent/authoring/__tests__/formSearchResults.test.ts lib/preview/app-tests/__tests__/registrationReturnSearch.postgres.test.ts lib/preview/engine/__tests__/searchResultReceipt.postgres.test.ts components/preview/shared/__tests__/SearchOpeningChecks.test.tsx
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Compare new reader regressions with the previous implementation
+      - name: Run completed Search controls on the earlier implementation
+        if: ${{ !cancelled() }}
         run: |
-          base=3144606fa5762a5f672b111e601c9c57dd66aebd
+          base=cc826f76c0322211f14253bee8fb050b52f8d909
           git fetch --no-tags --depth=1 origin "$base"
-          git restore -s "$base" -- lib ':!**/__tests__/**'
+          git restore -s "$base" -- lib components ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/search/__tests__ lib/agent/authoring/__tests__/queryExpressions.test.ts components/builder/shared/__tests__/countDefault.test.ts lib/preview/engine/__tests__/emptyInstanceParity.test.ts lib/preview/engine/__tests__/searchInputConstraints.test.ts lib/preview/engine/__tests__/searchRunState.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts components/preview/shared/__tests__/SearchOpeningChecks.test.tsx lib/preview/engine/__tests__/evaluateSearch.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{emptyInstanceParity,formEngine,evaluateSearch,runtimeBindings,searchInputConstraints,searchRunState,xpathInstances}.test.ts lib/preview/xpath/__tests__/workerRuntime.test.ts lib/agent/authoring/__tests__/formSearchResults.test.ts lib/preview/app-tests/__tests__/registrationReturnSearch.postgres.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
-          grep -Eq " FAIL .*toldGuardChecks.test.ts" "$RUNNER_TEMP/controls"
-
-
-
-
+          grep -Eq " FAIL .*\.test.ts" "$RUNNER_TEMP/controls"

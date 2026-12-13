@@ -399,6 +399,11 @@ An edit or a posted validation replaces them, even if the worker returns
 every answer to its starting value. The records screen keeps that fact in
 `searchEntry.responseReplaced` independently of the draft.
 
+The saved Search keeps the draft keys, including the worker's choice to
+search for blank. The form and earlier Search frames keep the fields Web
+Apps received. A skipped field has no entry. An explicit blank has an entry
+with empty text, so a count still sees it after the next action.
+
 The records screen's `clearSearch` action clears every visible search answer and retires the previous result. A desktop Web Apps journey with `caseSearchConfig.searchOnClear` submits the cleared values through prompt validation. Android has no Clear action.
 
 A date range on a visible Web Apps Search screen displays the dates its client can read. Pressing Search submits the encoded field text, while an automatic search uses Core’s opening answers. On Android the worker sees the native raw fallback. A journey supplies the two editable date ends by name. A continued journey holds its system-generated open answer privately.

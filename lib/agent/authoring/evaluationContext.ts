@@ -61,6 +61,7 @@ import {
 	previewAppLanguage,
 	serverPreviewDevice,
 } from "@/lib/preview/engine/previewDevice";
+import { searchInputInstanceValues } from "@/lib/preview/engine/runtimeBindings";
 import {
 	openSearchRunState,
 	searchForBlankAnswerRefusal,
@@ -597,6 +598,15 @@ export async function formSearchContext(
 ): Promise<Pick<FormEvaluationContext, "searchAnswers" | "searchResults">> {
 	const moduleUuid = moduleUuidOfForm(doc, form.formUuid);
 	const module = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
+	const projected = (values: ReadonlyMap<string, string>, opening: boolean) =>
+		Array.from(
+			searchInputInstanceValues(
+				module?.caseListConfig?.searchInputs ?? [],
+				values,
+				{ opening },
+			),
+			([name, value]) => ({ name, value }),
+		);
 	if (
 		moduleUuid === undefined ||
 		!module ||
@@ -604,8 +614,14 @@ export async function formSearchContext(
 		!formSearchReads(doc, form.formUuid, moduleUuid).get(moduleUuid)
 			?.readsResults
 	) {
-		const searchAnswers = formsReadSearchFormAnswers(doc, form, world);
-		return searchAnswers === undefined ? {} : { searchAnswers };
+		const answers = formsReadSearchFormAnswers(doc, form, world);
+		if (answers === undefined) return {};
+		return {
+			searchAnswers: projected(
+				new Map(answers.map(({ name, value }) => [name, value])),
+				form.searchAnswers === undefined,
+			),
+		};
 	}
 	checkSuppliedSearchAnswers(
 		form,
@@ -678,10 +694,11 @@ export async function formSearchContext(
 		throw new FormEvaluationInputError(
 			"The search before this form did not complete. Supply answers for each of its required inputs.",
 		);
+	const searchAnswers = projected(search.inputValues, search.defaultSearch);
 	/* An unpublished workspace has no records, so its search finds none. */
 	if (world.store === undefined)
 		return {
-			searchAnswers: search.submitted,
+			searchAnswers,
 			searchResults: { rows: [], totalMatches: 0 },
 		};
 	const { store } = world;
@@ -692,5 +709,5 @@ export async function formSearchContext(
 		throw new FormEvaluationInputError(
 			"The search before this form did not complete. Supply searchAnswers for each of its required inputs.",
 		);
-	return { searchAnswers: search.submitted, searchResults: found };
+	return { searchAnswers, searchResults: found };
 }

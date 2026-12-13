@@ -390,8 +390,7 @@ export function restoreSearchRun(
 		submittedHidden: new Map(
 			[...values].filter(
 				([key]) =>
-					!base.allowedKeys.has(key) ||
-					(base.hiddenWidgetKeys?.has(key) && values.get(key) !== ""),
+					!base.allowedKeys.has(key) || base.hiddenWidgetKeys?.has(key),
 			),
 		),
 		hasSubmitted: true,
@@ -658,7 +657,7 @@ export function openSearchRunState(
 		searchInputs,
 		read,
 		session,
-		environment,
+		{ ...environment, openingSearch: true },
 		shownChoiceOrder,
 	);
 	const opened = buildSearchRunState(
@@ -700,6 +699,7 @@ export function refreshSearchChoices(
 			const instance = searchInputInstanceValues(
 				searchInputs,
 				withHiddenValues(hidden, answers ?? draft),
+				{ opening: environment.openingSearch },
 			);
 			const rows = resolveSearchInputChoices(
 				input,

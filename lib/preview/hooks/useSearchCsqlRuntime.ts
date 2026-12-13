@@ -112,6 +112,7 @@ export type SubmissionValuesState =
 export interface SearchSubmission {
 	readonly key: string;
 	readonly answers: SearchInputValues;
+	readonly openingSearch?: boolean;
 }
 
 /** Whether the world a submission's values read is there: `ready`, still
@@ -281,6 +282,7 @@ export function useSubmittedSearchDeviceValues(args: {
 				moduleUuid,
 				caseListConfig,
 				answers: submission.answers,
+				openingSearch: submission.openingSearch,
 				session: input.session,
 				sessionData: input.args.sessionData,
 				caseDatabase: input.deviceCases.snapshot,

@@ -3,10 +3,7 @@ import type { SearchInputDef } from "@/lib/domain";
 import type { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
 import type { Uuid } from "@/lib/domain/uuid";
 
-import {
-	searchesForBlank,
-	withSearchInputExpressionValues,
-} from "./runtimeBindings";
+import { searchInputInstanceValues } from "./runtimeBindings";
 
 type Columns = ReturnType<typeof searchResultDetailColumns>;
 
@@ -52,10 +49,10 @@ export function submittedSearchResultDetailAnswers(
 	const referencedPrompts = searchInputs.filter((input) =>
 		referencedInputs.has(input.uuid),
 	);
-	const submitted =
-		referencedPrompts.length > 0
-			? withSearchInputExpressionValues(searchInputs, values, encoding)
-			: values;
+	const submitted = searchInputInstanceValues(searchInputs, values, {
+		tool: encoding === "tool",
+		opening: defaultSearch,
+	});
 	const prompts = new Map(
 		referencedPrompts.map((prompt) => [prompt.uuid, prompt]),
 	);
@@ -68,19 +65,8 @@ export function submittedSearchResultDetailAnswers(
 	);
 	return new Map(
 		[...referencedInputs].map((uuid) => {
-			const prompt = prompts.get(uuid);
-			// The address widget broadcasts components to other prompts. Its own
-			// key can only hold the query manager's automatic starting value.
-			if (prompt?.kind === "address")
-				return [uuid, defaultSearch ? (values.get(prompt.name) ?? null) : null];
-			const value = submitted.get(prompt?.name ?? earlierNames.get(uuid) ?? "");
-			// Formplayer sends no prompt filters to HQ on the automatic search,
-			// but Core still writes the manager’s initialized answers to the
-			// search-input instance, including a present empty default.
-			if (defaultSearch) return [uuid, value ?? null];
-			const explicitlyBlank =
-				prompt !== undefined && searchesForBlank(prompt, submitted);
-			return [uuid, value || (explicitlyBlank ? "" : null)];
+			const name = prompts.get(uuid)?.name ?? earlierNames.get(uuid) ?? "";
+			return [uuid, submitted.get(name) ?? null];
 		}),
 	);
 }

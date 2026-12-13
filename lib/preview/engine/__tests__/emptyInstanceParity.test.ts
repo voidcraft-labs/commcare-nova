@@ -36,7 +36,7 @@ import {
 	searchInputInstance,
 	selectedCasesInstance,
 } from "@/lib/commcare/xpath/wire/instances";
-import type { OrganizationLevel } from "@/lib/domain";
+import { type OrganizationLevel, simpleSearchInputDef } from "@/lib/domain";
 import {
 	lookupColumnIdSchema,
 	lookupRowIdSchema,
@@ -51,6 +51,7 @@ import {
 	XPathInvalidPathError,
 } from "../../xpath/runtimeValues";
 import { previewLookupData } from "../lookupEvaluation";
+import { searchInputInstanceValues } from "../runtimeBindings";
 import {
 	caseDatabaseXPathInstance,
 	locationsXPathInstance,
@@ -450,8 +451,14 @@ describe("the selected cases", () => {
 
 describe("the search answers", () => {
 	const base = `instance('${SEARCH_INPUT_INSTANCE_ID}')/input`;
+	const field = simpleSearchInputDef(testUuid("x"), "x", "X", "text", "x", {
+		allowBlank: true,
+	});
 	const answers = (entries: readonly (readonly [string, string])[]) =>
-		searchInputXPathInstance(new Map(entries), SEARCH_INPUT_INSTANCE_ID);
+		searchInputXPathInstance(
+			searchInputInstanceValues([field], new Map(entries)),
+			SEARCH_INPUT_INSTANCE_ID,
+		);
 
 	it("refuses every read below the list when no prompt was answered", () => {
 		expectReads(
@@ -494,12 +501,7 @@ describe("the search answers", () => {
 	});
 
 	it("counts an empty answer that Web Apps explicitly sent", () => {
-		const instance = searchInputXPathInstance(
-			new Map([["x", ""]]),
-			SEARCH_INPUT_INSTANCE_ID,
-			new Set(["x"]),
-		);
-		expectReads(SEARCH_INPUT_INSTANCE_ID, instance, {
+		expectReads(SEARCH_INPUT_INSTANCE_ID, answers([["=blank:x", "true"]]), {
 			[`count(${base}/field[@name = 'x'])`]: 1,
 			[`count(${base}/field[@name = 'y'])`]: 0,
 			[`${base}/field[@name = 'x']`]: "",

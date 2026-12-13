@@ -407,7 +407,9 @@ async function searchSnapshot(
 	const values = relevant
 		? withHiddenValues(run.submitted, run.submittedHidden)
 		: new Map<string, string>();
-	const expressionValues = withSearchInputExpressionValues(inputs, values);
+	const expressionValues = withSearchInputExpressionValues(inputs, values, {
+		opening: defaultSearch,
+	});
 	const excludedOwners = workerListExcludedOwners(
 		mod,
 		input.listPurpose,
@@ -424,6 +426,8 @@ async function searchSnapshot(
 						answers,
 						inputs,
 						lookup,
+						undefined,
+						{ doc, ...(defaultSearch && { openingSearch: true as const }) },
 					),
 				);
 	/* The assigned-case exclusion is a rule of the Results read, which
@@ -434,10 +438,8 @@ async function searchSnapshot(
 	 * (`serverSearchRead.ts::serverRecordsRead`): a menu on its Search
 	 * screen reads no Results and refuses nothing for it. */
 	const exclusion = readPreviewScreen(() => ({
-		excludedOwnerIds: excluded(expressionValues),
-		authoredExcludedOwnerIds: excluded(
-			withSearchInputExpressionValues(inputs, new Map()),
-		),
+		excludedOwnerIds: excluded(values),
+		authoredExcludedOwnerIds: excluded(new Map()),
 	}));
 	// The journey's private continuation keeps the original answer keys. Its
 	// public observation shows the same field text as the worker's screen.

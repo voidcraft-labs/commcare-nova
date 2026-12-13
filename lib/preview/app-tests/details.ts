@@ -376,7 +376,7 @@ function displayRowArgs(
 			withSearchInputExpressionValues(
 				config.searchInputs,
 				new Map(answers?.map((row) => [row.name, row.value])),
-				"tool",
+				{ tool: true },
 			),
 			context.clock.timeZone,
 			null,

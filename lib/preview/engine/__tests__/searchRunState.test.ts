@@ -31,6 +31,7 @@ import {
 	previewSessionValues,
 } from "../identity";
 import { previewLookupData } from "../lookupEvaluation";
+import { searchInputInstanceValues } from "../runtimeBindings";
 import { resolveSearchHiddenValues } from "../searchExpressionEvaluation";
 import {
 	applySearchAddressMessage,
@@ -124,6 +125,37 @@ it.each([
 		expect(typed.submitted.get("name")).toBe("typed#,#literally");
 	},
 );
+
+it("restores empty manager defaults and drops the same empty widgets on a manual Search", () => {
+	const fields = [
+		input(""),
+		hiddenSearchInputDef(HIDDEN, "region", "Region", term(literal(""))),
+	];
+	const widgets = webSearchOpeningState(
+		fields,
+		openSearchRunState("search", fields, SESSION, runEnvironment(fields)),
+	);
+	const raw = (state: typeof widgets) =>
+		withHiddenValues(state.submitted, state.submittedHidden);
+	const automatic = changeSearchRunDraft(
+		widgets,
+		widgets,
+		widgets.defaults,
+		true,
+		true,
+	);
+	const restored = restoreSearchRun(widgets, widgets, raw(automatic));
+	expect(
+		searchInputInstanceValues(fields, raw(restored), { opening: true }),
+	).toEqual(
+		new Map([
+			["name", ""],
+			["region", ""],
+		]),
+	);
+	const posted = changeSearchRunDraft(widgets, widgets, restored.draft, true);
+	expect(searchInputInstanceValues(fields, raw(posted))).toEqual(new Map());
+});
 
 it("carries the hidden address receiver through a pick, an address clear and submission", () => {
 	const source = testUuid("home-address");

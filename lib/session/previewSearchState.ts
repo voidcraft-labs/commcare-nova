@@ -201,6 +201,7 @@ export interface SearchAwaitingDeviceValues {
 	readonly moduleUuid: string;
 	readonly submission: string;
 	readonly answers: PreviewSearchAnswers;
+	readonly automatic?: true;
 }
 
 /**
@@ -219,7 +220,14 @@ export function searchesAwaitingDeviceValues(
 		(state.kind === "running" ||
 			(state.kind === "completed" && state.rerunPastList)) &&
 		state.deviceValues === undefined
-			? [{ moduleUuid, submission: state.submission, answers: state.answers }]
+			? [
+					{
+						moduleUuid,
+						submission: state.submission,
+						answers: state.answers,
+						...(state.automatic && { automatic: true as const }),
+					},
+				]
 			: [],
 	);
 }

@@ -2258,6 +2258,7 @@ export function CaseListScreen({
 								? (ownSubmissionKey ?? "")
 								: searchAttempt.submission,
 						answers: activeSearchInputValues,
+						openingSearch: submittedSearchOf(searchState)?.automatic,
 					},
 		...(searchAttempt?.deviceValues === undefined
 			? {}

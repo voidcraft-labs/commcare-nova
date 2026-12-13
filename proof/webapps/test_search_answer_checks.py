@@ -1,4 +1,6 @@
-"""A Search check observes an explicit blank even when the worker supplied no text."""
+"""A Search check and a form can observe a blank even when the worker supplied no text."""
+
+from dataclasses import replace
 
 from lxml import etree
 
@@ -73,3 +75,62 @@ def test_saved_search_checks_distinguish_an_omitted_code_from_an_explicit_blank(
 
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
         exercise_search_checks(project, editor_driver, worker)
+
+
+def _visits_read_the_code(author, app_id):
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from proof.matrix import ops
+    from proof.matrix.bases.search import field, save_search
+    from proof.matrix.variants.expressions_and_data import SEARCH_VISIT_SUMMARY_BIND, _shown_when
+
+    def visit(name):
+        form = XFormBuilder(name)
+        form.new_question("note", "Visit note")
+        form.new_question("visit_summary", "Code included")
+        return form.tostring(xml_declaration=True).decode("utf-8")
+
+    save_search(author, app_id, 2, auto_launch=True, inline_search=True, step="search:completed-code",
+                fields=[field("village", "Village"), field("client_code", "Client code", allow_blank_value=True)])
+    ops.upload_form_source(author, app_id, 2, 0, visit, "inline-answer-form")
+    _shown_when(
+        author, app_id, 2, 0, SEARCH_VISIT_SUMMARY_BIND,
+        "count(instance('search-input:results:inline')/input/field[@name = 'client_code']) = 1",
+        "check-answered-code", declare=("search-input:results:inline", "jr://instance/search-input/results:inline"),
+    )
+
+
+def test_followup_reads_the_completed_blank_search_answer(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """An omitted answer supplies no field. Search for blank supplies one empty field."""
+    document = webapps_documents["hq-search"]
+    seed = checked_database(document)
+    database = replace(seed, cases=tuple(
+        replace(case, properties=tuple({**dict(case.properties), "standing": "open"}.items()))
+        for case in seed.cases
+    ))
+
+    def worker(stage, _label):
+        with project.released(formplayer_runner, database=database, label=stage) as release:
+            for name, code, chosen in (("omitted", None, "no-code"), ("blank", "", "no-code"),
+                                       ("typed", "A'1", "with-code")):
+                before = len(release.hq.searches)
+                prompt = (steps.type_prompt(1, code) if code else
+                          steps.click("input.search-for-blank") if code == "" else [])
+                run = Session(release, editor_driver).run([
+                    *steps.open_app("Client search"), *steps.choose("Visits"), *steps.arrive(any_screen=True),
+                    *steps.type_prompt(0, "north"), *prompt, *steps.run_search(), *steps.arrive(any_screen=True),
+                    steps.SCREEN, *steps.select_case(chosen), *steps.choose("Followup Form"),
+                    *steps.arrive(form=True), steps.SCREEN,
+                ], name=f"{stage}-{name}")
+                requests = release.hq.searches[before:]
+                evidence(f"{stage}-{name}", {
+                    "screens": run.screens, "requests": [item.params for item in requests], "errors": run.page_errors,
+                })
+                assert not run.dialogs and not run.page_errors, run.screens
+                assert {item.values("client_code") for item in requests} == {() if code is None else (code,)}
+                labels = [question["label"] for question in run.screens[-1]["form"]["questions"]]
+                assert labels == (["Visit note"] if code is None else ["Visit note", "Code included"]), labels
+
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        exercise_search_checks(project, editor_driver, worker, configure_visits=_visits_read_the_code)

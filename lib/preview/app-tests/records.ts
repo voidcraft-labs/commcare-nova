@@ -92,7 +92,12 @@ function appTestRouteSearchAnswers(
 		);
 		answers.set(
 			frame.moduleUuid,
-			Object.fromEntries(searchInputInstanceValues(inputs, values, "tool")),
+			Object.fromEntries(
+				searchInputInstanceValues(inputs, values, {
+					tool: true,
+					opening: frame.searchEntry?.defaultSearch,
+				}),
+			),
 		);
 	}
 	return answers;

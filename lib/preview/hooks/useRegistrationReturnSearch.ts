@@ -101,7 +101,11 @@ export function useRegistrationReturnSearch(args: {
 		moduleUuid,
 		submission:
 			submission !== undefined && opened?.kind === "read"
-				? { key: `${submission}\u0000starting`, answers: opened.value }
+				? {
+						key: `${submission}\u0000starting`,
+						answers: opened.value,
+						openingSearch: true,
+					}
 				: undefined,
 		sessionData: step.data,
 	});
