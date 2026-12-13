@@ -32,9 +32,9 @@ jobs:
       - name: Verify the previous validator misses changes in another form
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=51882f565c227588d0febbd41dccd19e4bf0be32 --worktree -- lib/doc/incrementalValidationScope.ts lib/domain/advancedModule.ts lib/domain/caseOperationLinks.ts
+          git restore --source=51882f565c227588d0febbd41dccd19e4bf0be32 --worktree -- lib/doc/incrementalValidationScope.ts lib/domain/expression/inference.ts lib/domain/advancedModule.ts lib/domain/caseOperationLinks.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/doc/__tests__/incrementalValidationScope.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts -t 'rechecks a child|second entry of the same form|menu link.s household selection|counts a listed form link' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 lib/doc/__tests__/incrementalValidationScope.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts -t 'rechecks a child|second entry of the same form|menu link.s household selection|counts a listed form link|nested menu link takes' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |expected|actual' "$RUNNER_TEMP/old"|cut -c1-300|head -20
           grep -Eq ' FAIL .*rechecks a child' "$RUNNER_TEMP/old"

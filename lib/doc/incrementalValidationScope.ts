@@ -15,10 +15,9 @@
  * `inferenceFingerprint` is the same before and after it. Any change to an
  * inferred type takes the absolute gate.
  *
- * A form can also read a parent case through a link written in another
- * form. A question edit can let that link be cleared without changing any
- * inferred type. A change to the parent or the link a read follows takes
- * the absolute gate, including for reads several links up the chain.
+ * The fingerprint also tracks the parent link each case read follows.
+ * A question edit can let a case change clear a link another form reads
+ * even when every inferred type stays the same.
  *
  * A menu's kind, ordinary or advanced, is document-wide in the same way: it
  * decides where every form of the menu keeps its case changes and the
@@ -61,13 +60,9 @@ import {
 	menuScreenOf,
 	orderedCaseOperations,
 } from "@/lib/domain";
-import { ancestorWalk } from "@/lib/domain/advancedModule";
 import { caseListLookupCountSource } from "@/lib/domain/caseListLookupCount";
 import { modulesSelectingThrough } from "@/lib/domain/entryDatumSupplies";
-import {
-	inferExpressionTypes,
-	inferenceFingerprint,
-} from "@/lib/domain/expression/inference";
+import { inferenceFingerprint } from "@/lib/domain/expression/inference";
 import { childModuleUuids, moduleParent } from "@/lib/domain/moduleHierarchy";
 
 /** Structural twin of the validator scope kept on the domain side of the
@@ -239,26 +234,6 @@ function changesCarriedCreates(
 	}
 }
 
-/** Compare each hop once, using the same effective catalog and link facts
- * as the expression checker. Both are cached on Builder snapshots. */
-function ancestorReadsChanged(
-	doc: BlueprintDoc,
-	nextDoc: BlueprintDoc,
-): boolean {
-	const before = inferExpressionTypes(doc).caseTypes;
-	const after = inferExpressionTypes(nextDoc).caseTypes;
-	if (before.length !== after.length) return true;
-	return before.some(({ name, parent_type: parent }, index) => {
-		const next = after[index];
-		if (next.name !== name || next.parent_type !== parent) return true;
-		if (parent === undefined) return false;
-		const from = ancestorWalk(doc, name, parent);
-		const to = ancestorWalk(nextDoc, name, parent);
-		if (from.kind === "several") return to.kind !== "several";
-		return to.kind === "several" || from.identifier !== to.identifier;
-	});
-}
-
 /** Return the exact validator footprint for a conservatively safe batch.
  * `doc` is the valid snapshot the batch applies to and `nextDoc` the
  * candidate it produces. */
@@ -272,8 +247,7 @@ export function incrementalValidationScope(
 	if (
 		nextDoc !== doc &&
 		(inferenceFingerprint(doc) !== inferenceFingerprint(nextDoc) ||
-			firstMenuOpensOneCase(doc) !== firstMenuOpensOneCase(nextDoc) ||
-			ancestorReadsChanged(doc, nextDoc))
+			firstMenuOpensOneCase(doc) !== firstMenuOpensOneCase(nextDoc))
 	)
 		return undefined;
 	addScreenContributors(doc, nextDoc, scope);

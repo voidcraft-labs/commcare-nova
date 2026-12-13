@@ -67,6 +67,10 @@ import {
 } from "../../__tests__/advancedPlacementFixture";
 import { projectEntryPoint } from "../../entryPointProjection";
 import { expandDoc } from "../../expander";
+import {
+	formLinkProjectionContext,
+	selectedCaseDatumId,
+} from "../../formLinkProjection";
 import { parseXml } from "../../xmlParse";
 import { runValidation } from "../runner";
 
@@ -527,6 +531,9 @@ describe("a saved case ID beside another connection", () => {
 				name: "Other visit",
 				id: "other_visit",
 				type: "followup",
+				caseOperations: [
+					{ uuid: OP("other_household"), id: "household", action: "own" },
+				],
 			};
 			doc.formOrder[HOUSEHOLDS].push(other);
 			addFixtureField(doc, other, {
@@ -549,6 +556,54 @@ describe("a saved case ID beside another connection", () => {
 			);
 			expect(codes(doc)).toEqual(
 				sameTag ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
+			);
+		},
+	);
+
+	it.each(["household", "visit"] as const)(
+		"checks which case a nested menu link takes from its containing menu (%s)",
+		(caseType) => {
+			const doc = homeFromRestoredCase();
+			doc.modules[VISITS].caseType = caseType;
+			doc.modules[HOUSEHOLDS].parentModuleUuid = VISITS;
+			doc.modules[HOUSEHOLDS].entryPoint = {
+				uuid: U("households_link"),
+				id: "households",
+			};
+			// The survey keeps the nested menu from requiring any case itself.
+			const survey = U("survey");
+			doc.forms[survey] = {
+				uuid: survey,
+				name: "Survey",
+				id: "survey",
+				type: "survey",
+			};
+			doc.formOrder[HOUSEHOLDS].push(survey);
+			addFixtureField(doc, survey, {
+				uuid: U("memo"),
+				id: "memo",
+				kind: "text",
+				label: proseText("Memo"),
+			});
+			const { requiredSelections } = projectEntryPoint(doc, {
+				kind: "module",
+				moduleUuid: HOUSEHOLDS,
+			});
+			expect(requiredSelections).toMatchObject([
+				{ moduleUuid: VISITS, caseType },
+			]);
+			const visitId = selectedCaseDatumId(
+				doc,
+				formLinkProjectionContext(doc),
+				HOUSEHOLDS,
+				HOUSEHOLD_VISIT,
+			);
+			expect(visitId).toBeDefined();
+			expect(requiredSelections[0].argumentId === visitId).toBe(
+				caseType === "household",
+			);
+			expect(codes(doc)).toEqual(
+				caseType === "household" ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
 			);
 		},
 	);
