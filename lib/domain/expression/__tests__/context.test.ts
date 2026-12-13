@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { proseText } from "@/lib/domain/prose";
 import {
+	ancestorPath,
+	and,
+	between,
 	count,
 	eq,
 	exists,
 	gt,
+	ifExpr,
 	literal,
+	prop,
+	relationStep,
 	selfPath,
 	subcasePath,
 	term,
@@ -19,6 +26,43 @@ import {
 } from "../typeChecker";
 import type { Expression } from "../types";
 import { formFixture, ids, requireContext } from "./formFixture";
+
+function relatedWriteContext() {
+	const doc = formFixture();
+	const patient = doc.caseTypes?.[0];
+	if (!patient) throw new Error("The patient type is missing.");
+	doc.caseTypes = [
+		{ ...patient, parent_type: "household" },
+		{
+			name: "household",
+			properties: [
+				{ name: "size", label: proseText("Size"), data_type: "int" },
+			],
+		},
+	];
+	const operationUuid = testUuid("update-appointment");
+	doc.forms[ids.form].caseOperations = [
+		{
+			uuid: operationUuid,
+			id: "save_appointment",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			writes: [
+				{
+					property: "appointment",
+					value: term({ kind: "field", uuid: ids.time }),
+				},
+			],
+		},
+	];
+	return requireContext(doc, {
+		entity: "form",
+		uuid: ids.form,
+		slot: "case_operation_write_condition",
+		member: { operationUuid, property: "appointment" },
+	});
+}
 
 describe("an actual expression slot", () => {
 	it("exists before optional source is written but requires its owner and member", () => {
@@ -133,6 +177,74 @@ describe("an actual expression slot", () => {
 		const inside = expressionContextAtPath(nested, ctx, nestedPath);
 		expect(inside.rows).toHaveLength(ctx.rows.length + 1);
 		expect(inside.inRecordPredicate).toBe(true);
+	});
+	it("checks relative answers in a related case comparison at the same scope as an explicit filter", () => {
+		const ctx = relatedWriteContext();
+		const parent = ancestorPath(relationStep("parent"));
+		const name = prop("patient", "case_name", parent);
+		const answer = term({
+			kind: "field",
+			uuid: ids.text,
+			spelling: "relative",
+		});
+		const implicit = eq(name, answer);
+		const explicit = exists(parent, eq(prop("household", "case_name"), answer));
+		for (const [condition, path] of [
+			[implicit, ["right"]],
+			[explicit, ["exists", "where", "right"]],
+		] as const) {
+			expect(checkExpression(condition, ctx).errors).toEqual([
+				expect.objectContaining({
+					code: "arm-unavailable",
+					reason: "relative-form-read-in-record",
+					path,
+				}),
+			]);
+			expect(
+				expressionContextAtPath(condition, ctx, path).inRecordPredicate,
+			).toBe(true);
+		}
+
+		const fullPath = term({
+			kind: "field",
+			uuid: ids.text,
+			spelling: "absolute",
+		});
+		const related = eq(name, fullPath);
+		const local = eq(answer, literal("yes"));
+		expect(checkExpression(and(related, local), ctx).errors).toEqual([]);
+		const branch = eq(ifExpr(related, answer, term(literal("no"))), answer);
+		expect(checkExpression(branch, ctx).errors).toEqual([]);
+	});
+	it("checks each range bound only in the comparison that uses it", () => {
+		const ctx = relatedWriteContext();
+		const size = prop("patient", "size", ancestorPath(relationStep("parent")));
+		const answer = term({
+			kind: "field",
+			uuid: ids.number,
+			spelling: "relative",
+		});
+		const separate = between(literal(4), { lower: answer, upper: size });
+		expect(checkExpression(separate, ctx).errors).toEqual([]);
+		expect(
+			expressionContextAtPath(separate, ctx, ["lower"]).inRecordPredicate,
+		).toBeUndefined();
+		expect(
+			checkExpression(between(answer, { upper: size }), ctx).errors,
+		).toContainEqual(
+			expect.objectContaining({
+				reason: "relative-form-read-in-record",
+				path: ["left"],
+			}),
+		);
+		expect(
+			checkExpression(between(size, { lower: answer }), ctx).errors,
+		).toContainEqual(
+			expect.objectContaining({
+				reason: "relative-form-read-in-record",
+				path: ["lower"],
+			}),
+		);
 	});
 	it("rejects a filter identity moved off its referenced path", () => {
 		const ctx = requireContext(formFixture(), {

@@ -101,6 +101,7 @@ import {
 	readingHoldsCoreComparison,
 	unlowerableLeaves,
 } from "./instantOperand";
+import { operandInRelationPredicate } from "./normalizeRelationEvaluationScopes";
 import { numericAnswerText } from "./numberLiteral";
 import { repeatHasAtMostOneRow } from "./openingRepeat";
 import {
@@ -532,6 +533,25 @@ function rebind(
 	if (!("root" in row))
 		throw new Error("An authored expression row is missing its instance root.");
 	return pushRowScope(ctx, row);
+}
+function conditionOperandContext(
+	ctx: TypingContext,
+	parent: Expression | Term,
+	slot?: string,
+): TypingContext {
+	// The authored property still starts at the original case. Only the
+	// lexical origin of a relative path changes inside the generated test.
+	if (
+		"profile" in ctx &&
+		ctx.profile.scope === "submission" &&
+		ctx.ruleSet === "record" &&
+		!ctx.inRecordPredicate &&
+		isExpression(parent) &&
+		isConditionArm(parent) &&
+		operandInRelationPredicate(parent, slot)
+	)
+		return { ...ctx, inRecordPredicate: true };
+	return ctx;
 }
 function relationWhereContext(
 	ctx: TypingContext,
@@ -3298,7 +3318,11 @@ export function expressionChildContext(
 		if (destination.ok)
 			return relationWhereContext(ctx, parent.via, destination.caseType);
 	}
-	return ctx;
+	return conditionOperandContext(
+		ctx,
+		parent,
+		child.role.kind === "operand" ? child.role.slot : undefined,
+	);
 }
 export function expressionContextAtPath(
 	root: Expression,
@@ -3403,7 +3427,13 @@ function inferNode(
 				expression.kind === "lte"
 			)
 				checkFormComparison(expression, ctx, errors, before);
-		} else checkConditionNode(expression, ctx, errors, position);
+		} else
+			checkConditionNode(
+				expression,
+				conditionOperandContext(ctx, expression),
+				errors,
+				position,
+			);
 		return scalar("boolean");
 	}
 	const read = (
@@ -7808,7 +7838,7 @@ function checkBetween(
 	const before = errors.length;
 	const leftType = inferScalar(
 		p.left,
-		ctx,
+		conditionOperandContext(ctx, p, "left"),
 		errors,
 		[...path, "left"],
 		position,
@@ -7837,7 +7867,7 @@ function checkBetween(
 	if (p.lower !== undefined) {
 		const lowerType = inferScalar(
 			p.lower,
-			ctx,
+			conditionOperandContext(ctx, p, "lower"),
 			errors,
 			[...path, "lower"],
 			position,
@@ -7854,7 +7884,7 @@ function checkBetween(
 	if (p.upper !== undefined) {
 		const upperType = inferScalar(
 			p.upper,
-			ctx,
+			conditionOperandContext(ctx, p, "upper"),
 			errors,
 			[...path, "upper"],
 			position,

@@ -289,6 +289,7 @@ export function formReadToWire(
 	projection: FormNodeProjection,
 	emit: (expression: Expression, context: ExpressionContext) => WireExpr,
 	rewrites?: RewriteControl,
+	sourceSuffix: readonly string[] = [],
 ): WirePath {
 	const target = formReadNode(term);
 	const readsCaseEffect =
@@ -383,8 +384,13 @@ export function formReadToWire(
 		(left, right) => formNodeKey(left) === formNodeKey(right),
 		firstFiltered < 0 ? undefined : firstFiltered,
 	);
+	// A generated suffix cannot be shared with a readable target. Climb
+	// it only when starting at the bind. Inside a form step's predicate,
+	// a relative read starts at the candidate and current() at the bind.
+	const extra =
+		spelling === "current" || !types.inFormStepTest ? sourceSuffix.length : 0;
 	const steps = [
-		...Array.from({ length: path.up }, () => w.parent()),
+		...Array.from({ length: path.up + extra }, () => w.parent()),
 		...path.down.map(step),
 	];
 	if (steps.length === 0) steps.push(w.self());

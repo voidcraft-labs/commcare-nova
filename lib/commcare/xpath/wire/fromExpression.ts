@@ -79,7 +79,10 @@ import {
 	type CaptureUrlTarget,
 	captureUrlCalculate,
 } from "../../xform/captureUrlNode";
-import { type FormNodeProjection, formNodeAt } from "../formNodeProjection";
+import {
+	type FormNodeProjection,
+	formBindCoordinate,
+} from "../formNodeProjection";
 import { w } from "./builders";
 import {
 	emptiableRows,
@@ -200,6 +203,8 @@ type Context = WireBuildContext &
 	ComparisonContext & {
 		readonly anchor: OnDeviceCaseAnchor;
 		readonly bindings: WireTermBindings;
+		/** Physical steps below the last referenceable node of a generated bind. */
+		readonly sourceSuffix?: readonly string[];
 		/** Inside an operand of a comparison by day (a casedb system date against
 		 * a day-aligned operand): a `datetime-coerce` there is Core's `date()`. It
 		 * reaches only the operand's own branches, never their conditions. */
@@ -312,20 +317,22 @@ function prepareWire(
 ): { readonly normalized: Expression; readonly context: Context } {
 	const bindings = ctx.bindings ?? {};
 	const target = bindings.caseOperationTargetPath;
-	// The writer supplies the physical bind target. While discovering the
-	// case layout that target does not exist yet. Lower the throwaway
-	// expressions at the enclosing row or form root, as independent wire
-	// checks do. Real emission still requires the bind's own coordinate.
+	// The writer knows the complete path even during layout discovery,
+	// when the projection names only the authored part of that path.
+	const bind =
+		target !== undefined && ctx.form !== undefined
+			? formBindCoordinate(ctx.form, target)
+			: undefined;
+	if (target !== undefined && bind === undefined)
+		throw new Error("The case bind is outside the supplied form projection.");
 	const sourceNode =
-		ctx.form === undefined
-			? undefined
-			: target !== undefined && !ctx.form.discoveringCaseEffects
-				? formNodeAt(ctx.form, target)
-				: ctx.types.profile.scope === "submission"
-					? (ctx.types.sourceNode ?? ctx.form.graph.root)
-					: undefined;
+		bind?.node ??
+		(ctx.types.profile.scope === "submission"
+			? (ctx.types.sourceNode ?? ctx.form?.graph.root)
+			: undefined);
 	const context: Context = {
 		...ctx,
+		sourceSuffix: bind?.suffix,
 		types:
 			sourceNode === undefined
 				? ctx.types
@@ -669,6 +676,7 @@ function term(input: Term, ctx: Context): WireExpr {
 				ctx.form,
 				(expression, types) => emitExpression(expression, { ...ctx, types }),
 				ctx.rewrites,
+				ctx.sourceSuffix,
 			);
 		}
 		case "choice":

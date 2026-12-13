@@ -52,9 +52,23 @@ export function formNodeAt(
 	projection: FormNodeProjection,
 	segments: readonly string[],
 ): FormNodeRef | undefined {
+	const coordinate = formBindCoordinate(projection, segments);
+	return coordinate?.suffix.length === 0 ? coordinate.node : undefined;
+}
+
+/** The graph names the nodes an expression can read. A bind can also
+ * stand below them, for example on a generated guard's case ID. Keep
+ * every remaining step of the writer's path to that bind. */
+export function formBindCoordinate(
+	projection: FormNodeProjection,
+	segments: readonly string[],
+):
+	| { readonly node: FormNodeRef; readonly suffix: readonly string[] }
+	| undefined {
 	let node: FormNodeRef = projection.graph.root;
 	if (segments[0] !== projection.step(node)?.name) return undefined;
-	for (const segment of segments.slice(1)) {
+	for (let index = 1; index < segments.length; index++) {
+		const segment = segments[index];
 		const matches = (child: FormNodeRef) => {
 			const step = projection.step(child);
 			return (
@@ -65,10 +79,10 @@ export function formNodeAt(
 		const child: FormNodeRef | undefined =
 			projection.graph.children(node).find(matches) ??
 			projection.caseEffectChildren?.(node).find(matches);
-		if (child === undefined) return undefined;
+		if (child === undefined) return { node, suffix: segments.slice(index) };
 		node = child;
 	}
-	return node;
+	return { node, suffix: [] };
 }
 
 /** Each settled document's projections, by form structure and options. A

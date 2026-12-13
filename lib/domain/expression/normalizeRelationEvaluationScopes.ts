@@ -4,6 +4,7 @@ import { type ExpressionNode, expressionChildren } from "./children";
 import { mapExpressionChildren } from "./mapAst";
 import { resolveRelationDestination } from "./relationDestination";
 import {
+	type ConditionArm,
 	comparesStoredAncestorIds,
 	type Expression,
 	type ExpressionOfKind,
@@ -213,19 +214,24 @@ function normalizeEvaluationScopes(
 		};
 	}
 	const normalized = normalizeChildren(expression, context, onReplacement);
-	if (!isConditionArm(normalized)) return normalized;
-	switch (normalized.kind) {
+	if (!isConditionArm(normalized) || !scopesLeaf(normalized)) return normalized;
+	return normalized.kind === "between"
+		? normalizeBetween(normalized, context, onReplacement)
+		: normalizeLeaf(normalized, context, onReplacement);
+}
+function scopesLeaf(condition: ConditionArm): boolean {
+	switch (condition.kind) {
 		case "and":
 		case "or":
 		case "not":
 		case "when-input-present":
 		case "match-all":
 		case "match-none":
-			return normalized;
-		case "between":
-			return normalizeBetween(normalized, context, onReplacement);
+		case "exists":
+		case "missing":
+			return false;
 		default:
-			return normalizeLeaf(normalized, context, onReplacement);
+			return true;
 	}
 }
 function normalizeChildren<T extends ExpressionNode>(
@@ -257,6 +263,11 @@ interface ScopeInspection {
 	self: number;
 	anchor: boolean;
 }
+function relatedPath(property: PropertyRef): RelationPath | undefined {
+	return property.readReached || property.via?.kind === "self"
+		? undefined
+		: property.via;
+}
 function propertyScope(
 	property: PropertyRef,
 	context: RelationEvaluationScopeContext,
@@ -267,13 +278,9 @@ function propertyScope(
 			destination: string;
 	  }
 	| undefined {
-	if (
-		property.readReached ||
-		property.via === undefined ||
-		property.via.kind === "self"
-	)
-		return undefined;
-	const relation = canonicalizeRelationPath(property.via, {
+	const via = relatedPath(property);
+	if (via === undefined) return undefined;
+	const relation = canonicalizeRelationPath(via, {
 		...context,
 		currentCaseType: property.caseType ?? context.currentCaseType,
 	});
@@ -293,8 +300,8 @@ function propertyScope(
 }
 function inspect(
 	node: ExpressionNode,
-	context: RelationEvaluationScopeContext,
-	inspection: ScopeInspection,
+	visit: (read: PropertyRef | "self" | "anchor") => void,
+	authored?: { slot?: string },
 ): void {
 	if (formBoundary(node) || rowBoundary(node)) return;
 	if (
@@ -302,13 +309,11 @@ function inspect(
 		node.kind === "missing" ||
 		(node.kind === "count" && isRelationPath(node.via))
 	) {
-		inspection.anchor = true;
+		visit("anchor");
 		return;
 	}
 	if (node.kind === "prop") {
-		const scope = propertyScope(node, context);
-		if (scope === undefined) inspection.self++;
-		else inspection.related.set(scope.key, scope);
+		visit(node);
 		return;
 	}
 	if (
@@ -316,7 +321,7 @@ function inspect(
 		node.kind === "case-row-type" ||
 		node.kind === "search-result-field"
 	) {
-		inspection.self++;
+		visit("self");
 		return;
 	}
 	for (const child of expressionChildren(node)) {
@@ -327,8 +332,41 @@ function inspect(
 			child.role.slot === "value"
 		)
 			continue;
-		inspect(child.value, context, inspection);
+		// Before normalization, a nested condition still contains the reads
+		// that will get their own predicate. Each range bound is a separate
+		// comparison with the same left operand.
+		if (authored) {
+			if (child.kind === "expression" && isConditionArm(child.value)) continue;
+			if (
+				node.kind === "between" &&
+				child.role.kind === "operand" &&
+				authored.slot !== "left" &&
+				child.role.slot !== "left" &&
+				child.role.slot !== authored.slot
+			)
+				continue;
+		}
+		inspect(child.value, visit, authored);
 	}
+}
+/** Does normalization move this authored operand into a related row's
+ * predicate? The checker still needs the original property identities and
+ * paths, including when a relation has yet to resolve. */
+export function operandInRelationPredicate(
+	condition: ConditionArm,
+	slot?: string,
+): boolean {
+	if (!scopesLeaf(condition)) return false;
+	if (condition.kind === "between" && slot === undefined) return false;
+	let related = false;
+	inspect(
+		condition,
+		(read) => {
+			if (typeof read !== "string" && relatedPath(read)) related = true;
+		},
+		{ slot },
+	);
+	return related;
 }
 function inspectionFor(
 	expression: Expression,
@@ -339,7 +377,14 @@ function inspectionFor(
 		self: 0,
 		anchor: false,
 	};
-	inspect(expression, context, result);
+	inspect(expression, (read) => {
+		if (read === "anchor") result.anchor = true;
+		else {
+			const scope = read === "self" ? undefined : propertyScope(read, context);
+			if (scope === undefined) result.self++;
+			else result.related.set(scope.key, scope);
+		}
+	});
 	return result;
 }
 function rebase<T extends ExpressionNode>(
