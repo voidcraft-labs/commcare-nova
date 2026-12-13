@@ -8513,6 +8513,7 @@ it.each([
 	["primary-only Search", "outreach", "held", "android", "refuse"],
 	["Search", "outreach", "held", "web-apps", "list"],
 	["Search", "outreach", "claim", "web-apps", "list"],
+	["Search", "visitor", "claim", "web-apps", "claim refusals"],
 	["Search", "visitor", "claim", "web-apps", "open"],
 	["cleared Search", "visitor", "held", "web-apps", "open"],
 	["cleared Search", "visitor", "claim", "android", "open"],
@@ -8776,7 +8777,9 @@ it.each([
 				expect(await choose(result)).toMatchObject({ kind: "reopen" });
 				const choice = { selection, caseId: replacement, search: result };
 				const claimRequest = { ...launch, previous, choice };
-				if (source === "Search" && actualType === "visitor") {
+				// Check all rejected claims on a fresh copy of the same app.
+				// The matching opening journey claims, restores and submits the case.
+				if (outcome === "claim refusals") {
 					// The ordinary menu still needs its parent. Only the signed
 					// picker can supply this Search without a menu selection.
 					expect(
@@ -8819,6 +8822,7 @@ it.each([
 						[app],
 					);
 					expect(claims.rows).toEqual([]);
+					return;
 				}
 				const claim = await claimFormSearchResultAction(claimRequest, device);
 				expect(claim, JSON.stringify(claim)).toMatchObject({

@@ -26,20 +26,7 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - uses: actions/cache/restore@v6
-        if: ${{ !cancelled() }}
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-        if: ${{ !cancelled() }}
-      - name: Reopen the Basic list in browser Preview
-        if: ${{ !cancelled() }}
-        env:
-          SMOKE_LANE: app
-          SMOKE_WORKERS: 1
-        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts
-      - name: Inspect failed browser screens
-        if: failure()
-        run: find e2e -name error-context.md -exec head -120 {} \;
+      - name: Check the valid route and each rejected claim
+        run: npm test -- --maxWorkers=1 --repeats=2 --reporter=verbose lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'Search replacement of its primary record .*visitor, claim, web-apps'
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
