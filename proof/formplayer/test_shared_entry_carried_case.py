@@ -106,8 +106,11 @@ def _author(author, *, guarded):
     _pages.save_case_actions(author, app_id, 2, 0, updates={"opening_note": "/data/note"})
     _pages.save_module_attributes(author, app_id, 2, [("additional_case_types", "clinic")], "include clinics")
     target = operations.held_app(author.state, app_id).get_module(1)
+    # The marked visit stops after Begin. The other visit and the clinic
+    # reach the same shared form, which must receive the original ID.
+    condition = f"{SESSION}case_id != '{OTHER}'" if guarded else "true()"
     _pages.save_form_attributes(author, app_id, 2, 0, [
-        ("name", START), ("post_form_workflow", "form"), ("form_links_xpath_expressions", "true()"),
+        ("name", START), ("post_form_workflow", "form"), ("form_links_xpath_expressions", condition),
         ("form_links_form_ids", f"{target.unique_id}.{target.get_form(0).unique_id}"),
         ("datums_json", "[]"), ("post_form_workflow_fallback", "default"),
     ], "open the shared visit form with the selected case")
@@ -131,6 +134,10 @@ def _check_doc(doc, guarded):
     [destination] = doc["forms"][start]["formLinks"]
     assert destination["target"] == {"type": "form", "moduleUuid": visits, "formUuid": entry}
     assert "datums" not in destination, destination
+    if guarded:
+        condition = destination["condition"]
+        assert condition["kind"] == "neq" and condition["right"]["term"]["value"] == OTHER, condition
+        assert condition["left"]["term"]["kind"] == "session-datum", condition
     shadow = doc["forms"][entry]["shadowOf"]
     [choice] = shadow["selections"]
     assert shadow["form"] == parent and (choice["kind"], choice["caseType"]) == ("replace", "visit")

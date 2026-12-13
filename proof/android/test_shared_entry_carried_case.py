@@ -49,6 +49,8 @@ def _check_device(worker, label, guarded):
             assert choice["chose"] == selected, walk
             forms = [step for step in steps if step["screen"] == "FormEntryActivity"]
             commands = ["m2-f0", "m1-f0"] if menu == "m2" else ["m1-f0"]
+            if menu == "m2" and guarded and selected == carried.OTHER:
+                commands = ["m2-f0"]
             assert [form["session"]["command"] for form in forms] == commands, walk
             if menu == "m2":
                 assert forms[0]["session"]["selectedCase"] == selected, walk
@@ -92,7 +94,11 @@ def _check_received(stored, note_xmlns, age_xmlns, guarded):
         note = case["properties"].get("opening_note")
         if not opening:
             finishes[(key, note)] += 1
-        carried._check_case(key, case, started=key if opening or note else None, finished=key, guarded=guarded)
+        stopped = opening and guarded and key == carried.OTHER
+        carried._check_case(
+            key, case, started=key if opening or note else None, finished=None if stopped else key, guarded=guarded,
+        )
     assert starts == Counter(carried.MIXED)
     direct = carried.VISITS | {"selected-household"}
-    assert finishes == Counter((key, None) for key in direct) + Counter((key, "Ready") for key in carried.MIXED)
+    linked = carried.MIXED - {carried.OTHER} if guarded else carried.MIXED
+    assert finishes == Counter((key, None) for key in direct) + Counter((key, "Ready") for key in linked)
