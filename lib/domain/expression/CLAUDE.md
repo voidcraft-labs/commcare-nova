@@ -541,6 +541,11 @@ Python or Postgres.
 
 ## Record rules worth knowing
 
+- When a calculation reads a submitted case change, derive the answer from
+  its placement. A worker name or fixed text property can read the original
+  answer directly. If another change creates a trimmed answer for the same
+  question, the worker change can read that sibling too. Resolve the shared
+  form once before classifying either value.
 - A whole Save to Case property calculation can use the form's numeric
   conversion on its own answers. `caseWriteNumberText.ts` recognizes only
   direct answers typed as whole numbers, decimals or text, numeric literals,

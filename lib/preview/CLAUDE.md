@@ -2991,6 +2991,12 @@ without manufacturing a Next.js request. Submission worker overlays match the
 default search runs where `caseListPhase.ts::caseListStep` is `results` with
 nothing submitted, in both the running app and journey observations.
 
+Resolve the case placement plan before evaluating a saved change, even on a
+form that has never been published. Case Management can assign the owner
+in an update after creating a case. An Advanced extension can generate that
+assignment from the current worker. Keep the initial owner and the update
+separate when a later calculation reads them.
+
 Form checks and isolated journey answers share `engine/formAnswerValue.ts`: typed location coordinates use the production picker formatter; malformed supplied values fail as test-input errors before evaluation. Raw location strings must satisfy the same grammar as case storage. Authored defaults and worker validation remain engine observations. This does not exercise the map or device GPS.
 
 ## Spoken field positions
