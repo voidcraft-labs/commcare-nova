@@ -33,6 +33,14 @@ pending declarations during atomic authoring; it is not a partial document.
 and logical field paths through the same finite form graph. Predicate context
 moves to the addressed node while `current()` retains the source carrier.
 
+A Save to Case expression has a case row in scope for record properties.
+When the reader supplies its physical bind node, a path starting with a
+parent step climbs from that node (`Triggerable.apply`, `XPathPathExpr.eval`,
+`TreeReference.anchor`). A sibling write such as `../outcome` keeps the
+operation UUID, property and relative spelling. A predicate supplies its
+own context, including when the reader has extracted an ID calculation
+from a case selector. Only `current()` returns to the original bind there.
+
 Every surface parses through `parseFormExpression`: the builder through
 `lib/doc/expressionText.ts::parseFormExpressionForSlot`, and the SA and MCP
 through `::parseAuthoredFormExpression`, whose `authoring` scope adds short

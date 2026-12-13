@@ -174,6 +174,17 @@ function anyChild(node: FormSyntax): boolean {
 		(node.kind === "axis" && node.axis === "child" && anyChild(node.value))
 	);
 }
+function contextStep(node: FormSyntax): "self" | "parent" | undefined {
+	if (node.kind === "self" || node.kind === "parent") return node.kind;
+	if (
+		node.kind === "axis" &&
+		(node.axis === "self" || node.axis === "parent") &&
+		node.value.kind === "call" &&
+		node.value.name === "node" &&
+		node.value.args.length === 0
+	)
+		return node.axis;
+}
 function expressionTerm(
 	value: Expression | Term | undefined,
 ): Term | undefined {
@@ -1590,6 +1601,31 @@ export function refuseReadHashtag(node: FormSyntax): never {
 	);
 }
 
+/** A submission's outer case row supplies record references. Core evaluates
+ * a climb from the bind itself (Triggerable.apply, XPathPathExpr.eval).
+ * Inside a predicate the candidate supplies the context instead. */
+function climbsFromCaseBind(
+	scope: FormParseScope,
+	context: ExpressionContext,
+	steps: readonly Step[],
+): boolean {
+	const { slot } = scope;
+	if (
+		slot.entity !== "form" ||
+		context.profile.scope !== "submission" ||
+		scope.sourceNode?.kind !== "form-case-effect" ||
+		context.contextNode !== scope.sourceNode ||
+		context.inFormStepTest ||
+		context.inRecordPredicate ||
+		context.projectedNode !== undefined ||
+		context.rows.length !== 1 ||
+		context.rows[0]?.kind !== "case"
+	)
+		return false;
+	const first = steps.find(({ node }) => contextStep(node) !== "self");
+	return first !== undefined && contextStep(first.node) === "parent";
+}
+
 function bindFormNodePath(
 	binder: FormPathBinder,
 	path: ReadPath,
@@ -1634,14 +1670,7 @@ function bindFormNodePath(
 		path.root === undefined &&
 		path.steps.length > 0 &&
 		path.steps.every(
-			({ node, where }) =>
-				where.length === 0 &&
-				(node.kind === "self" ||
-					(node.kind === "axis" &&
-						node.axis === "self" &&
-						node.value.kind === "call" &&
-						node.value.name === "node" &&
-						node.value.args.length === 0)),
+			({ node, where }) => where.length === 0 && contextStep(node) === "self",
 		) &&
 		row === undefined &&
 		context.projectedNode === undefined &&
@@ -1803,7 +1832,8 @@ function bindFormNodePath(
 		path.root === undefined &&
 		first?.node.kind !== "hashtag" &&
 		row !== undefined &&
-		row.kind !== "repeat"
+		row.kind !== "repeat" &&
+		!climbsFromCaseBind(binder.scope, context, path.steps)
 	)
 		return projectedExpression(
 			binder,
@@ -1957,17 +1987,14 @@ function bindFormNodePath(
 			node.kind === "axis" &&
 			(node.axis === "self" || node.axis === "parent")
 		) {
-			if (
-				node.value.kind !== "call" ||
-				node.value.name !== "node" ||
-				node.value.args.length !== 0
-			)
+			const kind = contextStep(node);
+			if (kind === undefined)
 				refuse(
 					"axis",
 					node,
 					"This axis needs a direct named path. You can use . or .. instead.",
 				);
-			node = { ...node, kind: node.axis === "self" ? "self" : "parent" };
+			node = { ...node, kind };
 		}
 		if (node.kind === "parent") {
 			if (hasName)

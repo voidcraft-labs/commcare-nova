@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import {
+	count,
+	eq,
+	exists,
+	gt,
+	literal,
+	selfPath,
+	subcasePath,
+	term,
+} from "../builders";
 import { activeRowScope, slotContext } from "../context";
 import {
 	checkExpression,
@@ -70,6 +80,59 @@ describe("an actual expression slot", () => {
 		expect(nested.sourceNode).toEqual({ kind: "field", uuid: ids.hidden });
 		expect(nested.contextNode).toEqual({ kind: "field", uuid: ids.repeat });
 		expect(checkExpression(expr, ctx).errors).toEqual([]);
+	});
+	it("keeps the surrounding repeat or case filter in count(self)", () => {
+		const doc = formFixture();
+		const operationUuid = testUuid("repeated-appointment");
+		const answer = term({
+			kind: "field",
+			uuid: ids.inside,
+			spelling: "relative",
+		});
+		const condition = gt(
+			count(selfPath(), eq(answer, literal("yes"))),
+			literal(0),
+		);
+		doc.forms[ids.form].caseOperations = [
+			{
+				uuid: operationUuid,
+				id: "save_appointment",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				forEach: { repeat: ids.repeat },
+				writes: [
+					{
+						property: "appointment",
+						value: term({ kind: "field", uuid: ids.time }),
+						condition,
+					},
+				],
+			},
+		];
+		const ctx = requireContext(doc, {
+			entity: "form",
+			uuid: ids.form,
+			slot: "case_operation_write_condition",
+			member: { operationUuid, property: "appointment" },
+		});
+		const path = ["left", "count", "where", "left"];
+		expect(checkExpression(condition, ctx).errors).toEqual([]);
+		const at = expressionContextAtPath(condition, ctx, path);
+		expect(at.rows).toEqual(ctx.rows);
+		expect(at.inRecordPredicate).toBeUndefined();
+
+		const nested = exists(subcasePath("contact", "patient"), condition);
+		const nestedPath = ["exists", "where", ...path];
+		expect(checkExpression(nested, ctx).errors).toContainEqual(
+			expect.objectContaining({
+				path: nestedPath,
+				reason: "relative-form-read-in-record",
+			}),
+		);
+		const inside = expressionContextAtPath(nested, ctx, nestedPath);
+		expect(inside.rows).toHaveLength(ctx.rows.length + 1);
+		expect(inside.inRecordPredicate).toBe(true);
 	});
 	it("rejects a filter identity moved off its referenced path", () => {
 		const ctx = requireContext(formFixture(), {

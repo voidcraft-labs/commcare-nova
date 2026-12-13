@@ -420,7 +420,8 @@ never stored raw-XPath validation codes. There is no printed-source checker.
 - A query repeat's `relevant` evaluates at its row (`{kind: "field", uuid}`),
   in both placements, so a stored condition prints relative to the row.
 - `count(self)` is the cardinality of the current row: `1` without a filter, or
-  `1`/`0` according to its `where`.
+  `1`/`0` according to its `where`. The condition runs inline, so a relative
+  path still starts at the enclosing form node or candidate record.
 - `case-list-search-text` is a value arm, not a `Term`: it names no identity,
   since no datum supplies it and its node names no list. It is what the worker
   typed into the evaluating entry's one case list's search box, read as text
@@ -557,6 +558,13 @@ Python or Postgres.
   property. Fixed text columns keep their own trim and length checks. Plain
   numeric arithmetic keeps its numeric writer type. A guard, case ID, record
   query or branch of a different expression gets no extra calls or coercions.
+  A direct answer can retain a relative path from its own case bind,
+  including within a repeat. Inside a record predicate a relative path
+  starts at the candidate. The checker and reader both use
+  `ExpressionContext.inRecordPredicate` for the implicit predicate around
+  a case or link ID and for explicit record queries. The innermost step
+  determines the context, even when a form step and a record query nest.
+  A retained ID calculated directly has no such predicate.
 - Record slots keep condition and value positions as a rule: a value where a
   condition belongs, or a condition where a value belongs, is `record-position`
   (reasons `condition-expected` and `value-expected`). Form logic takes Core's
