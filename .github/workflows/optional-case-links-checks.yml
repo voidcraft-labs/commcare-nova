@@ -27,7 +27,7 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Compare the generator with the individual index-only controls
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts -t 'connections to a case created during the signed visit|later link|keeps both owners|last guard|guard.*(type|link)|parent link'
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the previous saved link behavior

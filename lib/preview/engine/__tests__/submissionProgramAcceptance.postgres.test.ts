@@ -60,6 +60,7 @@ import {
 	caseSelectionCardinality,
 	type Expression,
 	reachableCaseTypes,
+	type SaveToCasePlacement,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -1156,12 +1157,16 @@ describe("engine → builder → executor acceptance", () => {
 		const detail = testUuid("direct-link-detail");
 		const answer = formField(note);
 		const target = { kind: "op", opUuid: OP_ROOT } as const;
+		const placement = (...path: string[]): SaveToCasePlacement => ({
+			kind: "save-to-case",
+			path: ["nova_operations", ...path],
+		});
 
-		async function save(
+		async function checkCreatedCase(
 			operations: CaseOperation[],
 			value: string,
 			expectedType: string,
-			connections: string[],
+			connections: readonly string[],
 			properties: Record<string, string> = {},
 		) {
 			const doc = buildDoc(
@@ -1259,6 +1264,7 @@ describe("engine → builder → executor acceptance", () => {
 		it.each([
 			"saved index only",
 			"implicit type update",
+			"earlier empty update",
 			"property write",
 			"absent answer",
 			"session retype",
@@ -1268,18 +1274,25 @@ describe("engine → builder → executor acceptance", () => {
 				const pet = testUuid("conditional-pet");
 				const convert = testUuid("convert-member");
 				const session = change === "session retype";
+				const earlier = change === "earlier empty update";
+				const indexOnly = session || earlier || change === "saved index only";
+				const touch: CaseOperation = {
+					uuid: testUuid("touch-visit"),
+					id: "touch",
+					action: "update",
+					caseType: "visit",
+					target,
+					placement: placement("touch"),
+				};
 				const condition = neq(answer, literal("join"));
-				const saved = await save(
+				const saved = await checkCreatedCase(
 					[
 						{
 							action: "create",
 							uuid: OP_ROOT,
 							id: "new_member",
 							caseType: "member",
-							placement: {
-								kind: "save-to-case",
-								path: ["nova_operations", "new_member"],
-							},
+							placement: placement("new_member"),
 							target: { kind: "new" },
 							name: term(answer),
 						},
@@ -1292,10 +1305,7 @@ describe("engine → builder → executor acceptance", () => {
 									target: { kind: "session" },
 									condition,
 									retype: "pet",
-									placement: {
-										kind: "save-to-case",
-										path: ["nova_operations", "if_pet", "pet"],
-									},
+									placement: placement("if_pet", "pet"),
 								}
 							: {
 									action: "create",
@@ -1305,10 +1315,7 @@ describe("engine → builder → executor acceptance", () => {
 									target: { kind: "new" },
 									name: term(answer),
 									condition,
-									placement: {
-										kind: "save-to-case",
-										path: ["nova_operations", "pet"],
-									},
+									placement: placement("pet"),
 								},
 						{
 							action: "update",
@@ -1328,6 +1335,7 @@ describe("engine → builder → executor acceptance", () => {
 								},
 							],
 						},
+						...(earlier ? [touch] : []),
 						{
 							action: "update",
 							uuid: testUuid("connect-guardian"),
@@ -1335,11 +1343,8 @@ describe("engine → builder → executor acceptance", () => {
 							caseType: "visit",
 							target,
 							placement: {
-								kind: "save-to-case",
-								path: ["nova_operations", "connect"],
-								...((session || change === "saved index only") && {
-									noImplicitUpdate: true,
-								}),
+								...placement("connect"),
+								...(indexOnly && { noImplicitUpdate: true }),
 							},
 							...(change === "property write" && {
 								writes: [{ property: "remark", value: term(answer) }],
@@ -1365,7 +1370,7 @@ describe("engine → builder → executor acceptance", () => {
 						},
 					],
 					"join",
-					change === "implicit type update" ? "visit" : "member",
+					earlier || change === "implicit type update" ? "visit" : "member",
 					["guardian"],
 					change === "property write" ? { remark: "join" } : {},
 				);
@@ -1382,6 +1387,8 @@ describe("engine → builder → executor acceptance", () => {
 				const connect = (id: "contact" | "alternate"): CaseOperation => {
 					const checked = id === "contact";
 					const both = checked && guard === "fixed type then text";
+					const textGuard = both || (checked && guard === "text");
+					const typeGuard = both || (checked && guard === "type");
 					return {
 						action: "update",
 						uuid: testUuid(id),
@@ -1389,27 +1396,22 @@ describe("engine → builder → executor acceptance", () => {
 						caseType: "photo",
 						target,
 						placement: {
-							kind: "save-to-case",
-							path: ["nova_operations", id],
+							...placement(id),
 							...(both && { fixedGuardTypes: { type: "patient" } }),
 						},
-						...((both || (checked && guard === "text")) && {
-							rename: term(answer),
-						}),
+						...(textGuard && { rename: term(answer) }),
 						links: [
 							{
 								identifier: id,
 								relationship: "child",
 								targetType: "patient",
 								target: { kind: "expression", expr: term(answer) },
-								...(!(both || (checked && guard === "type")) && {
-									nativeIndex: "lookup" as const,
-								}),
+								...(!typeGuard && { nativeIndex: "lookup" as const }),
 							},
 						],
 					};
 				};
-				await save(
+				await checkCreatedCase(
 					[
 						{
 							action: "create",
