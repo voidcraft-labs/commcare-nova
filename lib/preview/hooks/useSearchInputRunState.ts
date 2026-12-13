@@ -147,7 +147,9 @@ function useOpeningEnvironment(
 					const input = source?.searchInputs.find(
 						(candidate) => candidate.uuid === ref.searchInputUuid,
 					);
-					reads.push(input && ownRecordValue(answers, input.name));
+					// A completed Search supplies its instance even when this
+					// optional answer is absent. A missing Search cannot do so.
+					reads.push(answers && [input && ownRecordValue(answers, input.name)]);
 				});
 			}
 		}

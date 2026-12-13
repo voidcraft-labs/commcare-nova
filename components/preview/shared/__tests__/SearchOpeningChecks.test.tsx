@@ -677,10 +677,14 @@ it.each(["field", "collection"] as const)(
 			webAppsDevice(),
 		);
 		const evaluateOnDevice = vi.fn(async () => true);
-		const screenFor = (cohort: string) => ({
+		const screenFor = (cohort: string | null | undefined) => ({
 			doc,
 			moduleUuid,
-			earlierSearchAnswers: new Map([[parent, { cohort }]]),
+			earlierSearchAnswers: new Map<typeof parent, Record<string, string>>(
+				cohort === undefined
+					? []
+					: [[parent, cohort === null ? {} : { cohort }]],
+			),
 		});
 		const { result, rerender, unmount } = renderHook(
 			(environment) =>
@@ -705,6 +709,16 @@ it.each(["field", "collection"] as const)(
 			await waitFor(() => expect(result.current.acceptsAnswers()).toBe(true));
 			expect(result.current.draft.has("selected")).toBe(false);
 			expect(evaluateOnDevice).toHaveBeenCalledTimes(2);
+			rerender(screenFor(undefined));
+			await waitFor(() =>
+				expect(result.current.refusal?.reason.kind).toBe(
+					"search-answers-not-loaded",
+				),
+			);
+			rerender(screenFor(null));
+			await waitFor(() => expect(result.current.acceptsAnswers()).toBe(true));
+			expect(result.current.draft.has("selected")).toBe(false);
+			expect(result.current.refusal).toBeUndefined();
 		} finally {
 			unmount();
 		}
