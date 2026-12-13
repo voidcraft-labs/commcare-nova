@@ -94,32 +94,53 @@ export const freshFraction = hasFractionalDay(freshClock("19:00:00"));
 // parser takes an unzoned clock as local. For a zoned clock it keeps the
 // written day even when adjusting the clock crosses midnight.
 export const passedClockFilters = [
-	{ reader: "UTC", utc: "2026-01-15T05:00:00Z", shifted: "01:00", draws: 46 },
+	{
+		reader: "UTC",
+		utc: "2026-01-15T05:00:00Z",
+		suffix: "Z",
+		shifted: "01:00",
+		draws: 46,
+	},
 	{
 		reader: "America/New_York",
 		utc: "2026-01-15T10:00:00Z",
+		suffix: "-05:00",
 		shifted: "20:00",
 		draws: 56,
 	},
 	{
 		reader: "Asia/Kolkata",
 		utc: "2026-01-14T23:30:00Z",
+		suffix: "+05:30",
 		shifted: "06:30",
 		draws: 64,
 	},
 	{
 		reader: "Pacific/Kiritimati",
 		utc: "2026-01-14T15:00:00Z",
+		suffix: "+14:00",
 		shifted: "15:00",
 		draws: 56,
 	},
-].flatMap(({ reader, utc, shifted, draws }) => {
+].flatMap(({ reader, utc, suffix, shifted, draws }) => {
 	const copied = datetimeLiteral(
 		reader === "America/New_York"
 			? "2026-01-16T01:00:00Z"
 			: "2026-01-15T01:00:00Z",
 	);
 	return [
+		{
+			reader,
+			clock: "bare comparison after converting a call",
+			draws: 3,
+			filter: {
+				...eq(
+					datetimeCoerce(passThrough(local, random)),
+					datetimeLiteral(`2026-01-15T05:00:00.000${suffix}`),
+				),
+				heldCoreComparison: true as const,
+			},
+		},
 		// The printer slices offset minutes after a colon. A compact
 		// +0530 has no such slice, so its 06:00 corrects to 01:00 UTC.
 		{
@@ -201,6 +222,14 @@ export function eagerClockFilter(seventeenth: number) {
  * through the first nonblank argument again. A typed day prints a
  * coalesce of its own inside format-date. */
 export const instantBranchFilters = [
+	{
+		clock: "date keeps the first three digits of a zoned clock",
+		draws: 0,
+		filter: eq(
+			formatDate(dateCoerce(stableClock("05:00:00.000999Z")), "%3"),
+			literal("000"),
+		),
+	},
 	{
 		clock: "date truncates binary seconds from stable text",
 		draws: 0,
