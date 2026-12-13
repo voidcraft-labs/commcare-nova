@@ -1,10 +1,9 @@
 /**
  * The case list stages: every menu's two details read into its case list
  * (`readCaseLists`), and accepted over the bound document by the production
- * projection (`settleCaseLists`): `hqJson/caseList.ts::projectCaseListForHq`,
- * whose short and long
- * details, sort elements, filter and tile keys must equal the stored ones
- * after the inert claims and the same-state rows.
+ * projection (`settleCaseLists`). The short and long details, sort elements,
+ * filter and tile keys of `hqJson/caseList.ts::projectCaseListForHq` must
+ * equal the stored ones after the inert claims and the same-state rows.
  */
 
 import { produce } from "immer";
@@ -1458,7 +1457,6 @@ export function lookupResultFormulasAsKeys(doc: BlueprintDoc): BlueprintDoc {
 }
 
 export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
-	const registrations = ctx.pending.list();
 	if (ctx.doc === undefined) return;
 	const early = EARLY_SORT_DECLARATIONS.get(ctx) ?? [];
 	if (early.length > 0)
@@ -1494,45 +1492,22 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 		ctx.doc = settleSearchResultDetailColumns(ctx.doc, module.uuid, reading);
 		const movedAnswers = settleSearchAnswerColumns(ctx, module.uuid);
 		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading);
-		const resultBindings = new Map<string, number[]>();
 		const separate = { short: new Set<number>(), long: new Set<number>() };
-		for (const i of ctx.pending.of("module", module.uuid)) {
-			const next = registrations[i];
+		for (const joined of reading.joined.columns) {
+			if (!joined.resultSources) continue;
+			const { result, detail, ordinary } = joined.resultSources;
+			const tree = ctx.pending.outcome(result).expression;
 			if (
-				next.ref.entity !== "module" ||
-				next.ref.slot !== "case_list_column_expression"
-			)
-				continue;
-			const key = JSON.stringify([
-				next.ref.member.columnUuid,
-				next.ref.member.branch ?? null,
-			]);
-			const held = resultBindings.get(key) ?? [];
-			held.push(i);
-			resultBindings.set(key, held);
-		}
-		for (const [index, joined] of reading.joined.columns.entries()) {
-			if (!joined.proposal.resultFormula) continue;
-			const uuid = reading.uuids[index];
-			const [result, detail] =
-				resultBindings.get(JSON.stringify([uuid, "search-result"])) ?? [];
-			const ordinary = resultBindings.get(JSON.stringify([uuid, null]))?.[0];
-			if (
-				result === undefined ||
-				ctx.pending.outcome(result).expression === undefined ||
-				(joined.proposal.expression !== undefined &&
-					(ordinary === undefined ||
-						ctx.pending.outcome(ordinary).expression === undefined))
+				tree === undefined ||
+				(ordinary !== undefined &&
+					ctx.pending.outcome(ordinary).expression === undefined)
 			)
 				continue;
 			if (detail !== undefined) {
 				const site = ctx.pending.site(detail).at;
 				if (
 					!("json" in site) ||
-					!sameJson(
-						ctx.pending.outcome(result).expression,
-						ctx.pending.outcome(detail).expression,
-					)
+					!sameJson(tree, ctx.pending.outcome(detail).expression)
 				)
 					continue;
 				separate.short.add(result);

@@ -100,7 +100,7 @@ import {
 	take,
 } from "../claims";
 import type { DraftModule, ReadContext } from "../context";
-import { core, flat, instanceId } from "../expressions/folds";
+import { core, flat } from "../expressions/folds";
 import { detailSourceSpans } from "../fixtureRows";
 import {
 	holdText,
@@ -1078,6 +1078,9 @@ function tileRowMixesTabs(
 /** One Nova column the join made, before its identity is minted. */
 export interface JoinedColumn {
 	proposal: ColumnProposal;
+	/** Registrations of a Search result formula, its separately spelled
+	 * Details field, and the ordinary branch of a two-formula column. */
+	resultSources?: { result: number; detail?: number; ordinary?: number };
 	visibleInList?: false;
 	visibleInDetail?: false;
 	notOnList?: true;
@@ -1109,7 +1112,10 @@ export interface JoinedDetails {
 /** A join proposal only. Remove just the guard the writer puts around a
  * named Search answer, including inside a larger calculation. Both original
  * fields must still bind to one tree and print back at their own levels. */
-function withoutAnswerGuards(text: string): string {
+function withoutAnswerGuards(
+	text: string,
+	inputInstance: `search-input:${string}`,
+): string {
 	const parsed = sharedFormSyntax(text);
 	if (!parsed.ok || !parsed.node) return text;
 	let result = "";
@@ -1118,28 +1124,18 @@ function withoutAnswerGuards(text: string): string {
 		if (node.kind !== "call" || node.name !== "if" || node.args.length !== 3)
 			return;
 		const answer = node.args[1];
-		const path = flat(answer);
-		const id = instanceId(path);
-		const test = path?.steps[1]?.where[0];
-		if (!id?.startsWith("search-input:results") || !test) return;
+		const test = flat(answer)?.steps[1]?.where[0];
+		if (!test) return;
 		const condition = core(test);
 		if (condition.kind !== "binary") return;
 		const name = literalText(condition.right, true);
 		if (name === undefined) return;
-		const read = w.instance(
-			searchInputInstance(id as `search-input:${string}`),
-			[
-				w.step("input"),
-				w.step("field", [w.eq(w.context([w.attr("name")]), w.str(name))]),
-			],
-		);
-		if (
-			!sameXPathText(
-				text.slice(node.from, node.to),
-				hqXPathText(hqXPath(guardValue(read))),
-			)
-		)
-			return;
+		const read = w.instance(searchInputInstance(inputInstance), [
+			w.step("input"),
+			w.step("field", [w.eq(w.context([w.attr("name")]), w.str(name))]),
+		]);
+		const guarded = hqXPathText(hqXPath(guardValue(read)));
+		if (!sameXPathText(text.slice(node.from, node.to), guarded)) return;
 		result += text.slice(from, node.from) + text.slice(answer.from, answer.to);
 		from = node.to;
 	});
@@ -1152,7 +1148,9 @@ function sameProposal(
 	a: ColumnProposal,
 	b: ColumnProposal,
 	imagePathKey: (path: string) => string,
+	inputInstance?: `search-input:${string}`,
 ): boolean {
+	if (!sameHeader(a, b) || !sameJson(a.texts, b.texts)) return false;
 	const slots = (proposal: ColumnProposal) =>
 		recordFromEntries(
 			Object.entries(proposal.column).filter(
@@ -1205,27 +1203,26 @@ function sameProposal(
 			(ta === undefined || tb === undefined || !sameXPathText(ta, tb))
 		)
 			return false;
-		if (
-			resultA !== resultB &&
-			(resultA === undefined ||
-				resultB === undefined ||
-				(!sameXPathText(resultA, resultB) &&
-					!(
-						searchOnly &&
-						sameXPathText(
-							withoutAnswerGuards(resultA),
-							withoutAnswerGuards(resultB),
-						)
-					)))
-		)
-			return false;
+		if (resultA !== resultB) {
+			if (resultA === undefined || resultB === undefined) return false;
+			if (!sameXPathText(resultA, resultB)) {
+				if (!searchOnly || !inputInstance) return false;
+				if (
+					!sameXPathText(
+						withoutAnswerGuards(resultA, inputInstance),
+						withoutAnswerGuards(resultB, inputInstance),
+					)
+				)
+					return false;
+			}
+		}
 	} else if (!sameJson(restA, restB)) return false;
 	if ((a.conditions?.size ?? 0) !== (b.conditions?.size ?? 0)) return false;
 	for (const [index, source] of a.conditions ?? []) {
 		const twin = b.conditions?.get(index);
 		if (!twin || !sameXPathText(source.text, twin.text)) return false;
 	}
-	return sameHeader(a, b) && sameJson(a.texts, b.texts);
+	return true;
 }
 
 /** Whether two proposals hold the same header text in every language. */
@@ -1388,6 +1385,7 @@ export function joinDetailColumns(
 	long: readonly (ColumnProposal | undefined)[],
 	named: ReadonlySet<number> = new Set(),
 	imagePathKey: (path: string) => string = (path) => path,
+	inputInstance?: `search-input:${string}`,
 ): JoinedDetails {
 	const columns: JoinedColumn[] = [];
 	const joinedLong = new Map<number, number>();
@@ -1408,7 +1406,9 @@ export function joinDetailColumns(
 						sameHiddenField(proposal, candidate) &&
 						(sortNamed || sameHeader(proposal, candidate)),
 				)
-			: first((candidate) => sameProposal(proposal, candidate, imagePathKey));
+			: first((candidate) =>
+					sameProposal(proposal, candidate, imagePathKey, inputInstance),
+				);
 		const index = columns.length;
 		if (partner === -1) {
 			columns.push({
@@ -2612,11 +2612,12 @@ export function readCaseDetails(
 			? (typeof search.instance_name === "string" && search.instance_name) ||
 				"inline"
 			: undefined;
-	const calculatedSearchInputInstance = autoLaunch
-		? inlineName === undefined
-			? "search-input:results"
-			: `search-input:results:${inlineName}`
-		: undefined;
+	const calculatedSearchInputInstance: `search-input:${string}` | undefined =
+		autoLaunch
+			? inlineName === undefined
+				? "search-input:results"
+				: `search-input:results:${inlineName}`
+			: undefined;
 	const caseList = module.json.peek("case_list");
 	const standaloneAndroidAnswers =
 		ctx.input.source.cloudcareEnabled === false &&
@@ -2752,6 +2753,7 @@ export function readCaseDetails(
 			short.peek("sort_elements"),
 		),
 		(path) => sourceInstallationSignatureOf(ctx, path),
+		calculatedSearchInputInstance,
 	);
 	const sort = readSortElements(ctx, module, short, joined, shortCursors, {
 		offersSearch: shared.offersSearch,
@@ -3416,8 +3418,10 @@ export function readCaseDetails(
 				other?.resultFormula &&
 				!sameXPathText(resultFormula.text, other.resultFormula.text)
 			) {
-				register(resultFormula, [screens[0]]);
-				register(other.resultFormula, [screens[1]]);
+				column.resultSources = {
+					result: register(resultFormula, [screens[0]]),
+					detail: register(other.resultFormula, [screens[1]]),
+				};
 			} else {
 				const physical =
 					expression === undefined
@@ -3427,18 +3431,20 @@ export function readCaseDetails(
 									: column.long !== undefined,
 							)
 						: [column.short !== undefined ? screens[0] : screens[1]];
-				register(
-					resultFormula,
-					physical,
-					expression === undefined ? twin : undefined,
-				);
+				column.resultSources = {
+					result: register(
+						resultFormula,
+						physical,
+						expression === undefined ? twin : undefined,
+					),
+				};
 			}
 		}
 		if (built.kind === "calculated" && expression !== undefined) {
 			const physical = screens.filter((_, i) =>
 				i === 0 ? column.short !== undefined : column.long !== undefined,
 			);
-			ctx.pending.register(
+			const ordinary = ctx.pending.register(
 				{
 					suiteDetails: physical.flatMap((screen) => screen.ids),
 					suiteSources:
@@ -3466,6 +3472,7 @@ export function readCaseDetails(
 				expression.at,
 				twin,
 			);
+			if (column.resultSources) column.resultSources.ordinary = ordinary;
 			(built as { expression: unknown }).expression =
 				pendingPlaceholder("value");
 		}

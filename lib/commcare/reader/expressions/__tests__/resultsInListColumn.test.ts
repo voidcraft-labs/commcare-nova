@@ -406,6 +406,33 @@ describe("a list column that reads a search's results", () => {
 		]);
 	});
 
+	it.each(["home", "away"])(
+		"checks the rest of a partly guarded calculation before sharing a column (%s)",
+		async (suffix) => {
+			const name = `${rows}[@name = 'name']`;
+			const label = (left: string, right: string, text: string) =>
+				`concat(${left}, ' / ', ${right}, ' ${text}')`;
+			const { held, pair } = await readSortedAnswers(
+				app(true),
+				[["Location", label(guard(name), village, "home")]],
+				[["Location", label(name, guard(village), suffix)]],
+				[
+					["short", 1],
+					["long", 1],
+				],
+			);
+			const result = orderedColumns(held, "list")[1];
+			const detail = orderedColumns(held, "detail")[1];
+			expect(detail.uuid === result.uuid).toBe(suffix === "home");
+			expect(pair.short.columns[1].field).toBe(
+				label(guard(name), guard(village), "home"),
+			);
+			expect(pair.long.columns[1].field).toBe(
+				label(guard(name), guard(village), suffix),
+			);
+		},
+	);
+
 	it.each([
 		["short", "Village"],
 		["long", "Village"],
