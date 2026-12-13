@@ -421,6 +421,14 @@ describe("property fields and Default order", () => {
 			}),
 		]);
 	}
+	const directChoice = {
+		screen: "direct choice",
+		display: plainColumn(id, "area", "Area"),
+		caseTypes: [
+			{ ...parent, properties: [option("North district")] },
+			{ ...child, properties: [option("North clinic")] },
+		],
+	};
 	const tabbedLinks = [
 		{
 			screen: "Details only",
@@ -436,15 +444,68 @@ describe("property fields and Default order", () => {
 				{ ...household, properties: [option("North district")] },
 			],
 		},
-		{
-			screen: "direct choice",
-			display: plainColumn(id, "area", "Area"),
-			caseTypes: [
-				{ ...parent, properties: [option("North district")] },
-				{ ...child, properties: [option("North clinic")] },
-			],
-		},
+		directChoice,
 	];
+
+	it("protects a hidden direct choice when creating the first Details tabs", () => {
+		const { display, caseTypes } = directChoice;
+		const { doc, moduleUuid, config } = admittedWorkspace(
+			caseTypes,
+			resolveCaseListConfig({
+				columns: [summaryName, visitName, display],
+				searchInputs: [],
+			}),
+		);
+		const translated = translatedDetails(doc, parent.name, display.field);
+		const labels = translated.localization?.translations.spa;
+		const hide = planColumnHide(moduleUuid, config, display, "detail");
+		const hidden = commitWorkspace(
+			translated,
+			withDetailFieldLayout(moduleUuid, config, hide.mutations),
+		);
+		const saved = hidden.modules[moduleUuid].caseListConfig;
+		if (!saved) throw new Error("Missing Details");
+		expect(saved.detailTabs).toBeUndefined();
+		expect(hidden.localization?.translations.spa).toEqual(labels);
+
+		const recordsTab = { ...visits(visitName), fields: [visitName.uuid] };
+		const unsafe = planDetailTabGroups(moduleUuid, saved, [
+			{ ...summary, fields: [summaryName.uuid] },
+			recordsTab,
+		]);
+		if ("error" in unsafe) throw new Error(unsafe.error);
+		const result = mutationCommitVerdict(
+			hidden,
+			unsafe.mutations,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		if (result.ok) throw new Error("The first tabs changed Area's owner");
+		expect(result.findings[0].code).toBe("CASE_DETAIL_TAB_MOVE_NEEDS_GROUP");
+		expect(userFacingError(result.findings[0])).toMatch(
+			/Area.*add it back in Details/,
+		);
+		expect(result.nextDoc).toBe(hidden);
+
+		// Once shown, Area can be placed in Summary explicitly.
+		const [shown] = showColumnOnDisplay([saved.columns[2]], id, "detail");
+		const restored = commitWorkspace(
+			hidden,
+			columnSnapshotMutations(moduleUuid, saved.columns[2], shown),
+		);
+		const visible = restored.modules[moduleUuid].caseListConfig;
+		if (!visible) throw new Error("Missing Details");
+		const safe = planDetailTabGroups(moduleUuid, visible, [
+			{ ...summary, fields: [summaryName.uuid, id] },
+			recordsTab,
+		]);
+		if ("error" in safe) throw new Error(safe.error);
+		const grouped = commitWorkspace(restored, safe.mutations);
+		expect(grouped.localization?.translations.spa).toEqual(labels);
+		expect(
+			detailTabForColumn(grouped.modules[moduleUuid].caseListConfig, id)?.uuid,
+		).toBe(summary.uuid);
+		expect(validateHqJson(expandDoc(grouped))).toEqual([]);
+	});
 
 	it("keeps a hidden walk from Results on the selected case across a rename and reveal", () => {
 		const display = { ...linked, visibleInDetail: false };
