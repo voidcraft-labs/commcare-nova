@@ -32,6 +32,7 @@ test("Android Previous keeps the clinic for a new visit on the same form", {
 
 	// The link supplies the clinic for both choices, even though neither
 	// list offers it. Android goes straight to the shared questions.
+	await expect(note).toBeEditable();
 	await note.fill("First note");
 	await finish.click();
 

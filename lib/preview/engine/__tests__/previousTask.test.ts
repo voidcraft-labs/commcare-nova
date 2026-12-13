@@ -553,9 +553,9 @@ describe("the preceding task of a form that walks its own choices", () => {
 				},
 			],
 		});
-		const resume = (form: Uuid) =>
+		const resume = (form: Uuid, current = blueprint) =>
 			previousTaskFormChoices(
-				blueprint,
+				current,
 				form,
 				task.selections,
 				task.sourceFormUuid,
@@ -586,7 +586,8 @@ describe("the preceding task of a form that walks its own choices", () => {
 		// The extra choice follows the first command. A link to either
 		// command meets the same visit first, in either display order.
 		const extra = testUuid("other-record");
-		blueprint.forms[FORM].shadowOf?.selections.push({
+		const longer = structuredClone(blueprint);
+		longer.forms[FORM].shadowOf?.selections.push({
 			kind: "add",
 			uuid: extra,
 			name: "Other record",
@@ -598,25 +599,31 @@ describe("the preceding task of a form that walks its own choices", () => {
 			[FORM, sibling, unrelated],
 			[sibling, FORM, unrelated],
 		]) {
-			blueprint.formOrder[MODULE] = order;
+			const ordered = structuredClone(longer);
+			ordered.formOrder[MODULE] = order;
+			expect(projectPreviousTask(ordered, FORM).destination).toMatchObject({
+				kind: "record-selection",
+				formUuid: FORM,
+			});
 			for (const form of [FORM, sibling])
-				expect(sharedMenuChoice(blueprint, form)).toEqual({
+				expect(sharedMenuChoice(ordered, form)).toEqual({
 					menu: MODULE,
 					selection,
 				});
-			expect(resume(sibling)).toEqual(opened.entryChoices);
-			expect(resume(unrelated)).toEqual([]);
+			expect(resume(sibling, ordered)).toEqual(opened.entryChoices);
+			expect(resume(unrelated, ordered)).toEqual([]);
 			expect(
-				previousTaskFormChoices(blueprint, FORM, task.selections, sibling),
+				previousTaskFormChoices(ordered, FORM, task.selections, sibling),
 			).toEqual(opened.entryChoices);
 			// The source form's actual Previous ends on a picker. A link
 			// replacement there cannot authorize an automatic sibling carry.
 			expect(
-				previousTaskCaseCarry(blueprint, FORM, MODULE, sibling, "clinic-1"),
+				previousTaskCaseCarry(ordered, FORM, MODULE, sibling, "clinic-1"),
 			).toBeUndefined();
 		}
 		const saved = {
 			...opened,
+			doc: longer,
 			platform: "web-apps" as const,
 			entryChoices: [
 				...opened.entryChoices,
@@ -634,9 +641,10 @@ describe("the preceding task of a form that walks its own choices", () => {
 		});
 		// Move the additional choice ahead of the common visit. The form
 		// command is now the first point of divergence.
-		blueprint.forms[FORM].shadowOf?.selections.reverse();
-		expect(sharedMenuChoice(blueprint, FORM)).toBeUndefined();
-		expect(resume(sibling)).toEqual([]);
+		const reversed = structuredClone(longer);
+		reversed.forms[FORM].shadowOf?.selections.reverse();
+		expect(sharedMenuChoice(reversed, FORM)).toBeUndefined();
+		expect(resume(sibling, reversed)).toEqual([]);
 	});
 
 	it("keeps the earlier choice the frame retains by its identity, not as a menu's", () => {

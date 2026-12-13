@@ -30,6 +30,7 @@ import {
 	matchAll,
 	matchNone,
 	prop,
+	sessionContext,
 	term,
 } from "@/lib/domain/expression";
 import { carriedFormChoices } from "../../afterSubmitRouting";
@@ -78,7 +79,7 @@ const visits = testUuid("visits");
 const parent = testUuid("household-form");
 const shared = testUuid("shared-visit-form");
 const unrelated = testUuid("unrelated-shared-visit-form");
-const inspect = testUuid("inspect-visit-form");
+const inspectVisit = testUuid("inspect-visit-form");
 const hidden = testUuid("hidden-visit-form");
 const compare = testUuid("compare-visits-form");
 const selection = testUuid("destination");
@@ -103,6 +104,7 @@ type VisitRoute =
 	| "filtered"
 	| "conditional clinic"
 	| "previous"
+	| "previous with a missing visit"
 	| "retained primary"
 	| SavedRoute;
 type Route = VisitRoute | "prefix" | "survey" | "survey on its own list";
@@ -114,15 +116,16 @@ function twoVisits(route: Route) {
 function linkedVisits(route: Route) {
 	const filtered = route === "filtered";
 	const survey = route === "survey" || route === "survey on its own list";
+	const previous =
+		route === "previous" || route === "previous with a missing visit";
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
-	const afterVisit =
-		route === "previous"
-			? [
-					{ uuid: inspect, name: "Inspect visit" },
-					{ uuid: hidden, name: "File visit" },
-					{ uuid: compare, name: "Compare visits" },
-				]
-			: [];
+	const afterVisit = previous
+		? [
+				{ uuid: inspectVisit, name: "Inspect visit" },
+				{ uuid: hidden, name: "File visit" },
+				{ uuid: compare, name: "Compare visits" },
+			]
+		: [];
 	// Web Apps can open the only matching visit automatically when the
 	// list has no details screen to confirm. Use the same entry on Android.
 	const completion = list();
@@ -306,7 +309,7 @@ function linkedVisits(route: Route) {
 			doc.modules[visits].heldKind = "advanced";
 			// Surveys open directly. The ordinary inbound link cannot supply
 			// a second choice from a different list.
-			if (route === "previous" || route === "retained primary" || survey) {
+			if (previous || route === "retained primary" || survey) {
 				delete doc.forms[shared].formLinks;
 				delete doc.forms[shared].otherwise;
 				doc.forms[shared].postSubmit = "previous";
@@ -425,7 +428,12 @@ function linkedVisits(route: Route) {
 					});
 				}
 			}
-			if (route === "previous") doc.forms[hidden].hiddenFromMenu = true;
+			if (previous) doc.forms[hidden].hiddenFromMenu = true;
+			if (route === "previous")
+				doc.forms[compare].displayCondition = eq(
+					sessionContext("userid"),
+					literal(member.id),
+				);
 			for (const entry of doc.formOrder[visits]) {
 				const form = doc.forms[entry];
 				form.shadowOf = {
@@ -1163,16 +1171,22 @@ it.each(devices)(
 		}
 		if (device.platform === "android") {
 			expect(
-				await readFormOpeningAction({ ...sibling, form: inspect }, device),
+				await readFormOpeningAction({ ...sibling, form: inspectVisit }, device),
 			).toMatchObject({
 				kind: "opening",
 				projection: { primaryCaseIds: [saved], complete: true },
 			});
+			// Compare's condition reads only the worker. Its later visit
+			// remains unchosen until the command opens the second picker.
+			expect(
+				await readFormOpeningAction({ ...sibling, form: compare }, device),
+			).toMatchObject({
+				kind: "opening",
+				next: { selectionUuid: second },
+				projection: { choices: sibling.carried, complete: false },
+			});
 			for (const change of [
-				// These have the same condition as Inspect. One is off the
-				// menu. The other reads a visit chosen after its command.
 				{ form: hidden },
-				{ form: compare },
 				{ carried: [{ selection, caseId: "clinic-2" }] },
 				{ receiptRange: undefined },
 				{ receiptRange: { generation, last: testUuid("opening-entry") } },
@@ -1183,6 +1197,30 @@ it.each(devices)(
 		}
 	},
 );
+
+it("refuses a shared sibling that reads the later visit on the Previous menu", async () => {
+	const device = androidDevice();
+	const { request, generation } = await recordVisit(
+		device,
+		"clinic-1",
+		"previous with a missing visit",
+	);
+	expect(
+		await readFormOpeningAction(
+			{
+				...request,
+				form: compare,
+				entry: testUuid("compare-entry"),
+				carried: [{ selection, caseId: "clinic-1" }],
+				receiptRange: { generation, last: request.entry },
+			},
+			device,
+		),
+	).toMatchObject({
+		kind: "data-refused",
+		reason: { kind: "empty-instance", instanceId: "commcaresession" },
+	});
+});
 
 it("keeps the shared primary through Android Previous and asks for the second visit again", async () => {
 	const device = androidDevice();
