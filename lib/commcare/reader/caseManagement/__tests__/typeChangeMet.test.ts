@@ -29,7 +29,12 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	caseListConfig,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	changesHeldAcrossUnlikeDeclarations,
 	validateCaseOperations,
@@ -46,16 +51,21 @@ import type {
 	CasePropertyDataType,
 	Uuid,
 } from "@/lib/domain";
+import { caseWriteMarkFlips } from "@/lib/domain/caseWriteMark";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import {
 	arith,
 	concat,
+	type Expression,
 	eq,
+	formatDate,
 	formField,
 	ifExpr,
 	literal,
 	term,
+	today,
 } from "@/lib/domain/expression";
+import { proseText } from "@/lib/domain/prose";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { heldAppOf } from "../../held";
@@ -76,6 +86,7 @@ const MODULE = testUuid("type-met-module") as Uuid;
 const NOTE = testUuid("type-met-note");
 const KEY = testUuid("type-met-key");
 const COUNT = testUuid("type-met-count");
+const DESCRIPTION = testUuid("type-met-description");
 const OWN = testUuid("type-met-own") as Uuid;
 const CREATE = testUuid("type-met-create") as Uuid;
 const LATER = testUuid("type-met-later") as Uuid;
@@ -89,6 +100,7 @@ function app(
 		readonly options?: readonly { value: string; label: string }[];
 	} | null = {},
 	patientOutcome: { readonly data_type?: CasePropertyDataType } = {},
+	description?: Expression,
 ): BlueprintDoc {
 	return buildDoc(
 		{
@@ -131,6 +143,16 @@ function app(
 								f({ kind: "text", id: "note", uuid: NOTE }),
 								f({ kind: "text", id: "key", uuid: KEY }),
 								f({ kind: "int", id: "count", uuid: COUNT }),
+								...(description
+									? [
+											f({
+												kind: "hidden",
+												id: "description",
+												uuid: DESCRIPTION,
+												calculate: description,
+											}),
+										]
+									: []),
 							],
 						},
 					],
@@ -202,14 +224,14 @@ function met(doc: BlueprintDoc) {
 	).typeChangesMet;
 }
 
-async function readBack(doc: BlueprintDoc) {
+async function readBack(doc: BlueprintDoc, previous = doc) {
 	return readHqApp(
 		await inputFor(exportedBody(doc), {
 			resolver: matchingResolver(
-				doc.appId,
-				externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+				previous.appId,
+				externalIdentityMap(previous, DERIVED_WIRE_IDENTITY),
 			),
-			held: heldAppOf(doc),
+			held: heldAppOf(previous),
 		}),
 		{ claims: "full" },
 	);
@@ -243,6 +265,453 @@ function plainCatalog(catalog: BlueprintDoc["caseTypes"] | null | undefined) {
 		})),
 	}));
 }
+
+describe("a conditional Save to Case write beside a Basic answer", () => {
+	const basic = testUuid("enter-result");
+	const flag = testUuid("result-flag");
+	const one = testUuid("result-one");
+	const choices = (id: string) => ({
+		kind: "inline" as const,
+		options: ["red", "green"].map((value) => ({
+			uuid: testUuid(`${id}-${value}`),
+			label: proseText(value),
+			value,
+		})),
+	});
+	const conditional = (yes: Expression, no: Expression) => ({
+		property: "result",
+		value: ifExpr(eq(formField(flag), literal("yes")), yes, no),
+	});
+	const choice = term(formField(one));
+	const words = term(literal("blue sky"));
+	const whole = term(literal(7));
+	const fraction = term(literal(6.25));
+	const iso = formatDate(today(), "%Y-%m-%d");
+	const writes = {
+		mixed: conditional(whole, term(literal("blue"))),
+		choiceFirst: conditional(choice, words),
+		wordsFirst: conditional(words, choice),
+		wholeFirst: conditional(whole, fraction),
+		fractionFirst: conditional(fraction, whole),
+		dayFirst: conditional(today(), iso),
+		isoFirst: conditional(iso, today()),
+	};
+	const answerWrite = { property: "result", value: term(formField(COUNT)) };
+	const forms = {
+		conditional: {
+			uuid: FORM,
+			name: "Calculate result",
+			type: "followup" as const,
+			fields: [f({ kind: "text", id: "flag", uuid: flag })],
+		},
+		basic: {
+			uuid: basic,
+			name: "Enter result",
+			type: "followup" as const,
+			fields: [f({ kind: "text", id: "count", uuid: COUNT })],
+		},
+	};
+
+	function households(
+		order: readonly (keyof typeof forms)[],
+		branches: keyof typeof writes,
+		declared: "text" | "int" = "text",
+	) {
+		return buildDoc(
+			{
+				appId: "app-1",
+				caseTypes: [
+					{
+						name: "household",
+						properties: [
+							{ name: "result", label: "Result", data_type: declared },
+						],
+					},
+				],
+				modules: [
+					{
+						uuid: MODULE,
+						name: "Households",
+						caseType: "household",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: order.map((writer) => forms[writer]),
+					},
+				],
+			},
+			(doc) => {
+				if (doc.forms[FORM]) {
+					if (branches === "choiceFirst" || branches === "wordsFirst")
+						addFixtureField(doc, FORM, {
+							kind: "single_select",
+							id: "one",
+							uuid: one,
+							label: proseText("One"),
+							optionsSource: choices("one"),
+						});
+					doc.forms[FORM].caseOperations = [
+						later({ caseType: "household", writes: [writes[branches]] }),
+					];
+				}
+				if (doc.forms[basic])
+					doc.forms[basic].caseOperations = [
+						{ ...own, id: "household", writes: [answerWrite] },
+					];
+			},
+		);
+	}
+
+	it.each([
+		[["conditional"], "mixed", "text", ["text"]],
+		[["basic"], "mixed", "int", ["int"]],
+		[["conditional", "basic"], "mixed", "int", ["text"]],
+		[["basic", "conditional"], "mixed", "int", ["text"]],
+		[["basic"], "mixed", "date", ["date"]],
+		[["conditional", "basic"], "mixed", "date", ["text"]],
+		[["basic", "conditional"], "mixed", "date", ["text"]],
+		// Comparable branches may still need different storage. A single
+		// choice fits a list, but "blue sky" is one text value.
+		[["conditional"], "choiceFirst", "text", ["text"]],
+		[["basic"], "choiceFirst", "multi_select", ["multi_select"]],
+		[["conditional", "basic"], "choiceFirst", "multi_select", ["text"]],
+		[["conditional", "basic"], "wordsFirst", "multi_select", ["text"]],
+		[["conditional", "basic"], "wholeFirst", "int", ["decimal"]],
+		[["conditional", "basic"], "fractionFirst", "int", ["decimal"]],
+		// A day and its ISO spelling both fit a date or plain text.
+		[["conditional", "basic"], "dayFirst", "date", ["date", "text"]],
+		[["conditional", "basic"], "isoFirst", "date", ["date", "text"]],
+	] as const)(
+		"reads %j with %s and a %s answer and keeps the type on republish",
+		async (order, branches, kind, expected) => {
+			const previous = households(order, branches);
+			expect(runValidation(previous, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			// Only the Basic question changed in HQ. Its answer has to
+			// share storage with every result of the unchanged calculation.
+			const changed = produce(previous, (draft) => {
+				if (!draft.fields[COUNT]) return;
+				if (kind === "multi_select")
+					draft.fields[COUNT] = {
+						kind,
+						id: "count",
+						uuid: COUNT,
+						label: proseText("count"),
+						optionsSource: choices("count"),
+					};
+				else draft.fields[COUNT].kind = kind;
+			});
+			async function check(source: BlueprintDoc, held: BlueprintDoc) {
+				const result = await readBack(source, held);
+				if (result.kind !== "read")
+					throw new Error(JSON.stringify(result.findings));
+				expect(result.defects).toEqual([]);
+				const doc = result.draft.doc;
+				expect(doc.formOrder[MODULE]).toEqual(previous.formOrder[MODULE]);
+				const type = effectiveCaseTypes(doc)
+					.find(({ name }) => name === "household")
+					?.properties.find(({ name }) => name === "result")?.data_type;
+				expect(expected).toContain(type);
+				if (previous.fields[one])
+					expect(doc.fields[one]).toMatchObject({
+						kind: "single_select",
+						id: "one",
+					});
+				if (previous.forms[FORM])
+					expect(
+						doc.forms[FORM].caseOperations?.find((op) => op.uuid === LATER),
+					).toMatchObject({
+						action: "update",
+						target: { kind: "session" },
+						placement: { kind: "save-to-case" },
+						writes: [writes[branches]],
+					});
+				if (previous.forms[basic]) {
+					expect(doc.fields[COUNT]).toMatchObject({ id: "count", kind });
+					expect(doc.forms[basic].caseOperations).toMatchObject([
+						{
+							action: "own",
+							placement: { kind: "basic", slot: "own" },
+							writes: [answerWrite],
+						},
+					]);
+				}
+				return { doc, type };
+			}
+			const read = await check(changed, previous);
+			const reread = await check(read.doc, read.doc);
+			expect(reread.type).toBe(read.type);
+		},
+	);
+
+	it("keeps the numeric branch beside a single choice on first read and after an HQ edit", async () => {
+		const withChoice = (includeCalculation: boolean) =>
+			produce(
+				households(
+					includeCalculation ? ["basic", "conditional"] : ["basic"],
+					"mixed",
+				),
+				(draft) => {
+					draft.fields[COUNT] = {
+						kind: "single_select",
+						id: "count",
+						uuid: COUNT,
+						label: proseText("Result"),
+						optionsSource: choices("count"),
+					};
+					const property = draft.caseTypes?.[0].properties[0];
+					if (!property) throw new Error("Missing result property");
+					if (includeCalculation) delete property.data_type;
+					else property.data_type = "single_select";
+				},
+			);
+		const before = withChoice(false);
+		const after = withChoice(true);
+		expect(runValidation(before, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		for (const result of [
+			readHqApp(await inputFor(exportedBody(after)), { claims: "full" }),
+			await readBack(after, before),
+		]) {
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const { doc } = result.draft;
+			expect(
+				effectiveCaseTypes(doc)
+					.find(({ name }) => name === "household")
+					?.properties.find(({ name }) => name === "result")?.data_type,
+			).toBe("text");
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			expect(
+				Object.values(doc.fields).find(({ id }) => id === "count")?.kind,
+			).toBe("single_select");
+			const reread = await readBack(doc);
+			if (reread.kind !== "read")
+				throw new Error(JSON.stringify(reread.findings));
+			expect(reread.defects).toEqual([]);
+		}
+	});
+
+	it("refuses the text branch on an explicitly declared whole number", () => {
+		const doc = households(["conditional"], "mixed", "int");
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				details: expect.objectContaining({ operationUuid: LATER }),
+			}),
+		);
+	});
+});
+
+describe("a Save to Case calculation that copies a Hidden Value", () => {
+	const entry = testUuid("score-entry");
+	const entered = testUuid("score-answer");
+	const flag = testUuid("score-flag");
+	const use = testUuid("score-use");
+	const result = testUuid("score-result");
+	const calculate = ifExpr(
+		eq(formField(flag), literal("yes")),
+		term(literal(7)),
+		term(literal("blue")),
+	);
+	const useResult = eq(formField(use), literal("yes"));
+	const entryWrite = { property: "score", value: term(formField(entered)) };
+	const writes = [
+		{
+			property: "score",
+			value: ifExpr(useResult, term(formField(result)), term(literal(9))),
+		},
+		{
+			property: "count",
+			value: ifExpr(useResult, term(literal(8)), term(literal(9))),
+		},
+	];
+
+	function scores(first: "number" | "calculation", declared?: "int") {
+		const number = {
+			uuid: entry,
+			name: "Enter score",
+			type: "followup" as const,
+			fields: [f({ kind: "int", id: "score", uuid: entered, label: "Score" })],
+		};
+		const calculation = {
+			uuid: FORM,
+			name: "Calculate score",
+			type: "followup" as const,
+			fields: [
+				f({ kind: "text", id: "flag", uuid: flag }),
+				f({ kind: "text", id: "use", uuid: use }),
+				f({ kind: "hidden", id: "result", uuid: result, calculate }),
+			],
+		};
+		const forms =
+			first === "number" ? [number, calculation] : [calculation, number];
+		return buildDoc(
+			{
+				appId: "app-1",
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "score", label: "Score", data_type: declared },
+							{ name: "count", label: "Count" },
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms,
+					},
+				],
+			},
+			(doc) => {
+				doc.forms[entry].caseOperations = [{ ...own, writes: [entryWrite] }];
+				doc.forms[FORM].caseOperations = [later({ writes })];
+			},
+		);
+	}
+
+	it("checks a returned Hidden Value as one answer beside a single choice", async () => {
+		const doc = produce(scores("number"), (draft) => {
+			draft.fields[entered] = {
+				kind: "single_select",
+				id: "score",
+				uuid: entered,
+				label: proseText("Score"),
+				optionsSource: {
+					kind: "inline",
+					options: ["blue", "red"].map((value) => ({
+						uuid: testUuid(`score-${value}`),
+						value,
+						label: proseText(value),
+					})),
+				},
+			};
+			const property = draft.caseTypes?.[0].properties[0];
+			if (!property) throw new Error("Missing score");
+			property.data_type = "single_select";
+			const score = draft.forms[FORM].caseOperations
+				?.find(({ uuid }) => uuid === LATER)
+				?.writes?.find((write) => write.property === "score");
+			if (!score) throw new Error("Missing score update");
+			score.value = ifExpr(
+				useResult,
+				term(formField(result)),
+				term(literal("blue")),
+			);
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const read = await readBack(doc);
+		if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+		expect(read.defects).toEqual([]);
+		expect(read.draft.doc.fields[result]).toMatchObject({ calculate });
+		expect(
+			effectiveCaseTypes(read.draft.doc)
+				.find(({ name }) => name === "patient")
+				?.properties.find(({ name }) => name === "score")?.data_type,
+		).toBe("single_select");
+	});
+
+	async function readScores(doc: BlueprintDoc, previous?: BlueprintDoc) {
+		// A first reading keeps the identities but has no previous catalog.
+		const known = previous ?? doc;
+		const reading = readHqApp(
+			await inputFor(exportedBody(doc), {
+				resolver: matchingResolver(
+					known.appId,
+					externalIdentityMap(known, DERIVED_WIRE_IDENTITY),
+				),
+				...(previous && { held: heldAppOf(previous) }),
+			}),
+		);
+		if (reading.kind !== "read")
+			throw new Error(JSON.stringify(reading.findings));
+		expect(reading.defects).toEqual([]);
+		const read = reading.draft.doc;
+		const patient = effectiveCaseTypes(read).find(
+			({ name }) => name === "patient",
+		);
+		const property = (name: string) =>
+			patient?.properties.find((one) => one.name === name);
+		expect(property("score")).toMatchObject({
+			label: proseText("score"),
+			data_type: "text",
+		});
+		expect(property("count")?.data_type).toBe("int");
+		expect(read.fields[entered]).toMatchObject({
+			kind: "int",
+			label: proseText("Score"),
+		});
+		expect(read.forms[entry].caseOperations?.[0]).toMatchObject({
+			uuid: OWN,
+			action: "own",
+			writes: [entryWrite],
+		});
+		expect(read.fields[result]).toMatchObject({ calculate });
+		expect(
+			read.forms[FORM].caseOperations?.find((op) => op.action === "update"),
+		).toMatchObject({
+			uuid: LATER,
+			placement: { kind: "save-to-case" },
+			writes,
+		});
+		return read;
+	}
+
+	it.each(["number", "calculation"] as const)(
+		"reads every result of the conditional write with the %s form first",
+		async (first) => {
+			await readScores(scores(first));
+		},
+	);
+
+	it.each(["number", "calculation"] as const)(
+		"reads HQ changes to score alone with the %s form first",
+		async (first) => {
+			const changed = scores(first);
+			// HQ changed only the Hidden Value. The same two writes previously
+			// saved whole numbers, and count still fits its declaration.
+			const previous = produce(changed, (draft) => {
+				const hidden = draft.fields[result];
+				if (hidden.kind !== "hidden")
+					throw new Error("Expected a Hidden Value.");
+				hidden.calculate = term(literal(7));
+				for (const property of draft.caseTypes?.[0].properties ?? [])
+					property.data_type = "int";
+			});
+			expect(runValidation(previous, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const held = heldAppOf(previous).caseTypes;
+			expect(held.declaredTypeOf("patient", "score")).toBe("int");
+			expect(held.declaredTypeOf("patient", "count")).toBe("int");
+			const read = await readScores(changed, previous);
+			// Dropping every declaration would infer count as int too.
+			const kept = heldAppOf(read).caseTypes;
+			expect(kept.declaredTypeOf("patient", "count")).toBe("int");
+			const reread = await readScores(read, read);
+			expect(plainCatalog(reread.caseTypes)).toEqual(
+				plainCatalog(read.caseTypes),
+			);
+		},
+	);
+
+	it("refuses the conditional text result on a declared whole number", () => {
+		expect(
+			runValidation(scores("number", "int"), LOOKUP_CONTEXT_UNAVAILABLE),
+		).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				details: expect.objectContaining({ operationUuid: LATER }),
+				message: expect.stringContaining(
+					"'text', which cannot be stored as 'int'",
+				),
+			}),
+		);
+	});
+});
 
 describe("a change of the chosen case after a create that may name it as another type", () => {
 	it.each(["keyed", "answer"] as const)(
@@ -591,6 +1060,213 @@ describe("a change of the chosen case after a create that may name it as another
 	);
 });
 
+describe("selected case opening date claims", () => {
+	const condition = eq(answer, literal("change"));
+	const change = { retype: "visit" };
+	const restore = { retype: "patient" };
+	const unknown = { retypeExpression: answer };
+	const createAt = (expr: Expression): CaseOperation =>
+		({
+			...create("fresh"),
+			target: { kind: "new", expr },
+		}) as CaseOperation;
+	const authored = createAt(term(literal("existing-visit")));
+	const selected = createAt(
+		term({
+			kind: "session-datum",
+			datum: { kind: "selected-case", module: MODULE },
+		}),
+	);
+	const rename = later({ rename: answer, writes: [] });
+	const opening = (id: string, field: Uuid) =>
+		later({
+			uuid: testUuid(id),
+			id,
+			writes: [
+				{
+					property: "date_opened",
+					reservedName: true,
+					value: term(formField(field)),
+				},
+			],
+		});
+
+	it.each([
+		["unchanged", [], true],
+		["fresh create", [create("fresh")], true],
+		["keyed create", [create("keyed")], false],
+		["authored ID", [authored], false],
+		["selected ID", [selected], false],
+		["restored after an authored ID", [authored, restore], true],
+		["rename guard restores the menu type", [selected, rename], true],
+		[
+			"rename guard may change the selected case",
+			[
+				later({
+					rename: answer,
+					writes: [],
+					target: { kind: "expression", expr: term(formField(KEY)) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "later"],
+						fixedRetypeGuardType: "visit",
+					},
+				}),
+			],
+			false,
+		],
+		[
+			"restored through the selected create",
+			[
+				selected,
+				{
+					...restore,
+					caseType: "visit",
+					target: { kind: "op", opUuid: CREATE },
+				},
+			],
+			true,
+		],
+		["possible retype", [{ ...change, retypeCondition: condition }], false],
+		["unknown type", [unknown], false],
+		["restored", [change, restore], true],
+		["restored after an unknown type", [unknown, restore], true],
+		[
+			"possible restore",
+			[change, { ...restore, retypeCondition: condition }],
+			false,
+		],
+	] as const)(
+		"claims both updates and pairs only writes known to reach the menu type (%s)",
+		async (_, changes, paired) => {
+			const blocks = changes.map((fields, index) => {
+				if ("action" in fields) return fields;
+				const id = `change_${index}`;
+				return later({
+					uuid: testUuid(id),
+					id,
+					writes: [],
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", id],
+						noRetypeKeyGuard: true,
+					},
+					...fields,
+				});
+			});
+			const doc = app([
+				own,
+				opening("by_note", NOTE),
+				...blocks,
+				opening("by_count", COUNT),
+			]);
+			await expectOpeningClaims(doc, paired);
+		},
+	);
+
+	it.each([true, false])(
+		"accounts for a conditional group with a restoring guard (%s)",
+		async (restored) => {
+			const changes = restored ? [selected, rename] : [selected];
+			const note = opening("by_note", NOTE);
+			const count = opening("by_count", COUNT);
+			const doc = app([own, note, ...changes, count]);
+			const place = (parent: Uuid, op: CaseOperation) =>
+				addFixtureField(doc, parent, {
+					kind: "case_change",
+					id: op.id,
+					uuid: testUuid(`place-${op.id}`),
+					operationUuid: op.uuid,
+				});
+			const group = testUuid("conditional-changes");
+			place(FORM, note);
+			addFixtureField(doc, FORM, {
+				kind: "group",
+				id: "changes",
+				uuid: group,
+				relevant: condition,
+			});
+			for (const op of changes) place(group, op);
+			place(FORM, count);
+			await expectOpeningClaims(doc, restored);
+		},
+	);
+
+	it("binds a relative opening day beside an absolute text answer to the selected case", async () => {
+		const doc = app([
+			own,
+			opening("by_note", NOTE),
+			opening("by_count", COUNT),
+		]);
+		const body = exportedBody(doc, {
+			xml: (xml) => {
+				expect(xml).toContain('calculate="/data/count"');
+				return xml.replace(
+					'calculate="/data/count"',
+					'calculate="../../../../../count"',
+				);
+			},
+		});
+		const outcome = await expectOpeningClaims(doc, true, body);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		const read = outcome.draft.doc;
+		const changes = Object.values(read.forms).flatMap(
+			(form) => form.caseOperations ?? [],
+		);
+		for (const id of ["count", "note"]) {
+			const field = Object.values(read.fields).find((item) => item.id === id);
+			if (!field) throw new Error(`Missing ${id} answer`);
+			const change = changes.find((item) => item.id === `by_${id}`);
+			expect(change).toMatchObject({
+				action: "update",
+				target: { kind: "session" },
+			});
+			expect(change?.writes).toEqual([
+				{
+					property: "date_opened",
+					reservedName: true,
+					value: term(formField(field.uuid)),
+				},
+			]);
+		}
+		await expectOpeningClaims(read, true);
+	});
+
+	async function expectOpeningClaims(
+		doc: BlueprintDoc,
+		paired: boolean,
+		body = exportedBody(doc),
+	) {
+		const outcome = readHqApp(await inputFor(body), {
+			claims: "full",
+		});
+		expect(outcome.defects).toEqual([]);
+		const roles = [...outcome.claims.records()].filter(
+			(row) =>
+				row.key === "vellum-markup:model/instance//*@vellum:role" &&
+				row.standing === "held",
+		);
+		const mixed = "forms-and-case-writes/any-other-mixed-writer-pair";
+		const update = "questions/savetocase-update-case-id-xpath";
+		const writers = ["by_note", "by_count"].map((id) => {
+			const sites = roles.filter(
+				(row) =>
+					row.where.endsWith(`${id}[1]/@vellum:role`) && row.entry === update,
+			);
+			expect(sites).toHaveLength(1);
+			return sites[0].where;
+		});
+		expect(
+			roles
+				.filter((row) => row.entry === mixed)
+				.map((row) => row.where)
+				.sort(),
+		).toEqual(paired ? writers.sort() : []);
+		return outcome;
+	}
+});
+
 // The gate types a change by every type its case may hold there
 // (`validateCaseOperations`, `writesFitCaseTypes` with `possibleTypes`) for
 // more than the met types above: a later change of a case an earlier
@@ -814,6 +1490,416 @@ describe("a change of a case that may hold several types, beyond the met types",
 		["a calculation", calculating],
 		["a condition", choosing],
 	] as const;
+	const fresh: CaseOperation = {
+		uuid: testUuid("type-met-fresh"),
+		id: "fresh",
+		action: "create",
+		caseType: "visit",
+		name: answer,
+		target: { kind: "new" },
+		writes: [{ property: "outcome", value: term(formField(COUNT)) }],
+	};
+
+	it.each(choosers)(
+		"keeps the declared number beside a text write whose create uses %s, in either order",
+		async (_, create) => {
+			for (const pair of [
+				[create, fresh],
+				[fresh, create],
+			]) {
+				const doc = app([own, ...pair], { data_type: "int" });
+				expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+				const outcome = await readBack(doc);
+				if (outcome.kind !== "read")
+					throw new Error(JSON.stringify(outcome.findings));
+				expect(outcome.defects).toEqual([]);
+				const held = outcome.draft.doc;
+				expect(
+					held.caseTypes
+						?.find(({ name }) => name === "visit")
+						?.properties.find(({ name }) => name === "outcome")?.data_type,
+				).toBe("int");
+				expect(
+					held.forms[FORM].caseOperations
+						?.filter(({ action }) => action === "create")
+						.map(({ writes }) => writes),
+				).toEqual(pair.map(({ writes }) => writes));
+				expect(unlike(held)).toEqual([]);
+				expect(await readsWhole(held)).toEqual(pair.map(({ uuid }) => uuid));
+			}
+		},
+	);
+
+	function createFromDescription(first: string): CaseOperation {
+		return {
+			...calculating,
+			typeExpression: ifExpr(
+				eq(answer, literal(first)),
+				term(literal(first)),
+				term(literal(first === "visit" ? "patient" : "visit")),
+			),
+			writes: [{ property: "outcome", value: term(formField(DESCRIPTION)) }],
+		} as CaseOperation;
+	}
+
+	it.each(["visit", "patient"])(
+		"checks each branch of a reused Hidden Value when %s is the first type",
+		(first) => {
+			const calculate = ifExpr(
+				eq(answer, literal("count")),
+				term(formField(COUNT)),
+				term(literal("blue")),
+			);
+			const dynamic = createFromDescription(first);
+			const validate = (...changes: CaseOperation[]) =>
+				runValidation(
+					app(
+						[own, ...changes],
+						{ data_type: "int" },
+						{ data_type: "text" },
+						calculate,
+					),
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				);
+			expect(validate(dynamic, fresh)).toEqual([]);
+			const ordinary = { ...fresh, writes: dynamic.writes };
+			expect(validate(dynamic, ordinary)).toContainEqual(
+				expect.objectContaining({
+					code: "CASE_OPERATION_EXPRESSION_TYPE",
+					details: expect.objectContaining({ operationUuid: ordinary.uuid }),
+					message: expect.stringContaining(
+						"'text', which cannot be stored as 'int'",
+					),
+				}),
+			);
+			expect(validate(ordinary, dynamic)).toContainEqual(
+				expect.objectContaining({ code: "HIDDEN_VALUE_WRITER_TYPE_MISMATCH" }),
+			);
+		},
+	);
+
+	it.each(["visit", "patient"])(
+		"keeps the number beside a calculated text answer when %s is the first type",
+		async (first) => {
+			const description = concat(term(literal("x")), answer);
+			const make = createFromDescription(first);
+			const doc = app(
+				[own, make, fresh],
+				{ data_type: "int" },
+				{ data_type: "text" },
+				description,
+			);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const result = await readBack(doc);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const held = result.draft.doc;
+			expect(
+				held.caseTypes?.find(({ name }) => name === "visit")?.properties,
+			).toContainEqual(
+				expect.objectContaining({ name: "outcome", data_type: "int" }),
+			);
+			expect(held.fields[DESCRIPTION]).toMatchObject({
+				calculate: concat(term(literal("x")), answer),
+			});
+			expect(await readsWhole(held)).toEqual([CREATE, fresh.uuid]);
+			const plain = { ...fresh, writes: make.writes };
+			const ordinary = app(
+				[own, plain],
+				{ data_type: "int" },
+				{ data_type: "text" },
+				description,
+			);
+			expect(
+				runValidation(ordinary, LOOKUP_CONTEXT_UNAVAILABLE).map(
+					({ code }) => code,
+				),
+			).toContain("HIDDEN_VALUE_WRITER_TYPE_MISMATCH");
+			const shared = app(
+				[own, make, plain],
+				{ data_type: "int" },
+				{ data_type: "text" },
+				description,
+			);
+			expect(
+				runValidation(shared, LOOKUP_CONTEXT_UNAVAILABLE).map(
+					({ code }) => code,
+				),
+			).toContain("CASE_OPERATION_EXPRESSION_TYPE");
+		},
+	);
+
+	// Only the first create can keep text beside a number. The next one
+	// saves the very same Hidden Value to a separate property.
+	function separateWrite(
+		calculate: Expression,
+		type: CasePropertyDataType | "date_opened",
+	) {
+		const property = type === "date_opened" ? type : "result";
+		const plain = {
+			...fresh,
+			writes: [{ property, value: term(formField(DESCRIPTION)) }],
+		};
+		const doc = app(
+			[own, createFromDescription("visit"), plain],
+			{ data_type: "int" },
+			{ data_type: "text" },
+			calculate,
+		);
+		if (type === "date_opened") return doc;
+		return produce(doc, (draft) => {
+			const visit = draft.caseTypes?.find(({ name }) => name === "visit");
+			if (!visit) throw new Error("Expected the visit case type.");
+			visit.properties.push({
+				name: property,
+				label: proseText("Result"),
+				data_type: type,
+			});
+		});
+	}
+
+	const mixed = ifExpr(
+		eq(answer, literal("a")),
+		term(literal(7)),
+		term(literal("blue")),
+	);
+	const calculatedText = concat(term(literal("x")), answer);
+	it.each([
+		"int",
+		"decimal",
+		"date",
+		"datetime",
+		"time",
+		"geopoint",
+		"multi_select",
+	] as const)("checks every result of a separate %s write", (type) => {
+		for (const calculate of [calculatedText, mixed]) {
+			const doc = separateWrite(calculate, type);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+				expect.objectContaining({
+					code: "CASE_OPERATION_EXPRESSION_TYPE",
+					details: expect.objectContaining({ operationUuid: fresh.uuid }),
+					message: expect.stringContaining(
+						`'text', which cannot be stored as '${type}'`,
+					),
+				}),
+			);
+		}
+	});
+
+	it("checks the whole answer for a separate single choice", () => {
+		const validate = (calculate: Expression) =>
+			runValidation(
+				separateWrite(calculate, "single_select"),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+		expect(validate(calculatedText)).toEqual([]);
+		expect(validate(term(literal(7)))).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				details: expect.objectContaining({ operationUuid: fresh.uuid }),
+			}),
+		);
+	});
+
+	const yesNo = eq(answer, literal("blue"));
+	const isoOr = (other: Expression) =>
+		ifExpr(eq(answer, literal("x")), formatDate(today(), "%Y-%m-%d"), other);
+
+	function nestedWrite(
+		inner: Expression | undefined,
+		type: CasePropertyDataType | "date_opened",
+		source: "calculate" | "default_value" = "calculate",
+	) {
+		const uuid = testUuid("inner-result");
+		const doc = separateWrite(isoOr(term(formField(uuid))), type);
+		return produce(doc, (draft) => {
+			addFixtureField(draft, FORM, {
+				kind: "hidden",
+				uuid,
+				id: "inner_result",
+				...(inner === undefined ? {} : { [source]: inner }),
+			});
+		});
+	}
+
+	function dayOrUntypedAnswer(type: "date" | "date_opened") {
+		const previous = term({
+			kind: "form-case",
+			caseType: "patient",
+			property: "previous",
+		});
+		return produce(nestedWrite(previous, type, "default_value"), (draft) => {
+			const patient = draft.caseTypes?.find(({ name }) => name === "patient");
+			if (!patient) throw new Error("Expected the patient case type.");
+			patient.properties.push({
+				name: "previous",
+				label: proseText("Previous"),
+			});
+		});
+	}
+
+	it("checks untyped case text beside a formatted day", () => {
+		expect(
+			runValidation(dayOrUntypedAnswer("date"), LOOKUP_CONTEXT_UNAVAILABLE),
+		).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				details: expect.objectContaining({ operationUuid: fresh.uuid }),
+				message: expect.stringContaining(
+					"'text', which cannot be stored as 'date'",
+				),
+			}),
+		);
+	});
+
+	it.each(["date", "datetime", "time", "geopoint", "multi_select"] as const)(
+		"checks a yes or no result and a copied result against %s",
+		(type) => {
+			for (const doc of [
+				separateWrite(yesNo, type),
+				separateWrite(isoOr(yesNo), type),
+				nestedWrite(mixed, type),
+				nestedWrite(mixed, type, "default_value"),
+				nestedWrite(yesNo, type, "default_value"),
+			])
+				expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+					expect.objectContaining({
+						code: "CASE_OPERATION_EXPRESSION_TYPE",
+						details: expect.objectContaining({ operationUuid: fresh.uuid }),
+						message: expect.stringContaining(
+							`'int', which cannot be stored as '${type}'`,
+						),
+					}),
+				);
+		},
+	);
+
+	it("keeps a submitted yes or no digit distinct from a single choice", () => {
+		expect(
+			runValidation(
+				separateWrite(yesNo, "single_select"),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			),
+		).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				details: expect.objectContaining({ operationUuid: fresh.uuid }),
+				message: expect.stringContaining(
+					"'int', which cannot be stored as 'single_select'",
+				),
+			}),
+		);
+	});
+
+	it.each(["int", "decimal", "text"] as const)(
+		"keeps the submitted yes or no digit on a %s property",
+		(type) => {
+			expect(
+				runValidation(separateWrite(yesNo, type), LOOKUP_CONTEXT_UNAVAILABLE),
+			).toEqual([]);
+		},
+	);
+
+	it.each([
+		["number or text", () => separateWrite(mixed, "date_opened")],
+		["yes or no", () => separateWrite(yesNo, "date_opened")],
+		["ISO day or yes or no", () => separateWrite(isoOr(yesNo), "date_opened")],
+		["ISO day or copied answer", () => nestedWrite(mixed, "date_opened")],
+		["ISO day or untyped case text", () => dayOrUntypedAnswer("date_opened")],
+		[
+			"ISO day or copied starting answer",
+			() => nestedWrite(mixed, "date_opened", "default_value"),
+		],
+		[
+			"ISO day or yes or no starting answer",
+			() => nestedWrite(yesNo, "date_opened", "default_value"),
+		],
+	] as const)("keeps the opening day mark for %s", (_, build) => {
+		const opening = build();
+		expect(caseWriteMarkFlips(opening, FORM, () => true)).toEqual([
+			{
+				operation: fresh.uuid,
+				key: { property: "date_opened" },
+				held: true,
+			},
+		]);
+		expect(runValidation(opening, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_EXPRESSION_TYPE",
+				details: expect.objectContaining({ operationUuid: fresh.uuid }),
+			}),
+		);
+		const marked = produce(opening, (draft) => {
+			const write = draft.forms[FORM].caseOperations?.find(
+				(op) => op.uuid === fresh.uuid,
+			)?.writes?.[0];
+			if (!write) throw new Error("Expected an opening day write.");
+			write.reservedName = true;
+		});
+		expect(caseWriteMarkFlips(marked, FORM, () => true)).toEqual([]);
+		expect(runValidation(marked, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	});
+
+	it("accepts ISO days and blanks beside another date writer", () => {
+		const day = isoOr(term(literal("")));
+		for (const unmarked of [
+			separateWrite(day, "date_opened"),
+			nestedWrite(day, "date_opened"),
+			nestedWrite(day, "date_opened", "default_value"),
+			nestedWrite(undefined, "date_opened"),
+		]) {
+			expect(caseWriteMarkFlips(unmarked, FORM, () => true)).toEqual([]);
+			expect(runValidation(unmarked, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		}
+		const dates = produce(separateWrite(day, "date"), (draft) => {
+			draft.forms[FORM].caseOperations?.push({
+				...fresh,
+				uuid: LATER,
+				id: "observed",
+				writes: [{ property: "result", value: today() }],
+			});
+		});
+		expect(runValidation(dates, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	});
+
+	it("joins a second mixed answer with an inferred date", () => {
+		const built = produce(separateWrite(mixed, "date"), (draft) => {
+			const visit = draft.caseTypes?.find(({ name }) => name === "visit");
+			const result = visit?.properties.find(({ name }) => name === "result");
+			if (!result) throw new Error("Expected a result property.");
+			delete result.data_type;
+			draft.forms[FORM].caseOperations?.push({
+				...fresh,
+				uuid: LATER,
+				id: "observed",
+				writes: [{ property: "result", value: today() }],
+			});
+		});
+		expect(
+			effectiveCaseTypes(built)
+				.find(({ name }) => name === "visit")
+				?.properties.find(({ name }) => name === "result")?.data_type,
+		).toBe("text");
+		expect(runValidation(built, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	});
+
+	it("still refuses an ordinary text writer beside the declared number", () => {
+		const text: CaseOperation = {
+			...create("fresh"),
+			writes: [{ property: "outcome", value: answer }],
+		};
+		const doc = app([own, fresh, text], { data_type: "int" });
+		expect(
+			runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE).map(({ code }) => code),
+		).toContain("FIELD_KIND_PROPERTY_TYPE_MISMATCH");
+	});
+
+	it("still names the unwalked type change beside a number writer", async () => {
+		const doc = app([own, chosen, fresh], { data_type: "int" });
+		expect(await notYet(doc)).toEqual([UNLIKE]);
+	});
 
 	it.each(choosers)(
 		"holds a text write of a create whose type %s chooses, where a type it may make declares the property a number, and reads it back whole",
@@ -1071,15 +2157,6 @@ describe("a change of a case that may hold several types, beyond the met types",
 	] as const)(
 		"reads %s type change's text write back as written beside a create that saves a number there",
 		async (_, spelling) => {
-			const fresh = {
-				uuid: testUuid("type-met-fresh") as Uuid,
-				id: "fresh",
-				action: "create",
-				caseType: "visit",
-				name: answer,
-				target: { kind: "new" },
-				writes: [{ property: "outcome", value: term(formField(COUNT)) }],
-			} as CaseOperation;
 			const block =
 				spelling === "calculated"
 					? chosen

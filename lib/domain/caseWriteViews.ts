@@ -50,6 +50,7 @@ import {
 } from "./forms";
 import { caseSelectionCardinality } from "./modules";
 import { entityTargetKey, indexedReferencingSlots } from "./referenceIndex";
+import { isSavedCaseMetadataWrite } from "./standardCaseProperties";
 import type { Uuid } from "./uuid";
 
 /** HQ follows this literal path on the worker's restored case. The app's
@@ -193,6 +194,8 @@ export interface FieldCaseWriteView {
 	/** An explicit projection of the question's calendar day. */
 	readonly calendarDay?: true;
 	readonly untypedAnswer?: true;
+	/** A marked update leaf whose name also identifies case metadata. */
+	readonly savedMetadata?: true;
 	readonly destination: FieldCaseWriteDestination;
 }
 
@@ -459,6 +462,7 @@ export function savesFormattedInstant(
 ): boolean {
 	return (
 		calendarDay === undefined &&
+		!isSavedCaseMetadataWrite(write) &&
 		!copiesRestoredCalendarDay(write.value) &&
 		!write.untypedAnswer &&
 		(destination === "datetime" ||
@@ -590,6 +594,7 @@ function deriveFormViews(
 					link: read.link,
 					...(day !== undefined && { calendarDay: true }),
 					...(write.untypedAnswer && { untypedAnswer: true }),
+					...(isSavedCaseMetadataWrite(write) && { savedMetadata: true }),
 					destination: key.via === undefined ? destination : "ancestor",
 				},
 				read.field,

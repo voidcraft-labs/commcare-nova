@@ -111,19 +111,18 @@ import {
 import {
 	basicCaseReading,
 	ownerQuestionPath,
+	projectLoadedClockDays,
 	readBasicActions,
 	settleDatetimeJoins,
 	settleStraightDays,
 	writeBasicOperations,
 } from "./basicActions";
 import {
-	carryRetypedProperties,
 	everyWriterGivesADay,
 	readCaseCatalog,
-	reconcileKnownWriterTypes,
 	settleLinkOwners,
+	settleWriterDeclarations,
 	settleWriterTypes,
-	takeBackWriterTypedDateTimes,
 } from "./catalog";
 import {
 	conditionFinding,
@@ -131,7 +130,10 @@ import {
 	readActionCondition,
 	statedBack,
 } from "./conditions";
-import { retainOpeningDestinations } from "./openingAssignments";
+import {
+	hasPendingOpeningAssignment,
+	retainOpeningDestinations,
+} from "./openingAssignments";
 import {
 	afterSyncUnwalked,
 	inWireScopeOrder,
@@ -171,6 +173,9 @@ export function readCaseManagement(ctx: ReadContext, app: DraftApp): void {
 			if (form.docType === "Form") {
 				readBasicActions(ctx, module, form);
 				readPreloads(ctx, module, form);
+				projectLoadedClockDays(form, (field) =>
+					hasPendingOpeningAssignment(form, field),
+				);
 			} else readAdvancedActions(ctx, module, form);
 			readSaveToCaseBlocks(ctx, module, form);
 		}
@@ -1085,11 +1090,6 @@ function settleCaseChanges(
 				);
 		}
 	}
-	const marked = settleHeldOpeningDays(ctx, doc, form.uuid);
-	if (marked !== doc) {
-		doc = marked;
-		ctx.doc = doc;
-	}
 	const moduleUuid = moduleUuidOfForm(doc, form.uuid);
 	if (moduleUuid === undefined) return;
 	const module = doc.modules[moduleUuid];
@@ -1429,12 +1429,7 @@ function* settleCaseManagementForms(
 		}
 	if (ctx.doc !== undefined)
 		ctx.doc = effectiveBooleanConditions(
-			carryRetypedProperties(
-				reconcileKnownWriterTypes(
-					ctx,
-					takeBackWriterTypedDateTimes(ctx, ctx.doc),
-				),
-			),
+			settleWriterDeclarations(ctx, ctx.doc),
 		);
 	yield;
 	const doc = ctx.doc;
@@ -1463,6 +1458,10 @@ function* settleCaseManagementForms(
 			}
 			if (form.docType === "AdvancedForm")
 				settleAdvancedForm(ctx, ctx.doc ?? doc, form);
+			// Compare the stored block with the emission of the actual
+			// assignment. A provisional mark would print an instant written
+			// through Nova's datetime formatter as a bare answer instead.
+			ctx.doc = settleHeldOpeningDays(ctx, ctx.doc ?? doc, form.uuid);
 			settleSaveToCase(ctx, form);
 			settlePreloads(ctx, form);
 		}

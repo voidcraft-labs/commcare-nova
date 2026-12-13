@@ -123,9 +123,11 @@ example, an arrival can be recorded as selected shifts or entered as a note.
 The record keeps the selected values in their submitted order or keeps the
 note's text. A full timestamp and a calendar day can also share a property.
 The full timestamp keeps the time and the day keeps the device's local date.
-If a later HQ edit adds a writer that uses an incompatible answer type, Review
-HQ changes can adopt both writers and keep their values as text. The review
-shows the storage type change before you apply it.
+When you review changes from HQ, Nova checks every result a calculation
+can save. For example, one form might record a visit count and another might
+save either a count or “Not applicable.” Nova can keep both as text under
+the same property label. If the storage type changes, the review shows the
+change before you apply it.
 
 If a create uses an existing case ID and skips its owner field, the device
 shows the submitting worker as owner until it syncs. HQ keeps the case’s
@@ -176,6 +178,13 @@ the record ID that the worker chose. A Save to Case block can also update
 the worker's own record through an automatic selection. If the block checks
 whether an answer is present, omitting the answer keeps the earlier value.
 A visible blank answer can clear it.
+
+When several entries share a form, a change that uses the case ID directly
+follows the case chosen at each entry. Some Save to Case changes also check
+the case type. For example, a change that looks up a patient by ID can't
+save to a doctor. A list of choices on the doctor stays a list of choices.
+If that change runs with a doctor's ID, the form can't submit. You can give
+the change a condition so it runs only when the worker chooses a patient.
 
 A form that updates the submitting worker's record can change its case name,
 its owner, or both. Each change can have its own condition, so the form can
@@ -616,6 +625,17 @@ A Save to Case change brought in from HQ can keep a property named
 `status` beside the case's open or closed state. It can also keep a property
 named `last_modified`. Workers still see the built-in modification date
 when a form reads that date from their restored cases.
+
+When several forms set **Date opened**, Nova keeps the answer each form
+sends. For example, one form can use a Date question and another can use
+text. A whole number loses any leading zeroes. Text keeps them. A complete
+day such as `2026-01-15` works on the device and in CommCare HQ. A year
+alone can leave the device unable to open the updated case, even when HQ
+accepts it as January 1. If HQ can't read the date, it rejects the update.
+
+When a close form or a form that creates a child case saves the day from a
+Hidden Value with a date and time, Nova keeps the day on the case. Other
+calculations in the form can still use the time.
 
 You can save to these names, and to the other names CommCare keeps for a
 case's own facts such as `closed`, `userid` or `user_id`, only in a Save to

@@ -68,8 +68,10 @@ import {
 	searchOpensOnList,
 	type Uuid,
 } from "@/lib/domain";
+import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { entryPointByUuid } from "@/lib/domain/entryPoints";
+import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { isProseSlotRef } from "@/lib/domain/expression/types";
 import { CONNECT_ROLES } from "@/lib/domain/fields/connectActivity";
 import { resolvedLanguageDisplayLabel } from "@/lib/domain/languageRegistry/names";
@@ -416,7 +418,8 @@ function catalogProperty(
  * - a translation whose text the two readings agree on and whose source
  *   moved keeps `D`'s entry, with `T`'s fingerprint and marked for review;
  * - no declared case property leaves the catalog, a property a reading
- *   starts naming that `D` already declares keeps its declaration, and each
+ *   starts naming that `D` already declares keeps its declaration where
+ *   that fits the new writers, and each
  *   property both readings hold with keys that differ takes `D`'s
  *   declaration with only those keys replaced. A reading's catalog is what
  *   the reader derives, so a type `D` uses without declaring it is declared
@@ -663,14 +666,64 @@ function narrowed(
 	}
 	// The keys a declaration takes from the change: those the two readings' effective catalogs
 	// give the property apart, which is where a writer CommCare HQ changed moves its type.
-	const before = effectiveCaseTypes(B);
-	for (const type of effectiveCaseTypes(T)) {
+	const before = inferExpressionTypes(B);
+	const after = inferExpressionTypes(T);
+	for (const type of after.caseTypes) {
 		for (const property of type.properties) {
-			const read = before
+			const read = before.caseTypes
 				.find((one) => one.name === type.name)
 				?.properties.find((one) => one.name === property.name);
-			if (read === undefined || deepEqual(read, property)) continue;
+			// Different answer kinds can share the text they submit. Declaring
+			// that text would reject a Whole Number question, even where the
+			// old declaration was text or no earlier form used this property.
+			const joined =
+				after.propertyTypes.get(type.name)?.get(property.name)?.origin?.kind ===
+				"joined";
+			const newlyJoined =
+				joined &&
+				before.propertyTypes.get(type.name)?.get(property.name)?.origin
+					?.kind !== "joined";
+			if (read !== undefined && !newlyJoined && deepEqual(read, property))
+				continue;
 			const held = catalogProperty(D, type.name, property.name);
+			// The old reading can omit a property no form yet referenced.
+			// A first writer can change its type, but says nothing about
+			// the label, order or other annotations Nova already holds.
+			if (read === undefined) {
+				if (
+					held?.data_type === undefined ||
+					property.data_type === undefined ||
+					!after.writerOpinions.get(type.name)?.get(property.name)?.size
+				)
+					continue;
+				// The canonical app omitted this unused property. It receives
+				// the reader's new declaration through addCaseProperty, including
+				// an omitted type where the new writers supply it by inference.
+				const incoming = catalogProperty(T, type.name, property.name);
+				// A linked answer alone can leave the property out of the
+				// reader's catalog. Keep a compatible annotation only if it
+				// preserves the value HQ saves. A date declaration would turn
+				// a full moment into a day. A day already reads as date.
+				if (
+					incoming === undefined &&
+					!joined &&
+					!(property.data_type === "datetime" && held.data_type === "date") &&
+					declaredTypeHolds(property.data_type, held.data_type)
+				)
+					continue;
+				const replacement = incoming?.data_type;
+				if (held.data_type === replacement) continue;
+				const { data_type: _oldType, ...rest } = held;
+				out.push({
+					kind: "setCaseProperty",
+					caseType: type.name,
+					property:
+						replacement === undefined
+							? rest
+							: { ...rest, data_type: replacement },
+				});
+				continue;
+			}
 			if (held === undefined) {
 				// No declaration of Nova's: the reading's own, where its catalog changed it.
 				const own = catalogProperty(T, type.name, property.name);
@@ -695,6 +748,7 @@ function narrowed(
 				if (next[key] === undefined) delete merged[key];
 				else merged[key] = next[key];
 			}
+			if (joined) delete merged.data_type;
 			if (deepEqual(merged, held)) continue;
 			out.push({
 				kind: "setCaseProperty",

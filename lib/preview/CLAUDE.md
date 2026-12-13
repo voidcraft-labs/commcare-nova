@@ -36,7 +36,8 @@ request. The submission uses the state the chosen platform reaches.
 `formWorkerHistory.ts::caseCalculationRoots` selects the numeric Hidden
 Values a case change reads, the Hidden Values a property calculation uses
 as numeric operands and any calculated Hidden Value that can return a
-number or Boolean, even through a copy. A Boolean and the text `0` can
+number or Boolean, even through a copy. It also includes saved metadata
+whose source can return a date or text. A Boolean and the text `0` can
 both submit `0` while only the Boolean tests false. A Hidden Value copying
 a generated case property can keep a number even when it stores text.
 So can a copy through an unformatted case name, owner, target ID or link ID.
@@ -967,6 +968,14 @@ An entry whose case changes read a Hidden Value that can return a number or Bool
 
 A list with an authored limit above 100 uses the worker's saved collection. It is scoped to the signed-in actor, Project, app, worker, run, and source list. Preview reads and checks choices in pages. Automatic selection keeps datum order and stops before opening a form if the full eligible set exceeds the maximum. The signed opening binds the collection's revision and the selected order. The submission sends that opening evidence and the store rechecks the selection in the write transaction. The older flat selection evidence keeps its bounded verifier so an existing opening can finish. App Tests use a disposable namespace and use the bounded flat path only when the entire configured maximum fits. Direct Web Apps links carry their own ordered case arguments under the same scoped selection header. Each occurrence has its own ordinal and the authorized form opening and submission keep repeats. Choice-page edits and the final launch use revisioned handles, and list selection limits still apply to the list itself.
 
+
+A marked Save to Case leaf also records the worker's history when a
+calculated Hidden Value supplies the result directly or as a possible
+branch of a selection. `formWorkerHistory.ts::caseCalculationRoots`
+identifies these answers for recording and signed replay. The replay checks
+the actual answer class as well as its value. A date and time contributes
+the worker's calendar day to an untyped leaf. Text spelling the same date
+and time keeps its clock and offset.
 
 `entrySessionData` returns its next manual choice and the reached case IDs by
 supply UUID. `FormEntryScreen` stores each answer with the earlier calculated

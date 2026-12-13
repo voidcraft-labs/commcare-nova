@@ -79,7 +79,7 @@ import {
 	readForms,
 	readFormsSteps,
 } from "./xform";
-import { finishForms } from "./xform/afterBinding";
+import { finishForms, settleIntermediateClocks } from "./xform/afterBinding";
 import { finishText } from "./xform/prose";
 
 export { knownFormOpenings } from "./caseManagement/openingAssignments";
@@ -133,6 +133,7 @@ const REGISTRATION_PARTS: readonly (readonly [ReaderStage, SteppedStage?])[] = [
 const STAGE_PARTS: readonly (readonly [ReaderStage, SteppedStage?])[] = [
 	...REGISTRATION_PARTS,
 	[bindExpressions, bindExpressionsSteps],
+	[settleIntermediateClocks],
 	[
 		(ctx) => settleCaseManagement(ctx, ctx.draft),
 		(ctx) => settleCaseManagementSteps(ctx, ctx.draft),

@@ -14658,6 +14658,218 @@ def _one_save_to_case_write(form, block, case, *, permit_fixed_text=False):
     return name, declared
 
 
+def _guard_case_type_results(form, case_path, leaf, value, types):
+    """A generated guard repeats its own block's type write and supplies a fallback
+    when that leaf is skipped. Independent calculations retain all possible results."""
+    create = f"{case_path}/create/case_type"
+    update = f"{case_path}/update/case_type"
+    expression = expression_tree(value)
+    if expression and expression[0] == "path":
+        reference = _anchored(expression, leaf)
+        if reference in (["node", create], ["node", update]):
+            return types.get(reference[1])
+
+    independent = _case_type_results(core_xpath_tree(value))
+    choice = _call_of(expression, "if", 3)
+    bind = form.bind(update)
+    if choice is None or update not in types or bind is None or not bind.get("relevant"):
+        return independent
+    test, changed, skipped = choice
+    calculation = expression_tree(bind.get("calculate") or "")
+    if calculation is None or test != expression_tree(bind.get("relevant")):
+        return independent
+    # A calculated type is copied from the main block, a literal is repeated.
+    expected = calculation if calculation[0] == "text" else ["node", update]
+    if _anchored(changed, leaf) != expected:
+        return independent
+    if (skipped[0] == "text" and len(skipped[1]) <= 255 and MENU_PAGE_CASE_TYPE.fullmatch(skipped[1])
+            and skipped[1] not in RESERVED_CASE_TYPES and skipped[1] != "commcare-case-claim"):
+        fallback = {skipped[1]}
+    elif create in types and _anchored(skipped, leaf) == ["node", create]:
+        fallback = types[create]
+    else:
+        return independent
+
+    # Core's XPathIfFunc evaluates only the arm chosen by the test.
+    if test == ["call", "false", []]:
+        return fallback
+    active = types[update]
+    if test == ["call", "true", []]:
+        return active
+    return active | fallback if active is not None and fallback is not None else None
+
+
+def _selected_case_type_writes(form, block, selected):
+    """Read the transactions up to this writer in submission order. A create
+    can replace an existing case. An authored ID can be the selected one,
+    while a generated UUID and the worker's own record are separate."""
+    opened = {_held_ref(step): step.get("value") for step in _load_setvalues(form)}
+    worker = expression_tree("instance('casedb')/casedb/case[@case_type = 'commcare-user']"
+                             "[hq_user_id = instance('commcaresession')/session/context/userid]/@case_id")
+    ids = {}
+    creates = set()
+    types = {}
+    writes = {}
+    for previous in form.save_to_case:
+        if previous is block:
+            break
+        case = previous.find(f"{{{CASE}}}case")
+        if case is None:
+            continue
+        path = form.paths[previous]
+        site = f"{path}/case/@case_id"
+        create = case.find(f"{{{CASE}}}create") is not None
+        bind = form.bind(site)
+        target = expression_tree((bind.get("calculate") if bind is not None else None) or opened.get(site) or "")
+        # A guard with a blank failure branch can only submit successfully
+        # with the ID of its source block. Resolve the actual reference.
+        branches = _call_of(target, "if", 3)
+        actions = _children(case)
+        guard = (branches and branches[2] == ["text", ""] and _local(previous).startswith("nova_guard_")
+                 and [_local(child) for child in actions] == ["update"]
+                 and [_local(child) for child in _children(actions[0])] == ["case_type"])
+        ref = _anchored(branches[1] if guard else target, site)
+        source = ref[1] if ref and ref[0] == "node" else None
+        owner = source if guard and source in ids else site
+        if owner != site or (not create and source in creates):
+            identity = ids[source]
+        elif target == selected:
+            identity = "selected"
+        elif (create and target == ["call", "uuid", []]) or (not create and target == worker):
+            identity = "distinct"
+        else:
+            identity = "possible"
+        ids[site] = identity
+        if create:
+            creates.add(site)
+        if identity == "distinct":
+            continue
+        for action in ("create", "update"):
+            change = case.find(f"{{{CASE}}}{action}/{{{CASE}}}case_type")
+            if change is None:
+                continue
+            leaf = f"{path}/case/{action}/case_type"
+            bind = form.bind(leaf)
+            value = (bind.get("calculate") or "") if bind is not None else ""
+            case_path = owner.removesuffix("/@case_id")
+            if owner != site:
+                types[leaf] = _guard_case_type_results(form, case_path, leaf, value, types)
+            else:
+                types[leaf] = _case_type_results(core_xpath_tree(value))
+            # The create, its own update and its guards address one ID even
+            # when whether that ID is the selected one is unknown.
+            scope = form.node(case_path) if owner != site else change
+            effects = writes.setdefault(owner, [])
+            relevant = bind.get("relevant") if bind is not None else None
+            if relevant is None or core_xpath_tree(relevant) == ("call", "true", ()):
+                effects.clear()
+            effects.append((scope, types[leaf], identity == "selected" and not form.in_repeat(path)))
+    return [effect for effects in writes.values() for effect in effects]
+
+
+def _selected_case_keeps_type(form, block, selected, menu):
+    """Look back from this write for the last type the selected case must have.
+    A skipped change has no effect. A possible change must agree with the menu,
+    and a guaranteed change to the menu type supersedes all earlier changes."""
+    case_type = menu["case_type"]
+    restored = None
+    for change, results, definite in reversed(_selected_case_type_writes(form, block, selected)):
+        if restored is not None and _under(change, restored):
+            continue
+        # Shared groups must already apply for the opening-date write to run.
+        # A separate group can suppress the change, as can the leaf itself.
+        conditions = []
+        for node in (change, *change.iterancestors()):
+            if _under(block, node):
+                break
+            bind = form.bind(form.paths.get(node))
+            if bind is not None and bind.get("relevant") is not None:
+                conditions.append((node, core_xpath_tree(bind.get("relevant"))))
+        if any(test == ("call", "false", ()) for _, test in conditions):
+            continue
+        if results != {case_type}:
+            return False
+        if definite:
+            # If this optional group runs, the restore supersedes everything
+            # earlier inside it. If skipped, none of those changes run either.
+            restored = next((node for node, test in conditions if test != ("call", "true", ())), None)
+            if restored is None:
+                return True
+    # HQ's suite_xml/sections/entries.py passes the additional types to the
+    # case list even when there are no search prompts or default properties.
+    search = menu.get("search_config")
+    additional = search.get("additional_case_types") if isinstance(search, dict) else None
+    return not isinstance(additional, list) or not any(
+        isinstance(name, str) and name != case_type for name in additional
+    )
+
+
+def selected_case_opening_writer(use):
+    """A Basic follow-up saves a question straight to the selected case's opening date.
+    Vellum writes each block's properties separately (saveToCase.js::makeColumns),
+    and Core's CaseXmlParser.updateCase reads date_opened by name. A hyphenated
+    sibling changes the block's primary inventory entry, but leaves this write intact."""
+    form, block = _form_element(use)
+    if (form is None or form.app_form is None or block not in form.paths
+            or block.get(f"{{{VELLUM}}}role") != "SaveToCase"):
+        return None
+    app, source = form.app_form
+    menu = app.module_of(source)
+    if (menu is None or menu.get("doc_type") != "Module" or source.get("doc_type") != "Form"
+            or source.get("requires") != "case" or not menu.get("case_type")
+            or menu["case_type"] in RESERVED_CASE_TYPES or menu["case_type"] == "commcare-case-claim"
+            or _multi_select(menu)
+            or block.get(f"{{{VELLUM}}}case_type") != menu["case_type"] or form.in_repeat(form.paths[block])):
+        return None
+    case = block.find(f"{{{CASE}}}case")
+    if case is None or [_local(child) for child in _children(case)] != ["update"]:
+        return None
+    path = form.paths[block]
+    target = form.bind(f"{path}/case/@case_id")
+    selected = expression_tree("instance('commcaresession')/session/data/case_id")
+    if target is None or selected is None or expression_tree(target.get("calculate") or "") != selected:
+        return None
+    update = case.find(f"{{{CASE}}}update")
+    if (update is None or len(update.findall(f"{{{CASE}}}date_opened")) != 1
+            or update.find(f"{{{CASE}}}case_type") is not None):
+        return None
+    if not _selected_case_keeps_type(form, block, selected, menu):
+        return None
+    leaf_path = f"{path}/case/update/date_opened"
+    leaf = form.bind(leaf_path)
+    if leaf is None or {"type", "constraint", "relevant"}.intersection(leaf.attrib):
+        return None
+    answer = expression_tree(leaf.get("calculate") or "")
+    if (not answer or answer[0] != "path" or answer[1] not in ("absolute", "relative")
+            or answer[3] or _parent_after_name(answer)):
+        return None
+    # Core's Triggerable.apply evaluates the calculate from the bound leaf.
+    # A direct answer can climb to the data root, then descend by name.
+    context = leaf_path if answer[1] == "relative" else "/"
+    steps = answer[4]
+    if (any(axis not in ("parent", "child") for axis, _, _ in steps)
+            or sum(axis == "parent" for axis, _, _ in steps) >= context.count("/")):
+        return None
+    question = _resolved(context, steps)
+    if question is None:
+        return None
+    controls = form.question_controls(question)
+    if (form.node(question) is None or form.in_repeat(question) or not controls
+            or any(_local(control) != "input" for control in controls)):
+        return None
+    bind = form.bind(question)
+    declared = bind.get("type") if bind is not None else None
+    if declared is None and any((control.get("appearance") or "").lower() in ("numeric", "numbers")
+                                for control in controls):
+        return None
+    kind = _data_type(declared) if declared is not None else "string"
+    if kind not in ("int", "integer", "string"):
+        return None
+    # XFormParser.typeMappings and Vellum's parser.js accept both integer spellings.
+    hyphenated = any("-" in _local(row) for row in _children(update))
+    return menu["case_type"], "int" if kind == "integer" else kind, hyphenated
+
+
 def worker_record_save_to_case_shape(use):
     """An update-only worker block targeting the record selected from the case database: ``"condition"`` at the
     root under its own condition, ``"repeat"`` in the rows of one repeat and ``"nested"`` in the rows of a repeat
@@ -14994,8 +15206,11 @@ def _case_type_results(expression):
             branches = (*args[1:-1:2], args[-1])
         case ("call", "coalesce", args) if args:
             branches = args
-        case ("call", "concat", args) if all(arg[0] == "str" for arg in args):
-            return {"".join(arg[1] for arg in args)}
+        case ("call", "concat", args):
+            parts = [_case_type_results(arg) for arg in args]
+            if any(part is None or len(part) != 1 for part in parts):
+                return None
+            return {"".join(next(iter(part)) for part in parts)}
         case _:
             return None
     results = [_case_type_results(branch) for branch in branches]

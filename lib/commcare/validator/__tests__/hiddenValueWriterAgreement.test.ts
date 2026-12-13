@@ -2,6 +2,7 @@
 // Value that saves to a declared property follows that declaration. Mixed
 // inferred writers can store their submitted text and cast at form opening.
 
+import { findOne } from "domutils";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
@@ -13,8 +14,18 @@ import {
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import type { BlueprintDoc } from "@/lib/domain";
-import { ifExpr } from "@/lib/domain/expression/builders";
+import {
+	concat,
+	dateLiteral,
+	formField,
+	ifExpr,
+	literal,
+	term,
+} from "@/lib/domain/expression/builders";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
+import type { Expression } from "@/lib/domain/expression/types";
+import { expandDoc } from "../../expander";
+import { parseXml } from "../../xmlParse";
 import { runValidation } from "../runner";
 import { ownArms } from "./ownArms";
 
@@ -120,6 +131,119 @@ const noteQuestion = f({
 const validate = (built: BlueprintDoc) =>
 	runValidation(built, LOOKUP_CONTEXT_UNAVAILABLE);
 
+describe("a saved leaf sharing the name of case metadata", () => {
+	function savedLeaf(property: string, value: Expression) {
+		const built = doc({
+			checkIn: [
+				hidden("stamp", { calculate: "now()" }),
+				f({
+					kind: "multi_select",
+					uuid: uuid("options"),
+					id: "options",
+					label: "Options",
+					options: [
+						{ value: "a", label: "A" },
+						{ value: "b", label: "B" },
+					],
+				}),
+			],
+		});
+		built.forms[CHECK_IN].caseOperations = [
+			...ownArms(built.forms[CHECK_IN]),
+			{
+				uuid: uuid("operation"),
+				id: "mark_seen",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "mark_seen"],
+				},
+				writes: [{ property, reservedName: true, value }],
+			},
+		];
+		return built;
+	}
+
+	it("exports the submitted day of a copied clock to last_modified", () => {
+		const stamp = term(formField(uuid("stamp")));
+		const built = savedLeaf(
+			"last_modified",
+			ifExpr({ kind: "is-blank", left: stamp }, stamp, stamp),
+		);
+		expect(validate(built)).toEqual([]);
+		const forms = expandDoc(built)._attachments as Record<string, string>;
+		const source = Object.values(forms).find((xml) =>
+			xml.includes("/case/update/last_modified"),
+		);
+		if (!source) throw new Error("Missing the saved update.");
+		const calculate = findOne(
+			(node) =>
+				node.name === "bind" &&
+				node.attribs.nodeset?.endsWith("/case/update/last_modified") === true,
+			parseXml(source).children,
+		)?.attribs.calculate;
+		expect(calculate).toContain("if(");
+		expect(calculate).toContain("/stamp");
+		expect(calculate).not.toContain("nova_instant_");
+	});
+
+	it("checks the representation of each cond result saved as metadata", () => {
+		const save = (fallback: Expression, first = term(literal(7))) =>
+			validate(
+				savedLeaf("status", {
+					kind: "call",
+					fn: "cond",
+					args: [
+						{ kind: "is-blank", left: term(formField(uuid("stamp"))) },
+						first,
+						fallback,
+					],
+				}),
+			);
+		expect(save(term(literal("saved")))).toEqual([]);
+		for (const [errors, path] of [
+			[
+				save(concat(term(literal("saved-")), term(formField(uuid("options"))))),
+				"call.args.2.parts.1",
+			],
+			[save(term(literal("saved")), term(literal(null))), "call.args.1"],
+			[save(term(literal(true))), "call.args.2"],
+			[save(term(dateLiteral(""))), "call.args.2"],
+		] as const)
+			expect(errors).toContainEqual(
+				expect.objectContaining({
+					code: "CASE_OPERATION_EXPRESSION_TYPE",
+					details: expect.objectContaining({
+						checkCode: "expected-value",
+						path,
+					}),
+				}),
+			);
+	});
+
+	it.each([
+		[
+			"status",
+			concat(term(literal("saved-")), term(formField(uuid("options")))),
+		],
+		["last_modified", term(dateLiteral(""))],
+		["case_id", term(literal(null))],
+		["status", term(literal(true))],
+	] as const)(
+		"refuses a nonportable assignment to %s (%j)",
+		(property, value) => {
+			expect(validate(savedLeaf(property, value))).toContainEqual(
+				expect.objectContaining({
+					code: "CASE_OPERATION_EXPRESSION_TYPE",
+					location: expect.objectContaining({ field: uuid("operation") }),
+				}),
+			);
+		},
+	);
+});
+
 describe("the four Hidden-writer documents", () => {
 	it("A: refuses a registration Hidden Value that saves text to a declared date", () => {
 		const errors = validate(
@@ -222,6 +346,54 @@ describe("the four Hidden-writer documents", () => {
 });
 
 describe("a Hidden Value's outputs against the property", () => {
+	it.each(["decimal_result", "outcome"])(
+		"checks the calculated number independently when %s is written first",
+		(first) => {
+			const save = (calculate: string) => {
+				const built = doc({
+					properties: [
+						{ name: "decimal_result", label: "Result", data_type: "decimal" },
+						{ name: "outcome", label: "Outcome", data_type: "int" },
+					],
+					followUp: [
+						f({
+							kind: "int",
+							id: "count",
+							caseWrite: { caseType: "patient", property: "outcome" },
+						}),
+					],
+					checkIn: [hidden("total", { calculate })],
+				});
+				const second = first === "outcome" ? "decimal_result" : "outcome";
+				built.forms[CHECK_IN].caseOperations = [
+					...ownArms(built.forms[CHECK_IN]),
+					{
+						uuid: uuid("operation"),
+						id: "save_total",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [first, second].map((property) => ({
+							property,
+							value: term(formField(uuid("total"))),
+						})),
+					},
+				];
+				return validate(built);
+			};
+			expect(save("7")).toEqual([]);
+			expect(save("if(#form/comment = 'count', 7, 9)")).toEqual([]);
+			expect(save("if(#form/comment = 'count', 7, 9.5)")).toContainEqual(
+				expect.objectContaining({
+					code:
+						first === "outcome"
+							? "HIDDEN_VALUE_WRITER_TYPE_MISMATCH"
+							: "CASE_OPERATION_EXPRESSION_TYPE",
+				}),
+			);
+		},
+	);
+
 	it("admits a blank branch beside a date", () => {
 		expect(
 			validate(

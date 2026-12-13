@@ -88,6 +88,7 @@ import {
 	type CaseOperationWrite,
 	caseSelectionCardinality,
 	type Expression,
+	fieldSchema,
 	reachableCaseTypes,
 	type SaveToCasePlacement,
 	type Uuid,
@@ -114,6 +115,7 @@ import {
 	dateCoerce,
 	dateLiteral,
 	datetimeCoerce,
+	datetimeLiteral,
 	double,
 	eq,
 	formatDate,
@@ -255,6 +257,7 @@ async function seedSessionCase(
 	store: CaseStore,
 	doc: BlueprintDoc,
 	caseType = "patient",
+	properties: Record<string, string> = {},
 ) {
 	await store.applySchemaChange({
 		appId: APP_ID,
@@ -269,7 +272,7 @@ async function seedSessionCase(
 			case_name: "Ada",
 			external_id: "seed-external",
 			status: "open",
-			properties: {},
+			properties,
 		},
 	});
 }
@@ -367,6 +370,7 @@ async function recordWorkerSubmission(args: {
 	readonly device: PreviewDevice;
 	readonly caseDatabase: CaseDatabaseSnapshot;
 	readonly caseId: string;
+	readonly boundCases?: EntrySessionInput["boundCases"];
 	readonly entryChoices: EntrySessionInput["entryChoices"];
 	readonly heldEntryValues: EntrySessionInput["heldEntryValues"];
 	readonly answers?: Readonly<Record<string, string>>;
@@ -398,7 +402,7 @@ async function recordWorkerSubmission(args: {
 				undefined,
 				{
 					appId: APP_ID,
-					boundCases: [],
+					boundCases: args.boundCases ?? [],
 					menuSelections: {},
 					entryChoices: args.entryChoices,
 					openedEntryKey: args.entry,
@@ -532,14 +536,15 @@ async function openSignedPatientForm(
 		blueprintDigest: "0".repeat(64),
 	};
 	const registration = doc.forms[form].type === "registration";
+	const boundCases = registration
+		? []
+		: [{ caseId: SESSION_CASE, caseName: "Selected patient" }];
 	const entry = entrySessionData(doc, form, {
 		appId: APP_ID,
 		entryKey: ENTRY_KEY,
 		caseDatabase: snapshot,
 		session: IDENTITY.session,
-		boundCases: registration
-			? []
-			: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
+		boundCases,
 		menuSelections: {},
 	});
 	const input = buildEngineInput(doc, form, null);
@@ -574,7 +579,7 @@ async function openSignedPatientForm(
 	});
 	const opening = await verifyFormOpening(secret, audience, signed);
 	const engine = registrationEngine ?? createEngine(lookup && opening.lookup);
-	return { engine, opening, snapshot };
+	return { engine, opening, snapshot, boundCases };
 }
 
 describe("engine → builder → executor acceptance", () => {
@@ -2116,19 +2121,47 @@ describe("engine → builder → executor acceptance", () => {
 			"close",
 			"2024-02-29T00:00:00.000Z",
 			"2024-02-29T00:00:00.000Z",
+			"text",
 		],
-		["2024-02-29T00:10:15+05:30", "close", "2024-02-28T18:40:15.000Z", null],
+		[
+			"2024-02-29T00:10:15+05:30",
+			"close",
+			"2024-02-28T18:40:15.000Z",
+			null,
+			"text",
+		],
 		[
 			"2024-02-29",
 			"update",
 			"2024-02-29T00:00:00.000Z",
 			"2024-02-29T00:00:00.000Z",
+			"text",
 		],
-		["2024-02-29T00:10:15+05:30", "update", "2024-02-28T18:40:15.000Z", null],
+		[
+			"2024-02-29T00:10:15+05:30",
+			"update",
+			"2024-02-28T18:40:15.000Z",
+			null,
+			"text",
+		],
+		["002024", "close", "2024-01-01T00:00:00.000Z", null, "int"],
+		["002024", "close", null, null, "text"],
+		["42", "close", null, null, "int"],
+		["", "close", null, null, "int"],
 	] as const)(
-		"keeps the server and local opened dates of a signed update (%s, %s)",
-		async (answer, action, serverDate, deviceDate) => {
-			const { doc, formUuid } = acceptanceDoc(({ note }) => [
+		"keeps the server and local opened dates of a signed update (%s, %s, HQ %s, device %s, %s)",
+		async (answer, action, serverDate, deviceDate, kind) => {
+			const number = kind === "int";
+			const savedLeaves = (field: Uuid): CaseOperationWrite[] =>
+				(number
+					? ["date_opened", "last_modified", "case_id", "status"]
+					: ["date_opened"]
+				).map((property) => ({
+					property,
+					reservedName: true,
+					value: term(formField(field)),
+				}));
+			const { doc, formUuid, uuids } = acceptanceDoc(({ note }) => [
 				{
 					action,
 					uuid: OP_ROOT,
@@ -2140,17 +2173,31 @@ describe("engine → builder → executor acceptance", () => {
 						path: ["nova_operations", "record_date"],
 					},
 					writes: [
-						// A text question saved to the opening day is held only as the
-						// reading of CommCare HQ's Save to Case block marks it.
-						{
-							property: "date_opened",
-							reservedName: true,
-							value: term(formField(note)),
-						},
+						...savedLeaves(note),
 						{ property: "op_status", value: term(literal("Reviewed")) },
 					],
 				},
 			]);
+			if (number) {
+				doc.fields[uuids.note] = fieldSchema.parse({
+					...doc.fields[uuids.note],
+					kind: "int",
+				});
+				// This block saves text to the same keys on another patient.
+				doc.forms[formUuid].caseOperations?.push({
+					uuid: OP_REPEAT,
+					id: "other",
+					action: "create",
+					target: { kind: "new" },
+					caseType: "patient",
+					name: term(literal("Other patient")),
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "other"],
+					},
+					writes: savedLeaves(uuids.extra),
+				});
+			}
 			const verdict = mutationCommitVerdict(
 				doc,
 				[],
@@ -2165,7 +2212,8 @@ describe("engine → builder → executor acceptance", () => {
 				formUuid,
 			);
 			engine.setValue("/data/note", answer);
-			const result = await submit(
+			if (number) engine.setValue("/data/extra", "2024-02-29");
+			const submission = submit(
 				doc,
 				engine,
 				store,
@@ -2174,9 +2222,21 @@ describe("engine → builder → executor acceptance", () => {
 				opening,
 			);
 			const db = dbHandle.db as unknown as Kysely<Database>;
+			if (serverDate === null) {
+				await expect(submission).rejects.toThrow("Date opened");
+				expect(
+					await db
+						.selectFrom("cases")
+						.select(["case_id", "status", "properties"])
+						.where("app_id", "=", APP_ID)
+						.execute(),
+				).toEqual([{ case_id: SESSION_CASE, status: "open", properties: {} }]);
+				return;
+			}
+			const result = await submission;
 			const saved = await db
 				.selectFrom("cases")
-				.select(["opened_on", "status", "properties"])
+				.select(["opened_on", "status", "properties", "saved_case_properties"])
 				.where("case_id", "=", SESSION_CASE)
 				.executeTakeFirstOrThrow();
 			expect(saved.opened_on?.toISOString()).toBe(serverDate);
@@ -2190,6 +2250,23 @@ describe("engine → builder → executor acceptance", () => {
 			expect(local?.deviceInvalidOpenedOn).toBe(
 				deviceDate === null ? true : undefined,
 			);
+			if (number) {
+				expect(saved.saved_case_properties).toEqual({
+					last_modified: "2024",
+					status: "2024",
+				});
+				expect(local?.properties).toMatchObject({ case_id: "2024" });
+				const other = result.caseDatabasePatch?.rows.find(
+					(row) => row.case_name === "Other patient",
+				);
+				expect(other?.opened_on?.toISOString()).toBe(
+					"2024-02-29T00:00:00.000Z",
+				);
+				expect(other?.saved_case_properties).toEqual({
+					last_modified: "2024-02-29",
+					status: "2024-02-29",
+				});
+			}
 			if (action === "update") {
 				const read = {
 					appId: APP_ID,
@@ -2237,6 +2314,416 @@ describe("engine → builder → executor acceptance", () => {
 					rows: [{ case_id: SESSION_CASE, opened_on: new Date(serverDate) }],
 				});
 			}
+		},
+	);
+
+	it.each(["calendar", "copy"])(
+		"selects restored calendar days or the original timestamp in a signed case update (%s)",
+		async (answer) => {
+			const prior = "2023-05-19T04:15:06.000000Z";
+			const { doc, formUuid } = acceptanceDoc(({ note }) => {
+				const select = (property: "date_opened" | "last_modified") =>
+					ifExpr(
+						eq(formField(note), literal("calendar")),
+						term(prop("patient", property)),
+						term(prop("patient", "prior_moment")),
+					);
+				return [
+					{
+						action: "update",
+						uuid: OP_ROOT,
+						id: "record_dates",
+						caseType: "patient",
+						target: { kind: "session" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "record_dates"],
+						},
+						writes: [
+							{
+								property: "status",
+								reservedName: true,
+								value: select("date_opened"),
+							},
+							{
+								property: "last_modified",
+								reservedName: true,
+								value: select("last_modified"),
+							},
+						],
+					},
+				];
+			});
+			doc.caseTypes?.[0].properties.push({
+				name: "prior_moment",
+				label: proseText("Prior moment"),
+				data_type: "datetime",
+			});
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc, "patient", { prior_moment: prior });
+			// A fresh restore supplies the UTC calendar dates. Both instants
+			// would fall on the next day if viewed as clocks in Kolkata.
+			const db = dbHandle.db as unknown as Kysely<Database>;
+			await db
+				.updateTable("cases")
+				.set({
+					opened_on: "2024-01-29T23:40:00Z",
+					modified_on: "2024-02-29T23:40:00Z",
+				})
+				.where("app_id", "=", APP_ID)
+				.where("project_id", "=", PROJECT)
+				.where("case_id", "=", SESSION_CASE)
+				.execute();
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			engine.setValue("/data/note", answer);
+			const result = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				"Asia/Kolkata",
+				opening,
+			);
+			const expected = {
+				status: "open",
+				saved_case_properties: {
+					status: answer === "calendar" ? "2024-01-29" : prior,
+					last_modified: answer === "calendar" ? "2024-02-29" : prior,
+				},
+			};
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject(expected);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
+		},
+	);
+
+	it.each([
+		["yes", 1],
+		["no", 0],
+	] as const)(
+		"saves a Boolean Hidden Value and its copy on a signed visit (%s)",
+		async (answer, digit) => {
+			const form = testUuid("visit-confirmation");
+			const saved = (id: string, calculate: string) =>
+				f({
+					kind: "hidden",
+					id,
+					calculate,
+					caseWrite: { caseType: "patient", property: id },
+				});
+			const doc = buildDoc({
+				appId: APP_ID,
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "confirmed", label: "Confirmed" },
+							{ name: "copied", label: "Copied" },
+							{ name: "spelling", label: "Spelling" },
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: form,
+								name: "Visit",
+								type: "followup",
+								fields: [
+									f({ kind: "text", id: "flag" }),
+									saved("confirmed", "#form/flag = 'yes'"),
+									saved("copied", "#form/confirmed"),
+									saved("spelling", "if(#form/flag = 'yes', '1', '0')"),
+								],
+							},
+						],
+					},
+				],
+			});
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			expect(buildCaseTypeMap(doc).get("patient")?.properties).toMatchObject([
+				{ name: "confirmed", data_type: "int" },
+				{ name: "copied", data_type: "int" },
+				{ name: "spelling", data_type: "text" },
+			]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { opening, snapshot, boundCases } = await openSignedPatientForm(
+				store,
+				doc,
+				form,
+			);
+			const mutation = await recordWorkerSubmission({
+				doc,
+				form,
+				entry: ENTRY_KEY,
+				device: webAppsDevice(),
+				caseDatabase: snapshot,
+				caseId: SESSION_CASE,
+				boundCases,
+				entryChoices: [],
+				heldEntryValues: opening.resolvedEntries,
+				answers: { "/data/flag": answer },
+			});
+			// All three answers reach submission with the same spelling.
+			const text = String(digit);
+			const answers = mutation.operationAnswers?.root ?? [];
+			expect(
+				Object.fromEntries(
+					answers.map(({ fieldUuid, value, calculatedClass }) => [
+						doc.fields[fieldUuid].id,
+						{ value, calculatedClass },
+					]),
+				),
+			).toMatchObject({
+				confirmed: { value: text, calculatedClass: "boolean" },
+				copied: { value: text, calculatedClass: "boolean" },
+				spelling: { value: text, calculatedClass: "string" },
+			});
+			const result = await submitMutation(
+				doc,
+				store,
+				mutation,
+				undefined,
+				undefined,
+				opening,
+			);
+			const properties = { confirmed: digit, copied: digit, spelling: text };
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				)?.properties,
+			).toEqual(properties);
+			const savedCase = await loadCase(store, SESSION_CASE);
+			expect(savedCase?.properties).toEqual(properties);
+		},
+	);
+
+	it.each([
+		["direct", "clock"],
+		["direct", "2024-02-29T00:10:15+05:30"],
+		["branches", "clock"],
+		["branches", "2024-02-29T00:10:15+05:30"],
+		["branches", "other"],
+	] as const)(
+		"keeps quoted timestamps and replays the answer class of a marked value (%s, %s)",
+		async (shape, answer) => {
+			const instant = "2024-02-29T00:10:15+05:30";
+			const received = "2024-02-28T18:40:15.000000Z";
+			const prior = "2023-05-19T04:15:06.000000Z";
+			const branches = shape === "branches";
+			const { doc, formUuid, uuids } = acceptanceDoc(({ note, extra }) => [
+				{
+					action: "update",
+					uuid: OP_ROOT,
+					id: "record_stamp",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_stamp"],
+					},
+					writes: [
+						{
+							property: "case_id",
+							reservedName: true,
+							value: term(datetimeLiteral(instant)),
+						},
+						{
+							property: "status",
+							reservedName: true,
+							value: branches
+								? ifExpr(
+										eq(formField(note), literal("other")),
+										term(prop("patient", "prior_moment")),
+										term(formField(extra)),
+									)
+								: ifExpr(
+										eq(formField(note), literal("clock")),
+										term(datetimeLiteral(instant)),
+										term(prop("patient", "prior_moment")),
+									),
+						},
+						{
+							property: "last_modified",
+							reservedName: true,
+							value: branches
+								? ifExpr(
+										eq(formField(note), literal("other")),
+										term(literal("fallback")),
+										term(formField(extra)),
+									)
+								: term(formField(extra)),
+						},
+						{
+							property: "seen_copy",
+							value: {
+								kind: "concat",
+								parts: [
+									term(literal("seen=")),
+									term({
+										kind: "form-node",
+										spelling: "absolute",
+										node: {
+											kind: "form-case-effect",
+											operation: OP_ROOT,
+											facet: { role: "property", name: "last_modified" },
+										},
+									}),
+								],
+							},
+						},
+					],
+				},
+			]);
+			doc.caseTypes?.[0].properties.push({
+				name: "prior_moment",
+				label: proseText("Prior moment"),
+				data_type: "datetime",
+			});
+			doc.caseTypes?.[0].properties.push({
+				name: "seen_copy",
+				label: proseText("Submitted value"),
+				data_type: "text",
+			});
+			doc.fields[uuids.extra] = fieldSchema.parse({
+				kind: "hidden",
+				uuid: uuids.extra,
+				id: "extra",
+				answerType: "datetime",
+				calculate: ifExpr(
+					eq(formField(uuids.note), literal("clock")),
+					{ kind: "now" },
+					term(formField(uuids.note)),
+				),
+			});
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc, "patient", { prior_moment: prior });
+			const { opening, snapshot, boundCases } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			const device = webAppsDevice();
+			const mutation = await recordWorkerSubmission({
+				doc,
+				form: formUuid,
+				entry: ENTRY_KEY,
+				device,
+				caseDatabase: snapshot,
+				caseId: SESSION_CASE,
+				boundCases,
+				entryChoices: [],
+				heldEntryValues: opening.resolvedEntries,
+				answers: { "/data/note": answer },
+			});
+			const answers = mutation.operationAnswers;
+			const stamp = answers?.root.find(
+				(entry) => entry.fieldUuid === uuids.extra,
+			);
+			if (!answers || !stamp || typeof stamp.value !== "string")
+				throw new Error("The visit did not supply the Hidden Value.");
+			const clock = answer === "clock";
+			expect(stamp.untypedAnswerClass).toBe(clock ? "date" : "string");
+			if (clock) expect(stamp.value).toContain("T");
+			else expect(stamp.value).toBe(answer);
+			const options = {
+				device,
+				blueprint: doc,
+				identity: IDENTITY,
+				opening,
+				viewerTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+			};
+			const forged = {
+				...mutation,
+				operationAnswers: {
+					...answers,
+					root: answers.root.map((entry) =>
+						entry !== stamp
+							? entry
+							: {
+									...entry,
+									untypedAnswerClass: clock
+										? ("string" as const)
+										: ("date" as const),
+								},
+					),
+				},
+			};
+			await expect(
+				buildCaseOperationProgramWithRuntime({
+					...options,
+					mutation: forged,
+					projection: validateCaptureSubmissionProjection(forged),
+				}),
+			).rejects.toMatchObject({ name: "CaptureSubmissionRejectedError" });
+			const result = await submitMutation(
+				doc,
+				store,
+				mutation,
+				undefined,
+				options.viewerTimeZone,
+				opening,
+			);
+			const day = stamp.value.slice(0, 10);
+			const localStamp = clock ? day : instant;
+			const serverStamp = clock ? day : received;
+			const other = answer === "other";
+			// The next bind reads the submitted leaf, before HQ normalizes
+			// a timestamp or Core replaces the built-in modification date.
+			const seen = `seen=${other ? "fallback" : localStamp}`;
+			const [localStatus, serverStatus] =
+				other || (!branches && !clock)
+					? [prior, prior]
+					: branches
+						? [localStamp, serverStamp]
+						: [instant, received];
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject({
+				status: "open",
+				properties: { case_id: instant, seen_copy: seen },
+				saved_case_properties: {
+					status: localStatus,
+					last_modified: other ? "fallback" : localStamp,
+				},
+			});
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+				case_id: SESSION_CASE,
+				status: "open",
+				properties: { seen_copy: seen },
+				saved_case_properties: {
+					status: serverStatus,
+					last_modified: other ? "fallback" : serverStamp,
+				},
+			});
 		},
 	);
 
@@ -3001,7 +3488,11 @@ describe("engine → builder → executor acceptance", () => {
 						{
 							property: "last_modified",
 							reservedName: true,
-							value: term(literal("Roster updated")),
+							value: ifExpr(
+								{ kind: "is-blank", left: term(formField(note)) },
+								term(literal(42)),
+								term(literal("Roster updated")),
+							),
 						},
 						{ property: "op_status", value: term(literal("Reviewed")) },
 					],
@@ -3086,9 +3577,10 @@ describe("engine → builder → executor acceptance", () => {
 			expect(saved?.case_name).toBe(answer);
 			expect(saved?.case_id).toBe(SESSION_CASE);
 			expect(saved?.status).toBe("open");
+			const submitted = answer === "" ? "42" : "Roster updated";
 			expect(saved?.saved_case_properties).toEqual({
 				status: answer,
-				last_modified: "Roster updated",
+				last_modified: submitted,
 			});
 			expect(saved?.properties).toEqual({
 				closed: answer,
@@ -3101,7 +3593,7 @@ describe("engine → builder → executor acceptance", () => {
 			expect(local?.status).toBe("open");
 			expect(local?.saved_case_properties).toEqual({
 				status: answer,
-				last_modified: "Roster updated",
+				last_modified: submitted,
 			});
 			expect(local?.properties).toMatchObject({
 				case_id: "Custom id",
@@ -3119,7 +3611,7 @@ describe("engine → builder → executor acceptance", () => {
 				properties: { closed: answer, op_status: "Reviewed" },
 				saved_case_properties: {
 					status: answer,
-					last_modified: "Roster updated",
+					last_modified: submitted,
 				},
 			});
 
@@ -11340,6 +11832,15 @@ describe("engine → builder → executor acceptance", () => {
 						},
 					],
 				},
+				{
+					uuid: OP_REPEAT,
+					id: "other_outreach",
+					action: "create",
+					caseType: "outreach",
+					target: { kind: "new" },
+					name: term(literal("Created with a number")),
+					writes: [{ property: "op_status", value: term(literal(12)) }],
+				},
 			]);
 			const { formUuid } = built;
 			const doc: BlueprintDoc = {
@@ -11372,6 +11873,14 @@ describe("engine → builder → executor acceptance", () => {
 			engine.setValue("/data/note", answer);
 			engine.setValue("/data/extra", "change type");
 			const receipt = await submit(doc, engine, store);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_name === "Created with a number",
+				),
+			).toMatchObject({
+				case_type: "outreach",
+				properties: { op_status: 12 },
+			});
 			expect(
 				receipt.caseDatabasePatch?.rows.find(
 					(row) => row.case_name === "Created with a chosen type",

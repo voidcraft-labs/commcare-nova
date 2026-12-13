@@ -178,6 +178,50 @@ operation's write the settled `hiddenHeld` and settles the types again under
 it until it stands, so a writer opinion reads a Hidden Value as the gate does
 (a yes or no Hidden Value stands as an `if`'s condition there too).
 
+For a case update, infer storage from every result a conditional can
+return. An integer and a fraction need decimal storage in either order.
+A choice and free text need text even if another form saves several
+choices. Check each result against every destination. Two results that
+fit the same storage need no comparison with each other. Keep comparison
+errors in conditions and operands, and keep device clock-loss findings.
+
+The writer set excludes a marked `date_opened`, `last_modified`, `case_id`
+or `status` leaf. Its assignment checks every returned branch of `if`,
+`cond`, `coalesce` and `switch` for a portable scalar and allows different
+branches to supply their own text. A multi-select fed
+through a text operator still fails. An unmarked `date_opened` assignment
+accepts a date or its ISO day text. Both contribute a day to writer
+agreement while the case's read type remains datetime.
+For a block that may leave a property as text or as a declared number,
+the held text contributes the numeric declaration to writer agreement on
+that type alone. A Hidden Value carries the same rule on its first destination,
+in either order of the case types. A separate change that saves the same
+answer to a number must fit that destination independently. For a shared
+entry, `slotContext` keeps the parent's expression and questions and uses
+`sharedEntryUuid` to resolve the record the entry selects before any type
+change or linked write. A mixed Hidden Value can have no single inferred
+type. Each property that casts a saved answer or holds several choices
+checks the individual results in `ExpressionFacts.submittedOutputs`, including
+the ISO day format and blanks. A calculated yes or no still acts as a
+condition in the form. Core submits its value as `1` or `0`, which a
+number or text can hold. Direct copies carry the results of calculations
+and starting answers through the receiving answer's cast. Each different
+result travels over a copy once, even when several branches use it or
+the calculations form a cycle. A field with no source stays blank. A
+nonblank result of unknown type cannot certify text as an ISO day.
+Writer agreement uses those same results wherever a case write returns
+the answer, including a branch of `if`, `cond`, `coalesce` or `switch`.
+The tests that choose a branch supply no stored values. If one branch
+returns a Hidden Value that can give a number or text, a numeric fallback
+alone cannot make the property a number. A date question and a yes or
+no answer also share a text property where its declaration leaves the
+type open. A declared date still requires a day.
+Text and a single choice check the whole answer. A later whole number
+assignment can accept integers even when the first destination stores
+decimals. A Basic follow-up can save the day of one typed clock to
+several day properties. The opening day of a case uses
+the same branch check when deciding whether a write from HQ needs its mark.
+
 Form positions keep Core's coercions. An equality prints as the bare
 operator Core answers by `XPathEqExpr.testEquality`, so a date against a date
 and time Core holds as a Date (an answer, `now()`; compared by ISO day) and a
@@ -522,6 +566,20 @@ Preview, expression editing and publishing. Nova displays it as
 with the same argument. The presentation spelling is only a form-authoring
 function. An explicit date-and-time bind preserves a calculated clock, and a
 direct Basic calendar-day case write keeps the day in its separate case leaf.
+Inference follows the results an explicitly typed clock calculation can
+return. A fixed `if` or `cond` test excludes unselected branches. A reference
+to another calculated clock that always gives blank stays blank even when
+that field has a display condition. A clock and a day fallback such as
+`today()` agree on the clock bind even before held classes settle. An opening assignment can still supply a
+clock through the field's date-and-time cast. A present
+value such as `now()` or `today()` ends the possible results of `coalesce`,
+including when every reachable result of a conditional is present.
+Core evaluates all its arguments first, so a conversion that always fails
+still stops the reading. A failure behind a short-circuited `and` or `or`
+only stops an evaluation that reached it. When a condition is unresolved,
+an invalid conversion in a text result beside a clock keeps the direct
+update's untyped case leaf.
+The calculation keeps all its arguments on export.
 `device-datetime-default(...)` preserves the native cast of an opening
 assignment. It supplies the whole Date and time starting value. The emitter
 prints the argument itself, which the device assigns to the typed answer.

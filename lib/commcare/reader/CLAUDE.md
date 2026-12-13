@@ -1218,8 +1218,29 @@ A change that holds one removes its line.
   links' name, else `parent`, else the first in document order.
 - **A later writer can change the type of a previously declared case property.** When
   the bound writers disagree and infer a shared text representation, a prior Nova declaration
-  is removed from the incoming document. The reviewed schema change follows the existing
+  is removed from the incoming document. Check the bound calculations together before
+  judging each assignment against that earlier type. The reviewed schema change follows the existing
   case-data conversion path. Individual answer bindings and wire writes stay with their forms.
+  A block that can create several case types and save text beside a declared number keeps the
+  declaration even when another block saves a number there. The existing refusals for changes
+  across unlike declarations still apply. Marked saves to `date_opened`, `last_modified`,
+  `case_id` and `status` leave the standard read types in place. A timestamp written
+  as literal text to a marked property keeps its exact spelling. Settle the
+  opening-day mark before comparing a Save to Case block to its export. A
+  provisional mark would bypass the instant formatter for a stored timestamp.
+  When one follow-up writes a whole number and another writes free text to
+  the selected case's opening date, both Save to Case blocks claim the
+  mixed-writer relation alongside their individual updates. A missing day
+  projection or unresolved storage disagreement after binding is a reader
+  defect (`unsettled-case-writers`). It stops the read.
+- **A Basic close or child update that names a hidden clock directly saves its day.**
+  `caseManagement/basicActions.ts` records that projection on each write. Only the plain
+  follow-up can rely on the implicit day of a calculated Hidden Value. Where HQ also
+  sets a starting answer or loads the clock at form opening, the reader records its
+  day before inferring property types. A clock with no case write of its own keeps
+  its source bind before checking other calculations that read it. A bind the
+  calculation already supplies stays automatic. The export still names the original question
+  and keeps its date and time bind.
 - **Case changes that share an answer-keyed case ID.** The reader preserves the source
   sequence within each physical scope. A worker's device applies the resulting document order.
   HQ groups the submitted blocks by their case ID and applies the create first. Signed Preview
@@ -1650,6 +1671,14 @@ connection, including when the form has no other property to save.
 
 Ordinary forms are identified by their namespace. A shadow's external identity uses its real aligned form id because every command sharing the parent's questions has the same effective namespace. Match `shadow_parent_form_id` within this source's scrubbed ids before resolving its ordinary parent. Only the parent supplies an XForm, question identities, case blocks and writes. Read a shadow's `extra_actions.load_update_cases` in its stored sequence and resolve each repeated tag against the parent. On publish, derive or look up the target parent id independently from the entry's own id. On read-back, align both real ids even after names or menu positions change.
 
+Use `entryOperationCaseType` for the catalog, writer inference and agreement.
+The replacement receives the Advanced load's writes and any Save to Case
+change that takes its ID directly. A typed lookup in the parent's XForm
+retains its case type filter, even when its input is that same selection.
+A miss leaves the ID blank. It supplies no writer for the replacement type.
+When `withoutInheritedConditions` removes a producer's condition from a
+later update, its held lookup still uses the opening type. The placement
+validator counts the inherited group when it checks the block's path.
 
 An ordinary Search address picker keeps a canonical single-quoted text
 default, a join of two fixed nonblank text pieces, or a fixed prefix followed

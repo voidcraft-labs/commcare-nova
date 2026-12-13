@@ -1,6 +1,7 @@
 import {
 	advancedEntryActions,
 	advancedUpdateSources,
+	entryOperationCaseType,
 	formCaseSelections,
 	menuEntriesAreAdvanced,
 } from "../advancedEntryDatums";
@@ -110,6 +111,7 @@ import {
 	CASE_DEVICE_NAME_PROPERTY,
 	CASE_OPENED_DAY_PROPERTY,
 	isFacetWriteThroughIndex,
+	isSavedCaseMetadataWrite,
 	STANDARD_CASE_LIST_PROPERTY_DATA_TYPES,
 	standardCasePropertyDisplayLabel,
 } from "../standardCaseProperties";
@@ -329,9 +331,9 @@ export type RowScope =
 	| { readonly kind: "location"; readonly root: "locations" }
 	| { readonly kind: "worker-group"; readonly root: "worker-groups" }
 	| { readonly kind: "repeat"; readonly root: "form"; readonly repeat: Uuid };
-/** The per-document facts the checker reads. `caseTypes`, `hiddenTypes`,
- * `hiddenHeld` and `clockLost` are inference's (`inference.ts`); the rest are
- * read from the document as authored. */
+/** The per-document facts the checker reads. Inference supplies `caseTypes`,
+ * `writerOpinions`, `hiddenTypes`, `submittedOutputs`, `hiddenHeld` and
+ * `clockLost`. The rest are read from the document as authored. */
 export interface ExpressionFacts {
 	/** The effective catalog, standard properties included. */
 	readonly caseTypes: readonly CaseType[];
@@ -339,6 +341,9 @@ export interface ExpressionFacts {
 	readonly writerOpinions?: ExpressionInference["writerOpinions"];
 	/** A Hidden Value's data type; absent is unknown. */
 	readonly hiddenTypes: ReadonlyMap<Uuid, CasePropertyDataType>;
+	/** Each Hidden Value's individual results, available after inference settles.
+	 * A subsequent assignment cannot rely on the first destination's type. */
+	readonly submittedOutputs?: ExpressionInference["submittedOutputs"];
 	/** What Core holds for a Hidden Value, from its bind, its source slot and
 	 * its result (`Recalculate.java::wrapData`, `SetValueAction.java::processAction`). */
 	readonly hiddenHeld: ReadonlyMap<Uuid, ScalarHeld>;
@@ -624,7 +629,12 @@ export function withFormContextNode(
 /** The facts no inference decides. */
 export type UntypedExpressionFacts = Omit<
 	ExpressionFacts,
-	"caseTypes" | "hiddenTypes" | "hiddenHeld" | "clockLost" | "writerOpinions"
+	| "caseTypes"
+	| "hiddenTypes"
+	| "submittedOutputs"
+	| "hiddenHeld"
+	| "clockLost"
+	| "writerOpinions"
 >;
 
 const untypedFacts = new WeakMap<BlueprintDoc, UntypedExpressionFacts>();
@@ -750,6 +760,7 @@ export function expressionFacts(doc: BlueprintDoc): ExpressionFacts {
 		caseTypes: inference.caseTypes,
 		writerOpinions: inference.writerOpinions,
 		hiddenTypes: inference.hiddenTypes,
+		submittedOutputs: inference.submittedOutputs,
 		hiddenHeld: inference.hiddenHeld,
 		clockLost: inference.clockLost,
 	};
@@ -1420,6 +1431,13 @@ function ownerForm(doc: BlueprintDoc, slot: SlotContextRef): Uuid | undefined {
 	return formOfField(doc, slot.uuid);
 }
 
+interface SlotContextOptions {
+	readonly form?: FormStructure;
+	readonly facts?: ExpressionFacts;
+	/** A shared entry can replace the selection receiving a parent write. */
+	readonly sharedEntryUuid?: Uuid;
+}
+
 /**
  * Resolve an actual owning slot, including an absent optional expression.
  * `options.facts` replaces the document's facts: inference types each Hidden
@@ -1430,10 +1448,7 @@ export function slotContext(
 	doc: BlueprintDoc,
 	slot: SlotContextRef,
 	lookupTables: LookupTypeIndex,
-	options: {
-		readonly form?: FormStructure;
-		readonly facts?: ExpressionFacts;
-	} = {},
+	options: SlotContextOptions = {},
 ): ExpressionContext | undefined {
 	return resolveSlotContext(doc, slot, lookupTables, options);
 }
@@ -1451,9 +1466,7 @@ function resolveSlotContext(
 	doc: BlueprintDoc,
 	slot: SlotContextRef,
 	lookupTables: LookupTypeIndex,
-	options: {
-		readonly form?: FormStructure;
-		readonly facts?: ExpressionFacts;
+	options: SlotContextOptions & {
 		readonly inferenceEntries?: Map<Uuid, EntryDatumSupplies>;
 	},
 	producerForm?: FormExpressionFacts,
@@ -1849,10 +1862,15 @@ function resolveSlotContext(
 					(operation.placement.directSelectionId ||
 						operation.placement.keepTargetId)
 				);
-			// A write lands on the operation's case after any retype, or through
-			// `via` on the case above it; the form's own change saves to its
-			// module's case.
-			const startingType = operationCaseType(doc, slot.uuid, operation);
+			// The parent owns the expression and its answers. The entry selects
+			// the starting case, before any retype or step through a link.
+			const entry = options.sharedEntryUuid;
+			if (entry !== undefined && doc.forms[entry]?.shadowOf?.form !== slot.uuid)
+				return undefined;
+			const startingType =
+				entry === undefined
+					? operationCaseType(doc, slot.uuid, operation)
+					: entryOperationCaseType(doc, entry, operation);
 			const operationType = operation.retype ?? startingType;
 			const viaDestination =
 				write?.via === undefined || operationType === undefined
@@ -1883,13 +1901,14 @@ function resolveSlotContext(
 				property === CASE_OPENED_DAY_PROPERTY && write !== undefined;
 			const savedNameLeaf =
 				property === CASE_DEVICE_NAME_PROPERTY && write !== undefined;
-			// A `name` or `date_opened` leaf the reading of a Save to Case block
+			// A name or metadata leaf the reading of a Save to Case block
 			// marked holds its value as the block saves it
 			// (`CaseOperationWrite.reservedName`). The mark is the document's own
 			// fact, so a publish recording where the change is kept leaves the
 			// slot as it was.
-			const savedScalar =
-				(openingDate || savedNameLeaf) && write?.reservedName === true;
+			const savedScalar = savedNameLeaf && write?.reservedName === true;
+			const savedMetadata =
+				write !== undefined && isSavedCaseMetadataWrite(write);
 			if (facetText || savedNameLeaf) destinations.add("text");
 			else if (openingDate) destinations.add("date");
 			else if (destinationTypes === undefined && calculatesType)
@@ -1953,7 +1972,8 @@ function resolveSlotContext(
 								? { kind: "value" }
 								: {
 										kind: "assignment",
-										destinations: [...destinations],
+										destinations: savedMetadata ? [] : [...destinations],
+										...(savedMetadata && { submittedText: true as const }),
 										...(facetText && {
 											identifierText: true as const,
 										}),

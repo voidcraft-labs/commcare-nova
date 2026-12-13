@@ -597,6 +597,7 @@ function storedInstantWrite(
 	const expectation = context.profile.expectation;
 	if (
 		expectation.kind !== "assignment" ||
+		expectation.submittedText ||
 		context.slot.slot !== "case_operation_write_value" ||
 		literalStoredInstantText(text) !== text
 	)

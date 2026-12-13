@@ -120,8 +120,9 @@ interface Request {
 	/** A stored document (`document.json`'s `doc`). */
 	readonly expected?: unknown;
 	readonly canon?: boolean;
-	/** Review the changed reading over the previously adopted, unchanged app supplied as expected. */
-	readonly reviewChanges?: boolean;
+	/** Review edits over the adopted app supplied as expected. "commit"
+	 * publishes the document the builder's commit gate actually admitted. */
+	readonly reviewChanges?: boolean | "commit";
 	readonly emitApplication?: {
 		readonly appId: string;
 		readonly domain: string;
@@ -297,11 +298,23 @@ function heldOf(
 	});
 }
 
+function lookupContextFor(reading: Extract<LaneReading, { kind: "read" }>) {
+	return reading.lookup
+		? {
+				kind: "available" as const,
+				projectId: reading.lookup.projectId,
+				projectRevision: reading.lookup.projectRevision,
+				definitions: reading.lookup.definitions,
+			}
+		: LOOKUP_CONTEXT_UNAVAILABLE;
+}
+
 /** Apply the production HQ change planner to an adoption with no unpublished edits, then emit
  * the resulting app under its adopted IDs so HQ can read back the actual wire. */
 function reviewChanges(
 	previous: BlueprintDoc | undefined,
 	reading: Extract<LaneReading, { kind: "read" }>,
+	commit: boolean,
 ) {
 	if (previous === undefined)
 		throw new Error("A change review needs the previous adopted document.");
@@ -313,10 +326,18 @@ function reviewChanges(
 		renamesSince: [],
 	});
 	if (plan.kind !== "changes") return plan;
+	const verdict = commit
+		? mutationCommitVerdict(previous, plan.batch, lookupContextFor(reading))
+		: undefined;
+	if (verdict?.ok === false)
+		throw new Error(
+			`The reviewed changes failed admission: ${JSON.stringify(verdict.findings)}`,
+		);
+	const target = verdict?.nextDoc ?? plan.target;
 	return {
 		kind: plan.kind,
-		target: toPersistableDoc(plan.target),
-		application: expandDoc(plan.target, {
+		target: toPersistableDoc(target),
+		application: expandDoc(target, {
 			identity: targetWireIdentity(reading.identity),
 			lookupNaming:
 				reading.lookup && lookupWireNaming(reading.lookup.definitions),
@@ -371,18 +392,14 @@ async function firstPublishApplication(
 			];
 		}),
 	);
-	const lookupContext = reading.lookup
-		? {
-				kind: "available" as const,
-				projectId: reading.lookup.projectId,
-				projectRevision: reading.lookup.projectRevision,
-				definitions: reading.lookup.definitions,
-			}
-		: LOOKUP_CONTEXT_UNAVAILABLE;
 	const edited =
 		target.mutations === undefined
 			? undefined
-			: mutationCommitVerdict(reading.doc, target.mutations, lookupContext);
+			: mutationCommitVerdict(
+					reading.doc,
+					target.mutations,
+					lookupContextFor(reading),
+				);
 	if (edited?.ok === false)
 		throw new Error(
 			`The proof's builder edit was refused: ${JSON.stringify(edited.findings)}`,
@@ -524,7 +541,11 @@ async function answer(request: Request): Promise<Answer> {
 				firstPublishPlaces: reading.firstPublishPlaces,
 			}),
 		...(request.reviewChanges && {
-			review: reviewChanges(expectedDoc, reading),
+			review: reviewChanges(
+				expectedDoc,
+				reading,
+				request.reviewChanges === "commit",
+			),
 		}),
 		...(request.mode === "first-read" && {
 			declaration: reading.declaration,

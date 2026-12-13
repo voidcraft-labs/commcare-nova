@@ -34,7 +34,9 @@ import {
 	type BlueprintDoc,
 	type CaseOperation,
 	type Column,
+	columnSort,
 	plainColumn,
+	type SearchInputDef,
 	type Uuid,
 } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
@@ -863,7 +865,46 @@ describe("the date-and-time join", () => {
 function parentWrite(
 	clinics = false,
 	parent = clinics ? "clinic" : "household",
+	{
+		search,
+		district,
+	}: { search?: SearchInputDef; district?: "text" | "mixed" } = {},
 ): BlueprintDoc {
+	const extra = [
+		...(search
+			? [
+					{
+						property: "due",
+						answer: {
+							kind: "hidden" as const,
+							id: "due_day",
+							calculate: "today()",
+						},
+					},
+					{
+						property: "due",
+						answer: {
+							kind: "hidden" as const,
+							id: "due_note",
+							calculate: "concat('a', 'b')",
+						},
+					},
+				]
+			: []),
+		...(district === "mixed"
+			? [
+					{
+						property: "district",
+						answer: { kind: "int" as const, id: "district_number" },
+					},
+				]
+			: []),
+	].map(({ property, answer }) => ({
+		property,
+		answer,
+		form: testUuid(`linked-form-${answer.id}`),
+		field: testUuid(`linked-answer-${answer.id}`),
+	}));
 	const nameColumn = (key: string) =>
 		caseListConfigOf([
 			plainColumn(testUuid(`${key}-name`), "case_name", "Name"),
@@ -877,8 +918,9 @@ function parentWrite(
 						{
 							name: "district",
 							label: proseText("District"),
-							data_type: "text",
+							...(district !== "mixed" && { data_type: "text" as const }),
 						},
+						...(search ? [{ name: "due", label: "Due" }] : []),
 					],
 				},
 				{
@@ -902,12 +944,30 @@ function parentWrite(
 								f({ kind: "text", id: "district", uuid: testUuid("district") }),
 							],
 						},
+						...extra.map(({ form, field, answer }) => ({
+							uuid: form,
+							name: `Save ${answer.id}`,
+							type: "followup" as const,
+							fields: [f({ ...answer, uuid: field })],
+						})),
 					],
 				},
 				{
 					name: clinics ? "Clinics" : "Households",
 					caseType: parent,
-					caseListConfig: nameColumn(parent),
+					caseListConfig: {
+						...(district
+							? caseListConfigOf([
+									plainColumn(
+										testUuid("clinic-district"),
+										"district",
+										"District",
+									),
+								])
+							: nameColumn(parent)),
+						searchInputs: search ? [search] : [],
+					},
+					...(search && { caseSearchConfig: {} }),
 					forms: clinics
 						? [
 								{
@@ -930,6 +990,21 @@ function parentWrite(
 		},
 		(built) => {
 			const forms = Object.values(built.forms);
+			for (const { form, field, property } of extra)
+				built.forms[form].caseOperations = [
+					{
+						uuid: testUuid(`linked-own-${form}`),
+						id: "patient",
+						action: "own",
+						writes: [
+							{
+								property,
+								via: [{ identifier: "parent" }],
+								value: term(formField(field)),
+							},
+						],
+					},
+				];
 			const check = forms.find((form) => form.name === "Check");
 			if (check !== undefined)
 				check.caseOperations = [
@@ -1227,6 +1302,589 @@ function hiddenSeen(calculate: string): BlueprintDoc {
 		],
 	});
 }
+
+describe("case property types learned after calculations bind", () => {
+	const dueSearch = {
+		uuid: testUuid("search-due"),
+		name: "due",
+		label: "Due",
+		kind: "simple" as const,
+		type: "date-range" as const,
+		property: "due",
+		mode: { kind: "range" as const },
+		matching: "project-space" as const,
+	};
+	const followups = (caseType: string, calculations: string[]) =>
+		calculations.map((calculate, index) => ({
+			name: `Update ${index + 1}`,
+			type: "followup" as const,
+			fields: [
+				f({
+					kind: "hidden",
+					id: index === 0 ? "due_one" : "due_two",
+					calculate,
+					caseWrite: { caseType, property: "due" },
+				}),
+				f({ kind: "text", id: "note", label: "Note" }),
+			],
+		}));
+	const propertiesOf = (doc: BlueprintDoc, caseType: string) =>
+		effectiveCaseTypes(doc).find(({ name }) => name === caseType)?.properties;
+
+	it("keeps a clinic's date-range search when only linked patient forms save the property", async () => {
+		let body = exportedBody(parentWrite(true, "clinic", { search: dueSearch }));
+		for (let pass = 0; pass < 2; pass++) {
+			const result = readHqApp(await inputFor(body));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const doc = result.draft.doc;
+			expect(
+				propertiesOf(doc, "clinic")?.find(({ name }) => name === "due")
+					?.data_type,
+			).toBe("text");
+			expect(
+				propertiesOf(doc, "patient")?.some(({ name }) => name === "due"),
+			).toBe(false);
+			expect(
+				doc.modules[doc.moduleOrder[1]].caseListConfig?.searchInputs,
+			).toMatchObject([
+				{
+					kind: "simple",
+					type: "date-range",
+					property: "due",
+					matching: "project-space",
+				},
+			]);
+			body = exportedBody(doc);
+			const [patients] = body.modules as { forms: unknown[] }[];
+			expect(patients.forms.slice(1)).toMatchObject(
+				["/data/due_day", "/data/due_note"].map((path) => ({
+					actions: {
+						update_case: { update: { "parent/due": { question_path: path } } },
+					},
+				})),
+			);
+		}
+	});
+
+	it("reconsiders a clinic column's previous declaration when another patient form saves a number through the parent link", async () => {
+		let held = parentWrite(true, "clinic", { district: "text" });
+		let body = exportedBody(parentWrite(true, "clinic", { district: "mixed" }));
+		for (let pass = 0; pass < 2; pass++) {
+			const result = readHqApp(await inputFor(body, { held: heldAppOf(held) }));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			held = result.draft.doc;
+			const clinic = held.caseTypes?.find(({ name }) => name === "clinic");
+			expect(
+				clinic?.properties.find(({ name }) => name === "district"),
+			).toBeDefined();
+			expect(
+				clinic?.properties.find(({ name }) => name === "district")?.data_type,
+			).toBeUndefined();
+			expect(
+				propertiesOf(held, "clinic")?.find(({ name }) => name === "district")
+					?.data_type,
+			).toBe("text");
+			body = exportedBody(held);
+			const [patients] = body.modules as { forms: unknown[] }[];
+			expect(patients.forms).toMatchObject(
+				["/data/district", "/data/district_number"].map((path) => ({
+					actions: {
+						update_case: {
+							update: { "parent/district": { question_path: path } },
+						},
+					},
+				})),
+			);
+		}
+	});
+
+	it("retains the date and number that two calculations copy back while typing a third property from both", async () => {
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: "visit_day", label: "Visit day", data_type: "date" },
+						{ name: "count", label: "Count", data_type: "int" },
+						{ name: "due", label: "Due" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseSearchConfig: {},
+					caseListConfig: {
+						...caseListConfigOf([
+							plainColumn(testUuid("count-column"), "count", "Count", {
+								sort: columnSort("asc", 0, undefined, undefined, "integer"),
+							}),
+						]),
+						searchInputs: [
+							dueSearch,
+							{
+								uuid: testUuid("visit-search"),
+								kind: "simple",
+								type: "date-range",
+								name: "visit_day",
+								property: "visit_day",
+								label: "Visit day",
+								mode: { kind: "range" },
+							},
+						],
+					},
+					forms: [
+						...["visit_day", "count"].map((property) => ({
+							name: `Copy ${property}`,
+							type: "followup" as const,
+							fields: [
+								f({
+									kind: "hidden",
+									id: "copied",
+									calculate: `#patient/${property}`,
+									caseWrite: { caseType: "patient", property },
+								}),
+							],
+						})),
+						...followups("patient", ["#patient/visit_day", "#patient/count"]),
+					],
+				},
+			],
+		});
+		let body = exportedBody(doc);
+		for (let pass = 0; pass < 2; pass++) {
+			const result = readHqApp(await inputFor(body));
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			const read = result.draft.doc;
+			const typeOf = (property: string) =>
+				propertiesOf(read, "patient")?.find(({ name }) => name === property)
+					?.data_type;
+			expect(typeOf("visit_day")).toBe("date");
+			expect(typeOf("count")).toBe("int");
+			expect(typeOf("due")).toBe("text");
+			expect(
+				read.modules[read.moduleOrder[0]].caseListConfig?.searchInputs[0],
+			).toMatchObject({
+				property: "due",
+				matching: "project-space",
+			});
+			body = exportedBody(read);
+		}
+	});
+
+	const copyFor =
+		(caseType: string) =>
+		(property: string, from: string, start = false) => ({
+			name: `Save ${from} as ${property}`,
+			type: "followup" as const,
+			fields: [
+				f({
+					kind: "hidden",
+					id: `copy_${from}_to_${property}`,
+					...(start
+						? { default_value: `#${caseType}/${from}` }
+						: { calculate: `#${caseType}/${from}` }),
+					caseWrite: { caseType, property },
+				}),
+			],
+		});
+	it.each([
+		"first read",
+		"two pairs in reverse order",
+		"changed since publish",
+	])(
+		"keeps numeric order and date-range matching when forms copy prior values both ways (%s)",
+		async (scenario) => {
+			const copy = copyFor("patient");
+			const pairs = [{ number: "count", date: "due" }];
+			if (scenario === "two pairs in reverse order")
+				pairs.push({ number: "points", date: "return_day" });
+			const selfCopies = pairs.flatMap(({ number, date }) => [
+				copy(number, number),
+				copy(date, date),
+			]);
+			const forms = [
+				...selfCopies,
+				...pairs.flatMap(({ number, date }) => [
+					copy(date, number),
+					copy(number, date, true),
+				]),
+			];
+			if (scenario === "two pairs in reverse order") forms.reverse();
+			const properties = pairs.flatMap(({ number, date }) => [number, date]);
+			const app = (before: boolean) =>
+				buildDoc({
+					caseTypes: [
+						{
+							name: "patient",
+							properties: properties.map((name) => ({
+								name,
+								label: name,
+								data_type: before
+									? name === "count"
+										? ("int" as const)
+										: ("date" as const)
+									: ("text" as const),
+							})),
+						},
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseSearchConfig: {},
+							caseListConfig: {
+								...caseListConfigOf(
+									pairs.map(({ number }, order) =>
+										plainColumn(testUuid(`order-${number}`), number, number, {
+											sort: columnSort(
+												"asc",
+												order,
+												undefined,
+												undefined,
+												"integer",
+											),
+										}),
+									),
+								),
+								searchInputs: pairs.map(({ date }) => ({
+									...dueSearch,
+									uuid: testUuid(`search-${date}`),
+									name: date,
+									property: date,
+									label: date,
+								})),
+							},
+							forms: before ? selfCopies : forms,
+						},
+					],
+				});
+			let body = exportedBody(app(false));
+			let held =
+				scenario === "changed since publish" ? heldAppOf(app(true)) : undefined;
+			for (let pass = 0; pass < 2; pass++) {
+				const result = readHqApp(await inputFor(body, held ? { held } : {}));
+				if (result.kind !== "read")
+					throw new Error(JSON.stringify(result.findings));
+				expect(result.defects).toEqual([]);
+				const read = result.draft.doc;
+				if (held) held = heldAppOf(read);
+				for (const name of properties) {
+					const property = propertiesOf(read, "patient")?.find(
+						(one) => one.name === name,
+					);
+					expect(property).toBeDefined();
+					expect(property?.data_type).toBeUndefined();
+				}
+				expect(
+					read.modules[read.moduleOrder[0]].caseListConfig?.searchInputs,
+				).toMatchObject(
+					pairs.map(({ date }) => ({
+						property: date,
+						type: "date-range",
+						matching: "project-space",
+					})),
+				);
+				const field = (id: string) =>
+					Object.values(read.fields).find((item) => item.id === id);
+				expect(field("copy_count_to_due")).toMatchObject({
+					calculate: { term: { property: "count" } },
+				});
+				expect(field("copy_due_to_count")).toMatchObject({
+					default_value: { term: { property: "due" } },
+				});
+				body = exportedBody(read);
+				expect(body.modules).toMatchObject([
+					{
+						case_details: {
+							short: {
+								sort_elements: pairs.map(({ number }) => ({
+									type: "int",
+									field: number,
+								})),
+							},
+						},
+					},
+				]);
+			}
+		},
+	);
+
+	it.each(["search", "filter", "numeric sort", "date sort"] as const)(
+		"keeps both hidden answers as text when a %s suggests another type",
+		async (use) => {
+			const sorted = use === "numeric sort" || use === "date sort";
+			const number = use === "numeric sort" || use === "filter";
+			const doc = buildDoc({
+				caseTypes: [
+					{ name: "patient", properties: [{ name: "due", label: "Due" }] },
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						...(use === "search" && { caseSearchConfig: {} }),
+						caseListConfig: {
+							...caseListConfigOf([
+								plainColumn(
+									testUuid("due-column"),
+									"due",
+									"Due",
+									sorted
+										? {
+												sort: columnSort(
+													"asc",
+													0,
+													undefined,
+													undefined,
+													number ? "integer" : undefined,
+												),
+											}
+										: {},
+								),
+							]),
+							searchInputs: use === "search" ? [dueSearch] : [],
+						},
+						forms: followups("patient", [
+							number ? "1 + 2" : "today()",
+							"concat('a', 'b')",
+						]),
+					},
+				],
+			});
+			let body = exportedBody(doc);
+			const short = (source: typeof body) =>
+				(
+					source.modules as {
+						case_details: {
+							short: {
+								filter: string;
+								sort_elements: { type: string }[];
+							};
+						};
+					}[]
+				)[0].case_details.short;
+			if (use === "filter") short(body).filter = "due = 18";
+			if (use === "date sort") short(body).sort_elements[0].type = "date";
+			if (use === "numeric sort")
+				expect(short(body).sort_elements[0].type).toBe("int");
+			for (let pass = 0; pass < 2; pass++) {
+				const result = readHqApp(await inputFor(body));
+				if (result.kind !== "read")
+					throw new Error(JSON.stringify(result.findings));
+				expect(result.defects).toEqual([]);
+				const read = result.draft.doc;
+				expect(
+					propertiesOf(read, "patient")?.find(({ name }) => name === "due")
+						?.data_type,
+				).toBe("text");
+				const list = read.modules[read.moduleOrder[0]].caseListConfig;
+				if (use === "search")
+					expect(list?.searchInputs).toMatchObject([
+						{
+							kind: "simple",
+							type: "date-range",
+							property: "due",
+							matching: "project-space",
+						},
+					]);
+				if (use === "filter")
+					expect(list?.filter).toEqual(eq(prop("patient", "due"), literal(18)));
+				body = exportedBody(read);
+				if (sorted)
+					expect(short(body).sort_elements[0].type).toBe(
+						number ? "int" : "plain",
+					);
+			}
+		},
+	);
+
+	it.each([
+		{ search: false, copies: false },
+		{ search: true, copies: false },
+		{ search: false, copies: true },
+		{ search: true, copies: true },
+	])(
+		"types local writers from values carried by a type change (Search $search, copies both ways $copies)",
+		async ({ search, copies }) => {
+			const form = testUuid("change-patient");
+			const create = testUuid("create-patient");
+			const answers = ["amount", "comment", "due"];
+			const copy = copyFor("visit");
+			const archive = testUuid("archive-visit");
+			const note = testUuid("archive-note");
+			const doc = buildDoc(
+				{
+					caseTypes: ["patient", "visit", ...(copies ? ["archived"] : [])].map(
+						(name) => ({
+							name,
+							properties: [...answers, "outcome"].map((property) => ({
+								name: property,
+								label: property,
+							})),
+						}),
+					),
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							forms: [
+								{
+									uuid: form,
+									name: "Record visit",
+									type: "followup",
+									fields: [
+										f({ kind: "int", id: "amount", uuid: testUuid("amount") }),
+										f({
+											kind: "text",
+											id: "comment",
+											uuid: testUuid("comment"),
+										}),
+										f({ kind: "date", id: "due", uuid: testUuid("due") }),
+									],
+								},
+							],
+						},
+						{
+							name: "Visits",
+							caseType: "visit",
+							...(search && { caseSearchConfig: {} }),
+							caseListConfig: {
+								...caseListConfigOf([
+									plainColumn(testUuid("visit-name"), "case_name", "Name"),
+								]),
+								searchInputs: search ? [dueSearch] : [],
+							},
+							forms: copies
+								? [
+										copy("amount", "amount"),
+										copy("due", "due"),
+										copy("due", "amount"),
+										copy("amount", "due", true),
+										{
+											name: "Archive visit",
+											uuid: archive,
+											type: "followup",
+											fields: [
+												f({ kind: "text", id: "archive_note", uuid: note }),
+											],
+										},
+									]
+								: followups("visit", ["#visit/amount", "#visit/comment"]),
+						},
+					],
+				},
+				(draft) => {
+					const comment = term(formField(testUuid("comment")));
+					draft.forms[form].caseOperations = [
+						{
+							uuid: testUuid("own-patient"),
+							id: "patient",
+							action: "own",
+							writes: [{ property: "outcome", value: comment }],
+						},
+						{
+							uuid: create,
+							id: "mk",
+							action: "create",
+							caseType: "patient",
+							target: { kind: "new" },
+							name: comment,
+							writes: answers.map((property) => ({
+								property,
+								value: term(formField(testUuid(property))),
+							})),
+						},
+						{
+							uuid: testUuid("change-to-visit"),
+							id: "again",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "op", opUuid: create },
+							retype: "visit",
+							writes: [{ property: "outcome", value: comment }],
+						},
+					];
+					if (copies) {
+						const made = testUuid("create-visit");
+						const value = term(formField(note));
+						draft.forms[archive].caseOperations = [
+							{
+								uuid: testUuid("own-visit"),
+								id: "visit",
+								action: "own",
+								writes: [{ property: "outcome", value }],
+							},
+							{
+								uuid: made,
+								id: "mk",
+								action: "create",
+								caseType: "visit",
+								target: { kind: "new" },
+								name: value,
+							},
+							{
+								uuid: testUuid("change-to-archive"),
+								id: "again",
+								action: "update",
+								caseType: "visit",
+								target: { kind: "op", opUuid: made },
+								retype: "archived",
+								writes: [{ property: "outcome", value }],
+							},
+						];
+					}
+				},
+			);
+			let body = exportedBody(doc);
+			for (let pass = 0; pass < 2; pass++) {
+				const result = readHqApp(await inputFor(body));
+				if (result.kind !== "read")
+					throw new Error(JSON.stringify(result.findings));
+				expect(result.defects).toEqual([]);
+				const read = result.draft.doc;
+				const typeOf = (type: string, property: string) =>
+					propertiesOf(read, type)?.find(({ name }) => name === property)
+						?.data_type;
+				expect(typeOf("patient", "due")).toBe("date");
+				expect(typeOf("patient", "amount")).toBe("int");
+				if (copies) {
+					for (const type of ["visit", "archived"]) {
+						expect(typeOf(type, "comment")).toBe("text");
+						for (const name of ["amount", "due"]) {
+							expect(
+								propertiesOf(read, type)?.some((entry) => entry.name === name),
+							).toBe(true);
+							expect(typeOf(type, name)).toBeUndefined();
+						}
+					}
+					if (search)
+						expect(
+							read.modules[read.moduleOrder[1]].caseListConfig?.searchInputs,
+						).toMatchObject([
+							{
+								property: "due",
+								type: "date-range",
+								matching: "project-space",
+							},
+						]);
+				} else {
+					expect(typeOf("visit", "comment")).toBe("text");
+					expect(typeOf("visit", "amount")).toBe("int");
+					expect(typeOf("visit", "due")).toBe("text");
+				}
+				body = exportedBody(read);
+			}
+		},
+	);
+});
 
 describe("a Hidden Value bound as a date and time", () => {
 	it("types the property it alone writes from its bind, where its value gives no type", async () => {

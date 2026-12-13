@@ -83,6 +83,7 @@ import {
 	isFacetWriteThroughIndex,
 	isLinkedRecordWritePath,
 	isParentUserWritePath,
+	isSavedCaseMetadataWrite,
 	isSavedCasePropertySharingMetadata,
 	isSelectedEntryCaseTarget,
 	linksCaseIdWithoutTypeAssertion,
@@ -1229,6 +1230,7 @@ interface EvalRequest {
 	readonly generatedReading?: "binding" | "xpathString" | "shared";
 	/** A form looks up the ID and type in a single case predicate. */
 	readonly lookupType?: string;
+	readonly submittedCalculation?: (field: Uuid) => string | undefined;
 	readonly keepsCaseLeaf?: boolean;
 	readonly dateTimeBinding?: true;
 }
@@ -1527,6 +1529,7 @@ async function evaluateBatch(
 												request.lookupType !== undefined
 													? true
 													: undefined,
+											submittedCalculation: request.submittedCalculation,
 										},
 										request.savedAsText === true,
 										request.keepsCaseLeaf,
@@ -3714,6 +3717,31 @@ function isGeneratedScalar(value: unknown): value is GeneratedScalar {
 	);
 }
 
+/** A later bind reads the very same untyped update the form submits. A
+ * timestamp held as a Date becomes the viewer's day, while the identical
+ * spelling held as a String stays intact. */
+function savedCalculationReader(
+	program: CaseOperationProgram | undefined,
+	instance: PhysicalInstance,
+): EvalRequest["submittedCalculation"] {
+	const classes = instance.untypedAnswerClasses;
+	if (!classes || !program?.formFieldCalculations) return;
+	const calculations = program.formFieldCalculations;
+	return (field) => {
+		const held = classes.get(field);
+		const answer = instance.formFields.get(field);
+		if (
+			held === undefined ||
+			typeof answer !== "string" ||
+			!calculations.has(field)
+		)
+			return;
+		return held === "date"
+			? dayText(answer, resolveViewerTimeZone(program.viewerTimeZone))
+			: answer;
+	};
+}
+
 function generatedCaseLeaf(
 	node: FormCaseEffectRef,
 	instance: number,
@@ -3930,6 +3958,10 @@ function generatedCaseLeaf(
 			numberCalculation:
 				write && expression === write.value
 					? propertyNumberCalculation(args.operations, producer.envelope, write)
+					: undefined,
+			submittedCalculation:
+				write && isSavedCaseMetadataWrite(write)
+					? savedCalculationReader(args.operations, producer)
 					: undefined,
 			...(facet.role === "modified-at"
 				? { dateTimeBinding: true as const }
@@ -4546,6 +4578,7 @@ async function resolveOperationProgram(
 			numberCalculation?: EvalRequest["numberCalculation"];
 			generatedReading?: EvalRequest["generatedReading"];
 			lookupType?: string;
+			submittedCalculation?: EvalRequest["submittedCalculation"];
 			keepsCaseLeaf?: boolean;
 			dateTimeBinding?: true;
 		},
@@ -4639,6 +4672,7 @@ async function resolveOperationProgram(
 		for (const [writeIndex, write] of (operation.writes ?? []).entries()) {
 			if (skippedWrites.get(index)?.has(writeIndex)) continue;
 			const captureLink = instance.envelope.captureLinkWrites?.get(writeIndex);
+			const metadata = isSavedCaseMetadataWrite(write);
 			request(
 				index,
 				{ write: writeIndex },
@@ -4656,13 +4690,18 @@ async function resolveOperationProgram(
 						captureLink === undefined
 							? write.value
 							: submittedCaptureLink(args, instance, captureLink),
+					submittedCalculation: metadata
+						? savedCalculationReader(program, instance)
+						: undefined,
 					keepsCaseLeaf:
-						!isScalarColumnWrite(write.property) &&
-						(write.fromLinkedRecord ||
-							acceptsRetainedCaseText(
-								writeDataType(program, instance.envelope, writeIndex),
-							)),
-					...((write.untypedAnswer ||
+						metadata ||
+						(!isScalarColumnWrite(write.property) &&
+							(write.fromLinkedRecord ||
+								acceptsRetainedCaseText(
+									writeDataType(program, instance.envelope, writeIndex),
+								))),
+					...((metadata ||
+						write.untypedAnswer ||
 						(!write.fromLinkedRecord &&
 							!isScalarColumnWrite(write.property) &&
 							writeDataType(program, instance.envelope, writeIndex) ===
@@ -6246,8 +6285,10 @@ async function resolveOperationProgram(
 				answerField && !answerField.link
 					? program.formFieldTypes?.get(answerField.field)
 					: undefined;
+			const metadata = isSavedCaseMetadataWrite(write);
 			const untypedClass =
-				write.untypedAnswer && answerField?.link === false
+				(write.untypedAnswer || (metadata && calculatedAnswer)) &&
+				answerField?.link === false
 					? instance.untypedAnswerClasses?.get(answerField.field)
 					: undefined;
 			// A question's answer the form holds as text is never read as a
@@ -6269,11 +6310,28 @@ async function resolveOperationProgram(
 			let preserveCaseLeaf = leaf !== undefined;
 			let value: JsonValue | undefined;
 			let deviceOpenedDate: string | null | undefined;
+			// A direct date question contributes the viewer's day. Calculated
+			// answers already used their verified class in the output branch.
+			const sendsDay =
+				metadata &&
+				(!calculatedAnswer || untypedClass === undefined) &&
+				answerField?.link === false &&
+				(untypedClass ?? program.formFieldHeld?.get(answerField.field)) ===
+					"date";
+			const submittedScalar =
+				sendsDay && numericAnswer instanceof Date && sourceType === "datetime"
+					? instantDatetimeValue(numericAnswer.getTime(), viewerZone()).slice(
+							0,
+							10,
+						)
+					: sendsDay && typeof numericAnswer === "string"
+						? dayText(numericAnswer, viewerZone())
+						: numericAnswer;
 			if (write.property === CASE_OPENED_DAY_PROPERTY) {
 				const text =
-					evaluated instanceof Date && sourceType !== "datetime"
-						? localDayText(evaluated)
-						: evaluatedText(evaluated);
+					submittedScalar instanceof Date && sourceType !== "datetime"
+						? localDayText(submittedScalar)
+						: calculatedCaseLeafText(submittedScalar);
 				const date = caseOpenedDateWrite(text);
 				if (date === undefined)
 					throw new CaptureSubmissionRejectedError(
@@ -6298,10 +6356,10 @@ async function resolveOperationProgram(
 			) {
 				value = storedText(
 					storageValueFromEvaluation(
-						numericAnswer,
+						submittedScalar,
 						copiedCaseDay
 							? "date"
-							: sourceType === "datetime" && !write.untypedAnswer
+							: sourceType === "datetime" && !metadata && !write.untypedAnswer
 								? "datetime"
 								: "text",
 						viewerZone(),

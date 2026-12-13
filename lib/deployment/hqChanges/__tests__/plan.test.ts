@@ -104,6 +104,7 @@ import {
 	whenInput,
 } from "@/lib/domain/expression";
 import { formField, isBlank, not } from "@/lib/domain/expression/builders";
+import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { mapExpressionAst } from "@/lib/domain/expression/mapAst";
 import type { Expression } from "@/lib/domain/expression/types";
 import {
@@ -2537,6 +2538,353 @@ describe("the case catalog a change reaches", () => {
 		expect(
 			plan.batch.filter((mutation) => mutation.kind === "setCaseProperty"),
 		).toHaveLength(1);
+	});
+
+	// The Basic answer and the conditional calculation can both save numbers.
+	// HQ can change the calculation to also save blue, change a Text answer to
+	// a Whole number, or start saving both to a property only Nova knew about.
+	function results(
+		state: "int" | "decimal" | "text" | "unused" | "joined",
+		unusedType: "text" | "decimal" = "text",
+	) {
+		const count = id("plan-count");
+		const flag = id("plan-flag");
+		const calculate = id("plan-calculate");
+		const otherwise = state === "int" ? 8 : state === "decimal" ? 6.25 : "blue";
+		return buildDoc(
+			{
+				appId: APP_ID,
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "weight", label: "Weight", data_type: "decimal" },
+							{
+								name: "result",
+								label: "Visit result",
+								...(state !== "joined" && {
+									data_type: state === "unused" ? unusedType : state,
+								}),
+							},
+						],
+					},
+				],
+				modules: [
+					{
+						uuid: PATIENTS,
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: VISIT,
+								name: "Visit",
+								type: "followup",
+								fields: [
+									f({ uuid: WEIGHT, id: "weight", kind: "int" }),
+									f({
+										uuid: count,
+										id: "count",
+										kind: state === "text" ? "text" : "int",
+									}),
+								],
+							},
+							{
+								uuid: calculate,
+								name: "Calculate result",
+								type: "followup",
+								fields: [f({ uuid: flag, id: "flag", kind: "text" })],
+							},
+						],
+					},
+				],
+			},
+			(doc) => {
+				const writes = [
+					{ property: "weight", value: term(formField(id(WEIGHT))) },
+				];
+				if (state !== "unused")
+					writes.unshift({ property: "result", value: term(formField(count)) });
+				doc.forms[id(VISIT)].caseOperations = [
+					{ uuid: id("plan-own"), id: "patient", action: "own", writes },
+				];
+				if (state === "unused") return;
+				doc.forms[calculate].caseOperations = [
+					{
+						uuid: id("plan-record"),
+						id: "record_result",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{
+								property: "result",
+								value: ifExpr(
+									eq(formField(flag), literal("yes")),
+									term(literal(7)),
+									term(literal(otherwise)),
+								),
+							},
+						],
+					},
+				];
+			},
+		);
+	}
+
+	it.each(["int", "text", "unused"] as const)(
+		"admits joined text from two HQ writers over a previously %s property",
+		async (previous) => {
+			const ref = results(previous);
+			const theirs = results("joined");
+			assertAdmittedDoc(ref);
+			assertAdmittedDoc(theirs);
+			const plan = changesOf(await planOf(ref, theirs));
+			const verdict = admitted(ref, plan.batch);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			expect(catalogOf(verdict.nextDoc, "patient")).toStrictEqual([
+				{ name: "weight", label: proseText("Weight"), data_type: "decimal" },
+				{ name: "result", label: proseText("Visit result") },
+			]);
+			expect(
+				inferExpressionTypes(verdict.nextDoc)
+					.propertyTypes.get("patient")
+					?.get("result"),
+			).toMatchObject({
+				type: "text",
+				origin: { kind: "joined", types: ["int", "text"] },
+			});
+		},
+	);
+
+	it.each([
+		["text", "decimal"],
+		["decimal", "int"],
+	] as const)(
+		"takes the first HQ writes to an unused %s property with a %s calculation",
+		async (declared, writers) => {
+			const ref = results("unused", declared);
+			const theirs = results(writers);
+			assertAdmittedDoc(ref);
+			assertAdmittedDoc(theirs);
+			const plan = changesOf(await planOf(ref, theirs));
+			const verdict = admitted(ref, plan.batch);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			for (const form of [id(VISIT), id("plan-calculate")])
+				expect(
+					verdict.nextDoc.forms[form].caseOperations?.flatMap(
+						(operation) => operation.writes ?? [],
+					),
+				).toContainEqual(expect.objectContaining({ property: "result" }));
+			expect(catalogOf(verdict.nextDoc, "patient")).toStrictEqual([
+				{ name: "weight", label: proseText("Weight"), data_type: "decimal" },
+				{
+					name: "result",
+					label: proseText("Visit result"),
+					...(declared === "decimal" && { data_type: "decimal" }),
+				},
+			]);
+			expect(
+				inferExpressionTypes(verdict.nextDoc)
+					.propertyTypes.get("patient")
+					?.get("result"),
+			).toMatchObject({
+				type: "decimal",
+				origin: { kind: declared === "decimal" ? "declared" : "operation" },
+			});
+		},
+	);
+
+	it.each([
+		["decimal", "int", "answer", "decimal"],
+		["text", "text", "answer", "text"],
+		["text", "int", "answer", undefined],
+		["date", "datetime", "moment", undefined],
+		["date", "datetime", "day", "date"],
+	] as const)(
+		"checks an unused %s declaration against the first %s %s saved through the parent link",
+		async (declared, answer, save, kept) => {
+			const ref = buildDoc({
+				appId: APP_ID,
+				caseTypes: [
+					{
+						name: "household",
+						properties: [
+							{ name: "district", label: "Home district", data_type: declared },
+						],
+					},
+					{
+						name: "patient",
+						parent_type: "household",
+						relationship: "child",
+						properties: [],
+					},
+				],
+				modules: [
+					{
+						uuid: PATIENTS,
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: VISIT,
+								name: "Visit",
+								type: "followup",
+								fields: [f({ uuid: DISTRICT, id: "district", kind: answer })],
+							},
+						],
+					},
+					{
+						uuid: HOUSEHOLDS,
+						name: "Households",
+						caseType: "household",
+						caseListMenuItem: {},
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [],
+					},
+				],
+			});
+			// Only the patient's Basic update names district in HQ. Neither
+			// a household column nor a preload supplies its type to the reader.
+			const theirs = produce(ref, (draft) => {
+				const household = draft.caseTypes?.find(
+					(type) => type.name === "household",
+				);
+				const own = draft.forms[id(VISIT)].caseOperations?.[0];
+				if (!household || !own) throw new Error("Missing visit or household.");
+				// A date destination saves the question's day directly.
+				// Without that declaration a datetime saves the full moment.
+				if (save !== "day") household.properties = [];
+				own.writes = [
+					{
+						property: "district",
+						via: [{ identifier: "parent" }],
+						value: term(formField(DISTRICT)),
+					},
+				];
+			});
+			assertAdmittedDoc(ref);
+			assertAdmittedDoc(theirs);
+			const plan = changesOf(await planOf(ref, theirs));
+			const verdict = admitted(ref, plan.batch);
+			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+			const doc = verdict.nextDoc;
+			const field = term(formField(DISTRICT));
+			expect(doc.forms[id(VISIT)].caseOperations).toMatchObject([
+				{
+					action: "own",
+					writes: [
+						{
+							property: "district",
+							via: [{ identifier: "parent" }],
+							value: save === "day" ? dateCoerce(field) : field,
+						},
+					],
+				},
+			]);
+			expect(catalogOf(doc, "household")).toStrictEqual([
+				{
+					name: "district",
+					label: proseText("Home district"),
+					...(kept !== undefined && { data_type: kept }),
+				},
+			]);
+			expect(
+				inferExpressionTypes(doc)
+					.propertyTypes.get("household")
+					?.get("district"),
+			).toMatchObject({
+				type: kept ?? answer,
+				origin: { kind: kept === undefined ? "field" : "declared" },
+			});
+			if (answer === "datetime") {
+				expect(doc.appSettings.runsOnlyOn).toBe("android");
+				for (const app of [theirs, doc])
+					expect(servedExport(app).body).toHaveProperty(
+						"modules.0.forms.0.actions.update_case.update.parent/district.question_path",
+						save === "day" ? "/data/district" : "/data/nova_datetime_district",
+					);
+			}
+		},
+	);
+
+	it("keeps declared text shared by a calendar day and a text answer across an HQ app rename", async () => {
+		const seen = id("plan-seen");
+		const note = id(NOTE);
+		const ref = buildDoc(
+			{
+				appId: APP_ID,
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "seen_on", label: "Seen on", data_type: "text" },
+						],
+					},
+				],
+				modules: [
+					{
+						uuid: PATIENTS,
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: VISIT,
+								name: "Visit",
+								type: "followup",
+								fields: [f({ uuid: seen, id: "seen", kind: "datetime" })],
+							},
+							{
+								uuid: HOME,
+								name: "Home visit",
+								type: "followup",
+								fields: [f({ uuid: note, id: "note", kind: "text" })],
+							},
+						],
+					},
+				],
+			},
+			(doc) => {
+				for (const [form, value] of [
+					[VISIT, dateCoerce(term(formField(seen)))],
+					[HOME, term(formField(note))],
+				] as const) {
+					doc.forms[id(form)].caseOperations = [
+						{
+							uuid: id(`${form}-own`),
+							id: "patient",
+							action: "own",
+							placement: { kind: "basic", slot: "own" },
+							writes: [{ property: "seen_on", value }],
+						},
+					];
+				}
+			},
+		);
+		assertAdmittedDoc(ref);
+		const theirs = committed(ref, [{ kind: "setAppName", name: "Visits" }]);
+		const plan = changesOf(await planOf(ref, theirs));
+		const verdict = admitted(ref, plan.batch);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		expect(verdict.nextDoc.appName).toBe("Visits");
+		expect(verdict.nextDoc.appSettings.runsOnlyOn).toBe("android");
+		expect(catalogOf(verdict.nextDoc, "patient")).toStrictEqual([
+			{ name: "seen_on", label: proseText("Seen on"), data_type: "text" },
+		]);
+		for (const form of [VISIT, HOME])
+			expect(verdict.nextDoc.forms[id(form)].caseOperations).toStrictEqual(
+				ref.forms[id(form)].caseOperations,
+			);
 	});
 
 	it("retires a case type the changed app no longer uses, and lists it", async () => {

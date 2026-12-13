@@ -232,7 +232,6 @@ export function basicWorkerAction(
 				!appendedNameTaken(facts, USERCASE_BLOCK_NAME, undefined)),
 	);
 }
-
 /** The element HQ's build appends for the basic subcase at `index`, where
  *  its repeat holds another or it runs in none
  *  (`models/form_actions.py::OpenSubCaseAction.form_element_name`). */

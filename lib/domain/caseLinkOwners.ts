@@ -1254,7 +1254,7 @@ function openingChoices(
 					if (id === undefined) open = true;
 					else ids.add(id);
 				},
-				true,
+				"reachable",
 			);
 		collect(value);
 		// A calculation can recover an ID that another choice embedded
@@ -1652,7 +1652,7 @@ function calculatedIdText(
 				)
 					transformed(calculatedIdText(child.value, sourceOf));
 		},
-		true,
+		"reachable",
 	);
 	return { sources, matches, fragments, nonempty, containsWhole };
 }

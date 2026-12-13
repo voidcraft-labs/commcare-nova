@@ -9,7 +9,7 @@ surface manifest and the reader in `lib/commcare/CLAUDE.md` and
 binding CommCare facts in `docs/architecture/complex-apps.md`, and the proof
 lane in `proof/README.md`.
 
-**Step 7 is not finished.** Its foundation is built, and 52 entries of the
+**Step 7 is not finished.** Its foundation is built, and 51 entries of the
 surface manifest are still HELD-NEW: Nova cannot hold them yet, and each one
 stops a bring-in as "not yet" where a source holds it. Step 7's plan is
 [`7-rest-of-model.md`](7-rest-of-model.md), with its shared rules for proof,
@@ -65,8 +65,7 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   `lib/commcare/reader/caseManagement/`, `lib/doc/caseOperationOrder.ts`). Left: the day of a date and time saved
   where Nova holds no `date` property for it; a write of the worker's record
   to a key no worker property takes; a label as an advanced write, name
-  source or preload target; mixed writers a fixed-type property cannot take
-  as text; a load or write through an index whose case type the app does not
+  source or preload target; a load or write through an index whose case type the app does not
   state, or whose name a worker runs but Nova does not hold; an update key
   through a `user` index from a platform-owned type; and six Save to Case
   orders and types: a change a device and HQ's server apply in opposite

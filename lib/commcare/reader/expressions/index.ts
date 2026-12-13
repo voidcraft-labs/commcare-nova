@@ -89,7 +89,11 @@ import {
 import { rethrowWorkStop } from "../../workMeter";
 import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
 import { instanceSourcesAfterScan } from "../../xpath/instanceSources";
-import { declareScannedParent, noteProperty } from "../caseManagement/catalog";
+import {
+	declareScannedParent,
+	noteProperty,
+	withKnownWriterTypes,
+} from "../caseManagement/catalog";
 import { type HandOffKind, sameJson } from "../jsonCursor";
 import {
 	type PendingExpression,
@@ -1247,7 +1251,13 @@ export function* readExpressionsSteps(
 					([, tree]) => !refusedTrees.has(tree) && !left.has(tree),
 				),
 			);
-			const doc = written(over, pending, sites, trees);
+			const bound = written(over, pending, sites, trees);
+			// The staging pass holds only the Hidden Values. Wait until the
+			// case operations also have their calculated values.
+			const doc =
+				left === refusedTrees
+					? withKnownWriterTypes(bound, env.knownCaseTypes)
+					: bound;
 			let more = false;
 			for (const [index, tree] of trees) {
 				const context = contextOf(
@@ -1573,11 +1583,9 @@ export function* readExpressionsSteps(
 	}
 	yield;
 	const circumstances: ExpressionReading["circumstances"][number][] = [];
-	const checked = written(
-		base,
-		pending,
-		sites,
-		new Map([...boundTrees(), ...leveled]),
+	const checked = withKnownWriterTypes(
+		written(base, pending, sites, new Map([...boundTrees(), ...leveled])),
+		env.knownCaseTypes,
 	);
 
 	yield;

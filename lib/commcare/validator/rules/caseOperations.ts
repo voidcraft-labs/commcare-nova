@@ -132,7 +132,10 @@ import {
 	textHeldBesideNumber,
 	textHoldDeclaration,
 } from "@/lib/domain/caseTypeFormula";
-import { slotTypeErrors } from "@/lib/domain/caseWriteMark";
+import {
+	openingDayNeedsSlotCheck,
+	slotTypeErrors,
+} from "@/lib/domain/caseWriteMark";
 import {
 	caseWriteCalendarDayRead,
 	caseWriteValueField,
@@ -146,6 +149,10 @@ import {
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { formNodeGraph } from "@/lib/domain/expression/formNodes";
+import {
+	directHiddenDayWriter,
+	inferExpressionTypes,
+} from "@/lib/domain/expression/inference";
 import { scalarRepeatPathFrom } from "@/lib/domain/expression/openingRepeat";
 import { resolveRelationDestination } from "@/lib/domain/expression/relationDestination";
 import { textWritesHeldBesideNumber } from "@/lib/domain/expression/textHeldBesideNumber";
@@ -1932,7 +1939,14 @@ function validateWrites(
 				),
 			);
 		const fieldOwnsAssignment =
-			!computesCaseType && fieldJudgesItsOwnType(ctx, write.value);
+			!computesCaseType &&
+			fieldJudgesItsOwnType(
+				ctx,
+				write.value,
+				write.property,
+				reached,
+				operation.uuid,
+			);
 		const writerTypes =
 			reached === undefined || fieldOwnsAssignment
 				? undefined
@@ -1992,12 +2006,44 @@ function validateWrites(
 function fieldJudgesItsOwnType(
 	ctx: OperationRuleContext,
 	value: Expression | undefined,
+	property?: string,
+	destination?: string,
+	operationUuid?: Uuid,
 ): boolean {
 	const read = caseWriteValueField(value);
 	if (read === undefined || read.link) return false;
 	const field = ctx.fields.get(read.field);
+	// The field rule judges the first destination alone. A separate typed
+	// assignment must fit its own property, even when the first block can
+	// retain text beside a number. A Basic update that saves a clock's day
+	// still receives that day on every property it updates.
+	if (field?.kind === "hidden" && property && destination) {
+		const type = ctx.caseTypesByName
+			.get(destination)
+			?.properties.find((one) => one.name === property)?.data_type;
+		if (type !== undefined && type !== "text") {
+			const first = inferExpressionTypes(ctx.doc).hiddenOpinions.get(
+				read.field,
+			);
+			if (
+				first?.textBesideNumber ||
+				first?.caseType !== destination ||
+				first?.property !== property
+			)
+				return (
+					type === "date" &&
+					first !== undefined &&
+					directHiddenDayWriter(
+						ctx.doc,
+						{ ...first, caseType: destination, property },
+						operationUuid,
+					)
+				);
+		}
+	}
 	return (
 		field !== undefined &&
+		!openingDayNeedsSlotCheck(ctx.doc, property, read.field) &&
 		(field.kind === "hidden" || field.dataType !== undefined)
 	);
 }
@@ -3592,7 +3638,14 @@ function validateExpressionSlot(
 	errors: ValidationError[],
 	options: { readonly fieldOwnsAssignment?: boolean } = {},
 ): void {
-	const typeContext = slotContext(ctx.doc, slot, ctx.lookupTables ?? new Map());
+	const typeContext = slotContext(
+		ctx.doc,
+		slot,
+		ctx.lookupTables ?? new Map(),
+		slot.slot === "case_operation_write_value" && ctx.form.shadowOf
+			? { sharedEntryUuid: ctx.form.uuid }
+			: undefined,
+	);
 	if (typeContext === undefined) {
 		errors.push(
 			opError(
