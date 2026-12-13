@@ -370,10 +370,16 @@ it("reads the clinic village when only visits can link to households", async () 
 		throw new Error(JSON.stringify(reading.findings));
 	expect(reading.defects).toEqual([]);
 	const doc = reading.draft.doc;
+	const again = readHqApp(await readBackInput(doc, servedExport(doc)));
+	if (again.kind !== "read") throw new Error(JSON.stringify(again.findings));
+	expect(again.defects).toEqual([]);
+	expect(again.draft.doc.caseTypes).toEqual(doc.caseTypes);
 	const graph = new CaseRelationCatalog(doc.caseTypes ?? []);
 	expect(graph.edges("member")).toEqual([clinic]);
 	expect(graph.edges("visit")).toEqual([guardian]);
 	const note = Object.values(doc.fields).find((field) => field.id === "note");
+	if (!note) throw new Error("Expected the clinic note.");
+	expect(again.draft.doc.fields[note.uuid].relevant).toEqual(note.relevant);
 	expect(note).toMatchObject({
 		relevant: {
 			kind: "gt",

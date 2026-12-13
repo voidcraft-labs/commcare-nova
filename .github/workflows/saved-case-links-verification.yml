@@ -27,15 +27,15 @@ jobs:
           npm ci
       - name: Verify each form link target before committing reads and refusals
         run: |
-          npm test -- --maxWorkers=2 lib/commcare/__tests__/sharedFormEntries.test.ts lib/commcare/reader/caseManagement/__tests__/{saveToCase.freshIdGroups,saveToCase.priorGuardLinks,operationReadBack,saveToCase.boundary}.test.ts lib/commcare/reader/__tests__/{provisional,assemble,canon,readWorkMeter}.test.ts
+          npm test -- --maxWorkers=2 lib/commcare/__tests__/sharedFormEntries.test.ts lib/commcare/reader/caseManagement/__tests__/{saveToCase.hqShapes,saveToCase.freshIdGroups,saveToCase.priorGuardLinks,operationReadBack,saveToCase.boundary}.test.ts lib/commcare/reader/__tests__/{provisional,assemble,canon,readWorkMeter}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Require the unresolved and ambiguous link controls on the prior read
+      - name: Require the climb refusal in place of an export mismatch
         if: ${{ !cancelled() }}
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=5471384b --worktree -- lib/commcare/reader/{caseManagement/catalog,provisional}.ts
-          if npm test -- --maxWorkers=1 lib/commcare/__tests__/sharedFormEntries.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts -t 'companion’s properties|reads the clinic village' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-320|head -36
-          grep -q '3 failed' "$RUNNER_TEMP/controls"
+          git restore --source=a2c9cb90 --worktree -- lib/commcare/reader/expressions/index.ts
+          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|model/bind|defects' "$RUNNER_TEMP/controls" |cut -c1-320|head -36
+          grep -q '1 failed' "$RUNNER_TEMP/controls"

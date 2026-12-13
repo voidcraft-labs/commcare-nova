@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 from lxml import etree
 
+from proof.core.artifacts import XFORMS
 from proof.core.client import load_answer_table
 from proof.core.test_session import commands, form_step, screens
 from proof.editors import compare, pages, test_retained_case_links as links, vellum
@@ -32,6 +33,9 @@ COMPANION = {"identifier": "companion", "targetType": "pet", "relationship": "ch
 PET = "instance('casedb')/casedb/case[@case_id = 'pet-1' and @case_type = 'pet']/@case_id"
 GUARD = "nova_guard_save_type"
 SEARCH = ("search-all", "search-primary")
+VISIT_ID = "instance('commcaresession')/session/data/case_id_visit"
+CASES = "instance('casedb')/casedb/case"
+VILLAGE = f"count({CASES}[@case_id = {CASES}[@case_type = 'visit']/index/companion]/village) > 0"
 
 
 def _configuration(mode):
@@ -43,14 +47,17 @@ def _configuration(mode):
 
 
 def _author(author, mode, *, web_apps=True, search_first=False):
-    from corehq.apps.app_manager.models import LoadUpdateAction
+    from corehq.apps.app_manager.models import AutoSelectCase, LoadUpdateAction
 
     app_id = _pages.new_app(author)
     if web_apps:
         _pages.turn_web_apps_on(author, app_id)
     new_advanced_module(author, app_id, "Households")
     new_advanced_module(author, app_id, "Visits")
-    parent = ops.upload_form_source(author, app_id, 0, 0, _source(("age", LABEL, "int")), "age")
+    questions = [("age", LABEL, "int")]
+    if mode == "calculated":
+        questions.append(("directions", "How can we get there?", "string"))
+    parent = ops.upload_form_source(author, app_id, 0, 0, _source(*questions), "age")
     ops.builder_save(author, app_id, 0, 0)
     blocks = [_block(
         "save", "household",
@@ -68,10 +75,16 @@ def _author(author, mode, *, web_apps=True, search_first=False):
         ))
 
     def save_to_case(_root, form):
-        return _with_blocks(
+        text = _with_blocks(
             form.source, blocks, data_before="<age />", binds_before="<itext>", group_after="<h:body>",
             instances=(SESSION_INSTANCE, '<instance src="jr://instance/casedb" id="casedb" />'),
         )
+        if mode != "calculated":
+            return text
+        root = etree.fromstring(text.encode())
+        [directions] = root.findall(f".//{{{XFORMS}}}bind[@nodeset='/data/directions']")
+        directions.set("relevant", VILLAGE)
+        return etree.tostring(root, encoding="unicode")
 
     ops.set_form_source(author, app_id, 0, 0, save_to_case, what="save age and companion")
     _pages.new_form(author, app_id, 1, form_type="shadow")
@@ -87,9 +100,19 @@ def _author(author, mode, *, web_apps=True, search_first=False):
         households.get_form(0).actions.load_update_cases = [
             LoadUpdateAction(case_tag="destination", case_type="household", details_module=households.unique_id),
         ]
-        visits.get_form(0).extra_actions.load_update_cases = [
-            LoadUpdateAction(case_tag="destination", case_type="visit", details_module=visits.unique_id),
-        ]
+        extra = visits.get_form(0).extra_actions
+        if mode == "calculated":
+            # ShadowForm._merge_actions keeps this order. The raw load checks that the ID exists,
+            # even though the chosen visit has a different type from the destination's label.
+            extra.load_update_cases = [
+                LoadUpdateAction(case_tag="visit", case_type="visit", details_module=visits.unique_id),
+                LoadUpdateAction(case_tag="destination", case_type="household", details_module=households.unique_id,
+                                 auto_select=AutoSelectCase(mode="raw", value_key=VISIT_ID)),
+            ]
+        else:
+            extra.load_update_cases = [
+                LoadUpdateAction(case_tag="destination", case_type="visit", details_module=visits.unique_id),
+            ]
 
     _pages.change_app_model(author, app_id, "shared visit selection", configure)
     if mode == "list-only" or mode in SEARCH:
@@ -152,22 +175,33 @@ def _assert_companion_write(block, *, hit=True, writes=(("age_at_visit", "42"),)
     return expected
 
 
-def _walk(state, app_id, core_runner, app, xmlns, mode, hit):
+def _walk(state, app_id, core_runner, app, xmlns, mode, hit, *, linked=True):
     from casexml.apps.case.exceptions import IllegalCaseId
 
     guarded = mode == "guarded"
     database = _database(hit)
-    _, _, household, visit, _ = database.cases
+    old, candidate, household, visit, clinic = database.cases
+    if mode == "calculated":
+        # The other cases still point to the pet. Only a visit's link can reveal the question.
+        old = replace(old, properties=(("village", "Linden"),))
+        if not linked:
+            visit = replace(visit, indices=())
+        database = replace(database, cases=(old, candidate, household, visit, clinic))
     restore = casedata.restore(database, state.domain)
+    visit_link = f"{CASES}[@case_id = '{visit.case_id}']/index/companion"
     found = core_runner.evaluate(
         formBase64=base64.b64encode(LOOKUP_FORM).decode(), restoreBase64=base64.b64encode(restore).decode(),
-        expressions=[f"instance('casedb')/casedb/case[@case_id = '{case.case_id}']/index/companion"
-                     for case in (household, visit)], instances=["casedb"],
+        expressions=[f"{CASES}[@case_id = '{household.case_id}']/index/companion",
+                     visit_link if linked else f"count({visit_link})"], instances=["casedb"],
     )
-    assert [value.get("value") for value in found["values"]] == ["old-pet", "old-pet"], found
+    assert [value.get("value") for value in found["values"]] == ["old-pet", "old-pet" if linked else "0"], found
     table = load_answer_table()
     table["novaKinds"]["visit-age"] = ["42"]
-    trace = core_runner.session(app, restore=restore, answer_table=table, question_kinds={"/data/age": "visit-age"})
+    kinds = {"/data/age": "visit-age"}
+    if mode == "calculated":
+        table["novaKinds"]["visit-directions"] = ["Turn left"]
+        kinds["/data/directions"] = "visit-directions"
+    trace = core_runner.session(app, restore=restore, answer_table=table, question_kinds=kinds)
     evidence = []
     for command, selected in (("m0-f0", household), ("m1-f0", visit)):
         matches = [one for one in trace["runs"] if command in commands(one)]
@@ -176,7 +210,12 @@ def _walk(state, app_id, core_runner, app, xmlns, mode, hit):
         step = form_step(run)
         assert step and step.get("xmlns") == xmlns, run
         payload, _ = unmarked_submission(run)
-        main, *guards = etree.fromstring(payload).iter(f"{CASE}case")
+        submission = etree.fromstring(payload)
+        if mode == "calculated":
+            answers = [event["answer"] for event in step["events"] if event.get("dataPath") == "/data/directions"]
+            assert answers == (["Turn left"] if linked else []), step
+            assert submission.findtext("{*}directions") == ("Turn left" if linked else None), payload
+        main, *guards = submission.iter(f"{CASE}case")
         key = selected.case_id
         assert main.get("case_id") == key
         expected = _assert_companion_write(main, hit=hit)
@@ -185,12 +224,18 @@ def _walk(state, app_id, core_runner, app, xmlns, mode, hit):
             assert guards[0].findtext(f"{CASE}update/{CASE}case_type") == "household"
         cases = casedata.hq_cases(database, state.domain)
         [before] = [case for case in cases if case.case_id == key]
-        assert links._server_links(before) == [("companion", "pet", "child", "old-pet")]
+        prior = [("companion", "pet", "child", "old-pet")] if selected == household or linked else []
+        assert links._server_links(before) == prior
         received = operations.process_case_blocks(state, payload, cases=cases)
         row = {"command": command, "script": run["script"], "worker": step}
         if selected == visit:
             [local] = screens(run, "case-list")
             assert [item["caseId"] for item in local["rows"]] == [visit.case_id], local
+            if mode == "calculated":
+                assert local["datum"] == "case_id_visit" and local["chosen"] == {"select": key}, local
+                [destination] = [s for s in screens(run, "computed") if s["datum"] == "case_id_destination"]
+                assert destination["step"]["value"] == key, destination
+                row["calculated"] = destination
             row["list"] = local
             if hit and mode in SEARCH:
                 row["search"] = _search(state, app_id, core_runner, app, database, restore, run["script"], mode)
@@ -285,6 +330,38 @@ def _publish_twice(author, app_id, journey, observe, check_doc, *, web_apps=True
     })
 
 
+def _check_calculated(doc, shadow):
+    visit, destination = shadow["selections"]
+    assert (visit["kind"], visit["tag"], visit["caseType"]) == ("add", "visit", "visit")
+    assert visit["source"] == {"kind": "choose", "module": doc["moduleOrder"][1]}
+    assert (destination["kind"], destination["caseType"]) == ("replace", "household")
+    assert destination["source"] == {"kind": "expression", "value": {"kind": "term", "term": {
+        "kind": "session-datum", "datum": {"kind": "form-selection", "selection": visit["uuid"]},
+    }}}
+    # No list column or question writes village. Its only type evidence comes through the visit's index.
+    assert [row["name"] for row in doc["caseTypes"]
+            if any(prop["name"] == "village" for prop in row["properties"])] == ["pet"]
+    [question] = [field for field in doc["fields"].values() if field["id"] == "directions"]
+    condition = question["relevant"]
+    assert condition["kind"] == "gt" and condition["right"] == {"kind": "term", "term": {"kind": "literal", "value": 0}}
+    count = condition["left"]
+    assert count["kind"] == "count"
+    villages = count["via"]
+    assert villages["kind"] == "project" and villages["value"] == {"kind": "prop", "caseType": "pet", "property": "village"}
+    assert (villages["of"]["kind"], villages["of"]["source"]) == ("cases", "casedb")
+    [match] = villages["of"]["where"]
+    assert match["kind"] == "eq" and match["left"] == {
+        "kind": "term", "term": {"kind": "prop", "caseType": "pet", "property": "case_id"},
+    }
+    assert match["right"] == {
+        "kind": "project", "value": {"kind": "case-index", "caseType": "visit", "identifier": "companion"},
+        "of": {"kind": "cases", "source": "casedb", "where": [{
+            "kind": "eq", "left": {"kind": "term", "term": {"kind": "case-row-type"}},
+            "right": {"kind": "term", "term": {"kind": "case-type", "caseType": "visit"}},
+        }]},
+    }
+
+
 def _round_trip(editor_driver, mode, journey, worker, *, web_apps):
     guarded = mode == "guarded"
     additional = ["clinic"] if mode == "list-only" or mode in SEARCH else []
@@ -316,10 +393,17 @@ def _round_trip(editor_driver, mode, journey, worker, *, web_apps):
                 assert workflow.auto_launch == web_apps and not workflow.inline_search and not workflow.default_search
             assert held.get_form(entry).shadow_parent_form_id == parent
             [primary] = held.get_form(parent).actions.load_update_cases
-            [replacement] = held.get_form(entry).extra_actions.load_update_cases
+            loads = held.get_form(entry).extra_actions.load_update_cases
+            if mode == "calculated":
+                visit, replacement = loads
+                assert (visit.case_tag, visit.case_type, visit.details_module) == ("visit", "visit", original[1][0])
+                assert not visit.auto_select and replacement.auto_select.mode == "raw"
+                assert (replacement.case_type, replacement.details_module) == ("household", original[0][0])
+            else:
+                [replacement] = loads
+                assert (replacement.case_type, replacement.details_module) == ("visit", original[1][0])
             assert primary.case_tag == replacement.case_tag == "destination"
             assert (primary.case_type, primary.details_module) == ("household", original[0][0])
-            assert (replacement.case_type, replacement.details_module) == ("visit", original[1][0])
             assert held.get_module(1).additional_case_types == additional
             results = worker(state, app_id, stage, label, record, xmlns)
             write_evidence(f"{journey}-{stage}", {"source": saved.stored_source, "results": results})
@@ -338,8 +422,11 @@ def _round_trip(editor_driver, mode, journey, worker, *, web_apps):
                     assert menu.get("caseSearchConfig", {}).get("workflow") == (None if web_apps else "listFirst")
                 assert catalog["clinic"] == ([COMPANION] if mode == "search-all" else []), catalog
             [shadow] = [form["shadowOf"] for form in doc["forms"].values() if form.get("shadowOf")]
-            [choice] = shadow["selections"]
-            assert (choice["kind"], choice["caseType"]) == ("replace", "visit")
+            if mode == "calculated":
+                _check_calculated(doc, shadow)
+            else:
+                [choice] = shadow["selections"]
+                assert (choice["kind"], choice["caseType"]) == ("replace", "visit")
             [own] = doc["forms"][shadow["form"]]["caseOperations"]
             assert own["action"] == "own" and [w["property"] for w in own["writes"]] == ["age_at_visit"]
             [link] = own["links"]
@@ -351,7 +438,7 @@ def _round_trip(editor_driver, mode, journey, worker, *, web_apps):
         _publish_twice(author, app_id, journey, observe, check_doc, web_apps=web_apps)
 
 
-@pytest.mark.parametrize("mode", ["guarded", "unguarded", "list-only", *SEARCH])
+@pytest.mark.parametrize("mode", ["guarded", "unguarded", "calculated", "list-only", *SEARCH])
 def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, mode):
     journey = "shared-companion-" + mode
 
@@ -359,7 +446,18 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, m
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
         suite = etree.fromstring(built.files["suite.xml"])
-        [datum] = suite.xpath("./entry[command[@id='m1-f0']]/session/datum[@id='case_id_destination']")
+        datums = suite.xpath("./entry[command[@id='m1-f0']]/session/datum")
+        if mode == "calculated":
+            datum, destination = datums
+            assert (datum.get("id"), destination.get("id")) == ("case_id_visit", "case_id_destination")
+            source = operations.held_app(state, app_id).get_module(0).get_form(0).source
+            [directions] = etree.fromstring(source.encode()).findall(f".//{{{XFORMS}}}bind[@nodeset='/data/directions']")
+            pairs = [[destination.attrib["function"], VISIT_ID], [directions.attrib["relevant"], VILLAGE]]
+            parsed = core_runner.request("xpathSame", deadline=60.0, pairs=pairs)["results"]
+            assert [row["same"] for row in parsed] == [True, True], (stage, pairs, parsed)
+        else:
+            [datum] = datums
+            assert datum.get("id") == "case_id_destination"
         assert datum.get("nodeset") == "instance('casedb')/casedb/case[@case_type='visit'][@status='open']"
         requests = suite.findall("remote-request")
         if mode in SEARCH:
@@ -373,8 +471,11 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, m
             assert not requests
         with admitted(core_runner, arrange(built.files, tmp_path / stage)) as native:
             assert native["admitted"], native["problems"]
-            return {name: _walk(state, app_id, core_runner, native["app"], xmlns, mode, hit)
-                    for name, hit in (("hit", True), ("miss", False))}
+            walks = {name: _walk(state, app_id, core_runner, native["app"], xmlns, mode, hit)
+                     for name, hit in (("hit", True), ("miss", False))}
+            if mode == "calculated":
+                walks["no-visit-link"] = _walk(state, app_id, core_runner, native["app"], xmlns, mode, True, linked=False)
+            return walks
 
     # HQ's Case List editor keeps list-first on Android. With Web Apps on it saves Search First,
     # so Core would immediately leave the local list before a worker could choose a visit.

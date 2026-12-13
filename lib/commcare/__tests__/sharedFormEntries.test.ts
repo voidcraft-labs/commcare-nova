@@ -1066,6 +1066,16 @@ describe("two entries opening the same questions", () => {
 
 	it("binds the companion’s properties directly and through a repeat when a calculated replacement supplies the visit ID", async () => {
 		const doc = readSharedLink(await calculatedCompanion(), false, "household");
+		const again = readSharedLink(
+			await readBackInput(doc, servedExport(doc)),
+			false,
+			"household",
+		);
+		expect(again.caseTypes).toEqual(doc.caseTypes);
+		for (const field of ["name", "pet_name"]) {
+			const uuid = fieldNamed(doc, field);
+			expect(again.fields[uuid].relevant).toEqual(doc.fields[uuid].relevant);
+		}
 		const entry = Object.values(doc.forms).find(
 			(form) => form.name === "Morning visit",
 		);

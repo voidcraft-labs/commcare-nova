@@ -1107,9 +1107,12 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 		},
 	);
 
-	it.each(["current()/../../../../../../r/k", "../../../../../k"])(
+	it.each([
+		["current()/../../../../../../r/k", "case-id-extra-climb"],
+		["../../../../../k", "parse:row-leaves-record"],
+	])(
 		"keeps the check on the current row when another selector reads %s",
-		async (path) => {
+		async (path, reason) => {
 			const link = {
 				relationship: "child",
 				targetType: "clinic",
@@ -1119,8 +1122,8 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 				{ ...link, identifier: "contact" },
 				{ ...link, identifier: "alternate", nativeIndex: "lookup" },
 			]);
-			// Both links originally read the same row. Only the second still
-			// does. The first now re-enters the repeat or starts at a case.
+			// Only the second link still takes the guard's route. The first
+			// now re-enters the repeat or starts at a candidate case.
 			const reading = await readCases(doc, {
 				editSource(source) {
 					const xml = parseXml(source);
@@ -1131,8 +1134,7 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 					return serializeXml(xml);
 				},
 			});
-			// The first pass assigns checks before expression binding can
-			// refuse the edited path. It must not give away the second check.
+			// Check the assignment before expression binding refuses the edit.
 			const [form] = reading.forms;
 			expect(
 				form.form.caseOperations?.[0].links?.map((one) => [
@@ -1143,7 +1145,17 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 				["contact", "lookup"],
 				["alternate", undefined],
 			]);
-			expect(reading.whole).toMatchObject({ kind: "account", defects: [] });
+			expect(reading.whole).toMatchObject({
+				kind: "account",
+				defects: [],
+				findings: [
+					{
+						code: "questions/savetocase-expressions-outside-nova-s-typed-vocabularies-case-id",
+						detail: { reason },
+						place: { path: "r/nova_operations/make_clinic" },
+					},
+				],
+			});
 		},
 	);
 
