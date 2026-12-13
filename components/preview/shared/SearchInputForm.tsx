@@ -947,15 +947,6 @@ export function SearchInputForm({
 		return renderRefusal(refusalReason);
 	}
 
-	const errorFor = (name: string) => {
-		if (!validationAttempted) return undefined;
-		const source = submissionErrors.get(name);
-		/* A requirement with no message marks the field invalid with no
-		 * words under it, as in Web Apps' query.js::getError. */
-		return source === undefined || source === ""
-			? source
-			: localizeValidationMessage(source);
-	};
 	const renderInput = (input: SearchInputDef) =>
 		input.kind === "hidden" ? (
 			<TextRow
@@ -963,7 +954,6 @@ export function SearchInputForm({
 				label={input.label}
 				name={input.name}
 				value={draft.get(input.name) ?? ""}
-				error={errorFor(input.name)}
 				onChange={(next) => setKey(input.name, next)}
 			/>
 		) : input.kind === "address" ? (
@@ -1000,7 +990,23 @@ export function SearchInputForm({
 						? choicesRead.value.choices.get(input.uuid)
 						: undefined
 				}
-				error={errorFor(input.name)}
+				error={
+					validationAttempted
+						? (() => {
+								const source = submissionErrors.get(input.name);
+								/* A requirement with no message marks the
+								 * field invalid with no words under it: HQ's
+								 * build writes its text as a no-break space,
+								 * which Core keeps, so Web Apps reads a
+								 * message (`query.js::getError`), draws the
+								 * field invalid (`item.html`) and sends no
+								 * search (`inputsHaveErrors`). */
+								return source === undefined || source === ""
+									? source
+									: localizeValidationMessage(source);
+							})()
+						: undefined
+				}
 			/>
 		);
 

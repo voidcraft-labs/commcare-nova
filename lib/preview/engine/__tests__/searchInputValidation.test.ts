@@ -12,6 +12,7 @@ import {
 	advancedSearchInputDef,
 	type CaseListConfig,
 	COMMCARE_SEARCH_INVALID_MESSAGE,
+	hiddenSearchInputDef,
 	SEARCH_INPUT_REQUIRED_DEFAULT_MESSAGE,
 	simpleSearchInputDef,
 } from "@/lib/domain";
@@ -43,15 +44,27 @@ import {
 	whenInput,
 	within,
 } from "@/lib/domain/expression";
-import { WEB_APPS_RULES } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import {
+	ANDROID_RULES,
+	androidDevice,
+	WEB_APPS_RULES,
+	webAppsDevice,
+} from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { evaluateAsync } from "../../xpath/asyncEvaluator";
 import { toBoolean } from "../../xpath/coerce";
 import { previewDataRefusalOf } from "../dataRefusal";
-import type { PreviewSearchSessionValues } from "../identity";
+import {
+	type PreviewSearchSessionValues,
+	previewAsMe,
+	previewSessionValues,
+} from "../identity";
 import { previewLookupData } from "../lookupEvaluation";
 import {
+	evaluateSearchCsqlRuntime,
 	moduleSearchReadsCaseDatabase,
+	parseSearchCsqlRuntimeWire,
 	pendingSearchPromptData,
+	searchCsqlForRead,
 } from "../searchCsqlRuntime";
 import type { SearchScreenXPath } from "../searchExpressionEvaluation";
 import {
@@ -91,6 +104,116 @@ function locationInput(uuid: typeof FIRST, name: string, property: string) {
 		),
 	);
 }
+
+describe("a Search answer containing both quotation marks", () => {
+	const value = `O'Brien said "hello"`;
+	const worker = previewAsMe({ id: "worker", name: "Worker" });
+	const android = previewSessionValues(worker, androidDevice());
+	const web = previewSessionValues(worker, webAppsDevice());
+
+	it("stops a generated match at the Web Apps prompt and sends it on Android", async () => {
+		const config = resolveCaseListConfig({
+			columns: [],
+			searchInputs: [
+				simpleSearchInputDef(FIRST, "lookup", "Phone", "text", "phone"),
+			],
+		});
+		const environment = validationEnvironment(config);
+		const answers = new Map([["lookup", value]]);
+		for (const [rules, session] of [
+			[ANDROID_RULES, android],
+			[WEB_APPS_RULES, web],
+		] as const) {
+			const args = [
+				rules,
+				config,
+				"patient",
+				answers,
+				session,
+				environment,
+			] as const;
+			const errors = searchInputSubmissionErrors(...args);
+			const screen = await searchInputSubmissionErrorsOnDevice(...args, {
+				evaluateOnDevice: evaluateOnWorker,
+			});
+			expect(screen).toEqual(errors);
+			if (rules === WEB_APPS_RULES)
+				expect(errors.get("lookup")).toContain("quotation mark");
+			else expect(errors.size).toBe(0);
+		}
+		// The Server Action can also receive just the answers.
+		expect(
+			searchFindsNothing(config, "patient", answers, android, environment),
+		).toBe(true);
+	});
+
+	it.each(["alias", "direct", "hidden", "unused", "session"] as const)(
+		"folds only rejected Android request rows for a %s value",
+		async (source) => {
+			const name = source === "alias" ? "lookup" : "phone";
+			const config: CaseListConfig = {
+				...resolveCaseListConfig({
+					columns: [],
+					searchInputs:
+						source === "session"
+							? []
+							: [
+									source === "hidden" || source === "unused"
+										? hiddenSearchInputDef(
+												FIRST,
+												name,
+												"Phone",
+												term(literal("start")),
+											)
+										: simpleSearchInputDef(
+												FIRST,
+												name,
+												"Phone",
+												"text",
+												"phone",
+											),
+								],
+				}),
+				...(source === "hidden"
+					? {
+							searchCondition: whenInput(
+								input(FIRST),
+								eq(prop("patient", "phone"), input(FIRST)),
+							),
+						}
+					: source === "session"
+						? {
+								searchCondition: eq(
+									prop("patient", "phone"),
+									sessionContext("username"),
+								),
+							}
+						: {}),
+			};
+			const environment = validationEnvironment(config);
+			const wire = await evaluateSearchCsqlRuntime({
+				...environment,
+				caseListConfig: config,
+				answers: source === "session" ? new Map() : new Map([[name, value]]),
+				session: { ...android, context: { username: value } },
+				caseDatabase: null,
+			});
+			const folded = searchCsqlForRead({
+				...environment,
+				caseListConfig: config,
+				keyed: false,
+				wire:
+					wire && parseSearchCsqlRuntimeWire(JSON.parse(JSON.stringify(wire))),
+			});
+			expect(folded.query).toEqual({
+				kind:
+					source === "direct" || source === "unused"
+						? "match-all"
+						: "match-none",
+			});
+		},
+	);
+});
 
 describe("searchInputRuntimeQuoteErrors", () => {
 	if (promptLookupContext.kind !== "available")

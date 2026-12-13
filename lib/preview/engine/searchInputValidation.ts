@@ -214,7 +214,8 @@ export function searchInputRuntimeGlobalError(
  * (`lib/commcare/csql/runtimeCsqlDateSafety.ts`), or a list item that would
  * break its list, which the exported `_xpath_query` wrapper answers with
  * `match-none()`. Preview answers the search with no rows, before it reaches
- * the case store.
+ * the case store. Android sends the request even when a prompt or settings
+ * check fails, so every rejected wrapper has this outcome there.
  */
 export function searchFindsNothing(
 	caseListConfig: CaseListConfig,
@@ -228,7 +229,8 @@ export function searchFindsNothing(
 	if (emission === null) return false;
 	return (emission?.runtimeRejections ?? []).some(
 		(rejection) =>
-			isSilentRuntimeCsqlRejection(rejection.kind) &&
+			(session.searchFieldChecks === false ||
+				isSilentRuntimeCsqlRejection(rejection.kind)) &&
 			!skipSessionBackedRejection(rejection, options) &&
 			runtimeRejectionDecision(
 				rejection,
@@ -423,6 +425,10 @@ export function searchInputSubmissionErrors(
 	environment: PreviewSearchEnvironment,
 	options?: RuntimeValidationOptions,
 ): ReadonlyMap<string, string> {
+	// Android's QueryRequestActivity sends getRawQueryParams(false) even
+	// with a failing check. The query wrapper still applies in Results.
+	if (!rules.searchFieldChecks)
+		return dateRangeInputErrors(caseListConfig.searchInputs, values);
 	const errors = new Map(
 		searchInputRuntimeQuoteErrors(
 			caseListConfig,
@@ -472,6 +478,8 @@ export async function searchInputSubmissionErrorsOnDevice(
 	options: RuntimeValidationOptions &
 		Pick<SearchInputConstraintDeviceOptions, "evaluateOnDevice">,
 ): Promise<ReadonlyMap<string, string>> {
+	if (!rules.searchFieldChecks)
+		return dateRangeInputErrors(caseListConfig.searchInputs, values);
 	const errors = new Map<string, string>();
 	for (const check of runtimeQuoteChecks(
 		caseListConfig,

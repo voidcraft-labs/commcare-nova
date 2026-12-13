@@ -60,7 +60,10 @@ const THEIR_VISIT = "50000000-0000-0000-0000-000000000004";
 
 const PATIENT: CaseType = {
 	name: "patient",
-	properties: [{ name: "age", label: proseText("Age"), data_type: "int" }],
+	properties: [
+		{ name: "age", label: proseText("Age"), data_type: "int" },
+		{ name: "phone", label: proseText("Phone"), data_type: "text" },
+	],
 };
 const VISIT: CaseType = {
 	name: "visit",
@@ -208,6 +211,70 @@ const list = (name: string) => ({
 });
 
 describe("a search's population", () => {
+	it("sends Android answers as written and honors a rejected generated match", async () => {
+		const quoted = `O'Brien said "hello"`;
+		const plain = "12345";
+		const store = storeAs(OTHER_WORKER);
+		const quotedId = testUuid("quoted-phone");
+		const plainId = testUuid("plain-phone");
+		for (const [caseId, phone] of [
+			[quotedId, quoted],
+			[plainId, plain],
+		] as const)
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: PATIENT.name,
+					case_name: caseId,
+					status: "open",
+					properties: { phone },
+				},
+			});
+		const search = async (name: string, value: string) => {
+			const people = list("People");
+			people.caseListConfig.searchInputs = [
+				simpleSearchInputDef(
+					testUuid("phone-field"),
+					name,
+					"Phone",
+					"text",
+					"phone",
+				),
+			];
+			const doc = assertAdmittedPreviewDoc(
+				buildDoc({
+					appId: APP_ID,
+					appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
+					caseTypes: [PATIENT],
+					modules: [people],
+				}),
+			);
+			const { read } = await serverRecordsRead(
+				{
+					...runningWorld({ ...doc, caseTypes: [PATIENT] }),
+					device: androidDevice(),
+				},
+				{ moduleUuid: doc.moduleOrder[0], answers: [{ name, value }] },
+				(reason) => new Error(reason),
+			);
+			if (!read) throw new Error("The phone did not send the Search request.");
+			return readCases(storeAs(WORKER), {
+				...read,
+				page: { offset: 0, limit: 10 },
+			});
+		};
+		expect(await search("phone", quoted)).toMatchObject({
+			kind: "rows",
+			rows: [{ case_id: quotedId }],
+		});
+		expect(await search("lookup", plain)).toMatchObject({
+			kind: "rows",
+			rows: [{ case_id: plainId }],
+		});
+		expect(await search("lookup", quoted)).toMatchObject({ kind: "empty" });
+	});
+
 	it.each([undefined, "primary-only"] as const)(
 		"requests additional record types before applying the Search selection scope %s",
 		async (resultRecordTypes) => {

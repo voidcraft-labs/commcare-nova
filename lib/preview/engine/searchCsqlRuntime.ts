@@ -137,9 +137,9 @@ import {
  * are its own choice of `match-none()`, keyed by the row alone (`<row>`).
  * `refusal` is the kind of a row's obligation that holds first (the device
  * evaluates no later one), when it has no prompt to blame and a message for
- * the worker: the Results read shows
- * its message (`searchRuntimeGlobalValidationMessage`), as it does for one
- * the server judges itself, rather than an empty list. `unevaluated` says
+ * the worker: the Web Apps Results read shows its message
+ * (`searchRuntimeGlobalValidationMessage`), as it does for one the server
+ * judges itself. Android sends the row as `match-none()`. `unevaluated` says
  * Preview's evaluator could not work out what the device sends for some row
  * (a function only the XPath worker's Java engine runs), so the Results read
  * refuses the search rather than answer it without that row.
@@ -181,16 +181,18 @@ function rowKey(row: number, key?: string): string {
 	return key === undefined ? `${row}` : `${row}:${key}`;
 }
 
-/** The rows the fold covers: the filter's and the advanced inputs'. */
+/** The filter and advanced inputs, plus the simple inputs' generated rows
+ * when their wrappers can reach HQ despite a failing prompt check. */
 function searchCsqlClauses(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	caseListConfig: CaseListConfig,
-	lookupNaming?: LookupWireNaming,
+	lookupNaming: LookupWireNaming | undefined,
+	includeDerived: boolean,
 ): readonly XPathQueryClause[] | undefined {
 	return composeXPathQueryClauses(
 		caseListConfig,
-		undefined,
+		includeDerived ? doc.modules[moduleUuid]?.caseType : undefined,
 		moduleExpressionContexts(doc, moduleUuid, lookupNaming),
 	);
 }
@@ -254,17 +256,23 @@ export function searchDeviceValuesSource(
 					]
 				: [],
 		),
-		rows: (searchCsqlClauses(doc, moduleUuid, caseListConfig) ?? []).map(
-			(clause) => ({
-				expression: clause.expression,
-				tree: emitted(() =>
-					emitCsqlTree(clause.expression, {
-						types: clause.context,
-						bindings: { searchInputInstanceId, datumId },
-					}),
-				),
-			}),
-		),
+		rows: (
+			searchCsqlClauses(
+				doc,
+				moduleUuid,
+				caseListConfig,
+				undefined,
+				session.searchFieldChecks === false,
+			) ?? []
+		).map((clause) => ({
+			expression: clause.expression,
+			tree: emitted(() =>
+				emitCsqlTree(clause.expression, {
+					types: clause.context,
+					bindings: { searchInputInstanceId, datumId },
+				}),
+			),
+		})),
 		worker,
 	});
 }
@@ -413,10 +421,10 @@ export function previewSearchChecks(
 	}
 }
 
-/** A manual press checks the prompts before the request's runtime values
- * are worked out. Only a guard attached to a prompt can need that data
- * early. A separate clause that reads the same fixture waits at submission.
- * The screen memoizes this inspection while a requested load is missing. */
+/** Core checks starting answers as it opens, and Web Apps checks edited
+ * answers at submission. Only a guard attached to a prompt can need that
+ * data early. A separate clause waits for it at submission. The screen
+ * memoizes this inspection while a requested load is missing. */
 export function pendingSearchPromptData(
 	doc: BlueprintDoc,
 	module: Module | undefined,
@@ -599,6 +607,7 @@ export async function evaluateSearchCsqlRuntime(
 					world.moduleUuid,
 					world.caseListConfig,
 					world.lookup?.naming,
+					world.session.searchFieldChecks === false,
 				)
 			: undefined;
 	if (clauses === undefined && !world.caseListConfig.searchFilters?.length)
@@ -682,7 +691,7 @@ export async function evaluateSearchCsqlRuntime(
 		} catch {
 			continue;
 		}
-		const outcome = await evaluateRow(tree, piece);
+		const outcome = await evaluateRow(tree, piece, clause.source === "derived");
 		if (outcome.kind === "unevaluated") {
 			unevaluated = true;
 			continue;
@@ -736,6 +745,7 @@ type RowOutcome =
 async function evaluateRow(
 	tree: CsqlNode,
 	piece: PieceEvaluator,
+	guardsOnly: boolean,
 ): Promise<RowOutcome> {
 	for (const rejection of csqlRuntimeRow(tree).rejections) {
 		const holds = await piece(rejection.condition);
@@ -744,6 +754,9 @@ async function evaluateRow(
 	}
 	const segments = new Map<string, string>();
 	const choices = new Map<string, boolean>();
+	// composeRuntimeFilter matches a simple field directly. Only a failing
+	// wrapper changes its meaning, so never send a second copy of the answer.
+	if (guardsOnly) return { kind: "sent", segments, choices };
 	const segment = async (key: string, wire: WireExpr): Promise<boolean> => {
 		if (segments.has(key)) return true;
 		const value = await piece(wire);
@@ -940,16 +953,23 @@ export function foldSearchCsql(
 		moduleUuid,
 		caseListConfig,
 		lookupNaming,
+		searchCsqlRejected(wire),
 	);
 	if (clauses === undefined) return UNRESTRICTED_SEARCH_CSQL;
 	let rows: { readsAnswers: boolean; folded: Expression }[];
 	try {
-		rows = clauses.map((clause, row) => ({
-			readsAnswers: expressionReferencesAnySearchInput(clause.expression),
-			folded: foldCsqlRuntime(clause.expression, rowValues(wire, row), {
-				types: clause.context,
-			}),
-		}));
+		rows = clauses.flatMap((clause, row) => {
+			if (clause.source === "derived" && wire.choices[rowKey(row)] !== true)
+				return [];
+			return [
+				{
+					readsAnswers: expressionReferencesAnySearchInput(clause.expression),
+					folded: foldCsqlRuntime(clause.expression, rowValues(wire, row), {
+						types: clause.context,
+					}),
+				},
+			];
+		});
 	} catch (error) {
 		if (error instanceof InvalidSearchCountError)
 			return { ...UNRESTRICTED_SEARCH_CSQL, nativeRefusal: "child-count" };

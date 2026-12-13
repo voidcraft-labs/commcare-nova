@@ -8,9 +8,21 @@ import {
 	promptLookupRows,
 } from "@/lib/commcare/__tests__/searchPromptFixture";
 import {
+	hiddenSearchInputDef,
 	joinMultiSelectSearchAnswer,
 	simpleSearchInputDef,
 } from "@/lib/domain";
+import {
+	count,
+	eq,
+	ifExpr,
+	input,
+	literal,
+	matchAll,
+	prop,
+	term,
+	whenInput,
+} from "@/lib/domain/expression";
 import {
 	ANDROID_RULES,
 	androidDevice,
@@ -34,17 +46,27 @@ vi.mock("@/lib/preview/engine/openSearchRangesAction", () => ({
 	openSearchRangesAction: vi.fn(),
 }));
 
-it("keeps a local edit when a data refresh interrupts the typing delay", () => {
+it("keeps a local edit when a data refresh interrupts the typing delay and sends it from an Android hidden field", async () => {
+	const uuid = testUuid("name");
 	const inputs = [
-		simpleSearchInputDef(testUuid("name"), "name", "Name", "text", "case_name"),
+		hiddenSearchInputDef(uuid, "name", "Name", term(literal("Start"))),
 	];
+	const searchCondition = ifExpr(
+		eq(count({ kind: "worker-groups", where: [] }), literal(0)),
+		whenInput(input(uuid), eq(prop("person", "case_name"), input(uuid))),
+		matchAll(),
+	);
 	const doc = buildDoc({
 		caseTypes: [{ name: "person", properties: [] }],
 		modules: [
 			{
 				name: "People",
 				caseType: "person",
-				caseListConfig: { ...caseListConfig([]), searchInputs: inputs },
+				caseListConfig: {
+					...caseListConfig([]),
+					searchInputs: inputs,
+					searchCondition,
+				},
 			},
 		],
 	});
@@ -56,41 +78,55 @@ it("keeps a local edit when a data refresh interrupts the typing delay", () => {
 		}),
 		androidDevice(),
 	);
-	const environment = { doc, moduleUuid: doc.moduleOrder[0] };
 	const onChange = vi.fn();
+	const onSubmit = vi.fn();
+	const ready = {
+		doc,
+		moduleUuid: doc.moduleOrder[0],
+		caseDatabase: { rows: [], indices: [], workerGroups: [] },
+	};
+	const refreshing = { ...ready, caseDatabase: null };
 	function Pane({ waiting }: { waiting: boolean }) {
+		const environment = waiting ? refreshing : ready;
 		const run = useSearchInputRunState({
 			scopeKey: "people",
 			searchInputs: inputs,
 			session,
 			environment,
 			rules: ANDROID_RULES,
-			waitsForConstraintCases: waiting,
 		});
 		return run.pending ? null : (
 			<SearchInputForm
 				searchInputs={inputs}
-				caseType={undefined}
+				caseType={doc.caseTypes?.[0]}
+				searchCondition={searchCondition}
 				session={session}
 				environment={environment}
 				platformRules={ANDROID_RULES}
 				value={run.draft}
 				onInterruptedDraft={run.holdDraft}
 				onChange={onChange}
+				onSubmit={onSubmit}
 			/>
 		);
 	}
 	const pane = render(<Pane waiting={false} />);
 	const name = () =>
 		screen.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+	const value = `O'Brien said "hello"`;
 	try {
-		fireEvent.input(name(), { target: { value: "Ada" } });
-		expect(name().value).toBe("Ada");
+		fireEvent.input(name(), { target: { value } });
+		expect(name().value).toBe(value);
 		pane.rerender(<Pane waiting />);
 		expect(screen.queryByRole("textbox")).toBeNull();
 		pane.rerender(<Pane waiting={false} />);
-		expect(name().value).toBe("Ada");
+		expect(name().value).toBe(value);
 		expect(onChange).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Search" }));
+		await waitFor(() =>
+			expect(onSubmit).toHaveBeenCalledWith(new Map([["name", value]])),
+		);
+		expect(screen.queryByText(/quotation mark/)).toBeNull();
 	} finally {
 		pane.unmount();
 	}

@@ -258,6 +258,14 @@ export async function serverRecordsRead(
 					lookup,
 				})
 			: undefined;
+	if (wire?.dataRefusal !== undefined)
+		throw new SurfacedDataRefusal(
+			new PreviewDataRefusal({
+				kind: "empty-instance",
+				instanceId: wire.dataRefusal.instanceId,
+			}),
+			"list",
+		);
 	const searchCsql =
 		searched && searchConfig !== undefined
 			? searchCsqlForRead({
