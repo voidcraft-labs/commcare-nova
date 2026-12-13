@@ -14,16 +14,12 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
-import {
-	identityLookupWireNaming,
-	type LookupWireNaming,
-} from "./lookup/naming";
-import { composeModuleXPathQueryEmission } from "./suite/case-search/moduleXPathQuery";
+import type { LookupWireNaming } from "./lookup/naming";
+import { moduleSearchPromptValidations } from "./suite/case-search/moduleXPathQuery";
 import {
 	promptCheckText,
 	type SearchPromptText,
 } from "./suite/case-search/searchPrompts";
-import { buildRuntimeCsqlPromptValidations } from "./suite/case-search/xpathQuery";
 
 const cache = new WeakMap<
 	BlueprintDoc,
@@ -40,10 +36,10 @@ export function generatedSearchChecks(
 	const values = new Map<Uuid, SearchPromptText>();
 	const inputs = doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? [];
 	if (inputs.length) {
-		const runtime = buildRuntimeCsqlPromptValidations(
-			composeModuleXPathQueryEmission(doc, moduleUuid, {
-				lookupNaming: lookupNaming ?? identityLookupWireNaming(),
-			}),
+		const runtime = moduleSearchPromptValidations(
+			doc,
+			moduleUuid,
+			lookupNaming,
 		);
 		for (const input of inputs) {
 			const text = promptCheckText(input, runtime.get(input.name));

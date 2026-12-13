@@ -31,7 +31,6 @@ import {
 	InvalidSearchJsonError,
 } from "@/lib/commcare/csql/fold";
 import {
-	dedupeRuntimeRejections,
 	isSilentRuntimeCsqlRejection,
 	type RuntimeCsqlRejection,
 } from "@/lib/commcare/csql/segment";
@@ -39,10 +38,10 @@ import type { CsqlNode } from "@/lib/commcare/csql/tree";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
 import {
-	identityLookupWireNaming,
 	LOOKUP_FIXTURE_ID_PREFIX,
 	type LookupWireNaming,
 } from "@/lib/commcare/lookup/naming";
+import { inspectSearchChecks } from "@/lib/commcare/suite/case-search/moduleXPathQuery";
 import {
 	emitSearchFilterValue,
 	searchRequestKey,
@@ -51,7 +50,6 @@ import { getAdvancedArmPredicates } from "@/lib/commcare/suite/case-search/searc
 import {
 	type ComposedXPathQuery,
 	composeXPathQueryClauses,
-	emitXPathQueryClauses,
 	type XPathQueryClause,
 } from "@/lib/commcare/suite/case-search/xpathQuery";
 import type { SearchInputInstanceId } from "@/lib/commcare/xpath/wire/fromExpression";
@@ -74,25 +72,11 @@ import {
 } from "@/lib/domain";
 import { expressionChildren } from "@/lib/domain/expression/children";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
-import {
-	csqlPositionAt,
-	csqlPositionKey,
-	csqlPositions,
-	csqlRuntimeRoots,
-} from "@/lib/domain/expression/csqlPositions";
+import { csqlRuntimeRoots } from "@/lib/domain/expression/csqlPositions";
 import {
 	isValidWrittenHqGeopoint,
 	parseWrittenHqSearchRadius,
 } from "@/lib/domain/expression/geopoint";
-import {
-	type AstMapHooks,
-	mapExpressionAst,
-} from "@/lib/domain/expression/mapAst";
-import {
-	asTemporalType,
-	type TemporalType,
-} from "@/lib/domain/expression/temporalType";
-import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
 import type { Expression, Term } from "@/lib/domain/expression/types";
 import {
 	expressionReferencesAnySearchInput,
@@ -112,10 +96,7 @@ import {
 import { previewDataRefusalOf } from "./dataRefusal";
 import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import type { PreviewSearchSessionValues } from "./identity";
-import {
-	expressionLookupsCovered,
-	type PreviewLookupData,
-} from "./lookupEvaluation";
+import type { PreviewLookupData } from "./lookupEvaluation";
 import {
 	type SearchInputValues,
 	searchInputInstanceValues,
@@ -333,44 +314,6 @@ export function moduleSearchReadsCaseDatabase(
 	return hasSearch && searchCsqlReadsCaseDatabase(config);
 }
 
-/** The server picks date-add or datetime-add from its operand's type.
- * Until a lookup supplies that type, inspect both possible spellings.
- * Only the function name changes: the device checks its arguments and
- * the same branch and presence conditions in either case. */
-function lookupDateChecks(clause: XPathQueryClause) {
-	const positions = csqlPositions(clause.expression);
-	const unresolved = new Set<string>();
-	walkExpressionNodes(clause.expression, (node, path) => {
-		if (
-			node.kind === "date-add" &&
-			node.searchResult === undefined &&
-			csqlPositionAt(positions, path) === "server-value" &&
-			asTemporalType(
-				scalarDataType(typeOf(node.date, clause.context)?.data),
-			) === undefined &&
-			!expressionLookupsCovered(node.date, undefined)
-		)
-			unresolved.add(csqlPositionKey(path));
-	});
-	if (unresolved.size === 0) return;
-	return (searchResult: TemporalType): XPathQueryClause => {
-		const hooks: AstMapHooks = {
-			mapExpression(node, path) {
-				if (
-					node.kind === "date-add" &&
-					node.searchResult === undefined &&
-					unresolved.has(csqlPositionKey(path))
-				)
-					return mapExpressionAst({ ...node, searchResult }, hooks, path);
-			},
-		};
-		return {
-			...clause,
-			expression: mapExpressionAst(clause.expression, hooks),
-		};
-	};
-}
-
 /** The same guards at opening and validation. No request bytes escape
  * this inspection: the submitted query always needs real column types. */
 export function previewSearchChecks(
@@ -382,39 +325,14 @@ export function previewSearchChecks(
 	datumId = caseListStepDatumId(doc, moduleUuid),
 ): Pick<ComposedXPathQuery, "runtimeRejections"> | undefined | null {
 	try {
-		const naming = lookup?.naming ?? identityLookupWireNaming();
-		const clauses = composeXPathQueryClauses(
+		return inspectSearchChecks(
+			doc,
+			moduleUuid,
 			config,
 			caseType,
-			moduleExpressionContexts(doc, moduleUuid, naming),
+			lookup?.naming,
+			datumId,
 		);
-		if (!clauses) return;
-		const checks = (rows: readonly XPathQueryClause[]) =>
-			emitXPathQueryClauses(config, rows, naming, undefined, datumId)
-				.runtimeRejections ?? [];
-		try {
-			return { runtimeRejections: checks(clauses) };
-		} catch (error) {
-			if (lookup !== undefined) throw error;
-			const alternatives = clauses.map(lookupDateChecks);
-			if (!alternatives.some(Boolean)) throw error;
-			// Two alternatives, regardless of how many operands lack types.
-			// The mapper shares unchanged subtrees and retains every gate.
-			const inspect = (type: TemporalType) =>
-				checks(
-					clauses.map((clause, index) => alternatives[index]?.(type) ?? clause),
-				);
-			const runtimeRejections = inspect("date");
-			const withTime = inspect("datetime");
-			// Both sets are already deduplicated by condition, kind and prompt.
-			if (
-				runtimeRejections.length !== withTime.length ||
-				dedupeRuntimeRejections([...runtimeRejections, ...withTime]).length !==
-					runtimeRejections.length
-			)
-				throw error;
-			return { runtimeRejections };
-		}
 	} catch {
 		// A temporarily invalid config supplies no secondary check.
 		return null;
@@ -637,17 +555,24 @@ export async function evaluateSearchCsqlRuntime(
 				invokeGeneratedFunction: searchPatternHandler(wire, printed),
 			});
 		} catch (error) {
-			/* Data the device lacks is Core's refusal of the request, never a
-			 * piece the worker could work out instead. */
-			const refused = previewDataRefusalOf(error);
-			if (refused?.reason.kind === "empty-instance") {
+			// A pattern can hand the whole condition to the worker before
+			// a later operand reads missing data. Both paths report it alike.
+			const missingData = (cause: unknown) => {
+				const refused = previewDataRefusalOf(cause);
+				if (refused?.reason.kind !== "empty-instance") return false;
 				dataRefusal ??= { instanceId: refused.reason.instanceId };
+				return true;
+			};
+			if (
+				missingData(error) ||
+				onDevice === undefined ||
+				signal?.aborted === true
+			)
 				return undefined;
-			}
-			if (onDevice === undefined || signal?.aborted === true) return undefined;
 			try {
 				return await onDevice({ source, instances });
-			} catch {
+			} catch (workerError) {
+				missingData(workerError);
 				return undefined;
 			}
 		}

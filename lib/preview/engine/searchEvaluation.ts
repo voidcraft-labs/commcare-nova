@@ -21,7 +21,11 @@ import { toBoolean } from "../xpath/coerce";
 import { createInProcessXPathWorkerFactory } from "../xpath/inProcessWorkerClient";
 import { XPathRuntime } from "../xpath/workerClient";
 import { deserializeXPathWorkerValue } from "../xpath/workerProjection";
-import { PreviewDataRefusal, readPreviewScreen } from "./dataRefusal";
+import {
+	PreviewDataRefusal,
+	readPreviewScreen,
+	workerFailureError,
+} from "./dataRefusal";
 import { caseListStepSession } from "./entrySessionData";
 import type { FormEvaluationContext } from "./formEvaluationTypes";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
@@ -71,6 +75,9 @@ export interface SearchEvaluationInput {
 	readonly registeredResult?: boolean;
 	language?: LanguageTag;
 	moduleUuid: Uuid;
+	/** The list step that supplies the request, including a form's own
+	 * selection path when it differs from the menu's. */
+	readonly sessionData?: Readonly<Record<string, string>>;
 	/** A previous completed search, including its system-generated values. */
 	submitted?: readonly { name: string; value: string }[];
 	/** The current screen's draft and validation survive separate tool calls. */
@@ -136,6 +143,13 @@ async function searchSnapshot(
 	const environment = {
 		doc,
 		moduleUuid: input.moduleUuid,
+		sessionData:
+			input.sessionData ??
+			caseListStepSession(doc, input.moduleUuid, {
+				menuSelections: context.session?.menuSelections ?? {},
+				caseDatabase: context.cases,
+				session,
+			}).data,
 		lookup,
 		caseDatabase: context.cases,
 		earlierSearchAnswers: context.earlierSearchAnswers,
@@ -338,10 +352,13 @@ async function searchSnapshot(
 							},
 							{ signal: AbortSignal.timeout(30_000) },
 						);
-						if (!result.ok)
+						if (!result.ok) {
+							if (result.refusal !== undefined)
+								throw workerFailureError(result);
 							throw new FormEvaluationInputError(
 								`The search check could not be evaluated (${result.error.code}).`,
 							);
+						}
 						return toBoolean(deserializeXPathWorkerValue(result.value));
 					},
 				},
@@ -385,14 +402,7 @@ async function searchSnapshot(
 				evaluatePreviewSearchPredicate(
 					rule.condition,
 					expressions({ slot: "case_list_action_condition" }),
-					{
-						...environment,
-						sessionData: caseListStepSession(doc, input.moduleUuid, {
-							menuSelections: context.session?.menuSelections ?? {},
-							caseDatabase: context.cases,
-							session,
-						}).data,
-					},
+					environment,
 					[],
 					session,
 				),

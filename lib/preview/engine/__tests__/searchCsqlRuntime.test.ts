@@ -10,6 +10,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
+	and,
 	eq,
 	gte,
 	ifExpr,
@@ -39,11 +40,14 @@ import { evaluateAsync } from "../../xpath/asyncEvaluator";
 import { xpathToString } from "../../xpath/coerce";
 import { evaluate } from "../../xpath/evaluator";
 import { invokeGeneratedJavaRosaFunction } from "../../xpath/generatedJavaRosaFunctions";
+import { createInProcessXPathWorkerFactory } from "../../xpath/inProcessWorkerClient";
 import { PreviewXPathRuntimeError } from "../../xpath/runtimeError";
+import { XPathRuntime } from "../../xpath/workerClient";
 import {
 	formDisplayVisibility,
 	navigationSelectedCase,
 } from "../displayConditionEvaluation";
+import { EngineController } from "../engineController";
 import { caseListStepSession } from "../entrySessionData";
 import { previewExpressionContext } from "../expressionContext";
 import type { PreviewSearchSessionValues } from "../identity";
@@ -607,6 +611,36 @@ describe("a piece only the XPath worker runs", () => {
 		}
 	});
 
+	it("normalizes the answer before deciding whether to run an authored pattern", async () => {
+		const normalized: Expression = {
+			kind: "call",
+			fn: "normalize-space",
+			args: [term(ref("mode"))],
+		};
+		const { doc, moduleUuid } = withRule(
+			ifExpr(
+				{
+					kind: "and",
+					clauses: [
+						eq(
+							{ kind: "call", fn: "string-length", args: [normalized] },
+							literal(2),
+						),
+						matchesPattern(ref("user"), "^A"),
+					],
+				},
+				eq(prop("member", "home_village"), literal("North")),
+				eq(prop("member", "home_village"), literal("South")),
+			),
+			["mode", "user"],
+		);
+		const answers = { mode: "x \u2028", user: "Ada" };
+		expect((await searched(doc, moduleUuid, answers)).unevaluated).toBe(true);
+		expect(
+			(await searched(doc, moduleUuid, answers, undefined, worker)).query,
+		).toEqual(eq(prop("member", "home_village"), term(literal("North"))));
+	});
+
 	it("can select a clause from an unanswered field", async () => {
 		const { doc, moduleUuid } = withRule(
 			ifExpr(
@@ -839,6 +873,53 @@ describe("a piece only the XPath worker runs", () => {
 		expect((await searched(doc, moduleUuid, { mode: "abc" })).unevaluated).toBe(
 			true,
 		);
+	});
+
+	it("preserves a missing assignment before and after a worker pattern in Results", async () => {
+		const engine = new EngineController(
+			undefined,
+			new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+		);
+		const pattern = matchesPattern(sessionContext("username"), "^A");
+		const assigned = eq(sessionUser("commcare_location_id"), literal("north"));
+		const north = eq(prop("member", "case_name"), term(literal("Ada")));
+		const south = eq(prop("member", "home_village"), term(literal("South")));
+		const run = async (
+			condition: Expression,
+			username: string,
+			user: Record<string, string> = {},
+		) => {
+			const { doc, moduleUuid } = withRule(ifExpr(condition, north, south), []);
+			const caseListConfig = doc.modules[moduleUuid]?.caseListConfig;
+			if (caseListConfig === undefined) throw new Error("No case list.");
+			const wire = await evaluateSearchCsqlRuntime(
+				{
+					doc,
+					moduleUuid,
+					caseListConfig,
+					answers: new Map(),
+					session: { ...SESSION, context: { username }, user },
+					caseDatabase: device,
+				},
+				(xpath) => engine.evaluateSearchScreenXPath(moduleUuid, xpath),
+			);
+			if (!wire) throw new Error("No Search condition.");
+			if (wire.unevaluated) return wire.dataRefusal;
+			return foldSearchCsql(doc, moduleUuid, caseListConfig, wire).query;
+		};
+		try {
+			const missing = { instanceId: "commcaresession" };
+			expect(await run(and(assigned, pattern), "A")).toEqual(missing);
+			expect(await run(and(pattern, assigned), "A")).toEqual(missing);
+			expect(await run(and(pattern, assigned), "B")).toEqual(south);
+			expect(
+				await run(and(pattern, assigned), "A", {
+					commcare_location_id: "north",
+				}),
+			).toEqual(north);
+		} finally {
+			engine.dispose();
+		}
 	});
 
 	it("names the session as the data a worker assigned nowhere lacks, where a value reads a place key", async () => {

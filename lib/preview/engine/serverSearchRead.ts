@@ -171,10 +171,24 @@ export async function serverRecordsRead(
 	);
 	if (!mod?.caseType) throw refuse("no-record-list");
 	const caseType = mod.caseType;
+	const session = previewSessionValues(world.identity, world.device);
+	// Search checks and the request must see the same earlier selections.
+	// A form choosing a case can arrive by a different path from the menu.
+	const step = request.formEntry
+		? {
+				data: request.formEntry.sessionData,
+				chosenCaseIds: request.formEntry.chosenCaseIds,
+			}
+		: caseListStepSession(world.doc, request.moduleUuid, {
+				menuSelections: world.selections,
+				caseDatabase: world.deviceCases,
+				session,
+			});
 	const search = await evaluateSearch(
 		world.doc,
 		{
 			moduleUuid: request.moduleUuid,
+			sessionData: step.data,
 			listPurpose,
 			registeredResult: request.registeredCaseId !== undefined,
 			language: world.language,
@@ -193,7 +207,6 @@ export async function serverRecordsRead(
 		},
 	);
 	const rules = previewPlatformRules(world.device.platform);
-	const session = previewSessionValues(world.identity, world.device);
 	/* Results stay hidden while the case list is on its Search screen with
 	 * nothing submitted: no results query has run there. A registration's
 	 * return runs its own query, keyed to the registered case, and shows
@@ -225,35 +238,33 @@ export async function serverRecordsRead(
 		registeredCaseId: request.registeredCaseId,
 	});
 	const registeredCaseId = request.registeredCaseId;
+	// An invalid edit can retain an earlier submission. Its query must
+	// not run over the field error the worker needs to correct.
+	const readsList = resultVisible && Object.keys(search.errors).length === 0;
 	if (
-		resultVisible &&
+		readsList &&
 		searched &&
 		registeredCaseId === undefined &&
 		projectSearchOf(mod)
 	)
 		throw new PreviewDataRefusal({ kind: "project-search" });
-	/* The session at the list's step: what a browse filter's chosen case and
-	 * a search's runtime values read. A search's rows reach the store folded
-	 * with what this session's device works out, as the browser's do. */
-	const step = caseListStepSession(world.doc, request.moduleUuid, {
-		menuSelections: world.selections,
-		caseDatabase: world.deviceCases,
-		session,
-	});
 	const searchConfig = world.doc.modules[request.moduleUuid]?.caseListConfig;
 	const lookup = previewLookupData(world.lookup);
 	/* The case the no-matches form registered is shown by its id, as the
 	 * browser's keyed read shows it; this server holds no Java Pattern
 	 * engine, so a piece only the XPath worker runs has no value here. */
 	const wire =
-		searched && searchConfig !== undefined && registeredCaseId === undefined
+		readsList &&
+		searched &&
+		searchConfig !== undefined &&
+		registeredCaseId === undefined
 			? await evaluateSearchCsqlRuntime({
 					doc: world.doc,
 					moduleUuid: request.moduleUuid,
 					caseListConfig: searchConfig,
 					answers: search.inputValues,
 					session,
-					sessionData: request.formEntry?.sessionData ?? step.data,
+					sessionData: step.data,
 					caseDatabase: world.deviceCases,
 					lookup,
 				})
@@ -267,7 +278,7 @@ export async function serverRecordsRead(
 			"list",
 		);
 	const searchCsql =
-		searched && searchConfig !== undefined
+		readsList && searched && searchConfig !== undefined
 			? searchCsqlForRead({
 					keyed: registeredCaseId !== undefined,
 					doc: world.doc,
@@ -286,10 +297,7 @@ export async function serverRecordsRead(
 			: searchCsql?.nativeRefusal
 				? searchRuntimeGlobalValidationMessage(searchCsql.nativeRefusal).message
 				: undefined;
-	const readsResults =
-		resultVisible &&
-		Object.keys(search.errors).length === 0 &&
-		refusal === undefined;
+	const readsResults = readsList && refusal === undefined;
 	/* The assigned-case exclusion is the Results read's rule: its refusal
 	 * stops the list where Preview's Results read stops, and is the list's. */
 	const inheritedOwnerRule =
@@ -364,8 +372,7 @@ export async function serverRecordsRead(
 							null,
 							world.doc,
 						),
-						chosenCaseIds:
-							request.formEntry?.chosenCaseIds ?? step.chosenCaseIds,
+						chosenCaseIds: step.chosenCaseIds,
 					},
 					lookupTableSchemas: workerLookupSchemas(
 						world.projectId,

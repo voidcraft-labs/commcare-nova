@@ -12,15 +12,22 @@ import {
 	ifExpr,
 	input,
 	literal,
+	matchAll,
 	matchesPattern,
 	prop,
+	sessionContext,
+	sessionUser,
 	term,
+	whenInput,
 } from "@/lib/domain/expression/builders";
+import { chosenCaseId } from "@/lib/domain/expression/chosenCase";
 import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
-import { previewAsMe } from "../../engine/identity";
+import { caseListStepSession } from "../../engine/entrySessionData";
+import { previewAsMe, previewSessionValues } from "../../engine/identity";
 import { SEARCH_CSQL_UNEVALUATED_MESSAGE } from "../../engine/searchCsqlRuntime";
 import {
 	recordsReadSearch,
+	type ServerSearchWorld,
 	searchedReading,
 	serverRecordsRead,
 } from "../../engine/serverSearchRead";
@@ -58,21 +65,174 @@ it.each([
 	);
 });
 
+function membersUnder(household: string) {
+	const doc = chosenCase.doc();
+	const mod = Object.values(doc.modules).find(
+		(menu) => menu.name === "Members by household",
+	);
+	if (!mod?.caseListConfig || !mod.parentCaseModuleUuid)
+		throw new Error("The scenario has a members search under a household.");
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (identity === null) throw new Error("The fixture has no worker.");
+	const parent = mod.parentCaseModuleUuid;
+	const selections = (caseId: string) => ({
+		[parent]: { caseType: "household", cases: [{ caseId, caseName: caseId }] },
+	});
+	const world: ServerSearchWorld = {
+		device: webAppsDevice(),
+		doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+		language: "eng",
+		projectId: "test-project",
+		appId: "app",
+		identity,
+		deviceCases: { rows: [], indices: [] },
+		lookup: {
+			projectRevision: "1",
+			definitions: [],
+			rowsByTable: new Map(),
+		},
+		caseTypeSchemas: undefined,
+		timeZone: "UTC",
+		restoreScope: { ownerIds: [] },
+		selections: selections(household),
+	};
+	return {
+		world,
+		moduleUuid: mod.uuid,
+		config: mod.caseListConfig,
+		parent,
+		selections,
+	};
+}
+
+const quoted = `O'Brien said "hello"`;
+
+it.each([
+	["north", undefined, quoted, true],
+	["south", undefined, quoted, false],
+	["north", undefined, "Ada", false],
+	["south", "north", quoted, true],
+	["north", "south", quoted, false],
+] as const)(
+	"checks the Search answer under the chosen household (menu %s, form %s, answer %s)",
+	async (menu, form, value, rejected) => {
+		const { world, moduleUuid, config, parent, selections } =
+			membersUnder(menu);
+		const query = testUuid("member-name");
+		config.searchInputs = [
+			advancedSearchInputDef(
+				query,
+				"query",
+				"Name",
+				"text",
+				ifExpr(
+					matchesPattern(chosenCaseId(parent), "^north"),
+					whenInput(
+						input(query),
+						eq(prop("member", "case_name"), input(query)),
+					),
+					matchAll(),
+				),
+			),
+		];
+		const step =
+			form &&
+			caseListStepSession(world.doc, moduleUuid, {
+				menuSelections: selections(form),
+				caseDatabase: world.deviceCases,
+				session: previewSessionValues(world.identity, world.device),
+			});
+		const outcome = await serverRecordsRead(
+			world,
+			{
+				moduleUuid,
+				...(step && {
+					formEntry: {
+						sessionData: step.data,
+						chosenCaseIds: step.chosenCaseIds,
+					},
+					// Retrying an earlier search must still show this field's error.
+					submitted: [{ name: "query", value: "Old" }],
+				}),
+				answers: [{ name: "query", value }],
+			},
+			(reason) => new Error(reason),
+		);
+		expect(outcome.read).toBeUndefined();
+		if (rejected) {
+			expect(outcome.search.errors.query).toContain("quotation mark");
+			expect(outcome.refusal).toBeUndefined();
+			expect(outcome.search.submitted).toEqual(
+				form ? [{ name: "query", value: "Old" }] : undefined,
+			);
+		} else {
+			// App Tests can judge the prompt in the worker but the Results
+			// reader still has no Pattern evaluator for the query itself.
+			expect(outcome.search.errors).toEqual({});
+			expect(outcome.search.submitted).toEqual([{ name: "query", value }]);
+			expect(outcome.refusal).toBe(SEARCH_CSQL_UNEVALUATED_MESSAGE);
+		}
+	},
+);
+
+it.each(["assignment first", "pattern first", "assignment skipped"])(
+	"preserves the Search prompt's missing worker data (%s)",
+	async (order) => {
+		const { world, moduleUuid, config } = membersUnder("north");
+		const query = testUuid("member-name");
+		const pattern = matchesPattern(
+			sessionContext("username"),
+			order === "assignment skipped" ? "^Other$" : "^Worker$",
+		);
+		const assigned = eq(sessionUser("commcare_location_id"), literal("north"));
+		config.searchInputs = [
+			advancedSearchInputDef(
+				query,
+				"query",
+				"Name",
+				"text",
+				ifExpr(
+					order === "assignment first"
+						? and(assigned, pattern)
+						: and(pattern, assigned),
+					whenInput(
+						input(query),
+						eq(prop("member", "case_name"), input(query)),
+					),
+					matchAll(),
+				),
+			),
+		];
+		const read = serverRecordsRead(
+			world,
+			{ moduleUuid, answers: [{ name: "query", value: quoted }] },
+			(reason) => new Error(reason),
+		);
+		if (order === "assignment skipped") {
+			// The prompt passes, but Results still have no worker for the pattern.
+			const outcome = await read;
+			expect(outcome.search.errors).toEqual({});
+			expect(outcome.refusal).toBe(SEARCH_CSQL_UNEVALUATED_MESSAGE);
+		} else {
+			await expect(read).rejects.toMatchObject({
+				surface: "search",
+				refusal: {
+					reason: { kind: "empty-instance", instanceId: "commcaresession" },
+				},
+			});
+		}
+	},
+);
+
 // A search row this server can't work out (a pattern the author wrote, which
 // only the browser's XPath worker runs) answers the refusal the browser's
 // Results read gives, never a read that reaches the compiler.
 it.each(["skip", "match"])(
 	"checks the Search pattern for %s",
 	async (answer) => {
-		const doc = chosenCase.doc();
-		const moduleUuid = Object.values(doc.modules).find(
-			(mod) => mod.name === "Members by household",
-		)?.uuid;
-		const mod = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
-		if (moduleUuid === undefined || mod?.caseListConfig === undefined)
-			throw new Error("The scenario has a members search.");
+		const { world, moduleUuid, config } = membersUnder("household-1");
 		const mode = testUuid("records-mode");
-		mod.caseListConfig.searchInputs = [
+		config.searchInputs = [
 			simpleSearchInputDef(mode, "mode", "Mode", "text", "case_name"),
 			advancedSearchInputDef(
 				testUuid("records-rule"),
@@ -98,38 +258,8 @@ it.each(["skip", "match"])(
 				),
 			),
 		];
-		const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
-		if (identity === null) throw new Error("The fixture has no worker.");
 		const outcome = await serverRecordsRead(
-			{
-				device: webAppsDevice(),
-				doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
-				language: "eng",
-				projectId: "test-project",
-				appId: "app",
-				identity,
-				deviceCases: { rows: [], indices: [] },
-				lookup: {
-					projectRevision: "1",
-					definitions: [],
-					rowsByTable: new Map(),
-				},
-				caseTypeSchemas: undefined,
-				timeZone: "UTC",
-				restoreScope: { ownerIds: [] },
-				// The household the members search reads under.
-				selections: Object.fromEntries(
-					Object.values(doc.modules)
-						.filter((menu) => menu.name === "Households")
-						.map((menu) => [
-							menu.uuid,
-							{
-								caseType: "household",
-								cases: [{ caseId: "household-1", caseName: "North" }],
-							},
-						]),
-				),
-			},
+			world,
 			{ moduleUuid, answers: [{ name: "mode", value: answer }] },
 			(reason) => new Error(`The members search refused: ${reason}.`),
 		);

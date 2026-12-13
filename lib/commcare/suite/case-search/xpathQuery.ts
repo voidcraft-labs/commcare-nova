@@ -164,6 +164,8 @@ export function xpathQueryRequestValues(
  */
 export function buildRuntimeCsqlPromptValidations(
 	emission: Partial<ComposedXPathQuery> | undefined,
+	/** Retain each guard's input spelling rules for Preview's evaluator. */
+	rejectionsByTest?: Map<WireExpr, RuntimeCsqlRejection>,
 ): ReadonlyMap<string, RuntimeCsqlPromptValidation> {
 	if (emission === undefined) return new Map();
 	const obligations = new Map<
@@ -191,6 +193,7 @@ export function buildRuntimeCsqlPromptValidations(
 						serializeWire(entry.test, { target: "suite" }).text === text,
 				)
 			) {
+				rejectionsByTest?.set(test, rejection);
 				entries.push({
 					kind,
 					test,

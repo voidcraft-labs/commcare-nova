@@ -27,15 +27,15 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Compare Android results and Web Apps validation
-        run: npm test -- --maxWorkers=1 lib/preview/hooks/__tests__/searchSubmissionValues.test.ts components/preview/shared/__tests__/SearchCheckboxRows.test.tsx lib/preview/engine/__tests__/caseDataBindingActions.test.ts lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/engine/__tests__/searchPopulation.postgres.test.ts lib/preview/hooks/__tests__/useSearchInputRunState.test.tsx lib/preview/engine/__tests__/searchCsqlRuntime.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts lib/preview/engine/__tests__/searchRunState.test.ts
+        run: npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/records.test.ts lib/preview/engine/__tests__/searchCsqlRuntime.test.ts lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/xpath/__tests__/generatedJavaRosaFunctions.test.ts lib/preview/engine/__tests__/searchInputConstraints.test.ts lib/commcare/suite/case-search/__tests__/searchPrompts.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Confirm a repeat press previously reused the empty result
+      - name: Check earlier prompt order and worker data refusals
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=937b1e95 --worktree -- lib/preview/engine/searchRunState.ts
+          git restore --source=193bc53a --worktree -- lib/commcare/generatedSearchWording.ts lib/commcare/suite/case-search/moduleXPathQuery.ts lib/commcare/suite/case-search/searchPrompts.ts lib/commcare/suite/case-search/xpathQuery.ts lib/preview/engine/engineController.ts lib/preview/engine/searchCsqlRuntime.ts lib/preview/engine/searchEvaluation.ts lib/preview/engine/searchExpressionEvaluation.ts lib/preview/engine/searchInputConstraints.ts lib/preview/engine/searchInputValidation.ts lib/preview/engine/serverSearchRead.ts lib/preview/xpath/generatedJavaRosaFunctions.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/hooks/__tests__/useSearchInputRunState.test.tsx -t 'runs Android Search again after no matches' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |expected|actual' "$RUNNER_TEMP/old"|cut -c1-300|head -20
-          grep -Eq ' FAIL .*runs Android Search again' "$RUNNER_TEMP/old"
+          if npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/records.test.ts lib/preview/engine/__tests__/searchCsqlRuntime.test.ts lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/xpath/__tests__/generatedJavaRosaFunctions.test.ts > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |expected|actual' "$RUNNER_TEMP/old"|cut -c1-300|head -58
+          grep -Eq ' FAIL .*(checks the Search answer|generated JavaRosa|preserves a missing assignment|stops at a retained guard)' "$RUNNER_TEMP/old"

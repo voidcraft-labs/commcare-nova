@@ -65,6 +65,8 @@ type SearchFieldCheckRules = Pick<PreviewPlatformRules, "searchFieldChecks">;
 
 export interface SearchInputConstraintOptions {
 	readonly language?: LanguageTag;
+	/** Checks already judged as part of the prompt's combined assertion. */
+	readonly guardedPrompts?: ReadonlySet<string>;
 	/**
 	 * Evaluate only constraints whose predicates read no authenticated session
 	 * data. The server action uses this pass before it has resolved the worker,
@@ -108,7 +110,7 @@ export function searchInputConstraintErrors(
 		options,
 	);
 	const errors = new Map<string, string>();
-	for (const check of constraintChecks(searchInputs, values)) {
+	for (const check of constraintChecks(searchInputs, values, options)) {
 		if (errors.has(check.name)) continue;
 		if (
 			check.fires(judge(check.predicate, check.searchInputUuid, check.slot))
@@ -151,7 +153,7 @@ export async function searchInputConstraintErrorsOnDevice(
 		options,
 	);
 	const errors = new Map<string, string>();
-	for (const check of constraintChecks(searchInputs, values)) {
+	for (const check of constraintChecks(searchInputs, values, options)) {
 		if (errors.has(check.name)) continue;
 		let holds: boolean | undefined;
 		if (
@@ -332,6 +334,7 @@ interface ConstraintCheck {
 function constraintChecks(
 	searchInputs: readonly SearchInputDef[],
 	values: SearchInputValues,
+	options?: SearchInputConstraintOptions,
 ): readonly ConstraintCheck[] {
 	const expressionValues = withSearchInputExpressionValues(
 		searchInputs,
@@ -346,7 +349,11 @@ function constraintChecks(
 			if (required !== undefined) checks.push(required);
 			continue;
 		}
-		if (input.validation === undefined) continue;
+		if (
+			input.validation === undefined ||
+			options?.guardedPrompts?.has(input.name)
+		)
+			continue;
 		checks.push({
 			searchInputUuid: input.uuid,
 			slot: "search_input_validation_rule",
@@ -420,7 +427,7 @@ function constraintJudge(
 	};
 }
 
-function judgeable(
+export function judgeable(
 	predicate: Expression,
 	environment: PreviewSearchEnvironment,
 	options: SearchInputConstraintOptions | undefined,
