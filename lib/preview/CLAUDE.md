@@ -459,9 +459,13 @@ nonempty answer’s combined check in prompt order, including hidden values.
 The check follows `promptValidationTests`, so an earlier false operand can
 skip a pattern. A false result leaves the screen available. If evaluating a
 pattern fails, the screen cannot open. `useSearchOpeningCheck` waits for the
-Search worker and drops superseded results. The form evaluation worker runs
-the same checks for App Tests and fresh linked form openings. A form that
-already holds completed Search answers keeps those answers.
+Search worker and drops superseded results. Only an earlier answer a choice
+uses can change the opening when another Search finishes. Recording a press
+or Clear in the history keeps the current form mounted. The printed check
+determines which restored cases and tables the worker receives.
+The form evaluation worker runs the same checks for App Tests, fresh linked
+form openings and `evaluate_form` calls that need only the starting answers.
+A form that already holds completed Search answers keeps those answers.
 
 Web Apps checks a nonblank answer in the order of the saved prompt.
 An earlier failed check skips later checks, including any pattern they

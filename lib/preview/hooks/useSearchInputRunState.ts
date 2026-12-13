@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	type Module,
+	ownRecordValue,
 	type SearchInputDef,
 	searchChoiceExpressions,
 	searchPromptStartingExpression,
@@ -119,6 +120,7 @@ const DEFAULT_RULES = previewPlatformRules(
  * A named field reads its own value, while a collection reads the entire
  * record in order, including explicitly blank answers. */
 function useOpeningEnvironment(
+	scopeKey: string,
 	environment: PreviewSearchEnvironment,
 	inputs: readonly SearchInputDef[],
 	keepsAnswers: boolean,
@@ -126,7 +128,7 @@ function useOpeningEnvironment(
 	const { doc, earlierSearchAnswers, searchFormCommand } = environment;
 	const choiceAnswers = useMemo(() => {
 		if (!keepsAnswers) return;
-		const reads: unknown[] = [];
+		const reads: (string | Readonly<Record<string, string>> | undefined)[] = [];
 		for (const field of inputs) {
 			if (!("options" in field) || field.options.kind !== "query") continue;
 			for (const expression of searchChoiceExpressions(field.options)) {
@@ -145,7 +147,7 @@ function useOpeningEnvironment(
 					const input = source?.searchInputs.find(
 						(candidate) => candidate.uuid === ref.searchInputUuid,
 					);
-					reads.push(input && answers?.[input.name]);
+					reads.push(input && ownRecordValue(answers, input.name));
 				});
 			}
 		}
@@ -155,6 +157,7 @@ function useOpeningEnvironment(
 	return useMemo(
 		() => environment,
 		[
+			scopeKey,
 			doc,
 			inputs,
 			environment.moduleUuid,
@@ -199,6 +202,7 @@ export function useSearchInputRunState(args: {
 	 * reads read, is read not at all. */
 	const waitingForWorker = awaitsPreviewIdentity(args.session);
 	const environment = useOpeningEnvironment(
+		args.scopeKey,
 		args.environment,
 		args.searchInputs,
 		args.session.keepsSearchAnswersAfterQuery !== false,

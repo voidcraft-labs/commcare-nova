@@ -162,6 +162,7 @@ function openingSearch(
 				caseType: "person",
 				caseListConfig: { ...caseListConfig([]), searchInputs: fields },
 				caseSearchConfig: { formsReadSearch: true, searchOnClear: true },
+				forms: [{ name: "Review person", type: "followup" }],
 			},
 		],
 	});
@@ -170,7 +171,7 @@ function openingSearch(
 		webAppsDevice(),
 	);
 	const moduleUuid = doc.moduleOrder[0];
-	const form = testUuid("search-form");
+	const form = doc.formOrder[moduleUuid][0];
 	const onSubmit = vi.fn();
 	const onChange = vi.fn();
 	const runRef = createRef<
