@@ -25,27 +25,15 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
-      - name: Compare converted worker IDs with the previous calculation
+      - name: Compare numeric case IDs with the previous calculation
         run: |
-          npm test -- --maxWorkers=2 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/__tests__/sharedEntryNavigation.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/reader/caseManagement/__tests__/{createdCaseLink,saveToCase.priorGuardLinks}.test.ts
-          git restore --source=faefae66 --worktree -- lib/domain/caseLinkOwners.ts
+          npm test -- --maxWorkers=2 lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/__tests__/sharedEntryNavigation.test.ts
+          git restore --source=dd93b462 --worktree -- lib/domain/caseLinkOwners.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/__tests__/sharedEntryNavigation.test.ts -t 'new UUID|checks a worker ID with a fallback' > "$RUNNER_TEMP/previous" 2>&1; then tail -20 "$RUNNER_TEMP/previous"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/doc/__tests__/referenceIndex.test.ts -t 'numeric cast returns' > "$RUNNER_TEMP/previous" 2>&1; then tail -20 "$RUNNER_TEMP/previous"; exit 1; fi
           grep -E 'FAIL +|Tests +|^AssertionError|^Error:|Test Files' "$RUNNER_TEMP/previous" | head -48
           grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/previous"
           git restore --worktree -- lib/domain/caseLinkOwners.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check how Previous handles a retained Search and a repeat submission
-        if: ${{ !cancelled() }}
-        run: |
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          p=lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts
-          npm test -- --maxWorkers=2 "$p" -t 'resumes Previous with'
-          git restore --source=e291ae13 --worktree -- lib/preview/engine/{automaticCaseCarry,previousTask,formOpeningAction}.ts
-          if npm test -- --maxWorkers=2 "$p" -t 'resumes Previous with.*(standalone Search in another household|retyped household)' > "$RUNNER_TEMP/before" 2>&1; then tail -22 "$RUNNER_TEMP/before";exit 1;fi
-          grep -E 'FAIL +|Tests +|^AssertionError|^Error:|Test Files' "$RUNNER_TEMP/before" | head -40
-          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/before"

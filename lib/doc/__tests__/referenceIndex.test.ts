@@ -2532,6 +2532,74 @@ describe("incremental maintenance", () => {
 			checkReviewedNote(doc, finish, true, "household");
 	});
 
+	it("checks the carried village when a numeric cast returns its ID as text", () => {
+		const { doc, own, change } = guardedObservation("date");
+		const form = doc.forms[chosen.memberForm];
+		const member = form.caseSelections?.[0];
+		if (!member || !own.writes)
+			throw new Error("Expected the member and its update.");
+		const writes = own.writes;
+		delete own.writes;
+		delete own.links;
+		const id = (selection: Uuid) =>
+			term({
+				kind: "session-datum",
+				datum: { kind: "form-selection", selection },
+			});
+		// A selected village can have the ID "42". Converting its ID to a
+		// number and back can still reach that village in the next form.
+		const calculated = testUuid("numeric-member");
+		form.caseSelections = [
+			member,
+			{
+				uuid: calculated,
+				caseType: "member",
+				name: "Calculated",
+				tag: "calculated",
+				source: {
+					kind: "expression",
+					value: {
+						kind: "call",
+						fn: "string",
+						args: [{ kind: "call", fn: "number", args: [id(member.uuid)] }],
+					},
+				},
+			},
+		];
+		form.caseOperations = [
+			own,
+			{
+				uuid: testUuid("save-observation"),
+				id: "save_observation",
+				action: "update",
+				caseType: "member",
+				writes,
+				target: { kind: "expression", expr: id(calculated) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "save_observation"],
+					keepTargetId: true,
+				},
+			},
+		];
+		doc.appSettings.runsOnlyOn = "web-apps";
+		doc.refIndex = buildReferenceIndex(doc);
+		const before = edit(doc, change);
+		assertAdmittedDoc(before);
+		const result = mutationCommitVerdict(
+			before,
+			[{ kind: "setAppSettings", settings: { runsOnlyOn: "android" } }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(result.ok ? [] : result.findings).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
+				location: expect.objectContaining({ formUuid: chosen.memberForm }),
+				details: expect.objectContaining({ reason: "type-change" }),
+			}),
+		);
+	});
+
 	function checkReceivingForm(guarded: boolean) {
 		const { doc, source, own, change } = guardedObservation("date");
 		if (!guarded) delete own.links;

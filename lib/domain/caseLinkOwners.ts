@@ -1207,7 +1207,9 @@ function calculatedIdText(
 			if (isConditionArm(output)) return;
 			if (output.kind === "call") {
 				const result = FUNCTION_REGISTRY.get(output.fn)?.returnType;
-				if (result === "boolean" || result === "number") return;
+				// An existing case can be called "42". Even a numeric
+				// conversion can yield its original ID when read as text.
+				if (result === "boolean") return;
 				if (
 					output.fn === "substr" ||
 					output.fn === "selected-at" ||
