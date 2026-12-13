@@ -1015,6 +1015,19 @@ function ConfiguredFormEntry({
 			if (pending.current) return;
 			pending.current = true;
 			const move = readBuilderHistoryMove();
+			const picker = {
+				session: run,
+				move,
+				moduleUuid: screen.moduleUuid,
+				selectionUuid: next.selectionUuid,
+			};
+			// The candidate has been checked, even if it was the only match
+			// and the worker never typed into the list. Reopening this picker
+			// after refusal must not replay or auto-select that candidate.
+			const refuse = (failure: RequestResult) => {
+				session.getState().resolvePreviewFrame(picker, "refused");
+				setChoiceFailure(failure);
+			};
 			const isCurrent = () =>
 				mounted.current &&
 				readBuilderHistoryMove() === move &&
@@ -1045,7 +1058,7 @@ function ConfiguredFormEntry({
 					)
 						return;
 					if (checked.kind === "missing") {
-						setChoiceFailure({
+						refuse({
 							kind: "record-not-selectable",
 							refused: "form-step",
 							menu: next.moduleUuid,
@@ -1056,7 +1069,7 @@ function ConfiguredFormEntry({
 						return;
 					}
 					if (checked.kind !== "selected") {
-						setChoiceFailure(
+						refuse(
 							checked.kind === "invalid-search"
 								? { kind: "error", message: checked.message }
 								: checked,
@@ -1086,18 +1099,12 @@ function ConfiguredFormEntry({
 				const result = await readFormOpeningAction(choiceRequest(row), device);
 				if (!isCurrent()) return;
 				if (result.kind !== "opening") {
-					setChoiceFailure(result);
+					refuse(result);
 					return;
 				}
 				issuedHere.current = result.evidence.signature;
 				if (!automatic) pushBuilderHistory(window.location.href, false);
-				else {
-					// A single match replaces the rejected carry on this same move.
-					// The opening dropped every later carry along with it.
-					const frame = session.getState().previewFrameChoices;
-					if (frame?.session === run && frame.move === move)
-						session.setState({ previewFrameChoices: undefined });
-				}
+				else session.getState().resolvePreviewFrame(picker, "selected");
 				setTarget({
 					...target,
 					formUuid: screen.formUuid,
@@ -1112,7 +1119,7 @@ function ConfiguredFormEntry({
 				});
 			} catch {
 				if (isCurrent())
-					setChoiceFailure({
+					refuse({
 						kind: "error",
 						message: "The chosen record could not be opened.",
 					});

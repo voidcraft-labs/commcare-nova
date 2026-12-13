@@ -1288,6 +1288,26 @@ async function readOpening(
 							: undefined,
 					)
 				: undefined;
+		const own = ownFormChoice(doc, args.form);
+		// A restart-only receipt names both the case and the picker, even
+		// when a link supplied the picker as a bound ID. It cannot select
+		// that case or skip to a later choice.
+		function restartRefusedChoice(
+			kept: Awaited<ReturnType<typeof chosenAvailable>>,
+			automaticCarry: boolean,
+			selection: Uuid | undefined,
+			caseId: string,
+		): boolean {
+			if (keepsResult || kept === true) return false;
+			if (automaticCarry || (receiptRange && kept !== false)) return true;
+			const retry = automatic?.recheck;
+			return (
+				retry !== undefined &&
+				retry.selection === selection &&
+				retry.caseId === caseId &&
+				rows.has(caseId)
+			);
+		}
 		if (!args.previous && owner.caseSelections === undefined) {
 			const isCaseForm = owner.type === "followup" || owner.type === "close";
 			if (
@@ -1355,8 +1375,7 @@ async function readOpening(
 					));
 				if (kept !== true) {
 					if (
-						!keepsResult &&
-						(automaticCarry || (receiptRange && kept !== false)) &&
+						restartRefusedChoice(kept, automaticCarry, own?.uuid, bound[0]) &&
 						entryWalksChoices(doc, args.form)
 					)
 						bound = [];
@@ -1656,17 +1675,14 @@ async function readOpening(
 					next.chosenCaseIds,
 					manual === undefined && !automaticCarry,
 				));
-			// A restart-only receipt names both the case and the picker.
-			// It cannot select that case, or skip to a later choice.
-			const restart =
-				automatic?.recheck?.selection === choice.selection &&
-				automatic.recheck.caseId === choice.caseId &&
-				rows.has(choice.caseId);
 			if (
 				manual === undefined &&
-				!keepsResult &&
-				kept !== true &&
-				(automaticCarry || restart || (receiptRange && kept !== false))
+				restartRefusedChoice(
+					kept,
+					automaticCarry,
+					choice.selection,
+					choice.caseId,
+				)
 			) {
 				carried.clear();
 				break;
@@ -1718,7 +1734,6 @@ async function readOpening(
 			};
 			reached = resolve(choices);
 		}
-		const own = ownFormChoice(doc, args.form);
 		const ownCaseId = own && reached.reachedCaseIds.get(own.uuid);
 		// A walked case form is complete only once its own case is reached.
 		const caseForm = owner.type === "followup" || owner.type === "close";

@@ -122,6 +122,8 @@ type Route =
 	| VisitRoute
 	| "closed registration"
 	| "conditional registration"
+	| "automatic registration"
+	| "automatic clinic"
 	| "ordinary previous"
 	| "prefix"
 	| "survey"
@@ -143,7 +145,11 @@ function twoVisits(route: Route) {
 function linkedVisits(route: Route) {
 	const filtered = route === "filtered";
 	const registration =
-		route === "closed registration" || route === "conditional registration";
+		route === "closed registration" ||
+		route === "conditional registration" ||
+		route === "automatic registration";
+	const toCompletion =
+		route === "automatic registration" || route === "automatic clinic";
 	const survey = route === "survey" || route === "survey on its own list";
 	const previous =
 		route === "previous" || route === "previous with a missing visit";
@@ -159,6 +165,11 @@ function linkedVisits(route: Route) {
 	// list has no details screen to confirm. Use the same entry on Android.
 	const completion = list();
 	completion.columns[0].visibleInDetail = false;
+	const finishTarget = {
+		type: "form" as const,
+		moduleUuid: automatic,
+		formUuid: finish,
+	};
 	const reviewTarget = {
 		type: "form" as const,
 		moduleUuid: reviews,
@@ -256,15 +267,7 @@ function linkedVisits(route: Route) {
 									}),
 								}),
 							],
-							formLinks: [
-								{
-									target: {
-										type: "form",
-										moduleUuid: automatic,
-										formUuid: finish,
-									},
-								},
-							],
+							formLinks: [{ target: finishTarget }],
 						},
 						{
 							name: "Other review",
@@ -292,6 +295,16 @@ function linkedVisits(route: Route) {
 								}),
 							],
 						},
+						...(toCompletion
+							? [
+									{
+										uuid: inspectVisit,
+										name: "Inspect visit",
+										type: "followup" as const,
+										fields: [f({ kind: "text", id: "comment" })],
+									},
+								]
+							: []),
 					],
 				},
 				{
@@ -321,7 +334,9 @@ function linkedVisits(route: Route) {
 							formLinks: [
 								{
 									condition:
-										filtered || route === "conditional clinic"
+										filtered ||
+										route === "conditional clinic" ||
+										route === "automatic clinic"
 											? eq(
 													{
 														kind: "session-datum",
@@ -330,11 +345,13 @@ function linkedVisits(route: Route) {
 													literal(filtered ? "visit-1" : "clinic-1"),
 												)
 											: matchAll(),
-									target: {
-										type: "form",
-										moduleUuid: visits,
-										formUuid: shared,
-									},
+									target: toCompletion
+										? finishTarget
+										: {
+												type: "form",
+												moduleUuid: visits,
+												formUuid: shared,
+											},
 								},
 							],
 						},
@@ -643,7 +660,10 @@ async function seedVisits(device: PreviewDevice, route: Route) {
 	return fixture;
 }
 
-async function beginVisit(device: PreviewDevice, route: VisitRoute) {
+async function beginVisit(
+	device: PreviewDevice,
+	route: VisitRoute | "automatic clinic",
+) {
 	const { doc, pool, blueprintDigest, run, generation, submit } =
 		await seedVisits(device, route);
 	const last = testUuid("opening-entry");
@@ -671,16 +691,17 @@ async function beginVisit(device: PreviewDevice, route: VisitRoute) {
 	});
 	const projectLink = visitLinks(doc, device);
 	const projected = projectLink(start, last, begin.caseIds);
-	expect(projected.carried).toEqual([
-		{ selection, caseId: selected },
-		...(twoVisits(route) ? [{ selection: second, caseId: selected }] : []),
-	]);
+	if (route !== "automatic clinic")
+		expect(projected.carried).toEqual([
+			{ selection, caseId: selected },
+			...(twoVisits(route) ? [{ selection: second, caseId: selected }] : []),
+		]);
 	const request = {
 		app,
 		blueprintDigest,
 		run,
-		form: shared,
-		module: visits,
+		form: route === "automatic clinic" ? finish : shared,
+		module: route === "automatic clinic" ? automatic : visits,
 		entry: testUuid("finish-entry"),
 	};
 	const linked = {
@@ -1546,13 +1567,74 @@ it("restarts only the retained visit picker on an ordinary Web Apps form with a 
 	).toMatchObject({ kind: "reopen" });
 });
 
-it.each(["closed registration", "conditional registration"] as const)(
+it("restarts the automatic picker when a conditional link carries a clinic into the visit list", async () => {
+	const device = webAppsDevice();
+	const { linked } = await beginVisit(device, "automatic clinic");
+	await verifyAutomaticRetry(device, linked, "clinic-1");
+});
+
+async function verifyAutomaticRetry(
+	device: PreviewDevice,
+	linked: Awaited<ReturnType<typeof beginVisit>>["linked"],
+	refused: string,
+) {
+	expect(linked.bound).toEqual([refused]);
+	const opened = await readFormOpeningAction(linked, device);
+	if (opened.kind !== "opening" || !opened.next)
+		throw new Error(JSON.stringify(opened));
+	const { selectionUuid } = opened.next;
+	expect(opened.next).toMatchObject({
+		moduleUuid: automatic,
+		autoSelectSingle: true,
+	});
+	expect(opened.projection).toMatchObject({
+		primaryCaseIds: [],
+		choices: [],
+		complete: false,
+	});
+	for (const change of [
+		{ bound: ["clinic-2"] },
+		{ form: inspectVisit },
+		{ receiptRange: undefined },
+	])
+		expect(
+			await readFormOpeningAction({ ...linked, ...change }, device),
+		).toMatchObject({ kind: "record-unavailable" });
+	const choose = (caseId: string) =>
+		readFormOpeningAction(
+			{
+				app,
+				blueprintDigest: linked.blueprintDigest,
+				run: linked.run,
+				entry: linked.entry,
+				form: finish,
+				module: automatic,
+				previous: opened.evidence,
+				choice: { selection: selectionUuid, caseId },
+			},
+			device,
+		);
+	expect(await choose(refused)).toMatchObject({ kind: "reopen" });
+	expect(await choose("visit-2")).toMatchObject({
+		kind: "opening",
+		projection: { primaryCaseIds: ["visit-2"], complete: true },
+	});
+}
+
+it.each([
+	"closed registration",
+	"conditional registration",
+	"automatic registration",
+] as const)(
 	"asks again when a Web Apps registration links to a visit it just closed (%s)",
 	verifyClosedRegistrationLink,
 );
 
 async function verifyClosedRegistrationLink(
-	route: "closed registration" | "conditional registration",
+	route:
+		| "closed registration"
+		| "conditional registration"
+		| "automatic registration",
 ) {
 	const device = webAppsDevice();
 	const { doc, blueprintDigest, run, generation } = await seedVisits(
@@ -1594,6 +1676,21 @@ async function verifyClosedRegistrationLink(
 		result.caseDatabasePatch?.rows.find((row) => row.case_id === result.caseId),
 	).toMatchObject({ status: "closed" });
 	const projected = visitLinks(doc, device)(start, last, []);
+	if (route === "automatic registration") {
+		await verifyAutomaticRetry(
+			device,
+			{
+				...request,
+				...projected,
+				module: automatic,
+				form: finish,
+				entry: testUuid("finish-after-registration"),
+				receiptRange: { generation, last },
+			},
+			result.caseId,
+		);
+		return;
+	}
 	const ordinary = route === "conditional registration";
 	const first = ordinary ? reviewChoice : selection;
 	expect(projected.carried).toEqual([

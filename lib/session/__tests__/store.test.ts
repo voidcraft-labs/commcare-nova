@@ -490,6 +490,47 @@ describe("BuilderSession store", () => {
 		expect(store.getState()).toBe(prev);
 	});
 
+	it("a refused automatic choice reopens its list, and a replacement releases later pickers on the same move", () => {
+		const store = createBuilderSessionStore();
+		store.getState().setPreviewing(true);
+		const picker = {
+			session: store.getState().previewSessionId,
+			move: 1,
+			moduleUuid: testUuid("visits"),
+			selectionUuid: testUuid("visit"),
+		};
+		const frame = {
+			session: picker.session,
+			move: picker.move,
+			moduleUuid: picker.moduleUuid,
+			language: "eng",
+			selectionUuids: [picker.selectionUuid, testUuid("other-visit")],
+		};
+		store.setState({ previewFrameChoices: frame });
+		const { resolvePreviewFrame } = store.getState();
+		// A late check from another session, move or picker cannot consume it.
+		for (const stale of [
+			{ ...picker, session: "old-session" },
+			{ ...picker, move: 0 },
+			{ ...picker, moduleUuid: testUuid("clinics") },
+			{ ...picker, selectionUuid: testUuid("clinic") },
+		]) {
+			resolvePreviewFrame(stale, "refused");
+			expect(store.getState().previewFrameChoices).toBe(frame);
+		}
+		// The sole candidate failed its second check. Choose another record
+		// can now show the available cases without choosing one again.
+		resolvePreviewFrame(picker, "refused");
+		expect(store.getState().previewFrameChoices).toEqual({
+			...frame,
+			requested: true,
+		});
+		// If the candidate passed instead, the next picker opens directly.
+		store.setState({ previewFrameChoices: frame });
+		resolvePreviewFrame(picker, "selected");
+		expect(store.getState().previewFrameChoices).toBeUndefined();
+	});
+
 	it("setPreviewCaseTarget sets the target and no-ops on a shallow-equal value", () => {
 		const store = createBuilderSessionStore();
 		const formUuid = testUuid("form-1");

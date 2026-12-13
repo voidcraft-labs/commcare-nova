@@ -680,16 +680,14 @@ export function CaseListScreen({
 			? frame.move
 			: undefined;
 	const requestFrameList = useCallback(() => {
-		if (
-			frame &&
-			!frame.requested &&
-			frameMove === readBuilderHistoryMove() &&
-			sessionApi.getState().previewFrameChoices === frame
-		)
-			sessionApi.setState({
-				previewFrameChoices: { ...frame, requested: true },
-			});
-	}, [frame, frameMove, sessionApi]);
+		if (frame && frameMove === readBuilderHistoryMove())
+			sessionApi
+				.getState()
+				.resolvePreviewFrame(
+					{ ...frame, selectionUuid: entryStep?.selectionUuid },
+					"request-list",
+				);
+	}, [entryStep?.selectionUuid, frame, frameMove, sessionApi]);
 	const selectionJournal = useDeviceJournal();
 	const heldMenu = usePreviewHeldMenu(previewSessionId);
 	const heldChoices = useMemo(
@@ -4562,6 +4560,9 @@ export function CaseListScreen({
 		} else if (rowAction === "form") proceedWithCase(row);
 	};
 	const closeCaseDetail = () => {
+		// An automatic confirmation can open over the initial empty list.
+		// Back to results requests that list on the same form step.
+		if (entryStep) requestFrameList();
 		if (routeCaseId !== undefined) {
 			explicitRouteCloseRef.current = routeCaseId;
 		}
