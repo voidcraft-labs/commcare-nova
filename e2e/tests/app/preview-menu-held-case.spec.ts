@@ -54,12 +54,12 @@ for (const [platform, resultsFirst] of [
 		await main
 			.getByRole("button", { name: pregnancySearch.formName, exact: true })
 			.click();
-		await main
+		const patient = main
 			.getByRole("region", { name: "Patient", exact: true })
 			.getByRole("button", {
 				name: new RegExp(`^Continue with ${refused.caseName}`),
-			})
-			.click();
+			});
+		await patient.click();
 
 		const list = main.getByRole("region", { name: "Pregnancy", exact: true });
 		const details = (name: string) =>
@@ -99,8 +99,25 @@ for (const [platform, resultsFirst] of [
 		}
 		await choose(otherCaseName);
 		if (platform === "Web Apps") {
-			await expect(main.getByText(/Search found this record/)).toBeVisible();
-			await main.getByRole("button", { name: "Choose another record" }).click();
+			const refusal = main.getByText(/Search found this record/);
+			const retry = main.getByRole("button", {
+				name: "Choose another record",
+				exact: true,
+			});
+			await expect(refusal).toBeVisible();
+			if (!resultsFirst) {
+				await test.step("Back restores Patient and Forward restores the filtered pregnancy results", async () => {
+					await page.goBack();
+					await expect(patient).toBeVisible();
+					await expect(retry).toHaveCount(0);
+					await page.goForward();
+					await expect(details(otherCaseName)).toBeVisible();
+					await expect(details(pregnancies.caseName)).toHaveCount(0);
+					await choose(otherCaseName);
+					await expect(refusal).toBeVisible();
+				});
+			}
+			await retry.click();
 			if (resultsFirst) await expectDefaultResults();
 			else await find(pregnancies.caseName);
 			await choose(pregnancies.caseName);

@@ -732,6 +732,10 @@ the submitted Search, the returned rows and the worker's restore. Keep
 earlier rows and answers intact when a claim adds a newly restored case.
 An automatic link can bypass the Android list only when the last receipt
 in this device journal proves which selected ID supplied the choice.
+When every link condition depends only on that ID and stable operations,
+replay the projected conditions, including Otherwise. Only the first
+command reached can use this receipt. A current worker value or a fresh
+restore cannot stand in for the value when the form was submitted.
 An ambiguous source or route retains the list checks. The opening pins
 the actual type of each primary ID. No other restored row can replace it.
 When a worker picks a sibling form after Previous on Android, check
