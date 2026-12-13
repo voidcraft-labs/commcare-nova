@@ -32,3 +32,13 @@ jobs:
       - name: Exercise admission and link evaluation on each case type
         if: ${{ !cancelled() }}
         run: npm test -- --maxWorkers=2 lib/commcare/reader/__tests__/assemble.test.ts lib/domain/__tests__/caseSelectionIdentity.test.ts lib/commcare/reader/__tests__/canon.test.ts lib/commcare/__tests__/entryDatumIds.test.ts
+      - name: Verify selection and catalog witnesses on previous code
+        if: ${{ !cancelled() }}
+        run: |
+          export NO_COLOR=1
+          unset FORCE_COLOR
+          git restore --source=b298cfe3 --worktree -- lib/doc/referenceIndex.ts lib/domain/caseLinkOwners.ts lib/preview/engine/caseDataBindingHelpers.ts
+          if npm test -- --maxWorkers=1 lib/domain/__tests__/caseLinkOwners.test.ts lib/doc/__tests__/referenceIndex.test.ts -t 'independent choices|supplied create ID|typed changes by their opening type|rechecks a saved case ID' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/earlier"|cut -c1-310|head -25
+          grep -Eq ' FAIL .*independent choices' "$RUNNER_TEMP/earlier"
+          grep -Eq ' FAIL .*rechecks a saved case ID' "$RUNNER_TEMP/earlier"

@@ -936,6 +936,7 @@ function extractFormEdges(
 			sink.edge(menu, "case_operation_link_target_type");
 		// An explicit choice already makes its menu Advanced. An implicit
 		// choice can gain or lose the extra browse types as the menu changes.
+		// A saved ID calculation can return that choice in any of its branches.
 		if (
 			form.caseSelections === undefined &&
 			form.type !== "registration" &&
@@ -943,7 +944,9 @@ function extractFormEdges(
 				(op) =>
 					(op.action === "own" ||
 						op.target?.kind === "session" ||
-						isSelectedEntryCaseTarget(op.target)) &&
+						isSelectedEntryCaseTarget(op.target) ||
+						(op.placement?.kind === "save-to-case" &&
+							op.placement.keepTargetId)) &&
 					(op.links?.length ||
 						op.writes?.some((write) => write.via?.[0]?.throughCaseType)),
 			)

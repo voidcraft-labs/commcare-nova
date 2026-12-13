@@ -1649,6 +1649,54 @@ describe("incremental maintenance", () => {
 		);
 	});
 
+	it("rechecks a saved case ID when a menu stops offering extra case types", () => {
+		const { doc, parent, check } = linkedVillageColumn();
+		doc.appSettings.runsOnlyOn = "android";
+		const list = doc.modules[chosen.members].caseListConfig;
+		if (!list) throw new Error("Expected the Members list.");
+		list.additionalCaseTypes = ["village"];
+		parent.caseOperations?.push({
+			uuid: testUuid("connect-guardian"),
+			id: "connect_guardian",
+			action: "update",
+			caseType: "member",
+			target: { kind: "expression", expr: term(prop("member", "case_id")) },
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "connect_guardian"],
+				keepTargetId: true,
+				noImplicitUpdate: true,
+			},
+			links: [
+				{
+					identifier: "guardian",
+					relationship: "child",
+					targetType: "household",
+					target: { kind: "expression", expr: term(literal("household-id")) },
+					nativeIndex: "lookup",
+				},
+			],
+		});
+		doc.refIndex = buildReferenceIndex(doc);
+		// The saved calculation reads the selected ID. Only Basic browse
+		// lets that ID be a village, narrowing its guardian column to households.
+		check(doc, false);
+		const selectSingle = (
+			current: BlueprintDoc,
+			autoSelectSingle: true | null,
+		) =>
+			apply(current, [
+				{
+					kind: "updateModule",
+					uuid: chosen.members,
+					patch: { autoSelectSingle },
+				},
+			]);
+		const advanced = selectSingle(doc, true);
+		check(advanced, true);
+		check(selectSingle(advanced, null), false);
+	});
+
 	it("rematches repeated choices when an implicit tag changes on the destination or its root", () => {
 		const { doc, parent, member, check } = memberUpdate("link");
 		delete parent.caseSelections;

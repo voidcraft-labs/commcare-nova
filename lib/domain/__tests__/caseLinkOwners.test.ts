@@ -12,11 +12,13 @@ import {
 } from "../appCaseRelations";
 import { eq, ifExpr, literal, prop, term } from "../expression/builders";
 import {
+	type FormCaseSelection,
 	type FormSelectionSource,
 	implicitFormSelectionId,
 } from "../formEntryCases";
 import type { CaseOperation, FormLink } from "../forms";
 import { proseText } from "../prose";
+import type { Uuid } from "../uuid";
 import { chosen, chosenCaseDoc } from "./chosenCaseFixture";
 
 const referral = {
@@ -89,6 +91,25 @@ function linkedVisits() {
 		expect(graph.edges("clinic", "referral")).toEqual(clinic ? [referral] : []);
 	};
 	return { doc, first, next, last, check };
+}
+
+function repeatReviews(
+	doc: ReturnType<typeof linkedVisits>["doc"],
+	form: Uuid,
+) {
+	const repeat = testUuid("reviews");
+	addFixtureField(doc, form, {
+		uuid: repeat,
+		id: "reviews",
+		kind: "repeat",
+		repeat_mode: "user_controlled",
+		label: proseText("Reviews"),
+	});
+	for (const op of doc.forms[form].caseOperations ?? []) {
+		if (op.action === "own") continue;
+		op.forEach = { repeat };
+		if (op.placement?.kind === "save-to-case") op.placement.repeat = repeat;
+	}
 }
 
 it("keeps the Basic list’s selected type on an automatic Android form link", () => {
@@ -173,6 +194,163 @@ it("carries the selected case after a final calculated change with no direct upd
 	doc.appSettings.runsOnlyOn = "android";
 	change.condition = { kind: "match-none" };
 	expect(edges()).toEqual([]);
+});
+
+it("keeps both outcomes when independent choices can name the same case", () => {
+	const { doc, first, next, last } = linkedVisits();
+	const source = doc.forms[next.formUuid];
+	const choice = (tag: string): FormCaseSelection => ({
+		uuid: testUuid(tag),
+		name: tag,
+		tag,
+		caseType: "visit",
+		source: { kind: "choose", module: next.moduleUuid },
+	});
+	const byChoice = ({ uuid }: FormCaseSelection) => ({
+		kind: "expression" as const,
+		expr: term({
+			kind: "session-datum",
+			datum: { kind: "form-selection", selection: uuid },
+		}),
+	});
+	// The first matching choice is the one carried on to Refer.
+	const carried = choice("original");
+	const changed = choice("other");
+	source.caseSelections = [carried, changed];
+	source.formLinks = [last.link];
+	const convert: CaseOperation = {
+		uuid: testUuid("convert-other"),
+		id: "convert",
+		action: "update",
+		caseType: "visit",
+		target: byChoice(changed),
+		retype: "reviewed",
+		placement: {
+			kind: "save-to-case",
+			path: ["nova_operations", "convert"],
+			directSelectionId: true,
+		},
+	};
+	const direct = { ...referral, identifier: "direct" };
+	const connect: CaseOperation = {
+		uuid: testUuid("connect-original"),
+		id: "connect",
+		action: "update",
+		caseType: "visit",
+		target: byChoice(carried),
+		placement: {
+			kind: "save-to-case",
+			path: ["nova_operations", "connect"],
+			keepTargetId: true,
+			noImplicitUpdate: true,
+		},
+		links: [
+			{
+				...direct,
+				target: { kind: "expression", expr: term(literal("village-1")) },
+				nativeIndex: "lookup",
+			},
+		],
+	};
+	const check = (here: boolean, later: boolean) => {
+		const graph = appCaseRelationCatalog(doc);
+		expect(graph.edges("visit", "direct")).toEqual([direct]);
+		expect(graph.edges("reviewed", "direct")).toEqual(here ? [direct] : []);
+		expect(graph.edges("reviewed", "referral")).toEqual(
+			later ? [referral] : [],
+		);
+	};
+	source.caseOperations = [convert, connect];
+	check(true, true);
+	source.caseOperations = [connect, convert];
+	check(false, true);
+	repeatReviews(doc, next.formUuid);
+	check(true, true);
+
+	const clinic = doc.modules[first.moduleUuid];
+	clinic.caseType = "clinic";
+	if (clinic.caseListConfig) delete clinic.caseListConfig.additionalCaseTypes;
+	changed.source = { kind: "choose", module: first.moduleUuid };
+	changed.caseType = "clinic";
+	convert.caseType = "clinic";
+	check(false, false);
+});
+
+it("follows a supplied create ID from the selected case to the next form", () => {
+	const { doc, next, last } = linkedVisits();
+	const source = doc.forms[next.formUuid];
+	source.formLinks = [last.link];
+	const create: CaseOperation = {
+		uuid: testUuid("overwrite"),
+		id: "overwrite",
+		action: "create",
+		caseType: "reviewed",
+		target: { kind: "new", expr: term(prop("visit", "case_id")) },
+		name: term(literal("Reviewed visit")),
+	};
+	source.caseOperations = [create];
+	const edges = () => appCaseRelationCatalog(doc).edges("reviewed", "referral");
+	expect(edges()).toEqual([referral]);
+	create.target = { kind: "new" };
+	expect(edges()).toEqual([]);
+	repeatReviews(doc, next.formUuid);
+	expect(edges()).toEqual([]);
+	create.target = { kind: "new", expr: term(prop("visit", "case_id")) };
+	expect(edges()).toEqual([referral]);
+});
+
+it("filters typed changes by their opening type through a chain of updates", () => {
+	const { doc, last } = linkedVisits();
+	const form = doc.forms[last.formUuid];
+	const target = {
+		kind: "expression" as const,
+		expr: term(literal("visit-1")),
+	};
+	const convert: CaseOperation = {
+		uuid: testUuid("convert-visit"),
+		id: "convert",
+		action: "update",
+		caseType: "visit",
+		target,
+		retype: "clinic",
+	};
+	const review: CaseOperation = {
+		uuid: testUuid("review-clinic"),
+		id: "review",
+		action: "update",
+		caseType: "clinic",
+		target,
+		retype: "reviewed",
+	};
+	const connect: CaseOperation = {
+		uuid: testUuid("connect-visit"),
+		id: "connect",
+		action: "update",
+		caseType: "visit",
+		target: { kind: "session" },
+		placement: {
+			kind: "save-to-case",
+			path: ["nova_operations", "connect"],
+			noImplicitUpdate: true,
+		},
+		links: form.caseOperations?.[0].links,
+	};
+	const owners = () => {
+		const graph = appCaseRelationCatalog(doc);
+		return ["visit", "clinic", "reviewed"].filter(
+			(type) => graph.edges(type, "referral").length,
+		);
+	};
+	// A clinic lookup alone cannot touch the visit. After the conversion
+	// the second lookup of the same ID still tests for a visit on entry.
+	form.caseOperations = [review, connect];
+	expect(owners()).toEqual(["visit"]);
+	form.caseOperations = [convert, connect];
+	expect(owners()).toEqual(["visit", "clinic"]);
+	form.caseOperations = [convert, review, connect];
+	expect(owners()).toEqual(["visit", "reviewed"]);
+	review.condition = { kind: "match-none" };
+	expect(owners()).toEqual(["visit", "clinic"]);
 });
 
 function sharedReview() {
@@ -365,18 +543,7 @@ it("follows a raw opening ID across a type change and between repeat rows", () =
 	connect.target = { kind: "session" };
 	form.caseOperations = [connect, convert];
 	check(true, false);
-	const repeat = testUuid("reviews");
-	addFixtureField(doc, last.formUuid, {
-		uuid: repeat,
-		id: "reviews",
-		kind: "repeat",
-		repeat_mode: "user_controlled",
-		label: proseText("Reviews"),
-	});
-	for (const op of [connect, convert]) {
-		op.forEach = { repeat };
-		if (op.placement?.kind === "save-to-case") op.placement.repeat = repeat;
-	}
+	repeatReviews(doc, last.formUuid);
 	check(true, true);
 });
 

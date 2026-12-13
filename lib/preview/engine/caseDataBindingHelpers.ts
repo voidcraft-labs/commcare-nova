@@ -3512,7 +3512,12 @@ function* deriveCaseOperationProgram(
 		doc,
 		formUuid,
 		record.contentCaseType,
-		{ directTargetTypes, typeChangesMet, guards },
+		{
+			directTargetTypes,
+			typeChangesMet,
+			guards,
+			expressionSnapshotTypes: snapshotTypes,
+		},
 		entryUuid,
 	);
 	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);

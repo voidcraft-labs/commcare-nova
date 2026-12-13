@@ -1,4 +1,4 @@
-"""A saved empty relationship removes a link. Only a saved type guard can refuse that submission."""
+"""A saved empty relationship removes a link. A guard can check the opening type and keep a new label."""
 
 import base64
 import json
@@ -39,20 +39,24 @@ NOTE = "Visited today"
 PARENT = "instance('casedb')/casedb/case[@case_id = /data/full_name and @case_type = 'household']/@case_id"
 SECOND = "instance('casedb')/casedb/case[@case_id = /data/sibling_key and @case_type = 'household']/@case_id"
 GUARD = "nova_guard_record_visit_type"
+VISIT_ID = "current()/../../../record_visit/case/@case_id"
+GUARD_ID = f"if(count({PARENT}) > 0 and string({PARENT}) != {VISIT_ID}, {VISIT_ID}, '')"
 LABEL = "Notes for this visit"
 EDITED = "What changed at this visit?"
 CONFIGURATION = replace(BASE.configuration, privileges=BASE.configuration.privileges | {"VELLUM_SAVE_TO_CASE"})
 
 
-def _questions(name, *, needs_cases):
+def _questions(name, mode):
     from corehq.apps.app_manager.xform_builder import XFormBuilder
 
     form = XFormBuilder(name)
-    form.new_question("visit_key", "Visit ID")
+    if mode != "paired":
+        form.new_question("visit_key", "Visit ID")
     form.new_question("full_name", "Household ID")
-    form.new_question("sibling_key", "Other household ID")
+    if mode != "paired":
+        form.new_question("sibling_key", "Other household ID")
     form.new_question("note", LABEL)
-    if needs_cases:
+    if mode in ("lookup", "guarded", "paired"):
         declare_instances(form, (("casedb", "jr://instance/casedb"),))
     return form.tostring(xml_declaration=True).decode()
 
@@ -62,34 +66,46 @@ def _author(author, mode, *, parent_type="household"):
     app_id = _pages.new_app(author)
     _pages.turn_web_apps_on(author, app_id)
     _pages.new_survey_module(author, app_id, name="Visits")
-    lookup = mode in ("lookup", "guarded")
-    ops.upload_form_source(author, app_id, 0, 0, lambda name: _questions(name, needs_cases=lookup), "visit-questions")
-    if mode == "unlink":
-        # Cross both choices of Parent / Host Case Type with both ways to leave the ID empty.
-        links = {
-            "parent": ("household", "''"),
-            "parent_neither": ("", ""),
-            "parent_no_calculation": ("household", ""),
-            "parent_no_type": ("", "''"),
+    ops.upload_form_source(author, app_id, 0, 0, lambda name: _questions(name, mode), "visit-questions")
+    questions = []
+    if mode == "paired":
+        # Both names read the same opening household. Only site writes the type the earlier change gives it.
+        links = {"home": ("household", PARENT), "site": ("clinic", PARENT)}
+        questions.append({"type": "SaveToCase", "id": "convert", "properties": {
+            "case_id": PARENT, "case_type": "household", "user_id": "/data/meta/userID",
+            "useUpdate": True, "updateProperty": {"case_type": {"calculate": "'clinic'"}},
+        }})
+        visit = {
+            "useCreate": True, "case_id": "uuid()", "caseName": "/data/full_name", "ownerId": "/data/meta/userID",
+            "createProperty": {"note": {"calculate": "/data/note"}},
         }
     else:
-        links = {"parent": (parent_type, PARENT if lookup else "/data/full_name")}
-    links["sibling"] = ("household", SECOND if lookup else "/data/sibling_key")
-    update = {
-        "case_id": "/data/visit_key", "case_type": "visit", "user_id": "/data/meta/userID",
-        "useUpdate": True, "updateProperty": {"note": {"calculate": "/data/note"}},
+        lookup = mode in ("lookup", "guarded")
+        if mode == "unlink":
+            # Cross both choices of Parent / Host Case Type with both ways to leave the ID empty.
+            links = {
+                "parent": ("household", "''"),
+                "parent_neither": ("", ""),
+                "parent_no_calculation": ("household", ""),
+                "parent_no_type": ("", "''"),
+            }
+        else:
+            links = {"parent": (parent_type, PARENT if lookup else "/data/full_name")}
+        links["sibling"] = ("household", SECOND if lookup else "/data/sibling_key")
+        visit = {
+            "case_id": "/data/visit_key", "useUpdate": True, "updateProperty": {"note": {"calculate": "/data/note"}},
+        }
+    questions.append({"type": "SaveToCase", "id": "record_visit", "properties": {
+        **visit, "case_type": "visit", "user_id": "/data/meta/userID",
         "useIndex": True,
         "indexProperty": {
             key: {"case_type": label, "relationship": "child", "calculate": calculation}
             for key, (label, calculation) in links.items()
         },
-    }
-    questions = [{"type": "SaveToCase", "id": "record_visit", "properties": update}]
-    if mode == "guarded":
-        # The very same selector, with Nova's separately saved guard. A miss now submits a blank case ID.
-        own_id = "current()/../../../record_visit/case/@case_id"
+    }})
+    if mode in ("guarded", "paired"):
         questions.append({"type": "SaveToCase", "id": GUARD, "properties": {
-            "case_id": f"if(count({PARENT}) > 0 and string({PARENT}) != {own_id}, {own_id}, '')",
+            "case_id": GUARD_ID,
             "case_type": "visit", "user_id": "/data/meta/userID",
             "useUpdate": True, "updateProperty": {"case_type": {"calculate": "'visit'"}},
         }})
@@ -101,17 +117,27 @@ def _author(author, mode, *, parent_type="household"):
 def _assert_source(core_runner, xml, mode, links, label):
     source = etree.fromstring(xml.encode())
     blocks = [row for row in source.iter() if row.get(f"{VELLUM}role") == "SaveToCase"]
-    assert [etree.QName(row).localname for row in blocks] == (
-        ["record_visit", GUARD] if mode == "guarded" else ["record_visit"]
-    )
+    expected = [("record_visit", "visit")]
+    if mode == "paired":
+        expected.insert(0, ("convert", "household"))
+    if mode in ("guarded", "paired"):
+        expected.append((GUARD, "visit"))
+    assert [(etree.QName(row).localname, row.get(f"{VELLUM}case_type")) for row in blocks] == expected
     assert label in source.xpath("//*[local-name()='value']/text()")
-    [index] = blocks[0].iter(f"{CASE}index")
+    [visit] = [row for row in blocks if etree.QName(row).localname == "record_visit"]
+    [index] = visit.iter(f"{CASE}index")
     assert [(etree.QName(node).localname, node.get("case_type"), node.get("relationship")) for node in index] == [
         (key, link_type, "child") for key, (link_type, _) in links.items()
     ]
     pairs = []
-    for key, (_, calculation) in links.items():
-        path = f"/data/record_visit/case/index/{key}"
+    calculations = {f"/data/record_visit/case/index/{key}": value for key, (_, value) in links.items()}
+    if mode == "paired":
+        calculations["/data/convert/case/@case_id"] = PARENT
+        calculations["/data/convert/case/update/case_type"] = "'clinic'"
+    if mode in ("guarded", "paired"):
+        calculations[f"/data/{GUARD}/case/@case_id"] = GUARD_ID
+        calculations[f"/data/{GUARD}/case/update/case_type"] = "'visit'"
+    for path, calculation in calculations.items():
         [bind] = source.iterfind(f".//{{{XFORMS}}}bind[@nodeset='{path}']")
         if not calculation:
             assert "calculate" not in bind.attrib
@@ -154,9 +180,59 @@ def _xml_links(index):
     return sorted((etree.QName(i).localname, i.get("case_type"), i.get("relationship"), i.text or "") for i in index)
 
 
-def _submit(state, core_runner, app, form, seed, mode, links, answer, sibling):
+def _blank_id_refusal(run, received, answer):
     from casexml.apps.case.exceptions import IllegalCaseId
 
+    step = form_step(run)
+    assert run["end"] == "submission-refused", run
+    assert step["processing"]["class"] == "org.javarosa.xml.util.InvalidStructureException"
+    assert "The case_id attribute of a <case>" in step["processing"]["message"]
+    assert isinstance(received.refusal, IllegalCaseId) and not received.touched, received
+    return {"answer": answer, "worker": step, "refused": str(received.refusal)}
+
+
+def _submit_paired(state, core_runner, app, form, seed, answer):
+    """Core CaseXmlParser.indexCase and HQ SqlCaseUpdateStrategy._apply_index_action keep both labels by name."""
+    restore, initial = seed
+    run = _survey_run(core_runner, app, form, {"/data/full_name": answer, "/data/note": NOTE}, restore=restore)
+    step = form_step(run)
+    convert, visit, guard = etree.fromstring(step["submission"].encode()).iter(f"{CASE}case")
+    key = visit.attrib["case_id"]
+    selected = NEW if answer == NEW else ""
+    expected = [("home", "household", "child", selected), ("site", "clinic", "child", selected)]
+    assert convert.get("case_id") == selected
+    assert convert.findtext(f"{CASE}update/{CASE}case_type") == "clinic"
+    assert key and visit.findtext(f"{CASE}create/{CASE}case_type") == "visit"
+    assert visit.findtext(f"{CASE}create/{CASE}case_name") == answer
+    assert _xml_links(visit.find(f"{CASE}index")) == expected
+    assert guard.get("case_id") == (key if selected else "")
+    assert guard.findtext(f"{CASE}update/{CASE}case_type") == "visit"
+
+    before = operations.process_case_blocks(state, initial)
+    assert before.refusal is None, before.refusal
+    assert before.touched[NEW].case.type == "household" and before.touched[OTHER].case.type == "clinic"
+    payload, generated = unmarked_submission(run)
+    received = operations.process_case_blocks(state, payload, cases=[row.case for row in before.touched.values()])
+    if not selected:
+        # Both the conversion and the guard miss. A refusal alone would miss a dropped check on the visit.
+        return _blank_id_refusal(run, received, answer)
+
+    assert run["end"] == "submitted", run
+    assert received.refusal is None and set(received.touched) == {NEW, generated[key]}, received
+    device = etree.fromstring(step["caseDb"].encode())
+    [converted] = device.xpath("case[@case_id=$key]", key=NEW)
+    [created] = device.xpath("case[@case_id=$key]", key=key)
+    assert received.touched[NEW].case.type == converted.get("case_type") == "clinic"
+    server = received.touched[generated[key]].case
+    assert server.type == created.get("case_type") == "visit"
+    assert server.name == created.findtext("case_name") == NEW
+    assert server.case_json["note"] == created.findtext("note") == NOTE
+    assert _xml_links(created.find("index")) == _server_links(server) == expected
+    return {"answer": answer, "worker": step, "serverType": received.touched[NEW].case.type,
+            "serverLinks": _server_links(server), "serverNote": server.case_json["note"]}
+
+
+def _submit(state, core_runner, app, form, seed, mode, links, answer, sibling):
     restore, initial = seed
     run = _survey_run(core_runner, app, form, {
         "/data/visit_key": VISIT, "/data/full_name": answer, "/data/sibling_key": sibling, "/data/note": NOTE,
@@ -186,11 +262,7 @@ def _submit(state, core_runner, app, form, seed, mode, links, answer, sibling):
     received = operations.process_case_blocks(state, payload, cases=[row.case for row in before.touched.values()])
     step = form_step(run)
     if mode == "guarded" and not parent:
-        assert run["end"] == "submission-refused", run
-        assert step["processing"]["class"] == "org.javarosa.xml.util.InvalidStructureException"
-        assert "The case_id attribute of a <case>" in step["processing"]["message"]
-        assert isinstance(received.refusal, IllegalCaseId) and not received.touched, received
-        return {"answer": answer, "worker": step, "refused": str(received.refusal)}
+        return _blank_id_refusal(run, received, answer)
     assert run["end"] == "submitted", run
     assert received.refusal is None and set(received.touched) == {VISIT}, received
     server = received.touched[VISIT].case
@@ -205,8 +277,25 @@ def _submit(state, core_runner, app, form, seed, mode, links, answer, sibling):
 
 def _assert_read(doc, mode, links):
     [form] = doc["forms"].values()
-    [operation] = form["caseOperations"]
-    assert operation["action"] == "update" and operation["caseType"] == "visit"
+    if mode == "paired":
+        convert, operation = form["caseOperations"]
+        assert (convert["action"], convert["caseType"], convert["retype"]) == ("update", "household", "clinic")
+        assert operation["action"] == "create" and operation["target"] == {"kind": "new"}
+        home, site = operation["links"]
+        # The two identical selectors and a single check cannot distinguish these assignments on their own.
+        assert home["nativeIndex"] == "lookup" and "nativeIndex" not in site
+        assert convert["target"] == home["target"] == site["target"]
+        assert not any(link.get("keepTargetId") for link in (home, site))
+        catalog = {row["name"]: row.get("relations", []) for row in doc["caseTypes"]}
+        assert not catalog["household"] and not catalog["clinic"], catalog
+        assert sorted(catalog["visit"], key=lambda row: row["identifier"]) == [
+            {"identifier": "home", "targetType": "household", "relationship": "child"},
+            {"identifier": "site", "targetType": "clinic", "relationship": "child"},
+        ], catalog
+    else:
+        [operation] = form["caseOperations"]
+        assert operation["action"] == "update"
+    assert operation["caseType"] == "visit"
     assert [link["identifier"] for link in operation["links"]] == list(links)
     for link in operation["links"]:
         link_type, calculation = links[link["identifier"]]
@@ -215,6 +304,8 @@ def _assert_read(doc, mode, links):
             assert link["target"] is None
         else:
             assert link["target"]["kind"] == "expression"
+        if mode == "paired":
+            continue
         native = None
         if calculation == "''":
             native = "empty"
@@ -303,7 +394,7 @@ def test_nova_stops_at_an_active_link_whose_type_it_cannot_keep(
         write_evidence(journey, {"source": saved.stored_source, "outcomes": results, "finding": finding})
 
 
-@pytest.mark.parametrize("mode", ["unlink", "lookup", "guarded"])
+@pytest.mark.parametrize("mode", ["unlink", "lookup", "guarded", "paired"])
 def test_vellum_keeps_the_saved_link_action_after_adoption_and_a_later_nova_edit(
     hq, core_runner, editor_driver, tmp_path, mode,
 ):
@@ -315,7 +406,7 @@ def test_vellum_keeps_the_saved_link_action_after_adoption_and_a_later_nova_edit
         menu_id, form_id, xmlns = original.get_module().unique_id, original.unique_id, original.xmlns
         seed = _seed(core_runner, links)
         answers = [(NEW, SIBLING)]
-        if mode != "unlink":
+        if mode in ("lookup", "guarded"):
             # Only the first selector participates in the guard. A miss on the second always unlinks it.
             answers.extend([(OTHER, SIBLING), ("missing", SIBLING), (NEW, OTHER)])
 
@@ -329,8 +420,12 @@ def test_vellum_keeps_the_saved_link_action_after_adoption_and_a_later_nova_edit
             assert not built.errors, built.errors
             with admitted(core_runner, arrange(built.files, tmp_path / stage)) as native:
                 assert native["admitted"], native["problems"]
-                results = [_submit(state, core_runner, native["app"], held, seed, mode, links, answer, sibling)
-                           for answer, sibling in answers]
+                if mode == "paired":
+                    results = [_submit_paired(state, core_runner, native["app"], held, seed, answer)
+                               for answer in (NEW, OTHER)]
+                else:
+                    results = [_submit(state, core_runner, native["app"], held, seed, mode, links, answer, sibling)
+                               for answer, sibling in answers]
             write_evidence(f"{journey}-{stage}", {"source": saved.stored_source, "outcomes": results})
 
         observe("original", LABEL)
@@ -372,10 +467,12 @@ def test_vellum_keeps_the_saved_link_action_after_adoption_and_a_later_nova_edit
             ]
             [read] = retain.run_bundle([{
                 "id": f"{journey}-{stage}-read-back", "mode": "read-back", "canon": True, "expected": doc,
+                "holds": [{"key": "app", "pointer": "", "value": None}],
                 "input": {**source, "identity": "match", "appId": doc["appId"],
                           "document": {"doc": doc, "identity": wire}},
             }])
             assert read["kind"] == "read" and read["differences"] == [], read
+            _assert_read(read["held"][0]["found"], mode, links)
             _assert_link_claims(source, read, "record_visit", *links)
             return source
 
