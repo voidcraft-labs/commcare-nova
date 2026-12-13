@@ -101,6 +101,7 @@ import {
 	carrierCaseRelations,
 	caseTypesWithRelations,
 } from "@/lib/domain/appCaseRelations";
+import { linkTypesDependOnLayout } from "@/lib/domain/caseTypeFormula";
 import {
 	followsRestoredWritePath,
 	linkedWritePropertyScope,
@@ -273,16 +274,36 @@ function documentPlacement(doc: BlueprintDoc): CarrierPlacement {
  */
 export class ReferenceIndexBatch {
 	private modules: Map<string, Uuid> | undefined;
+	private settlement?: ReferenceIndexMaintenance;
 	readonly emptied = {
 		in: new Set<string>(),
 		decl: new Set<string>(),
 		ctx: new Set<string>(),
 	};
 
-	/** Drops every inner record the batch left empty; called once, at its end. */
+	/** A batch can drop saved guard calculations or rebase a case group's
+	 * position after its last mutation. Compare the affected forms once. */
+	beforeFormSettlement(doc: BlueprintDoc, uuid: Uuid): void {
+		if (!this.settlement) {
+			this.settlement = { carriers: new Set() };
+			if (
+				doc.refIndex &&
+				ownRecordValue(doc.refIndex.in, RELATION_CATALOG_TARGET)
+			)
+				this.settlement.previousRelationEvidence = previousRelations(doc, this);
+		}
+		const { carriers, previousRelationEvidence } = this.settlement;
+		if (carriers.has(uuid)) return;
+		carriers.add(uuid);
+		previousRelationEvidence?.set(uuid, relationEvidence(doc, uuid, this));
+	}
+
+	/** Re-index settled forms and drop every inner record the batch left empty. */
 	finish(doc: BlueprintDoc): void {
 		const index = doc.refIndex;
 		if (index === undefined) return;
+		if (this.settlement)
+			applyReferenceIndexMaintenance(doc, this.settlement, this);
 		dropEmpty(index.in, this.emptied.in);
 		dropEmpty(index.decl, this.emptied.decl);
 		dropEmpty(index.ctx, this.emptied.ctx);
@@ -1656,6 +1677,19 @@ function parentSelectingMenus(doc: BlueprintDoc): string[] {
 	);
 }
 
+function previousRelations(
+	doc: BlueprintDoc,
+	batch: ReferenceIndexBatch,
+	carriers: Iterable<string> = [],
+): Map<string, string> {
+	return new Map(
+		[...carriers, ...parentSelectingMenus(doc)].map((uuid) => [
+			uuid,
+			relationEvidence(doc, uuid, batch),
+		]),
+	);
+}
+
 const NO_MAINTENANCE: ReferenceIndexMaintenance = { carriers: new Set() };
 
 /** `batch` is the batch `mut` is applied in; a caller that plans one mutation
@@ -2022,8 +2056,16 @@ export function planReferenceIndexMaintenance(
 		case "addLocationProperty":
 			carriers.add(mut.property.uuid);
 			break;
-		// A held placement is no reference: no consumer asks who holds one.
 		case "holdPlacements":
+			// Saved guards and placement parents are form references. Held
+			// group positions can also reorder changes to a newly created case.
+			for (const hold of mut.holds)
+				if (
+					hold.target === "case-operation" ||
+					hold.target === "case-change-groups" ||
+					hold.target === "own-close"
+				)
+					carriers.add(hold.formUuid);
 			break;
 		default: {
 			const _exhaustive: never = mut;
@@ -2048,15 +2090,45 @@ export function planReferenceIndexMaintenance(
 			for (const uuid of Object.keys(dependents)) carriers.add(uuid);
 			return { carriers };
 	}
-	return {
-		carriers,
-		previousRelationEvidence: new Map(
-			[...carriers, ...parentSelectingMenus(doc)].map((uuid) => [
-				uuid,
-				relationEvidence(doc, uuid, batch),
-			]),
-		),
+	const before = previousRelations(doc, batch, carriers);
+	// A group can hide an intervening type change, or submitted order can
+	// move it past a link to the new case. The form supplies that evidence
+	// even though only the edited field needs its own edges re-extracted.
+	const watchLayout = (uuid: Uuid | undefined) => {
+		if (uuid === undefined || before.has(uuid)) return;
+		const operations = ownRecordValue(doc.forms, uuid)?.caseOperations;
+		if (operations && linkTypesDependOnLayout(operations))
+			before.set(uuid, relationEvidence(doc, uuid, batch));
 	};
+	switch (mut.kind) {
+		case "addField":
+			watchLayout(
+				ownRecordValue(doc.forms, mut.parentUuid)
+					? mut.parentUuid
+					: findContainingForm(doc, mut.parentUuid),
+			);
+			break;
+		case "updateField":
+			if (
+				"submissionPlacement" in mut.patch ||
+				"operationUuid" in mut.patch ||
+				(mut.targetKind === "group" && "relevant" in mut.patch)
+			)
+				watchLayout(findContainingForm(doc, mut.uuid));
+			break;
+		case "removeField":
+		case "moveField":
+		case "convertField":
+			watchLayout(findContainingForm(doc, mut.uuid));
+			break;
+		case "updateModule":
+		case "setCaseListMeta":
+			if ("caseListConfig" in mut.patch || "selection" in mut.patch)
+				for (const uuid of ownRecordValue(doc.formOrder, mut.uuid) ?? [])
+					watchLayout(uuid);
+			break;
+	}
+	return { carriers, previousRelationEvidence: before };
 }
 
 /** The parent (form or container) whose order lists `uuid`. */

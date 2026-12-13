@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
+	caseListConfig,
 	f,
 	parseFixtureExpression,
 	resolveCaseListConfig,
@@ -1194,6 +1195,157 @@ describe("declarations index", () => {
 });
 
 describe("incremental maintenance", () => {
+	it("rebinds another menu's column when a group can skip changing a new case's type", () => {
+		const form = testUuid("household-visit");
+		const members = testUuid("all-members");
+		const answer = testUuid("name-answer");
+		const group = testUuid("visits-only");
+		const position = (id: string) => ({
+			kind: "case_change" as const,
+			uuid: testUuid(`${id}-position`),
+			id,
+			operationUuid: testUuid(`${id}-operation`),
+		});
+		const convert = position("convert");
+		const link = position("assign");
+		const target = { kind: "op", opUuid: testUuid("new-member") } as const;
+		const doc = buildDoc(
+			{
+				caseTypes: [
+					{ name: "member", properties: [] },
+					{ name: "visit", properties: [] },
+					...["clinic", "household"].map((name) => ({
+						name,
+						properties: [{ name: "status", label: proseText("Status") }],
+					})),
+				],
+				modules: [
+					{
+						name: "Households",
+						caseType: "household",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: form,
+								name: "Visit",
+								type: "followup",
+								fields: [
+									f({ kind: "text", uuid: answer, id: "member_name" }),
+									f({
+										kind: "group",
+										uuid: group,
+										id: "visits_only",
+										children: [f({ kind: "text", id: "visit_note" }), convert],
+									}),
+									link,
+								],
+							},
+						],
+					},
+					{
+						uuid: members,
+						name: "Members",
+						caseType: "member",
+						caseListMenuItem: {},
+						caseListConfig: {
+							columns: [
+								plainColumn(testUuid("guardian-status"), "status", "Status", {
+									via: [{ identifier: "guardian" }],
+								}),
+							],
+							searchInputs: [],
+						},
+					},
+				],
+			},
+			(current) => {
+				current.forms[form].caseOperations = [
+					{
+						uuid: target.opUuid,
+						id: "enroll",
+						action: "create",
+						caseType: "member",
+						target: { kind: "new" },
+						name: term(formField(answer)),
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "enroll"],
+						},
+					},
+					{
+						uuid: convert.operationUuid,
+						id: convert.id,
+						action: "update",
+						caseType: "member",
+						target,
+						retype: "visit",
+					},
+					{
+						uuid: link.operationUuid,
+						id: link.id,
+						action: "update",
+						caseType: "visit",
+						target,
+						links: [
+							{
+								identifier: "guardian",
+								targetType: "household",
+								target: { kind: "session" },
+								relationship: "child",
+							},
+						],
+					},
+				];
+			},
+		);
+		doc.refIndex = buildReferenceIndex(doc);
+		const owners = (current: BlueprintDoc) =>
+			["clinic", "household"].filter((type) =>
+				referencingCarrierUuids(
+					current,
+					casePropertyTargetKey(type, "status"),
+				).includes(members),
+			);
+		// Only visits get a guardian, so the member column has an open link.
+		expect(owners(doc)).toEqual(["clinic", "household"]);
+		const conditional = apply(doc, [
+			{
+				kind: "updateField",
+				targetKind: "group",
+				uuid: group,
+				patch: { relevant: neq(formField(answer), literal("join")) },
+			},
+		]);
+		expect(owners(conditional)).toEqual(["household"]);
+		expect(conditional.refIndex).toEqual(buildReferenceIndex(conditional));
+
+		// Move the link into the same group. Both changes now run together.
+		const together = apply(conditional, [
+			{
+				kind: "moveField",
+				uuid: link.uuid,
+				toParentUuid: group,
+				after: convert.uuid,
+			},
+		]);
+		expect(owners(together)).toEqual(["clinic", "household"]);
+		expect(together.refIndex).toEqual(buildReferenceIndex(together));
+
+		// Without its position the conversion runs in the generated root group.
+		const atRoot = apply(conditional, [
+			{ kind: "removeField", uuid: convert.uuid },
+		]);
+		expect(owners(atRoot)).toEqual(["clinic", "household"]);
+		expect(atRoot.refIndex).toEqual(buildReferenceIndex(atRoot));
+		const restored = apply(atRoot, [
+			{ kind: "addField", parentUuid: group, field: convert },
+		]);
+		expect(owners(restored)).toEqual(["household"]);
+		expect(restored.refIndex).toEqual(buildReferenceIndex(restored));
+	});
+
 	it("rebuilds an ordinary-object cache before queries and incremental edits", () => {
 		const doc = richDoc();
 		const inner = uuidByFieldId(doc, "inner");
