@@ -572,7 +572,7 @@ it("keeps opening dates and their receipt through an unrelated refresh and reads
 					field,
 					answers: {
 						"=starting:period": week,
-						"=opening:period": week + " proof",
+						"=opening:period": `${week} proof`,
 					},
 				},
 			],

@@ -285,6 +285,6 @@ it("keeps a later opening ready when an older required check fails", async () =>
 	} finally {
 		gate.resolve();
 		unmount();
-		if (previous) await Promise.allSettled([previous]);
+		await Promise.allSettled([previous]);
 	}
 });
