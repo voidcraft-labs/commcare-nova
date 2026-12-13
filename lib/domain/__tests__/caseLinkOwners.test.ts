@@ -796,7 +796,8 @@ it("keeps the generated ID when concatenating empty text and its possible reuse 
 		generatedVisit();
 	const source = { kind: "id-of" as const, opUuid: visit.uuid };
 	form.caseOperations = [visit, clinic, connect];
-	clinic.target = { kind: "new", expr: concat(source, term(literal(""))) };
+	const empty = term(literal(""));
+	clinic.target = { kind: "new", expr: concat(source, concat(empty, empty)) };
 	expect(owners(visit)).toEqual(["clinic"]);
 	expect(owners(clinic)).toEqual(["clinic"]);
 	const review = create("review", "reviewed");
@@ -816,12 +817,34 @@ it("keeps the generated ID when concatenating empty text and its possible reuse 
 	};
 	expect(owners(visit)).toEqual(["reviewed"]);
 	expect(owners(clinic)).toEqual(["clinic", "reviewed"]);
+	for (const prefix of [
+		term(literal("child-")),
+		concat(term(literal("child")), term(literal("-"))),
+		source,
+	]) {
+		clinic.target = { kind: "new", expr: concat(prefix, source) };
+		expect(owners(clinic)).toEqual(["clinic"]);
+		expect(owners(visit)).toEqual(["reviewed"]);
+	}
 	clinic.target = {
 		kind: "new",
-		expr: concat(term(literal("child-")), source),
+		expr: concat(source, term(literal("-")), {
+			kind: "call",
+			fn: "substr",
+			args: [source, term(literal(0)), term(literal(8))],
+		}),
 	};
 	expect(owners(clinic)).toEqual(["clinic"]);
-	expect(owners(visit)).toEqual(["reviewed"]);
+	// If the first character was "a", replacing it with "a" keeps the ID.
+	clinic.target = {
+		kind: "new",
+		expr: concat(term(literal("a")), {
+			kind: "call",
+			fn: "substr",
+			args: [source, term(literal(1))],
+		}),
+	};
+	expect(owners(clinic)).toEqual(["clinic", "reviewed"]);
 });
 
 it.each(["root", "repeat"] as const)(

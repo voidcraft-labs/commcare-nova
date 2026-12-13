@@ -478,25 +478,32 @@ function caseAddresses(doc: PersistableDoc, formUuid: Uuid) {
 	return { address, answerScope };
 }
 
+/** Grouping a concatenation differently and adding empty text have no
+ * effect on the ID. Keep other expressions intact, including substrings. */
+function idParts(value: Expression) {
+	const parts: Expression[] = [];
+	const add = (part: Expression) => {
+		if (part.kind === "concat") {
+			for (const item of part.parts) add(item);
+		} else if (
+			part.kind !== "term" ||
+			part.term.kind !== "literal" ||
+			(part.term.value !== "" && part.term.value !== null)
+		)
+			parts.push(part);
+	};
+	add(value);
+	return parts;
+}
+
 /** A string assembled from one ID and empty text is still that exact ID.
  * Keep every other calculation separate until its possible sources are
  * compared in submission order. */
 function copiedCreateId(value: Expression): Uuid | undefined {
 	if (value.kind === "id-of") return value.opUuid;
 	if (value.kind !== "concat") return;
-	let id: Uuid | undefined;
-	for (const part of value.parts) {
-		if (
-			part.kind === "term" &&
-			part.term.kind === "literal" &&
-			part.term.value === ""
-		)
-			continue;
-		if (id !== undefined) return;
-		id = copiedCreateId(part);
-		if (id === undefined) return;
-	}
-	return id;
+	const parts = idParts(value);
+	if (parts.length === 1 && parts[0].kind === "id-of") return parts[0].opUuid;
 }
 
 function openingChoices(
@@ -817,24 +824,36 @@ function generatedIdAlternatives(
 		const id = choice(op);
 		if (id === undefined) continue;
 		const ids = new Set<Uuid>();
-		const collect = (output: Expression) => {
-			// A worker's answer can be empty. A fixed prefix or suffix
-			// always makes the result longer than the ID it contains.
+		const collect = (output: Expression, extraText = false) => {
+			// A worker's answer can be empty. Adding fixed text or a
+			// second fresh ID always makes a whole ID longer. A substring
+			// can still combine with other text to reconstruct the ID.
 			if (output.kind === "concat") {
-				if (
-					output.parts.some(
-						(part) =>
-							part.kind === "term" &&
-							part.term.kind === "literal" &&
-							part.term.value !== "" &&
-							part.term.value !== null,
-					)
-				)
+				const parts = idParts(output);
+				const fixed = parts.some(
+					(item) => item.kind === "term" && item.term.kind === "literal",
+				);
+				const whole = parts.filter(
+					(item) => item.kind === "id-of" && freshIds.has(item.opUuid),
+				);
+				// Fresh IDs have the same length. If this contains one whole
+				// ID it could only equal that ID, with every other part blank.
+				if (whole.length) {
+					if (!extraText && !fixed && whole.length === 1) collect(whole[0]);
 					return;
-				for (const part of output.parts)
-					visitAssignmentOutputs(part, [], collect, true);
+				}
+				for (const part of parts) {
+					visitAssignmentOutputs(
+						part,
+						[],
+						(arm) => collect(arm, extraText || fixed),
+						true,
+					);
+				}
 				return;
 			}
+			if (extraText && output.kind === "id-of" && freshIds.has(output.opUuid))
+				return;
 			walkExpressionNodes(output, (part) => {
 				if (part.kind !== "id-of") return;
 				const fresh = freshIds.get(part.opUuid);
@@ -844,7 +863,12 @@ function generatedIdAlternatives(
 				}
 			});
 		};
-		visitAssignmentOutputs(op.target.expr, [], collect, true);
+		visitAssignmentOutputs(
+			op.target.expr,
+			[],
+			(output) => collect(output),
+			true,
+		);
 		if (!ids.size) continue;
 		sources.set(op.uuid, ids);
 		for (const source of ids) {
@@ -1013,7 +1037,7 @@ function linkOutcomes(
 	)
 		return after;
 	const skipped = caseOperationLinkTypes(
-		{ ...change, retypeCondition: { kind: "match-none" } },
+		{ ...change, retypeCondition: { kind: "match-none" as const } },
 		before,
 		guards,
 	);
