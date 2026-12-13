@@ -641,11 +641,13 @@ do not use an alternate valid path that reaches the same destination.
 
 ### Submission value bindings
 
-A form field binding follows its canonical semantic type, including Hidden
-Values whose calculation inherits multi-select. The instance carries such
-calculations as space-separated text; the term compiler converts that lexical
-value to a JSONB array before SQL evaluation, just as it does visible
-multi-select arrays. Other text bindings remain text.
+A Hidden Value can inherit a list of choices from one branch and take
+another. A replayed number or Boolean keeps its class through calculation
+and comparison. A write to a list of choices stores the submitted spelling
+as a choice code. A day already carries its ISO spelling and stays a single
+choice. For a comparison with a number, the other choice answer supplies
+its exact text. At storage, trim the case value first. Only spaces
+separate its choice codes.
 
 A Whole number answer loses the sign of zero in Core's `IntegerData` before
 XPath reads it. The term compiler binds `-0` as `0` for that question.

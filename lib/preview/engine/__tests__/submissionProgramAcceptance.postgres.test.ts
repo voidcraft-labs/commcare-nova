@@ -5351,13 +5351,15 @@ describe("engine → builder → executor acceptance", () => {
 			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
 		},
 	);
-	it.each(["if", "switch", "date"])(
-		"saves a signed Hidden Value as one choice in a multi-select property (%s)",
+	it.each(["if", "switch", "date", "string", "choices", "skipped"])(
+		"saves a signed Hidden Value in a multi-select property (%s)",
 		async (branch) => {
 			const form = testUuid("calculated-choice");
 			const useFallback = eq(formField(U("note")), literal("y"));
 			const day = "2026-06-15";
-			const expected = branch === "date" ? day : "1";
+			const multiple = branch === "string" || branch === "choices";
+			const expected = multiple ? "1 other" : branch === "date" ? day : "1";
+			const stored = multiple ? ["1", "other"] : [expected];
 			const options = [
 				{ value: day, label: "Visit day" },
 				{ value: "1", label: "One" },
@@ -5436,8 +5438,10 @@ describe("engine → builder → executor acceptance", () => {
 												useFallback,
 												branch === "date"
 													? read("visit_day")
-													: term(literal(1)),
-												branch === "date"
+													: branch === "string"
+														? term(literal("1 other"))
+														: term(literal(1)),
+												branch === "date" || branch === "string"
 													? term(literal(1))
 													: term(literal("other")),
 											),
@@ -5447,7 +5451,9 @@ describe("engine → builder → executor acceptance", () => {
 											id: "mixed",
 											kind: "hidden",
 											calculate: ifExpr(
-												eq(formField(U("note")), literal("x")),
+												branch === "choices"
+													? useFallback
+													: eq(formField(U("note")), literal("x")),
 												read("codes"),
 												read("fallback"),
 											),
@@ -5492,11 +5498,27 @@ describe("engine → builder → executor acceptance", () => {
 								},
 								{
 									property: "compared",
-									value: ifExpr(
-										eq(formField(U("mixed")), formField(U("codes"))),
-										term(literal("same")),
-										term(literal("different")),
-									),
+									value:
+										branch === "skipped"
+											? ifExpr(
+													useFallback,
+													term(literal("same")),
+													ifExpr(
+														{
+															kind: "multi-select-contains",
+															property: read("mixed"),
+															values: [literal("1")],
+															quantifier: "any",
+														},
+														term(literal("yes")),
+														term(literal("no")),
+													),
+												)
+											: ifExpr(
+													eq(formField(U("mixed")), formField(U("codes"))),
+													term(literal("same")),
+													term(literal("different")),
+												),
 								},
 							],
 						},
@@ -5567,7 +5589,12 @@ describe("engine → builder → executor acceptance", () => {
 				entryChoices,
 				heldEntryValues: entry.resolvedEntryValues,
 				answers: {
-					"/data/codes": branch === "switch" ? "1" : "other",
+					"/data/codes":
+						branch === "choices"
+							? "1 other"
+							: branch === "switch"
+								? "1"
+								: "other",
 					"/data/visit_day": day,
 					"/data/note": "y",
 				},
@@ -5578,7 +5605,11 @@ describe("engine → builder → executor acceptance", () => {
 				),
 			).toMatchObject({
 				value: expected,
-				calculatedClass: branch === "date" ? "date" : "number",
+				calculatedClass: multiple
+					? "string"
+					: branch === "date"
+						? "date"
+						: "number",
 			});
 			const projection = validateCaptureSubmissionProjection(mutation);
 			const built = await buildCaseOperationProgramWithRuntime({
@@ -5608,11 +5639,13 @@ describe("engine → builder → executor acceptance", () => {
 				result.caseDatabasePatch?.rows.find(
 					(row) => row.case_id === SESSION_CASE,
 				)?.properties.codes,
-			).toEqual([expected]);
+			).toEqual(stored);
 			expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
-				codes: [expected],
+				codes: stored,
 				padded: ["1"],
-				compared: branch === "switch" ? "same" : "different",
+				compared: ["switch", "skipped", "choices"].includes(branch)
+					? "same"
+					: "different",
 			});
 		},
 	);
