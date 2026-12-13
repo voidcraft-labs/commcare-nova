@@ -957,73 +957,160 @@ describe("a read no one name walks for every member", () => {
 		},
 	);
 
-	it("checks a later link change when only the conversion needs another conditional create", () => {
-		const changed = members(
-			[[{ identifier: "home" }], [], [{ identifier: "guardian" }]],
-			{ update: 2 },
-		);
-		const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
-		const [, , create, update] = operations;
-		if (create?.action !== "create" || update?.action !== "update")
-			throw new Error("Missing the new case and its later update.");
-		create.placement = {
-			kind: "save-to-case",
-			path: ["nova_operations", create.id],
-		};
-		const answer = formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]);
-		const target = { kind: "op", opUuid: create.uuid } as const;
-		operations.splice(
-			3,
-			0,
-			{
-				uuid: OP("pet"),
-				id: "pet",
-				action: "create",
-				caseType: "pet",
-				target: { kind: "new" },
-				name: term(answer),
-				condition: neq(answer, literal("join")),
-				placement: { kind: "save-to-case", path: ["nova_operations", "pet"] },
-			},
-			{
-				uuid: OP("convert"),
-				id: "convert",
-				action: "update",
-				caseType: "member",
-				target,
-				retype: "visit",
-				links: [
-					{
-						identifier: "patient",
-						relationship: "child",
-						targetType: "pet",
-						target: { kind: "op", opUuid: OP("pet") },
-					},
-				],
-			},
-		);
-		update.target = target;
-		update.caseType = "visit";
-		update.placement = {
-			kind: "save-to-case",
-			path: ["nova_operations", update.id],
-			noImplicitUpdate: true,
-		};
+	it.each([
+		"saved index only",
+		"implicit type update",
+		"property write",
+		"session retype",
+	] as const)(
+		"checks a later link change when only the conversion needs a conditional pet (%s)",
+		(change) => {
+			const changed = members(
+				[[{ identifier: "home" }], [], [{ identifier: "guardian" }]],
+				{ update: 2 },
+			);
+			const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+			const [own, , create, update] = operations;
+			const guardian = update?.links?.[0];
+			if (
+				own?.action !== "own" ||
+				create?.action !== "create" ||
+				update?.action !== "update" ||
+				!guardian
+			)
+				throw new Error("Missing the new member and its later connection.");
+			create.placement = {
+				kind: "save-to-case",
+				path: ["nova_operations", create.id],
+			};
+			const answer = formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]);
+			const target = { kind: "op", opUuid: create.uuid } as const;
+			const session = change === "session retype";
+			if (session) {
+				delete own.writes;
+				guardian.keepTargetId = true;
+			}
+			operations.splice(
+				3,
+				0,
+				session
+					? {
+							uuid: OP("pet"),
+							id: "pet",
+							action: "update",
+							caseType: "household",
+							target: { kind: "session" },
+							retype: "pet",
+							condition: neq(answer, literal("join")),
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "if_pet", "pet"],
+							},
+						}
+					: {
+							uuid: OP("pet"),
+							id: "pet",
+							action: "create",
+							caseType: "pet",
+							target: { kind: "new" },
+							name: term(answer),
+							condition: neq(answer, literal("join")),
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "pet"],
+							},
+						},
+				{
+					uuid: OP("convert"),
+					id: "convert",
+					action: "update",
+					caseType: "member",
+					target,
+					retype: "visit",
+					links: [
+						{
+							identifier: "patient",
+							relationship: "child",
+							targetType: "pet",
+							target: session
+								? { kind: "session" }
+								: { kind: "op", opUuid: OP("pet") },
+						},
+					],
+				},
+			);
+			update.target = target;
+			update.caseType = "visit";
+			update.placement = {
+				kind: "save-to-case",
+				path: ["nova_operations", update.id],
+				...((session || change === "saved index only") && {
+					noImplicitUpdate: true,
+				}),
+			};
+			if (change === "property write") {
+				const member = changed.caseTypes?.find(
+					(type) => type.name === "member",
+				);
+				if (!member) throw new Error("Missing the member case type.");
+				member.properties.push({ name: "remark", label: proseText("Remark") });
+				update.writes = [{ property: "remark", value: term(answer) }];
+			}
 
-		// Without a pet the conversion is skipped. The later index-only
-		// change still uses the member's ID and does not assign a type.
-		const order = analyzeCaseOperationTargetOrder(
-			changed,
-			HOUSEHOLD_VISIT,
-			operations,
-		);
-		expect(order.guards.get(OP("convert"))).toEqual(new Set([OP("pet")]));
-		expect(order.guards.get(update.uuid)).toEqual(new Set());
-		expect(codes(changed)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
-		const catalog = appCaseRelationCatalog(changed);
-		expect(catalog.edges("member", "guardian")).toHaveLength(1);
-		expect(catalog.edges("visit", "guardian")).toHaveLength(1);
-	});
+			// Without a pet, the conversion is skipped but the later link runs.
+			const order = analyzeCaseOperationTargetOrder(
+				changed,
+				HOUSEHOLD_VISIT,
+				operations,
+			);
+			expect(order.guards.get(OP("convert"))).toEqual(new Set([OP("pet")]));
+			expect(order.guards.get(update.uuid)).toEqual(new Set());
+
+			// Omit only the follow-up's read to export the same writer even
+			// where the read is unsafe. An otherwise empty update assigns the
+			// declared type. A saved index alone or a real write leaves it as is.
+			const note = changed.fields[U("note")];
+			if (note.kind !== "label" || !note.relevant)
+				throw new Error("Missing the household read.");
+			const { relevant: _read, ...plain } = note;
+			const writer = {
+				...changed,
+				fields: { ...changed.fields, [note.uuid]: plain },
+			};
+			expect(codes(writer)).toEqual([]);
+			const app = expandDoc(writer);
+			const form = app.modules[0]?.forms[0] as unknown as { unique_id: string };
+			const source = (app._attachments as Record<string, string>)[
+				`${form.unique_id}.xml`
+			];
+			if (source === undefined) throw new Error("Missing the visit form.");
+			const xml = parseXml(source);
+			const bind = (path: string) =>
+				findOne(
+					(element) =>
+						element.name === "bind" &&
+						element.attribs.nodeset ===
+							`/data/nova_operations/${update.id}/case/${path}`,
+					xml.children,
+				)?.attribs;
+			expect(bind("index/guardian")?.calculate).toBeDefined();
+			const implicit = change === "implicit type update";
+			expect(bind("update/case_type")?.calculate).toBe(
+				implicit ? "'visit'" : undefined,
+			);
+			if (change === "property write")
+				expect(bind("update/remark")?.calculate).toBeDefined();
+
+			expect(codes(changed)).toEqual(
+				implicit ? [] : ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"],
+			);
+			const catalog = appCaseRelationCatalog(changed);
+			expect(catalog.edges("member", "guardian")).toHaveLength(
+				implicit ? 0 : 1,
+			);
+			expect(catalog.edges("visit", "guardian")).toHaveLength(1);
+		},
+	);
 
 	it.each(["type", "whole change", "none"] as const)(
 		"checks a later link change to the registration's own ID (condition on %s)",
