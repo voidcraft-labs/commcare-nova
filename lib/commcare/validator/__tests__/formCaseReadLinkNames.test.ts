@@ -292,10 +292,20 @@ async function readLinkCatalogs(writer: BlueprintDoc) {
 	if (again.kind !== "read") throw new Error(JSON.stringify(again.findings));
 	return [first, again].map((reading) => {
 		for (const form of Object.values(reading.draft.doc.forms))
-			if (form.type === "registration")
+			if (form.caseOperations?.some((op) => op.links?.length))
 				console.log(
 					"RETAINED",
 					reading === first,
+					form.type,
+					JSON.stringify(
+						[
+							...analyzeCaseOperationTargetOrder(
+								reading.draft.doc,
+								form.uuid,
+								form.caseOperations,
+							).guards,
+						].map(([id, ids]) => [id, [...ids]]),
+					),
 					JSON.stringify(form.caseOperations),
 					JSON.stringify(reading.draft.doc.caseTypes),
 				);
