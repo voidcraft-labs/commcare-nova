@@ -267,16 +267,19 @@ export async function verifiedAutomaticCaseCarry(
 	// submitted selection or a registration's own creation names the primary.
 	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
 	const submitted = ownFormChoice(doc, source.uuid);
-	if (!registration && submitted?.source.kind !== "choose") return;
-	const primary = entryDatumIds(doc, ctx, menu, source.uuid).find(
-		(row) =>
-			row.scalar &&
-			row.refs.some((ref) =>
-				registration
-					? ref.kind === "new-case"
-					: ref.kind === "form-selection" && ref.selection === submitted?.uuid,
-			),
-	);
+	const primary =
+		!registration && submitted?.source.kind !== "choose"
+			? undefined
+			: entryDatumIds(doc, ctx, menu, source.uuid).find(
+					(row) =>
+						row.scalar &&
+						row.refs.some((ref) =>
+							registration
+								? ref.kind === "new-case"
+								: ref.kind === "form-selection" &&
+									ref.selection === submitted?.uuid,
+						),
+				);
 
 	let possible = formLinkEntries(source).filter(
 		(entry) =>

@@ -26,41 +26,16 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Restore browser cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-      - name: Confirm the signed link and the rejected Search choice
-        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formLinkEvaluation,previousTask}.test.ts
-      - name: Browser Back and replacement
-        if: ${{ !cancelled() }}
-        env:
-          SMOKE_LANE: app
-          SMOKE_WORKERS: 1
-        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/preview-menu-held-case.spec.ts -g "claims a standalone Search result"
-      - name: Read the worker screen
-        if: failure()
-        run: find e2e/test-results -name 'error-context.md' -exec head -432 {} \;
+      - name: Check selection, current worker and source-only table boundaries
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formLinkEvaluation}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Verify the previous behavior
+      - name: Verify the earlier link mismatches
         if: ${{ !cancelled() }}
         run: |
-          export NO_COLOR=1
           unset FORCE_COLOR
-          git restore --source=HEAD~ --worktree -- lib/preview/engine/{automaticCaseCarry,formLinkEvaluation}.ts components/preview/screens/FormEntryScreen.tsx
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'conditional link' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          tail -110 "$RUNNER_TEMP/old"
+          export NO_COLOR=1
+          git restore --source=HEAD~ --worktree -- lib/preview/engine/{automaticCaseCarry,formLinkEvaluation}.ts
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formLinkEvaluation}.test.ts -t 'when Android needs the worker record|both the suite fixture id and XForm tag' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          tail -132 "$RUNNER_TEMP/old"
           grep -q ' FAIL ' "$RUNNER_TEMP/old"
-      - name: Check the earlier Back behavior
-        if: ${{ !cancelled() }}
-        env:
-          SMOKE_LANE: app
-          SMOKE_WORKERS: 1
-        run: |
-          if npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/preview-menu-held-case.spec.ts -g "Web Apps claims a standalone Search result" > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
-          tail -86 "$RUNNER_TEMP/before"
-          grep -q '1 failed' "$RUNNER_TEMP/before"

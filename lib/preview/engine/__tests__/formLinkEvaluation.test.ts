@@ -32,7 +32,9 @@ import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	eq,
 	literal,
+	matchAll,
 	sessionUserProperty,
+	tableLookup,
 	term,
 } from "@/lib/domain/expression";
 import {
@@ -456,6 +458,30 @@ describe("form-link worker instances", () => {
 			lookupData,
 			caseDatabase: { rows: [], indices: [] },
 		});
+		// The source had this table. The receipt on the next form does
+		// not, so replay cannot choose a link or infer Otherwise.
+		const doc = structuredClone(input.doc);
+		const link = doc.forms[REGISTER].formLinks?.[0];
+		if (!link) throw new Error("Missing the visit link.");
+		link.condition = eq(
+			tableLookup(tableId, columnId, matchAll()),
+			literal("north"),
+		);
+		assertAdmittedPreviewDoc(doc, {
+			kind: "available",
+			projectId: "project",
+			projectRevision: parseLookupRevision("1"),
+			definitions: [definition],
+		});
+		expect(
+			evaluateAfterSubmit({ input: { ...input, doc } }).at(-1),
+		).toMatchObject({ kind: "destination", link: { uuid: LINK_VISIT } });
+		expect(
+			evaluateAfterSubmit({
+				input: { ...input, doc, lookupData: undefined },
+				canReplay: () => false,
+			}),
+		).toEqual([]);
 		const runtime = ownedRuntime();
 		for (const instanceId of [naming.xformInstanceId, naming.fixtureId]) {
 			const source = `instance('${instanceId}')/${naming.listElementName}/${naming.rowElementName}/${naming.columns[0]?.wireName}`;

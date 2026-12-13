@@ -116,6 +116,7 @@ type VisitRoute =
 	| "conditional clinic"
 	| "otherwise clinic"
 	| "worker name"
+	| "worker record"
 	| "previous"
 	| "previous with a missing visit"
 	| "retained primary"
@@ -164,6 +165,11 @@ function startCondition(route: Route) {
 			return selected("clinic-2");
 		case "worker name":
 			return eq(sessionContext("username"), literal(member.email));
+		case "worker record":
+			return eq(
+				{ kind: "session-user", source: "worker-record", field: "email" },
+				literal(member.email),
+			);
 		default:
 			return matchAll();
 	}
@@ -379,7 +385,7 @@ function linkedVisits(route: Route) {
 			// HQ kept this menu Advanced. Shared entries alone cannot make
 			// their menu Advanced, even when they replace a record choice.
 			doc.modules[visits].heldKind = "advanced";
-			if (route === "otherwise clinic")
+			if (route === "otherwise clinic" || route === "worker record")
 				doc.forms[start].otherwise = {
 					kind: "link",
 					uuid: testUuid("otherwise-clinic"),
@@ -1125,6 +1131,17 @@ it("refuses a conditional link that only the current worker name can confirm on 
 	expect(await readFormOpeningAction(linked, device)).toMatchObject({
 		kind: "reopen",
 	});
+});
+
+it("refuses both a conditional link and Otherwise when Android needs the worker record", async () => {
+	const device = androidDevice();
+	const { linked } = await beginVisit(device, "worker record");
+	// The worker's email selected Record visit. Replaying with a blank
+	// email would select Check visit. The receipt proves neither value.
+	for (const form of [shared, unrelated])
+		expect(
+			await readFormOpeningAction({ ...linked, form }, device),
+		).toMatchObject({ kind: "reopen" });
 });
 
 it.each(conditionalVisits)(
