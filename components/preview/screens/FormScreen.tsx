@@ -89,6 +89,7 @@ import {
 	type PreviewRegistrationReturnFrame,
 	previewMenuSelectionsAfterTargetCases,
 	previewTargetHasSelectedCase,
+	rechecksLinkedPrimary,
 	settleAfterSubmitRoute,
 } from "@/lib/preview/afterSubmitRouting";
 import {
@@ -2711,6 +2712,11 @@ function ReadyFormScreen({
 			 * signed opening checks its choice. Previous ends on the menu, so it
 			 * has to check the list here without opening a form. */
 			const rechecks = platformRules.automaticChoiceRewind === "recheck-list";
+			const linkedPrimary =
+				!linkedCaseCollection &&
+				route.kind === "form" &&
+				(result.kind === "followup" || result.kind === "close") &&
+				rechecksLinkedPrimary(doc, route, result.caseIds, platformRules);
 			// Only the first arrival replays the frame. A signed opening keeps
 			// just its accepted prefix, so remember which pickers the frame
 			// tried to answer, independently of the answers it kept.
@@ -2744,7 +2750,7 @@ function ReadyFormScreen({
 							!linkedCaseCollection &&
 							route.carried.kind === "carried" &&
 							route.carried.caseId !== "" &&
-							entryWalksChoices(doc, route.formUuid)
+							(linkedPrimary || entryWalksChoices(doc, route.formUuid))
 						)
 							caseId = route.carried.caseId;
 					} else
@@ -3102,6 +3108,9 @@ function ReadyFormScreen({
 					const carried = carriedFormChoices(route.caseSelections);
 					setPreviewCaseTarget({
 						formUuid: route.formUuid,
+						// Start a signed walk even if this submission changed
+						// no local rows. The bound ID is checked on opening.
+						...(linkedPrimary && { entryChoices: [] }),
 						...carried,
 						menuChoiceOnRewind: linkChoice,
 						...(recordSelection && { recordSelection }),

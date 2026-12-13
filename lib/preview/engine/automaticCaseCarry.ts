@@ -127,7 +127,9 @@ export async function verifiedAutomaticCaseCarry(
 	| {
 			readonly bound?: string;
 			/** Can restart only this list, never supply a selection. */
-			readonly recheck?: FormOpeningProjection["choices"][number];
+			readonly recheck?: FormOpeningProjection["choices"][number] & {
+				readonly created: boolean;
+			};
 			readonly choices: ReadonlyMap<Uuid, string>;
 	  }
 	| undefined
@@ -250,13 +252,16 @@ export async function verifiedAutomaticCaseCarry(
 	if (formRouteUuids(doc, menu, source.uuid).length !== 1) return;
 	const implicit =
 		entrySelectionSettings(doc.forms[audience.form]) === undefined;
-	// A link can supply this exact choice either by name or as the
-	// implicit case of a menu that automatically opens its only match.
+	// A link can supply this choice by name or as the implicit menu case.
 	const restart = keepsResult
 		? undefined
 		: {
 				choices: new Map<Uuid, string>(),
-				recheck: { selection: own.uuid, caseId: receipt.primaryId },
+				recheck: {
+					selection: own.uuid,
+					caseId: receipt.primaryId,
+					created: registration,
+				},
 			};
 	// Previous may keep the command and pop a later picker. Web Apps
 	// rechecks the retained primary wherever it appears in that walk.
@@ -396,9 +401,9 @@ export async function verifiedAutomaticCaseCarry(
 		if (!row.scalar || !ids.has(row.id)) continue;
 		const ref = row.refs.find((ref) => ref.kind === "form-selection");
 		if (!ref || !allowed.has(ref.selection)) continue;
-		// Web Apps must recheck even a certain registration link. Android
-		// keeps the matched new-case ID even if the form just closed it.
-		if (!certain || (registration && !keepsResult)) {
+		// Web Apps rebuilds even a certain link to the menu's own list.
+		// Only the matched datum can restart it. Android keeps the ID.
+		if (!certain || (!keepsResult && (registration || implicit))) {
 			if (ref.selection === own.uuid) return restart;
 			continue;
 		}

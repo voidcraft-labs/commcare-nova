@@ -1,4 +1,4 @@
-/** Previous tasks over saved real records. */
+/** Previous tasks and linked forms over saved real records. */
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
@@ -179,6 +179,84 @@ export function previousTaskRoutes(appId: string) {
 			moduleUuid: PREVIOUS_TASK_SEED.caseFirst.moduleUuid,
 		}),
 	};
+}
+
+/** Check job passes its existing case to Add note. The Basic menu uses
+ * its own list. A named selection asks for that list explicitly. */
+export function buildJobNoteBlueprint(
+	appId: string,
+	choice: "implicit" | "explicit" = "implicit",
+): BlueprintDoc {
+	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+	return buildDoc(
+		{
+			appId,
+			appName: "Job notes",
+			caseTypes: [
+				{ name: "job", properties: [{ name: "note", label: "Note" }] },
+			],
+			modules: [
+				{
+					name: "Jobs",
+					caseType: "job",
+					caseListConfig: list(),
+					forms: [
+						{
+							name: "Check job",
+							type: "close",
+							closeCondition: "#form/done = 'yes'",
+							fields: [f({ kind: "text", id: "done", label: "Done" })],
+						},
+						{
+							name: "Inspect",
+							type: "followup",
+							fields: [f({ kind: "text", id: "inspection" })],
+						},
+					],
+				},
+				{
+					name: "Notes",
+					caseType: "job",
+					caseListConfig: list(),
+					forms: [
+						{
+							name: "Add note",
+							type: "followup",
+							fields: [
+								f({
+									kind: "text",
+									id: "note",
+									label: "Note",
+									caseWrite: { caseType: "job", property: "note" },
+								}),
+							],
+						},
+					],
+				},
+			],
+		},
+		(candidate) => {
+			const [jobs, notes] = candidate.moduleOrder;
+			const [note] = candidate.formOrder[notes];
+			if (choice === "explicit") {
+				candidate.forms[note].caseSelections = [
+					{
+						uuid: testUuid("job-choice"),
+						tag: "job",
+						name: "Job",
+						caseType: "job",
+						source: { kind: "choose", module: notes },
+					},
+				];
+			}
+			candidate.forms[candidate.formOrder[jobs][0]].formLinks = [
+				{
+					uuid: testUuid("add-job-note"),
+					target: { type: "form", moduleUuid: notes, formUuid: note },
+				},
+			];
+		},
+	);
 }
 
 export const PREVIOUS_VISIT_NOTE = testUuid("previous-visit-note");

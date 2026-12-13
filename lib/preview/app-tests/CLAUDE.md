@@ -248,6 +248,10 @@ shows the menu, even when the original link named a particular form.
 This includes forms that load the menu's case implicitly. The menu
 holds the replacement even when it offers only one form. If the
 list comes after the form command, selection resumes that form.
+An existing case that the linked form just closed needs the same list
+check even when the menu does not automatically select a single match.
+For a Basic list keep its additional types and its own Search settings
+when asking for a replacement.
 This includes a menu where Browse asks for a different case than the
 forms, even when all the forms share one choice in the link frame.
 The choice before a command is still shared if one command asks for a

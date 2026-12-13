@@ -18,6 +18,7 @@ export const SMOKE_PROFILES = [
 	"automatic-case-selection",
 	"bounded-flat-close",
 	"form-links",
+	"job-note-link",
 	"previous-task",
 	"previous-shared-case",
 	"previous-extra-visit",
