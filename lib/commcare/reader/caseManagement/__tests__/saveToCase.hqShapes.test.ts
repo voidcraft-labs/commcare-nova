@@ -410,14 +410,17 @@ it("refuses a shared update and its added lookup guard together", async () => {
 			where: expect.stringContaining(guard.name),
 		}),
 	);
-	expect(
-		claims.filter(
-			(one) =>
-				one.standing === "held" &&
-				(one.entry === "questions/savetocase-update-case-id-xpath" ||
-					one.where.includes("nova_selected_cases[")),
-		),
-	).toEqual([]);
+	// The form's own namespace still covers the selected-row wrappers.
+	// No Save to Case claim may take the guard, its binds or those rows.
+	const held = claims.filter(
+		(one) =>
+			one.standing === "held" &&
+			(one.entry === "questions/savetocase-update-case-id-xpath" ||
+				one.where.includes("nova_selected_cases[")),
+	);
+	expect(new Set(held.map((one) => one.entry))).toEqual(
+		new Set(["forms-and-case-writes/xmlns-form-json-and-xform-data-node"]),
+	);
 });
 
 describe("a Save to Case block the form builder wrote inside a repeat", () => {

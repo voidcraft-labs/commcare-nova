@@ -219,11 +219,11 @@ function sharedReview() {
 	replace({ kind: "expression", value: opening });
 	const save = doc.forms[last.formUuid].caseOperations?.[0];
 	if (save?.action !== "own") throw new Error("Missing the referral.");
-	return { doc, first, next, save, replace, opening };
+	return { doc, first, next, save, replace, opening, earlier };
 }
 
 it("follows the ID supplied by a calculated replacement instead of its label", () => {
-	const { doc, save, replace, opening } = sharedReview();
+	const { doc, save, replace, opening, earlier } = sharedReview();
 	const owners = () => {
 		const catalog = appCaseRelationCatalog(doc);
 		return ["visit", "clinic", "reviewed", "village", "commcare-user"].filter(
@@ -236,8 +236,15 @@ it("follows the ID supplied by a calculated replacement instead of its label", (
 		value: ifExpr({ kind: "match-all" }, opening, term(literal("any-id"))),
 	});
 	expect(owners()).toEqual(["visit", "clinic"]);
+	replace({
+		kind: "expression",
+		value: ifExpr(eq(opening, literal("one")), opening, term(literal(""))),
+	});
+	expect(owners()).toEqual(["visit", "clinic"]);
 	replace({ kind: "worker-record" });
 	expect(owners()).toEqual(["visit", "commcare-user"]);
+	replace({ kind: "index", selection: earlier, identifier: "other" });
+	expect(owners()).toEqual(["visit", "clinic", "reviewed", "village"]);
 	replace({
 		kind: "expression",
 		value: ifExpr(
@@ -366,7 +373,10 @@ it("follows a raw opening ID across a type change and between repeat rows", () =
 		repeat_mode: "user_controlled",
 		label: proseText("Reviews"),
 	});
-	for (const op of [connect, convert]) op.forEach = { repeat };
+	for (const op of [connect, convert]) {
+		op.forEach = { repeat };
+		if (op.placement?.kind === "save-to-case") op.placement.repeat = repeat;
+	}
 	check(true, true);
 });
 

@@ -819,7 +819,13 @@ describe("a read no one name walks for every member", () => {
 		expect(codes(changed)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
 	});
 
-	it.each(["conditional", "always", "alias", "untyped alias"] as const)(
+	it.each([
+		"conditional",
+		"always",
+		"alias",
+		"untyped alias",
+		"possible alias",
+	] as const)(
 		"checks a home lookup on the selected case after a type change (%s)",
 		async (change) => {
 			const changed = members(
@@ -831,8 +837,13 @@ describe("a read no one name walks for every member", () => {
 			if (own?.action !== "own") throw new Error("Missing the member load.");
 			delete own.writes;
 			const untyped = change === "untyped alias";
-			const alias = change === "alias" || untyped;
+			const possible = change === "possible alias";
+			const alias = change === "alias" || untyped || possible;
 			const severalTypes = change !== "always";
+			// The order proof keeps the lookup's snapshot type. A successful
+			// retype of the selected member's ID leaves only a visit. A
+			// literal ID could name this member or someone else.
+			const mayStayMember = change === "conditional" || possible;
 			// A miss clears home by name regardless of its relationship. A hit
 			// writes an extension so the catalogs can distinguish this writer
 			// from the child link every member receives at creation.
@@ -847,10 +858,13 @@ describe("a read no one name walks for every member", () => {
 					id: "convert",
 					action: "update",
 					caseType: untyped ? "" : "member",
-					// The selected case and a read of that member's ID can
-					// address the same row through different expressions.
 					target: alias
-						? { kind: "expression", expr: term(prop("member", "case_id")) }
+						? {
+								kind: "expression",
+								expr: term(
+									possible ? literal("member-1") : prop("member", "case_id"),
+								),
+							}
 						: { kind: "session" },
 					retype: "visit",
 					...(change === "conditional" && {
@@ -923,11 +937,11 @@ describe("a read no one name walks for every member", () => {
 			]) {
 				expect(catalog.edges("member", "home")).toEqual([
 					{ ...home, relationship: "child" },
-					...(severalTypes ? [home] : []),
+					...(mayStayMember ? [home] : []),
 				]);
 				expect(catalog.edges("visit", "home")).toEqual([home]);
 			}
-			if (severalTypes) {
+			if (mayStayMember) {
 				expect(ancestorWalk(changed, "member", "household")).toEqual({
 					kind: "several",
 					identifiers: ["home", "guardian"],

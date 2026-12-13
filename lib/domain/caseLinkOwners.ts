@@ -20,14 +20,17 @@ import {
 import {
 	analyzeCaseOperationTargetOrder,
 	caseConditionByAnswer,
+	disjointCaseOperationConditions,
+	fieldsOutsideRepeats,
 	generatedCreate,
+	scalarTextFields,
 	targetsOpeningChoice,
 } from "./caseTargetOrder";
 import { caseOperationLinkTypes } from "./caseTypeFormula";
 import { entrySelections } from "./entryDatumSupplies";
 import { visitAssignmentOutputs } from "./expression/typeChecker";
 import type { Expression } from "./expression/types";
-import { formContentUuid } from "./formEntryCases";
+import { formContentUuid, implicitFormSelectionId } from "./formEntryCases";
 import { firstModuleListingForm } from "./formMembership";
 import {
 	type CaseOperation,
@@ -354,6 +357,13 @@ function openingChoices(
 	let worker: SelectionId | undefined;
 	let session: SelectionId | undefined;
 	let anyType: Set<string> | undefined;
+	const workerId = (id: SelectionId) => {
+		if (!worker) {
+			worker = id;
+			types.set(id, new Set([USERCASE_CASE_TYPE]));
+		}
+		return worker;
+	};
 	const calculate = (value: Expression, inForm: boolean): Origins => {
 		const ids = new Set<SelectionId>();
 		let open = false;
@@ -366,15 +376,33 @@ function openingChoices(
 					return;
 				}
 				const term = output.term;
+				// A blank ID fails entry or submission, so this branch
+				// cannot give the connection another owner.
+				if (
+					term.kind === "literal" &&
+					(term.value === "" || term.value === null)
+				)
+					return;
 				let id: SelectionId | undefined;
 				if (term.kind === "session-datum") {
 					const ref = term.datum;
 					if (ref.kind === "form-selection") id = selected.get(ref.selection);
 					if (ref.kind === "selected-case") id = menus.get(ref.module);
-					if (ref.kind === "worker-record") id = worker;
+					// The implicit menu chain omits its generated worker load.
+					if (
+						ref.kind === "worker-record" ||
+						(ref.kind === "form-selection" && !id)
+					) {
+						const uuid = implicitFormSelectionId(formUuid, "worker-record");
+						if (ref.kind === "worker-record" || ref.selection === uuid)
+							id = workerId(`selection:${uuid}`);
+					}
 				} else if (
 					inForm &&
 					(term.kind === "selected-case-row-id" ||
+						(term.kind === "form-case" &&
+							term.property === "case_id" &&
+							term.caseType === moduleType) ||
 						(term.kind === "prop" &&
 							term.property === "case_id" &&
 							!term.listedCase &&
@@ -391,11 +419,17 @@ function openingChoices(
 	};
 	const bind = (id: SelectionId, from: Origins) => {
 		if (from?.size === 1) return [...from][0];
-		origins.set(id, from);
 		if (from) {
 			const possible = new Set<string>();
-			for (const source of from)
+			const choices = new Set<SelectionId>();
+			let open = false;
+			for (const source of from) {
 				for (const type of types.get(source) ?? []) possible.add(type);
+				const earlier = origins.get(source);
+				if (earlier === null) open = true;
+				else for (const choice of earlier ?? [source]) choices.add(choice);
+			}
+			origins.set(id, open ? null : choices);
 			types.set(id, possible);
 		} else {
 			anyType ??= new Set([
@@ -404,6 +438,7 @@ function openingChoices(
 					menu.caseType ? [menu.caseType] : [],
 				),
 			]);
+			origins.set(id, null);
 			types.set(id, anyType);
 		}
 		return id;
@@ -422,14 +457,13 @@ function openingChoices(
 				]),
 			);
 		} else if (source.kind === "worker-record") {
-			worker ??= id;
-			id = worker;
-			types.set(id, new Set([USERCASE_CASE_TYPE]));
-		} else
+			id = workerId(id);
+		} else {
 			id = bind(
 				id,
 				source.kind === "expression" ? calculate(source.value, false) : null,
 			);
+		}
 		selected.set(row.uuid, id);
 	}
 	// A menu reference in the shared questions names the parent's choice,
@@ -443,11 +477,12 @@ function openingChoices(
 	const own = orderSelectionIndex(doc, formUuid, { kind: "session" });
 	if (own !== undefined) session = selected.get(original[own].uuid);
 	else if (entry === formUuid && moduleType !== undefined) {
-		const menu = firstModuleListingForm(doc.formOrder, formUuid);
+		const owner = firstModuleListingForm(doc.formOrder, formUuid);
+		const menu = owner === undefined ? undefined : doc.modules[owner];
 		session = "session";
 		types.set(
 			session,
-			new Set([moduleType, ...(menu ? otherTypes(menu) : [])]),
+			new Set([moduleType, ...(menu ? otherTypes(menu.uuid) : [])]),
 		);
 	}
 	const lookups = new Map<Uuid, Origins>();
@@ -457,9 +492,16 @@ function openingChoices(
 				targets.set(op.uuid, session);
 		} else if (op.target?.kind === "expression") {
 			const from = calculate(op.target.expr, true);
-			if (directChoice(op))
+			if (directChoice(op)) {
 				targets.set(op.uuid, bind(`selection:${op.uuid}`, from));
-			else lookups.set(op.uuid, from);
+			} else if (
+				from?.size === 1 &&
+				(op.retype !== undefined || op.retypeExpression !== undefined)
+			) {
+				// A typed lookup of exactly that ID can only change that case.
+				// A miss produces a blank block ID and refuses submission.
+				targets.set(op.uuid, [...from][0]);
+			} else lookups.set(op.uuid, from);
 		}
 	}
 	return { targets, types, origins, lookups };
@@ -643,6 +685,20 @@ function linkedCaseTypes(
 	// before a form link and one in a previous row of a repeat. A typed
 	// lookup reads the opening snapshot. A raw ID has no such filter.
 	const possible = new Map<Uuid, Id[]>();
+	// Root answers are fixed across repeat rows. A row-local answer can
+	// change between one use of the selected ID and the next.
+	let answers: ReturnType<typeof scalarTextFields> | undefined;
+	const canReach = (operation: CaseOperation, first: Id) => {
+		const when = operation.condition;
+		if (!when || when.kind === "match-all") return true;
+		if (when.kind === "match-none") return false;
+		answers ??= scalarTextFields(doc, fieldsOutsideRepeats(doc, formUuid));
+		return !disjointCaseOperationConditions(
+			when,
+			producers.get(first)?.condition ?? { kind: "match-all" },
+			answers,
+		);
+	};
 	const sources = (id: SelectionId) => {
 		const origin = origins.get(id);
 		return origin === undefined ? new Set([id]) : origin;
@@ -713,7 +769,11 @@ function linkedCaseTypes(
 					met.changes.flatMap((uuid) => {
 						const change = producers.get(uuid);
 						// An untyped ID can still receive a named type in the update.
-						if (change?.caseType === undefined || address(change) === id)
+						if (
+							change?.caseType === undefined ||
+							address(change) === id ||
+							(id !== undefined && possible.get(uuid)?.includes(id))
+						)
 							return [];
 						return [
 							...caseOperationLinkTypes(
@@ -783,13 +843,12 @@ function linkedCaseTypes(
 				fixed !== undefined
 					? new Set([fixed])
 					: caseOperationLinkTypes(operation, before, sessionGuardBlocks);
-			if (operation.condition?.kind !== "match-none")
-				for (const other of otherIds ?? [])
-					for (const first of consumers.get(other)?.values() ?? []) {
-						const before = current.get(first);
-						if (before)
-							current.set(first, joinCaseTypes(before, outcome(before)));
-					}
+			for (const other of otherIds ?? [])
+				for (const first of consumers.get(other)?.values() ?? []) {
+					const before = current.get(first);
+					if (before && canReach(operation, first))
+						current.set(first, joinCaseTypes(before, outcome(before)));
+				}
 			for (const first of groups?.values() ?? []) {
 				const before = current.get(first);
 				if (!before) continue;
@@ -799,7 +858,7 @@ function linkedCaseTypes(
 						operation.uuid,
 						joinCaseTypes(observed.get(operation.uuid), after),
 					);
-				if (operation.condition?.kind === "match-none") continue;
+				if (!canReach(operation, first)) continue;
 				// A conversion can be skipped if it depends on another create
 				// or condition the later link does not require.
 				const maySkip =
