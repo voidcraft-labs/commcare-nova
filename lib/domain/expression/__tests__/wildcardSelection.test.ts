@@ -8,10 +8,13 @@ import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import type { CaseOperation } from "@/lib/domain/forms";
 import { proseText } from "@/lib/domain/prose";
 import { formField, literal, term } from "../builders";
+import { slotContext } from "../context";
+import { checkExpression } from "../typeChecker";
 import type { Expression } from "../types";
 
 const form = testUuid("wildcard-form");
 const codes = testUuid("wildcard-codes");
+const choice = testUuid("wildcard-choice");
 const producer = testUuid("wildcard-producer");
 
 const condition: Expression = {
@@ -103,6 +106,9 @@ describe("selection through wildcard children", () => {
 	});
 
 	it("counts the survivors of each predicate under their parent", () => {
+		expectAdmittedDoc(
+			selection("/data/amounts/*[position() = '2']", [amount, label]),
+		);
 		expectAdmittedDoc(selection("/data/amounts/*['1']", [amount]));
 		expectAdmittedDoc(
 			selection("/data/amounts/*[position() = 2]", [amount, label]),
@@ -173,6 +179,7 @@ describe("selection through wildcard children", () => {
 				}),
 				f({
 					kind: "single_select",
+					uuid: choice,
 					id: "choice",
 					optionsSource: {
 						kind: "cases",
@@ -182,6 +189,17 @@ describe("selection through wildcard children", () => {
 					},
 				}),
 			]);
+		const id = filter("*[1]");
+		const context = slotContext(
+			id,
+			{ entity: "field", uuid: choice, slot: "lookup_options_source" },
+			new Map(),
+		);
+		if (!context) throw new Error("Missing choice filter");
+		// The first authored field is numeric. The first installed
+		// child is the text ID, which also passes the commit gate.
+		expect(checkExpression(condition, context).errors).toEqual([]);
+		expectAdmittedDoc(id);
 		expectAdmittedDoc(filter("*[4]"));
 		expectAdmittedDoc(filter("@index", "model-iteration"));
 		expectAdmittedDoc(filter("*[2]", "model-iteration"));
@@ -192,7 +210,13 @@ describe("selection through wildcard children", () => {
 			).toMatchObject([
 				{
 					code: "CASE_SELECT_FILTER_INVALID",
-					details: { checkCode: "incompatible-values", path: "property" },
+					details: {
+						checkCode:
+							step === "@index"
+								? "multi-select-property"
+								: "incompatible-values",
+						path: "property",
+					},
 				},
 			]);
 	});

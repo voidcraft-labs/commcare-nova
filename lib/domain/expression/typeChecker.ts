@@ -7644,8 +7644,14 @@ function filteredChildren<T>(
 				: isPosition(test.right)
 					? directLiteral(test.left)?.value
 					: undefined;
-			if (typeof number === "number" && Number.isInteger(number))
-				position = number;
+			// Equality with position() compares numbers, including a quoted
+			// position. An isolated quoted predicate above stays a string.
+			const numeric =
+				typeof number === "string" && /^-?\d+(?:\.\d*)?$/.test(number.trim())
+					? Number(number)
+					: number;
+			if (typeof numeric === "number" && Number.isInteger(numeric))
+				position = numeric;
 		}
 		if (position === undefined) {
 			optional = true;
@@ -7690,7 +7696,9 @@ function selectionDescendants(
 			graph.children({ ...node, role: "container" }),
 			predicates.get(formNodeKey(node)) ?? [],
 		);
-	if (node.kind !== "form-child-path") return [];
+	// An editor or an unfinished read can ask before a wire layout
+	// exists. Only the installed order can decide positional reads.
+	if (node.kind !== "form-child-path" || !children) return [];
 	const origin =
 		term.spelling === "current" ? scope.sourceNode : scope.contextNode;
 	const path = origin && graph.path(origin);
@@ -7708,23 +7716,7 @@ function selectionDescendants(
 			);
 			const aligned =
 				depth !== undefined && depth >= 0 ? path?.[depth + 1] : undefined;
-			// A prepared authoring context can name ordinary answers before
-			// a device layout exists. Its field order is submission order.
-			const rows = children?.(parent) ?? [
-				graph.children(parent).flatMap((child): FormChild[] => {
-					if (child.kind !== "field") return [];
-					const field = form.fields.get(child.uuid);
-					return field
-						? [
-								{
-									node: child,
-									name: field.id,
-									repeated: field.kind === "repeat" && !child.role,
-								},
-							]
-						: [];
-				}),
-			];
+			const rows = children(parent);
 			for (const row of rows) {
 				const localName =
 					aligned &&
