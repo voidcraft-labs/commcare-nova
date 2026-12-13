@@ -26,42 +26,16 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Restore browser cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-      - name: Check browser Search and signed dates
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/caseDataBindingActions.test.ts lib/preview/__tests__/{caseListPhase,caseListReturn,searchStanding}.test.ts
+      - name: Keep explicit and automatic choices through the deferred claim
+        run: npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/preview/engine/__tests__/startingSearchDefault.postgres.test.ts -t "inline automatic Search|searched record beyond|skip-to-results|default search|clinic through default Search|saves a linked follow-up"
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Choose again and return with Back
-        if: ${{ !cancelled() }}
-        env:
-          SMOKE_LANE: app
-          SMOKE_WORKERS: 1
-        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/preview-menu-held-case.spec.ts e2e/tests/app/preview-history-state.spec.ts
-      - name: Check the failing step in the synthetic scenario
-        if: failure()
-        run: find e2e/test-results -name 'error-context.md' -exec head -130 {} \;
-      - name: Reproduce lost bounds and pre-Search rows on the earlier revision
+      - name: Check a bare prompt on the previous implementation
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=3d6a7394 --worktree -- lib/preview/engine/searchClaimSelection.ts lib/preview/engine/savedSearchRanges.ts lib/preview/caseListPhase.ts lib/preview/hooks/usePreviewStandingSearch.ts components/preview/screens/FormEntryScreen.tsx components/preview/screens/CaseListScreen.tsx
+          git restore --source=befad8d0 --worktree -- lib/preview/app-tests/{navigation,records,run,types}.ts lib/preview/engine/{searchClaimSelection,searchEvaluation,serverSearchRead}.ts
           export NO_COLOR=1
           unset FORCE_COLOR
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/caseDataBindingActions.test.ts lib/preview/__tests__/caseListPhase.test.ts -t "both signed bounds|waits for a standing Search" > "$RUNNER_TEMP/bounds" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/bounds" |cut -c1-260|head -24
-          for name in 'both signed bounds' 'waits for a standing Search'; do grep -Eq " FAIL .*$name" "$RUNNER_TEMP/bounds"; done
-      - name: Reproduce the rejected automatic search returning to prompts
-        if: ${{ !cancelled() }}
-        env:
-          SMOKE_LANE: app
-          SMOKE_WORKERS: 1
-        run: |
-          git restore --source=3d6a7394 --worktree -- lib/preview/engine/searchClaimSelection.ts lib/preview/engine/savedSearchRanges.ts lib/preview/caseListPhase.ts lib/preview/hooks/usePreviewStandingSearch.ts components/preview/screens/FormEntryScreen.tsx components/preview/screens/CaseListScreen.tsx
-          if npm run test:smoke -- --project=authed --retries=0 --grep "Web Apps with Results first handles" e2e/tests/app/preview-menu-held-case.spec.ts > "$RUNNER_TEMP/oldscreen" 2>&1; then exit 1; fi
-          tail -65 "$RUNNER_TEMP/oldscreen" | cut -c1-270
-          grep -Eq 'expectDefaultResults|Search again' "$RUNNER_TEMP/oldscreen"
+          if npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t "inline automatic Search|searched record beyond" > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received|^ [+-] ' "$RUNNER_TEMP/earlier"|cut -c1-335|head -32
+          grep -Eq ' FAIL .*inline automatic Search with a case_name' "$RUNNER_TEMP/earlier"

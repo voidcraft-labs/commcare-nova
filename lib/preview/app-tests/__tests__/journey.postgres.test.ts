@@ -6555,26 +6555,28 @@ it.each([
 	},
 );
 
-it("finds a searched record beyond the session's restore and writes its claim row when its form opens, which a second session of the worker reads at its next device read", {
-	timeout: 30_000,
-}, async () => {
+async function patientClaimJourney(
+	defaultPrompt?: "case_name" | "patient_name",
+) {
 	const fixture = structuredClone(noMatchesDoc());
-	const patients = fixture.modules[HOST_MODULE];
-	if (!patients.caseListConfig) throw new Error("Missing patient list");
-	patients.caseSearchConfig = {
-		formsReadSearch: true,
-		workflow: "skipToResults",
-	};
-	patients.caseListConfig.searchInputs = [
-		simpleSearchInputDef(
-			NAME_INPUT,
-			"patient_name",
-			"Patient name",
-			"text",
-			"case_name",
-			{ default: term(literal("Nobody registered")) },
-		),
-	];
+	if (defaultPrompt) {
+		const patients = fixture.modules[HOST_MODULE];
+		if (!patients.caseListConfig) throw new Error("Missing patient list");
+		patients.caseSearchConfig = {
+			formsReadSearch: true,
+			workflow: "skipToResults",
+		};
+		patients.caseListConfig.searchInputs = [
+			simpleSearchInputDef(
+				NAME_INPUT,
+				defaultPrompt,
+				"Patient name",
+				"text",
+				"case_name",
+				{ default: term(literal("Nobody registered")) },
+			),
+		];
+	}
 	const author = makeAuthoringHarness({}, fixture);
 	expect(
 		await author.call("addPersonas", {
@@ -6640,10 +6642,71 @@ it("finds a searched record beyond the session's restore and writes its claim ro
 		sessionId,
 		action: { kind: "menu", moduleUuid: HOST_MODULE },
 	});
+	return { openPatients, advance, claimRows, alice, testId: current.testId };
+}
 
-	// The automatic Search finds Maya despite the starting name. The
-	// claim at form entry must replay that Search after the menu and Details.
-	expect(await advance([openPatients("alice")])).toMatchObject({
+it.each(["case_name", "patient_name"] as const)(
+	"replays the inline automatic Search with a %s prompt at claim time",
+	async (prompt) => {
+		const { openPatients, advance, claimRows, alice } =
+			await patientClaimJourney(prompt);
+		const opened = await advance([openPatients("alice")]);
+		expect(opened).toMatchObject({
+			screen: "results",
+			search: { answers: [{ name: prompt, value: "Nobody registered" }] },
+		});
+		expect(await claimRows()).toEqual([]);
+		// A prompt named for the property sends no parameter on automatic
+		// Search. A different name generates a separate filter which still
+		// reads the prompt's starting value (searchInputSendsAnswer).
+		if (prompt === "patient_name") {
+			expect(opened.results).toMatchObject({ kind: "empty" });
+		} else {
+			expect(opened.results).toMatchObject({
+				kind: "rows",
+				rows: [{ case_id: "p-bob", heldOnDevice: false }],
+			});
+			expect(
+				await advance([
+					{ action: { kind: "select", caseIds: ["p-bob"] } },
+					{ action: { kind: "continue" } },
+				]),
+			).toMatchObject({ screen: "menu" });
+			expect(await claimRows()).toEqual([]);
+			expect(
+				await advance([{ action: { kind: "form", formUuid: FOLLOWUP_FORM } }]),
+			).toMatchObject({
+				screen: "form",
+				questions: expect.arrayContaining([
+					expect.objectContaining({ path: "seen_name", value: "Maya" }),
+				]),
+			});
+			expect(await claimRows()).toEqual([
+				{ owner_id: alice.uuid, host: "p-bob" },
+			]);
+		}
+		await advance([{ action: { kind: "finish" } }]);
+	},
+);
+
+it("finds a searched record beyond the session's restore and writes its claim row when its form opens, which a second session of the worker reads at its next device read", {
+	timeout: 30_000,
+}, async () => {
+	const { openPatients, advance, claimRows, alice, testId } =
+		await patientClaimJourney();
+	const searchFor = (sessionId: string) => [
+		openPatients(sessionId),
+		{
+			sessionId,
+			action: {
+				kind: "search",
+				answers: [{ name: "patient_name", value: "Maya" }],
+			},
+		},
+	];
+
+	// The search reads the Project's open patients, not Alice's restore.
+	expect(await advance(searchFor("alice"))).toMatchObject({
 		results: {
 			kind: "rows",
 			rows: [
@@ -6678,18 +6741,7 @@ it("finds a searched record beyond the session's restore and writes its claim ro
 	// A second session of the same worker shares the worker's claim rows, as
 	// two devices of one worker share HQ's: its search finds the record held,
 	// and its device holds it at its next read.
-	expect(
-		await advance([
-			openPatients("again"),
-			{
-				sessionId: "again",
-				action: {
-					kind: "search",
-					answers: [{ name: "patient_name", value: "Maya" }],
-				},
-			},
-		]),
-	).toMatchObject({
+	expect(await advance(searchFor("again"))).toMatchObject({
 		sessionId: "again",
 		results: {
 			kind: "rows",
@@ -6731,7 +6783,7 @@ it("finds a searched record beyond the session's restore and writes its claim ro
 		.db()
 		.selectFrom("app_test_sessions")
 		.select("state")
-		.where("id", "=", current.testId)
+		.where("id", "=", testId)
 		.executeTakeFirstOrThrow();
 	expect(finished.state).toEqual({});
 });

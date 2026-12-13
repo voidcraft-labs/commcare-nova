@@ -717,7 +717,7 @@ export function appTestSearchSource(
 	return {
 		moduleUuid: screen.moduleUuid,
 		answers: screen.searchAnswers,
-		...(screen.searchEntry?.defaultSearch && { defaultSearch: true }),
+		...(screen.searchEntry?.defaultSearch && { defaultSearch: true as const }),
 	};
 }
 

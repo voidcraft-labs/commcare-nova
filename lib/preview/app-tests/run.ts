@@ -1081,8 +1081,8 @@ async function postAppTestClaims(
 	const bySource = new Map<Uuid, SearchClaimSource>();
 	for (const choice of [...atResult, ...atForm]) {
 		if (!choice.claimable) continue;
-		// Earlier retained sessions may still carry a choice made before
-		// selections held their search. Its original records screen is durable.
+		// A choice posted at Results still has its source screen. A later
+		// form claim uses the Search retained with each selected record.
 		const menu =
 			choice.searchSource?.moduleUuid ??
 			(atResult.includes(choice) ? resultSource?.moduleUuid : undefined) ??
