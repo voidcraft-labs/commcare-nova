@@ -6,6 +6,7 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { expandDoc } from "@/lib/commcare/expander";
 import { validateHqJson } from "@/lib/commcare/validator/hqJsonOracle";
+import { columnSnapshotBatchMutations } from "@/lib/doc/caseListColumnMutations";
 import {
 	caseListOrderChoiceRefusal,
 	mutationCommitVerdict,
@@ -36,7 +37,11 @@ import {
 	seededColumnAddMutation,
 	unrepresentedColumnProperties,
 } from "../seeds";
-import { orderChoiceColumn, orderChoiceSources } from "../sortPriority";
+import {
+	columnsAfterRuleSequence,
+	orderChoiceColumn,
+	orderChoiceSources,
+} from "../sortPriority";
 import { admittedWorkspace, commitWorkspace } from "./admittedWorkspace";
 
 const unicode = "aΩprobe";
@@ -51,15 +56,25 @@ const patient: CaseType = {
 const id = testUuid("location");
 
 /** Check the offered rule and expand the same candidate, including refusals. */
-function sortedApp(column: Column, allowed: boolean) {
-	const { doc, moduleUuid, config } = admittedWorkspace([patient]);
-	const rule = { ...column, sort: columnSort("asc", 0) };
+function sortedApp(
+	{ doc, moduleUuid, config }: ReturnType<typeof admittedWorkspace>,
+	column: Column,
+	allowed: boolean,
+) {
+	const rule = {
+		...orderChoiceColumn(column, config.tile !== undefined),
+		sort: columnSort("asc", 0),
+	};
+	const refusal = caseListOrderChoiceRefusal(doc, moduleUuid, rule);
 	const result = mutationCommitVerdict(
 		doc,
-		[seededColumnAddMutation(moduleUuid, config, "list", rule)],
+		columnSnapshotBatchMutations(
+			moduleUuid,
+			config,
+			columnsAfterRuleSequence(config.columns, [rule]),
+		),
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);
-	const refusal = caseListOrderChoiceRefusal(doc, moduleUuid, rule);
 	expect(refusal === undefined).toBe(allowed);
 	expect(result.ok).toBe(allowed);
 	return expandDoc(result.nextDoc);
@@ -81,7 +96,7 @@ describe("property fields and Default order", () => {
 		const seed = columnCardSchemas.plain.defaultValue(context);
 		if (!seed) throw new Error("Missing property column");
 		expect(seed.field).toBe(native);
-		const app = sortedApp(seed, true);
+		const app = sortedApp(admittedWorkspace([patient]), seed, true);
 		expect(app.modules[0].case_details.short.sort_elements[0].field).toBe(
 			native,
 		);
@@ -144,20 +159,29 @@ describe("property fields and Default order", () => {
 		);
 	});
 
+	const area = {
+		name: unicode,
+		label: proseText("Area"),
+		data_type: "single_select" as const,
+		options: [{ value: "north", label: proseText("North") }],
+	};
+	const parent: CaseType = { name: patient.name, properties: [area] };
+	const child: CaseType = {
+		name: "visit",
+		parent_type: parent.name,
+		properties: [],
+	};
+	const linked = plainColumn(id, unicode, "Area", {
+		via: [{ identifier: "parent" }],
+	});
+
 	it("creates and repeats a label expression property only where no raw field is needed", () => {
-		const property = {
-			name: unicode,
-			label: proseText("Area"),
-			data_type: "single_select" as const,
-			options: [{ value: "north", label: proseText("North") }],
-		};
-		const record = { ...patient, properties: [property] };
-		const { doc, moduleUuid, config } = admittedWorkspace([record]);
-		expect(unrepresentedColumnProperties(config, record)).toEqual([property]);
+		const { doc, moduleUuid, config } = admittedWorkspace([parent]);
+		expect(unrepresentedColumnProperties(config, parent)).toEqual([area]);
 		expect(
-			unrepresentedColumnProperties(config, record, { needsRawField: true }),
+			unrepresentedColumnProperties(config, parent, { needsRawField: true }),
 		).toEqual([]);
-		const seed = seedColumnForProperty(property, proseTemplateText, {
+		const seed = seedColumnForProperty(area, proseTemplateText, {
 			visibleInDetail: false,
 		});
 		const next = commitWorkspace(doc, [
@@ -165,37 +189,15 @@ describe("property fields and Default order", () => {
 		]);
 		const saved = next.modules[moduleUuid].caseListConfig;
 		if (!saved) throw new Error("Missing list");
-		expect(representedColumnProperties(saved, record)).toEqual([property]);
+		expect(representedColumnProperties(saved, parent)).toEqual([area]);
 		expect(validateHqJson(expandDoc(next))).toEqual([]);
 	});
 
-	it("offers linked labels when only the parent holds the choice property", () => {
-		const child: CaseType = {
-			name: "visit",
-			parent_type: patient.name,
-			properties: [],
-		};
-		const parent: CaseType = {
-			name: patient.name,
-			properties: [
-				{
-					name: unicode,
-					label: proseText("Area"),
-					data_type: "single_select",
-					options: [{ value: "north", label: proseText("North") }],
-				},
-			],
-		};
-		const linked = plainColumn(id, unicode, "Area", {
-			via: [{ identifier: "parent" }],
-		});
-		const property = parent.properties[0];
-		expect(
-			columnPropertyIssue(property, linked, {}, linked.via),
-		).toBeUndefined();
+	it("limits a linked expression property to choice labels without Search", () => {
+		expect(columnPropertyIssue(area, linked, {}, linked.via)).toBeUndefined();
 		expect(
 			columnPropertyIssue(
-				property,
+				area,
 				linked,
 				{ searchIsEffective: true },
 				linked.via,
@@ -203,26 +205,24 @@ describe("property fields and Default order", () => {
 		).toBe("field");
 		expect(
 			columnPropertyIssue(
-				property,
+				area,
 				{ ...linked, showChoice: "saved-value" },
 				{},
 				linked.via,
 			),
 		).toBe("field");
-		const { doc, moduleUuid, config } = admittedWorkspace(
+	});
+
+	it("offers the parent-only choice column in Default order", () => {
+		expect(orderChoiceSources([linked], child).saved).toEqual([linked]);
+	});
+
+	it("sorts linked labels when only the parent holds the choice property", () => {
+		const workspace = admittedWorkspace(
 			[child, parent],
 			resolveCaseListConfig({ columns: [linked], searchInputs: [] }),
 		);
-		const { saved } = orderChoiceSources(config.columns, child);
-		expect(saved).toEqual([linked]);
-		const sort = columnSort("asc", 0);
-		const choice = { ...orderChoiceColumn(saved[0], false), sort };
-		expect(caseListOrderChoiceRefusal(doc, moduleUuid, choice)).toBeUndefined();
-		const app = expandDoc(
-			commitWorkspace(doc, [
-				{ kind: "updateColumn", moduleUuid, uuid: id, sortPatch: sort },
-			]),
-		);
+		const app = sortedApp(workspace, linked, true);
 		const short = app.modules[0].case_details.short;
 		expect(short.columns[0]).toMatchObject({
 			format: "translatable-enum",
@@ -239,10 +239,20 @@ describe("property fields and Default order", () => {
 			intervalColumn(id, unicode, "Time since", 7, "days", "always", ""),
 			calculatedColumn(id, "Location", term(prop(patient.name, unicode))),
 		];
+		const name = plainColumn(testUuid("patient-name"), "case_name", "Name");
 		for (const column of columns) {
+			// Default order can add a property directly. A display expression
+			// comes from an existing column, with its slot already in the doc.
+			const workspace = admittedWorkspace(
+				[patient],
+				resolveCaseListConfig({
+					columns: column.kind === "plain" ? [name] : [name, column],
+					searchInputs: [],
+				}),
+			);
 			const positional =
 				column.kind === "calculated" || column.kind === "interval";
-			const app = sortedApp(column, positional);
+			const app = sortedApp(workspace, column, positional);
 			const short = app.modules[0].case_details.short;
 			if (positional) {
 				expect(short.columns[1].useXpathExpression).toBe(true);
