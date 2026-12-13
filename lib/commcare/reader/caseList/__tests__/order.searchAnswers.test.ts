@@ -12,12 +12,7 @@ const village = `${rows}[@name = 'village']`;
 const guarded = `if(count(${rows}) > 0, ${village}, '')`;
 const withName = (field: string) => `concat(case_name, ' / ', ${field})`;
 
-async function readAnswers(
-	first: string,
-	second: string,
-	sorts: readonly number[],
-	namedTile = false,
-) {
+function searchList() {
 	const list = caseListConfig([{ field: "case_name", header: "Name" }]);
 	list.searchInputs.push(
 		simpleSearchInputDef(uuid(1), "village", "Village", "text", "village"),
@@ -45,9 +40,18 @@ async function readAnswers(
 			},
 		],
 	});
-	const body = exportedBody(doc, {
+	return exportedBody(doc, {
 		root: { cloudcare_enabled: true },
 	}) as AppJson;
+}
+
+async function readAnswers(
+	first: string,
+	second: string,
+	sorts: readonly number[],
+	namedTile = false,
+) {
+	const body = searchList();
 	const { short } = body.modules[0].case_details;
 	for (const [index, field] of [first, second].entries())
 		short.columns.push({
@@ -123,6 +127,33 @@ it.each([
 	]);
 	expect(short.sort_elements.map(({ field }) => field)).toEqual([
 		`_cc_calculated_${position}`,
+	]);
+});
+
+it("keeps the default sort on an invisible first answer", async () => {
+	const body = searchList();
+	const { short } = body.modules[0].case_details;
+	short.columns.unshift({
+		...short.columns[0],
+		field: guarded,
+		format: "invisible",
+		header: { en: "Village" },
+		useXpathExpression: true,
+	});
+	short.sort_elements = [];
+	const result = readHqApp(
+		await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+	);
+	expect(result.defects).toEqual([]);
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	const back = (exportedBody(result.draft.doc) as AppJson).modules[0]
+		.case_details.short;
+	expect(back.columns[0]).toMatchObject({
+		format: "invisible",
+		field: guarded,
+	});
+	expect(back.sort_elements).toMatchObject([
+		{ field: "_cc_calculated_0", direction: "ascending" },
 	]);
 });
 

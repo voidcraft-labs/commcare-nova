@@ -81,6 +81,7 @@ import {
 	lookupEvaluateExtrasControl,
 } from "../../suite/case-list/deviceLookup";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
+import { chargeWork } from "../../workMeter";
 import { type FormSyntax, visitSyntax } from "../../xpath/formSyntax";
 import { scannedInstances } from "../../xpath/instanceSources";
 import { w } from "../../xpath/wire/builders";
@@ -1206,7 +1207,7 @@ function sameProposal(
 		if (resultA !== resultB) {
 			if (resultA === undefined || resultB === undefined) return false;
 			if (!sameXPathText(resultA, resultB)) {
-				if (!searchOnly || !inputInstance) return false;
+				if (!inputInstance) return false;
 				if (
 					!sameXPathText(
 						withoutAnswerGuards(resultA, inputInstance),
@@ -1231,6 +1232,9 @@ function sameHeader(a: ColumnProposal, b: ColumnProposal): boolean {
 		...Object.keys(a.header),
 		...Object.keys(b.header),
 	]);
+	// The join can try every free Details column, even when every
+	// comparison ends here before we reach the column's other slots.
+	chargeWork("compare", 1 + languages.size);
 	for (const language of languages)
 		if ((a.header[language] ?? "") !== (b.header[language] ?? "")) return false;
 	return true;
@@ -3414,7 +3418,6 @@ export function readCaseDetails(
 			// Equal spellings share one registration. With different guards each
 			// screen owns its claims and any change the first publish makes.
 			if (
-				expression === undefined &&
 				other?.resultFormula &&
 				!sameXPathText(resultFormula.text, other.resultFormula.text)
 			) {
@@ -3423,19 +3426,14 @@ export function readCaseDetails(
 					detail: register(other.resultFormula, [screens[1]]),
 				};
 			} else {
-				const physical =
-					expression === undefined
-						? screens.filter((_, i) =>
-								i === 0
-									? column.short !== undefined
-									: column.long !== undefined,
-							)
-						: [column.short !== undefined ? screens[0] : screens[1]];
+				const physical = screens.filter((_, i) =>
+					i === 0 ? column.short !== undefined : column.long !== undefined,
+				);
 				column.resultSources = {
 					result: register(
 						resultFormula,
 						physical,
-						expression === undefined ? twin : undefined,
+						other?.resultFormula ? twin : undefined,
 					),
 				};
 			}

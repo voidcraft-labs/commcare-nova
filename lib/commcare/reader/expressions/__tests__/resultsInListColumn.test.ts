@@ -123,12 +123,13 @@ const guard = (field: string) => `if(count(${rows}) > 0, ${field}, '')`;
 const shortPath = "/modules/0/case_details/short/columns";
 const longPath = "/modules/0/case_details/long/columns";
 
+type AnswerColumns = readonly (readonly [header: string, field: string])[];
+
 /** Each screen has its own saved columns. Only Results carries the sort rules. */
-async function readSortedAnswers(
+function sortedBody(
 	written: BlueprintDoc,
-	results: readonly (readonly [header: string, field: string])[],
-	details: readonly (readonly [header: string, field: string])[],
-	changes: readonly (readonly [screen: "short" | "long", index: number])[],
+	results: AnswerColumns,
+	details: AnswerColumns,
 ) {
 	const body = exportedBody(written, {
 		root: { cloudcare_enabled: true },
@@ -153,6 +154,17 @@ async function readSortedAnswers(
 		display: { en: "" },
 		sort_calculation: "",
 	}));
+	return body;
+}
+
+async function readSortedAnswers(
+	written: BlueprintDoc,
+	results: AnswerColumns,
+	details: AnswerColumns,
+	changes: readonly (readonly [screen: "short" | "long", index: number])[],
+) {
+	const body = sortedBody(written, results, details);
+	const { short } = body.modules[0].case_details;
 	const reading = await inputFor(body, {
 		recordDialect: recordDialectRoundTrip,
 	});
@@ -337,13 +349,18 @@ describe("a list column that reads a search's results", () => {
 		},
 	);
 
-	it("keeps sorted Search answers on Results and Details and discloses only missing guards", async () => {
+	function searchByVillageAndName() {
 		const written = app(true);
 		const config = written.modules[written.moduleOrder[0]].caseListConfig;
 		if (!config) throw new Error("The menu lost its case list.");
 		config.searchInputs.push(
 			simpleSearchInputDef(CLIENT_NAME, "name", "Client", "text", "case_name"),
 		);
+		return written;
+	}
+
+	it("keeps sorted Search answers on Results and Details and discloses only missing guards", async () => {
+		const written = searchByVillageAndName();
 		const name = `${rows}[@name = 'name']`;
 		// HQ saved the first calculation bare and guarded one answer in the second.
 		// The count needs the answer nodes themselves, even for a blank answer.
@@ -406,6 +423,86 @@ describe("a list column that reads a search's results", () => {
 		]);
 	});
 
+	it("keeps the refusal on each screen when both spellings read a missing prompt", async () => {
+		const missing = `${rows}[@name = 'name']`;
+		const body = sortedBody(
+			app(true),
+			[["Location", `concat(${guard(missing)}, ' / ', ${village})`]],
+			[["Location", `concat(${missing}, ' / ', ${guard(village)})`]],
+		);
+		const result = await read(body);
+		expect(result.findings).toMatchObject(
+			["case-list", "case-detail"].map((kind) => ({
+				code: "menus-and-case-lists/usexpathexpression-field-xpath-outside-valueexpression",
+				place: { kind },
+				detail: { name: "Location", reason: "parse:unknown-search-input" },
+			})),
+		);
+	});
+
+	it.each([false, true])(
+		"accounts for both screens when the Search branch and ordinary branch share a field (Details guarded %s)",
+		async (guarded) => {
+			const answer =
+				"instance('search-input:results')/input/field[@name = 'village']";
+			const source = `if(count(current()/../../results) > 0, concat(./case_name, ' / ', ${answer}), ./case_name)`;
+			const columns = [["Location", source]] as const;
+			const body = sortedBody(app(false), columns, columns);
+			body.modules[0].case_details.short.sort_elements = [];
+			if (guarded)
+				body.modules[0].case_details.long.columns[1].field = source.replace(
+					answer,
+					`if(count(instance('search-input:results')/input/field) > 0, ${answer}, '')`,
+				);
+			const result = readHqApp(
+				await inputFor(body, { recordDialect: recordDialectRoundTrip }),
+				{ claims: "full" },
+			);
+			expect(result.defects).toEqual([]);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			const fields = [`${longPath}/1/field`, `${shortPath}/1/field`];
+			for (const key of [
+				"schema:DetailColumn.field",
+				"instance-scheme:search-input",
+			]) {
+				expect(
+					[...result.claims.records()]
+						.filter(
+							(c) =>
+								c.key === key &&
+								fields.includes(c.where) &&
+								c.standing === "held",
+						)
+						.map((c) => c.where)
+						.sort(),
+				).toEqual(fields);
+			}
+			const { doc, facts } = result.draft;
+			expect(
+				facts.rewrites
+					.filter((r) => r.id === "empty-rows-guard")
+					.map((r) => r.pointer)
+					.sort(),
+			).toEqual(guarded ? [fields[1]] : fields);
+			const published = servedExport(doc, {
+				root: { cloudcare_enabled: true },
+			});
+			const { short, long } = (published.body as AppJson).modules[0]
+				.case_details;
+			expect(short.columns[1].field).toEqual(long.columns[1].field);
+			expect(short.columns[1].field).toContain(
+				"if(count(instance('search-input:results')/input/field) > 0",
+			);
+			const back = readHqApp(await readBackInput(doc, published));
+			if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+			expect(back.draft.facts.rewrites).toEqual([]);
+			expect(back.draft.doc.modules[doc.moduleOrder[0]].caseListConfig).toEqual(
+				doc.modules[doc.moduleOrder[0]].caseListConfig,
+			);
+		},
+	);
+
 	it.each(["home", "away"])(
 		"checks the rest of a partly guarded calculation before sharing a column (%s)",
 		async (suffix) => {
@@ -413,7 +510,7 @@ describe("a list column that reads a search's results", () => {
 			const label = (left: string, right: string, text: string) =>
 				`concat(${left}, ' / ', ${right}, ' ${text}')`;
 			const { held, pair } = await readSortedAnswers(
-				app(true),
+				searchByVillageAndName(),
 				[["Location", label(guard(name), village, "home")]],
 				[["Location", label(name, guard(village), suffix)]],
 				[
