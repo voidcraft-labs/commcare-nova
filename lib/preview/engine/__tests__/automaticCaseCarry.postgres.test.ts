@@ -723,8 +723,25 @@ async function seedOpening(
 	return { doc, pool, blueprintDigest, run, generation, submit };
 }
 
-async function seedVisits(device: PreviewDevice, route: Route) {
-	const fixture = await seedOpening(device, route, linkedVisits(route));
+async function seedVisits(
+	device: PreviewDevice,
+	route: Route,
+	fallback = false,
+) {
+	const doc = linkedVisits(route);
+	if (fallback) {
+		const form = doc.forms[review];
+		delete form.postSubmit;
+		form.formLinks = [
+			{
+				uuid: testUuid("review-elsewhere"),
+				target: { type: "module", moduleUuid: visits },
+				condition: matchNone(),
+			},
+		];
+		form.otherwise = { kind: "destination", destination: "previous" };
+	}
+	const fixture = await seedOpening(device, route, doc);
 	await fixture.pool.query(
 		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
 		VALUES ($1,$2,'clinic-1','clinic','Clinic','open',$3,'{}'),
@@ -2083,9 +2100,13 @@ it.each(["retained primary", "fallback primary"] as const)(
 	},
 );
 
-it.each(devices)(
-	"resumes Previous before a dependent member choice on $device.platform",
-	async ({ device }) => {
+it.each([
+	...devices.map(({ device }) => ({ device, route: "direct" })),
+	{ device: androidDevice(), route: "otherwise" },
+	{ device: androidDevice(), route: "active link" },
+])(
+	"resumes Previous before a dependent member choice on $device.platform ($route)",
+	async ({ device, route }) => {
 		const home = testUuid("household-choice");
 		const person = testUuid("member-choice");
 		const visit = testUuid("member-visit");
@@ -2176,6 +2197,24 @@ it.each(devices)(
 						writes: [{ property: "first_note", value: term(formField(note)) }],
 					},
 				];
+				if (route !== "direct") {
+					const form = doc.forms[visit];
+					delete form.postSubmit;
+					form.formLinks = [
+						{
+							uuid: testUuid("member-link"),
+							target: { type: "module", moduleUuid: members },
+							condition: eq(
+								{
+									kind: "session-datum",
+									datum: { kind: "form-selection", selection: home },
+								},
+								literal(route === "otherwise" ? "b" : "a"),
+							),
+						},
+					];
+					form.otherwise = { kind: "destination", destination: "previous" };
+				}
 			},
 		);
 		const { pool, blueprintDigest, run, generation, submit } =
@@ -2254,6 +2293,10 @@ it.each(devices)(
 			receiptRange: { generation, last: request.entry },
 		};
 		const resumed = await readFormOpeningAction(again, device);
+		if (route === "active link") {
+			expect(resumed.kind).toBe("reopen");
+			return;
+		}
 		if (resumed.kind !== "opening") throw new Error(JSON.stringify(resumed));
 		expect(resumed.projection.primaryCaseIds).toEqual([]);
 		if (device.platform === "web-apps") {
@@ -2301,13 +2344,18 @@ it.each(devices)(
 	},
 );
 
-it.each(["survey", "survey on its own list"] as const)(
-	"resumes Android Previous from a %s without a submitted primary case",
-	async (route) => {
+it.each([
+	["survey", false],
+	["survey on its own list", false],
+	["survey", true],
+] as const)(
+	"resumes Android Previous from a %s without a submitted primary case (fallback %s)",
+	async (route, fallback) => {
 		const device = androidDevice();
 		const { doc, blueprintDigest, run, generation } = await seedVisits(
 			device,
 			route,
+			fallback,
 		);
 		const request = {
 			app,

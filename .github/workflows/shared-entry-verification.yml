@@ -36,7 +36,7 @@ jobs:
         run: |
           export NO_COLOR=1
           unset FORCE_COLOR
-          git restore --source=HEAD~ --worktree -- lib/preview/engine/{automaticCaseCarry,previousTask}.ts
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'closed ticket.*otherwise|fallback primary' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          git restore --source=HEAD~ --worktree -- lib/preview/engine/automaticCaseCarry.ts
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'dependent member choice.*otherwise|without a submitted primary case .*true' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           tail -103 "$RUNNER_TEMP/old"
           grep -q ' FAIL ' "$RUNNER_TEMP/old"
