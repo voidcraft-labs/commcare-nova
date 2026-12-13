@@ -44,7 +44,7 @@ def exercise_phone_search(document, driver, observe):
             places = {path for change in read["firstPublishPlaces"] if change["id"] == "search-value-guards"
                       for path in change["places"]}
             assert places == {
-                "/menu/1/search_config/default_properties/0/defaultValue",
+                "/menu/1/search_config/default_properties",
                 "/menu/1/search_config/properties/0/validations",
             }, places
         else:
