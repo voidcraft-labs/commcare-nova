@@ -5377,6 +5377,12 @@ describe("engine → builder → executor acceptance", () => {
 									options,
 								},
 								{ name: "compared", label: "Comparison", data_type: "text" },
+								{
+									name: "padded",
+									label: "Padded code",
+									data_type: "multi_select",
+									options,
+								},
 							],
 						},
 					],
@@ -5400,6 +5406,16 @@ describe("engine → builder → executor acceptance", () => {
 											id: "codes",
 											kind: "multi_select",
 											options,
+										},
+										{
+											uuid: U("padded"),
+											id: "padded",
+											kind: "hidden",
+											calculate: ifExpr(
+												useFallback,
+												term(literal(" 1 ")),
+												read("codes"),
+											),
 										},
 										{
 											uuid: U("fallback"),
@@ -5454,6 +5470,10 @@ describe("engine → builder → executor acceptance", () => {
 													[switchCase(literal("other"), read("codes"))],
 													read("mixed"),
 												),
+								},
+								{
+									property: "padded",
+									value: ifExpr(useFallback, read("padded"), read("codes")),
 								},
 								{
 									property: "compared",
@@ -5573,6 +5593,7 @@ describe("engine → builder → executor acceptance", () => {
 			).toEqual([expected]);
 			expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
 				codes: [expected],
+				padded: ["1"],
 				compared: branch === "switch" ? "same" : "different",
 			});
 		},

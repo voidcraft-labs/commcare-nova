@@ -52,8 +52,8 @@ import {
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
+import { caseChoiceValueTokens } from "@/lib/domain/caseScalarText";
 import { reachedPropertyType } from "@/lib/domain/columnRelation";
-import { selectAnswerTokens } from "@/lib/domain/expression/choiceValue";
 import {
 	type RecordQueryContext,
 	recordFieldHeld,
@@ -675,7 +675,7 @@ export function compileTerm(
 					return eb.cast(
 						eb.val(
 							JSON.stringify(
-								choices === "comparison" ? value : selectAnswerTokens(value),
+								choices === "comparison" ? value : caseChoiceValueTokens(value),
 							),
 						),
 						"jsonb",

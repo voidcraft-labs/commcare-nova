@@ -28,3 +28,12 @@ jobs:
       - uses: ./.github/actions/pull-test-image
       - name: Check the classes of signed choice answers
         run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'saves a signed Hidden Value as one choice'
+      - name: Check the leading space on the previous comparison path
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=41f76ad4 --worktree -- lib/case-store/sql/compileTerm.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'saves a signed Hidden Value as one choice' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |padded|AssertionError|Error:|error:|Received|Expected|^\+' "$RUNNER_TEMP/old" |head -40
+          grep -Eq ' FAIL .*saves a signed Hidden Value' "$RUNNER_TEMP/old"
