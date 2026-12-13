@@ -504,6 +504,18 @@ export function previewBreadcrumbTrail(
 		const bound = previewCaseTargetBindsLocation(loc, previewCaseTarget)
 			? previewCaseTarget
 			: undefined;
+		// Web Apps can stop a link before the menu's form command. Its
+		// signed picker uses the form URL, but the worker is still on
+		// the menu's list and can choose any of its forms after the case.
+		if (
+			bound?.menuChoiceOnRewind !== undefined &&
+			bound.opening?.next?.selectionUuid === bound.menuChoiceOnRewind
+		)
+			return previewBreadcrumbTrail({
+				...input,
+				loc: { kind: "cases", moduleUuid },
+				previewCaseTarget: undefined,
+			});
 		const boundCases = bound?.cases ?? [];
 		const collection = bound?.recordSelection;
 		const formLocation: Location = {
