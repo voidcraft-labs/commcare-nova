@@ -10,6 +10,7 @@
 // builder and the commit gate read them, and both restate wire facts in
 // domain terms; `lib/commcare` reads them, never the reverse.
 
+import { formReadCaseTypes } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
 import { caseOperationsWithLinkTypes } from "./caseLinkOwners";
 import { caseLinkCanClear } from "./caseOperationLinks";
@@ -141,8 +142,6 @@ interface PairLinking {
 /** What the app's case operations write between one pair of case types. */
 interface PairFacts {
 	readonly childIdentifiers: readonly string[];
-	readonly savedSelections: readonly string[];
-	readonly usesDerivedSelection: boolean;
 	/** Each operation that links the pair, in document order. */
 	readonly linkings: readonly PairLinking[];
 	/** Each identifier's relationship, from the first link that writes it,
@@ -199,7 +198,10 @@ function visitParentSelections(
 	const printed =
 		owner === undefined
 			? []
-			: reachableCaseTypes(doc.modules[owner]?.caseType, doc.caseTypes ?? []);
+			: reachableCaseTypes(
+					doc.modules[owner]?.caseType,
+					formReadCaseTypes(doc),
+				);
 	const path: string[] = [];
 	let sharedDepth = 0;
 	let row = rows[own];
@@ -224,6 +226,45 @@ function visitParentSelections(
 		visit(printed[i].name, printed[i + 1].name, path[i]);
 }
 
+interface ParentChoices {
+	readonly names: Set<string>;
+	derived: boolean;
+}
+
+const parentChoices = new WeakMap<BlueprintDoc, Map<string, ParentChoices>>();
+
+/** Derive the choices after the writer facts. Computing the effective
+ * catalog of a shared form can itself ask which link a menu follows. */
+function choicesByPair(doc: BlueprintDoc) {
+	const known = parentChoices.get(doc);
+	if (known) return known;
+	const result = new Map<string, ParentChoices>();
+	const visit = (child: string, parent: string, identifier?: string) => {
+		const key = pairKey(child, parent);
+		let choices = result.get(key);
+		if (!choices) {
+			choices = { names: new Set(), derived: false };
+			result.set(key, choices);
+		}
+		if (identifier) choices.names.add(identifier);
+		else choices.derived = true;
+	};
+	for (const moduleUuid of doc.moduleOrder) {
+		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
+			const form = doc.forms[formUuid];
+			if (
+				form &&
+				(form.caseSelections ||
+					form.shadowOf ||
+					doc.modules[moduleUuid]?.parentCaseModuleUuid)
+			)
+				visitParentSelections(doc, formUuid, visit);
+		}
+	}
+	if (isDeeplySettled(doc)) parentChoices.set(doc, result);
+	return result;
+}
+
 function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 	const cached = linkFacts.get(doc);
 	if (cached !== undefined) return cached;
@@ -231,8 +272,6 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 		string,
 		{
 			childIdentifiers: Set<string>;
-			savedSelections: Set<string>;
-			usesDerivedSelection: boolean;
 			linkings: PairLinking[];
 			relationships: Map<string, "child" | "extension">;
 			created: Map<string, "child" | "extension">;
@@ -249,8 +288,6 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 		if (pair === undefined) {
 			pair = {
 				childIdentifiers: new Set(),
-				savedSelections: new Set(),
-				usesDerivedSelection: false,
 				linkings: [],
 				relationships: new Map(),
 				created: new Map(),
@@ -264,16 +301,6 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
 			const form = doc.forms[formUuid];
 			if (form === undefined) continue;
-			if (
-				form.caseSelections ||
-				form.shadowOf ||
-				doc.modules[moduleUuid]?.parentCaseModuleUuid
-			)
-				visitParentSelections(doc, formUuid, (child, parent, identifier) => {
-					const pair = pairOf(pairKey(child, parent));
-					if (identifier) pair.savedSelections.add(identifier);
-					else pair.usesDerivedSelection = true;
-				});
 			const registration = form.type === "registration";
 			// A registration creates its menu's case even where it holds no
 			// own arm, and that case carries no link.
@@ -332,8 +359,6 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 				key,
 				{
 					childIdentifiers: [...pair.childIdentifiers],
-					savedSelections: [...pair.savedSelections],
-					usesDerivedSelection: pair.usesDerivedSelection,
 					linkings: pair.linkings,
 					relationships: new Map([...pair.relationships, ...pair.created]),
 				},
@@ -428,10 +453,10 @@ export function ancestorWalk(
 		identifier,
 		relationship: pair?.relationships.get(identifier),
 	});
-	if (pair === undefined) return one("parent");
-	const selected = new Set(pair.savedSelections);
+	const choices = choicesByPair(doc).get(pairKey(childType, parentType));
+	const selected = new Set(choices?.names);
 	const chain = advancedChainIndex(doc, childType, parentType);
-	if (chain.kind === "one" && pair.usesDerivedSelection && selected.size)
+	if (chain.kind === "one" && choices?.derived && selected.size)
 		selected.add(chain.identifier);
 	if (selected.size > 1)
 		return {
@@ -441,7 +466,7 @@ export function ancestorWalk(
 		};
 	// A saved list can still choose restored cases through a link this
 	// version of the app no longer writes on that type.
-	if (names.length === 0) return one(pair.savedSelections[0] ?? "parent");
+	if (names.length === 0) return one([...selected][0] ?? "parent");
 	if (names.length === 1 && (!selected.size || selected.has(names[0])))
 		return one(names[0]);
 	const createCount = facts.creates.get(childType) ?? 0;

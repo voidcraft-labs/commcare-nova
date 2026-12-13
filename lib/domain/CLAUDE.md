@@ -598,7 +598,12 @@ not (`child-name`), which the checker refuses at every read across that hop
 (`relation-ambiguous` reason `ancestor-link-names`, the gate's
 `FORM_CASE_READ_ACROSS_SEVERAL_LINKS`). `ancestorIndex` is its one name and
 `ancestorLink` that name with the relationship the app's links under it
-state, which Nova's own rows (sample data, `evaluate_form`'s records) carry. The four live in `advancedModule.ts`, because the
+state, which Nova's own rows (sample data, `evaluate_form`'s records) carry.
+The form's wire paths and the comparison of a shared entry's selections
+use the same effective parent chain as the checker, including a default
+parent established by a case writer. Resolve menu and writer links before
+comparing those selections, since establishing the parent can need both.
+The four live in `advancedModule.ts`, because the
 builder and the commit gate read them: a blocker is a menu that lets a worker
 choose several cases, one whose forms read its search, one whose case list
 menu item is narrowed, or a parent chain whose pair of case types the app

@@ -1,6 +1,6 @@
 import { menuEmittedAdvanced } from "./advancedEntryDatums";
 import { advancedMenuChainIndex } from "./advancedModule";
-import type { BlueprintDoc, PersistableDoc } from "./blueprint";
+import type { BlueprintDoc, CaseType, PersistableDoc } from "./blueprint";
 import { caseEntryTypes, caseOperationsWithLinkTypes } from "./caseLinkOwners";
 import {
 	type CaseRelation,
@@ -26,6 +26,7 @@ import {
 	type ExpressionCarrierRef,
 	expressionSlotValues,
 } from "./referenceSlots";
+import { isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 interface OwnedRelation {
@@ -338,4 +339,18 @@ export function caseTypesWithRelations(doc: PersistableDoc) {
 			delete derived.relationship;
 		return { ...rest, ...derived };
 	});
+}
+
+const readTypes = new WeakMap<PersistableDoc, readonly CaseType[]>();
+
+/** A default parent can come from the app's writers. The XForm and
+ * its shared entries must use the same catalog as expression inference.
+ * One settled document can supply many form reads. */
+export function formReadCaseTypes(doc: PersistableDoc): readonly CaseType[] {
+	if (!doc.caseTypes?.length) return [];
+	const known = readTypes.get(doc);
+	if (known) return known;
+	const types = caseTypesWithRelations(doc);
+	if (isDeeplySettled(doc)) readTypes.set(doc, types);
+	return types;
 }
