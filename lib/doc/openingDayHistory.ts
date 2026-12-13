@@ -4,15 +4,15 @@ import type {
 	CaseWriteKey,
 	Uuid,
 } from "@/lib/domain";
-import { slotContext } from "@/lib/domain/expression/context";
-import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
-import {
-	walkExpressionNodes,
-	walkExpressionTerms,
-} from "@/lib/domain/expression/walk";
+import { openingDayWriteNeedsMark } from "@/lib/domain/caseWriteMark";
+import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { caseWriteKeyOf, sameCaseWriteKey } from "@/lib/domain/forms";
 import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
 import { deepEqual } from "./deepEqual";
+import {
+	type LookupValidationContext,
+	lookupTypeIndex,
+} from "./lookupReferences";
 import type { Mutation } from "./types";
 
 export function caseWriteAt(
@@ -56,40 +56,6 @@ export function writeUpdateIn(
 	}
 }
 
-/** A lookup may only be the condition in a formula. Its branches still
- * depend on the document, even when the expression itself never changes.
- * Resolve those inputs in the write's own scope. No Project rows or
- * definitions belong to an undo entry. */
-export function openingDayInputTypes(
-	doc: BlueprintDoc,
-	form: Uuid,
-	operation: Uuid,
-	write: CaseOperationWrite,
-) {
-	const inputs: (string | null)[] = [];
-	const context = slotContext(
-		doc,
-		{
-			entity: "form",
-			uuid: form,
-			slot: "case_operation_write_value",
-			member: {
-				operationUuid: operation,
-				property: write.property,
-				...(write.via && { via: write.via }),
-			},
-		},
-		new Map(),
-	);
-	if (context)
-		walkExpressionTerms(write.value, (term) => {
-			inputs.push(
-				scalarDataType(typeOf({ kind: "term", term }, context)?.data) ?? null,
-			);
-		});
-	return inputs;
-}
-
 /**
  * A historical write can still hold its mark even when today's Project
  * definitions make it redundant. An inverse must restore that exact pair,
@@ -100,35 +66,42 @@ export function restoreOpeningDays(
 	from: BlueprintDoc,
 	to: BlueprintDoc,
 	inverse: Mutation[],
+	lookupContext?: LookupValidationContext,
 ): void {
+	if (lookupContext?.kind !== "available") return;
+	let tables: ReturnType<typeof lookupTypeIndex> | undefined;
 	for (const form of Object.values(to.forms)) {
 		for (const operation of form.caseOperations ?? []) {
 			for (const write of operation.writes ?? []) {
 				if (!markedLookupOpeningDay(write)) continue;
-				const prior = caseWriteAt(from, form.uuid, operation.uuid, write);
-				const inputTypes = openingDayInputTypes(
-					to,
-					form.uuid,
-					operation.uuid,
-					write,
-				);
+				// Only a mark that was already redundant needs special care.
+				// Ordinary marks are settled against the inputs at undo time.
+				// The builder's original column types decide which one this was.
+				tables ??= lookupTypeIndex(lookupContext);
 				if (
-					prior?.reservedName &&
-					deepEqual(prior.value, write.value) &&
-					deepEqual(
-						inputTypes,
-						openingDayInputTypes(from, form.uuid, operation.uuid, prior),
-					)
+					openingDayWriteNeedsMark(to, form.uuid, operation, write, tables) !==
+					false
 				)
 					continue;
+				const prior = caseWriteAt(from, form.uuid, operation.uuid, write);
+				if (prior?.reservedName && deepEqual(prior.value, write.value)) {
+					const next = from.forms[form.uuid]?.caseOperations?.find(
+						(op) => op.uuid === operation.uuid,
+					);
+					if (
+						next &&
+						openingDayWriteNeedsMark(from, form.uuid, next, prior, tables) ===
+							false
+					)
+						continue;
+				}
 				const update = writeUpdateIn(inverse, form.uuid, operation.uuid, write);
-				const previous = prior
+				const restoreOpeningDayAgainst = prior
 					? {
 							value: structuredClone(prior.value),
 							...(prior.reservedName && { reservedName: true as const }),
 						}
 					: null;
-				const restoreOpeningDayAgainst = { previous, inputTypes };
 				const patch = {
 					value: structuredClone(write.value),
 					reservedName: true as const,
@@ -162,7 +135,10 @@ export function restoreOpeningDays(
  * which is neither endpoint of that edit. Keep the writes themselves and
  * let the gate settle their combined effect. Independent inverses still
  * have to match the saved document. */
-export function joinedOpeningDayWrites(batch: Mutation[]): Mutation[] {
+export function joinedOpeningDayWrites(
+	doc: BlueprintDoc,
+	batch: Mutation[],
+): Mutation[] {
 	if (
 		!batch.some(
 			(m) =>
@@ -177,10 +153,13 @@ export function joinedOpeningDayWrites(batch: Mutation[]): Mutation[] {
 		const update = mutation.caseOperationPatch;
 		if (
 			update?.operation !== "update-write" ||
-			!update.restoreOpeningDayAgainst
+			update.restoreOpeningDayAgainst === undefined
 		)
 			return mutation;
 		const touched = batch.some((other) => {
+			if (other.kind === "removeForm") return other.uuid === mutation.uuid;
+			if (other.kind === "removeModule")
+				return doc.formOrder[other.uuid]?.includes(mutation.uuid);
 			if (
 				other === mutation ||
 				other.kind !== "updateForm" ||
@@ -218,15 +197,13 @@ export function staleOpeningDayRestore(
 		update.restoreOpeningDayAgainst === undefined
 	)
 		return false;
-	const expected = update.restoreOpeningDayAgainst.previous;
+	const expected = update.restoreOpeningDayAgainst;
 	const current = caseWriteAt(before, mutation.uuid, update.uuid, update.key);
 	const restored = caseWriteAt(after, mutation.uuid, update.uuid, update.key);
 	return (
 		update.patch.reservedName !== true ||
 		!restored ||
-		// Rechecking the admitted batch can see a following clear when
-		// another editor changed one of the restored formula's inputs.
-		!markedLookupOpeningDay({ ...restored, reservedName: true }) ||
+		!markedLookupOpeningDay(restored) ||
 		!deepEqual(restored.value, update.patch.value) ||
 		current?.reservedName !== expected?.reservedName ||
 		!deepEqual(current?.value, expected?.value)

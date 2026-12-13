@@ -728,7 +728,7 @@ it("commits and folds a gated undo that restores a historical date column and it
 	store.getState().startTracking();
 	const verdict = mutationCommitVerdict(store.getState(), edit(time), context);
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
-	store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
+	store.getState().commitDoc(verdict.nextDoc, verdict.mutations, context);
 	const save = (mutations: ReturnType<typeof admitMutationBatch>) =>
 		commitGuardedBatchOpaque({
 			appId,

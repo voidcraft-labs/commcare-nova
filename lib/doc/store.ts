@@ -68,6 +68,7 @@ import {
 	rebuildFieldParent,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
+import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import {
 	type AdmittedMutationBatch,
 	admitMutationBatch,
@@ -128,7 +129,11 @@ export type BlueprintDocState = BlueprintDoc & {
 	 * by the same reducer). See the implementation note for why this
 	 * exists instead of a second `applyMany` run.
 	 */
-	commitDoc: (next: BlueprintDoc, commands?: AdmittedMutationBatch) => void;
+	commitDoc: (
+		next: BlueprintDoc,
+		commands?: AdmittedMutationBatch,
+		lookupContext?: LookupValidationContext,
+	) => void;
 	/**
 	 * The commands dispatched since the last take, in order, and clear them.
 	 *
@@ -252,6 +257,7 @@ export type BlueprintDocState = BlueprintDoc & {
 	applyHistoryStep: (
 		action: HistoryAction,
 		batch: AdmittedMutationBatch,
+		lookupContext?: LookupValidationContext,
 	) => HistoryStepOutcome | undefined;
 	/**
 	 * The hold each target's latest recording wrote (a publish, a cutover's
@@ -731,6 +737,13 @@ export function createBlueprintDocStore() {
 		 * `mutations/index.ts::dropUnneededCaseWriteMarks`): only the complete
 		 * diff puts that back. */
 		if (after.forms !== before.forms) return undefined;
+		// A Hidden Value can change the type of a lookup formula even
+		// when its mark and the form are identical at the two endpoints.
+		if (
+			mutation.targetKind === "hidden" &&
+			("calculate" in mutation.patch || "default_value" in mutation.patch)
+		)
+			return undefined;
 		const patchKeys = Object.keys(mutation.patch);
 		if (patchKeys.length === 0 || patchKeys.includes("optionsSource")) {
 			return undefined;
@@ -779,6 +792,7 @@ export function createBlueprintDocStore() {
 	function recordHistoryStep(
 		before: BlueprintDoc,
 		forward: AdmittedMutationBatch,
+		lookupContext?: LookupValidationContext,
 	): void {
 		if (forward.length === 0 || suppressionDepth > 0 || applyingHistory) return;
 		const rename =
@@ -793,7 +807,8 @@ export function createBlueprintDocStore() {
 			forward,
 			inverse:
 				rename === undefined
-					? (scalarInverse ?? deltaBetween(store.getState(), before, forward))
+					? (scalarInverse ??
+						deltaBetween(store.getState(), before, forward, lookupContext))
 					: admitMutationBatch([
 							invertCasePropertyRenameMutation(
 								rename,
@@ -821,11 +836,13 @@ export function createBlueprintDocStore() {
 		before: BlueprintDoc,
 		after: BlueprintDoc,
 		applied: AdmittedMutationBatch,
+		lookupContext?: LookupValidationContext,
 	): AdmittedMutationBatch {
 		const rename = applied.find(
 			(mutation) => mutation.kind === "renameCaseProperties",
 		);
-		if (rename === undefined) return deltaBetween(after, before, applied);
+		if (rename === undefined)
+			return deltaBetween(after, before, applied, lookupContext);
 		const holds = placementHoldChanges(after, before).map((change) =>
 			placementHoldEntry(change.target, change.to),
 		);
@@ -862,13 +879,14 @@ export function createBlueprintDocStore() {
 		from: BlueprintDoc,
 		to: BlueprintDoc,
 		recordedNonRenameForward: AdmittedMutationBatch,
+		lookupContext?: LookupValidationContext,
 	): AdmittedMutationBatch {
 		const inverse = diffDocsToMutations(
 			toPersistableDoc(from) as BlueprintDoc,
 			toPersistableDoc(to) as BlueprintDoc,
 			{ recordedNonRenameForward },
 		);
-		restoreOpeningDays(from, to, inverse);
+		restoreOpeningDays(from, to, inverse, lookupContext);
 		return admitMutationBatch(inverse);
 	}
 
@@ -954,6 +972,7 @@ export function createBlueprintDocStore() {
 					commitDoc: (
 						next: BlueprintDoc,
 						commands = EMPTY_ADMITTED_MUTATIONS,
+						lookupContext?: LookupValidationContext,
 					): void => {
 						const before = store.getState();
 						const queued = queueForPersistence(commands);
@@ -989,7 +1008,7 @@ export function createBlueprintDocStore() {
 								overlayDoc(draft as unknown as Record<string, unknown>, next);
 							});
 						}
-						recordHistoryStep(before, commands);
+						recordHistoryStep(before, commands, lookupContext);
 					},
 
 					undoBatch: (): AdmittedMutationBatch | undefined =>
@@ -1048,6 +1067,7 @@ export function createBlueprintDocStore() {
 					applyHistoryStep: (
 						action: HistoryAction,
 						batch: AdmittedMutationBatch,
+						lookupContext?: LookupValidationContext,
 					): HistoryStepOutcome | undefined => {
 						const from = action === "undo" ? undoStack : redoStack;
 						const entry = from.pop();
@@ -1067,12 +1087,22 @@ export function createBlueprintDocStore() {
 							? entry
 							: action === "undo"
 								? {
-										forward: inverseOfApplied(before, after, batch),
+										forward: inverseOfApplied(
+											before,
+											after,
+											batch,
+											lookupContext,
+										),
 										inverse: batch,
 									}
 								: {
 										forward: batch,
-										inverse: inverseOfApplied(before, after, batch),
+										inverse: inverseOfApplied(
+											before,
+											after,
+											batch,
+											lookupContext,
+										),
 									};
 						(action === "undo" ? redoStack : undoStack).push(moved);
 						syncHistoryFlags();
