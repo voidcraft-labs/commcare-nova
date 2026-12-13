@@ -2,20 +2,28 @@ import type { AppTestScope } from "@/lib/db/appTests";
 import {
 	afterEmptySearchRegistrationFormOf,
 	alwaysOfferedRegistrationOf,
+	effectiveCaseSearchConfig,
 	type Form,
 	moduleUuidOfForm,
 	type Uuid,
 } from "@/lib/domain";
-import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
+import {
+	formCaseSelections,
+	menuEmittedAdvanced,
+} from "@/lib/domain/advancedEntryDatums";
 import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { searchResultDetailColumns } from "@/lib/domain/searchResultDetail";
+import type { PreviewEntryChoice } from "@/lib/session/types";
 import { caseListRegistrationAdmission } from "../caseListRegistration";
 import {
 	androidSearchResultColumns,
 	projectAndroidSearchResultColumns,
 } from "../engine/androidSearchResultColumns";
-import { readCases } from "../engine/caseDataBindingHelpers";
+import {
+	readCases,
+	runningCaseSelectionQuery,
+} from "../engine/caseDataBindingHelpers";
 import type { LoadCasesResult } from "../engine/caseDataBindingTypes";
 import { previewNavigationMedia } from "../engine/navigationMedia";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
@@ -26,6 +34,7 @@ import {
 } from "../engine/searchResultDetailProjection";
 import { searchResultsSnapshotFromInstance } from "../engine/searchResultsSnapshot";
 import {
+	recordsReadSearch,
 	type ServerSearchWorld,
 	serverRecordsRead,
 } from "../engine/serverSearchRead";
@@ -37,8 +46,140 @@ import {
 } from "./context";
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
-import { appTestParentRequestOf, isCaseListMenuItemList } from "./navigation";
-import type { AppTestSessionState } from "./types";
+import {
+	appTestFormOpening,
+	appTestParentRequestOf,
+	isCaseListMenuItemList,
+} from "./navigation";
+import type { AppTestScreen, AppTestSessionState } from "./types";
+
+type RecordsScreen = Extract<AppTestScreen, { kind: "records" }>;
+
+/** A keyed registration return and a standalone Search both show results,
+ * but only Search carries a worker's answer to the remote request. */
+export function appTestEntrySearch(
+	context: AppTestContext,
+	screen: RecordsScreen,
+): boolean {
+	const menu = context.doc.modules[screen.moduleUuid];
+	return (
+		!!screen.formEntry &&
+		screen.registeredCaseId === undefined &&
+		recordsReadSearch(menu, screen) &&
+		!moduleFormsReadSearch(menu)
+	);
+}
+
+/** Formplayer rebuilds a frame on the original browse datum. Its full
+ * nodeset decides membership, including the list filter, earlier choices,
+ * parent index and excluded owners. A rejected ID restarts the step with
+ * its normal Search and automatic selection behavior. */
+export async function recheckAppTestEntryChoice(
+	context: AppTestContext,
+	scope: AppTestScope,
+	state: AppTestSessionState,
+	source: RecordsScreen,
+	caseId: string,
+): Promise<RecordsScreen | undefined> {
+	const screen: RecordsScreen = {
+		kind: "records",
+		moduleUuid: source.moduleUuid,
+		formEntry: source.formEntry,
+		taskCases: source.taskCases,
+	};
+	// Only the membership check reads the local datum before auto-launch.
+	// The screen returned on rejection still uses the authored workflow.
+	const menu = context.doc.modules[screen.moduleUuid];
+	const search = effectiveCaseSearchConfig(menu);
+	const local =
+		search && !search.formsReadSearch
+			? {
+					...context,
+					doc: {
+						...context.doc,
+						modules: {
+							...context.doc.modules,
+							[screen.moduleUuid]: {
+								...menu,
+								caseSearchConfig: { ...search, workflow: "listFirst" as const },
+							},
+						},
+					},
+				}
+			: context;
+	const { read } = await prepareAppTestRecords(local, scope, {
+		...state,
+		screen,
+	});
+	if (!read?.restoreScope) return screen;
+	const rows = await readingSurface("list", () =>
+		context.store.query({
+			...runningCaseSelectionQuery(read),
+			caseIds: [caseId],
+		}),
+	);
+	return rows.some((row) => row.case_id === caseId) ? undefined : screen;
+}
+
+/** Links and Previous supply choices in a new entry. Web Apps rebuilds
+ * them in order. A later choice cannot supply context for an earlier one. */
+export async function resumeAppTestForm(
+	context: AppTestContext,
+	scope: AppTestScope,
+	state: AppTestSessionState,
+	target: { moduleUuid: Uuid; formUuid: Uuid },
+	carried: readonly PreviewEntryChoice[],
+	cases: AppTestSessionState["deviceCases"],
+): Promise<AppTestSessionState> {
+	const open = (choices: readonly PreviewEntryChoice[]) =>
+		appTestFormOpening(
+			context,
+			state,
+			target.moduleUuid,
+			target.formUuid,
+			choices,
+			cases,
+		);
+	if (context.rules.automaticChoiceRewind === "keep-result" || !carried.length)
+		return { ...state, screen: open(carried) };
+	const pending = new Map(carried.map((row) => [row.selectionUuid, row]));
+	let screen = open([]);
+	while (screen.kind === "records" && screen.formEntry) {
+		const entry = screen.formEntry;
+		const choice = pending.get(entry.next.selectionUuid);
+		if (!choice) break;
+		const retry = await recheckAppTestEntryChoice(
+			context,
+			scope,
+			state,
+			screen,
+			choice.caseId,
+		);
+		if (retry) {
+			const selections = { ...state.selections };
+			for (const row of formCaseSelections(context.doc, target.formUuid))
+				if (row.source.kind === "choose" && pending.has(row.uuid))
+					delete selections[row.source.module];
+			return { ...state, screen: retry, selections };
+		}
+		pending.delete(choice.selectionUuid);
+		screen = open([
+			...entry.choices,
+			{ ...choice, earlierValues: entry.values },
+		]);
+	}
+	return { ...state, screen };
+}
+
+export function appTestFormEntryRead(
+	entry: NonNullable<RecordsScreen["formEntry"]>,
+) {
+	return {
+		sessionData: entry.sessionData,
+		chosenCaseIds: entry.next.chosenCaseIds,
+		under: entry.next.under,
+	};
+}
 
 /** The session an App Test's server-side search reads. */
 export function appTestSearchWorld(
@@ -53,7 +194,10 @@ export function appTestSearchWorld(
 		projectId: scope.projectId,
 		identity: context.identity,
 		device: context.device,
-		deviceCases: state.deviceCases,
+		deviceCases:
+			state.screen.kind === "records" && state.screen.formEntry
+				? (state.screen.taskCases ?? state.deviceCases)
+				: state.deviceCases,
 		lookup: context.lookup,
 		caseTypeSchemas: context.caseTypeSchemas,
 		timeZone: context.clock.timeZone,
@@ -118,12 +262,13 @@ export async function prepareAppTestRecords(
 		registeredCaseId !== undefined && screen.listsNoRow === true
 			? (true as const)
 			: undefined;
+	const world = appTestSearchWorld(context, scope, state);
 	/* The Search evaluation names its own reads' surfaces (the Search
 	 * action's condition the list's, the Search screen's the search's); what
 	 * is left is the Results read, the list's, as Preview shows it. */
 	const { search, searched, read, refusal } = await readingSurface("list", () =>
 		serverRecordsRead(
-			appTestSearchWorld(context, scope, state),
+			world,
 			{
 				moduleUuid: screen.moduleUuid,
 				selectingForModuleUuid:
@@ -132,11 +277,7 @@ export async function prepareAppTestRecords(
 					isCaseListMenuItemList(context, screen) &&
 					menuEmittedAdvanced(context.doc, screen.moduleUuid),
 				...(screen.formEntry && {
-					formEntry: {
-						sessionData: screen.formEntry.sessionData,
-						chosenCaseIds: screen.formEntry.next.chosenCaseIds,
-						under: screen.formEntry.next.under,
-					},
+					formEntry: appTestFormEntryRead(screen.formEntry),
 				}),
 				submitted: screen.searchAnswers,
 				entry: screen.searchEntry,

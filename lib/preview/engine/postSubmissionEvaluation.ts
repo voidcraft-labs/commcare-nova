@@ -117,6 +117,8 @@ export async function evaluatePostSubmissionSnapshot(
 		routeModuleUuid,
 		lookupData: previewLookupData(context.lookup),
 		entryKey: args.mutation.entryKey,
+		entryChoices: context.session?.entryChoices,
+		heldEntryValues: context.session?.heldEntryValues,
 		boundCases:
 			"caseIds" in args.mutation
 				? args.mutation.caseIds.map((caseId) => ({ caseId }))
@@ -228,6 +230,7 @@ export async function evaluatePostSubmissionSnapshot(
 						formUuid: args.formUuid,
 						submittedCaseIds: ids,
 						selections: args.selections,
+						entryChoices: context.session?.entryChoices,
 						caseDatabase: context.cases,
 					}),
 				choice,

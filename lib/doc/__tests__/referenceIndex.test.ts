@@ -86,7 +86,10 @@ import {
 	inferenceFingerprint,
 	shareInferenceAcrossMove,
 } from "@/lib/domain/expression/inference";
-import { replacementFormSelection } from "@/lib/domain/formEntryCases";
+import {
+	implicitFormSelectionId,
+	replacementFormSelection,
+} from "@/lib/domain/formEntryCases";
 import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
@@ -1422,14 +1425,14 @@ describe("incremental maintenance", () => {
 		]);
 	});
 
-	function sharedVisit(conditions?: "text" | "choice" | "constant") {
+	function linkedVillageColumn(identifier = "guardian") {
 		const doc = chosenCaseDoc();
 		delete doc.modules[chosen.members].parentCaseModuleUuid;
 		delete doc.modules[chosen.households].parentCaseModuleUuid;
 		doc.modules[chosen.villages].caseListConfig = resolveCaseListConfig({
 			columns: [
-				plainColumn(testUuid("guardian-village"), "village_name", "Village", {
-					via: [{ identifier: "guardian" }],
+				plainColumn(testUuid("linked-village"), "village_name", "Village", {
+					via: [{ identifier }],
 				}),
 			],
 			searchInputs: [],
@@ -1444,6 +1447,21 @@ describe("incremental maintenance", () => {
 		const household = choice("household", chosen.households);
 		const member = choice("member", chosen.members);
 		const parent = doc.forms[chosen.memberForm];
+		const check = (current: BlueprintDoc, open: boolean) => {
+			const owners = ["household", "member"].filter((type) =>
+				referencingCarrierUuids(
+					current,
+					casePropertyTargetKey(type, "village_name"),
+				).includes(chosen.villages),
+			);
+			expect(owners).toEqual(open ? ["household", "member"] : ["household"]);
+			expect(current.refIndex).toEqual(buildReferenceIndex(current));
+		};
+		return { doc, parent, household, member, check };
+	}
+
+	function sharedVisit(conditions?: "text" | "choice" | "constant") {
+		const { doc, parent, household, member, check } = linkedVillageColumn();
 		parent.caseSelections = [household, member];
 		const fieldUuid = uuidByFieldId(doc, "member_note");
 		const answer = formField(fieldUuid);
@@ -1523,16 +1541,6 @@ describe("incremental maintenance", () => {
 			},
 		);
 		doc.refIndex = buildReferenceIndex(doc);
-		const check = (current: BlueprintDoc, open: boolean) => {
-			const owners = ["household", "member"].filter((type) =>
-				referencingCarrierUuids(
-					current,
-					casePropertyTargetKey(type, "village_name"),
-				).includes(chosen.villages),
-			);
-			expect(owners).toEqual(open ? ["household", "member"] : ["household"]);
-			expect(current.refIndex).toEqual(buildReferenceIndex(current));
-		};
 		const uuid = testUuid("other-entry");
 		const shared = edit(doc, {
 			kind: "addForm",
@@ -1556,6 +1564,469 @@ describe("incremental maintenance", () => {
 		});
 		return { doc, shared, uuid, parent, fieldUuid, option, other, check };
 	}
+
+	function memberUpdate(mode: "link" | "linked write") {
+		const identifier = mode === "link" ? "guardian" : "host";
+		const { doc, parent, household, member, check } =
+			linkedVillageColumn(identifier);
+		parent.caseSelections = [member];
+		const own = parent.caseOperations?.find((op) => op.action === "own");
+		if (!own) throw new Error("Expected the member update.");
+		own.writes = [
+			{
+				property: "observation",
+				value: term(formField(uuidByFieldId(doc, "member_note"))),
+			},
+		];
+		if (mode === "link")
+			own.links = [
+				{
+					identifier,
+					relationship: "child",
+					targetType: "household",
+					target: { kind: "expression", expr: term(literal("household-id")) },
+					nativeIndex: "lookup",
+				},
+			];
+		else own.writes[0].via = [{ identifier, throughCaseType: "household" }];
+		return { doc, parent, household, member, check };
+	}
+
+	function sharedUpdate(mode: "link" | "linked write") {
+		const { doc, parent, household, member, check } = memberUpdate(mode);
+		doc.refIndex = buildReferenceIndex(doc);
+		const uuid = testUuid("other-entry");
+		const shared = edit(doc, {
+			kind: "addForm",
+			moduleUuid: chosen.members,
+			form: {
+				uuid,
+				id: "other_entry",
+				type: "followup",
+				name: "Other entry",
+				shadowOf: {
+					form: parent.uuid,
+					selections: [
+						{
+							...replacementFormSelection(member),
+							caseType: household.caseType,
+							source: household.source,
+						},
+					],
+				},
+			},
+		});
+		return { doc, shared, uuid, member, check };
+	}
+
+	it("rechecks an implicit choice when browse changes from Basic to Advanced", () => {
+		const { doc, check } = sharedUpdate("link");
+		const implicit = edit(doc, {
+			kind: "updateForm",
+			uuid: chosen.memberForm,
+			patch: {},
+			entryChange: { operation: "use-menu-choices" },
+		});
+		const basic = edit(implicit, {
+			kind: "setCaseListMeta",
+			uuid: chosen.members,
+			patch: { additionalCaseTypes: ["village"] },
+		});
+		check(basic, false);
+		const advanced = edit(basic, {
+			kind: "updateModule",
+			uuid: chosen.members,
+			patch: { autoSelectSingle: true },
+		});
+		check(advanced, true);
+		check(
+			edit(advanced, {
+				kind: "updateModule",
+				uuid: chosen.members,
+				patch: { autoSelectSingle: null },
+			}),
+			false,
+		);
+	});
+
+	it("rematches repeated choices when an implicit tag changes on the destination or its root", () => {
+		const { doc, parent, member, check } = memberUpdate("link");
+		delete parent.caseSelections;
+		doc.modules[chosen.members].autoSelectSingle = true;
+		doc.modules[chosen.members].parentCaseModuleUuid = chosen.households;
+		const menu = doc.modules[chosen.households];
+		menu.caseType = "member";
+		if (!menu.caseListConfig) throw new Error("Expected the source list.");
+		menu.caseListConfig.additionalCaseTypes = ["village"];
+		menu.caseListConfig.searchInputs = [
+			simpleSearchInputDef(
+				testUuid("search"),
+				"name",
+				"Name",
+				"text",
+				"case_name",
+			),
+		];
+		// Only the second source choice can supply a village. The destination
+		// reaches it for its own update if its first choice consumes the first
+		// source by matching its tag.
+		const source = doc.forms[chosen.householdForm];
+		source.caseSelections = [
+			member,
+			{
+				...member,
+				uuid: testUuid("second"),
+				name: "Second",
+				tag: "second",
+				source: { kind: "choose", module: menu.uuid },
+			},
+		];
+		source.formLinks = [
+			{
+				uuid: testUuid("continue"),
+				target: {
+					type: "form",
+					moduleUuid: chosen.members,
+					formUuid: parent.uuid,
+				},
+			},
+		];
+		doc.refIndex = buildReferenceIndex(doc);
+		check(doc, false);
+
+		const field = {
+			uuid: testUuid("reserved"),
+			kind: "text" as const,
+			id: "case_load_member0",
+			label: proseText("Note"),
+		};
+		const add = (current: BlueprintDoc, parentUuid: Uuid) =>
+			edit(current, { kind: "addField", parentUuid, field });
+		const collision = add(doc, parent.uuid);
+		check(collision, true);
+		check(
+			edit(collision, {
+				kind: "updateField",
+				uuid: field.uuid,
+				targetKind: "text",
+				patch: { id: "note" },
+			}),
+			false,
+		);
+		check(edit(collision, { kind: "removeField", uuid: field.uuid }), false);
+		const hold = (current: BlueprintDoc, formUuid: Uuid, tag: string | null) =>
+			edit(current, {
+				kind: "holdPlacements",
+				holds: [
+					{
+						target: "form-selection",
+						formUuid,
+						selectionUuid: implicitFormSelectionId(formUuid, menu.uuid),
+						placement: tag ? { kind: "selection-tag", tag } : null,
+					},
+				],
+			});
+		const held = hold(doc, parent.uuid, "other");
+		check(held, true);
+		check(hold(held, parent.uuid, null), false);
+
+		// The root's first form supplies the child's first key even though
+		// that form writes no link and has no after-submit destination.
+		const first = testUuid("first");
+		const root = edit(doc, {
+			kind: "addForm",
+			moduleUuid: menu.uuid,
+			after: null,
+			form: {
+				uuid: first,
+				id: "first",
+				name: "First",
+				type: "followup",
+				caseOperations: [
+					{ action: "own", uuid: testUuid("own"), id: "member" },
+				],
+			},
+		});
+		const aligned = edit(root, {
+			kind: "moveModule",
+			uuid: chosen.members,
+			parentModuleUuid: menu.uuid,
+			after: null,
+		});
+		check(aligned, false);
+		check(add(aligned, first), true);
+		check(hold(aligned, first, "other"), true);
+	});
+
+	it("tracks the selected case passed to another form on Android", () => {
+		const { doc, check } = sharedUpdate("link");
+		// Both menus load members. The first is Basic and can also select
+		// villages. Only the second form writes a guardian link.
+		const formUuid = chosen.householdForm;
+		const source = edit(doc, {
+			kind: "updateModule",
+			uuid: chosen.households,
+			patch: { caseType: "member" },
+		});
+		const target = {
+			type: "form" as const,
+			moduleUuid: chosen.members,
+			formUuid: chosen.memberForm,
+		};
+		const link = { uuid: testUuid("continue"), target };
+		const linked = edit(source, { kind: "addFormLink", formUuid, link });
+		check(linked, true);
+		const mixed = edit(linked, {
+			kind: "setCaseListMeta",
+			uuid: chosen.households,
+			patch: { additionalCaseTypes: ["village"] },
+		});
+		check(mixed, false);
+		check(
+			edit(mixed, {
+				kind: "updateFormLink",
+				formUuid,
+				uuid: link.uuid,
+				patch: { condition: { kind: "match-none" } },
+			}),
+			true,
+		);
+		const web = edit(mixed, {
+			kind: "setAppSettings",
+			settings: { runsOnlyOn: "web-apps" },
+		});
+		check(web, true);
+		check(
+			edit(web, {
+				kind: "setAppSettings",
+				settings: { runsOnlyOn: "android" },
+			}),
+			false,
+		);
+		check(
+			edit(mixed, {
+				kind: "updateModule",
+				uuid: chosen.households,
+				patch: { autoSelectSingle: true },
+			}),
+			true,
+		);
+		const away = edit(mixed, {
+			kind: "updateFormLink",
+			formUuid,
+			uuid: link.uuid,
+			patch: {
+				target: {
+					type: "form",
+					moduleUuid: chosen.villages,
+					formUuid: chosen.villageForm,
+				},
+				condition: eq(prop("member", "village_name"), literal("North")),
+			},
+		});
+		check(away, true);
+		const fallback = edit(away, {
+			kind: "setFormOtherwise",
+			formUuid,
+			otherwise: { kind: "link", uuid: testUuid("fallback"), target },
+		});
+		check(fallback, false);
+		check(
+			edit(fallback, { kind: "setFormOtherwise", formUuid, otherwise: null }),
+			true,
+		);
+
+		// A listing menu can be the route to a form. Removing the form
+		// from that route breaks the match until the route offers it again.
+		const route = testUuid("listed-members");
+		const listed = edit(mixed, {
+			kind: "addModule",
+			module: {
+				uuid: route,
+				id: "listed_members",
+				name: "Listed members",
+				formsFromMenu: { menuUuid: chosen.members },
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+			},
+		});
+		const routed = edit(listed, {
+			kind: "updateFormLink",
+			formUuid,
+			uuid: link.uuid,
+			patch: { target: { ...target, moduleUuid: route } },
+		});
+		check(routed, false);
+		const show = (current: BlueprintDoc, included: boolean) =>
+			edit(current, {
+				kind: "updateModule",
+				uuid: route,
+				patch: {},
+				listedForm: {
+					sourceUuid: chosen.members,
+					formUuid: chosen.memberForm,
+					included,
+				},
+			});
+		const hidden = show(routed, false);
+		check(hidden, true);
+		check(show(hidden, true), false);
+	});
+
+	it.each(["link", "linked write"] as const)(
+		"follows the extra case types offered by a shared entry’s list (%s)",
+		(mode) => {
+			const { shared, uuid, member, check } = sharedUpdate(mode);
+			check(shared, true);
+			// Only the shared entry uses the Households list. Android can
+			// select a village in Search. Browsing stays on households.
+			const offer = (current: BlueprintDoc, include: boolean) =>
+				edit(current, {
+					kind: "setCaseListMeta",
+					uuid: chosen.households,
+					patch: { additionalCaseTypes: include ? ["village"] : null },
+				});
+			const browse = offer(shared, true);
+			check(browse, true);
+			const prompt = testUuid("search-households");
+			const mixed = edit(browse, {
+				kind: "addSearchInput",
+				moduleUuid: chosen.households,
+				searchInput: simpleSearchInputDef(
+					prompt,
+					"name",
+					"Name",
+					"text",
+					"case_name",
+				),
+			});
+			check(mixed, false);
+			check(offer(mixed, false), true);
+			const web = edit(mixed, {
+				kind: "setAppSettings",
+				settings: { runsOnlyOn: "web-apps" },
+			});
+			check(web, true);
+			check(
+				edit(web, { kind: "setAppSettings", settings: { runsOnlyOn: null } }),
+				false,
+			);
+			const never = { kind: "match-none" } as const;
+			for (const patch of [{ searchCondition: never }, { filter: never }])
+				check(
+					edit(mixed, {
+						kind: "setCaseListMeta",
+						uuid: chosen.households,
+						patch,
+					}),
+					true,
+				);
+			check(
+				edit(mixed, {
+					kind: "updateModule",
+					uuid: chosen.households,
+					patch: { formsInMenuAbove: true },
+				}),
+				true,
+			);
+			check(
+				edit(mixed, {
+					kind: "removeSearchInput",
+					moduleUuid: chosen.households,
+					uuid: prompt,
+				}),
+				true,
+			);
+			const filter = { uuid: testUuid("all"), kind: "match-all" as const };
+			const filtered = edit(browse, {
+				kind: "setCaseListMeta",
+				uuid: chosen.households,
+				patch: { searchFilterEdit: { operation: "add", filter } },
+			});
+			check(filtered, false);
+			check(
+				edit(filtered, {
+					kind: "setCaseListMeta",
+					uuid: chosen.households,
+					patch: {
+						searchFilterEdit: { operation: "remove", uuid: filter.uuid },
+					},
+				}),
+				true,
+			);
+			const configure = (
+				current: BlueprintDoc,
+				settings: Pick<
+					Extract<Mutation, { kind: "updateModule" }>,
+					"caseSearchConfigPatch" | "caseSearchConfigOperation"
+				>,
+			) =>
+				edit(current, {
+					kind: "updateModule",
+					uuid: chosen.households,
+					patch: {},
+					...settings,
+				});
+			const enabled = configure(browse, {
+				caseSearchConfigOperation: "enable",
+			});
+			check(enabled, false);
+			check(
+				configure(mixed, {
+					caseSearchConfigPatch: { searchButtonDisplayCondition: never },
+				}),
+				true,
+			);
+			check(
+				configure(enabled, { caseSearchConfigOperation: "disable-if-unused" }),
+				true,
+			);
+			const primary = configure(mixed, {
+				caseSearchConfigPatch: { resultRecordTypes: "primary-only" },
+			});
+			check(primary, true);
+			check(
+				configure(primary, {
+					caseSearchConfigPatch: { resultRecordTypes: null },
+				}),
+				false,
+			);
+			check(
+				configure(mixed, { caseSearchConfigPatch: { formsReadSearch: true } }),
+				true,
+			);
+			const switched = edit(mixed, {
+				kind: "updateForm",
+				uuid,
+				patch: {},
+				entryChange: {
+					operation: "edit-choice",
+					uuid: member.uuid,
+					patch: { caseType: member.caseType, source: member.source },
+				},
+			});
+			check(switched, true);
+			const cleared = edit(mixed, {
+				kind: "updateModule",
+				uuid: chosen.households,
+				patch: { caseListConfig: null },
+			});
+			check(cleared, true);
+			const removed = edit(mixed, {
+				kind: "removeModule",
+				uuid: chosen.households,
+			});
+			check(removed, true);
+			check(
+				edit(removed, {
+					kind: "addModule",
+					module: mixed.modules[chosen.households],
+				}),
+				false,
+			);
+		},
+	);
 
 	it("updates a linked column when a shared entry can supply one ID for two choices", () => {
 		const { doc, shared, uuid, parent, check } = sharedVisit();

@@ -111,9 +111,23 @@ Each entry can have its own name, icon, opening choices, finish button and desti
 
 **Cases this form uses** shows the records in the order the worker will supply them. You can choose a different list for a shared choice, add another choice, or leave out one that the questions and record changes do not use. **Restore a shared choice** brings back a choice you left out. You can give each entry a Preview run to follow its own route through the same questions.
 
-A shared entry can also calculate its own case ID. If that ID reaches a different
-case type, the shared form keeps the case’s type and writes to the case the
-worker opened. You can follow the entry in Preview to check where its answers
-are saved.
+When you bring an app in from CommCare HQ, a form can send the worker
+straight to a shared entry. The worker follows that entry’s case choices
+and answers the questions from the original form.
+
+A shared entry can also calculate its own case ID. Answers go to the case
+the worker opens, even when that case has a different type.
+
+When a shared form asks for a visit, a worker might find a clinic through
+Search or arrive from a form that passes along the clinic. On Android,
+the form can open on that clinic. Web Apps checks the visit list again.
+If the clinic isn’t on the list, the worker chooses a visit. In Preview,
+you can try the same route on each platform and see which case changes.
+
+An ordinary answer keeps the case’s type. Some changes also set a type
+when they save a connection or an external ID. For example, a form for households can open
+a visit from another entry. If the form sets the type to household when
+it saves a connection, that visit becomes a household. You can try each
+entry in Preview and check the case type and connections after submission.
 
 If an entry should open a different form, choose it under **Form this entry opens**. The entry takes the new form’s opening choices, followed by its own extra choices. It keeps its calculated values and adds the ones the new form supplies.

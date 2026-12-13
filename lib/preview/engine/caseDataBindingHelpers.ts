@@ -51,6 +51,7 @@ import {
 	entryOperationCaseType,
 	formEntryRecord,
 	menuEmittedAdvanced,
+	ownFormChoice,
 	sharedWorkerTarget,
 } from "@/lib/domain/advancedEntryDatums";
 import {
@@ -2956,6 +2957,7 @@ function sameEnclosingOperationAnswers(
  * lookup read.
  */
 interface AppTestCaseOpening {
+	readonly primaryCaseIds: readonly string[];
 	readonly startedAt?: string;
 	readonly firstMenuSupplier?: Uuid;
 	readonly datums?: Readonly<Record<string, string>>;
@@ -3334,21 +3336,30 @@ function* deriveCaseOperationProgram(
 	}
 	const caseTypeSchemas = buildCaseTypeMap(blueprint);
 	const record = formEntryRecord(doc, entryUuid);
-	const actualTypes = record.calculatedId === true;
+	// A calculated ID or a choice already accepted by a signed entry can
+	// replace the primary record. Only its own IDs carry that authority.
 	const opening = args.opening;
+	const primaryIds =
+		opening?.primaryCaseIds ?? args.testOpening?.primaryCaseIds;
+	const cases = opening?.cases ?? args.testOpening?.reads.cases;
 	let openingRows:
 		| readonly { case_id: string; case_type: string }[]
 		| undefined;
-	if (opening && actualTypes) {
-		const ids = new Set(opening.primaryCaseIds);
-		openingRows = opening.cases.rows.filter(({ case_id }) => ids.has(case_id));
-	} else if (opening?.firstMenuSupplier || opening?.recordSelection) {
-		openingRows = opening.cases.rows;
-	} else if (
-		args.testOpening &&
-		(args.testOpening.firstMenuSupplier || actualTypes)
+	if (
+		primaryIds &&
+		cases &&
+		record.requiresCase &&
+		(record.calculatedId ||
+			ownFormChoice(doc, entryUuid)?.source.kind === "choose")
 	) {
-		openingRows = args.testOpening.reads.cases.rows;
+		const ids = new Set(primaryIds);
+		openingRows = cases.rows.filter(({ case_id }) => ids.has(case_id));
+	} else if (
+		opening?.firstMenuSupplier ||
+		opening?.recordSelection ||
+		args.testOpening?.firstMenuSupplier
+	) {
+		openingRows = cases?.rows;
 	}
 	const ordinaryAction = committedSelection(
 		form,
@@ -3497,11 +3508,13 @@ function* deriveCaseOperationProgram(
 	);
 	// The submitted block is determined before individual answer leaves
 	// can be hidden. An empty submitted write is not an implicit type change.
-	const linkEffects = directLinkEffects(doc, formUuid, record.contentCaseType, {
-		directTargetTypes,
-		typeChangesMet,
-		guards,
-	});
+	const linkEffects = directLinkEffects(
+		doc,
+		formUuid,
+		record.contentCaseType,
+		{ directTargetTypes, typeChangesMet, guards },
+		entryUuid,
+	);
 	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
 	const ownCase =
 		own === undefined || record.caseType === undefined || form.type === "survey"
@@ -3778,9 +3791,16 @@ function* deriveCaseOperationProgram(
 						? "childless"
 						: "omitted";
 		const directTypes = directTargetTypes.get(operation.uuid);
-		const linkEffect = authoredCaseChanges.has(operation.uuid)
-			? linkEffects.get(operation.uuid)
-			: undefined;
+		const savedBlock =
+			authoredCaseChanges.has(operation.uuid) &&
+			(committedOperation.action !== "own" || sharedLeaves === undefined);
+		const linkEffect = savedBlock ? linkEffects.get(operation.uuid) : undefined;
+		// Each entry chooses which record receives the answers. The one
+		// physical form still supplies the type written by a saved guard.
+		const guardCaseType =
+			savedBlock && operationGuardKinds(committedOperation).length > 0
+				? (committedOperation.caseType ?? record.contentCaseType)
+				: undefined;
 		const targetTypes = linkEffect
 			? new Set([...(directTypes ?? []), ...linkEffect.incoming])
 			: directTypes;
@@ -3840,10 +3860,11 @@ function* deriveCaseOperationProgram(
 			...(nativeUpdateAnswerLeaves && {
 				nativeUpdateAnswerLeaves: true as const,
 			}),
-			...(authoredCaseChanges.has(operation.uuid) &&
-				boundOperation.action !== "own" &&
-				operationGuardKinds(boundOperation).length > 0 && {
-					assignsTypeInGuard: true as const,
+			...(guardCaseType !== undefined && { guardCaseType }),
+			...(savedBlock &&
+				committedOperation.action !== "own" &&
+				operation !== committedOperation && {
+					savedOperation: committedOperation,
 				}),
 			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&

@@ -1,11 +1,14 @@
 """A saved empty relationship removes a link. Only a saved type guard can refuse that submission."""
 
 import base64
+import json
 from dataclasses import replace
 
 import pytest
 from lxml import etree
 
+from proof.checks import manifest_usage, parity
+from proof.checks.manifest_value_classes import _savetocase_index_at
 from proof.core.artifacts import TEMPLATE_RESTORE, XFORMS
 from proof.core.test_session import form_step
 from proof.editors import compare, vellum
@@ -221,6 +224,31 @@ def _assert_read(doc, mode, links):
     assert all(case_type["name"] for case_type in doc["caseTypes"])
 
 
+def _assert_link_claims(source, reading, block, *names):
+    """Each index leaf in HQ's form needs its own held claim, even when no calculation names it."""
+    key = "xform:model/instance//*"
+    entry = "questions/savetocase-link-index-name-child-extension-and-unlink-empty"
+    manifest = parity.manifest()
+    [row] = [item for item in manifest.entries[key] if item.id == entry]
+    assert row.disposition == "HELD"
+    paths, places = [], []
+    for use in parity.source_uses(json.loads(source["source"]["body"]), manifest).uses:
+        if use.key != key:
+            continue
+        form, _, index = _savetocase_index_at(use)
+        if index is None or use.at.element.getparent() is not index:
+            continue
+        assert manifest_usage.standing(manifest, use)[0] == manifest_usage.HELD
+        paths.append((use.artifact, form.paths[use.at.element]))
+        places.append((use.artifact, use.where, "held"))
+    assert sorted(paths) == sorted(("form:0.0", f"/data/{block}/case/index/{name}") for name in names)
+    # The generic parity join permits another allowing entry at the same place.
+    # Here a claim for a block or its calculation cannot stand in for the link.
+    claims = [(r.artifact, r.where, r.standing) for r in parity.records_of(reading["claims"])
+              if r.key == key and r.entry == entry]
+    assert sorted(claims) == sorted(places)
+
+
 def _source_reader(author, app_id):
     from corehq import privileges
 
@@ -239,15 +267,12 @@ def _source_reader(author, app_id):
     return capture
 
 
-@pytest.mark.parametrize(("mode", "parent_type", "answers", "expected"), [
-    pytest.param("direct", "", [OTHER],
-                 "questions/a-savetocase-case-type-outside-the-case-type-grammar-or-longer-than-255-characters",
-                 id="blank-type"),
-    pytest.param("lookup", "clinic", [NEW, OTHER],
-                 "questions/savetocase-block-outside-nova-s-own-block-shape", id="different-type"),
+@pytest.mark.parametrize(("mode", "parent_type", "answers"), [
+    pytest.param("direct", "", [OTHER], id="blank-type"),
+    pytest.param("lookup", "clinic", [NEW, OTHER], id="different-type"),
 ])
 def test_nova_stops_at_an_active_link_whose_type_it_cannot_keep(
-    hq, core_runner, editor_driver, tmp_path, mode, parent_type, answers, expected,
+    hq, core_runner, editor_driver, tmp_path, mode, parent_type, answers,
 ):
     """An active ID can have a blank label. A household lookup can write a clinic label with no retype."""
     with hq_check(CONFIGURATION) as (state, record):
@@ -270,7 +295,9 @@ def test_nova_stops_at_an_active_link_whose_type_it_cannot_keep(
         capture = _source_reader(author, app_id)
         [read] = retain.run_bundle([{"id": journey, "mode": "first-read", "input": capture()}])
         assert read["kind"] == "account", read
-        assert [row["code"] for row in read["findings"]] == [expected], read["findings"]
+        assert [row["code"] for row in read["findings"]] == [
+            "questions/savetocase-block-outside-nova-s-own-block-shape",
+        ], read["findings"]
         [finding] = read["findings"]
         assert finding["place"]["kind"] == "question" and finding["place"]["path"] == "record_visit", finding
         write_evidence(journey, {"source": saved.stored_source, "outcomes": results, "finding": finding})
@@ -318,6 +345,7 @@ def test_vellum_keeps_the_saved_link_action_after_adoption_and_a_later_nova_edit
                 "holds": [{"key": "app", "pointer": "", "value": None}],
             }])
             assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
+            _assert_link_claims(source, reading, "record_visit", *links)
             doc = {k: v for k, v in reading["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
             _assert_read(doc, mode, links)
             changes = reading["firstPublish"]
@@ -348,6 +376,7 @@ def test_vellum_keeps_the_saved_link_action_after_adoption_and_a_later_nova_edit
                           "document": {"doc": doc, "identity": wire}},
             }])
             assert read["kind"] == "read" and read["differences"] == [], read
+            _assert_link_claims(source, read, "record_visit", *links)
             return source
 
         adopted = publish("adopted", capture())

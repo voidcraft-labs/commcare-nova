@@ -106,6 +106,12 @@ list. Form calculations continue to use the signed opening they received.
 Dates for a local write use the worker's zone. A fresh restore uses HQ's
 calendar day, and the storage timestamps retain their instant.
 
+When Previous on Android keeps an earlier choice for the same form,
+the receipt records a digest of the menu and the ordered choices from
+the submitted opening. Only the matching prefix on the current device
+journal can supply those records again. Earlier receipts without that
+digest keep the ordinary list checks.
+
 On a form-initiated type change, the transaction preserves each untouched
 case value. Where a numeric property's declaration changes, it stores the
 source type's lexical value, such as integer `7` or decimal `7.0`. New
@@ -277,6 +283,12 @@ form created, even when a previous change assigned another type to that
 ID. A create's own guard follows the type the create chose. The next
 change sees the last executed assignment. A guard cannot change a
 worker record's type.
+
+When a shared entry changes the type the worker opens, authorize the
+selected case at its actual type. Keep the default guard type from the
+original form in `guardCaseType` and include both that type and any
+implicit assignment in the schema locks. A populated update with a
+lookup alone has neither assignment.
 
 A nested case change can use the ID allocated by an earlier create in an
 enclosing repeat. The submitted operation schedule preserves the form's

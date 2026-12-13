@@ -1244,8 +1244,10 @@ A change that holds one removes its line.
   require a match.
   A saved selector and the type on its index must agree. A lookup for a
   household labeled as a clinic would still write the clinic label in HQ.
-  The full block comparison stops it. An active ID with a blank label stops
-  at the type check (`proof/editors/test_retained_case_links.py`).
+  The full block comparison stops it. An active ID with a blank label
+  also stops as an unsupported block. Both shapes survive an editor
+  save (`proof/editors/test_retained_case_links.py`). The grammar
+  refusal is for a nonempty type with invalid characters or length.
   Attach each relationship to the type the record holds after the last
   saved guard. The first read, `catalogAsRead` and the read of later HQ
   changes must agree, including when only that guard names the type.
@@ -1505,6 +1507,15 @@ review metadata for generated wording that the resulting app still shows.
 A form whose root questions are all qualifying Question Lists reads them as sections. Root Connect activities retain their own submitted data positions, including before or between those sections. A Connect activity inside a page keeps that page in its submitted path.
 
 ### Reading a shared form
+
+An after-submit link can open a shared entry. Check the case operations
+on the original form before comparing the link with the published app.
+The destination and the case choices still belong to the shared entry.
+
+Settle the owner of a connection after binding the original form and
+its shared entries. A replacement choice can address another case type
+with the same selection ID. Keep every final type that can receive the
+connection, including when the form has no other property to save.
 
 Ordinary forms are identified by their namespace. A shadow's external identity uses its real aligned form id because every command sharing the parent's questions has the same effective namespace. Match `shadow_parent_form_id` within this source's scrubbed ids before resolving its ordinary parent. Only the parent supplies an XForm, question identities, case blocks and writes. Read a shadow's `extra_actions.load_update_cases` in its stored sequence and resolve each repeated tag against the parent. On publish, derive or look up the target parent id independently from the entry's own id. On read-back, align both real ids even after names or menu positions change.
 

@@ -649,6 +649,32 @@ only when the accepted answer sets agree and both tests see the same
 answer. Independent conditions keep both possible outcomes. The case
 catalog, the check for a reliable path to a parent and signed Preview
 use that same ordering.
+The same physical operation can run through several entries. Resolve
+each choice by the original selection ID across those entries. A shared
+entry can replace the input type. Its own update and a later change to
+the same selected ID follow one sequence. Count the types left by that
+sequence when assigning links. An update with no property can assign
+the original type, as can a saved guard. A lookup with a populated
+update can leave the replacement type unchanged. A Basic list can offer
+all its configured case types. An Advanced manual choice browses just its
+declared type. Android can also keep a different type selected through a
+standalone Search. The list must offer the Search action and the results
+must allow that type. Web Apps rebuilds the selection against the list.
+
+An automatic after-submit link matches by the choice's declared type.
+A calculated choice has no type for this match. A choice from a list
+can still supply the next form's selected case after a calculation.
+Matching removes the source with the destination's key. Repeated choices
+of one type therefore compare the allocated tags, including implicit
+Advanced tags. Their allocation needs the menu chain before any index
+name can be inferred from the very links under consideration.
+Android carries the actual selected ID even when the destination's own
+list would omit that case. Follow the source's types through its submitted
+changes, including shared entries and otherwise links. Only follow earlier
+links where a type can survive the intervening form. A cycle contributes
+each choice once. A manual assignment has a separate type check on the
+case it carries. The link catalog and reference index use the same local
+facts (`automaticCarryInputs`), including a source with no case writes.
 Before a first publish, a rename of the selected case can use a Save to
 Case guard that writes its declared type again. An Advanced load that
 reads the answer directly omits that guard. A later connection belongs

@@ -41,6 +41,7 @@ import {
 	caseSlotFacts,
 	heldOwnOrCreateBlockExpresses,
 	isWorkerRecordUpdate,
+	ownSlotReasons,
 	sharingCloses,
 	stateCondition,
 } from "./basicCaseSlots";
@@ -175,6 +176,16 @@ export function shareableForms(doc: BlueprintDoc, menu: Uuid) {
 	});
 }
 
+/** The form's primary selection on this route, including an implicit
+ * menu choice or a replacement on a shared form. */
+export function ownFormChoice(
+	doc: BlueprintDoc,
+	uuid: Uuid,
+): FormCaseSelection | undefined {
+	const index = ownFormSelectionIndex(doc, uuid);
+	return index === undefined ? undefined : formCaseSelections(doc, uuid)[index];
+}
+
 /** Which record the shared questions execute against. An omitted parent choice
  * leaves the entry without an own record. A calculated replacement is singular. */
 export function formEntryRecord(doc: BlueprintDoc, uuid: Uuid) {
@@ -189,11 +200,7 @@ export function formEntryRecord(doc: BlueprintDoc, uuid: Uuid) {
 			menu,
 			requiresCase: !!form && CASE_LOADING_FORM_TYPES.has(form.type),
 		};
-	const index = ownFormSelectionIndex(doc, uuid);
-	const row =
-		index === undefined
-			? undefined
-			: explicitFormCaseSelections(doc, uuid)?.[index];
+	const row = ownFormChoice(doc, uuid);
 	const list =
 		row?.source.kind === "choose" ? doc.modules[row.source.module] : undefined;
 	return {
@@ -631,8 +638,8 @@ export function loadClause(
  * An index on the update already establishes its block in finalGuardLiteral. */
 export function isUnplacedSessionGuard(op: CaseOperation): boolean {
 	return (
-		op.action === "update" &&
-		op.target.kind === "session" &&
+		(op.action === "own" ||
+			(op.action === "update" && op.target.kind === "session")) &&
 		op.placement === undefined &&
 		!op.links?.length &&
 		op.retype === undefined &&
@@ -668,17 +675,22 @@ export function unplacedSessionGuardBlocks(
 			"fieldParent" in doc ? doc : asWalkableDoc(doc),
 			formUuid,
 		);
+		// A registration creates the case. An update of several selected
+		// cases uses one shared row without a separate text guard.
+		if (op.action === "own" && (facts.registration || facts.severalCases))
+			continue;
 		advanced ??=
 			facts.moduleUuid !== undefined &&
 			advancedKindTriggers(facts.doc, facts.moduleUuid).length > 0;
 		const load = advanced ? advancedLoadOf(facts, op) : undefined;
 		if (
-			load === undefined ||
 			facts.positionedOperations.has(op.uuid) ||
 			op.closeAfter ||
 			op.closeCondition !== undefined ||
 			op.ownerCondition !== undefined ||
-			loadClause(facts, op, load) !== undefined
+			(op.action === "own" && !advanced
+				? ownSlotReasons(facts, op).length > 0
+				: load === undefined || loadClause(facts, op, load) !== undefined)
 		)
 			blocks.add(op.uuid);
 	}
@@ -773,7 +785,7 @@ export function openActionClause(
 		return "condition-not-stateable";
 	if (!ownerExpressible(f, operation.owner, repeat, true)) return "owner";
 	const links = operation.links ?? [];
-	const chain = advancedLoadChain(f.doc, f.formUuid);
+	const chain = implicitSelectionChain(f.doc, f.formUuid);
 	const linkLoad = (target: CaseOperation["target"] | null) =>
 		f.registration && f.form.caseSelections === undefined
 			? undefined
@@ -1316,7 +1328,7 @@ function entryActionPlan(doc: BlueprintDoc, formUuid: Uuid): EntryActionPlan {
 	>();
 	const opens: AdvancedEntryOpen[] = [];
 	let workerLoad = opensWithWorkerValue(doc.forms[formUuid]);
-	const chainHeld: (string | undefined)[] = advancedLoadChain(
+	const chainHeld: (string | undefined)[] = implicitSelectionChain(
 		doc,
 		formUuid,
 	).map((load) => heldImplicitSelectionTag(doc, formUuid, load.moduleUuid));
@@ -1433,7 +1445,9 @@ export function advancedLoadTags(
 	const known = forms.get(formUuid);
 	if (known !== undefined) return known;
 	const plan = entryActionPlan(doc, formUuid);
-	const chain = advancedLoadChain(doc, formUuid);
+	// Tags precede case links. Resolving an index name here would ask which
+	// types receive those links while their opening choices are still matching.
+	const chain = implicitSelectionChain(doc, formUuid);
 	const tags = allocateAdvancedTags({
 		loads: [
 			...chain.map((load, index) => ({

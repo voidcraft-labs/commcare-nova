@@ -1,7 +1,7 @@
 import { menuEmittedAdvanced } from "./advancedEntryDatums";
 import { advancedMenuChainIndex } from "./advancedModule";
 import type { BlueprintDoc, PersistableDoc } from "./blueprint";
-import { caseOperationsWithLinkTypes } from "./caseLinkOwners";
+import { caseEntryTypes, caseOperationsWithLinkTypes } from "./caseLinkOwners";
 import {
 	type CaseRelation,
 	CaseRelationCatalog,
@@ -148,6 +148,7 @@ export function carrierCaseRelations(
 	} else if (form !== undefined) {
 		entity = "form";
 		edges.push(...caseChoiceRelations(entrySelectionSettings(form)));
+		let entries: ReturnType<typeof caseEntryTypes> | undefined;
 		for (const { operation, declared, types } of caseOperationsWithLinkTypes(
 			doc,
 			uuid,
@@ -169,9 +170,18 @@ export function carrierCaseRelations(
 						},
 					});
 			}
-			for (const write of operation.writes ?? [])
-				if (write.via !== undefined)
-					steps(operation.retype ?? declared, write.via);
+			for (const write of operation.writes ?? []) {
+				if (write.via === undefined) continue;
+				// A shared entry can start this walk at a replacement
+				// selection. Its guard runs after the property write.
+				entries ??= caseEntryTypes(doc, uuid);
+				const starts =
+					operation.retype === undefined
+						? entries.get(operation.uuid)
+						: undefined;
+				for (const start of starts ?? [operation.retype ?? declared])
+					steps(start, write.via);
+			}
 		}
 	} else if (ownRecordValue(doc.fields, uuid) !== undefined) {
 		entity = "field";

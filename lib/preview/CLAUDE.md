@@ -708,6 +708,11 @@ added later cannot turn a missing connection into a match. The operation
 program projects the unguarded lookup on a shared update even when the
 saved change predates the explicit lookup marker.
 
+For a shared form, resolve the incoming type from the entry that opened
+the case. The original form supplies the literal type written by a
+Save to Case guard. Capture that type before rebinding the operation to
+the entry. A lookup on its own writes no guard.
+
 A form with explicit opening choices visits each entry datum in wire order,
 and so does a form that keeps its menu's choices where one of its datums
 opens its single match automatically (`entrySessionData.ts::entryWalksChoices`,
@@ -717,6 +722,21 @@ case (a case-first menu, a link). Such a form's own choices are its derived
 ones (`formCaseSelections`), walked only where the caller passes
 `entryChoices`, and a derived choice the session already holds a case for is
 that case.
+
+An Advanced form's local list follows the parent named on its choice.
+That list can open its only match automatically. Standalone Search has
+its own Details setting and waits for the worker to choose. A return
+to the local list restores the parent restriction.
+
+For a shared entry's manual choice, Android keeps an ID returned by a
+standalone Search or supplied by an automatic form link. Web Apps checks
+the original list again. A Search choice has to match the signed step,
+the submitted Search, the returned rows and the worker's restore. Keep
+earlier rows and answers intact when a claim adds a newly restored case.
+An automatic link can bypass the Android list only when the last receipt
+in this device journal proves which selected ID supplied the choice.
+An ambiguous source or route retains the list checks. The opening pins
+the actual type of each primary ID. No other restored row can replace it.
 
 An entry that reads case or lookup values keeps its authorized opening projection through the running form. The signed manifest binds the app, Project, signed-in member and session, effective worker and persona, device, preview run, physical route, form, entry and committed revision. Manual choices and automatic values are ordered by their supplying identities. An initial case-form opening checks the ordered bound and parent selection counts before loading lookup rows or the worker's case snapshot. SQL evaluates case expressions and finds indexed destinations in that view, then verifies the current target's type and worker access under its write lock. Returning to an in-memory checkpoint uses its original entry. A full page reload starts a new preview session and device. Nova has no persisted worker-form draft. Durable submission receipts survive the entry and answer identical retries before the old data is consulted.
 

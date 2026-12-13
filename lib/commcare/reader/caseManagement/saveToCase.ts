@@ -3226,9 +3226,12 @@ function readBlock(
 			const empty = text !== undefined && literalOf(text) === "";
 			// The form builder's Parent / Host Case Type dropdown is optional.
 			// HQ needs the attribute even for an unlink, but removes the named
-			// connection independently of its saved type.
+			// connection independently of its saved type. A live connection
+			// with no label is valid in HQ and has no typed Nova spelling.
+			if (targetType === "" && text !== undefined && !empty)
+				return { ok: false };
 			if (
-				(targetType !== "" || (text !== undefined && !empty)) &&
+				targetType !== "" &&
 				caseOperationCaseTypeNameProblem(targetType) !== undefined
 			)
 				return fail(SAVE_TO_CASE_CLAIMS.caseTypeName);

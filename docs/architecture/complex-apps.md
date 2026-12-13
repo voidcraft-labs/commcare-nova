@@ -4923,6 +4923,15 @@ A person can add another entry to an advanced menu and select the form whose que
 
 The wire distinguishes a command from a resource. HQ's `ShadowForm._merge_actions` walks just the extra load rows. A repeated parent tag keeps its writes and replaces the selection, and a new tag supplies an additional read-only record. Open actions come from the parent. HQ's form picker restricts the parent to an ordinary advanced form. A shared entry whose parent questions or case changes require an absent load cannot submit safely. Nova identifies the dependent entry and lets the person restore that opening choice.
 
+A shared form keeps one XForm even when a second entry selects another
+case type. Ordinary answer writes follow the selected ID. A Save to Case
+guard can then set the type printed by the original form, including
+when it checks an external ID. An update that only writes a connection
+can also carry a type assignment. The type
+after those changes determines which case can hold the connection.
+Preview checks the selected ID against the worker’s opening and applies
+the same assignments in order.
+
 ### Automatic location on submitted forms
 
 Ordinary apps can request an Android device location for all forms, or on

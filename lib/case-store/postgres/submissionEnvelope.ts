@@ -4443,6 +4443,7 @@ async function resolveOperationProgram(
 		if (openedInstance.absent) continue;
 		let instance = openedInstance;
 		let operation = instance.envelope.operation;
+		const authored = instance.envelope.savedOperation ?? operation;
 		const omittedLoad =
 			instance.envelope.advancedLoadBlock === "omitted" &&
 			instance.sessionCaseId !== undefined &&
@@ -4595,6 +4596,13 @@ async function resolveOperationProgram(
 			placement?.kind === "save-to-case" && placement.keepTargetId === true;
 		const usesOpeningTarget =
 			instance.envelope.own ||
+			// A calculated selection can supply a different type from its
+			// label. Its signed primary ID and type passed the live scope
+			// check in loadSelectedCaseAnchors before any effects.
+			(operation.target.kind === "session" &&
+				instance.sessionCaseId !== undefined &&
+				(args.ordinary.kind === "followup" || args.ordinary.kind === "close") &&
+				args.ordinary.openedRecordTypes?.has(instance.sessionCaseId)) ||
 			(placement?.kind === "save-to-case" &&
 				placement.directSelectionId === true) ||
 			(placement?.kind === "advanced" &&
@@ -4923,11 +4931,12 @@ async function resolveOperationProgram(
 				closes ||
 				operation.retype ||
 				operation.retypeExpression ||
-				(instance.envelope.assignsTypeInGuard &&
-					operation.caseType !== USERCASE_CASE_TYPE) ||
-				operation.guardTypeExpressions?.length ||
-				operationGuardKinds(operation).some(
-					(kind) => fixedRetypeGuardType(operation, kind) !== undefined,
+				(instance.envelope.guardCaseType !== undefined &&
+					(operation.caseType !== USERCASE_CASE_TYPE ||
+						instance.envelope.guardCaseType !== USERCASE_CASE_TYPE)) ||
+				authored.guardTypeExpressions?.length ||
+				operationGuardKinds(authored).some(
+					(kind) => fixedRetypeGuardType(authored, kind) !== undefined,
 				) ||
 				((operation.owner || operation.rename) &&
 					operation.target.kind !== "worker-record" &&
@@ -6043,13 +6052,15 @@ async function resolveOperationProgram(
 					links.length > 0 ||
 					ownUpdate
 				: advancedLoadBlock === "update" || closes;
-		const authored = openedInstance.envelope.operation;
 		// A saved guard writes the type declared by the block, even if
 		// its writes reached a case of another type. A create's own guard
 		// follows the type its calculation chose.
+		const guardCaseType = openedInstance.envelope.guardCaseType;
 		const defaultGuardType =
 			operation.retype ??
-			(authored.action === "create" ? operation.caseType : authored.caseType);
+			(authored.action === "create"
+				? operation.caseType
+				: (guardCaseType ?? authored.caseType));
 		const guardEffects =
 			authored.placement?.kind === "save-to-case" &&
 			(authored.placement.fixedGuardTypes !== undefined ||
@@ -6081,7 +6092,7 @@ async function resolveOperationProgram(
 			(skippedRetypes.has(index)
 				? skippedRetypeGuardType(authored)
 				: undefined) ??
-			(instance.envelope.assignsTypeInGuard ? defaultGuardType : undefined);
+			(guardCaseType !== undefined ? defaultGuardType : undefined);
 		if (operation.action === "create") deviceCreates.add(target.caseId);
 		if (
 			operation.action === "create" ||
@@ -6165,7 +6176,8 @@ async function resolveOperationProgram(
 	for (const entry of resolvedInstances) {
 		if (!entry.executed) continue;
 		const operation = entry.instance.envelope.operation;
-		const authored = instances[entry.index].envelope.operation;
+		const opened = instances[entry.index].envelope;
+		const authored = opened.savedOperation ?? opened.operation;
 		typeSteps.push({
 			operationUuid: operation.uuid,
 			action: operation.action,

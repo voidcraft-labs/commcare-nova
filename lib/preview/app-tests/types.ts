@@ -396,6 +396,8 @@ export type AppTestScreen =
 			moduleUuid: Uuid;
 			/** A leaf record's inline form chooser, not a persistent menu datum. */
 			selection?: PreviewMenuCaseSelection;
+			/** A retained shared choice belongs to the form that submitted it. */
+			previousFormUuid?: Uuid;
 			taskCases?: CaseDatabaseSnapshot;
 	  }
 	| {

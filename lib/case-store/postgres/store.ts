@@ -4465,6 +4465,9 @@ export class PostgresCaseStore implements CaseStore {
 				...(args.submissionReceipt.openingCarryScope && {
 					openingCarryScope: args.submissionReceipt.openingCarryScope,
 				}),
+				...(args.submissionReceipt.previousChoicesDigest && {
+					previousChoicesDigest: args.submissionReceipt.previousChoicesDigest,
+				}),
 				caseDatabasePatch: {
 					...patch,
 					rows: markUnrestoredCaseRows(patch, restored),
@@ -8146,11 +8149,10 @@ function assertNeutralTextProperties(
 /**
  * Every case type a submission names up front, for the envelope's
  * sorted schema-lock acquisition: the followup/close module type, the own
- * arm's case type, each operation's declared type, retype target and link
- * target types, and the type each write through an index reaches. The
- * followup/close BOUND case's type is deliberately absent — it is
- * discovered inside the update core, which acquires its own schema lock,
- * the same pattern `update` uses.
+ * arm's case type, each operation's declared type, implicit and guarded
+ * assignments, retype and link targets, and the type each write through
+ * an index reaches. For a bound case the update core also acquires
+ * the schema lock for the actual type it discovers, just as `update` does.
  */
 function submissionCaseTypes(args: ApplySubmissionArgs): string[] {
 	const types = new Set<string>();
@@ -8163,6 +8165,10 @@ function submissionCaseTypes(args: ApplySubmissionArgs): string[] {
 	if (ownCase !== undefined) types.add(ownCase.caseType);
 	for (const entry of args.operations?.operations ?? []) {
 		if (entry.operation.caseType) types.add(entry.operation.caseType);
+		// A shared entry can select a different type from the one the
+		// physical form writes in its update or a following guard.
+		if (entry.implicitType) types.add(entry.implicitType);
+		if (entry.guardCaseType) types.add(entry.guardCaseType);
 		if (entry.operation.retype !== undefined) {
 			types.add(entry.operation.retype);
 		}
