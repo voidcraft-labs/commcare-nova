@@ -27,15 +27,15 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Verify the physical guard and selected entry
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/commcare/__tests__/sharedFormEntries.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/commcare/reader/__tests__/canon.test.ts
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Confirm the earlier wrong original or replacement type
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=94d0055c --worktree -- lib/domain/advancedEntryDatums.ts lib/domain/caseLinkOwners.ts lib/doc/referenceIndex.ts lib/commcare/reader/caseManagement/catalog.ts
+          git restore --source=bb174a6f --worktree -- lib/case-store/postgres/store.ts lib/case-store/postgres/submissionEnvelope.ts lib/case-store/submission.ts lib/preview/engine/caseDataBindingHelpers.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/doc/__tests__/referenceIndex.test.ts lib/commcare/__tests__/sharedFormEntries.test.ts -t 'earlier external ID write|list only|follows the extra case types' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'applies a shared form' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/old"|cut -c1-235 |head -40
-          grep -Eq ' FAIL .*earlier external ID write' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL ' "$RUNNER_TEMP/old"
