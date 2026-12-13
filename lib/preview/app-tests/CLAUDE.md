@@ -404,6 +404,13 @@ search for blank. The form and earlier Search frames keep the fields Web
 Apps received. A skipped field has no entry. An explicit blank has an entry
 with empty text, so a count still sees it after the next action.
 
+When a form opens after registration, `appTestStartingSearch` asks for a
+fresh query without a widget post. The Search-first workflow checks and
+sends the manager's initialized answers, including empty answers and saved
+addresses when the prompt allows them through. Skip to results keeps those
+answers for calculations and sends no prompt filters. A worker pressing
+Search posts the widget values, which omit a cleared field and the picker.
+
 The records screen's `clearSearch` action clears every visible search answer and retires the previous result. A desktop Web Apps journey with `caseSearchConfig.searchOnClear` submits the cleared values through prompt validation. Android has no Clear action.
 
 A date range on a visible Web Apps Search screen displays the dates its client can read. Pressing Search submits the encoded field text, while an automatic search uses Core’s opening answers. On Android the worker sees the native raw fallback. A journey supplies the two editable date ends by name. A continued journey holds its system-generated open answer privately.

@@ -2024,6 +2024,12 @@ Web Apps omits a skipped widget and sends one empty answer for **Search for
 blank**. Before the first edit, Web Apps checks the opening response with
 the initialized answers, including empty defaults and saved address values.
 If it sends the request, Formplayer checks the posted widget values again.
+A query replay after registration has no widget post. On a Search-first
+menu, Core sends initialized answers for prompts included in the request
+(`RemoteQuerySessionManager.getRawQueryParams(false)`). A saved address
+can filter by the prompt's name. A property parameter with empty text
+matches a missing value. Skip to results omits the prompt filters and
+keeps the initialized answers for calculations.
 A saved rule that checks for both kinds of quotation marks stays
 with the field, including its translations, wherever the published request
 does not supply that guard. Both can count the worker's restored records

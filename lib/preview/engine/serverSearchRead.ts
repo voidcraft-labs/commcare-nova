@@ -389,7 +389,10 @@ export async function serverRecordsRead(
 													caseType,
 													moduleUuid: request.moduleUuid,
 												},
-												search.defaultSearch,
+												{
+													defaultSearch: search.defaultSearch,
+													openingSearch: search.openingSearch,
+												},
 												request.endpointCaseIds,
 												inheritedOwnerRule
 													? search.authoredExcludedOwnerIds
