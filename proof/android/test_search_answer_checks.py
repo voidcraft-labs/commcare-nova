@@ -8,7 +8,6 @@ from proof.android import observe
 from proof.android.predicates import texts
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases import _pages
-from proof.matrix.bases.search import ACTIVE_FILTER, RECUT_ROW, field, save_search
 from proof.matrix.search_answer_checks import CODE, COMMAND, built_checks, checked_database, exercise_search_checks
 from proof.observe import services
 from proof.observe.record import Blobs
@@ -22,6 +21,8 @@ pytestmark = pytest.mark.reader("android")
 def test_installed_search_keeps_an_empty_starting_code_until_its_widget_changes(
     android_documents, hq, android_evidence,
 ):
+    from proof.matrix.bases.search import ACTIVE_FILTER, RECUT_ROW, field, save_search
+
     document = android_documents["hq-search"]
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
         author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
