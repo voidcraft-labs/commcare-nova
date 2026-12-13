@@ -1323,7 +1323,11 @@ it("refuses a shared sibling that reads the later visit on the Previous menu", a
 		),
 	).toMatchObject({
 		kind: "data-refused",
-		reason: { kind: "empty-instance", instanceId: "commcaresession" },
+		reason: {
+			kind: "empty-instance",
+			instanceId: "commcaresession",
+			missingSessionDatum: true,
+		},
 	});
 });
 

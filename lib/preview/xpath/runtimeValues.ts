@@ -49,7 +49,9 @@ export interface XPathInstance {
  * Core refuses as it refuses any invalid path; Preview presents that as a
  * refusal, never a fault.
  */
-export type XPathPathValidity = true | { readonly missedIn: string | null };
+export type XPathPathValidity =
+	| true
+	| { readonly missedIn: string | null; readonly missingSessionDatum?: true };
 
 /**
  * Ordered JavaRosa-shaped nodeset. `validPath` distinguishes a real empty
@@ -171,7 +173,11 @@ export class XPathInvalidPathError extends Error {
 	readonly missedIn: string | null;
 	readonly missingInstance: boolean;
 
-	constructor(missedIn: string | null, missingInstance = false) {
+	constructor(
+		missedIn: string | null,
+		missingInstance = false,
+		readonly missingSessionDatum?: true,
+	) {
 		super("XPath references a path that does not exist in the instance.");
 		this.name = "XPathInvalidPathError";
 		this.missedIn = missedIn;
@@ -189,8 +195,11 @@ export class XPathInvalidCaseOpenedDateError extends Error {
 
 /** The refusal an invalid nodeset raises when a value is read from it. */
 export function invalidPathError(nodeset: XPathNodeSet): XPathInvalidPathError {
+	const miss = nodeset.validity === true ? undefined : nodeset.validity;
 	return new XPathInvalidPathError(
-		nodeset.validity === true ? null : nodeset.validity.missedIn,
+		miss?.missedIn ?? null,
+		false,
+		miss?.missingSessionDatum,
 	);
 }
 
