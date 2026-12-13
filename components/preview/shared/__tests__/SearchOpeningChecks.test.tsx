@@ -656,6 +656,13 @@ it.each(["field", "collection"] as const)(
 								"text",
 								"case_name",
 							),
+							simpleSearchInputDef(
+								testUuid("family-id"),
+								"family_id",
+								"Family",
+								"text",
+								"case_id",
+							),
 						],
 					},
 					forms: [{ name: "Review household", type: "followup" }],
@@ -677,13 +684,11 @@ it.each(["field", "collection"] as const)(
 			webAppsDevice(),
 		);
 		const evaluateOnDevice = vi.fn(async () => true);
-		const screenFor = (cohort: string | null | undefined) => ({
+		const screenFor = (response: Record<string, string> | undefined) => ({
 			doc,
 			moduleUuid,
 			earlierSearchAnswers: new Map<typeof parent, Record<string, string>>(
-				cohort === undefined
-					? []
-					: [[parent, cohort === null ? {} : { cohort }]],
+				response === undefined ? [] : [[parent, response]],
 			),
 		});
 		const { result, rerender, unmount } = renderHook(
@@ -696,15 +701,15 @@ it.each(["field", "collection"] as const)(
 					rules: WEB_APPS_RULES,
 					evaluateOnDevice,
 				}),
-			{ initialProps: screenFor("Pilot") },
+			{ initialProps: screenFor({ cohort: "Pilot" }) },
 		);
 		try {
 			await waitFor(() => expect(result.current.acceptsAnswers()).toBe(true));
 			expect(result.current.draft.get("selected")).toBe("Pilot");
-			rerender(screenFor("Pilot"));
+			rerender(screenFor({ cohort: "Pilot" }));
 			expect(result.current.acceptsAnswers()).toBe(true);
 			expect(evaluateOnDevice).toHaveBeenCalledOnce();
-			rerender(screenFor("Control"));
+			rerender(screenFor({ cohort: "Control" }));
 			expect(result.current.pending).toBe(true);
 			await waitFor(() => expect(result.current.acceptsAnswers()).toBe(true));
 			expect(result.current.draft.has("selected")).toBe(false);
@@ -715,7 +720,11 @@ it.each(["field", "collection"] as const)(
 					"search-answers-not-loaded",
 				),
 			);
-			rerender(screenFor(null));
+			rerender(screenFor({}));
+			await waitFor(() =>
+				expect(result.current.refusal?.reason.kind).toBe("empty-instance"),
+			);
+			rerender(screenFor({ family_id: "H1" }));
 			await waitFor(() => expect(result.current.acceptsAnswers()).toBe(true));
 			expect(result.current.draft.has("selected")).toBe(false);
 			expect(result.current.refusal).toBeUndefined();

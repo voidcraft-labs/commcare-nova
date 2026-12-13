@@ -128,7 +128,12 @@ function useOpeningEnvironment(
 	const { doc, earlierSearchAnswers, searchFormCommand } = environment;
 	const choiceAnswers = useMemo(() => {
 		if (!keepsAnswers) return;
-		const reads: (string | Readonly<Record<string, string>> | undefined)[] = [];
+		const reads: (
+			| boolean
+			| string
+			| Readonly<Record<string, string>>
+			| undefined
+		)[] = [];
 		for (const field of inputs) {
 			if (!("options" in field) || field.options.kind !== "query") continue;
 			for (const expression of searchChoiceExpressions(field.options)) {
@@ -147,9 +152,13 @@ function useOpeningEnvironment(
 					const input = source?.searchInputs.find(
 						(candidate) => candidate.uuid === ref.searchInputUuid,
 					);
-					// A completed Search supplies its instance even when this
-					// optional answer is absent. A missing Search cannot do so.
-					reads.push(answers && [input && ownRecordValue(answers, input.name)]);
+					// A missing response has no instance. An empty response
+					// has no field path. Once a sibling supplies that path, a
+					// missing optional answer can yield an empty choice list.
+					reads.push(
+						answers && Object.keys(answers).length > 0,
+						input && ownRecordValue(answers, input.name),
+					);
 				});
 			}
 		}
