@@ -1,6 +1,7 @@
 """A shared question can update a visit. Only the saved link guard also writes household to its type."""
 
 import base64
+import json
 from dataclasses import replace
 
 import pytest
@@ -245,8 +246,24 @@ def _publish_twice(author, app_id, journey, observe, check_doc, *, web_apps=True
         changes = set(reading["firstPublish"])
         assert "forms-and-settings-rewritten" in changes
         assert changes == {row["id"] for row in reading["firstPublishPlaces"]}
-        assert changes <= {"forms-and-settings-rewritten", "incomplete-forms-tile-hidden",
-                           "case-settings-respelled", "list-settings-respelled", "form-titles-written"}, changes
+        expected = {"forms-and-settings-rewritten", "incomplete-forms-tile-hidden",
+                    "case-settings-respelled", "list-settings-respelled", "form-titles-written"}
+        if len(original) == 3:
+            # Only the Basic menu that opens the shared form can re-spell empty icon maps.
+            expected.add("media-maps-respelled")
+            before = json.loads(source["source"]["body"])["modules"][2]
+            after = reading["application"]["modules"][2]
+            for row in reading["firstPublishPlaces"]:
+                if row["id"] != "media-maps-respelled":
+                    continue
+                assert row["places"]
+                for place in row["places"]:
+                    block, key = place.rsplit("/", 1)
+                    assert block in {"/menu/2", "/form/2.0"} and key in {"media_image", "media_audio"}, place
+                    for menu in (before, after):
+                        item = menu if block == "/menu/2" else menu["forms"][0]
+                        assert not any((item.get(key) or {}).values()), (place, item.get(key))
+        assert changes <= expected, changes
         write_evidence(f"{journey}-{stage}-reading", {"changes": reading["firstPublishPlaces"], "doc": doc})
         application = reading["application"]
         with author.step(f"publish-{journey}-{stage}"):

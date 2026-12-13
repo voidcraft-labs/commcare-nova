@@ -2954,6 +2954,7 @@ export function moduleFrameActionsBuildable(
 		const place = entryCaseOperationPlace(doc, uuid);
 		if (!place || !projectedModules.has(place.moduleUuid)) return false;
 		const { form, formUuid, caseType } = place;
+		if (!caseType && form.type !== "survey") return false;
 		if (!wellFormedCaseType(caseType)) return false;
 		if (
 			!(form.caseOperations ?? []).every(

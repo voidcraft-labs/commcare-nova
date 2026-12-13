@@ -7,6 +7,7 @@ import {
 	type NavigationReadFinding,
 	type Uuid,
 } from "@/lib/domain";
+import { CASE_TYPE_REGEX } from "./constants";
 import { emissionPlan } from "./emissionPlan";
 import {
 	commonPrefixById,
@@ -148,6 +149,24 @@ export function readPreviousTaskProjection(
 			if (checked.has(place.formUuid)) continue;
 			checked.add(place.formUuid);
 			const { form, caseType } = place;
+			if (!caseType && form.type !== "survey") {
+				findings.push({
+					code: "NO_CASE_TYPE",
+					message: `“${form.name}” needs a case type on the menu “${place.moduleName}”.`,
+					moduleUuid: place.moduleUuid,
+					formUuid: place.formUuid,
+				});
+				continue;
+			}
+			if (caseType && !CASE_TYPE_REGEX.test(caseType)) {
+				findings.push({
+					code: "INVALID_CASE_TYPE_FORMAT",
+					message: `The case type for “${place.moduleName}” can use letters, digits, underscores and hyphens.`,
+					moduleUuid: place.moduleUuid,
+					formUuid: place.formUuid,
+				});
+				continue;
+			}
 			for (const issue of ownCaseOperationFindings(place)) {
 				findings.push({
 					code: issue.code,
