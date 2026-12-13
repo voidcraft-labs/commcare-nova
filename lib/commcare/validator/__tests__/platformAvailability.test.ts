@@ -26,10 +26,13 @@ import {
 	type BlueprintDoc,
 	contentRunsOn,
 	declaredPlatforms,
+	intervalColumn,
+	linkColumn,
 	NEW_APP_SETTINGS,
 	PLATFORM_FEATURE_IDS,
 	PLATFORMS,
 	type Platform,
+	plainColumn,
 	platformFeatureUses,
 	platformRefusal,
 	simpleSearchInputDef,
@@ -205,6 +208,86 @@ describe("case property names read by a form's choices", () => {
 				})),
 			);
 		}
+	});
+});
+
+describe("column property names", () => {
+	function columnDoc(property: string) {
+		const date = `${property}_date`;
+		const area = `${property}_area`;
+		const archive = `${property}_archive`;
+		const columns = [
+			plainColumn(testUuid("name"), "case_name", "Name"),
+			linkColumn(testUuid("link"), property, "Website", "Open"),
+			intervalColumn(testUuid("due"), date, "Due", 7, "days", "flag", "Late", {
+				visibleInList: false,
+				notOnList: true,
+			}),
+			plainColumn(testUuid("area"), area, "Area"),
+			linkColumn(testUuid("hidden"), archive, "Archive", "Open", {
+				visibleInList: false,
+				notOnList: true,
+				visibleInDetail: false,
+			}),
+		];
+		return buildDoc({
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [
+						{ name: property, label: "Website", data_type: "text" },
+						{ name: date, label: "Visit date", data_type: "date" },
+						{
+							name: area,
+							label: "Area",
+							data_type: "single_select",
+							options: [{ value: "north", label: "North" }],
+						},
+						{ name: archive, label: "Archive", data_type: "text" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: { columns, searchInputs: [] },
+					forms: [
+						{
+							name: "Visit",
+							type: "followup",
+							fields: [f({ kind: "text", id: "note", label: "Note" })],
+						},
+					],
+				},
+			],
+		});
+	}
+
+	it("allows names that both platforms can read", () => {
+		const doc = columnDoc("aΩprobe");
+		expect(contentRunsOn(doc)).toEqual(PLATFORMS);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	});
+
+	it("checks links, intervals and option labels even on a hidden column", () => {
+		const doc = columnDoc("aაprobe");
+		expect(contentRunsOn(doc)).toEqual(["web-apps"]);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		for (const declaration of [undefined, "android"] as const)
+			expect(
+				runValidation(declared(doc, declaration), LOOKUP_CONTEXT_UNAVAILABLE),
+			).toMatchObject(
+				["link", "due", "area", "hidden"].map((id, index) => ({
+					code: "PLATFORM_FEATURE_UNAVAILABLE",
+					details: {
+						feature: "web-case-property-read",
+						platform: "android",
+						columnUuid: testUuid(id),
+						slot: `caseListConfig.columns[${index + 1}].field`,
+					},
+				})),
+			);
 	});
 });
 
