@@ -31,17 +31,21 @@ import type {
 	RelationStep,
 } from "./expression/types";
 import { formOfField } from "./fieldForm";
+import { firstOrderedModuleListingForm } from "./formMembership";
 import {
+	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
 	type CaseOperationWrite,
 	type CaseWriteKey,
 	type CaseWriteVia,
+	caseOperationRunsPerSelectedCase,
 	caseWriteKeyOf,
 	type FormType,
 	operationCaseType,
 	RESERVED_CASE_OPERATION_TYPES,
 	sameCaseWriteKey,
 } from "./forms";
+import { caseSelectionCardinality } from "./modules";
 import { entityTargetKey, indexedReferencingSlots } from "./referenceIndex";
 import type { Uuid } from "./uuid";
 
@@ -322,18 +326,52 @@ export function formCaseWriteViews(
  * name, owner or ID receives. A trimmed sibling or a lookup by ID
  * supplies its own text instead. Update properties have their own writers. */
 export function rawCaseFacetSlot(
+	doc: BlueprintDoc,
 	uuid: Uuid,
 	source: CaseOperation,
 	facet: FormCaseEffectRef["facet"],
 ): FormExpressionSlotRef | undefined {
 	const member = { operationUuid: source.uuid };
 	const base = { entity: "form" as const, uuid, member };
+	// A root create casts its ID to text on form open. A repeated
+	// create calculates the attribute in the row. A later change or
+	// index that names that create reads the same attribute directly.
+	const repeatedId = (opUuid: Uuid): FormExpressionSlotRef | undefined => {
+		const form = doc.forms[uuid];
+		const create =
+			opUuid === source.uuid
+				? source
+				: form?.caseOperations?.find((row) => row.uuid === opUuid);
+		if (
+			create?.action !== "create" ||
+			create.target.kind !== "new" ||
+			!create.target.expr
+		)
+			return;
+		if (!create.forEach) {
+			if (
+				!CASE_LOADING_FORM_TYPES.has(form.type) ||
+				!caseOperationRunsPerSelectedCase(create)
+			)
+				return;
+			const menu = firstOrderedModuleListingForm(doc, uuid);
+			if (!menu || caseSelectionCardinality(doc.modules[menu]) !== "multiple")
+				return;
+		}
+		return {
+			...base,
+			member: { operationUuid: opUuid },
+			slot: "case_operation_target_expression",
+		};
+	};
 	const scalar =
 		source.placement?.kind === "save-to-case"
 			? source.placement.createScalars
 			: undefined;
 	switch (facet.role) {
 		case "case-id":
+			if (source.action === "create") return repeatedId(source.uuid);
+			if (source.target?.kind === "op") return repeatedId(source.target.opUuid);
 			if (
 				(source.action === "update" || source.action === "close") &&
 				source.target.kind === "expression" &&
@@ -364,6 +402,7 @@ export function rawCaseFacetSlot(
 			return;
 		case "link": {
 			const link = source.links?.find((row) => row.identifier === facet.name);
+			if (link?.target?.kind === "op") return repeatedId(link.target.opUuid);
 			if (link?.keepTargetId && link.target?.kind === "expression")
 				return {
 					...base,

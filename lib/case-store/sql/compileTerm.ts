@@ -227,6 +227,8 @@ export interface TermBindings {
 
 	/** Case ids created earlier in the same submission, keyed by operation UUID. */
 	operationIds?: ReadonlyMap<string, TermBindingValue>;
+	/** IDs calculated live in a repeat retain their class in other calculations. */
+	calculatedOperationIds?: ReadonlyMap<string, GeneratedScalar>;
 
 	/** Resolved identity submitting this atomic form envelope. */
 	actingUserId?: TermBindingValue;
