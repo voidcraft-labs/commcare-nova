@@ -35,7 +35,7 @@ jobs:
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=cbf2815c --worktree -- lib/domain/advancedModule.ts
+          git restore --source=d6b63564 --worktree -- lib/domain/advancedModule.ts
           if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/agent/authoring/__tests__/operationSemantics.test.ts -t 'parent choice' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-480 |head -70
           grep -q 'failed' "$RUNNER_TEMP/controls"

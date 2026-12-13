@@ -17,6 +17,7 @@ import {
 	implicitSelectionChain,
 	ownFormSelectionIndex,
 } from "./caseSelectionIdentity";
+import { reachableCaseTypes } from "./caseTypes";
 import { rootSelectionAlignment } from "./entryDatumSupplies";
 import { effectiveFilterForEmission } from "./expression/simplify";
 import { substituteUnansweredSearchInputs } from "./expression/walk";
@@ -189,6 +190,18 @@ function visitParentSelections(
 	if (own === undefined) return;
 	const byId = new Map(rows.map((row) => [row.uuid, row]));
 	const seen = new Set<Uuid>();
+	// A shared entry replaces the chosen cases and their indexes but
+	// runs the original XForm. Where both walks reach the same ancestor,
+	// that form must be able to follow the whole path to the chosen case.
+	// Match by depth and type. An unrelated slot can be reused or omitted.
+	const shared = doc.forms[formUuid].shadowOf;
+	const owner = shared && firstOrderedModuleListingForm(doc, shared.form);
+	const printed =
+		owner === undefined
+			? []
+			: reachableCaseTypes(doc.modules[owner]?.caseType, doc.caseTypes ?? []);
+	const path: string[] = [];
+	let sharedDepth = 0;
 	let row = rows[own];
 	while (
 		row?.source.kind === "choose" &&
@@ -200,20 +213,15 @@ function visitParentSelections(
 		const parent = byId.get(selection);
 		if (!parent) return;
 		visit(row.caseType, parent.caseType, identifier);
-		// A replacement can supply the own ID from another type. The
-		// shared XForm still prints its first hop from the owner's type.
-		// Use the actual parent chosen here. Its slot might originally
-		// have picked an unrelated case, or be new to this entry.
-		const shared = doc.forms[formUuid].shadowOf;
-		if (shared && row === rows[own]) {
-			const owner = firstOrderedModuleListingForm(doc, shared.form);
-			const contentType =
-				owner === undefined ? undefined : doc.modules[owner]?.caseType;
-			if (contentType && contentType !== row.caseType)
-				visit(contentType, parent.caseType, identifier);
+		if (path.length + 1 < printed.length) {
+			path.push(identifier);
+			if (printed[path.length].name === parent.caseType)
+				sharedDepth = path.length;
 		}
 		row = parent;
 	}
+	for (let i = 0; i < sharedDepth; i++)
+		visit(printed[i].name, printed[i + 1].name, path[i]);
 }
 
 function linkFactsOf(doc: BlueprintDoc): LinkFacts {

@@ -573,6 +573,99 @@ describe("the index a read of the household walks", () => {
 
 		expectParentChoiceConflict(doc);
 	});
+
+	it.each(["parent", "guardian"])(
+		"checks a district parent choice through a replacement visit by %s",
+		(identifier) => {
+			const doc = members([[{ identifier: "home" }]], { advanced: true });
+			doc.caseTypes = [
+				...(doc.caseTypes ?? []).map((type) =>
+					type.name === "household" || type.name === "visit"
+						? { ...type, parent_type: "district" }
+						: type,
+				),
+				{
+					name: "district",
+					properties: [{ name: "remark", label: proseText("Remark") }],
+				},
+				{ name: "patient", parent_type: "visit", properties: [] },
+			];
+			for (const id of ["district", "patient"]) {
+				const uuid = U(id);
+				doc.modules[uuid] = {
+					uuid,
+					id,
+					name: id,
+					caseType: id,
+					caseListMenuItem: {},
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+				};
+				doc.moduleOrder.push(uuid);
+				doc.formOrder[uuid] = [];
+			}
+			const note = doc.fields[U("note")];
+			if (note.kind !== "label") throw new Error("Missing the member note.");
+			note.relevant = {
+				kind: "is-blank",
+				left: term({
+					kind: "form-case",
+					caseType: "district",
+					property: "remark",
+				}),
+			};
+
+			// Both lists narrow by district. The original reaches it through
+			// the member's household, the shared entry through the patient's visit.
+			doc.modules[HOUSEHOLDS].parentCaseModuleUuid = U("district");
+			const rows = [...formCaseSelections(doc, UNDER_TEST)];
+			doc.forms[UNDER_TEST].caseSelections = rows;
+			const [district, household, member] = rows;
+			shareMemberForm(doc, [
+				replacementFormSelection(district),
+				{
+					...replacementFormSelection(household),
+					caseType: "visit",
+					source: {
+						kind: "choose",
+						module: VISITS,
+						under: { selection: district.uuid, identifier },
+					},
+				},
+				{
+					...replacementFormSelection(member),
+					caseType: "patient",
+					source: {
+						kind: "choose",
+						module: U("patient"),
+						under: { selection: household.uuid, identifier: "home" },
+					},
+				},
+			]);
+
+			if (identifier === "parent") {
+				expect(codes(doc)).toEqual([]);
+				expect(memberForm(doc).load).toEqual({
+					"/data/note": ["#case/home/parent/remark"],
+				});
+				return;
+			}
+			expect(codes(withoutHouseholdRead(doc))).toEqual([]);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toMatchObject([
+				{
+					code: "FORM_CASE_READ_ACROSS_SEVERAL_LINKS",
+					location: { formUuid: UNDER_TEST, fieldUuid: U("note") },
+					details: {
+						hashtag: "#district/remark",
+						childCaseType: "household",
+						parentCaseType: "district",
+						selectionConflict: "true",
+					},
+				},
+			]);
+		},
+	);
 });
 
 describe("a saved case ID beside another connection", () => {
