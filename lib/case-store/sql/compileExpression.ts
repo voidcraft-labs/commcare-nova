@@ -1152,10 +1152,9 @@ function compileCaseNodeTestValue(
 	// where no branch reads it, and a constant cast in an untaken branch would
 	// fail as Postgres plans the read.
 	if (scalar === "number") {
-		// A blank question has no number to cast. Where the device reads
-		// the source before wrapping, arithmetic converts this blank to NaN.
-		if ((comparison || ctx.deviceCaseCalculation) && blankAnswer(expr, ctx))
-			return sql`null::jsonb`;
+		// An unanswered numeric question unpacks as blank before any
+		// arithmetic, including a final write no other bind reads.
+		if (blankAnswer(expr, ctx)) return sql`null::jsonb`;
 		return sql`jsonb_build_array((${numericBranchOperand(compileExpression(expr, ctx), ctx)})::float8::text)`;
 	}
 	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;

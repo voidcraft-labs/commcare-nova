@@ -988,6 +988,9 @@ describe("conditional numeric writes", () => {
 		["7.5", "0", "Infinity"],
 		["-7.5", "0", "-Infinity"],
 		["0", "0", ""],
+		["", "", ""],
+		["", "30", ""],
+		["7.5", "", ""],
 	] as const)(
 		"keeps the native result of %s divided by %s",
 		async (volume, duration, written) => {
@@ -1003,7 +1006,7 @@ describe("conditional numeric writes", () => {
 	);
 
 	it.each([
-		["", "", "22P02"],
+		["invalid decimal", "30", "22P02"],
 		["7.5", "invalid decimal", "22P02"],
 	])(
 		"retains real errors and rolls back when the guard is true (%s, %s)",

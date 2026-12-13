@@ -536,8 +536,10 @@ For `if`, `switch` and `coalesce` result branches, an unanswered bound `int` or
 the same numeric result type, including inside nested branches. Submission storage omits
 that property on create and removes it on update; a false per-write condition
 preserves the old value instead. Text blanks remain empty strings and zero
-remains numeric. This projection is confined to direct result branches;
-arithmetic retains the coercion contract above.
+remains numeric. Inside arithmetic a blank numeric answer converts to
+NaN, including when the other operand is an earlier case update. Keep
+an ordinary calculated leaf empty on submission. Malformed nonempty
+answers still fail the write and roll back the submission.
 
 Typed temporal literals are the one intentional editor-draft exception: an optional date, time, or datetime control commits `""` while unset, and the live Results preview executes that AST immediately. `compileLiteral` must pass temporal strings through `nullif(value, '')` before the cast, so the unset draft becomes typed SQL `NULL` (and therefore no match) instead of a raw Postgres `22007` error. Non-empty malformed values still reach the cast and fail; this is not a general parse-error catch or a widening of valid temporal syntax.
 

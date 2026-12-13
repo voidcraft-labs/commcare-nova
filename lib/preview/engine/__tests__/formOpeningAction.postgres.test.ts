@@ -4311,6 +4311,56 @@ it.each([
 );
 
 it.each([
+	["", ""],
+	["0", "0"],
+	["2.5", "7.5"],
+] as const)(
+	"multiplies a generated amount by an optional Decimal (%s)",
+	async (price, cost) => {
+		const amount = testUuid("cost-amount");
+		const quantity = testUuid("cost-quantity");
+		const rate = testUuid("cost-price");
+		const total = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: amount,
+				facet: { role: "property", name: "total" },
+			},
+			spelling: "absolute",
+		});
+		await checkSignedCaseArithmetic({
+			fields: [
+				{ uuid: quantity, kind: "text", id: "quantity" },
+				{ uuid: rate, kind: "decimal", id: "price" },
+			],
+			entered: { quantity: "3", ...(price !== "" && { price }) },
+			producer: {
+				uuid: amount,
+				id: "save_quantity",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(quantity))],
+						},
+					},
+				],
+			},
+			writes: [
+				{ property: "cost", value: arith("*", total, term(formField(rate))) },
+			],
+			expected: { total: "3", cost },
+		});
+	},
+);
+
+it.each([
 	["1", "ID-1", "yes"],
 	["3000000000", "ID-3.0E9", "no"],
 	["0.0001", "ID-1.0E-4", "no"],
@@ -4544,6 +4594,7 @@ it.each([
 	["direct", "3000000000", "3000000000", "3.0E9"],
 	["typed", "317", "0317", "0317"],
 	["typed link only", "317", "0317", "0317"],
+	["text", "317", "317", "317"],
 	["direct", "317", "317", "317"],
 	["ambiguous target", "317", "317", undefined],
 	["ambiguous link", "317", "317", undefined],
@@ -4570,12 +4621,16 @@ it.each([
 			},
 			spelling: "absolute",
 		});
+		const lookup: Expression =
+			mode === "text"
+				? { kind: "call", fn: "string", args: [generatedTotal] }
+				: generatedTotal;
 		const renameParent: CaseOperation = {
 			uuid: testUuid("rename-parent"),
 			id: "rename_parent",
 			action: "update",
 			caseType: "patient",
-			target: { kind: "expression", expr: generatedTotal },
+			target: { kind: "expression", expr: lookup },
 			placement: {
 				kind: "save-to-case",
 				path: ["nova_operations", "rename_parent"],
@@ -4615,6 +4670,10 @@ it.each([
 			},
 			otherCase: {
 				existingId,
+				// Core trims the type on restore. The ID keeps its spelling.
+				...((mode === "text" || mode === "typed link only") && {
+					storedType: "  patient  ",
+				}),
 				alternateIds: [
 					...(existingId === "317" ? ["0317"] : []),
 					...(controlId ? [controlId] : []),
@@ -4627,7 +4686,7 @@ it.each([
 					identifier: "parent",
 					relationship: "child",
 					targetType: "patient",
-					target: { kind: "expression", expr: generatedTotal },
+					target: { kind: "expression", expr: lookup },
 					...((mode === "direct" || mode === "ambiguous target") && {
 						keepTargetId: true as const,
 					}),
@@ -5137,6 +5196,7 @@ async function checkSignedCaseArithmetic({
 		operation?: CaseOperation;
 		existingId?: string;
 		alternateIds?: string[];
+		storedType?: string;
 		expectedId?: string;
 		expectedName: string;
 	};
@@ -5250,14 +5310,20 @@ async function checkSignedCaseArithmetic({
 	if (existingIds.length)
 		await pool.query(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-			 SELECT $1,$2,id,'patient','Other','open',$4,'{}' FROM unnest($3::text[]) AS id`,
-			[app, project, existingIds, member.id],
+			 SELECT $1,$2,id,$5,'Other','open',$4,'{}' FROM unnest($3::text[]) AS id`,
+			[
+				app,
+				project,
+				existingIds,
+				member.id,
+				otherCase?.storedType ?? "patient",
+			],
 		);
 	const savedCases = async () =>
 		(
 			await pool.query(
 				`SELECT case_id, case_name, properties FROM cases
-				 WHERE app_id=$1 AND project_id=$2 AND case_type='patient' ORDER BY case_id`,
+				 WHERE app_id=$1 AND project_id=$2 AND btrim(case_type)='patient' ORDER BY case_id`,
 				[app, project],
 			)
 		).rows;

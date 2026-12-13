@@ -188,23 +188,33 @@ it("compares Save only if changed against the record this App Test form opened w
 	await step({ kind: "finish" });
 });
 
-it.each(["target", "link", "direct"] as const)(
-	"resolves a generated numeric case ID in an App Test follow-up (%s)",
-	async (mode) => {
+it.each([
+	["target", "number"],
+	["link", "number"],
+	["direct", "number"],
+	["target", "string"],
+	["link", "string"],
+] as const)(
+	"resolves a generated numeric case ID in an App Test follow-up (%s, %s)",
+	async (mode, valueType) => {
 		const formUuid = testUuid("visit");
 		const selection = testUuid("selection");
 		const total = testUuid("save-total");
+		const generated = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: total,
+				facet: { role: "property", name: "total" },
+			},
+			spelling: "absolute",
+		});
+		const asText = valueType === "string";
 		const target = {
 			kind: "expression" as const,
-			expr: term({
-				kind: "form-node",
-				node: {
-					kind: "form-case-effect",
-					operation: total,
-					facet: { role: "property", name: "total" },
-				},
-				spelling: "absolute",
-			}),
+			expr: asText
+				? { kind: "call" as const, fn: "string" as const, args: [generated] }
+				: generated,
 		};
 		const direct = mode === "direct";
 		const doc = buildDoc(
@@ -333,20 +343,32 @@ it.each(["target", "link", "direct"] as const)(
 		expect(opened.observation).toMatchObject({ screen: "form" });
 		const namespace = appTestNamespace(testId);
 		const cases = sql.id(namespace, "cases");
-		// A later arrival would make the numeric match ambiguous in a fresh
-		// restore. A direct ID must still use the exact spelling with both held.
+		// In a fresh restore the later arrival would match the text "317"
+		// and make a numeric lookup ambiguous. Only the direct ID has both
+		// records at entry and must use the exact spelling.
 		if (!direct)
 			await sql`INSERT INTO ${cases}(app_id, project_id, case_id, case_type, case_name, status, opened_on, modified_on, owner_id, properties)
 				VALUES (${scope.appId}, ${scope.projectId}, '317', 'patient', 'Late', 'open', now(), now(), ${scope.actorUserId}, '{}')`.execute(
 				h.db(),
 			);
+		const patients = sql`SELECT * FROM ${cases} WHERE case_type = 'patient' ORDER BY case_id`;
+		const before = asText ? (await patients.execute(h.db())).rows : undefined;
 		const saved = await continueAppTest(scope, {
 			testId,
 			expectedStep: opened.step,
 			requestId: "submit",
 			action: { kind: "submit" },
 		});
-		expect(saved.observation).toMatchObject({ savedInTest: true });
+		if (asText) {
+			expect(saved.observation).toMatchObject({
+				completed: false,
+				error: expect.stringContaining("not-found-or-out-of-scope"),
+			});
+			expect(saved.observation.error).toContain(
+				testUuid(mode === "target" ? "rename-parent" : "link-parent"),
+			);
+			expect((await patients.execute(h.db())).rows).toEqual(before);
+		} else expect(saved.observation).toMatchObject({ savedInTest: true });
 		const result = await sql`
 			SELECT properties->>'total' AS total,
 				(SELECT case_id FROM ${cases} WHERE case_name = 'Visited') AS renamed,
@@ -354,10 +376,10 @@ it.each(["target", "link", "direct"] as const)(
 				 WHERE case_id = 'selected' AND identifier = 'parent') AS linked
 			FROM ${cases} WHERE case_id = 'selected'
 		`.execute(h.db());
-		const expectedId = direct ? "317" : "0317";
+		const expectedId = asText ? null : direct ? "317" : "0317";
 		expect(result.rows).toEqual([
 			{
-				total: "317",
+				total: asText ? null : "317",
 				renamed: mode === "link" ? null : expectedId,
 				linked: mode === "target" ? null : expectedId,
 			},
