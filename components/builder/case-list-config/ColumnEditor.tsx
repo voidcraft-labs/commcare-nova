@@ -78,6 +78,7 @@ import {
 } from "./columnEditorSchemas";
 import { caseViewWorkerRecord } from "./columnSources";
 import { NO_SEARCH_INPUTS } from "./searchInputResolution";
+import { SAVED_FIELD_SORT_REASON } from "./seeds";
 
 /**
  * Module-scoped empty validity-index passed to the predicate
@@ -110,8 +111,9 @@ interface ColumnEditorProps {
 	readonly userProperties?: readonly UserProperty[];
 	/** Whether the module currently emits the Search workflow. */
 	readonly searchIsEffective?: boolean;
-	/** A hidden list field or a Details order field stores the raw name. */
+	/** A hidden list field and a Details order field each store the raw name. */
 	readonly needsRawField?: boolean;
+	readonly detailOrderField?: boolean;
 	/** Whether the list orders by this column's mapping table. */
 	readonly ordersByMapping?: boolean;
 	/**
@@ -147,6 +149,7 @@ export function ColumnEditor({
 	userProperties = [],
 	searchIsEffective = false,
 	needsRawField = false,
+	detailOrderField = false,
 	ordersByMapping = false,
 	onValidityChange,
 }: ColumnEditorProps) {
@@ -197,6 +200,7 @@ export function ColumnEditor({
 			userProperties,
 			searchIsEffective,
 			needsRawField,
+			detailOrderField,
 			sort: value.sort,
 			platforms,
 			ordersByMapping,
@@ -209,6 +213,7 @@ export function ColumnEditor({
 			userProperties,
 			searchIsEffective,
 			needsRawField,
+			detailOrderField,
 			value.sort,
 			platforms,
 			ordersByMapping,
@@ -408,10 +413,20 @@ function KindPicker({
 						const isCurrent = s.kind === currentKind;
 						const refusal =
 							s.kind === "worker-distance" ? distanceRefusal : undefined;
-						const isApplicable =
+						const fits = (context: ColumnEditContext) =>
 							currentValue.kind === "calculated"
-								? canSeedColumnKind(ctx, s.kind)
-								: canReuseColumnProperty(ctx, currentValue, property, s.kind);
+								? canSeedColumnKind(context, s.kind)
+								: canReuseColumnProperty(
+										context,
+										currentValue,
+										property,
+										s.kind,
+									);
+						const isApplicable = fits(ctx);
+						const blockedBySort =
+							!isApplicable &&
+							ctx.sort?.savedFieldSort &&
+							fits({ ...ctx, sort: undefined });
 						return (
 							<DropdownMenuItem
 								key={s.kind}
@@ -442,9 +457,11 @@ function KindPicker({
 									>
 										{refusal !== undefined && !isCurrent
 											? platformPickerLine(refusal)
-											: isApplicable
-												? s.description
-												: `Choose ${s.applicabilityRequirement ?? "different information"}`}
+											: blockedBySort
+												? SAVED_FIELD_SORT_REASON
+												: isApplicable
+													? s.description
+													: `Choose ${s.applicabilityRequirement ?? "different information"}`}
 									</div>
 								</span>
 								{isCurrent && (

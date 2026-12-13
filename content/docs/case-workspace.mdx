@@ -289,11 +289,20 @@ and the case's details, and doesn't save or log it.
 
 Select a Results or Details row, then use **Hide from Results** or **Hide from
 Details** at the bottom of its properties when you only want it off that
-screen. Hiding is reversible. An item hidden from Results stays part of the
-list, so the list's search still matches its value; a tile works a little
-differently (see [Lay results out as a tile](#lay-results-out-as-a-tile)).
+screen. Hiding is reversible. An item hidden from Results usually stays part
+of the list, so the list's search still matches its value. See also
+[Lay results out as a tile](#lay-results-out-as-a-tile).
 You can turn **List search matches this** off for a hidden field, and then
 only Details shows it and Default order can't sort by it.
+
+Some property names work in a link, a time interval or an option label
+while the item is visible, but CommCare HQ can't store the name in a hidden
+list field. Nova lets you know before hiding the item also takes it out of
+list search. Showing it on Results again brings it back into search. If
+Default order needs the item, you can remove its sort rule first.
+When a saved sort needs the field's current format, Nova explains why
+some other formats are unavailable until you remove the sort.
+
 **Delete information** removes that display
 setup from both screens and Default order, if used, but never deletes the case
 property or saved case data. Results must keep at least one item so people can
@@ -443,7 +452,9 @@ arrangement either way.
 
 Going back to a row of columns keeps every placement. Nothing you arranged is
 lost, so you can try a tile, switch back, and switch to it again without
-redrawing the layout.
+redrawing the layout. If CommCare HQ can't store a property's name in a
+hidden row, an item hidden on the tile stays out of list search when you
+switch back to rows. You can show it on Results to include it again.
 
 ### Group cases under a connected case
 
@@ -1620,10 +1631,12 @@ returns to the same Results.
 
 ## Use the sidebar for properties
 
-For a case list column or a property used directly for sorting, choose a name
-that starts with a letter from A to Z and uses letters from A to Z, digits,
+For a plain property or a property used directly for sorting, choose a name
+that starts with an English letter and uses English letters, digits,
 underscores or hyphens. A calculation can read other names, including
-`first.name`. In Search, the choices for related record IDs and result order
+`first.name`. A link, a time interval or a choice label can also use a
+name like `aΩprobe` when the item displays a calculation. In Search,
+the choices for related record IDs and result order
 come from properties the server can search on the requested case types.
 
 An Android-only app can save to Unicode case property names that CommCare

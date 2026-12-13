@@ -299,7 +299,10 @@ describe("turning the tile off", () => {
 
 		const disabled = accepts(
 			enabled.nextDoc,
-			planTileLayoutDisable(moduleUuid),
+			planTileLayoutDisable(
+				moduleUuid,
+				enabled.nextDoc.modules[moduleUuid].caseListConfig?.columns ?? [],
+			),
 		);
 		expect(disabled.ok).toBe(true);
 		if (!disabled.ok) return;
@@ -458,7 +461,10 @@ describe("grouping the tile", () => {
 
 		const disabled = accepts(
 			grouped.nextDoc,
-			planTileLayoutDisable(moduleUuid),
+			planTileLayoutDisable(
+				moduleUuid,
+				grouped.nextDoc.modules[moduleUuid].caseListConfig?.columns ?? [],
+			),
 		);
 		expect(disabled.ok).toBe(true);
 		if (!disabled.ok) return;

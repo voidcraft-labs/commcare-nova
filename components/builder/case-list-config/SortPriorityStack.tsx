@@ -106,6 +106,7 @@ import {
 	ruleWithComparison,
 } from "./sortPriority";
 import { newUuid } from "./uuid";
+import { needsVisibleProperty } from "./workspaceProjection";
 
 export interface CaseOrderingComposerProps {
 	/** The module whose list this orders: the Add menu asks the gate's order
@@ -280,7 +281,14 @@ export function CaseOrderingComposer({
 
 		for (const column of saved) {
 			const choice = offered(column);
-			const disabledReason = withheld(choice);
+			const refusal = withheld(choice);
+			// A hidden expression can't turn on List search to take a sort.
+			const disabledReason =
+				refusal && choice.notOnList && needsVisibleProperty(choice)
+					? choice.kind === "link"
+						? "This link can’t be sorted by its property name. You can sort by a calculation that reads it."
+						: "You can add this information back to Results before sorting by it."
+					: refusal;
 			choices.push({
 				id: `saved:${column.uuid}`,
 				label: friendlyColumnLabel(column, caseType, projectProse),
