@@ -54,6 +54,7 @@ import {
 import { FORBIDDEN_CASE_OPERATION_WRITE_PROPERTIES } from "@/lib/domain/standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/workerRecordTarget";
 import { parseLookupRevision } from "@/lib/lookup/schema";
+import { runHistoryStep } from "@/lib/routing/historyStep";
 import { lookupTypeIndex } from "../../../validator/lookupTypeContext";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
@@ -752,6 +753,19 @@ describe("a held opening day after an edit", () => {
 			},
 		],
 	} satisfies LookupValidationContext;
+	// The Builder gates a history step against the current table definitions.
+	// Calling store.undo() directly would skip that decision.
+	function historyStep(
+		store: ReturnType<typeof createBlueprintDocStore>,
+		action: "undo" | "redo",
+	) {
+		expect(
+			runHistoryStep(store.getState(), action, {
+				canEdit: true,
+				lookupCommitState: { kind: "ready", lookupContext: TABLES },
+			}),
+		).toMatchObject({ kind: "applied" });
+	}
 	const readOf = (column: typeof TEXT_COLUMN) =>
 		tableLookup(
 			TABLE,
@@ -805,9 +819,9 @@ describe("a held opening day after an edit", () => {
 			store.getState().load(doc);
 			store.getState().startTracking();
 			store.getState().commitDoc(builder.nextDoc, builder.mutations);
-			store.getState().undo();
+			historyStep(store, "undo");
 			expect(openingDays(store.getState())).toEqual(openingDays(doc));
-			store.getState().redo();
+			historyStep(store, "redo");
 			expect(openingDays(store.getState())).toEqual([write]);
 		},
 	);
@@ -839,7 +853,7 @@ describe("a held opening day after an edit", () => {
 		expect(openingDays(missing.nextDoc)[0]?.reservedName).toBe(true);
 	});
 
-	it("leaves an older redundant mark alone on an unrelated edit", async () => {
+	async function historicalDay() {
 		const doc = await heldTime();
 		const store = createBlueprintDocStore();
 		store.getState().load(doc);
@@ -847,13 +861,114 @@ describe("a held opening day after an edit", () => {
 		store
 			.getState()
 			.applyMany(structuredClone(valueEdit(doc, readOf(DAY_COLUMN))));
-		const prior = store.getState();
-		expect(openingDays(prior)[0]?.reservedName).toBe(true);
+		expect(openingDays(store.getState())[0]?.reservedName).toBe(true);
+		return store;
+	}
+
+	it("leaves an older redundant mark alone on an unrelated edit", async () => {
+		const prior = (await historicalDay()).getState();
 		const rename = [{ kind: "setAppName", name: "Renamed visits" }];
 		const verdict = mutationCommitVerdict(prior, rename, TABLES);
 		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 		expect(verdict.mutations).toEqual(rename);
 		expect(openingDays(verdict.nextDoc)).toEqual(openingDays(prior));
+	});
+
+	it("restores the historical date column and its mark on gated undo", async () => {
+		const store = await historicalDay();
+		const prior = store.getState();
+		const canSaveText = (doc: BlueprintDoc) =>
+			mutationCommitVerdict(
+				doc,
+				structuredClone(valueEdit(doc, readOf(TEXT_COLUMN))),
+				TABLES,
+			).ok;
+		expect(canSaveText(prior)).toBe(true);
+		const edit = mutationCommitVerdict(
+			prior,
+			valueEdit(prior, today()),
+			TABLES,
+		);
+		if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
+		prior.startTracking();
+		prior.commitDoc(edit.nextDoc, edit.mutations);
+		expect(canSaveText(store.getState())).toBe(false);
+		historyStep(store, "undo");
+		expect(openingDays(store.getState())).toEqual(openingDays(prior));
+		expect(canSaveText(store.getState())).toBe(true);
+		historyStep(store, "redo");
+		expect(canSaveText(store.getState())).toBe(false);
+	});
+
+	const hidden = testUuid("block-keys-lookup-hidden");
+	function saveHiddenColumn(doc: BlueprintDoc, column: typeof TEXT_COLUMN) {
+		return mutationCommitVerdict(
+			doc,
+			structuredClone([
+				{
+					kind: "addField",
+					parentUuid: FORM,
+					field: {
+						uuid: hidden,
+						kind: "hidden",
+						id: "visit_day",
+						calculate: readOf(column),
+					},
+				},
+				...valueEdit(doc, term(formField(hidden))),
+			]),
+			TABLES,
+		);
+	}
+
+	it("requires a date column when an unmarked opening day saves a Hidden Value", async () => {
+		const held = await heldTime();
+		const doc = committed(held, valueEdit(held, today()));
+		expect(openingDays(doc)[0]).not.toHaveProperty("reservedName");
+		const day = saveHiddenColumn(doc, DAY_COLUMN);
+		if (!day.ok) throw new Error(JSON.stringify(day.findings));
+		expect(openingDays(day.nextDoc)[0]).not.toHaveProperty("reservedName");
+		const text = saveHiddenColumn(doc, TEXT_COLUMN);
+		expect(text.ok ? [] : text.findings.map(({ code }) => code)).toContain(
+			"HIDDEN_VALUE_WRITER_TYPE_MISMATCH",
+		);
+	});
+
+	it("restores a Hidden Value's text column and mark on gated undo of a question edit", async () => {
+		const text = saveHiddenColumn(await heldTime(), TEXT_COLUMN);
+		if (!text.ok) throw new Error(JSON.stringify(text.findings));
+		const doc = text.nextDoc;
+		expect(openingDays(doc)[0]).toMatchObject({
+			value: term(formField(hidden)),
+			reservedName: true,
+		});
+		const changeColumn = (from: BlueprintDoc, column: typeof TEXT_COLUMN) =>
+			mutationCommitVerdict(
+				from,
+				[
+					{
+						kind: "updateField",
+						uuid: hidden,
+						targetKind: "hidden",
+						patch: { calculate: readOf(column) },
+					},
+				],
+				TABLES,
+			);
+		const day = changeColumn(doc, DAY_COLUMN);
+		if (!day.ok) throw new Error(JSON.stringify(day.findings));
+		const store = createBlueprintDocStore();
+		store.getState().load(doc);
+		store.getState().startTracking();
+		store.getState().commitDoc(day.nextDoc, day.mutations);
+		expect(openingDays(store.getState())[0]).not.toHaveProperty("reservedName");
+		expect(changeColumn(store.getState(), TEXT_COLUMN).ok).toBe(false);
+		historyStep(store, "undo");
+		expect(store.getState().fields[hidden]).toEqual(doc.fields[hidden]);
+		expect(openingDays(store.getState())).toEqual(openingDays(doc));
+		historyStep(store, "redo");
+		expect(store.getState().fields[hidden]).toEqual(day.nextDoc.fields[hidden]);
+		expect(openingDays(store.getState())).toEqual(openingDays(day.nextDoc));
 	});
 
 	// The reader holds the reading's tables, so it judges the column's type
