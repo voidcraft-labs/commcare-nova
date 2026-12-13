@@ -140,6 +140,9 @@ export interface PreviewCaseTarget {
 	entrySupplies?: import("@/lib/domain").CaseCreationLaunch;
 	opening?: import("@/lib/preview/engine/formOpeningSnapshot").FormOpeningState;
 	entryChoices?: readonly PreviewEntryChoice[];
+	/** Web Apps stopped before a shared menu's command if its opening asks
+	 * for this choice. A replacement goes on to the menu, not into the form. */
+	menuChoiceOnRewind?: Uuid;
 	formUuid: Uuid;
 	cases?: readonly PreviewCaseChoice[];
 	/** The Register action that opened a case list registration form: the
@@ -198,7 +201,9 @@ export interface PreviewFormChosenAfterCase {
 export interface PreviewTaskContinuation {
 	readonly moduleUuid: Uuid;
 	readonly formUuid?: Uuid;
-	/** The shared form whose Previous menu kept its primary choice. */
+	/** A new signed entry, even when the worker chooses the same form again. */
+	readonly formEntryKey?: string;
+	/** The shared entry that supplied the menu's common choice. */
 	readonly previousFormUuid?: Uuid;
 	/** The retained menu's world survives ordinary Back from a chosen form. */
 	readonly returnModuleUuid?: Uuid;
@@ -256,6 +261,9 @@ export type PreviewSearchState =
 			 * and lets go as every search does, and a list built afresh takes
 			 * it back. */
 			readonly kind: "action";
+			/** A standalone Search inside a form belongs to this opening and
+			 * choice, even when another choice uses the very same list. */
+			readonly formStep?: string;
 			readonly submission: string;
 			readonly answers: PreviewSearchAnswers;
 			/** The menu's default search, which the list ran as it opened:
@@ -274,6 +282,7 @@ export type PreviewSearchState =
 			 * and lets go as a search does: a crumb, Home, a submission and a
 			 * new session drop it, and Formplayer runs the default search. */
 			readonly kind: "manual";
+			readonly formStep?: string;
 			readonly submission: string;
 	  }
 	| {

@@ -3,6 +3,7 @@ import { Icon } from "@iconify/react/offline";
 import tablerGridDots from "@iconify-icons/tabler/grid-dots";
 import { motion } from "motion/react";
 import { useCallback, useEffect, useMemo } from "react";
+import { v4 as uuidv4 } from "uuid";
 import { ContentFrame } from "@/components/builder/ContentFrame";
 import { summarizeFilter } from "@/components/builder/case-list-config/predicateSummary";
 import { ModuleSettingsButton } from "@/components/builder/detail/moduleSettings/ModuleSettingsButton";
@@ -480,8 +481,9 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 				recordSelection: selected.recordSelection,
 				recordSelectionCount: selected.recordSelectionCount ?? cases.length,
 			}),
-			cases: cases.map(({ caseId, caseName }) => ({
+			cases: cases.map(({ caseId, caseType, caseName }) => ({
 				caseId,
+				...(caseType !== undefined && { caseType }),
 				...(caseName !== undefined && { caseName }),
 			})),
 			formChosenAfterCase: previewMenuScreenChoice(
@@ -726,6 +728,7 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 								setTaskContinuation({
 									moduleUuid: formModuleUuid,
 									formUuid: form.uuid,
+									...(entryChoices.length > 0 && { formEntryKey: uuidv4() }),
 									returnModuleUuid: moduleUuid,
 									previousFormUuid: taskContinuation?.previousFormUuid,
 									selectingModuleUuids,

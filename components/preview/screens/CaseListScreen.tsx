@@ -248,6 +248,7 @@ import {
 import {
 	type CaseQueryConstraintContext,
 	type CaseRowWithCalculated,
+	type ClaimSearchedCasesResult,
 	isPreviewUnavailable,
 } from "@/lib/preview/engine/caseDataBindingTypes";
 import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
@@ -348,6 +349,7 @@ import {
 	previewCaseChoiceOf,
 } from "@/lib/preview/searchClaims";
 import {
+	formSearchStep,
 	previewSearchAfterClear,
 	previewSearchClearOffered,
 	previewSearchReopened,
@@ -469,6 +471,7 @@ function searchFormCommand(
 interface CaseListScreenProps {
 	readonly caseListMapConfirmed?: boolean | null;
 	entryStep?: {
+		readonly selectionUuid: Uuid;
 		readonly command: Extract<CalloutCommand, { kind: "form" }>;
 		readonly opening: AndroidLookupOpening;
 		readonly chosenCaseIds: Readonly<Record<string, string>>;
@@ -482,6 +485,9 @@ interface CaseListScreenProps {
 			readonly caseType: string;
 			readonly identifier: string;
 		};
+		readonly claimSearchResult: (
+			choice: PreviewCaseChoice,
+		) => Promise<ClaimSearchedCasesResult>;
 		readonly onChoose: (choice: PreviewCaseChoice, automatic: boolean) => void;
 	};
 	/** Passed from PreviewShell so the component stays valid while Activity hides it. */
@@ -586,8 +592,11 @@ export function CaseListScreen({
 	/* The module's search where it stands on this history entry: one the
 	 * worker left behind (a crumb above the list, a submission) is the menu's
 	 * to run again (`searchStanding.ts`). */
-	const searchState = usePreviewStandingSearchState(moduleUuid);
-	const setPreviewSearchState = useSetPreviewStandingSearchState();
+	const formStep = entryStep
+		? formSearchStep(entryStep.opening.entry, entryStep.selectionUuid)
+		: undefined;
+	const searchState = usePreviewStandingSearchState(moduleUuid, formStep);
+	const setPreviewSearchState = useSetPreviewStandingSearchState(formStep);
 	/* The answers the worker gives the module's query, which Web Apps keeps
 	 * for it and runs a search history gives back with
 	 * (`previewSearchState.ts::searchWithLatestInputs`). */
@@ -900,7 +909,7 @@ export function CaseListScreen({
 		claim: claimSearchedCases,
 		inFlightCaseIds,
 		selectionWaitingForRestore,
-	} = useClaimSearchedCases();
+	} = useClaimSearchedCases(entryStep?.claimSearchResult);
 	const formMenuItem = useCallback(
 		(
 			form: (typeof caseLoadingForms)[number],
@@ -1022,6 +1031,7 @@ export function CaseListScreen({
 			scopeEpoch,
 			previewSessionId,
 			moduleUuid,
+			formStep,
 			device.searchConfiguration?.revision,
 		]),
 		rangeTarget:

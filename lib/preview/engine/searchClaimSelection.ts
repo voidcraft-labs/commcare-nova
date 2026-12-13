@@ -1,17 +1,26 @@
 import "server-only";
 
 import { z } from "zod";
+import {
+	CaseNotFoundError,
+	ViewerTimeZoneUnreadableError,
+} from "@/lib/case-store";
+import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
 import type { SearchClaimSelection } from "@/lib/case-store/store";
+import { AppAccessError } from "@/lib/db/appAccess";
 import {
 	caseSelectionMaximum,
 	effectiveCaseSearchConfig,
 	type Uuid,
 	uuidSchema,
 } from "@/lib/domain";
+import { unreadableViewerTimeZoneMessage } from "@/lib/domain/deviceTimeZone";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { previewMenuCaseContext } from "../menuProjection";
 import { runningCaseSelectionQuery } from "./caseDataBindingHelpers";
+import { reportUnexpectedActionError } from "./caseDataBindingTelemetry";
+import type { ClaimSearchedCasesResult } from "./caseDataBindingTypes";
 import {
 	matchesSavedSearchRanges,
 	savedRangeAnswers,
@@ -21,6 +30,7 @@ import {
 	searchDraftKey,
 	searchDraftPart,
 } from "./searchDraftKeys";
+import { serverPreviewDataRefusalOf } from "./serverDataRefusal";
 import {
 	type ServerSearchRequest,
 	type ServerSearchWorld,
@@ -59,6 +69,51 @@ export class SearchChoiceUnavailable extends Error {
 			"These records are no longer available from this search. Search again to choose the records to open.",
 		);
 	}
+}
+
+/** A viewer turned away by the write fence can ask for edit access.
+ * Keep any other access refusal indistinguishable from a missing app. */
+export function claimAccessRefusal(err: AppAccessError, viewerMessage: string) {
+	return {
+		kind: "refused" as const,
+		message:
+			err.reason === "insufficient_role" ? viewerMessage : "App not found.",
+	};
+}
+
+/** A worker needs the same answer whether a menu or a form asked for the case. */
+export function searchClaimFailure(
+	err: unknown,
+	appId: string,
+): ClaimSearchedCasesResult {
+	const refusal = serverPreviewDataRefusalOf(err);
+	if (refusal) return { kind: "refused", message: refusal.message };
+	if (
+		err instanceof SearchChoiceUnavailable ||
+		err instanceof CaseSearchUnavailableError
+	)
+		return { kind: "refused", message: err.message };
+	if (err instanceof CaseNotFoundError)
+		return {
+			kind: "case-gone",
+			message:
+				"This case is no longer available from this search. Search again to see the records you can open.",
+		};
+	if (err instanceof AppAccessError)
+		return claimAccessRefusal(
+			err,
+			"Opening a case from a search claims it for the worker, which writes to the app's case data, and a viewer of this Project can't write there. A Project admin can give you edit access.",
+		);
+	if (err instanceof ViewerTimeZoneUnreadableError)
+		return {
+			kind: "refused",
+			message: unreadableViewerTimeZoneMessage(err.reported),
+		};
+	reportUnexpectedActionError("claimSearchedCases", err, { appId });
+	return {
+		kind: "refused",
+		message: "Couldn't open this case. Try again in a moment.",
+	};
 }
 
 type SearchClaimMembership = SearchClaimSelection & {

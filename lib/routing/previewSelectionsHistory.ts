@@ -50,6 +50,7 @@ export type PreviewSelectionsTarget = Pick<
 	| "formUuid"
 	| "cases"
 	| "entryChoices"
+	| "menuChoiceOnRewind"
 	| "opening"
 	| "caseListSearchText"
 	| "formChosenAfterCase"
@@ -78,6 +79,9 @@ export function previewSelectionsTargetOf(
 	return {
 		formUuid: target.formUuid,
 		...(target.opening && { opening: target.opening }),
+		...(target.menuChoiceOnRewind && {
+			menuChoiceOnRewind: target.menuChoiceOnRewind,
+		}),
 		...(target.entryChoices && {
 			entryChoices: target.entryChoices.map((choice) => ({ ...choice })),
 		}),

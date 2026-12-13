@@ -6210,10 +6210,12 @@ it.each([
 	["web-apps", "filtered implicit form link"],
 	["android", "form link then Previous"],
 	["web-apps", "form link then Previous"],
+	["web-apps", "form link then Previous with an Open visit"],
 ] as const)(
 	"%s receives a clinic through %s for an Advanced visit choice",
 	async (platform, route) => {
-		const previous = route === "form link then Previous";
+		const stillOpen = route === "form link then Previous with an Open visit";
+		const previous = route === "form link then Previous" || stillOpen;
 		const filtered = route === "filtered implicit form link";
 		const implicit = route === "implicit form link" || filtered;
 		const linked = route === "form link" || previous || implicit;
@@ -6406,7 +6408,7 @@ it.each([
 			projectId: scope.projectId,
 		});
 		const [, target, source] = saved.moduleOrder;
-		const [shared] = saved.formOrder[target];
+		const [shared, sibling] = saved.formOrder[target];
 		let current = await startAppTest(scope, {
 			requestId: "entry",
 			expectedBlueprintSeq: 0,
@@ -6448,6 +6450,29 @@ it.each([
 			await step({ kind: "select", caseIds: [caseId] });
 			if (current.observation.screen === "details")
 				await step({ kind: "continue" });
+		};
+		const expectVisitMenu = (caseId: string) => {
+			expect(current.observation).toMatchObject({
+				screen: "menu",
+				route: { moduleUuid: target },
+				selected: [{ caseId }],
+				forms: [
+					{ uuid: shared, visibility: "shown" },
+					{ uuid: sibling, visibility: "shown" },
+				],
+			});
+		};
+		const expectSavedNote = async (note: string, caseId: string) => {
+			const records = sql.id(appTestNamespace(current.testId), "cases");
+			const updated = await sql<{ case_id: string; case_type: string }>`
+				SELECT case_id, case_type FROM ${records} WHERE properties->>'note' = ${note}
+			`.execute(h.db());
+			expect(updated.rows).toEqual([
+				{
+					case_id: caseId,
+					case_type: platform === "android" ? "clinic" : "visit",
+				},
+			]);
 		};
 		if (platform === "android") await step({ kind: "continue" });
 		if (linked) {
@@ -6505,35 +6530,51 @@ it.each([
 				},
 			});
 			await choose("visit-2");
+			if (previous) {
+				// Both entries need this case. The link stopped before its
+				// form command, so the worker still has to choose a form.
+				expectVisitMenu("visit-2");
+				await step({ kind: "form", formUuid: shared });
+			}
 		}
 		const chosen = platform === "android" ? "clinic-1" : "visit-2";
 		expect(current.observation).toMatchObject({
 			screen: "form",
 			route: { formUuid: shared, selectedRecordIds: [chosen] },
 		});
-		await step({ kind: "answer", answers: [{ path: "note", value: "Seen" }] });
+		await step({
+			kind: "answer",
+			answers: [{ path: "note", value: stillOpen ? "Open" : "Seen" }],
+		});
 		expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
+		if (!stillOpen) await expectSavedNote("Seen", chosen);
 		if (previous) {
-			expect(current.observation).toMatchObject({
-				screen: "menu",
-				selected: [expect.objectContaining({ caseId: chosen })],
-			});
-			const sibling = saved.formOrder[target][1];
-			await step({ kind: "form", formUuid: sibling });
-			if (platform === "web-apps") {
+			const chooseAgain = platform === "web-apps" && !stillOpen;
+			if (chooseAgain) {
+				// Seen removed the submitted visit from the shared list.
+				// Previous must return there before listing either form.
 				expect(current.observation).toMatchObject({
 					screen: "browse",
+					route: { moduleUuid: target, ancestorSelections: [] },
 					results: { rows: [{ case_id: "visit-1" }] },
 				});
 				await choose("visit-1");
 			}
+			const nextVisit = chooseAgain ? "visit-1" : chosen;
+			expectVisitMenu(nextVisit);
+			await step({ kind: "form", formUuid: sibling });
 			expect(current.observation).toMatchObject({
 				screen: "form",
-				route: {
-					formUuid: sibling,
-					selectedRecordIds: [platform === "android" ? chosen : "visit-1"],
-				},
+				route: { formUuid: sibling, selectedRecordIds: [nextVisit] },
 			});
+			await step({
+				kind: "answer",
+				answers: [{ path: "note", value: "Reviewed" }],
+			});
+			expect(await step({ kind: "submit" })).toMatchObject({
+				savedInTest: true,
+			});
+			await expectSavedNote("Reviewed", nextVisit);
 		} else if (linked)
 			expect(current.observation).toMatchObject({
 				screen: "form",
@@ -6542,16 +6583,6 @@ it.each([
 					selectedRecordIds: [chosen],
 				},
 			});
-		const records = sql.id(appTestNamespace(current.testId), "cases");
-		const updated = await sql<{ case_id: string; case_type: string }>`
-			SELECT case_id, case_type FROM ${records} WHERE properties->>'note' = 'Seen'
-		`.execute(h.db());
-		expect(updated.rows).toEqual([
-			{
-				case_id: chosen,
-				case_type: platform === "android" ? "clinic" : "visit",
-			},
-		]);
 	},
 );
 

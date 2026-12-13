@@ -208,7 +208,11 @@ missing record. Choosing another record there resumes the task. The
 next link reads the choices and opening values that reached the form,
 including that replacement. A shared form on a retained menu can reuse
 the submitted case only when it shares the submitting form's source and
-choice. Version 23 prevents resuming journeys that resolved these
+choice. When several forms share a choice before their commands, Web
+Apps checks that choice before showing the commands. A missing ID on
+a form link or on Previous leads to the list. Choosing a replacement
+shows the menu, even when the original link named a particular form.
+Version 23 prevents resuming journeys that resolved these
 choices before their claim or skipped the destination list.
 
 A session retained while claims were session state may still

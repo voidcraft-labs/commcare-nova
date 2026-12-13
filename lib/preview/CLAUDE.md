@@ -1488,9 +1488,13 @@ it, pass a search population instead of a restore scope
 cases of the module's case type, with the owner exclusion and filters, as HQ's
 case search reads them, each row marked `heldOnDevice` by the worker's restore.
 Choosing a row the device does not hold claims it (`searchClaims.ts`). A claim
-is a case row (`claimSearchedCasesAction`), posted where CommCare posts it: at
-the chosen result, or as a case form opens in a menu whose forms read the
-search, or by a Web Apps entry point's launch. A several-case list's saved
+is a case row posted at the chosen result, as a case form opens in a menu
+whose forms read the search, or by a Web Apps entry point's launch. A menu
+claim uses `claimSearchedCasesAction`. For an Advanced form's own choice,
+`claimFormSearchResultAction` verifies the pending step and the submitted
+Search against the same signed opening that will receive the result. A
+parent required by the source menu has no part in that Search. Web Apps
+still checks the form's local list after the claim. A several-case list's saved
 selection is also the source of its claim. The server checks its audience, the
 current app revision and every selected record's membership in the completed
 Search in one transaction. Only records absent from the selection's restore
@@ -2169,6 +2173,23 @@ newly created record. Browser and App Tests use this same resolver for both a
 static destination and a conditional link's false fallback. Normal Back keeps
 its visited-destination behavior.
 
+The first local case change can switch the next entry from a direct
+form to a signed opening. Keep the submitting form's worker available
+until its links finish evaluating. Publish its device receipt with the
+write, before a signed Previous lookup needs the new record. A stale
+entry or a failure while routing still publishes the committed receipt
+once if the run is current. The journal checks generation and order.
+
+On Web Apps a choice shared before the form commands belongs to the
+menu. Both a link to a form and Previous check the carried ID against
+the local list before reaching the command. `readSharedMenuCase` does
+this without evaluating a form's opening calculations. If the ID no
+longer qualifies, picking a replacement leads to the menu. The new
+choice travels with the menu's history entry and is checked again by
+the signed opening of whichever form the worker chooses. A survey has
+no submitted primary case, even if one of its own choices has the
+menu's case type.
+
 A retained command continues its task even if the save changes its menu
 visibility; a retained form command also continues that exact form through its
 selector without choosing again or rechecking its offering condition. A module
@@ -2262,6 +2283,11 @@ screen's menu's command was chosen, `menuProjection.ts::previewSelectionsBeforeC
 its own menu's list and every case its menu holds where the screen is past
 that list, and a list it was reached past, the host of a Register action, a
 Results launch, the list that chose a form's case, a parent case request).
+When a form asks another menu for a list, the address stays on the form.
+Its signed opening names the current list and the choice that needs it.
+Standalone Search and Search again belong to that entry and choice, so
+Back can restore them on that step and another choice using the same
+list opens with its own Search settings.
 A structural menu above is on the path only where it chose its case before
 the command: a forms-first menu's list that chose a submenu's parent case did
 so after the submenu's command, so the submenu's own menu, and its crumb,

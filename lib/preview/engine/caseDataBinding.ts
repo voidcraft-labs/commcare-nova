@@ -263,9 +263,11 @@ import {
 import { matchesSavedSearchRanges } from "./savedSearchRanges";
 import {
 	type ClaimPriorSelection,
+	claimAccessRefusal,
 	claimPriorSelectionsSchema,
 	SearchChoiceUnavailable,
 	type SearchClaimSource,
+	searchClaimFailure,
 	searchClaimInputSchema,
 	searchClaimMemberships,
 	searchClaimSourceSchema,
@@ -2728,30 +2730,12 @@ export async function countCasesOwnedByAction(args: {
 	}
 }
 
-const CLAIM_CASE_GONE_MESSAGE =
-	"This case is no longer available from this search. Search again to see the records you can open.";
-const CLAIM_REFUSED_MESSAGE = "Couldn't open this case. Try again in a moment.";
 const CLAIM_RELEASE_REFUSED_MESSAGE =
 	"Couldn't release the claimed cases. Try again in a moment.";
 const CLAIM_COUNT_REFUSED_MESSAGE =
 	"Couldn't count the claimed cases. Try again in a moment.";
-const CLAIM_VIEWER_MESSAGE =
-	"Opening a case from a search claims it for the worker, which writes to the app's case data, and a viewer of this Project can't write there. A Project admin can give you edit access.";
 const CLAIM_RELEASE_VIEWER_MESSAGE =
 	"Releasing claimed cases writes to the app's case data, and a viewer of this Project can't write there. A Project admin can give you edit access.";
-
-/** A claim action's answer to an authorization refusal: a viewer the store's
- *  write fence turned away, said so; anything else the IDOR-safe not found. */
-function claimAccessRefusal(
-	err: AppAccessError,
-	viewerMessage: string,
-): { kind: "refused"; message: string } {
-	return {
-		kind: "refused",
-		message:
-			err.reason === "insufficient_role" ? viewerMessage : "App not found.",
-	};
-}
 
 /* The claim actions' plain JSON arguments (a Map, Set or File would make
  * React encode multipart). The store checks the ids' bounds
@@ -3002,26 +2986,7 @@ export async function claimSearchedCasesAction(args: {
 			? { kind: "claimed-selection", created: created.length }
 			: { kind: "claimed", created, alreadyClaimed };
 	} catch (err) {
-		const refusal = serverPreviewDataRefusalOf(err);
-		if (refusal) return { kind: "refused", message: refusal.message };
-		if (
-			err instanceof SearchChoiceUnavailable ||
-			err instanceof CaseSearchUnavailableError
-		)
-			return { kind: "refused", message: err.message };
-		if (err instanceof CaseNotFoundError)
-			return { kind: "case-gone", message: CLAIM_CASE_GONE_MESSAGE };
-		if (err instanceof AppAccessError)
-			return claimAccessRefusal(err, CLAIM_VIEWER_MESSAGE);
-		if (err instanceof ViewerTimeZoneUnreadableError)
-			return {
-				kind: "refused",
-				message: unreadableViewerTimeZoneMessage(err.reported),
-			};
-		reportUnexpectedActionError("claimSearchedCases", err, {
-			appId: args.appId,
-		});
-		return { kind: "refused", message: CLAIM_REFUSED_MESSAGE };
+		return searchClaimFailure(err, args.appId);
 	}
 }
 

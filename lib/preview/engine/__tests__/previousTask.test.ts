@@ -566,9 +566,15 @@ describe("the preceding task of a form that walks its own choices", () => {
 		expect(() =>
 			resolvePreviousTask({ ...opened, submittedCaseIds: ["clinic-2"] }),
 		).toThrow("absent from the saved device state");
-		expect(() =>
+		// The receiving list, before either command, decides whether Web
+		// Apps can still use the case that the worker submitted.
+		expect(
 			resolvePreviousTask({ ...opened, platform: "web-apps" }),
-		).toThrow("absent from the saved device state");
+		).toMatchObject({
+			sourceFormUuid: FORM,
+			entryChoices: opened.entryChoices,
+			destination: { kind: "menu", moduleUuid: MODULE },
+		});
 	});
 
 	it("keeps the earlier choice the frame retains by its identity, not as a menu's", () => {

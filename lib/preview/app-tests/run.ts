@@ -62,7 +62,6 @@ import {
 import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
 import { previewNavigationMedia } from "../engine/navigationMedia";
-import { previousTaskFormChoices } from "../engine/previousTask";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import {
 	SearchChoiceUnavailable,
@@ -141,7 +140,6 @@ import {
 	offeredAppTestRows,
 	prepareAppTestRecords,
 	recheckAppTestEntryChoice,
-	resumeAppTestForm,
 } from "./records";
 import { retainSubmittedCases } from "./retainedState";
 import { submitAppTest } from "./submission";
@@ -1826,28 +1824,6 @@ async function advanceAppTestOnScreen(
 									appTestHistoryEntry(screen, state.selections),
 								],
 				};
-				if (
-					screen.kind === "menu" &&
-					screen.taskCases &&
-					screen.previousFormUuid &&
-					context.doc.forms[action.formUuid].shadowOf
-				) {
-					const choices = previousTaskFormChoices(
-						context.doc,
-						action.formUuid,
-						state.selections,
-						screen.previousFormUuid,
-					);
-					if (choices.length)
-						next = await resumeAppTestForm(
-							context,
-							scope,
-							next,
-							{ moduleUuid: listed.moduleUuid, formUuid: action.formUuid },
-							choices,
-							screen.taskCases,
-						);
-				}
 				({ context, state: next } = await postAppTestClaims(
 					context,
 					scope,

@@ -51,7 +51,7 @@ import { type AppTestContext, appTestFlatSelection } from "./context";
 import { appTestDataRefusal } from "./dataRefusal";
 import { AppTestActionError, expectedAppTestRefusal } from "./errors";
 import { appTestHistoryEntry, enterAppTestMenu } from "./navigation";
-import { resumeAppTestForm } from "./records";
+import { resumeAppTestEntry } from "./records";
 import { retainSubmittedCases } from "./retainedState";
 import type {
 	AppTestAfterSubmitRoute,
@@ -529,13 +529,19 @@ export async function submitAppTest(
 		};
 		switch (next.route.kind) {
 			case "previous-task": {
-				const { destination, entryChoices } = next.route.task;
-				if (destination.kind === "record-selection" && entryChoices.length) {
-					nextState = await resumeAppTestForm(
+				const { destination, entryChoices, sourceFormUuid } = next.route.task;
+				const entry =
+					destination.kind === "record-selection"
+						? destination
+						: destination.kind === "menu" && sourceFormUuid
+							? { ...destination, formUuid: sourceFormUuid }
+							: undefined;
+				if (entry && entryChoices.length) {
+					nextState = await resumeAppTestEntry(
 						{ ...context, identity },
 						scope,
 						nextState,
-						destination,
+						entry,
 						entryChoices,
 						cases,
 					);
@@ -550,7 +556,6 @@ export async function submitAppTest(
 								? {
 										kind: "menu",
 										moduleUuid: destination.moduleUuid,
-										previousFormUuid: next.route.task.sourceFormUuid,
 										taskCases: cases,
 									}
 								: {
@@ -647,7 +652,7 @@ export async function submitAppTest(
 						(own?.source.kind === "choose" && target.carried.kind === "carried"
 							? [{ selectionUuid: own.uuid, caseId: target.carried.caseId }]
 							: []);
-					nextState = await resumeAppTestForm(
+					nextState = await resumeAppTestEntry(
 						{ ...context, identity },
 						scope,
 						{ ...nextState, history: linkedHistory },
