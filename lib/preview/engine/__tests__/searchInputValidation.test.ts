@@ -848,6 +848,43 @@ describe("searchInputRuntimeQuoteErrors", () => {
 		expect([...errors.keys()]).toEqual(["query"]);
 	});
 
+	it("lets a worker pattern read the same answer the other branch uses as a month count", async () => {
+		const months = input(FIRST);
+		const predicate = whenInput(
+			months,
+			ifExpr(
+				matchesPattern(months, "^unknown$"),
+				eq(prop("patient", "label"), literal("unknown")),
+				eq(
+					prop("patient", "due_date"),
+					dateAdd(today(), "months", double(term(months))),
+				),
+			),
+		);
+		const config = resolveCaseListConfig({
+			columns: [],
+			searchInputs: [
+				advancedSearchInputDef(FIRST, "months", "Months", "text", predicate),
+			],
+		});
+		const environment = validationEnvironment(config);
+		const check = (value: string) =>
+			searchInputSubmissionErrorsOnDevice(
+				WEB_APPS_RULES,
+				config,
+				"patient",
+				new Map([["months", value]]),
+				undefined,
+				environment,
+				{ evaluateOnDevice: evaluateOnWorker },
+			);
+		expect((await check("unknown")).size).toBe(0);
+		expect((await check("2")).size).toBe(0);
+		// XPath number() can read an ISO date as a whole day count.
+		for (const value of ["other", "1.5", "2026-01-01"])
+			expect((await check(value)).get("months")).toContain("whole number");
+	});
+
 	it("rejects fractional calendar quantities but keeps blank prompts optional", () => {
 		const predicate = whenInput(
 			input(FIRST),

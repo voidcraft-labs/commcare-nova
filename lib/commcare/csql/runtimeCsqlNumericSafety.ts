@@ -13,6 +13,7 @@ import {
 	STANDALONE_SEARCH_INPUT_INSTANCE_ID,
 	searchInputInstance,
 } from "../xpath/wire/instances";
+import { serializeWire } from "../xpath/wire/serialize";
 import type { WireExpr } from "../xpath/wire/tree";
 
 export type RuntimeCsqlNumericConstraint =
@@ -114,6 +115,28 @@ export function invalidNonnegativeWholeNumberXPath(xpath: WireExpr): WireExpr {
 	return w.not(
 		w.and(w.eq(number, w.call("floor", [number])), w.gte(number, w.num(0))),
 	);
+}
+
+/** For an invalid token in a standalone Search check, keep the presence
+ * and branch tests the printer prefixed to this input's numeric check.
+ * A calculated day count can name that same input but sends the result of
+ * number(expression), so match the complete check for a direct input. */
+export function numericInputRejectionGate(
+	condition: WireExpr,
+	kind: RuntimeCsqlNumericConstraint,
+	name: string,
+): WireExpr | undefined {
+	const input = searchInputXPath(name, undefined);
+	const check =
+		kind === "whole-number"
+			? invalidWholeNumberXPath(input)
+			: invalidNonnegativeWholeNumberXPath(input);
+	const terms = condition.k === "and" ? condition.items : [condition];
+	const guard = terms[terms.length - 1];
+	return serializeWire(guard, { target: "suite" }).text ===
+		serializeWire(check, { target: "suite" }).text
+		? w.and(...terms.slice(0, -1))
+		: undefined;
 }
 
 function numericInputUuid(

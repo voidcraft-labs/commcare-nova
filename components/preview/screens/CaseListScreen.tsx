@@ -1248,13 +1248,13 @@ export function CaseListScreen({
 		if (moduleUuid !== undefined)
 			setPreviewSearchState(moduleUuid, manualSearch());
 	}, [searchRun, moduleUuid, setPreviewSearchState]);
-	/* A retained flipbook submission belongs to the Search action. If a live
-	 * session/config edit makes that action irrelevant, show the ordinary case
-	 * list instead of silently keeping an inaccessible remote-search query. The
-	 * retained draft/submission resumes if the action becomes relevant again. */
-	const activeSearchInputValues = searchActionIsRelevant
-		? searchRun.submitted
-		: undefined;
+	/* The answer map starts empty, just like a Search submitted with every
+	 * prompt blank. Until a Search runs, Android browses the worker's own
+	 * cases. A retained submission applies only while its action is relevant. */
+	const activeSearchInputValues =
+		searchActionIsRelevant && searchRun.hasSubmitted
+			? searchRun.submitted
+			: undefined;
 	/* Registration can return to a list containing only the new case.
 	 * Formplayer can also return to an empty list after failing to select
 	 * a supplied case from a link, even when the Search itself found rows. */
@@ -1427,11 +1427,11 @@ export function CaseListScreen({
 			sort: sortChoice,
 		};
 		let next = place;
+		// Search again clears the submission but keeps the pick on Web Apps.
 		if (placeSeen.search !== activeSearchInputValues)
-			next =
-				activeSearchInputValues === undefined
-					? { ...next, sort: LIST_ORDER }
-					: caseListPlaceOnSearch(next, platformRules.caseListReturn);
+			next = searchActionIsRelevant
+				? caseListPlaceOnSearch(next, platformRules.caseListReturn)
+				: { ...next, sort: LIST_ORDER };
 		if (listShown && !placeSeen.shown) {
 			const how = readBuilderHistoryArrival();
 			next = caseListPlaceOnReturn(
@@ -2305,6 +2305,7 @@ export function CaseListScreen({
 				readsRegisteredCase: fixedResultCaseIds !== undefined,
 			}) ||
 			deviceValues.kind === "pending" ||
+			deviceValues.kind === "lookup-failed" ||
 			deviceValues.kind === "unavailable"
 				? undefined
 				: caseType?.name,
@@ -4465,7 +4466,8 @@ export function CaseListScreen({
 				onRetry={deviceCaseLoad.retry}
 				deviceCasesFailed
 			/>
-		) : searchRun.pendingPromptData === "lookup" &&
+		) : (searchRun.pendingPromptData === "lookup" ||
+				deviceValues.kind === "lookup-failed") &&
 			lookupStatus.kind === "error" ? (
 			<CaseListEmptyNotice
 				title={message("searchTableLoadFailed")}
@@ -5174,6 +5176,11 @@ export function CaseListScreen({
 					{message("searchAgain")}
 				</Button>
 			)}
+			{/* A table used only when sending the request can fail while
+			 * the prompts are still available for editing. */}
+			{deviceValues.kind === "lookup-failed" &&
+				searchRun.pending !== true &&
+				searchDataFailure}
 			{/* Results that open on the default search wait with the Search
 			 * screen, which opens only once what it reads has arrived: Formplayer
 			 * builds the screen's query manager before the automatic search runs

@@ -1,5 +1,6 @@
 /** Running-preview validation that mirrors exported CommCare search prompts. */
 
+import { numericInputRejectionGate } from "@/lib/commcare/csql/runtimeCsqlNumericSafety";
 import { isSilentRuntimeCsqlRejection } from "@/lib/commcare/csql/segment";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import { workerPromptCheck } from "@/lib/commcare/generatedSearchWording";
@@ -8,6 +9,7 @@ import {
 	buildRuntimeCsqlPromptValidations,
 	type ComposedXPathQuery,
 } from "@/lib/commcare/suite/case-search/xpathQuery";
+import { w } from "@/lib/commcare/xpath/wire/builders";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
@@ -307,38 +309,30 @@ function composedSearch(
  * rejections reach the server through the evaluated query wrapper.
  */
 function evaluateCheck(
-	test: WireExpr,
+	check: WireExpr,
 	caseListConfig: CaseListConfig,
 	values: SearchInputValues,
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
 	rejection?: RuntimeRejection,
 ): boolean | SearchScreenXPath | undefined {
+	if (environment.sessionData === undefined && readsSessionData(check))
+		return undefined;
+	const answers = searchInputInstanceValues(
+		caseListConfig.searchInputs,
+		rejection
+			? values
+			: withSeededHiddenValues(
+					caseListConfig.searchInputs,
+					values,
+					session,
+					environment,
+				),
+	);
+	const test = rejection ? numericCheck(check, rejection, answers) : check;
 	const printed = serializeWire(test, {
 		target: rejection ? "suite" : "preview",
 	});
-	if (environment.sessionData === undefined && readsSessionData(test))
-		return undefined;
-	const answers = new Map(
-		searchInputInstanceValues(
-			caseListConfig.searchInputs,
-			rejection
-				? values
-				: withSeededHiddenValues(
-						caseListConfig.searchInputs,
-						values,
-						session,
-						environment,
-					),
-		),
-	);
-	if (rejection) {
-		for (const name of rejection.inputNames ?? []) {
-			const value = answers.get(name);
-			if (value && !isValidRuntimeNumericSpelling(rejection.kind, value))
-				answers.set(name, "NaN");
-		}
-	}
 	const instances = searchScreenXPathInstances({
 		session,
 		answers,
@@ -401,6 +395,33 @@ function readsSessionData(wire: WireExpr): boolean {
 const UNSIGNED_CSQL_NUMBER = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
 const SIGNED_CSQL_NUMBER = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/;
 const NEGATIVE_ZERO = /^-0(?:\.0*)?$/;
+
+/** The CSQL printer prefixes a numeric rejection with its presence and
+ * branch conditions. Only the last operand checks the number. A malformed
+ * token fails there, while every selector still sees the original answer.
+ * A prompt tests the negation of the request's rejection. */
+function numericCheck(
+	test: WireExpr,
+	{ condition, kind, inputNames }: RuntimeRejection,
+	answers: SearchInputValues,
+): WireExpr {
+	if (kind !== "whole-number" && kind !== "nonnegative-whole-number")
+		return test;
+	if (inputNames?.length !== 1) return test;
+	const answer = answers.get(inputNames[0]);
+	if (!answer) return test;
+	const token = answer.trim();
+	// A child count canonicalizes negative zero before sending it.
+	const validSpelling =
+		kind === "whole-number"
+			? SIGNED_CSQL_NUMBER.test(token)
+			: UNSIGNED_CSQL_NUMBER.test(token) || NEGATIVE_ZERO.test(token);
+	if (validSpelling) return test;
+
+	const rejected = numericInputRejectionGate(condition, kind, inputNames[0]);
+	if (rejected === undefined) return test;
+	return test === condition ? rejected : w.not(rejected);
+}
 
 /**
  * One submission gate for every search-value constraint the running app
@@ -512,18 +533,4 @@ export async function searchInputSubmissionErrorsOnDevice(
 		errors.set(name, message);
 	}
 	return errors;
-}
-
-/** CSQL numeric tokens are stricter than an XPath numeric value. Preserve the
- * emitted guard's vocabulary, including canonicalized negative zero. */
-function isValidRuntimeNumericSpelling(
-	kind: NonNullable<ComposedXPathQuery["runtimeRejections"]>[number]["kind"],
-	value: string,
-): boolean {
-	if (kind === "whole-number") return SIGNED_CSQL_NUMBER.test(value.trim());
-	if (kind === "nonnegative-whole-number") {
-		const trimmed = value.trim();
-		return UNSIGNED_CSQL_NUMBER.test(trimmed) || NEGATIVE_ZERO.test(trimmed);
-	}
-	return true;
 }

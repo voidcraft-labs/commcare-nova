@@ -24,7 +24,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import type { BlueprintDoc, CaseListConfig, Uuid } from "@/lib/domain";
+import { searchConditionOf } from "@/lib/domain/searchConditions";
 import {
 	type CaseListStepSession,
 	caseListStepSession,
@@ -34,6 +35,10 @@ import {
 	type PreviewSearchSessionValues,
 	previewSessionValues,
 } from "@/lib/preview/engine/identity";
+import {
+	expressionLookupsCovered,
+	type PreviewLookupData,
+} from "@/lib/preview/engine/lookupEvaluation";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import type { SearchInputValues } from "@/lib/preview/engine/runtimeBindings";
 import {
@@ -94,7 +99,8 @@ export function useCaseListStepSession(
 /** What a Results read sends for a submitted search's `_xpath_query` rows:
  * nothing to send (no submission, or the registered case, read by its id),
  * values still being worked out, values that can't be worked out until the
- * device's cases load again (`retry` reads them again), or the values. */
+ * device's cases or a required table load again, or the values. The list
+ * shares its table retry with the Search screen. */
 export type SubmittedSearchDeviceValues =
 	| Exclude<SubmissionValuesState, { kind: "unavailable" }>
 	| { readonly kind: "unavailable"; readonly retry: () => Promise<void> };
@@ -104,6 +110,7 @@ export type SubmissionValuesState =
 	| { readonly kind: "none" }
 	| { readonly kind: "pending" }
 	| { readonly kind: "unavailable" }
+	| { readonly kind: "lookup-failed" }
 	| {
 			readonly kind: "ready";
 			readonly value: SearchCsqlRuntimeWire | undefined;
@@ -115,9 +122,8 @@ export interface SearchSubmission {
 	readonly answers: SearchInputValues;
 }
 
-/** Whether the world a submission's values read is there: `ready`, still
- * loading, or `failed` (the device's cases the search reads didn't load). */
-export type SearchWorld = "ready" | "waiting" | "failed";
+/** A failed restore and a failed table load have different retries. */
+export type SearchWorld = "ready" | "waiting" | "failed" | "lookup-failed";
 
 /**
  * The values a submission's read sends: the values kept for it (the module's
@@ -136,7 +142,29 @@ export function submittedSearchDeviceValues(
 	if (submission === undefined) return { kind: "none" };
 	const found = kept.find((entry) => entry?.key === submission.key);
 	if (found !== undefined) return { kind: "ready", value: found.values.value };
+	if (world === "lookup-failed") return { kind: "lookup-failed" };
 	return world === "failed" ? { kind: "unavailable" } : { kind: "pending" };
+}
+
+/** Only the expressions that build the request need their tables here.
+ * The screen handles prompt defaults and checks separately. */
+function searchRequestLookupsCovered(
+	config: CaseListConfig,
+	lookup: PreviewLookupData | undefined,
+): boolean {
+	const condition = searchConditionOf(config);
+	return (
+		(!condition || expressionLookupsCovered(condition, lookup)) &&
+		config.searchInputs.every(
+			(input) =>
+				input.kind !== "advanced" ||
+				expressionLookupsCovered(input.predicate, lookup),
+		) &&
+		(config.searchFilters ?? []).every(
+			(filter) =>
+				!("value" in filter) || expressionLookupsCovered(filter.value, lookup),
+		)
+	);
 }
 
 /**
@@ -160,10 +188,13 @@ export function searchWorld(args: {
 	readonly deviceCases: CaseDatabaseSnapshot | null;
 	readonly deviceCasesLoad: "idle" | "loading" | "ready" | "error";
 	readonly lookup: { readonly kind: string };
+	readonly missingRequestLookup?: boolean;
 }): SearchWorld {
 	if (awaitsPreviewIdentity(args.session)) return "waiting";
 	if (args.readsCaseDatabase && args.deviceCases === null)
 		return args.deviceCasesLoad === "error" ? "failed" : "waiting";
+	if (args.missingRequestLookup)
+		return args.lookup.kind === "error" ? "lookup-failed" : "waiting";
 	return args.lookup.kind === "loading" ? "waiting" : "ready";
 }
 
@@ -216,19 +247,29 @@ export function useSubmittedSearchDeviceValues(args: {
 		() => previewSessionValues(identity, withNavigationWidth(device)),
 		[identity, device],
 	);
+	// A live edit may introduce a table while retaining the same answers.
+	// Without its definition the emitter can omit a clause, and a retry
+	// changes neither the submission key nor the source of that clause.
+	const live = args.liveAction === true && args.submission !== undefined;
+	const config = module?.caseListConfig;
+	const lookup = lookupStatus.kind === "data" ? lookupStatus.data : undefined;
+	const missingRequestLookup = useMemo(
+		() => live && !!config && !searchRequestLookupsCovered(config, lookup),
+		[live, config, lookup],
+	);
 	const world = searchWorld({
 		session,
 		readsCaseDatabase,
 		deviceCases: deviceCases.snapshot,
 		deviceCasesLoad: deviceCasesLoad.status,
 		lookup: lookupStatus,
+		missingRequestLookup,
 	});
 	// An edited action can add, remove or reorder guards without changing a
 	// single answer key. Compare the emitted source before rendering Results,
 	// and retire an in-flight evaluation on that same change. A case refresh
 	// or a wording edit keeps the request the device already sent.
 	const { doc, moduleUuid } = args;
-	const live = args.liveAction === true && args.submission !== undefined;
 	const actionSource = useMemo(
 		() =>
 			live && moduleUuid !== undefined
@@ -255,14 +296,14 @@ export function useSubmittedSearchDeviceValues(args: {
 		args,
 		deviceCases,
 		session,
-		lookupStatus,
+		lookup,
 		engine,
 	});
 	latest.current = {
 		args,
 		deviceCases,
 		session,
-		lookupStatus,
+		lookup,
 		engine,
 	};
 	const pendingKey =
@@ -286,8 +327,6 @@ export function useSubmittedSearchDeviceValues(args: {
 		)
 			return;
 		const controller = new AbortController();
-		const lookup =
-			input.lookupStatus.kind === "data" ? input.lookupStatus.data : undefined;
 		/* What the values are worked out from, read with the same document
 		 * and worker the evaluation reads. */
 		const source =
@@ -306,7 +345,7 @@ export function useSubmittedSearchDeviceValues(args: {
 				session: input.session,
 				sessionData: input.args.sessionData,
 				caseDatabase: input.deviceCases.snapshot,
-				...(lookup === undefined ? {} : { lookup }),
+				...(input.lookup === undefined ? {} : { lookup: input.lookup }),
 			},
 			/* No signal reaches the worker: cancelling a request terminates it,
 			 * and with it the Search screen's other checks. A superseded

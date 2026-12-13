@@ -27,15 +27,16 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Compare Android results and Web Apps validation
-        run: npm test -- --maxWorkers=1 lib/commcare/reader/search/__tests__/guardSplit.test.ts lib/deployment/reading/__tests__/firstPublishChanges.test.ts lib/commcare/__tests__/projectSpaceCompatibility.test.ts lib/preview/engine/__tests__/searchInputValidation.test.ts lib/commcare/suite/case-search
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/hooks/__tests__/searchSubmissionValues.test.ts lib/preview/hooks/__tests__/useSearchInputRunState.test.tsx lib/preview/hooks/__tests__/searchResultsLoadState.test.ts components/preview/shared/__tests__/SearchCheckboxRows.test.tsx lib/commcare/suite/case-search lib/commcare/csql/__tests__
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Confirm the earlier read and publish failures on a dated lookup
+      - name: Verify the earlier numeric and lookup behavior
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=c607992c --worktree -- lib/commcare/suite/case-search/moduleXPathQuery.ts lib/commcare/suite/case-search/xpathQuery.ts lib/commcare/reader/search/guardSplit.ts lib/deployment/reading/firstPublishChanges.ts
+          git restore --source=751a9333 --worktree -- components/preview/screens/CaseListScreen.tsx lib/commcare/csql/runtimeCsqlNumericSafety.ts lib/preview/engine/searchInputValidation.ts lib/preview/hooks/useSearchCsqlRuntime.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/commcare/reader/search/__tests__/guardSplit.test.ts lib/deployment/reading/__tests__/firstPublishChanges.test.ts lib/commcare/__tests__/projectSpaceCompatibility.test.ts -t 'lookup date' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/hooks/__tests__/searchSubmissionValues.test.ts -t 'worker pattern read the same answer|waits for a table added' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |expected|actual' "$RUNNER_TEMP/old"|cut -c1-300|head -58
-          grep -Eq ' FAIL .*lookup date' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*worker pattern read the same answer' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*waits for a table added' "$RUNNER_TEMP/old"
