@@ -4089,6 +4089,7 @@ function sameRetypeTest(
 	if (!condition) return false;
 	let common = 0;
 	while (common < guard.length && guard[common] === update[common]) common++;
+	let invalid = false;
 	const project = (tree: FormSyntax, bind: readonly string[]) => {
 		const visit = (
 			node: FormSyntax,
@@ -4103,6 +4104,10 @@ function sameRetypeTest(
 				if (predicate && !current) return node;
 				let up = 0;
 				while (steps[up] === "..") up++;
+				if (up > bind.length || steps.includes("..", up)) {
+					invalid = true;
+					return node;
+				}
 				const shared = Math.min(common, bind.length - up);
 				const down = bind.slice(shared, bind.length - up);
 				// A key for comparison only. The brackets cannot be part of
@@ -4147,9 +4152,9 @@ function sameRetypeTest(
 		};
 		return visit(tree);
 	};
-	return sameSyntax(project(test, guard), project(condition, update), {
-		ruleSet: "form",
-	});
+	const atGuard = project(test, guard);
+	const atUpdate = project(condition, update);
+	return !invalid && sameSyntax(atGuard, atUpdate, { ruleSet: "form" });
 }
 
 /** A guard can keep a calculation of its own, including a choice unrelated

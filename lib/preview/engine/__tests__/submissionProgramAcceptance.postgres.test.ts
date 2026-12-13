@@ -26,6 +26,7 @@ import {
 	addFixtureField,
 	buildDoc,
 	caseListConfig,
+	type FieldSpec,
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
@@ -1652,6 +1653,194 @@ describe("engine → builder → executor acceptance", () => {
 			});
 		},
 	);
+
+	async function submitRelativeComparisons(args: {
+		fields: FieldSpec[];
+		answers: Record<string, string>;
+		values: Record<string, Expression>;
+		history: "required" | "absent";
+	}) {
+		const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+			extraRoot: args.fields,
+		});
+		for (const name of Object.keys(args.values))
+			doc.caseTypes?.[0].properties.push({
+				name,
+				label: proseText(name),
+				data_type: "text",
+			});
+		doc.forms[formUuid].caseOperations = [
+			own(),
+			{
+				uuid: OP_ROOT,
+				id: "compare_answers",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: chosen(moduleUuid) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "compare_answers"],
+				},
+				writes: Object.entries(args.values).map(([property, value]) => ({
+					property,
+					value,
+				})),
+			},
+		];
+		assertAdmittedPreviewDoc(doc);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		const { opening, snapshot } = await openSignedPatientForm(
+			store,
+			doc,
+			formUuid,
+		);
+		const mutation = await recordWorkerSubmission({
+			history: args.history,
+			doc,
+			form: formUuid,
+			entry: ENTRY_KEY,
+			device: webAppsDevice(),
+			caseDatabase: snapshot,
+			caseId: SESSION_CASE,
+			entryChoices: formCaseSelections(doc, formUuid).map(({ uuid }) => ({
+				selectionUuid: uuid,
+				caseId: SESSION_CASE,
+				caseName: "Ada",
+			})),
+			heldEntryValues: opening.resolvedEntries,
+			answers: args.answers,
+		});
+		await submitMutation(doc, store, mutation, undefined, undefined, opening);
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		const saved = await db
+			.selectFrom("cases")
+			.select("properties")
+			.where("app_id", "=", APP_ID)
+			.where("case_id", "=", SESSION_CASE)
+			.executeTakeFirstOrThrow();
+		return saved.properties;
+	}
+
+	it.each([
+		["1.0000000000005", "first", "yes"],
+		["1.000000000002", "other", "no"],
+		["2", "second", "no"],
+	] as const)(
+		"uses Core equality for a signed relative Decimal in Save to Case at %s",
+		async (answer, branch, equals_one) => {
+			// A switch prints a chain of if tests. XPathEqExpr.testEquality
+			// compares the original Decimal with each number within 1e-12.
+			const amount = term({ ...formField(U("amount")), spelling: "relative" });
+			const saved = await submitRelativeComparisons({
+				fields: [f({ kind: "decimal", id: "amount" })],
+				answers: { "/data/amount": answer },
+				history: "absent",
+				values: {
+					branch: switchExpr(
+						amount,
+						[
+							switchCase(literal(1), term(literal("first"))),
+							switchCase(literal(2), term(literal("second"))),
+						],
+						term(literal("other")),
+					),
+					equals_one: ifExpr(
+						eq(amount, literal(1)),
+						term(literal("yes")),
+						term(literal("no")),
+					),
+				},
+			});
+			expect(saved).toEqual({ branch, equals_one });
+		},
+	);
+
+	it("compares signed relative Text with numeric and quoted literals in Save to Case", async () => {
+		const code = term({ ...formField(U("code")), spelling: "relative" });
+		// The type annotation leaves the number unquoted on the wire.
+		const numeric = qualifiedLiteral(1, "text");
+		const quoted = literal("1");
+		const flag = (condition: Expression) =>
+			ifExpr(condition, term(literal("yes")), term(literal("no")));
+		const saved = await submitRelativeComparisons({
+			fields: [f({ kind: "text", id: "code" })],
+			answers: { "/data/code": "01" },
+			history: "absent",
+			values: {
+				equals_number: flag(eq(code, numeric)),
+				equals_text: flag(eq(code, quoted)),
+				in_numbers: flag(isIn(code, literal("2"), numeric)),
+				in_text: flag(isIn(code, literal("2"), quoted)),
+				branch: switchExpr(
+					code,
+					[
+						switchCase(quoted, term(literal("quoted"))),
+						switchCase(numeric, term(literal("numeric"))),
+					],
+					term(literal("other")),
+				),
+			},
+		});
+		expect(saved).toEqual({
+			equals_number: "yes",
+			equals_text: "no",
+			in_numbers: "yes",
+			in_text: "no",
+			branch: "numeric",
+		});
+	});
+
+	it("compares signed relative Hidden Values from wildcard children in Save to Case", async () => {
+		// Recalculate.wrapData handles a number before the choice-list cast.
+		// Both children submit "1", but only the number equals the text "01".
+		const matches = (id: string) =>
+			ifExpr(
+				eq(term({ ...formField(U(id)), spelling: "relative" }), literal("01")),
+				term(literal("yes")),
+				term(literal("no")),
+			);
+		const saved = await submitRelativeComparisons({
+			fields: [
+				f({
+					kind: "group",
+					id: "amounts",
+					// FormDef.initialize runs the wildcard after starting values.
+					// Editing one named child does not trigger the wildcard path.
+					children: [
+						f({ kind: "int", id: "amount", default_value: "1" }),
+						f({ kind: "text", id: "label", default_value: "'1'" }),
+					],
+				}),
+				f({
+					kind: "hidden",
+					id: "codes",
+					answerType: "multi_select",
+					calculate: "/data/amounts/*[1]",
+				}),
+				f({
+					kind: "hidden",
+					id: "copy",
+					answerType: "multi_select",
+					calculate: "#form/codes",
+				}),
+				f({
+					kind: "hidden",
+					id: "text_codes",
+					answerType: "multi_select",
+					calculate: "/data/amounts/*[2]",
+				}),
+			],
+			answers: {},
+			history: "required",
+			values: {
+				direct: matches("codes"),
+				copied: matches("copy"),
+				as_text: matches("text_codes"),
+			},
+		});
+		expect(saved).toEqual({ direct: "yes", copied: "yes", as_text: "no" });
+	});
 
 	// A record literal keeps its spelling on the wire (wireLiteral writes
 	// the Boolean primitive as 'true'). Neither operand names a choice UUID.

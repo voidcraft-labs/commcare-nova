@@ -816,6 +816,16 @@ export function canReturnNumericCaseText(
 		case "id-of":
 			return generatedScalar(expr, ctx) !== undefined;
 		case "term": {
+			// An annotation tells storage which values fit. The form prints
+			// the literal itself, so only its value decides whether Core
+			// sees a number or quoted text, including in a membership test.
+			if (expr.term.kind === "literal")
+				return (
+					use === "comparison" &&
+					ctx.reading !== "search" &&
+					expr.term.data_type !== undefined &&
+					(typeof expr.term.value === "number") !== isNumericOperand(expr, ctx)
+				);
 			if (expr.term.kind === "form-node")
 				return (
 					generatedScalar(expr, ctx) !== undefined ||
@@ -3491,25 +3501,28 @@ function compileIf(
 	) as unknown as AliasableExpression<unknown>;
 }
 
-/** A form's switch is a chain of independent equalities. A simple SQL CASE
- * cannot compare a Text answer with a number or match a blank numeric answer
- * against a blank literal. Both need the same scalar reading as equality. */
+/** A device switch is a chain of independent equalities. Even if every
+ * arm compares two numbers, a simple SQL CASE tests exact equality and
+ * misses Core's tolerance. Use the same scalar comparison for mixed
+ * answers and blank literals. */
 function switchNeedsCaseScalar(
 	on: DomainExpression,
 	cases: readonly SwitchCase[],
 	ctx: ExpressionCompileContext,
 ) {
 	if (canReturnNumericCaseText(on, ctx, "comparison")) return true;
-	const selection = canReturnMultiSelect(on, ctx);
-	if (!selection && ctx.formFieldTypes === undefined) return false;
 	const type = scalarDataType(typeOf(on, recordQueryContextFor(ctx))?.data);
-	const numeric = type === "int" || type === "decimal";
-	if (!selection && !numeric && type !== "text" && type !== "single_select")
+	if (type === "int" || type === "decimal") return true;
+	if (
+		!canReturnMultiSelect(on, ctx) &&
+		(ctx.formFieldTypes === undefined ||
+			(type !== "text" && type !== "single_select"))
+	)
 		return false;
 	return cases.some(
 		({ when }) =>
 			when.kind === "literal" &&
-			(when.value === null || numeric !== (typeof when.value === "number")),
+			(when.value === null || typeof when.value === "number"),
 	);
 }
 

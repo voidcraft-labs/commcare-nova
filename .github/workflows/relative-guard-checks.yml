@@ -25,16 +25,18 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Verify opening, update and guard behavior
-        run: npm test -- --maxWorkers=2 lib/commcare/reader lib/commcare/__tests__/casePlacementPlan.test.ts lib/commcare/validator/rules/__tests__/casePlacement.test.ts
+      - uses: ./.github/actions/pull-test-image
+      - name: Verify numeric comparisons and typed hidden values
+        run: |
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts -t 'signed relative (Decimal|Text|Hidden Values)|switch'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check the controls on the earlier reader
+      - name: Compare the earlier compiler and worker
         if: ${{ !cancelled() }}
         run: |
           export NO_COLOR=1
           unset FORCE_COLOR
-          git restore --source=HEAD~ --worktree -- lib/commcare/casePlacementPlan.ts
-          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/saveToCase.{boundary,roundTrip}.test.ts > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/old"|cut -c1-322|head -80
+          git restore --source=HEAD~ --worktree -- lib/case-store/sql/compileExpression.ts lib/preview/engine/formWorkerHistory.ts
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts -t 'signed relative (Decimal|Text|Hidden Values)|a device switch takes' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          tail -161 "$RUNNER_TEMP/old"
           grep -Eq ' FAIL ' "$RUNNER_TEMP/old"
