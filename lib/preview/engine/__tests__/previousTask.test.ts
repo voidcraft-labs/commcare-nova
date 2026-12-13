@@ -7,13 +7,16 @@ import {
 	nestSecondModule,
 	registrationNestedDoc,
 } from "@/lib/commcare/__tests__/nestedMenuWireFixture";
+import { simpleSearchInputDef, type Uuid } from "@/lib/domain";
 import { afterSubmitRoute } from "@/lib/preview/afterSubmitRouting";
 import { ANDROID_RULES } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
 import type { CaseRow } from "../caseDataBindingTypes";
 import { formNavigation } from "../navigationProjection";
 import {
+	previousTaskFormChoices,
 	previousTaskFormSelectors,
+	previousTaskRecordChoices,
 	resolvePreviousTask,
 	selectionsForModuleTask,
 	selectionsForStaticModuleTask,
@@ -448,6 +451,126 @@ it("returns a submenu with the submitted record even when another menu last sele
 });
 
 describe("the preceding task of a form that walks its own choices", () => {
+	it("keeps a shared primary only for its own sibling, even when another form uses the same tag", () => {
+		const parent = testUuid("source");
+		const other = testUuid("other-source");
+		const sibling = testUuid("sibling");
+		const unrelated = testUuid("unrelated");
+		const selection = testUuid("chosen");
+		const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+		const blueprint = buildDoc(
+			{
+				caseTypes: ["record", "clinic"].map((name) => ({
+					name,
+					properties: [],
+				})),
+				modules: [
+					{
+						name: "Clinics",
+						caseType: "clinic",
+						caseListConfig: list(),
+						forms: [parent, other].map((uuid, i) => ({
+							uuid,
+							name: `Review ${i}`,
+							type: "followup" as const,
+							fields: [f({ kind: "text", id: "note" })],
+						})),
+					},
+					{
+						uuid: MODULE,
+						name: "Records",
+						caseType: "record",
+						caseListConfig: list(),
+						forms: [
+							{
+								uuid: FORM,
+								name: "Visit",
+								type: "followup",
+								postSubmit: "previous",
+							},
+							{ uuid: sibling, name: "Check", type: "followup" },
+							{ uuid: unrelated, name: "Other", type: "followup" },
+						],
+					},
+				],
+			},
+			(draft) => {
+				// Only shared entries appear here. Their menu must already
+				// be Advanced for the replacement choice to exist.
+				draft.modules[MODULE].heldKind = "advanced";
+				for (const source of [parent, other]) {
+					const uuid = source === parent ? selection : testUuid("other-choice");
+					draft.forms[source].caseSelections = [
+						{
+							uuid,
+							name: "Clinic",
+							tag: "destination",
+							caseType: "clinic",
+							source: { kind: "choose", module: draft.moduleOrder[0] },
+						},
+					];
+					for (const entry of source === parent ? [FORM, sibling] : [unrelated])
+						draft.forms[entry].shadowOf = {
+							form: source,
+							selections: [
+								{
+									kind: "replace",
+									selection: uuid,
+									caseType: "record",
+									source: { kind: "choose", module: MODULE },
+								},
+							],
+						};
+				}
+			},
+		);
+		expect(projectPreviousTask(blueprint, FORM)).toMatchObject({
+			destination: { kind: "menu", moduleUuid: MODULE },
+			retainedSelections: [{ moduleUuid: MODULE, selectionUuids: [selection] }],
+		});
+		const opened = {
+			doc: blueprint,
+			formUuid: FORM,
+			platform: "android" as const,
+			submittedCaseIds: ["clinic-1"],
+			selections: {},
+			entryChoices: [{ selectionUuid: selection, caseId: "clinic-1" }],
+			caseDatabase: {
+				rows: [{ ...row("clinic-1"), case_type: "clinic" }],
+				indices: [],
+			},
+		};
+		const task = resolvePreviousTask(opened);
+		expect(task.selections[MODULE]).toMatchObject({
+			caseType: "record",
+			cases: [
+				{
+					caseId: "clinic-1",
+					caseType: "clinic",
+					caseProperties: { note: "Saved" },
+				},
+			],
+		});
+		const resume = (form: Uuid) =>
+			previousTaskFormChoices(
+				blueprint,
+				form,
+				task.selections,
+				task.sourceFormUuid,
+			);
+		expect(resume(sibling)).toEqual(opened.entryChoices);
+		expect(resume(unrelated)).toEqual([]);
+		expect(
+			previousTaskFormChoices(blueprint, sibling, task.selections),
+		).toEqual([]);
+		expect(() =>
+			resolvePreviousTask({ ...opened, submittedCaseIds: ["clinic-2"] }),
+		).toThrow("absent from the saved device state");
+		expect(() =>
+			resolvePreviousTask({ ...opened, platform: "web-apps" }),
+		).toThrow("absent from the saved device state");
+	});
+
 	it("keeps the earlier choice the frame retains by its identity, not as a menu's", () => {
 		const blueprint = independentChoicesBlueprint("practice");
 		const form = Object.values(blueprint.forms).find(
@@ -481,5 +604,95 @@ describe("the preceding task of a form that walks its own choices", () => {
 			{ selectionUuid: first.uuid, caseId: "ada", caseName: "ada" },
 		]);
 		expect(task.selections).toEqual({});
+	});
+
+	it("binds only the exact ordered prefix retained by a direct Previous", () => {
+		const doc = independentChoicesBlueprint("practice");
+		const form = doc.forms[doc.formOrder[doc.moduleOrder[0]][0]];
+		const [first, second] =
+			form.caseSelections?.filter(
+				(choice) => choice.source.kind === "choose",
+			) ?? [];
+		if (!first || !second) throw new Error("Expected a pair of manual choices");
+		const earlier = {
+			...first,
+			uuid: testUuid("earlier-person"),
+			name: "Earlier person",
+			tag: "earlier",
+		};
+		form.caseSelections = [earlier, first, second];
+		form.postSubmit = "previous";
+		const a = { selection: earlier.uuid, caseId: "a" };
+		const b = { selection: first.uuid, caseId: "b" };
+		const c = { selection: second.uuid, caseId: "c" };
+		const retained = (choices: (typeof a)[]) =>
+			previousTaskRecordChoices(doc, form.uuid, choices);
+		expect(retained([a, b, c])).toEqual([a, b]);
+		expect(retained([b, a, c])).toBeUndefined();
+		expect(retained([a, c, b])).toBeUndefined();
+		expect(retained([a, b])).toBeUndefined();
+		form.postSubmit = "firstMenu";
+		expect(retained([a, b, c])).toBeUndefined();
+	});
+
+	it("returns to the second choice after Android Search supplied a clinic for the first", () => {
+		const doc = independentChoicesBlueprint("practice");
+		const menu = doc.modules[doc.moduleOrder[0]];
+		const form = doc.forms[doc.formOrder[menu.uuid][0]];
+		const [first, second] =
+			form.caseSelections?.filter(
+				(choice) => choice.source.kind === "choose",
+			) ?? [];
+		if (!menu.caseListConfig || !first || !second)
+			throw new Error("Expected two independent choices on the people list");
+		doc.appSettings.runsOnlyOn = "android";
+		doc.caseTypes?.push({ name: "clinic", properties: [] });
+		menu.caseListConfig.additionalCaseTypes = ["clinic"];
+		menu.caseListConfig.searchInputs = [
+			simpleSearchInputDef(testUuid("id"), "case_id", "ID", "text", "case_id"),
+		];
+		menu.caseSearchConfig = { workflow: "listFirst" };
+		form.postSubmit = "previous";
+		form.caseOperations = form.caseOperations?.filter(
+			(op) => op.action === "own",
+		);
+		const saved = {
+			doc,
+			formUuid: form.uuid,
+			platform: "android" as const,
+			submittedCaseIds: ["person-2"],
+			selections: {},
+			entryChoices: [
+				{ selectionUuid: first.uuid, caseId: "clinic-1" },
+				{ selectionUuid: second.uuid, caseId: "person-2" },
+			],
+			caseDatabase: {
+				rows: [
+					{ ...row("clinic-1"), case_type: "clinic" },
+					{ ...row("person-2"), case_type: "person" },
+				],
+				indices: [],
+			},
+		};
+		const task = resolvePreviousTask(saved);
+		expect(task.destination).toMatchObject({
+			kind: "record-selection",
+			formUuid: form.uuid,
+			selectingModuleUuids: [menu.uuid],
+		});
+		expect(task.entryChoices).toEqual([
+			{ selectionUuid: first.uuid, caseId: "clinic-1", caseName: "clinic-1" },
+		]);
+		expect(task.selections).toEqual({});
+		expect(() =>
+			resolvePreviousTask({ ...saved, platform: "web-apps" }),
+		).toThrow("absent from the saved device state");
+		menu.caseSearchConfig = {
+			workflow: "listFirst",
+			resultRecordTypes: "primary-only",
+		};
+		expect(() => resolvePreviousTask(saved)).toThrow(
+			"absent from the saved device state",
+		);
 	});
 });

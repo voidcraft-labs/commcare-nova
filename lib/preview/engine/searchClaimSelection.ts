@@ -1,4 +1,3 @@
-import { readSearchAnswerKey } from "./searchDraftKeys";
 import "server-only";
 
 import { z } from "zod";
@@ -14,8 +13,13 @@ import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { previewMenuCaseContext } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import { runningCaseSelectionQuery } from "./caseDataBindingHelpers";
+import { readSearchAnswerKey } from "./searchDraftKeys";
 import { searchInputAnswerKeys } from "./searchRunState";
-import { type ServerSearchWorld, serverRecordsRead } from "./serverSearchRead";
+import {
+	type ServerSearchRequest,
+	type ServerSearchWorld,
+	serverRecordsRead,
+} from "./serverSearchRead";
 
 const recordIds = z
 	.array(z.string().min(1).max(255))
@@ -61,6 +65,7 @@ async function selectionMembership(
 	world: ServerSearchWorld,
 	source: ClaimPriorSelection,
 	prior: boolean,
+	formEntry?: ServerSearchRequest["formEntry"],
 ): Promise<SearchClaimMembership> {
 	/* A menu listing another menu's forms keeps its own Search and takes its
 	 * case type and selection from that menu. */
@@ -68,7 +73,8 @@ async function selectionMembership(
 	if (!mod?.caseType || source.caseIds.length > caseSelectionMaximum(mod))
 		throw new SearchChoiceUnavailable();
 	const searching = source.answers !== undefined;
-	if (searching && !effectiveCaseSearchConfig(mod))
+	const search = searching ? effectiveCaseSearchConfig(mod) : undefined;
+	if (searching && (!search || (formEntry && search.formsReadSearch)))
 		throw new SearchChoiceUnavailable();
 	const fields = mod.caseListConfig?.searchInputs ?? [];
 	const names = new Set(fields.map(({ name }) => name));
@@ -76,14 +82,18 @@ async function selectionMembership(
 		fields,
 		previewPlatformRules(world.device.platform),
 	);
+	const submittedForChoice =
+		search && !search.formsReadSearch && !prior && !source.defaultSearch;
 	const answers = source.defaultSearch
 		? undefined
-		: source.answers?.filter((input) =>
-				keys.has(readSearchAnswerKey(input.name, names)),
-			);
+		: submittedForChoice
+			? source.answers
+			: source.answers?.filter((input) =>
+					keys.has(readSearchAnswerKey(input.name, names)),
+				);
 	const prepared = await serverRecordsRead(
 		world,
-		{ moduleUuid: source.moduleUuid, answers },
+		{ moduleUuid: source.moduleUuid, answers, formEntry, submittedForChoice },
 		() => new SearchChoiceUnavailable(),
 	);
 	if (
@@ -97,6 +107,24 @@ async function selectionMembership(
 		(!searching && !prepared.read.restoreScope)
 	)
 		throw new SearchChoiceUnavailable();
+	// A standalone Search gives its result to the pending form datum.
+	// Check the submitted inputs, including hidden and starting values,
+	// against that step. A different run cannot supply this choice.
+	if ((formEntry || submittedForChoice) && source.answers) {
+		const values = prepared.search.inputValues;
+		const submitted = new Map(
+			source.answers.map(({ name, value }) => [
+				readSearchAnswerKey(name, names),
+				value,
+			]),
+		);
+		if (
+			submitted.size !== source.answers.length ||
+			submitted.size !== values.size ||
+			[...values].some(([key, value]) => submitted.get(key) !== value)
+		)
+			throw new SearchChoiceUnavailable();
+	}
 	return {
 		query: runningCaseSelectionQuery(prepared.read),
 		caseIds: source.caseIds,
@@ -107,8 +135,9 @@ async function selectionMembership(
 export function searchClaimSelection(
 	world: ServerSearchWorld,
 	source: SearchClaimSource,
+	formEntry?: ServerSearchRequest["formEntry"],
 ) {
-	return selectionMembership(world, source, false);
+	return selectionMembership(world, source, false, formEntry);
 }
 
 /** Reconstruct only the menu selections that supply an entry's earlier datums.

@@ -1,0 +1,36 @@
+name: Targeted shared-worker-checks tests
+on:
+  push:
+    branches: [step7/shared-worker-checks]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Verify Advanced choices and their matching across forms
+        run: npm test -- --maxWorkers=1 lib/commcare/__tests__/{sharedFormEntries,entryDatumIds}.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts lib/preview/__tests__/caseSelectionNavigation.test.ts lib/preview/engine/__tests__/previousTask.test.ts lib/commcare/__tests__/{formLinkProjection,sharedEntryNavigation}.test.ts lib/commcare/reader/menus/__tests__/afterSubmit.hqShapes.test.ts
+      - name: Verify Search and linked choices on the worker's device
+        if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formOpeningAction,automaticCaseCarry,searchPopulation}.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+

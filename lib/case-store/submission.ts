@@ -93,6 +93,8 @@ export interface SubmissionReceiptIdentity {
  */
 export interface SubmissionReceiptClaim extends SubmissionReceiptIdentity {
 	readonly expectedAppMutationSeq: number;
+	/** Signed opening choices retained by Previous on this device. */
+	readonly previousChoicesDigest?: string;
 	readonly openingCarryScope?: string;
 	readonly openingModuleUuid?: Uuid;
 	/** Digest of the exact committed Blueprint whose after-submit topology the

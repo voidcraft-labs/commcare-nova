@@ -10,6 +10,7 @@ import {
 	type BlueprintDoc,
 	blueprintDocSchema,
 	entryDatumSupplies,
+	formLinkTargetSupplies,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -23,12 +24,14 @@ import {
 } from "@/lib/domain/expression/__tests__/instanceReadsFixture";
 import { eq, prop, term } from "@/lib/domain/expression/builders";
 import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
+import { sharedVisitsBlueprint } from "../../../proof/targeted/documents/sharedVisitEntries";
 import { compileCcz } from "../compiler";
 import { expandDoc } from "../expander";
 import {
 	caseListStepDatumId,
 	entryDatumIds,
 	formLinkProjectionContext,
+	formLinkTargetDatumIds,
 } from "../formLinkProjection";
 import { runValidation } from "../validator/runner";
 import { assertGenerated } from "./compilerEvidence";
@@ -113,6 +116,29 @@ function allElements(node: XmlEvidence): XmlEvidence[] {
 }
 
 describe("entry datum identities on the emitted session", () => {
+	it("addresses a shared form's repeated list by each replacement and added choice", () => {
+		const doc = sharedVisitsBlueprint("shared-link-choices");
+		const [moduleUuid] = doc.moduleOrder;
+		const [, formUuid] = doc.formOrder[moduleUuid];
+		const shared = doc.forms[formUuid].shadowOf;
+		if (!shared) throw new Error("Expected the referral entry");
+		const target = { type: "form", moduleUuid, formUuid } as const;
+		const expected = shared.selections.map((choice) => ({
+			kind: "form-selection",
+			selection: choice.kind === "replace" ? choice.selection : choice.uuid,
+		}));
+		// All three choices draw from People. No single menu ID can name one.
+		expect(
+			formLinkTargetSupplies(doc, target).refs.map(({ ref }) => ref),
+		).toEqual(expected);
+		const frame = formLinkTargetDatumIds(
+			doc,
+			formLinkProjectionContext(doc),
+			target,
+		);
+		expect(frame.map(({ refs }) => refs)).toEqual(expected.map((ref) => [ref]));
+	});
+
 	it("gives only non-repeat child creates an identity, keeping their action index", () => {
 		const doc = buildDoc({
 			caseTypes: [

@@ -4587,6 +4587,13 @@ async function resolveOperationProgram(
 			placement?.kind === "save-to-case" && placement.keepTargetId === true;
 		const usesOpeningTarget =
 			instance.envelope.own ||
+			// A calculated selection can supply a different type from its
+			// label. Its signed primary ID and type passed the live scope
+			// check in loadSelectedCaseAnchors before any effects.
+			(operation.target.kind === "session" &&
+				instance.sessionCaseId !== undefined &&
+				(args.ordinary.kind === "followup" || args.ordinary.kind === "close") &&
+				args.ordinary.openedRecordTypes?.has(instance.sessionCaseId)) ||
 			(placement?.kind === "save-to-case" &&
 				placement.directSelectionId === true) ||
 			(placement?.kind === "advanced" &&

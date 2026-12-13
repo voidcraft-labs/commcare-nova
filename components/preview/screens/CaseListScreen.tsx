@@ -197,6 +197,8 @@ import { ordinaryCaseResultCell } from "@/lib/preview/caseMap";
 import {
 	caseSelectionRouteCaseAction,
 	caseSelectionRowAction,
+	entryChoiceBehavior,
+	formEntryParentCase,
 	parentCaseConstraint as selectedParentConstraint,
 } from "@/lib/preview/caseSelectionNavigation";
 import {
@@ -1268,6 +1270,13 @@ export function CaseListScreen({
 	 * not the worker's restore; so do the reads of cases chosen from them. */
 	const readsSearchResults =
 		fixedResultCaseIds !== undefined || activeSearchInputValues !== undefined;
+	/* A search action's claim is its remote request's own post, posted as
+	 * soon as a result is chosen; a menu whose forms read the search posts
+	 * as the form opens. */
+	const claimsAtResult = !formsReadSearch && readsSearchResults;
+	// A registration return can also display a single keyed row. Only a
+	// standalone Search uses its own selection and rewinds into a form step.
+	const standaloneSearch = claimsAtResult && fixedResultCaseIds === undefined;
 	const readDoc = useMemo(
 		() =>
 			readsSearchResults
@@ -1750,14 +1759,26 @@ export function CaseListScreen({
 			!companionLookupDefinitionsCovered(expression, searchEnvironment.lookup),
 	);
 	const selectedParentCases = menuCaseContext?.parentCase;
+	const isFormEntry = entryStep !== undefined;
+	const under = entryStep?.under;
 	const parentCaseConstraint = useMemo(
 		() =>
-			selectedParentConstraint(
-				menuSource.doc,
-				selectionSourceUuid ?? moduleUuid,
-				selectedParentCases,
-			),
-		[menuSource.doc, moduleUuid, selectedParentCases, selectionSourceUuid],
+			isFormEntry
+				? formEntryParentCase(under, standaloneSearch)
+				: selectedParentConstraint(
+						menuSource.doc,
+						selectionSourceUuid ?? moduleUuid,
+						selectedParentCases,
+					),
+		[
+			isFormEntry,
+			under,
+			standaloneSearch,
+			menuSource.doc,
+			moduleUuid,
+			selectedParentCases,
+			selectionSourceUuid,
+		],
 	);
 	const lookupReadsResults = lookupArgumentFormulas.some((formula) => {
 		let reads = false;
@@ -2114,10 +2135,6 @@ export function CaseListScreen({
 		setSelectionAnnouncement(undefined);
 		setReviewSelection(false);
 	}, [previewing, selectionScopeKey]);
-	/* A search action's claim is its remote request's own post, posted as
-	 * soon as a result is chosen; a menu whose forms read the search posts
-	 * as the form opens. */
-	const claimsAtResult = !formsReadSearch && readsSearchResults;
 	/* Results and the Details opened from them are HQ's results rows; a
 	 * browse list is the device's own cases. */
 	const columnDisplayContext = useColumnDisplayContext(
@@ -2819,9 +2836,12 @@ export function CaseListScreen({
 		moduleUuid &&
 		resolveCaseFormContext(menuSource.doc.modules, moduleUuid)
 			?.inlineModuleUuid;
+	const entryChoice =
+		entryStep &&
+		entryChoiceBehavior(entryStep, standaloneSearch, detailColumns.length > 0);
 	const rowAction = caseSelectionRowAction({
-		hasDetails: entryStep
-			? entryStep.confirms
+		hasDetails: entryChoice
+			? entryChoice.confirms
 			: !inlineDetails &&
 				parentListHasDetails !== false &&
 				detailColumns.length > 0,
@@ -3445,8 +3465,6 @@ export function CaseListScreen({
 		explicitRouteCloseRef.current = routeCaseId;
 		goOn(routeCase);
 	}, [routeCase, routeCaseAction, routeCaseId]);
-	// The entry's datum can choose a list's sole record even if it has a
-	// confirmation screen. The module's own list item has no such datum.
 	const resultDetailRequired =
 		readsSearchResults &&
 		hasSearchResultDetail &&
@@ -3492,10 +3510,13 @@ export function CaseListScreen({
 			standingSubmission,
 		],
 	);
+	// The entry's local list can choose a sole record even if it has a
+	// confirmation screen. Standalone Search waits for the worker's choice.
+	const autoSelectSingle = entryChoice?.autoSelectSingle;
 	const automaticallyChosen = useRef(false);
 	useEffect(() => {
 		if (
-			!entryStep?.autoSelectSingle ||
+			!autoSelectSingle ||
 			!current ||
 			automaticallyChosen.current ||
 			state.kind !== "rows" ||
@@ -3504,13 +3525,21 @@ export function CaseListScreen({
 			filterText
 		)
 			return;
-		if (entryStep.confirms)
+		if (rowAction === "detail")
 			automaticallyChosen.current = openChosenDetail(loadedRows[0]);
 		else {
 			automaticallyChosen.current = true;
 			routeCaseGoesOnRef.current?.(loadedRows[0], true);
 		}
-	}, [entryStep, current, state, loadedRows, filterText, openChosenDetail]);
+	}, [
+		autoSelectSingle,
+		current,
+		state,
+		loadedRows,
+		filterText,
+		rowAction,
+		openChosenDetail,
+	]);
 
 	const automaticSelectionCount =
 		state.kind === "rows"
@@ -3864,7 +3893,11 @@ export function CaseListScreen({
 		automatic = false,
 	) => {
 		if (entryStep) {
-			entryStep.onChoose(choiceOf(row), automatic);
+			const choice = choiceOf(row);
+			entryStep.onChoose(
+				standaloneSearch ? choice : { ...choice, searchSource: undefined },
+				automatic,
+			);
 			return;
 		}
 		if (openedFromCaseListMenuItem) {
@@ -5373,7 +5406,7 @@ export function CaseListScreen({
 					(platformRules.caseListDetailWording ? noItemsWording : undefined) ??
 					ownWording.emptyText
 				}
-				parentScoped={menuCaseContext?.parentCase !== undefined}
+				parentScoped={parentCaseConstraint !== undefined}
 				canEdit={canEdit}
 				searchErrorShown={hasSearchInputs && searchActionIsRelevant}
 				noMatchesAction={noMatchesAction}

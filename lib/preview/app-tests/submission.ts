@@ -6,6 +6,7 @@ import {
 	operationSavesOnlyChanged,
 	type Uuid,
 } from "@/lib/domain";
+import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
 import { isParentUserWritePath } from "@/lib/domain/caseWriteViews";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
@@ -35,6 +36,7 @@ import {
 	overlayCaseDatabasePatch,
 	submissionWorkerValues,
 } from "../engine/caseDatabasePatch";
+import { entryWalksChoices } from "../engine/entrySessionData";
 import { evaluateForm, evaluatePostSubmission } from "../engine/evaluateForm";
 import type { FormEvaluationContext } from "../engine/formEvaluationTypes";
 import { submittedEntryPath } from "../engine/formLinkEvaluation";
@@ -48,11 +50,8 @@ import { registrationReturnSearchesFromStart } from "../registrationReturnSearch
 import { type AppTestContext, appTestFlatSelection } from "./context";
 import { appTestDataRefusal } from "./dataRefusal";
 import { AppTestActionError, expectedAppTestRefusal } from "./errors";
-import {
-	appTestFormOpening,
-	appTestHistoryEntry,
-	enterAppTestMenu,
-} from "./navigation";
+import { appTestHistoryEntry, enterAppTestMenu } from "./navigation";
+import { resumeAppTestForm } from "./records";
 import type {
 	AppTestAfterSubmitRoute,
 	AppTestScreen,
@@ -124,6 +123,7 @@ export async function submitAppTest(
 		state.selections[screen.moduleUuid]?.firstMenuSupplier;
 	const retainsOpening =
 		firstMenuSupplier !== undefined ||
+		!!screen.entryChoices?.length ||
 		boundedFlatClose ||
 		formReadsStartingTime(context.doc, screen.formUuid) ||
 		receivedRows.length > 0 ||
@@ -163,6 +163,7 @@ export async function submitAppTest(
 			testOpening: {
 				startedAt: screen.entry.checkpoint.startedAt,
 				firstMenuSupplier,
+				primaryCaseIds: screen.caseIds,
 				datums: evaluated.entryDatums,
 				createIds: screen.entry.checkpoint.caseCreateIds,
 				reads: {
@@ -435,11 +436,7 @@ export async function submitAppTest(
 					? { ...cases, locations: formContext.cases.locations }
 					: cases,
 				lookup: context.lookup,
-				session: {
-					appId: scope.appId,
-					routeModuleUuid: screen.moduleUuid,
-					menuSelections: launch?.selections ?? state.selections,
-				},
+				session: formContext.session,
 				searches: formContext.searches,
 				...(formContext.searchResults === undefined
 					? {}
@@ -521,7 +518,18 @@ export async function submitAppTest(
 		};
 		switch (next.route.kind) {
 			case "previous-task": {
-				const destination = next.route.task.destination;
+				const { destination, entryChoices } = next.route.task;
+				if (destination.kind === "record-selection" && entryChoices.length) {
+					nextState = await resumeAppTestForm(
+						{ ...context, identity },
+						scope,
+						nextState,
+						destination,
+						entryChoices,
+						cases,
+					);
+					break;
+				}
 				nextState = {
 					...nextState,
 					screen:
@@ -531,6 +539,7 @@ export async function submitAppTest(
 								? {
 										kind: "menu",
 										moduleUuid: destination.moduleUuid,
+										previousFormUuid: next.route.task.sourceFormUuid,
 										taskCases: cases,
 									}
 								: {
@@ -617,31 +626,38 @@ export async function submitAppTest(
 				};
 				break;
 			case "form": {
+				const target = next.route;
+				if (entryWalksChoices(context.doc, target.formUuid)) {
+					// An implicit menu choice has no named selection on the
+					// frame. Bind its single carried ID to the form's own datum.
+					const own = ownFormChoice(context.doc, target.formUuid);
+					const carried =
+						carriedFormChoices(target.caseSelections).entryChoices ??
+						(own?.source.kind === "choose" && target.carried.kind === "carried"
+							? [{ selectionUuid: own.uuid, caseId: target.carried.caseId }]
+							: []);
+					nextState = await resumeAppTestForm(
+						{ ...context, identity },
+						scope,
+						{ ...nextState, history: linkedHistory },
+						target,
+						carried,
+						cases,
+					);
+					break;
+				}
 				const ids =
 					next.collection?.cases.map((row) => row.caseId) ??
-					(next.route.carried.kind === "carried"
-						? [next.route.carried.caseId]
-						: []);
+					(target.carried.kind === "carried" ? [target.carried.caseId] : []);
 				nextState = {
 					...nextState,
-					screen:
-						context.doc.forms[next.route.formUuid].caseSelections !== undefined
-							? appTestFormOpening(
-									{ ...context, identity },
-									nextState,
-									next.route.moduleUuid,
-									next.route.formUuid,
-									carriedFormChoices(next.route.caseSelections).entryChoices ??
-										[],
-									cases,
-								)
-							: {
-									kind: "form",
-									moduleUuid: next.route.moduleUuid,
-									formUuid: next.route.formUuid,
-									caseIds: ids,
-									entryCases: cases,
-								},
+					screen: {
+						kind: "form",
+						moduleUuid: target.moduleUuid,
+						formUuid: target.formUuid,
+						caseIds: ids,
+						entryCases: cases,
+					},
 					history: linkedHistory,
 				};
 				break;
