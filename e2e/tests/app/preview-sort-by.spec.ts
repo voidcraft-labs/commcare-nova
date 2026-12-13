@@ -286,7 +286,10 @@ test("Sort by compares Web Apps matches only after filtering deferred Search res
 	await clear.click();
 	await expect(rows).toHaveCount(32);
 	await filter.fill("East 0");
-	await expect(rows).toHaveCount(9);
+	// Both terms match anywhere. Alongside 01 through 09, the zero
+	// also matches 10, 20 and 30.
+	await expect(rows).toHaveCount(12);
+	await expect(rows.last()).toContainText("East 30");
 	await nextVisit();
 	await expect(main.getByText(/negative wait time/)).toBeVisible();
 	await expect(cases).toHaveCount(0);
