@@ -1258,6 +1258,7 @@ async function readOpening(
 		)
 			return reopen;
 		const implicit = entrySelectionSettings(owner) === undefined;
+		const keepsResult = platformRules.automaticChoiceRewind === "keep-result";
 		const automatic =
 			receiptRange &&
 			!args.androidEntryPoint &&
@@ -1276,6 +1277,9 @@ async function readOpening(
 						doc,
 						audience,
 						receiptRange,
+						keepsResult
+							? { session, caseDatabase: snapshot, lookupData }
+							: undefined,
 						!previous &&
 							!args.bound &&
 							!Object.keys(parentChoices).length &&
@@ -1284,7 +1288,6 @@ async function readOpening(
 							: undefined,
 					)
 				: undefined;
-		const keepsResult = platformRules.automaticChoiceRewind === "keep-result";
 		if (!args.previous && owner.caseSelections === undefined) {
 			const isCaseForm = owner.type === "followup" || owner.type === "close";
 			if (

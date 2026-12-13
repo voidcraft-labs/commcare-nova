@@ -86,7 +86,9 @@ export interface ServerSearchWorld {
 export interface ServerSearchRequest {
 	readonly completeForForm?: boolean;
 	readonly selectingForModuleUuid?: Uuid;
-	readonly advancedListItem?: boolean;
+	/** Which datum supplies the list. A form selection can precede the
+	 * commands on an Advanced menu, without a pending form entry. */
+	readonly listPurpose?: WorkerListPurpose;
 	readonly formEntry?: {
 		readonly chosenCaseIds: Readonly<Record<string, string>>;
 		readonly sessionData: Readonly<Record<string, string>>;
@@ -168,11 +170,9 @@ export async function serverRecordsRead(
 		source && source !== request.moduleUuid
 			? world.doc.modules[source]
 			: undefined;
-	const listPurpose: WorkerListPurpose | undefined = request.formEntry
+	const listPurpose = request.formEntry
 		? "form-selection"
-		: request.advancedListItem
-			? "advanced-list-item"
-			: undefined;
+		: request.listPurpose;
 	const mod = workerListFor(
 		menuWithWorkerSelection(menu, selected),
 		listPurpose,
@@ -225,7 +225,13 @@ export async function serverRecordsRead(
 		world.selections,
 		request.selectingForModuleUuid,
 	);
-	if (!listPurpose && caseContext.requiredParentCase)
+	// An implicit form choice still needs the menu's parent. Only an
+	// explicit entry brings its own parent binding.
+	if (
+		!request.formEntry &&
+		listPurpose !== "advanced-list-item" &&
+		caseContext.requiredParentCase
+	)
 		throw refuse("parent-required");
 	/* A completed or submitted search's Results read HQ's search population,
 	 * as the browser's do; a browse list reads the session's restore. */
@@ -347,7 +353,7 @@ export async function serverRecordsRead(
 								request.formEntry.under,
 								searched && !search.formsReadSearch && !registeredCaseId,
 							)
-						: request.advancedListItem
+						: listPurpose === "advanced-list-item"
 							? undefined
 							: parentCaseConstraint(
 									world.doc,

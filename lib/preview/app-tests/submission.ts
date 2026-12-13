@@ -534,8 +534,8 @@ export async function submitAppTest(
 					destination.kind === "menu" &&
 					next.route.task.implicitMenuFormUuid
 				) {
-					// A case-first list can include more case types than a
-					// form's own choice. Replay its ordinary browse screen.
+					// Replay the menu choice on its own browse screen. Its
+					// route determines which record types the list offers.
 					const { moduleUuid } = destination;
 					const selections = { ...nextState.selections };
 					const [held] = selections[moduleUuid].cases;

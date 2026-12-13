@@ -13,7 +13,7 @@
 import { type Kysely, sql } from "kysely";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { buildCaseTypeMap, type CaseStore } from "@/lib/case-store";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
@@ -355,6 +355,50 @@ describe("a search's population", () => {
 		expect(await recheck(WORKER)).toEqual([]);
 	});
 
+	it("requires and applies the menu parent on an implicit Advanced form choice", async () => {
+		await claimTheirs();
+		const doc = buildDoc({
+			appId: APP_ID,
+			caseTypes: [PATIENT, VISIT],
+			modules: [
+				list("People"),
+				{
+					name: "Visits",
+					caseType: "visit",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Visit" },
+					]),
+					forms: ["Review", "Update"].map((name) => ({
+						name,
+						type: "followup" as const,
+						fields: [f({ kind: "text", id: "note", label: "Note" })],
+					})),
+				},
+			],
+		});
+		const [people, visits] = doc.moduleOrder;
+		doc.modules[visits].heldKind = "advanced";
+		doc.modules[visits].parentCaseModuleUuid = people;
+		const world = runningWorld({ ...doc, caseTypes: [PATIENT, VISIT] });
+		const request = {
+			moduleUuid: visits,
+			listPurpose: "form-selection" as const,
+		};
+		await expect(recordIds(world, request)).rejects.toThrow("parent-required");
+		const visitsOf = (caseId: string) =>
+			recordIds(
+				{
+					...world,
+					selections: {
+						[people]: { caseType: "patient", cases: [{ caseId }] },
+					},
+				},
+				request,
+			);
+		expect(await visitsOf(MINE)).toEqual([]);
+		expect(await visitsOf(THEIRS)).toEqual([THEIR_VISIT]);
+	});
+
 	it("keeps a restored case out of a form choice when its owner is excluded, while the standalone advanced list still offers it", async () => {
 		await claimTheirs();
 		const doc = buildDoc({
@@ -379,7 +423,7 @@ describe("a search's population", () => {
 			}),
 		).toEqual([MINE]);
 		expect(
-			await recordIds(world, { moduleUuid, advancedListItem: true }),
+			await recordIds(world, { moduleUuid, listPurpose: "advanced-list-item" }),
 		).toEqual([MINE, THEIRS]);
 	});
 
@@ -401,12 +445,12 @@ describe("a search's population", () => {
 		};
 		const world = runningWorld({ ...doc, caseTypes: [PATIENT] });
 		expect(
-			await recordIds(world, { moduleUuid, advancedListItem: true }),
+			await recordIds(world, { moduleUuid, listPurpose: "advanced-list-item" }),
 		).toEqual([MINE, THEIRS]);
 		expect(
 			await recordIds(world, {
 				moduleUuid,
-				advancedListItem: true,
+				listPurpose: "advanced-list-item",
 				answers: [],
 			}),
 		).toEqual([MINE]);

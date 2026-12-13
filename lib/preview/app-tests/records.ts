@@ -10,6 +10,7 @@ import {
 import {
 	formCaseSelections,
 	menuEmittedAdvanced,
+	menuEntriesAreAdvanced,
 } from "@/lib/domain/advancedEntryDatums";
 import { hasSearchRecordTabs } from "@/lib/domain/detailTabs";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
@@ -40,6 +41,7 @@ import {
 	serverRecordsRead,
 } from "../engine/serverSearchRead";
 import { previewPlatformRules } from "../platform";
+import type { WorkerListPurpose } from "../workerModule";
 import {
 	type AppTestContext,
 	appTestFlatSelection,
@@ -55,6 +57,26 @@ import {
 import type { AppTestScreen, AppTestSessionState } from "./types";
 
 type RecordsScreen = Extract<AppTestScreen, { kind: "records" }>;
+
+/** An Advanced entry uses its load's browse population even when the
+ * choice belongs to the menu. Resolve it from the requesting route on
+ * every read, including the first list, Previous and its replacement. */
+export function appTestListPurpose(
+	context: AppTestContext,
+	screen: RecordsScreen,
+): WorkerListPurpose | undefined {
+	if (screen.formEntry) return "form-selection";
+	if (
+		isCaseListMenuItemList(context, screen) &&
+		menuEmittedAdvanced(context.doc, screen.moduleUuid)
+	)
+		return "advanced-list-item";
+	const route =
+		appTestParentRequestOf(screen)?.requestingModuleUuid ?? screen.moduleUuid;
+	return menuEntriesAreAdvanced(context.doc, route)
+		? "form-selection"
+		: undefined;
+}
 
 /** A keyed registration return and a standalone Search both show results,
  * but only Search carries a worker's answer to the remote request. */
@@ -295,9 +317,7 @@ export async function prepareAppTestRecords(
 				moduleUuid: screen.moduleUuid,
 				selectingForModuleUuid:
 					appTestParentRequestOf(screen)?.requestingModuleUuid,
-				advancedListItem:
-					isCaseListMenuItemList(context, screen) &&
-					menuEmittedAdvanced(context.doc, screen.moduleUuid),
+				listPurpose: appTestListPurpose(context, screen),
 				...(screen.formEntry && {
 					formEntry: appTestFormEntryRead(screen.formEntry),
 				}),

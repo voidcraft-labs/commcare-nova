@@ -26,33 +26,17 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Restore browser cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-      - name: Check a clinic, a replacement and returning to the list
-        env:
-          SMOKE_LANE: app
-          SMOKE_WORKERS: 1
-        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts e2e/tests/app/previous-extra-visit.spec.ts e2e/tests/app/form-links.spec.ts
-      - name: Read the worker screen
-        if: failure()
-        run: find e2e/test-results -name 'error-context.md' -exec head -490 {} \;
+      - name: Check saved menu choices and available forms in Preview and App Tests
+        run: npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/engine/__tests__/searchPopulation.postgres.test.ts -t 'case-first ticket|receives a clinic through|parent on an implicit Advanced|standalone advanced list|standalone list while|requests additional record types|closed ticket|returns to a shared sibling'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/previousTask.test.ts lib/preview/engine/__tests__/formLinkEvaluation.test.ts lib/session/__tests__/store.test.ts lib/routing/__tests__/previewSelectionsHistory.test.ts lib/preview/hooks/__tests__/formStepHistory.test.tsx e2e/lib/formLinkSeeds.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'case-first ticket|receives a clinic through'
-      - name: Exercise the new cases on the previous implementation
+      - name: Confirm what happened on the previous opening
         if: ${{ !cancelled() }}
         run: |
           export NO_COLOR=1
           unset FORCE_COLOR
-          git restore --source=9e8e66d5 --worktree -- lib/preview/{app-tests/{records,submission},engine/{previousTask,formOpeningAction,sharedMenuCase},hooks/usePreviewSelectionsArrival}.ts lib/routing/previewSelectionsHistory.ts lib/session/{store,types}.ts
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/engine/__tests__/previousTask.test.ts lib/preview/hooks/__tests__/formStepHistory.test.tsx lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'case-first ticket|receives a clinic through|Android|conditional|primary|another picker' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/earlier" |cut -c1-310|head -55
-          grep -q ' FAIL ' "$RUNNER_TEMP/earlier"
+          git restore --source=40a53953 --worktree -- lib/preview/app-tests/details.ts lib/preview/app-tests/records.ts lib/preview/app-tests/submission.ts lib/preview/engine/automaticCaseCarry.ts lib/preview/engine/formOpeningAction.ts lib/preview/engine/previousTask.ts lib/preview/engine/serverSearchRead.ts
+          if npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/engine/__tests__/searchPopulation.postgres.test.ts -t 'case-first ticket|parent on an implicit Advanced|closed ticket|returns to a shared sibling' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/earlier" |cut -c1-310|head -35
+          grep -Eq ' FAIL .*(closed ticket|returns to a shared sibling)' "$RUNNER_TEMP/earlier"
+          grep -Eq ' FAIL .*(case-first ticket|parent on an implicit Advanced)' "$RUNNER_TEMP/earlier"
