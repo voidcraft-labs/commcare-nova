@@ -5,6 +5,10 @@ import { shallow } from "zustand/shallow";
 import type { CaseListConfig, Column, SortComparison } from "@/lib/domain";
 import { previewCaseListOrderPlan } from "@/lib/preview/engine/caseListOrder";
 import {
+	type DetailChoiceGuards,
+	detailChoiceGuards,
+} from "../caseDetailTabMutations";
+import {
 	type CaseWorkspaceBoundaryVerdicts,
 	caseListOrderChoiceRefusal,
 	caseWorkspaceBoundaryVerdicts,
@@ -20,6 +24,17 @@ const CLEAN_VERDICTS: CaseWorkspaceBoundaryVerdicts = {
 	excludedOwnerIdsBroken: false,
 	brokenColumnUuids: [],
 };
+
+/** Hiding a field or switching to Rows can change a saved option owner.
+ * Subscribe to those decisions, including changes made in Languages. */
+export function useDetailChoiceGuards(
+	moduleUuid: Uuid | undefined,
+): DetailChoiceGuards {
+	return useBlueprintDocEq(
+		(doc) => detailChoiceGuards(doc, moduleUuid),
+		shallow,
+	);
+}
 
 function equalVerdicts(
 	left: CaseWorkspaceBoundaryVerdicts,

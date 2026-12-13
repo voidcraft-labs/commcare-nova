@@ -747,7 +747,7 @@ function admissionIssueVerdict(
 	prepared: PreparedMutationCandidate,
 ): RefusedCommitVerdict | undefined {
 	if (prepared.detailTabMoveIssue) {
-		const { moduleUuid, hiddenLink } = prepared.detailTabMoveIssue;
+		const { moduleUuid, hiddenLink, choice } = prepared.detailTabMoveIssue;
 		return {
 			ok: false,
 			nextDoc: prepared.nextDoc,
@@ -755,11 +755,20 @@ function admissionIssueVerdict(
 				validationError(
 					"CASE_DETAIL_TAB_MOVE_NEEDS_GROUP",
 					"module",
-					hiddenLink === undefined
-						? "This move would change which tab shows a field. Open Edit tabs to choose where it belongs."
-						: `This change would make a hidden link${hiddenLink ? ` “${hiddenLink}”` : ""} start from a different case. Restore it to Details before changing the fields or records on its tab.`,
+					choice === "saved"
+						? "Moving this field to the selected case would remove saved choice labels from Details. You can restore it to Details first."
+						: choice === "choice"
+							? "This change would switch which case supplies the choice labels in Details. You can keep a field above the choice on its tab or show the choice there first."
+							: hiddenLink === undefined
+								? "This move would change which tab shows a field. Open Edit tabs to choose where it belongs."
+								: `This change would make a hidden link${hiddenLink ? ` “${hiddenLink}”` : ""} start from a different case. Restore it to Details before changing the fields or records on its tab.`,
 					{ moduleUuid },
-					hiddenLink === undefined ? undefined : { hiddenLink },
+					hiddenLink === undefined && !choice
+						? undefined
+						: {
+								...(hiddenLink !== undefined && { hiddenLink }),
+								...(choice && { choice }),
+							},
 				),
 			],
 		};

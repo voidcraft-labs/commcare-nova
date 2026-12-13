@@ -1052,6 +1052,12 @@ the inspector describes the move to the last selected-case tab before
 hiding it. Without an anchor on such a tab, explain how to add one. Do
 not move a visible field or change the starting case of a different link.
 
+Direct choices also use the case behind their Details tab. Keep the
+owner of a hidden choice when regrouping or moving the first field.
+Before hiding a Results-only link or switching tiles back to rows,
+check whether transferring it would discard saved option wording.
+Use the same decision for the inspector and the commit gate.
+
 The Details editor stages a complete tab grouping, including a row source and
 fields from that source. Apply changes to the group in one batch so choosing a
 different data table can change its fields at the same time. Results placements,

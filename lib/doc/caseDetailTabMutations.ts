@@ -2,15 +2,20 @@ import {
 	type BlueprintDoc,
 	type CaseListConfig,
 	type Column,
+	casePropertyOptionOccurrence,
+	casePropertyOptionTranslationUnitId,
+	effectiveCaseTypes,
 	sameColumnVia,
 	type Uuid,
 } from "@/lib/domain";
+import { columnOptionOwners } from "@/lib/domain/columnOptionOwners";
 import { type DetailTab, detailTabMembership } from "@/lib/domain/detailTabs";
 import type { Expression } from "@/lib/domain/expression";
 import {
 	detailTabRowScope,
 	detailWalkTabs,
 } from "@/lib/domain/expression/detailRowScope";
+import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { columnAddMutation } from "./caseListColumnMutations";
 import { deepEqual } from "./deepEqual";
 import { withDetailFieldLayout } from "./detailFieldVisibility";
@@ -216,12 +221,78 @@ export function reorderDetailTabFields(
 	return planDetailTabGroups(moduleUuid, config, groups);
 }
 
+export type DetailChoiceGuards = ReadonlyMap<Uuid, "choice" | "saved">;
+
+/** An ordinary choice reads its tab's labels even without a link. A
+ * Results-only link can transfer to a selected-case tab unless doing so
+ * would leave saved wording behind on a different option owner. */
+export function detailChoiceGuards(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid | undefined,
+): DetailChoiceGuards {
+	const guards = new Map<Uuid, "choice" | "saved">();
+	const mod = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
+	const config = mod?.caseListConfig;
+	if (!mod || !config?.detailTabs) return guards;
+	const types = effectiveCaseTypes(doc);
+	const owners = columnOptionOwners(doc);
+	const entries = doc.localization
+		? [
+				...Object.values(doc.localization.translations),
+				doc.localization.generatedSourceWording,
+			]
+		: [];
+	for (const column of config.columns) {
+		if (column.kind !== "plain" || column.showChoice === "saved-value")
+			continue;
+		if (column.via && (!doc.localization || column.visibleInDetail !== false))
+			continue;
+		const { details, results } = owners(mod, column);
+		if (!details || (column.via && details === results)) continue;
+		const property = types
+			.find((type) => type.name === details)
+			?.properties.find((prop) => prop.name === column.field);
+		if (
+			!property?.options?.length ||
+			(property.data_type !== "single_select" &&
+				property.data_type !== "multi_select")
+		)
+			continue;
+		if (!column.via) {
+			guards.set(column.uuid, "choice");
+			continue;
+		}
+		const options = property.options;
+		for (const [index, option] of options.entries()) {
+			const base = casePropertyOptionTranslationUnitId(
+				details,
+				column.field,
+				option.value,
+				casePropertyOptionOccurrence(options, index),
+			);
+			const ids = [
+				base,
+				generatedWordingId(column.uuid, "caseDetails", base),
+				generatedWordingId(column.uuid, "searchDetails", base),
+			];
+			if (entries.some((saved) => saved && ids.some((id) => saved[id]))) {
+				guards.set(column.uuid, "saved");
+				break;
+			}
+		}
+	}
+	return guards;
+}
+
 /** The saved Details position still supplies the wording and the row a
  * reveal will read, even when Results reads the same link from the menu. */
-export function hiddenDetailWalk(column: Column): boolean {
+export function hiddenDetailWalk(
+	column: Column,
+	choices?: DetailChoiceGuards,
+): boolean {
 	return (
 		column.kind !== "calculated" &&
-		column.via !== undefined &&
+		(column.via !== undefined || choices?.has(column.uuid) === true) &&
 		column.visibleInDetail === false
 	);
 }
@@ -236,17 +307,20 @@ export function changedStoredWalk(
 		replacement,
 		remove,
 		sameTabRow,
+		choices,
 	}: {
 		replacement?: Column;
 		remove?: Uuid;
 		sameTabRow?: (previous: DetailTab, next: DetailTab) => boolean;
+		choices?: DetailChoiceGuards;
 	} = {},
 ) {
 	if (!before.detailTabs && !after.detailTabs) return;
+	const held = (column: Column) => hiddenDetailWalk(column, choices);
 	if (
-		!(replacement && hiddenDetailWalk(replacement)) &&
-		!before.columns.some(hiddenDetailWalk) &&
-		!after.columns.some(hiddenDetailWalk)
+		!(replacement && held(replacement)) &&
+		!before.columns.some(held) &&
+		!after.columns.some(held)
 	)
 		return;
 	const previous = new Map(
@@ -262,23 +336,35 @@ export function changedStoredWalk(
 		if (saved.uuid === remove) continue;
 		const column =
 			replacement && replacement.uuid === saved.uuid ? replacement : saved;
-		if (column.kind === "calculated" || !column.via) continue;
+		if (column.kind === "calculated") continue;
 		const old = previous.get(column.uuid);
 		if (
 			!old ||
 			old.kind === "calculated" ||
 			!sameColumnVia(old.via, column.via) ||
 			old.field !== column.field ||
-			(!hiddenDetailWalk(old) && !hiddenDetailWalk(column))
+			(!held(old) && !held(column))
 		)
 			continue;
 		// Taking a Results-only field off the list (or undoing that edit)
 		// transfers its menu origin to the saved position. Otherwise compare
 		// the Details rows independently of the field's use on Results.
 		const transfersMenuOrigin =
+			column.via !== undefined &&
 			old.visibleInDetail === false &&
 			column.visibleInDetail === false &&
 			old.notOnList !== column.notOnList;
+		if (
+			transfersMenuOrigin &&
+			column.notOnList &&
+			choices?.get(column.uuid) === "saved"
+		)
+			return {
+				column,
+				from: oldTabs.get(column.uuid),
+				wasHidden: true,
+				losesWording: true,
+			};
 		const from =
 			transfersMenuOrigin && !old.notOnList ? undefined : oldTabs.get(old.uuid);
 		const to =
@@ -299,13 +385,14 @@ export function changedStoredWalk(
 			checkedTabs.add(from.uuid);
 			continue;
 		}
-		return { column, from, wasHidden: hiddenDetailWalk(old) };
+		return { column, from, wasHidden: held(old), losesWording: false };
 	}
 }
 
 export interface DetailTabMoveIssue {
 	readonly moduleUuid: Uuid;
 	readonly hiddenLink?: string;
+	readonly choice?: "choice" | "saved";
 }
 
 /** Recheck the old and new field identities at admission. A stale neighbor
@@ -341,6 +428,7 @@ export function implicitTabMembershipChange(
 		const next = after.modules[uuid]?.caseListConfig;
 		if (!previous || !next) continue;
 		const change = changedStoredWalk(previous, next, {
+			choices: detailChoiceGuards(before, uuid),
 			sameTabRow(oldTab, nextTab) {
 				const from = detailTabRowScope(before, before.modules[uuid], oldTab);
 				const to = detailTabRowScope(after, after.modules[uuid], nextTab);
@@ -357,6 +445,11 @@ export function implicitTabMembershipChange(
 			return {
 				moduleUuid: uuid,
 				...(change.wasHidden && { hiddenLink: change.column.header }),
+				choice: change.losesWording
+					? "saved"
+					: change.column.via
+						? undefined
+						: "choice",
 			};
 	}
 	for (const uuid of moved) {

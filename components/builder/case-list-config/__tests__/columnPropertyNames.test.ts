@@ -7,6 +7,7 @@ import {
 import { expandDoc } from "@/lib/commcare/expander";
 import { validateHqJson } from "@/lib/commcare/validator/hqJsonOracle";
 import {
+	detailChoiceGuards,
 	planDetailTabGroups,
 	reorderDetailTabFields,
 } from "@/lib/doc/caseDetailTabMutations";
@@ -19,8 +20,12 @@ import {
 	mutationCommitVerdict,
 } from "@/lib/doc/commitVerdicts";
 import { withDetailFieldLayout } from "@/lib/doc/detailFieldVisibility";
+import {
+	addLanguageMutation,
+	heldLanguageWireCodes,
+} from "@/lib/doc/languageMutations";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import type { Mutation } from "@/lib/doc/types";
+import type { BlueprintDoc, Mutation } from "@/lib/doc/types";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
 	type CaseType,
@@ -388,6 +393,34 @@ describe("property fields and Default order", () => {
 		name: "area",
 		options: [{ value: "north", label: proseText(label) }],
 	});
+	function translatedDetails(doc: BlueprintDoc, owner: string, field: string) {
+		const base = casePropertyOptionTranslationUnitId(owner, field, "north");
+		const wording = generatedWordingId(id, "caseDetails", base);
+		const labels = [
+			[base, proseText("Clínica norte")],
+			[wording, "Consulta del norte"],
+		] as const;
+		const units = translationUnitsById(doc);
+		return commitWorkspace(doc, [
+			addLanguageMutation(heldLanguageWireCodes(doc), { language: "spa" }),
+			...labels.map(([unitId, value]): Mutation => {
+				const unit = units.get(unitId);
+				if (!unit) throw new Error("Missing Details choice label");
+				return {
+					kind: "setTranslation",
+					language: "spa",
+					unitId,
+					entry: {
+						value,
+						sourceFingerprint: unit.sourceFingerprint,
+						origin: "human",
+						review: "reviewed",
+						translatedFrom: "eng",
+					},
+				};
+			}),
+		]);
+	}
 	const tabbedLinks = [
 		{
 			screen: "Details only",
@@ -401,6 +434,14 @@ describe("property fields and Default order", () => {
 				{ ...records[0], properties: [option("North clinic")] },
 				child,
 				{ ...household, properties: [option("North district")] },
+			],
+		},
+		{
+			screen: "direct choice",
+			display: plainColumn(id, "area", "Area"),
+			caseTypes: [
+				{ ...parent, properties: [option("North district")] },
+				{ ...child, properties: [option("North clinic")] },
 			],
 		},
 	];
@@ -505,9 +546,12 @@ describe("property fields and Default order", () => {
 						detailTabs: [summary, visits(display)],
 					}),
 				);
+				const current = display.via
+					? doc
+					: translatedDetails(doc, child.name, display.field);
 				const hidden = removeColumnFromDisplay(config.columns, id, "detail")[1];
 				const result = mutationCommitVerdict(
-					doc,
+					current,
 					withDetailFieldLayout(
 						moduleUuid,
 						config,
@@ -518,7 +562,14 @@ describe("property fields and Default order", () => {
 				expect(result.ok ? [] : result.findings).toContainEqual(
 					expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
 				);
-				const plan = planColumnHide(moduleUuid, config, display, "detail");
+				expect(result.nextDoc).toBe(current);
+				const plan = planColumnHide(
+					moduleUuid,
+					config,
+					display,
+					"detail",
+					detailChoiceGuards(current, moduleUuid),
+				);
 				expect(plan.mutations).toEqual([]);
 				expect(plan.disabledReason).toContain("Visits");
 				expect(plan.disabledReason).toContain("another field above");
@@ -587,15 +638,24 @@ describe("property fields and Default order", () => {
 					detailTabs: [summary, tab],
 				}),
 			);
-			const plan = planColumnHide(moduleUuid, config, display, "detail");
+			const current = display.via
+				? doc
+				: translatedDetails(doc, child.name, display.field);
+			const plan = planColumnHide(
+				moduleUuid,
+				config,
+				display,
+				"detail",
+				detailChoiceGuards(current, moduleUuid),
+			);
 			const next = commitWorkspace(
-				doc,
+				current,
 				withDetailFieldLayout(moduleUuid, config, plan.mutations),
 			);
 			const saved = next.modules[moduleUuid].caseListConfig;
 			if (!saved) throw new Error("Missing Details");
 			const base = casePropertyOptionTranslationUnitId(
-				parent.name,
+				display.via ? parent.name : child.name,
 				display.field,
 				"north",
 			);
@@ -626,9 +686,13 @@ describe("property fields and Default order", () => {
 				uuid: visitName.uuid,
 			} as const;
 			refused(withDetailFieldLayout(moduleUuid, saved, [remove]));
-			expect(deleteColumnDisabledReason(saved, visitName)).toMatch(
-				/Area.*Details/,
-			);
+			expect(
+				deleteColumnDisabledReason(
+					saved,
+					visitName,
+					detailChoiceGuards(next, moduleUuid),
+				),
+			).toMatch(/Area.*Details/);
 			if (display.notOnList)
 				expect(resultsLinkDisabledReasons(saved).get(id)).toMatch(
 					/Visits.*Details/,
@@ -700,6 +764,9 @@ describe("property fields and Default order", () => {
 				role: "caseDetails",
 				base,
 			});
+			expect(removed.localization?.translations.spa).toEqual(
+				current.localization?.translations.spa,
+			);
 			const app = expandDoc(removed);
 			if (!display.notOnList) {
 				const { short, long } = app.modules[0].case_details;
@@ -711,6 +778,124 @@ describe("property fields and Default order", () => {
 				});
 			}
 			expect(validateHqJson(app)).toEqual([]);
+		},
+	);
+
+	it.each(["Hide Results", "Rows"] as const)(
+		"protects translated Details labels through a second Hide or return to Rows (%s)",
+		(action) => {
+			const rows = action === "Rows";
+			const name = rows
+				? { ...summaryName, tile: tileCell(0, 0, 12, 1) }
+				: summaryName;
+			const display = rows ? { ...linked, visibleInList: false } : linked;
+			const { doc, moduleUuid, config } = admittedWorkspace(
+				records,
+				resolveCaseListConfig({
+					columns: [name, visitName, display],
+					searchInputs: [],
+					...(rows && { tile: {} }),
+					detailTabs: [summary, visits(visitName)],
+				}),
+			);
+			const current = translatedDetails(doc, parent.name, display.field);
+			const labels = current.localization?.translations.spa;
+			expect(Object.keys(labels ?? {})).toHaveLength(2);
+			const hideDetails = planColumnHide(
+				moduleUuid,
+				config,
+				display,
+				"detail",
+				detailChoiceGuards(current, moduleUuid),
+			);
+			const next = commitWorkspace(
+				current,
+				withDetailFieldLayout(moduleUuid, config, hideDetails.mutations),
+			);
+			expect(next.localization?.translations.spa).toEqual(labels);
+			const saved = next.modules[moduleUuid].caseListConfig;
+			if (!saved) throw new Error("Missing Details");
+			const hidden = saved.columns[2];
+
+			// The former plan moved the field to Summary in the same batch.
+			// Refuse that exact write even if a stale client still sends it.
+			const unsafe: Mutation[] = [
+				...columnSnapshotMutations(moduleUuid, hidden, {
+					...hidden,
+					visibleInList: false,
+					notOnList: true,
+				}),
+				{
+					kind: "moveColumn",
+					moduleUuid,
+					surface: "detail",
+					uuid: id,
+					after: name.uuid,
+				},
+			];
+			if (rows)
+				unsafe.push({
+					kind: "setCaseListMeta",
+					uuid: moduleUuid,
+					patch: { tile: null },
+				});
+			const result = mutationCommitVerdict(
+				next,
+				unsafe,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (result.ok) throw new Error("A second hide lost the Details labels");
+			expect(userFacingError(result.findings[0])).toMatch(
+				/saved choice labels.*add it back in Details/,
+			);
+			expect(result.nextDoc).toBe(next);
+
+			const choices = detailChoiceGuards(next, moduleUuid);
+			const recovery = expect.stringMatching(
+				/saved choice labels.*add it back in Details/,
+			);
+			if (rows) {
+				expect(
+					planTileLayoutDisable({ moduleUuid, config: saved, choices }),
+				).toMatchObject({
+					ok: false,
+					reason: recovery,
+				});
+			} else {
+				expect(
+					planColumnHide(moduleUuid, saved, hidden, "list", choices),
+				).toMatchObject({
+					mutations: [],
+					disabledReason: recovery,
+				});
+			}
+
+			// Showing the field on its own records tab first lets the list
+			// change without moving either of the saved labels.
+			const [shown] = showColumnOnDisplay([hidden], id, "detail");
+			const restored = commitWorkspace(
+				next,
+				withDetailFieldLayout(
+					moduleUuid,
+					saved,
+					columnSnapshotMutations(moduleUuid, hidden, shown),
+				),
+			);
+			const visible = restored.modules[moduleUuid].caseListConfig;
+			if (!visible) throw new Error("Missing Details");
+			const guards = detailChoiceGuards(restored, moduleUuid);
+			const safe = rows
+				? planTileLayoutDisable({
+						moduleUuid,
+						config: visible,
+						choices: guards,
+					})
+				: planColumnHide(moduleUuid, visible, shown, "list", guards);
+			if (!("mutations" in safe) || !safe.mutations.length)
+				throw new Error("Could not change Results after restoring Details");
+			const changed = commitWorkspace(restored, safe.mutations);
+			expect(changed.localization?.translations.spa).toEqual(labels);
+			expect(validateHqJson(expandDoc(changed))).toEqual([]);
 		},
 	);
 

@@ -93,7 +93,10 @@ import {
 	useBlueprintMutations,
 } from "@/lib/doc/hooks/useBlueprintMutations";
 import { useEffectiveCaseTypes } from "@/lib/doc/hooks/useCaseTypes";
-import { useCaseWorkspaceBoundaryVerdicts } from "@/lib/doc/hooks/useCaseWorkspaceVerdicts";
+import {
+	useCaseWorkspaceBoundaryVerdicts,
+	useDetailChoiceGuards,
+} from "@/lib/doc/hooks/useCaseWorkspaceVerdicts";
 import { useModule } from "@/lib/doc/hooks/useEntity";
 import { useIsBareCaseListModule } from "@/lib/doc/hooks/useModuleIds";
 import { useProseProjection } from "@/lib/doc/hooks/useProseProjection";
@@ -589,6 +592,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		? effectiveCaseSearchConfig(mod)
 		: undefined;
 	const boundaryVerdicts = useCaseWorkspaceBoundaryVerdicts(moduleUuid);
+	const detailChoices = useDetailChoiceGuards(moduleUuid);
 	/* A menu that opens on the cases its search finds, with nothing to fill
 	 * in: Results first and no visible Search field. */
 	const opensResultsAutomatically =
@@ -1320,6 +1324,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 			config,
 			column,
 			surface,
+			detailChoices,
 		);
 		if (!hidden) return;
 		const outcome = commitFieldChanges(mutations);
@@ -1791,8 +1796,8 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		if (moduleUuid === undefined) return;
 		return config.tile === undefined
 			? planTileLayoutEnable({ moduleUuid, config })
-			: planTileLayoutDisable({ moduleUuid, config });
-	}, [config, moduleUuid]);
+			: planTileLayoutDisable({ moduleUuid, config, choices: detailChoices });
+	}, [config, moduleUuid, detailChoices]);
 
 	const setArrangement = useCallback(
 		(next: CaseListArrangement) => {
@@ -3290,12 +3295,13 @@ function ColumnInspectorBody({
 	const hideRef = useRef<HTMLButtonElement>(null);
 	const hideHintId = useId();
 	const screenName = surfaceDisplayName(surface);
+	const detailChoices = useDetailChoiceGuards(moduleUuid);
 	const hide = useMemo(
 		() =>
 			moduleUuid === undefined
 				? hideColumnControl(column, surface, config.tile)
-				: planColumnHide(moduleUuid, config, column, surface),
-		[moduleUuid, config, column, surface],
+				: planColumnHide(moduleUuid, config, column, surface, detailChoices),
+		[moduleUuid, config, column, surface, detailChoices],
 	);
 	const hideDisabledReason =
 		surface === "list" && visibleCount <= 1
@@ -3305,8 +3311,8 @@ function ColumnInspectorBody({
 		() =>
 			column.visibleInList !== false && listVisibleCount <= 1
 				? "People need at least one piece of information to choose a case. Add another before deleting this one."
-				: deleteColumnDisabledReason(config, column),
-		[column, config, listVisibleCount],
+				: deleteColumnDisabledReason(config, column, detailChoices),
+		[column, config, listVisibleCount, detailChoices],
 	);
 	const displayedOn = [
 		...(column.visibleInList !== false ? ["Results"] : []),
