@@ -37,6 +37,8 @@ SAME_TYPE = {
     "contains_code": "if(selected(/data/choices, '2'), 'yes', 'no')",
     "contains_both": "if(selected(/data/choices, '2') and selected(/data/choices, '1'), 'yes', 'no')",
     "mixed_result": "if(/data/mixed = 'other', 'yes', 'no')",
+    "whole_text": "if(/data/mixed_text = '1 2', 'yes', 'no')",
+    "phrase": "if(selected(/data/mixed_text, '1 2'), 'yes', 'no')",
 }
 MIXED = {
     **SAME_TYPE,
@@ -76,6 +78,8 @@ def _questions(xmlns):
     for name, calculation in (
         ("flag", "/data/selection != ''"),
         ("mixed", "if(/data/selection = '2', /data/choices, /data/flag)"),
+        ("fallback_text", "if(/data/selection != '', '1  2', /data/choices)"),
+        ("mixed_text", "if(/data/selection = 'north', /data/choices, /data/fallback_text)"),
     ):
         make_case.addprevious(etree.Element(f"{{{xmlns}}}{name}"))
         etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"/data/{name}",
@@ -131,6 +135,8 @@ def _submissions(state, core_runner, app, form, stage, label):
             "mixed_quantity": mixed, "exact_choices": whole, "contains_one": contains_one,
             "contains_code": contains_code, "contains_both": contains_both,
             "mixed_result": "no" if text in (None, "2") else "yes",
+            "whole_text": "yes" if text == "north" else "no",
+            "phrase": "yes" if text == "north" else "no",
         }
         run = _survey_run(core_runner, app, form, answers)
         assert run["end"] == "submitted", (stage, answers, run)
@@ -140,6 +146,7 @@ def _submissions(state, core_runner, app, form, stage, label):
         payload, generated = unmarked_submission(run)
         root = etree.fromstring(payload)
         assert root.findtext("{*}mixed") == ("0" if text is None else "1"), (stage, answers, payload)
+        assert root.findtext("{*}mixed_text") == (codes if text in (None, "north") else "1  2"), (stage, answers, payload)
         assert tuple(root.findtext(f"{{*}}{name}") for name in ("selection", "quantity", "code", "choices")) == (
             text or "", number or "", code, codes,
         ), (stage, answers, payload)
