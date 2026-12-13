@@ -423,6 +423,7 @@ export interface AncestorHopUnresolved {
 	readonly parentType: string;
 	readonly identifiers: readonly string[];
 	readonly why:
+		| { readonly kind: "different-choices" }
 		| { readonly kind: "no-name" }
 		| { readonly kind: "child-name"; readonly identifier: string };
 }

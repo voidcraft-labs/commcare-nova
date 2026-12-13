@@ -13,9 +13,14 @@
 import type { BlueprintDoc } from "./blueprint";
 import { caseOperationsWithLinkTypes } from "./caseLinkOwners";
 import { caseLinkCanClear } from "./caseOperationLinks";
+import {
+	implicitSelectionChain,
+	ownFormSelectionIndex,
+} from "./caseSelectionIdentity";
 import { rootSelectionAlignment } from "./entryDatumSupplies";
 import { effectiveFilterForEmission } from "./expression/simplify";
 import { substituteUnansweredSearchInputs } from "./expression/walk";
+import { entrySelectionSettings } from "./formEntryCases";
 import { type CaseOperation, usesFormEntryActions } from "./forms";
 import { menuWithInheritedCaseSettings } from "./listedForms";
 import {
@@ -135,6 +140,7 @@ interface PairLinking {
 interface PairFacts {
 	readonly childIdentifiers: readonly string[];
 	readonly savedSelections: readonly string[];
+	readonly usesDerivedSelection: boolean;
 	/** Each operation that links the pair, in document order. */
 	readonly linkings: readonly PairLinking[];
 	/** Each identifier's relationship, from the first link that writes it,
@@ -156,6 +162,47 @@ interface LinkFacts {
 
 const linkFacts = new WeakMap<BlueprintDoc, LinkFacts>();
 
+/** Follow only the parents of the case the form actually opens. An
+ * additional choice need not be its parent. A form's own choices or
+ * their replacements take the place of the menu's default chain. */
+function visitParentSelections(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	visit: (child: string, parent: string, identifier?: string) => void,
+) {
+	const rows = entrySelectionSettings(doc.forms[formUuid]);
+	if (rows === undefined) {
+		const chain = implicitSelectionChain(doc, formUuid);
+		for (const [index, row] of chain.entries()) {
+			const parent = chain[index - 1];
+			if (parent)
+				visit(
+					row.caseType,
+					parent.caseType,
+					savedParentLink(doc, row.moduleUuid)?.identifier,
+				);
+		}
+		return;
+	}
+	const own = ownFormSelectionIndex(doc, formUuid);
+	if (own === undefined) return;
+	const byId = new Map(rows.map((row) => [row.uuid, row]));
+	const seen = new Set<Uuid>();
+	let row = rows[own];
+	while (
+		row?.source.kind === "choose" &&
+		row.source.under &&
+		!seen.has(row.uuid)
+	) {
+		seen.add(row.uuid);
+		const { selection, identifier } = row.source.under;
+		const parent = byId.get(selection);
+		if (!parent) return;
+		visit(row.caseType, parent.caseType, identifier);
+		row = parent;
+	}
+}
+
 function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 	const cached = linkFacts.get(doc);
 	if (cached !== undefined) return cached;
@@ -164,6 +211,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 		{
 			childIdentifiers: Set<string>;
 			savedSelections: Set<string>;
+			usesDerivedSelection: boolean;
 			linkings: PairLinking[];
 			relationships: Map<string, "child" | "extension">;
 			created: Map<string, "child" | "extension">;
@@ -181,6 +229,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 			pair = {
 				childIdentifiers: new Set(),
 				savedSelections: new Set(),
+				usesDerivedSelection: false,
 				linkings: [],
 				relationships: new Map(),
 				created: new Map(),
@@ -191,17 +240,19 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 	};
 	for (const moduleUuid of doc.moduleOrder) {
 		const moduleType = doc.modules[moduleUuid]?.caseType;
-		const held = savedParentLink(doc, moduleUuid);
-		if (held && moduleType !== undefined) {
-			const parentType = doc.modules[held.parentUuid]?.caseType;
-			if (parentType !== undefined)
-				pairOf(pairKey(moduleType, parentType)).savedSelections.add(
-					held.identifier,
-				);
-		}
 		for (const formUuid of doc.formOrder[moduleUuid] ?? []) {
 			const form = doc.forms[formUuid];
 			if (form === undefined) continue;
+			if (
+				form.caseSelections ||
+				form.shadowOf ||
+				doc.modules[moduleUuid]?.parentCaseModuleUuid
+			)
+				visitParentSelections(doc, formUuid, (child, parent, identifier) => {
+					const pair = pairOf(pairKey(child, parent));
+					if (identifier) pair.savedSelections.add(identifier);
+					else pair.usesDerivedSelection = true;
+				});
 			const registration = form.type === "registration";
 			// A registration creates its menu's case even where it holds no
 			// own arm, and that case carries no link.
@@ -261,6 +312,7 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 				{
 					childIdentifiers: [...pair.childIdentifiers],
 					savedSelections: [...pair.savedSelections],
+					usesDerivedSelection: pair.usesDerivedSelection,
 					linkings: pair.linkings,
 					relationships: new Map([...pair.relationships, ...pair.created]),
 				},
@@ -314,7 +366,8 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
  *   case a worker chose it under; where its child links use none or
  *   several, a name on every such case, `parent` first, then the first in
  *   document order.
- * - `several`: no one name is on every such case (`why: "no-name"`), or
+ * - `several`: selections name different parents (`different-choices`),
+ *   no one name is on every such case (`why: "no-name"`), or
  *   the one name the child links use is not (`why: "child-name"`), so a
  *   read through any one name reads blank for some cases, or reads a case
  *   other than the one a worker chose
@@ -332,6 +385,7 @@ export type AncestorWalk =
 			readonly kind: "several";
 			readonly identifiers: readonly string[];
 			readonly why:
+				| { readonly kind: "different-choices" }
 				| { readonly kind: "no-name" }
 				| { readonly kind: "child-name"; readonly identifier: string };
 	  };
@@ -353,8 +407,20 @@ export function ancestorWalk(
 		identifier,
 		relationship: pair?.relationships.get(identifier),
 	});
-	if (pair === undefined || names.length === 0) return one("parent");
-	if (names.length === 1) return one(names[0]);
+	if (pair === undefined) return one("parent");
+	const selected = new Set(pair.savedSelections);
+	const chain = advancedChainIndex(doc, childType, parentType);
+	if (chain.kind === "one" && pair.usesDerivedSelection && selected.size)
+		selected.add(chain.identifier);
+	if (selected.size > 1)
+		return {
+			kind: "several",
+			identifiers: [...selected],
+			why: { kind: "different-choices" },
+		};
+	if (names.length === 0) return one("parent");
+	if (names.length === 1 && (!selected.size || selected.has(names[0])))
+		return one(names[0]);
 	const createCount = facts.creates.get(childType) ?? 0;
 	const everyCreateWrites = (name: string) =>
 		createCount > 0 &&
@@ -372,12 +438,12 @@ export function ancestorWalk(
 	// An imported menu can still choose by a particular name even when
 	// several child links are written. A different common name can lead
 	// to a different parent on the very same member.
-	const chain = advancedChainIndex(doc, childType, parentType);
-	const selected = new Set(pair.savedSelections);
-	if (chain.kind === "one" && names.includes(chain.identifier))
+	if (
+		!selected.size &&
+		chain.kind === "one" &&
+		names.includes(chain.identifier)
+	)
 		selected.add(chain.identifier);
-	if (selected.size > 1)
-		return { kind: "several", identifiers: names, why: { kind: "no-name" } };
 	const [identifier] = selected;
 	if (identifier !== undefined)
 		return onEveryCase(identifier)

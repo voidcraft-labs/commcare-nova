@@ -2148,6 +2148,8 @@ const USER_MESSAGE_BY_CODE: Record<
 				? ""
 				: `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 		const named = listed === "" ? "several names" : `several names (${listed})`;
+		if (e.details?.selectionConflict === "true")
+			return `${formulaSubject(e)} reads ${q(det(e, "hashtag", "a case value"))}. Forms choose a ${child} case under a ${parent} case through different links (${listed}). This formula follows one link and could read a different case. You can use the same link for those choices or remove this read.`;
 		const childName = e.details?.childIdentifier;
 		if (typeof childName === "string" && childName !== "")
 			return `${formulaSubject(e)} reads ${q(det(e, "hashtag", "a case value"))}, but this app links a ${child} case to its ${parent} case as ${childName}, the one name a ${child} case is listed under its ${parent} case by, and not every ${child} case it links carries ${childName}${listed === "" ? "" : ` (it links them under ${listed})`}. A form reads through one name, so this read would be blank for the ${child} cases without ${childName}, or read a ${parent} case other than the one they are listed under. You can link every ${child} case to its ${parent} case as ${childName}, or remove this read.`;

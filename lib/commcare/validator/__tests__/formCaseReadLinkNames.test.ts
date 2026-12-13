@@ -407,6 +407,80 @@ describe("the index a read of the household walks", () => {
 		expect(codes(doc)).toEqual([]);
 		expect(memberForm(doc).relevant).toBe(printed("parent"));
 	});
+
+	it("follows the form's parent choice over an unused menu default", () => {
+		const doc = members(
+			[[{ identifier: "home" }, { identifier: "guardian" }]],
+			{ advanced: true },
+		);
+		doc.modules[MEMBERS].parentCaseLink = {
+			parentUuid: HOUSEHOLDS,
+			identifier: "guardian",
+		};
+		const rows = [...formCaseSelections(doc, UNDER_TEST)];
+		const member = rows[1].source;
+		if (member.kind !== "choose" || !member.under)
+			throw new Error("Missing the member's household choice.");
+		expect(member.under.identifier).toBe("guardian");
+		member.under.identifier = "home";
+		doc.forms[UNDER_TEST].caseSelections = rows;
+
+		expect(codes(doc)).toEqual([]);
+		const form = expandDoc(doc).modules[1].forms[0];
+		if (form.doc_type !== "AdvancedForm")
+			throw new Error("Expected the Advanced form.");
+		expect(form.actions.load_update_cases[1].case_index).toMatchObject({
+			reference_id: "home",
+		});
+		expect(memberForm(doc).relevant).toBe(
+			printed("home", "case_id_load_member1"),
+		);
+	});
+
+	it.each(["home and guardian", "home alone"])(
+		"refuses a read when a shared entry changes the parent choice and the app writes %s",
+		(written) => {
+			const links = [{ identifier: "home" }];
+			if (written === "home and guardian")
+				links.push({ identifier: "guardian" });
+			const doc = members([links], { advanced: true });
+			doc.modules[MEMBERS].parentCaseLink = {
+				parentUuid: HOUSEHOLDS,
+				identifier: "home",
+			};
+			const rows = [...formCaseSelections(doc, UNDER_TEST)];
+			doc.forms[UNDER_TEST].caseSelections = rows;
+			const selections = structuredClone(rows.map(replacementFormSelection));
+			const member = selections[1].source;
+			if (member.kind !== "choose" || !member.under)
+				throw new Error("Missing the member's household choice.");
+			member.under.identifier = "guardian";
+			const entry = U("guardian_visit");
+			doc.forms[entry] = {
+				uuid: entry,
+				id: "guardian_visit",
+				name: "Visit through guardian",
+				type: "followup",
+				shadowOf: { form: UNDER_TEST, selections },
+			};
+			doc.formOrder[MEMBERS].push(entry);
+			doc.fieldOrder[entry] = [];
+
+			expect(codes(withoutHouseholdRead(doc))).toEqual([]);
+			expect(ancestorWalk(doc, "member", "household")).toEqual({
+				kind: "several",
+				identifiers: ["home", "guardian"],
+				why: { kind: "different-choices" },
+			});
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toMatchObject([
+				{
+					code: "FORM_CASE_READ_ACROSS_SEVERAL_LINKS",
+					location: { formUuid: UNDER_TEST, fieldUuid: U("note") },
+					details: { selectionConflict: "true", identifiers: "home guardian" },
+				},
+			]);
+		},
+	);
 });
 
 describe("a saved case ID beside another connection", () => {
