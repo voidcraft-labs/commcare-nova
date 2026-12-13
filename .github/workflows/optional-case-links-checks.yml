@@ -26,15 +26,15 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - name: Check the final case type on a saved link
-        run: npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/domain/__tests__/caseRelationCatalog.test.ts lib/doc/__tests__/caseRelationEdit.test.ts lib/doc/__tests__/diffDocsToMutations.caseRelations.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/doc/__tests__/incrementalValidationScope.test.ts lib/domain/__tests__/advancedModule.test.ts lib/doc/__tests__/caseChangeFacts.test.ts
+        run: npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/domain/__tests__/caseRelationCatalog.test.ts lib/doc/__tests__/caseRelationEdit.test.ts lib/doc/__tests__/diffDocsToMutations.caseRelations.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check the previous inference misses the later link change
+      - name: Check both concatenations against the earlier bound calculation
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=f52d590c695154f0d11fa24e36e2a81109025738 --worktree -- lib/domain/advancedModule.ts lib/domain/appCaseRelations.ts lib/domain/caseTypeFormula.ts
+          git restore --source=0444221b --worktree -- lib/domain/caseTypeFormula.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts -t 'checks a later link change' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts -t 'guard-only case type' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |expected|actual' "$RUNNER_TEMP/old"|cut -c1-300|head -20
-          grep -Eq ' FAIL .*checks a later link change' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*guard-only case type' "$RUNNER_TEMP/old"

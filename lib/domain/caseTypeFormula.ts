@@ -31,6 +31,21 @@ export function caseTypeFormulaOutputs(expression: Expression): {
 	const names = new Set<string>();
 	let open = false;
 	visitAssignmentOutputs(expression, [], (output) => {
+		// As in the source calculation, a concatenation names a single type
+		// when every part has one result, even across conditional branches.
+		if (output.kind === "concat") {
+			const text: string[] = [];
+			for (const part of output.parts) {
+				const values = possibleCaseTypeFormulaOutputs(part);
+				if (values?.size !== 1) {
+					open = true;
+					return;
+				}
+				text.push(...values);
+			}
+			names.add(text.join(""));
+			return;
+		}
 		const name = fixedChoiceText(output);
 		if (name === undefined) open = true;
 		else names.add(name);
