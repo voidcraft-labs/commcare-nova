@@ -27,15 +27,15 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Focused checks
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts proof/targeted/__tests__/targeted.test.ts proof/targeted/__tests__/publishable.test.ts lib/commcare/reader/caseManagement/__tests__/caseReadBack.test.ts lib/agent/workspace/__tests__/canonicalWorkspace.test.ts lib/agent/change-set/__tests__/changeSetRuntime.postgres.test.ts lib/commcare/validator/__tests__/{hiddenValueWriterAgreement,caseOperations}.test.ts lib/doc/__tests__/mutations-fields-convertField.test.ts lib/routing/__tests__/{historyStep,renameHeldMarkHistory,openingDayHistory}.test.ts lib/doc/__tests__/{caseOperationWriteTypes,identityMoves}.test.ts lib/domain/expression/__tests__/inference.test.ts lib/db/__tests__/canonicalMutationFold.test.ts
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts proof/targeted/__tests__/targeted.test.ts proof/targeted/__tests__/publishable.test.ts lib/commcare/reader/caseManagement/__tests__/caseReadBack.test.ts lib/agent/workspace/__tests__/canonicalWorkspace.test.ts lib/agent/change-set/__tests__/changeSetRuntime.postgres.test.ts lib/commcare/validator/__tests__/{hiddenValueWriterAgreement,caseOperations}.test.ts lib/doc/__tests__/mutations-fields-convertField.test.ts lib/routing/__tests__/{historyStep,renameHeldMarkHistory,openingDayHistory}.test.ts lib/doc/__tests__/{caseOperationWriteTypes,identityMoves,store}.test.ts lib/domain/expression/__tests__/inference.test.ts lib/db/__tests__/canonicalMutationFold.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the earlier behavior of typed writes and gated undo
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=abc79355 --worktree -- lib ':!**/__tests__/**'
+          git restore --source=579475e4 --worktree -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts lib/routing/__tests__/openingDayHistory.test.ts -t "another tab changes|Hidden Value calculation|converting an Android" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts lib/routing/__tests__/openingDayHistory.test.ts -t "answer type of a Hidden Value|condition patch in the same placement retry" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-280 | head -65
           grep -q ' FAIL ' "$RUNNER_TEMP/controls"
