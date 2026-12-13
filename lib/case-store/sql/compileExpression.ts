@@ -1367,8 +1367,12 @@ function deviceLocalInstant(
 	const zone = sqlViewerTimeZone(ctx.bindings.viewerTimeZone);
 	if (!drawn && !deviceReading) {
 		const source = deviceTemporalText(value, ctx, !dateClock);
-		if (!suppliesDatetimeConversion(value))
-			return compilePinnedInstant(source, zone);
+		if (!suppliesDatetimeConversion(value)) {
+			const pinned = compilePinnedInstant(source, zone);
+			// localInstantFields carries three fractional digits into date().
+			// A comparison of the original timestamp still reads all six.
+			return dateClock ? sql`date_trunc('milliseconds', ${pinned})` : pinned;
+		}
 		// A conversion can supply arbitrary clock text. Use the same
 		// slices and binary64 seconds as a fresh read. The source and
 		// the clock supplying the formatter's three fields are stable.
@@ -1696,6 +1700,13 @@ function compileCaseNodeTestValue(
 		return compileSwitch(expr.on, expr.cases, expr.fallback, ctx, branch);
 	if (expr.kind === "coalesce")
 		return compileCoalesce(expr.values, ctx, branch, true);
+	if (expr.kind === "call" && expr.fn === "index-of")
+		return compileCaseIndexOf(expr.args, ctx);
+	// The printer distributes an explicit conversion over if, switch and
+	// coalesce. It converts the whole result of sleep or cond, so its blank
+	// guard and formatter must each evaluate the call.
+	if (reading === "coerced")
+		return sql`to_jsonb((${heldCoercedText(expr, ctx)})::text)`;
 	if (expr.kind === "call" && expr.fn === "cond")
 		return compileCaseNodeTestValue(
 			conditionalBranches(expr.args),
@@ -1706,10 +1717,6 @@ function compileCaseNodeTestValue(
 		return compileSleep(expr.args, ctx, (value, inner) =>
 			compileCaseNodeTestValue(value, inner, reading),
 		);
-	if (expr.kind === "call" && expr.fn === "index-of")
-		return compileCaseIndexOf(expr.args, ctx);
-	if (reading === "coerced")
-		return sql`to_jsonb((${heldCoercedText(expr, ctx)})::text)`;
 	const answer = deviceAnswerOrLiteral(expr, ctx);
 	if (answer) return answer;
 	const generated = generatedScalar(expr, ctx);
@@ -3830,7 +3837,7 @@ function compileCondTest(
 	predicate: NonNullable<ExpressionCompileContext["compilePredicate"]>,
 ): Expression<unknown> {
 	if (ctx.caseDatumPosition !== undefined)
-		return compileCaseNodeTestTruth(condition, ctx);
+		return compileScalarTest(condition, ctx);
 	if (condition.kind === "term" || isConditionArm(condition))
 		return predicate(condition, ctx);
 	return compileScalarTest(condition, ctx, "comparison");
@@ -4048,7 +4055,7 @@ function compileIf(
 	const predicate = test
 		? test(cond, ctx, compilePredicate)
 		: ctx.caseDatumPosition !== undefined
-			? compileCaseNodeTestTruth(cond, ctx)
+			? compileScalarTest(cond, ctx)
 			: compilePredicate(cond, ctx);
 	const projection = projectBranchValue(predicate, alias, ctx);
 	const condExpr = branchValueRef(alias);
@@ -4146,7 +4153,7 @@ function switchDispatch(
 							"=",
 							compileInstantMicros(operand, match, ctx),
 						)
-					: caseNodeTestEquality(
+					: caseScalarEquality(
 							compileCaseNodeTestValue(on, ctx),
 							compileCaseNodeTestValue(match, ctx),
 							ctx,

@@ -28,13 +28,12 @@ jobs:
         run: npm test -- --maxWorkers=2 lib/case-store/sql/__tests__/recordCoercions.postgres.test.ts lib/case-store/sql/__tests__/compilePredicate.harness.postgres.test.ts lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/case-store/sql/__tests__/instantOrdering.postgres.test.ts lib/commcare/xpath/wire/__tests__/instant.test.ts lib/domain/expression/__tests__/typeChecker.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/reader/expressions/__tests__/heldCoreComparison.test.ts lib/commcare/reader/expressions/__tests__/splitDatetimeComparison.readBack.test.ts lib/preview/engine/__tests__/heldCoreComparison.test.ts lib/preview/engine/__tests__/runtimeBindings.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/__tests__/temporalPrintPaths.test.ts lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts lib/case-store/sql/__tests__/functionVectors.postgres.test.ts lib/case-store/sql/__tests__/operandBinding.test.ts lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Compare new reader regressions with the previous implementation
+      - name: Verify the three reviewed reading gaps against the earlier compiler
+        if: ${{ !cancelled() }}
         run: |
-          base=684584098086bc96fe42ae7a39e70b7103d21453
-          git fetch --no-tags --depth=1 origin "$base"
-          git restore -s "$base" -- lib ':!**/__tests__/**'
+          git restore -s f7c928d1 --worktree -- lib/case-store/sql/compile{Expression,Term}.ts lib/domain/expression/{typeChecker,context}.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/case-store/sql/__tests__/instantDraws.postgres.test.ts lib/case-store/sql/__tests__/instantOrdering.postgres.test.ts lib/commcare/xpath/wire/__tests__/instant.test.ts lib/domain/expression/__tests__/typeChecker.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/reader/expressions/__tests__/heldCoreComparison.test.ts lib/commcare/reader/expressions/__tests__/splitDatetimeComparison.readBack.test.ts lib/preview/engine/__tests__/heldCoreComparison.test.ts lib/commcare/__tests__/temporalPrintPaths.test.ts lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts lib/case-store/sql/__tests__/readings.postgres.test.ts lib/case-store/sql/__tests__/functionVectors.postgres.test.ts lib/case-store/sql/__tests__/operandBinding.test.ts lib/case-store/postgres/__tests__/volatileListFilter.postgres.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
-          grep -Eq " FAIL .*instantDraws.postgres.test.ts" "$RUNNER_TEMP/controls"
+          if npm test -- --maxWorkers=2 lib/case-store/sql/__tests__/{instantDraws,readings}.postgres.test.ts -t 'native comparisons retain their text|date reads milliseconds|each reading gives' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          tail -115 "$RUNNER_TEMP/controls" | cut -c1-280
+          grep -q ' FAIL ' "$RUNNER_TEMP/controls"

@@ -1027,6 +1027,38 @@ test("compares restored numeric leaves by text until the XPath operator requests
 	expect(await ids(eq(legacy, literal(7)), "casedb")).toEqual([CHILD, SECOND]);
 });
 
+test("date reads milliseconds from a saved clock while ordering keeps microseconds", async ({
+	db,
+}) => {
+	const ctx = context(db, "UTC");
+	const stamp = term(prop("visit", "attempt_at"));
+	const day = dateCoerce(stamp);
+	const fractional = gt(
+		{ kind: "call", fn: "abs", args: [day] },
+		{ kind: "call", fn: "floor", args: [day] },
+	);
+	const later = gt(stamp, datetimeLiteral("2026-01-15T00:00:00Z"));
+	for (const fraction of ["000000", "000999", "001000"]) {
+		const row = {
+			case_id: CHILD,
+			case_type: "visit",
+			properties: { attempt_at: `2026-01-15T00:00:00.${fraction}Z` },
+		};
+		const result =
+			await sql`select ${compilePredicate(fractional, ctx)} as fractional,
+				${compilePredicate(later, ctx)} as later
+			from jsonb_populate_record(null::cases, ${JSON.stringify(row)}::jsonb) as c`.execute(
+				db,
+			);
+		expect(result.rows, fraction).toEqual([
+			{
+				fractional: fraction === "001000",
+				later: fraction !== "000000",
+			},
+		]);
+	}
+});
+
 test("each reading gives the system dates the class its runtime holds them in, and closed_on only to search", async ({
 	db,
 	pgClient,
@@ -1086,6 +1118,37 @@ test("each reading gives the system dates the class its runtime holds them in, a
 			.select(sql<string>`${casedbModified}::text`.as("modified"))
 			.executeTakeFirstOrThrow(),
 	).toEqual({ modified: "2026-01-02" });
+	// A fresh choice between two restored days still compares calendar days.
+	// Treating either as an ISO timestamp would look for a missing hour.
+	const dayContext = context(db, "America/New_York");
+	const drawn = ifExpr(
+		gt(literal(1), { kind: "call", fn: "random", args: [] }),
+		modified,
+		opened,
+	);
+	const pick = switchExpr(
+		drawn,
+		[
+			switchCase(dateLiteral("2026-01-01"), term(literal("early"))),
+			switchCase(dateLiteral("2026-01-02"), term(literal("same"))),
+		],
+		term(literal("other")),
+	);
+	expect(
+		await db
+			.selectFrom("cases as c")
+			.where("c.case_id", "=", caseId)
+			.select([
+				sql<boolean>`${compilePredicate(gte(drawn, opened), dayContext)}`.as(
+					"atOrAfter",
+				),
+				sql<boolean>`${compilePredicate(gt(drawn, opened), dayContext)}`.as(
+					"later",
+				),
+				compileExpression(pick, dayContext).as("picked"),
+			])
+			.executeTakeFirstOrThrow(),
+	).toEqual({ atOrAfter: true, later: false, picked: "same" });
 	// HQ's results instance writes `date_opened` as the UTC day and
 	// `last_modified` as its instant text.
 	expect(await read("results")).toEqual({
