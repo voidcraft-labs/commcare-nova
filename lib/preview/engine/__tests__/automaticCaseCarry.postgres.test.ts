@@ -46,14 +46,17 @@ import {
 	nestedChildId,
 	wholeChildId,
 } from "../../app-tests/__tests__/allocatedChild";
+import { evaluateAsync } from "../../xpath/asyncEvaluator";
 import { loadCasesAction, submitFormAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
 import { entrySessionData } from "../entrySessionData";
 import {
 	evaluateAfterSubmit,
+	evaluateAfterSubmitAsync,
+	formLinkEvalContext,
 	frameChoiceEntry,
-	projectTargetCaseSelections,
+	projectTargetCaseSelectionsAsync,
 } from "../formLinkEvaluation";
 import {
 	claimFormSearchResultAction,
@@ -155,6 +158,8 @@ type ManualRoute =
 	| "current visit ID"
 	| "string(ID)"
 	| "substr(ID, 0)"
+	| "sleep(0, ID)"
+	| "coalesce(literal, ID)"
 	| "truncated ID"
 	| "literal visit ID";
 type Route =
@@ -185,6 +190,8 @@ function manualVisit(route: Route): route is ManualRoute {
 		route === "current visit ID" ||
 		route === "string(ID)" ||
 		route === "substr(ID, 0)" ||
+		route === "sleep(0, ID)" ||
+		route === "coalesce(literal, ID)" ||
 		route === "truncated ID" ||
 		route === "literal visit ID"
 	);
@@ -208,6 +215,14 @@ function manualVisitId(route: ManualRoute): Expression {
 			return { kind: "call", fn: "string", args: [id] };
 		case "substr(ID, 0)":
 			return { kind: "call", fn: "substr", args: [id, term(literal(0))] };
+		case "sleep(0, ID)":
+			return { kind: "call", fn: "sleep", args: [term(literal(0)), id] };
+		case "coalesce(literal, ID)":
+			return {
+				kind: "call",
+				fn: "coalesce",
+				args: [term(literal("visit-1")), id],
+			};
 		case "truncated ID":
 			// Both visits would produce visit-1 after replacing the last digit.
 			return concat(
@@ -938,7 +953,7 @@ async function beginVisit(
 		: route === "otherwise clinic"
 			? unrelated
 			: shared;
-	const projected = projectLink(
+	const projected = await projectLink(
 		start,
 		last,
 		begin.caseIds,
@@ -987,7 +1002,7 @@ function visitLinks(
 	const identity = previewAsMe(member, doc);
 	if (!identity) throw new Error("Expected the Preview worker");
 	const session = previewSessionValues(identity, device);
-	return (
+	return async (
 		formUuid: Uuid,
 		entryKey: string,
 		caseIds: readonly string[],
@@ -1020,14 +1035,23 @@ function visitLinks(
 			sessionDatums: entry.values,
 			caseDatabase: patch ? overlayCaseDatabasePatch(cases, patch) : cases,
 		};
-		const frame = evaluateAfterSubmit({ input }).at(-1 - fromTop);
+		const evaluate = (source: string) =>
+			evaluateAsync(source, formLinkEvalContext(input));
+		const frame = (await evaluateAfterSubmitAsync({ input, evaluate })).at(
+			-1 - fromTop,
+		);
 		const link = frame && frameChoiceEntry(frame);
 		if (!link) throw new Error("Expected a link after submitting the visit");
 		expect(link.link.target).toMatchObject({
 			type: "form",
 			formUuid: expectedForm,
 		});
-		const projected = projectTargetCaseSelections(input, formUuid, link);
+		const projected = await projectTargetCaseSelectionsAsync(
+			input,
+			formUuid,
+			link,
+			evaluate,
+		);
 		const carried = carriedFormChoices(projected).entryChoices?.map(
 			({ selectionUuid, caseId }) => ({ selection: selectionUuid, caseId }),
 		);
@@ -1279,7 +1303,7 @@ async function closeVisitForReview(
 		form: review,
 		entry: testUuid("review-closed-visit"),
 		receiptRange: { generation, last },
-		...frame(review, 0),
+		...(await frame(review, 0)),
 	};
 	// Neither named choice consumes Close's differently named datum.
 	// The same visit reaches both pickers in this frame.
@@ -1339,14 +1363,14 @@ it.each(["visit-1", "visit-2"])(
 			form: finish,
 			entry: testUuid("finish-from-survey"),
 			receiptRange: { ...receiptRange, last: entry },
-			...projectLink(
+			...(await projectLink(
 				review,
 				entry,
 				[],
 				finish,
 				opened.projection,
 				saved.caseDatabasePatch,
-			),
+			)),
 		};
 		expect(next.bound).toEqual([caseId]);
 		expect(await readFormOpeningAction(next, device)).toMatchObject({
@@ -1397,7 +1421,7 @@ it.each([
 			form: finish,
 			entry: testUuid("finish-closed-visit"),
 			receiptRange,
-			...frame(finish, 1),
+			...(await frame(finish, 1)),
 		};
 		expect(pending.bound).toEqual(["visit-1"]);
 		expect(await readFormOpeningAction(pending, device)).toMatchObject({
@@ -1652,14 +1676,14 @@ it.each(devices)(
 			module: reviews,
 			form: review,
 			entry: testUuid("review-entry"),
-			...projectLink(
+			...(await projectLink(
 				shared,
 				request.entry,
 				result.caseIds,
 				review,
 				opened.projection,
 				result.caseDatabasePatch,
-			),
+			)),
 			receiptRange: { generation, last: request.entry },
 		};
 		expect(next.carried).toEqual([{ selection: reviewChoice, caseId: saved }]);
@@ -1680,14 +1704,14 @@ it.each(devices)(
 			module: automatic,
 			form: finish,
 			entry: testUuid("final-entry"),
-			...projectLink(
+			...(await projectLink(
 				review,
 				next.entry,
 				reviewed.caseIds,
 				finish,
 				reviewing.projection,
 				reviewed.caseDatabasePatch,
-			),
+			)),
 			receiptRange: { generation, last: next.entry },
 		};
 		expect(last.bound).toEqual([saved]);
@@ -2083,7 +2107,7 @@ it.each(["ticket-a", "ticket-b"])(
 			form: finishTicket,
 			entry: testUuid("finish-ticket-entry"),
 			receiptRange: { generation, last: first },
-			...visitLinks(doc, device)(
+			...(await visitLinks(doc, device)(
 				close,
 				first,
 				closed.caseIds,
@@ -2091,7 +2115,7 @@ it.each(["ticket-a", "ticket-b"])(
 				opened.projection,
 				closed.caseDatabasePatch,
 				1,
-			),
+			)),
 		};
 		expect(pending.bound).toEqual(["ticket-a"]);
 		expect(await readFormOpeningAction(pending, device)).toMatchObject({
@@ -2753,14 +2777,20 @@ it("restarts the automatic picker when a conditional link carries a clinic into 
 	await verifyAutomaticRetry(device, linked, "clinic-1");
 });
 
-it.each(["string(ID)", "substr(ID, 0)", "truncated ID"] as const)(
+it.each([
+	"string(ID)",
+	"substr(ID, 0)",
+	"sleep(0, ID)",
+	"truncated ID",
+	"coalesce(literal, ID)",
+] as const)(
 	"opens Android Finish only when the wrapped visit ID preserves the entire selection (%s)",
 	async (route) => {
 		const device = androidDevice();
 		const { linked } = await beginVisit(device, route);
 		expect(linked.bound).toEqual(["visit-1"]);
 		expect(await readFormOpeningAction(linked, device)).toMatchObject(
-			route === "truncated ID"
+			route === "truncated ID" || route === "coalesce(literal, ID)"
 				? { kind: "record-unavailable" }
 				: {
 						kind: "opening",
@@ -3099,7 +3129,7 @@ async function linkAllocatedChild(
 				identifier: "parent",
 			}),
 		);
-	const projected = visitLinks(doc, device, routeMenu)(
+	const projected = await visitLinks(doc, device, routeMenu)(
 		start,
 		last,
 		result.caseIds,
@@ -3420,7 +3450,7 @@ async function closeRegisteredVisit(
 	const bound = route === "automatic registration" || basicRegistration(route);
 	const ordinary = route === "conditional registration";
 	const form = bound ? finish : ordinary ? review : shared;
-	const projected = visitLinks(doc, device)(
+	const projected = await visitLinks(doc, device)(
 		start,
 		last,
 		[],

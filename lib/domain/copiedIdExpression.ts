@@ -1,5 +1,4 @@
 import type { Expression } from "./expression";
-import { FUNCTION_REGISTRY } from "./expressionFunctions";
 
 /** Grouping a concatenation differently and adding empty text have no
  * effect on the ID. Keep other expressions intact, including substrings. */
@@ -92,8 +91,12 @@ function copiedIdOperand(value: Expression) {
 			return inner.middle;
 		return;
 	}
-	const passed = FUNCTION_REGISTRY.get(value.fn)?.passThrough?.(
-		value.args.length,
-	);
-	if (passed?.size === 1) return value.args[[...passed][0]];
+	// A function can pass a value through without always returning it.
+	// In particular, coalesce can choose an earlier, unpacked argument.
+	if (
+		value.fn === "depend" ||
+		(value.fn === "coalesce" && value.args.length === 1)
+	)
+		return value.args[0];
+	if (value.fn === "sleep") return value.args[1];
 }

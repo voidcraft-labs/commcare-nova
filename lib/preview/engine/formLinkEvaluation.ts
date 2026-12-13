@@ -567,6 +567,44 @@ export function evaluateAfterSubmit(args: {
 	return replayAfterSubmit(args) ?? [];
 }
 
+/** Project both the held-case guards and the carried values from the
+ * proven supplier. A delay belongs to the live dispatch and must never
+ * run again when replaying a receipt or popping an earlier frame. */
+function replayInput(input: FormLinkEvaluationInput) {
+	const { doc, formUuid } = input;
+	const form = doc.forms[formUuid];
+	if (!form?.formLinks) return input;
+	let changed = false;
+	const normalize = <T extends FormLink | FormOtherwiseLink>(link: T): T => {
+		if (!link.datums) return link;
+		const datums = link.datums.map((datum) => {
+			const copy = copiedLinkDatum(datum.xpath);
+			if (
+				!copy ||
+				copy === datum.xpath ||
+				!expressionLookupsCovered(datum.xpath, undefined)
+			)
+				return datum;
+			changed = true;
+			return { ...datum, xpath: copy };
+		});
+		return { ...link, datums };
+	};
+	const formLinks = form.formLinks.map(normalize);
+	const otherwise =
+		form.otherwise?.kind === "link"
+			? normalize(form.otherwise)
+			: form.otherwise;
+	if (!changed) return input;
+	return {
+		...input,
+		doc: {
+			...doc,
+			forms: { ...doc.forms, [formUuid]: { ...form, formLinks, otherwise } },
+		},
+	};
+}
+
 /** An empty dispatch lets Android pop a pending frame. An unknown
  * dispatch cannot justify opening any earlier frame. */
 export function replayAfterSubmit(args: {
@@ -576,7 +614,10 @@ export function replayAfterSubmit(args: {
 		use: "condition" | "assignment",
 	) => boolean;
 }): readonly AfterSubmitFrameChoice[] | undefined {
-	const frames = candidateFrames(args.input, args.canReplay);
+	const frames = candidateFrames(
+		args.canReplay ? replayInput(args.input) : args.input,
+		args.canReplay,
+	);
 	if (!frames) return;
 	const evalCtx = formLinkEvalContext(args.input);
 	return frames.flatMap((frame) =>
@@ -793,7 +834,7 @@ function targetSelectionPlan(
 }
 
 /** Only a copy that preserves the complete session ID proves its supplier.
- * The projected link still evaluates the authored expression and its guards. */
+ * The live link still evaluates the authored expression and its guards. */
 export function copiedLinkDatum(xpath: Expression) {
 	const copy = copiedIdExpression(xpath);
 	return copy?.kind === "term" &&
