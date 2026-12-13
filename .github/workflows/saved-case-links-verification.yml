@@ -27,7 +27,7 @@ jobs:
           npm ci
       - name: Verify each form link target before committing reads and refusals
         run: |
-          npm test -- --maxWorkers=2 lib/commcare/__tests__/sharedFormEntries.test.ts lib/commcare/reader/caseManagement/__tests__/{saveToCase.freshIdGroups,saveToCase.priorGuardLinks,operationReadBack,saveToCase.boundary}.test.ts lib/commcare/reader/__tests__/{provisional,readWorkMeter,readerWork}.test.ts
+          npm test -- --maxWorkers=2 lib/commcare/__tests__/sharedFormEntries.test.ts lib/commcare/reader/caseManagement/__tests__/{saveToCase.freshIdGroups,saveToCase.priorGuardLinks,operationReadBack,saveToCase.boundary}.test.ts lib/commcare/reader/__tests__/{provisional,readWorkMeter,identity,identityMap,identityMapParity,worldEntities,foldedWorldNames}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check worker data, label output and chained conditions on the previous reader
@@ -35,7 +35,7 @@ jobs:
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=5b0bde4c --worktree -- lib/commcare/reader/{expressions/index,caseManagement/catalog,provisional}.ts
-          if npm test -- --maxWorkers=1 lib/commcare/__tests__/sharedFormEntries.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts -t 'worker role|group condition depends' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=58abc9c7 --worktree -- lib/commcare/reader/{identity,provisional}.ts
+          if npm test -- --maxWorkers=1 lib/commcare/__tests__/sharedFormEntries.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts -t 'worker condition also reads' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-420|head -36
-          grep -q '2 failed' "$RUNNER_TEMP/controls"
+          grep -q '1 failed' "$RUNNER_TEMP/controls"

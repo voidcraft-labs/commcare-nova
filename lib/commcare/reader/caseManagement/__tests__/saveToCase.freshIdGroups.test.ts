@@ -3,8 +3,10 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
 	caseListConfig,
+	declareWorkerProperties,
 	type FormSpec,
 	f,
+	workerPropertyUuid,
 } from "@/lib/__tests__/docHelpers";
 import {
 	readBackInput,
@@ -14,7 +16,10 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { proseText } from "@/lib/domain";
 import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
-import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
+import {
+	type CaseRelation,
+	CaseRelationCatalog,
+} from "@/lib/domain/caseRelations";
 import { caseOperationTargetsProvablyDistinct } from "@/lib/domain/caseTargetOrder";
 import {
 	and,
@@ -25,6 +30,7 @@ import {
 	gt,
 	literal,
 	prop,
+	sessionUserProperty,
 	term,
 } from "@/lib/domain/expression";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
@@ -405,40 +411,87 @@ it("refuses the village read when a member's guardian can be a clinic or a house
 	});
 });
 
-it("keeps a member’s guardian when the conversion group condition depends on another link", async () => {
-	const companion = { ...guardian, identifier: "companion", targetType: "pet" };
-	const hasProperty = (
-		caseType: string,
-		{ identifier, targetType }: typeof companion,
-		property: string,
-	) => {
-		const ids: Expression = {
+function hasProperty(
+	caseType: string,
+	{ identifier, targetType }: CaseRelation,
+	property: string,
+) {
+	const ids: Expression = {
+		kind: "project",
+		of: {
+			kind: "cases",
+			source: "casedb",
+			where: [eq({ kind: "case-row-type" }, { kind: "case-type", caseType })],
+		},
+		value: { kind: "case-index", caseType, identifier },
+	};
+	return gt(
+		count({
 			kind: "project",
 			of: {
 				kind: "cases",
 				source: "casedb",
-				where: [eq({ kind: "case-row-type" }, { kind: "case-type", caseType })],
+				where: [eq(prop(targetType, "case_id"), ids)],
 			},
-			value: { kind: "case-index", caseType, identifier },
-		};
-		return gt(
-			count({
-				kind: "project",
-				of: {
-					kind: "cases",
-					source: "casedb",
-					where: [eq(prop(targetType, "case_id"), ids)],
-				},
-				value: prop(targetType, property),
-			}),
-			literal(0),
-		);
-	};
+			value: prop(targetType, property),
+		}),
+		literal(0),
+	);
+}
+
+function memberRegistration(conversion: Expression, followup?: FormSpec) {
+	const doc = visitForm(
+		{ type: "registration", connect: "always" },
+		false,
+		followup,
+	);
+	const visits = doc.fields[fieldNamed(doc, "visits")];
+	if (visits.kind !== "group") throw new Error("Expected the visits group.");
+	visits.relevant = conversion;
+	doc.caseTypes
+		?.find((type) => type.name === "household")
+		?.properties.push({ name: "village", label: proseText("Village") });
+	return doc;
+}
+
+it("keeps both guardian owners when the worker condition also reads the guardian’s village", async () => {
+	// This group is the only place the app reads the worker’s role. The
+	// member can keep its guardian when the worker skips the conversion.
+	const village = hasProperty("member", guardian, "village");
+	const doc = memberRegistration(
+		and(
+			village,
+			eq(sessionUserProperty(workerPropertyUuid("role")), literal("chw")),
+		),
+	);
+	declareWorkerProperties(doc, ["role"]);
+	const reading = readHqApp(await inputFor(exportedBody(doc)));
+	if (reading.kind !== "read")
+		throw new Error(JSON.stringify(reading.findings));
+	expect(reading.defects).toEqual([]);
+	const adopted = reading.draft.doc;
+	const role = adopted.userPropertyOrder?.[0];
+	if (!role) throw new Error("Expected the worker’s role.");
+	expect(adopted.userPropertyOrder).toEqual([role]);
+	expect(adopted.userProperties).toEqual({
+		[role]: { uuid: role, slug: "role", label: "role" },
+	});
+	expect(adopted.fields[fieldNamed(adopted, "visits")]).toMatchObject({
+		kind: "group",
+		relevant: and(village, eq(sessionUserProperty(role), literal("chw"))),
+	});
+	const graph = new CaseRelationCatalog(adopted.caseTypes ?? []);
+	expect(graph.edges("member")).toEqual([guardian]);
+	expect(graph.edges("visit")).toEqual([guardian]);
+});
+
+it("keeps a member’s guardian when the conversion group condition depends on another link", async () => {
+	const companion = { ...guardian, identifier: "companion", targetType: "pet" };
 	const conversion = hasProperty("visit", companion, "district");
 	const note = hasProperty("member", guardian, "village");
 	const followup = testUuid("add-companion");
 	const record = testUuid("record-id");
-	const doc = visitForm({ type: "registration", connect: "always" }, false, {
+	const doc = memberRegistration(conversion, {
 		uuid: followup,
 		name: "Add companion",
 		type: "followup",
@@ -447,16 +500,10 @@ it("keeps a member’s guardian when the conversion group condition depends on a
 			f({ kind: "text", id: "note", relevant: note }),
 		],
 	});
-	const visits = doc.fields[fieldNamed(doc, "visits")];
-	if (visits.kind !== "group") throw new Error("Expected the visits group.");
-	visits.relevant = conversion;
 	doc.caseTypes?.push({
 		name: "pet",
 		properties: [{ name: "district", label: proseText("District") }],
 	});
-	doc.caseTypes
-		?.find((type) => type.name === "household")
-		?.properties.push({ name: "village", label: proseText("Village") });
 	// The ID can name a visit despite the member label. Until that link
 	// resolves, the conversion looks unconditional and the reader can lose
 	// the link that a member keeps when the group is skipped.

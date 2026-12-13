@@ -1363,7 +1363,9 @@ A change that holds one removes its line.
   and the shared work meter. A property inferred through an earlier
   destination cannot justify itself, and a formerly unambiguous link can
   now have two targets. Keep the original output positions in labels and
-  discover worker and place names before claiming their identities once.
+  resolve newly visible worker and place names before narrowing the
+  types a conditional change can leave. Try those names against a copy
+  of the same reservations, then claim their identities once.
   Check owners again after placing the case changes. Keep the
   parent supplied by a typed subcase count in Search or a calculation if
   no settled declaration supplies one, even if a provisional link hid it.
