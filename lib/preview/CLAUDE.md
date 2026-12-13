@@ -1692,7 +1692,16 @@ skipped values only for the returned page. A valid blank is an empty
 string. `invalidWaits` identifies a failure by column. If a quick filter
 term reaches such a column before finding a match, `readFilteredPage`
 returns the refusal instead of partial results. The worker can still
-edit or clear the filter. A wait needed to order the list fails on read.
+edit or clear the filter. A wait needed to order an unfiltered list or
+choose a page fails on read.
+
+Web Apps keeps the filter on a sort pick (`CloudcareUrl.setSort`).
+The next read takes `filterBeforeSort` without the text. When the entire
+list fits, the store returns the cases tied on every earlier comparison
+as `sortPeers` for each deferred key. `readFilteredPage` checks the
+remaining ties after matching. A failed wait stops a comparison only if
+at least two matches still need that key. The same rule covers a whole
+page of tile groups before the cards are rebuilt.
 
 On an ordinary list the quick filter
 (`components/preview/shared/listFilter.tsx::rowsMatchingFilterText`)
@@ -1742,9 +1751,10 @@ and the list's order otherwise, `EntityScreenHelper.initEntities`), judging a
 tie by each key's text as the case store compares it
 (`caseListFilterFields.ts::caseListOrderTerms` over the list's
 `CaseListSortChoice`, `orderTermsTie`); Android splits on runs of
-whitespace, puts the closest matches first across the whole list and, once
-the worker has typed, runs an emptied box as one empty
-term. The required question's asterisk follows the platform rule
+whitespace and puts the closest matches first across the whole list.
+Android runs an emptied box as one empty term. A pick also runs the
+untouched box that way (`EntitySelectActivity.getSortOptionsList`,
+`EntityListAdapter.filterByString`). The required question's asterisk follows the platform rule
 `requiredMark` (`platform.ts::requiredMarkShown`): every one in Web Apps, and
 on Android only where the project space's
 `cc-label-required-questions-with-asterisk` is `yes`, Nova's own value being

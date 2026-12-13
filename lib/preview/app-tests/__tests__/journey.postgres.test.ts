@@ -38,6 +38,7 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	advancedSearchInputDef,
+	type CalculatedSort,
 	calculatedColumn,
 	collectTranslationUnits,
 	columnSort,
@@ -2479,6 +2480,16 @@ it("searches every open record of the type when only the device list has a condi
 	]);
 });
 
+function shuffledOrder(): CalculatedSort {
+	return {
+		uuid: testUuid("app-test-visit-order"),
+		expression: { kind: "call", fn: "random", args: [] },
+		direction: "asc",
+		priority: 0,
+		comparator: "decimal",
+	};
+}
+
 it.each([
 	{ platform: "web-apps", viewOnly: false },
 	{ platform: "android", viewOnly: false },
@@ -2495,15 +2506,7 @@ it.each([
 					...(viewOnly && { caseListMenuItem: {} }),
 					caseListConfig: {
 						...caseListConfig([{ field: "case_name", header: "Name" }]),
-						calculatedSorts: [
-							{
-								uuid: testUuid("app-test-visit-order"),
-								expression: { kind: "call", fn: "random", args: [] },
-								direction: "asc",
-								priority: 0,
-								comparator: "decimal",
-							},
-						],
+						calculatedSorts: [shuffledOrder()],
 						searchInputs: [
 							simpleSearchInputDef(
 								testUuid("app-test-visit-name"),
@@ -6758,6 +6761,7 @@ it.each([
 		timeout: 60_000,
 	},
 	async ({ type, automatic, maximum, count, writesNote }) => {
+		const shuffled = type === "close" && !automatic;
 		const name = plainColumn(
 			testUuid("bounded-close-case-name"),
 			"case_name",
@@ -6782,6 +6786,7 @@ it.each([
 						listColumnOrder: [name.uuid],
 						detailColumnOrder: [name.uuid],
 						searchInputs: [],
+						...(shuffled && { calculatedSorts: [shuffledOrder()] }),
 						selection: {
 							kind: "multiple",
 							maximum,
@@ -6883,6 +6888,21 @@ it.each([
 					selectedCount: count,
 				});
 			} else if (!automatic) {
+				// Checking a box still needs a visible row. A direct bounded
+				// selection can span all 101 eligible cases in the chosen order.
+				const page = z
+					.object({ rows: z.array(z.object({ case_id: z.string() })) })
+					.parse(current.observation.results);
+				expect(page.rows).toHaveLength(50);
+				const visible = new Set(page.rows.map((row) => row.case_id));
+				const other = ordered.find((id) => !visible.has(id));
+				if (!other) throw new Error("Expected a case on another page.");
+				expect(
+					await step({ kind: "checkRecords", checked: true, caseIds: [other] }),
+				).toMatchObject({
+					completed: false,
+					error: "A record is no longer on this page of results.",
+				});
 				expect(await step({ kind: "select", caseIds: ordered })).toMatchObject({
 					screen: "menu",
 					selected: ordered.map((id) => expect.objectContaining({ id })),
@@ -6902,6 +6922,15 @@ it.each([
 			expect(saved.rows.map(({ case_id }) => case_id)).toEqual(
 				type === "close" ? caseIds : [],
 			);
+			if (shuffled) {
+				expect(await step({ kind: "menu", moduleUuid })).toMatchObject({
+					screen: "browse",
+				});
+				expect(await step({ kind: "select", caseIds: ordered })).toMatchObject({
+					completed: false,
+					error: "The selected records are no longer available.",
+				});
+			}
 			if (writesNote) {
 				const noted = await sql<{ case_id: string }>`
 					SELECT case_id FROM ${sql.id(appTestNamespace(current.testId), "cases")}

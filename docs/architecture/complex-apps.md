@@ -2022,7 +2022,9 @@ the Search response while rebuilding the list for each page
 Android keeps the values loaded by `EntityLoaderHelper.loadEntities` as
 the worker filters or sorts. Preview and App Test give `random()` and
 `uuid()` those lifetimes. Preview returns the second argument of `sleep()`
-without pausing the shared database. A negative wait fails the list.
+without pausing the shared database. A negative wait fails the list when
+the device needs that value. On a deferred Web Apps list, filtering
+precedes comparison. A single matching case needs no sort comparison.
 
 A Search prompt carries everything CommCare's `<prompt>` can: a hint, a required
 condition (always or conditional, with a message), one check with its message,

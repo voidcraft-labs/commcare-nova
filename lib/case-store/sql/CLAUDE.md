@@ -487,6 +487,17 @@ comparison. Later keys read their predecessors' projected values before
 grouping or paging, so a tie on another page still needs its calculation.
 Android and ordinary Web Apps lists keep their eager reads.
 
+On a Web Apps read with a quick filter, the same statement checks whether
+all rows or all tile groups fit the requested page. For a complete list,
+`sortedBy` carries one case ID shared by every row tied on the preceding
+terms of a deferred comparison. The client can then identify a surviving
+tie after matching. `filteredComparison` binds a reset of the transaction-local
+`nova.sort_wait` bit to the listed row, evaluates the key once, then reads
+the bit. A reached negative wait returns NULL and a valid blank returns
+empty text. The store records that failure in `invalidWaits` and keeps the
+group ID in `sortPeers`. A partial list still raises on a negative wait
+needed for comparison, since the page must be chosen first.
+
 `XpathCoalesceFunc` asks `XPathFuncExpr` to evaluate every argument before
 selecting the first nonblank value. A wait in a fallback can therefore
 fail even where the first argument holds a value. `compileCoalesce` projects
@@ -500,8 +511,8 @@ The quick filter can reach a deferred calculation which comparison skipped,
 including a rule a worker's Sort by choice replaced. In the same snapshot
 `postgres/deferredSortWaits.ts::withDeferredFilterValues` reads just these
 missing values for the authorized page IDs, up to 100 cases per calculation
-per batch. A draw has a fresh seed for that request. Only this projection
-gives `compileSleep` a `deferredWait` context. Each negative wait
+per batch. A draw has a fresh seed for that request. This projection
+gives `compileSleep` a batch-wide `deferredWait` context. Each negative wait
 the calculation reaches sets one bit in the transaction-local
 `nova.list_filter_waits` setting. The bit follows the outer page ID's
 position in the batch even inside a related case or lookup row's predicate.

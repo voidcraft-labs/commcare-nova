@@ -1820,15 +1820,6 @@ async function advanceAppTestOnScreen(
 			if (
 				!staged &&
 				screen.kind === "records" &&
-				screen.drawnOrder &&
-				caseIds.some((id) => !screen.drawnOrder?.offered.includes(id))
-			)
-				throw new AppTestActionError(
-					"A selected record is not on this page of results.",
-				);
-			if (
-				!staged &&
-				screen.kind === "records" &&
 				screen.resultSnapshot &&
 				screen.offeredResultIds &&
 				appTestRecordSelection(context, screen).rowAction === "detail"
@@ -1898,6 +1889,17 @@ async function advanceAppTestOnScreen(
 					break;
 				}
 			}
+			// A bounded selection above checks the whole set across pages.
+			// Ordinary direct choices must come from the page the worker saw.
+			if (
+				!staged &&
+				screen.kind === "records" &&
+				screen.drawnOrder &&
+				caseIds.some((id) => !screen.drawnOrder?.offered.includes(id))
+			)
+				throw new AppTestActionError(
+					"A selected record is not on this page of results.",
+				);
 			const read = staged
 				? await appTestRecords(
 						context,

@@ -7,15 +7,11 @@ permissions:
 jobs:
   targeted:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
-    strategy:
-      fail-fast: false
-      matrix:
-        version: [current]
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 5
+          fetch-depth: 20
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -29,29 +25,17 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - if: matrix.version == 'earlier'
-        run: git restore --source=be72a14f --worktree -- lib components
-      - uses: actions/cache/restore@v6
-        if: ${{ !cancelled() }}
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-        if: ${{ !cancelled() }}
-      - name: Check the calculated Search order in Preview
-        if: ${{ !cancelled() && matrix.version == 'current' }}
-        run: |
-          npm run test:smoke -- --project=authed preview-sort-by.spec.ts -g 'Sort by compares Web Apps' --workers=1 --fail-on-flaky-tests
-      - name: Observe the prior Web Apps sort after filtering
-        if: ${{ !cancelled() && matrix.version == 'earlier' }}
-        run: |
-          if npm run test:smoke -- --project=authed preview-sort-by.spec.ts -g 'Sort by compares Web Apps' --workers=1 --retries=0 --max-failures=0 > "$RUNNER_TEMP/browser" 2>&1; then exit 1; fi
-          tail -85 "$RUNNER_TEMP/browser" |cut -c1-300
-          grep -E 'Sort by compares Web Apps' "$RUNNER_TEMP/browser"
-          grep -Eq '1 failed' "$RUNNER_TEMP/browser"
-      - name: Capture the visible controls on failure
-        if: failure()
-        run: find e2e -name error-context.md -exec head -200 {} \;
-      - if: ${{ !cancelled() && matrix.version == 'current' }}
+      - uses: ./.github/actions/pull-test-image
+      - name: Check shuffled selections within one page and across pages
+        run: npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'opens a bounded|last page of a shuffled Search'
+      - if: ${{ !cancelled() }}
         run: npm run typecheck
+      - name: Confirm a manual close failed before the change
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=0e4c702f --worktree -- lib/preview/app-tests/run.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'opens a bounded close App Test with automatic selection false' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          tail -45 "$RUNNER_TEMP/controls"
+          grep -q 'not on this page of results' "$RUNNER_TEMP/controls"
