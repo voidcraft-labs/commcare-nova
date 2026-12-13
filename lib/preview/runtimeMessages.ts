@@ -130,6 +130,8 @@ const english = {
 		"Clear the filter, try a different phrase, or check another page",
 	retryFilter: "Clear the filter or try a different phrase",
 	noCasesToShow: "No cases to show",
+	filterAfterUnavailableCase:
+		"Web Apps opens an empty list when the previous case is unavailable. You can filter the list to see available cases.",
 	retryResults: "Try searching again or change which cases appear in Results",
 	noRelatedCases: "No related cases yet",
 	chooseOtherParent: "Choose a different parent with related cases",
@@ -552,6 +554,8 @@ const spanish: Record<RuntimeMessage, string> = {
 		"Puede borrar el filtro, probar otra frase o consultar otra página",
 	retryFilter: "Puede borrar el filtro o probar otra frase",
 	noCasesToShow: "No hay registros para mostrar",
+	filterAfterUnavailableCase:
+		"Web Apps abre una lista vacía cuando el registro anterior no está disponible. Puede filtrar la lista para ver los registros disponibles.",
 	retryResults:
 		"Puede buscar de nuevo o cambiar los registros que aparecen en los resultados",
 	noRelatedCases: "Aún no hay registros relacionados",

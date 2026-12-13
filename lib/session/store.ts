@@ -323,6 +323,17 @@ export interface BuilderSessionState {
 	 *  popped address's selections. */
 	previewTaskId: string;
 
+	/** Choices supplied by a Web Apps submission on this move only. Reaching
+	 * one of these pickers means the frame stopped before taking its case. */
+	previewFrameChoices:
+		| {
+				readonly session: string;
+				readonly move: number;
+				readonly moduleUuid: string;
+				readonly selectionUuids?: readonly string[];
+		  }
+		| undefined;
+
 	/** Each module's search context in the running app, keyed by module
 	 * uuid; an absent entry is "not searched". Cleared with the other
 	 * navigation facts: a search belongs to one Preview run of one worker. */
@@ -1049,6 +1060,7 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 				previewAndroidDeviceId: uuidv4(),
 				previewSessionId: newPreviewSessionId(),
 				previewTaskId: newPreviewSessionId(),
+				previewFrameChoices: undefined,
 
 				/* Chrome */
 				sidebars: {

@@ -25,6 +25,7 @@ export const PREVIOUS_TASK_SEED = {
 		inspectFormName: "Inspect ticket",
 		caseType: "ticket",
 		caseName: "Ticket A",
+		otherCaseName: "Ticket B",
 		fieldLabel: "Ticket state",
 	},
 } as const;

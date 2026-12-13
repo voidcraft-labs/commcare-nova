@@ -24,10 +24,13 @@ async function closeTicket(page: Page, send: "Submit" | "Finish") {
 	return ticketState;
 }
 
-async function expectEmptyTickets(page: Page) {
+async function expectRemainingTicket(page: Page) {
 	const { caseFirst } = PREVIOUS_TASK_SEED;
 	const main = page.locator("main");
-	await expect(main.locator("[data-case-list-empty-notice]")).toBeVisible();
+	const row = main.getByRole("button", {
+		name: new RegExp(`^View details for ${caseFirst.otherCaseName}`),
+	});
+	await expect(row).toBeVisible();
 	await expect(
 		main.getByRole("button", { name: caseFirst.inspectFormName, exact: true }),
 	).toHaveCount(0);
@@ -36,6 +39,20 @@ async function expectEmptyTickets(page: Page) {
 			name: new RegExp(`^View details for ${caseFirst.caseName}`),
 		}),
 	).toHaveCount(0);
+	return row;
+}
+
+async function expectEmptyReturn(page: Page) {
+	const main = page.locator("main");
+	await expect(
+		main.getByRole("heading", { name: "No cases to show", exact: true }),
+	).toBeVisible();
+	await expect(
+		main.getByRole("button", { name: /^(View details for|Continue with) / }),
+	).toHaveCount(0);
+	const filter = main.getByRole("textbox", { name: "Filter results" });
+	await expect(filter).toHaveValue("");
+	return filter;
 }
 
 test("Previous resumes the source task and retains its saved record world", {
@@ -120,20 +137,51 @@ test("Previous resumes the source task and retains its saved record world", {
 	await finish.click();
 	// The next form's explicit module return retires the leaf selection and
 	// the prior receipt. Fresh Results no longer offer the closed ticket.
-	await expectEmptyTickets(page);
+	await expectRemainingTicket(page);
 });
 
-test("Web Apps Previous asks for another ticket after the only ticket closes", {
+test("Web Apps Previous shows no rows until the worker filters for another ticket", {
 	tag: "@seed:previous-task",
 }, async ({ scenario, page }) => {
 	const { previousTask } = seedFor(scenario, "previous-task");
+	const { caseFirst } = PREVIOUS_TASK_SEED;
+	const main = page.locator("main");
 	await openBuilder(page, previousTask.routes.caseFirst);
 	await page.getByRole("button", { name: "Preview", exact: true }).click();
 	await expect(
 		page.getByRole("button", { name: /^Running as / }),
 	).toHaveAccessibleName(/ in Web Apps\. /);
-	await closeTicket(page, "Submit");
-	await expectEmptyTickets(page);
+	const ticketState = await closeTicket(page, "Submit");
+	const filter = await expectEmptyReturn(page);
+	const inspect = main.getByRole("button", {
+		name: caseFirst.inspectFormName,
+		exact: true,
+	});
+	await expect(inspect).toHaveCount(0);
+	await filter.fill(caseFirst.caseName);
+	await expect(
+		main.getByRole("heading", { name: "No cases match your filter" }),
+	).toBeVisible();
+	await filter.fill(caseFirst.otherCaseName);
+	const other = await expectRemainingTicket(page);
+	await filter.clear();
+	await expectRemainingTicket(page);
+	await other.click();
+	await main.getByRole("button", { name: "Continue", exact: true }).click();
+	await inspect.click();
+	await expect(ticketState).toHaveValue("Before submission");
+	await expect(
+		page.getByRole("navigation", { name: "Page navigation" }),
+	).toContainText(caseFirst.otherCaseName);
+	await ticketState.fill("Inspection saved");
+	await main.getByRole("button", { name: "Submit", exact: true }).click();
+	await expect(
+		main.getByRole("button", {
+			name: new RegExp(
+				`^View details for ${caseFirst.otherCaseName}, Inspection saved`,
+			),
+		}),
+	).toBeVisible();
 });
 
 test("Web Apps rechecks a shared visit before Previous offers either form", {
@@ -182,11 +230,13 @@ test("Web Apps rechecks a shared visit before Previous offers either form", {
 
 	// The clinic ID is absent from Visits. Choosing a replacement still
 	// leaves both commands available, even though the link named Visit note.
-	await expect(first).toBeVisible();
-	await expect(second).toBeVisible();
+	const filter = await expectEmptyReturn(page);
 	await expect(clinic).toHaveCount(0);
 	await expect(visit).toHaveCount(0);
 	await expect(sibling).toHaveCount(0);
+	await filter.fill("visit");
+	await expect(first).toBeVisible();
+	await expect(second).toBeVisible();
 	await second.click();
 	await expectMenu("Second visit");
 	// The command is still ahead of the choice on the returned menu.
@@ -209,10 +259,16 @@ test("Web Apps rechecks a shared visit before Previous offers either form", {
 
 	// This time the saved visit left the list. Ask for a visit before
 	// showing either command, then save through the other one.
-	await expect(first).toBeVisible();
-	await expect(second).toHaveCount(0);
+	await expectEmptyReturn(page);
 	await expect(visit).toHaveCount(0);
 	await expect(sibling).toHaveCount(0);
+	// Back reopens the list as a fresh request without any filter.
+	await pressTrailCrumb(page, "Home");
+	await expect(start).toBeVisible();
+	await page.goBack();
+	await expect(first).toBeVisible();
+	await expect(filter).toHaveValue("");
+	await expect(second).toHaveCount(0);
 	await first.click();
 	await expectMenu("First visit");
 	await pressTrailCrumb(page, "Home");

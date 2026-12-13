@@ -376,6 +376,7 @@ import {
 	readBuilderHistoryArrival,
 	readBuilderHistoryMove,
 	stepBackOffPreviewHeldMenu,
+	useIsCurrentBuilderMove,
 	usePreviewSearchResultDetail,
 } from "@/lib/routing/useClientPath";
 import {
@@ -384,6 +385,7 @@ import {
 	useCanEdit,
 	usePreviewCaseTarget,
 	usePreviewDevice,
+	usePreviewFrameChoices,
 	usePreviewing,
 	usePreviewMenuCaseSelections,
 	usePreviewParentCaseRequest,
@@ -666,6 +668,20 @@ export function CaseListScreen({
 	 * another session held (another worker, platform or Preview run) is not
 	 * among them. */
 	const previewSessionId = usePreviewSessionId();
+	const frame = usePreviewFrameChoices();
+	const frameMove =
+		useIsCurrentBuilderMove(frame?.move) &&
+		frame &&
+		frame.moduleUuid === (entryStep?.command.module ?? moduleUuid) &&
+		(frame.selectionUuids === undefined ||
+			(entryStep !== undefined &&
+				frame.selectionUuids.includes(entryStep.selectionUuid)))
+			? frame.move
+			: undefined;
+	const [queriedMove, setQueriedMove] = useState<number>();
+	const requestFrameList = useCallback(() => {
+		if (frameMove !== undefined) setQueriedMove(frameMove);
+	}, [frameMove]);
 	const selectionJournal = useDeviceJournal();
 	const heldMenu = usePreviewHeldMenu(previewSessionId);
 	const heldChoices = useMemo(
@@ -1193,6 +1209,7 @@ export function CaseListScreen({
 	const submitSearch = useCallback(
 		(next: ReadonlyMap<string, string>, automatic = false) => {
 			if (!currentSearchScreen.current) return;
+			requestFrameList();
 			searchRun.submit(next, automatic);
 			if (moduleUuid === undefined) return;
 			const answers = searchRun.requestAnswers(next, automatic);
@@ -1209,6 +1226,7 @@ export function CaseListScreen({
 			setPreviewSearchState(moduleUuid, search);
 		},
 		[
+			requestFrameList,
 			searchRun,
 			moduleUuid,
 			formsReadSearch,
@@ -2311,8 +2329,22 @@ export function CaseListScreen({
 		standingSearch: standingSearch !== undefined,
 		searchRelevant,
 	});
+	/* MenuSessionFactory.rebuildSessionFromFrame checks the case against
+	 * the references. If it stops here, EntityScreen.initListSubScreen
+	 * leaves the list empty. A filter or sort requests the full list.
+	 * Search and selection of a single match still run on arrival. */
+	const frameBrowse =
+		frameMove !== undefined &&
+		step === "browse" &&
+		readsList &&
+		!readsSearchResults &&
+		accessPhase === "authorized";
+	const unqueried = frameBrowse && queriedMove !== frameMove;
+	const frameAutoSelect =
+		unqueried && (entryStep?.autoSelectSingle ?? mod?.autoSelectSingle);
+	const waitsForFilter = unqueried && !frameAutoSelect;
 	const {
-		state,
+		state: listState,
 		fetching,
 		queryConstraintSource,
 		reload: reloadCases,
@@ -2335,6 +2367,7 @@ export function CaseListScreen({
 		 * the device has worked out what the search sends. */
 		caseType:
 			!readsList ||
+			waitsForFilter ||
 			deviceValues.kind === "pending" ||
 			deviceValues.kind === "unavailable"
 				? undefined
@@ -2365,7 +2398,9 @@ export function CaseListScreen({
 		/* What the worker owns is the list's identity; a claim re-reads the
 		 * list through the case data revision and keeps the settled rows on
 		 * screen. */
-		requestScopeKey: selectionScopeKey,
+		requestScopeKey: frameBrowse
+			? `${selectionScopeKey}\u0000${frameMove}\u0000${unqueried}`
+			: selectionScopeKey,
 		search: readsSearchResults,
 		searchSubmission:
 			searchAttempt?.submission ??
@@ -2393,6 +2428,19 @@ export function CaseListScreen({
 		chosenCaseIds: stepSession.chosenCaseIds,
 		sortChoice,
 	});
+	const soleCase =
+		listState.kind === "rows" &&
+		listState.totalCount === 1 &&
+		listState.rows.length === 1
+			? listState.rows[0]
+			: undefined;
+	// An automatic choice may use a single reference. None of the rows
+	// should appear on screen, even briefly before the choice takes effect.
+	const heldFrame =
+		waitsForFilter ||
+		(unqueried && (listState.kind === "empty" || listState.kind === "rows"));
+	const emptyFrame = heldFrame && !soleCase;
+	const state = heldFrame ? { kind: "idle" as const } : listState;
 	const launchListEntry = useEntryPointLaunch();
 	const iconLaunchPending = useRef(false);
 	const [launchingIcon, setLaunchingIcon] = useState(false);
@@ -2724,6 +2772,7 @@ export function CaseListScreen({
 	const pickSort = useCallback(
 		(column: string) => {
 			if (orderPlan === undefined || config === undefined) return;
+			requestFrameList();
 			chooseSort(
 				pickCaseListSort(
 					sortChoice,
@@ -2734,7 +2783,14 @@ export function CaseListScreen({
 				),
 			);
 		},
-		[chooseSort, config, orderPlan, platformRules.sortMenu, sortChoice],
+		[
+			chooseSort,
+			config,
+			orderPlan,
+			platformRules.sortMenu,
+			requestFrameList,
+			sortChoice,
+		],
 	);
 	const imageReference = useImageReference(menuSource.doc, visibleColumns);
 	/* A tile carries the columns the short detail emits: the visible ones
@@ -3528,30 +3584,32 @@ export function CaseListScreen({
 	);
 	// The entry's local list can choose a sole record even if it has a
 	// confirmation screen. Standalone Search waits for the worker's choice.
-	const autoSelectSingle = entryChoice?.autoSelectSingle;
-	const automaticallyChosen = useRef(false);
+	const autoSelectSingle = frameBrowse
+		? frameAutoSelect
+		: entryChoice?.autoSelectSingle;
+	const automaticStep = frameMove ?? "entry";
+	const automaticallyChosen = useRef<number | "entry" | undefined>(undefined);
 	useEffect(() => {
 		if (
 			!autoSelectSingle ||
 			!current ||
-			automaticallyChosen.current ||
-			state.kind !== "rows" ||
-			state.totalCount !== 1 ||
-			loadedRows.length !== 1 ||
+			automaticallyChosen.current === automaticStep ||
+			!soleCase ||
 			filterText
 		)
 			return;
-		if (rowAction === "detail")
-			automaticallyChosen.current = openChosenDetail(loadedRows[0]);
-		else {
-			automaticallyChosen.current = true;
-			routeCaseGoesOnRef.current?.(loadedRows[0], true);
+		if (rowAction === "detail") {
+			if (openChosenDetail(soleCase))
+				automaticallyChosen.current = automaticStep;
+		} else {
+			automaticallyChosen.current = automaticStep;
+			routeCaseGoesOnRef.current?.(soleCase, true);
 		}
 	}, [
 		autoSelectSingle,
+		automaticStep,
 		current,
-		state,
-		loadedRows,
+		soleCase,
 		filterText,
 		rowAction,
 		openChosenDetail,
@@ -3945,7 +4003,7 @@ export function CaseListScreen({
 		 * device does not hold yet shows as loading until it does. */
 		const read = readPreviewScreen(() => decideCaseLoadingForms(row, claimed));
 		if (read.kind === "refused" || read.value.length > 0)
-			holdFormMenu([choiceOf(row)]);
+			holdFormMenu([choiceOf(row)], automatic);
 	};
 
 	/* Where a choice made from the case list menu entry lands: Web Apps
@@ -5297,7 +5355,9 @@ export function CaseListScreen({
 						{searchButton}
 					</Button>
 				)}
-			{state.kind === "rows" && loadedRows.length > 0 && (
+			{((state.kind === "rows" && loadedRows.length > 0) ||
+				emptyFrame ||
+				(frameBrowse && !unqueried)) && (
 				<div className="mb-3">
 					{sortOptions.length > 0 && (
 						<div className="mb-2 flex justify-end">
@@ -5319,6 +5379,7 @@ export function CaseListScreen({
 					<ListFilterBox
 						value={filterText}
 						onChange={(text) => {
+							requestFrameList();
 							if (lookupFrame && lookupRun)
 								setLookupUsesText({ frame: lookupFrame, run: lookupRun });
 							setFilterBox({ text, edited: true });
@@ -5381,6 +5442,7 @@ export function CaseListScreen({
 					/>
 				)}
 			<ResultsBody
+				emptyFrame={emptyFrame}
 				state={
 					/* The device's cases the search reads didn't load: the
 					 * Results can't be read until they do. */
@@ -5707,15 +5769,25 @@ function CasesLoading() {
  *  and the author's notice stays beneath it. */
 function ResultsBody({
 	workerEmptyText,
+	emptyFrame,
 	...props
 }: Parameters<typeof ResultsContent>[0] & {
 	readonly workerEmptyText?: string;
+	readonly emptyFrame: boolean;
 }) {
-	const content = <ResultsContent {...props} />;
+	const message = useWorkerMessage();
+	const stopped = emptyFrame && props.state.kind === "idle";
+	const content = stopped ? (
+		<CaseListEmptyNotice
+			title={message("noCasesToShow")}
+			description={message("filterAfterUnavailableCase")}
+		/>
+	) : (
+		<ResultsContent {...props} />
+	);
 	if (
 		workerEmptyText === undefined ||
-		props.state.kind !== "empty" ||
-		props.fetching
+		(!stopped && (props.state.kind !== "empty" || props.fetching))
 	)
 		return content;
 	return (

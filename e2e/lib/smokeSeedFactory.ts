@@ -1508,6 +1508,10 @@ export async function createSmokeBuilders(
 			for (const task of [
 				PREVIOUS_TASK_SEED.formsFirst,
 				PREVIOUS_TASK_SEED.caseFirst,
+				{
+					caseType: PREVIOUS_TASK_SEED.caseFirst.caseType,
+					caseName: PREVIOUS_TASK_SEED.caseFirst.otherCaseName,
+				},
 			])
 				await caseStore.insert({
 					appId,
