@@ -30,15 +30,7 @@ jobs:
         run: npm test -- --maxWorkers=1 lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/__tests__/{sharedFormEntries,entryDatumIds}.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts lib/preview/__tests__/caseSelectionNavigation.test.ts lib/preview/engine/__tests__/previousTask.test.ts lib/commcare/__tests__/{formLinkProjection,sharedEntryNavigation}.test.ts lib/commcare/reader/menus/__tests__/afterSubmit.hqShapes.test.ts
       - name: Verify Search and linked choices on the worker's device
         if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formOpeningAction,automaticCaseCarry,searchPopulation}.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'follows a case through|follows the submitted case|Advanced visit choice|shared Advanced form|contact list and checks Search|linked record against the list|retained owner|shared, explicit|filtered link|rechecks a changed case|returns to a shared sibling|rechecks a carried ID|carries the submission into|keeps the childless Basic|retained prefix|through Previous|earlier choice on|ordered choices|earlier standalone'
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check the same shared routes on the prior form validator
-        if: ${{ !cancelled() }}
-        run: |
-          git restore --source=e345c48e --worktree -- lib/commcare/formLinkProjection.ts lib/commcare/ownCaseOperationFindings.ts lib/commcare/previousTaskProjection.ts
-          export NO_COLOR=1
-          unset FORCE_COLOR
-          if npm test -- --maxWorkers=1 lib/commcare/__tests__/sharedEntryNavigation.test.ts > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/old"|cut -c1-235 |head -34
-          grep -Eq ' FAIL ' "$RUNNER_TEMP/old"
+

@@ -11,10 +11,12 @@ import {
 	type CaseOperation,
 	type Form,
 	formTypeLabels,
+	projectedModuleSet,
 	type Uuid,
 } from "@/lib/domain";
 import { moduleCaseTypeForActions } from "@/lib/domain/basicCaseSlots";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
+import { validateFormEntryCases } from "@/lib/domain/formEntryValidation";
 import { firstOrderedModuleListingForm } from "@/lib/domain/formMembership";
 import { type ValidationError, validationError } from "./validator/errors";
 
@@ -34,13 +36,12 @@ export function entryCaseOperationPlace(doc: BlueprintDoc, entryUuid: Uuid) {
 	const formUuid = formContentUuid(doc, entryUuid);
 	const form = doc.forms[formUuid];
 	if (!entry || !form || form.shadowOf || entry.type !== form.type) return;
-	if (
-		entry.shadowOf &&
-		(entry.caseOperations ||
-			doc.fieldOrder[entryUuid]?.length ||
-			!firstOrderedModuleListingForm(doc, entryUuid))
-	)
-		return;
+	if (entry.shadowOf) {
+		if (validateFormEntryCases(doc, entry).length) return;
+		const projected = projectedModuleSet(doc);
+		for (const { source } of entry.shadowOf.selections)
+			if (source.kind === "choose" && !projected.has(source.module)) return;
+	}
 	const moduleUuid = firstOrderedModuleListingForm(doc, formUuid) as
 		| Uuid
 		| undefined;

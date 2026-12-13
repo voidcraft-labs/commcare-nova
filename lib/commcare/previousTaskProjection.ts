@@ -149,6 +149,15 @@ export function readPreviousTaskProjection(
 			if (checked.has(place.formUuid)) continue;
 			checked.add(place.formUuid);
 			const { form, caseType } = place;
+			if (!caseType && form.type !== "survey") {
+				findings.push({
+					code: "NO_CASE_TYPE",
+					message: `“${form.name}” needs a case type on the menu “${place.moduleName}”.`,
+					moduleUuid: place.moduleUuid,
+					formUuid: place.formUuid,
+				});
+				continue;
+			}
 			if (caseType && !CASE_TYPE_REGEX.test(caseType)) {
 				findings.push({
 					code: "INVALID_CASE_TYPE_FORMAT",

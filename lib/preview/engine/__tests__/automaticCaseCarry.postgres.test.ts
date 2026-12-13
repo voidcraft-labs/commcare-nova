@@ -4,7 +4,13 @@ import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
-import { simpleSearchInputDef, type Uuid } from "@/lib/domain";
+import {
+	contentRunsOn,
+	declaredPlatforms,
+	PLATFORMS,
+	simpleSearchInputDef,
+	type Uuid,
+} from "@/lib/domain";
 import {
 	eq,
 	formField,
@@ -80,6 +86,10 @@ type Route = "linked" | "filtered" | "previous" | "prefix";
 function linkedVisits(route: Route) {
 	const filtered = route === "filtered";
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+	// Web Apps can open the only matching visit automatically when the
+	// list has no details screen to confirm. Use the same entry on Android.
+	const completion = list();
+	completion.columns[0].visibleInDetail = false;
 	const reviewTarget = {
 		type: "form" as const,
 		moduleUuid: reviews,
@@ -184,7 +194,7 @@ function linkedVisits(route: Route) {
 					uuid: automatic,
 					name: "Completion",
 					caseType: "visit",
-					caseListConfig: list(),
+					caseListConfig: completion,
 					forms: [
 						{
 							uuid: finish,
@@ -364,6 +374,10 @@ function linkedVisits(route: Route) {
 async function seedVisits(device: PreviewDevice, route: Route) {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic automatic case carry");
 	const doc = linkedVisits(route);
+	if (route !== "prefix") {
+		expect(contentRunsOn(doc)).toEqual(PLATFORMS);
+		expect(declaredPlatforms(doc)).toEqual(PLATFORMS);
+	}
 	const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 	if (!admitted.ok)
 		throw new Error(
