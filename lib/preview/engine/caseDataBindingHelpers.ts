@@ -82,6 +82,7 @@ import {
 	loadUpdateKey,
 	operationGuardKinds,
 	updateSourcesByLoad,
+	writesFixedTextColumn,
 } from "@/lib/domain/forms";
 import { locationPropertiesOf } from "@/lib/domain/organization";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
@@ -3707,6 +3708,12 @@ function* deriveCaseOperationProgram(
 				? advancedLoads.get(placement.tag)
 				: undefined;
 		const advancedWorkerLoad = load?.auto_select?.mode === "usercase";
+		const workerUpdates =
+			basicWorker && caseWire.kind === "basic"
+				? caseWire.actions.usercase_update.update
+				: advancedWorkerLoad
+					? load?.case_properties
+					: undefined;
 		const nativeUpdateAnswerLeaves =
 			load !== undefined ||
 			basicWorker ||
@@ -3717,10 +3724,21 @@ function* deriveCaseOperationProgram(
 		// HQ's native case actions emit count(answer) > 0 on their direct
 		// update leaves, even on an Open and on a non-primary load.
 		const withNativePresence =
-			placement?.kind === "advanced" && boundOperation.writes
+			(placement?.kind === "advanced" || basicWorker) && boundOperation.writes
 				? {
 						...boundOperation,
 						writes: boundOperation.writes.map((write) => {
+							// A worker-record update takes its fixed text directly
+							// unless another write supplied a trimmed sibling.
+							const path =
+								workerUpdates?.[loadUpdateKey(write.property, write.via)]
+									?.question_path;
+							if (path && writesFixedTextColumn(write)) {
+								generatedPaths ??= generatedNodePaths(doc, formUuid, null);
+								if (generatedPaths.get(path)?.purpose !== "trimmed")
+									write = { ...write, nativeScalar: "raw" };
+							}
+							if (basicWorker) return write;
 							const source =
 								caseWriteCalendarDayRead(doc, write.value) ?? write.value;
 							return caseWriteValueField(source)?.link === false
@@ -3876,10 +3894,15 @@ function* deriveCaseOperationProgram(
 			...(usesSavedNameRules(rename) && {
 				allowBlankRename: true as const,
 			}),
-			...(placement !== undefined &&
-				(caseWire.kind === "advanced" || basicWorker) && {
-					physicalPlacement: placement,
-				}),
+			...(placement !== undefined && {
+				physicalPlacement: placement,
+			}),
+			...(creates &&
+				operation.owner !== undefined &&
+				(placement?.kind === "basic" ||
+					(placement?.kind === "advanced" &&
+						advancedOpen.get(placement.tag)?.case_properties.owner_id !==
+							undefined)) && { ownerInUpdate: true as const }),
 			...(nativeRenameSource !== undefined && { nativeRenameSource }),
 			...(nativeEntryLinkIds.size > 0 && { nativeEntryLinkIds }),
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),

@@ -3135,6 +3135,7 @@ function operationFacetAnswerIsAbsent(
 	const placement = operation.placement;
 	const requiresAnswer =
 		writesFromBasicUserProperties(producer.envelope) ||
+		(facet === "owner" && producer.envelope.ownerInUpdate) ||
 		nativeUpdateAnswerLeaves ||
 		(placement?.kind === "save-to-case" &&
 			(facet === "owner"
@@ -3723,7 +3724,9 @@ function generatedCaseLeaf(
 	) => string | DomainExpression | undefined,
 ): GeneratedCaseLeaf | undefined {
 	if (producer.absent) return;
-	const { operation, guardConditions, physicalPlacement } = producer.envelope;
+	const { operation, guardConditions, ownerInUpdate } = producer.envelope;
+	const physicalPlacement =
+		producer.envelope.physicalPlacement ?? operation.placement;
 	const placement =
 		operation.placement?.kind === "save-to-case"
 			? operation.placement
@@ -3789,22 +3792,30 @@ function generatedCaseLeaf(
 			clock: "form-completion",
 		};
 	} else if (facet.role === "owner-id") {
-		const managedOwnerInUpdate =
-			physicalPlacement?.kind !== "save-to-case" &&
-			(operation.owner !== undefined ||
-				operation.writes?.some(
-					({ property, via }) => via === undefined && property === "owner_id",
-				));
+		const relationship =
+			physicalPlacement?.kind === "advanced"
+				? operation.links?.findLast((link) => link.relationshipQuestion)
+						?.relationshipQuestion
+				: undefined;
+		const managedUnowned =
+			ownerInUpdate ||
+			(physicalPlacement?.kind === "advanced" &&
+				operation.links?.length &&
+				operation.links.every((link) => link.relationship === "extension"));
 		const groupDefaults = args.operations?.groupDefaults;
 		const groupOwner = groupDefaults?.operations.includes(operation.uuid)
 			? groupDefaults.owner
 			: undefined;
-		expression = managedOwnerInUpdate
-			? { kind: "term", term: { kind: "literal", value: UNOWNED_OWNER_ID } }
-			: (operation.owner ??
-				(groupOwner === undefined
-					? { kind: "acting-user" }
-					: { kind: "term", term: { kind: "literal", value: groupOwner } }));
+		expression = relationship
+			? evaluatedText(producer.formFields.get(relationship)) === "extension"
+				? textValue(UNOWNED_OWNER_ID)
+				: { kind: "acting-user" }
+			: managedUnowned
+				? { kind: "term", term: { kind: "literal", value: UNOWNED_OWNER_ID } }
+				: (operation.owner ??
+					(groupOwner === undefined
+						? { kind: "acting-user" }
+						: { kind: "term", term: { kind: "literal", value: groupOwner } }));
 		condition =
 			physicalPlacement?.kind === "save-to-case"
 				? operation.ownerCondition
@@ -3853,16 +3864,21 @@ function generatedCaseLeaf(
 				: { kind: "term", term: { kind: "literal", value: operation.retype } });
 		condition = operation.retypeCondition ?? condition;
 	} else if (update && facet.name === "owner_id") {
-		if (!create && operationFacetAnswerIsAbsent(producer, "owner")) return;
+		const laterOwner = create && !ownerInUpdate;
+		if (!laterOwner && operationFacetAnswerIsAbsent(producer, "owner")) return;
 		expression =
-			(create ? operation.ownerAfterCreate?.value : operation.owner) ??
+			(laterOwner ? operation.ownerAfterCreate?.value : operation.owner) ??
 			expression;
 		condition =
-			(create
+			(laterOwner
 				? operation.ownerAfterCreate?.condition
 				: operation.ownerCondition) ?? condition;
-		trimmed = guardedFacet(producer.envelope, create ? "laterOwner" : "owner");
-		if (!create && operation.ownerOnlyIfChanged) changedProperty = "owner_id";
+		trimmed = guardedFacet(
+			producer.envelope,
+			laterOwner ? "laterOwner" : "owner",
+		);
+		if (!laterOwner && operation.ownerOnlyIfChanged)
+			changedProperty = "owner_id";
 	}
 	if (expression === undefined) return;
 	const request = {
@@ -5747,14 +5763,16 @@ async function resolveOperationProgram(
 		let preparedOwner: string | undefined;
 		const omittedCreateOwner =
 			operation.action === "create" &&
+			!instance.envelope.ownerInUpdate &&
 			ownerFromRelationship === undefined &&
 			(skippedOwners.has(index) ||
 				(createScalars?.omitOwner && operation.owner === undefined));
 		if (operation.action === "create") {
 			// HQ writes the dynamic relationship's owner to create, then the
 			// explicit owner leaf to update. An edit-mode blank skips that leaf.
-			const explicitRelationshipOwner =
-				ownerFromRelationship !== undefined &&
+			const explicitUpdate =
+				(instance.envelope.ownerInUpdate ||
+					ownerFromRelationship !== undefined) &&
 				operation.owner !== undefined &&
 				!skippedOwners.has(index);
 			const groupOwner =
@@ -5764,7 +5782,7 @@ async function resolveOperationProgram(
 					: undefined;
 			// A Vellum owner leaf can be absent or irrelevant. A present
 			// default owner bind reads the submitting worker from the form.
-			const ownerValue = explicitRelationshipOwner
+			const ownerValue = explicitUpdate
 				? evaluatedText(bag?.owner)
 				: (ownerFromRelationship ??
 					(omittedCreateOwner
@@ -5774,13 +5792,14 @@ async function resolveOperationProgram(
 								? host.actingUserId
 								: evaluatedText(bag?.owner)))));
 			preparedOwner =
-				ownerKept && operation.ownerCondition === undefined
+				(ownerKept && operation.ownerCondition === undefined) ||
+				(instance.envelope.ownerInUpdate && skippedOwners.has(index))
 					? (ownerFromRelationship ?? UNOWNED_OWNER_ID)
 					: prepareText(
 							"owner",
 							ownerValue,
-							explicitRelationshipOwner ? "allow" : "reject",
-							explicitRelationshipOwner ||
+							explicitUpdate ? "allow" : "reject",
+							explicitUpdate ||
 								(createScalars?.rawOwner && createScalars.noTextGuard)
 								? "native-raw"
 								: createScalars?.rawOwner
@@ -7076,7 +7095,9 @@ async function applyOperationEffects(
 		if (earlyOwner !== undefined)
 			deviceOwners.set(localId, {
 				value:
-					questionRelationship || nativeOwner !== undefined
+					questionRelationship ||
+					nativeOwner !== undefined ||
+					entry.instance.envelope.ownerInUpdate
 						? normalizeCaseScalarTextValue(earlyOwner)
 						: earlyOwner,
 			});

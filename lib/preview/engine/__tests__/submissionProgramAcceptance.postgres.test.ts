@@ -65,6 +65,7 @@ import {
 	placementFixture,
 } from "@/lib/commcare/__tests__/placementFixture";
 import { planPlacements } from "@/lib/commcare/placement";
+import { placementsToHold } from "@/lib/commcare/placementHolds";
 import { serializeXml } from "@/lib/commcare/serializeXml";
 import { parseXml } from "@/lib/commcare/xmlParse";
 import type { AppDatabase } from "@/lib/db/pg";
@@ -444,14 +445,31 @@ async function openSignedPatientForm(
 		revision: 0,
 		blueprintDigest: "0".repeat(64),
 	};
+	const registration = doc.forms[form].type === "registration";
 	const entry = entrySessionData(doc, form, {
 		appId: APP_ID,
 		entryKey: ENTRY_KEY,
 		caseDatabase: snapshot,
 		session: IDENTITY.session,
-		boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
+		boundCases: registration
+			? []
+			: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
 		menuSelections: {},
 	});
+	const input = buildEngineInput(doc, form, null);
+	if (!input) throw new Error("Expected the patient form");
+	const createEngine = (tables?: FormOpeningProjection["lookup"]) =>
+		new FormEngine(
+			input,
+			"patient",
+			undefined,
+			IDENTITY,
+			tables ? restoreOpeningLookup(tables) : null,
+			snapshot,
+			{ device, sessionData: entry.data, captureOpeningCaseIds: registration },
+		);
+	// The signed opening includes the IDs a registration allocates on entry.
+	const registrationEngine = registration ? createEngine(lookup) : undefined;
 	const secret = "synthetic patient opening key";
 	const signed = await signFormOpening(secret, audience, {
 		cases: openingCaseData(snapshot),
@@ -461,24 +479,15 @@ async function openSignedPatientForm(
 			rowsByTable: {},
 		},
 		choices: [],
-		primaryCaseIds: [SESSION_CASE],
+		primaryCaseIds: registration ? [] : [SESSION_CASE],
 		datums: { ...entry.datumsByRef },
 		resolvedEntries: { ...entry.resolvedEntryValues },
 		sessionData: { ...entry.data },
+		caseCreateIds: registrationEngine?.initialCreateIds(),
 		complete: true,
 	});
-	const input = buildEngineInput(doc, form, null);
-	if (!input) throw new Error("Expected the patient form");
 	const opening = await verifyFormOpening(secret, audience, signed);
-	const engine = new FormEngine(
-		input,
-		"patient",
-		undefined,
-		IDENTITY,
-		lookup ? restoreOpeningLookup(opening.lookup) : null,
-		snapshot,
-		{ device, sessionData: entry.data },
-	);
+	const engine = registrationEngine ?? createEngine(lookup && opening.lookup);
 	return { engine, opening, snapshot };
 }
 
@@ -6535,6 +6544,192 @@ describe("engine → builder → executor acceptance", () => {
 				seen_invalid: "",
 				invalid_count: 1,
 			});
+		},
+	);
+
+	it.each([
+		["basic", "always", "red", "red", "Updated"],
+		["advanced", "edit", "red", "red", "Updated"],
+		["basic", "always", "blue", "blue", undefined],
+		["basic", "always", "", "", "Updated"],
+		["basic", "edit", "", "-", "Omitted"],
+		["advanced", "always", undefined, "-", "Omitted"],
+		["save-to-case", "derived", "red", "red", "Assigned"],
+		["save-to-case", "held", "red", "red", "Assigned"],
+	] as const)(
+		"reads the signed %s create's owner in selected-any (%s, %j)",
+		async (carrier, mode, answer, owner, referral) => {
+			const direct = carrier === "save-to-case";
+			const formUuid = testUuid("register-patient");
+			const options = ["red", "blue"].map((value) => ({ value, label: value }));
+			const initial = buildDoc({
+				appId: APP_ID,
+				caseTypes: [
+					{ name: "patient", properties: [] },
+					{ name: "referral", properties: [] },
+					...(direct ? [{ name: "assignment", properties: [] }] : []),
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: formUuid,
+								name: "Register",
+								type: "registration",
+								fields: [
+									f({ uuid: U("name"), kind: "text", id: "name" }),
+									f({
+										uuid: U("next_owner"),
+										kind: "text",
+										id: "next_owner",
+										...(answer === undefined && { relevant: matchNone() }),
+									}),
+									f({ kind: "text", id: "note" }),
+									f({ kind: "single_select", id: "choice", options }),
+									f({ kind: "multi_select", id: "codes", options }),
+								],
+							},
+						],
+					},
+				],
+			});
+			if (carrier === "advanced")
+				initial.modules[initial.moduleOrder[0]].heldKind = "advanced";
+			const operations: CaseOperation[] = [
+				own({
+					name: read("name"),
+					...(!direct && { owner: read("next_owner") }),
+					...(mode === "edit" && { ownerOnlyIfChanged: true as const }),
+				}),
+			];
+			if (direct)
+				operations.push({
+					uuid: OP("assignment"),
+					id: "assignment",
+					action: "create",
+					caseType: "assignment",
+					target: { kind: "new" },
+					name: term(literal("Assignment")),
+					owner: read("next_owner"),
+				});
+			initial.forms[formUuid].caseOperations = operations;
+			const scope = new AuthoringScope(
+				readScopeOptions(initial, undefined, formUuid),
+			);
+			const source = direct
+				? "case-change-owner('assignment', 'absolute')"
+				: "case-change-property('patient', 'owner_id', 'absolute')";
+			// Case Management puts '-' in create. The question supplies an
+			// update whose presence distinguishes a blank from a skipped edit.
+			const name = direct
+				? term(literal("Assigned"))
+				: ifExpr(
+						parseQueryPredicate(
+							"case-change-owner('patient', 'absolute') = '-'",
+							scope,
+						),
+						ifExpr(
+							parseQueryPredicate(`count(${source}) = 1`, scope),
+							term(literal("Updated")),
+							term(literal("Omitted")),
+						),
+						term(literal("Unexpected create owner")),
+					);
+			const reader = OP("referral");
+			const verdict = mutationCommitVerdict(
+				initial,
+				addCaseOperationMutations(initial, formUuid, {
+					uuid: reader,
+					id: "referral",
+					action: "create",
+					caseType: "referral",
+					target: { kind: "new" },
+					name,
+					condition: parseQueryPredicate(
+						`selected-any(#form/codes, if(#form/note = 'yes', #form/choice, ${source}))`,
+						scope,
+					),
+				}),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			let doc = verdict.nextDoc;
+			if (mode === "held") {
+				const held = mutationCommitVerdict(
+					doc,
+					[{ kind: "holdPlacements", holds: [...placementsToHold(doc)] }],
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				);
+				if (!held.ok) throw new Error(JSON.stringify(held.findings));
+				doc = held.nextDoc;
+			}
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(OWN)?.placement.kind).toBe(
+				carrier === "advanced" ? "advanced" : "basic",
+			);
+			if (direct)
+				expect(placements.get(OP("assignment"))).toMatchObject({
+					placement: { kind: "save-to-case" },
+					held: mode === "held",
+				});
+			expect(placements.get(reader)?.placement.kind).toBe("save-to-case");
+			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+			const store = makeStore(true);
+			const caseTypeSchemas = buildCaseTypeMap(doc);
+			for (const { name: caseType } of doc.caseTypes ?? [])
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType,
+					caseTypeSchemas,
+				});
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			expect(engine.setValue("/data/name", "Ada")).toBe(true);
+			expect(engine.getState("/data/next_owner").visible).toBe(
+				answer !== undefined,
+			);
+			if (answer)
+				expect(engine.setValue("/data/next_owner", answer)).toBe(true);
+			// Route blank and irrelevant answers through the other branch so
+			// the referral still reports whether the owner update was present.
+			expect(engine.setValue("/data/note", answer ? "no" : "yes")).toBe(true);
+			expect(
+				engine.setValue("/data/choice", answer === "red" ? "blue" : "red"),
+			).toBe(true);
+			expect(engine.setValue("/data/codes", "red")).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			const receipt = await submitMutation(
+				doc,
+				store,
+				engine.computeSubmissionMutation({ entryKey: ENTRY_KEY }),
+				undefined,
+				undefined,
+				opening,
+			);
+			const rows = (caseType: string) =>
+				store.query({ reading: SEARCH_READING, appId: APP_ID, caseType });
+			const [created] = await rows(direct ? "assignment" : "patient");
+			expect(created.owner_id).toBe(owner || ACTOR);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === created.case_id,
+				)?.owner_id,
+			).toBe(owner);
+			expect(
+				receipt.operations.find((op) => op.operationUuid === reader)?.executed,
+			).toBe(referral !== undefined);
+			expect((await rows("referral")).map((row) => row.case_name)).toEqual(
+				referral ? [referral] : [],
+			);
 		},
 	);
 

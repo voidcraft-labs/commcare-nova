@@ -909,6 +909,7 @@ function caseCalculationSlot(
 	form: FormStructure,
 	facts: ExpressionFacts,
 	node: FormCaseEffectRef,
+	hasTrimmedSibling: (field: Uuid) => boolean,
 ):
 	| {
 			slot: FormExpressionSlotRef;
@@ -976,21 +977,8 @@ function caseCalculationSlot(
 			if (shared && caseWriteValueField(source.name) === undefined)
 				return { slot: { ...base, slot: "case_operation_name" } };
 			if (source.rename && managedCaseAction(doc, form, source)) {
-				// A worker update or an Advanced load can rename a case from
-				// the answer itself. Another action reading that answer as a
-				// fixed text column can supply a trimmed sibling for both.
 				const answer = caseWriteValueField(source.rename);
-				if (!answer || answer.link) return;
-				const operations = new Map(
-					caseSlotFacts(doc, uuid).operations.map((op) => [op.uuid, op]),
-				);
-				const trimmed = caseScalarTextSiblings(doc, uuid, {
-					placedBasic(id) {
-						const op = operations.get(id);
-						return !!op && managedCaseAction(doc, form, op);
-					},
-				});
-				if (trimmed.has(answer.field)) return;
+				if (!answer || answer.link || hasTrimmedSibling(answer.field)) return;
 				const field = doc.fields[answer.field];
 				const views = formCaseWriteViews(doc, uuid).get(answer.field) ?? [];
 				return {
@@ -1039,26 +1027,26 @@ function caseCalculationSlot(
 		slot: "case_operation_write_value",
 		member: { operationUuid: operation, ...caseWriteKeyOf(write) },
 	};
+	const managed = managedCaseAction(doc, form, source);
 	const day = caseWriteCalendarDayRead(doc, write.value);
-	if (day && managedCaseAction(doc, form, source)) return { slot, answer: day };
+	if (day && managed) return { slot, answer: day };
 	const answer = caseWriteValueField(write.value);
-	if (
-		writesFixedTextColumn(write) &&
-		(shared ? answer?.link === false : write.nativeScalar !== "raw")
-	)
-		return;
-	if (
-		isFacetWriteThroughIndex(write) &&
-		write.property === "case_name" &&
-		write.nativeScalar !== "raw"
-	)
-		return;
 	if (answer?.link) return;
+	if (
+		writesFixedTextColumn(write) ||
+		(isFacetWriteThroughIndex(write) && write.property === "case_name")
+	) {
+		if (shared) {
+			if (answer) return;
+		} else if (managed) {
+			if (answer && hasTrimmedSibling(answer.field)) return;
+		} else if (write.nativeScalar !== "raw") return;
+	}
 	const field = answer && doc.fields[answer.field];
 	const views = field
 		? (formCaseWriteViews(doc, uuid).get(field.uuid) ?? [])
 		: [];
-	if (shared || via.length) {
+	if (managed || shared || via.length) {
 		// A managed update reads the sibling of a date and time answer,
 		// including when the update belongs to the selected case's parent.
 		const view = views.find((one) =>
@@ -1147,6 +1135,24 @@ function buildFormFacts(
 		}));
 	});
 	let selections: ReadonlyMap<Uuid, string> | undefined;
+	// A worker update can read a name or fixed column from the answer
+	// itself. Another action can supply a trimmed sibling for both.
+	let trimmed: ReadonlySet<Uuid> | undefined;
+	function hasTrimmedSibling(field: Uuid): boolean {
+		if (!trimmed) {
+			const uuid = structure.formUuid;
+			const operations = new Map(
+				caseSlotFacts(doc, uuid).operations.map((op) => [op.uuid, op]),
+			);
+			trimmed = caseScalarTextSiblings(doc, uuid, {
+				placedBasic(id) {
+					const op = operations.get(id);
+					return !!op && managedCaseAction(doc, structure, op);
+				},
+			});
+		}
+		return trimmed.has(field);
+	}
 	// A producer always uses its own slot. Reuse its context so a cycle
 	// reaches inference's in-progress entry, even through another selection.
 	const producers = new WeakMap<
@@ -1177,6 +1183,7 @@ function buildFormFacts(
 					structure,
 					facts,
 					term.node,
+					hasTrimmedSibling,
 				);
 				slot = calculated?.slot;
 				answer = calculated?.answer;

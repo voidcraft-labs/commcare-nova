@@ -828,6 +828,55 @@ it("reads the first worker update's name and owner in Case Management and the ne
 	expect(selectionCondition(trimmed.doc)(renameChoice(first.id))).toEqual([]);
 });
 
+it.each(["basic", "advanced"] as const)(
+	"checks the answer a %s worker update reads for fixed text columns",
+	(kind) => {
+		const properties = ["location_id", "external_id", "hq_user_id"];
+		const worker = (id: string): CaseOperation => ({
+			uuid: testUuid(id),
+			id,
+			action: "update",
+			caseType: "commcare-user",
+			target: { kind: "worker-record" },
+			writes: properties.map((property) => ({ property, value: read(copied) })),
+		});
+		for (const trimmed of [false, true]) {
+			const { doc, operations, own } = ownerFixture();
+			if (kind === "advanced") doc.modules[MODULE].heldKind = "advanced";
+			if (trimmed) own.name = read(copied);
+			operations.splice(-1, 0, worker("first_worker"), worker("second_worker"));
+			const plan = planFormCaseWire(doc, FORM);
+			expect(plan.kind).toBe(kind);
+			const update =
+				plan.kind === "basic"
+					? plan.actions.usercase_update.update
+					: plan.actions.load_update_cases.find(
+							(load) => load.auto_select?.mode === "usercase",
+						)?.case_properties;
+			const check = selectionCondition(doc);
+			for (const property of properties) {
+				expect(update?.[property]?.question_path).toBe(
+					trimmed ? "/data/nova_trimmed_copied_total" : "/data/copied_total",
+				);
+				const choice = (id: string) =>
+					check(
+						withFallback(
+							`case-change-property('${id}', '${property}', 'absolute')`,
+						),
+					);
+				const errors = choice("first_worker");
+				if (trimmed) expect(errors).toEqual([]);
+				else
+					expect(errors).toMatchObject([
+						{ code: "incompatible-values", path: ["values", 0, "if", "else"] },
+					]);
+				// The second worker update trims its own Save to Case value.
+				expect(choice("second_worker")).toEqual([]);
+			}
+		}
+	},
+);
+
 it("reads a shared Advanced load's name and owner apart from a conditional update", () => {
 	const { doc, operations, own } = ownerFixture();
 	doc.modules[MODULE].heldKind = "advanced";
