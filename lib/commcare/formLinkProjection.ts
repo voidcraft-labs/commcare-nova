@@ -109,7 +109,6 @@ import { carriedCreates } from "@/lib/domain/advancedEntryDatums";
 import { slotContext } from "@/lib/domain/expression/context";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import type { FormExpressionSlotRef } from "@/lib/domain/expression/types";
-import { firstOrderedModuleListingForm } from "@/lib/domain/formMembership";
 import {
 	basicMenuSelectionPath,
 	menuWithInheritedCaseSettings,
@@ -123,7 +122,10 @@ import {
 	lookupTypeIndexFromNaming,
 } from "./lookup/naming";
 import { emittedModuleKind } from "./moduleKind";
-import { ownCaseOperationFindings } from "./ownCaseOperationFindings";
+import {
+	entryCaseOperationPlace,
+	ownCaseOperationFindings,
+} from "./ownCaseOperationFindings";
 import {
 	type AdvancedLoadDatumInput,
 	advancedLoadDatumId,
@@ -2919,8 +2921,6 @@ export function moduleFrameActionsBuildable(
 	metadataOnly = false,
 ): boolean {
 	const projectedModules = projectedModuleSet(doc);
-	const moduleOf = (uuid: Uuid): Uuid | undefined =>
-		firstOrderedModuleListingForm(doc, uuid) as Uuid | undefined;
 	const modules = new Set<Uuid>();
 	const forms = new Set<Uuid>();
 	const pending = [...roots];
@@ -2951,10 +2951,10 @@ export function moduleFrameActionsBuildable(
 		if (!wellFormedCaseType(mod.caseType)) return false;
 	}
 	for (const uuid of forms) {
-		const form = doc.forms[uuid];
-		const moduleUuid = moduleOf(uuid);
-		if (form === undefined || moduleUuid === undefined) return false;
-		const caseType = moduleCaseTypeForActions(doc, moduleUuid);
+		const place = entryCaseOperationPlace(doc, uuid);
+		if (!place || !projectedModules.has(place.moduleUuid)) return false;
+		const { form, formUuid, caseType } = place;
+		if (!wellFormedCaseType(caseType)) return false;
 		if (
 			!(form.caseOperations ?? []).every(
 				(operation) =>
@@ -2965,16 +2965,7 @@ export function moduleFrameActionsBuildable(
 		// Entry metadata reads topology and declared case types. A private
 		// form may still need a name question before its case actions emit.
 		if (metadataOnly) continue;
-		if (
-			ownCaseOperationFindings({
-				form,
-				formUuid: uuid,
-				moduleUuid,
-				moduleName: doc.modules[moduleUuid]?.name ?? "",
-				caseType,
-			}).length > 0
-		)
-			return false;
+		if (ownCaseOperationFindings(place).length > 0) return false;
 		// The wire plan names the new case from the registration's own name
 		// (`CASE_CREATE_NAME_MISSING` without one), and reaches each question
 		// by its id (`INVALID_FIELD_ID` for one that is no XML name).
@@ -2985,7 +2976,7 @@ export function moduleFrameActionsBuildable(
 				?.name === undefined
 		)
 			return false;
-		for (const fieldUuid of descendantFieldUuids(doc, uuid))
+		for (const fieldUuid of descendantFieldUuids(doc, formUuid))
 			if (!XML_ELEMENT_NAME_REGEX.test(doc.fields[fieldUuid]?.id ?? ""))
 				return false;
 	}
