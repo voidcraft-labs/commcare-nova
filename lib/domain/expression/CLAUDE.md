@@ -147,6 +147,9 @@ from the full walk so a projected ID does not require checking all nested
 predicates again. The full walk checks those predicates in their actual rows.
 
 `typeOf` uses the same walk and cache without applying the slot's root expectation.
+It retains the case node test position for a device list filter, so an
+operand the printer classifies on its own has the held class it had at the
+gate. Server Search and other positions keep their own admission rules.
 Its `NodeType` separates semantic `data`, Core's native `held` class, and optional
 record identity `caseIdOf`. `scalarDataType` projects scalar data for consumers
 that need it; row nodes and sequences have no scalar projection. Case-query row
@@ -242,6 +245,11 @@ NaN. Equality compares two Dates by ISO day and two strings by exact text.
 The checker still checks both operands and their slot. It refuses the flag
 outside these comparisons. An edit around the test keeps the flag, and a
 new comparison uses Nova's rules.
+
+`instantFields.ts` builds the field reads both the printer and the case
+store use for instant comparisons and local clock conversions. A term may
+appear more than once. Each use evaluates its source, so a fresh value
+can change between reading the hour and reading the minute.
 
 `instantOperand.ts` is the one classification of a comparison over dates and
 times, read by the checker and by the on-device emitter

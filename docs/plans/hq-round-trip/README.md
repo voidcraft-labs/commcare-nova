@@ -137,13 +137,6 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
   calculated column and the other record slots, and a negative wait shows
   Preview's generic list failure (`lib/case-store/sql/compileExpression.ts`,
   `compileSleep`).
-- **A fresh value inside the text of a date and time.** Where the printed
-  wire repeats an operand, the case store draws `random()` and `uuid()` as
-  often as a device does, in every arm but one
-  (`lib/domain/expression/vocabulary/caseRowDraws.ts` lists them): the text
-  of a moment Core parses field by field (`lib/commcare/xpath/wire/instant.ts`),
-  which the store reads from one draw. Left: build the parse once for the
-  wire printer and the case store, so the store draws per field.
 - **Register files a menu keeps but does not show.** A menu brought in from HQ
   can keep saved Register files it no longer shows
   (`lib/domain/modules.ts::dormantRegistrationMedia`); the delete refusal

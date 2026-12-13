@@ -156,6 +156,7 @@ import {
 	caseScalarEquality,
 	compileCaseScalar,
 	compileComparisonValues,
+	compileDeviceInstantComparison,
 	compileDeviceTextExpression,
 	compileExpression,
 	compileHeldComparison,
@@ -781,6 +782,13 @@ function compileEquality(
 		return compileValueListEquality(left, right, ctx);
 	if (left.kind === "value-list")
 		return compileValueListEquality(right, left, ctx);
+	const instant = compileDeviceInstantComparison(
+		left,
+		"=",
+		right,
+		expressionContextFor(ctx),
+	);
+	if (instant !== undefined) return instant;
 	if (ctx.reading !== "search") {
 		for (const [property, value] of [
 			[left, right],
@@ -1502,6 +1510,15 @@ function compileOrderedComparison(
 	ctx: PredicateCompileContext,
 	searchMatch?: "keyword",
 ): Expression<SqlBool> {
+	if (operator !== "=") {
+		const instant = compileDeviceInstantComparison(
+			left,
+			operator,
+			right,
+			expressionContextFor(ctx),
+		);
+		if (instant !== undefined) return instant;
+	}
 	if (
 		ctx.reading === "search" &&
 		left.kind === "count" &&

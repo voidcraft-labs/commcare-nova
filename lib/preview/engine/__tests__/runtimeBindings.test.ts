@@ -92,11 +92,29 @@ import {
 import {
 	bindSearchInputValuesInPredicate,
 	composeRuntimeFilter as composeRuntimeFilterProduction,
+	previewCaseStoreBindings,
 	searchInputInstanceValues,
 	searchInputValuesFromWire,
 	searchInputValuesToWire,
 	withSearchInputExpressionValues,
 } from "../runtimeBindings";
+import { ANDROID_RULES, WEB_APPS_RULES } from "./fixtures/previewDevices";
+
+it("binds the worker's zone and the platform's day number epoch independently", () => {
+	const session = { context: {}, user: {}, userPropertySlugs: {} };
+	const zone = "America/New_York";
+	for (const [rules, epoch] of [
+		[ANDROID_RULES, "device-zone"],
+		[WEB_APPS_RULES, "utc"],
+	] as const) {
+		expect(
+			previewCaseStoreBindings(session, rules, [], new Map(), zone),
+		).toMatchObject({
+			viewerTimeZone: zone,
+			dayNumberEpoch: epoch,
+		});
+	}
+});
 
 function composeRuntimeFilter(
 	...args: Parameters<typeof composeRuntimeFilterProduction>

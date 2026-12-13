@@ -480,13 +480,57 @@ a device (`compilePredicate.ts::drawnCenterWithin`), and a calculated
 selection in each value's `selected` (`compileMultiSelectContains`). A
 distance's radius, printed once, is bound once.
 `postgres/__tests__/volatileListFilter.postgres.test.ts` holds each to the
-rate a device keeps cases at. The text of a moment Core parses field by
-field (`wire/instant.ts`) is still read once here, and the values ahead of a
-node-set a `coalesce` hands to `sum` never reach a slot this compiler draws
-in; `caseRowDraws.ts` lists every arm.
+rate a device keeps cases at. A comparison that parses fresh instant text
+uses `compileDeviceInstantComparison` in the predicate, a positional test and
+a switch case. Each field reads the text anew, including each guard and
+each reached use of the offset and fraction. A local day or formatted clock
+reads fresh text through `deviceLocalInstant`. Both share their arithmetic
+with the printer through `lib/domain/expression/instantFields.ts`.
+`instantFields.ts::readInstantFields` keeps one copy of each fresh source in
+SQL. A bounded recursive query visits the fields in order, using the guard
+results to skip unchosen reads. A date-only check always takes two reads,
+one for the length and one for the value. Two ordered rows give the planner
+that exact count even when the text itself formats another date.
+For a drawn value or a calculated date fallback, `compileCoalesce` also
+uses two ordered reads. Core evaluates every argument, including a fallback
+that can fail, then evaluates through the first nonblank argument again
+(`XPathFuncExpr.evaluateArguments`, `XpathCoalesceFunc.evalBody`). The
+printer unpacks a typed date or date and time through its own coalesce.
+An enclosing blank guard reads that value once before the two unpacking
+reads and skips both if blank. A numeric `if` condition in a case test
+uses Core's truth conversion once. A condition comparing two moments
+keeps the typed comparison even inside that test. Field positions count
+UTF-16 units. An explicit `date()` in a fallback evaluates even if
+the first option wins. Date and time text itself is a value. Only the
+selected text reaches a surrounding formatter's date parser.
+A typed `sleep` or `cond` can pass through either text or a Date.
+`heldClockValue` preserves that distinction through selection. In a
+comparison the printer formats the call after unpacking it, so even a
+stable call in an eager fallback must reach its own formatter. Core's bare
+formatter accepts a Date directly. It reads unzoned text in the worker's
+zone and copies a shifted clock onto the written date for offset text
+(`DateUtils.parseDateTime`, `bareClockInstant`).
+`date()` also retains a clock it parses from text. When it receives a Date
+instead, `FunctionUtils.toDate` rounds it to the worker's midnight. Keep that
+distinction until a surrounding formatter or fractional day calculation
+has read the clock. A stable date and time conversion binds its text once
+and applies the same offset slices and binary64 clock parser as a fresh
+conversion. Both parse the clock in the worker's zone. Fractional days
+then use the JVM zone (`DateUtils.fractionalDaysSinceEpoch`). Preview
+passes `dayNumberEpoch` so Web Apps uses UTC and Android uses the device
+zone. A calendar day alone still projects to a SQL date.
+`__tests__/instantDraws.postgres.test.ts` counts the draws in the executed
+query and checks the size and estimated cost of a nested conversion.
+An imported bare comparison keeps Core's conversions. A server Search
+and stable comparisons without such calls keep their ordinary typed reads.
+The values ahead of a node-set a `coalesce` hands to `sum` never reach a slot
+this compiler draws in. `caseRowDraws.ts` lists every arm.
 Without a draw, a predicate whose arms each read one operand (`in`'s
 equalities, `between`'s two bounds, the typed and both-blank arms of a
 two-operand `=`) compiles it once for all of them.
+For an instant that needs the printed field calculation, `compileInstantMicros`
+shares the parsed value across all such comparisons. A switch whose tests
+all compare moments binds the same stable calculation once before dispatch.
 Sharing works so (`compilePredicate.ts::compileSharingOperands`,
 `bindOnce.ts::SharedOperandScope`): `compileExpression` hands each arm a
 reference and records what the operand compiled to, and the predicate binds it

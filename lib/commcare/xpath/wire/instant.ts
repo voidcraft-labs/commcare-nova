@@ -15,6 +15,13 @@
 
 import { INSTANT_TEXT_PATTERN } from "@/lib/domain/expression/datePattern";
 import {
+	blankInstantGuard,
+	type InstantFields,
+	instantFieldMicros,
+	localInstantFields,
+	textOrMidnight,
+} from "@/lib/domain/expression/instantFields";
+import {
 	coercesToDay,
 	type InstantLeaf,
 	type InstantOperand,
@@ -30,6 +37,37 @@ import type { WireExpr } from "./tree";
 
 const MICROS_PER_DAY = 86_400_000_000;
 
+const fields: InstantFields<WireExpr> = {
+	...w,
+	floor: (n) => w.call("floor", [n]),
+	round: (n) => w.call("round", [n]),
+	number: (s) => w.call("number", [s]),
+	text: (value) => value,
+	flag: (condition) => condition,
+	choose: (condition, yes, no) => w.call("if", [condition, yes, no]),
+	join: (...values) => w.call("concat", values),
+	length: (value) => w.call("string-length", [value]),
+	piece: (value, start, end) =>
+		w.call(
+			"substr",
+			end === undefined
+				? [value, w.num(start)]
+				: [value, w.num(start), w.num(end)],
+		),
+	tail: (value, start) => w.call("substr", [value, start]),
+	translate: (value, from, to) =>
+		w.call("translate", [value, w.str(from), w.str(to)]),
+	contains: (value, mark) => w.call("contains", [value, w.str(mark)]),
+	starts: (value, mark) => w.call("starts-with", [value, w.str(mark)]),
+	before: (value, mark) => w.call("substring-before", [value, w.str(mark)]),
+	after: (value, mark) => w.call("substring-after", [value, w.str(mark)]),
+	clock: (value, part) =>
+		w.call("format-date", [
+			value,
+			w.str({ hour: "%H", minute: "%M", zone: "%Z" }[part]),
+		]),
+};
+
 /**
  * Integer microseconds of instant text `t`: days from the civil date (era
  * arithmetic) times 86,400, plus the clock, minus the written offset, then
@@ -44,105 +82,7 @@ const MICROS_PER_DAY = 86_400_000_000;
  * `XPathSubstrFunc.java::substring`), which the offset guard is for.
  */
 export function instantMicros(t: WireExpr): WireExpr {
-	const field = (start: number, end: number) =>
-		w.call("number", [w.call("substr", [t, w.num(start), w.num(end)])]);
-	const year = field(0, 4);
-	const month = field(5, 7);
-	const day = field(8, 10);
-	const tail = w.call("substr", [t, w.num(19)]);
-	const marked = w.call("translate", [tail, w.str("Zz+-"), w.str("||||")]);
-	const offset = w.call("if", [
-		w.call("contains", [marked, w.str("|")]),
-		w.call("substring-after", [marked, w.str("|")]),
-		w.str(""),
-	]);
-	const offsetLength = w.call("string-length", [offset]);
-	// The March-based year: January and February count with the year before.
-	const y = w.sub(year, w.cmp("<=", month, w.num(2)));
-	const era = w.call("floor", [w.div(y, w.num(400))]);
-	const yearOfEra = w.sub(y, w.mul(era, w.num(400)));
-	const dayOfYear = w.sub(
-		w.add(
-			w.call("floor", [
-				w.div(
-					w.add(
-						w.mul(w.num(153), w.mod(w.add(month, w.num(9)), w.num(12))),
-						w.num(2),
-					),
-					w.num(5),
-				),
-			]),
-			day,
-		),
-		w.num(1),
-	);
-	const dayOfEra = w.add(
-		w.sub(
-			w.add(
-				w.mul(yearOfEra, w.num(365)),
-				w.call("floor", [w.div(yearOfEra, w.num(4))]),
-			),
-			w.call("floor", [w.div(yearOfEra, w.num(100))]),
-		),
-		dayOfYear,
-	);
-	const days = w.sub(w.add(w.mul(era, w.num(146097)), dayOfEra), w.num(719468));
-	const offsetSeconds = w.call("if", [
-		w.eq(offset, w.str("")),
-		w.num(0),
-		w.mul(
-			w.call("if", [
-				w.call("contains", [tail, w.str("-")]),
-				w.num(-1),
-				w.num(1),
-			]),
-			w.add(
-				w.mul(
-					w.call("number", [w.call("substr", [offset, w.num(0), w.num(2)])]),
-					w.num(3600),
-				),
-				w.call("if", [
-					w.gt(offsetLength, w.num(2)),
-					w.mul(
-						w.call("number", [
-							w.call("substr", [offset, w.sub(offsetLength, w.num(2))]),
-						]),
-						w.num(60),
-					),
-					w.num(0),
-				]),
-			),
-		),
-	]);
-	const seconds = w.sub(
-		w.add(
-			w.add(
-				w.add(w.mul(days, w.num(86400)), w.mul(field(11, 13), w.num(3600))),
-				w.mul(field(14, 16), w.num(60)),
-			),
-			field(17, 19),
-		),
-		offsetSeconds,
-	);
-	const fraction = w.call("if", [
-		w.call("starts-with", [tail, w.str(".")]),
-		w.call("round", [
-			w.mul(
-				w.call("number", [
-					w.call("concat", [
-						w.str("0"),
-						w.call("substring-before", [
-							w.call("concat", [marked, w.str("|")]),
-							w.str("|"),
-						]),
-					]),
-				]),
-				w.num(1_000_000),
-			),
-		]),
-		w.num(0),
-	]);
-	return w.add(w.mul(seconds, w.num(1_000_000)), fraction);
+	return instantFieldMicros(fields, t);
 }
 
 const UNREADABLE = (value: string) =>
@@ -167,7 +107,7 @@ export function typedInstantText(value: WireExpr): WireExpr {
 }
 
 function blankGuard(value: WireExpr, text: WireExpr): WireExpr {
-	return w.call("if", [w.eq(value, w.str("")), w.str(""), text]);
+	return blankInstantGuard(fields, value, text);
 }
 
 /** The stored text of a node that holds a clock read's typed instant text
@@ -191,11 +131,7 @@ function typedDateMidnight(value: WireExpr, suffix: string): WireExpr {
  * at its UTC midnight; anything else is read as date-and-time text. Blank
  * stays blank. */
 function coercedTextInstant(value: WireExpr, suffix: string): WireExpr {
-	return w.call("if", [
-		w.eq(w.call("string-length", [value]), w.num(10)),
-		w.call("concat", [value, w.str(suffix)]),
-		value,
-	]);
+	return textOrMidnight(fields, value, suffix);
 }
 
 function epochDayMidnight(value: WireExpr, suffix: string): WireExpr {
@@ -679,44 +615,7 @@ export function storedInstantOfText(t: WireExpr): WireExpr {
 	]);
 }
 
-/** Whether any leaf of `operand` can hold date-and-time text with a written
- * offset, which Core's date-and-time parse misreads on a device whose date
- * for the moment is not the written one (`deviceInstantText`). A typed leaf
- * holds a `Date`, and a value that names no moment holds no such text. */
-export function mayHoldInstantText(operand: InstantOperand): boolean {
-	switch (operand.kind) {
-		case "if":
-			return (
-				mayHoldInstantText(operand.whenTrue) ||
-				mayHoldInstantText(operand.whenFalse)
-			);
-		case "coalesce":
-			return operand.values.some(mayHoldInstantText);
-		case "switch":
-			return (
-				operand.cases.some(mayHoldInstantText) ||
-				mayHoldInstantText(operand.fallback)
-			);
-		case "leaf":
-			break;
-	}
-	switch (operand.class) {
-		case "typed":
-		case "clock-lost":
-		case "not-instant":
-			return false;
-		case "day-only":
-		case "unknown":
-			return operand.held !== "date";
-		case "literal-instant":
-		case "text":
-		case "coerced-date-typed":
-		case "coerced-date-text":
-		case "coerced-text":
-		case "epoch-days":
-			return true;
-	}
-}
+export { mayHoldInstantText } from "@/lib/domain/expression/instantOperand";
 
 /**
  * Instant text `t` as text Core's date-and-time parse reads back to the same
@@ -762,152 +661,7 @@ export function mayHoldInstantText(operand: InstantOperand): boolean {
  * printed at each of its uses, and the terms are chosen for few uses of `t`.
  */
 export function deviceInstantText(t: WireExpr): WireExpr {
-	const piece = (start: number, end?: number) =>
-		w.call(
-			"substr",
-			end === undefined ? [t, w.num(start)] : [t, w.num(start), w.num(end)],
-		);
-	const number = (value: WireExpr) => w.call("number", [value]);
-	// A blank piece of the offset reads as zero.
-	const zeroed = (value: WireExpr) =>
-		number(w.call("concat", [w.str("0"), value]));
-	const twoDigits = (value: WireExpr) =>
-		w.call("substr", [w.add(w.num(100), value), w.num(1)]);
-	const sign = (negative: WireExpr) =>
-		w.call("if", [negative, w.num(-1), w.num(1)]);
-	// After the minutes: the seconds, a fraction and the offset, as written.
-	const rest = piece(16);
-	const marked = w.call("translate", [rest, w.str("Z+-"), w.str("|||")]);
-	const zoned = w.and(
-		w.eq(piece(10, 11), w.str("T")),
-		w.call("contains", [marked, w.str("|")]),
-	);
-	// The written offset's digits, `HH` or `HH:MM`, and none for `Z`.
-	const digits = w.call("substring-after", [marked, w.str("|")]);
-	const writtenOffset = w.mul(
-		sign(w.call("contains", [rest, w.str("-")])),
-		w.add(
-			w.mul(zeroed(w.call("substr", [digits, w.num(0), w.num(2)])), w.num(60)),
-			zeroed(w.call("substr", [digits, w.num(3), w.num(5)])),
-		),
-	);
-	const utcMinute = w.sub(
-		w.add(w.mul(number(piece(11, 13)), w.num(60)), number(piece(14, 16))),
-		writtenOffset,
-	);
-	const deviceClock = (pattern: string) =>
-		number(w.call("format-date", [t, w.str(pattern)]));
-	const deviceMinute = w.add(
-		w.mul(deviceClock("%H"), w.num(60)),
-		deviceClock("%M"),
-	);
-	// Core's `%Z` for the parsed value (`Z`, `±HH`, `±HH:MM`, or `Z:MM` for
-	// an offset under an hour), read to the hour, which is near enough to
-	// choose a day.
-	const printedZone = w.call("format-date", [t, w.str("%Z")]);
-	const printedOffset = w.mul(
-		sign(w.call("starts-with", [printedZone, w.str("-")])),
-		w.mul(
-			zeroed(
-				w.call("translate", [
-					w.call("substr", [printedZone, w.num(1), w.num(3)]),
-					w.str(":"),
-					w.str(""),
-				]),
-			),
-			w.num(60),
-		),
-	);
-	const days = w.call("round", [
-		w.div(w.add(w.sub(printedOffset, deviceMinute), utcMinute), w.num(1440)),
-	]);
-	const offset = w.add(
-		w.sub(deviceMinute, utcMinute),
-		w.mul(days, w.num(1440)),
-	);
-	const year = number(piece(0, 4));
-	const month = number(piece(5, 7));
-	const target = w.add(number(piece(8, 10)), days);
-	const leap = (y: WireExpr) =>
-		w.or(
-			w.and(
-				w.eq(w.mod(y, w.num(4)), w.num(0)),
-				w.cmp("!=", w.mod(y, w.num(100)), w.num(0)),
-			),
-			w.eq(w.mod(y, w.num(400)), w.num(0)),
-		);
-	// A month's days: February's 28 and a leap day; otherwise 31 for January,
-	// March, May, July, August, October and December, 30 for the rest.
-	const daysIn = (m: WireExpr, y: WireExpr) =>
-		w.call("if", [
-			w.eq(m, w.num(2)),
-			w.add(w.num(28), leap(y)),
-			w.add(
-				w.num(30),
-				w.mod(w.add(m, w.call("floor", [w.div(m, w.num(8))])), w.num(2)),
-			),
-		]);
-	const yearText = (y: WireExpr) =>
-		w.call("if", [
-			w.gt(y, w.num(9999)),
-			y,
-			w.call("substr", [w.add(w.num(10000), y), w.num(1)]),
-		]);
-	const firstMonth = w.eq(month, w.num(1));
-	const lastMonth = w.eq(month, w.num(12));
-	const previousMonth = w.call("if", [
-		firstMonth,
-		w.num(12),
-		w.sub(month, w.num(1)),
-	]);
-	const previousYear = w.call("if", [firstMonth, w.sub(year, w.num(1)), year]);
-	const monthDays = daysIn(month, year);
-	const date = w.call("if", [
-		w.lt(target, w.num(1)),
-		w.call("concat", [
-			yearText(previousYear),
-			w.str("-"),
-			twoDigits(previousMonth),
-			w.str("-"),
-			twoDigits(w.add(daysIn(previousMonth, previousYear), target)),
-		]),
-		w.call("if", [
-			w.gt(target, monthDays),
-			w.call("concat", [
-				yearText(w.call("if", [lastMonth, w.add(year, w.num(1)), year])),
-				w.str("-"),
-				twoDigits(w.call("if", [lastMonth, w.num(1), w.add(month, w.num(1))])),
-				w.str("-"),
-				twoDigits(w.sub(target, monthDays)),
-			]),
-			w.call("concat", [piece(0, 8), twoDigits(target)]),
-		]),
-	]);
-	const clockTail = w.call("substring-before", [marked, w.str("|")]);
-	const seconds = w.call("if", [
-		w.gte(w.call("string-length", [clockTail]), w.num(3)),
-		w.call("substr", [clockTail, w.num(1), w.num(3)]),
-		w.str("00"),
-	]);
-	const milliseconds = w.call("substr", [
-		w.call("concat", [w.call("substr", [clockTail, w.num(4)]), w.str("000")]),
-		w.num(0),
-		w.num(3),
-	]);
-	const converted = w.call("concat", [
-		date,
-		w.str("T"),
-		twoDigits(w.call("floor", [w.div(deviceMinute, w.num(60))])),
-		w.str(":"),
-		twoDigits(w.mod(deviceMinute, w.num(60))),
-		w.str(":"),
-		seconds,
-		w.str("."),
-		milliseconds,
-		w.str("5+00:"),
-		offset,
-	]);
-	return w.call("if", [zoned, converted, t]);
+	return localInstantFields(fields, t);
 }
 
 /** A typed date and time as the text CommCare HQ stores, blank when it is:
