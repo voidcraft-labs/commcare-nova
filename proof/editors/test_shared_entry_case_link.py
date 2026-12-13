@@ -34,8 +34,11 @@ SEARCH = ("search-all", "search-primary")
 
 
 def _configuration(mode):
-    return replace(links.CONFIGURATION, case_search_enabled=mode in SEARCH,
-                   flags={"CASE_SEARCH_ADVANCED"} if mode in ("search-all", "list-only") else set())
+    # ota.views.app_aware_search checks Simple Case Search before the project's CaseSearchConfig.
+    flags = {"SYNC_SEARCH_CASE_CLAIM"} if mode in SEARCH else set()
+    if mode in ("search-all", "list-only"):
+        flags.add("CASE_SEARCH_ADVANCED")
+    return replace(links.CONFIGURATION, case_search_enabled=mode in SEARCH, flags=flags)
 
 
 def _author(author, mode):
