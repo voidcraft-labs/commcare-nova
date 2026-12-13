@@ -2342,6 +2342,12 @@ menu's case type. Previous also replays an ordinary case-first choice
 on Web Apps. Closing the case takes it off the open list. Android can
 continue on the same case through the submitting entry's exact receipt.
 
+When Previous keeps the form command and its first choice, a later
+picker can reopen after a write changed the first case's type. Web Apps
+rechecks the submitted primary on its own list, even when the form
+command came first. Match the walked selection and the ID in the
+submission before handing that choice to the opening action.
+
 When a Web Apps submission tries to carry a choice that the list rejects,
 Formplayer's `MenuSessionFactory.rebuildSessionFromFrame` has checked the
 references but has not requested a full list. Core's
