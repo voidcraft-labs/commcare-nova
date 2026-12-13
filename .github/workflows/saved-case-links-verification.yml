@@ -27,7 +27,7 @@ jobs:
           npm ci
       - name: Check connections after a case changes and after moving a group
         run: |
-          npm test -- --maxWorkers=2 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/__tests__/sharedFormEntries.test.ts lib/doc/__tests__/incrementalValidationScope.test.ts lib/domain/__tests__/advancedModule.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts lib/deployment/hqChanges/__tests__/plan.test.ts
+          npm test -- --maxWorkers=2 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/__tests__/sharedFormEntries.test.ts lib/doc/__tests__/incrementalValidationScope.test.ts lib/domain/__tests__/advancedModule.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Inspect each failure on the earlier revision
@@ -35,7 +35,7 @@ jobs:
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=af480bbb --worktree -- lib/commcare/reader/caseManagement/index.ts lib/commcare/validator/rules/caseOperations.ts
-          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts -t 'checks the incoming property for a lone write' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=201e3c22 --worktree -- lib/domain/caseLinkOwners.ts
+          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts -t 'keeps the referral on both|leaves the referral off' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-440|head -50
           grep -q 'failed' "$RUNNER_TEMP/controls"
