@@ -5,6 +5,7 @@ import {
 	PREVIOUS_TASK_SEED,
 } from "@/e2e/lib/previousTaskSeed";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { previousTaskFrame } from "@/lib/commcare";
 import {
 	onlyXml,
 	readXmlEvidence,
@@ -136,6 +137,7 @@ type Route =
 	| RegistrationRoute
 	| "automatic clinic"
 	| "ordinary previous"
+	| "retyped primary"
 	| "prefix"
 	| "survey"
 	| "survey on its own list";
@@ -148,6 +150,7 @@ function twoVisits(route: Route) {
 	return (
 		route === "linked" ||
 		route === "retained primary" ||
+		route === "retyped primary" ||
 		route === "fallback primary" ||
 		closesVisit(route) ||
 		route === "closed registration"
@@ -196,6 +199,8 @@ function startCondition(route: Route) {
 
 function linkedVisits(route: Route) {
 	const filtered = route === "filtered";
+	const retyped = route === "retyped primary";
+	const externalIdGuard = route === "external ID guard" || retyped;
 	const calculated = route === "calculated visit";
 	const registration =
 		route === "closed registration" ||
@@ -285,7 +290,12 @@ function linkedVisits(route: Route) {
 								target: reviewTarget,
 							},
 						},
-						{ uuid: unrelated, name: "Check visit", type: "followup" },
+						{
+							uuid: unrelated,
+							name: "Check visit",
+							type: "followup",
+							...(retyped && { fields: [f({ kind: "text", id: "comment" })] }),
+						},
 						...afterVisit.map((form) => ({
 							...form,
 							type: "followup" as const,
@@ -464,6 +474,7 @@ function linkedVisits(route: Route) {
 			} else if (
 				previous ||
 				route === "retained primary" ||
+				retyped ||
 				route === "closed primary" ||
 				route === "ordinary previous" ||
 				survey
@@ -569,17 +580,13 @@ function linkedVisits(route: Route) {
 			];
 			const closeOnly =
 				route === "close only" || calculated || closesVisit(route);
-			if (
-				route === "external ID guard" ||
-				route === "close with update" ||
-				closeOnly
-			) {
+			if (externalIdGuard || route === "close with update" || closeOnly) {
 				const [save] = household.caseOperations;
 				save.placement = {
 					kind: "save-to-case",
 					path: ["nova_operations", "save"],
 				};
-				if (route === "external ID guard") {
+				if (externalIdGuard) {
 					save.writes?.push({
 						property: "external_id",
 						value: term(formField(note)),
@@ -607,6 +614,20 @@ function linkedVisits(route: Route) {
 				);
 			for (const entry of doc.formOrder[visits]) {
 				const form = doc.forms[entry];
+				if (retyped && entry === unrelated) {
+					// A different first tag puts both Visit pickers after the
+					// Record visit command, even though all three use this list.
+					form.caseSelections = [
+						{
+							uuid: testUuid("check-visit"),
+							name: "Visit to check",
+							tag: "check",
+							caseType: "visit",
+							source: { kind: "choose", module: visits },
+						},
+					];
+					continue;
+				}
 				form.shadowOf = {
 					form: parent,
 					selections: [
@@ -1697,6 +1718,107 @@ async function verifyClosedVisitReturn(route: keyof typeof closedVisitLinks) {
 		kind: "reopen",
 	});
 }
+
+it("rechecks the first visit after a shared form changes it to a household on Web Apps Previous", async () => {
+	const device = webAppsDevice();
+	const { doc, blueprintDigest, run, generation, submit } = await seedVisits(
+		device,
+		"retyped primary",
+	);
+	// Previous dropped the second visit. The first belongs to the form,
+	// so Web Apps must recheck it after replaying both commands.
+	const { children } = previousTaskFrame(doc, shared);
+	expect(children.map((step) => step.type)).toEqual([
+		"command",
+		"command",
+		"datum",
+	]);
+	const request = {
+		app,
+		blueprintDigest,
+		run,
+		module: visits,
+		form: shared,
+		entry: testUuid("record-two-visits"),
+	};
+	const first = { selection, caseId: "visit-1" };
+	const other = { selection: second, caseId: "visit-2" };
+	let opened = await readFormOpeningAction(request, device);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	for (const choice of [first, other]) {
+		expect(opened.next?.selectionUuid).toBe(choice.selection);
+		opened = await readFormOpeningAction(
+			{ ...request, previous: opened.evidence, choice },
+			device,
+		);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	}
+	const result = await submit(
+		shared,
+		request.entry,
+		first.caseId,
+		note,
+		"Done",
+		{ run, module: visits, evidence: opened.evidence },
+	);
+	if (!result.caseDatabasePatch) throw new Error("Expected a visit update");
+	expect(
+		result.caseDatabasePatch.rows.find((row) => row.case_id === first.caseId),
+	).toMatchObject({
+		case_type: "household",
+		status: "open",
+		external_id: "Done",
+	});
+	const saved = {
+		doc,
+		formUuid: shared,
+		platform: device.platform,
+		submittedCaseIds: result.caseIds,
+		selections: {},
+		entryChoices: openingEntryChoices(opened.projection),
+		caseDatabase: overlayCaseDatabasePatch(
+			restoreOpeningCases(opened.projection.cases),
+			result.caseDatabasePatch,
+		),
+	};
+	const task = resolvePreviousTask(saved);
+	expect(task.destination).toMatchObject({
+		kind: "record-selection",
+		moduleUuid: visits,
+		formUuid: shared,
+	});
+	const carried = task.entryChoices.map(({ selectionUuid, caseId }) => ({
+		selection: selectionUuid,
+		caseId,
+	}));
+	expect(carried).toEqual([first]);
+	expect(() =>
+		resolvePreviousTask({ ...saved, submittedCaseIds: [other.caseId] }),
+	).toThrow("absent from the saved device state");
+	const again = {
+		...request,
+		entry: testUuid("record-next-visit"),
+		carried,
+		receiptRange: { generation, last: request.entry },
+	};
+	expect(await readFormOpeningAction(again, device)).toMatchObject({
+		kind: "opening",
+		next: { selectionUuid: selection },
+		projection: {
+			choices: [],
+			carried: [],
+			primaryCaseIds: [],
+			complete: false,
+		},
+	});
+	for (const change of [
+		{ carried: [{ selection, caseId: "clinic-1" }] },
+		{ receiptRange: { generation, last: testUuid("another-entry") } },
+	])
+		expect(
+			await readFormOpeningAction({ ...again, ...change }, device),
+		).toMatchObject({ kind: "reopen" });
+});
 
 it("restarts only the retained visit picker on an ordinary Web Apps form with a later household", async () => {
 	const device = webAppsDevice();

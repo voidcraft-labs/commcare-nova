@@ -26,20 +26,16 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Restore browser cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-      - name: Verify recovery and policy checks
-        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{searchResultReceipt,automaticCaseCarry}.postgres.test.ts lib/db/__tests__/persistedJson.test.ts lib/preview/__tests__/platformRuleReaders.test.ts
-      - name: Test browser bundles
-        if: ${{ !cancelled() }}
-        env:
-          SMOKE_LANE: browser
-          SMOKE_WORKERS: 2
-        run: npm run test:smoke -- --project=browser --fail-on-flaky-tests --retries=0 e2e/tests/browser/preview-{identity-pending,refusal-backstop,section-paging-lifecycle,platforms}.spec.ts
+      - name: Check interleaved case types in the saved frame
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/engine/__tests__/previousTask.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
+      - name: Compare the earlier retained primary
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=6a41810a --worktree -- lib/preview/engine/previousTask.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'rechecks the first visit after' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360 |head -35
+          grep -q 'failed' "$RUNNER_TEMP/controls"

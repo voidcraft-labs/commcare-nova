@@ -22,6 +22,7 @@ import {
 	ownFormChoice,
 } from "@/lib/domain/advancedEntryDatums";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
+import { formRouteUuids } from "@/lib/domain/listedForms";
 import {
 	menuOffersRecordType,
 	moduleOwnFormsReadSearch,
@@ -518,9 +519,7 @@ export function resolvePreviousTask(args: {
 			? sharedMenuChoice(args.doc, args.formUuid)
 			: undefined;
 	const priorChoices =
-		keepsSession &&
-		plan.destination.kind === "record-selection" &&
-		args.entryChoices
+		plan.destination.kind === "record-selection" && args.entryChoices
 			? previousTaskRecordChoices(
 					args.doc,
 					args.formUuid,
@@ -547,8 +546,8 @@ export function resolvePreviousTask(args: {
 				);
 		if (walked !== undefined) {
 			const row = rowById.get(walked.caseId);
-			// Android can keep the submitted primary before either a menu or
-			// a later picker. Its ID may have come from a mixed-list link.
+			// Android keeps the submitted primary. Web Apps rechecks that
+			// same ID even if the form command came before both pickers.
 			// An earlier, independent Search choice has its own datum.
 			const common = shared?.selection === walked.selectionUuid;
 			const rechecksBeforeCommand =
@@ -561,13 +560,23 @@ export function resolvePreviousTask(args: {
 			);
 			// Surveys may ask for a case of the menu's own type, but they
 			// never submit a primary case ID.
+			const own = ownFormChoice(args.doc, args.formUuid);
 			const primary =
 				CASE_LOADING_FORM_TYPES.has(form.type) &&
 				(common ||
 					((rechecksBeforeCommand || retainedChoice) &&
-						ownFormChoice(args.doc, args.formUuid)?.uuid ===
-							walked.selectionUuid));
+						own?.uuid === walked.selectionUuid));
+			const rechecksAfterCommand =
+				!keepsSession &&
+				primary &&
+				retainedChoice &&
+				own?.source.kind === "choose" &&
+				!own.source.under &&
+				plan.destination.kind === "record-selection" &&
+				formRouteUuids(args.doc, plan.destination.moduleUuid, args.formUuid)
+					.length === 1;
 			const priorSearch =
+				keepsSession &&
 				row &&
 				row.case_type !== retained.caseType &&
 				retainedChoice &&
@@ -584,6 +593,7 @@ export function resolvePreviousTask(args: {
 					// before offering a command, even after a type change.
 					!common &&
 					!rechecksBeforeCommand &&
+					!rechecksAfterCommand &&
 					!(primary && keepsSession) &&
 					!priorSearch)
 			)

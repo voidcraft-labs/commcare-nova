@@ -238,9 +238,10 @@ return behavior.
 
 Choosing a replacement resumes the task. The next link reads the
 choices and opening values that reached the form,
-including that replacement. A shared form on a retained menu can reuse
-the submitted case only when it shares the submitting form's source and
-choice. When several forms share a choice before their commands, Web
+including that replacement. A retained menu supplies a scalar choice by
+the physical datum each form asks for before its command. Map that
+choice to the receiving form's selection identity, including when the
+forms have different source forms. When several forms share a choice, Web
 Apps checks that choice before showing the commands. A missing ID on
 a form link or on Previous leads to the list. Choosing a replacement
 shows the menu, even when the original link named a particular form.

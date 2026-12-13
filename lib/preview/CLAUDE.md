@@ -869,7 +869,9 @@ An automatic link can bypass the Android list only when the last receipt
 in this device journal proves which selected ID supplied the choice.
 When every link condition depends only on that ID and stable operations,
 replay the projected conditions, including Otherwise. Only the first
-command reached can use this receipt. A current worker value or a fresh
+command reached can use this receipt. When Otherwise returns to Previous,
+verify that the fallback ran before reusing the menu choice or earlier
+choices from the signed opening. A current worker value or a fresh
 restore cannot stand in for the value when the form was submitted.
 An ambiguous source or route retains the list checks. The opening pins
 the actual type of each primary ID. No other restored row can replace it.
@@ -2340,6 +2342,12 @@ menu's case type. Previous also replays an ordinary case-first choice
 on Web Apps. Closing the case takes it off the open list. Android can
 continue on the same case through the submitting entry's exact receipt.
 
+When Previous keeps the form command and its first choice, a later
+picker can reopen after a write changed the first case's type. Web Apps
+rechecks the submitted primary on its own list, even when the form
+command came first. Match the walked selection and the ID in the
+submission before handing that choice to the opening action.
+
 When a Web Apps submission tries to carry a choice that the list rejects,
 Formplayer's `MenuSessionFactory.rebuildSessionFromFrame` has checked the
 references but has not requested a full list. Core's
@@ -2354,8 +2362,12 @@ replacement.
 Where the rejected choice precedes the form command, its replacement
 opens the menu. This includes an ordinary case-first list that can open
 its sole match automatically. A link can supply that list with a bound
-case ID. Each form resolves the menu's case through its own implicit
-selection. A separate Browse entry asking for a different case makes
+case ID. Each form uses its own selection identity for the same physical
+datum, even when two named choices have different source forms. A second
+picker after the command still needs a separate answer. Android can keep
+the exact new case a registration just closed when its link supplies that
+ID, or the submitted primary that Previous kept on this menu.
+A separate Browse entry asking for a different case makes
 Core choose the command first. Where the choice follows the command the
 worker stays in that form. A retry must still identify the picker and rejected
 ID from the submission.
