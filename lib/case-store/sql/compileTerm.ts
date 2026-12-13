@@ -422,7 +422,7 @@ export function holdsMultipleChoices(
 	ctx: TermCompileContext,
 ) {
 	const held = recordFieldHeld(field, ctx);
-	if (held !== undefined && held !== "string") return false;
+	if (held === "number" || held === "boolean") return false;
 	return (
 		ctx.formFieldTypes?.get(field.uuid) === "multi_select" ||
 		Array.isArray(formAnswersFor(field, ctx.bindings)?.get(field.uuid))

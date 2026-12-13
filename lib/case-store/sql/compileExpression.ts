@@ -2411,10 +2411,9 @@ function compileSubmittedBranch(
 			: sql`to_jsonb(${eb.cast(compileDeviceDay(expr, ctx), "text")})`;
 	if (type === "int" || type === "decimal")
 		return submittedNumberBranch(compiled, ctx);
-	// A date held by a Hidden Value submits its day as text even when
-	// another branch gives the calculation a list of choices as its type.
-	const array = type === "multi_select" && canReturnMultiSelect(expr, ctx);
-	return eb.fn("to_jsonb", [array ? compiled : eb.cast(compiled, "text")]);
+	return eb.fn("to_jsonb", [
+		type === "multi_select" ? compiled : eb.cast(compiled, "text"),
+	]);
 }
 
 /** Module-scoped expression builder. */
