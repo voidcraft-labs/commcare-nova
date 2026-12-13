@@ -11,6 +11,7 @@ import {
 	caseRelationsForReadBack,
 } from "../appCaseRelations";
 import {
+	concat,
 	eq,
 	formField,
 	ifExpr,
@@ -789,6 +790,39 @@ function generatedVisit() {
 	};
 	return { doc, form, create, visit, clinic, connect, owners };
 }
+
+it("keeps the generated ID when concatenating empty text and its possible reuse with an answer", () => {
+	const { doc, form, visit, clinic, connect, owners, create } =
+		generatedVisit();
+	const source = { kind: "id-of" as const, opUuid: visit.uuid };
+	form.caseOperations = [visit, clinic, connect];
+	clinic.target = { kind: "new", expr: concat(source, term(literal(""))) };
+	expect(owners(visit)).toEqual(["clinic"]);
+	expect(owners(clinic)).toEqual(["clinic"]);
+	const review = create("review", "reviewed");
+	review.target = { kind: "new", expr: source };
+	form.caseOperations = [visit, clinic, review, connect];
+	const repeat = repeatReviews(doc, form.uuid);
+	const answer = testUuid("suffix");
+	addFixtureField(doc, repeat, {
+		uuid: answer,
+		id: "suffix",
+		kind: "text",
+		label: proseText("Suffix"),
+	});
+	clinic.target = {
+		kind: "new",
+		expr: concat(source, term(formField(answer))),
+	};
+	expect(owners(visit)).toEqual(["reviewed"]);
+	expect(owners(clinic)).toEqual(["clinic", "reviewed"]);
+	clinic.target = {
+		kind: "new",
+		expr: concat(term(literal("child-")), source),
+	};
+	expect(owners(clinic)).toEqual(["clinic"]);
+	expect(owners(visit)).toEqual(["reviewed"]);
+});
 
 it.each(["root", "repeat"] as const)(
 	"follows a generated case ID reused by a second create at the %s",

@@ -1332,7 +1332,9 @@ A change that holds one removes its line.
   check even if a preceding lookup has the same selector. It keeps previous
   guarded names when they still fit the ordered checks, including when an
   update beside a bare own arm reads as the own arm at the same block path.
-  Otherwise it takes the remaining matches in index order.
+  After an edit in HQ, keep as many previous guarded names as the
+  ordered checks allow. Always reserve checks required by a type
+  change. Break ties in index order.
   An independent type assignment on a check keeps that update separate.
   A later connection to the selected ID keeps its saved label even when
   only an earlier check changed the selected case's type.
@@ -1356,6 +1358,11 @@ A change that holds one removes its line.
   changes must agree, including when only that guard names the type.
   Keep ordinary property destinations and writes through a link separate.
   The first catalog supplies provisional links for expression binding.
+  While a condition on a group, a case change or a change of type
+  still needs a name, consider the outcomes both when the condition
+  holds and when it does not. This includes a new case whose type can
+  change on creation. A Hidden Value used in that condition may itself
+  need a link from each outcome.
   After binding the targets and conditions, rebuild affected relationships
   from the actual writers, selections and retained declarations. Where
   ownership changed, scan and bind again until the type receiving each

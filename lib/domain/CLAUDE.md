@@ -671,6 +671,9 @@ The type left on a selected case can reach later rows even when their
 keys differ. Keep the same key within the row supplying its answer,
 including nested rows that share it. A root answer supplies the same
 key throughout the form. A generated ID stays local to its own row.
+Another create can reuse that ID exactly or choose it on one branch
+of a calculation. A blank answer appended to it can leave the ID
+unchanged. A fixed nonempty prefix or suffix always changes it.
 An unfiltered ID read from a literal or the same answer stays the same
 through consecutive changes. A typed lookup of that ID still checks
 the opening type. Keep an ID captured when the form opens separate

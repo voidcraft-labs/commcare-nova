@@ -93,6 +93,7 @@ import { exportedBody, inputFor } from "../../reader/__tests__/novaExport";
 import { readHqApp } from "../../reader/caseManagement/__tests__/heldReading";
 import { catalogAsRead } from "../../reader/caseManagement/catalog";
 import { parseXml } from "../../xmlParse";
+import { changesHeldAcrossUnlikeDeclarations } from "../rules/caseOperations";
 import { runValidation } from "../runner";
 
 const householdRemark: Expression = {
@@ -1161,6 +1162,8 @@ describe("a read no one name walks for every member", () => {
 		"saved index only",
 		"implicit type update",
 		"property write",
+		"undeclared on the skipped type",
+		"number on the skipped type",
 		"date on the skipped type",
 		"session retype",
 		"disabled session retype",
@@ -1283,10 +1286,12 @@ describe("a read no one name walks for every member", () => {
 					noImplicitUpdate: true,
 				}),
 			};
-			if (
+			const writesRemark =
 				change === "property write" ||
-				change === "date on the skipped type"
-			) {
+				change === "undeclared on the skipped type" ||
+				change === "number on the skipped type" ||
+				change === "date on the skipped type";
+			if (writesRemark && change !== "undeclared on the skipped type") {
 				const member = changed.caseTypes?.find(
 					(type) => type.name === "member",
 				);
@@ -1297,9 +1302,13 @@ describe("a read no one name walks for every member", () => {
 					...(change === "date on the skipped type" && {
 						data_type: "date" as const,
 					}),
+					...(change === "number on the skipped type" && {
+						data_type: "int" as const,
+					}),
 				});
-				update.writes = [{ property: "remark", value: term(answer) }];
 			}
+			if (writesRemark)
+				update.writes = [{ property: "remark", value: term(answer) }];
 
 			// Without a pet, the conversion is skipped but the later link runs.
 			const order = analyzeCaseOperationTargetOrder(
@@ -1313,14 +1322,19 @@ describe("a read no one name walks for every member", () => {
 			// Omit only the follow-up's read to export the same writer even
 			// where the read is unsafe. An otherwise empty update assigns the
 			// declared type. A saved index alone or a real write leaves it as is.
-			const note = changed.fields[U("note")];
-			if (note.kind !== "label" || !note.relevant)
-				throw new Error("Missing the household read.");
-			const { relevant: _read, ...plain } = note;
-			const writer = {
-				...changed,
-				fields: { ...changed.fields, [note.uuid]: plain },
-			};
+			const writer = withoutHouseholdRead(changed);
+			// A number beside text passes validation, but the reader still
+			// names the later change. An undeclared remark takes the write's type.
+			if (writesRemark) {
+				const unlike = changesHeldAcrossUnlikeDeclarations(
+					writer,
+					HOUSEHOLD_VISIT,
+					HOUSEHOLDS,
+				);
+				expect([...unlike]).toEqual(
+					change === "number on the skipped type" ? [update.uuid] : [],
+				);
+			}
 			if (change === "date on the skipped type") {
 				// The household answer is text. Without the pet it would be
 				// written to the member's date property instead of the visit.
@@ -1351,8 +1365,7 @@ describe("a read no one name walks for every member", () => {
 			expect(bind("update/case_type")?.calculate).toBe(
 				change === "implicit type update" ? "'visit'" : undefined,
 			);
-			if (change === "property write")
-				expect(bind("update/remark")?.calculate).toBeDefined();
+			if (writesRemark) expect(bind("update/remark")?.calculate).toBeDefined();
 
 			expect(codes(changed)).toEqual(
 				implicit ? [] : ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"],

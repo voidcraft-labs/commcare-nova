@@ -1893,7 +1893,17 @@ describe("incremental maintenance", () => {
 	}
 
 	it("keeps later Android choices when replacing the first choice’s list", () => {
-		const { aligned, check } = repeatedMembers();
+		const { aligned, first: root, check } = repeatedMembers();
+		const complete = edit(aligned, {
+			kind: "addField",
+			parentUuid: root,
+			field: {
+				kind: "text",
+				uuid: testUuid("root-note"),
+				id: "note",
+				label: proseText("Note"),
+			},
+		});
 		const form = chosen.householdForm;
 		const first = aligned.forms[form].caseSelections?.[0];
 		if (!first) throw new Error("Expected the first member choice.");
@@ -1908,7 +1918,7 @@ describe("incremental maintenance", () => {
 				patch: { source: { kind: "choose", module } },
 			},
 		});
-		const before = apply(aligned, [
+		const before = apply(complete, [
 			{
 				kind: "addModule",
 				module: {

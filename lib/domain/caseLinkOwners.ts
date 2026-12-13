@@ -33,6 +33,7 @@ import { caseOperationLinkTypes } from "./caseTypeFormula";
 import { entrySelections } from "./entryDatumSupplies";
 import { visitAssignmentOutputs } from "./expression/typeChecker";
 import type { Expression } from "./expression/types";
+import { walkExpressionNodes } from "./expression/walk";
 import { formContentUuid, implicitFormSelectionId } from "./formEntryCases";
 import { firstModuleListingForm } from "./formMembership";
 import {
@@ -477,6 +478,27 @@ function caseAddresses(doc: PersistableDoc, formUuid: Uuid) {
 	return { address, answerScope };
 }
 
+/** A string assembled from one ID and empty text is still that exact ID.
+ * Keep every other calculation separate until its possible sources are
+ * compared in submission order. */
+function copiedCreateId(value: Expression): Uuid | undefined {
+	if (value.kind === "id-of") return value.opUuid;
+	if (value.kind !== "concat") return;
+	let id: Uuid | undefined;
+	for (const part of value.parts) {
+		if (
+			part.kind === "term" &&
+			part.term.kind === "literal" &&
+			part.term.value === ""
+		)
+			continue;
+		if (id !== undefined) return;
+		id = copiedCreateId(part);
+		if (id === undefined) return;
+	}
+	return id;
+}
+
 function openingChoices(
 	doc: PersistableDoc,
 	formUuid: Uuid,
@@ -650,7 +672,8 @@ function openingChoices(
 			keyed.set(op.uuid, op);
 			return bind(id, null, { kind: "op", opUuid: op.uuid });
 		}
-		if (value.kind === "id-of") return supplied.get(value.opUuid);
+		const copied = copiedCreateId(value);
+		if (copied) return supplied.get(copied);
 		// A root create captures the answer when the form opens. Later
 		// changes through that create use its captured ID, but reading the
 		// question again can give a different ID. Both kinds of repeat
@@ -794,20 +817,34 @@ function generatedIdAlternatives(
 		const id = choice(op);
 		if (id === undefined) continue;
 		const ids = new Set<Uuid>();
-		visitAssignmentOutputs(
-			op.target.expr,
-			[],
-			(output) => {
-				if (output.kind !== "id-of") return;
-				const fresh = freshIds.get(output.opUuid);
+		const collect = (output: Expression) => {
+			// A worker's answer can be empty. A fixed prefix or suffix
+			// always makes the result longer than the ID it contains.
+			if (output.kind === "concat") {
+				if (
+					output.parts.some(
+						(part) =>
+							part.kind === "term" &&
+							part.term.kind === "literal" &&
+							part.term.value !== "" &&
+							part.term.value !== null,
+					)
+				)
+					return;
+				for (const part of output.parts)
+					visitAssignmentOutputs(part, [], collect, true);
+				return;
+			}
+			walkExpressionNodes(output, (part) => {
+				if (part.kind !== "id-of") return;
+				const fresh = freshIds.get(part.opUuid);
 				if (fresh) ids.add(fresh);
 				else {
-					for (const source of sources.get(output.opUuid) ?? [])
-						ids.add(source);
+					for (const source of sources.get(part.opUuid) ?? []) ids.add(source);
 				}
-			},
-			true,
-		);
+			});
+		};
+		visitAssignmentOutputs(op.target.expr, [], collect, true);
 		if (!ids.size) continue;
 		sources.set(op.uuid, ids);
 		for (const source of ids) {
@@ -961,6 +998,28 @@ export function directLinkEffects(
 	return effects;
 }
 
+/** Until a type condition binds, its provisional value always runs the
+ * change. The skipped branch can have a distinct generated guard. */
+function linkOutcomes(
+	change: CaseOperation,
+	before: string | ReadonlySet<string>,
+	unresolved?: ReadonlySet<Uuid>,
+	guards?: ReadonlySet<Uuid>,
+): ReadonlySet<string> {
+	const after = caseOperationLinkTypes(change, before, guards);
+	if (
+		!unresolved?.has(change.uuid) ||
+		(change.action !== "create" && change.action !== "update")
+	)
+		return after;
+	const skipped = caseOperationLinkTypes(
+		{ ...change, retypeCondition: { kind: "match-none" } },
+		before,
+		guards,
+	);
+	return new Set([...after, ...skipped]);
+}
+
 /** The type at a link depends on which earlier changes have to run for
  * the link to run. Follow each ID once per distinct set of prerequisites
  * on its links. The first link's UUID identifies that set in the walk. */
@@ -1028,8 +1087,9 @@ function linkedCaseTypes(
 		producers.set(op.uuid, op);
 		if (op.uuid === own || (op.action === "create" && generatedCreate(op)))
 			freshIds.set(op.uuid, op.uuid);
-		else if (op.target?.kind === "new" && op.target.expr?.kind === "id-of") {
-			const source = freshIds.get(op.target.expr.opUuid);
+		else if (op.target?.kind === "new" && op.target.expr) {
+			const copied = copiedCreateId(op.target.expr);
+			const source = copied && freshIds.get(copied);
 			if (source) freshIds.set(op.uuid, source);
 		}
 		if (op.condition && op.condition.kind !== "match-all")
@@ -1180,7 +1240,11 @@ function linkedCaseTypes(
 		flow,
 		(current, operation) => {
 			if (operation.action === "create" && consumers.has(operation.uuid)) {
-				const types = caseOperationLinkTypes(operation, operation.caseType);
+				const types = linkOutcomes(
+					operation,
+					operation.caseType,
+					pendingRetypes,
+				);
 				start(current, operation.uuid, types);
 				observed.set(operation.uuid, types);
 				return;
@@ -1209,9 +1273,10 @@ function linkedCaseTypes(
 						)
 							return [];
 						return [
-							...caseOperationLinkTypes(
+							...linkOutcomes(
 								change,
 								change.caseType,
+								pendingRetypes,
 								sessionGuardBlocks,
 							),
 						].filter((type) => type !== "");
@@ -1249,7 +1314,7 @@ function linkedCaseTypes(
 			const guarded = guardCaseType !== undefined;
 			const created =
 				operation.action === "create"
-					? caseOperationLinkTypes(operation, operation.caseType)
+					? linkOutcomes(operation, operation.caseType, pendingRetypes)
 					: undefined;
 			if (
 				!created &&
@@ -1303,27 +1368,15 @@ function linkedCaseTypes(
 			)
 				return;
 			const skipped =
-				(protectedKey || pendingRetype) && operation.action === "update"
+				protectedKey && operation.action === "update"
 					? { ...operation, retypeCondition: { kind: "match-none" as const } }
 					: undefined;
 			const outcome = (before: ReadonlySet<string>) => {
 				if (created) return created;
 				if (fixed !== undefined) return new Set([fixed]);
-				// A pending type condition is still the provisional always-true
-				// value. Its skipped branch can have its own generated type.
-				if (skipped) {
-					const unchanged = caseOperationLinkTypes(
-						skipped,
-						before,
-						sessionGuardBlocks,
-					);
-					if (protectedKey) return unchanged;
-					return new Set([
-						...unchanged,
-						...caseOperationLinkTypes(operation, before, sessionGuardBlocks),
-					]);
-				}
-				return caseOperationLinkTypes(operation, before, sessionGuardBlocks);
+				return skipped
+					? caseOperationLinkTypes(skipped, before, sessionGuardBlocks)
+					: linkOutcomes(operation, before, pendingRetypes, sessionGuardBlocks);
 			};
 			for (const other of otherIds ?? [])
 				for (const first of consumers.get(other)?.values() ?? []) {
@@ -1405,7 +1458,7 @@ export function* caseOperationsWithLinkTypes(
 		if (initial === undefined) continue;
 		const types =
 			observed.get(operation.uuid) ??
-			caseOperationLinkTypes(operation, initial);
+			linkOutcomes(operation, initial, unbound?.retypes?.get(formUuid));
 		const creating =
 			operation.action === "create" ||
 			(operation.action === "own" && form.type === "registration");

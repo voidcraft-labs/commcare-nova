@@ -443,24 +443,28 @@ function hasProperty(
 	);
 }
 
-function memberRegistration(
+type ConversionSite =
+	| "group condition"
+	| "retype condition"
+	| "operation condition"
+	| "create condition";
+
+function memberConversion(
 	conversion: Expression,
 	followup?: FormSpec,
-	site:
-		| "group condition"
-		| "retype condition"
-		| "operation condition" = "group condition",
+	site: ConversionSite = "group condition",
 ) {
+	const positioned = site === "group condition" || site === "retype condition";
 	const doc = visitForm(
 		{
 			type: "registration",
 			connect: "always",
-			...(site === "operation condition" && { generatedConversion: true }),
+			...(!positioned && { generatedConversion: true }),
 		},
 		false,
 		followup,
 	);
-	if (site !== "operation condition") {
+	if (positioned) {
 		const visits = doc.fields[fieldNamed(doc, "visits")];
 		if (visits.kind !== "group") throw new Error("Expected the visits group.");
 		if (site === "group condition") visits.relevant = conversion;
@@ -468,10 +472,14 @@ function memberRegistration(
 	}
 	if (site !== "group condition") {
 		const form = testUuid("visit-form");
-		const convert = doc.forms[form].caseOperations?.find(
-			(op) => op.id === "convert",
-		);
-		if (convert?.action !== "update") throw new Error("Expected a conversion.");
+		const visit = doc.forms[form];
+		const [member, convert, connect] = visit.caseOperations ?? [];
+		if (
+			member?.action !== "own" ||
+			!member.name ||
+			convert?.action !== "update"
+		)
+			throw new Error("Expected a registration and conversion.");
 		// The case change can read this Hidden Value as a condition only
 		// after its calculation binds and supplies a yes or no.
 		const flag = testUuid("convert-member");
@@ -481,9 +489,27 @@ function memberRegistration(
 			id: "convert_member",
 			calculate: conversion,
 		});
-		if (site === "retype condition")
-			convert.retypeCondition = term(formField(flag));
-		else convert.condition = term(formField(flag));
+		const condition = term(formField(flag));
+		if (site === "create condition") {
+			// In a survey the create can change its own type. The later link
+			// still names that same case whether or not the change ran.
+			visit.type = "survey";
+			visit.caseOperations = [
+				{
+					uuid: member.uuid,
+					id: member.id,
+					action: "create",
+					caseType: "member",
+					target: { kind: "new" },
+					name: member.name,
+					placement: member.placement,
+					retype: "visit",
+					retypeCondition: condition,
+				},
+				connect,
+			];
+		} else if (site === "retype condition") convert.retypeCondition = condition;
+		else convert.condition = condition;
 	}
 	doc.caseTypes
 		?.find((type) => type.name === "household")
@@ -495,7 +521,7 @@ it("keeps both guardian owners when the worker condition also reads the guardian
 	// This group is the only place the app reads the worker’s role. The
 	// member can keep its guardian when the worker skips the conversion.
 	const village = hasProperty("member", guardian, "village");
-	const doc = memberRegistration(
+	const doc = memberConversion(
 		and(
 			village,
 			eq(sessionUserProperty(workerPropertyUuid("role")), literal("chw")),
@@ -527,6 +553,7 @@ it.each([
 	{ site: "group condition", reads: "both links" },
 	{ site: "retype condition", reads: "both links" },
 	{ site: "operation condition", reads: "both links" },
+	{ site: "create condition", reads: "both links" },
 ] as const)(
 	"keeps a member’s guardian when the conversion $site depends on $reads",
 	async ({ site, reads }) => {
@@ -541,7 +568,7 @@ it.each([
 		const conversion = both ? and(district, village) : district;
 		const followup = testUuid("add-companion");
 		const record = testUuid("record-id");
-		const doc = memberRegistration(
+		const doc = memberConversion(
 			conversion,
 			{
 				uuid: followup,
@@ -613,15 +640,30 @@ it.each([
 				kind: "hidden",
 				calculate: conversion,
 			});
-			const registration = Object.values(adopted.forms).find(
-				(form) => form.type === "registration",
+			const type = site === "create condition" ? "survey" : "registration";
+			const visit = Object.values(adopted.forms).find(
+				(form) => form.type === type,
 			);
-			const [, convert, connect] = registration?.caseOperations ?? [];
+			const operations = visit?.caseOperations ?? [];
+			const [convert, connect] = operations.slice(-2);
 			expect(adopted.fields[fieldNamed(adopted, "connect")]).toMatchObject({
 				kind: "case_change",
 				operationUuid: connect.uuid,
 			});
-			if (site === "retype condition") {
+			if (site === "create condition") {
+				expect(operations).toHaveLength(2);
+				expect(convert).toMatchObject({
+					action: "create",
+					caseType: "member",
+					retype: "visit",
+					retypeCondition: term(formField(flag)),
+				});
+				expect(connect).toMatchObject({
+					target: { kind: "op", opUuid: convert.uuid },
+					placement: { noImplicitUpdate: true },
+					links: [guardian],
+				});
+			} else if (site === "retype condition") {
 				expect(
 					adopted.fields[fieldNamed(adopted, "visits")],
 				).not.toHaveProperty("relevant");

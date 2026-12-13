@@ -1107,6 +1107,91 @@ describe("a Save to Case block the form builder wrote inside a repeat", () => {
 		},
 	);
 
+	function namedLookups(
+		fields: readonly string[],
+		checked: readonly string[],
+	): CaseOperationLink[] {
+		const names = ["contact", "alternate", "backup", "office", "home", "site"];
+		return fields.map((field, i) => ({
+			identifier: names[i],
+			relationship: "child",
+			targetType: "clinic",
+			target: { kind: "expression", expr: term(formField(id(field))) },
+			...(!checked.includes(names[i]) && { nativeIndex: "lookup" as const }),
+		}));
+	}
+
+	it.each([
+		{
+			change: "adds a check",
+			fields: ["k", "k", "j"],
+			before: ["alternate"],
+			after: ["alternate", "backup"],
+		},
+		{
+			change: "removes a check",
+			fields: ["k", "k", "j"],
+			before: ["alternate", "backup"],
+			after: ["alternate"],
+		},
+		{
+			// The old k check was last. The new k check must precede j.
+			change: "requires the earlier link by check order",
+			fields: ["k", "j", "k"],
+			before: ["backup"],
+			after: ["contact", "alternate"],
+		},
+		{
+			// Keeping office for k would lose both held j checks.
+			change: "moves one check ahead of two others",
+			fields: ["k", "j", "j", "k", "j", "j"],
+			before: ["alternate", "backup", "office"],
+			after: ["contact", "alternate", "backup"],
+		},
+	])(
+		"keeps the most matching guarded names when HQ $change",
+		async ({ fields, before, after }) => {
+			const original = clinicsInARepeat(namedLookups(fields, before));
+			const edited = namedLookups(fields, after);
+			const result = await readBody(
+				original,
+				exportedBody(clinicsInARepeat(edited)),
+			);
+			if (result.kind !== "read")
+				throw new Error(JSON.stringify(result.findings));
+			expect(result.defects).toEqual([]);
+			expect(result.draft.doc.forms[FORM].caseOperations?.[0].links).toEqual(
+				edited,
+			);
+		},
+	);
+
+	it("refuses a saved check that no longer matches any link", async () => {
+		const doc = clinicsInARepeat(
+			namedLookups(["k", "k", "j"], ["alternate", "backup"]),
+		);
+		const body = exportedBody(doc, {
+			xml: (source) => {
+				const xml = parseXml(source);
+				blockBind(xml, "/case/index/backup").calculate = blockBind(
+					xml,
+					"/case/index/contact",
+				).calculate;
+				return serializeXml(xml);
+			},
+		});
+		expect(await readBody(doc, body)).toMatchObject({
+			kind: "account",
+			defects: [],
+			findings: [
+				{
+					code: "questions/savetocase-block-outside-nova-s-own-block-shape",
+					place: { path: "r/nova_operations/make_clinic" },
+				},
+			],
+		});
+	});
+
 	it.each([
 		["current()/../../../../../../r/k", "case-id-extra-climb"],
 		["../../../../../k", "parse:row-leaves-record"],

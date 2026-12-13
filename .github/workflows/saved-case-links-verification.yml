@@ -27,7 +27,7 @@ jobs:
           npm ci
       - name: Check connections after a case changes and after moving a group
         run: |
-          npm test -- --maxWorkers=2 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/__tests__/sharedFormEntries.test.ts lib/doc/__tests__/incrementalValidationScope.test.ts lib/domain/__tests__/advancedModule.test.ts
+          npm test -- --maxWorkers=2 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/__tests__/sharedFormEntries.test.ts lib/doc/__tests__/incrementalValidationScope.test.ts lib/domain/__tests__/advancedModule.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Inspect each failure on the earlier revision
@@ -35,8 +35,8 @@ jobs:
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=87d8b87c --worktree -- lib/commcare/reader/{caseManagement/catalog,provisional}.ts lib/domain/{caseLinkOwners,entryDatumSupplies}.ts
-          sed -i 's/pending \&\& { groups: pending }/pending/' lib/doc/__tests__/referenceIndex.test.ts
-          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts -t 'keeps later Android choices when replacing|keeps both guardian owners while|follows a generated case ID chosen|condition depends on both links|retype condition|generated condition|operation condition' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=7fe18bd8 --worktree -- lib/domain/caseLinkOwners.ts lib/commcare/reader/caseManagement/saveToCase.ts lib/commcare/validator/rules/caseOperations.ts
+          git restore --source=87d8b87c --worktree -- lib/domain/entryDatumSupplies.ts
+          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts -t 'keeps later Android choices when replacing|keeps the generated ID when concatenating|create condition|keeps the most matching guarded names|number on the skipped type' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-440|head -50
           grep -q 'failed' "$RUNNER_TEMP/controls"

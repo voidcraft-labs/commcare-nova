@@ -4785,7 +4785,8 @@ function matchIndexChecks(
 		for (const link of links) {
 			if (!link.matches(checks[next])) continue;
 			guarded.add(link.identifier);
-			if (++next === checks.length) return true;
+			next++;
+			if (next === checks.length) return true;
 		}
 		return false;
 	}

@@ -2980,6 +2980,7 @@ export function changesHeldAcrossUnlikeDeclarations(
 		operations,
 		placements,
 	);
+	const writeTargets = savedWriteTargets(ctx, operations, placements, order);
 	const declaration = (caseType: string, property: string) => {
 		const declared = ctx.caseTypesByName
 			.get(caseType)
@@ -2991,23 +2992,49 @@ export function changesHeldAcrossUnlikeDeclarations(
 					(declared.options ?? []).map(({ value }) => value).sort(),
 				]);
 	};
-	// Two of `types` that each declare a property `writes` saves, unlike.
+	// Two types declare a saved property differently. With prior types,
+	// at least one declaration must come from a newly reached type.
 	const declaredUnlike = (
 		writes: CaseOperation["writes"],
 		types: ReadonlySet<string>,
+		prior?: ReadonlySet<string>,
 	) =>
-		(writes ?? []).some(
-			(write) =>
-				write.via === undefined &&
-				!Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property) &&
-				new Set(
-					[...types].flatMap((caseType) => {
-						const one = declaration(caseType, write.property);
-						return one === undefined ? [] : [one];
-					}),
-				).size > 1,
-		);
+		(writes ?? []).some((write) => {
+			if (
+				write.via !== undefined ||
+				Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property)
+			)
+				return false;
+			const declarations = new Set<string>();
+			let added = false;
+			for (const type of types) {
+				const one = declaration(type, write.property);
+				if (one === undefined) continue;
+				declarations.add(one);
+				if (!prior?.has(type)) added = true;
+			}
+			return added && declarations.size > 1;
+		});
 	for (const operation of operations) {
+		const direct = order.directTargetTypes.get(operation.uuid);
+		const saved = writeTargets.get(operation.uuid);
+		// A skipped conversion can add a destination. Keep the write's own
+		// declaration where that type has none, and leave incompatible
+		// destinations to the ordinary target-type finding.
+		if (saved && saved.size > (direct?.size ?? 1)) {
+			const declared = operationCaseType(doc, formUuid, operation);
+			const prior = typesWrittenBy(
+				operation,
+				direct ?? new Set(declared ? [declared] : []),
+			);
+			const reached = typesWrittenBy(operation, saved);
+			if (
+				reached &&
+				declaredUnlike(operation.writes, reached, prior) &&
+				writesFitCaseTypes(ctx, operation, reached, undefined, true)
+			)
+				found.add(operation.uuid);
+		}
 		const met = order.typeChangesMet.get(operation.uuid);
 		if (met !== undefined) {
 			// The walked met shape is a type that declares the property nowhere.
@@ -3015,10 +3042,7 @@ export function changesHeldAcrossUnlikeDeclarations(
 				found.add(operation.uuid);
 			continue;
 		}
-		const written = typesWrittenBy(
-			operation,
-			order.directTargetTypes.get(operation.uuid),
-		);
+		const written = typesWrittenBy(operation, direct);
 		if (
 			written !== undefined &&
 			written.size > 1 &&
