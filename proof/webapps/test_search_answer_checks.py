@@ -1,4 +1,4 @@
-"""A Search check and a form can observe a blank even when the worker supplied no text."""
+"""Search checks, forms and calculated case columns read the answers to a completed Search."""
 
 from dataclasses import replace
 
@@ -140,3 +140,98 @@ def test_followup_reads_the_completed_blank_search_answer(
 
     with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
         exercise_search_checks(project, editor_driver, worker, configure_visits=_visits_read_the_code)
+
+
+def _visits_show_sorted_answers(author, app_id):
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.case_lists import _column, _sort
+    from proof.matrix.bases.search import field, save_search
+
+    save_search(
+        author, app_id, 2, auto_launch=True, inline_search=True, default_search=True,
+        step="search:starting-address-and-blank",
+        fields=[
+            field("district", "District", default_value="''", allow_blank_value=True),
+            field("home", "Home", appearance="address", default_value="'Market street'", exclude=True),
+            field("region", "Region", hidden=True, default_value="'North'", exclude=True),
+        ],
+    )
+    answers = "instance('search-input:results:inline')/input/field"
+    area = f"concat({answers}[@name = 'region'], ' [', {answers}[@name = 'home'], ']')"
+    missing = f"if(count({answers}[@name = 'district']), false(), true())"
+    columns = [
+        _column("name", "Name"),
+        _column(area, "Area", useXpathExpression=True),
+        _column(f"if({missing}, 'missing', 'present')", "District answer", useXpathExpression=True),
+    ]
+    # Sorting keeps these as ordinary calculated columns on both screens.
+    _pages.save_case_list(author, app_id, 2, columns=columns, sort_elements=[
+        _sort("_cc_calculated_1", "plain", "ascending", "first"),
+        _sort("_cc_calculated_2", "plain", "ascending", "first"),
+    ])
+    _pages.save_case_detail(author, app_id, 2, columns=columns)
+
+
+def test_sorted_results_and_details_read_the_starting_address_only_on_automatic_search(
+    hq, formplayer_runner, editor_driver, webapps_documents, evidence,
+):
+    """Opening Details must keep the completed query, including which empty answers were present."""
+    from proof.editors import pages
+    from proof.webapps.test_search import _menu_requests
+
+    document = webapps_documents["hq-search"]
+    seed = checked_database(document)
+    client = replace(
+        seed.cases[0], case_id="amina", name="Amina", properties=(("standing", "open"), ("district", "")),
+    )
+    database = replace(seed, cases=(client,))
+    # Keep the last screen and the requests if a search loses the case.
+    inspect = [
+        *steps.arrive(any_screen=True), steps.SCREEN,
+        *steps.click("#menu-region #row-amina", visible=True, within=steps.WITHIN_MS, or_skip_to="finish"),
+        {"until": "webapps/detail", "arg": {"selections": ["2", None]}, "within": steps.WITHIN_MS,
+         "orSkipTo": "finish"}, steps.SCREEN,
+    ]
+    close = [*steps.click("#case-detail-modal .btn-close", visible=True), *steps.arrive(any_screen=True)]
+
+    def worker(stage, _label):
+        saved = pages.fresh_section_save(
+            editor_driver, project.unit, pages.CASE_DETAIL, project.app_id, project.module_id(2),
+        )
+        assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        with project.released(formplayer_runner, database=database, label=stage) as release:
+            short = release.doc["modules"][2]["case_details"]["short"]
+            assert [sort["field"] for sort in short["sort_elements"]] == ["_cc_calculated_1", "_cc_calculated_2"]
+            run = Session(release, editor_driver).run([
+                *steps.open_app("Client search"), *steps.choose("Visits"), *inspect, *close,
+                *steps.run_search(), *inspect, *close,
+                *steps.click("input.search-for-blank", visible=True), *steps.run_search(), *inspect,
+                {"label": "finish"},
+            ], name=f"{stage}-sorted-answers")
+            requests = _menu_requests(run)
+            evidence(f"{stage}-sorted-answers", {
+                "screens": run.screens, "requests": requests, "errors": run.page_errors, "dialogs": run.dialogs,
+                "searches": [item.params for item in release.hq.searches],
+            })
+            assert not run.dialogs and not run.page_errors, run.screens
+            assert len(run.screens) == 6, run.screens
+            automatic, omitted, checked = [request for request in requests if request["searched"]]
+            assert not automatic["queryData"], automatic
+            for request, inputs in ((omitted, {"region": "North"}), (checked, {"region": "North", "district": ""})):
+                [query] = request["queryData"].values()
+                assert query["execute"] and query["force_manual_search"] and query["inputs"] == inputs, query
+
+            expected = [("North [Market street]", "present"), ("North []", "missing"), ("North []", "present")]
+            for results, selected, (area, district) in zip(run.screens[::2], run.screens[1::2], expected, strict=True):
+                assert [header["sortable"] for header in results["list"]["headers"][1:]] == [True, True]
+                [row] = results["list"]["rows"]
+                assert row["id"] == "row-amina"
+                assert [cell["text"] for cell in row["cells"]] == ["Amina", area, district]
+                assert selected["detail"]["rows"] == [
+                    {"header": "Name", "value": "Amina"},
+                    {"header": "Area", "value": area},
+                    {"header": "District answer", "value": district},
+                ]
+
+    with webapps_hq.authored_project(document, "A", configure=enable_address_search) as project:
+        exercise_search_checks(project, editor_driver, worker, configure_visits=_visits_show_sorted_answers)
