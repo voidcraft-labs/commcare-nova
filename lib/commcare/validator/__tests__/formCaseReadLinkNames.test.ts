@@ -830,6 +830,69 @@ describe("a read no one name walks for every member", () => {
 		},
 	);
 
+	it.each(["after", "inside"] as const)(
+		"checks a later link change %s the group that turns a member into a visit",
+		(position) => {
+			const changed = members(
+				[[{ identifier: "home" }], [], [{ identifier: "guardian" }]],
+				{ update: 2 },
+			);
+			const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+			const [, , create, update] = operations;
+			if (create?.action !== "create" || update?.action !== "update")
+				throw new Error("Missing the new case and its later update.");
+			create.placement = {
+				kind: "save-to-case",
+				path: ["nova_operations", create.id],
+			};
+			const target = { kind: "op", opUuid: create.uuid } as const;
+			operations.splice(3, 0, {
+				uuid: OP("convert"),
+				id: "convert",
+				action: "update",
+				caseType: "member",
+				target,
+				retype: "visit",
+			});
+			update.target = target;
+			update.caseType = "visit";
+			const group = U("visits_only");
+			addFixtureField(changed, HOUSEHOLD_VISIT, {
+				kind: "group",
+				uuid: group,
+				id: "visits_only",
+				relevant: neq(
+					formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]),
+					literal("join"),
+				),
+			});
+			addFixtureField(changed, group, {
+				kind: "case_change",
+				uuid: U("convert"),
+				id: "convert",
+				operationUuid: OP("convert"),
+			});
+			const parent = position === "inside" ? group : HOUSEHOLD_VISIT;
+			addFixtureField(changed, parent, {
+				kind: "case_change",
+				uuid: U(update.id),
+				id: update.id,
+				operationUuid: update.uuid,
+			});
+
+			// Only an update outside the group can put guardian on a member.
+			const edges = appCaseRelationCatalog(changed).edges("member", "guardian");
+			if (position === "inside") {
+				expect(codes(changed)).toEqual([]);
+				expect(edges).toEqual([]);
+				expect(memberForm(changed).relevant).toBe(printed("home"));
+			} else {
+				expect(codes(changed)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+				expect(edges).toHaveLength(1);
+			}
+		},
+	);
+
 	it("follows the link on the type a saved text guard restores", () => {
 		const changed = members([[{ identifier: "home" }]], {
 			update: 0,

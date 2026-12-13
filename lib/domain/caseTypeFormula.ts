@@ -1,3 +1,10 @@
+import type { PersistableDoc } from "./blueprint";
+import {
+	type CaseTypeFlow,
+	caseEffectLayout,
+	joinCaseTypes,
+	walkCaseTypeFlow,
+} from "./caseEffectLayout";
 import { NUMERIC_DATA_TYPES } from "./casePropertyTypes";
 import { fixedChoiceText } from "./expression/choiceValue";
 import { visitAssignmentOutputs } from "./expression/typeChecker";
@@ -5,7 +12,6 @@ import type { Expression } from "./expression/types";
 import {
 	type CaseOperation,
 	caseOperationProtectsAuthoredKey,
-	type Form,
 	fixedRetypeGuardType,
 	guardTypeExpressionOf,
 	skippedRetypeGuardType,
@@ -89,42 +95,76 @@ export function caseOperationLinkTypes(
 	);
 }
 
+/** Only a link that changes a newly created case needs the positions
+ * and group conditions of other changes to that same ID. */
+export function linkTypesDependOnLayout(
+	operations: readonly CaseOperation[],
+	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
+): boolean {
+	return operations.some(
+		(op) =>
+			op.target?.kind === "op" &&
+			op.links?.length &&
+			!directTargetTypes?.has(op.uuid),
+	);
+}
+
 /** A later change can identify a new case by its create's UUID even when
  * the create or one of its guards can leave several types on that ID.
- * Follow those explicit references in form order, including changes that
- * assign a type without writing a link. Where the caller has analyzed the
- * full submission order, its incoming types take precedence. */
+ * Track those IDs in submission order, including changes that assign a
+ * type without writing a link. The reader's resolved targets take precedence. */
 export function* caseOperationsWithLinkTypes(
-	form: Pick<Form, "type" | "caseOperations">,
+	doc: PersistableDoc,
+	formUuid: Uuid,
 	moduleType: string | undefined,
 	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
 ) {
-	const created = new Map<Uuid, ReadonlySet<string>>();
-	for (const operation of form.caseOperations ?? []) {
+	const form = doc.forms[formUuid];
+	const operations = form.caseOperations ?? [];
+	const observed = new Map<Uuid, CaseTypeFlow>();
+	if (linkTypesDependOnLayout(operations, directTargetTypes)) {
+		const layout = caseEffectLayout(doc, formUuid, operations, undefined, true);
+		if (layout)
+			walkCaseTypeFlow(layout, new Map(), (current, operation) => {
+				if (operation.action === "create") {
+					const types = caseOperationLinkTypes(operation, operation.caseType);
+					current.set(operation.uuid, types);
+					observed.set(operation.uuid, types);
+					return;
+				}
+				if (operation.target?.kind !== "op") return;
+				const target = operation.target.opUuid;
+				const before =
+					directTargetTypes?.get(operation.uuid) ??
+					current.get(target) ??
+					observed.get(target);
+				if (!before) return;
+				const after = caseOperationLinkTypes(operation, before);
+				observed.set(
+					operation.uuid,
+					joinCaseTypes(observed.get(operation.uuid), after),
+				);
+				if (operation.condition?.kind !== "match-none")
+					current.set(
+						target,
+						operation.condition && operation.condition.kind !== "match-all"
+							? joinCaseTypes(before, after)
+							: after,
+					);
+			});
+	}
+
+	for (const operation of operations) {
 		const declared =
 			operation.action === "own" ? moduleType : operation.caseType;
-		const target =
-			operation.target?.kind === "op" ? operation.target.opUuid : undefined;
-		const prior = target === undefined ? undefined : created.get(target);
-		const initial = directTargetTypes?.get(operation.uuid) ?? prior ?? declared;
+		const initial = directTargetTypes?.get(operation.uuid) ?? declared;
 		if (initial === undefined) continue;
-		const types = caseOperationLinkTypes(operation, initial);
+		const types =
+			observed.get(operation.uuid) ??
+			caseOperationLinkTypes(operation, initial);
 		const creating =
 			operation.action === "create" ||
 			(operation.action === "own" && form.type === "registration");
-		if (creating) created.set(operation.uuid, types);
-		else if (
-			target !== undefined &&
-			prior !== undefined &&
-			operation.condition?.kind !== "match-none"
-		) {
-			// A skipped change leaves the previous type for later changes.
-			const maySkip =
-				operation.forEach !== undefined ||
-				(operation.condition !== undefined &&
-					operation.condition.kind !== "match-all");
-			created.set(target, maySkip ? new Set([...prior, ...types]) : types);
-		}
 		yield { operation, declared, creating, types };
 	}
 }

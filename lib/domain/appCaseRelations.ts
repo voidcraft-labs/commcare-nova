@@ -4,12 +4,23 @@ import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import {
 	type CaseRelation,
 	CaseRelationCatalog,
+	compareCaseRelations,
+	declaredCaseRelations,
 	relationMetadata,
 } from "./caseRelations";
-import { caseOperationsWithLinkTypes } from "./caseTypeFormula";
+import {
+	caseOperationsWithLinkTypes,
+	possibleCaseOperationResultTypes,
+	possibleCaseOperationWriteTypes,
+} from "./caseTypeFormula";
 import type { RelationPath, RelationStep } from "./expression/types";
 import { walkExpression } from "./expression/walk";
 import { entrySelectionSettings } from "./formEntryCases";
+import {
+	fixedRetypeGuardType,
+	guardTypeExpressionOf,
+	savedSkippedGuardType,
+} from "./forms";
 import { ownRecordValue } from "./records";
 import {
 	type ExpressionCarrierRef,
@@ -138,7 +149,8 @@ export function carrierCaseRelations(
 		entity = "form";
 		edges.push(...caseChoiceRelations(entrySelectionSettings(form)));
 		for (const { operation, declared, types } of caseOperationsWithLinkTypes(
-			form,
+			doc,
+			uuid,
 			moduleCaseType,
 			directTargetTypes,
 		)) {
@@ -208,6 +220,64 @@ export function appCaseRelationCatalog(
 	return graph;
 }
 
+/** Earlier readings copied a Save to Case link onto the types receiving
+ * property writes, even when a later guard moved the case to another type.
+ * There is no provenance on a stored relation. Recognize only the exact
+ * earlier set of copies. Once a new owner has the link, a declaration on
+ * the former owner is independent and must survive an HQ edit. */
+function declarationsForReadBack(
+	doc: PersistableDoc,
+	directTargetTypes: DirectTargetTypesByForm | undefined,
+): CaseRelationCatalog {
+	const stored = new CaseRelationCatalog(doc.caseTypes ?? []);
+	let copies: CaseRelationCatalog | undefined;
+	let declared: Set<string> | undefined;
+	for (const form of Object.values(doc.forms)) {
+		for (const operation of form.caseOperations ?? []) {
+			if (
+				(operation.action !== "create" && operation.action !== "update") ||
+				operation.placement?.kind !== "save-to-case" ||
+				!operation.links?.length ||
+				operation.links.some((link) => link.nativeIndex !== undefined) ||
+				(fixedRetypeGuardType(operation) === undefined &&
+					savedSkippedGuardType(operation) === undefined &&
+					guardTypeExpressionOf(operation) === undefined)
+			)
+				continue;
+			const initial =
+				directTargetTypes?.get(form.uuid)?.get(operation.uuid) ??
+				operation.caseType;
+			const before = possibleCaseOperationWriteTypes(operation, initial);
+			const after = possibleCaseOperationResultTypes(operation, initial);
+			if (!before || !after) continue;
+			const former = [...before].filter((name) => !after.has(name));
+			const added = [...after].filter((name) => !before.has(name));
+			if (!former.length || !added.length) continue;
+			declared ??= new Set(doc.caseTypes?.map((type) => type.name));
+			if (!added.every((name) => declared?.has(name))) continue;
+			for (const link of operation.links) {
+				if (link.target === null) continue;
+				const copied = (name: string) =>
+					stored
+						.edges(name, link.identifier)
+						.some((edge) => compareCaseRelations(edge, link) === 0);
+				if (![...before].every(copied) || added.some(copied)) continue;
+				copies ??= new CaseRelationCatalog([]);
+				for (const origin of former) copies.note(origin, link);
+			}
+		}
+	}
+	if (!copies) return stored;
+	const retained = new CaseRelationCatalog([]);
+	for (const type of doc.caseTypes ?? [])
+		for (const edge of declaredCaseRelations(type)) {
+			const old = copies.edges(type.name, edge.identifier);
+			if (!old.some((copy) => compareCaseRelations(copy, edge) === 0))
+				retained.note(type.name, edge);
+		}
+	return retained;
+}
+
 /** HQ supplies the current targets of its own link writers and parent menus.
  * Carry only the destinations that the prior app could not tell HQ. This
  * also removes a prior catalog copy of a writer that has since disappeared. */
@@ -216,7 +286,7 @@ export function caseRelationsForReadBack(
 	directTargetTypes?: DirectTargetTypesByForm,
 ): CaseRelationCatalog {
 	const incoming = new CaseRelationCatalog([]);
-	const retained = new CaseRelationCatalog(doc.caseTypes ?? []);
+	const retained = declarationsForReadBack(doc, directTargetTypes);
 	visitAppRelations(
 		doc,
 		({ origin, edge, written }) => {

@@ -197,7 +197,8 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 			)
 				creates.set(moduleType, (creates.get(moduleType) ?? 0) + 1);
 			for (const { operation, creating, types } of caseOperationsWithLinkTypes(
-				form,
+				doc,
+				formUuid,
 				moduleType,
 			)) {
 				for (const childType of types) {
