@@ -11,6 +11,7 @@
 
 import {
 	changedStoredWalk,
+	type DetailChoiceGuards,
 	hiddenDetailWalk,
 } from "@/lib/doc/caseDetailTabMutations";
 import { columnSnapshotMutations } from "@/lib/doc/caseListColumnMutations";
@@ -155,6 +156,7 @@ export function planStoredLinkPositions(
 	moduleUuid: Uuid,
 	config: CaseListConfig,
 	leavingList: readonly Column[],
+	choices?: DetailChoiceGuards,
 ): {
 	readonly mutations: Mutation[];
 	readonly description?: string;
@@ -171,6 +173,12 @@ export function planStoredLinkPositions(
 			walks.get(column.uuid)?.rowSource,
 	);
 	if (!links.length) return { mutations };
+	const translated = links.find((link) => choices?.get(link.uuid) === "saved");
+	if (translated)
+		return {
+			mutations,
+			disabledReason: `Moving ${translated.header ? `“${translated.header}”` : "this field"} would remove saved choice labels from Details. You can add it back in Details first.`,
+		};
 	const moving = new Set(links.map((column) => column.uuid));
 	const owners = detailTabMembership(config);
 	let after = config.detailColumnOrder.findLast((id) => {
@@ -207,15 +215,21 @@ export function planStoredLinkPositions(
 
 function anchorReason(link: Column) {
 	const label = link.header ? ` “${link.header}”` : "";
+	if (link.kind === "plain" && !link.via)
+		return `This would change the choice labels for the hidden field${label}. You can add it back in Details first.`;
 	return `This would change which case the hidden link${label} starts from. You can add the linked field back in Details first.`;
 }
 
 export function deleteColumnDisabledReason(
 	config: CaseListConfig,
 	column: Column,
+	choices?: DetailChoiceGuards,
 ) {
 	if (column.visibleInDetail === false) return;
-	const change = changedStoredWalk(config, config, { remove: column.uuid });
+	const change = changedStoredWalk(config, config, {
+		remove: column.uuid,
+		choices,
+	});
 	return change && anchorReason(change.column);
 }
 
@@ -242,6 +256,7 @@ export function planColumnHide(
 	config: CaseListConfig,
 	column: Column,
 	surface: CaseDisplaySurface,
+	choices?: DetailChoiceGuards,
 ): {
 	readonly hidden?: Column;
 	readonly mutations: Mutation[];
@@ -259,7 +274,12 @@ export function planColumnHide(
 	const mutations = columnSnapshotMutations(moduleUuid, column, hidden);
 	if (surface === "list") {
 		if (!action.leavesList) return { hidden, mutations };
-		const positions = planStoredLinkPositions(moduleUuid, config, [column]);
+		const positions = planStoredLinkPositions(
+			moduleUuid,
+			config,
+			[column],
+			choices,
+		);
 		if (positions.disabledReason) return positions;
 		return {
 			hidden,
@@ -269,7 +289,10 @@ export function planColumnHide(
 				.join(" "),
 		};
 	}
-	const change = changedStoredWalk(config, config, { replacement: hidden });
+	const change = changedStoredWalk(config, config, {
+		replacement: hidden,
+		choices,
+	});
 	if (!change) return { hidden, mutations };
 	if (change.column.uuid !== column.uuid)
 		return { mutations: [], disabledReason: anchorReason(change.column) };
@@ -278,7 +301,7 @@ export function planColumnHide(
 		: "the selected case";
 	return {
 		mutations: [],
-		disabledReason: `This link starts from ${origin}. In Edit tabs, you can place another field above it on the same tab before hiding it.`,
+		disabledReason: `${column.kind === "plain" && !column.via ? "The choice labels come from" : "This link starts from"} ${origin}. In Edit tabs, you can place another field above it on the same tab before hiding it.`,
 	};
 }
 

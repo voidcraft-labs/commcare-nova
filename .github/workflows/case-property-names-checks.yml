@@ -32,12 +32,14 @@ jobs:
       - if: ${{ !cancelled() }}
         run: npm run typecheck
 
-      - name: Verify which published label changed
+      - name: Check for a changed case after a second Hide or return to rows
         if: ${{ !cancelled() }}
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=e0d794d5 --worktree -- components/builder/case-list-config lib ':!**/__tests__/**'
-          if npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/doc/__tests__/caseColumnOptionHistory.test.ts lib/commcare/reader/__tests__/heldTexts.test.ts -t 'shared field|shared with Results|mapping and interval overrides' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=61e27096 --worktree -- components/builder/case-list-config lib ':!**/__tests__/**'
+          # The old inspector had no option-owner input. Use its original call shape.
+          sed -E -i '/^[[:space:]]+detailChoiceGuards,$/d;s/detailChoiceGuards\([^)]*\)/undefined/g' components/builder/case-list-config/__tests__/columnPropertyNames.test.ts
+          if npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/doc/__tests__/caseColumnOptionHistory.test.ts lib/commcare/reader/__tests__/heldTexts.test.ts -t 'translated Details labels|direct choice' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360 |head -35
           grep -q 'failed' "$RUNNER_TEMP/controls"

@@ -16,6 +16,7 @@
 // relabelling the same column while this author drags it are edits to
 // different things and must merge.
 
+import type { DetailChoiceGuards } from "@/lib/doc/caseDetailTabMutations";
 import {
 	columnTileMutations,
 	columnVisibilityMutations,
@@ -163,6 +164,7 @@ export function planTileLayoutEnable(args: {
 export function planTileLayoutDisable(args: {
 	readonly moduleUuid: Uuid;
 	readonly config: CaseListConfig;
+	readonly choices?: DetailChoiceGuards;
 }): TilePlanOutcome {
 	const { moduleUuid, config } = args;
 	const mutations: Mutation[] = [];
@@ -184,7 +186,12 @@ export function planTileLayoutDisable(args: {
 			);
 		}
 	}
-	const positions = planStoredLinkPositions(moduleUuid, config, leavingList);
+	const positions = planStoredLinkPositions(
+		moduleUuid,
+		config,
+		leavingList,
+		args.choices,
+	);
 	if (positions.disabledReason)
 		return { ok: false, reason: positions.disabledReason };
 	mutations.push(...positions.mutations);
