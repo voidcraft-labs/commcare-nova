@@ -90,6 +90,7 @@ import {
 	literal,
 	matchesPattern,
 	matchNone,
+	neq,
 	or,
 	prop,
 	relationStep,
@@ -1148,6 +1149,290 @@ describe("engine → builder → executor acceptance", () => {
 			}
 		},
 	);
+
+	describe("connections to a case created during the signed visit", () => {
+		const form = testUuid("direct-link-visit");
+		const note = testUuid("direct-link-note");
+		const detail = testUuid("direct-link-detail");
+		const answer = formField(note);
+		const target = { kind: "op", opUuid: OP_ROOT } as const;
+
+		async function save(
+			operations: CaseOperation[],
+			value: string,
+			expectedType: string,
+			connections: string[],
+			properties: Record<string, string> = {},
+		) {
+			const doc = buildDoc(
+				{
+					appId: APP_ID,
+					caseTypes: [
+						{ name: "patient", properties: [] },
+						{ name: "photo", properties: [] },
+						{ name: "pet", properties: [] },
+						...["member", "visit"].map((name) => ({
+							name,
+							properties: [{ name: "remark", label: "Remark" }],
+						})),
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [
+								{
+									uuid: form,
+									name: "Visit",
+									type: "followup",
+									fields: [
+										f({ kind: "text", id: "note", uuid: note }),
+										f({
+											kind: "text",
+											id: "detail",
+											uuid: detail,
+											relevant: neq(answer, literal("join")),
+										}),
+									],
+								},
+							],
+						},
+					],
+				},
+				(draft) => {
+					draft.forms[form].caseOperations = operations;
+				},
+			);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const caseTypeSchemas = buildCaseTypeMap(doc);
+			for (const caseType of caseTypeSchemas.keys())
+				if (caseType !== "patient")
+					await store.applySchemaChange({
+						appId: APP_ID,
+						caseType,
+						caseTypeSchemas,
+					});
+			const { engine, opening } = await openPatientForm(doc, form, store);
+			engine.setValue("/data/note", value);
+			const saved = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				opening,
+			);
+			const created = saved.operations.find(
+				(op) => op.operationUuid === OP_ROOT,
+			);
+			if (!created?.executed) throw new Error("Expected the new case.");
+			const restored = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			for (const database of [saved.caseDatabasePatch, restored]) {
+				const row = database?.rows.find(
+					(one) => one.case_id === created.caseId,
+				);
+				expect(row?.case_type).toBe(expectedType);
+				expect(row?.properties).toEqual(properties);
+				expect(
+					database?.indices
+						.filter((link) => link.case_id === created.caseId)
+						.sort((a, b) => a.identifier.localeCompare(b.identifier)),
+				).toMatchObject(
+					connections.map((identifier) => ({
+						identifier,
+						ancestor_id: SESSION_CASE,
+						target_case_type: "patient",
+					})),
+				);
+			}
+			return saved.operations;
+		}
+
+		it.each([
+			"saved index only",
+			"implicit type update",
+			"property write",
+			"absent answer",
+			"session retype",
+		] as const)(
+			"keeps the guardian link when the conversion needs a skipped pet (%s)",
+			async (change) => {
+				const pet = testUuid("conditional-pet");
+				const convert = testUuid("convert-member");
+				const session = change === "session retype";
+				const condition = neq(answer, literal("join"));
+				const saved = await save(
+					[
+						{
+							action: "create",
+							uuid: OP_ROOT,
+							id: "new_member",
+							caseType: "member",
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "new_member"],
+							},
+							target: { kind: "new" },
+							name: term(answer),
+						},
+						session
+							? {
+									action: "update",
+									uuid: pet,
+									id: "pet",
+									caseType: "patient",
+									target: { kind: "session" },
+									condition,
+									retype: "pet",
+									placement: {
+										kind: "save-to-case",
+										path: ["nova_operations", "if_pet", "pet"],
+									},
+								}
+							: {
+									action: "create",
+									uuid: pet,
+									id: "pet",
+									caseType: "pet",
+									target: { kind: "new" },
+									name: term(answer),
+									condition,
+									placement: {
+										kind: "save-to-case",
+										path: ["nova_operations", "pet"],
+									},
+								},
+						{
+							action: "update",
+							uuid: convert,
+							id: "convert",
+							caseType: "member",
+							target,
+							retype: "visit",
+							links: [
+								{
+									identifier: "companion",
+									relationship: "child",
+									targetType: "pet",
+									target: session
+										? { kind: "session" }
+										: { kind: "op", opUuid: pet },
+								},
+							],
+						},
+						{
+							action: "update",
+							uuid: testUuid("connect-guardian"),
+							id: "connect",
+							caseType: "visit",
+							target,
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "connect"],
+								...((session || change === "saved index only") && {
+									noImplicitUpdate: true,
+								}),
+							},
+							...(change === "property write" && {
+								writes: [{ property: "remark", value: term(answer) }],
+							}),
+							...(change === "absent answer" && {
+								writes: [
+									{
+										property: "remark",
+										value: term(formField(detail)),
+										requiresPresentAnswer: true,
+									},
+								],
+							}),
+							links: [
+								{
+									identifier: "guardian",
+									relationship: "child",
+									targetType: "patient",
+									target: { kind: "session" },
+									...(session && { keepTargetId: true }),
+								},
+							],
+						},
+					],
+					"join",
+					change === "implicit type update" ? "visit" : "member",
+					["guardian"],
+					change === "property write" ? { remark: "join" } : {},
+				);
+				for (const id of [pet, convert])
+					expect(saved.find((op) => op.operationUuid === id)?.executed).toBe(
+						false,
+					);
+			},
+		);
+
+		it.each(["text", "type", "fixed type then text", "none"] as const)(
+			"applies the saved check before a second connection to the same ID (%s)",
+			async (guard) => {
+				const connect = (id: "contact" | "alternate"): CaseOperation => {
+					const checked = id === "contact";
+					const both = checked && guard === "fixed type then text";
+					return {
+						action: "update",
+						uuid: testUuid(id),
+						id,
+						caseType: "photo",
+						target,
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", id],
+							...(both && { fixedGuardTypes: { type: "patient" } }),
+						},
+						...((both || (checked && guard === "text")) && {
+							rename: term(answer),
+						}),
+						links: [
+							{
+								identifier: id,
+								relationship: "child",
+								targetType: "patient",
+								target: { kind: "expression", expr: term(answer) },
+								...(!(both || (checked && guard === "type")) && {
+									nativeIndex: "lookup" as const,
+								}),
+							},
+						],
+					};
+				};
+				await save(
+					[
+						{
+							action: "create",
+							uuid: OP_ROOT,
+							id: "photo",
+							caseType: "photo",
+							target: { kind: "new" },
+							name: term(answer),
+							typeChoice: {
+								condition: eq(answer, literal("picture")),
+								otherwise: "patient",
+							},
+						},
+						connect("contact"),
+						connect("alternate"),
+					],
+					SESSION_CASE,
+					guard === "none" ? "patient" : "photo",
+					["alternate", "contact"],
+				);
+			},
+		);
+	});
 
 	it("uses each saved index calculation on the signed cases and commits the other writes on a miss", async () => {
 		const source = acceptanceDoc(({ note, extra }) => [

@@ -962,6 +962,8 @@ describe("a read no one name walks for every member", () => {
 		"implicit type update",
 		"property write",
 		"session retype",
+		"disabled session retype",
+		"earlier empty update",
 	] as const)(
 		"checks a later link change when only the conversion needs a conditional pet (%s)",
 		(change) => {
@@ -985,7 +987,8 @@ describe("a read no one name walks for every member", () => {
 			};
 			const answer = formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]);
 			const target = { kind: "op", opUuid: create.uuid } as const;
-			const session = change === "session retype";
+			const session =
+				change === "session retype" || change === "disabled session retype";
 			if (session) {
 				delete own.writes;
 				guardian.keepTargetId = true;
@@ -1039,12 +1042,43 @@ describe("a read no one name walks for every member", () => {
 					],
 				},
 			);
+			if (change === "disabled session retype") {
+				operations.splice(4, 0, {
+					uuid: OP("never"),
+					id: "never",
+					action: "update",
+					caseType: "pet",
+					target: { kind: "session" },
+					retype: "household",
+					retypeCondition: { kind: "match-none" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "never"],
+						noRetypeKeyGuard: true,
+					},
+				});
+			}
+			if (change === "earlier empty update") {
+				operations.splice(5, 0, {
+					uuid: OP("touch"),
+					id: "touch",
+					action: "update",
+					caseType: "visit",
+					target,
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "touch"],
+					},
+				});
+			}
 			update.target = target;
 			update.caseType = "visit";
 			update.placement = {
 				kind: "save-to-case",
 				path: ["nova_operations", update.id],
-				...((session || change === "saved index only") && {
+				...((session ||
+					change === "saved index only" ||
+					change === "earlier empty update") && {
 					noImplicitUpdate: true,
 				}),
 			};
@@ -1085,18 +1119,21 @@ describe("a read no one name walks for every member", () => {
 			];
 			if (source === undefined) throw new Error("Missing the visit form.");
 			const xml = parseXml(source);
-			const bind = (path: string) =>
+			const bind = (path: string, id = update.id) =>
 				findOne(
 					(element) =>
 						element.name === "bind" &&
 						element.attribs.nodeset ===
-							`/data/nova_operations/${update.id}/case/${path}`,
+							`/data/nova_operations/${id}/case/${path}`,
 					xml.children,
 				)?.attribs;
 			expect(bind("index/guardian")?.calculate).toBeDefined();
-			const implicit = change === "implicit type update";
+			const implicit =
+				change === "implicit type update" || change === "earlier empty update";
+			if (change === "earlier empty update")
+				expect(bind("update/case_type", "touch")?.calculate).toBe("'visit'");
 			expect(bind("update/case_type")?.calculate).toBe(
-				implicit ? "'visit'" : undefined,
+				change === "implicit type update" ? "'visit'" : undefined,
 			);
 			if (change === "property write")
 				expect(bind("update/remark")?.calculate).toBeDefined();

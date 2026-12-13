@@ -41,6 +41,7 @@ import {
 	sameCaseOperationTargetIdentity,
 } from "@/lib/domain/caseOperationDependencies";
 import {
+	assignedCaseType,
 	finalGuardLiteral,
 	possibleCaseOperationResultTypes,
 	possibleCaseTypeFormulaOutputs,
@@ -1449,37 +1450,7 @@ export function analyzeCaseOperationTargetOrder(
 		// needed by a link also guards the created identity or retype result.
 		const outputGuards = new Set(requiredGuards);
 		if (operation.condition !== undefined) outputGuards.add(operation.uuid);
-		const results =
-			operation.retypeExpression === undefined
-				? undefined
-				: possibleCaseTypeFormulaOutputs(operation.retypeExpression);
-		const calculated =
-			operation.retypeExpression === undefined
-				? operation.retype
-				: results?.size === 1
-					? [...results][0]
-					: "";
-		const skippedGuardType = skippedRetypeGuardType(operation);
-		const guardExpression = guardTypeExpressionOf(operation);
-		const guardTypes =
-			guardExpression === undefined
-				? undefined
-				: possibleCaseTypeFormulaOutputs(guardExpression);
-		const changedType =
-			(guardExpression === undefined
-				? fixedRetypeGuardType(operation)
-				: guardTypes?.size === 1
-					? [...guardTypes][0]
-					: "") ??
-			(operation.retypeCondition?.kind === "match-none"
-				? skippedGuardType
-				: operation.retypeCondition !== undefined &&
-						operation.retypeCondition.kind !== "match-all" &&
-						(calculated !== operation.caseType ||
-							(skippedGuardType !== undefined &&
-								skippedGuardType !== operation.caseType))
-					? ""
-					: calculated);
+		const changedType = assignedCaseType(operation);
 		if (operation.action === "create") {
 			createsByUuid.set(operation.uuid, operation);
 			allocationGuards.set(operation.uuid, outputGuards);

@@ -108,6 +108,72 @@ export function linkTypesDependOnLayout(
 	return operations.some((op) => op.target?.kind === "op" && op.links?.length);
 }
 
+/** The assignment that can supply a type assertion on a later change.
+ * An empty string denotes a calculation without a single known result.
+ * A disabled change without a saved fallback assigns nothing. */
+export function assignedCaseType(operation: CaseOperation): string | undefined {
+	const results =
+		operation.retypeExpression === undefined
+			? undefined
+			: possibleCaseTypeFormulaOutputs(operation.retypeExpression);
+	const calculated =
+		operation.retypeExpression === undefined
+			? operation.retype
+			: results?.size === 1
+				? [...results][0]
+				: "";
+	const skippedGuardType = skippedRetypeGuardType(operation);
+	const guardExpression = guardTypeExpressionOf(operation);
+	const guardTypes =
+		guardExpression === undefined
+			? undefined
+			: possibleCaseTypeFormulaOutputs(guardExpression);
+	return (
+		(guardExpression === undefined
+			? fixedRetypeGuardType(operation)
+			: guardTypes?.size === 1
+				? [...guardTypes][0]
+				: "") ??
+		(operation.retypeCondition?.kind === "match-none"
+			? skippedGuardType
+			: operation.retypeCondition !== undefined &&
+					operation.retypeCondition.kind !== "match-all" &&
+					(calculated !== operation.caseType ||
+						(skippedGuardType !== undefined &&
+							skippedGuardType !== operation.caseType))
+				? ""
+				: calculated)
+	);
+}
+
+type DirectLinkEffect = {
+	readonly incoming: ReadonlySet<string>;
+	readonly implicitType?: string;
+};
+
+/** A direct link can still run after a conditional change was skipped.
+ * Keep the types that can actually reach the change separate from the
+ * types that determined the shape of its generated update. */
+export function directLinkEffects(
+	doc: PersistableDoc,
+	formUuid: Uuid,
+	moduleType: string | undefined,
+	directTargetTypes: ReadonlyMap<Uuid, ReadonlySet<string>>,
+): ReadonlyMap<Uuid, DirectLinkEffect> {
+	const effects = new Map<Uuid, DirectLinkEffect>();
+	const operations = orderedCaseOperations(doc.forms[formUuid]);
+	if (linkTypesDependOnLayout(operations))
+		linkedCaseTypes(
+			doc,
+			formUuid,
+			operations,
+			moduleType,
+			directTargetTypes,
+			effects,
+		);
+	return effects;
+}
+
 /** The type at a link depends on which earlier changes have to run for
  * the link to run. Follow each ID once per distinct set of prerequisites
  * on its links. The first link's UUID identifies that set in the walk. */
@@ -117,6 +183,7 @@ function linkedCaseTypes(
 	operations: readonly CaseOperation[],
 	moduleType: string | undefined,
 	directTargetTypes: ReadonlyMap<Uuid, ReadonlySet<string>> | undefined,
+	effects?: Map<Uuid, DirectLinkEffect>,
 ): ReadonlyMap<Uuid, CaseTypeFlow> {
 	const observed = new Map<Uuid, CaseTypeFlow>();
 	const layout = caseEffectLayout(doc, formUuid, operations, undefined, true);
@@ -128,14 +195,24 @@ function linkedCaseTypes(
 	const conditions = operations.some(
 		(op) => op.condition && op.condition.kind !== "match-all",
 	)
-		? generatedCaseIdConditions(layout, own)
+		? generatedCaseIdConditions(layout, own, assignedCaseType)
 		: undefined;
 	const consumers = new Map<Uuid, Map<string, Uuid>>();
 	const representative = new Map<Uuid, Uuid>();
 	const producers = new Map<Uuid, CaseOperation>();
+	const linkedIds = new Set(
+		operations.flatMap((op) =>
+			op.target?.kind === "op" && op.links?.length ? [op.target.opUuid] : [],
+		),
+	);
 	for (const op of operations) {
 		if (op.action === "create") producers.set(op.uuid, op);
-		if (op.target?.kind !== "op" || !op.links?.length) continue;
+		if (
+			op.target?.kind !== "op" ||
+			!linkedIds.has(op.target.opUuid) ||
+			(!effects && !op.links?.length)
+		)
+			continue;
 		const target = op.target.opUuid;
 		const groups = consumers.get(target) ?? new Map<string, Uuid>();
 		const key = [...(conditions?.get(op.uuid) ?? [])].sort().join(",");
@@ -171,8 +248,7 @@ function linkedCaseTypes(
 		const ownGroup = representative.get(operation.uuid);
 		const id = operation.target.opUuid;
 		const physical = current.get(id);
-		const implicit =
-			ownGroup !== undefined &&
+		const implicitType =
 			operation.action !== "create" &&
 			operation.rename === undefined &&
 			operation.owner === undefined &&
@@ -184,27 +260,36 @@ function linkedCaseTypes(
 				producers.get(id),
 				directTargetTypes?.has(operation.uuid) ?? (physical?.size ?? 0) > 1,
 				operation.action === "close" || operation.closeAfter === true,
-			);
+			)
+				? operation.caseType
+				: undefined;
+		const incoming = ownGroup && current.get(ownGroup);
+		if (effects && incoming) {
+			const prior = effects.get(operation.uuid);
+			effects.set(operation.uuid, {
+				incoming: prior ? new Set([...prior.incoming, ...incoming]) : incoming,
+				...(implicitType !== undefined && { implicitType }),
+			});
+		}
 		// A link alone observes the type of this ID for just its own
 		// condition. Only a type change needs to advance the other groups.
 		if (
 			operation.retype === undefined &&
 			operation.retypeExpression === undefined &&
 			operationGuardKinds(operation).length === 0 &&
-			!implicit
+			implicitType === undefined
 		) {
-			const before = ownGroup && current.get(ownGroup);
-			if (before)
+			if (incoming)
 				observed.set(
 					operation.uuid,
-					joinCaseTypes(observed.get(operation.uuid), before),
+					joinCaseTypes(observed.get(operation.uuid), incoming),
 				);
 			return;
 		}
 		const required = conditions?.get(operation.uuid);
 		const outcome = (before: ReadonlySet<string>) =>
-			implicit && operationGuardKinds(operation).length === 0
-				? new Set([operation.caseType])
+			implicitType !== undefined && operationGuardKinds(operation).length === 0
+				? new Set([implicitType])
 				: caseOperationLinkTypes(operation, before);
 		if (physical && operation.condition?.kind !== "match-none") {
 			const after = caseOperationLinkTypes(operation, physical);

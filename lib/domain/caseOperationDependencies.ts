@@ -10,8 +10,6 @@ import {
 	type CaseOperation,
 	type CaseOperationLink,
 	type CaseTarget,
-	fixedRetypeGuardType,
-	guardTypeExpressionOf,
 	linksCaseIdWithoutTypeAssertion,
 	targetsCaseIdWithoutTypeAssertion,
 } from "./forms";
@@ -133,6 +131,7 @@ function collectExpressionDependencies(
 export function generatedCaseIdConditions(
 	layout: readonly CaseEffectLayoutNode[],
 	registration: Uuid | undefined,
+	assignedCaseType: (op: CaseOperation) => string | undefined,
 ): ReadonlyMap<Uuid, ReadonlySet<Uuid>> {
 	const byId = new Map<Uuid, ReadonlySet<Uuid>>();
 	const byChange = new Map<Uuid, ReadonlySet<Uuid>>();
@@ -166,10 +165,7 @@ export function generatedCaseIdConditions(
 		if (operation.action === "create") byId.set(operation.uuid, required);
 		else if (
 			operation.target.kind !== "new" &&
-			(operation.retype !== undefined ||
-				operation.retypeExpression !== undefined ||
-				fixedRetypeGuardType(operation) !== undefined ||
-				guardTypeExpressionOf(operation) !== undefined)
+			assignedCaseType(operation) !== undefined
 		) {
 			if (operation.target.kind === "op") {
 				if (operation.target.opUuid === registration)

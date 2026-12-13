@@ -4577,6 +4577,10 @@ async function resolveOperationProgram(
 				retype: undefined,
 				retypeExpression: undefined,
 			};
+		// The otherwise empty update is part of the link's main block.
+		// Keep the original operation for the separate guards below.
+		if (instance.envelope.implicitType !== undefined)
+			operation = { ...operation, retype: instance.envelope.implicitType };
 		if (operation.retypeExpression !== undefined)
 			operation = {
 				...operation,
@@ -6038,6 +6042,12 @@ async function resolveOperationProgram(
 					ownUpdate
 				: advancedLoadBlock === "update" || closes;
 		const authored = openedInstance.envelope.operation;
+		// A guard on a change to an earlier create writes the declared
+		// type even if that ID arrived with another type. A create's own
+		// guard instead follows the type its calculation chose.
+		const defaultGuardType =
+			operation.retype ??
+			(authored.target.kind === "op" ? authored.caseType : operation.caseType);
 		const guardEffects =
 			authored.placement?.kind === "save-to-case" &&
 			(authored.placement.fixedGuardTypes !== undefined ||
@@ -6052,8 +6062,7 @@ async function resolveOperationProgram(
 							(skippedRetypes.has(index)
 								? skippedRetypeGuardType(authored, kind)
 								: undefined) ??
-							operation.retype ??
-							operation.caseType;
+							defaultGuardType;
 						return {
 							caseType,
 							deviceType: caseTypeOnDevice(operation, deviceCaseType, caseType),
@@ -6070,9 +6079,7 @@ async function resolveOperationProgram(
 			(skippedRetypes.has(index)
 				? skippedRetypeGuardType(authored)
 				: undefined) ??
-			(instance.envelope.assignsTypeInGuard
-				? (operation.retype ?? operation.caseType)
-				: undefined);
+			(instance.envelope.assignsTypeInGuard ? defaultGuardType : undefined);
 		if (operation.action === "create") deviceCreates.add(target.caseId);
 		if (
 			operation.action === "create" ||
