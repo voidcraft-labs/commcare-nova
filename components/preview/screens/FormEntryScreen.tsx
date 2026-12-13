@@ -786,9 +786,7 @@ function ConfiguredFormEntry({
 		 * form's own list otherwise. */
 		const chooseAnother = () => {
 			if (refused?.refused === "form-step") {
-				// Replace the rejected result on this history entry too. Clearing
-				// the session alone lets the step restore the same Search.
-				if (searchRewind) setSearchState(refused.menu, manualSearch());
+				if (searchRewind) setSearchState(refused.menu, undefined);
 				if (choiceFailure) setChoiceFailure(undefined);
 				else restart();
 				return;

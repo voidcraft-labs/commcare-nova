@@ -26,29 +26,42 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Compare completed searches with their posted values
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{evaluateSearch,caseDataBindingActions}.test.ts lib/preview/app-tests/__tests__/retainedState.test.ts
-      - name: Follow submitted cases and deferred claims on two devices
-        if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{searchResultReceipt,formOpeningAction,searchPopulation,submissionProgramAcceptance}.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t "claim|[Ss]earch|linked follow-up|Previous|shared worker form|shared, explicit|after a sync|after Sync"
+      - name: Restore browser cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+      - name: Check browser Search and signed dates
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/caseDataBindingActions.test.ts lib/preview/__tests__/{caseListPhase,caseListReturn,searchStanding}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check starting ranges and automatic addresses on the previous version
+      - name: Choose again and return with Back
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 1
+        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/preview-menu-held-case.spec.ts e2e/tests/app/preview-history-state.spec.ts
+      - name: Check the failing step in the synthetic scenario
+        if: failure()
+        run: find e2e/test-results -name 'error-context.md' -exec head -130 {} \;
+      - name: Reproduce lost bounds and pre-Search rows on the earlier revision
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=b2a0b634 --worktree -- lib/preview/engine/searchClaimSelection.ts lib/preview/engine/searchEvaluation.ts lib/preview/engine/serverSearchRead.ts lib/preview/engine/savedSearchRanges.ts lib/preview/engine/caseDataBinding.ts lib/preview/hooks/useClaimSearchedCases.ts
+          git restore --source=3d6a7394 --worktree -- lib/preview/engine/searchClaimSelection.ts lib/preview/engine/savedSearchRanges.ts lib/preview/caseListPhase.ts lib/preview/hooks/usePreviewStandingSearch.ts components/preview/screens/FormEntryScreen.tsx components/preview/screens/CaseListScreen.tsx
           export NO_COLOR=1
           unset FORCE_COLOR
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/evaluateSearch.test.ts lib/preview/engine/__tests__/caseDataBindingActions.test.ts -t "saved Web Apps address only|signed Android range from the original" > "$RUNNER_TEMP/defaults" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/defaults" |cut -c1-240|head -18
-          grep -Eq ' FAIL .*saved Web Apps address only' "$RUNNER_TEMP/defaults"
-          grep -Eq ' FAIL .*signed Android range from the original' "$RUNNER_TEMP/defaults"
-      - name: Recheck the earlier replay of worker choices
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/caseDataBindingActions.test.ts lib/preview/__tests__/caseListPhase.test.ts -t "both signed bounds|waits for a standing Search" > "$RUNNER_TEMP/bounds" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/bounds" |cut -c1-260|head -24
+          for name in 'both signed bounds' 'waits for a standing Search'; do grep -Eq " FAIL .*$name" "$RUNNER_TEMP/bounds"; done
+      - name: Reproduce the rejected automatic search returning to prompts
         if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 1
         run: |
-          git restore --source=befad8d0 --worktree -- lib/preview/engine/searchClaimSelection.ts lib/preview/engine/searchEvaluation.ts lib/preview/app-tests/navigation.ts lib/preview/app-tests/retainedState.ts lib/preview/app-tests/run.ts lib/preview/app-tests/submission.ts lib/preview/app-tests/types.ts lib/case-store/postgres/submissionEnvelope.ts
-          export NO_COLOR=1
-          unset FORCE_COLOR
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t "saves a linked follow-up|skip-to-results menu|finds a searched record beyond|receives a clinic through default Search|Android picker dates|hidden address answers|generated answers for both|shared worker form" > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received|case_type' "$RUNNER_TEMP/earlier" |cut -c1-340|head -42
-          for name in 'Android picker dates' 'hidden address answers' 'generated answers for both' 'saves a linked follow-up' 'worker alias'; do grep -Eq " FAIL .*$name" "$RUNNER_TEMP/earlier"; done
+          git restore --source=3d6a7394 --worktree -- lib/preview/engine/searchClaimSelection.ts lib/preview/engine/savedSearchRanges.ts lib/preview/caseListPhase.ts lib/preview/hooks/usePreviewStandingSearch.ts components/preview/screens/FormEntryScreen.tsx components/preview/screens/CaseListScreen.tsx
+          if npm run test:smoke -- --project=authed --retries=0 --grep "Web Apps with Results first handles" e2e/tests/app/preview-menu-held-case.spec.ts > "$RUNNER_TEMP/oldscreen" 2>&1; then exit 1; fi
+          tail -65 "$RUNNER_TEMP/oldscreen" | cut -c1-270
+          grep -Eq 'expectDefaultResults|Search again' "$RUNNER_TEMP/oldscreen"

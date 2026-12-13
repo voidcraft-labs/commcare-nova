@@ -6,6 +6,7 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
 import {
 	type ApplySubmissionArgs,
+	buildCaseTypeMap,
 	CaseNotFoundError,
 	CasePropertiesValidationError,
 	type CasePropertyFailure,
@@ -83,6 +84,11 @@ import type {
 } from "../caseDataBindingTypes";
 import { previewAsMe } from "../identity";
 import { openSearchRangesAction } from "../openSearchRangesAction";
+import { openSavedSearchRanges } from "../savedSearchRanges";
+import {
+	SearchChoiceUnavailable,
+	searchClaimSelection,
+} from "../searchClaimSelection";
 
 type CaseQuery = CaseStore["query"];
 
@@ -3902,6 +3908,9 @@ describe("claimSearchedCasesAction", () => {
 			expect(await claim({ ...held, "=starting:dob": "later" })).toMatchObject(
 				refused,
 			);
+			expect(await claim({ ...held, "=from:dob": "2024-05-01" })).toMatchObject(
+				refused,
+			);
 			expect(
 				await claim({ "=opening:dob": held["=opening:dob"] }),
 			).toMatchObject(refused);
@@ -3920,6 +3929,102 @@ describe("claimSearchedCasesAction", () => {
 			).toMatchObject([{ key: "case_name", values: ["Ada"] }]);
 		} finally {
 			vi.useRealTimers();
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it("keeps both signed bounds of a reversed range when a form chooses from automatic Web Apps Results", async () => {
+		const base = buildBlueprint([FORMATTED_PROPS_CASE_TYPE]);
+		base.modules[base.moduleOrder[0]].caseSearchConfig = {
+			workflow: "skipToResults",
+		};
+		const reversed = "__range__2024-05-10__2024-05-01";
+		const { blueprint, moduleUuid } = caseListCandidate(
+			{
+				...caseListConfig([{ field: "case_name", header: "Name" }]),
+				searchInputs: [
+					simpleSearchInputDef(
+						testUuid("automatic-claim-date"),
+						"dob",
+						"Birth dates",
+						"date-range",
+						"dob",
+						{
+							default: ifExpr(
+								eq(term(sessionContext("userid")), term(literal(OWNER_A))),
+								term(literal(reversed)),
+								term(literal("")),
+							),
+						},
+					),
+				],
+			},
+			base,
+		);
+		const identity = previewAsMe({ id: OWNER_A }, blueprint);
+		if (!identity) throw new Error("Missing worker.");
+		const device = webAppsDevice();
+		const restoreScope = { ownerIds: [OWNER_A], groups: [] };
+		const select = (values: Readonly<Record<string, string>>) =>
+			searchClaimSelection(
+				{
+					doc: { ...blueprint, caseTypes: blueprint.caseTypes ?? [] },
+					language: "eng",
+					appId: APP_ID,
+					projectId: PROJECT_A,
+					identity,
+					device,
+					deviceCases: { rows: [], indices: [] },
+					lookup: {
+						projectRevision: "0",
+						definitions: [],
+						rowsByTable: new Map(),
+					},
+					caseTypeSchemas: buildCaseTypeMap(blueprint),
+					timeZone: "UTC",
+					restoreScope,
+					selections: {},
+				},
+				{
+					moduleUuid,
+					caseIds: ["chosen"],
+					defaultSearch: true,
+					answers: Object.entries(values).map(([name, value]) => ({
+						name,
+						value,
+					})),
+				},
+				{ chosenCaseIds: {}, sessionData: {} },
+			);
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic-reversed-range-claim");
+		try {
+			const [{ answers }] = await openSavedSearchRanges(
+				{ appId: APP_ID, moduleUuid, viewerTimeZone: "UTC" },
+				{
+					kind: "ready",
+					identity,
+					device,
+					store: actionStore(),
+					scope: LOOKUP_SCOPE,
+					blueprint,
+					restoreScope,
+				},
+			);
+			expect(answers).toEqual({
+				"=from:dob": "2024-05-10",
+				"=to:dob": "2024-05-01",
+				"=starting:dob": reversed,
+				"=opening:dob": expect.any(String),
+			});
+			const { query } = await select(answers);
+			expect(query.searchPopulation?.request).toMatchObject({
+				parameters: [],
+				unsentPrompts: ["dob"],
+			});
+			await expect(
+				select({ ...answers, "=to:dob": "2024-05-02" }),
+			).rejects.toThrow(SearchChoiceUnavailable);
+		} finally {
 			vi.unstubAllEnvs();
 		}
 	});

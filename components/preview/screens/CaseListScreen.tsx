@@ -1129,8 +1129,9 @@ export function CaseListScreen({
 		formActionCondition,
 		"case_list_action_condition",
 	);
-	const searchActionIsRelevant =
-		searchActionRead.kind === "read" && searchActionRead.value === true;
+	const searchRelevant =
+		searchActionRead.kind === "read" ? searchActionRead.value : false;
+	const searchActionIsRelevant = searchRelevant === true;
 	/* Search again on a skip-to-results menu opens the Search screen, which
 	 * the menu otherwise passes by; the worker's next search closes it. The
 	 * request stands and lets go as a search does (a crumb above the list, a
@@ -1150,8 +1151,7 @@ export function CaseListScreen({
 			: caseListScreenStep({
 					workflow: mod === undefined ? undefined : moduleSearchWorkflow(mod),
 					formsReadSearch,
-					searchRelevant:
-						searchActionRead.kind === "read" ? searchActionRead.value : false,
+					searchRelevant,
 					hasSubmitted: searchRun.hasSubmitted,
 					submittedFoundNothing:
 						emptySubmission !== undefined &&
@@ -1249,12 +1249,9 @@ export function CaseListScreen({
 		if (moduleUuid !== undefined)
 			setPreviewSearchState(moduleUuid, manualSearch());
 	}, [searchRun, moduleUuid, setPreviewSearchState]);
-	/* A retained flipbook submission belongs to the Search action. If a live
-	 * session/config edit makes that action irrelevant, show the ordinary case
-	 * list instead of silently keeping an inaccessible remote-search query. The
-	 * retained draft/submission resumes if the action becomes relevant again. */
-	// The draft and the reset state both hold empty maps. Only a real
-	// submission (including a blank Search) switches to the Results list.
+	/* The answer map starts empty, just like a Search submitted with every
+	 * prompt blank. Until a Search runs, Android browses the worker's own
+	 * cases. A retained submission applies only while its action is relevant. */
 	const activeSearchInputValues =
 		searchActionIsRelevant && searchRun.hasSubmitted
 			? searchRun.submitted
@@ -1438,11 +1435,11 @@ export function CaseListScreen({
 			sort: sortChoice,
 		};
 		let next = place;
+		// Search again clears the submission but keeps the pick on Web Apps.
 		if (placeSeen.search !== activeSearchInputValues)
-			next =
-				activeSearchInputValues === undefined
-					? { ...next, sort: LIST_ORDER }
-					: caseListPlaceOnSearch(next, platformRules.caseListReturn);
+			next = searchActionIsRelevant
+				? caseListPlaceOnSearch(next, platformRules.caseListReturn)
+				: { ...next, sort: LIST_ORDER };
 		if (listShown && !placeSeen.shown) {
 			const how = readBuilderHistoryArrival();
 			next = caseListPlaceOnReturn(
@@ -1995,7 +1992,8 @@ export function CaseListScreen({
 	/* A claim is a case row the store holds, so the restore scope follows
 	 * what the worker owns and a claim never retires the choice that made
 	 * it: the device's next read holds the claimed case. */
-	const standingSubmission = submittedSearchOf(searchState)?.submission ?? "";
+	const standingSearch = submittedSearchOf(searchState);
+	const standingSubmission = standingSearch?.submission ?? "";
 	const selectionScopeKey = `${standingSubmission}\u0000${stateScopeKey}\u0000${restoreScopeKey}\u0000${previewSessionId}`;
 	const openedSearchResult = usePreviewSearchResultDetail(previewSessionId);
 	const openEntryResult =
@@ -2295,6 +2293,14 @@ export function CaseListScreen({
 	});
 	const csqlRuntime =
 		deviceValues.kind === "ready" ? deviceValues.value : undefined;
+	/* Back can rebuild a list before its Search prompts open. Keep the
+	 * worker's own cases and their actions off that Search while it restores. */
+	const readsList = caseListReadsResults(step, {
+		hasSubmitted: searchRun.hasSubmitted,
+		readsRegisteredCase: fixedResultCaseIds !== undefined,
+		standingSearch: standingSearch !== undefined,
+		searchRelevant,
+	});
 	const {
 		state,
 		fetching,
@@ -2318,10 +2324,7 @@ export function CaseListScreen({
 		 * menu's default search has run (`caseListReadsResults`), nor before
 		 * the device has worked out what the search sends. */
 		caseType:
-			!caseListReadsResults(step, {
-				hasSubmitted: searchRun.hasSubmitted,
-				readsRegisteredCase: fixedResultCaseIds !== undefined,
-			}) ||
+			!readsList ||
 			deviceValues.kind === "pending" ||
 			deviceValues.kind === "unavailable"
 				? undefined
@@ -3235,7 +3238,7 @@ export function CaseListScreen({
 		pending: searchRun.pending === true,
 		refused: searchRun.refusal !== undefined,
 		readsRegisteredCase: fixedResultCaseIds !== undefined,
-		standingSearch: submittedSearchOf(searchState) !== undefined,
+		standingSearch: standingSearch !== undefined,
 	});
 	/* A hidden input is part of the search the automatic launch performs
 	 * (the device seeds it on every query-screen build), so editing one
@@ -5226,7 +5229,8 @@ export function CaseListScreen({
 					</p>
 				))}
 			{alwaysRegisterAction !== undefined &&
-				!(!platformRules.searchResultListActions && readsSearchResults) &&
+				(platformRules.searchResultListActions ||
+					(readsList && !readsSearchResults)) &&
 				step !== "search" &&
 				step !== "waiting" && (
 					<PreviewMenuChoice

@@ -6,18 +6,42 @@ import {
 import {
 	MENU_HELD_CASE_SEED,
 	menuHeldCaseClinicRoute,
+	pregnancySearchRoute,
 } from "../../lib/menuHeldCaseSeed";
 import { openBuilder } from "../../lib/pageLoads";
 
-for (const platform of ["Web Apps", "Android"]) {
-	test(`${platform} handles a standalone Search result outside the selected patient's pregnancies`, {
+for (const [platform, resultsFirst] of [
+	["Web Apps", false],
+	["Web Apps", true],
+	["Android", false],
+] as const) {
+	const opening = resultsFirst ? " with Results first" : "";
+	test(`${platform}${opening} handles a standalone Search result outside the selected patient's pregnancies`, {
 		tag: "@seed:menu-held-case",
 	}, async ({ scenario, page }) => {
-		const { menuHeldCase } = seedFor(scenario, "menu-held-case");
+		const { appId } = seedFor(scenario, "menu-held-case").menuHeldCase;
 		const { pregnancySearch, pregnancies, refused } = MENU_HELD_CASE_SEED;
 		const { otherCaseName } = pregnancySearch;
 		const main = page.locator("main");
-		await openBuilder(page, `/build/${menuHeldCase.appId}`);
+		if (resultsFirst) {
+			await openBuilder(page, pregnancySearchRoute(appId));
+			await page.locator("[data-case-search-panel]").click();
+			const workflow = '"workflow":"skipToResults"';
+			const [saved] = await Promise.all([
+				page.waitForResponse(
+					(response) =>
+						response.request().method() === "PUT" &&
+						new URL(response.url()).pathname === `/api/apps/${appId}` &&
+						response.request().postData()?.includes(workflow) === true,
+				),
+				page.locator('[data-search-workflow-choice="skipToResults"]').click(),
+			]);
+			expect(saved.ok()).toBe(true);
+			await expect(
+				page.getByText("Saved just now", { exact: true }),
+			).toBeVisible();
+		}
+		await openBuilder(page, `/build/${appId}`);
 		await page.getByRole("button", { name: "Preview", exact: true }).click();
 		if (platform === "Android") {
 			await page.getByRole("button", { name: /^Running as / }).click();
@@ -42,10 +66,20 @@ for (const platform of ["Web Apps", "Android"]) {
 			list.getByRole("button", {
 				name: new RegExp(`^View details for ${name}`),
 			});
+		const again = list.getByRole("button", { name: "Search again" });
+		const expectDefaultResults = async () => {
+			await expect(again).toBeVisible();
+			await expect(details(pregnancies.caseName)).toBeVisible();
+			await expect(details(otherCaseName)).toBeVisible();
+			await expect(list.getByRole("search")).toBeHidden();
+		};
 		if (platform === "Android") {
 			// Before Search, Android shows only the chosen patient's records.
 			await expect(details(pregnancies.caseName)).toBeVisible();
 			await expect(details(otherCaseName)).toHaveCount(0);
+		} else if (resultsFirst) {
+			await expectDefaultResults();
+			await again.click();
 		}
 		const find = async (name: string) => {
 			const search = list.getByRole("search");
@@ -53,14 +87,23 @@ for (const platform of ["Web Apps", "Android"]) {
 			await search
 				.getByRole("button", { name: "Search All Cases", exact: true })
 				.click();
+		};
+		const choose = async (name: string) => {
 			await details(name).click();
 			await list.getByRole("button", { name: "Continue", exact: true }).click();
 		};
 		await find(otherCaseName);
+		if (resultsFirst) {
+			await expect(details(otherCaseName)).toBeVisible();
+			await expect(details(pregnancies.caseName)).toHaveCount(0);
+		}
+		await choose(otherCaseName);
 		if (platform === "Web Apps") {
 			await expect(main.getByText(/Search found this record/)).toBeVisible();
 			await main.getByRole("button", { name: "Choose another record" }).click();
-			await find(pregnancies.caseName);
+			if (resultsFirst) await expectDefaultResults();
+			else await find(pregnancies.caseName);
+			await choose(pregnancies.caseName);
 		}
 		await expect(
 			main.getByRole("textbox", { name: "Selected pregnancy" }),

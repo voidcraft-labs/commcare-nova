@@ -437,6 +437,13 @@ export function menuHeldCaseClinicRoute(appId: string): string {
 	});
 }
 
+export function pregnancySearchRoute(appId: string): string {
+	return buildUrl(`/build/${appId}`, {
+		kind: "search-config",
+		moduleUuid: MENU_HELD_CASE_SEED.pregnancySearch.moduleUuid,
+	});
+}
+
 export function menuHeldCaseRoute(appId: string): string {
 	return buildUrl(`/build/${appId}`, {
 		kind: "module",

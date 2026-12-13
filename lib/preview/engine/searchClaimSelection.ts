@@ -12,7 +12,10 @@ import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { previewMenuCaseContext } from "../menuProjection";
 import { runningCaseSelectionQuery } from "./caseDataBindingHelpers";
-import { matchesSavedSearchRanges } from "./savedSearchRanges";
+import {
+	matchesSavedSearchRanges,
+	savedRangeAnswers,
+} from "./savedSearchRanges";
 import {
 	readSearchAnswerKey,
 	searchDraftKey,
@@ -99,10 +102,12 @@ async function selectionMembership(
 		const part = searchDraftPart(key);
 		if (part?.part !== "opening") continue;
 		const field = fields.find(({ name }) => name === part.name);
-		const start = searchDraftKey(part.name, "starting");
-		const value = submitted.get(start);
-		if (!field || value === undefined) throw new SearchChoiceUnavailable();
-		openedRanges.set(field.uuid, { [start]: value, [key]: receipt });
+		if (!field || !submitted.has(searchDraftKey(part.name, "starting")))
+			throw new SearchChoiceUnavailable();
+		openedRanges.set(field.uuid, {
+			...savedRangeAnswers(part.name, submitted),
+			[key]: receipt,
+		});
 	}
 	if (
 		openedRanges.size &&
