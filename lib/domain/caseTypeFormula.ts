@@ -2,6 +2,7 @@ import type { PersistableDoc } from "./blueprint";
 import {
 	type CaseTypeFlow,
 	caseEffectLayout,
+	type DirectCaseTypes,
 	joinCaseTypes,
 	walkCaseTypeFlow,
 } from "./caseEffectLayout";
@@ -14,6 +15,7 @@ import {
 	caseOperationProtectsAuthoredKey,
 	fixedRetypeGuardType,
 	guardTypeExpressionOf,
+	operationGuardKinds,
 	skippedRetypeGuardType,
 } from "./forms";
 import type { Uuid } from "./uuid";
@@ -124,8 +126,14 @@ export function* caseOperationsWithLinkTypes(
 	const observed = new Map<Uuid, CaseTypeFlow>();
 	if (linkTypesDependOnLayout(operations, directTargetTypes)) {
 		const layout = caseEffectLayout(doc, formUuid, operations, undefined, true);
+		// A registration's own ID is available from the opening of the form.
+		const flow: DirectCaseTypes = new Map();
+		if (form.type === "registration" && moduleType !== undefined) {
+			const own = operations.find((operation) => operation.action === "own");
+			if (own) flow.set(own.uuid, new Set([moduleType]));
+		}
 		if (layout)
-			walkCaseTypeFlow(layout, new Map(), (current, operation) => {
+			walkCaseTypeFlow(layout, flow, (current, operation) => {
 				if (operation.action === "create") {
 					const types = caseOperationLinkTypes(operation, operation.caseType);
 					current.set(operation.uuid, types);
@@ -135,9 +143,7 @@ export function* caseOperationsWithLinkTypes(
 				if (operation.target?.kind !== "op") return;
 				const target = operation.target.opUuid;
 				const before =
-					directTargetTypes?.get(operation.uuid) ??
-					current.get(target) ??
-					observed.get(target);
+					directTargetTypes?.get(operation.uuid) ?? current.get(target);
 				if (!before) return;
 				const after = caseOperationLinkTypes(operation, before);
 				observed.set(
@@ -169,6 +175,26 @@ export function* caseOperationsWithLinkTypes(
 	}
 }
 
+/** The last saved guard writes a type even when the update has no type
+ * calculation. Its default is the declared type, which can differ from
+ * the type a directly addressed case has on entry to the block. */
+export function finalGuardLiteral(
+	operation: CaseOperation,
+): string | undefined {
+	const fixed = fixedRetypeGuardType(operation);
+	if (fixed !== undefined) return fixed;
+	if (
+		operation.action === "update" &&
+		operation.placement?.kind === "save-to-case" &&
+		operation.retype === undefined &&
+		operation.retypeExpression === undefined &&
+		operationGuardKinds(operation).length > 0 &&
+		guardTypeExpressionOf(operation) === undefined
+	)
+		return operation.caseType;
+	return undefined;
+}
+
 function resultTypes(
 	operation: CaseOperation,
 	startingType: string | ReadonlySet<string> | undefined,
@@ -176,7 +202,7 @@ function resultTypes(
 ): ReadonlySet<string> | undefined {
 	const guardExpression = guardTypeExpressionOf(operation);
 	if (guardExpression !== undefined) return formulaTypes(guardExpression);
-	const fixedGuardType = fixedRetypeGuardType(operation);
+	const fixedGuardType = finalGuardLiteral(operation);
 	if (fixedGuardType !== undefined) return new Set([fixedGuardType]);
 	return resolveCaseOperationTypes(
 		operation,

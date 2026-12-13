@@ -273,11 +273,10 @@ export function walkCaseTypeFlow(
 				if (node.condition.kind === "match-none") continue;
 				const entered = new Map(current);
 				walk(node.children, entered);
-				for (const [key, before] of current) {
-					const after = entered.get(key);
-					if (after !== undefined)
-						current.set(key, joinCaseTypes(before, after));
-				}
+				// A new ID exists only on the executed branch. Later children
+				// of this row see the last type the group assigned to it.
+				for (const [key, after] of entered)
+					current.set(key, joinCaseTypes(current.get(key), after));
 			} else {
 				const rowEntry = new Map(current);
 				let grew: boolean;

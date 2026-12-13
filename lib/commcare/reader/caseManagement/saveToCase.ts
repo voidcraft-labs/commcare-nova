@@ -4448,13 +4448,29 @@ function joinCaseTypes(left: readonly string[], right: readonly string[]) {
 /** Only the last sibling can supply the type seen by a later read. Earlier
  * checks can have their own independent assignments to this same record. */
 function lastGuardAssignment(
-	change: Omit<ProposedBlock, "uuid" | "id" | "action">,
+	change: ProposedBlock | NonNullable<BlockRead["proposal"]>,
 ) {
 	const kind = change.lastGuard;
 	if (kind === undefined) return undefined;
+	const action = "action" in change ? change.action : change.kind;
+	const formula = change.guardTypeExpressions?.find(
+		({ guard }) => guard === kind,
+	);
+	// The ordinary text or link check itself assigns the declared type.
+	// Only a different result needs an explicit override in the document.
+	const defaultType =
+		action === "update" &&
+		formula === undefined &&
+		change.retype === undefined &&
+		change.retypeExpression === undefined
+			? change.caseType
+			: undefined;
 	return {
-		formula: change.guardTypeExpressions?.find(({ guard }) => guard === kind),
-		fixed: change.fixedGuardTypes?.[kind] ?? change.fixedRetypeGuardType,
+		formula,
+		fixed:
+			change.fixedGuardTypes?.[kind] ??
+			change.fixedRetypeGuardType ??
+			defaultType,
 		skipped: change.skippedGuardTypes?.[kind] ?? change.skippedRetypeGuardType,
 	};
 }

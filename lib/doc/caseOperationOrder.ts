@@ -38,6 +38,7 @@ import {
 	walkCaseTypeFlow,
 } from "@/lib/domain/caseEffectLayout";
 import {
+	finalGuardLiteral,
 	possibleCaseOperationResultTypes,
 	possibleCaseTypeFormulaOutputs,
 } from "@/lib/domain/caseTypeFormula";
@@ -976,7 +977,7 @@ function typesEnteringCaseChanges(
 			(op) =>
 				op.retype !== undefined ||
 				op.retypeExpression ||
-				fixedRetypeGuardType(op) ||
+				finalGuardLiteral(op) ||
 				guardTypeExpressionOf(op),
 		)
 	)
@@ -1087,7 +1088,7 @@ function typesEnteringCaseChanges(
 			joinCaseTypes(incoming.get(operation.uuid), before),
 		);
 		if (
-			fixedRetypeGuardType(operation) === undefined &&
+			finalGuardLiteral(operation) === undefined &&
 			guardTypeExpressionOf(operation) === undefined &&
 			((operation.retype === undefined &&
 				operation.retypeExpression === undefined) ||

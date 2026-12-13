@@ -27,6 +27,7 @@
 import { findOne } from "domutils";
 import { describe, expect, it } from "vitest";
 import { addFixtureField, caseListConfig } from "@/lib/__tests__/docHelpers";
+import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
@@ -890,6 +891,160 @@ describe("a read no one name walks for every member", () => {
 				expect(codes(changed)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
 				expect(edges).toHaveLength(1);
 			}
+		},
+	);
+
+	it.each([false, true])(
+		"checks a later link change across groups that share a condition (repeated %s)",
+		(repeated) => {
+			const changed = members(
+				[[{ identifier: "home" }], [], [{ identifier: "guardian" }]],
+				{ update: 2 },
+			);
+			const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+			const [, , create, update] = operations;
+			if (create?.action !== "create" || update?.action !== "update")
+				throw new Error("Missing the new case and its later update.");
+			const parent = repeated ? U("entries") : HOUSEHOLD_VISIT;
+			if (repeated)
+				addFixtureField(changed, HOUSEHOLD_VISIT, {
+					uuid: parent,
+					id: "entries",
+					kind: "repeat",
+					repeat_mode: "user_controlled",
+					label: proseText("Entries"),
+				});
+			const answer = formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]);
+			for (const id of ["visits", "connections"])
+				addFixtureField(changed, parent, {
+					uuid: U(id),
+					id,
+					kind: "group",
+					relevant: neq(answer, literal("join")),
+				});
+			// The case first exists inside visits. Whenever connections runs,
+			// it uses the ID from that same row, already converted to a visit.
+			const target = { kind: "op", opUuid: create.uuid } as const;
+			operations.splice(3, 0, {
+				uuid: OP("convert"),
+				id: "convert",
+				action: "update",
+				caseType: "member",
+				target,
+				retype: "visit",
+			});
+			update.target = target;
+			update.caseType = "visit";
+			for (const operation of operations.slice(2)) {
+				if (repeated && operation.action !== "own")
+					operation.forEach = { repeat: parent };
+				const group = operation === update ? U("connections") : U("visits");
+				addFixtureField(changed, group, {
+					kind: "case_change",
+					uuid: U(operation.id),
+					id: operation.id,
+					operationUuid: operation.uuid,
+				});
+			}
+			expect(codes(changed)).toEqual([]);
+			expect(memberForm(changed).relevant).toBe(printed("home"));
+			const catalog = appCaseRelationCatalog(changed);
+			expect(catalog.edges("member", "guardian")).toEqual([]);
+			expect(catalog.edges("visit", "guardian")).toHaveLength(1);
+		},
+	);
+
+	it.each([true, false])(
+		"checks a later link change to the registration's own ID (conditional conversion %s)",
+		(conditional) => {
+			const changed = members([[{ identifier: "home" }]]);
+			const registration = U("register");
+			const target = { kind: "op", opUuid: OP("register") } as const;
+			const answer = formField(U("new_name"));
+			changed.forms[registration] = {
+				uuid: registration,
+				name: "Register",
+				id: "register",
+				type: "registration",
+				caseOperations: [
+					{
+						uuid: target.opUuid,
+						id: "register",
+						action: "own",
+						name: term(answer),
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "register"],
+						},
+					},
+					{
+						uuid: OP("convert"),
+						id: "convert",
+						action: "update",
+						caseType: "member",
+						target,
+						retype: "visit",
+						...(conditional && {
+							retypeCondition: neq(answer, literal("join")),
+						}),
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "convert"],
+						},
+					},
+					{
+						uuid: OP("connect"),
+						id: "connect",
+						action: "update",
+						caseType: "visit",
+						target,
+						links: [
+							{
+								identifier: "guardian",
+								targetType: "household",
+								relationship: "child",
+								target: {
+									kind: "expression",
+									expr: term(literal("household-42")),
+								},
+								keepTargetId: true,
+							},
+						],
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "connect"],
+						},
+					},
+				],
+			};
+			changed.formOrder[MEMBERS].push(registration);
+			addFixtureField(changed, registration, {
+				uuid: U("new_name"),
+				id: "new_name",
+				kind: "text",
+				label: proseText("Name"),
+			});
+
+			// The condition applies only to the type change. The later block
+			// uses the created ID whether the new case is a member or a visit.
+			const order = analyzeCaseOperationTargetOrder(
+				changed,
+				registration,
+				changed.forms[registration].caseOperations ?? [],
+			);
+			expect(order.guards.get(OP("connect"))).toEqual(new Set());
+			const catalog = appCaseRelationCatalog(changed);
+			if (conditional) {
+				expect(order.directTargetTypes.get(OP("connect"))).toEqual(
+					new Set(["member", "visit"]),
+				);
+				expect(codes(changed)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+				expect(catalog.edges("member", "guardian")).toHaveLength(1);
+			} else {
+				expect(codes(changed)).toEqual([]);
+				expect(catalog.edges("member", "guardian")).toEqual([]);
+			}
+			expect(catalog.edges("visit", "guardian")).toHaveLength(1);
 		},
 	);
 

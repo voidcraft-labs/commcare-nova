@@ -16,6 +16,7 @@ import {
 } from "@/lib/deployment/reading/__tests__/novaReading";
 import { readBackDifferences } from "@/lib/deployment/reading/readBack";
 import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
+import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
 import { eq, formField, literal, term } from "@/lib/domain/expression";
 import type { GuardKind } from "@/lib/domain/forms";
@@ -687,6 +688,63 @@ describe("a block the emitter would write otherwise, read through every stage", 
 			expect(held.relationsOf?.(type)).toEqual([]);
 		}
 	});
+
+	it.each(["text", "type", "none"] as const)(
+		"follows the last guard on a direct update of a new case (%s)",
+		async (guard) => {
+			const doc = app();
+			if (create.action !== "create") throw new Error("Expected the create.");
+			const update = (id: string, checked: boolean): CaseOperation => ({
+				uuid: testUuid(id),
+				id,
+				action: "update",
+				caseType: "photo",
+				placement: { kind: "save-to-case", path: ["nova_operations", id] },
+				target: { kind: "op", opUuid: create.uuid },
+				...(checked && guard === "text" && { rename: term(formField(NOTE)) }),
+				links: [
+					{
+						...selected,
+						identifier: id,
+						target: { kind: "expression", expr: term(formField(NOTE)) },
+						...(!(checked && guard === "type") && {
+							nativeIndex: "lookup" as const,
+						}),
+					},
+				],
+			});
+			doc.forms[FORM].caseOperations = [
+				{
+					...create,
+					typeChoice: {
+						condition: eq(formField(NOTE), literal("picture")),
+						otherwise: "patient",
+					},
+				},
+				update("contact", true),
+				update("alternate", false),
+			];
+			const read = readHqApp(await inputFor(exportedBody(doc)));
+			if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+			expect(read.defects).toEqual([]);
+			const adopted = read.draft.doc;
+			const names = ["alternate", "contact"];
+			// A real check writes the declared type to this ID. Without a check
+			// the links stay on whichever type the create selected.
+			for (const graph of [
+				appCaseRelationCatalog(doc),
+				new CaseRelationCatalog(adopted.caseTypes ?? []),
+				new CaseRelationCatalog(catalogAsRead(adopted)),
+			]) {
+				expect(graph.edges("photo").map((edge) => edge.identifier)).toEqual(
+					names,
+				);
+				expect(graph.edges("patient").map((edge) => edge.identifier)).toEqual(
+					guard === "none" ? names : [],
+				);
+			}
+		},
+	);
 
 	it("flags a stale save entry after its guard has been removed", async () => {
 		const outcome = readHqApp(
