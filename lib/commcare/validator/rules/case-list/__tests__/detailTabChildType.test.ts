@@ -10,8 +10,12 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
+import { expandDoc } from "@/lib/commcare/expander";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { calculatedColumn, proseText } from "@/lib/domain";
+import type { DetailTabRowSource } from "@/lib/domain/detailTabs";
+import { eq, literal, prop, term } from "@/lib/domain/expression";
 
 function childTypeFindings(doc: ReturnType<typeof tileFixture>) {
 	return runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)
@@ -20,6 +24,72 @@ function childTypeFindings(doc: ReturnType<typeof tileFixture>) {
 }
 
 describe("a Details tab's child case type", () => {
+	it("refuses a period HQ interpolates only in the child filter, keeping custom rows and displayed calculations", () => {
+		const matches = (name: string) =>
+			eq(prop("contact", name), literal("#user"));
+		const withRows = (source: DetailTabRowSource) => {
+			const doc = tileFixture("conditional-search-children");
+			const contacts = doc.caseTypes?.find((type) => type.name === "contact");
+			const config = doc.modules[doc.moduleOrder[0]].caseListConfig;
+			const tab = config?.detailTabs?.[1];
+			if (!contacts || !config || !tab)
+				throw new Error("The fixture needs a tab for contacts.");
+			for (const name of ["first.name", "part.1"])
+				contacts.properties.push({ name, label: proseText(name) });
+			tab.rowSource = source;
+			const index = config.columns.findIndex(
+				(column) => column.uuid === tab.startColumnUuid,
+			);
+			config.columns[index] = calculatedColumn(
+				tab.startColumnUuid,
+				"First name",
+				term(prop("contact", "first.name")),
+				{ notOnList: true, visibleInList: false },
+			);
+			return doc;
+		};
+		// DetailContributor._get_detail_tab_nodeset returns an explicit
+		// nodeset unchanged and calls interpolate_xpath on nodeset_filter.
+		const custom = withRows({
+			kind: "records",
+			rows: {
+				kind: "cases",
+				source: "casedb",
+				where: [
+					eq(
+						{ kind: "case-row-type" },
+						{ kind: "case-type", caseType: "contact" },
+					),
+					matches("first.name"),
+				],
+			},
+		});
+		expect(runValidation(custom, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const children = (name: string) =>
+			withRows({
+				kind: "children",
+				caseType: "contact",
+				condition: matches(name),
+			});
+		const safe = children("part.1");
+		expect(runValidation(safe, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		expect(
+			runValidation(children("first.name"), LOOKUP_CONTEXT_UNAVAILABLE),
+		).toMatchObject([
+			{
+				code: "CASE_DETAIL_TAB_ROWS_INVALID",
+				details: {
+					registrySlot: "case_detail_tab_filter",
+					checkReason: "interpolated-period",
+					path: "left",
+				},
+			},
+		]);
+		// HQ expands #user even in a quoted literal in the filter.
+		const detail = expandDoc(safe).modules[0].case_details.long;
+		expect(detail.tabs[1].nodeset_filter).toBe("part.1 = concat('#', 'user')");
+	});
+
 	it("is admitted where a form of a menu of the list's case type adds that child", () => {
 		expect(
 			childTypeFindings(tileFixture("conditional-search-children")),

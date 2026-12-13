@@ -186,7 +186,8 @@ export function syntaxOf(
  * helpers:
  *
  * - `no-case`: a menu's display condition, a form's that opens on no case,
- *   a search field's required test: no case path, dots checked.
+ *   a search field's required test, a Children tab's filter. No case
+ *   path is available and HQ checks dots.
  * - `no-dots`: a search field's validation test: no case path, dots not read.
  * - `case`: a case list's filter (`EntriesHelper.get_filter_xpath`), whose
  *   case is `current()`; a form's display condition on a form that opens on

@@ -1680,6 +1680,7 @@ export function projectCaseListForHq(
 							detailBindings(doc, mod),
 							listRewrites?.tabFilter?.(tab.uuid),
 						),
+						"no-case",
 					),
 				}),
 			}),

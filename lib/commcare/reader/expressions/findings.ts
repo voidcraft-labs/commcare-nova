@@ -10,6 +10,7 @@
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { isAdvancedCaseIndexIdentifier } from "@/lib/domain/caseOperationIdentifiers";
 import {
+	casePropertyPathIssue,
 	isCaseWritePropertyName,
 	isReadableCasePropertyName,
 	isWorkerCasePropertyName,
@@ -47,7 +48,6 @@ import { isCaptureFieldKind } from "@/lib/domain/fields";
 import { menuScreenOf, screenChoosesCaseFirst } from "@/lib/domain/menuScreens";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import { expressionLeafFeature } from "@/lib/domain/platforms";
-import { pathStepIssue } from "@/lib/domain/portableName";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { canonicalProseAtom } from "@/lib/domain/proseExpression";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
@@ -3553,6 +3553,19 @@ export function nameGrammarEntry(
 	slot?: SlotName,
 ): NameRefusal | undefined {
 	let found: NameRefusal | undefined;
+	const property = (name: string, indexKey = false) => {
+		if (
+			found === undefined &&
+			(indexKey
+				? !isCaseWritePropertyName(name)
+				: !isReadableCasePropertyName(name) ||
+					(slot !== undefined && casePropertyPathIssue(name, slot)))
+		)
+			found = {
+				entryId: propertyNameEntry(name),
+				reason: NAME_REASONS.property,
+			};
+	};
 	const index = (identifier: string) => {
 		if (found === undefined && !XML_ELEMENT_NAME_PATTERN.test(identifier))
 			found = { entryId: "slot-default", reason: NAME_REASONS.index };
@@ -3560,6 +3573,14 @@ export function nameGrammarEntry(
 	walkExpression(tree, {
 		visitTerm(term) {
 			if (found !== undefined) return;
+			if (term.kind === "restored-property") {
+				if (!term.attribute) property(term.name);
+				return;
+			}
+			// A Search row's server keys keep their own grammar. Only the
+			// untyped child reads above escape the row's existing checks.
+			if (slot === "search_input_predicate" || slot === "case_search_filter")
+				return;
 			if (term.kind === "case-index") {
 				if (
 					slot === undefined ||
@@ -3573,18 +3594,10 @@ export function nameGrammarEntry(
 				for (const step of term.via.via) index(step.identifier);
 			// A raw Search index key never becomes a restored property step.
 			// Its admission stays on the existing property grammar.
-			const indexKey = term.kind === "prop" && term.searchIndexKey;
-			if (
-				found === undefined &&
-				(indexKey
-					? !isCaseWritePropertyName(term.property)
-					: !isReadableCasePropertyName(term.property) ||
-						(slot !== undefined && pathStepIssue(term.property, slot)))
-			)
-				found = {
-					entryId: propertyNameEntry(term.property),
-					reason: NAME_REASONS.property,
-				};
+			property(
+				term.property,
+				term.kind === "prop" && term.searchIndexKey !== undefined,
+			);
 		},
 	});
 	return found;

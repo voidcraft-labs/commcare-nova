@@ -249,13 +249,27 @@ function walkDeviceNodes(
 	);
 }
 
+/** A query across case types keeps its child step by the stored name.
+ * Include those reads in the declaration and in HQ bring-in. The expression
+ * checker also runs on saved apps that already allow these untyped reads. */
+function deviceLeafFeature(node: Expression): PlatformFeatureId | undefined {
+	if (
+		node.kind === "term" &&
+		node.term.kind === "restored-property" &&
+		!node.term.attribute &&
+		nameNeedsWebApps(node.term.name)
+	)
+		return "web-case-property-read";
+	return expressionLeafFeature(node);
+}
+
 export function readsWebOnlyCaseProperty(
 	expression: Expression,
 	context: ExpressionContext,
 ): boolean {
 	let found = false;
 	walkDeviceNodes(expression, context, (node) => {
-		if (!found && expressionLeafFeature(node) === "web-case-property-read")
+		if (!found && deviceLeafFeature(node) === "web-case-property-read")
 			found = true;
 	});
 	return found;
@@ -264,7 +278,7 @@ export function readsWebOnlyCaseProperty(
 /** The features one expression node is on its own, without typing. */
 function contextFreeFeatures(node: Expression): PlatformFeatureId[] {
 	const found: PlatformFeatureId[] = [];
-	const leaf = expressionLeafFeature(node);
+	const leaf = deviceLeafFeature(node);
 	if (leaf !== undefined) found.push(leaf);
 	switch (node.kind) {
 		case "now":
