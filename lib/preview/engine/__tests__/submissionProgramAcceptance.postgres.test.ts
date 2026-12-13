@@ -6043,7 +6043,7 @@ describe("engine → builder → executor acceptance", () => {
 													: verifiedText
 														? term(literal(expected))
 														: term(literal(1)),
-												branch !== "always-text" && (asDate || verifiedText)
+												asDate || verifiedText
 													? term(literal(1))
 													: term(literal("other")),
 											),
@@ -6052,15 +6052,14 @@ describe("engine → builder → executor acceptance", () => {
 											uuid: U("mixed"),
 											id: "mixed",
 											kind: "hidden",
-											...(branch === "always-text" && {
-												answerType: "multi_select" as const,
-											}),
 											calculate: ifExpr(
-												branch === "choices"
+												branch === "choices" || branch === "always-text"
 													? useFallback
 													: eq(formField(U("note")), literal("x")),
 												read("codes"),
-												read("fallback"),
+												branch === "always-text"
+													? read("padded_mixed")
+													: read("fallback"),
 											),
 										},
 									],
@@ -6210,7 +6209,7 @@ describe("engine → builder → executor acceptance", () => {
 				heldEntryValues: entry.resolvedEntryValues,
 				answers: {
 					"/data/codes":
-						branch === "choices"
+						branch === "choices" || branch === "always-text"
 							? "1 other"
 							: branch === "switch"
 								? "1"
