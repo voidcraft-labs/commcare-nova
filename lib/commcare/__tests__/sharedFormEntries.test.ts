@@ -30,9 +30,12 @@ import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
 	type CaseOperationLink,
+	effectiveCaseSearchConfig,
 	type FormCaseSelection,
 	proseText,
+	simpleSearchInputDef,
 	snapshotTranslationUnits,
+	standaloneSearchResultTypeScope,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -642,10 +645,84 @@ describe("two entries opening the same questions", () => {
 		return read.draft.doc;
 	}
 
-	it.each(["guarded", "unguarded", "list only"] as const)(
+	function expectVisitSearch(
+		doc: BlueprintDoc,
+		scope: "all" | "primary" | undefined,
+	) {
+		const pkg = compileCczParts(expandDoc(doc), doc.appName, doc, {
+			runtimeTarget: TEST_RUNTIME_TARGET,
+		});
+		const suite = readXmlEvidence(pkg.files["suite.xml"]);
+		const one = (node: typeof suite, name: string) =>
+			onlyXml(xmlChildren(node, name));
+		const morning = onlyXml(
+			xmlChildren(suite, "entry").filter(
+				(row) => xmlChildren(row, "command")[0]?.attributes.id === "m0-f2",
+			),
+		);
+		const choice = onlyXml(
+			xmlChildren(one(morning, "session"), "datum").filter(
+				(row) => row.attributes.id === "case_id_destination",
+			),
+		);
+		// An advanced load uses the chosen list's details but only its own type.
+		expect(xpathEvidence(choice.attributes.nodeset)).toEqual(
+			xpathEvidence(
+				"instance('casedb')/casedb/case[@case_type='visit'][@status='open']",
+			),
+		);
+		const list = onlyXml(
+			xmlChildren(suite, "detail").filter(
+				(row) => row.attributes.id === choice.attributes["detail-select"],
+			),
+		);
+		const requests = xmlChildren(suite, "remote-request");
+		if (!scope) {
+			expect(xmlChildren(list, "action")).toHaveLength(0);
+			expect(requests).toHaveLength(0);
+			return;
+		}
+		// Both searches request clinics. Only one lets a worker choose one.
+		const request = onlyXml(requests);
+		const push = one(one(one(list, "action"), "stack"), "push");
+		expect(one(push, "command").attributes.value).toBe(
+			`'${one(request, "command").attributes.id}'`,
+		);
+		const session = one(request, "session");
+		const query = one(session, "query");
+		expect(
+			xmlChildren(query, "data")
+				.filter((row) => row.attributes.key === "case_type")
+				.map((row) => row.attributes.ref),
+		).toEqual(["'visit'", "'clinic'"]);
+		const types =
+			scope === "all"
+				? "@case_type='visit' or @case_type='clinic'"
+				: "@case_type='visit'";
+		expect(xpathEvidence(one(session, "datum").attributes.nodeset)).toEqual(
+			xpathEvidence(
+				`instance('results')/results/case[${types}][not(commcare_is_related_case=true())]`,
+			),
+		);
+	}
+
+	it.each([
+		"guarded",
+		"unguarded",
+		"list only",
+		"all types",
+		"primary only",
+	] as const)(
 		"keeps the shared entry’s companion link on the final case type (%s)",
 		async (mode) => {
 			const guarded = mode === "guarded";
+			const scope =
+				mode === "all types"
+					? "all"
+					: mode === "primary only"
+						? "primary"
+						: undefined;
+			const mixed = mode === "list only" || scope !== undefined;
 			const companion = {
 				identifier: "companion",
 				relationship: "child",
@@ -657,31 +734,49 @@ describe("two entries opening the same questions", () => {
 				...(!guarded && { nativeIndex: "lookup" as const }),
 			};
 			const { configured: original } = sharedAgeWrite(link);
-			const configured =
-				mode !== "list only"
-					? original
-					: produce(original, (draft) => {
-							const list = draft.modules[VISITS].caseListConfig;
-							if (!list || !draft.caseTypes)
-								throw new Error("Expected a case list and catalog.");
-							list.additionalCaseTypes = ["clinic"];
-							draft.caseTypes.push({ name: "clinic", properties: [] });
-						});
+			const configured = produce(original, (draft) => {
+				if (!mixed) return;
+				const menu = draft.modules[VISITS];
+				const list = menu.caseListConfig;
+				if (!list || !draft.caseTypes)
+					throw new Error("Expected a case list and catalog.");
+				list.additionalCaseTypes = ["clinic"];
+				draft.caseTypes.push({ name: "clinic", properties: [] });
+				if (!scope) return;
+				list.searchInputs = [
+					simpleSearchInputDef(
+						testUuid("visit-name-search"),
+						"case_name",
+						"Record name",
+						"text",
+						"case_name",
+					),
+				];
+				menu.caseSearchConfig =
+					scope === "all" ? {} : { resultRecordTypes: "primary-only" };
+			});
 			const verdict = mutationCommitVerdict(
 				configured,
 				[],
 				LOOKUP_CONTEXT_UNAVAILABLE,
 			);
 			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			if (mixed) expectVisitSearch(configured, scope);
 
 			// The first reading has no Nova catalog. The second gets exactly
 			// the information a later publish can carry across from the first.
+			const project = scope
+				? {
+						advancedCaseSearchApplied: scope === "all",
+						sourceSearchIndexingAvailable: true,
+					}
+				: {};
 			const first = readSharedLink(
-				await inputFor(servedExport(configured).body),
+				await inputFor(servedExport(configured).body, project),
 				guarded,
 			);
 			const again = readSharedLink(
-				await readBackInput(first, servedExport(first)),
+				{ ...(await readBackInput(first, servedExport(first))), ...project },
 				guarded,
 			);
 			for (const doc of [first, again]) {
@@ -689,7 +784,17 @@ describe("two entries opening the same questions", () => {
 					(form) => form.name === "Morning visit",
 				);
 				if (!entry?.shadowOf) throw new Error("Expected the shared visit.");
-				expect(formEntryRecord(doc, entry.uuid).caseType).toBe("visit");
+				const record = formEntryRecord(doc, entry.uuid);
+				expect(record.caseType).toBe("visit");
+				const menu = record.menu;
+				if (!menu) throw new Error("Expected the replacement case list.");
+				expect(menu.caseListConfig?.additionalCaseTypes ?? []).toEqual(
+					mixed ? ["clinic"] : [],
+				);
+				expect(effectiveCaseSearchConfig(menu) !== undefined).toBe(
+					scope !== undefined,
+				);
+				expect(standaloneSearchResultTypeScope(menu)).toBe(scope);
 				const own = doc.forms[entry.shadowOf.form].caseOperations?.find(
 					(operation) => operation.action === "own",
 				);
@@ -699,7 +804,7 @@ describe("two entries opening the same questions", () => {
 					expect(held.targetOf(type, "companion")).toBeUndefined();
 			}
 			// The successful guard writes household to the same ID. Without it,
-			// only the morning entry leaves a visit.
+			// the morning entry leaves a visit or a selectable Search result.
 			for (const graph of [
 				appCaseRelationCatalog(configured),
 				new CaseRelationCatalog(catalogAsRead(configured)),
@@ -713,7 +818,7 @@ describe("two entries opening the same questions", () => {
 					guarded ? [] : [companion],
 				);
 				expect(graph.edges("clinic", "companion")).toEqual(
-					mode === "list only" ? [companion] : [],
+					scope === "all" ? [companion] : [],
 				);
 			}
 		},

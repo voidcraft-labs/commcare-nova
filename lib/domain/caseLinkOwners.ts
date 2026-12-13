@@ -1,5 +1,8 @@
-import { unplacedSessionGuardBlocks } from "./advancedEntryDatums";
-import type { PersistableDoc } from "./blueprint";
+import {
+	advancedKindTriggers,
+	unplacedSessionGuardBlocks,
+} from "./advancedEntryDatums";
+import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import {
 	type CaseTypeFlow,
 	caseEffectLayout,
@@ -29,6 +32,12 @@ import {
 	operationGuardKinds,
 	orderedCaseOperations,
 } from "./forms";
+import { menuWithInheritedCaseSettings } from "./listedForms";
+import { asWalkableDoc } from "./mediaRefs";
+import {
+	effectiveCaseSearchConfig,
+	isOwnerOnlyCaseSearchConfig,
+} from "./modules";
 import { isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
@@ -88,7 +97,7 @@ type SelectionId = "session" | `selection:${Uuid}`;
  * reorder or replace a choice, including its menu, without changing its ID.
  * The selected case and a direct read of that same choice are one address. */
 function openingChoices(
-	doc: PersistableDoc,
+	doc: BlueprintDoc | PersistableDoc,
 	formUuid: Uuid,
 	moduleType: string | undefined,
 	operations: readonly CaseOperation[],
@@ -112,13 +121,36 @@ function openingChoices(
 	}
 	const types = new Map<SelectionId, Set<string>>();
 	if (!targets.size) return { targets, types };
-	const add = (id: SelectionId, primary: string, menu?: string) => {
+	const owner = firstModuleListingForm(doc.formOrder, formUuid);
+	const module = owner === undefined ? undefined : doc.modules[owner];
+	let advanced: boolean | undefined;
+	const otherTypes = (menu: Uuid) => {
+		const source = menuWithInheritedCaseSettings(doc, menu);
+		const others = source?.caseListConfig?.additionalCaseTypes;
+		if (!source || !others?.length) return [];
+		// Basic browse includes the other types. An Advanced manual datum
+		// selects just its declared type. Its standalone Search can return
+		// other types even though the browse list never shows them.
+		advanced ??=
+			module !== undefined &&
+			advancedKindTriggers(
+				"fieldParent" in doc ? doc : asWalkableDoc(doc),
+				module.uuid,
+			).length > 0;
+		if (!advanced) return others;
+		if (isOwnerOnlyCaseSearchConfig(source.caseSearchConfig)) return [];
+		const search = effectiveCaseSearchConfig(source);
+		return search &&
+			!search.formsReadSearch &&
+			(search.projectSearch || search.resultRecordTypes !== "primary-only")
+			? others
+			: [];
+	};
+	const add = (id: SelectionId, primary: string, menu?: Uuid) => {
 		const set = types.get(id) ?? new Set<string>();
 		set.add(primary);
-		if (menu !== undefined) {
-			const also = doc.modules[menu]?.caseListConfig?.additionalCaseTypes;
-			for (const other of also ?? []) set.add(other);
-		}
+		if (menu !== undefined)
+			for (const other of otherTypes(menu)) set.add(other);
 		types.set(id, set);
 	};
 	const routes =
@@ -135,11 +167,7 @@ function openingChoices(
 				row.source.kind === "choose" ? row.source.module : undefined,
 			);
 		if (route === formUuid && session === undefined && moduleType !== undefined)
-			add(
-				"session",
-				moduleType,
-				firstModuleListingForm(doc.formOrder, formUuid),
-			);
+			add("session", moduleType, module?.uuid);
 	}
 	return { targets, types };
 }

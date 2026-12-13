@@ -25,17 +25,16 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
-      - name: Verify the physical guard and selected entry
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'applies a shared form'
+      - name: Compare the choices on browse and Search
+        run: npm test -- --maxWorkers=1 lib/commcare/__tests__/sharedFormEntries.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Confirm the earlier wrong original or replacement type
+      - name: Earlier link catalog included types unavailable in this list
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=bb174a6f --worktree -- lib/case-store/postgres/store.ts lib/case-store/postgres/submissionEnvelope.ts lib/case-store/submission.ts lib/preview/engine/caseDataBindingHelpers.ts
+          git restore --source=ec2e829c --worktree -- lib/doc/referenceIndex.ts lib/domain/caseLinkOwners.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'applies a shared form' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/old"|cut -c1-235 |head -40
+          if npm test -- --maxWorkers=1 lib/commcare/__tests__/sharedFormEntries.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/old"|cut -c1-235 |head -48
           grep -Eq ' FAIL ' "$RUNNER_TEMP/old"

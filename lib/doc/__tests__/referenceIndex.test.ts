@@ -1608,25 +1608,184 @@ describe("incremental maintenance", () => {
 				},
 			},
 		});
-		return { shared, uuid, member, check };
+		return { doc, shared, uuid, member, check };
 	}
+
+	it("rechecks an implicit choice when browse changes from Basic to Advanced", () => {
+		const { doc, check } = sharedUpdate("link");
+		const implicit = edit(doc, {
+			kind: "updateForm",
+			uuid: chosen.memberForm,
+			patch: {},
+			entryChange: { operation: "use-menu-choices" },
+		});
+		const basic = edit(implicit, {
+			kind: "setCaseListMeta",
+			uuid: chosen.members,
+			patch: { additionalCaseTypes: ["village"] },
+		});
+		check(basic, false);
+		const advanced = edit(basic, {
+			kind: "updateModule",
+			uuid: chosen.members,
+			patch: { autoSelectSingle: true },
+		});
+		check(advanced, true);
+		check(
+			edit(advanced, {
+				kind: "updateModule",
+				uuid: chosen.members,
+				patch: { autoSelectSingle: null },
+			}),
+			false,
+		);
+	});
+
+	it("uses a listing menu’s Search with the types inherited from its source", () => {
+		const { shared, uuid, member, check } = sharedUpdate("linked write");
+		const route = testUuid("listed-households");
+		const listed = edit(shared, {
+			kind: "addModule",
+			module: {
+				uuid: route,
+				id: "listed_households",
+				name: "Listed households",
+				formsFromMenu: { menuUuid: chosen.households },
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+			},
+		});
+		const choice = edit(listed, {
+			kind: "updateForm",
+			uuid,
+			patch: {},
+			entryChange: {
+				operation: "edit-choice",
+				uuid: member.uuid,
+				patch: { source: { kind: "choose", module: route } },
+			},
+		});
+		const enabled = edit(choice, {
+			kind: "updateModule",
+			uuid: route,
+			patch: {},
+			caseSearchConfigOperation: "enable",
+		});
+		check(enabled, true);
+		const inherited = edit(enabled, {
+			kind: "setCaseListMeta",
+			uuid: chosen.households,
+			patch: { additionalCaseTypes: ["village"] },
+		});
+		check(inherited, false);
+		check(
+			edit(inherited, {
+				kind: "updateModule",
+				uuid: route,
+				patch: { caseSearchConfig: null },
+			}),
+			true,
+		);
+		check(
+			edit(inherited, {
+				kind: "updateModule",
+				uuid: route,
+				patch: { formsFromMenu: { menuUuid: chosen.members } },
+			}),
+			true,
+		);
+	});
 
 	it.each(["link", "linked write"] as const)(
 		"follows the extra case types offered by a shared entry’s list (%s)",
 		(mode) => {
 			const { shared, uuid, member, check } = sharedUpdate(mode);
 			check(shared, true);
-			// Only this entry uses the Households list. Once it offers
-			// villages, the parent's update tells us the column reaches a household.
+			// Only this entry uses the Households list. An Advanced entry
+			// can select a village through Search, but browsing stays on households.
 			const offer = (current: BlueprintDoc, include: boolean) =>
 				edit(current, {
 					kind: "setCaseListMeta",
 					uuid: chosen.households,
 					patch: { additionalCaseTypes: include ? ["village"] : null },
 				});
-			const mixed = offer(shared, true);
+			const browse = offer(shared, true);
+			check(browse, true);
+			const prompt = testUuid("search-households");
+			const mixed = edit(browse, {
+				kind: "addSearchInput",
+				moduleUuid: chosen.households,
+				searchInput: simpleSearchInputDef(
+					prompt,
+					"name",
+					"Name",
+					"text",
+					"case_name",
+				),
+			});
 			check(mixed, false);
 			check(offer(mixed, false), true);
+			check(
+				edit(mixed, {
+					kind: "removeSearchInput",
+					moduleUuid: chosen.households,
+					uuid: prompt,
+				}),
+				true,
+			);
+			const filter = { uuid: testUuid("all"), kind: "match-all" as const };
+			const filtered = edit(browse, {
+				kind: "setCaseListMeta",
+				uuid: chosen.households,
+				patch: { searchFilterEdit: { operation: "add", filter } },
+			});
+			check(filtered, false);
+			check(
+				edit(filtered, {
+					kind: "setCaseListMeta",
+					uuid: chosen.households,
+					patch: {
+						searchFilterEdit: { operation: "remove", uuid: filter.uuid },
+					},
+				}),
+				true,
+			);
+			const configure = (
+				current: BlueprintDoc,
+				settings: Pick<
+					Extract<Mutation, { kind: "updateModule" }>,
+					"caseSearchConfigPatch" | "caseSearchConfigOperation"
+				>,
+			) =>
+				edit(current, {
+					kind: "updateModule",
+					uuid: chosen.households,
+					patch: {},
+					...settings,
+				});
+			const enabled = configure(browse, {
+				caseSearchConfigOperation: "enable",
+			});
+			check(enabled, false);
+			check(
+				configure(enabled, { caseSearchConfigOperation: "disable-if-unused" }),
+				true,
+			);
+			const primary = configure(mixed, {
+				caseSearchConfigPatch: { resultRecordTypes: "primary-only" },
+			});
+			check(primary, true);
+			check(
+				configure(primary, {
+					caseSearchConfigPatch: { resultRecordTypes: null },
+				}),
+				false,
+			);
+			check(
+				configure(mixed, { caseSearchConfigPatch: { formsReadSearch: true } }),
+				true,
+			);
 			const switched = edit(mixed, {
 				kind: "updateForm",
 				uuid,
