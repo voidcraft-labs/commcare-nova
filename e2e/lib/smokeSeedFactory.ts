@@ -195,6 +195,7 @@ import {
 	searchValueListRoute,
 } from "./previewRuntimeSeeds";
 import {
+	buildPreviousSharedCaseBlueprint,
 	buildPreviousTaskBlueprint,
 	PREVIOUS_TASK_SEED,
 	previousTaskRoutes,
@@ -873,6 +874,35 @@ export async function createSmokeBuilders(
 		return appId;
 	}
 
+	async function seedPreviousSharedCase(
+		extraChoice: Parameters<typeof buildPreviousSharedCaseBlueprint>[1],
+	) {
+		const appId = await seedRuntimeApp("Shared visits", (id) =>
+			buildPreviousSharedCaseBlueprint(id, extraChoice),
+		);
+		await caseStore.insert({
+			appId,
+			row: {
+				case_type: "clinic",
+				case_name: "Clinic",
+				status: "open",
+				properties: {},
+			},
+		});
+		for (const name of ["First visit", "Second visit"]) {
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: "visit",
+					case_name: name,
+					status: "open",
+					properties: { note: "Open" },
+				},
+			});
+		}
+		return { appId };
+	}
+
 	async function seedBatchDeepLink(
 		search: Parameters<typeof buildBatchDeepLinkBlueprint>[1],
 	) {
@@ -1478,6 +1508,10 @@ export async function createSmokeBuilders(
 			for (const task of [
 				PREVIOUS_TASK_SEED.formsFirst,
 				PREVIOUS_TASK_SEED.caseFirst,
+				{
+					caseType: PREVIOUS_TASK_SEED.caseFirst.caseType,
+					caseName: PREVIOUS_TASK_SEED.caseFirst.otherCaseName,
+				},
 			])
 				await caseStore.insert({
 					appId,
@@ -1490,6 +1524,8 @@ export async function createSmokeBuilders(
 				});
 			return { previousTask: { appId, routes: previousTaskRoutes(appId) } };
 		},
+		"previous-shared-case": () => seedPreviousSharedCase("Another note"),
+		"previous-extra-visit": () => seedPreviousSharedCase("Visit note"),
 		"list-icon-action": async () => {
 			const bytes = Buffer.from(
 				"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWNQDmz5DwADiwH4gz7gMgAAAABJRU5ErkJggg==",
@@ -2076,13 +2112,30 @@ export async function createSmokeBuilders(
 					properties: {},
 				},
 			});
-			await caseStore.insert({
+			const bea = await caseStore.insert({
 				appId,
 				row: {
 					case_type: seed.caseType,
 					case_name: seed.opens.caseName,
 					status: "open",
 					properties: { [seed.property]: seed.opens.value },
+				},
+			});
+			// The other patient's pregnancy can only enter this worker's
+			// restore through the Search result's claim.
+			const otherWorker = await withProjectContext(
+				seedProjectId,
+				SEED.userId,
+				SEED.viewerUserId,
+			);
+			await otherWorker.insert({
+				appId,
+				row: {
+					case_type: seed.pregnancies.caseType,
+					case_name: seed.pregnancySearch.otherCaseName,
+					status: "open",
+					parent_case_id: bea.caseId,
+					properties: {},
 				},
 			});
 			return { menuHeldCase: { appId, route: menuHeldCaseRoute(appId) } };

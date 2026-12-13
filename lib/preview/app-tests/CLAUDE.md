@@ -174,6 +174,11 @@ records, before evaluating the next task. It separately overlays the session's
 latest record catalog, preserving unrelated rows learned by Sync while the
 submitting form was open. A direct linked form keeps the entry-plus-effects
 snapshot; an ordinary new entry uses the updated session catalog.
+Each snapshot keeps the IDs changed by that session's submissions. This
+lets an Android worker save a linked form for a case the worker just closed.
+Rows a receipt repeats unchanged gain no such access. Sync replaces the
+catalog and retained selectors while a form already open keeps its entry.
+Web Apps still checks every carried choice against the destination list.
 Sync applies the production restore closure, whose owned seed reaches the
 worker's claim rows. A records screen whose module has an effective Search,
 once its search has run (`records.ts::recordsReadSearch`), reads HQ's
@@ -192,7 +197,72 @@ since Android follows every claim with a sync. Two sessions of one worker in a
 journey share that worker's claim rows, as two devices of one worker share
 HQ's, and each sees them at its next device read; the rows go with the
 namespace when the journey finishes, and a journey never reads the running
-Preview's claims. A session retained while claims were session state may still
+Preview's claims.
+
+Claims keep the Search that offered each record, including every parent
+selection on the way to a form. A menu that opens directly on Results
+omits bare prompt parameters until the worker presses Search. A separate
+filter can still read a prompt's starting value, including when the prompt
+name differs from the matched property. Rechecking the selection uses the
+same rules even after Details or a form menu.
+
+Each choice on an Advanced form can offer standalone Search. Search
+uses its own Details layout and waits for a choice even when the local
+list automatically opens a single match. When the worker selects a
+result or confirms Details, any claim runs before the form calculates
+later values. Earlier values stay fixed. When the local list is restricted
+to a parent, Search and Details can still show another parent's child.
+Web Apps checks the ID against the local list, even for a record already
+on the device. A failed check keeps the claim and restarts that step,
+including Search first, default results or automatic local selection
+when configured. Android keeps the offered result.
+
+The same platform rule applies when a form link or Previous supplies a
+choice, including a menu choice that opens its only match automatically.
+Web Apps walks the target choices in order and stops at the first
+missing record. On that submission response the local list opens empty.
+Formplayer checks the full list but leaves the screen partly initialized
+when it rejects the supplied ID (`MenuSessionFactory.rebuildSessionFromFrame`).
+Core's `EntityScreen.initListSubScreen` then gets no rows. Automatic
+selection can still open the only match, and an automatic Search opens
+its own prompts or Results. A test that stays on the empty list can
+request a fresh first page with `page` at offset 0. Returning with Back
+or changing the worker's language also loads the eligible records
+(`web_form_session.js::changeLang` requests the same menu in that language).
+Choosing the current language sends no request
+(`menus/views.js::LanguageOptionView.onChangeLang`). Like `observe`, it
+keeps the list empty, and `select` cannot choose a record by ID until the
+worker loads a fresh list. This applies to the submission
+response only. A choice from Search or Details keeps its own claim and
+return behavior.
+
+Choosing a replacement resumes the task. The next link reads the
+choices and opening values that reached the form,
+including that replacement. A shared form on a retained menu can reuse
+the submitted case only when it shares the submitting form's source and
+choice. When several forms share a choice before their commands, Web
+Apps checks that choice before showing the commands. A missing ID on
+a form link or on Previous leads to the list. Choosing a replacement
+shows the menu, even when the original link named a particular form.
+This includes forms that load the menu's case implicitly. The menu
+holds the replacement even when it offers only one form. If the
+list comes after the form command, selection resumes that form.
+This includes a menu where Browse asks for a different case than the
+forms, even when all the forms share one choice in the link frame.
+The choice before a command is still shared if one command asks for a
+second record. Previous on an ordinary case-first menu checks its list
+again on Web Apps too. If the save closed the case, Android can still
+offer the other forms for it while Web Apps asks for another case.
+On Android the ID belongs to that menu even when a link supplied the
+case to a form that automatically opens a single match.
+The requesting menu determines the browse list even when no command
+has been chosen. An Advanced menu's local choice stays on the load's
+case type, including Details and the replacement list. A menu parent
+still constrains that list. A remote Search uses its own result types.
+Version 25 prevents resuming journeys that resolved these
+choices before their claim or skipped the destination list.
+
+A session retained while claims were session state may still
 store `claimedCaseIds`; `retainedState.ts` reads it and drops it. A case list
 menu entry's list (`navigation.ts::isCaseListMenuItemList`: the list the
 menu's entry opened, or a bare case list's landing) routes a chosen case by
@@ -304,8 +374,9 @@ does not add a persistent menu datum. Parent selectors and explicit link-carried
 selections keep the production menu-context lifetime. An explicit module
 destination reopens ordinary Results in a leaf case-first module. The `previous`
 destination instead uses the same native task projection as Preview: forms-first
-reopens that exact form's picker; case-first retains the ordered selection and
-returns to its module menu. It does not return to visited Details. The receipt
+reopens that exact form's picker. Case-first returns to the menu with the
+ordered selection unless Web Apps stops at a rejected choice as described
+above. It does not return to visited Details. The receipt
 world continues into the next form, including a just-closed retained record.
 An already chosen form command completes selection without rechecking its menu
 offering condition; a returned module menu evaluates its offerings normally.

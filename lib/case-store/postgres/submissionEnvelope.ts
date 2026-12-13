@@ -3857,11 +3857,13 @@ function generatedCaseLeaf(
 		trimmed = guardedFacet(producer.envelope, "rename");
 		if (operation.renameOnlyIfChanged) changedProperty = "case_name";
 	} else if (update && facet.name === "case_type") {
+		// A later calculation can read the physical type leaf before the
+		// transaction applies the update. A shared entry keeps the value
+		// printed by the original form, even when its chosen case differs.
+		const type = operation.retype ?? producer.envelope.implicitType;
 		expression =
 			operation.retypeExpression ??
-			(operation.retype === undefined
-				? expression
-				: { kind: "term", term: { kind: "literal", value: operation.retype } });
+			(type === undefined ? expression : textValue(type));
 		condition = operation.retypeCondition ?? condition;
 	} else if (update && facet.name === "owner_id") {
 		const laterOwner = create && !ownerInUpdate;
@@ -4074,9 +4076,8 @@ async function resolveOperationProgram(
 		}
 	}
 	const instances = Array.from(plannedInstances, (instance) => {
-		// HQ's own follow-up block writes the ID chosen by the datum. It
-		// does not assert or retype the selected record to the menu's primary type.
-		// Resolve writes under the case type Core exposes when it restores the case.
+		// Start with the type Core restored for the selected ID. A Save to Case
+		// type assignment runs later, in its own update or guard.
 		const row = instance.sessionCaseId && sessions.get(instance.sessionCaseId);
 		const restoredType = row
 			? normalizeCaseScalarTextValue(row.caseType)
@@ -4944,6 +4945,8 @@ async function resolveOperationProgram(
 		if (openedInstance.absent) continue;
 		let instance = openedInstance;
 		let operation = instance.envelope.operation;
+		const authored = instance.envelope.savedOperation ?? operation;
+		const { implicitType, guardCaseType } = instance.envelope;
 		const omittedLoad =
 			instance.envelope.advancedLoadBlock === "omitted" &&
 			instance.sessionCaseId !== undefined &&
@@ -5078,6 +5081,13 @@ async function resolveOperationProgram(
 				retype: undefined,
 				retypeExpression: undefined,
 			};
+		const explicitlyRetypes =
+			operation.retype !== undefined ||
+			operation.retypeExpression !== undefined;
+		// The ordering update belongs to the main block, before any close
+		// or index and separate from the guards below.
+		if (implicitType !== undefined)
+			operation = { ...operation, retype: implicitType };
 		if (operation.retypeExpression !== undefined)
 			operation = {
 				...operation,
@@ -5092,6 +5102,13 @@ async function resolveOperationProgram(
 			placement?.kind === "save-to-case" && placement.keepTargetId === true;
 		const usesOpeningTarget =
 			instance.envelope.own ||
+			// A calculated selection can supply a different type from its
+			// label. Its signed primary ID and type passed the live scope
+			// check in loadSelectedCaseAnchors before any effects.
+			(operation.target.kind === "session" &&
+				instance.sessionCaseId !== undefined &&
+				(args.ordinary.kind === "followup" || args.ordinary.kind === "close") &&
+				args.ordinary.openedRecordTypes?.has(instance.sessionCaseId)) ||
 			(placement?.kind === "save-to-case" &&
 				placement.directSelectionId === true) ||
 			(placement?.kind === "advanced" &&
@@ -5422,15 +5439,28 @@ async function resolveOperationProgram(
 				reason: "case-type-mismatch",
 			});
 		}
+		// A shared entry can replace the worker selection with an ordinary
+		// record or the other way around. A generated assignment may repeat
+		// the worker type only on the eligible worker record itself.
+		const workerTarget = target.snapshotCaseType === USERCASE_CASE_TYPE;
+		const assignsWorkerType =
+			implicitType === USERCASE_CASE_TYPE ||
+			guardCaseType === USERCASE_CASE_TYPE;
 		if (
-			target.snapshotCaseType === USERCASE_CASE_TYPE &&
-			(operation.action !== "update" ||
+			(workerTarget || assignsWorkerType) &&
+			(!workerTarget ||
+				operation.action !== "update" ||
 				closes ||
-				operation.retype ||
-				operation.retypeExpression ||
-				operation.guardTypeExpressions?.length ||
-				operationGuardKinds(operation).some(
-					(kind) => fixedRetypeGuardType(operation, kind) !== undefined,
+				explicitlyRetypes ||
+				[implicitType, guardCaseType].some(
+					(type) =>
+						type !== undefined &&
+						(operation.caseType !== USERCASE_CASE_TYPE ||
+							type !== USERCASE_CASE_TYPE),
+				) ||
+				authored.guardTypeExpressions?.length ||
+				operationGuardKinds(authored).some(
+					(kind) => fixedRetypeGuardType(authored, kind) !== undefined,
 				) ||
 				((operation.owner || operation.rename) &&
 					operation.target.kind !== "worker-record" &&
@@ -6516,7 +6546,13 @@ async function resolveOperationProgram(
 					links.length > 0 ||
 					ownUpdate
 				: advancedLoadBlock === "update" || closes;
-		const authored = openedInstance.envelope.operation;
+		// A saved guard uses the physical block's type even when the selected
+		// record has another type. A create follows its own type calculation.
+		const defaultGuardType =
+			operation.retype ??
+			(authored.action === "create"
+				? operation.caseType
+				: (guardCaseType ?? authored.caseType));
 		const guardEffects =
 			authored.placement?.kind === "save-to-case" &&
 			(authored.placement.fixedGuardTypes !== undefined ||
@@ -6531,8 +6567,7 @@ async function resolveOperationProgram(
 							(skippedRetypes.has(index)
 								? skippedRetypeGuardType(authored, kind)
 								: undefined) ??
-							operation.retype ??
-							operation.caseType;
+							defaultGuardType;
 						return {
 							caseType,
 							deviceType: caseTypeOnDevice(operation, deviceCaseType, caseType),
@@ -6549,9 +6584,7 @@ async function resolveOperationProgram(
 			(skippedRetypes.has(index)
 				? skippedRetypeGuardType(authored)
 				: undefined) ??
-			(instance.envelope.assignsTypeInGuard
-				? (operation.retype ?? operation.caseType)
-				: undefined);
+			(guardCaseType !== undefined ? defaultGuardType : undefined);
 		if (operation.action === "create") deviceCreates.add(target.caseId);
 		if (
 			operation.action === "create" ||
@@ -6635,7 +6668,8 @@ async function resolveOperationProgram(
 	for (const entry of resolvedInstances) {
 		if (!entry.executed) continue;
 		const operation = entry.instance.envelope.operation;
-		const authored = instances[entry.index].envelope.operation;
+		const opened = instances[entry.index].envelope;
+		const authored = opened.savedOperation ?? opened.operation;
 		typeSteps.push({
 			operationUuid: operation.uuid,
 			action: operation.action,
@@ -7850,6 +7884,21 @@ async function applyRetypeEffect(
 		.forUpdate()
 		.executeTakeFirst();
 	if (row === undefined) throw new CaseNotFoundError(entry.caseId);
+
+	// Two device IDs can address one stored row. The row locked for this
+	// update can therefore have a different type from the device snapshot.
+	if (
+		entry.instance.envelope.operation.action !== "create" &&
+		(block === "guard" || entry.instance.envelope.implicitType !== undefined) &&
+		(row.case_type === USERCASE_CASE_TYPE) !==
+			(toCaseType === USERCASE_CASE_TYPE)
+	)
+		throw new SubmissionRejectedError({
+			kind: "target",
+			operationUuid,
+			slot: "target",
+			reason: "managed-worker-record",
+		});
 
 	const part = partitionWrites(block === "main" ? entry.writes : []);
 	const { patch, scalars } = part;

@@ -2,10 +2,16 @@ import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { buildCaseTypeMap } from "@/lib/case-store/store";
+import {
+	promptLookupContext,
+	promptLookupRows,
+} from "@/lib/commcare/__tests__/searchPromptFixture";
 import {
 	advancedSearchInputDef,
 	hiddenSearchInputDef,
 	lookupTableIdSchema,
+	type SearchInputDef,
 	type SelectSearchInputDef,
 	simpleSearchInputDef,
 } from "@/lib/domain";
@@ -15,17 +21,24 @@ import {
 	gt,
 	ifExpr,
 	input,
+	isBlank,
 	literal,
 	matchAll,
 	matchesPattern,
+	or,
 	prop,
 	sessionContext,
+	tableColumn,
 	term,
 } from "@/lib/domain/expression";
 import { slotContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import { evaluateSearch } from "../evaluateForm";
 import { previewAsMe } from "../identity";
+import {
+	SearchChoiceUnavailable,
+	searchClaimMemberships,
+} from "../searchClaimSelection";
 import type { SearchEvaluationInput } from "../searchEvaluation";
 import { resolveSearchInputChoices } from "../searchExpressionEvaluation";
 import { refreshSearchChoices } from "../searchRunState";
@@ -408,6 +421,370 @@ it("takes an answer for a field marked hidden on Android alone, and shows it onl
 	expect(changed.displayedAnswers).toEqual([
 		{ name: "region", value: "south" },
 	]);
+});
+
+function choiceScreen(
+	device: ReturnType<typeof webAppsDevice>,
+	searchInputs: SearchInputDef[],
+	workflow: "searchFirst" | "skipToResults" = "searchFirst",
+) {
+	const doc = buildDoc({
+		caseTypes: [
+			{
+				name: "person",
+				properties: [
+					{ name: "city", label: "City", data_type: "text" },
+					{ name: "visits", label: "Dates", data_type: "date" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Visits",
+				caseType: "person",
+				caseSearchConfig: workflow === "searchFirst" ? {} : { workflow },
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs,
+				},
+			},
+		],
+	});
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing worker.");
+	return (
+		answers: SearchEvaluationInput["answers"],
+		submittedForChoice = false,
+	) =>
+		evaluateSearch(
+			doc,
+			{ moduleUuid: doc.moduleOrder[0], answers, submittedForChoice },
+			{
+				identity,
+				device,
+				cases: { rows: [], indices: [] },
+				lookup: {
+					projectRevision: "0",
+					definitions: [],
+					rowsByTable: new Map(),
+				},
+			},
+		);
+}
+
+it("keeps the saved Web Apps address only on automatic Results", async () => {
+	const search = choiceScreen(
+		webAppsDevice(),
+		[
+			{
+				kind: "address",
+				type: "address",
+				uuid: testUuid("automatic-home"),
+				name: "home",
+				label: "Home",
+				savedDefault: "Old address",
+			},
+			simpleSearchInputDef(
+				testUuid("automatic-town"),
+				"city",
+				"City",
+				"text",
+				"city",
+				{ default: term(literal("North#,#South")) },
+			),
+		],
+		"skipToResults",
+	);
+	const automatic = await search(undefined);
+	expect(automatic.defaultSearch).toBe(true);
+	expect(Object.fromEntries(automatic.inputValues)).toEqual({
+		home: "Old address",
+		city: "North#,#South",
+	});
+	const manual = await search([]);
+	expect(manual.defaultSearch).toBe(false);
+	expect(manual.submitted).toEqual([]);
+});
+
+it("converts Android picker dates once and keeps both posted days when checking a Search choice", async () => {
+	const search = choiceScreen(androidDevice(), [
+		simpleSearchInputDef(
+			testUuid("choice-dates"),
+			"visits",
+			"Dates",
+			"date-range",
+			"visits",
+		),
+	]);
+	const zone = process.env.TZ;
+	try {
+		process.env.TZ = "America/Los_Angeles";
+		const picked = await search([
+			{ name: "visits:from", value: "2024-03-10" },
+			{ name: "visits:to", value: "2024-03-11" },
+		]);
+		expect(picked.submitted).toEqual([
+			{ name: "visits:from", value: "2024-03-09" },
+			{ name: "visits:to", value: "2024-03-10" },
+		]);
+		const replay = await search(picked.submitted, true);
+		expect(replay.inputValues).toEqual(picked.inputValues);
+		expect(replay.submitted).toEqual(picked.submitted);
+	} finally {
+		if (zone === undefined) delete process.env.TZ;
+		else process.env.TZ = zone;
+	}
+});
+
+it("checks a Web Apps Search choice with hidden address answers after a pick or clear", async () => {
+	const source = testUuid("home-address");
+	const region = { name: "region", value: "Upper valley" };
+	const city = { name: "city", value: "Brook" };
+	const generated = { name: "team", value: "East" };
+	const search = choiceScreen(webAppsDevice(), [
+		{
+			kind: "address",
+			type: "address",
+			uuid: source,
+			name: "home",
+			label: "Home",
+		},
+		{
+			...hiddenSearchInputDef(
+				testUuid("home-region"),
+				"region",
+				"Region",
+				term(literal("Opening value")),
+			),
+			addressReceiver: { kind: "address", source, parts: ["region"] },
+		},
+		simpleSearchInputDef(
+			testUuid("home-city"),
+			"city",
+			"City",
+			"text",
+			"city",
+			{
+				hidden: true,
+				addressReceiver: { kind: "address", source, parts: ["city"] },
+			},
+		),
+		hiddenSearchInputDef(
+			testUuid("team"),
+			"team",
+			"Team",
+			term(literal("East")),
+		),
+		{
+			...hiddenSearchInputDef(
+				testUuid("old-location"),
+				"old_location",
+				"Previous location",
+				term(literal("Start")),
+			),
+			addressReceiver: {
+				kind: "address-clear",
+				source,
+				component: "unknown_component",
+			},
+		},
+	]);
+	await expect(search([region])).rejects.toThrow("doesn't show region");
+	const picked = await search([region, city, generated], true);
+	expect(Object.fromEntries(picked.inputValues)).toEqual({
+		city: "Brook",
+		region: "Upper valley",
+		team: "East",
+	});
+	expect((await search([generated], true)).submitted).toEqual([generated]);
+	// Clear the entire screen, then pick another address.
+	expect((await search([region], true)).submitted).toEqual([region]);
+	const changed = await search(
+		[
+			region,
+			{ name: "team", value: "West" },
+			{ name: "old_location", value: "West" },
+		],
+		true,
+	);
+	expect(changed.inputValues.get("team")).toBe("East");
+	expect(changed.inputValues.get("old_location")).toBe("Start");
+}, 12_000);
+
+it("rechecks cleared prompts and generated answers for both a parent choice and an inline Search", async () => {
+	const parent = testUuid("choice-parent");
+	const child = testUuid("choice-child");
+	const list = (key: string) => ({
+		...caseListConfig([{ field: "case_name", header: "Name" }]),
+		searchInputs: [
+			simpleSearchInputDef(
+				testUuid(`${key}-name`),
+				"case_name",
+				"Name",
+				"text",
+				"case_name",
+				{ default: term(literal("Starting name")) },
+			),
+			hiddenSearchInputDef(
+				testUuid(`${key}-team`),
+				"team",
+				"Team",
+				term(literal("East")),
+			),
+		],
+	});
+	const doc = buildDoc({
+		caseTypes: [
+			{ name: "household", properties: [] },
+			{ name: "member", parent_type: "household", properties: [] },
+		],
+		modules: [
+			{
+				uuid: parent,
+				name: "Households",
+				caseType: "household",
+				caseListConfig: list("household"),
+				forms: [{ name: "Review household", type: "followup" }],
+			},
+			{
+				uuid: child,
+				name: "Members",
+				caseType: "member",
+				parentCaseModuleUuid: parent,
+				caseSearchConfig: { formsReadSearch: true },
+				caseListConfig: list("member"),
+				forms: [{ name: "Review member", type: "followup" }],
+			},
+		],
+	});
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing worker.");
+	const check = (parentTeam: string, childTeam: string) =>
+		searchClaimMemberships(
+			{
+				doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+				language: "eng",
+				appId: doc.appId,
+				projectId: "project",
+				identity,
+				device: webAppsDevice(),
+				deviceCases: { rows: [], indices: [] },
+				lookup: {
+					projectRevision: "0",
+					definitions: [],
+					rowsByTable: new Map(),
+				},
+				caseTypeSchemas: buildCaseTypeMap(doc),
+				timeZone: "UTC",
+				restoreScope: { ownerIds: ["worker"] },
+				selections: {},
+			},
+			[
+				{
+					moduleUuid: child,
+					caseIds: ["member"],
+					answers: [{ name: "team", value: childTeam }],
+				},
+			],
+			[
+				{
+					moduleUuid: parent,
+					caseIds: ["household"],
+					answers: [{ name: "team", value: parentTeam }],
+				},
+			],
+		);
+	const checked = await check("East", "East");
+	expect(
+		checked.map(({ query }) => query.searchPopulation?.request?.parameters),
+	).toEqual([[], []]);
+	await expect(check("West", "East")).rejects.toThrow(SearchChoiceUnavailable);
+	await expect(check("East", "West")).rejects.toThrow(SearchChoiceUnavailable);
+}, 12_000);
+
+it("checks completed Search choices after clearing the region and both date bounds", async () => {
+	if (promptLookupContext.kind !== "available")
+		throw new Error("The region choices need their lookup table.");
+	const table = promptLookupContext.definitions[0];
+	const [code, label] = table.columns;
+	const region = testUuid("default-region");
+	const doc = buildDoc({
+		caseTypes: [
+			{
+				name: "person",
+				properties: [
+					{ name: "region", label: "Region", data_type: "text" },
+					{ name: "destination", label: "Destination", data_type: "text" },
+					{ name: "visits", label: "Dates", data_type: "date" },
+				],
+			},
+		],
+		modules: [
+			{
+				name: "Visits",
+				caseType: "person",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [
+						simpleSearchInputDef(region, "region", "Region", "text", "region", {
+							default: term(literal("north")),
+						}),
+						simpleSearchInputDef(
+							testUuid("offered-region"),
+							"destination",
+							"Destination",
+							"select",
+							"destination",
+							{
+								options: {
+									kind: "lookup",
+									tableId: table.id,
+									valueColumnId: code.id,
+									labelColumnId: label.id,
+									filter: or(
+										isBlank(input(region)),
+										eq(tableColumn(table.id, code.id), input(region)),
+									),
+								},
+							},
+						),
+						simpleSearchInputDef(
+							testUuid("visit-date-range"),
+							"visits",
+							"Dates",
+							"date-range",
+							"visits",
+							{ default: term(literal("__range__2026-01-01__2026-01-31")) },
+						),
+					],
+				},
+				forms: [],
+			},
+		],
+	});
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing worker.");
+	const context = {
+		identity,
+		device: webAppsDevice(),
+		cases: { rows: [], indices: [] },
+		lookup: {
+			projectRevision: "1",
+			definitions: promptLookupContext.definitions,
+			rowsByTable: promptLookupRows,
+		},
+	};
+	const moduleUuid = doc.moduleOrder[0];
+	const south = { name: "destination", value: "south" };
+	const check = (answers: { name: string; value: string }[]) =>
+		evaluateSearch(
+			doc,
+			{ moduleUuid, answers, submittedForChoice: true },
+			context,
+		);
+	expect((await check([south])).submitted).toEqual([south]);
+	const north = { name: "region", value: "north" };
+	expect((await check([south, north])).submitted).toEqual([north]);
 });
 
 it("lists only names of the requested status and type from the worker's restore", () => {

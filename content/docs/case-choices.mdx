@@ -111,9 +111,33 @@ Each entry can have its own name, icon, opening choices, finish button and desti
 
 **Cases this form uses** shows the records in the order the worker will supply them. You can choose a different list for a shared choice, add another choice, or leave out one that the questions and record changes do not use. **Restore a shared choice** brings back a choice you left out. You can give each entry a Preview run to follow its own route through the same questions.
 
-A shared entry can also calculate its own case ID. If that ID reaches a different
-case type, the shared form keeps the case’s type and writes to the case the
-worker opened. You can follow the entry in Preview to check where its answers
-are saved.
+When you bring an app in from CommCare HQ, a form can send the worker
+straight to a shared entry. The worker follows that entry’s case choices
+and answers the questions from the original form. A shared entry can also
+calculate its own case ID. Answers go to the case the worker opens.
+
+For example, a form asks for a visit. A worker finds a clinic through
+Search or arrives from a form that passes along the clinic. On Android,
+the form can open on that clinic. Web Apps checks the visit list again.
+If a form passes a clinic that isn’t on the list, Web Apps can open
+an empty list. A search with no text shows all available visits. In
+Preview, pressing Enter in the empty filter does the same thing.
+
+Saving an ordinary answer leaves the case type alone. Some forms from
+CommCare HQ also set the type when they save an external ID or close
+the case. For example, a household form that opens a visit can change
+that visit to a household. Preview shows the type after the form saves.
+If a shared choice would turn a case into a worker record or change
+a worker record’s type, you can choose a list with the original form’s
+case type.
+
+If the form returns to the previous task on Android, the worker can
+choose a different last case while keeping the earlier choices.
+On Web Apps, a menu where several forms share one list checks the
+case again before showing the forms. For example, saving a visit as
+complete can take it off a list of open visits. If the list opens empty,
+the worker can search it or open it again to choose another visit
+and then pick a form. A form that asks for another
+record after that still opens its own picker.
 
 If an entry should open a different form, choose it under **Form this entry opens**. The entry takes the new form’s opening choices, followed by its own extra choices. It keeps its calculated values and adds the ones the new form supplies.

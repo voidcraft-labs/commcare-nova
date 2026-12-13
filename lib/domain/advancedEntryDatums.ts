@@ -220,6 +220,16 @@ export function ownFormSelectionIndex(
 	return count === 0 ? undefined : count - 1;
 }
 
+/** The form's primary selection on this route, including an implicit
+ * menu choice or a replacement on a shared form. */
+export function ownFormChoice(
+	doc: BlueprintDoc,
+	uuid: Uuid,
+): FormCaseSelection | undefined {
+	const index = ownFormSelectionIndex(doc, uuid);
+	return index === undefined ? undefined : formCaseSelections(doc, uuid)[index];
+}
+
 /** Which record the shared questions execute against. An omitted parent choice
  * leaves the entry without an own record. A calculated replacement is singular. */
 export function formEntryRecord(doc: BlueprintDoc, uuid: Uuid) {
@@ -234,11 +244,7 @@ export function formEntryRecord(doc: BlueprintDoc, uuid: Uuid) {
 			menu,
 			requiresCase: !!form && CASE_LOADING_FORM_TYPES.has(form.type),
 		};
-	const index = ownFormSelectionIndex(doc, uuid);
-	const row =
-		index === undefined
-			? undefined
-			: explicitFormCaseSelections(doc, uuid)?.[index];
+	const row = ownFormChoice(doc, uuid);
 	const list =
 		row?.source.kind === "choose" ? doc.modules[row.source.module] : undefined;
 	return {

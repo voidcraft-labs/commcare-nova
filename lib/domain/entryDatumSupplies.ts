@@ -552,7 +552,7 @@ export function formLinkTargetSupplies(
 				form: target.formUuid,
 			},
 			new Set(
-				doc.forms[target.formUuid]?.caseSelections
+				entrySelectionSettings(doc.forms[target.formUuid])
 					?.filter((row) => row.source.kind === "choose")
 					.map((row) => row.uuid),
 			),

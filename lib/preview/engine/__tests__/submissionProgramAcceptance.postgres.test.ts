@@ -30,6 +30,7 @@ import {
 	f,
 } from "@/lib/__tests__/docHelpers";
 import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
+import { sharedWorkerEntry } from "@/lib/__tests__/sharedWorkerEntry";
 import { sharedWorkerRepeat } from "@/lib/__tests__/sharedWorkerRepeat";
 import {
 	AuthoringScope,
@@ -2494,6 +2495,179 @@ describe("engine → builder → executor acceptance", () => {
 			const copied = await loadCase(store, SESSION_CASE);
 			expect(copied?.properties).toMatchObject({ closed: "open" });
 			expect(copied?.properties.op_status ?? "").toBe(answer.trim());
+		},
+	);
+
+	it.each([
+		{ assignment: "implicit worker", caseType: "commcare-user" },
+		{ assignment: "implicit foreign", caseType: "patient" },
+		{ assignment: "implicit blank", caseType: "" },
+		{ assignment: "authored", caseType: "patient", retype: "patient" },
+	])(
+		"allows only a same-type ordering update on the worker record ($assignment)",
+		async ({ caseType, retype }) => {
+			const worker = {
+				case_id: SECOND_SESSION_CASE,
+				case_type: "commcare-user",
+				case_name: "Worker",
+				status: "open" as const,
+				properties: { hq_user_id: ACTOR },
+			};
+			// A saved calculation can reach the same authenticated row by ID.
+			// Its own block still supplies the type it would write there.
+			const direct = caseType === worker.case_type;
+			const { doc, formUuid } = acceptanceDoc(() => [
+				{
+					uuid: OP_ROOT,
+					id: "check_worker",
+					action: "update",
+					caseType,
+					...(retype !== undefined && { retype }),
+					target: direct
+						? { kind: "worker-record" }
+						: { kind: "expression", expr: term(literal(worker.case_id)) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "check_worker"],
+						...(!direct && { keepTargetId: true as const }),
+					},
+				},
+			]);
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/external_code", "visited");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: worker.case_type,
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			await store.insert({ appId: APP_ID, row: worker });
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const pending = submit(doc, engine, store, undefined, undefined, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			if (direct) {
+				const receipt = await pending;
+				expect(
+					receipt.operations.find((op) => op.operationUuid === OP_ROOT),
+				).toMatchObject({ executed: true, caseId: worker.case_id });
+				expect(
+					receipt.caseDatabasePatch?.rows.find(
+						(row) => row.case_id === worker.case_id,
+					),
+				).toMatchObject(worker);
+			} else {
+				await expect(pending).rejects.toMatchObject({
+					rejection: { kind: "target", reason: "managed-worker-record" },
+				});
+			}
+			expect((await loadCase(store, SESSION_CASE))?.external_id).toBe(
+				direct ? "visited" : "seed-external",
+			);
+			expect(
+				await store.query({
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: worker.case_type,
+				}),
+			).toMatchObject([worker]);
+		},
+	);
+
+	it.each([
+		"implicit update",
+		"external ID guard",
+		"worker alias",
+		"ordinary answer",
+	] as const)(
+		"protects the patient selected by a shared worker form (%s)",
+		async (change) => {
+			// Exercise submission of an already committed form independently
+			// of what the current authoring gate permits on the next edit.
+			const alias = change === "worker alias";
+			const { doc, shared, selection, op } = sharedWorkerEntry(
+				APP_ID,
+				alias ? "implicit update" : change,
+			);
+			const replacement = doc.forms[shared].shadowOf?.selections[0];
+			if (alias && replacement)
+				replacement.source = {
+					kind: "expression",
+					value: term(literal(SESSION_CASE)),
+				};
+			const input = buildEngineInput(doc, shared, null);
+			if (!input) throw new Error("Expected the shared worker form.");
+			const engine = new FormEngine(input);
+			engine.setValue("/data/note", "Checked");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "commcare-user",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			// A calculated ID can still point to the device's worker record
+			// after another spelling of the ID changed the stored row.
+			const cases = openingCaseData(snapshot);
+			const pending = submit(doc, engine, store, undefined, undefined, {
+				cases: alias
+					? {
+							...cases,
+							rows: cases.rows.map((row) => ({
+								...row,
+								deviceReceivedCaseId: row.case_id,
+								case_type: "commcare-user",
+								properties: { hq_user_id: ACTOR },
+							})),
+						}
+					: cases,
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: alias ? [] : [{ selection, caseId: SESSION_CASE }],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			if (change === "ordinary answer") {
+				const receipt = await pending;
+				expect(receipt.caseDatabasePatch?.rows).toMatchObject([
+					{
+						case_id: SESSION_CASE,
+						case_type: "patient",
+						properties: { visit_note: "Checked" },
+					},
+				]);
+			} else {
+				await expect(pending).rejects.toMatchObject({
+					rejection: {
+						kind: "target",
+						operationUuid: op,
+						reason: "managed-worker-record",
+					},
+				});
+			}
+			const patient = await loadCase(store, SESSION_CASE);
+			expect(patient?.case_type).toBe("patient");
+			expect(patient?.external_id).toBe("seed-external");
+			expect(patient?.properties).toEqual(
+				change === "ordinary answer" ? { visit_note: "Checked" } : {},
+			);
 		},
 	);
 

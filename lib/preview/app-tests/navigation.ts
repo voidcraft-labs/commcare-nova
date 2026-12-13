@@ -28,7 +28,10 @@ import {
 } from "@/lib/domain/listedForms";
 import type { Platform } from "@/lib/domain/platforms";
 import { previewExpressionContext } from "@/lib/preview/engine/expressionContext";
-import type { PreviewEntryChoice } from "@/lib/session/types";
+import type {
+	PreviewCaseChoice,
+	PreviewEntryChoice,
+} from "@/lib/session/types";
 import { EMPTY_AFTER_SUBMIT_STACK } from "../afterSubmitStack";
 import { caseListMenuItemSelection } from "../caseListMenuItemRoute";
 import { previewCaseSelectionPath } from "../caseSelectionNavigation";
@@ -52,7 +55,10 @@ import {
 	previewParentCaseBeforeMenu,
 	previewParentCaseListHasDetails,
 } from "../engine/parentCaseSelection";
-import { previousTaskFormSelectors } from "../engine/previousTask";
+import {
+	previousTaskFormChoices,
+	previousTaskFormSelectors,
+} from "../engine/previousTask";
 import {
 	combineNavigationVisibility,
 	dependentMenuSelectionUuids,
@@ -87,6 +93,14 @@ export function appTestEntryScreen(platform: Platform): AppTestScreen {
 		: { kind: "home" };
 }
 
+/** Back and a change of language both ask Web Apps for the list again.
+ * The empty list from the submission belongs to that response alone. */
+export function revisitAppTestList(screen: AppTestScreen): AppTestScreen {
+	return screen.kind === "records" && screen.partialFrame
+		? { ...screen, partialFrame: undefined }
+		: screen;
+}
+
 /**
  * The screen Back returns to. A form it returns to opens a fresh entry,
  * reading the session's device cases and its search again; that entry is no
@@ -97,7 +111,7 @@ export function appTestBackScreen(
 	prior: AppTestScreen,
 	deviceCases: AppTestSessionState["deviceCases"],
 ): AppTestScreen {
-	if (prior.kind !== "form") return prior;
+	if (prior.kind !== "form") return revisitAppTestList(prior);
 	const {
 		caseListRegistrationLaunch: _ended,
 		entry: _retired,
@@ -649,8 +663,20 @@ export function enterAppTestForm(
 		entry.form.caseSelections !== undefined ||
 		entry.form.shadowOf !== undefined ||
 		(selection === undefined && entryWalksChoices(context.doc, formUuid))
-	)
-		return appTestFormOpening(context, state, moduleUuid, formUuid, []);
+	) {
+		// The menu already collected this choice. Opening a sibling consumes
+		// the common datum without replaying the list or the form command.
+		const choices =
+			state.screen.kind === "menu" && state.screen.moduleUuid === moduleUuid
+				? previousTaskFormChoices(
+						context.doc,
+						formUuid,
+						state.selections,
+						state.screen.sharedFormUuid,
+					)
+				: [];
+		return appTestFormOpening(context, state, moduleUuid, formUuid, choices);
+	}
 	if (state.screen.kind === "menu" && state.screen.taskCases) {
 		const [first, ...remaining] = previousTaskFormSelectors(
 			context.doc,
@@ -705,6 +731,19 @@ export function enterAppTestForm(
 	};
 }
 
+/** An automatic Search displays the starting answers without sending
+ * them as filters. Keep that distinction through Details and later claims. */
+export function appTestSearchSource(
+	screen: AppTestRecordsScreen | undefined,
+): PreviewCaseChoice["searchSource"] {
+	if (!screen?.searchAnswers) return;
+	return {
+		moduleUuid: screen.moduleUuid,
+		answers: screen.searchAnswers,
+		...(screen.searchEntry?.defaultSearch && { defaultSearch: true as const }),
+	};
+}
+
 export function selectAppTestRecords(
 	context: AppTestContext,
 	state: AppTestSessionState,
@@ -715,12 +754,15 @@ export function selectAppTestRecords(
 		throw new AppTestActionError(
 			"Open a record list before selecting records.",
 		);
-	if (screen.formEntry) {
+	const searchSource = appTestSearchSource(screen);
+	if (screen.formEntry && !screen.formEntry.opensMenu) {
 		const entry = screen.formEntry;
 		if (rows.length !== 1)
 			throw new AppTestActionError("Choose one record for this form.");
 		const chosen = {
 			...previewCaseChoiceOf(rows[0]),
+			...(searchSource &&
+				rows[0].heldOnDevice !== undefined && { searchSource }),
 			selectionUuid: entry.next.selectionUuid,
 			earlierValues: entry.values,
 		};
@@ -756,6 +798,7 @@ export function selectAppTestRecords(
 		);
 	const selections = { ...state.selections };
 	const selectsForMenu =
+		screen.formEntry?.opensMenu ||
 		!!screen.returnModules?.length ||
 		(screen.retainedFormTarget !== undefined &&
 			screen.retainedFormTarget.moduleUuid !== screen.moduleUuid) ||
@@ -765,13 +808,7 @@ export function selectAppTestRecords(
 		caseType: mod.caseType,
 		cases: rows.map((row) => ({
 			...previewCaseChoiceOf(row),
-			...(screen.searchAnswers !== undefined &&
-				row.heldOnDevice !== undefined && {
-					searchSource: {
-						moduleUuid: screen.moduleUuid,
-						answers: screen.searchAnswers,
-					},
-				}),
+			...(searchSource && row.heldOnDevice !== undefined && { searchSource }),
 			caseName: row.case_name || "Case",
 			caseProperties: Object.fromEntries(caseRowToFormPreload(row)),
 		})),
@@ -784,6 +821,20 @@ export function selectAppTestRecords(
 		))
 			delete selections[uuid];
 	}
+	if (screen.formEntry?.opensMenu)
+		return {
+			...state,
+			selections,
+			screen: {
+				kind: "menu",
+				moduleUuid: screen.moduleUuid,
+				// Implicit forms read the selected case directly from the menu.
+				...(screen.formEntry.opensMenu === "explicit" && {
+					sharedFormUuid: screen.formEntry.formUuid,
+				}),
+				taskCases: screen.taskCases,
+			},
+		};
 	const next: AppTestSessionState = {
 		...state,
 		selections,

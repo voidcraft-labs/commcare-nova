@@ -93,7 +93,10 @@ import { snapshotXPathWorkerInstance } from "../xpath/workerProjection";
 import type { XPathWorkerInstances } from "../xpath/workerProtocol";
 import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import type { PreviewSearchSessionValues } from "./identity";
-import type { PreviewLookupData } from "./lookupEvaluation";
+import {
+	expressionLookupsCovered,
+	type PreviewLookupData,
+} from "./lookupEvaluation";
 import { previewWorkerPropertyBinding } from "./workerExpressionBindings";
 import {
 	type CaseDatabaseSnapshot,
@@ -285,6 +288,7 @@ interface CandidateFrame {
  */
 function candidateFrames(
 	input: FormLinkEvaluationInput,
+	canReplay?: (predicate: NonNullable<ProjectedFormLink["xpath"]>) => boolean,
 ): readonly CandidateFrame[] {
 	const { doc, formUuid } = input;
 	const form = doc.forms[formUuid];
@@ -298,13 +302,42 @@ function candidateFrames(
 			? []
 			: [{ source: undefined, choice: { kind: "post-submit", destination } }];
 	}
+	// The destination may have none of the tables read by the source.
+	// Projection also prints manual assignments on unchosen routes.
+	// Neither is part of a receipt for an automatic match.
+	if (
+		canReplay &&
+		formLinkEntries(form).some(
+			(entry) =>
+				entry.link.datums?.length ||
+				(entry.role === "destination" &&
+					entry.link.condition &&
+					!expressionLookupsCovered(entry.link.condition, undefined)),
+		)
+	)
+		return [];
 	const projected = projectAfterSubmit(
 		doc,
-		formLinkEvaluationProjectionContext(input),
+		// For receipt replay, keep worker-record reads as paths. A
+		// fallback from the current identity would turn them into
+		// apparent literals before the replay check could see them.
+		canReplay
+			? formLinkProjectionContext(doc, { entryMetadataOnly: true })
+			: formLinkEvaluationProjectionContext(input),
 		formUuid,
 		input.routeMenuUuid,
 	);
 	if (projected === undefined) return [];
+	// A receipt may know less than the worker who submitted. Decide
+	// whether the whole dispatch can be replayed before evaluating any
+	// condition, including the negations used to choose Otherwise.
+	if (
+		canReplay &&
+		(projected.links.some(({ xpath }) => xpath && !canReplay(xpath)) ||
+			(projected.fallback.kind === "built-in" &&
+				!canReplay(projected.fallback.xpath)))
+	)
+		return [];
 	const print = (link: { readonly xpath?: ProjectedFormLink["xpath"] }) =>
 		link.xpath === undefined
 			? undefined
@@ -477,9 +510,12 @@ export function createFormLinkWorkerWorld(
  */
 export function evaluateAfterSubmit(args: {
 	readonly input: FormLinkEvaluationInput;
+	readonly canReplay?: (
+		predicate: NonNullable<ProjectedFormLink["xpath"]>,
+	) => boolean;
 }): readonly AfterSubmitFrameChoice[] {
 	const evalCtx = formLinkEvalContext(args.input);
-	return candidateFrames(args.input).flatMap((frame) =>
+	return candidateFrames(args.input, args.canReplay).flatMap((frame) =>
 		frame.source === undefined || toBoolean(evaluate(frame.source, evalCtx))
 			? [frame.choice]
 			: [],

@@ -38,8 +38,8 @@ import { PREVIEW_UNKNOWN_WORKER_KEYS } from "./workerSessionKeys";
 
 /** The places instance's id, in every form and link that reads them. */
 const LOCATIONS_INSTANCE_ID = "locations";
-/** The session's id. Its only part Preview can leave a key out of is the
- *  worker's data (`xpathInstances.ts::commcareSessionXPathInstance`). */
+/** The session holds both the worker's keys and the choices reached so far
+ *  (`xpathInstances.ts::commcareSessionXPathInstance`). */
 const SESSION_INSTANCE_ID = "commcaresession";
 const SEARCH_INPUT_INSTANCE_PREFIX = "search-input:";
 
@@ -68,7 +68,11 @@ export type PreviewDataRefusalReason =
 	| { readonly kind: "project-search" }
 	| { readonly kind: "search-answers-not-loaded" }
 	/** A value read below an instance that holds nothing, named by its id. */
-	| { readonly kind: "empty-instance"; readonly instanceId: string }
+	| {
+			readonly kind: "empty-instance";
+			readonly instanceId: string;
+			readonly missingSessionDatum?: true;
+	  }
 	/** A case owner moved to the worker's place at a level, for a worker
 	 * assigned nowhere: Core refuses the owner's read when the form opens
 	 * (`lib/commcare/xpath/wire/tree.ts::WirePath.refusesEmpty`). */
@@ -185,6 +189,7 @@ export function previewDataRefusalOf(
 		return new PreviewDataRefusal({
 			kind: "empty-instance",
 			instanceId: error.missedIn,
+			...(error.missingSessionDatum && { missingSessionDatum: true }),
 		});
 	}
 	return undefined;
@@ -225,6 +230,7 @@ export function workerFailureError(failure: XPathRuntimeFailure): Error {
 		? new XPathInvalidPathError(
 				failure.refusal.instanceId,
 				failure.refusal.missingInstance,
+				failure.refusal.missingSessionDatum,
 			)
 		: new XPathInvalidCaseOpenedDateError();
 }
@@ -314,7 +320,10 @@ export function previewDataRefusalSubject(
 		return { kind: "starting-choice", input: reason.input };
 	const { instanceId } = reason;
 	if (instanceId === LOCATIONS_INSTANCE_ID) return { kind: "places" };
-	if (instanceId === SESSION_INSTANCE_ID) return { kind: "worker-information" };
+	if (instanceId === SESSION_INSTANCE_ID)
+		return reason.missingSessionDatum
+			? { kind: "other" }
+			: { kind: "worker-information" };
 	if (instanceId.startsWith(SEARCH_INPUT_INSTANCE_PREFIX))
 		return { kind: "search-answers" };
 	const table = lookupData?.naming.tables.find(

@@ -25,6 +25,8 @@ import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
 import { advancedLoadChain } from "@/lib/domain/advancedEntryDatums";
 import {
 	caseSelectionRouteCaseAction,
+	entryChoiceBehavior,
+	formEntryParentCase,
 	parentCaseConstraint,
 	parentCaseIndex,
 } from "../caseSelectionNavigation";
@@ -33,6 +35,41 @@ const HOUSEHOLD_CHOICE = {
 	caseType: "household",
 	cases: [{ caseId: "h-1" }, { caseId: "h-2" }],
 };
+
+describe("a form step with standalone Search", () => {
+	it("limits only the local list to the earlier choice on its named link", () => {
+		const under = {
+			caseType: "household",
+			caseId: "h-1",
+			identifier: "home",
+		};
+		expect(formEntryParentCase(under, true)).toBeUndefined();
+		expect(formEntryParentCase(under, false)).toEqual({
+			caseType: "household",
+			caseIds: ["h-1"],
+			index: "home",
+		});
+		expect(formEntryParentCase(undefined, false)).toBeUndefined();
+	});
+
+	it("waits for a worker to choose a sole Search result before claiming it", () => {
+		const step = { confirms: false, autoSelectSingle: true };
+		expect(entryChoiceBehavior(step, true, false)).toEqual({
+			confirms: false,
+			autoSelectSingle: false,
+		});
+		expect(entryChoiceBehavior(step, false, false)).toEqual(step);
+	});
+
+	it("shows Search details even when a later choice skips the local confirmation", () => {
+		const step = { confirms: false, autoSelectSingle: true };
+		expect(entryChoiceBehavior(step, true, true)).toEqual({
+			confirms: true,
+			autoSelectSingle: false,
+		});
+		expect(entryChoiceBehavior(step, false, true)).toEqual(step);
+	});
+});
 
 /** A follow-up of a member chosen under its household. With `identifier`,
  *  the form also makes a member linked to that household under the name. */

@@ -21,7 +21,10 @@ import {
 	type OnDeviceDateAddIssue,
 } from "@/lib/commcare/validator/onDeviceCompatibility";
 import { rethrowWorkStop } from "@/lib/commcare/workMeter";
-import { saveToCaseActions } from "@/lib/commcare/xform/saveToCaseActions";
+import {
+	generatedCaseTypes,
+	saveToCaseActions,
+} from "@/lib/commcare/xform/saveToCaseActions";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { w } from "@/lib/commcare/xpath/wire/builders";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
@@ -311,6 +314,45 @@ export function sharedEntryWriteFindings(
 	const errors: ValidationError[] = [];
 	for (const { op, actual } of changed) {
 		const worker = actual === USERCASE_CASE_TYPE;
+		const declared = operationCaseType(doc, parent.uuid, op);
+		if (worker || declared === USERCASE_CASE_TYPE) {
+			const placements = planPlacements(doc, parent.uuid).placements;
+			const block = placements.get(op.uuid);
+			if (block?.placement.kind === "save-to-case" && !block.sharesWith) {
+				const operations = orderedCaseOperations(parent);
+				const target = op.target;
+				const { implicitType, guardCaseType } = generatedCaseTypes(
+					op,
+					parent.type,
+					declared,
+					{
+						severalOwn: caseSlotFacts(doc, parent.uuid).severalCases,
+						sharesClose: placements.get("own-close")?.sharesWith === op.uuid,
+						producer:
+							target?.kind === "op"
+								? operations.find(({ uuid }) => uuid === target.opUuid)
+								: undefined,
+						severalTypes: analyzeCaseOperationTargetOrder(
+							doc,
+							parent.uuid,
+							operations,
+							placements,
+						).directTargetTypes.has(op.uuid),
+					},
+				);
+				if (implicitType !== undefined || guardCaseType !== undefined)
+					errors.push(
+						opError(
+							ctx,
+							op,
+							"CASE_OPERATION_TARGET_INVALID",
+							worker
+								? `“${entry.name}” would change the worker record’s case type. You can choose a list with the original form’s case type.`
+								: `“${entry.name}” would turn the selected case into a worker record. You can choose a list with the original form’s case type.`,
+						),
+					);
+			}
+		}
 		if (worker && op.action === "own") {
 			validateOwnWorkerFacets(ctx, op, errors);
 			if (entry.type === "close")

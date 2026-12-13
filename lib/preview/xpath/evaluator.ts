@@ -991,6 +991,13 @@ export function stepValidity(
 ): XPathPathValidity {
 	if (base.validity !== true || templateExists) return base.validity;
 	const representative = base.schemaNodes[0] ?? base.candidates[0];
+	// SessionInstanceBuilder puts choices under /session/data and worker
+	// keys under /session/user/data. Keep the distinction without the key.
+	if (
+		representative?.instanceId === "commcaresession" &&
+		representative.path === "/session/data"
+	)
+		return { missedIn: representative.instanceId, missingSessionDatum: true };
 	return { missedIn: representative?.instanceId ?? null };
 }
 

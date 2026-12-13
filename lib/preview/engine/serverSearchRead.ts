@@ -11,6 +11,7 @@ import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import { searchOwnerOverride } from "@/lib/domain/modules";
 import "server-only";
 import type { RestoreScope } from "@/lib/case-store";
+import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import type { BlueprintDoc, CaseType, LanguageTag, Uuid } from "@/lib/domain";
 import {
 	CASEDB_READING,
@@ -23,6 +24,7 @@ import { searchRuntimeGlobalValidationMessage } from "@/lib/domain/searchRuntime
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { caseListStep } from "../caseListPhase";
 import {
+	formEntryParentCase,
 	parentCaseConstraint,
 	previewCaseSelectionPath,
 } from "../caseSelectionNavigation";
@@ -32,6 +34,7 @@ import {
 	menuWithWorkerSelection,
 	projectWorkerModule,
 	type WorkerListPurpose,
+	workerListExcludedOwners,
 	workerListFor,
 	workerListReadConfig,
 } from "../workerModule";
@@ -83,7 +86,9 @@ export interface ServerSearchWorld {
 export interface ServerSearchRequest {
 	readonly completeForForm?: boolean;
 	readonly selectingForModuleUuid?: Uuid;
-	readonly advancedListItem?: boolean;
+	/** Which datum supplies the list. A form selection can precede the
+	 * commands on an Advanced menu, without a pending form entry. */
+	readonly listPurpose?: WorkerListPurpose;
 	readonly formEntry?: {
 		readonly chosenCaseIds: Readonly<Record<string, string>>;
 		readonly sessionData: Readonly<Record<string, string>>;
@@ -98,12 +103,17 @@ export interface ServerSearchRequest {
 	readonly entry?: SearchEvaluationInput["entry"];
 	/** Omitted observes the screen; an empty array presses Search with defaults. */
 	readonly answers?: readonly { name: string; value: string }[];
+	/** A result carries the completed answers for a membership check. */
+	readonly submittedForChoice?: boolean;
+	readonly openedRanges?: SearchEvaluationInput["openedRanges"];
 	/** The case a no-matches form registered, which Results then show alone. */
 	readonly registeredCaseId?: string;
 	/** The return frame ended on this search: Results show no row
 	 *  (`PreviewSearchState`'s `listsNoRow`). */
 	readonly listsNoRow?: true;
 }
+
+export { formEntryParentCase };
 
 /**
  * What a session's read stands for: a search's population reads HQ's search,
@@ -160,11 +170,9 @@ export async function serverRecordsRead(
 		source && source !== request.moduleUuid
 			? world.doc.modules[source]
 			: undefined;
-	const listPurpose: WorkerListPurpose | undefined = request.formEntry
+	const listPurpose = request.formEntry
 		? "form-selection"
-		: request.advancedListItem
-			? "advanced-list-item"
-			: undefined;
+		: request.listPurpose;
 	const mod = workerListFor(
 		menuWithWorkerSelection(menu, selected),
 		listPurpose,
@@ -181,6 +189,8 @@ export async function serverRecordsRead(
 			submitted: request.submitted,
 			entry: request.entry,
 			answers: request.answers,
+			submittedForChoice: request.submittedForChoice,
+			openedRanges: request.openedRanges,
 			completeForForm: request.completeForForm,
 		},
 		{
@@ -215,7 +225,13 @@ export async function serverRecordsRead(
 		world.selections,
 		request.selectingForModuleUuid,
 	);
-	if (!listPurpose && caseContext.requiredParentCase)
+	// An implicit form choice still needs the menu's parent. Only an
+	// explicit entry brings its own parent binding.
+	if (
+		!request.formEntry &&
+		listPurpose !== "advanced-list-item" &&
+		caseContext.requiredParentCase
+	)
 		throw refuse("parent-required");
 	/* A completed or submitted search's Results read HQ's search population,
 	 * as the browser's do; a browse list reads the session's restore. */
@@ -286,6 +302,9 @@ export async function serverRecordsRead(
 	 * stops the list where Preview's Results read stops, and is the list's. */
 	const inheritedOwnerRule =
 		!searched || searchOwnerOverride(mod.caseListConfig) === undefined;
+	const browseOwnerRule = searched
+		? undefined
+		: workerListExcludedOwners(mod, listPurpose, false);
 	if (
 		readsResults &&
 		inheritedOwnerRule &&
@@ -330,14 +349,11 @@ export async function serverRecordsRead(
 						),
 					}),
 					parentCase: request.formEntry
-						? request.formEntry.under
-							? {
-									caseType: request.formEntry.under.caseType,
-									caseIds: [request.formEntry.under.caseId],
-									index: request.formEntry.under.identifier,
-								}
-							: undefined
-						: request.advancedListItem
+						? formEntryParentCase(
+								request.formEntry.under,
+								searched && !search.formsReadSearch && !registeredCaseId,
+							)
+						: listPurpose === "advanced-list-item"
 							? undefined
 							: parentCaseConstraint(
 									world.doc,
@@ -369,6 +385,11 @@ export async function serverRecordsRead(
 					authoredExcludedOwnerIds: inheritedOwnerRule
 						? search.authoredExcludedOwnerIds
 						: undefined,
+					// The local datum joins this rule to its filter in one
+					// bracket. Even a numeric filter is then a Boolean test.
+					listOwnerClause:
+						browseOwnerRule !== undefined &&
+						excludedOwnerClauseWritten(browseOwnerRule),
 					...(searched
 						? {
 								searchPopulation: {

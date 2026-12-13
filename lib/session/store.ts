@@ -59,6 +59,7 @@ import type { Event } from "@/lib/log/types";
 import { EMPTY_AFTER_SUBMIT_STACK } from "@/lib/preview/afterSubmitStack";
 import { effectivePreviewPlatform } from "@/lib/preview/platform";
 import { previewSelectionsTargetOf } from "@/lib/routing/previewSelectionsHistory";
+import { journalAfterSubmission } from "./previewJournal";
 import {
 	NO_SEARCH_INPUTS_GIVEN,
 	type PreviewSearchInputsGiven,
@@ -321,6 +322,20 @@ export interface BuilderSessionState {
 	 *  selections back (`restorePreviewSelections`) as Web Apps replays a
 	 *  popped address's selections. */
 	previewTaskId: string;
+
+	/** Choices supplied by a Web Apps submission on this move only. Reaching
+	 * one of these pickers means the frame stopped before taking its case. */
+	previewFrameChoices:
+		| {
+				readonly session: string;
+				readonly move: number;
+				readonly moduleUuid: string;
+				readonly language: string;
+				readonly selectionUuids?: readonly string[];
+				/** Stays requested if a refused pick reopens the same list. */
+				readonly requested?: true;
+		  }
+		| undefined;
 
 	/** Each module's search context in the running app, keyed by module
 	 * uuid; an absent entry is "not searched". Cleared with the other
@@ -741,6 +756,17 @@ export interface BuilderSessionState {
 	 *  case list feeds and the selected case. No-ops when shallow-equal so
 	 *  repeated sets don't notify subscribers. */
 	setPreviewCaseTarget: (target: PreviewCaseTarget | undefined) => void;
+	/** A new request ends the initial empty list. A successful choice
+	 *  also releases any later pickers the frame tried to answer. */
+	resolvePreviewFrame: (
+		picker: {
+			readonly session: string;
+			readonly move: number;
+			readonly moduleUuid: string;
+			readonly selectionUuid?: string;
+		},
+		outcome: "request-list" | "refused" | "selected",
+	) => void;
 	/** Set (or end) the Register launch's form entry. No-ops when the same
 	 *  launch is set again. */
 	setPreviewCaseListRegistrationEntry: (
@@ -1048,6 +1074,7 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 				previewAndroidDeviceId: uuidv4(),
 				previewSessionId: newPreviewSessionId(),
 				previewTaskId: newPreviewSessionId(),
+				previewFrameChoices: undefined,
 
 				/* Chrome */
 				sidebars: {
@@ -1565,23 +1592,38 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 
 				notePreviewSubmission(run, generation, entryKey, receipt) {
 					const current = get();
-					if (generation !== current.previewJournalGeneration) return;
-					const held = current.previewUnsyncedEntries;
-					if (held?.run === run && BigInt(held.order) >= BigInt(receipt.order))
-						return;
-					set({
-						previewUnsyncedEntries: {
-							run,
-							generation,
-							last: entryKey,
-							...receipt,
-						},
-					});
+					const next = journalAfterSubmission(
+						current,
+						run,
+						generation,
+						entryKey,
+						receipt,
+					);
+					if (next !== current.previewUnsyncedEntries)
+						set({ previewUnsyncedEntries: next });
 				},
 
 				setActiveFieldId(fieldId: string | undefined) {
 					if (fieldId === get().activeFieldId) return;
 					set({ activeFieldId: fieldId });
+				},
+
+				resolvePreviewFrame(picker, outcome) {
+					const { previewSessionId, previewFrameChoices: frame } = get();
+					if (
+						!frame ||
+						frame.session !== previewSessionId ||
+						frame.session !== picker.session ||
+						frame.move !== picker.move ||
+						frame.moduleUuid !== picker.moduleUuid ||
+						(frame.selectionUuids !== undefined &&
+							(!picker.selectionUuid ||
+								!frame.selectionUuids.includes(picker.selectionUuid)))
+					)
+						return;
+					if (outcome === "selected") set({ previewFrameChoices: undefined });
+					else if (!frame.requested)
+						set({ previewFrameChoices: { ...frame, requested: true } });
 				},
 
 				setPreviewCaseTarget(target: PreviewCaseTarget | undefined) {
@@ -1591,6 +1633,7 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 					 * is unchanged too. */
 					if (
 						current?.formUuid === target?.formUuid &&
+						current?.formEntryKey === target?.formEntryKey &&
 						current?.opening?.binding.evidence.signature ===
 							target?.opening?.binding.evidence.signature &&
 						previewCaseChoicesEqual(current?.cases, target?.cases) &&
@@ -1614,6 +1657,7 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 						current?.searchLaunch?.attempt === target?.searchLaunch?.attempt &&
 						current?.caseListSearchText === target?.caseListSearchText &&
 						current?.openedByLink === target?.openedByLink &&
+						current?.menuChoiceOnRewind === target?.menuChoiceOnRewind &&
 						current?.searchRefusal === target?.searchRefusal &&
 						current?.formChosenAfterCase?.caseListModuleUuid ===
 							target?.formChosenAfterCase?.caseListModuleUuid &&
@@ -1758,6 +1802,10 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 					const current = selections[moduleUuid];
 					if (
 						current?.caseType === selected?.caseType &&
+						current?.sharedChoice?.formUuid ===
+							selected?.sharedChoice?.formUuid &&
+						current?.sharedChoice?.selectionUuid ===
+							selected?.sharedChoice?.selectionUuid &&
 						previewMenuCasesEqual(current?.cases, selected?.cases)
 					) {
 						return;
@@ -2208,6 +2256,7 @@ function previewCaseChoicesEqual(
 			left.every(
 				(choice, index) =>
 					choice.caseId === right[index]?.caseId &&
+					choice.caseType === right[index]?.caseType &&
 					choice.caseName === right[index]?.caseName,
 			))
 	);
@@ -2226,6 +2275,7 @@ function previewMenuCasesEqual(
 				const candidate = right[index];
 				return (
 					choice.caseId === candidate?.caseId &&
+					choice.caseType === candidate?.caseType &&
 					choice.caseName === candidate?.caseName &&
 					stringRecordsEqual(choice.caseProperties, candidate?.caseProperties)
 				);
