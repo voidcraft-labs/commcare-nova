@@ -5872,18 +5872,33 @@ it.each(["web-apps", "android"] as const)(
 	"%s finds another household's member through standalone Search for an Advanced visit choice",
 	async (platform) => {
 		const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+		const households = list();
+		households.filter = eq(prop("household", "first_note"), literal("Open"));
+		if (platform === "android")
+			households.searchInputs = [
+				simpleSearchInputDef(
+					testUuid("household-id"),
+					"case_id",
+					"Household ID",
+					"text",
+					"case_id",
+				),
+			];
 		const doc = buildDoc(
 			{
 				appId: scope.appId,
 				caseTypes: [
-					{ name: "household", properties: [] },
+					{
+						name: "household",
+						properties: [{ name: "first_note", label: "First note" }],
+					},
 					{ name: "member", parent_type: "household", properties: [] },
 				],
 				modules: [
 					{
 						name: "Households",
 						caseType: "household",
-						caseListConfig: list(),
+						caseListConfig: households,
 						forms: [
 							{
 								name: "Review",
@@ -5907,7 +5922,9 @@ it.each(["web-apps", "android"] as const)(
 								),
 							],
 						},
-						caseSearchConfig: { workflow: "listFirst" },
+						...(platform === "android" && {
+							caseSearchConfig: { workflow: "listFirst" },
+						}),
 						forms: [
 							{
 								name: "Visit",
@@ -5927,7 +5944,8 @@ it.each(["web-apps", "android"] as const)(
 			(candidate) => {
 				const [households, members] = candidate.moduleOrder;
 				const parent = testUuid("visit-parent");
-				candidate.forms[candidate.formOrder[members][0]].caseSelections = [
+				const visit = candidate.forms[candidate.formOrder[members][0]];
+				visit.caseSelections = [
 					{
 						uuid: parent,
 						tag: "home",
@@ -5945,6 +5963,22 @@ it.each(["web-apps", "android"] as const)(
 							module: members,
 							under: { selection: parent, identifier: "parent" },
 						},
+					},
+				];
+				visit.caseOperations = [
+					{
+						action: "update",
+						id: "finish_household",
+						uuid: testUuid("finish-household"),
+						caseType: "household",
+						target: {
+							kind: "expression",
+							expr: term({
+								kind: "session-datum",
+								datum: { kind: "form-selection", selection: parent },
+							}),
+						},
+						writes: [{ property: "first_note", value: term(literal("Done")) }],
 					},
 				];
 			},
@@ -5967,8 +6001,12 @@ it.each(["web-apps", "android"] as const)(
 				purpose: "Find a member outside the chosen household",
 				scenario: {
 					records: [
-						{ id: "a", caseType: "household", name: "A" },
-						{ id: "b", caseType: "household", name: "B" },
+						...["a", "b"].map((id) => ({
+							id,
+							caseType: "household",
+							name: id.toUpperCase(),
+							properties: { first_note: "Open" },
+						})),
 						{ id: "child-a", caseType: "member", name: "Amy", parentId: "a" },
 						{ id: "child-b", caseType: "member", name: "Bea", parentId: "b" },
 					],
@@ -5992,13 +6030,26 @@ it.each(["web-apps", "android"] as const)(
 			screen: "browse",
 			results: { rows: [{ case_id: "child-a" }] },
 		};
-		expect(await step({ kind: "select", caseIds: ["a"] })).toMatchObject(local);
-		expect(
-			await step({
+		const search = (value: string) =>
+			step({
 				kind: "search",
-				answers: [{ name: "case_id", value: "child-b" }],
-			}),
-		).toMatchObject({
+				answers: [{ name: "case_id", value }],
+			});
+		if (platform === "android") {
+			// The local parent choice has no confirmation because a later
+			// list depends on it. Standalone Search has its own Details.
+			await search("a");
+			expect(await step({ kind: "select", caseIds: ["a"] })).toMatchObject({
+				screen: "details",
+				record: { case_id: "a" },
+			});
+			expect(await step({ kind: "continue" })).toMatchObject(local);
+		} else {
+			expect(await step({ kind: "select", caseIds: ["a"] })).toMatchObject({
+				screen: "search",
+			});
+		}
+		expect(await search("child-b")).toMatchObject({
 			results: { rows: [{ case_id: "child-b", heldOnDevice: true }] },
 		});
 		expect(await step({ kind: "select", caseIds: ["child-b"] })).toMatchObject({
@@ -6007,7 +6058,8 @@ it.each(["web-apps", "android"] as const)(
 		});
 		await step({ kind: "continue" });
 		if (platform === "web-apps") {
-			expect(current.observation).toMatchObject(local);
+			expect(current.observation.screen).toBe("search");
+			await search("child-a");
 			await step({ kind: "select", caseIds: ["child-a"] });
 			await step({ kind: "continue" });
 		}
@@ -6019,8 +6071,12 @@ it.each(["web-apps", "android"] as const)(
 			},
 		});
 		await step({ kind: "answer", answers: [{ path: "note", value: "Seen" }] });
+		// The save removes household A from the first list. Web Apps
+		// stops there. Android keeps A and asks for its member again.
 		expect(await step({ kind: "submit" })).toMatchObject({
-			...local,
+			...(platform === "android"
+				? local
+				: { screen: "browse", results: { rows: [{ case_id: "b" }] } }),
 			savedInTest: true,
 		});
 	},
@@ -6028,15 +6084,25 @@ it.each(["web-apps", "android"] as const)(
 
 it.each([
 	["web-apps", "Search"],
+	["web-apps", "default Search"],
 	["android", "Search"],
-	["android", "automatic Search"],
+	["android", "Search with automatic local selection"],
 	["web-apps", "form link"],
 	["android", "form link"],
+	["web-apps", "implicit form link"],
+	["android", "implicit form link"],
+	["web-apps", "filtered implicit form link"],
+	["android", "form link then Previous"],
+	["web-apps", "form link then Previous"],
 ] as const)(
 	"%s receives a clinic through %s for an Advanced visit choice",
 	async (platform, route) => {
-		const linked = route === "form link";
-		const automatic = route === "automatic Search";
+		const previous = route === "form link then Previous";
+		const filtered = route === "filtered implicit form link";
+		const implicit = route === "implicit form link" || filtered;
+		const linked = route === "form link" || previous || implicit;
+		const automatic = route === "Search with automatic local selection";
+		const defaultSearch = route === "default Search";
 		const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
 		const visits = list();
 		if (!linked) {
@@ -6051,7 +6117,11 @@ it.each([
 				),
 			];
 		}
-		if (platform === "android") visits.columns[0].visibleInDetail = false;
+		if (platform === "android" || filtered)
+			visits.columns[0].visibleInDetail = false;
+		if (filtered)
+			visits.filter = eq(prop("visit", "case_name"), literal("Second visit"));
+		if (previous) visits.filter = eq(prop("visit", "note"), literal("Open"));
 		const doc = buildDoc(
 			{
 				appId: scope.appId,
@@ -6082,14 +6152,31 @@ it.each([
 						name: "Visits",
 						caseType: "visit",
 						caseListConfig: visits,
-						...(!linked && { caseSearchConfig: { workflow: "listFirst" } }),
+						...(defaultSearch && {
+							caseSearchConfig: { workflow: "skipToResults" },
+						}),
+						...(automatic && { caseSearchConfig: { workflow: "listFirst" } }),
 						forms: [
-							{ name: "Visit note", type: "followup" },
 							{
-								name: "Other work",
-								type: "survey",
-								fields: [f({ kind: "text", id: "description" })],
+								name: "Visit note",
+								type: "followup",
+								fields: implicit
+									? [
+											f({
+												kind: "text",
+												id: "note",
+												caseWrite: { caseType: "visit", property: "note" },
+											}),
+										]
+									: [],
 							},
+							previous
+								? { name: "Another note", type: "followup" }
+								: {
+										name: "Other work",
+										type: "survey",
+										fields: [f({ kind: "text", id: "description" })],
+									},
 						],
 					},
 					{
@@ -6126,19 +6213,21 @@ it.each([
 						source: { kind: "choose", module: owner },
 					},
 				];
-				candidate.forms[shared].shadowOf = {
-					form: parent,
-					selections: [
-						{
-							kind: "replace",
-							selection,
-							caseType: "visit",
-							source: { kind: "choose", module: target },
-						},
-					],
-				};
-				if (automatic) {
+				if (implicit || automatic)
 					candidate.modules[target].autoSelectSingle = true;
+				if (!implicit)
+					candidate.forms[shared].shadowOf = {
+						form: parent,
+						selections: [
+							{
+								kind: "replace",
+								selection,
+								caseType: "visit",
+								source: { kind: "choose", module: target },
+							},
+						],
+					};
+				if (automatic && candidate.forms[shared].shadowOf) {
 					// The automatic load checks existence in the device database.
 					// Evaluating the suffix before the claim cannot find this case.
 					candidate.forms[shared].shadowOf.selections.push({
@@ -6163,6 +6252,12 @@ it.each([
 							target: { type: "form", moduleUuid: target, formUuid: shared },
 						},
 					];
+					if (previous) {
+						candidate.forms[shared].postSubmit = "previous";
+						candidate.forms[candidate.formOrder[target][1]].shadowOf =
+							structuredClone(candidate.forms[shared].shadowOf);
+						return;
+					}
 					candidate.forms[shared].formLinks = [
 						{
 							uuid: testUuid("review-visit"),
@@ -6201,8 +6296,12 @@ it.each([
 				scenario: {
 					records: [
 						{ id: "clinic-1", caseType: "clinic", name: "Clinic" },
-						{ id: "visit-1", caseType: "visit", name: "First visit" },
-						{ id: "visit-2", caseType: "visit", name: "Second visit" },
+						...["First visit", "Second visit"].map((name, index) => ({
+							id: `visit-${index + 1}`,
+							caseType: "visit",
+							name,
+							properties: { note: "Open" },
+						})),
 					],
 				},
 				owners: linked
@@ -6251,21 +6350,26 @@ it.each([
 					answers: [{ name: "case_id", value: "clinic-1" }],
 				});
 			const found = await search();
-			if (!automatic) {
-				expect(found.results).toMatchObject({
-					rows: [{ case_id: "clinic-1", heldOnDevice: false }],
-				});
-				await choose("clinic-1");
-			}
+			expect(found.results).toMatchObject({
+				rows: [{ case_id: "clinic-1", heldOnDevice: false }],
+			});
+			await choose("clinic-1");
 			if (platform === "web-apps") {
-				expect(current.observation.screen).toBe("browse");
+				const reopened = defaultSearch ? "results" : "search";
+				expect(current.observation.screen).toBe(reopened);
 				expect((await search()).results).toMatchObject({
 					rows: [{ case_id: "clinic-1", heldOnDevice: true }],
 				});
 				await choose("clinic-1");
+				expect(current.observation.screen).toBe(reopened);
+				await step({
+					kind: "search",
+					answers: [{ name: "case_id", value: "visit-2" }],
+				});
+				await choose("visit-2");
 			}
 		}
-		if (platform === "web-apps") {
+		if (platform === "web-apps" && linked && !filtered) {
 			expect(current.observation).toMatchObject({
 				screen: "browse",
 				results: {
@@ -6276,11 +6380,6 @@ it.each([
 					]),
 				},
 			});
-			if (!linked)
-				await step({
-					kind: "search",
-					answers: [{ name: "case_id", value: "visit-2" }],
-				});
 			await choose("visit-2");
 		}
 		const chosen = platform === "android" ? "clinic-1" : "visit-2";
@@ -6290,7 +6389,28 @@ it.each([
 		});
 		await step({ kind: "answer", answers: [{ path: "note", value: "Seen" }] });
 		expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
-		if (linked)
+		if (previous) {
+			expect(current.observation).toMatchObject({
+				screen: "menu",
+				selected: [expect.objectContaining({ caseId: chosen })],
+			});
+			const sibling = saved.formOrder[target][1];
+			await step({ kind: "form", formUuid: sibling });
+			if (platform === "web-apps") {
+				expect(current.observation).toMatchObject({
+					screen: "browse",
+					results: { rows: [{ case_id: "visit-1" }] },
+				});
+				await choose("visit-1");
+			}
+			expect(current.observation).toMatchObject({
+				screen: "form",
+				route: {
+					formUuid: sibling,
+					selectedRecordIds: [platform === "android" ? chosen : "visit-1"],
+				},
+			});
+		} else if (linked)
 			expect(current.observation).toMatchObject({
 				screen: "form",
 				route: {

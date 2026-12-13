@@ -6,6 +6,7 @@ import {
 	assignedLocationUuids,
 	caseSelectionCardinality,
 	effectiveCaseSearchConfig,
+	moduleFormsReadSearch,
 	orderedColumns,
 	orderedOrganizationLevels,
 	type Uuid,
@@ -48,7 +49,10 @@ import { caseListMenuItemDetailAction } from "../caseListMenuItemRoute";
 import { caseListStep } from "../caseListPhase";
 import { caseListActionChoices } from "../caseListRegistration";
 import { caseMapRows, workerMapOffered } from "../caseMap";
-import { caseSelectionRowAction } from "../caseSelectionNavigation";
+import {
+	caseSelectionRowAction,
+	entryChoiceBehavior,
+} from "../caseSelectionNavigation";
 import { deviceHomeButtons } from "../deviceHome";
 import { caseRowToFormPreload } from "../engine/caseDataBindingClient";
 import type { CaseRowWithCalculated } from "../engine/caseDataBindingTypes";
@@ -59,6 +63,7 @@ import {
 import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
 import { previewNavigationMedia } from "../engine/navigationMedia";
+import { previousTaskFormChoices } from "../engine/previousTask";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import {
 	SearchChoiceUnavailable,
@@ -134,6 +139,7 @@ import {
 	offeredAppTestRows,
 	prepareAppTestRecords,
 	recheckAppTestEntryChoice,
+	resumeAppTestForm,
 } from "./records";
 import { submitAppTest } from "./submission";
 import type {
@@ -1319,17 +1325,18 @@ async function advanceAutomaticChoices(
 			));
 			continue;
 		}
-		if (!screen.formEntry?.next.autoSelectSingle || screen.returnedToList)
-			return cursor;
+		if (!screen.formEntry?.next.autoSelectSingle) return cursor;
 		const read = await appTestRecords(context, scope, cursor);
+		const behavior = appTestEntryChoiceBehavior(context, read.state.screen);
 		if (
+			!behavior?.autoSelectSingle ||
 			read.result?.kind !== "rows" ||
 			read.result.totalCount !== 1 ||
 			read.result.rows.length !== 1
 		)
 			return read.state;
 		const [row] = read.result.rows;
-		if (screen.formEntry.next.confirms)
+		if (behavior.confirms)
 			return {
 				...read.state,
 				screen: {
@@ -1351,6 +1358,23 @@ async function advanceAutomaticChoices(
 	return cursor;
 }
 
+function appTestEntryChoiceBehavior(
+	context: AppTestContext,
+	screen: Extract<AppTestScreen, { kind: "records" }>,
+) {
+	if (!screen.formEntry) return;
+	const mod = context.doc.modules[screen.moduleUuid];
+	return entryChoiceBehavior(
+		screen.formEntry.next,
+		recordsReadSearch(mod, screen) &&
+			!moduleFormsReadSearch(mod) &&
+			screen.registeredCaseId === undefined,
+		mod.caseListConfig?.columns.some(
+			(column) => column.visibleInDetail !== false,
+		) ?? false,
+	);
+}
+
 function appTestRecordSelection(
 	context: AppTestContext,
 	screen: Extract<AppTestScreen, { kind: "records" }>,
@@ -1359,14 +1383,16 @@ function appTestRecordSelection(
 	const multiple =
 		!screen.formEntry && caseSelectionCardinality(mod ?? {}) !== "single";
 	const rowAction = caseSelectionRowAction({
-		hasDetails: appTestRecordsHaveDetails(
-			context,
-			screen,
-			mod?.caseListConfig !== undefined &&
-				orderedColumns(mod.caseListConfig, "detail").some(
-					(column) => column.visibleInDetail !== false,
-				),
-		),
+		hasDetails:
+			appTestEntryChoiceBehavior(context, screen)?.confirms ??
+			appTestRecordsHaveDetails(
+				context,
+				screen,
+				mod?.caseListConfig !== undefined &&
+					orderedColumns(mod.caseListConfig, "detail").some(
+						(column) => column.visibleInDetail !== false,
+					),
+			),
 		multiple,
 		canContinue: appTestCanContinue(context, screen),
 	});
@@ -1811,6 +1837,28 @@ async function advanceAppTestOnScreen(
 									appTestHistoryEntry(screen, state.selections),
 								],
 				};
+				if (
+					screen.kind === "menu" &&
+					screen.taskCases &&
+					screen.previousFormUuid &&
+					context.doc.forms[action.formUuid].shadowOf
+				) {
+					const choices = previousTaskFormChoices(
+						context.doc,
+						action.formUuid,
+						state.selections,
+						screen.previousFormUuid,
+					);
+					if (choices.length)
+						next = await resumeAppTestForm(
+							context,
+							scope,
+							next,
+							{ moduleUuid: listed.moduleUuid, formUuid: action.formUuid },
+							choices,
+							screen.taskCases,
+						);
+				}
 				({ context, state: next } = await postAppTestClaims(
 					context,
 					scope,

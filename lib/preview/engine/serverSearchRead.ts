@@ -11,6 +11,7 @@ import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import { searchOwnerOverride } from "@/lib/domain/modules";
 import "server-only";
 import type { RestoreScope } from "@/lib/case-store";
+import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import type { BlueprintDoc, CaseType, LanguageTag, Uuid } from "@/lib/domain";
 import {
 	CASEDB_READING,
@@ -23,6 +24,7 @@ import { searchRuntimeGlobalValidationMessage } from "@/lib/domain/searchRuntime
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { caseListStep } from "../caseListPhase";
 import {
+	formEntryParentCase,
 	parentCaseConstraint,
 	previewCaseSelectionPath,
 } from "../caseSelectionNavigation";
@@ -32,6 +34,7 @@ import {
 	menuWithWorkerSelection,
 	projectWorkerModule,
 	type WorkerListPurpose,
+	workerListExcludedOwners,
 	workerListFor,
 	workerListReadConfig,
 } from "../workerModule";
@@ -107,20 +110,7 @@ export interface ServerSearchRequest {
 	readonly listsNoRow?: true;
 }
 
-/** A form step's "under" link belongs to its local list. A standalone
- * Search offers its own results before Web Apps rebuilds that list. */
-export function formEntryParentCase(
-	under: NonNullable<ServerSearchRequest["formEntry"]>["under"],
-	standaloneSearch: boolean,
-) {
-	return under && !standaloneSearch
-		? {
-				caseType: under.caseType,
-				caseIds: [under.caseId],
-				index: under.identifier,
-			}
-		: undefined;
-}
+export { formEntryParentCase };
 
 /**
  * What a session's read stands for: a search's population reads HQ's search,
@@ -304,6 +294,9 @@ export async function serverRecordsRead(
 	 * stops the list where Preview's Results read stops, and is the list's. */
 	const inheritedOwnerRule =
 		!searched || searchOwnerOverride(mod.caseListConfig) === undefined;
+	const browseOwnerRule = searched
+		? undefined
+		: workerListExcludedOwners(mod, listPurpose, false);
 	if (
 		readsResults &&
 		inheritedOwnerRule &&
@@ -384,6 +377,11 @@ export async function serverRecordsRead(
 					authoredExcludedOwnerIds: inheritedOwnerRule
 						? search.authoredExcludedOwnerIds
 						: undefined,
+					// The local datum joins this rule to its filter in one
+					// bracket. Even a numeric filter is then a Boolean test.
+					listOwnerClause:
+						browseOwnerRule !== undefined &&
+						excludedOwnerClauseWritten(browseOwnerRule),
 					...(searched
 						? {
 								searchPopulation: {

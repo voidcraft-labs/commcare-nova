@@ -426,9 +426,6 @@ export type AppTestScreen =
 				readonly values?: Readonly<Record<string, string>>;
 				readonly sessionData: Readonly<Record<string, string>>;
 			};
-			/** Web Apps returned to the original list after a frame's ID
-			 * failed its membership check. Do not launch Search again. */
-			returnedToList?: true;
 			formUuid?: Uuid;
 			returnModules?: readonly Uuid[];
 			/** The saved entry retains this command; selection completes it

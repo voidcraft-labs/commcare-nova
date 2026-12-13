@@ -79,6 +79,7 @@ import {
 	usePreviewPersonaUuid,
 	usePreviewResumedDraft,
 	usePreviewSessionId,
+	usePreviewTaskContinuation,
 	useSetPreviewCaseTarget,
 	useSetPreviewMenuCaseSelection,
 	useSetPreviewSelectedCase,
@@ -261,6 +262,7 @@ function ConfiguredFormEntry({
 	const device = usePreviewDevice();
 	const current = usePreviewCaseTarget();
 	const entryPoint = usePreviewEntryPointLaunch();
+	const task = usePreviewTaskContinuation();
 	const setTarget = useSetPreviewCaseTarget();
 	const setSelectedCase = useSetPreviewSelectedCase();
 	const setMenuSelection = useSetPreviewMenuCaseSelection();
@@ -400,7 +402,9 @@ function ConfiguredFormEntry({
 		entryPoint.location.formUuid === screen.formUuid &&
 		entryPoint.location.moduleUuid === screen.moduleUuid;
 	const linkedChoices =
-		target?.openedByLink || endpointOpenedForm
+		target?.openedByLink ||
+		endpointOpenedForm ||
+		(task?.previousFormUuid && task.formUuid === screen.formUuid)
 			? target?.entryChoices
 			: undefined;
 	const androidEntryPoint =

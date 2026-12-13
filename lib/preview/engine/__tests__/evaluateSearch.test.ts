@@ -424,6 +424,16 @@ it("checks completed Search choices after clearing the region and both date boun
 	const [code, label] = table.columns;
 	const region = testUuid("default-region");
 	const doc = buildDoc({
+		caseTypes: [
+			{
+				name: "person",
+				properties: [
+					{ name: "region", label: "Region", data_type: "text" },
+					{ name: "destination", label: "Destination", data_type: "text" },
+					{ name: "visits", label: "Dates", data_type: "date" },
+				],
+			},
+		],
 		modules: [
 			{
 				name: "Visits",

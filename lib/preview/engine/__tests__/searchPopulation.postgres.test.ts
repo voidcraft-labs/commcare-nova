@@ -39,6 +39,7 @@ import {
 	readCaseData,
 	readCaseDatabaseSnapshot,
 	readCases,
+	runningCaseSelectionQuery,
 } from "../caseDataBindingHelpers";
 import { previewAsMe } from "../identity";
 import {
@@ -307,6 +308,51 @@ describe("a search's population", () => {
 			heldById(await rowsAt([{ name: "name_query", value: "Theirs" }])),
 		).toEqual({ [THEIRS]: false });
 		expect(heldById(await rowsAt())).toEqual({ [MINE]: undefined });
+	});
+
+	it("rechecks a carried ID with the owner rule in the form list's filter bracket", async () => {
+		await claimTheirs();
+		const recheck = async (excludedOwner?: string) => {
+			const people = list("People");
+			people.caseListConfig.filter = term(literal(2));
+			const doc = assertAdmittedPreviewDoc(
+				buildDoc({
+					appId: APP_ID,
+					caseTypes: [PATIENT],
+					modules: [
+						{
+							...people,
+							...(excludedOwner && {
+								caseSearchConfig: {
+									searchActionEnabled: false,
+									excludedOwnerIds: term(literal(excludedOwner)),
+								},
+							}),
+						},
+					],
+				}),
+			);
+			const { read } = await serverRecordsRead(
+				runningWorld({ ...doc, caseTypes: [PATIENT] }),
+				{
+					moduleUuid: doc.moduleOrder[0],
+					formEntry: { chosenCaseIds: {}, sessionData: {} },
+				},
+				(reason) => new Error(reason),
+			);
+			if (!read?.restoreScope) throw new Error("Expected a local form list");
+			const query = runningCaseSelectionQuery(read);
+			const selected = await storeAs(WORKER).query({
+				...query,
+				caseIds: [MINE],
+			});
+			return selected.map((row) => row.case_id);
+		};
+		// MINE is the first restored row. [2] selects the second row, while
+		// [2 and owner-test] selects either row whose owner passes.
+		expect(await recheck()).toEqual([]);
+		expect(await recheck("unrelated-owner")).toEqual([MINE]);
+		expect(await recheck(WORKER)).toEqual([]);
 	});
 
 	it("keeps a restored case out of a form choice when its owner is excluded, while the standalone advanced list still offers it", async () => {

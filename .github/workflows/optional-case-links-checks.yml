@@ -27,9 +27,9 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Verify Advanced choices and their matching across forms
-        run: npm test -- --maxWorkers=1 lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/__tests__/{sharedFormEntries,entryDatumIds}.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts
+        run: npm test -- --maxWorkers=1 lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/__tests__/{sharedFormEntries,entryDatumIds}.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts lib/preview/__tests__/caseSelectionNavigation.test.ts lib/preview/engine/__tests__/previousTask.test.ts
       - name: Verify Search and linked choices on the worker's device
         if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formOpeningAction,automaticCaseCarry}.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'follows a case through|follows the submitted case|Advanced visit choice|shared Advanced form|contact list and checks Search|linked record against the list|retained owner|shared, explicit|filtered link|rechecks a changed case|returns to a shared sibling'
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formOpeningAction,automaticCaseCarry,searchPopulation}.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'follows a case through|follows the submitted case|Advanced visit choice|shared Advanced form|contact list and checks Search|linked record against the list|retained owner|shared, explicit|filtered link|rechecks a changed case|returns to a shared sibling|rechecks a carried ID|carries the submission into|keeps the childless Basic|retained prefix|through Previous|earlier choice on|ordered choices|earlier standalone'
       - if: ${{ !cancelled() }}
         run: npm run typecheck

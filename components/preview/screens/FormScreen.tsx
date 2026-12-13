@@ -2808,6 +2808,7 @@ function ReadyFormScreen({
 							? undefined
 							: {
 									moduleUuid: next.moduleUuid,
+									previousFormUuid: route.task.sourceFormUuid,
 									...(next.kind === "record-selection" && {
 										formUuid: next.formUuid,
 									}),

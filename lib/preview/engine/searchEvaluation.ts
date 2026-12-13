@@ -284,11 +284,15 @@ async function searchSnapshot(
 		// generated answers and replace the editable values together before
 		// refreshing dependent choices. A missing key means the worker cleared
 		// that prompt. An empty starting node can still be present.
-		const undrawn = submitted && undrawnSearchAnswerKeys(inputs, rules);
+		// Web Apps' Clear resets every hidden widget together. A partially
+		// omitted set still has to match the screen's generated answers.
+		const undrawnKeys =
+			submitted && rules.searchClear && undrawnSearchAnswerKeys(inputs, rules);
 		const cleared =
 			submitted &&
-			undrawn?.size &&
-			![...undrawn].some((key) => submitted.has(key));
+			undrawnKeys &&
+			undrawnKeys.size > 0 &&
+			![...undrawnKeys].some((key) => submitted.has(key));
 		let values = cleared
 			? run.widgetAnswers(new Map(), true)
 			: run.widgetAnswers(projected.draft);

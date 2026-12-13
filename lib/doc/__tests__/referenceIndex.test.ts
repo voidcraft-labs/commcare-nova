@@ -86,7 +86,10 @@ import {
 	inferenceFingerprint,
 	shareInferenceAcrossMove,
 } from "@/lib/domain/expression/inference";
-import { replacementFormSelection } from "@/lib/domain/formEntryCases";
+import {
+	implicitFormSelectionId,
+	replacementFormSelection,
+} from "@/lib/domain/formEntryCases";
 import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
@@ -1562,7 +1565,7 @@ describe("incremental maintenance", () => {
 		return { doc, shared, uuid, parent, fieldUuid, option, other, check };
 	}
 
-	function sharedUpdate(mode: "link" | "linked write") {
+	function memberUpdate(mode: "link" | "linked write") {
 		const identifier = mode === "link" ? "guardian" : "host";
 		const { doc, parent, household, member, check } =
 			linkedVillageColumn(identifier);
@@ -1586,6 +1589,11 @@ describe("incremental maintenance", () => {
 				},
 			];
 		else own.writes[0].via = [{ identifier, throughCaseType: "household" }];
+		return { doc, parent, household, member, check };
+	}
+
+	function sharedUpdate(mode: "link" | "linked write") {
+		const { doc, parent, household, member, check } = memberUpdate(mode);
 		doc.refIndex = buildReferenceIndex(doc);
 		const uuid = testUuid("other-entry");
 		const shared = edit(doc, {
@@ -1639,6 +1647,115 @@ describe("incremental maintenance", () => {
 			}),
 			false,
 		);
+	});
+
+	it("rematches repeated choices when an implicit tag changes on the destination or its root", () => {
+		const { doc, parent, member, check } = memberUpdate("link");
+		delete parent.caseSelections;
+		doc.modules[chosen.members].autoSelectSingle = true;
+		doc.modules[chosen.members].parentCaseModuleUuid = chosen.households;
+		const menu = doc.modules[chosen.households];
+		menu.caseType = "member";
+		if (!menu.caseListConfig) throw new Error("Expected the source list.");
+		menu.caseListConfig.additionalCaseTypes = ["village"];
+		menu.caseListConfig.searchInputs = [
+			simpleSearchInputDef(
+				testUuid("search"),
+				"name",
+				"Name",
+				"text",
+				"case_name",
+			),
+		];
+		// Only the second source choice can supply a village. The destination
+		// reaches it for its own update if its first choice consumes the first
+		// source by matching its tag.
+		const source = doc.forms[chosen.householdForm];
+		source.caseSelections = [
+			member,
+			{
+				...member,
+				uuid: testUuid("second"),
+				name: "Second",
+				tag: "second",
+				source: { kind: "choose", module: menu.uuid },
+			},
+		];
+		source.formLinks = [
+			{
+				uuid: testUuid("continue"),
+				target: {
+					type: "form",
+					moduleUuid: chosen.members,
+					formUuid: parent.uuid,
+				},
+			},
+		];
+		doc.refIndex = buildReferenceIndex(doc);
+		check(doc, false);
+
+		const field = {
+			uuid: testUuid("reserved"),
+			kind: "text" as const,
+			id: "case_load_member0",
+			label: proseText("Note"),
+		};
+		const add = (current: BlueprintDoc, parentUuid: Uuid) =>
+			edit(current, { kind: "addField", parentUuid, field });
+		const collision = add(doc, parent.uuid);
+		check(collision, true);
+		check(
+			edit(collision, {
+				kind: "updateField",
+				uuid: field.uuid,
+				targetKind: "text",
+				patch: { id: "note" },
+			}),
+			false,
+		);
+		check(edit(collision, { kind: "removeField", uuid: field.uuid }), false);
+		const hold = (current: BlueprintDoc, formUuid: Uuid, tag: string | null) =>
+			edit(current, {
+				kind: "holdPlacements",
+				holds: [
+					{
+						target: "form-selection",
+						formUuid,
+						selectionUuid: implicitFormSelectionId(formUuid, menu.uuid),
+						placement: tag ? { kind: "selection-tag", tag } : null,
+					},
+				],
+			});
+		const held = hold(doc, parent.uuid, "other");
+		check(held, true);
+		check(hold(held, parent.uuid, null), false);
+
+		// The root's first form supplies the child's first key even though
+		// that form writes no link and has no after-submit destination.
+		const first = testUuid("first");
+		const root = edit(doc, {
+			kind: "addForm",
+			moduleUuid: menu.uuid,
+			after: null,
+			form: {
+				uuid: first,
+				id: "first",
+				name: "First",
+				type: "followup",
+				caseOperations: [
+					{ action: "own", uuid: testUuid("own"), id: "member" },
+				],
+			},
+		});
+		const aligned = edit(root, {
+			kind: "moveModule",
+			uuid: chosen.members,
+			parentModuleUuid: menu.uuid,
+			after: null,
+		});
+		check(aligned, false);
+		check(add(aligned, first), true);
+		check(hold(aligned, first, "other"), true);
 	});
 
 	it("tracks the selected case passed to another form on Android", () => {

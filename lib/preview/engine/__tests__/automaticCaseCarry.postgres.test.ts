@@ -12,13 +12,16 @@ import {
 	prop,
 	term,
 } from "@/lib/domain/expression";
-import { formLinkEntries } from "@/lib/domain/forms";
 import { carriedFormChoices } from "../../afterSubmitRouting";
 import { submitFormAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
 import { entrySessionData } from "../entrySessionData";
-import { projectTargetCaseSelections } from "../formLinkEvaluation";
+import {
+	evaluateAfterSubmit,
+	frameChoiceEntry,
+	projectTargetCaseSelections,
+} from "../formLinkEvaluation";
 import { readFormOpeningAction } from "../formOpeningAction";
 import {
 	type FormOpeningBinding,
@@ -65,6 +68,7 @@ const finish = testUuid("finish-visit");
 const finalNote = testUuid("final-note");
 const note = testUuid("visit-note");
 const start = testUuid("start-visit");
+const startMenu = testUuid("start-menu");
 const openingNote = testUuid("opening-note");
 
 type Route = "linked" | "filtered" | "previous";
@@ -189,6 +193,7 @@ function linkedVisits(route: Route) {
 					],
 				},
 				{
+					uuid: startMenu,
 					name: "Visits and clinics",
 					caseType: "visit",
 					caseListConfig: { ...list(), additionalCaseTypes: ["clinic"] },
@@ -208,7 +213,13 @@ function linkedVisits(route: Route) {
 							formLinks: [
 								{
 									condition: filtered
-										? eq(formField(openingNote), literal("Ready"))
+										? eq(
+												{
+													kind: "session-datum",
+													datum: { kind: "selected-case", module: startMenu },
+												},
+												literal("visit-1"),
+											)
 										: matchAll(),
 									target: {
 										type: "form",
@@ -319,21 +330,21 @@ async function beginVisit(device: PreviewDevice, route: Route) {
 	const run = testUuid("visit-run");
 	const generation = testUuid("visit-generation");
 	const last = testUuid("opening-entry");
-	const submit = (
+	const submit = async (
 		formUuid: Uuid,
 		entryKey: string,
 		caseId: string,
 		fieldUuid: Uuid,
 		value: string,
 		formOpening?: FormOpeningBinding,
-	) =>
-		submitFormAction(
+	) => {
+		const result = await submitFormAction(
 			{
 				kind: "followup",
 				entryKey,
 				formUuid,
 				caseIds: [caseId],
-				formOpening,
+				...(formOpening && { formOpening }),
 				attachmentRefs: [],
 				operationAnswers: {
 					root: [{ fieldUuid, value }],
@@ -351,10 +362,35 @@ async function beginVisit(device: PreviewDevice, route: Route) {
 			undefined,
 			generation,
 		);
+		if (result.kind !== "followup")
+			throw new Error(
+				`${doc.forms[formUuid].name} (${route}): ${JSON.stringify(result)}`,
+			);
+		expect(result.caseIds).toEqual([caseId]);
+		return result;
+	};
 	const selected = route === "filtered" ? "visit-1" : "clinic-1";
-	const begin = await submit(start, last, selected, openingNote, "Ready");
-	expect(begin).toMatchObject({ kind: "followup", caseIds: [selected] });
-	if (begin.kind !== "followup") throw new Error(JSON.stringify(begin));
+	// The field that saves the opening note starts with its case value.
+	// Preview signs this Basic list choice before accepting the answer.
+	const beginning = await readFormOpeningAction(
+		{
+			app,
+			blueprintDigest,
+			run,
+			form: start,
+			module: startMenu,
+			entry: last,
+			bound: [selected],
+		},
+		device,
+	);
+	if (beginning.kind !== "opening") throw new Error(JSON.stringify(beginning));
+	expect(beginning.projection.primaryCaseIds).toEqual([selected]);
+	const begin = await submit(start, last, selected, openingNote, "Ready", {
+		module: startMenu,
+		run,
+		evidence: beginning.evidence,
+	});
 	// Use the same frame and choice projection as FormScreen. The shared
 	// entry must receive the replacement's identity, not just a menu case.
 	const identity = previewAsMe(member, doc);
@@ -378,17 +414,17 @@ async function beginVisit(device: PreviewDevice, route: Route) {
 			menuSelections: {},
 			caseDatabase: null,
 		});
-		const projected = projectTargetCaseSelections(
-			{
-				doc,
-				formUuid,
-				session,
-				usercase: identity.usercase,
-				sessionDatums: entry.values,
-			},
+		const input = {
+			doc,
 			formUuid,
-			formLinkEntries(doc.forms[formUuid])[formUuid === shared ? 1 : 0],
-		);
+			session,
+			usercase: identity.usercase,
+			sessionDatums: entry.values,
+		};
+		const frame = evaluateAfterSubmit({ input }).at(-1);
+		const link = frame && frameChoiceEntry(frame);
+		if (!link) throw new Error("Expected a link after submitting the visit");
+		const projected = projectTargetCaseSelections(input, formUuid, link);
 		const carried = carriedFormChoices(projected).entryChoices?.map(
 			({ selectionUuid, caseId }) => ({ selection: selectionUuid, caseId }),
 		);
@@ -485,8 +521,6 @@ async function recordVisit(
 		module: visits,
 		evidence: opened.evidence,
 	});
-	expect(result).toMatchObject({ kind: "followup", caseIds: [saved] });
-	if (result.kind !== "followup") throw new Error(JSON.stringify(result));
 	return { ...fixture, result, opened };
 }
 
@@ -530,8 +564,6 @@ it.each(devices)(
 			"Reviewed",
 			{ run, module: reviews, evidence: reviewing.evidence },
 		);
-		expect(reviewed).toMatchObject({ kind: "followup", caseIds: [saved] });
-		if (reviewed.kind !== "followup") throw new Error(JSON.stringify(reviewed));
 		const last = {
 			...request,
 			module: automatic,
@@ -559,15 +591,10 @@ it.each(devices)(
 		if (finishing.kind !== "opening")
 			throw new Error(JSON.stringify(finishing));
 		expect(finishing.projection.primaryCaseIds).toEqual([saved]);
-		expect(
-			await submit(finish, last.entry, saved, finalNote, "Done", {
-				run,
-				module: automatic,
-				evidence: finishing.evidence,
-			}),
-		).toMatchObject({
-			kind: "followup",
-			caseIds: [saved],
+		await submit(finish, last.entry, saved, finalNote, "Done", {
+			run,
+			module: automatic,
+			evidence: finishing.evidence,
 		});
 		const rows = await pool.query(
 			`SELECT c.case_id, c.case_type, c.properties, i.ancestor_id

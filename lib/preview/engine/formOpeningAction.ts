@@ -41,7 +41,7 @@ import {
 	formCaseSelections,
 	menuEmittedAdvanced,
 	menuEntriesAreAdvanced,
-	ownFormSelectionIndex,
+	ownFormChoice,
 } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { calloutCommandSchema } from "@/lib/domain/calloutCommand";
@@ -1229,7 +1229,17 @@ async function readOpening(
 					!args.carried?.length &&
 					bound.length === 1
 				: (args.carried ?? prior.carried)?.length && !args.bound?.length)
-				? await verifiedAutomaticCaseCarry(doc, audience, receiptRange)
+				? await verifiedAutomaticCaseCarry(
+						doc,
+						audience,
+						receiptRange,
+						!previous &&
+							!args.bound &&
+							!Object.keys(parentChoices).length &&
+							!args.carried?.some((choice) => choice.androidLookup)
+							? args.carried
+							: undefined,
+					)
 				: undefined;
 		const keepsResult = platformRules.automaticChoiceRewind === "keep-result";
 		if (!args.previous && owner.caseSelections === undefined) {
@@ -1630,11 +1640,7 @@ async function readOpening(
 			};
 			reached = resolve(choices);
 		}
-		const ownIndex = ownFormSelectionIndex(doc, args.form);
-		const own =
-			ownIndex === undefined
-				? undefined
-				: formCaseSelections(doc, args.form)[ownIndex];
+		const own = ownFormChoice(doc, args.form);
 		const ownCaseId = own && reached.reachedCaseIds.get(own.uuid);
 		// A walked case form is complete only once its own case is reached.
 		const caseForm = owner.type === "followup" || owner.type === "close";

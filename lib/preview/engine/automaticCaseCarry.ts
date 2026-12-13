@@ -22,11 +22,14 @@ import {
 } from "@/lib/domain/advancedEntryDatums";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { formRouteUuids } from "@/lib/domain/listedForms";
-import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
+import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import type { DeviceReceiptRange } from "./deviceJournal";
-import type { FormOpeningAudience } from "./formOpeningSnapshot";
+import type {
+	FormOpeningAudience,
+	FormOpeningProjection,
+} from "./formOpeningSnapshot";
 import { previousTaskCaseCarry } from "./previousTask";
-import { openingCarryScope } from "./signedFormOpening";
+import { openingCarryScope, previousChoicesDigest } from "./signedFormOpening";
 
 /** A device patch can include many records. Only the primary case of the
  * submitted form names its own selection. Check the tip of this worker's
@@ -35,6 +38,7 @@ export async function verifiedAutomaticCaseCarry(
 	doc: BlueprintDoc,
 	audience: FormOpeningAudience,
 	range: DeviceReceiptRange,
+	initialChoices?: FormOpeningProjection["choices"],
 ): Promise<
 	| {
 			readonly bound?: string;
@@ -62,6 +66,9 @@ export async function verifiedAutomaticCaseCarry(
 			"entry_key",
 			"form_uuid",
 			"app_mutation_seq",
+			sql<string | null>`result->>'previousChoicesDigest'`.as(
+				"previousChoicesDigest",
+			),
 			sql<
 				string | null
 			>`case when result->>'blueprintDigest' = ${audience.blueprintDigest}
@@ -84,17 +91,32 @@ export async function verifiedAutomaticCaseCarry(
 	)
 		return;
 
-	// A scalar receipt omits the source menu and the results of link
-	// conditions. They must follow unambiguously from the submitted form.
 	const source = doc.forms[receipt.form_uuid];
 	const menu = moduleUuidOfForm(doc, receipt.form_uuid);
-	if (
-		!source ||
-		!menu ||
-		formRouteUuids(doc, menu, source.uuid).length !== 1 ||
-		!CASE_LOADING_FORM_TYPES.has(source.type)
-	)
-		return;
+	if (!source || !menu || !CASE_LOADING_FORM_TYPES.has(source.type)) return;
+	if (receipt.previousChoicesDigest) {
+		// Previous can retain earlier choices independent of the submitted
+		// primary case. Only the exact ordered prefix from this form's signed
+		// walk on this route can reopen it past those choices.
+		if (
+			audience.device.platform !== "android" ||
+			source.uuid !== audience.form ||
+			source.formLinks?.length ||
+			effectivePostSubmit(doc, source.uuid) !== "previous" ||
+			!initialChoices?.length ||
+			previousChoicesDigest(audience.module, initialChoices) !==
+				receipt.previousChoicesDigest
+		)
+			return;
+		const choices = new Map(
+			initialChoices.map(({ selection, caseId }) => [selection, caseId]),
+		);
+		return choices.size === initialChoices.length ? { choices } : undefined;
+	}
+
+	// An ordinary scalar receipt omits the source menu and the results of
+	// link conditions. They must follow unambiguously from the submitted form.
+	if (formRouteUuids(doc, menu, source.uuid).length !== 1) return;
 	if (!source.formLinks?.length)
 		return previousTaskCaseCarry(
 			doc,

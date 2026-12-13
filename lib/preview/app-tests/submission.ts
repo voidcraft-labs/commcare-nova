@@ -6,10 +6,7 @@ import {
 	operationSavesOnlyChanged,
 	type Uuid,
 } from "@/lib/domain";
-import {
-	explicitFormCaseSelections,
-	menuEntriesAreAdvanced,
-} from "@/lib/domain/advancedEntryDatums";
+import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
 import { isParentUserWritePath } from "@/lib/domain/caseWriteViews";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
@@ -39,6 +36,7 @@ import {
 	overlayCaseDatabasePatch,
 	submissionWorkerValues,
 } from "../engine/caseDatabasePatch";
+import { entryWalksChoices } from "../engine/entrySessionData";
 import { evaluateForm, evaluatePostSubmission } from "../engine/evaluateForm";
 import type { FormEvaluationContext } from "../engine/formEvaluationTypes";
 import { submittedEntryPath } from "../engine/formLinkEvaluation";
@@ -55,12 +53,8 @@ import { registrationReturnSearchesFromStart } from "../registrationReturnSearch
 import { type AppTestContext, appTestFlatSelection } from "./context";
 import { appTestDataRefusal } from "./dataRefusal";
 import { AppTestActionError, expectedAppTestRefusal } from "./errors";
-import {
-	appTestFormOpening,
-	appTestHistoryEntry,
-	enterAppTestMenu,
-} from "./navigation";
-import { recheckAppTestEntryChoice } from "./records";
+import { appTestHistoryEntry, enterAppTestMenu } from "./navigation";
+import { resumeAppTestForm } from "./records";
 import type {
 	AppTestAfterSubmitRoute,
 	AppTestScreen,
@@ -527,17 +521,14 @@ export async function submitAppTest(
 			case "previous-task": {
 				const { destination, entryChoices } = next.route.task;
 				if (destination.kind === "record-selection" && entryChoices.length) {
-					nextState = {
-						...nextState,
-						screen: appTestFormOpening(
-							{ ...context, identity },
-							nextState,
-							destination.moduleUuid,
-							destination.formUuid,
-							entryChoices,
-							cases,
-						),
-					};
+					nextState = await resumeAppTestForm(
+						{ ...context, identity },
+						scope,
+						nextState,
+						destination,
+						entryChoices,
+						cases,
+					);
 					break;
 				}
 				nextState = {
@@ -637,7 +628,25 @@ export async function submitAppTest(
 				break;
 			case "form": {
 				const target = next.route;
-				const carried = carriedFormChoices(target.caseSelections).entryChoices;
+				if (entryWalksChoices(context.doc, target.formUuid)) {
+					// An implicit menu choice has no named selection on the
+					// frame. Bind its single carried ID to the form's own datum.
+					const own = ownFormChoice(context.doc, target.formUuid);
+					const carried =
+						carriedFormChoices(target.caseSelections).entryChoices ??
+						(own?.source.kind === "choose" && target.carried.kind === "carried"
+							? [{ selectionUuid: own.uuid, caseId: target.carried.caseId }]
+							: []);
+					nextState = await resumeAppTestForm(
+						{ ...context, identity },
+						scope,
+						{ ...nextState, history: linkedHistory },
+						target,
+						carried,
+						cases,
+					);
+					break;
+				}
 				const ids =
 					next.collection?.cases.map((row) => row.caseId) ??
 					(target.carried.kind === "carried" ? [target.carried.caseId] : []);
@@ -652,61 +661,6 @@ export async function submitAppTest(
 					},
 					history: linkedHistory,
 				};
-				if (
-					explicitFormCaseSelections(context.doc, target.formUuid) ===
-						undefined &&
-					!(carried && menuEntriesAreAdvanced(context.doc, target.moduleUuid))
-				)
-					break;
-				// The frame matches declared types. A Basic source may also
-				// have offered another type. Rebuild the destination in datum
-				// order so a rejected ID stops before any dependent choice.
-				const linked = { ...context, identity };
-				const choices = new Map(
-					carried?.map((row) => [row.selectionUuid, row]),
-				);
-				const open = (prefix: typeof carried) =>
-					appTestFormOpening(
-						linked,
-						nextState,
-						target.moduleUuid,
-						target.formUuid,
-						prefix ?? [],
-						cases,
-					);
-				const recheck = context.rules.automaticChoiceRewind === "recheck-list";
-				let destination = open(recheck ? [] : carried);
-				while (
-					recheck &&
-					destination.kind === "records" &&
-					destination.formEntry
-				) {
-					const entry = destination.formEntry;
-					const choice = choices.get(entry.next.selectionUuid);
-					if (!choice) break;
-					const retry = await recheckAppTestEntryChoice(
-						linked,
-						scope,
-						nextState,
-						destination,
-						choice.caseId,
-					);
-					if (retry) {
-						const selections = { ...nextState.selections };
-						for (const row of target.caseSelections)
-							if (row.selectionUuid && choices.has(row.selectionUuid))
-								delete selections[row.moduleUuid];
-						nextState = { ...nextState, selections };
-						destination = retry;
-						break;
-					}
-					choices.delete(choice.selectionUuid);
-					destination = open([
-						...entry.choices,
-						{ ...choice, earlierValues: entry.values },
-					]);
-				}
-				nextState = { ...nextState, screen: destination };
 				break;
 			}
 		}

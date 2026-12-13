@@ -102,6 +102,7 @@ import {
 	advancedKindTriggers,
 	isUnplacedSessionGuard,
 } from "@/lib/domain/advancedEntryDatums";
+import { advancedCaseBlockName } from "@/lib/domain/advancedTags";
 import {
 	carrierCaseRelations,
 	caseTypesWithRelations,
@@ -1082,6 +1083,10 @@ function extractModuleEdges(
 	relationTypes: RelationTypes,
 ): void {
 	const effectiveType = menuWithInheritedCaseSettings(doc, mod.uuid)?.caseType;
+	// The first form on a root menu can supply the selection keys of a
+	// child even if the root has no case links or destinations of its own.
+	if (mod.parentModuleUuid)
+		sink.edge(menuKindTarget(mod.parentModuleUuid), "module_parent");
 	for (const slot of MODULE_REFERENCE_SLOTS) {
 		switch (slot.kind) {
 			case "expression":
@@ -1861,6 +1866,23 @@ function relationsAffectedByNewQuestion(
 	return affected;
 }
 
+// Only a root question can reserve a generated load's block name. Held
+// tags keep their spelling even if another name is available.
+function reservesLoadName(id: string | undefined): boolean {
+	return (
+		id !== undefined &&
+		(id.startsWith(advancedCaseBlockName("load_")) ||
+			id.startsWith(advancedCaseBlockName("autoload_")))
+	);
+}
+
+function hasHeldAction(form: Form): boolean {
+	return (
+		form.caseOperations?.some((op) => op.placement?.kind === "advanced") ===
+		true
+	);
+}
+
 /** A form arrives before its fields. A case change positions an operation,
  * a container can restore a missing placement parent or repeat, and even
  * an ordinary question can be a saved group's anchor. For other questions
@@ -2311,11 +2333,27 @@ export function planReferenceIndexMaintenance(
 			return { carriers };
 	}
 	let addedTo: Uuid | undefined;
+	let canChangeLoadTag = false;
 	if (mut.kind === "addField") {
 		addedTo = ownRecordValue(doc.forms, mut.parentUuid)
 			? mut.parentUuid
 			: findContainingForm(doc, mut.parentUuid);
-		if (addedTo && !additionCanChangeCaseOrder(doc, addedTo, mut)) {
+		if (addedTo && declaresAndroid(doc)) {
+			// A held action can recover its tag when its answer arrives.
+			const readers = ownRecordValue(index.in, entityTargetKey(mut.field.uuid));
+			canChangeLoadTag =
+				(addedTo === mut.parentUuid && reservesLoadName(mut.field.id)) ||
+				!!(
+					readers &&
+					ownRecordValue(readers, addedTo) &&
+					hasHeldAction(doc.forms[addedTo])
+				);
+		}
+		if (
+			addedTo &&
+			!canChangeLoadTag &&
+			!additionCanChangeCaseOrder(doc, addedTo, mut)
+		) {
 			// Keep the new question's own relation hints without walking
 			// every form through each parent selection for each addition.
 			const affected = relationsAffectedByNewQuestion(
@@ -2367,12 +2405,12 @@ export function planReferenceIndexMaintenance(
 	};
 	// A form can use this list directly, choose it explicitly from a
 	// different menu, or inherit it through a parent or listing menu.
+	const roots = new Set<Uuid>();
 	const watchSelections = (menu: Uuid | undefined, childrenOnly = false) => {
 		if (menu === undefined) return;
 		const pending = new Set<Uuid>();
 		// A root's first form aligns its children's choice IDs. Reordering
 		// forms can change an automatic match without changing the list.
-		const roots = new Set<Uuid>();
 		const watchChildren = (owner: Uuid | undefined) => {
 			if (owner === undefined || roots.has(owner)) return;
 			roots.add(owner);
@@ -2404,6 +2442,24 @@ export function planReferenceIndexMaintenance(
 			}
 		}
 	};
+	// A shared entry can also be the first form on a root menu. Its
+	// replacement choices inherit the tags of the original form.
+	const watchAlignedChildren = (form: Uuid) => {
+		watchSelections(batch.moduleOf(doc, form), true);
+		const inbound = ownRecordValue(index.in, entityTargetKey(form));
+		for (const [uuid, slots] of Object.entries(inbound ?? {})) {
+			if (!slots.shared_form) continue;
+			const entry = ownRecordValue(doc.forms, uuid);
+			if (entry) watchSelections(batch.moduleOf(doc, entry.uuid), true);
+		}
+	};
+	const watchLoadTags = (uuid: Uuid | undefined) => {
+		if (uuid === undefined || !declaresAndroid(doc)) return;
+		const form = ownRecordValue(doc.forms, uuid);
+		if (!form || form.caseSelections !== undefined) return;
+		watchEntry(uuid);
+		watchAlignedChildren(uuid);
+	};
 	// An Advanced choice can reach the other types through standalone
 	// Search. The first prompt or filter can enable Search without saved
 	// settings, and removing the last one can turn it off again.
@@ -2421,22 +2477,35 @@ export function planReferenceIndexMaintenance(
 		case "addForm":
 			watchEntry(mut.form.shadowOf?.form);
 			watchSelections(mut.moduleUuid, true);
+			watchAlignedChildren(mut.form.uuid);
 			break;
 		case "moveForm":
 			watchSelections(mut.toModuleUuid, true);
-			watchSelections(batch.moduleOf(doc, mut.uuid), true);
+			watchAlignedChildren(mut.uuid);
 			break;
 		case "removeForm":
-			watchSelections(batch.moduleOf(doc, mut.uuid), true);
+			watchAlignedChildren(mut.uuid);
 			break;
 		case "updateForm":
 			if (mut.entryChange?.operation === "change-shared-form")
 				watchEntry(mut.entryChange.parentFormUuid);
 			if (mut.entryChange || "type" in mut.patch)
-				watchSelections(batch.moduleOf(doc, mut.uuid), true);
+				watchAlignedChildren(mut.uuid);
+			else if (mut.caseOperationChange || mut.caseOperationPatch)
+				watchLoadTags(mut.uuid);
+			break;
+		case "holdPlacements":
+			for (const hold of mut.holds)
+				if (
+					hold.target === "form-selection" ||
+					hold.target === "case-operation" ||
+					hold.target === "own-close"
+				)
+					watchLoadTags(hold.formUuid);
 			break;
 		case "addField":
 			watchLayout(addedTo);
+			if (canChangeLoadTag) watchLoadTags(addedTo);
 			break;
 		case "addOption":
 			watchChoice(mut.fieldUuid, mut.option.uuid);
@@ -2447,6 +2516,12 @@ export function planReferenceIndexMaintenance(
 			break;
 		case "updateField":
 			if ("optionsSource" in mut.patch) watchChoice(mut.uuid);
+			if (
+				"id" in mut.patch &&
+				(reservesLoadName(mut.patch.id) ||
+					reservesLoadName(doc.fields[mut.uuid]?.id))
+			)
+				watchLoadTags(findContainingForm(doc, mut.uuid));
 			if (
 				"submissionPlacement" in mut.patch ||
 				"operationUuid" in mut.patch ||
@@ -2461,9 +2536,17 @@ export function planReferenceIndexMaintenance(
 			break;
 		case "removeField":
 		case "moveField":
-		case "convertField":
-			watchLayout(findContainingForm(doc, mut.uuid));
+		case "convertField": {
+			const form = findContainingForm(doc, mut.uuid);
+			watchLayout(form);
+			if (
+				form &&
+				(reservesLoadName(doc.fields[mut.uuid]?.id) ||
+					hasHeldAction(doc.forms[form]))
+			)
+				watchLoadTags(form);
 			break;
+		}
 		case "addModule":
 			watchSelections(mut.module.uuid);
 			break;

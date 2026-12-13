@@ -25,7 +25,10 @@ import {
 import { locationFixtureRows } from "@/lib/organization/footprint";
 import { caseColumnLabel } from "../caseColumnLabel";
 import { ordinaryCaseResultCell } from "../caseMap";
-import { parentCaseConstraint } from "../caseSelectionNavigation";
+import {
+	formEntryParentCase,
+	parentCaseConstraint,
+} from "../caseSelectionNavigation";
 import { tileResultsColumns } from "../caseTileRendering";
 import {
 	type ColumnDisplayContext,
@@ -54,11 +57,7 @@ import {
 	submittedSearchResultDetailAnswers,
 } from "../engine/searchResultDetailProjection";
 import { detailSearchSnapshot } from "../engine/searchResultsSnapshot";
-import {
-	formEntryParentCase,
-	recordsReadSearch,
-	searchedReading,
-} from "../engine/serverSearchRead";
+import { recordsReadSearch, searchedReading } from "../engine/serverSearchRead";
 import {
 	columnOutputWording,
 	projectLocalizedCaseProperties,

@@ -94,6 +94,8 @@ export interface SubmissionReceiptIdentity {
  */
 export interface SubmissionReceiptClaim extends SubmissionReceiptIdentity {
 	readonly expectedAppMutationSeq: number;
+	/** Signed opening choices retained by Previous on this device. */
+	readonly previousChoicesDigest?: string;
 	readonly openingCarryScope?: string;
 	readonly openingModuleUuid?: Uuid;
 	/** Digest of the exact committed Blueprint whose after-submit topology the
@@ -517,6 +519,7 @@ export interface SubmissionEnvelopeResult {
 	/** The signed menu where the worker reached a form shared by several menus. */
 	readonly openingModuleUuid?: Uuid;
 	readonly deviceJournalOrder?: string;
+	readonly previousChoicesDigest?: string;
 	/** The immutable selection this accepted form ran over, for a linked opening. */
 	readonly recordSelection?: { readonly id: Uuid; readonly revision: Uuid };
 	readonly deviceJournalHasLocalCases?: true;

@@ -116,6 +116,7 @@ import {
 	authorizeSavedFormReceiptRun,
 	readFormOpeningAction,
 } from "../formOpeningAction";
+import { FORM_RECORDS_CHANGED } from "../formOpeningMessages";
 import {
 	formNeedsOpeningEvidence,
 	restoreOpeningCases,
@@ -7077,6 +7078,7 @@ it.each([
 				if (searching || actualType === "outreach")
 					blueprint.caseTypes?.push({ name: "outreach", properties: [] });
 				if (searching) {
+					blueprint.appSettings.runsOnlyOn = platform;
 					const defaults = new Map([
 						["cleared Search", "other-visitor"],
 						["hidden Search", replacement],
@@ -7093,7 +7095,10 @@ it.each([
 							"case_id",
 							{
 								...(start !== undefined && { default: term(literal(start)) }),
-								...(source === "hidden Search" && { hidden: true }),
+								...(source === "hidden Search" && {
+									hidden: true,
+									matching: "project-space",
+								}),
 							},
 						),
 					];
@@ -7101,15 +7106,20 @@ it.each([
 						visitors.caseListConfig.searchInputs.push(
 							simpleSearchInputDef(
 								testUuid("hidden-visitor-name"),
-								"case_name",
+								"name",
 								"Name",
 								"text",
 								"case_name",
-								{ default: term(literal("Replacement visitor")), hidden: true },
+								{
+									default: term(literal("Replacement visitor")),
+									hidden: true,
+									matching: "project-space",
+								},
 							),
 						);
 					visitors.caseSearchConfig = {
-						workflow: "listFirst",
+						// Web Apps opens Search first when the workflow is omitted.
+						...(platform === "android" && { workflow: "listFirst" }),
 						...(source === "primary-only Search" && {
 							resultRecordTypes: "primary-only",
 						}),
@@ -7198,7 +7208,7 @@ it.each([
 			const answers: { name: string; value: string }[] =
 				source === "cleared Search" ? [] : [{ name: "case_id", value }];
 			if (source === "hidden Search")
-				answers.push({ name: "case_name", value: "Replacement visitor" });
+				answers.push({ name: "name", value: "Replacement visitor" });
 			const result = { moduleUuid, answers, caseType: actualType };
 			const choose = (search?: typeof result) =>
 				readFormOpeningAction(
@@ -7239,17 +7249,16 @@ it.each([
 				).toMatchObject({ kind: "reopen" });
 			}
 			if (source === "hidden Search") {
-				expect(
-					await choose({ ...result, answers: [answers[0]] }),
-				).toMatchObject({
-					kind: "reopen",
-				});
+				const refused = { kind: "reopen", message: FORM_RECORDS_CHANGED };
+				expect(await choose({ ...result, answers: [answers[0]] })).toEqual(
+					refused,
+				);
 				expect(
 					await choose({
 						...result,
-						answers: [answers[0], { name: "case_name", value: "Another" }],
+						answers: [answers[0], { name: "name", value: "Another" }],
 					}),
-				).toMatchObject({ kind: "reopen" });
+				).toEqual(refused);
 				// Web Apps' Clear button resets every hidden widget together.
 				expect(await choose({ ...result, answers: [] })).toMatchObject({
 					kind: "opening",
@@ -9691,7 +9700,9 @@ async function assignedContactUnderPerson(device = webAppsDevice()) {
 			if (!assigned?.caseListConfig) throw new Error("Missing contact list");
 			delete assigned.caseListConfig.filter;
 			delete assigned.autoSelectSingle;
-			assigned.caseSearchConfig = { workflow: "listFirst" };
+			blueprint.appSettings.runsOnlyOn = device.platform;
+			assigned.caseSearchConfig =
+				device.platform === "android" ? { workflow: "listFirst" } : {};
 			assigned.caseListConfig.searchInputs = [
 				simpleSearchInputDef(
 					testUuid("assigned-contact-id"),

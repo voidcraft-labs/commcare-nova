@@ -716,6 +716,7 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 									docApi.getState(),
 									form.uuid,
 									menuCaseSelections,
+									taskContinuation?.previousFormUuid,
 								);
 								const selectingModuleUuids = previousTaskFormSelectors(
 									docApi.getState(),
@@ -726,15 +727,13 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 									moduleUuid: formModuleUuid,
 									formUuid: form.uuid,
 									returnModuleUuid: moduleUuid,
+									previousFormUuid: taskContinuation?.previousFormUuid,
 									selectingModuleUuids,
 									caseDatabase: continuedWorld,
 								});
 								setPreviewCaseTarget({
 									formUuid: form.uuid,
-									...(entryChoices.length && {
-										entryChoices,
-										openedByLink: true,
-									}),
+									...(entryChoices.length > 0 && { entryChoices }),
 									...(launch.kind === "select-case-first"
 										? formMenuCase && { cases: formMenuCase.cases }
 										: { cases: [] }),
