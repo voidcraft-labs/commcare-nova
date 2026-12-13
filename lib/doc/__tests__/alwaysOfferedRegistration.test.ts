@@ -376,6 +376,68 @@ const historyAccess = {
 	},
 } as const;
 
+it("keeps Undo and Redo for unused Register files removed during chat", () => {
+	const doc = savedRegisterDoc();
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	store.getState().startTracking();
+	function commit(edit: Mutation) {
+		const verdict = mutationCommitVerdict(
+			store.getState(),
+			[edit],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		assert(verdict.ok);
+		store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
+	}
+
+	// Skipping the removal in history would make Undo revert this rename.
+	const rename = { kind: "setAppName", name: "Patient visits" } as const;
+	commit(rename);
+	store.getState().beginAgentWrite();
+	const removal = removeUnusedRegisterFiles(store.getState(), PATIENTS);
+	assert(removal);
+	commit(removal);
+	// The next chat frame edits the same menu after the author removed its files.
+	const purpose = "Follow-up visits";
+	const frame: Mutation = {
+		kind: "updateModule",
+		uuid: PATIENTS,
+		patch: { purpose },
+	};
+	store.getState().beginRemoteApply();
+	try {
+		store.getState().applyMany([frame]);
+	} finally {
+		store.getState().endRemoteApply();
+		store.getState().endAgentWrite();
+	}
+	const cleared = store.getState();
+	expect(
+		cleared.modules[PATIENTS].dormantRegistrationMedia?.filesByCode,
+	).toEqual({});
+	expect(cleared.peekCommandBatches()).toEqual([[rename], [removal]]);
+	const restore = cleared.undoBatch();
+	expect(runHistoryStep(cleared, "undo", historyAccess).kind).toBe("applied");
+	const restored = store.getState();
+	expect(restored.modules[PATIENTS]).toEqual({
+		...doc.modules[PATIENTS],
+		purpose,
+	});
+	expect(restored.appName).toBe(rename.name);
+	expect(restored.undoBatch()).toEqual([
+		{ kind: "setAppName", name: doc.appName },
+	]);
+	expect(runHistoryStep(restored, "redo", historyAccess).kind).toBe("applied");
+	expect(store.getState().modules[PATIENTS]).toEqual(cleared.modules[PATIENTS]);
+	expect(store.getState().peekCommandBatches()).toEqual([
+		[rename],
+		[removal],
+		restore,
+		[removal],
+	]);
+});
+
 function groupedRemoval(doc: BlueprintDoc, omit: Mutation, emit: Mutation) {
 	expect(removeUnusedRegisterFiles(doc, PATIENTS)).toBeUndefined();
 	const edit = removeUnusedRegisterFiles(committed(doc, [omit]), PATIENTS);

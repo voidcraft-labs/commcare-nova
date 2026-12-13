@@ -260,8 +260,8 @@ Four session fields describe "what phase is the builder in":
 
 Run-boundary actions are orthogonal and atomic:
 
-- `beginRun(opts?)` — pause doc undo, clear events buffer, clear runCompletedAt, capture runStartedWithData (or take the caller's override).
-- `endRun()` — resume doc undo, clear events buffer. Does NOT touch runCompletedAt.
+- `beginRun(opts?)` opens the agent write bracket, clears the events buffer and runCompletedAt, and captures runStartedWithData (or takes the caller's override). Agent writes stay out of Undo. A person editing in the Builder during chat keeps an Undo step for each edit.
+- `endRun()` closes the agent write bracket and clears the events buffer. It leaves runCompletedAt alone.
 - `markRunCompleted()` — stamp runCompletedAt. Does NOT touch events or doc undo.
 - `acknowledgeCompletion()` — clear runCompletedAt.
 
