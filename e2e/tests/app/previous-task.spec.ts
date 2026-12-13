@@ -5,7 +5,7 @@ import { pressTrailCrumb } from "../../lib/breadcrumbTrail";
 import { openBuilder } from "../../lib/pageLoads";
 import { PREVIOUS_TASK_SEED } from "../../lib/previousTaskSeed";
 
-async function closeTicket(page: Page) {
+async function closeTicket(page: Page, send: "Submit" | "Finish") {
 	const { caseFirst } = PREVIOUS_TASK_SEED;
 	const main = page.locator("main");
 	await main
@@ -20,7 +20,7 @@ async function closeTicket(page: Page) {
 	const ticketState = main.getByRole("textbox", { name: caseFirst.fieldLabel });
 	await expect(ticketState).toHaveValue("Before submission");
 	await ticketState.fill("Closed with note");
-	await main.getByRole("button", { name: "Submit", exact: true }).click();
+	await main.getByRole("button", { name: send, exact: true }).click();
 	return ticketState;
 }
 
@@ -91,7 +91,8 @@ test("Previous resumes the source task and retains its saved record world", {
 	await main
 		.getByRole("button", { name: new RegExp(`^${caseFirst.moduleName}`) })
 		.click();
-	const ticketState = await closeTicket(page);
+	const ticketState = await closeTicket(page, "Finish");
+	const finish = main.getByRole("button", { name: "Finish", exact: true });
 	await expect(
 		main.getByRole("button", { name: caseFirst.inspectFormName, exact: true }),
 	).toBeVisible({ timeout: 20_000 });
@@ -102,9 +103,7 @@ test("Previous resumes the source task and retains its saved record world", {
 		.getByRole("button", { name: caseFirst.inspectFormName, exact: true })
 		.click();
 	await expect(ticketState).toHaveValue("Closed with note");
-	await expect(
-		main.getByRole("button", { name: "Submit", exact: true }),
-	).toBeEnabled();
+	await expect(finish).toBeEnabled();
 	await expect(
 		page.getByRole("navigation", { name: "Page navigation" }),
 	).toContainText(caseFirst.caseName);
@@ -116,11 +115,9 @@ test("Previous resumes the source task and retains its saved record world", {
 		.getByRole("button", { name: caseFirst.inspectFormName, exact: true })
 		.click();
 	await expect(ticketState).toHaveValue("Closed with note");
-	await expect(
-		main.getByRole("button", { name: "Submit", exact: true }),
-	).toBeEnabled();
+	await expect(finish).toBeEnabled();
 	await ticketState.fill("Inspection saved");
-	await main.getByRole("button", { name: "Submit", exact: true }).click();
+	await finish.click();
 	// The next form's explicit module return retires the leaf selection and
 	// the prior receipt. Fresh Results no longer offer the closed ticket.
 	await expectEmptyTickets(page);
@@ -135,7 +132,7 @@ test("Web Apps Previous asks for another ticket after the only ticket closes", {
 	await expect(
 		page.getByRole("button", { name: /^Running as / }),
 	).toHaveAccessibleName(/ in Web Apps\. /);
-	await closeTicket(page);
+	await closeTicket(page, "Submit");
 	await expectEmptyTickets(page);
 });
 

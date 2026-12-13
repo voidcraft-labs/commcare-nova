@@ -7,7 +7,7 @@ permissions:
 jobs:
   targeted:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,8 +37,22 @@ jobs:
         env:
           SMOKE_LANE: app
           SMOKE_WORKERS: 1
-        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts e2e/tests/app/previous-extra-visit.spec.ts
+        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts e2e/tests/app/previous-extra-visit.spec.ts e2e/tests/app/form-links.spec.ts
       - name: Read the worker screen
         if: failure()
         run: find e2e/test-results -name 'error-context.md' -exec head -490 {} \;
-
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/previousTask.test.ts lib/preview/engine/__tests__/formLinkEvaluation.test.ts lib/session/__tests__/store.test.ts lib/routing/__tests__/previewSelectionsHistory.test.ts lib/preview/hooks/__tests__/formStepHistory.test.tsx e2e/lib/formLinkSeeds.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'case-first ticket|receives a clinic through'
+      - name: Exercise the new cases on the previous implementation
+        if: ${{ !cancelled() }}
+        run: |
+          export NO_COLOR=1
+          unset FORCE_COLOR
+          git restore --source=9e8e66d5 --worktree -- lib/preview/{app-tests/{records,submission},engine/{previousTask,formOpeningAction,sharedMenuCase},hooks/usePreviewSelectionsArrival}.ts lib/routing/previewSelectionsHistory.ts lib/session/{store,types}.ts
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/engine/__tests__/previousTask.test.ts lib/preview/hooks/__tests__/formStepHistory.test.tsx lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'case-first ticket|receives a clinic through|Android|conditional|primary|another picker' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/earlier" |cut -c1-310|head -55
+          grep -q ' FAIL ' "$RUNNER_TEMP/earlier"

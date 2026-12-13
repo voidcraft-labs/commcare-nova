@@ -246,11 +246,14 @@ export function FormEntryScreen({
 			/>
 		);
 	// A retained screen can start the same form again after a save.
-	const continuedEntry =
+	const taskEntry =
 		continuation?.formUuid === screen.formUuid &&
 		continuation.moduleUuid === screen.moduleUuid
 			? continuation.formEntryKey
 			: undefined;
+	const continuedEntry =
+		(target?.formUuid === screen.formUuid ? target.formEntryKey : undefined) ??
+		taskEntry;
 	return (
 		<ConfiguredFormEntry
 			key={`${screen.moduleUuid}/${screen.formUuid}/${run}/${continuedEntry ?? ""}`}
@@ -418,6 +421,7 @@ function ConfiguredFormEntry({
 		entryPoint.location.moduleUuid === screen.moduleUuid;
 	const linkedChoices =
 		target?.openedByLink ||
+		target?.menuChoiceOnRewind ||
 		endpointOpenedForm ||
 		(task?.previousFormUuid && task.formUuid === screen.formUuid)
 			? target?.entryChoices
@@ -1061,7 +1065,13 @@ function ConfiguredFormEntry({
 					}
 					setSelectedCase(undefined);
 					setTarget(undefined);
-					setMenuSelection(screen.moduleUuid, checked.selection);
+					setMenuSelection(screen.moduleUuid, {
+						...checked.selection,
+						sharedChoice: {
+							formUuid: screen.formUuid,
+							selectionUuid: next.selectionUuid,
+						},
+					});
 					session.getState().setPreviewTaskContinuation({
 						moduleUuid: screen.moduleUuid,
 						previousFormUuid: screen.formUuid,

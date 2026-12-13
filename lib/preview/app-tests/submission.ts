@@ -51,7 +51,7 @@ import { type AppTestContext, appTestFlatSelection } from "./context";
 import { appTestDataRefusal } from "./dataRefusal";
 import { AppTestActionError, expectedAppTestRefusal } from "./errors";
 import { appTestHistoryEntry, enterAppTestMenu } from "./navigation";
-import { resumeAppTestEntry } from "./records";
+import { recheckAppTestEntryChoice, resumeAppTestEntry } from "./records";
 import { retainSubmittedCases } from "./retainedState";
 import type {
 	AppTestAfterSubmitRoute,
@@ -530,6 +530,28 @@ export async function submitAppTest(
 		switch (next.route.kind) {
 			case "previous-task": {
 				const { destination, entryChoices, sourceFormUuid } = next.route.task;
+				if (
+					destination.kind === "menu" &&
+					next.route.task.implicitMenuFormUuid
+				) {
+					// A case-first list can include more case types than a
+					// form's own choice. Replay its ordinary browse screen.
+					const { moduleUuid } = destination;
+					const selections = { ...nextState.selections };
+					const [held] = selections[moduleUuid].cases;
+					delete selections[moduleUuid];
+					const retry = await recheckAppTestEntryChoice(
+						{ ...context, identity },
+						scope,
+						{ ...nextState, selections },
+						{ kind: "records", moduleUuid, taskCases: cases },
+						held.caseId,
+					);
+					if (retry) {
+						nextState = { ...nextState, selections, screen: retry };
+						break;
+					}
+				}
 				const entry =
 					destination.kind === "record-selection"
 						? destination

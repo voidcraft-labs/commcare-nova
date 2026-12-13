@@ -1653,14 +1653,21 @@ async function readOpening(
 					next.chosenCaseIds,
 					manual === undefined && !automaticCarry,
 				));
+			// A conditional link can carry a case of another type from a
+			// mixed list. Its receipt proves no automatic selection. Web Apps
+			// can still ask again without accepting that ID or any later one.
+			const refusedSharedChoice =
+				kept === false &&
+				expected === undefined &&
+				rows.has(choice.caseId) &&
+				sharedMenuChoice(doc, args.form)?.selection === choice.selection;
 			if (
 				manual === undefined &&
 				!keepsResult &&
 				kept !== true &&
-				(automaticCarry || (receiptRange && kept !== false))
+				(automaticCarry ||
+					(receiptRange && (kept !== false || refusedSharedChoice)))
 			) {
-				// Formplayer rebuilds only up to the first unmatched choice.
-				// Later answers never enter the session the worker resumes.
 				carried.clear();
 				break;
 			}

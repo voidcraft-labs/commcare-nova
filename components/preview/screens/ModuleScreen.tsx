@@ -713,36 +713,49 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 								taskContinuation?.moduleUuid === moduleUuid
 									? taskContinuation.caseDatabase
 									: undefined;
-							if (continuedWorld) {
-								const entryChoices = previousTaskFormChoices(
-									docApi.getState(),
-									form.uuid,
-									menuCaseSelections,
-									taskContinuation?.previousFormUuid,
-								);
+							// Back past Home returns the menu's choice without the
+							// submitted device snapshot. Verify the supplier against
+							// the current entry before offering its ID for a new opening.
+							const shared = menuCaseSelections[formModuleUuid]?.sharedChoice;
+							const carried = previousTaskFormChoices(
+								docApi.getState(),
+								form.uuid,
+								menuCaseSelections,
+								shared?.formUuid ??
+									(continuedWorld && taskContinuation?.previousFormUuid),
+							);
+							const entryChoices =
+								shared && shared.selectionUuid !== carried[0]?.selectionUuid
+									? []
+									: carried;
+							if (continuedWorld || entryChoices.length > 0) {
 								const selectingModuleUuids = previousTaskFormSelectors(
 									docApi.getState(),
 									form.uuid,
 									menuCaseSelections,
 								);
-								setTaskContinuation({
-									moduleUuid: formModuleUuid,
-									formUuid: form.uuid,
-									...(entryChoices.length > 0 && { formEntryKey: uuidv4() }),
-									returnModuleUuid: moduleUuid,
-									previousFormUuid: taskContinuation?.previousFormUuid,
-									selectingModuleUuids,
-									caseDatabase: continuedWorld,
-								});
+								if (continuedWorld)
+									setTaskContinuation({
+										moduleUuid: formModuleUuid,
+										formUuid: form.uuid,
+										returnModuleUuid: moduleUuid,
+										previousFormUuid: taskContinuation?.previousFormUuid,
+										selectingModuleUuids,
+										caseDatabase: continuedWorld,
+									});
 								setPreviewCaseTarget({
 									formUuid: form.uuid,
-									...(entryChoices.length > 0 && { entryChoices }),
+									...(entryChoices.length > 0 && {
+										entryChoices,
+										formEntryKey: uuidv4(),
+										menuChoiceOnRewind: shared?.selectionUuid,
+									}),
 									...(launch.kind === "select-case-first"
 										? formMenuCase && { cases: formMenuCase.cases }
 										: { cases: [] }),
 									caseDatabase: continuedWorld,
 									caseData:
-										formMenuCase?.cases.length === 1
+										continuedWorld && formMenuCase?.cases.length === 1
 											? caseDatabaseToFormPreloads(
 													continuedWorld,
 													formMenuCase.cases[0].caseId,
