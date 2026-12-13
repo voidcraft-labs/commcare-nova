@@ -269,7 +269,9 @@ test("Sort by compares Web Apps matches only after filtering deferred Search res
 	await main.getByRole("button", { name: /^Clinic visits\b/ }).click();
 	await main.getByRole("textbox", { name: "Clinic" }).fill("East");
 	await submit.click();
-	await expect(rows).toHaveCount(32, { timeout: 20_000 });
+	// Include the actual Results screen in any setup failure.
+	await expect(main).toContainText("32 cases found", { timeout: 20_000 });
+	await expect(rows).toHaveCount(32);
 	const filter = main.getByRole("textbox", { name: "Filter results" });
 	const clear = main.getByRole("button", { name: "Clear the filter" });
 	await filter.fill("East 01");

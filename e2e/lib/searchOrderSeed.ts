@@ -83,9 +83,11 @@ function deferredVisits(platform: "web" | "android"): ModuleSpec {
 			],
 			searchInputs: web
 				? [
+						// A distinct prompt key emits an explicit equality, so
+						// this Search needs no destination's matching settings.
 						simpleSearchInputDef(
 							testUuid("visit-clinic"),
-							"clinic",
+							"clinic_query",
 							"Clinic",
 							"text",
 							"clinic",
