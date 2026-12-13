@@ -121,7 +121,10 @@ export async function submitAppTest(
 	// still runs over the records the worker had when the form opened.
 	const retainsOpening =
 		firstMenuSupplier !== undefined ||
-		!!screen.entryChoices?.length ||
+		// Web Apps can recheck an ordinary menu's case using a temporary
+		// choice. That alone doesn't give write conditions a frozen view.
+		(!!screen.entryChoices?.length &&
+			entryWalksChoices(context.doc, screen.formUuid)) ||
 		boundedFlatClose ||
 		formReadsStartingTime(context.doc, screen.formUuid) ||
 		formContext.cases.rows.some(
@@ -161,14 +164,18 @@ export async function submitAppTest(
 		},
 		testWorkerGroups: context.workerGroups,
 		serverEvaluatedAnswers: true,
-		...(retainsOpening && {
+		...((retainsOpening || screen.caseIds.length > 0) && {
 			testOpening: {
-				startedAt: screen.entry.checkpoint.startedAt,
-				firstMenuSupplier,
 				primaryCaseIds: screen.caseIds,
-				datums: evaluated.entryDatums,
-				createIds: screen.entry.checkpoint.caseCreateIds,
 				reads,
+				...(retainsOpening
+					? {
+							startedAt: screen.entry.checkpoint.startedAt,
+							firstMenuSupplier,
+							datums: evaluated.entryDatums,
+							createIds: screen.entry.checkpoint.caseCreateIds,
+						}
+					: { selectionOnly: true as const }),
 			},
 		}),
 		lookupTableSchemas: workerLookupSchemas(
@@ -186,13 +193,6 @@ export async function submitAppTest(
 	});
 	const result = await context.store.applySubmission({
 		...submissionEnvelopeArgs(mutation, scope.appId, built),
-		// A case-first form can have a primary ID without a named choice.
-		// Check the selection against this worker's restore and receipts
-		// without changing which writes read current values under lock.
-		...(!retainsOpening &&
-			screen.caseIds.length > 0 && {
-				selectionOpening: reads,
-			}),
 		...(boundedFlatClose && { boundedFlatClose: true }),
 	});
 	if (!result.caseDatabasePatch)

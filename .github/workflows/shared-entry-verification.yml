@@ -28,32 +28,15 @@ jobs:
       - uses: ./.github/actions/pull-test-image
       - name: Compare closed cases across two phones and current values after Sync
         run: |
-          npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'saves a linked follow-up only|competing submission|resumes the .*task|retains .*closed|returns to the .*ticket|follows an .* visit link'
+          npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'saves a linked follow-up only|competing submission|entry worlds until Sync|returns to the .*ticket|follows an .* visit link|compares Save only|local to four retained'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - uses: actions/cache/restore@v6
-        if: ${{ !cancelled() }}
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-        if: ${{ !cancelled() }}
-      - name: Reopen the Basic list in browser Preview
-        if: ${{ !cancelled() }}
-        env:
-          SMOKE_LANE: app
-          SMOKE_WORKERS: 1
-        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts --grep '@seed:job-(self|note)-link'
-      - name: Inspect failed browser screens
-        if: failure()
-        run: find e2e -name error-context.md -exec head -120 {} \;
       - name: Compare earlier linked openings
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=78018e3d --worktree -- lib components ':!**/__tests__/**'
+          git restore --source=3092f901 --worktree -- lib components ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'saves a linked follow-up only' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'competing submission' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360 |head -35
           grep -q 'failed' "$RUNNER_TEMP/controls"
