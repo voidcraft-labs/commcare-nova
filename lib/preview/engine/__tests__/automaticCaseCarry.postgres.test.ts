@@ -57,6 +57,7 @@ import {
 	previousTaskMenuChoice,
 	resolvePreviousTask,
 } from "../previousTask";
+import type { CaseDatabaseSnapshot } from "../xpathInstances";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
 const member = vi.hoisted(() => ({
@@ -114,6 +115,7 @@ type VisitRoute =
 	| "linked"
 	| "filtered"
 	| "conditional clinic"
+	| "calculated visit"
 	| "otherwise clinic"
 	| "worker name"
 	| "worker record"
@@ -177,6 +179,7 @@ function startCondition(route: Route) {
 
 function linkedVisits(route: Route) {
 	const filtered = route === "filtered";
+	const calculated = route === "calculated visit";
 	const registration =
 		route === "closed registration" ||
 		route === "conditional registration" ||
@@ -344,26 +347,29 @@ function linkedVisits(route: Route) {
 					uuid: startMenu,
 					name: "Visits and clinics",
 					caseType: "visit",
-					caseListConfig: registration
-						? list()
-						: { ...list(), additionalCaseTypes: ["clinic"] },
+					caseListConfig:
+						registration || calculated
+							? list()
+							: { ...list(), additionalCaseTypes: ["clinic"] },
 					forms: [
 						{
 							uuid: start,
 							name: "Begin visit",
 							type: registration ? "registration" : "followup",
 							...(registration && { closeCondition: matchAll() }),
-							fields: [
-								f({
-									uuid: openingNote,
-									kind: "text",
-									id: "opening_note",
-									caseWrite: {
-										caseType: "visit",
-										property: registration ? "case_name" : "opening_note",
-									},
-								}),
-							],
+							fields: calculated
+								? []
+								: [
+										f({
+											uuid: openingNote,
+											kind: "text",
+											id: "opening_note",
+											caseWrite: {
+												caseType: "visit",
+												property: registration ? "case_name" : "opening_note",
+											},
+										}),
+									],
 							formLinks: [
 								{
 									condition: startCondition(route),
@@ -385,6 +391,32 @@ function linkedVisits(route: Route) {
 			// HQ kept this menu Advanced. Shared entries alone cannot make
 			// their menu Advanced, even when they replace a record choice.
 			doc.modules[visits].heldKind = "advanced";
+			if (calculated) {
+				// The shared source calculates its visit, closes it, then
+				// explicitly assigns that same ID to the destination list.
+				doc.modules[startMenu].heldKind = "advanced";
+				doc.forms[start].shadowOf = {
+					form: parent,
+					selections: [
+						{
+							kind: "replace",
+							selection,
+							caseType: "visit",
+							source: { kind: "expression", value: term(literal("visit-1")) },
+						},
+					],
+				};
+				const [link] = doc.forms[start].formLinks ?? [];
+				link.datums = [
+					{
+						name: { kind: "form-selection", selection },
+						xpath: term({
+							kind: "session-datum",
+							datum: { kind: "form-selection", selection },
+						}),
+					},
+				];
+			}
 			if (route === "otherwise clinic" || route === "worker record")
 				doc.forms[start].otherwise = {
 					kind: "link",
@@ -515,11 +547,12 @@ function linkedVisits(route: Route) {
 					writes: [{ property: "visit_note", value: term(formField(note)) }],
 				},
 			];
+			const closeOnly =
+				route === "close only" || calculated || closesVisit(route);
 			if (
 				route === "external ID guard" ||
 				route === "close with update" ||
-				route === "close only" ||
-				closesVisit(route)
+				closeOnly
 			) {
 				const [save] = household.caseOperations;
 				save.placement = {
@@ -541,9 +574,7 @@ function linkedVisits(route: Route) {
 						placement: {
 							kind: "save-to-case",
 							path: ["nova_operations", "shut"],
-							...((route === "close only" || closesVisit(route)) && {
-								noImplicitUpdate: true as const,
-							}),
+							...(closeOnly && { noImplicitUpdate: true as const }),
 						},
 					});
 				}
@@ -698,9 +729,10 @@ async function beginVisit(
 	const { doc, pool, blueprintDigest, run, generation, submit } =
 		await seedVisits(device, route);
 	const last = testUuid("opening-entry");
-	const selected = route === "filtered" ? "visit-1" : "clinic-1";
-	// The field that saves the opening note starts with its case value.
-	// Preview signs this Basic list choice before accepting the answer.
+	const calculated = route === "calculated visit";
+	const selected = route === "filtered" || calculated ? "visit-1" : "clinic-1";
+	// Only the Basic list supplies a bound case. The calculated entry
+	// must reach its visit without any worker selection.
 	const beginning = await readFormOpeningAction(
 		{
 			app,
@@ -709,17 +741,24 @@ async function beginVisit(
 			form: start,
 			module: startMenu,
 			entry: last,
-			bound: [selected],
+			...(!calculated && { bound: [selected] }),
 		},
 		device,
 	);
 	if (beginning.kind !== "opening") throw new Error(JSON.stringify(beginning));
 	expect(beginning.projection.primaryCaseIds).toEqual([selected]);
-	const begin = await submit(start, last, selected, openingNote, "Ready", {
-		module: startMenu,
-		run,
-		evidence: beginning.evidence,
-	});
+	const begin = await submit(
+		start,
+		last,
+		selected,
+		calculated ? note : openingNote,
+		"Ready",
+		{ module: startMenu, run, evidence: beginning.evidence },
+	);
+	if (calculated)
+		expect(begin.caseDatabasePatch?.rows).toMatchObject([
+			{ case_id: selected, case_type: "visit", status: "closed" },
+		]);
 	const projectLink = visitLinks(doc, device);
 	const form =
 		route === "automatic clinic"
@@ -727,7 +766,14 @@ async function beginVisit(
 			: route === "otherwise clinic"
 				? unrelated
 				: shared;
-	const projected = projectLink(start, last, begin.caseIds, form);
+	const projected = projectLink(
+		start,
+		last,
+		begin.caseIds,
+		form,
+		beginning.projection,
+		begin.caseDatabasePatch,
+	);
 	if (route !== "automatic clinic")
 		expect(projected.carried).toEqual([
 			{ selection, caseId: selected },
@@ -770,19 +816,22 @@ function visitLinks(doc: BlueprintDoc, device: PreviewDevice) {
 		entryKey: string,
 		caseIds: readonly string[],
 		expectedForm: Uuid,
-		choices?: FormOpeningProjection["choices"],
+		opening: FormOpeningProjection,
+		patch?: CaseDatabaseSnapshot,
 	) => {
+		const cases = restoreOpeningCases(opening.cases);
 		const entry = entrySessionData(doc, formUuid, {
 			appId: app,
 			session,
 			entryKey,
 			boundCases: caseIds.map((caseId) => ({ caseId })),
-			entryChoices: choices?.map(({ selection, caseId }) => ({
+			heldEntryValues: opening.resolvedEntries,
+			entryChoices: opening.choices.map(({ selection, caseId }) => ({
 				selectionUuid: selection,
 				caseId,
 			})),
 			menuSelections: {},
-			caseDatabase: null,
+			caseDatabase: cases,
 		});
 		const input = {
 			doc,
@@ -790,6 +839,7 @@ function visitLinks(doc: BlueprintDoc, device: PreviewDevice) {
 			session,
 			usercase: identity.usercase,
 			sessionDatums: entry.values,
+			caseDatabase: patch ? overlayCaseDatabasePatch(cases, patch) : cases,
 		};
 		const frame = evaluateAfterSubmit({ input }).at(-1);
 		const link = frame && frameChoiceEntry(frame);
@@ -894,7 +944,8 @@ it.each(devices)(
 				request.entry,
 				result.caseIds,
 				review,
-				opened.projection.choices,
+				opened.projection,
+				result.caseDatabasePatch,
 			),
 			receiptRange: { generation, last: request.entry },
 		};
@@ -921,7 +972,8 @@ it.each(devices)(
 				next.entry,
 				reviewed.caseIds,
 				finish,
-				reviewing.projection.choices,
+				reviewing.projection,
+				reviewed.caseDatabasePatch,
 			),
 			receiptRange: { generation, last: next.entry },
 		};
@@ -1144,8 +1196,11 @@ it("refuses both a conditional link and Otherwise when Android needs the worker 
 		).toMatchObject({ kind: "reopen" });
 });
 
-it.each(conditionalVisits)(
-	"rechecks $selected against a conditional link's list on Web Apps",
+it.each([
+	...conditionalVisits,
+	{ route: "calculated visit", selected: "visit-1" },
+] as const)(
+	"rechecks $selected on a shared Web Apps list ($route)",
 	async ({ route, selected }) => {
 		const device = webAppsDevice();
 		const { linked, request } = await beginVisit(device, route);
@@ -1165,7 +1220,7 @@ it.each(conditionalVisits)(
 			expect(opened.projection.choices).toEqual([]);
 			expect(opened.projection.carried).toEqual([]);
 			expect(opened.next?.selectionUuid).toBe(selection);
-			if (route === "conditional clinic")
+			if (route !== "filtered")
 				expect(
 					await readFormOpeningAction(
 						{
@@ -1785,6 +1840,8 @@ async function verifyClosedRegistrationLink(
 		last,
 		[],
 		route === "automatic registration" ? finish : ordinary ? review : shared,
+		opening.projection,
+		result.caseDatabasePatch,
 	);
 	if (route === "automatic registration") {
 		await verifyAutomaticRetry(

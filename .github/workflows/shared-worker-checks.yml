@@ -26,16 +26,16 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check selection, current worker and source-only table boundaries
+      - name: Check the calculated visit and Web Apps recovery
         run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formLinkEvaluation}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Verify the earlier link mismatches
+      - name: Check the calculated visit on the earlier implementation
         if: ${{ !cancelled() }}
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=HEAD~ --worktree -- lib/preview/engine/{automaticCaseCarry,formLinkEvaluation}.ts
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formLinkEvaluation}.test.ts -t 'when Android needs the worker record|both the suite fixture id and XForm tag' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          git restore --source=HEAD~2 --worktree -- lib/preview/engine/{automaticCaseCarry,formLinkEvaluation}.ts
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formLinkEvaluation}.test.ts -t 'calculated visit' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           tail -132 "$RUNNER_TEMP/old"
           grep -q ' FAIL ' "$RUNNER_TEMP/old"
