@@ -150,9 +150,9 @@ export function FormEntryScreen({
 	const hasLocalCases = usePreviewHasLocalCases();
 	const walks =
 		target?.formUuid === screen.formUuid &&
-		(target.entryChoices !== undefined ||
-			target.menuChoiceOnRewind !== undefined) &&
-		entryWalksChoices(doc, screen.formUuid);
+		(target.menuChoiceOnRewind !== undefined ||
+			(target.entryChoices !== undefined &&
+				(target.openedByLink || entryWalksChoices(doc, screen.formUuid))));
 	const noMatchesAdmission = useCaseListRegistrationAdmission(
 		screen.moduleUuid,
 		screen.formUuid,
@@ -380,9 +380,11 @@ function ConfiguredFormEntry({
 		: (screen.cases ?? menuCaseContext.selectedCase?.cases ?? target?.cases);
 	/* Opened with no case in hand (from the structure tree rather than its
 	 * case list), a form that loads a case binds the first one its list
-	 * holds, as `FormScreen` does for a form that needs no opening. */
+	 * holds, as `FormScreen` does for a form that needs no opening. A
+	 * rewound menu is waiting for the worker to choose a replacement. */
 	const autoSelect =
 		held === undefined &&
+		target?.menuChoiceOnRewind === undefined &&
 		!ownChoices &&
 		form !== undefined &&
 		CASE_LOADING_FORM_TYPES.has(form.type) &&

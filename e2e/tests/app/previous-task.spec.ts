@@ -63,6 +63,47 @@ async function expectEmptyReturn(page: Page) {
 	return filter;
 }
 
+test("Web Apps offers Add note after replacing a closed job on a Basic list", {
+	tag: "@seed:job-note-link",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "job-note-link");
+	const main = page.locator("main");
+	const trail = page.getByRole("navigation", { name: "Page navigation" });
+	const valve = main.getByRole("button", { name: /^View details for Valve\b/ });
+	const pipe = main.getByRole("button", { name: /^View details for Pipe\b/ });
+	const next = main.getByRole("button", { name: "Continue", exact: true });
+	const addNote = main.getByRole("button", { name: "Add note", exact: true });
+	await openBuilder(page, `/build/${appId}`);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await main.getByRole("button", { name: /^Jobs\b/ }).click();
+	await valve.click();
+	await next.click();
+	await main.getByRole("button", { name: "Check job", exact: true }).click();
+	await main.getByRole("textbox", { name: "Done" }).fill("yes");
+	await main.getByRole("button", { name: "Submit", exact: true }).click();
+
+	// Check job passed Valve to Add note, but Valve just closed. Notes
+	// waits for a new choice even though only Pipe remains.
+	const filter = await expectEmptyReturn(page);
+	await expect(trail).toContainText("Notes");
+	await expect(trail).not.toContainText("Add note");
+	await expect(addNote).toHaveCount(0);
+	await filter.press("Enter");
+	await expect(pipe).toBeVisible();
+	await expect(valve).toHaveCount(0);
+	await pipe.click();
+	await next.click();
+
+	// The choice comes before the form command, even on a one-form menu.
+	await expect(addNote).toBeVisible();
+	await expect(trail).toContainText("Pipe");
+	await addNote.click();
+	await expect(main.getByRole("textbox", { name: "Note" })).toHaveValue(
+		"Pipe inspection",
+	);
+	await expect(trail).toContainText(/Notes.*Pipe.*Add note/);
+});
+
 test("Previous resumes the source task and retains its saved record world", {
 	tag: "@seed:previous-task",
 }, async ({ scenario, page }) => {

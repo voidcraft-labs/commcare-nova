@@ -64,7 +64,9 @@ def _replace_job():
         {"awaitRequest": {"method": "POST", "pathname": steps.NAVIGATE}, "sinceMark": True},
         *steps.arrive(any_screen=True), steps.SCREEN,
         *steps.click("#menu-region [id='row-pipe']", within=steps.WITHIN_MS, or_skip_to="end"),
+        {"mark": True},
         *steps.click(steps.CONTINUE, visible=True, within=steps.WITHIN_MS, or_skip_to="end"),
+        {"awaitRequest": {"method": "POST", "pathname": steps.NAVIGATE}, "sinceMark": True},
         *steps.arrive(any_screen=True), steps.SCREEN,
         *steps.click(steps.MENU_ROW, NOTE, within=steps.WITHIN_MS, or_skip_to="end"),
     ]
@@ -105,10 +107,11 @@ def test_basic_link_rechecks_the_job_before_opening_add_note(hq, formplayer_runn
                 *steps.answer("0", "Reviewed"), *steps.submit_and_land(), {"label": "end"},
             ], release.acting, deadline=180)
             answers = [exchange.json() for exchange in run.answered("submit-all")]
-            navigation = [
-                (exchange.request_json(), exchange.json()) for exchange in run.answered("navigate_menu")
-                if (exchange.request_json().get("selections") or [])[:1] == ["1"]
-            ]
+            navigation = []
+            for exchange in run.answered("navigate_menu"):
+                request = exchange.request_json()
+                if (request.get("selections") or [])[:1] == ["1"]:
+                    navigation.append((request, exchange.json()))
             sent = [receipt.instance for receipt in release.hq.submissions]
             saved = {}
             for key in JOBS:
@@ -120,6 +123,7 @@ def test_basic_link_rechecks_the_job_before_opening_add_note(hq, formplayer_runn
             })
 
     assert not run.page_errors and not run.dialogs, (run.page_errors, run.dialogs)
+    assert len(run.screens) == (5 if closed else 3), (run.screens, answers)
     before, linked, *retry, opened = run.screens
     assert {row["id"] for row in before["list"]["rows"]} == {f"row-{key}" for key in JOBS}
     landing = answers[0]["nextScreen"]
@@ -133,14 +137,23 @@ def test_basic_link_rechecks_the_job_before_opening_add_note(hq, formplayer_runn
         assert [row["id"] for row in results["entities"]] == ["pipe"], results
         assert [row["id"] for row in listed["list"]["rows"]] == ["row-pipe"], listed
         assert selection["selections"] == replaced["route"]["selections"] == ["1", "pipe"], replaced
-        assert screen_kind(commands) == "commands" and [item["displayText"] for item in commands["commands"]] == [NOTE]
+        assert screen_kind(commands) == "commands", commands
+        assert [item["displayText"] for item in commands["commands"]] == [NOTE], commands
         assert [item["text"] for item in replaced["commands"]] == [NOTE], replaced
     else:
         assert screen_kind(landing) == "form" and linked["form"]["title"] == NOTE, linked
     assert opened["form"]["title"] == NOTE, opened
     assert [answer["status"] for answer in answers] == ["success", "success"], answers
     check, note = sent
-    assert etree.fromstring(check).findtext("{*}done") == done
+    source = etree.fromstring(check)
+    assert source.findtext("{*}done") == done
+    closed_ids = [
+        case.get("case_id") for case in source.iter(f"{CASE_NS}case") if case.find(f"{CASE_NS}close") is not None
+    ]
+    assert closed_ids == (["valve"] if closed else []), check
     [update] = etree.fromstring(note).iter(f"{CASE_NS}case")
     assert update.get("case_id") == ("pipe" if closed else "valve"), note
-    assert saved == {"valve": (closed, None if closed else "Reviewed"), "pipe": (False, "Reviewed" if closed else None)}
+    assert saved == {
+        "valve": (closed, None if closed else "Reviewed"),
+        "pipe": (False, "Reviewed" if closed else None),
+    }

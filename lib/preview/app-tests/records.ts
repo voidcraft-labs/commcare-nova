@@ -65,14 +65,15 @@ export function appTestListPurpose(
 	context: AppTestContext,
 	screen: RecordsScreen,
 ): WorkerListPurpose | undefined {
-	if (screen.formEntry) return "form-selection";
 	if (
 		isCaseListMenuItemList(context, screen) &&
 		menuEmittedAdvanced(context.doc, screen.moduleUuid)
 	)
 		return "advanced-list-item";
 	const route =
-		appTestParentRequestOf(screen)?.requestingModuleUuid ?? screen.moduleUuid;
+		screen.formEntry?.moduleUuid ??
+		appTestParentRequestOf(screen)?.requestingModuleUuid ??
+		screen.moduleUuid;
 	return menuEntriesAreAdvanced(context.doc, route)
 		? "form-selection"
 		: undefined;
@@ -227,6 +228,7 @@ export function appTestFormEntryRead(
 	entry: NonNullable<RecordsScreen["formEntry"]>,
 ) {
 	return {
+		routeModuleUuid: entry.moduleUuid,
 		sessionData: entry.sessionData,
 		chosenCaseIds: entry.next.chosenCaseIds,
 		under: entry.next.under,
@@ -325,10 +327,9 @@ export async function prepareAppTestRecords(
 				moduleUuid: screen.moduleUuid,
 				selectingForModuleUuid:
 					appTestParentRequestOf(screen)?.requestingModuleUuid,
-				listPurpose: appTestListPurpose(context, screen),
-				...(screen.formEntry && {
-					formEntry: appTestFormEntryRead(screen.formEntry),
-				}),
+				...(screen.formEntry
+					? { formEntry: appTestFormEntryRead(screen.formEntry) }
+					: { listPurpose: appTestListPurpose(context, screen) }),
 				submitted: screen.searchAnswers,
 				entry: screen.searchEntry,
 				answers,

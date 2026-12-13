@@ -13,6 +13,7 @@ import "server-only";
 import type { RestoreScope } from "@/lib/case-store";
 import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import type { BlueprintDoc, CaseType, LanguageTag, Uuid } from "@/lib/domain";
+import { menuEntriesAreAdvanced } from "@/lib/domain/advancedEntryDatums";
 import {
 	CASEDB_READING,
 	type CaseQueryReading,
@@ -90,6 +91,8 @@ export interface ServerSearchRequest {
 	 * commands on an Advanced menu, without a pending form entry. */
 	readonly listPurpose?: WorkerListPurpose;
 	readonly formEntry?: {
+		/** The form's route can also be walking a Basic menu's own choice. */
+		readonly routeModuleUuid?: Uuid;
 		readonly chosenCaseIds: Readonly<Record<string, string>>;
 		readonly sessionData: Readonly<Record<string, string>>;
 		readonly under?: { caseId: string; caseType: string; identifier: string };
@@ -170,9 +173,14 @@ export async function serverRecordsRead(
 		source && source !== request.moduleUuid
 			? world.doc.modules[source]
 			: undefined;
-	const listPurpose = request.formEntry
-		? "form-selection"
-		: request.listPurpose;
+	// Keep the entry's earlier choices and parent binding even on a
+	// Basic list, whose browse includes its additional case types.
+	const listPurpose =
+		request.formEntry &&
+		(request.formEntry.routeModuleUuid === undefined ||
+			menuEntriesAreAdvanced(world.doc, request.formEntry.routeModuleUuid))
+			? "form-selection"
+			: request.listPurpose;
 	const mod = workerListFor(
 		menuWithWorkerSelection(menu, selected),
 		listPurpose,

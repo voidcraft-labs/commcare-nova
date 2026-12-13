@@ -195,6 +195,7 @@ import {
 	searchValueListRoute,
 } from "./previewRuntimeSeeds";
 import {
+	buildJobNoteBlueprint,
 	buildPreviousSharedCaseBlueprint,
 	buildPreviousTaskBlueprint,
 	PREVIOUS_TASK_SEED,
@@ -1486,6 +1487,21 @@ export async function createSmokeBuilders(
 			};
 		},
 
+		"job-note-link": async () => {
+			const appId = await seedRuntimeApp("Job notes", buildJobNoteBlueprint);
+			for (const name of ["Valve", "Pipe"]) {
+				await caseStore.insert({
+					appId,
+					row: {
+						case_type: "job",
+						case_name: name,
+						status: "open",
+						properties: { note: `${name} inspection` },
+					},
+				});
+			}
+			return { appId };
+		},
 		"previous-task": async () => {
 			const { appId, baseSeq } = await createExplicitBlankApp(
 				SEED.userId,

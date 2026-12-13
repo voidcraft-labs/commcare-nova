@@ -254,16 +254,14 @@ function tablesForOpening(doc: BlueprintDoc, form: Uuid) {
 		...(formStructure(doc, contentUuid)?.fields.keys() ?? []),
 		...(content.caseOperations ?? []).map((op) => op.uuid),
 	];
-	// The separate Search on an Advanced step can read tables in
-	// its starting or hidden values, even if the form reads none.
-	if (menuId && menuEmittedAdvanced(doc, menuId)) {
-		for (const { source } of selections) {
-			if (source.kind !== "choose") continue;
-			const menu = menuWithInheritedCaseSettings(doc, source.module);
-			const search = menu && effectiveCaseSearchConfig(menu);
-			if (search && !search.formsReadSearch && !search.projectSearch)
-				carriers.push(source.module);
-		}
+	// A standalone Search can read tables in its starting or hidden
+	// values, including when Web Apps reopens a Basic list.
+	for (const { source } of selections) {
+		if (source.kind !== "choose") continue;
+		const menu = menuWithInheritedCaseSettings(doc, source.module);
+		const search = menu && effectiveCaseSearchConfig(menu);
+		if (search && !search.formsReadSearch && !search.projectSearch)
+			carriers.push(source.module);
 	}
 	const tables = new Set([
 		...caseOperationProgramLookupTableIds(doc, carriers),
@@ -1297,12 +1295,17 @@ async function readOpening(
 			automaticCarry: boolean,
 			selection: Uuid | undefined,
 			caseId: string,
+			walks = true,
 		): boolean {
 			if (keepsResult || kept === true) return false;
-			if (automaticCarry || (receiptRange && kept !== false)) return true;
+			if (walks && (automaticCarry || (receiptRange && kept !== false)))
+				return true;
+			// An ordinary menu opens a signed picker only for the submitted
+			// primary ID that the link matched to this exact choice.
 			const retry = automatic?.recheck;
 			return (
 				retry !== undefined &&
+				(walks || !retry.created) &&
 				retry.selection === selection &&
 				retry.caseId === caseId &&
 				rows.has(caseId)
@@ -1375,8 +1378,13 @@ async function readOpening(
 					));
 				if (kept !== true) {
 					if (
-						restartRefusedChoice(kept, automaticCarry, own?.uuid, bound[0]) &&
-						entryWalksChoices(doc, args.form)
+						restartRefusedChoice(
+							kept,
+							automaticCarry,
+							own?.uuid,
+							bound[0],
+							entryWalksChoices(doc, args.form),
+						)
 					)
 						bound = [];
 					else if (kept === false) return unavailable;
@@ -1532,10 +1540,10 @@ async function readOpening(
 			};
 			const search = manual?.search;
 			if (search) {
-				// The Search action returns to this marked datum. Only the
-				// worker's current choice can do that, never a carried value.
+				// A signed picker can also be a Basic list asking for a
+				// replacement. Only that step can receive its Search result.
 				if (
-					!menuEntriesAreAdvanced(doc, args.module) ||
+					previous?.pendingSelectionModule !== next.moduleUuid ||
 					search.moduleUuid !== next.moduleUuid ||
 					androidEndpointBlankCases?.includes(choice.caseId)
 				)
@@ -1571,6 +1579,7 @@ async function readOpening(
 					},
 					{ ...search, caseIds: [choice.caseId] },
 					{
+						routeModuleUuid: args.module,
 						chosenCaseIds: next.chosenCaseIds,
 						sessionData: reached.data,
 						under: next.under,
@@ -1671,7 +1680,7 @@ async function readOpening(
 					next.moduleUuid,
 					[choice.caseId],
 					under,
-					true,
+					!implicit || menuEntriesAreAdvanced(doc, args.module),
 					next.chosenCaseIds,
 					manual === undefined && !automaticCarry,
 				));

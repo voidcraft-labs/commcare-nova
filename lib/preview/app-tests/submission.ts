@@ -11,6 +11,7 @@ import {
 	afterSubmitFrameLanding,
 	appHomeLanding,
 	carriedFormChoices,
+	rechecksLinkedPrimary,
 } from "../afterSubmitRouting";
 import {
 	afterSubmitPath,
@@ -654,7 +655,16 @@ export async function submitAppTest(
 				break;
 			case "form": {
 				const target = next.route;
-				if (entryWalksChoices(context.doc, target.formUuid)) {
+				const linkedPrimary =
+					!next.collection &&
+					(mutation.kind === "followup" || mutation.kind === "close") &&
+					rechecksLinkedPrimary(
+						context.doc,
+						target,
+						result.primaryCaseIds,
+						context.rules,
+					);
+				if (linkedPrimary || entryWalksChoices(context.doc, target.formUuid)) {
 					// An implicit menu choice has no named selection on the
 					// frame. Bind its single carried ID to the form's own datum.
 					const own = ownFormChoice(context.doc, target.formUuid);
