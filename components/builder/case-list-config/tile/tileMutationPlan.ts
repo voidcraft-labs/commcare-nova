@@ -33,6 +33,7 @@ import { needsVisibleProperty } from "../workspaceProjection";
 import {
 	nextFreeTilePlacement,
 	resultsTileRows,
+	savedSearchOnlyConflict,
 	type TileGeometry,
 	tileMembership,
 	tileMemberUuids,
@@ -87,6 +88,16 @@ export function planTileLayoutEnable(args: {
 	}
 
 	const byUuid = new Map(config.columns.map((column) => [column.uuid, column]));
+	// A hidden field keeps its saved format inactive.
+	for (const { uuid, label } of placed) {
+		const column = byUuid.get(uuid);
+		if (column && savedSearchOnlyConflict(column)) {
+			return {
+				ok: false,
+				reason: `Search Only format can’t use the property name for “${label}”. You can choose a compatible property under Information from, switch to Tile, then turn off Search Only format and choose the original property again.`,
+			};
+		}
+	}
 	const mutations: Mutation[] = [];
 
 	if (placed.length === 0) {

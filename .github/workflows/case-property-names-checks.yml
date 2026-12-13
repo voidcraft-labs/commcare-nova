@@ -27,7 +27,7 @@ jobs:
           npm ci
       - name: Exercise worker property names, physical ordering and Search
         run: |
-          npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__ components/builder/editor/fields/__tests__/optionsSourceModel.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts lib/commcare/validator/rules/__tests__/platforms.test.ts lib/domain/__tests__/{platforms,platformUses}.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/validator/rules/case-list/__tests__/sortComparison.test.ts lib/commcare/reader/{caseList/__tests__/columns.hqFormats,expressions/__tests__/propertyNameReads}.test.ts lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts lib/commcare/reader/caseList/__tests__/columns.relation.test.ts lib/domain/__tests__/caseListOrder.test.ts lib/commcare/__tests__/caseListOrderParity.test.ts
+          npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__ components/builder/editor/fields/__tests__/optionsSourceModel.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts lib/commcare/validator/rules/__tests__/platforms.test.ts lib/domain/__tests__/{platforms,platformUses}.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/validator/rules/case-list/__tests__/sortComparison.test.ts lib/commcare/reader/{caseList/__tests__/columns.hqFormats,expressions/__tests__/propertyNameReads}.test.ts lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts lib/commcare/reader/caseList/__tests__/columns.relation.test.ts lib/domain/__tests__/caseListOrder.test.ts lib/commcare/__tests__/caseListOrderParity.test.ts lib/preview/engine/__tests__/caseReadChoreography.test.ts lib/preview/__tests__/caseListSortMenu.test.ts lib/commcare/validator/rules/case-list/__tests__ lib/doc/__tests__/{casePropertyRenameImpact,casePropertyRenames,referenceIndex}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
 
@@ -52,7 +52,7 @@ jobs:
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=6a6f31fd --worktree -- components/builder/case-list-config ':!**/__tests__/**'
-          if npm test -- --maxWorkers=1 components/builder/case-list-config/__tests__/columnPropertyNames.test.ts -t "hide property|saved field sort" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=0ff03d1d --worktree -- components/builder/case-list-config lib ':!**/__tests__/**'
+          if npm test -- --maxWorkers=1 components/builder/case-list-config/__tests__/columnPropertyNames.test.ts components/builder/case-list-config/__tests__/tileMutationPlan.test.ts lib/preview/engine/__tests__/caseReadChoreography.test.ts -t "hidden property through|keeps a worker property|saved field sort|Search Only|projects linked properties" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-360 |head -70
           grep -q 'failed' "$RUNNER_TEMP/controls"

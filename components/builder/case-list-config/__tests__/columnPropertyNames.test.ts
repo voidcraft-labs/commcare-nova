@@ -27,6 +27,7 @@ import {
 } from "@/lib/domain";
 import { prop, term } from "@/lib/domain/expression";
 import { proseTemplateText, proseText } from "@/lib/domain/prose";
+import { nextColumnDisplay } from "../columnDisplayState";
 import {
 	type ColumnEditContext,
 	canReuseColumnProperty,
@@ -289,6 +290,70 @@ describe("property fields and Default order", () => {
 		}
 	});
 
+	it.each([true, false])(
+		"tracks a hidden property through a rename and reveal (linked %s)",
+		(throughParent) => {
+			const name = plainColumn(testUuid("name"), "case_name", "Name");
+			const display = {
+				...(throughParent ? linked : plainColumn(id, unicode, "Area")),
+				visibleInDetail: false,
+			};
+			const { doc, moduleUuid, config } = admittedWorkspace(
+				throughParent ? [child, parent] : [parent],
+				resolveCaseListConfig({ columns: [name, display], searchInputs: [] }),
+			);
+			const hidden = removeColumnFromDisplay(config.columns, id, "list")[1];
+			const next = commitWorkspace(
+				doc,
+				columnSnapshotMutations(moduleUuid, display, hidden),
+			);
+			expect(
+				expandDoc(next).modules[0].case_details.short.columns,
+			).toHaveLength(1);
+			const renamed = commitWorkspace(next, [
+				{
+					kind: "renameCaseProperties",
+					renames: [{ caseType: parent.name, from: unicode, to: "new_area" }],
+				},
+			]);
+			const stored = renamed.modules[moduleUuid].caseListConfig?.columns[1];
+			if (!stored) throw new Error("Missing hidden column");
+			expect(stored).toEqual({ ...hidden, field: "new_area" });
+			const [shown] = showColumnOnDisplay([stored], id, "list");
+			const restored = commitWorkspace(
+				renamed,
+				columnSnapshotMutations(moduleUuid, stored, shown),
+			);
+			const app = expandDoc(restored);
+			expect(app.modules[0].case_details.short.columns[1].field).toContain(
+				"new_area",
+			);
+			expect(validateHqJson(app)).toEqual([]);
+		},
+	);
+
+	it("keeps a worker property separate from a menu property with the same name", () => {
+		const worker = plainColumn(id, native, "Worker's area", {
+			readFrom: "worker-record",
+		});
+		const { doc, moduleUuid } = admittedWorkspace(
+			[patient],
+			resolveCaseListConfig({ columns: [worker], searchInputs: [] }),
+		);
+		const renamed = commitWorkspace(doc, [
+			{
+				kind: "renameCaseProperties",
+				renames: [{ caseType: patient.name, from: native, to: "new_area" }],
+			},
+		]);
+		expect(renamed.modules[moduleUuid].caseListConfig?.columns).toEqual([
+			worker,
+		]);
+		expect(
+			expandDoc(renamed).modules[0].case_details.short.columns[0].field,
+		).toBe(`user/${native}`);
+	});
+
 	it("won’t hide property displays that need to stay visible for Default order", () => {
 		const sort = columnSort("asc", 0);
 		const sorted = plainColumn(id, unicode, "Area", { sort });
@@ -343,41 +408,125 @@ describe("property fields and Default order", () => {
 		expect(validateHqJson(expandDoc(next))).toEqual([]);
 	});
 
-	it("preserves a saved field sort by withholding time and label expressions even on ASCII names", () => {
+	it("preserves a saved field sort across display choices and retained drafts", () => {
 		const visit = {
 			name: "visit",
 			label: proseText("Visit"),
 			data_type: "date" as const,
 		};
 		const choice = { ...area, name: "area" };
-		const record = { name: patient.name, properties: [visit, choice] };
+		const site = {
+			name: "site",
+			label: proseText("Site"),
+			data_type: "text" as const,
+		};
+		const record = { name: patient.name, properties: [visit, choice, site] };
 		const sort = {
 			...columnSort("asc", 0),
 			savedFieldSort: columnSort("desc", 1),
 		};
-		const ctx = { currentCaseType: record.name, caseTypes: [record], sort };
-		expect(canSeedColumnKind(ctx, "interval")).toBe(false);
-		expect(columnCardSchemas.interval.defaultValue(ctx)).toBeUndefined();
-		expect(canSeedColumnKind(ctx, "date")).toBe(true);
-		expect(canSeedColumnKind({ ...ctx, needsRawField: true }, "interval")).toBe(
-			true,
-		);
-		expect(
-			columnPropertyIssue(
-				choice,
-				{ kind: "plain", showChoice: "saved-value" },
-				ctx,
-			),
-		).toBeUndefined();
+		const raw = plainColumn(id, visit.name, "Visit", { sort });
+		const ctx: ColumnEditContext = {
+			currentCaseType: record.name,
+			caseTypes: [record],
+			currentKind: raw.kind,
+			sort,
+		};
 		const current = calculatedColumn(
 			id,
 			"Visit",
 			term(prop(record.name, visit.name)),
 			{ sort },
 		);
+		const calculation = { ...ctx, currentKind: current.kind };
+		// Reusing a previously saved plain display would drop a key just as
+		// seeding a new one would.
+		expect(
+			nextColumnDisplay(
+				current,
+				"plain",
+				calculation,
+				new Map([["plain", raw]]),
+			),
+		).toBeUndefined();
+		for (const schema of Object.values(columnCardSchemas)) {
+			if (schema.kind === "calculated") continue;
+			expect(canSeedColumnKind(calculation, schema.kind)).toBe(false);
+			expect(schema.defaultValue(calculation)).toBeUndefined();
+			expect(
+				nextColumnDisplay(current, schema.kind, calculation, new Map()),
+			).toBeUndefined();
+		}
+		// An older inactive key cannot become active through a display swap.
+		expect(canReuseColumnProperty(ctx, raw, visit, "calculated")).toBe(false);
+		expect(columnCardSchemas.calculated.defaultValue(ctx)).toBeUndefined();
+		expect(
+			nextColumnDisplay(raw, "calculated", ctx, new Map()),
+		).toBeUndefined();
+		expect(
+			nextColumnDisplay(
+				raw,
+				"calculated",
+				ctx,
+				new Map([["calculated", current]]),
+			),
+		).toBeUndefined();
+		const ordinary = { ...ctx, sort: columnSort("asc", 0) };
+		expect(
+			nextColumnDisplay(
+				{ ...raw, sort: ordinary.sort },
+				"date",
+				ordinary,
+				new Map(),
+			),
+		).toMatchObject({
+			kind: "date",
+			field: visit.name,
+			sort: ordinary.sort,
+		});
+		expect(
+			nextColumnDisplay(
+				plainColumn(id, site.name, "Site", { sort: ordinary.sort }),
+				"link",
+				ordinary,
+				new Map(),
+			),
+		).toMatchObject({
+			kind: "link",
+			field: site.name,
+			sort: ordinary.sort,
+		});
+		// Both a field hidden from Results and a Search Only tile cell use a
+		// raw field today. Their display must still work when shown as a row.
+		const contexts = [{ ...ctx, needsRawField: true }, ctx];
+		for (const context of contexts) {
+			expect(canSeedColumnKind(context, "interval")).toBe(false);
+			expect(columnCardSchemas.interval.defaultValue(context)).toBeUndefined();
+			expect(canSeedColumnKind(context, "date")).toBe(false);
+			expect(
+				columnPropertyIssue(
+					choice,
+					{ kind: "plain", showChoice: "saved-value" },
+					context,
+				),
+			).toBeUndefined();
+		}
 		const { doc, moduleUuid } = admittedWorkspace(
 			[record],
 			resolveCaseListConfig({ columns: [current], searchInputs: [] }),
+		);
+		const before = expandDoc(doc).modules[0].case_details.short;
+		expect(before.sort_elements).toHaveLength(2);
+		const losesKey = mutationCommitVerdict(
+			doc,
+			columnSnapshotMutations(moduleUuid, current, raw),
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(losesKey.ok ? [] : losesKey.findings).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_LIST_COLUMN_RELATION_INVALID",
+				details: expect.objectContaining({ reason: "saved-sort" }),
+			}),
 		);
 		for (const [property, display] of [
 			[
@@ -388,9 +537,17 @@ describe("property fields and Default order", () => {
 			],
 			[choice, plainColumn(id, choice.name, "Area", { sort })],
 		] as const) {
-			expect(columnPropertyIssue(property, display, ctx)).toBe(
-				"saved-field-sort",
-			);
+			for (const context of contexts) {
+				expect(columnPropertyIssue(property, display, context)).toBe(
+					"saved-field-sort",
+				);
+				expect(
+					columnPropertyIssue(property, display, {
+						...context,
+						sort: columnSort("asc", 0),
+					}),
+				).toBeUndefined();
+			}
 			const result = mutationCommitVerdict(
 				doc,
 				columnSnapshotMutations(moduleUuid, current, display),
@@ -402,9 +559,6 @@ describe("property fields and Default order", () => {
 					details: expect.objectContaining({ reason: "sort-name" }),
 				}),
 			);
-			expect(
-				columnPropertyIssue(property, display, { sort: columnSort("asc", 0) }),
-			).toBeUndefined();
 		}
 	});
 

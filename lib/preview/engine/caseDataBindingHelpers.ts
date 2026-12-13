@@ -382,11 +382,8 @@ function runtimeCalculatedColumns(
 	];
 }
 
-/** The value each property column read through a relation shows: the
- * related case's property, read through the column's walk from the type the
- * schemas give it, projected beside the row under the column's uuid. Every
- * such column is read, whether a runtime shows it or only orders or matches
- * by it, so a carrier's raw value is there too. */
+/** Project the related values a list or its Details reads under the columns'
+ * UUIDs. A tile can also order by a hidden property without displaying it. */
 function runtimeRelatedReads(
 	config: CaseListConfig | undefined,
 	caseType: string,
@@ -395,6 +392,8 @@ function runtimeRelatedReads(
 	return config.columns.flatMap((column): RelatedRead[] => {
 		if (column.kind === "calculated") return [];
 		if (columnReadsDetailTabRow(config, column)) return [];
+		if (column.sort === undefined && !caseListColumnRuns(column, config))
+			return [];
 		const distance =
 			column.kind === "worker-distance" &&
 			(column.visibleInDetail !== false ||

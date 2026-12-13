@@ -6,6 +6,7 @@ import {
 	type Module,
 	menuRecordTypes,
 } from "../modules";
+import { USERCASE_CASE_TYPE } from "../usercase";
 import { type LookupTypeIndex, type RowScope, slotContext } from "./context";
 import { expressionRowScope } from "./typeChecker";
 
@@ -42,17 +43,23 @@ export function columnRunsOnResults(mod: Module, column: Column) {
 	);
 }
 
-/** A shared property column must exist in every scope where it is printed.
- * A Details-only property of a child never becomes a property of its parent. */
+/** A shared property must exist in each of its row scopes. A Details-only
+ * property of a child never becomes a property of its parent. A column
+ * hidden on both screens has no tab but still owns its original menu
+ * reference, including through a rename. */
 export function columnCaseScopes(
 	doc: BlueprintDoc,
 	mod: Module,
 	column: Column,
 ) {
-	const row = detailColumnRowScope(doc, mod, column);
+	if (column.kind !== "calculated" && column.readFrom === "worker-record")
+		return [USERCASE_CASE_TYPE];
 	const resultTypes = mod.caseType
 		? menuRecordTypes(mod.caseType, mod.caseListConfig)
 		: [];
+	if (column.visibleInList === false && column.visibleInDetail === false)
+		return [...resultTypes];
+	const row = detailColumnRowScope(doc, mod, column);
 	const detailTypes =
 		row?.kind === "case" && row.caseType !== undefined
 			? [row.caseType]

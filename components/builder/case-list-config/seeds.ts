@@ -236,6 +236,8 @@ export function seedCalculatedColumn(slots?: {
 
 export interface ColumnPropertyContext {
 	readonly platforms?: readonly Platform[];
+	/** The display that owns the sort before a change of kind. */
+	readonly currentKind?: ColumnKind;
 	/** Results stores the raw value instead of its visible display. */
 	readonly needsRawField?: boolean;
 	readonly detailOrderField?: boolean;
@@ -244,7 +246,17 @@ export interface ColumnPropertyContext {
 }
 
 export const SAVED_FIELD_SORT_REASON =
-	"This display can’t keep the saved sort. You can remove this field from Default order first.";
+	"This display can’t keep both saved sort rules. Removing this field from Default order removes both rules.";
+
+/** A calculation uses both its position and its saved field key. Changing
+ * the format cannot collapse or reactivate one of the rules. */
+export function savedFieldSortBlocksDisplay(
+	sort: ColumnSort | undefined,
+	current: ColumnKind | undefined,
+	target: ColumnKind,
+): boolean {
+	return sort?.savedFieldSort !== undefined && current !== target;
+}
 
 /** A displayed expression can read an authored property that HQ cannot keep
  * as a raw field. A link's explicit sort still names the raw property. */
@@ -254,15 +266,20 @@ export function columnPropertyIssue(
 	context: ColumnPropertyContext,
 	via?: ColumnVia,
 ) {
-	// A second saved sort names the expression itself, not its source
-	// property. Neither a time interval nor a choice label is a field name.
-	// A shown link orders by the original property (except for case_id).
+	// Showing a hidden field or returning from a Search Only tile to rows
+	// makes a second saved sort name the displayed expression. A time
+	// interval or choice label can't serve as that key. A shown link
+	// orders by its original property (except for case_id).
 	if (
-		context.sort?.savedFieldSort &&
-		(property.name === "case_id" ||
-			(!context.needsRawField &&
-				column.kind !== "link" &&
-				hqStoresColumnAsExpression(column, property)))
+		savedFieldSortBlocksDisplay(
+			context.sort,
+			context.currentKind,
+			column.kind,
+		) ||
+		(context.sort?.savedFieldSort &&
+			(property.name === "case_id" ||
+				(column.kind !== "link" &&
+					hqStoresColumnAsExpression(column, property))))
 	)
 		return "saved-field-sort" as const;
 	if (hasColumnPropertyName(property)) return;
