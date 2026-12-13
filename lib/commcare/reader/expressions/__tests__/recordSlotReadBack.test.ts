@@ -64,6 +64,7 @@ import { effectiveDataType } from "@/lib/domain/casePropertyTypes";
 import { type Expression, prop, term } from "@/lib/domain/expression";
 import {
 	and,
+	arith,
 	eq,
 	formField,
 	gt,
@@ -599,6 +600,28 @@ it("keeps a Whole Number blank when Save to Case folds repeated comparisons", as
 	).toEqual([]);
 });
 
+async function readUnwrittenVisit(doc: BlueprintDoc) {
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const source = await servedSource(doc);
+	const reader = readingInput(source, unsummarized(source));
+	const first = readClean(reader);
+	expect(first.defects).toEqual([]);
+	const accepted = acceptReading(acceptanceInput(reader, first));
+	if (!accepted.ok) throw new Error(JSON.stringify(accepted.differences));
+	const broughtIn = accepted.declarations.find((one) => one.preselected)?.doc;
+	if (!broughtIn) throw new Error("No accepted document.");
+	const visit = broughtIn.caseTypes?.find((type) => type.name === "visit");
+	const types = new Map(
+		visit?.properties.map((property) => [
+			property.name,
+			effectiveDataType(property),
+		]),
+	);
+	const [menu] = Object.values(broughtIn.modules);
+	const [form] = Object.values(broughtIn.forms);
+	return { types, menu, form };
+}
+
 it("keeps unwritten case codes as Text across numeric and exact comparisons", async () => {
 	const code = prop("visit", "visit_code");
 	const route = prop("visit", "route");
@@ -662,35 +685,72 @@ it("keeps unwritten case codes as Text across numeric and exact comparisons", as
 			},
 		],
 	});
-	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-	const source = await servedSource(doc);
-	const reader = readingInput(source, unsummarized(source));
-	const first = readClean(reader);
-	expect(first.defects).toEqual([]);
-	const accepted = acceptReading(acceptanceInput(reader, first));
-	if (!accepted.ok) throw new Error(JSON.stringify(accepted.differences));
-	const broughtIn = accepted.declarations.find((one) => one.preselected)?.doc;
-	if (!broughtIn) throw new Error("No accepted document.");
-	const visit = broughtIn.caseTypes?.find((type) => type.name === "visit");
-	const types = new Map(
-		visit?.properties.map((property) => [
-			property.name,
-			effectiveDataType(property),
-		]),
-	);
+	const { types, menu, form } = await readUnwrittenVisit(doc);
 	expect(types.get("visit_code")).toBe("text");
 	expect(types.get("route")).toBe("text");
 	expect(types.get("visit_count")).toBe("int");
 	expect(types.get("target")).toBe("decimal");
-	const [menu] = Object.values(broughtIn.modules);
 	expect(menu?.caseListConfig?.filter).toEqual(filter);
 	expect(menu?.caseListConfig?.columns).toMatchObject([
 		{ kind: "calculated", expression: label },
 		{ kind: "calculated", expression: destination },
 	]);
-	const [form] = Object.values(broughtIn.forms);
 	expect(form?.displayCondition).toEqual(displayCondition);
 });
+
+it.each([
+	["rate", "visits"],
+	["visits", "rate"],
+])(
+	"keeps the whole number required by quotient when the form tests %s = %s",
+	async (left, right) => {
+		const filter = eq(prop("visit", "rate"), literal(1.5));
+		const displayCondition = eq(prop("visit", left), prop("visit", right));
+		const pairs = arith(
+			"quotient",
+			term(prop("visit", "visits")),
+			term(literal(2)),
+		);
+		const doc = buildDoc({
+			caseTypes: [
+				{
+					name: "visit",
+					properties: [
+						{ name: "rate", label: "Rate", data_type: "decimal" },
+						{ name: "visits", label: "Visits", data_type: "int" },
+					],
+				},
+			],
+			modules: [
+				{
+					name: "Visits",
+					caseType: "visit",
+					caseListConfig: {
+						columns: [calculatedColumn(uuid(1), "Visit pairs", pairs)],
+						filter,
+						searchInputs: [],
+					},
+					forms: [
+						{
+							name: "Check",
+							type: "followup",
+							displayCondition,
+							fields: [f({ kind: "text", id: "answer" })],
+						},
+					],
+				},
+			],
+		});
+		const { types, menu, form } = await readUnwrittenVisit(doc);
+		expect(types.get("rate")).toBe("decimal");
+		expect(types.get("visits")).toBe("int");
+		expect(menu?.caseListConfig?.filter).toEqual(filter);
+		expect(form?.displayCondition).toEqual(displayCondition);
+		expect(menu?.caseListConfig?.columns).toMatchObject([
+			{ kind: "calculated", expression: pairs },
+		]);
+	},
+);
 
 describe("record slots whose values print alike in two spellings", () => {
 	for (const one of CASES)
