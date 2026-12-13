@@ -124,6 +124,7 @@ type VisitRoute =
 	| "previous"
 	| "previous with a missing visit"
 	| "retained primary"
+	| "fallback primary"
 	| keyof typeof closedVisitLinks
 	| SavedRoute;
 type RegistrationRoute =
@@ -147,6 +148,7 @@ function twoVisits(route: Route) {
 	return (
 		route === "linked" ||
 		route === "retained primary" ||
+		route === "fallback primary" ||
 		closesVisit(route) ||
 		route === "closed registration"
 	);
@@ -447,7 +449,10 @@ function linkedVisits(route: Route) {
 					},
 				];
 			}
-			const condition = closesVisit(route) && closedVisitLinks[route];
+			const condition =
+				route === "fallback primary"
+					? matchNone()
+					: closesVisit(route) && closedVisitLinks[route];
 			if (condition) {
 				doc.forms[shared].formLinks = [
 					{ uuid: testUuid("review-link"), condition, target: reviewTarget },
@@ -1273,15 +1278,37 @@ it.each([
 	},
 );
 
-it.each(devices)(
-	"retains the closed ticket only on the preceding Android menu ($device.platform)",
-	async ({ device }) => {
+it.each([
+	...devices.map(({ device }) => ({ device, route: "direct" })),
+	{ device: androidDevice(), route: "otherwise" },
+	{ device: androidDevice(), route: "active link" },
+])(
+	"retains the closed ticket only on the preceding Android menu ($device.platform, $route)",
+	async ({ device, route }) => {
 		const doc = buildPreviousTaskBlueprint(app);
 		const {
 			moduleUuid: module,
 			closeFormUuid,
 			inspectFormUuid,
 		} = PREVIOUS_TASK_SEED.caseFirst;
+		if (route !== "direct") {
+			const close = doc.forms[closeFormUuid];
+			delete close.postSubmit;
+			close.formLinks = [
+				{
+					uuid: testUuid("send-open-ticket"),
+					condition: neq(
+						{ kind: "session-datum", datum: { kind: "selected-case", module } },
+						literal(route === "otherwise" ? "ticket-a" : "ticket-b"),
+					),
+					target: {
+						type: "module",
+						moduleUuid: PREVIOUS_TASK_SEED.formsFirst.moduleUuid,
+					},
+				},
+			];
+			close.otherwise = { kind: "destination", destination: "previous" };
+		}
 		doc.forms[closeFormUuid].displayCondition = eq(
 			prop("ticket", "condition"),
 			literal("Open"),
@@ -1371,7 +1398,7 @@ it.each(devices)(
 			receiptRange: { generation, last: entry },
 		};
 		expect(await readFormOpeningAction(inspect, device)).toMatchObject(
-			device.platform === "android"
+			device.platform === "android" && route !== "active link"
 				? {
 						kind: "opening",
 						projection: { primaryCaseIds: bound, complete: true },
@@ -1973,85 +2000,88 @@ it("refuses an Android registration link whose condition needs more than the new
 	});
 });
 
-it("keeps the shared primary through Android Previous and asks for the second visit again", async () => {
-	const device = androidDevice();
-	const { doc, opened, result, request, generation } = await recordVisit(
-		device,
-		"clinic-1",
-		"retained primary",
-	);
-	if (!result.caseDatabasePatch) throw new Error("Expected a visit update");
-	// Both choices came from the same link. The first replaces the parent
-	// form's own case and the sibling shares only that choice.
-	const saved = {
-		doc,
-		formUuid: shared,
-		platform: device.platform,
-		submittedCaseIds: result.caseIds,
-		selections: {},
-		entryChoices: openingEntryChoices(opened.projection),
-		caseDatabase: overlayCaseDatabasePatch(
-			restoreOpeningCases(opened.projection.cases),
-			result.caseDatabasePatch,
-		),
-	};
-	const task = resolvePreviousTask(saved);
-	expect(task.destination).toEqual({
-		kind: "record-selection",
-		moduleUuid: visits,
-		formUuid: shared,
-		selectingModuleUuids: [visits],
-	});
-	expect(task.selections).toEqual({});
-	const carried = task.entryChoices.map(({ selectionUuid, caseId }) => ({
-		selection: selectionUuid,
-		caseId,
-	}));
-	expect(carried).toEqual([{ selection, caseId: "clinic-1" }]);
-	for (const change of [
-		{ submittedCaseIds: ["clinic-2"] },
-		{ entryChoices: saved.entryChoices.toReversed() },
-	])
-		expect(() => resolvePreviousTask({ ...saved, ...change })).toThrow(
-			"absent from the saved device state",
-		);
-
-	const again = {
-		...request,
-		entry: testUuid("next-shared-visit"),
-		carried,
-		receiptRange: { generation, last: request.entry },
-	};
-	const resumed = await readFormOpeningAction(again, device);
-	if (resumed.kind !== "opening") throw new Error(JSON.stringify(resumed));
-	expect(resumed.next?.selectionUuid).toBe(second);
-	expect(resumed.projection).toMatchObject({
-		choices: carried,
-		primaryCaseIds: ["clinic-1"],
-		complete: false,
-	});
-	for (const change of [
-		{ carried: [{ selection, caseId: "clinic-2" }] },
-		{ receiptRange: undefined },
-	])
-		expect(
-			await readFormOpeningAction({ ...again, ...change }, device),
-		).toMatchObject({ kind: "reopen" });
-	const choice = { selection: second, caseId: "visit-2" };
-	expect(
-		await readFormOpeningAction(
-			{ ...request, entry: again.entry, previous: resumed.evidence, choice },
+it.each(["retained primary", "fallback primary"] as const)(
+	"keeps the shared primary through Android Previous and asks for the second visit again (%s)",
+	async (route) => {
+		const device = androidDevice();
+		const { doc, opened, result, request, generation } = await recordVisit(
 			device,
-		),
-	).toMatchObject({
-		kind: "opening",
-		projection: {
-			choices: [...carried, choice],
+			"clinic-1",
+			route,
+		);
+		if (!result.caseDatabasePatch) throw new Error("Expected a visit update");
+		// Both choices came from the same link. The first replaces the parent
+		// form's own case and the sibling shares only that choice.
+		const saved = {
+			doc,
+			formUuid: shared,
+			platform: device.platform,
+			submittedCaseIds: result.caseIds,
+			selections: {},
+			entryChoices: openingEntryChoices(opened.projection),
+			caseDatabase: overlayCaseDatabasePatch(
+				restoreOpeningCases(opened.projection.cases),
+				result.caseDatabasePatch,
+			),
+		};
+		const task = resolvePreviousTask(saved);
+		expect(task.destination).toEqual({
+			kind: "record-selection",
+			moduleUuid: visits,
+			formUuid: shared,
+			selectingModuleUuids: [visits],
+		});
+		expect(task.selections).toEqual({});
+		const carried = task.entryChoices.map(({ selectionUuid, caseId }) => ({
+			selection: selectionUuid,
+			caseId,
+		}));
+		expect(carried).toEqual([{ selection, caseId: "clinic-1" }]);
+		for (const change of [
+			{ submittedCaseIds: ["clinic-2"] },
+			{ entryChoices: saved.entryChoices.toReversed() },
+		])
+			expect(() => resolvePreviousTask({ ...saved, ...change })).toThrow(
+				"absent from the saved device state",
+			);
+
+		const again = {
+			...request,
+			entry: testUuid("next-shared-visit"),
+			carried,
+			receiptRange: { generation, last: request.entry },
+		};
+		const resumed = await readFormOpeningAction(again, device);
+		if (resumed.kind !== "opening") throw new Error(JSON.stringify(resumed));
+		expect(resumed.next?.selectionUuid).toBe(second);
+		expect(resumed.projection).toMatchObject({
+			choices: carried,
 			primaryCaseIds: ["clinic-1"],
-			complete: true,
-		},
-	});
-});
+			complete: false,
+		});
+		for (const change of [
+			{ carried: [{ selection, caseId: "clinic-2" }] },
+			{ receiptRange: undefined },
+		])
+			expect(
+				await readFormOpeningAction({ ...again, ...change }, device),
+			).toMatchObject({ kind: "reopen" });
+		const choice = { selection: second, caseId: "visit-2" };
+		expect(
+			await readFormOpeningAction(
+				{ ...request, entry: again.entry, previous: resumed.evidence, choice },
+				device,
+			),
+		).toMatchObject({
+			kind: "opening",
+			projection: {
+				choices: [...carried, choice],
+				primaryCaseIds: ["clinic-1"],
+				complete: true,
+			},
+		});
+	},
+);
 
 it.each(devices)(
 	"resumes Previous before a dependent member choice on $device.platform",

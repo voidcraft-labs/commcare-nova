@@ -15,9 +15,7 @@ import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
-	type Form,
 	formLinkEntries,
-	guardedLinkDatums,
 	type ResolvedFormLinkTarget,
 	resolveFormLinkTarget,
 	type Uuid,
@@ -37,28 +35,12 @@ import type {
 	FormOpeningProjection,
 } from "./formOpeningSnapshot";
 import {
+	mayReturnToPrevious,
 	type PreviousTaskMenuData,
 	previousTaskCaseCarry,
 	sharedMenuChoice,
 } from "./previousTask";
 import { openingCarryScope, previousChoicesDigest } from "./signedFormOpening";
-
-/** HQ's built-in fallback uses the same frame as a direct Previous. A
- * conditional link may have failed, but an unguarded true condition makes
- * the fallback's negation false for every submission. */
-function mayReturnToPrevious(doc: BlueprintDoc, source: Form): boolean {
-	if (!source.formLinks)
-		return effectivePostSubmit(doc, source.uuid) === "previous";
-	return (
-		source.otherwise?.kind === "destination" &&
-		source.otherwise.destination === "previous" &&
-		!source.formLinks.some(
-			(link) =>
-				link.condition?.kind === "match-all" &&
-				guardedLinkDatums(doc, source.uuid, link).length === 0,
-		)
-	);
-}
 
 // Replay only operations whose value follows from the operands. A clock,
 // fresh draw, lookup, worker setting or case property can have changed by
@@ -189,15 +171,13 @@ export async function verifiedAutomaticCaseCarry(
 	const keepsResult =
 		previewPlatformRules(audience.device.platform).automaticChoiceRewind ===
 		"keep-result";
-	if (receipt.previousChoicesDigest) {
+	const retainedPrefix = () => {
 		// Even a form without a primary case can return to a later picker.
 		// Only the exact ordered prefix from this form's signed walk on this
 		// route can reopen it past the choices already made.
 		if (
 			!keepsResult ||
 			source.uuid !== audience.form ||
-			source.formLinks?.length ||
-			effectivePostSubmit(doc, source.uuid) !== "previous" ||
 			!initialChoices?.length ||
 			previousChoicesDigest(audience.module, initialChoices) !==
 				receipt.previousChoicesDigest
@@ -207,6 +187,10 @@ export async function verifiedAutomaticCaseCarry(
 			initialChoices.map(({ selection, caseId }) => [selection, caseId]),
 		);
 		return choices.size === initialChoices.length ? { choices } : undefined;
+	};
+	if (receipt.previousChoicesDigest && !source.formLinks) {
+		if (effectivePostSubmit(doc, source.uuid) !== "previous") return;
+		return retainedPrefix();
 	}
 
 	// Only an independent picker can take the submitted primary ID. A
@@ -316,6 +300,20 @@ export async function verifiedAutomaticCaseCarry(
 			},
 			canReplay: (predicate) => readsOnlySubmittedId(predicate, primary.id),
 		}).at(-1);
+		if (top?.kind === "otherwise" && top.destination === "previous") {
+			// Only after proving the fallback won can we use the same
+			// saved prefix or menu choice as a direct Previous.
+			if (receipt.previousChoicesDigest) return retainedPrefix();
+			return previousTaskCaseCarry(
+				doc,
+				source.uuid,
+				audience.module,
+				audience.form,
+				receipt.primaryId,
+				previousMenu,
+				top,
+			);
+		}
 		const confirmed = top && frameChoiceEntry(top);
 		if (!confirmed || confirmed.link.datums !== undefined) return;
 		possible = [confirmed];

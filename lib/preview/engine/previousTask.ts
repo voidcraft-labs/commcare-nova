@@ -12,6 +12,8 @@ import {
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import {
 	CASE_LOADING_FORM_TYPES,
+	type Form,
+	guardedLinkDatums,
 	moduleUuidOfForm,
 	screenChoosesCaseFirst,
 } from "@/lib/domain";
@@ -40,7 +42,10 @@ import {
 } from "./displayConditionEvaluation";
 import { entrySessionData } from "./entrySessionData";
 import { previewExpressionContext } from "./expressionContext";
-import type { SessionDatumValue } from "./formLinkEvaluation";
+import type {
+	AfterSubmitFrameChoice,
+	SessionDatumValue,
+} from "./formLinkEvaluation";
 import type { FormOpeningProjection } from "./formOpeningSnapshot";
 import {
 	carriedFirstMenuSelection,
@@ -55,8 +60,8 @@ export interface PreviousTask {
 	readonly destination: PreviousTaskProjection["destination"];
 	/** Present for a shared menu whose choice the submitting form supplied. */
 	readonly sourceFormUuid?: Uuid;
-	/** A case-first menu's ordinary choice. Web Apps replays its list. */
-	readonly implicitMenuFormUuid?: Uuid;
+	/** Android keeps the selection. Web Apps replays the original list. */
+	readonly recheckMenuChoice?: "shared" | "implicit";
 	readonly selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
 	/** The submitting entry's own choices the preceding frame keeps, in
 	 *  frame order: the walk resumes from them at the next list. */
@@ -72,8 +77,9 @@ export function previousTaskMenuChoice(
 	session: PreviewSearchSessionValues,
 	lookupData?: PreviewLookupData | null,
 ) {
-	const formUuid = task.sourceFormUuid ?? task.implicitMenuFormUuid;
-	if (!formUuid || task.destination.kind !== "menu") return;
+	const { sourceFormUuid: formUuid, recheckMenuChoice } = task;
+	if (!formUuid || !recheckMenuChoice || task.destination.kind !== "menu")
+		return;
 	const { moduleUuid } = task.destination;
 	const step = entrySessionData(doc, formUuid, {
 		appId: undefined,
@@ -91,13 +97,13 @@ export function previousTaskMenuChoice(
 		!step ||
 		!held ||
 		step.moduleUuid !== moduleUuid ||
-		(task.sourceFormUuid &&
+		(recheckMenuChoice === "shared" &&
 			(step.selectionUuid !== task.entryChoices[0]?.selectionUuid ||
 				held.caseId !== task.entryChoices[0]?.caseId))
 	)
 		throw new Error("The preceding record selector is unavailable.");
 	return {
-		kind: task.sourceFormUuid ? ("shared" as const) : ("implicit" as const),
+		kind: recheckMenuChoice,
 		moduleUuid,
 		formUuid,
 		selectionUuid: step.selectionUuid,
@@ -118,7 +124,25 @@ export function openingEntryChoices(
 	}));
 }
 
-/** Only a direct Previous that reopens this form can resume a signed walk.
+/** HQ's built-in fallback uses the same frame as a direct Previous. A
+ * conditional link may have failed, but an unguarded true condition makes
+ * the fallback's negation false for every submission. */
+export function mayReturnToPrevious(doc: BlueprintDoc, source: Form): boolean {
+	if (!source.formLinks)
+		return effectivePostSubmit(doc, source.uuid) === "previous";
+	return (
+		source.otherwise?.kind === "destination" &&
+		source.otherwise.destination === "previous" &&
+		!source.formLinks.some(
+			(link) =>
+				link.condition?.kind === "match-all" &&
+				guardedLinkDatums(doc, source.uuid, link).length === 0,
+		)
+	);
+}
+
+/** A Previous that reopens this form can resume a signed walk. For a
+ * fallback the opening must also verify which destination won.
  * The frame must retain an exact prefix of scalar choices, with at least
  * one later choice to ask for again. Menu selections are a separate path. */
 export function previousTaskRecordChoices(
@@ -127,7 +151,7 @@ export function previousTaskRecordChoices(
 	choices: FormOpeningProjection["choices"],
 	plan?: PreviousTaskProjection,
 ): FormOpeningProjection["choices"] | undefined {
-	if (choices.length < 2 || effectivePostSubmit(doc, formUuid) !== "previous")
+	if (choices.length < 2 || !mayReturnToPrevious(doc, doc.forms[formUuid]))
 		return;
 	const { destination, retainedSelections } =
 		plan ?? projectPreviousTask(doc, formUuid);
@@ -241,8 +265,15 @@ export function previousTaskCaseCarry(
 	form: Uuid,
 	caseId: string,
 	data?: PreviousTaskMenuData,
+	fallback?: Extract<AfterSubmitFrameChoice, { kind: "otherwise" }>,
 ): { bound?: string; choices: ReadonlyMap<Uuid, string> } | undefined {
-	if (effectivePostSubmit(doc, source) !== "previous") return;
+	if (fallback) {
+		if (
+			fallback.destination !== "previous" ||
+			!mayReturnToPrevious(doc, doc.forms[source])
+		)
+			return;
+	} else if (effectivePostSubmit(doc, source) !== "previous") return;
 	const target = doc.forms[form];
 	if (
 		!target ||
@@ -639,8 +670,14 @@ export function resolvePreviousTask(args: {
 	}
 	return {
 		destination: previousTaskDestination(args.doc, args.formUuid, plan),
-		...(shared && entryChoices.length > 0 && { sourceFormUuid: args.formUuid }),
-		...(implicitMenu && { implicitMenuFormUuid: args.formUuid }),
+		...((implicitMenu || (shared && entryChoices.length > 0)) && {
+			sourceFormUuid: args.formUuid,
+			...(!keepsSession && {
+				recheckMenuChoice: implicitMenu
+					? ("implicit" as const)
+					: ("shared" as const),
+			}),
+		}),
 		selections,
 		entryChoices,
 		caseDatabase: args.caseDatabase,
