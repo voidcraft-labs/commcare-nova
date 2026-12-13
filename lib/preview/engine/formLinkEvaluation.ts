@@ -93,7 +93,10 @@ import { snapshotXPathWorkerInstance } from "../xpath/workerProjection";
 import type { XPathWorkerInstances } from "../xpath/workerProtocol";
 import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import type { PreviewSearchSessionValues } from "./identity";
-import type { PreviewLookupData } from "./lookupEvaluation";
+import {
+	expressionLookupsCovered,
+	type PreviewLookupData,
+} from "./lookupEvaluation";
 import { previewWorkerPropertyBinding } from "./workerExpressionBindings";
 import {
 	type CaseDatabaseSnapshot,
@@ -299,9 +302,28 @@ function candidateFrames(
 			? []
 			: [{ source: undefined, choice: { kind: "post-submit", destination } }];
 	}
+	// The destination may have none of the tables read by the source.
+	// Projection also prints manual assignments on unchosen routes.
+	// Neither is part of a receipt for an automatic match.
+	if (
+		canReplay &&
+		formLinkEntries(form).some(
+			(entry) =>
+				entry.link.datums?.length ||
+				(entry.role === "destination" &&
+					entry.link.condition &&
+					!expressionLookupsCovered(entry.link.condition, undefined)),
+		)
+	)
+		return [];
 	const projected = projectAfterSubmit(
 		doc,
-		formLinkEvaluationProjectionContext(input),
+		// For receipt replay, keep worker-record reads as paths. A
+		// fallback from the current identity would turn them into
+		// apparent literals before the replay check could see them.
+		canReplay
+			? formLinkProjectionContext(doc, { entryMetadataOnly: true })
+			: formLinkEvaluationProjectionContext(input),
 		formUuid,
 		input.routeMenuUuid,
 	);
