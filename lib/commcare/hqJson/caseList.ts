@@ -1680,7 +1680,11 @@ export function projectCaseListForHq(
 							detailBindings(doc, mod),
 							listRewrites?.tabFilter?.(tab.uuid),
 						),
-						"no-case",
+						// Protect literal shortcuts without changing how a saved
+						// lookup or relationship path prints. The property gate
+						// checks new case steps. On import, HQ's full no-case
+						// interpolation applies to every step of the filter.
+						"no-dots",
 					),
 				}),
 			}),

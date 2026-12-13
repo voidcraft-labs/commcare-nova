@@ -48,11 +48,15 @@ export function isReadableCasePropertyName(value: string): boolean {
 	return value !== "__proto__" && isWorkerCasePropertyName(value);
 }
 
-/** HQ interpolates the filter it adds to a Children tab's case query.
- * A custom tab's rows and the calculations shown on either tab go straight
- * to the worker. Keep the check local to case property reads. */
+/** HQ interpolates a Children tab's filter and a column's mapping conditions.
+ * Keep these checks on case properties so the shared path check preserves
+ * the lookup names already admitted in these slots. */
 export function casePropertyPathIssue(name: string, slot: string) {
-	if (slot === "case_detail_tab_filter" && hasInterpolatedNamePeriod(name))
+	if (
+		(slot === "case_detail_tab_filter" ||
+			slot === "case_list_mapping_condition") &&
+		hasInterpolatedNamePeriod(name)
+	)
 		return "interpolated-period";
 	return pathStepIssue(name, slot);
 }

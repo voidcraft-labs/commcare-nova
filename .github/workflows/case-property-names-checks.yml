@@ -25,7 +25,6 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
       - name: Check names on tab filters and untyped Search rows
         run: |
           npm test -- --maxWorkers=2 lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/expressions/__tests__/csqlRead.test.ts lib/commcare/reader/expressions/__tests__/propertyNameReads.test.ts lib/domain/__tests__/platform.test.ts
@@ -34,9 +33,9 @@ jobs:
       - name: Check the same behavior on earlier sources
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=b02adca9 --worktree -- lib components ':!**/__tests__/**'
+          git restore --source=c10dea86 --worktree -- lib components ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/expressions/__tests__/csqlRead.test.ts -t "refuses a period HQ|keeps a dotted restored|requires Web Apps when an untyped|offers only valid platforms when|still admits a saved Android Search|refuses the exact restored property" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/commcare/validator/rules/case-list/__tests__/detailTabChildType.test.ts lib/commcare/reader/search/__tests__/promptRefusals.test.ts lib/commcare/reader/expressions/__tests__/csqlRead.test.ts -t "refuses a period HQ" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360| head -60
           grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"

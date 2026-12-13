@@ -1012,8 +1012,11 @@ A change that holds one removes its line.
   (`helpers/validators.py::validate_property`). HQ's own XPath checks on
   form and menu display conditions and some Search options reject Unicode
   path steps. Its path interpolation replaces a period away from a digit
-  in some slots, including a Children tab's filter
-  (`xpath.py::dot_interpolate`). The exact key `__proto__`
+  in some slots, including a Children tab's filter and a column's mapping
+  condition (`xpath.py::dot_interpolate`). The reader prints the filter
+  under `slotReadMode`'s `no-case` interpolation so literal `#user` and
+  `#case` stay split when compared with the source. A custom tab's rows
+  keep `none`. The exact key `__proto__`
   disappears when React decodes Preview's case snapshots. This key and those slot-specific limits
   keep the `expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names`
   finding, reason `name:case-property` (`expressions/findings.ts::nameGrammarEntry`).
