@@ -242,6 +242,41 @@ it("emits an ordinary shared update in both artifacts and limits multiple select
 		output.hq.modules[0].case_details.long.max_select_value,
 	).toBeUndefined();
 });
+it("keeps a relative link ID at each selected case's index and looks up the unmarked link", () => {
+	const doc = fixture("followup", [f({ kind: "text", id: "contact" })]);
+	const formUuid = doc.formOrder[doc.moduleOrder[0]][0];
+	const [uuid] = doc.fieldOrder[formUuid];
+	const own = doc.forms[formUuid].caseOperations?.[0];
+	if (own?.action !== "own") throw new Error("Missing the shared change.");
+	const link = { relationship: "child" as const, targetType: "patient" };
+	own.links = [
+		{
+			...link,
+			identifier: "direct",
+			keepTargetId: true,
+			target: {
+				kind: "expression",
+				expr: term({ kind: "field", uuid, spelling: "relative" }),
+			},
+		},
+		{
+			...link,
+			identifier: "filtered",
+			target: { kind: "expression", expr: term(formField(uuid)) },
+		},
+	];
+	for (const form of artifacts(doc).forms) {
+		const index = `${scope}/${UPDATE}/case/index`;
+		expect(form.bind(`${index}/direct`).calculate).toBe(
+			`${"../".repeat(8)}contact`,
+		);
+		expect(xpathEvidence(form.bind(`${index}/filtered`).calculate)).toEqual(
+			xpathEvidence(
+				"instance('casedb')/casedb/case[@case_id=(/data/contact) and @case_type='patient']/@case_id",
+			),
+		);
+	}
+});
 for (const published of [true, false]) {
 	it(`orders authored effects, shared scalar and link writes and close with ${published ? "a target" : "no target"}`, () => {
 		const doc = fixture(

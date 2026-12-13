@@ -552,6 +552,13 @@ Python or Postgres.
   property. Fixed text columns keep their own trim and length checks. Plain
   numeric arithmetic keeps its numeric writer type. A guard, case ID, record
   query or branch of a different expression gets no extra calls or coercions.
+  A direct answer can retain a relative path from its own case bind,
+  including within a repeat. Inside a record predicate a relative path
+  starts at the candidate. The checker and reader both use
+  `ExpressionContext.inRecordPredicate` for the implicit predicate around
+  a case or link ID and for explicit record queries. The innermost step
+  determines the context, even when a form step and a record query nest.
+  A retained ID calculated directly has no such predicate.
 - Record slots keep condition and value positions as a rule: a value where a
   condition belongs, or a condition where a value belongs, is `record-position`
   (reasons `condition-expected` and `value-expected`). Form logic takes Core's
