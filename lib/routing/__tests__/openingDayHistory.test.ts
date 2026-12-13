@@ -1,11 +1,9 @@
 import { expect, it } from "vitest";
-import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	availableLookupContext,
 	DESTINATIONS_LOOKUP,
 } from "@/lib/__tests__/lookupFixtures";
 import {
-	CLOSED_FIELD,
 	FORM,
 	HELD,
 	heldClosed,
@@ -14,17 +12,11 @@ import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { BlueprintDoc } from "@/lib/domain";
-import {
-	formField,
-	matchAll,
-	tableLookup,
-	term,
-} from "@/lib/domain/expression/builders";
+import { matchAll, tableLookup } from "@/lib/domain/expression/builders";
 import { runHistoryStep } from "../historyStep";
 
 const { tableId, valueColumnId, labelColumnId, definition } =
 	DESTINATIONS_LOOKUP;
-const source = testUuid("old-day-column");
 const lookup = (column: typeof valueColumnId) =>
 	tableLookup(tableId, column, matchAll());
 const tables = (other: "date" | "text") =>
@@ -42,26 +34,14 @@ const write = (doc: BlueprintDoc) =>
 		?.writes?.[0];
 
 it.each(["date", "text"] as const)(
-	"undo restores a historical opening day after a copied Hidden Value switches to a %s column",
+	"undo restores a historical opening day after switching to a %s column",
 	(dataType) => {
 		const lookupContext = tables(dataType);
 		const historical = structuredClone(heldClosed());
 		const opening = write(historical);
 		if (!opening) throw new Error("Missing the held write.");
 		opening.property = "date_opened";
-		historical.fields[source] = {
-			kind: "hidden",
-			uuid: source,
-			id: "source_day",
-			calculate: lookup(valueColumnId),
-		};
-		historical.fieldOrder[FORM].unshift(source);
-		historical.fields[CLOSED_FIELD] = {
-			kind: "hidden",
-			uuid: CLOSED_FIELD,
-			id: "opening_day",
-			calculate: term(formField(source)),
-		};
+		opening.value = lookup(valueColumnId);
 		const store = createBlueprintDocStore();
 		store.getState().load(toPersistableDoc(historical));
 		store.getState().startTracking();
@@ -69,20 +49,29 @@ it.each(["date", "text"] as const)(
 			store.getState(),
 			[
 				{
-					kind: "updateField",
-					targetKind: "hidden",
-					uuid: source,
-					patch: { calculate: lookup(labelColumnId) },
+					kind: "updateForm",
+					uuid: FORM,
+					patch: {},
+					caseOperationPatch: {
+						operation: "update-write",
+						uuid: HELD,
+						key: { property: "date_opened" },
+						patch: { value: lookup(labelColumnId) },
+					},
 				},
 			],
 			lookupContext,
 		);
 		if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
 		store.getState().commitDoc(edit.nextDoc, edit.mutations);
-		expect(write(store.getState())?.reservedName).toBe(
-			dataType === "text" ? true : undefined,
-		);
-		for (const action of ["undo", "redo"] as const) {
+		expect(write(store.getState())).toEqual({
+			property: "date_opened",
+			value: lookup(labelColumnId),
+			...(dataType === "text" && { reservedName: true }),
+		});
+		const inverse = store.getState().undoBatch();
+		if (!inverse) throw new Error("Missing the opening day inverse.");
+		for (const action of ["undo", "redo", "undo"] as const) {
 			expect(
 				runHistoryStep(store.getState(), action, {
 					canEdit: true,
@@ -92,6 +81,10 @@ it.each(["date", "text"] as const)(
 			expect(toPersistableDoc(store.getState())).toEqual(
 				toPersistableDoc(action === "undo" ? historical : edit.nextDoc),
 			);
+			if (action === "undo")
+				expect(
+					mutationCommitVerdict(store.getState(), inverse, lookupContext).ok,
+				).toBe(false);
 		}
 	},
 );

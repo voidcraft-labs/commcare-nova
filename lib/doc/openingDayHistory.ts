@@ -1,13 +1,16 @@
-import type { BlueprintDoc, CaseWriteKey, Form, Uuid } from "@/lib/domain";
-import { openingDayWriteNeedsMark } from "@/lib/domain/caseWriteMark";
-import type { Expression } from "@/lib/domain/expression/types";
-import { walkExpressionTerms } from "@/lib/domain/expression/walk";
+import type {
+	BlueprintDoc,
+	CaseOperationWrite,
+	CaseWriteKey,
+	Uuid,
+} from "@/lib/domain";
+import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { caseWriteKeyOf, sameCaseWriteKey } from "@/lib/domain/forms";
 import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
 import { deepEqual } from "./deepEqual";
 import type { Mutation } from "./types";
 
-function caseWriteAt(
+export function caseWriteAt(
 	doc: BlueprintDoc,
 	form: Uuid,
 	operation: Uuid,
@@ -18,37 +21,16 @@ function caseWriteAt(
 		?.writes?.find((write) => sameCaseWriteKey(write, key));
 }
 
-/** A write can keep pointing to the same Hidden Value while its source
- * changes. Visit only the answers it reads, once each even in a cycle. */
-export function openingDaySourceChanged(
-	before: BlueprintDoc,
-	after: BlueprintDoc,
-	form: Uuid,
-	operation: Uuid,
-	key: CaseWriteKey,
-): boolean {
-	const value = caseWriteAt(after, form, operation, key)?.value;
-	if (!deepEqual(caseWriteAt(before, form, operation, key)?.value, value))
-		return true;
-	if (!value || before.fields === after.fields) return false;
-	const reads = new Set<Uuid>();
-	const collect = (expression: Expression) =>
-		walkExpressionTerms(expression, (term) => {
-			if (term.kind === "field") reads.add(term.uuid);
-		});
-	collect(value);
-	for (const id of reads) {
-		const prior = before.fields[id];
-		const field = after.fields[id];
-		if (field?.kind !== prior?.kind) return true;
-		if (field?.kind !== "hidden" || prior?.kind !== "hidden") continue;
-		if ((prior.calculate === undefined) !== (field.calculate === undefined))
-			return true;
-		const source = field.calculate ?? field.default_value;
-		if (!deepEqual(prior.calculate ?? prior.default_value, source)) return true;
-		if (source) collect(source);
-	}
-	return false;
+/** Only a lookup in the write's own value can receive this restoration. */
+export function markedLookupOpeningDay(write: CaseOperationWrite): boolean {
+	if (!write.reservedName || write.property !== CASE_OPENED_DAY_PROPERTY)
+		return false;
+	let readsTable = false;
+	walkExpressionNodes(write.value, (node) => {
+		if (node.kind === "table-lookup" || node.kind === "table-rows")
+			readsTable = true;
+	});
+	return readsTable;
 }
 
 export function writeUpdateIn(
@@ -79,24 +61,15 @@ export function restoreOpeningDays(
 	from: BlueprintDoc,
 	to: BlueprintDoc,
 	inverse: Mutation[],
-	forms: readonly Form[] = Object.values(to.forms),
 ): void {
-	for (const form of forms) {
-		if (from.fields === to.fields && form === from.forms[form.uuid]) continue;
+	if (from.forms === to.forms) return;
+	for (const form of Object.values(to.forms)) {
+		if (form === from.forms[form.uuid]) continue;
 		for (const operation of form.caseOperations ?? []) {
 			for (const write of operation.writes ?? []) {
-				if (!write.reservedName || write.property !== CASE_OPENED_DAY_PROPERTY)
-					continue;
+				if (!markedLookupOpeningDay(write)) continue;
 				const prior = caseWriteAt(from, form.uuid, operation.uuid, write);
-				if (
-					prior?.reservedName &&
-					!openingDaySourceChanged(from, to, form.uuid, operation.uuid, write)
-				)
-					continue;
-				if (
-					openingDayWriteNeedsMark(to, form.uuid, operation, write) !==
-					undefined
-				)
+				if (prior?.reservedName && deepEqual(prior.value, write.value))
 					continue;
 				const update = writeUpdateIn(inverse, form.uuid, operation.uuid, write);
 				const restoreOpeningDayAgainst = prior
@@ -114,8 +87,8 @@ export function restoreOpeningDays(
 					update.restoreOpeningDayAgainst = restoreOpeningDayAgainst;
 					continue;
 				}
-				// A restored write can arrive inside a form or operation. A
-				// question edit can also leave the write itself untouched.
+				// A restored form, operation or write arrives whole. Give it
+				// the same keyed restoration as a surviving write.
 				inverse.push({
 					kind: "updateForm",
 					uuid: form.uuid,
@@ -149,9 +122,9 @@ export function staleOpeningDayRestore(
 	const current = caseWriteAt(before, mutation.uuid, update.uuid, update.key);
 	const restored = caseWriteAt(after, mutation.uuid, update.uuid, update.key);
 	return (
-		update.key.property !== CASE_OPENED_DAY_PROPERTY ||
 		update.patch.reservedName !== true ||
-		!restored?.reservedName ||
+		!restored ||
+		!markedLookupOpeningDay(restored) ||
 		!deepEqual(restored.value, update.patch.value) ||
 		current?.reservedName !== expected?.reservedName ||
 		!deepEqual(current?.value, expected?.value)

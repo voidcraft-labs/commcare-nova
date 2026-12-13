@@ -10,6 +10,8 @@ jobs:
     timeout-minutes: 22
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 8
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -34,6 +36,6 @@ jobs:
           git restore --source=d52a5919 --worktree -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts -t "a held opening day after an edit|opening day|opening date" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts lib/routing/__tests__/openingDayHistory.test.ts -t "a held opening day after an edit|opening day|opening date" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-280 | head -65
           grep -q ' FAIL ' "$RUNNER_TEMP/controls"

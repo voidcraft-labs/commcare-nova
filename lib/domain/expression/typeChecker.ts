@@ -872,15 +872,6 @@ function settle(
 	};
 }
 
-/** The same inference as typeOf, retaining missing column diagnostics so a
- * Hidden Value can defer a writer decision until its table is available. */
-export function inferHiddenValue(
-	expression: Expression,
-	ctx: ExpressionContext,
-): CheckOutcome {
-	return infer(expression, ctx, undefined, true);
-}
-
 export function typeOf(
 	expression: Expression,
 	ctx: ExpressionContext,

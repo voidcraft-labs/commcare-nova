@@ -74,6 +74,7 @@ import {
 	type CasePropertyRenamePlanIssue,
 	planCasePropertyRenames,
 } from "@/lib/doc/casePropertyRenames";
+import { deepEqual } from "@/lib/doc/deepEqual";
 import { incrementalValidationScope } from "@/lib/doc/incrementalValidationScope";
 import {
 	type LookupValidationContext,
@@ -97,7 +98,8 @@ import {
 import { applyMutations } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
 import {
-	openingDaySourceChanged,
+	caseWriteAt,
+	markedLookupOpeningDay,
 	staleOpeningDayRestore,
 	writeUpdateIn,
 } from "@/lib/doc/openingDayHistory";
@@ -676,7 +678,7 @@ export function* prepareMutationCandidateSteps(
 		const added = mutation.caseOperationChange;
 		if (
 			added?.operation === "add" &&
-			added.value.writes?.some((write) => write.reservedName)
+			added.value.writes?.some(markedLookupOpeningDay)
 		) {
 			pending ??= new Set();
 			pending.add(mutation.uuid);
@@ -747,8 +749,10 @@ export function settleLookupCaseWrites(
 				// Preparation has checked both ends against the recorded edit.
 				const update = writeUpdateIn(prepared.mutations, form, operation, key);
 				if (update?.restoreOpeningDayAgainst !== undefined) return false;
+				const value = (from: BlueprintDoc) =>
+					caseWriteAt(from, form, operation, key)?.value;
 				return (
-					openingDaySourceChanged(pending.before, doc, form, operation, key) ||
+					!deepEqual(value(pending.before), value(doc)) ||
 					!prior.some(
 						(old) =>
 							old.operation === operation && sameCaseWriteKey(old.key, key),
