@@ -26,16 +26,17 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Keep explicit and automatic choices through the deferred claim
-        run: npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/preview/engine/__tests__/startingSearchDefault.postgres.test.ts -t "inline automatic Search|searched record beyond|skip-to-results|default search|clinic through default Search|saves a linked follow-up"
+      - name: Check retained entries and signed Previous choices
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{previousTask.test.ts,automaticCaseCarry.postgres.test.ts}
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check a bare prompt on the previous implementation
+      - name: Earlier Previous must fail the retained primary example
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=befad8d0 --worktree -- lib/preview/app-tests/{navigation,records,run,types}.ts lib/preview/engine/{searchClaimSelection,searchEvaluation,serverSearchRead}.ts
           export NO_COLOR=1
           unset FORCE_COLOR
-          if npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t "inline automatic Search|searched record beyond" > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received|^ [+-] ' "$RUNNER_TEMP/earlier"|cut -c1-335|head -32
-          grep -Eq ' FAIL .*inline automatic Search with a case_name' "$RUNNER_TEMP/earlier"
+          git restore --source=eca1afc5 --worktree -- lib/preview/engine/previousTask.ts
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t "keeps the shared primary through Android Previous" > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/earlier"|cut -c1-335|head -15
+          grep -Eq ' FAIL .*keeps the shared primary through Android Previous' "$RUNNER_TEMP/earlier"
+          grep -q 'absent from the saved device state' "$RUNNER_TEMP/earlier"

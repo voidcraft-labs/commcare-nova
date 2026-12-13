@@ -309,29 +309,35 @@ export function resolvePreviousTask(args: {
 		);
 		if (walked !== undefined) {
 			const row = rowById.get(walked.caseId);
-			// A shared menu can only take the submitted primary. A retained
-			// form command also keeps an earlier standalone Search result by
-			// its own datum, independently of the later case the form saved.
+			// Android can keep the submitted primary before either a menu or
+			// a later picker. Its ID may have come from a mixed-list link.
+			// An earlier, independent Search choice has its own datum.
 			const common = shared?.selection === walked.selectionUuid;
 			const menu = args.doc.modules[retained.moduleUuid];
+			const retainedChoice = priorChoices?.some(
+				(choice) =>
+					choice.selection === walked.selectionUuid &&
+					choice.caseId === walked.caseId,
+			);
+			const primary =
+				common ||
+				(retainedChoice &&
+					ownFormChoice(args.doc, args.formUuid)?.uuid ===
+						walked.selectionUuid);
 			const priorSearch =
 				row &&
 				row.case_type !== retained.caseType &&
-				priorChoices?.some(
-					(choice) =>
-						choice.selection === walked.selectionUuid &&
-						choice.caseId === walked.caseId,
-				) &&
+				retainedChoice &&
+				!primary &&
 				menuOffersRecordType(menu, row.case_type) &&
-				standaloneSearchResultTypeScope(menu) === "all" &&
-				ownFormChoice(args.doc, args.formUuid)?.uuid !== walked.selectionUuid;
+				standaloneSearchResultTypeScope(menu) === "all";
 			if (
 				!row ||
-				(common &&
+				(primary &&
 					(args.submittedCaseIds.length !== 1 ||
 						args.submittedCaseIds[0] !== walked.caseId)) ||
 				(row.case_type !== retained.caseType &&
-					!(common && keepsSession) &&
+					!(primary && keepsSession) &&
 					!priorSearch)
 			)
 				throw new Error(
