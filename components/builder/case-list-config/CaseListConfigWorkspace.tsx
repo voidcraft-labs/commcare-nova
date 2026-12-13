@@ -35,6 +35,7 @@ import {
 	useCallback,
 	useContext,
 	useEffect,
+	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -228,6 +229,7 @@ import { TILE_PRESETS, type TilePresetId } from "./tile/tilePresets";
 import { newUuid } from "./uuid";
 import {
 	type CaseDisplaySurface,
+	hideColumnControl,
 	keepColumnOnList,
 	LIST_SEARCH_SWITCH_LABEL,
 	listSearchSwitch,
@@ -1315,8 +1317,9 @@ function useController(target: CaseListWorkspaceTarget | null) {
 			config.columns,
 			column.uuid,
 			surface,
+			config.tile,
 		).find((candidate) => candidate.uuid === column.uuid);
-		if (hidden === undefined) return;
+		if (hidden === undefined || hidden === column) return;
 		const outcome = commitFieldChanges(
 			columnSnapshotMutations(
 				requireRetainedModuleUuid(moduleUuid),
@@ -1779,8 +1782,8 @@ function useController(target: CaseListWorkspaceTarget | null) {
 	//
 	// Turning the tile on lands its placements in the SAME gated batch as
 	// the switch, so the grid an author arrives at already works. Turning
-	// it off touches only the layout slot, so every cell survives and the
-	// drawing comes back intact.
+	// it off keeps every cell and leaves hidden expressions out of List
+	// search where a row can't store the raw property.
 	const tileDisabledReason = useMemo(() => {
 		if (config.tile !== undefined || moduleUuid === undefined) return undefined;
 		const plan = planTileLayoutEnable({ moduleUuid, config });
@@ -1810,7 +1813,10 @@ function useController(target: CaseListWorkspaceTarget | null) {
 			if (config.tile === undefined) return;
 			if (
 				commitMany([
-					...planTileLayoutDisable(requireRetainedModuleUuid(moduleUuid)),
+					...planTileLayoutDisable(
+						requireRetainedModuleUuid(moduleUuid),
+						config.columns,
+					),
 					...retireCaseFormContextTile(
 						docApi.getState(),
 						requireRetainedModuleUuid(moduleUuid),
@@ -3272,14 +3278,18 @@ function ColumnInspectorBody({
 	);
 	const needsRawField =
 		listField?.hidden === true ||
-		(listField === undefined && column.sort !== undefined) ||
-		detailTabForColumn(config, column.uuid)?.orderFields?.includes(column.uuid);
+		(listField === undefined && column.sort !== undefined);
 	const [confirmingDelete, setConfirmingDelete] = useState(false);
 	/* Focus lands here when the tile section removes itself, its own button
 	 * goes with it, and an unmounted action never drops focus on the page. */
 	const hideRef = useRef<HTMLButtonElement>(null);
+	const hideHintId = useId();
 	const screenName = surfaceDisplayName(surface);
-	const keepLastResult = surface === "list" && visibleCount <= 1;
+	const hide = hideColumnControl(column, surface, config.tile);
+	const hideDisabledReason =
+		surface === "list" && visibleCount <= 1
+			? "People need at least one piece of information to choose a case. Add another before hiding this one."
+			: hide.disabledReason;
 	const deleteWouldRemoveLastResult =
 		column.visibleInList !== false && listVisibleCount <= 1;
 	const displayedOn = [
@@ -3317,6 +3327,10 @@ function ColumnInspectorBody({
 				value={column}
 				onChange={onChange}
 				needsRawField={needsRawField}
+				detailOrderField={detailTabForColumn(
+					config,
+					column.uuid,
+				)?.orderFields?.includes(column.uuid)}
 				caseTypes={caseTypes}
 				userProperties={userProperties}
 				currentCaseType={currentCaseType}
@@ -3370,8 +3384,8 @@ function ColumnInspectorBody({
 					ref={hideRef}
 					type="button"
 					onClick={onHide}
-					disabled={keepLastResult}
-					aria-disabled={keepLastResult}
+					disabled={hideDisabledReason !== undefined}
+					aria-describedby={hideHintId}
 					variant="outline"
 					/* The disabled branch only restated what `disabled` already
 					 * does: one 0.6 opacity, hover gated off. */
@@ -3380,10 +3394,13 @@ function ColumnInspectorBody({
 					<Icon icon={tablerEyeOff} width="15" height="15" />
 					Hide from {screenName}
 				</Button>
-				<p className="mt-2 text-[12px] leading-relaxed text-nova-text-muted">
-					{keepLastResult
-						? "People need at least one piece of information to choose a case. Add another before hiding this one."
-						: `You can add it back from Add information in ${screenName}`}
+				<p
+					id={hideHintId}
+					className="mt-2 text-[12px] leading-relaxed text-nova-text-muted"
+				>
+					{hideDisabledReason ??
+						hide.description ??
+						`You can add it back from Add information in ${screenName}`}
 				</p>
 			</div>
 			<RemoveRow

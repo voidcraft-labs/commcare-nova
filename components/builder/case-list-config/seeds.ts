@@ -236,10 +236,15 @@ export function seedCalculatedColumn(slots?: {
 
 export interface ColumnPropertyContext {
 	readonly platforms?: readonly Platform[];
+	/** Results stores the raw value instead of its visible display. */
 	readonly needsRawField?: boolean;
+	readonly detailOrderField?: boolean;
 	readonly sort?: ColumnSort;
 	readonly searchIsEffective?: boolean;
 }
+
+export const SAVED_FIELD_SORT_REASON =
+	"This display can’t keep the saved sort. You can remove this field from Default order first.";
 
 /** A displayed expression can read an authored property that HQ cannot keep
  * as a raw field. A link's explicit sort still names the raw property. */
@@ -249,12 +254,23 @@ export function columnPropertyIssue(
 	context: ColumnPropertyContext,
 	via?: ColumnVia,
 ) {
+	// A second saved sort names the expression itself, not its source
+	// property. Neither a time interval nor a choice label is a field name.
+	// A shown link orders by the original property (except for case_id).
+	if (
+		context.sort?.savedFieldSort &&
+		(property.name === "case_id" ||
+			(!context.needsRawField &&
+				column.kind !== "link" &&
+				hqStoresColumnAsExpression(column, property)))
+	)
+		return "saved-field-sort" as const;
 	if (hasColumnPropertyName(property)) return;
 	if (
 		!hasAuthoredCasePropertyName(property) ||
 		!hqStoresColumnAsExpression(column, property) ||
 		context.needsRawField ||
-		context.sort?.savedFieldSort ||
+		context.detailOrderField ||
 		(column.kind === "link" && context.sort) ||
 		(via && context.searchIsEffective)
 	)

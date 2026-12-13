@@ -6,7 +6,10 @@ import {
 } from "@/lib/__tests__/docHelpers";
 import { expandDoc } from "@/lib/commcare/expander";
 import { validateHqJson } from "@/lib/commcare/validator/hqJsonOracle";
-import { columnSnapshotBatchMutations } from "@/lib/doc/caseListColumnMutations";
+import {
+	columnSnapshotBatchMutations,
+	columnSnapshotMutations,
+} from "@/lib/doc/caseListColumnMutations";
 import {
 	caseListOrderChoiceRefusal,
 	mutationCommitVerdict,
@@ -20,6 +23,7 @@ import {
 	intervalColumn,
 	linkColumn,
 	plainColumn,
+	tileCell,
 } from "@/lib/domain";
 import { prop, term } from "@/lib/domain/expression";
 import { proseTemplateText, proseText } from "@/lib/domain/prose";
@@ -42,6 +46,14 @@ import {
 	orderChoiceColumn,
 	orderChoiceSources,
 } from "../sortPriority";
+import { planTileLayoutDisable } from "../tile/tileMutationPlan";
+import {
+	hideColumnControl,
+	keepColumnOnList,
+	listSearchSwitch,
+	removeColumnFromDisplay,
+	showColumnOnDisplay,
+} from "../workspaceProjection";
 import { admittedWorkspace, commitWorkspace } from "./admittedWorkspace";
 
 const unicode = "aΩprobe";
@@ -230,6 +242,170 @@ describe("property fields and Default order", () => {
 		});
 		expect(short.sort_elements[0].field).toBe("_cc_calculated_0");
 		expect(validateHqJson(app)).toEqual([]);
+	});
+
+	it("can hide property displays and stop List search in one reversible change", () => {
+		const name = plainColumn(testUuid("name"), "case_name", "Name");
+		for (const [record, column] of [
+			[
+				patient,
+				linkColumn(id, unicode, "Site", "Open", { visibleInDetail: false }),
+			],
+			[patient, intervalColumn(id, unicode, "Age", 7, "days", "always", "")],
+			[parent, plainColumn(id, unicode, "Area")],
+		] as const) {
+			const { doc, moduleUuid, config } = admittedWorkspace(
+				[record],
+				resolveCaseListConfig({ columns: [name, column], searchInputs: [] }),
+			);
+			const hidden = removeColumnFromDisplay(config.columns, id, "list")[1];
+			expect(hidden.notOnList).toBe(true);
+			expect(hideColumnControl(column, "list").description).toContain(
+				"List search",
+			);
+			const change = columnSnapshotMutations(moduleUuid, column, hidden);
+			expect(change).toMatchObject([
+				{
+					visibilityPatch: { surface: "list", visible: false, notOnList: true },
+				},
+			]);
+			const next = commitWorkspace(doc, change);
+			const app = expandDoc(next);
+			expect(app.modules[0].case_details.short.columns).toHaveLength(1);
+			expect(validateHqJson(app)).toEqual([]);
+			expect(listSearchSwitch(hidden, false)).toMatchObject({
+				checked: false,
+				disabledReason: expect.stringContaining("Results"),
+			});
+			expect(keepColumnOnList([hidden], id)).toEqual([hidden]);
+			const [shown] = showColumnOnDisplay([hidden], id, "list");
+			const restored = commitWorkspace(
+				next,
+				columnSnapshotMutations(moduleUuid, hidden, shown),
+			);
+			expect(restored.modules[moduleUuid].caseListConfig?.columns).toEqual(
+				config.columns,
+			);
+		}
+	});
+
+	it("won’t hide property displays that need to stay visible for Default order", () => {
+		const sort = columnSort("asc", 0);
+		const sorted = plainColumn(id, unicode, "Area", { sort });
+		for (const tile of [undefined, {}]) {
+			expect(removeColumnFromDisplay([sorted], id, "list", tile)).toEqual([
+				sorted,
+			]);
+			expect(hideColumnControl(sorted, "list", tile).disabledReason).toContain(
+				"Default order",
+			);
+			expect(
+				removeColumnFromDisplay([sorted], id, "detail", tile)[0],
+			).toMatchObject({
+				sort,
+				visibleInDetail: false,
+			});
+		}
+		const calculated = calculatedColumn(
+			id,
+			"Location",
+			term(prop(patient.name, unicode)),
+			{ sort },
+		);
+		const [hidden] = removeColumnFromDisplay([calculated], id, "list");
+		expect(hidden).toEqual({ ...calculated, visibleInList: false });
+		expect(listSearchSwitch(hidden, false)?.checked).toBe(true);
+		expect(hideColumnControl(calculated, "list", {}).disabledReason).toContain(
+			"Default order",
+		);
+	});
+
+	it("can hide property labels on a tile and keep them out of List search on return to rows", () => {
+		const hidden = plainColumn(id, unicode, "Area", { visibleInList: false });
+		const name = plainColumn(testUuid("name"), "case_name", "Name", {
+			tile: tileCell(0, 0, 12, 1),
+		});
+		const { doc, moduleUuid, config } = admittedWorkspace(
+			[parent],
+			resolveCaseListConfig({
+				columns: [name, hidden],
+				searchInputs: [],
+				tile: {},
+			}),
+		);
+		const next = commitWorkspace(
+			doc,
+			planTileLayoutDisable(moduleUuid, config.columns),
+		);
+		const rows = next.modules[moduleUuid].caseListConfig;
+		expect(rows?.tile).toBeUndefined();
+		expect(rows?.columns).toEqual([name, { ...hidden, notOnList: true }]);
+		expect(validateHqJson(expandDoc(next))).toEqual([]);
+	});
+
+	it("preserves a saved field sort by withholding time and label expressions even on ASCII names", () => {
+		const visit = {
+			name: "visit",
+			label: proseText("Visit"),
+			data_type: "date" as const,
+		};
+		const choice = { ...area, name: "area" };
+		const record = { name: patient.name, properties: [visit, choice] };
+		const sort = {
+			...columnSort("asc", 0),
+			savedFieldSort: columnSort("desc", 1),
+		};
+		const ctx = { currentCaseType: record.name, caseTypes: [record], sort };
+		expect(canSeedColumnKind(ctx, "interval")).toBe(false);
+		expect(columnCardSchemas.interval.defaultValue(ctx)).toBeUndefined();
+		expect(canSeedColumnKind(ctx, "date")).toBe(true);
+		expect(canSeedColumnKind({ ...ctx, needsRawField: true }, "interval")).toBe(
+			true,
+		);
+		expect(
+			columnPropertyIssue(
+				choice,
+				{ kind: "plain", showChoice: "saved-value" },
+				ctx,
+			),
+		).toBeUndefined();
+		const current = calculatedColumn(
+			id,
+			"Visit",
+			term(prop(record.name, visit.name)),
+			{ sort },
+		);
+		const { doc, moduleUuid } = admittedWorkspace(
+			[record],
+			resolveCaseListConfig({ columns: [current], searchInputs: [] }),
+		);
+		for (const [property, display] of [
+			[
+				visit,
+				intervalColumn(id, visit.name, "Visit", 7, "days", "always", "", {
+					sort,
+				}),
+			],
+			[choice, plainColumn(id, choice.name, "Area", { sort })],
+		] as const) {
+			expect(columnPropertyIssue(property, display, ctx)).toBe(
+				"saved-field-sort",
+			);
+			const result = mutationCommitVerdict(
+				doc,
+				columnSnapshotMutations(moduleUuid, current, display),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(result.ok ? [] : result.findings).toContainEqual(
+				expect.objectContaining({
+					code: "CASE_LIST_COLUMN_RELATION_INVALID",
+					details: expect.objectContaining({ reason: "sort-name" }),
+				}),
+			);
+			expect(
+				columnPropertyIssue(property, display, { sort: columnSort("asc", 0) }),
+			).toBeUndefined();
+		}
 	});
 
 	it("keeps saved positional sorts and refuses a raw property sort for the same name", () => {

@@ -109,8 +109,9 @@ export function hiddenFromResultsLine(
 	if (!tiled) {
 		/* A column that is not on the list says what its List search matches
 		 * this switch says when it is off. */
-		return columnOnList(column)
-			? HIDDEN_FROM_RESULTS_LINE
+		if (columnOnList(column)) return HIDDEN_FROM_RESULTS_LINE;
+		return column.visibleInDetail === false
+			? "Hidden from Results and Details. List search doesn't match it."
 			: LIST_SEARCH_OFF_LINE;
 	}
 	return column.sort === undefined ? NOT_ON_TILE_LINE : undefined;

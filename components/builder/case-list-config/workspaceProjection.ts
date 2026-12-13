@@ -6,10 +6,14 @@
 // Both sequences name EVERY column, visible or not, which is what makes hiding
 // a genuinely reversible presentation choice: the place is held by the config's
 // ordering array, so a restored field returns exactly where the author had it.
-// Hiding writes only the visibility slot, so there is no way for a hidden
-// column to lose its place.
+// Results visibility and List search membership share one write.
 
-import { type CaseListConfig, type Column, orderedColumns } from "@/lib/domain";
+import {
+	type CaseListConfig,
+	type Column,
+	hasColumnPropertyName,
+	orderedColumns,
+} from "@/lib/domain";
 
 export type CaseDisplaySurface = "list" | "detail";
 
@@ -65,6 +69,51 @@ export function projectCaseWorkspaceColumns(
 	};
 }
 
+/** A hidden property on a row list is stored by name, including when the
+ * visible display is a link, a time interval or a choice label. A calculated
+ * column keeps its expression even while hidden. */
+export function needsVisibleProperty(column: Column): boolean {
+	return (
+		column.kind !== "calculated" &&
+		!hasColumnPropertyName({ name: column.field })
+	);
+}
+
+/** The inspector explains the exact list change before the author hides it. */
+export function hideColumnControl(
+	column: Column,
+	surface: CaseDisplaySurface,
+	tile?: CaseListConfig["tile"],
+): {
+	readonly disabledReason?: string;
+	readonly leavesList?: boolean;
+	readonly description?: string;
+} {
+	if (surface !== "list") return {};
+	const leavesList = needsVisibleProperty(column);
+	if (
+		column.sort &&
+		(leavesList ||
+			(tile && (column.kind === "calculated" || column.field === "case_id")))
+	)
+		return {
+			disabledReason:
+				"This information needs to stay visible while the list sorts by it. You can remove it from Default order first.",
+		};
+	if (tile?.namedSlots && Object.values(tile.namedSlots).includes(column.uuid))
+		return {
+			disabledReason:
+				"This information has a place in the tile. You can choose another field in Edit image and text layout first.",
+		};
+	return leavesList
+		? {
+				leavesList: true,
+				description:
+					"Hiding this also stops List search from matching it. You can add it back in Results from Add information.",
+			}
+		: {};
+}
+
 /**
  * Hide one definition from a user-facing screen. The definition always stays in
  * the document, and keeps its place in that screen's sequence, so the author
@@ -75,17 +124,19 @@ export function removeColumnFromDisplay(
 	columns: readonly Column[],
 	uuid: Column["uuid"],
 	surface: CaseDisplaySurface,
+	tile?: CaseListConfig["tile"],
 ): Column[] {
-	return columns.map((column) =>
-		column.uuid === uuid
-			? ({
-					...column,
-					...(surface === "list"
-						? { visibleInList: false }
-						: { visibleInDetail: false }),
-				} as Column)
-			: column,
-	);
+	return columns.map((column) => {
+		if (column.uuid !== uuid) return column;
+		const action = hideColumnControl(column, surface, tile);
+		if (action.disabledReason) return column;
+		if (surface === "detail") return { ...column, visibleInDetail: false };
+		return {
+			...column,
+			visibleInList: false,
+			...(action.leavesList && { notOnList: true as const }),
+		};
+	});
 }
 
 /**
@@ -145,7 +196,7 @@ export function keepColumnOnList(
 	uuid: Column["uuid"],
 ): Column[] {
 	return columns.map((column) => {
-		if (column.uuid !== uuid) return column;
+		if (column.uuid !== uuid || needsVisibleProperty(column)) return column;
 		const { notOnList: _notOnList, ...rest } = column;
 		return rest as Column;
 	});
@@ -166,7 +217,7 @@ export interface ListSearchSwitchState {
 	readonly checked: boolean;
 	/** The line under the switch, absent while it is disabled. */
 	readonly description?: string;
-	/** Why the switch can't change, while Default order uses the field. */
+	/** Why the switch can't change and how to make the field searchable. */
 	readonly disabledReason?: string;
 }
 
@@ -182,6 +233,13 @@ export function listSearchSwitch(
 	tiled: boolean,
 ): ListSearchSwitchState | undefined {
 	if (column.visibleInList !== false || tiled) return undefined;
+	if (needsVisibleProperty(column)) {
+		return {
+			checked: false,
+			disabledReason:
+				"List search can match this information only when it’s visible in Results. You can add it back from Add information.",
+		};
+	}
 	if (column.sort !== undefined) {
 		return { checked: true, disabledReason: LIST_SEARCH_SORTED_REASON };
 	}

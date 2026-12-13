@@ -62,12 +62,17 @@ import { propertiesReachedByColumn } from "@/lib/domain/columnRelation";
 import { platformPickerLine } from "@/lib/domain/platforms";
 import { propertyDisplayLabelForName } from "@/lib/domain/propertyDisplay";
 import { columnSources } from "../../columnSources";
-import { type ColumnPropertyContext, columnPropertyIssue } from "../../seeds";
+import {
+	type ColumnPropertyContext,
+	columnPropertyIssue,
+	SAVED_FIELD_SORT_REASON,
+} from "../../seeds";
 
 const COLUMN_NAME_HINT =
 	"CommCare HQ can’t keep this property name in a case list field. You can choose another property or use a calculated value.";
 
 function issueLine(issue: NonNullable<ReturnType<typeof columnPropertyIssue>>) {
+	if (issue === "saved-field-sort") return SAVED_FIELD_SORT_REASON;
 	return issue === "field" ? COLUMN_NAME_HINT : platformPickerLine(issue);
 }
 

@@ -16,7 +16,10 @@
 // relabelling the same column while this author drags it are edits to
 // different things and must merge.
 
-import { columnTileMutations } from "@/lib/doc/caseListColumnMutations";
+import {
+	columnTileMutations,
+	columnVisibilityMutations,
+} from "@/lib/doc/caseListColumnMutations";
 import type { Mutation, Uuid } from "@/lib/doc/types";
 import {
 	type CaseListConfig,
@@ -26,6 +29,7 @@ import {
 	type TileCell,
 	tileCell,
 } from "@/lib/domain";
+import { needsVisibleProperty } from "../workspaceProjection";
 import {
 	nextFreeTilePlacement,
 	resultsTileRows,
@@ -134,12 +138,37 @@ export function planTileLayoutEnable(args: {
 }
 
 /**
- * Turn the tile layout off. Only the layout slot clears: every cell
- * stays exactly where the author put it, inert until the tile comes
- * back.
+ * Every cell survives the return to rows. An unsorted field hidden on
+ * a tile is already absent from List search. Keep it out if adding a
+ * hidden row would require a property name the list can't store.
  */
-export function planTileLayoutDisable(moduleUuid: Uuid): readonly Mutation[] {
-	return [{ kind: "setCaseListMeta", uuid: moduleUuid, patch: { tile: null } }];
+export function planTileLayoutDisable(
+	moduleUuid: Uuid,
+	columns: readonly Column[],
+): readonly Mutation[] {
+	const mutations: Mutation[] = [];
+	for (const column of columns) {
+		if (
+			column.visibleInList === false &&
+			!column.sort &&
+			!column.notOnList &&
+			needsVisibleProperty(column)
+		) {
+			mutations.push(
+				...columnVisibilityMutations(
+					column,
+					{ ...column, notOnList: true },
+					moduleUuid,
+				),
+			);
+		}
+	}
+	mutations.push({
+		kind: "setCaseListMeta",
+		uuid: moduleUuid,
+		patch: { tile: null },
+	});
+	return mutations;
 }
 
 /**

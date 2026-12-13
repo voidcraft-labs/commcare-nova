@@ -84,7 +84,7 @@ describe("tile plans commit real document transitions", () => {
 			undefined,
 		]);
 		const drawn = structuredClone(w.config.columns);
-		w.commit(planTileLayoutDisable(w.moduleUuid));
+		w.commit(planTileLayoutDisable(w.moduleUuid, w.config.columns));
 		expect(w.config.tile).toBeUndefined();
 		expect(w.config.columns).toEqual(drawn);
 		w.apply(planTileLayoutEnable(w));

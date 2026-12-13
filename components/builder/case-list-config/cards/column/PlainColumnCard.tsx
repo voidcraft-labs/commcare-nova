@@ -2,6 +2,7 @@
 
 import {
 	INSPECTOR_LABEL_CLS,
+	InspectorHint,
 	SegmentedRow,
 } from "@/components/builder/inspector/inspectorChrome";
 import type { Column, ColumnVia } from "@/lib/domain";
@@ -11,6 +12,7 @@ import {
 	resolveColumnProperty,
 } from "../../columnEditorSchemas";
 import { columnWithSource } from "../../columnSources";
+import { columnPropertyIssue, SAVED_FIELD_SORT_REASON } from "../../seeds";
 import { ColumnFieldRow } from "./ColumnFieldRow";
 
 interface PlainColumnCardProps {
@@ -26,18 +28,22 @@ export function PlainColumnCard({
 	ctx,
 	errors,
 }: PlainColumnCardProps) {
-	const isChoice = (
-		field: string,
-		via?: ColumnVia,
-		readFrom?: "worker-record",
-	) => {
-		const type = resolveColumnProperty(ctx, field, via, readFrom)?.data_type;
-		return type === "single_select" || type === "multi_select";
-	};
+	const isChoice = (property: ReturnType<typeof resolveColumnProperty>) =>
+		property?.data_type === "single_select" ||
+		property?.data_type === "multi_select";
 	const { showChoice, ...automatic } = value;
+	const property = resolveColumnProperty(
+		ctx,
+		value.field,
+		value.via,
+		value.readFrom,
+	);
+	const labelBlocked =
+		property &&
+		columnPropertyIssue(property, automatic, ctx, value.via) ===
+			"saved-field-sort";
 	const canShowSavedValue =
-		hasColumnPropertyName({ name: value.field }) &&
-		isChoice(value.field, value.via, value.readFrom);
+		hasColumnPropertyName({ name: value.field }) && isChoice(property);
 	const setSource = (
 		via: ColumnVia | undefined,
 		field: string,
@@ -46,7 +52,9 @@ export function PlainColumnCard({
 	) =>
 		onChange(
 			columnWithSource(
-				isChoice(field, via, readFrom) ? value : automatic,
+				isChoice(resolveColumnProperty(ctx, field, via, readFrom))
+					? value
+					: automatic,
 				via,
 				field,
 				readFrom,
@@ -77,21 +85,27 @@ export function PlainColumnCard({
 			{canShowSavedValue && (
 				<div>
 					<div className={`mb-2 ${INSPECTOR_LABEL_CLS}`}>Show choices as</div>
-					<SegmentedRow
-						legend="Show choices as"
-						options={[
-							{ value: "label", label: "Choice labels" },
-							{ value: "saved-value", label: "Saved values" },
-						]}
-						value={showChoice ?? "label"}
-						onChange={(display) =>
-							onChange(
-								display === "saved-value"
-									? { ...automatic, showChoice: display }
-									: automatic,
-							)
-						}
-					/>
+					{labelBlocked ? (
+						<InspectorHint>
+							Saved values are shown. {SAVED_FIELD_SORT_REASON}
+						</InspectorHint>
+					) : (
+						<SegmentedRow
+							legend="Show choices as"
+							options={[
+								{ value: "label", label: "Choice labels" },
+								{ value: "saved-value", label: "Saved values" },
+							]}
+							value={showChoice ?? "label"}
+							onChange={(display) =>
+								onChange(
+									display === "saved-value"
+										? { ...automatic, showChoice: display }
+										: automatic,
+								)
+							}
+						/>
+					)}
 				</div>
 			)}
 		</div>
