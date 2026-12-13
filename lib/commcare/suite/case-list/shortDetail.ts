@@ -589,10 +589,10 @@ export function buildShortDetail(args: {
 			),
 		);
 	}
-	for (const carrier of sortNodes.carriers) {
+	for (const { carrier, directive } of sortNodes.carriers) {
 		const emission = buildCarrierField(
 			carrier,
-			carrier.directive,
+			directive,
 			{ target, moduleIndex, caseSource: args.caseSource },
 			wire,
 		);
@@ -604,11 +604,11 @@ export function buildShortDetail(args: {
 			});
 		fields.push(emission.element);
 		mergeFieldStrings(strings, translationUnits, emission);
-		if (carrier.label)
+		if (carrier.rule.label)
 			Object.assign(
 				wordingUnits,
 				columnOutputWordings(
-					carrier.label.column,
+					carrier.rule.label.column,
 					target,
 					"short",
 					emission.translationUnits,

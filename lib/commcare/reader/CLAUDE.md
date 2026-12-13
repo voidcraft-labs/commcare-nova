@@ -480,6 +480,11 @@ deployment ledger, not of the held document), the Search result mode the publish
 which a source still holding no key reads as. A first reading is told none of them. A test builds the input through
 `__tests__/readerInput.ts` and `__tests__/novaExport.ts`, never by hand.
 
+A date sort can supply a missing type only on the record its field reads.
+For a worker field, the reader keeps the worker's text comparison and
+records the change from `date` to `plain` on first publish. A same-named
+menu property keeps its own type. The same rule covers hidden sort fields.
+
 A first reading is told no property's type, so a property no writer types takes the type the
 record slots that compare it give (`expressions/comparedTypes.ts`): a comparison with a value of a
 known type, through each branch of an `if`, `coalesce`, `switch` or `cond` the property stands in

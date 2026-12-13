@@ -136,7 +136,6 @@ import {
 	type CaseListSortLabel,
 	type CaseProperty,
 	type Column,
-	type ColumnVia,
 	casePropertyOptionOccurrence,
 	casePropertyOptionTranslationUnitId,
 	columnFieldText,
@@ -2149,12 +2148,7 @@ export function buildCalculatedSortField(
  * search matches its raw value.
  */
 export function buildCarrierField(
-	carrier: {
-		readonly property: string;
-		readonly field: string;
-		readonly via?: ColumnVia;
-		readonly label?: CaseListSortLabel;
-	},
+	carrier: CaseListOrderPlan["carriers"][number],
 	directive: ResolvedSortDirective,
 	locale: {
 		readonly target: DetailTarget;
@@ -2165,7 +2159,7 @@ export function buildCarrierField(
 ): CaseListFieldEmission {
 	const raw = columnPropertyPath(carrier, instanceRootFor(locale));
 	const header =
-		carrier.label === undefined || directive.order === undefined
+		carrier.rule.label === undefined || directive.order === undefined
 			? undefined
 			: labelledHiddenHeader(
 					detailHeaderLocaleId(
@@ -2175,7 +2169,7 @@ export function buildCarrierField(
 						carrier.property,
 						directive.order + 1,
 					),
-					carrier.label,
+					carrier.rule.label,
 				);
 	return {
 		element: el("field", {}, [

@@ -288,7 +288,7 @@ function keyRawText(
 	context: ColumnDisplayContext,
 ): string {
 	return columnRawText(
-		{ uuid: column.uuid, field: key.property, via: key.via },
+		{ ...key, uuid: column.uuid, field: key.property },
 		row,
 		context.reading,
 	);
@@ -301,7 +301,7 @@ function carrierRawText(
 	context: ColumnDisplayContext,
 ): string {
 	return columnRawText(
-		{ uuid: carrier.column, field: carrier.field, via: carrier.via },
+		{ ...carrier, uuid: carrier.column },
 		row,
 		context.reading,
 	);
@@ -488,7 +488,7 @@ function fieldOrderTerms(
 		];
 	const raw = keyRawText(key, field.column, row, context);
 	const property =
-		key.via === undefined
+		key.via === undefined && key.readFrom === undefined
 			? context.caseProperties.find(
 					(candidate) => candidate.name === key.property,
 				)

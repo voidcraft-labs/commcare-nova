@@ -251,10 +251,10 @@ of the list, which the list's filter matches), and not on the list
 (`notOnList: true` beside `visibleInList: false`, no field of the list in
 either layout; the case's detail alone holds it). `columnOnList` reads the
 third state, and both of the config's sequences still name such a column.
-With both screens hidden a stored property has no Details tab. It retains
-the menu's case scopes for validation, deletion checks and renames. A field
-of the worker's record keeps its own scope even if a menu property shares
-its name.
+A saved link needs its origin even when neither screen displays it. An
+item left off the list walks from the row its position will regain on
+Details. Otherwise it walks from the menu. This is separate from deciding
+which rows Preview reads and which fields a publish writes.
 Two predicates in `modules.ts` are
 the authored-to-runtime projection. `caseListColumnRuns(column, config)` says
 a runtime evaluates the column's value: every column on the list of a list

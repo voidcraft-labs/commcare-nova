@@ -40,6 +40,7 @@ function add(column: Column, tiled = false) {
 				name: "patient",
 				properties: [
 					{ name: field, label: proseText("Website"), data_type: "text" },
+					{ name: "district", label: proseText("District"), data_type: "text" },
 					{ name: "aΩdate", label: proseText("Visit"), data_type: "date" },
 					{
 						name: "aΩarea",
@@ -193,6 +194,31 @@ describe("names saved by the Case List editor", () => {
 			});
 			expect(choice).toBe(userFacingError(sorted.findings[0]));
 		}
+	});
+
+	it("refuses a hidden tile sort carrier that can only keep one saved key", () => {
+		const district = plainColumn(id, "district", "District", {
+			visibleInList: false,
+			sort,
+		});
+		const one = add(district, true);
+		expect(one.ok ? [] : one.findings).toEqual([]);
+		const two = add(
+			{
+				...district,
+				sort: { ...sort, savedFieldSort: columnSort("desc", 1) },
+			},
+			true,
+		);
+		expect(two.ok ? [] : two.findings).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_LIST_COLUMN_RELATION_INVALID",
+				details: expect.objectContaining({
+					columnUuid: id,
+					reason: "saved-sort",
+				}),
+			}),
+		);
 	});
 
 	it("keeps an expression's positional sort but refuses a second saved direct key", () => {

@@ -123,6 +123,7 @@ import {
 	defaultSortBlanks,
 	imageMapShowsImages,
 	orderedColumns,
+	type PropertyColumn,
 	type SortBlanks,
 	type SortComparison,
 	type SortDirection,
@@ -361,11 +362,10 @@ export interface CaseListOrderOptions {
 	readonly expressionText: (column: Column) => string;
 	readonly propertyJoinText?: (column: Column, property: string) => string;
 	readonly sortType?: (sort: CalculatedSort) => ScalarType | undefined;
-	/** The catalog of the case a column's walk reaches; absent or undefined
-	 *  where the caller knows none, which reads every such property as
-	 *  untyped. */
+	/** The catalog of a related case or the worker's own record. A missing
+	 *  catalog leaves the property untyped. */
 	readonly relatedProperties?: (
-		via: ColumnVia,
+		column: Pick<PropertyColumn, "via" | "readFrom">,
 	) => readonly CaseListOrderProperty[] | undefined;
 }
 
@@ -420,6 +420,18 @@ export function distanceComparisonAdmits(
 	);
 }
 
+function orderProperty(
+	column: PropertyColumn,
+	caseProperties: readonly CaseListOrderProperty[],
+	options: Pick<CaseListOrderOptions, "relatedProperties">,
+): CaseListOrderProperty | undefined {
+	const properties =
+		column.via === undefined && column.readFrom === undefined
+			? caseProperties
+			: options.relatedProperties?.(column);
+	return properties?.find((property) => property.name === column.field);
+}
+
 /**
  * The type of the value a column orders by when its rule compares by
  * distance: a calculation's inferred type, a date or interval column's date,
@@ -433,12 +445,7 @@ export function caseListColumnValueType(
 ): ScalarType | undefined {
 	if (column.kind === "calculated") return options.calculatedType(column);
 	if (column.kind === "date" || column.kind === "interval") return "date";
-	const properties =
-		column.via === undefined
-			? caseProperties
-			: (options.relatedProperties?.(column.via) ?? []);
-	return properties.find((property) => property.name === column.field)
-		?.data_type;
+	return orderProperty(column, caseProperties, options)?.data_type;
 }
 
 /**
@@ -659,12 +666,8 @@ export function caseListOrderPlan(
 	caseProperties: readonly CaseListOrderProperty[],
 	options: CaseListOrderOptions,
 ): CaseListOrderPlan {
-	/** The property a column shows, from the catalog of the case its walk reaches. */
-	const propertyOf = (column: Extract<Column, { field: string }>) =>
-		(column.via === undefined
-			? caseProperties
-			: (options.relatedProperties?.(column.via) ?? [])
-		).find((property) => property.name === column.field);
+	const propertyOf = (column: PropertyColumn) =>
+		orderProperty(column, caseProperties, options);
 	const dataTypeOf = (column: Extract<Column, { field: string }>) =>
 		propertyOf(column)?.data_type;
 	const tiled = config.tile !== undefined;

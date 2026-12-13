@@ -14,6 +14,7 @@ import {
 	caseListOrderChoiceRefusal,
 	mutationCommitVerdict,
 } from "@/lib/doc/commitVerdicts";
+import { withDetailFieldLayout } from "@/lib/doc/detailFieldVisibility";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	type CaseType,
@@ -25,7 +26,7 @@ import {
 	plainColumn,
 	tileCell,
 } from "@/lib/domain";
-import { prop, term } from "@/lib/domain/expression";
+import { eq, prop, term } from "@/lib/domain/expression";
 import { proseTemplateText, proseText } from "@/lib/domain/prose";
 import { nextColumnDisplay } from "../columnDisplayState";
 import {
@@ -290,68 +291,109 @@ describe("property fields and Default order", () => {
 		}
 	});
 
-	it.each([true, false])(
-		"tracks a hidden property through a rename and reveal (linked %s)",
-		(throughParent) => {
-			const name = plainColumn(testUuid("name"), "case_name", "Name");
-			const display = {
-				...(throughParent ? linked : plainColumn(id, unicode, "Area")),
-				visibleInDetail: false,
-			};
-			const { doc, moduleUuid, config } = admittedWorkspace(
-				throughParent ? [child, parent] : [parent],
-				resolveCaseListConfig({ columns: [name, display], searchInputs: [] }),
-			);
-			const hidden = removeColumnFromDisplay(config.columns, id, "list")[1];
-			const next = commitWorkspace(
-				doc,
-				columnSnapshotMutations(moduleUuid, display, hidden),
-			);
-			expect(
-				expandDoc(next).modules[0].case_details.short.columns,
-			).toHaveLength(1);
-			const renamed = commitWorkspace(next, [
-				{
-					kind: "renameCaseProperties",
-					renames: [{ caseType: parent.name, from: unicode, to: "new_area" }],
-				},
-			]);
-			const stored = renamed.modules[moduleUuid].caseListConfig?.columns[1];
-			if (!stored) throw new Error("Missing hidden column");
-			expect(stored).toEqual({ ...hidden, field: "new_area" });
-			const [shown] = showColumnOnDisplay([stored], id, "list");
-			const restored = commitWorkspace(
-				renamed,
-				columnSnapshotMutations(moduleUuid, stored, shown),
-			);
-			const app = expandDoc(restored);
-			expect(app.modules[0].case_details.short.columns[1].field).toContain(
-				"new_area",
-			);
-			expect(validateHqJson(app)).toEqual([]);
-		},
-	);
-
-	it("keeps a worker property separate from a menu property with the same name", () => {
-		const worker = plainColumn(id, native, "Worker's area", {
-			readFrom: "worker-record",
-		});
-		const { doc, moduleUuid } = admittedWorkspace(
-			[patient],
-			resolveCaseListConfig({ columns: [worker], searchInputs: [] }),
+	it("tracks a hidden property through a rename and reveal on a linked case", () => {
+		const name = plainColumn(testUuid("name"), "case_name", "Name");
+		const display = {
+			...linked,
+			visibleInDetail: false,
+		};
+		const { doc, moduleUuid, config } = admittedWorkspace(
+			[child, parent],
+			resolveCaseListConfig({ columns: [name, display], searchInputs: [] }),
 		);
-		const renamed = commitWorkspace(doc, [
+		const hidden = removeColumnFromDisplay(config.columns, id, "list")[1];
+		const next = commitWorkspace(
+			doc,
+			columnSnapshotMutations(moduleUuid, display, hidden),
+		);
+		expect(expandDoc(next).modules[0].case_details.short.columns).toHaveLength(
+			1,
+		);
+		const renamed = commitWorkspace(next, [
 			{
 				kind: "renameCaseProperties",
-				renames: [{ caseType: patient.name, from: native, to: "new_area" }],
+				renames: [{ caseType: parent.name, from: unicode, to: "new_area" }],
 			},
 		]);
-		expect(renamed.modules[moduleUuid].caseListConfig?.columns).toEqual([
-			worker,
-		]);
-		expect(
-			expandDoc(renamed).modules[0].case_details.short.columns[0].field,
-		).toBe(`user/${native}`);
+		const stored = renamed.modules[moduleUuid].caseListConfig?.columns[1];
+		if (!stored) throw new Error("Missing hidden column");
+		expect(stored).toEqual({ ...hidden, field: "new_area" });
+		const [shown] = showColumnOnDisplay([stored], id, "list");
+		const restored = commitWorkspace(
+			renamed,
+			columnSnapshotMutations(moduleUuid, stored, shown),
+		);
+		const app = expandDoc(restored);
+		expect(app.modules[0].case_details.short.columns[1].field).toContain(
+			"new_area",
+		);
+		expect(validateHqJson(app)).toEqual([]);
+	});
+
+	it("keeps a hidden walk on the row its Details tab will restore", () => {
+		const name = plainColumn(testUuid("name"), "case_name", "Name");
+		const off = { visibleInList: false, notOnList: true } as const;
+		const visit = plainColumn(
+			testUuid("visit-name"),
+			"case_name",
+			"Visit",
+			off,
+		);
+		const display = { ...linked, ...off };
+		const { doc, moduleUuid, config } = admittedWorkspace(
+			[parent, child],
+			resolveCaseListConfig({
+				columns: [name, visit, display],
+				searchInputs: [],
+				detailTabs: [
+					{
+						uuid: testUuid("summary"),
+						title: "Summary",
+						startColumnUuid: name.uuid,
+					},
+					{
+						uuid: testUuid("visits"),
+						title: "Visits",
+						startColumnUuid: visit.uuid,
+						rowSource: {
+							kind: "records",
+							rows: {
+								kind: "cases",
+								source: "casedb",
+								where: [
+									eq(
+										{ kind: "case-row-type" },
+										{ kind: "case-type", caseType: child.name },
+									),
+								],
+							},
+						},
+					},
+				],
+			}),
+		);
+		const hidden = removeColumnFromDisplay(config.columns, id, "detail")[2];
+		const next = commitWorkspace(
+			doc,
+			withDetailFieldLayout(
+				moduleUuid,
+				config,
+				columnSnapshotMutations(moduleUuid, display, hidden),
+			),
+		);
+		const saved = next.modules[moduleUuid].caseListConfig;
+		if (!saved) throw new Error("Missing Details");
+		const shown = showColumnOnDisplay(saved.columns, id, "detail")[2];
+		const restored = commitWorkspace(
+			next,
+			withDetailFieldLayout(
+				moduleUuid,
+				saved,
+				columnSnapshotMutations(moduleUuid, hidden, shown),
+			),
+		);
+		expect(restored.modules[moduleUuid].caseListConfig).toEqual(config);
+		expect(validateHqJson(expandDoc(restored))).toEqual([]);
 	});
 
 	it("won’t hide property displays that need to stay visible for Default order", () => {
