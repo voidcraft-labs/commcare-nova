@@ -601,6 +601,26 @@ describe("BuilderSession store", () => {
 		expect(store.getState().previewMenuCaseSelections).toEqual({});
 	});
 
+	it("keeps the new type when a mixed list offers the same record again", () => {
+		const store = createBuilderSessionStore();
+		const moduleUuid = testUuid("mixed-list");
+		const formUuid = testUuid("follow-up");
+		for (const caseType of ["visit", "clinic"]) {
+			const cases = [{ caseId: "case-1", caseName: "Hilltop", caseType }];
+			store.getState().setPreviewMenuCaseSelection(moduleUuid, {
+				caseType: "visit",
+				cases,
+			});
+			store.getState().setPreviewCaseTarget({ formUuid, cases });
+			const { previewMenuCaseSelections, previewCaseTarget } = store.getState();
+			expect(previewMenuCaseSelections[moduleUuid]).toEqual({
+				caseType: "visit",
+				cases,
+			});
+			expect(previewCaseTarget?.cases).toEqual(cases);
+		}
+	});
+
 	it("a previous worker search has no standing after its destination changes and changes back", () => {
 		const store = createBuilderSessionStore();
 		const moduleUuid = testUuid("search-destinations");

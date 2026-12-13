@@ -2209,6 +2209,7 @@ function previewCaseChoicesEqual(
 			left.every(
 				(choice, index) =>
 					choice.caseId === right[index]?.caseId &&
+					choice.caseType === right[index]?.caseType &&
 					choice.caseName === right[index]?.caseName,
 			))
 	);
@@ -2227,6 +2228,7 @@ function previewMenuCasesEqual(
 				const candidate = right[index];
 				return (
 					choice.caseId === candidate?.caseId &&
+					choice.caseType === candidate?.caseType &&
 					choice.caseName === candidate?.caseName &&
 					stringRecordsEqual(choice.caseProperties, candidate?.caseProperties)
 				);
