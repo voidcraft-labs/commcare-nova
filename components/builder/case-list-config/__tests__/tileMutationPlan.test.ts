@@ -144,11 +144,11 @@ describe("tile plans commit real document transitions", () => {
 		const w = workspace([column("case_name"), hidden]);
 		w.apply(planTileLayoutEnable(w));
 		expect(w.config.columns[1]).toEqual(hidden);
+		const shown = showColumnOnDisplay(w.config.columns, hidden.uuid, "list")[1];
+		expect(placementForJoiningTile(w.config, shown)).toBeNull();
 		expect(tileRevealDisabledReason(hidden, w.config.tile)).toMatch(
 			/Search Only format.*Rows/,
 		);
-		const shown = showColumnOnDisplay(w.config.columns, hidden.uuid, "list")[1];
-		expect(placementForJoiningTile(w.config, shown)).toBeNull();
 
 		w.commit(planTileLayoutDisable(w.moduleUuid, w.config.columns));
 		expect(tileRevealDisabledReason(hidden, w.config.tile)).toBeUndefined();
@@ -166,12 +166,12 @@ describe("tile plans commit real document transitions", () => {
 			[column("case_name", { tile: tileCell(0, 0, 12, 5) }), hidden],
 			{},
 		);
-		expect(tileRevealDisabledReason(hidden, w.config.tile)).toBeUndefined();
 		const shown = showColumnOnDisplay(w.config.columns, hidden.uuid, "list")[1];
 		const tile = placementForJoiningTile(w.config, shown);
 		if (!tile) throw new Error("Missing place on the last row");
 		w.commit(columnSnapshotMutations(w.moduleUuid, hidden, { ...shown, tile }));
 		expect(w.config.columns[1].tile).toEqual(tileCell(0, 5, 12, 1, style));
+		expect(tileRevealDisabledReason(hidden, w.config.tile)).toBeUndefined();
 	});
 	it("keeps authored geometry and presentation while placing only missing members", () => {
 		const first = column("case_name", {

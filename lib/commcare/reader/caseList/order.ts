@@ -28,7 +28,10 @@ import {
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { LookupWireNaming } from "../../lookup/naming";
-import { caseListOrderOptions } from "../../suite/case-list/orderPlanOptions";
+import {
+	caseListOrderOptions,
+	isDatePropertySort,
+} from "../../suite/case-list/orderPlanOptions";
 import { rethrowWorkStop } from "../../workMeter";
 import { withCandidate } from "../candidate";
 import {
@@ -1209,12 +1212,6 @@ export function retainSortComparisons(
 	});
 }
 
-/** The property types whose raw value Nova's sort element names a `date` comparison
- *  (`hqJson/caseList.ts::sortElementType`). */
-const DATE_CLASS: ReadonlySet<CasePropertyDataType | undefined> = new Set<
-	CasePropertyDataType | undefined
->(["date", "datetime", "time"]);
-
 /** The type a `date` sort element declares for a property nothing else types: the element is
  *  the one print of every type of the date class, so the reader returns the first of them. */
 export const DATE_SORT_DECLARED_TYPE: CasePropertyDataType = "date";
@@ -1259,27 +1256,9 @@ export function dateSortDeclarations(
 		return [];
 	}
 	// The written rules in their elements' order, with what each orders by.
-	const written = [
-		...plan.fields.flatMap((field) =>
-			field.rule?.written === true && !field.rule.implicit
-				? [{ order: field.rule.order, key: field.key }]
-				: [],
-		),
-		...plan.carriers.flatMap((carrier) =>
-			carrier.rule.written && !carrier.rule.implicit
-				? [
-						{
-							order: carrier.rule.order,
-							key: {
-								kind: "property",
-								property: carrier.field,
-								...(carrier.via !== undefined && { via: carrier.via }),
-							} as const,
-						},
-					]
-				: [],
-		),
-	];
+	const written = [...plan.fields, ...plan.carriers].filter(
+		({ rule }) => rule?.written && !rule.implicit,
+	);
 	const out: {
 		caseType: string;
 		property: string;
@@ -1288,19 +1267,12 @@ export function dateSortDeclarations(
 	sort.kept.forEach((index, position) => {
 		if (!sort.dates.has(index)) return;
 		const key = written.find(
-			(one) => one.order === plan.introductionOrders.length + position + 1,
+			(one) =>
+				one.rule?.order === plan.introductionOrders.length + position + 1,
 		)?.key;
 		if (key?.kind !== "property" || isStandardCaseListProperty(key.property))
 			return;
-		// A key read through a relation orders by the property of the type its walk reaches.
-		const owner =
-			key.via === undefined
-				? caseType
-				: columnPropertyCaseType(
-						{ via: key.via },
-						caseType,
-						doc.caseTypes ?? [],
-					);
+		const owner = columnPropertyCaseType(key, caseType, doc.caseTypes ?? []);
 		if (owner === undefined) return;
 		const property = (
 			owner === caseType
@@ -1388,12 +1360,7 @@ export function implicitRuleColumn(
 		implicit?.column.uuid !== only.uuid
 	)
 		return undefined;
-	const key = ruled.key;
-	const dated =
-		key?.kind === "property" &&
-		DATE_CLASS.has(
-			properties.find((property) => property.name === key.property)?.data_type,
-		);
+	const dated = isDatePropertySort(ruled.key, mod, effectiveCaseTypes(doc));
 	return { column: only.uuid, dated };
 }
 

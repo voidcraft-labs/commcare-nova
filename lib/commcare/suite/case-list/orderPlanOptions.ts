@@ -16,6 +16,7 @@ import {
 	type CalculatedSort,
 	type CaseListOrderOptions,
 	type CaseListOrderPlan,
+	type CaseListSortKey,
 	type CaseType,
 	type Column,
 	caseListOrderPlan,
@@ -25,6 +26,7 @@ import {
 	effectiveCaseSearchConfig,
 	effectiveCaseTypes,
 	type Module,
+	type PropertyColumn,
 } from "@/lib/domain";
 import { propertiesReachedByColumn } from "@/lib/domain/columnRelation";
 import {
@@ -262,7 +264,7 @@ export function hqExpressionField(
  * destination holds no such property.
  */
 export function columnProperty(
-	column: Exclude<Column, { kind: "calculated" }>,
+	column: Pick<PropertyColumn, "field" | "via" | "readFrom">,
 	mod: Pick<Module, "caseType">,
 	caseTypes: readonly CaseType[],
 ): CaseType["properties"][number] | undefined {
@@ -272,6 +274,22 @@ export function columnProperty(
 		caseTypes,
 		column.field,
 	).find((candidate) => candidate.name === column.field);
+}
+
+/** A direct sort takes its date spelling from the record it actually reads. */
+export function isDatePropertySort(
+	key: CaseListSortKey | undefined,
+	mod: Pick<Module, "caseType">,
+	caseTypes: readonly CaseType[],
+): boolean {
+	if (key?.kind !== "property") return false;
+	const { property, via, readFrom } = key;
+	const type = columnProperty(
+		{ field: property, via, readFrom },
+		mod,
+		caseTypes,
+	)?.data_type;
+	return type === "date" || type === "datetime" || type === "time";
 }
 
 /** The canonical HQ print used to join an expression column to its sort rule. */
@@ -374,8 +392,8 @@ export function caseListOrderOptions(
 			propertyJoinText: (column, property) =>
 				shortListPropertyText(mod, column, property, columnFieldWord),
 		}),
-		relatedProperties: (via) =>
-			propertiesReachedByColumn({ via }, mod.caseType, caseTypes),
+		relatedProperties: (column) =>
+			propertiesReachedByColumn(column, mod.caseType, caseTypes),
 		sortType: (sort) =>
 			orderValueType(
 				sort.expression,

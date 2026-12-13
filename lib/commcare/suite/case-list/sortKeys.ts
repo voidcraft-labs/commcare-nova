@@ -30,12 +30,11 @@ import { InstanceSink } from "@/lib/commcare/xpath/wire/instances";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import type {
 	CaseListComparator,
+	CaseListOrderCarrier,
 	CaseListOrderPlan,
 	CaseListOrderRule,
 	CaseListSortKey,
-	CaseListSortLabel,
 	Column,
-	ColumnVia,
 	SortDirection,
 	Uuid,
 } from "@/lib/domain";
@@ -113,12 +112,7 @@ export type ResolvedSortDirective = SortRuleAttributes &
 export interface PlannedSortNodes {
 	readonly byUuid: ReadonlyMap<Uuid, ResolvedSortDirective>;
 	readonly carriers: readonly {
-		readonly column: Uuid;
-		readonly property: string;
-		readonly field: string;
-		readonly via?: ColumnVia;
-		/** The carrier's name in Sort by (`caseListOrder.ts`, rule 10). */
-		readonly label?: CaseListSortLabel;
+		readonly carrier: CaseListOrderCarrier;
 		readonly directive: ResolvedSortDirective;
 	}[];
 }
@@ -278,11 +272,7 @@ export function planSortNodes(
 		);
 	}
 	const carriers = plan.carriers.map((carrier) => ({
-		column: carrier.column,
-		property: carrier.property,
-		field: carrier.field,
-		...(carrier.via !== undefined && { via: carrier.via }),
-		...(carrier.rule.label !== undefined && { label: carrier.rule.label }),
+		carrier,
 		directive: {
 			kind: "property" as const,
 			xpath:

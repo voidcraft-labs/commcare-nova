@@ -168,14 +168,19 @@ export function nativeDetailNames(
 	// A direct sort can land on another column with the same text. Name
 	// the column that owns the rule. An implicit sort uses its field above.
 	const badSorts = new Set<Uuid>();
+	const positional = new Set<Uuid>();
+	const saved = new Set<Uuid>();
 	const checkSort = (uuid: Uuid, element: CaseListOrderElement) => {
+		if (element.kind === "positional") positional.add(uuid);
 		if (element.kind === "property" && !isHqDetailField(element.property))
 			badSorts.add(uuid);
 	};
 	for (const rule of plan.authored)
 		if (rule.landsOn !== undefined) checkSort(rule.column, rule.element);
-	for (const row of plan.shadowedElements ?? [])
+	for (const row of plan.shadowedElements ?? []) {
 		checkSort(row.column, row.rule.element);
+		if (row.rule.element.kind === "property") saved.add(row.column);
+	}
 
 	const errors: ValidationError[] = [];
 	for (const [index, column] of config.columns.entries()) {
@@ -187,14 +192,10 @@ export function nativeDetailNames(
 				detailOrStoredColumnUsesProperty(mod, doc, column));
 		// A displayed calculation can have two distinct sort keys. The
 		// direct key must still have a row when the position wins. A raw
-		// field (including a hidden expression display) can write only one.
+		// field, including a hidden tile's sort carrier, can write only one.
 		const losesSort =
 			column.sort?.savedFieldSort !== undefined &&
-			plan.fields.some((field) => field.column.uuid === column.uuid) &&
-			!plan.shadowedElements?.some(
-				(item) =>
-					item.column === column.uuid && item.rule.element.kind === "property",
-			);
+			!(positional.has(column.uuid) && saved.has(column.uuid));
 		if (raw || badSorts.has(column.uuid) || losesSort)
 			errors.push(
 				relationError(
