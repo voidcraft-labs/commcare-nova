@@ -121,6 +121,10 @@ export async function submitAppTest(
 	// still runs over the records the worker had when the form opened.
 	const retainsOpening =
 		firstMenuSupplier !== undefined ||
+		// An ordinary case-first link can have a primary ID without a
+		// named choice. Its write needs the same restore and receipt checks,
+		// including when this device has not changed any of its cases.
+		screen.caseIds.length > 0 ||
 		!!screen.entryChoices?.length ||
 		boundedFlatClose ||
 		formReadsStartingTime(context.doc, screen.formUuid) ||
