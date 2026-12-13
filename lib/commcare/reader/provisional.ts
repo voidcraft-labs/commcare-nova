@@ -42,6 +42,7 @@ import { inventoryIndex } from "../surface/inventory";
 import { rootInstance } from "../xpath/formSyntax";
 import type { ClaimSite } from "./accounting";
 import { withCandidate } from "./candidate";
+import { rememberReadParents } from "./caseManagement/catalog";
 import type { ReadContext } from "./context";
 import { type ReaderDefectWhy, readerDefect } from "./defects";
 import {
@@ -1065,6 +1066,7 @@ export function applyExpressionReading(
 	searchRows: readonly PendingExpression[] = [],
 ): void {
 	ctx.doc = freeze(reading.doc, true);
+	if (reading.parentLinks) rememberReadParents(ctx, reading.parentLinks);
 	ctx.pending.answer(reading.bound, reading.claims, reading.levels);
 	const pending = ctx.pending.list();
 	const covered = new Map(readsOfRefusedInlineInstances(ctx, reading));

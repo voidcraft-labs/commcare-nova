@@ -4852,7 +4852,8 @@ async function resolveOperationProgram(
 		for (const [linkIndex, value] of bag?.links ?? []) {
 			const id = evaluatedText(value);
 			expressionIds.push(id);
-			if (instances[index].envelope.operation.links?.[linkIndex]?.keepTargetId)
+			const link = instances[index].envelope.operation.links?.[linkIndex];
+			if (link?.keepTargetId || link?.nativeIndex === "lookup")
 				expressionIds.push(receivedCaseDatetimeText(id));
 		}
 		for (const caseId of instances[
@@ -5556,16 +5557,31 @@ async function resolveOperationProgram(
 					answer === "extension" ? UNOWNED_OWNER_ID : host.actingUserId;
 			}
 			const value = evaluatedText(bag?.links.get(linkIndex));
+			const opened = openingRows?.get(value);
+			const expectedSnapshotType =
+				instance.envelope.expressionSnapshotTypes.links.get(linkIndex) ??
+				link.targetType;
 			const selectedLink =
 				advancedIndexHoldsSelectedId(placement, link.target) &&
-				openingRows?.has(value) === true;
+				opened !== undefined;
 			const workerCaseForLink =
 				link.target?.kind === "worker-record"
 					? (openingWorkerLinkId ?? "")
 					: undefined;
+			// The selector runs on the cases at form open. A miss submits an
+			// empty index, even when a matching case has since become visible.
+			// A hit still has to pass the live access and self-link checks.
+			let lookupId: string | undefined;
+			if (link.nativeIndex === "lookup") {
+				const type = openingRows
+					? opened?.case_type
+					: knownDeviceRow(value)?.caseType;
+				lookupId = matchesRestoredType(type, expectedSnapshotType) ? value : "";
+			}
 			const directId =
 				instance.envelope.nativeEntryLinkIds?.get(linkIndex) ??
 				workerCaseForLink ??
+				lookupId ??
 				(link.target?.kind === "expression" &&
 				(link.keepTargetId || selectedLink)
 					? value
@@ -5677,18 +5693,16 @@ async function resolveOperationProgram(
 						snapshotCaseType: knownRows.get(instance.sessionCaseId)?.caseType,
 					};
 				}
-				const evaluated = evaluatedText(bag?.links.get(linkIndex));
-				const expectedSnapshotType =
-					instance.envelope.expressionSnapshotTypes.links.get(linkIndex) ??
-					link.targetType;
-				const row = knownDeviceRow(evaluated);
+				// Guarded selectors see the same opening as unguarded ones.
+				// A matching opening row still needs access at submission.
+				const row = knownDeviceRow(value);
 				const verdict = validateCaseOperationTargetDescriptor(
-					{ caseId: evaluated },
-					row === undefined
+					{ caseId: value },
+					row === undefined || (openingRows && !opened)
 						? undefined
 						: {
 								caseId: row.caseId,
-								caseType: row.caseType,
+								caseType: opened?.case_type ?? row.caseType,
 								projectId: host.projectId,
 							},
 					{

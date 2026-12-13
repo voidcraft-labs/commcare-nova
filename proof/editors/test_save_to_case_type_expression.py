@@ -778,6 +778,136 @@ def test_a_following_guard_keeps_the_resolved_create_type_on_device_and_hq(
                 assert observed[:3] == (expected,) * 3
 
 
+def test_saved_lookup_belongs_to_the_type_written_by_the_text_guard(hq, core_runner, editor_driver, tmp_path):
+    """Only the text guard names archive. The new case keeps its selected patient when its type changes."""
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from proof.editors import test_retained_case_links as links
+    from proof.editors.conftest import write_evidence
+    from proof.editors.test_remaining_save_to_case import _survey_run
+    from proof.hq.conftest import nova_shaped_upload
+    from proof.hq.test_case_processing import _case, _create, _submission
+    from proof.matrix import ops, retain
+    from proof.matrix.authoring import Authoring
+    from proof.matrix.bases import _pages
+    from proof.matrix.bases.hq_expressions import declare_instances
+
+    def questions(name):
+        form = XFormBuilder(name)
+        form.new_question("patient_id", "Patient ID")
+        declare_instances(form, (("casedb", "jr://instance/casedb"),))
+        return form.tostring(xml_declaration=True).decode()
+
+    lookup = "instance('casedb')/casedb/case[@case_id = /data/patient_id and @case_type = 'patient']/@case_id"
+    photo = "current()/../../../photo/case"
+    valid = " and ".join(
+        f"string-length({photo}/create/{leaf}) > 0 and string-length({photo}/create/{leaf}) <= 255"
+        for leaf in ("case_name", "owner_id")
+    )
+    actions = [
+        {"type": "SaveToCase", "id": "photo", "properties": {
+            "useCreate": True, "case_type": "photo", "case_id": "uuid()", "user_id": "/data/meta/userID",
+            "caseName": "/data/patient_id", "ownerId": "/data/meta/userID", "useIndex": True,
+            "indexProperty": {"selected": {"case_type": "patient", "relationship": "child", "calculate": lookup}},
+        }},
+        {"type": "SaveToCase", "id": "nova_guard_photo_text", "properties": {
+            "useUpdate": True, "case_type": "photo", "user_id": "/data/meta/userID",
+            "case_id": f"if({valid}, {photo}/@case_id, '')",
+            "updateProperty": {"case_type": {"calculate": "'archive'"}},
+        }},
+    ]
+    patient = "patient-one"
+    seed = _case(patient, _create("patient", "Selected patient"))
+    restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
+    restore.append(etree.fromstring(seed.encode()))
+    expected = [("selected", "patient", "child", patient)]
+    relation = {"identifier": "selected", "targetType": "patient", "relationship": "child"}
+    with hq_check(links.CONFIGURATION) as (state, record):
+        author = Authoring(state, {}, links.BASE.id, editor_driver, state.operation)
+        app_id = _pages.new_app(author)
+        _pages.turn_web_apps_on(author, app_id)
+        _pages.new_survey_module(author, app_id, name="Photos")
+        ops.upload_form_source(author, app_id, 0, 0, questions, "patient-question")
+        made = ops.builder_save(author, app_id, 0, 0, edit={"way": "add-questions", "questions": actions})
+        assert made.loaded and made.saved and not made.page_errors and not made.question_errors(), made
+        original = operations.held_app(state, app_id).get_module(0).get_form(0)
+        capture = links._source_reader(author, app_id)
+
+        def observe(stage, label):
+            saved = vellum.fresh_open_and_save(editor_driver, state, app_id, original.unique_id)
+            assert saved.loaded and saved.saved and not saved.page_errors and not saved.question_errors(), saved
+            source = etree.fromstring(saved.stored_source.encode())
+            assert label in source.xpath("//*[local-name()='value']/text()")
+            blocks = [row for row in source.iter() if row.get(f"{{{VELLUM}}}role") == "SaveToCase"]
+            assert [(etree.QName(row).localname, row.get(f"{{{VELLUM}}}case_type")) for row in blocks] == [
+                ("photo", "photo"), ("nova_guard_photo_text", "photo"),
+            ]
+            held = operations.held_app(state, app_id).get_module(0).get_form(0)
+            assert (held.unique_id, held.xmlns) == (original.unique_id, original.xmlns)
+            with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as opened:
+                assert opened["admitted"], opened["problems"]
+                run = _survey_run(core_runner, opened["app"], held, {"/data/patient_id": patient},
+                                  restore=etree.tostring(restore))
+            assert run["end"] == "submitted", run
+            step = form_step(run)
+            created, guard = etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case")
+            key = created.get("case_id")
+            assert guard.get("case_id") == key
+            assert created.findtext("{*}create/{*}case_type") == "photo"
+            assert links._xml_links(created.find("{*}index")) == expected
+            assert guard.findtext("{*}update/{*}case_type") == "archive"
+            [device] = etree.fromstring(step["caseDb"].encode()).xpath("case[@case_id=$key]", key=key)
+            before = operations.process_case_blocks(state, _submission(seed))
+            assert before.refusal is None, before.refusal
+            submission, generated = unmarked_submission(run)
+            result = operations.process_case_blocks(state, submission, cases=[before.touched[patient].case])
+            assert result.refusal is None, result.refusal
+            server = result.touched[generated.get(key, key)].case
+            assert server.type == device.get("case_type") == "archive"
+            assert links._xml_links(device.find("index")) == links._server_links(server) == expected
+            write_evidence(f"lookup-text-guard-{stage}", {
+                "source": saved.stored_source, "worker": step, "hqType": server.type, "links": links._server_links(server),
+            })
+
+        def read(stage, **extra):
+            source = capture()
+            [reading] = retain.run_bundle([{
+                "id": f"lookup-text-guard-{stage}", "mode": "first-read", "input": source,
+                "holds": [{"key": "app", "pointer": "", "value": None}], **extra,
+            }])
+            assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
+            links._assert_link_claims(source, reading, "photo", "selected")
+            doc = reading["held"][0]["found"]
+            [form] = doc["forms"].values()
+            [operation] = form["caseOperations"]
+            assert (operation["action"], operation["caseType"]) == ("create", "photo")
+            assert operation["placement"]["fixedRetypeGuardType"] == "archive"
+            [link] = operation["links"]
+            assert link["target"]["kind"] == "expression"
+            assert link["nativeIndex"] == "lookup" and {k: link[k] for k in relation} == relation
+            catalog = {row["name"]: row.get("relations", []) for row in doc["caseTypes"]}
+            assert catalog["archive"] == [relation] and not catalog["photo"], catalog
+            if "emitApplication" in extra:
+                application = reading["application"]
+                with author.step(f"publish-lookup-text-guard-{stage}"):
+                    upload = nova_shaped_upload(application, application["name"], app_id=app_id)
+                    reply = operations.apply_upload(state, upload)
+                assert reply.status == 200 and reply.response["success"], reply
+            return doc
+
+        target = {"appId": app_id, "domain": state.domain}
+        observe("authored", "Patient ID")
+        adopted = read("adopt", emitApplication=target)
+        observe("published", "Patient ID")
+        [field] = [row for row in adopted["fields"].values() if row["id"] == "patient_id"]
+        edited = "Patient ID for this photo"
+        read("republish", emitApplication={**target, "mutations": [{
+            "kind": "updateField", "uuid": field["uuid"], "targetKind": "text",
+            "patch": {"label": {"parts": [{"kind": "text", "text": edited}]}},
+        }]})
+        observe("edited", edited)
+        read("edited")
+
+
 @pytest.mark.parametrize("prefix", ["", "Mrs "], ids=["answer-only", "literal-prefix"])
 def test_bare_create_name_and_guard_match_the_native_case_writes(
     hq, core_runner, editor_driver, tmp_path, prefix,

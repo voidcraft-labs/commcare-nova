@@ -1245,6 +1245,7 @@ export function CaseOperationDetailCanvas({
 						<CaseOperationLinks
 							formUuid={formUuid}
 							operation={operation}
+							placement={relationshipPlacement}
 							canEdit={operationCanEdit}
 							relationshipFields={relationshipFields}
 							defaultTargetType={

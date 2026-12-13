@@ -1,7 +1,12 @@
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import { testMediaAssetId, testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, resolveCaseListConfig } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	resolveCaseListConfig,
+} from "@/lib/__tests__/docHelpers";
 import { IDENTITY_MOVE_PENDING_MESSAGE } from "@/lib/doc/builderWriteAdmission";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import {
 	type AddCommitOutcome,
@@ -834,6 +839,119 @@ describe("Builder mutation commands", () => {
 	});
 
 	// ── removeForm ────────────────────────────────────────────────────────
+
+	it.each(["remove link", "clear target", "remove form"] as const)(
+		"can undo and redo a saved shared lookup through the ordinary commit gate (%s)",
+		(edit) => {
+			const doc = buildDoc({
+				caseTypes: [{ name: "patient", properties: [] }],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							selection: { kind: "multiple", maximum: 4 },
+						},
+						forms: [
+							{
+								uuid: FORM1,
+								name: "Review",
+								type: "followup",
+								fields: [
+									{ uuid: Q_A, kind: "text", id: "contact", label: "Contact" },
+								],
+							},
+							{
+								uuid: FORM2,
+								name: "Check",
+								type: "followup",
+								fields: [
+									{ uuid: Q_B, kind: "text", id: "note", label: "Note" },
+								],
+							},
+						],
+					},
+				],
+			});
+			const own = doc.forms[FORM1].caseOperations?.[0];
+			if (own?.action !== "own") throw new Error("Missing the shared change.");
+			const link = {
+				target: { kind: "expression" as const, expr: term(formField(Q_A)) },
+				targetType: "patient",
+				relationship: "child" as const,
+			};
+			own.links = [
+				{ ...link, identifier: "home" },
+				{ ...link, identifier: "guardian" },
+			];
+			const { store, mutations } = setup(doc);
+			const change =
+				edit === "remove form"
+					? mutations.removeForm(FORM1)
+					: mutations.commitMany([
+							{
+								kind: "updateForm",
+								uuid: FORM1,
+								patch: {},
+								caseOperationPatch:
+									edit === "remove link"
+										? {
+												operation: "remove-link",
+												uuid: own.uuid,
+												identifier: "home",
+											}
+										: {
+												operation: "update-link",
+												uuid: own.uuid,
+												identifier: "home",
+												patch: { target: null },
+											},
+							},
+						]);
+			expect(change).toEqual({ ok: true });
+			const edited = toPersistableDoc(store.getState());
+			const access = {
+				canEdit: true,
+				lookupCommitState: {
+					kind: "unmanaged",
+					lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+				},
+			} as const;
+			expect(runHistoryStep(store.getState(), "undo", access)).toMatchObject({
+				kind: "applied",
+			});
+			const restored = toPersistableDoc(store.getState());
+			expect(restored.forms[FORM1].caseOperations?.[0]?.links).toEqual([
+				{ ...link, identifier: "home", nativeIndex: "lookup" },
+				{
+					...link,
+					identifier: "guardian",
+					...(edit === "remove form" && { nativeIndex: "lookup" }),
+				},
+			]);
+			expect(runHistoryStep(store.getState(), "redo", access)).toMatchObject({
+				kind: "applied",
+			});
+			expect(toPersistableDoc(store.getState())).toEqual(edited);
+
+			// The same batches have to replay from storage without a local
+			// history stack or a special allowance for Undo.
+			const batches = store.getState().peekCommandBatches();
+			expect(batches).toHaveLength(3);
+			let replay = doc;
+			for (const [i, batch] of batches.entries()) {
+				const checked = mutationCommitVerdict(
+					replay,
+					JSON.parse(JSON.stringify(batch)),
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				);
+				if (!checked.ok) throw new Error(JSON.stringify(checked.findings));
+				replay = checked.nextDoc;
+				expect(toPersistableDoc(replay)).toEqual(i === 1 ? restored : edited);
+			}
+		},
+	);
 
 	it("removeForm drops the form entity and its formOrder entry", () => {
 		const { mutations, store } = setup(bp);

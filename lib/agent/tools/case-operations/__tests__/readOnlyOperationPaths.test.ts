@@ -74,6 +74,20 @@ const create: CaseOperation = {
 			relationshipQuestion: FIELD,
 			keepTargetId: true,
 		},
+		{
+			identifier: "previous",
+			targetType: "",
+			target: null,
+			relationship: "extension",
+			nativeIndex: "empty",
+		},
+		{
+			identifier: "contact",
+			targetType: "patient",
+			target: { kind: "expression", expr: term(literal("contact-id")) },
+			relationship: "child",
+			nativeIndex: "lookup",
+		},
 	],
 };
 
@@ -98,6 +112,8 @@ describe("readOnlyOperationPaths", () => {
 				["writes", 0, "nativeScalar"],
 				["writes", 0, "requiresPresentAnswer"],
 				["links", 0, "keepTargetId"],
+				["links", 1, "nativeIndex"],
+				["links", 2, "nativeIndex"],
 			]),
 		);
 		expect(readOnlyOperationPaths(create)).not.toContainEqual([

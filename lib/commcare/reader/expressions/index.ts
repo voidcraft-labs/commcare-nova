@@ -36,7 +36,6 @@ import {
 	coreNumericOrdering,
 } from "@/lib/domain/expression/typeChecker";
 import {
-	CASE_TYPE_PATTERN,
 	datumRefKey,
 	type Expression,
 	type ItextUnit,
@@ -66,10 +65,7 @@ import {
 	MODULE_REFERENCE_SLOTS,
 } from "@/lib/domain/referenceSlots";
 import { isDeeplySettled } from "@/lib/domain/settled";
-import {
-	USERCASE_BUILT_IN_KEYS,
-	USERCASE_CASE_TYPE,
-} from "@/lib/domain/usercase";
+import { USERCASE_BUILT_IN_KEYS } from "@/lib/domain/usercase";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { FindingDetail, HqPlace } from "@/lib/publish/hqFindings";
 import { checkCsqlRepresentability } from "../../csql/representability";
@@ -92,7 +88,7 @@ import {
 import { rethrowWorkStop } from "../../workMeter";
 import { type FormSyntax, literalInstanceId } from "../../xpath/formSyntax";
 import { instanceSourcesAfterScan } from "../../xpath/instanceSources";
-import { noteProperty } from "../caseManagement/catalog";
+import { declareScannedParent, noteProperty } from "../caseManagement/catalog";
 import { type HandOffKind, sameJson } from "../jsonCursor";
 import {
 	type PendingExpression,
@@ -142,7 +138,7 @@ import {
 	slotForm,
 	sourceNodeProjection,
 } from "./readExpression";
-import { queryBindingLayers, scanReads } from "./scanReads";
+import { queryBindingLayers, type ScannedReads, scanReads } from "./scanReads";
 import {
 	expressionSurfaceUses,
 	instanceIdsRead,
@@ -266,6 +262,8 @@ export interface ExpressionReading {
 	/** By registration, the level each tree held other than exact was held at
 	 *  (`printLevel.ts`), which a stage that prints the slot again prints it at. */
 	readonly levels: ReadonlyMap<number, PrintLevel>;
+	/** Typed parent walks, including those already supplied by a provisional writer. */
+	readonly parentLinks?: ScannedReads["parentLinks"];
 	/** Case properties the app reads and nothing in it writes, which step 1 declared. */
 	readonly declaredProperties: readonly {
 		readonly caseType: string;
@@ -1087,23 +1085,7 @@ export function* readExpressionsSteps(
 	const scannedBase = cloned(doc, (draft) => {
 		const catalog = draft.caseTypes;
 		if (catalog === undefined || catalog === null) return;
-		// A walk up `index/parent` to a type it tests names that type and
-		// the parent of the type it leaves, where the catalog says neither.
-		const named = (name: string) =>
-			CASE_TYPE_PATTERN.test(name) && name !== USERCASE_CASE_TYPE;
-		for (const link of scanned.parentLinks) {
-			if (!named(link.child) || !named(link.parent)) continue;
-			const known = catalog.find((type) => type.name === link.child);
-			if (known?.parent_type !== undefined) continue;
-			if (known === undefined)
-				catalog.push({ name: link.child, properties: [] });
-			if (!catalog.some((type) => type.name === link.parent))
-				catalog.push({ name: link.parent, properties: [] });
-			const child = catalog.find((type) => type.name === link.child);
-			if (child === undefined) continue;
-			child.parent_type = link.parent;
-			child.relationship = "child";
-		}
+		for (const link of scanned.parentLinks) declareScannedParent(catalog, link);
 		for (const read of missing)
 			noteProperty(catalog, read.caseType, read.property, env.knownCaseTypes);
 	});
@@ -1946,6 +1928,7 @@ export function* readExpressionsSteps(
 		circumstances,
 		rewrites,
 		levels,
+		...(scanned.parentLinks.length > 0 && { parentLinks: scanned.parentLinks }),
 		declaredProperties: kept,
 		worldReads: {
 			userFields: [...userFields].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),

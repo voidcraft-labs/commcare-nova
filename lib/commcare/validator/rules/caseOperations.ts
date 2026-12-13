@@ -21,10 +21,6 @@ import {
 	type OnDeviceDateAddIssue,
 } from "@/lib/commcare/validator/onDeviceCompatibility";
 import { rethrowWorkStop } from "@/lib/commcare/workMeter";
-import {
-	generatedCaseTypes,
-	saveToCaseActions,
-} from "@/lib/commcare/xform/saveToCaseActions";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { w } from "@/lib/commcare/xpath/wire/builders";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
@@ -52,6 +48,7 @@ import {
 	type CaseWriteVia,
 	caseCreateHasNoManagedIdentity,
 	caseDataTypeForFieldKind,
+	caseLinkUsesLookup,
 	caseOperationRunsPerSelectedCase,
 	casePropertyNameFitsHqSubmission,
 	caseSelectionCardinality,
@@ -64,6 +61,7 @@ import {
 	formFieldCanKeyCreate,
 	formFieldCorrelatesWithCreate,
 	formFieldSharesCreateKey,
+	formSelectsSeveralCases,
 	HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
 	hasUpdateOnlyCaseFacets,
 	heldOnlyCaseWriteNameSentence,
@@ -81,6 +79,8 @@ import {
 	isWritableStandardCaseOperationProperty,
 	isWritableStandardCaseProperty,
 	laterOwnerIneligibility,
+	linkKeepsNativeIndex,
+	linkRequiresTypeGuard,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
 	type Module,
 	operationCanReadFormField,
@@ -160,6 +160,10 @@ import {
 	freeCaseOperationName,
 } from "@/lib/domain/questionId";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
+import {
+	generatedCaseTypes,
+	saveToCaseActions,
+} from "@/lib/domain/saveToCaseActions";
 import { WRITABLE_STANDARD_CASE_PROPERTY_WORDS } from "@/lib/domain/standardCaseProperties";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { workerRecordWriteNameAllowed } from "@/lib/domain/usercase";
@@ -246,6 +250,7 @@ export type LinkInvalidReason =
 	| "duplicate"
 	| "name"
 	| "target-kind"
+	| "shared-lookup"
 	| "relationship-question"
 	| "self-link";
 
@@ -1236,6 +1241,66 @@ function validateOperation(
 	validateLinks(ctx, operation, priorCreates, errors);
 }
 
+/** A shared update cannot emit a guarded lookup. Its saved expression
+ * links predate the explicit lookup marker and already clear on a miss.
+ * Admit edits of those links without changing their behavior, but never
+ * turn a new guard into a removal (or vice versa on a menu change). */
+export function implicitSharedLookupChange(
+	before: BlueprintDoc,
+	after: BlueprintDoc,
+): ValidationError | undefined {
+	if (
+		before.forms === after.forms &&
+		before.modules === after.modules &&
+		before.formOrder === after.formOrder
+	)
+		return;
+	for (const moduleUuid of after.moduleOrder) {
+		const menu = after.modules[moduleUuid];
+		if (!menu) continue;
+		const sameMenu =
+			menu === before.modules[moduleUuid] &&
+			before.formOrder[moduleUuid] === after.formOrder[moduleUuid];
+		for (const formUuid of after.formOrder[moduleUuid] ?? []) {
+			const form = after.forms[formUuid];
+			const previous = before.forms[formUuid];
+			if (!form || (sameMenu && form === previous)) continue;
+			const own = form.caseOperations?.find(
+				(operation) => operation.action === "own",
+			);
+			if (!own?.links?.some(linkRequiresTypeGuard)) continue;
+			const shared = formSelectsSeveralCases(after, formUuid);
+			if (!shared && !formSelectsSeveralCases(before, formUuid)) continue;
+			const prior = previous?.caseOperations?.find(
+				(operation) => operation.uuid === own.uuid,
+			);
+			for (const link of own.links) {
+				if (!linkRequiresTypeGuard(link)) continue;
+				const held = prior?.links?.find(
+					({ identifier }) => identifier === link.identifier,
+				);
+				const wasLookup =
+					!!prior &&
+					!!held &&
+					caseLinkUsesLookup(before, formUuid, prior, held);
+				if (shared === wasLookup) continue;
+				return caseOperationError(
+					"CASE_OPERATION_LINK_INVALID",
+					shared
+						? "To check a calculated connection for each selected case, you can add a separate case change for the cases this form opened."
+						: "This change would stop the form from saving when a calculated connection finds no case. You can keep multiple selection or remove the connection first.",
+					{ moduleUuid, moduleName: menu.name, formUuid, formName: form.name },
+					own,
+					{
+						linkIdentifier: link.identifier,
+						reason: "shared-lookup" satisfies LinkInvalidReason,
+					},
+				);
+			}
+		}
+	}
+}
+
 function validateLinks(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
@@ -1377,9 +1442,30 @@ function validateLinks(
 			);
 		}
 		linkIds.add(link.identifier);
+		const savedUnlink =
+			link.target === null && operation.placement?.kind === "save-to-case";
 		// A connection references the worker's record without writing to it.
-		if (link.targetType !== USERCASE_CASE_TYPE)
+		if (
+			link.targetType !== USERCASE_CASE_TYPE &&
+			!(savedUnlink && link.targetType === "")
+		)
 			validateCaseType(ctx, operation, link.targetType, errors);
+		if (
+			link.nativeIndex !== undefined &&
+			(link.keepTargetId ||
+				!linkKeepsNativeIndex(link.nativeIndex, link.target) ||
+				placementsOfForm().placements.get(operation.uuid)?.placement.kind !==
+					"save-to-case")
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_LINK_INVALID",
+					"This calculation needs its original connection in Save to Case. You can choose a new target for the connection.",
+					{ reason: "target-kind" satisfies LinkInvalidReason },
+				),
+			);
 		if (
 			link.keepTargetId &&
 			(placementsOfForm().placements.get(operation.uuid)?.placement.kind !==

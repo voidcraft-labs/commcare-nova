@@ -1639,9 +1639,17 @@ reducer). Relationship copy names an extension's host but never promises a
 lifecycle cascade: Nova and a default HQ domain close only the case explicitly
 named by the submission, so closing a host does not close its extensions.
 Runtime-expression link targets immediately mount the same full
-text-scoped `ExpressionCardEditor` as the operation's own target; a blank or
-out-of-scope case id is a submission-time fact and the running form refuses the
-whole atomic submission inline. A saved lookup-carrier-bearing operation is
+text-scoped `ExpressionCardEditor` as the operation's own target.
+`caseLinkTargetView` gives the picker and the visible explanation under
+**Connect to** the same outcome for each saved connection. A required match
+stops the whole submission on a miss. **A case lookup** checks the cases
+available when the form opened. If the ID and type have no match, a successful
+submission removes the existing connection. Another required match can still
+stop the whole form. `useCaseLinkUsesLookup` includes earlier shared updates
+of several selected cases. A direct calculation uses its ID as given and a
+blank ID removes the connection. **Remove this connection** works by name,
+including with no case type saved. The saved outcome stays visible while a
+replacement calculation is a local draft. A saved lookup-carrier-bearing operation is
 persistently read-only in both the rail and canvas with the shared carrier
 reason; callbacks also fail closed before dispatch. It remains visible and
 movable because the move envelope never serializes its hidden AST. Selecting an

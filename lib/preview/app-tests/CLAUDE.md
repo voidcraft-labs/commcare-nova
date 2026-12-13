@@ -92,6 +92,9 @@ over `engine/serverSearchRead.ts`). A form reached without that search is
 refused with the browser's refusal sentence. Submitting hands the after-submit
 links the same world the form read, its places and search results included
 (`submission.ts::submitAppTest` takes the form's evaluation context).
+An index lookup counts as a read of the opening cases even when its ID
+comes only from a Text answer. An entry that saw no cases keeps its empty
+restore through submission.
 Each form session mints its own entry key and builds its session map from the
 session's menu selections, so its proposed submission names the case ids its
 logic read. It

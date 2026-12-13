@@ -1,0 +1,45 @@
+name: Targeted saved-case-links-verification tests
+on:
+  push:
+    branches: [step7/saved-case-links-verification]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Exercise saved case links across editing, import and worker submissions
+        run: |
+          npm test -- --maxWorkers=2 \
+            lib/commcare/__tests__/{multiSelectEmission,sharedFormEntries}.test.ts \
+            lib/commcare/reader/__tests__/{assemble,canon}.test.ts \
+            lib/commcare/reader/caseManagement/__tests__/{operationReadBack,saveToCase*}.test.ts \
+            lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts \
+            lib/preview/engine/__tests__/{automaticCaseCarry,submissionProgramAcceptance,formOpeningAction}.postgres.test.ts \
+            lib/preview/app-tests/__tests__/journey.postgres.test.ts \
+            lib/domain/__tests__/{advancedModule,caseLinkOwners,caseSelectionIdentity}.test.ts \
+            lib/domain/expression/__tests__/inference.test.ts \
+            lib/doc/__tests__/{blueprintMutationCommands,caseChangeFacts,caseEffectOrderDifferences,formSectionVerdicts,incrementalValidationScope,referenceIndex}.test.ts \
+            lib/agent/tools/case-operations/__tests__/readOnlyOperationPaths.test.ts \
+            lib/mcp/__tests__/servedSchemas.test.ts \
+            components/builder/case-operations/__tests__/caseLinkTargetView.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
