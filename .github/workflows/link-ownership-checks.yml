@@ -25,18 +25,16 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Verify the ID used at opening and at save, and the indexed links
-        run: npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/doc/__tests__/referenceIndex.test.ts
+      - name: Verify placement and expression inference
+        run: npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/domain/expression/__tests__/inference.test.ts lib/doc/__tests__/{formSectionVerdicts,referenceIndex}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Verify the same controls on the earlier implementation
+      - name: Compare the same move at the prior revision
         if: ${{ !cancelled() }}
         run: |
-          export NO_COLOR=1
           unset FORCE_COLOR
-          git restore --source=87eb59cc --worktree -- lib/domain/caseLinkOwners.ts
-          git restore --source=c0a7c375 --worktree -- lib/doc/referenceIndex.ts
-          if npm test -- --maxWorkers=1 lib/domain/__tests__/caseLinkOwners.test.ts lib/doc/__tests__/referenceIndex.test.ts -t 'one opening ID across creates|ID supplying two changes' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/earlier"|cut -c1-310|head -25
-          grep -Eq ' FAIL .*one opening ID across creates' "$RUNNER_TEMP/earlier"
-          grep -Eq ' FAIL .*ID supplying two changes' "$RUNNER_TEMP/earlier"
+          export NO_COLOR=1
+          git restore --source=c891fd25 --worktree -- lib/domain/expression/inference.ts
+          if npm test -- --maxWorkers=1 lib/doc/__tests__/referenceIndex.test.ts -t 'whose new root name' > "$RUNNER_TEMP/before" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected|Received' "$RUNNER_TEMP/before" |cut -c1-250|head -28
+          grep -Eq ' FAIL .*whose new root name' "$RUNNER_TEMP/before"

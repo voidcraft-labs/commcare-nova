@@ -44,8 +44,12 @@
  * Memoised per document reference; never persisted.
  */
 
-import { entryOperationCaseType } from "../advancedEntryDatums";
+import {
+	advancedLoadTags,
+	entryOperationCaseType,
+} from "../advancedEntryDatums";
 import { ancestorWalk } from "../advancedModule";
+import { advancedCaseBlockName } from "../advancedTags";
 import { caseTypesWithRelations } from "../appCaseRelations";
 import type {
 	BlueprintDoc,
@@ -72,6 +76,7 @@ import { fieldValueType, keepsHiddenClock } from "../fieldValueType";
 import { firstModulesListingForms } from "../formMembership";
 import { openingAssignmentPropertyType } from "../formOpeningAssignments";
 import { orderedCaseOperations, RESERVED_CASE_OPERATION_TYPES } from "../forms";
+import { declaresAndroid } from "../platforms";
 import { proseText } from "../prose";
 import {
 	CASE_LOCATION_PROPERTY,
@@ -337,12 +342,31 @@ export function shareInferenceAcrossMove(
 	if (INFERENCE_CACHE.has(candidate)) return false;
 	const [first] = subtree;
 	if (first !== undefined) {
-		const form = formOfField(withFieldParent(moved), first);
+		const source = withFieldParent(moved);
+		const form = formOfField(source, first);
 		if (
 			form !== undefined &&
 			linkTypesDependOnLayout(moved.forms[form].caseOperations ?? [])
 		)
 			return false;
+		// A root question can take a generated load's name. Android matches
+		// repeated choices by those tags, including a child menu's choice
+		// aligned with its root's first form, even if that form writes no link.
+		if (
+			form !== undefined &&
+			moved.forms[form].caseSelections === undefined &&
+			moved.fieldOrder[form] !== candidate.fieldOrder[form] &&
+			moved.fields[first]?.id.startsWith(advancedCaseBlockName("")) &&
+			declaresAndroid(moved)
+		) {
+			const before = advancedLoadTags(source, form);
+			const after = advancedLoadTags(withFieldParent(candidate), form);
+			if (
+				before.length !== after.length ||
+				before.some((tag, index) => tag !== after[index])
+			)
+				return false;
+		}
 	}
 	const named = namedByInference(moved);
 	for (const uuid of subtree) {

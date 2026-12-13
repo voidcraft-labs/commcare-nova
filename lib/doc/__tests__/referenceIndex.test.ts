@@ -30,6 +30,7 @@ import {
 	mutationCommitVerdictWithPrevalidation,
 } from "@/lib/doc/commitVerdicts";
 import { projectFormExpression } from "@/lib/doc/expressionText";
+import { fieldPlacementVerdict } from "@/lib/doc/formSectionVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { planModuleChildDependentsOnRemove } from "@/lib/doc/moduleDependents";
 import { applyMutations } from "@/lib/doc/mutations";
@@ -1754,8 +1755,9 @@ describe("incremental maintenance", () => {
 		check(selectSingle(advanced, null), false);
 	});
 
-	it("rematches repeated choices when an implicit tag changes on the destination or its root", () => {
+	function repeatedMemberChoices() {
 		const { doc, parent, member, check } = memberUpdate("link");
+		doc.appSettings.runsOnlyOn = "android";
 		delete parent.caseSelections;
 		doc.modules[chosen.members].autoSelectSingle = true;
 		doc.modules[chosen.members].parentCaseModuleUuid = chosen.households;
@@ -1797,6 +1799,36 @@ describe("incremental maintenance", () => {
 			},
 		];
 		doc.refIndex = buildReferenceIndex(doc);
+
+		// The root's first form supplies the child's first key even though
+		// that form writes no link and has no after-submit destination.
+		const first = testUuid("first");
+		const root = edit(doc, {
+			kind: "addForm",
+			moduleUuid: menu.uuid,
+			after: null,
+			form: {
+				uuid: first,
+				id: "first",
+				name: "First",
+				type: "followup",
+				caseOperations: [
+					{ action: "own", uuid: testUuid("own"), id: "member" },
+				],
+			},
+		});
+		const aligned = edit(root, {
+			kind: "moveModule",
+			uuid: chosen.members,
+			parentModuleUuid: menu.uuid,
+			after: null,
+		});
+		return { doc, parent, menu, check, first, aligned };
+	}
+
+	it("rematches repeated choices when an implicit tag changes on the destination or its root", () => {
+		const { doc, parent, menu, check, first, aligned } =
+			repeatedMemberChoices();
 		check(doc, false);
 
 		const field = {
@@ -1835,32 +1867,55 @@ describe("incremental maintenance", () => {
 		check(held, true);
 		check(hold(held, parent.uuid, null), false);
 
-		// The root's first form supplies the child's first key even though
-		// that form writes no link and has no after-submit destination.
-		const first = testUuid("first");
-		const root = edit(doc, {
-			kind: "addForm",
-			moduleUuid: menu.uuid,
-			after: null,
-			form: {
-				uuid: first,
-				id: "first",
-				name: "First",
-				type: "followup",
-				caseOperations: [
-					{ action: "own", uuid: testUuid("own"), id: "member" },
-				],
-			},
-		});
-		const aligned = edit(root, {
-			kind: "moveModule",
-			uuid: chosen.members,
-			parentModuleUuid: menu.uuid,
-			after: null,
-		});
 		check(aligned, false);
 		check(add(aligned, first), true);
 		check(hold(aligned, first, "other"), true);
+	});
+
+	it("refuses moving a question whose new root name would remove the link its choices need", () => {
+		const { first, aligned } = repeatedMemberChoices();
+		const group = testUuid("details");
+		const uuid = testUuid("village-choice");
+		const grouped = edit(aligned, {
+			kind: "addField",
+			parentUuid: first,
+			field: { kind: "group", uuid: group, id: "details" },
+		});
+		const doc = edit(grouped, {
+			kind: "addField",
+			parentUuid: group,
+			field: {
+				kind: "single_select",
+				uuid,
+				id: "case_load_member0",
+				label: proseText("Village"),
+				optionsSource: {
+					kind: "cases",
+					caseType: "village",
+					labelProperty: "case_name",
+					filter: exists(ancestorPath(relationStep("guardian"))),
+				},
+			},
+		});
+		assertAdmittedDoc(doc);
+		// At the root the question displaces the first load's tag. The
+		// destination reuses the first member and no village gets a guardian.
+		const move = { uuid, toParentUuid: first };
+		expect(
+			fieldPlacementVerdict(doc, { ...move, kind: "single_select" }),
+		).toMatchObject({ ok: false, reason: "expression-invalid-after-move" });
+		const verdict = mutationCommitVerdict(
+			doc,
+			[{ kind: "moveField", ...move, after: null }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok ? [] : verdict.findings).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_SELECT_FILTER_INVALID",
+				location: expect.objectContaining({ fieldUuid: uuid }),
+				details: expect.objectContaining({ checkCode: "relation-destination" }),
+			}),
+		);
 	});
 
 	it("tracks the selected case passed to another form on Android", () => {
