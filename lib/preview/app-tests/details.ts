@@ -98,7 +98,8 @@ export async function appTestDetails(
 		screen.moduleUuid,
 		state.selections,
 	);
-	if (selected.requiredParentCase)
+	const entry = screen.source.formEntry;
+	if (!entry && selected.requiredParentCase)
 		throw new AppTestActionError("Select the required parent record first.");
 	const searched = recordsReadSearch(mod, screen.source);
 	const reading = searchedReading(searched);
@@ -110,7 +111,17 @@ export async function appTestDetails(
 		searched,
 		state.deviceCases,
 		screen.source.searchAnswers,
-		parentCaseConstraint(context.doc, screen.moduleUuid, selected.parentCase),
+		entry
+			? entry.next.under && {
+					caseType: entry.next.under.caseType,
+					caseIds: [entry.next.under.caseId],
+					index: entry.next.under.identifier,
+				}
+			: parentCaseConstraint(
+					context.doc,
+					screen.moduleUuid,
+					selected.parentCase,
+				),
 	);
 	const prior = state.history.findLast(
 		(frame) =>

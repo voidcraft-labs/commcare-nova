@@ -2956,6 +2956,7 @@ function sameEnclosingOperationAnswers(
  * lookup read.
  */
 interface AppTestCaseOpening {
+	readonly primaryCaseIds: readonly string[];
 	readonly startedAt?: string;
 	readonly firstMenuSupplier?: Uuid;
 	readonly datums?: Readonly<Record<string, string>>;
@@ -3334,20 +3335,23 @@ function* deriveCaseOperationProgram(
 	}
 	const caseTypeSchemas = buildCaseTypeMap(blueprint);
 	const record = formEntryRecord(doc, entryUuid);
-	const actualTypes = record.calculatedId === true;
+	// A calculated ID or a choice already accepted by a signed entry can
+	// replace the primary record. Only its own IDs carry that authority.
+	const actualTypes =
+		record.calculatedId === true || record.selection?.source.kind === "choose";
 	const opening = args.opening;
 	let openingRows:
 		| readonly { case_id: string; case_type: string }[]
 		| undefined;
-	if (opening && actualTypes) {
-		const ids = new Set(opening.primaryCaseIds);
-		openingRows = opening.cases.rows.filter(({ case_id }) => ids.has(case_id));
+	if (actualTypes && (opening || args.testOpening)) {
+		const ids = new Set(
+			opening?.primaryCaseIds ?? args.testOpening?.primaryCaseIds,
+		);
+		const cases = opening?.cases ?? args.testOpening?.reads.cases;
+		openingRows = cases?.rows.filter(({ case_id }) => ids.has(case_id));
 	} else if (opening?.firstMenuSupplier || opening?.recordSelection) {
 		openingRows = opening.cases.rows;
-	} else if (
-		args.testOpening &&
-		(args.testOpening.firstMenuSupplier || actualTypes)
-	) {
+	} else if (args.testOpening?.firstMenuSupplier) {
 		openingRows = args.testOpening.reads.cases.rows;
 	}
 	const ordinaryAction = committedSelection(

@@ -3864,7 +3864,15 @@ export function CaseListScreen({
 		automatic = false,
 	) => {
 		if (entryStep) {
-			entryStep.onChoose(choiceOf(row), automatic);
+			const choice = choiceOf(row);
+			// Only the standalone Results row rewinds into this form step.
+			// A registration return can also display a single keyed row.
+			entryStep.onChoose(
+				claimsAtResult && fixedResultCaseIds === undefined
+					? choice
+					: { ...choice, searchSource: undefined },
+				automatic,
+			);
 			return;
 		}
 		if (openedFromCaseListMenuItem) {

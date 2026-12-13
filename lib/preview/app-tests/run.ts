@@ -50,6 +50,7 @@ import { caseMapRows, workerMapOffered } from "../caseMap";
 import { caseSelectionRowAction } from "../caseSelectionNavigation";
 import { deviceHomeButtons } from "../deviceHome";
 import { caseRowToFormPreload } from "../engine/caseDataBindingClient";
+import type { CaseRowWithCalculated } from "../engine/caseDataBindingTypes";
 import { localDeviceCasePatch } from "../engine/caseDatabasePatch";
 import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
@@ -58,6 +59,7 @@ import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import {
 	SearchChoiceUnavailable,
 	searchClaimMemberships,
+	searchClaimSelection,
 } from "../engine/searchClaimSelection";
 import { drawnSearchInputs } from "../engine/searchRunState";
 import { availablePages } from "../engine/sectionPaging";
@@ -121,11 +123,13 @@ import {
 	selectAppTestRecords,
 } from "./navigation";
 import {
+	appTestFormEntryRead,
 	appTestRecords,
 	appTestSearchWorld,
 	appTestStartingSearch,
 	offeredAppTestRows,
 	prepareAppTestRecords,
+	recheckAppTestEntryChoice,
 } from "./records";
 import { submitAppTest } from "./submission";
 import type {
@@ -1112,9 +1116,24 @@ async function postAppTestClaims(
 			];
 		});
 		try {
+			const world = appTestSearchWorld(context, scope, before);
+			if (frame === resultSource && frame?.formEntry) {
+				memberships.push(
+					await searchClaimSelection(
+						world,
+						{
+							moduleUuid,
+							...source,
+							defaultSearch: frame.searchEntry?.defaultSearch,
+						},
+						appTestFormEntryRead(frame.formEntry),
+					),
+				);
+				continue;
+			}
 			memberships.push(
 				...(await searchClaimMemberships(
-					appTestSearchWorld(context, scope, before),
+					world,
 					[{ moduleUuid, ...source }],
 					prior,
 				)),
@@ -1149,6 +1168,71 @@ async function postAppTestClaims(
 					: screen,
 		},
 	};
+}
+
+/** Finish an Advanced choice only after the Search action's claim and
+ * restore. Functions before this datum keep their values. Functions and
+ * further choices after it must see the case the worker just claimed. */
+async function selectAppTestEntryRecord(
+	context: AppTestContext,
+	scope: AppTestScope,
+	state: AppTestSessionState,
+	source: Extract<AppTestScreen, { kind: "records" }>,
+	row: CaseRowWithCalculated,
+	automatic = false,
+): Promise<AppTestSessionState> {
+	const atList = { ...state, screen: source };
+	let current: AppTestSessionState = atList;
+	if (recordsReadSearch(context.doc.modules[source.moduleUuid], source)) {
+		const claimed = await postAppTestClaims(
+			context,
+			scope,
+			atList,
+			atList,
+			[previewCaseChoiceOf(row)],
+			source,
+		);
+		const screen =
+			source.taskCases && claimed.state.deviceCases !== atList.deviceCases
+				? { ...source, taskCases: claimed.state.deviceCases }
+				: source;
+		current = { ...claimed.state, screen };
+		const retry =
+			context.rules.searchChoiceRewind === "recheck-list"
+				? await recheckAppTestEntryChoice(
+						context,
+						scope,
+						current,
+						screen,
+						row.case_id,
+					)
+				: undefined;
+		if (retry) {
+			// Continue leaves Details and its old Search results behind.
+			const prior = state.history.at(-1);
+			return {
+				...current,
+				screen: retry,
+				history:
+					state.screen.kind === "details" &&
+					prior?.kind === "records" &&
+					prior.formEntry?.next.selectionUuid ===
+						source.formEntry?.next.selectionUuid
+						? state.history.slice(0, -1)
+						: state.history,
+			};
+		}
+	}
+	const next = selectAppTestRecords(context, current, [row]);
+	return automatic
+		? next
+		: {
+				...next,
+				history: [
+					...state.history,
+					appTestHistoryEntry(state.screen, state.selections),
+				],
+			};
 }
 
 function appTestManualSelection(
@@ -1216,7 +1300,8 @@ async function advanceAutomaticChoices(
 			));
 			continue;
 		}
-		if (!screen.formEntry?.next.autoSelectSingle) return cursor;
+		if (!screen.formEntry?.next.autoSelectSingle || screen.returnedToList)
+			return cursor;
 		const read = await appTestRecords(context, scope, cursor);
 		if (
 			read.result?.kind !== "rows" ||
@@ -1235,7 +1320,14 @@ async function advanceAutomaticChoices(
 					source: read.state.screen,
 				},
 			};
-		cursor = selectAppTestRecords(context, read.state, [row]);
+		cursor = await selectAppTestEntryRecord(
+			context,
+			scope,
+			read.state,
+			read.state.screen,
+			row,
+			true,
+		);
 	}
 	return cursor;
 }
@@ -1414,6 +1506,16 @@ async function advanceAppTestOnScreen(
 			const read = await appTestDetails(context, scope, state);
 			if (read.result.kind !== "row")
 				throw new AppTestActionError("This record is no longer available.");
+			if (screen.source.formEntry) {
+				next = await selectAppTestEntryRecord(
+					context,
+					scope,
+					state,
+					screen.source,
+					read.result.row,
+				);
+				break;
+			}
 			if (isCaseListMenuItemList(context, screen.source)) {
 				/* The list as it stood before the choice. Android's detail
 				 * answers Done there (`EntityDetailActivity.java` in view
@@ -1940,6 +2042,14 @@ async function advanceAppTestOnScreen(
 						: recordsScreen,
 					selected[0].case_id,
 				);
+			else if (recordsScreen.formEntry)
+				next = await selectAppTestEntryRecord(
+					context,
+					scope,
+					read.state,
+					recordsScreen,
+					selected[0],
+				);
 			else if (isCaseListMenuItemList(context, recordsScreen))
 				/* A case list menu entry's list holds no form: the choice takes
 				 * the entry's route from the list with nothing chosen. */
@@ -1952,14 +2062,15 @@ async function advanceAppTestOnScreen(
 						appTestHistoryEntry(read.state.screen, state.selections),
 					],
 				};
-			({ context, state: next } = await postAppTestClaims(
-				context,
-				scope,
-				state,
-				next,
-				selected.map(previewCaseChoiceOf),
-				recordsScreen,
-			));
+			if (!recordsScreen.formEntry)
+				({ context, state: next } = await postAppTestClaims(
+					context,
+					scope,
+					state,
+					next,
+					selected.map(previewCaseChoiceOf),
+					recordsScreen,
+				));
 			extra = staged
 				? { selectedCount: selected.length }
 				: {

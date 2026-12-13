@@ -23,21 +23,31 @@ import {
 	targetsOpeningChoice,
 } from "./caseTargetOrder";
 import { caseOperationLinkTypes } from "./caseTypeFormula";
+import { entrySelections } from "./entryDatumSupplies";
 import type { Expression } from "./expression/types";
+import { formContentUuid } from "./formEntryCases";
 import { firstModuleListingForm } from "./formMembership";
 import {
 	type CaseOperation,
+	type Form,
+	formLinkEntries,
 	isSelectedEntryCaseTarget,
 	omitsEmptyCaseUpdate,
 	operationGuardKinds,
 	orderedCaseOperations,
 } from "./forms";
-import { menuWithInheritedCaseSettings } from "./listedForms";
+import {
+	menuWithInheritedCaseSettings,
+	routeContainsForm,
+} from "./listedForms";
 import { asWalkableDoc } from "./mediaRefs";
 import {
 	effectiveCaseSearchConfig,
 	isOwnerOnlyCaseSearchConfig,
+	moduleShowsFormsInMenuAbove,
 } from "./modules";
+import { declaresAndroid } from "./platforms";
+import { searchConditionOf } from "./searchConditions";
 import { isDeeplySettled } from "./settled";
 import type { Uuid } from "./uuid";
 
@@ -65,30 +75,91 @@ export function linkTypesDependOnLayout(
 	);
 }
 
-const sharedByParent = new WeakMap<
-	PersistableDoc["forms"],
-	ReadonlyMap<Uuid, readonly Uuid[]>
->();
+/** Manual assignments have their own held-case type test. A menu command
+ * alone does not supply that menu's form with a selected case. */
+function automaticDestinations(form: Form) {
+	return formLinkEntries(form).flatMap(({ link }) =>
+		link.datums ||
+		link.target.type === "module" ||
+		("condition" in link && link.condition?.kind === "match-none")
+			? []
+			: [link.target],
+	);
+}
 
-/** A shared entry has its own selection order, but no operations of its
- * own. Group the routes once for a whole pass over a settled document. */
-function sharedEntries(doc: PersistableDoc, formUuid: Uuid): readonly Uuid[] {
-	const cached = sharedByParent.get(doc.forms);
-	if (cached) return cached.get(formUuid) ?? [];
-	if (!isDeeplySettled(doc.forms))
-		return Object.values(doc.forms)
-			.filter((entry) => entry.shadowOf?.form === formUuid)
-			.map((entry) => entry.uuid);
-	const routes = new Map<Uuid, Uuid[]>();
-	for (const entry of Object.values(doc.forms)) {
-		const parent = entry.shadowOf?.form;
-		if (!parent) continue;
-		const entries = routes.get(parent) ?? [];
-		entries.push(entry.uuid);
-		routes.set(parent, entries);
+export function hasAutomaticCarry(form: Form): boolean {
+	return (
+		(form.formLinks !== undefined || form.otherwise?.kind === "link") &&
+		automaticDestinations(form).length > 0
+	);
+}
+
+interface Routes {
+	shared: Map<Uuid, Uuid[]>;
+	incoming: Map<Uuid, Uuid[]>;
+}
+const routesByForms = new WeakMap<PersistableDoc["forms"], Routes>();
+
+/** Group both kinds of entry once. The reader can ask before the reference
+ * index exists, and an in-progress edit can still have its previous index. */
+function entryRoutes(doc: PersistableDoc): Routes {
+	const cached = routesByForms.get(doc.forms);
+	if (cached) return cached;
+	const routes: Routes = { shared: new Map(), incoming: new Map() };
+	function add(groups: Map<Uuid, Uuid[]>, key: Uuid, entry: Uuid) {
+		const group = groups.get(key);
+		if (group) group.push(entry);
+		else groups.set(key, [entry]);
 	}
-	sharedByParent.set(doc.forms, routes);
-	return routes.get(formUuid) ?? [];
+	for (const entry of Object.values(doc.forms)) {
+		if (entry.shadowOf) add(routes.shared, entry.shadowOf.form, entry.uuid);
+		if (!entry.formLinks && entry.otherwise?.kind !== "link") continue;
+		for (const target of automaticDestinations(entry))
+			add(
+				routes.incoming,
+				target.type === "form" ? target.formUuid : entry.uuid,
+				entry.uuid,
+			);
+	}
+	if (isDeeplySettled(doc.forms)) routesByForms.set(doc.forms, routes);
+	return routes;
+}
+
+/** Basic browse includes the other types on both platforms. An Advanced
+ * manual datum lists just its own type. After standalone Search Android
+ * keeps the result. Formplayer replays it against that narrower list. */
+function additionalTypes(doc: BlueprintDoc | PersistableDoc, entry: Uuid) {
+	let advanced: boolean | undefined;
+	return (menu: Uuid) => {
+		const source = menuWithInheritedCaseSettings(doc, menu);
+		const others = source?.caseListConfig?.additionalCaseTypes;
+		if (!source || !others?.length) return [];
+		if (advanced === undefined) {
+			const owner = firstModuleListingForm(doc.formOrder, entry);
+			const module = owner === undefined ? undefined : doc.modules[owner];
+			advanced =
+				module !== undefined &&
+				advancedKindTriggers(
+					"fieldParent" in doc ? doc : asWalkableDoc(doc),
+					module.uuid,
+				).length > 0;
+		}
+		if (!advanced) return others;
+		if (
+			!declaresAndroid(doc) ||
+			moduleShowsFormsInMenuAbove(source) ||
+			isOwnerOnlyCaseSearchConfig(source.caseSearchConfig)
+		)
+			return [];
+		const search = effectiveCaseSearchConfig(source);
+		return search &&
+			!search.formsReadSearch &&
+			search.resultRecordTypes !== "primary-only" &&
+			search.searchButtonDisplayCondition?.kind !== "match-none" &&
+			searchConditionOf(source.caseListConfig)?.kind !== "match-none"
+			? others
+			: [];
+	};
 }
 
 type SelectionId = "session" | `selection:${Uuid}`;
@@ -96,12 +167,10 @@ type SelectionId = "session" | `selection:${Uuid}`;
 /** Resolve references in the form that printed them. A second entry can
  * reorder or replace a choice, including its menu, without changing its ID.
  * The selected case and a direct read of that same choice are one address. */
-function openingChoices(
-	doc: BlueprintDoc | PersistableDoc,
+function selectionTargets(
+	doc: PersistableDoc,
 	formUuid: Uuid,
-	moduleType: string | undefined,
 	operations: readonly CaseOperation[],
-	entryUuid?: Uuid,
 ) {
 	const selections = orderCaseSelections(doc, formUuid);
 	const own = orderSelectionIndex(doc, formUuid, { kind: "session" });
@@ -119,55 +188,202 @@ function openingChoices(
 			if (choice) targets.set(op.uuid, idOf(choice.uuid));
 		}
 	}
+	return { targets, idOf, selections, session };
+}
+
+/** A type name cannot contain NUL. Following this marker through the same
+ * submission walk as a saved link tells us whether the incoming type can
+ * survive to the next form, independently of which form supplied it. */
+const incomingType = "\0";
+
+function frameChoices(doc: PersistableDoc, entry: Uuid) {
+	const owner = firstModuleListingForm(doc.formOrder, entry);
+	const menu = owner === undefined ? undefined : doc.modules[owner];
+	if (!menu) return [];
+	// Root alignment caches by object identity. A mutable document can be
+	// read twice across an edit, so give each reading a fresh container.
+	const { modules, moduleOrder, forms, formOrder } = doc;
+	const source = isDeeplySettled(doc)
+		? doc
+		: { modules, moduleOrder, forms, formOrder };
+	const keys = entrySelections(source, {
+		kind: "form",
+		module: menu.uuid,
+		form: entry,
+	});
+	let index = 0;
+	return orderCaseSelections(doc, entry).map((choice) => ({
+		uuid: choice.uuid,
+		caseType: choice.caseType,
+		key: choice.source.kind === "choose" ? keys[index++]?.key : undefined,
+		list: choice.source.kind === "choose" ? choice.source.module : undefined,
+	}));
+}
+
+/** The source's contribution to automatic form links, without walking
+ * inbound links. Comparing just this evidence lets a change to a list,
+ * destination or submitted type invalidate a downstream link's readers. */
+export function automaticCarryInputs(doc: PersistableDoc, entry: Uuid) {
+	const form = doc.forms[entry];
+	if (!form || !declaresAndroid(doc)) return;
+	const targets = automaticDestinations(form).flatMap((link) =>
+		link.type === "this-form"
+			? [entry]
+			: routeContainsForm(doc, link.moduleUuid, link.formUuid)
+				? [link.formUuid]
+				: [],
+	);
+	if (!targets.length) return;
+	const content = formContentUuid(doc, entry);
+	const parent = doc.forms[content];
+	if (!parent || parent.shadowOf) return;
+	const choices = frameChoices(doc, entry);
+	if (!choices.length) return;
+	const operations = orderedCaseOperations(parent);
+	const { targets: addressed, idOf } = selectionTargets(
+		doc,
+		content,
+		operations,
+	);
+	const final = new Map<SelectionId, ReadonlySet<string>>();
+	for (const choice of choices)
+		final.set(idOf(choice.uuid), new Set([incomingType]));
+	if (addressed.size) {
+		const owner = firstModuleListingForm(doc.formOrder, content);
+		linkedCaseTypes(
+			doc,
+			content,
+			operations,
+			owner === undefined ? undefined : doc.modules[owner]?.caseType,
+			analyzeCaseOperationTargetOrder(doc, content, operations),
+			{ final, targets: addressed },
+		);
+	}
+	const additional = additionalTypes(doc, entry);
+	return {
+		targets,
+		choices: choices.map((choice) => {
+			const after = final.get(idOf(choice.uuid));
+			const keepsType = after?.has(incomingType) === true;
+			const types = new Set(after);
+			types.delete(incomingType);
+			if (keepsType) {
+				types.add(choice.caseType);
+				if (choice.list)
+					for (const type of additional(choice.list)) types.add(type);
+			}
+			return { ...choice, entry, keepsType, types: [...types] };
+		}),
+	};
+}
+
+type Carry = NonNullable<ReturnType<typeof automaticCarryInputs>>;
+type CarriedChoice = Carry["choices"][number];
+type Carried = Map<Uuid, Set<string>>;
+const carriedByDoc = new WeakMap<PersistableDoc, Map<Uuid, Carried>>();
+
+/** HQ matches the first remaining source of the declared type and consumes
+ * the destination's key, which can differ from the source's. Android keeps
+ * that ID on the new frame. Walk backwards through only those choices whose
+ * type survives submission. A cycle can supply each choice at most once. */
+function carriedTypes(doc: PersistableDoc, entry: Uuid, routes: Routes) {
+	const cached = carriedByDoc.get(doc)?.get(entry);
+	if (cached) return cached;
+	const sources = new Map<Uuid, Carry>();
+	const incoming = new Map<Uuid, Map<Uuid, Set<CarriedChoice>>>();
+	function supplies(target: Uuid) {
+		const known = incoming.get(target);
+		if (known) return known;
+		const choices = frameChoices(doc, target);
+		const matched = new Map<Uuid, Set<CarriedChoice>>();
+		incoming.set(target, matched);
+		for (const source of routes.incoming.get(target) ?? []) {
+			const carry = sources.get(source) ?? automaticCarryInputs(doc, source);
+			if (!carry?.targets.includes(target)) continue;
+			sources.set(source, carry);
+			let unused = carry.choices;
+			for (const choice of choices) {
+				if (!choice.key) continue;
+				const match = unused.find(
+					(other) => other.caseType === choice.caseType,
+				);
+				if (!match) continue;
+				unused = unused.filter((other) => other.key !== choice.key);
+				const rows = matched.get(choice.uuid) ?? new Set<CarriedChoice>();
+				rows.add(match);
+				matched.set(choice.uuid, rows);
+			}
+		}
+		return matched;
+	}
+	const result: Carried = new Map();
+	for (const [uuid, rows] of supplies(entry)) {
+		const types = new Set<string>();
+		const pending = new Set(rows);
+		for (const row of pending) {
+			for (const type of row.types) types.add(type);
+			if (row.keepsType && routes.incoming.has(row.entry))
+				for (const prior of supplies(row.entry).get(row.uuid) ?? [])
+					pending.add(prior);
+		}
+		result.set(uuid, types);
+	}
+	if (isDeeplySettled(doc)) {
+		const cache = carriedByDoc.get(doc) ?? new Map();
+		cache.set(entry, result);
+		carriedByDoc.set(doc, cache);
+	}
+	return result;
+}
+
+function openingChoices(
+	doc: PersistableDoc,
+	formUuid: Uuid,
+	moduleType: string | undefined,
+	operations: readonly CaseOperation[],
+	entryUuid?: Uuid,
+) {
+	const { targets, idOf, selections, session } = selectionTargets(
+		doc,
+		formUuid,
+		operations,
+	);
 	const types = new Map<SelectionId, Set<string>>();
 	if (!targets.size) return { targets, types };
-	const owner = firstModuleListingForm(doc.formOrder, formUuid);
-	const module = owner === undefined ? undefined : doc.modules[owner];
-	let advanced: boolean | undefined;
-	const otherTypes = (menu: Uuid) => {
-		const source = menuWithInheritedCaseSettings(doc, menu);
-		const others = source?.caseListConfig?.additionalCaseTypes;
-		if (!source || !others?.length) return [];
-		// Basic browse includes the other types. An Advanced manual datum
-		// selects just its declared type. Its standalone Search can return
-		// other types even though the browse list never shows them.
-		advanced ??=
-			module !== undefined &&
-			advancedKindTriggers(
-				"fieldParent" in doc ? doc : asWalkableDoc(doc),
-				module.uuid,
-			).length > 0;
-		if (!advanced) return others;
-		if (isOwnerOnlyCaseSearchConfig(source.caseSearchConfig)) return [];
-		const search = effectiveCaseSearchConfig(source);
-		return search &&
-			!search.formsReadSearch &&
-			(search.projectSearch || search.resultRecordTypes !== "primary-only")
-			? others
-			: [];
-	};
-	const add = (id: SelectionId, primary: string, menu?: Uuid) => {
-		const set = types.get(id) ?? new Set<string>();
-		set.add(primary);
-		if (menu !== undefined)
-			for (const other of otherTypes(menu)) set.add(other);
-		types.set(id, set);
-	};
+	const links = entryRoutes(doc);
 	const routes =
 		entryUuid === undefined
-			? [formUuid, ...sharedEntries(doc, formUuid)]
+			? [formUuid, ...(links.shared.get(formUuid) ?? [])]
 			: [entryUuid];
 	for (const route of routes) {
+		const otherTypes = additionalTypes(doc, route);
 		const choices =
 			route === formUuid ? selections : orderCaseSelections(doc, route);
-		for (const row of choices)
-			add(
-				idOf(row.uuid),
-				row.caseType,
-				row.source.kind === "choose" ? row.source.module : undefined,
+		const carried =
+			links.incoming.has(route) && declaresAndroid(doc)
+				? carriedTypes(doc, route, links)
+				: undefined;
+		for (const row of choices) {
+			const id = idOf(row.uuid);
+			const set = types.get(id) ?? new Set<string>();
+			set.add(row.caseType);
+			if (row.source.kind === "choose")
+				for (const other of otherTypes(row.source.module)) set.add(other);
+			for (const other of carried?.get(row.uuid) ?? []) set.add(other);
+			types.set(id, set);
+		}
+		if (
+			route === formUuid &&
+			session === undefined &&
+			moduleType !== undefined
+		) {
+			const owner = firstModuleListingForm(doc.formOrder, formUuid);
+			const module = owner === undefined ? undefined : doc.modules[owner];
+			types.set(
+				"session",
+				new Set([moduleType, ...(module ? otherTypes(module.uuid) : [])]),
 			);
-		if (route === formUuid && session === undefined && moduleType !== undefined)
-			add("session", moduleType, module?.uuid);
+		}
 	}
 	return { targets, types };
 }
@@ -232,10 +448,15 @@ function linkedCaseTypes(
 	operations: readonly CaseOperation[],
 	moduleType: string | undefined,
 	order: Order,
-	submission?: {
-		effects: Map<Uuid, DirectLinkEffect>;
-		entryUuid: Uuid;
-	},
+	submission?:
+		| {
+				effects: Map<Uuid, DirectLinkEffect>;
+				entryUuid: Uuid;
+		  }
+		| {
+				final: Map<SelectionId, ReadonlySet<string>>;
+				targets: Map<Uuid, SelectionId>;
+		  },
 ): ReadonlyMap<Uuid, CaseTypeFlow> {
 	const observed = new Map<Uuid, CaseTypeFlow>();
 	const layout = caseEffectLayout(doc, formUuid, operations, undefined, true);
@@ -299,30 +520,32 @@ function linkedCaseTypes(
 		);
 		return key !== undefined && prerequisites.get(id)?.has(key) === true;
 	};
-	const { targets, types: opening } = openingChoices(
-		doc,
-		formUuid,
-		moduleType,
-		operations,
-		submission?.entryUuid,
-	);
-	const effects = submission?.effects;
+	const carry = submission && "final" in submission ? submission : undefined;
+	const preview =
+		submission && "effects" in submission ? submission : undefined;
+	const { targets, types: opening } = carry
+		? { targets: carry.targets, types: carry.final }
+		: openingChoices(doc, formUuid, moduleType, operations, preview?.entryUuid);
+	const effects = preview?.effects;
 	const several = formSelectsSeveralCases(doc, formUuid);
 	const address = (op: CaseOperation): Id | undefined => {
 		const target = op.target;
 		if (target?.kind === "op") return target.opUuid;
 		return targets.get(op.uuid);
 	};
-	const consumers = new Map<Id, Map<string, Uuid>>();
-	const representative = new Map<Uuid, Uuid>();
+	const consumers = new Map<Id, Map<string, Id>>();
+	if (carry)
+		for (const id of carry.final.keys())
+			consumers.set(id, new Map([["[]", id]]));
+	const representative = new Map<Uuid, Id>();
 	const linkedIds = new Set(
 		operations.filter((op) => op.links?.length).map(address),
 	);
 	for (const op of operations) {
 		const target = address(op);
-		if (target === undefined || !linkedIds.has(target)) continue;
+		if (carry || target === undefined || !linkedIds.has(target)) continue;
 		if (!effects && !op.links?.length) continue;
-		const groups = consumers.get(target) ?? new Map<string, Uuid>();
+		const groups = consumers.get(target) ?? new Map<string, Id>();
 		const key = JSON.stringify([...(prerequisites.get(op.uuid) ?? [])].sort());
 		const first = groups.get(key) ?? op.uuid;
 		groups.set(key, first);
@@ -465,6 +688,11 @@ function linkedCaseTypes(
 		},
 		requiresGroup,
 	);
+	if (carry)
+		for (const id of carry.final.keys()) {
+			const after = flow.get(id);
+			if (after) carry.final.set(id, after);
+		}
 	return observed;
 }
 

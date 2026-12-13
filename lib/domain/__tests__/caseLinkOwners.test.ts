@@ -1,11 +1,13 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import {
 	appCaseRelationCatalog,
 	caseRelationsForReadBack,
 } from "../appCaseRelations";
 import { literal, term } from "../expression/builders";
 import { implicitFormSelectionId } from "../formEntryCases";
+import type { FormLink } from "../forms";
 import { chosen, chosenCaseDoc } from "./chosenCaseFixture";
 
 const referral = {
@@ -13,6 +15,160 @@ const referral = {
 	targetType: "village",
 	relationship: "child",
 } as const;
+
+function visitMenu(name: string) {
+	const moduleUuid = testUuid(`${name}-menu`);
+	const formUuid = testUuid(`${name}-form`);
+	const link: FormLink = {
+		uuid: testUuid(`to-${name}`),
+		target: { type: "form", moduleUuid, formUuid },
+	};
+	return {
+		moduleUuid,
+		formUuid,
+		link,
+		menu: {
+			uuid: moduleUuid,
+			name,
+			caseType: "visit",
+			caseListConfig: caseListConfig([{ field: "case_name", header: "Name" }]),
+			forms: [
+				{
+					uuid: formUuid,
+					name,
+					type: "followup" as const,
+					fields: [{ kind: "text" as const, id: "note", label: "Note" }],
+				},
+			],
+		},
+	};
+}
+
+function linkedVisits() {
+	const first = visitMenu("Check");
+	const next = visitMenu("Review");
+	const last = visitMenu("Refer");
+	first.menu.caseListConfig.additionalCaseTypes = ["clinic"];
+	last.menu.caseListConfig.additionalCaseTypes = ["clinic"];
+	const doc = buildDoc({
+		caseTypes: ["visit", "clinic", "village", "reviewed"].map((name) => ({
+			name,
+			properties: [],
+		})),
+		modules: [first.menu, next.menu, last.menu],
+	});
+	doc.modules[next.moduleUuid].autoSelectSingle = true;
+	doc.modules[last.moduleUuid].autoSelectSingle = true;
+	doc.forms[last.formUuid].caseOperations = [
+		{
+			uuid: testUuid("save-referral"),
+			id: "save",
+			action: "own",
+			writes: [{ property: "note", value: term(literal("visited")) }],
+			links: [
+				{
+					...referral,
+					target: { kind: "expression", expr: term(literal("village-1")) },
+					nativeIndex: "lookup",
+				},
+			],
+		},
+	];
+	const check = (clinic: boolean) => {
+		const graph = appCaseRelationCatalog(doc);
+		expect(graph.edges("visit", "referral")).toEqual([referral]);
+		expect(graph.edges("clinic", "referral")).toEqual(clinic ? [referral] : []);
+	};
+	return { doc, first, next, last, check };
+}
+
+it("keeps the Basic list’s selected type on an automatic Android form link", () => {
+	const { doc, first, last, check } = linkedVisits();
+	check(false);
+	doc.forms[first.formUuid].formLinks = [last.link];
+	check(true);
+	doc.appSettings.runsOnlyOn = "web-apps";
+	check(false);
+	doc.appSettings.runsOnlyOn = "android";
+	check(true);
+	const source = doc.modules[first.moduleUuid].caseListConfig;
+	if (!source) throw new Error("Expected the Check list");
+	delete source.additionalCaseTypes;
+	check(false);
+	source.additionalCaseTypes = ["clinic"];
+	doc.forms[first.formUuid].formLinks = [
+		{
+			...last.link,
+			datums: [
+				{
+					name: { kind: "selected-case", module: last.moduleUuid },
+					xpath: term({
+						kind: "session-datum",
+						datum: { kind: "selected-case", module: first.moduleUuid },
+					}),
+				},
+			],
+		},
+	];
+	check(false);
+});
+
+it("follows an otherwise link through a cycle until a submitted type change", () => {
+	const { doc, first, next, last, check } = linkedVisits();
+	const start = doc.forms[first.formUuid];
+	start.formLinks = [
+		{
+			...last.link,
+			uuid: testUuid("never-direct"),
+			condition: { kind: "match-none" },
+		},
+	];
+	check(false);
+	start.otherwise = { kind: "link", ...next.link };
+	doc.forms[next.formUuid].formLinks = [last.link];
+	doc.forms[last.formUuid].formLinks = [first.link];
+	check(true);
+	doc.forms[next.formUuid].caseOperations = [
+		{
+			uuid: testUuid("change-to-reviewed"),
+			id: "change",
+			action: "update",
+			caseType: "visit",
+			target: { kind: "session" },
+			retype: "reviewed",
+		},
+	];
+	check(false);
+	expect(appCaseRelationCatalog(doc).edges("reviewed", "referral")).toEqual([
+		referral,
+	]);
+});
+
+it("includes additional types only for selectable Advanced Search results on Android", () => {
+	const { doc, last, check } = linkedVisits();
+	const menu = doc.modules[last.moduleUuid];
+	menu.caseSearchConfig = {};
+	check(true);
+	doc.appSettings.runsOnlyOn = "web-apps";
+	check(false);
+	delete menu.autoSelectSingle;
+	check(true);
+	menu.autoSelectSingle = true;
+	doc.appSettings.runsOnlyOn = "android";
+	menu.formsInMenuAbove = true;
+	check(false);
+	delete menu.formsInMenuAbove;
+	if (!menu.caseListConfig) throw new Error("Expected the Refer list");
+	menu.caseListConfig.searchCondition = { kind: "match-none" };
+	check(false);
+	delete menu.caseListConfig.searchCondition;
+	menu.caseSearchConfig = {
+		searchButtonDisplayCondition: { kind: "match-none" },
+	};
+	check(false);
+	menu.caseSearchConfig = { resultRecordTypes: "primary-only" };
+	check(false);
+});
 
 it.each([
 	["lookup with a property", true],

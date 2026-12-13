@@ -5868,6 +5868,244 @@ it("returns invalid seed data as authoring input and retains completed actions w
 	]);
 });
 
+it.each([
+	["web-apps", "Search"],
+	["android", "Search"],
+	["android", "automatic Search"],
+	["web-apps", "form link"],
+	["android", "form link"],
+] as const)(
+	"%s receives a clinic through %s for an Advanced visit choice",
+	async (platform, route) => {
+		const linked = route === "form link";
+		const automatic = route === "automatic Search";
+		const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+		const visits = list();
+		if (!linked) {
+			visits.additionalCaseTypes = ["clinic"];
+			visits.searchInputs = [
+				simpleSearchInputDef(
+					testUuid("visit-id"),
+					"case_id",
+					"Visit ID",
+					"text",
+					"case_id",
+				),
+			];
+		}
+		if (automatic) visits.columns[0].visibleInDetail = false;
+		const doc = buildDoc(
+			{
+				appId: scope.appId,
+				caseTypes: ["household", "visit", "clinic"].map((name) => ({
+					name,
+					properties: [{ name: "note", label: "Note" }],
+				})),
+				modules: [
+					{
+						name: "Households",
+						caseType: "household",
+						caseListConfig: list(),
+						forms: [
+							{
+								name: "Record note",
+								type: "followup",
+								fields: [
+									f({
+										kind: "text",
+										id: "note",
+										caseWrite: { caseType: "household", property: "note" },
+									}),
+								],
+							},
+						],
+					},
+					{
+						name: "Visits",
+						caseType: "visit",
+						caseListConfig: visits,
+						...(!linked && { caseSearchConfig: { workflow: "listFirst" } }),
+						forms: [
+							{ name: "Visit note", type: "followup" },
+							{
+								name: "Other work",
+								type: "survey",
+								fields: [f({ kind: "text", id: "description" })],
+							},
+						],
+					},
+					{
+						name: "Start",
+						caseType: "visit",
+						caseListConfig: { ...list(), additionalCaseTypes: ["clinic"] },
+						forms: [
+							{
+								name: "Begin visit",
+								type: "followup",
+								fields: [f({ kind: "text", id: "opening" })],
+							},
+						],
+					},
+				],
+			},
+			(candidate) => {
+				const [owner, target, source] = candidate.moduleOrder;
+				const [parent] = candidate.formOrder[owner];
+				const [shared] = candidate.formOrder[target];
+				candidate.modules[target].heldKind = "advanced";
+				const selection = testUuid("household-choice");
+				candidate.forms[parent].caseSelections = [
+					{
+						uuid: selection,
+						tag: "destination",
+						name: "Household",
+						caseType: "household",
+						source: { kind: "choose", module: owner },
+					},
+				];
+				candidate.forms[shared].shadowOf = {
+					form: parent,
+					selections: [
+						{
+							kind: "replace",
+							selection,
+							caseType: "visit",
+							source: { kind: "choose", module: target },
+						},
+					],
+				};
+				if (automatic) candidate.modules[target].autoSelectSingle = true;
+				if (linked)
+					candidate.forms[candidate.formOrder[source][0]].formLinks = [
+						{
+							uuid: testUuid("open-visit"),
+							target: { type: "form", moduleUuid: target, formUuid: shared },
+						},
+					];
+			},
+		);
+		const author = makeAuthoringHarness({}, doc);
+		expect(
+			await author.call("addPersonas", {
+				personas: [{ name: "Other worker" }],
+			}),
+		).not.toHaveProperty("error");
+		const saved = author.currentDoc();
+		const [other] = Object.values(saved.personas ?? {});
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(saved, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		const [, target, source] = saved.moduleOrder;
+		const [shared] = saved.formOrder[target];
+		let current = await startAppTest(scope, {
+			requestId: "entry",
+			expectedBlueprintSeq: 0,
+			input: {
+				platform,
+				purpose: "Record a visit through a shared form",
+				scenario: {
+					records: [
+						{ id: "clinic-1", caseType: "clinic", name: "Clinic" },
+						{ id: "visit-1", caseType: "visit", name: "First visit" },
+						{ id: "visit-2", caseType: "visit", name: "Second visit" },
+					],
+				},
+				owners: linked
+					? []
+					: [
+							{
+								recordId: "clinic-1",
+								owner: { kind: "persona", personaUuid: other.uuid },
+							},
+						],
+			},
+		});
+		const step = async (action: AppTestAction) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				requestId: `entry-${current.step}`,
+				expectedStep: current.step,
+				action,
+			});
+			expect(current.observation.error).toBeUndefined();
+			return current.observation;
+		};
+		const choose = async (caseId: string) => {
+			await step({ kind: "select", caseIds: [caseId] });
+			if (current.observation.screen === "details")
+				await step({ kind: "continue" });
+		};
+		if (platform === "android") await step({ kind: "continue" });
+		if (linked) {
+			await step({ kind: "menu", moduleUuid: source });
+			await choose("clinic-1");
+			await step({ kind: "form", formUuid: saved.formOrder[source][0] });
+			await step({
+				kind: "answer",
+				answers: [{ path: "opening", value: "Begin" }],
+			});
+			expect(await step({ kind: "submit" })).toMatchObject({
+				savedInTest: true,
+			});
+		} else {
+			await step({ kind: "menu", moduleUuid: target });
+			await step({ kind: "form", formUuid: shared });
+			const search = () =>
+				step({
+					kind: "search",
+					answers: [{ name: "case_id", value: "clinic-1" }],
+				});
+			const found = await search();
+			if (!automatic) {
+				expect(found.results).toMatchObject({
+					rows: [{ case_id: "clinic-1", heldOnDevice: false }],
+				});
+				await choose("clinic-1");
+			}
+			if (platform === "web-apps") {
+				expect(current.observation.screen).toBe("browse");
+				expect((await search()).results).toMatchObject({
+					rows: [{ case_id: "clinic-1", heldOnDevice: true }],
+				});
+				await choose("clinic-1");
+			}
+		}
+		if (platform === "web-apps") {
+			expect(current.observation).toMatchObject({
+				screen: "browse",
+				results: {
+					totalCount: 2,
+					rows: expect.arrayContaining([
+						expect.objectContaining({ case_id: "visit-1" }),
+						expect.objectContaining({ case_id: "visit-2" }),
+					]),
+				},
+			});
+			await choose("visit-2");
+		}
+		const chosen = platform === "android" ? "clinic-1" : "visit-2";
+		expect(current.observation).toMatchObject({
+			screen: "form",
+			route: { formUuid: shared, selectedRecordIds: [chosen] },
+		});
+		await step({ kind: "answer", answers: [{ path: "note", value: "Seen" }] });
+		expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
+		const records = sql.id(appTestNamespace(current.testId), "cases");
+		const updated = await sql<{ case_id: string; case_type: string }>`
+			SELECT case_id, case_type FROM ${records} WHERE properties->>'note' = 'Seen'
+		`.execute(h.db());
+		expect(updated.rows).toEqual([
+			{
+				case_id: chosen,
+				case_type: platform === "android" ? "clinic" : "visit",
+			},
+		]);
+	},
+);
+
 it("finds a searched record beyond the session's restore and writes its claim row when its form opens, which a second session of the worker reads at its next device read", {
 	timeout: 30_000,
 }, async () => {

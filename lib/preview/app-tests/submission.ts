@@ -6,6 +6,10 @@ import {
 	operationSavesOnlyChanged,
 	type Uuid,
 } from "@/lib/domain";
+import {
+	explicitFormCaseSelections,
+	menuEntriesAreAdvanced,
+} from "@/lib/domain/advancedEntryDatums";
 import { isParentUserWritePath } from "@/lib/domain/caseWriteViews";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
@@ -56,6 +60,7 @@ import {
 	appTestHistoryEntry,
 	enterAppTestMenu,
 } from "./navigation";
+import { recheckAppTestEntryChoice } from "./records";
 import type {
 	AppTestAfterSubmitRoute,
 	AppTestScreen,
@@ -127,6 +132,7 @@ export async function submitAppTest(
 		state.selections[screen.moduleUuid]?.firstMenuSupplier;
 	const retainsOpening =
 		firstMenuSupplier !== undefined ||
+		!!screen.entryChoices?.length ||
 		boundedFlatClose ||
 		formReadsStartingTime(context.doc, screen.formUuid) ||
 		receivedRows.length > 0 ||
@@ -164,6 +170,7 @@ export async function submitAppTest(
 			testOpening: {
 				startedAt: screen.entry.checkpoint.startedAt,
 				firstMenuSupplier,
+				primaryCaseIds: screen.caseIds,
 				datums: evaluated.entryDatums,
 				createIds: screen.entry.checkpoint.caseCreateIds,
 				reads: {
@@ -618,33 +625,77 @@ export async function submitAppTest(
 				};
 				break;
 			case "form": {
+				const target = next.route;
+				const carried = carriedFormChoices(target.caseSelections).entryChoices;
 				const ids =
 					next.collection?.cases.map((row) => row.caseId) ??
-					(next.route.carried.kind === "carried"
-						? [next.route.carried.caseId]
-						: []);
+					(target.carried.kind === "carried" ? [target.carried.caseId] : []);
 				nextState = {
 					...nextState,
-					screen:
-						context.doc.forms[next.route.formUuid].caseSelections !== undefined
-							? appTestFormOpening(
-									{ ...context, identity },
-									nextState,
-									next.route.moduleUuid,
-									next.route.formUuid,
-									carriedFormChoices(next.route.caseSelections).entryChoices ??
-										[],
-									cases,
-								)
-							: {
-									kind: "form",
-									moduleUuid: next.route.moduleUuid,
-									formUuid: next.route.formUuid,
-									caseIds: ids,
-									entryCases: cases,
-								},
+					screen: {
+						kind: "form",
+						moduleUuid: target.moduleUuid,
+						formUuid: target.formUuid,
+						caseIds: ids,
+						entryCases: cases,
+					},
 					history: linkedHistory,
 				};
+				if (
+					explicitFormCaseSelections(context.doc, target.formUuid) ===
+						undefined &&
+					!(carried && menuEntriesAreAdvanced(context.doc, target.moduleUuid))
+				)
+					break;
+				// The frame matches declared types. A Basic source may also
+				// have offered another type. Rebuild the destination in datum
+				// order so a rejected ID stops before any dependent choice.
+				const linked = { ...context, identity };
+				const choices = new Map(
+					carried?.map((row) => [row.selectionUuid, row]),
+				);
+				const open = (prefix: typeof carried) =>
+					appTestFormOpening(
+						linked,
+						nextState,
+						target.moduleUuid,
+						target.formUuid,
+						prefix ?? [],
+						cases,
+					);
+				const recheck = context.rules.automaticChoiceRewind === "recheck-list";
+				let destination = open(recheck ? [] : carried);
+				while (
+					recheck &&
+					destination.kind === "records" &&
+					destination.formEntry
+				) {
+					const entry = destination.formEntry;
+					const choice = choices.get(entry.next.selectionUuid);
+					if (!choice) break;
+					const retry = await recheckAppTestEntryChoice(
+						linked,
+						scope,
+						nextState,
+						destination,
+						choice.caseId,
+					);
+					if (retry) {
+						const selections = { ...nextState.selections };
+						for (const row of target.caseSelections)
+							if (row.selectionUuid && choices.has(row.selectionUuid))
+								delete selections[row.moduleUuid];
+						nextState = { ...nextState, selections };
+						destination = retry;
+						break;
+					}
+					choices.delete(choice.selectionUuid);
+					destination = open([
+						...entry.choices,
+						{ ...choice, earlierValues: entry.values },
+					]);
+				}
+				nextState = { ...nextState, screen: destination };
 				break;
 			}
 		}

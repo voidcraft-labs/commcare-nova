@@ -25,16 +25,17 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Compare the choices on browse and Search
-        run: npm test -- --maxWorkers=1 lib/commcare/__tests__/sharedFormEntries.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts
+      - uses: ./.github/actions/pull-test-image
+      - name: Verify Advanced choices, Search and automatic links
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formOpeningAction,automaticCaseCarry}.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/__tests__/sharedFormEntries.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Earlier link catalog included types unavailable in this list
+      - name: Compare with earlier behavior
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=ec2e829c --worktree -- lib/doc/referenceIndex.ts lib/domain/caseLinkOwners.ts
+          git restore --source=60571195 --worktree -- components/preview/screens/CaseListScreen.tsx components/preview/screens/FormEntryScreen.tsx lib/case-store/postgres/store.ts lib/case-store/postgres/submissionEnvelope.ts lib/case-store/submission.ts lib/commcare/reader/caseManagement/catalog.ts lib/commcare/reader/caseManagement/saveToCase.ts lib/db/appTests.ts lib/doc/referenceIndex.ts lib/domain/advancedEntryDatums.ts lib/domain/appCaseRelations.ts lib/domain/caseLinkOwners.ts lib/preview/app-tests/details.ts lib/preview/app-tests/records.ts lib/preview/app-tests/run.ts lib/preview/app-tests/submission.ts lib/preview/app-tests/types.ts lib/preview/engine/caseDataBindingHelpers.ts lib/preview/engine/evaluateFormSnapshot.ts lib/preview/engine/formOpeningAction.ts lib/preview/engine/searchClaimSelection.ts lib/preview/platform.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/commcare/__tests__/sharedFormEntries.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/old"|cut -c1-235 |head -48
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{formOpeningAction,automaticCaseCarry}.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/__tests__/sharedFormEntries.test.ts > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/old"|cut -c1-235 |head -62
           grep -Eq ' FAIL ' "$RUNNER_TEMP/old"

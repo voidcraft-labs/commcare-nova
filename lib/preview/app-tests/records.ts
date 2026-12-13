@@ -2,6 +2,7 @@ import type { AppTestScope } from "@/lib/db/appTests";
 import {
 	afterEmptySearchRegistrationFormOf,
 	alwaysOfferedRegistrationOf,
+	effectiveCaseSearchConfig,
 	type Form,
 	moduleUuidOfForm,
 	type Uuid,
@@ -15,7 +16,10 @@ import {
 	androidSearchResultColumns,
 	projectAndroidSearchResultColumns,
 } from "../engine/androidSearchResultColumns";
-import { readCases } from "../engine/caseDataBindingHelpers";
+import {
+	readCases,
+	runningCaseSelectionQuery,
+} from "../engine/caseDataBindingHelpers";
 import type { LoadCasesResult } from "../engine/caseDataBindingTypes";
 import { previewNavigationMedia } from "../engine/navigationMedia";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
@@ -38,7 +42,50 @@ import {
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
 import { appTestParentRequestOf, isCaseListMenuItemList } from "./navigation";
-import type { AppTestSessionState } from "./types";
+import type { AppTestScreen, AppTestSessionState } from "./types";
+
+type RecordsScreen = Extract<AppTestScreen, { kind: "records" }>;
+
+/** Formplayer rebuilds a frame on the original browse datum. Its full
+ * nodeset decides membership, including the list filter, earlier choices,
+ * parent index and excluded owners. A rejected ID leaves the worker here. */
+export async function recheckAppTestEntryChoice(
+	context: AppTestContext,
+	scope: AppTestScope,
+	state: AppTestSessionState,
+	source: RecordsScreen,
+	caseId: string,
+): Promise<RecordsScreen | undefined> {
+	const screen: RecordsScreen = {
+		kind: "records",
+		moduleUuid: source.moduleUuid,
+		formEntry: source.formEntry,
+		taskCases: source.taskCases,
+		returnedToList: true,
+	};
+	const { read } = await prepareAppTestRecords(context, scope, {
+		...state,
+		screen,
+	});
+	if (!read?.restoreScope) return screen;
+	const rows = await readingSurface("list", () =>
+		context.store.query({
+			...runningCaseSelectionQuery(read),
+			caseIds: [caseId],
+		}),
+	);
+	return rows.some((row) => row.case_id === caseId) ? undefined : screen;
+}
+
+export function appTestFormEntryRead(
+	entry: NonNullable<RecordsScreen["formEntry"]>,
+) {
+	return {
+		sessionData: entry.sessionData,
+		chosenCaseIds: entry.next.chosenCaseIds,
+		under: entry.next.under,
+	};
+}
 
 /** The session an App Test's server-side search reads. */
 export function appTestSearchWorld(
@@ -118,12 +165,34 @@ export async function prepareAppTestRecords(
 		registeredCaseId !== undefined && screen.listsNoRow === true
 			? (true as const)
 			: undefined;
+	const world = appTestSearchWorld(context, scope, state);
+	// Rebuilding the frame inspects the list itself, including on a menu
+	// that normally launches its Search action on arrival.
+	const menu = world.doc.modules[screen.moduleUuid];
+	const standalone =
+		screen.returnedToList && menu && effectiveCaseSearchConfig(menu);
+	const doc =
+		standalone && !standalone.formsReadSearch
+			? {
+					...world.doc,
+					modules: {
+						...world.doc.modules,
+						[screen.moduleUuid]: {
+							...menu,
+							caseSearchConfig: {
+								...standalone,
+								workflow: "listFirst" as const,
+							},
+						},
+					},
+				}
+			: world.doc;
 	/* The Search evaluation names its own reads' surfaces (the Search
 	 * action's condition the list's, the Search screen's the search's); what
 	 * is left is the Results read, the list's, as Preview shows it. */
 	const { search, searched, read, refusal } = await readingSurface("list", () =>
 		serverRecordsRead(
-			appTestSearchWorld(context, scope, state),
+			{ ...world, doc },
 			{
 				moduleUuid: screen.moduleUuid,
 				selectingForModuleUuid:
@@ -132,11 +201,7 @@ export async function prepareAppTestRecords(
 					isCaseListMenuItemList(context, screen) &&
 					menuEmittedAdvanced(context.doc, screen.moduleUuid),
 				...(screen.formEntry && {
-					formEntry: {
-						sessionData: screen.formEntry.sessionData,
-						chosenCaseIds: screen.formEntry.next.chosenCaseIds,
-						under: screen.formEntry.next.under,
-					},
+					formEntry: appTestFormEntryRead(screen.formEntry),
 				}),
 				submitted: screen.searchAnswers,
 				entry: screen.searchEntry,
@@ -156,6 +221,7 @@ export async function prepareAppTestRecords(
 		...state,
 		screen: {
 			...screen,
+			returnedToList: answers === undefined ? screen.returnedToList : undefined,
 			searchAnswers: search.submitted,
 			completedInlineSearch: undefined as true | undefined,
 			resultDetails: undefined as Extract<

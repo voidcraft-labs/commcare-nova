@@ -1641,60 +1641,120 @@ describe("incremental maintenance", () => {
 		);
 	});
 
-	it("uses a listing menu’s Search with the types inherited from its source", () => {
-		const { shared, uuid, member, check } = sharedUpdate("linked write");
-		const route = testUuid("listed-households");
-		const listed = edit(shared, {
+	it("tracks the selected case passed to another form on Android", () => {
+		const { doc, check } = sharedUpdate("link");
+		// Both menus load members. The first is Basic and can also select
+		// villages. Only the second form writes a guardian link.
+		const formUuid = chosen.householdForm;
+		const source = edit(doc, {
+			kind: "updateModule",
+			uuid: chosen.households,
+			patch: { caseType: "member" },
+		});
+		const target = {
+			type: "form" as const,
+			moduleUuid: chosen.members,
+			formUuid: chosen.memberForm,
+		};
+		const link = { uuid: testUuid("continue"), target };
+		const linked = edit(source, { kind: "addFormLink", formUuid, link });
+		check(linked, true);
+		const mixed = edit(linked, {
+			kind: "setCaseListMeta",
+			uuid: chosen.households,
+			patch: { additionalCaseTypes: ["village"] },
+		});
+		check(mixed, false);
+		check(
+			edit(mixed, {
+				kind: "updateFormLink",
+				formUuid,
+				uuid: link.uuid,
+				patch: { condition: { kind: "match-none" } },
+			}),
+			true,
+		);
+		const web = edit(mixed, {
+			kind: "setAppSettings",
+			settings: { runsOnlyOn: "web-apps" },
+		});
+		check(web, true);
+		check(
+			edit(web, {
+				kind: "setAppSettings",
+				settings: { runsOnlyOn: "android" },
+			}),
+			false,
+		);
+		check(
+			edit(mixed, {
+				kind: "updateModule",
+				uuid: chosen.households,
+				patch: { autoSelectSingle: true },
+			}),
+			true,
+		);
+		const away = edit(mixed, {
+			kind: "updateFormLink",
+			formUuid,
+			uuid: link.uuid,
+			patch: {
+				target: {
+					type: "form",
+					moduleUuid: chosen.villages,
+					formUuid: chosen.villageForm,
+				},
+				condition: eq(prop("member", "village_name"), literal("North")),
+			},
+		});
+		check(away, true);
+		const fallback = edit(away, {
+			kind: "setFormOtherwise",
+			formUuid,
+			otherwise: { kind: "link", uuid: testUuid("fallback"), target },
+		});
+		check(fallback, false);
+		check(
+			edit(fallback, { kind: "setFormOtherwise", formUuid, otherwise: null }),
+			true,
+		);
+
+		// A listing menu can be the route to a form. Removing the form
+		// from that route breaks the match until the route offers it again.
+		const route = testUuid("listed-members");
+		const listed = edit(mixed, {
 			kind: "addModule",
 			module: {
 				uuid: route,
-				id: "listed_households",
-				name: "Listed households",
-				formsFromMenu: { menuUuid: chosen.households },
+				id: "listed_members",
+				name: "Listed members",
+				formsFromMenu: { menuUuid: chosen.members },
 				caseListConfig: caseListConfig([
 					{ field: "case_name", header: "Name" },
 				]),
 			},
 		});
-		const choice = edit(listed, {
-			kind: "updateForm",
-			uuid,
-			patch: {},
-			entryChange: {
-				operation: "edit-choice",
-				uuid: member.uuid,
-				patch: { source: { kind: "choose", module: route } },
-			},
+		const routed = edit(listed, {
+			kind: "updateFormLink",
+			formUuid,
+			uuid: link.uuid,
+			patch: { target: { ...target, moduleUuid: route } },
 		});
-		const enabled = edit(choice, {
-			kind: "updateModule",
-			uuid: route,
-			patch: {},
-			caseSearchConfigOperation: "enable",
-		});
-		check(enabled, true);
-		const inherited = edit(enabled, {
-			kind: "setCaseListMeta",
-			uuid: chosen.households,
-			patch: { additionalCaseTypes: ["village"] },
-		});
-		check(inherited, false);
-		check(
-			edit(inherited, {
+		check(routed, false);
+		const show = (current: BlueprintDoc, included: boolean) =>
+			edit(current, {
 				kind: "updateModule",
 				uuid: route,
-				patch: { caseSearchConfig: null },
-			}),
-			true,
-		);
-		check(
-			edit(inherited, {
-				kind: "updateModule",
-				uuid: route,
-				patch: { formsFromMenu: { menuUuid: chosen.members } },
-			}),
-			true,
-		);
+				patch: {},
+				listedForm: {
+					sourceUuid: chosen.members,
+					formUuid: chosen.memberForm,
+					included,
+				},
+			});
+		const hidden = show(routed, false);
+		check(hidden, true);
+		check(show(hidden, true), false);
 	});
 
 	it.each(["link", "linked write"] as const)(
@@ -1702,8 +1762,8 @@ describe("incremental maintenance", () => {
 		(mode) => {
 			const { shared, uuid, member, check } = sharedUpdate(mode);
 			check(shared, true);
-			// Only this entry uses the Households list. An Advanced entry
-			// can select a village through Search, but browsing stays on households.
+			// Only the shared entry uses the Households list. Android can
+			// select a village in Search. Browsing stays on households.
 			const offer = (current: BlueprintDoc, include: boolean) =>
 				edit(current, {
 					kind: "setCaseListMeta",
@@ -1726,6 +1786,33 @@ describe("incremental maintenance", () => {
 			});
 			check(mixed, false);
 			check(offer(mixed, false), true);
+			const web = edit(mixed, {
+				kind: "setAppSettings",
+				settings: { runsOnlyOn: "web-apps" },
+			});
+			check(web, true);
+			check(
+				edit(web, { kind: "setAppSettings", settings: { runsOnlyOn: null } }),
+				false,
+			);
+			const never = { kind: "match-none" } as const;
+			for (const patch of [{ searchCondition: never }, { filter: never }])
+				check(
+					edit(mixed, {
+						kind: "setCaseListMeta",
+						uuid: chosen.households,
+						patch,
+					}),
+					true,
+				);
+			check(
+				edit(mixed, {
+					kind: "updateModule",
+					uuid: chosen.households,
+					patch: { formsInMenuAbove: true },
+				}),
+				true,
+			);
 			check(
 				edit(mixed, {
 					kind: "removeSearchInput",
@@ -1768,6 +1855,12 @@ describe("incremental maintenance", () => {
 				caseSearchConfigOperation: "enable",
 			});
 			check(enabled, false);
+			check(
+				configure(mixed, {
+					caseSearchConfigPatch: { searchButtonDisplayCondition: never },
+				}),
+				true,
+			);
 			check(
 				configure(enabled, { caseSearchConfigOperation: "disable-if-unused" }),
 				true,

@@ -100,6 +100,7 @@ import {
 	androidCompanionListFrameTexts,
 } from "../androidCompanionProtocol";
 import {
+	claimSearchedCasesAction,
 	loadCasesAction,
 	openPreviewSelectionAction,
 	submitFormAction,
@@ -7034,21 +7035,22 @@ it.each([
 );
 
 it.each([
-	"manual",
-	"calculated",
-	"calculated across types",
-	"calculated on an unlisted type",
+	["manual", "visitor", "held", "android", "open"],
+	["calculated", "visitor", "held", "android", "open"],
+	["calculated", "outreach", "held", "android", "open"],
+	["calculated", "outreach_external", "held", "android", "open"],
+	["Search", "outreach", "held", "android", "open"],
+	["Search", "outreach", "claim", "android", "open"],
+	["primary-only Search", "outreach", "held", "android", "refuse"],
+	["Search", "outreach", "held", "web-apps", "list"],
+	["Search", "outreach", "claim", "web-apps", "list"],
+	["Search", "visitor", "claim", "web-apps", "open"],
 ] as const)(
-	"opens a shared Advanced form on its %s replacement of the primary record",
-	async (source) => {
+	"a shared Advanced form's %s replacement of its primary record (%s, %s, %s) reaches %s",
+	async (source, actualType, access, platform, outcome) => {
 		const shared = testUuid("shared-primary-replacement");
 		const replacement = "visitor-replacement";
-		const actualType =
-			source === "calculated on an unlisted type"
-				? "outreach_external"
-				: source === "calculated across types"
-					? "outreach"
-					: "visitor";
+		const searching = source === "Search" || source === "primary-only Search";
 		const { app, pool, request, device, doc } = await openPracticeForm(
 			2,
 			(blueprint) => {
@@ -7060,13 +7062,32 @@ it.each([
 				);
 				if (!selections || !primary)
 					throw new Error("The visit needs its own choice.");
-				blueprint.modules[visitorMenu].caseType = "visitor";
-				blueprint.modules[visitorMenu].caseListConfig = caseListConfig([
+				const visitors = blueprint.modules[visitorMenu];
+				visitors.caseType = "visitor";
+				visitors.caseListConfig = caseListConfig([
 					{ field: "case_name", header: "Visitor" },
 				]);
 				blueprint.caseTypes?.push({ name: "visitor", properties: [] });
-				if (actualType === "outreach")
-					blueprint.caseTypes?.push({ name: actualType, properties: [] });
+				if (searching || actualType === "outreach")
+					blueprint.caseTypes?.push({ name: "outreach", properties: [] });
+				if (searching) {
+					visitors.caseListConfig.additionalCaseTypes = ["outreach"];
+					visitors.caseListConfig.searchInputs = [
+						simpleSearchInputDef(
+							testUuid("visitor-id"),
+							"case_id",
+							"Visitor ID",
+							"text",
+							"case_id",
+						),
+					];
+					visitors.caseSearchConfig = {
+						workflow: "listFirst",
+						...(source === "primary-only Search" && {
+							resultRecordTypes: "primary-only",
+						}),
+					};
+				}
 				blueprint.forms[shared] = {
 					uuid: shared,
 					id: "shared_primary_replacement",
@@ -7081,7 +7102,7 @@ it.each([
 							source:
 								choice !== primary
 									? choice.source
-									: source === "manual"
+									: source === "manual" || searching
 										? { kind: "choose", module: visitorMenu }
 										: { kind: "expression", value: term(literal(replacement)) },
 						})),
@@ -7091,12 +7112,18 @@ it.each([
 				blueprint.fieldOrder[shared] = [];
 			},
 			false,
-			androidDevice(),
+			platform === "web-apps" ? webAppsDevice() : androidDevice(),
 			(pool, app) =>
 				pool.query(
 					`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
 					 VALUES ($1,$2,$3,$4,'Replacement visitor','open',$5,'{}')`,
-					[app, project, replacement, actualType, member.id],
+					[
+						app,
+						project,
+						replacement,
+						actualType,
+						access === "held" ? member.id : "another-worker",
+					],
 				),
 		);
 		const launch = {
@@ -7118,6 +7145,90 @@ it.each([
 				},
 				device,
 			);
+		}
+		if (searching) {
+			if (opened.kind !== "opening" || !opened.next)
+				throw new Error("Expected the replacement choice.");
+			const previous = opened.evidence;
+			const selection = opened.next.selectionUuid;
+			const moduleUuid = opened.next.moduleUuid;
+			expect(moduleUuid).toBe(doc.moduleOrder[1]);
+			const answers = [{ name: "case_id", value: replacement }];
+			const result = { moduleUuid, answers, caseType: actualType };
+			const choose = (search?: typeof result) =>
+				readFormOpeningAction(
+					{
+						...launch,
+						previous,
+						choice: { selection, caseId: replacement, search },
+					},
+					device,
+				);
+			if (access === "claim") {
+				// Seeing a result doesn't bring it into the worker's restore.
+				expect(await choose(result)).toMatchObject({ kind: "reopen" });
+				expect(
+					await claimSearchedCasesAction({
+						appId: app,
+						device,
+						caseIds: [replacement],
+						sources: [{ moduleUuid, answers, caseIds: [replacement] }],
+					}),
+				).toMatchObject({ kind: "claimed", created: [replacement] });
+			}
+			if (actualType === "outreach")
+				expect(await choose()).toMatchObject({ kind: "reopen" });
+			if (access === "held" && outcome === "open") {
+				expect(
+					await choose({ ...result, moduleUuid: launch.module }),
+				).toMatchObject({ kind: "reopen" });
+				expect(await choose({ ...result, caseType: "visitor" })).toMatchObject({
+					kind: "reopen",
+				});
+				expect(
+					await choose({
+						...result,
+						answers: [{ name: "case_id", value: "other-visitor" }],
+					}),
+				).toMatchObject({ kind: "reopen" });
+			}
+			opened = await choose(result);
+			if (outcome === "refuse") {
+				expect(opened).toMatchObject({ kind: "reopen" });
+				return;
+			}
+			if (outcome === "list") {
+				expect(opened).toMatchObject({
+					kind: "record-not-selectable",
+					refused: "form-step",
+					menu: moduleUuid,
+				});
+				return;
+			}
+			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+			// Restore from the signature alone. Reusing the pre-claim data
+			// section would lose the new record when the form submits.
+			opened = await readFormOpeningAction(
+				{ ...launch, previous: opened.evidence, restore: true },
+				device,
+			);
+			expect(opened).toMatchObject({
+				kind: "opening",
+				projection: {
+					choices: [
+						{ caseId: "training-1" },
+						{ caseId: replacement, selection },
+					],
+					cases: {
+						rows: expect.arrayContaining([
+							expect.objectContaining({
+								case_id: replacement,
+								case_type: actualType,
+							}),
+						]),
+					},
+				},
+			});
 		}
 		if (opened.kind !== "opening" || opened.next)
 			throw new Error(JSON.stringify(opened));

@@ -971,6 +971,13 @@ function ConfiguredFormEntry({
 							selection: next.selectionUuid,
 							caseId: row.caseId,
 							androidLookup: row.androidLookup,
+							...(row.searchSource && {
+								search: {
+									...row.searchSource,
+									answers: [...row.searchSource.answers],
+									caseType: row.caseType ?? "",
+								},
+							}),
 						},
 					},
 					device,

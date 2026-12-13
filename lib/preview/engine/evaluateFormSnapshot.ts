@@ -337,6 +337,16 @@ async function runFormSnapshot(
 	}
 	for (const id of ids) {
 		const row = rowsById.get(id);
+		// A signed entry or the App Test journey has already checked the
+		// choice. A standalone evaluation must still pass its list check.
+		const acceptedChoice =
+			selection?.source.kind === "choose" &&
+			(authorized !== undefined ||
+				(context.appTest &&
+					context.session?.entryChoices?.some(
+						(choice) =>
+							choice.selectionUuid === selection.uuid && choice.caseId === id,
+					)));
 		if (
 			!row ||
 			!(selection
@@ -344,7 +354,7 @@ async function runFormSnapshot(
 					record.menu?.caseListConfig?.additionalCaseTypes?.includes(
 						row.case_type,
 					) ||
-					(record.calculatedId &&
+					((record.calculatedId || acceptedChoice) &&
 						session.reachedCaseIds.get(selection.uuid) === id)
 				: menuOffersRecordType(module, row.case_type))
 		)
