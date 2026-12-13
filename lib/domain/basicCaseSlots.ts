@@ -1198,6 +1198,11 @@ export function basicCaseSlots(
 	if (known !== undefined) return known;
 	const f = caseSlotFacts(doc, formUuid);
 	const exclude = new Set(extra);
+	// Entry projections ask directly for the slots, before a caller can
+	// supply the writer's exclusions. A block never takes an opening slot.
+	for (const operation of f.operations)
+		if (needsCaseBlock(operation) || f.positionedOperations.has(operation.uuid))
+			exclude.add(operation.uuid);
 	const excluded = (uuid: Uuid) =>
 		options.forceBasic !== uuid && exclude.has(uuid);
 

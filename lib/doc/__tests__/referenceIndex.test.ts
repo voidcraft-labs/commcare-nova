@@ -2221,7 +2221,8 @@ describe("incremental maintenance", () => {
 				data_type: type.name === "member" ? "text" : villageType,
 			});
 		}
-		doc.refIndex = buildReferenceIndex(doc);
+		// Finish choosing the link and declarations before building the
+		// index. Its module walk caches expression facts by doc identity.
 		return { doc, source, own, change };
 	}
 
@@ -2338,10 +2339,8 @@ describe("incremental maintenance", () => {
 
 	function checkReceivingForm(guarded: boolean) {
 		const { doc, source, own, change } = guardedObservation("date");
-		if (!guarded) {
-			delete own.links;
-			doc.refIndex = buildReferenceIndex(doc);
-		}
+		if (!guarded) delete own.links;
+		doc.refIndex = buildReferenceIndex(doc);
 		assertAdmittedDoc(doc);
 		const full = mutationCommitVerdict(
 			doc,
@@ -2362,8 +2361,11 @@ describe("incremental maintenance", () => {
 				LOOKUP_CONTEXT_UNAVAILABLE,
 			),
 		).toEqual(full);
-		const scope = (mutation: Mutation) =>
-			incrementalValidationScope(doc, [mutation], edit(doc, mutation));
+		const scope = (mutation: Mutation) => {
+			const next = edit(doc, mutation);
+			expect(inferenceFingerprint(next)).toBe(inferenceFingerprint(doc));
+			return incrementalValidationScope(doc, [mutation], next);
+		};
 		expect(scope(change)?.formUuids).toEqual(
 			new Set([source.uuid, chosen.memberForm]),
 		);

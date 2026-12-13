@@ -862,6 +862,7 @@ interface CandidateNewCase {
 	readonly operationUuid: Uuid;
 	readonly caseType: string;
 	readonly own: boolean;
+	readonly block: boolean;
 }
 
 /** The creates HQ could give a datum, whatever their placement: the
@@ -883,6 +884,7 @@ function candidateNewCases(
 			operationUuid: own.uuid,
 			caseType: moduleCaseType,
 			own: true,
+			block: needsCaseBlock(own) || own.placement?.kind === "save-to-case",
 		});
 	for (const op of operations)
 		if (
@@ -897,23 +899,26 @@ function candidateNewCases(
 				operationUuid: op.uuid,
 				caseType: op.caseType,
 				own: false,
+				block: needsCaseBlock(op) || op.placement?.kind === "save-to-case",
 			});
 	return candidates;
 }
 
-/** The entries before an automatic link asks for any further creates.
- * A repeated open takes a position, and an ID minted inside a saved
- * block takes none. A named choice can consume only an actual tag. */
+/** First resolve which case types the links need, without guessing an
+ * ordinal. This can promote the menu to Advanced. Now use that plan's
+ * actual positions to match repeated choices. A repeated open takes a
+ * position, and an ID minted inside a saved block takes none. */
 function openingPositions(doc: BlueprintDoc, formUuid: Uuid, moduleUuid: Uuid) {
 	const positions = new Map<Uuid, number>();
+	const required = new Set(computeCarriedCreates(doc, formUuid, false).keys());
 	if (computeKindTriggers(doc, moduleUuid, false).length) {
-		buildEntryActionPlan(doc, formUuid, new Set()).actions.opens.forEach(
+		buildEntryActionPlan(doc, formUuid, required).actions.opens.forEach(
 			(open, index) => {
 				if (!open.repeat) positions.set(open.operationUuid, index);
 			},
 		);
 	} else {
-		const slots = basicCaseSlots(doc, formUuid);
+		const slots = basicCaseSlots(doc, formUuid, { carried: required });
 		const form = doc.forms[formUuid];
 		const own =
 			form.type === "registration" && slots.own?.kind === "basic"
@@ -1042,6 +1047,7 @@ export function carriedCreates(
 function computeCarriedCreates(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
+	matchAllocatedTags = true,
 ): ReadonlyMap<Uuid, Uuid> {
 	const form = doc.forms[formUuid];
 	const links =
@@ -1060,18 +1066,48 @@ function computeCarriedCreates(
 	if (moduleUuid === undefined) return new Map();
 	const candidates = candidateNewCases(doc, formUuid, moduleUuid);
 	if (candidates.length === 0) return new Map();
-	// Consuming an opening tag can only affect a later choice.
-	let positions: ReadonlyMap<Uuid, number> | undefined;
+	// The first pass must not make an interleaved block displace a
+	// possible open of the same type. With no open, keep the demand so
+	// that a missing ID still gets the existing placement refusal.
+	const repeatedType =
+		new Set(candidates.map((row) => row.caseType)).size < candidates.length;
+	const positions =
+		matchAllocatedTags && repeatedType
+			? openingPositions(doc, formUuid, moduleUuid)
+			: undefined;
+	const possible = new Set(
+		candidates.filter((row) => !row.block).map((row) => row.caseType),
+	);
+	const opened = new Set(
+		candidates
+			.filter((row) => positions?.has(row.operationUuid))
+			.map((row) => row.caseType),
+	);
+	const available = candidates.filter((row) => {
+		if (opened.has(row.caseType)) return positions?.has(row.operationUuid);
+		return !row.block || !possible.has(row.caseType);
+	});
+	if (positions) {
+		const ordinal = (row: CandidateNewCase) =>
+			positions.get(row.operationUuid) ?? Number.MAX_SAFE_INTEGER;
+		available.sort((a, b) => ordinal(a) - ordinal(b));
+	}
 	const source = [
 		...frameSelections(doc, moduleUuid, formUuid).map((row) => ({
 			...row,
 			candidate: undefined,
 		})),
-		...candidates.map((candidate) => ({
-			key: undefined,
-			caseType: candidate.caseType as string | undefined,
-			candidate: candidate.operationUuid,
-		})),
+		...available.map((candidate) => {
+			const index = positions?.get(candidate.operationUuid);
+			return {
+				key:
+					index === undefined
+						? undefined
+						: allocatedCaseKey(candidate.caseType, index),
+				caseType: candidate.caseType as string | undefined,
+				candidate: candidate.operationUuid,
+			};
+		}),
 	];
 	const ownCandidate = candidates.find((candidate) => candidate.own);
 	const carriedBy = new Map<Uuid, Uuid>();
@@ -1086,8 +1122,7 @@ function computeCarriedCreates(
 			linkTargetResolves(doc, target)
 		) {
 			let unused = [...source];
-			const selections = targetSelections(doc, target);
-			for (const [at, datum] of selections.entries()) {
+			for (const datum of targetSelections(doc, target)) {
 				const match = unused.find(
 					(candidate) =>
 						candidate.caseType !== undefined &&
@@ -1095,17 +1130,7 @@ function computeCarriedCreates(
 				);
 				if (match === undefined) continue;
 				if (match.candidate !== undefined) carry(match.candidate, link.uuid);
-				if (at === selections.length - 1) break;
-				unused = unused.filter((row) => {
-					if (row.candidate === undefined) return row.key !== datum.key;
-					positions ??= openingPositions(doc, formUuid, moduleUuid);
-					const index = positions.get(row.candidate);
-					return (
-						index === undefined ||
-						!row.caseType ||
-						allocatedCaseKey(row.caseType, index) !== datum.key
-					);
-				});
+				unused = unused.filter((row) => row.key !== datum.key);
 			}
 		}
 		const read = [
@@ -1216,7 +1241,7 @@ export function advancedKindTriggers(
 function computeKindTriggers(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
-	includeLinks = true,
+	matchAllocatedTags = true,
 ): readonly AdvancedKindReason[] {
 	const module = doc.modules[moduleUuid];
 	if (module === undefined) return [];
@@ -1235,8 +1260,9 @@ function computeKindTriggers(
 		if (!form || form.shadowOf) continue;
 		if (usesFormEntryActions(form))
 			found.push({ kind: "form-entry", formUuid });
-		if (!includeLinks) continue;
-		const links = carriedCreates(doc, formUuid);
+		const links = matchAllocatedTags
+			? carriedCreates(doc, formUuid)
+			: computeCarriedCreates(doc, formUuid, false);
 		if (links.size === 0) continue;
 		const carriedSet = new Set(links.keys());
 		for (const [operationUuid, linkUuid] of links)
@@ -1446,10 +1472,10 @@ function buildEntryActionPlan(
 				: heldWorkerBlockExpresses(f, op))
 		)
 			continue;
+		if (f.positionedOperations.has(op.uuid) || needsCaseBlock(op)) continue;
 		const load = advancedLoadOf(f, op);
 		if (load !== undefined && loadClause(f, op, load) === undefined) {
-			if (!f.positionedOperations.has(op.uuid) && !needsCaseBlock(op))
-				loadUpdates.push([load.kind === "worker" ? "worker" : load.index, op]);
+			loadUpdates.push([load.kind === "worker" ? "worker" : load.index, op]);
 			if (load.kind === "worker") {
 				workerLoad = true;
 				workerHeld ??= heldTagOf(op);

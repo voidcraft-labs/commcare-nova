@@ -25,21 +25,17 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
       - name: Check choice identity and case property eligibility
         run: |
           npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/__tests__/{formLinkProjection,linkCarriedCreates,extensionCaseEmission}.test.ts lib/domain/__tests__/advancedEntryDatums.test.ts lib/commcare/validator/rules/__tests__/advancedModule.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check the Web Apps choice after a closed registration
-        if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'claims a Search result on the Basic Web Apps list|allocated child ID|basic registration'
       - name: Inspect the prior behavior
         if: ${{ !cancelled() }}
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=9a3311f8 --worktree -- lib/domain/{caseLinkOwners,entryDatumSupplies,caseOperationLinks,advancedEntryDatums,basicCaseSlots}.ts lib/commcare/validator/rules/caseOperations.ts lib/doc/incrementalValidationScope.ts lib/preview/engine/{formOpeningAction,serverSearchRead}.ts
-          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/__tests__/formLinkProjection.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'into the second choice when the first tag is|one check covers both household lookups|both lookups|only the later check|checks the saved answer on a retyped child|checks the incoming property for a lone write|rechecks the receiving form when Android can pass a village|claims a Search result on the Basic Web Apps list' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=ee2e1d55 --worktree -- lib/domain/{advancedEntryDatums,basicCaseSlots}.ts
+          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts -t 'episode link placement' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-480 |head -70
           grep -q 'failed' "$RUNNER_TEMP/controls"

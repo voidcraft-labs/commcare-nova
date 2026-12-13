@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	addFixtureField,
@@ -6,6 +6,7 @@ import {
 	caseListConfig,
 } from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
+import { planFormCaseWire } from "@/lib/commcare/casePlacementPlan";
 import {
 	formLinkProjectionContext,
 	projectAfterSubmit,
@@ -30,6 +31,10 @@ const SOURCE = testUuid("review-form");
 const EPISODES = testUuid("episodes-menu");
 const FOLLOWUP = testUuid("refer-form");
 const CHILD = testUuid("allocated-episode");
+const SECOND = testUuid("second-episode");
+const REVIEW = testUuid("review-episode");
+const VISITS = testUuid("visits-menu");
+const VISIT = testUuid("visit");
 const NAME = testUuid("episode-name");
 const NOTE = testUuid("note");
 const REFERRAL = testUuid("referral-id");
@@ -39,11 +44,22 @@ const referral = {
 	relationship: "child",
 } as const;
 
-/** A numbered slot supplies its ID to Save to Case. In the repeat and
- * block examples, Basic and Save to Case each create their own episode. */
-function episodeDoc(scenario: 0 | 1 | "repeat" | "block", separate = false) {
+/** A numbered slot supplies its ID to Save to Case. In the other examples,
+ * Case Management and Save to Case each create their own episode. */
+function episodeDoc(
+	scenario:
+		| 0
+		| 1
+		| "repeat"
+		| "block"
+		| "interleaved"
+		| "closed-visit"
+		| "extension",
+	separate = false,
+) {
 	const copyId = typeof scenario === "number";
-	const slot = scenario === 1 || scenario === "repeat" ? 1 : 0;
+	const repeated = scenario === "repeat" || scenario === "interleaved";
+	const withVisit = scenario === "closed-visit" || scenario === "extension";
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
 	const doc = buildDoc({
 		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
@@ -51,6 +67,7 @@ function episodeDoc(scenario: 0 | 1 | "repeat" | "block", separate = false) {
 			{ name: "household", properties: [] },
 			{ name: "episode", properties: [{ name: "note", label: "Note" }] },
 			{ name: "reviewed", properties: [] },
+			...(withVisit ? [{ name: "visit", properties: [] }] : []),
 		],
 		modules: [
 			{
@@ -92,6 +109,18 @@ function episodeDoc(scenario: 0 | 1 | "repeat" | "block", separate = false) {
 					},
 				],
 			},
+			...(withVisit
+				? [
+						{
+							uuid: VISITS,
+							name: "Visits",
+							caseType: "visit",
+							caseListMenuItem: {},
+							caseListConfig: list(),
+							forms: [],
+						},
+					]
+				: []),
 		],
 	});
 	const child: CaseOperation = {
@@ -109,10 +138,33 @@ function episodeDoc(scenario: 0 | 1 | "repeat" | "block", separate = false) {
 				target: { kind: "session" },
 			},
 		],
-		placement: { kind: "basic", slot: "subcase", index: slot },
 	};
 	const source = doc.forms[SOURCE].caseOperations;
 	if (!source) throw new Error("Expected a household follow-up.");
+	if (withVisit) {
+		// Both this visit and the following episode need fresh placement.
+		source.push({
+			...child,
+			uuid: VISIT,
+			id: "visit",
+			caseType: "visit",
+			...(scenario === "closed-visit" && { closeAfter: true as const }),
+			links: [
+				{
+					identifier: "parent",
+					relationship: scenario === "extension" ? "extension" : "child",
+					targetType: "household",
+					target: { kind: "session" },
+				},
+			],
+		});
+	} else {
+		child.placement = {
+			kind: "basic",
+			slot: "subcase",
+			index: scenario === 1 || repeated ? 1 : 0,
+		};
+	}
 	if (scenario === "block")
 		source.push({
 			uuid: testUuid("another-household"),
@@ -140,7 +192,7 @@ function episodeDoc(scenario: 0 | 1 | "repeat" | "block", separate = false) {
 	source.push(
 		copyId ? { ...child, condition: { kind: "match-none" as const } } : child,
 		{
-			uuid: testUuid("review-episode"),
+			uuid: REVIEW,
 			id: "review",
 			action: "create",
 			caseType: "episode",
@@ -150,7 +202,14 @@ function episodeDoc(scenario: 0 | 1 | "repeat" | "block", separate = false) {
 			placement: { kind: "save-to-case", path: ["nova_operations", "review"] },
 		},
 	);
-	if (scenario === "repeat") {
+	if (scenario === "interleaved")
+		source.push({
+			...child,
+			uuid: SECOND,
+			id: "second_episode",
+			placement: { kind: "basic", slot: "subcase", index: 2 },
+		});
+	if (repeated) {
 		const repeat = testUuid("past-episodes");
 		const name = testUuid("past-episode-name");
 		addFixtureField(doc, SOURCE, {
@@ -397,3 +456,66 @@ it.each([
 		expect(stored.edges("reviewed", "referral")).toEqual([]);
 	},
 );
+
+describe("episode link placement", () => {
+	function datum(tag: string, from: string) {
+		return {
+			type: "datum",
+			id: `case_id_${tag}`,
+			value: sessionDataRef(`case_id_new_${from}`),
+		};
+	}
+
+	it("skips the retyped block between two Basic children after a repeat", () => {
+		const doc = episodeDoc("interleaved");
+		chooseTwoEpisodes(doc, "new_episode_1");
+		expect(projectedDatums(doc)).toEqual([
+			datum("new_episode_1", "episode_1"),
+			datum("current", "episode_2"),
+		]);
+		expect(planFormCaseWire(doc, SOURCE)).toMatchObject({
+			kind: "basic",
+			datums: [{ operationUuid: CHILD }, { operationUuid: SECOND }],
+			saveToCase: [{ subject: { operationUuid: REVIEW }, held: true }],
+		});
+	});
+
+	it("reuses the first Basic child after a visit created and closed in a block", () => {
+		const doc = episodeDoc("closed-visit");
+		chooseTwoEpisodes(doc, "new_episode_1");
+		expect(projectedDatums(doc)).toEqual([
+			datum("new_episode_1", "episode_0"),
+			datum("current", "episode_0"),
+		]);
+		expect(planFormCaseWire(doc, SOURCE)).toMatchObject({
+			kind: "basic",
+			datums: [{ operationUuid: CHILD }],
+			saveToCase: [
+				{ subject: { operationUuid: VISIT }, held: false },
+				{ subject: { operationUuid: REVIEW }, held: true },
+			],
+		});
+	});
+
+	it("reuses the second Advanced open when a visit extension is carried first", () => {
+		const doc = episodeDoc("extension");
+		chooseTwoEpisodes(doc, "new_episode_0");
+		doc.forms[FOLLOWUP].caseSelections?.unshift({
+			uuid: testUuid("visit-choice"),
+			name: "Visit",
+			tag: "visit",
+			caseType: "visit",
+			source: { kind: "choose", module: VISITS },
+		});
+		expect(projectedDatums(doc)).toEqual([
+			datum("visit", "visit_0"),
+			datum("new_episode_0", "episode_1"),
+			datum("current", "episode_1"),
+		]);
+		expect(planFormCaseWire(doc, SOURCE)).toMatchObject({
+			kind: "advanced",
+			datums: [{ operationUuid: VISIT }, { operationUuid: CHILD }],
+			saveToCase: [{ subject: { operationUuid: REVIEW }, held: true }],
+		});
+	});
+});
