@@ -9,9 +9,26 @@ import {
 	searchPromptWorkerPlaceFixture,
 	WORKER_PLACE_SEARCH_MENUS,
 } from "@/lib/commcare/__tests__/searchPromptFixture";
-import type { SearchInputDef } from "@/lib/domain";
-import { hiddenSearchInputDef, simpleSearchInputDef } from "@/lib/domain";
-import { sessionContext, term } from "@/lib/domain/expression";
+import {
+	advancedSearchInputDef,
+	hiddenSearchInputDef,
+	type SearchInputDef,
+	simpleSearchInputDef,
+} from "@/lib/domain";
+import {
+	and,
+	count,
+	eq,
+	ifExpr,
+	input,
+	literal,
+	matchAll,
+	matchesPattern,
+	prop,
+	sessionContext,
+	term,
+	whenInput,
+} from "@/lib/domain/expression";
 import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import {
 	previewAsMe,
@@ -202,6 +219,83 @@ it("waits for the lookup data its choice lists read, then refuses an empty table
 	rerender({ lookup: undefined, failed: true });
 	expect(result.current.pending).toBeUndefined();
 	expect(result.current.refusal).toBeUndefined();
+});
+
+it("keeps a guarded default pending through a missing restore and a failed table load", () => {
+	if (promptLookupContext.kind !== "available")
+		throw new Error("The prompt fixture needs its lookup tables.");
+	const tables = promptLookupContext.definitions;
+	const lookup = previewLookupData({
+		projectRevision: "1",
+		definitions: tables,
+		rowsByTable: promptLookupRows,
+	});
+	const uuid = testUuid("guarded-query");
+	const initial = `O'Brien said "hello"`;
+	const condition = and(
+		matchesPattern(count({ kind: "worker-groups", where: [] }), "^1$"),
+		eq(
+			count({ kind: "table-rows", tableId: tables[0].id, where: [] }),
+			literal(3),
+		),
+	);
+	const fields = [
+		advancedSearchInputDef(
+			uuid,
+			"query",
+			"Query",
+			"text",
+			ifExpr(
+				condition,
+				whenInput(input(uuid), eq(prop("person", "case_name"), input(uuid))),
+				matchAll(),
+			),
+			{ default: term(literal(initial)) },
+		),
+	];
+	const environment = runEnvironment(fields);
+	const { result, rerender, unmount } = renderHook(
+		({
+			restored,
+			table,
+		}: {
+			restored: boolean;
+			table: "loading" | "error" | "ready";
+		}) =>
+			useSearchInputRunState({
+				scopeKey: "people",
+				searchInputs: fields,
+				session,
+				environment: {
+					...environment,
+					caseDatabase: restored
+						? {
+								rows: [],
+								indices: [],
+								workerGroups: [{ id: "north", name: "North", details: [] }],
+							}
+						: null,
+					lookup: table === "ready" ? lookup : undefined,
+				},
+				lookupLoading: table === "loading",
+				lookupLoadFailed: table === "error",
+			}),
+		{ initialProps: { restored: false, table: "ready" } },
+	);
+	try {
+		expect(result.current.pending).toBe(true);
+		expect(result.current.draft.size).toBe(0);
+		rerender({ restored: true, table: "error" });
+		expect(result.current.pending).toBe(true);
+		expect(result.current.pendingPromptData).toBe("lookup");
+		rerender({ restored: true, table: "loading" });
+		expect(result.current.pending).toBe(true);
+		rerender({ restored: true, table: "ready" });
+		expect(result.current.pending).toBeUndefined();
+		expect(result.current.draft.get("query")).toBe(initial);
+	} finally {
+		unmount();
+	}
 });
 
 function runEnvironment(inputs: readonly SearchInputDef[]) {

@@ -1014,8 +1014,6 @@ export function CaseListScreen({
 			searchConstraintsReadRestoredCases(config?.searchInputs ?? [])) ||
 			searchChoicesReadRestoredCases(config?.searchInputs ?? []) ||
 			searchDefaultsReadRestoredCases(config?.searchInputs ?? []));
-	const constraintCasesFailed =
-		waitsForConstraintCases && deviceCaseLoad.status === "error";
 	const searchRun = useSearchInputRunState({
 		scopeKey: JSON.stringify([
 			scopeEpoch,
@@ -1031,6 +1029,8 @@ export function CaseListScreen({
 		session: searchSession,
 		environment: searchEnvironment,
 		rules: platformRules,
+		projectedModule: mod,
+		lookupLoading: lookupStatus.kind === "loading",
 		lookupLoadFailed: lookupStatus.kind === "error",
 		waitsForConstraintCases,
 	});
@@ -4455,6 +4455,23 @@ export function CaseListScreen({
 
 	// ── Panes ──
 
+	const searchDataFailure =
+		(waitsForConstraintCases || searchRun.pendingPromptData === "cases") &&
+		deviceCaseLoad.status === "error" ? (
+			<CasesLoadFailureNotice
+				onRetry={deviceCaseLoad.retry}
+				deviceCasesFailed
+			/>
+		) : searchRun.pendingPromptData === "lookup" &&
+			lookupStatus.kind === "error" ? (
+			<CaseListEmptyNotice
+				title={message("searchTableLoadFailed")}
+				description={lookupStatus.message ?? message("searchTableNeeded")}
+				tone="error"
+				action={{ label: message("tryAgain"), onClick: retryLookupData }}
+			/>
+		) : undefined;
+
 	/* Browse: the pane sits beside Results whenever the action applies.
 	 * Search first: the pane IS the screen until a search completes, then it
 	 * steps aside for Results, which carries Search again. A Search screen
@@ -4519,12 +4536,7 @@ export function CaseListScreen({
 				</div>
 				{accessPhase === "authorized" &&
 					searchRun.pending === true &&
-					(constraintCasesFailed ? (
-						<CasesLoadFailureNotice
-							onRetry={deviceCaseLoad.retry}
-							deviceCasesFailed
-						/>
-					) : (
+					(searchDataFailure ?? (
 						<p
 							role="status"
 							data-search-waiting
@@ -5166,12 +5178,7 @@ export function CaseListScreen({
 			{step === "results" &&
 				accessPhase === "authorized" &&
 				searchRun.pending === true &&
-				(constraintCasesFailed ? (
-					<CasesLoadFailureNotice
-						onRetry={deviceCaseLoad.retry}
-						deviceCasesFailed
-					/>
-				) : (
+				(searchDataFailure ?? (
 					<p
 						role="status"
 						data-search-waiting

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { SearchInputDef } from "@/lib/domain";
+import type { Module, SearchInputDef } from "@/lib/domain";
 import { PLATFORMS } from "@/lib/domain/platforms";
 import { PreviewDataRefusal, readPreviewScreen } from "../engine/dataRefusal";
 import {
@@ -9,6 +9,7 @@ import {
 	type PreviewSearchSessionValues,
 } from "../engine/identity";
 import type { SearchInputValues } from "../engine/runtimeBindings";
+import { pendingSearchPromptData } from "../engine/searchCsqlRuntime";
 import type { PreviewSearchEnvironment } from "../engine/searchExpressionEvaluation";
 import {
 	buildSearchRunState,
@@ -87,6 +88,8 @@ export interface SearchInputRunState {
 	 *  search runs before its choice lists are judged, and a search pressed
 	 *  now would carry no hidden value. Their arrival opens it as above. */
 	readonly pending?: true;
+	/** Which device load a generated prompt check still needs. */
+	readonly pendingPromptData?: "cases" | "lookup";
 }
 
 const DEFAULT_RULES = previewPlatformRules(
@@ -105,9 +108,11 @@ export function useSearchInputRunState(args: {
 		PreviewPlatformRules,
 		"hiddenSearchField" | "searchAddressPicker"
 	>;
-	/** The lookup data failed to load, so the screen opens over what the
-	 *  data it holds covers rather than waiting for data that will not
-	 *  arrive. */
+	/** The effective menu can omit Search for a particular selection. */
+	readonly projectedModule?: Module;
+	readonly lookupLoading?: boolean;
+	/** An ordinary choice list can open over the data it holds. A generated
+	 *  guard needs its table to decide whether to allow the request. */
 	readonly lookupLoadFailed?: boolean;
 	readonly waitsForConstraintCases?: boolean;
 }): SearchInputRunState {
@@ -118,6 +123,19 @@ export function useSearchInputRunState(args: {
 	 * session still waiting for its worker, or for the lookup data those
 	 * reads read, is read not at all. */
 	const waitingForWorker = awaitsPreviewIdentity(args.session);
+	const { doc, moduleUuid } = args.environment;
+	const menu = args.projectedModule ?? doc.modules[moduleUuid];
+	const casesMissing = args.environment.caseDatabase === null;
+	const lookupMissing =
+		args.lookupLoading === true || args.lookupLoadFailed === true;
+	const pendingPromptData = useMemo(
+		() =>
+			pendingSearchPromptData(doc, menu, {
+				cases: casesMissing,
+				lookup: lookupMissing,
+			}),
+		[doc, menu, casesMissing, lookupMissing],
+	);
 	const ranges = useSearchRangeOpening(
 		args.scopeKey,
 		args.environment.moduleUuid,
@@ -129,6 +147,7 @@ export function useSearchInputRunState(args: {
 	const pending =
 		waitingForWorker ||
 		args.waitsForConstraintCases === true ||
+		pendingPromptData !== undefined ||
 		ranges.pending ||
 		ranges.retry !== undefined ||
 		(args.lookupLoadFailed !== true &&
@@ -215,6 +234,7 @@ export function useSearchInputRunState(args: {
 		[current.submitted, current.submittedHidden],
 	);
 	return {
+		pendingPromptData,
 		retryOpening: ranges.retry,
 		openingMessage: ranges.message,
 		openingStopped: ranges.stopped,

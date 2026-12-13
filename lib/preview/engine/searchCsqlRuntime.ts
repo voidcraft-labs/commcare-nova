@@ -37,7 +37,11 @@ import {
 import type { CsqlNode } from "@/lib/commcare/csql/tree";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
-import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
+import {
+	identityLookupWireNaming,
+	LOOKUP_FIXTURE_ID_PREFIX,
+	type LookupWireNaming,
+} from "@/lib/commcare/lookup/naming";
 import {
 	emitSearchFilterValue,
 	searchRequestKey,
@@ -45,11 +49,15 @@ import {
 import { getAdvancedArmPredicates } from "@/lib/commcare/suite/case-search/searchPrompts";
 import {
 	composeXPathQueryClauses,
+	composeXPathQueryEmission,
 	type XPathQueryClause,
 } from "@/lib/commcare/suite/case-search/xpathQuery";
 import type { SearchInputInstanceId } from "@/lib/commcare/xpath/wire/fromExpression";
 import { STANDALONE_SEARCH_INPUT_INSTANCE_ID } from "@/lib/commcare/xpath/wire/instances";
-import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
+import {
+	serializeWire,
+	wireChildren,
+} from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	type BlueprintDoc,
@@ -295,6 +303,76 @@ export function moduleSearchReadsCaseDatabase(
 		config.searchInputs.length > 0 ||
 		isOrdinaryCaseSearchConfig(module.caseSearchConfig);
 	return hasSearch && searchCsqlReadsCaseDatabase(config);
+}
+
+/** A manual press checks the prompts before the request's runtime values
+ * are worked out. Only a guard attached to a prompt can need that data
+ * early. A separate clause that reads the same fixture waits at submission.
+ * The screen memoizes this inspection while a requested load is missing. */
+export function pendingSearchPromptData(
+	doc: BlueprintDoc,
+	module: Module | undefined,
+	missing: { readonly cases: boolean; readonly lookup: boolean },
+): "cases" | "lookup" | undefined {
+	const config = module?.caseListConfig;
+	if (!module || !config?.searchInputs.length) return;
+	const cases = missing.cases && moduleSearchReadsCaseDatabase(module);
+	if (!cases && !missing.lookup) return;
+
+	// The identities suffice before the lookup definitions arrive. Simple
+	// prompts derive a comparison of the answer alone, so omit those rows.
+	const naming = identityLookupWireNaming();
+	const datumId = caseListStepDatumId(doc, module.uuid);
+	const caseDatums = new Set<string>();
+	let emission: ReturnType<typeof composeXPathQueryEmission>;
+	try {
+		emission = composeXPathQueryEmission(
+			config,
+			undefined,
+			moduleExpressionContexts(doc, module.uuid, naming),
+			naming,
+			undefined,
+			(ref) => {
+				const id = datumId(ref);
+				if (
+					id &&
+					(ref.kind === "worker-record" || ref.kind === "tile-group-parents")
+				)
+					caseDatums.add(id);
+				return id;
+			},
+		);
+	} catch {
+		// As in searchInputValidation.ts, a config that cannot be emitted
+		// during an edit supplies no secondary check.
+		return;
+	}
+	let lookup = false;
+	const waitsForCases = (node: WireExpr): boolean => {
+		if (node.k === "path" && node.root.k === "instance") {
+			const id = node.root.decl.id;
+			if (id.startsWith(LOOKUP_FIXTURE_ID_PREFIX)) lookup = true;
+			if (cases && (id === "groups" || id === "locations" || id === "casedb"))
+				return true;
+			if (
+				cases &&
+				id === "commcaresession" &&
+				node.steps[1]?.name === "data" &&
+				caseDatums.has(node.steps[2]?.name ?? "")
+			)
+				return true;
+		}
+		return wireChildren(node).some(waitsForCases);
+	};
+	for (const rejection of emission?.runtimeRejections ?? []) {
+		if (
+			!rejection.inputNames?.length ||
+			isSilentRuntimeCsqlRejection(rejection.kind)
+		)
+			continue;
+		if (waitsForCases(rejection.condition)) return "cases";
+	}
+	return lookup && missing.lookup ? "lookup" : undefined;
 }
 
 /**

@@ -4,6 +4,7 @@ import { isSilentRuntimeCsqlRejection } from "@/lib/commcare/csql/segment";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
 import { workerPromptCheck } from "@/lib/commcare/generatedSearchWording";
+import { identityLookupWireNaming } from "@/lib/commcare/lookup/naming";
 import {
 	buildRuntimeCsqlPromptValidations,
 	type ComposedXPathQuery,
@@ -259,15 +260,15 @@ function composedSearch(
 	environment: PreviewSearchEnvironment,
 ): ComposedXPathQuery | undefined | null {
 	try {
+		// A lookup in a separate clause must not suppress this prompt's
+		// check while definitions load. An unbound fixture still leaves
+		// its own guard to the device that holds it.
+		const naming = environment.lookup?.naming ?? identityLookupWireNaming();
 		return composeXPathQueryEmission(
 			caseListConfig,
 			caseType,
-			moduleExpressionContexts(
-				environment.doc,
-				environment.moduleUuid,
-				environment.lookup?.naming,
-			),
-			environment.lookup?.naming,
+			moduleExpressionContexts(environment.doc, environment.moduleUuid, naming),
+			naming,
 			undefined,
 			caseListStepDatumId(environment.doc, environment.moduleUuid),
 		);
@@ -338,7 +339,7 @@ function runtimeRejectionDecision(
 					includeFixtureAliases: true,
 				})),
 	]);
-	if (environment.caseDatabase !== undefined) {
+	if (environment.caseDatabase != null) {
 		instances.set(
 			"casedb",
 			caseDatabaseXPathInstance(

@@ -1,0 +1,40 @@
+name: Targeted search-data-checks tests
+on:
+  push:
+    branches: [step7/search-data-checks]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - name: Check opening data and worker branches
+        run: npm test -- --maxWorkers=1 lib/preview/hooks/__tests__/useSearchInputRunState.test.tsx lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/engine/__tests__/searchCsqlRuntime.test.ts lib/preview/engine/__tests__/searchRunState.test.ts lib/preview/engine/__tests__/useCaseDatabaseSnapshot.test.ts lib/preview/engine/__tests__/searchInputConstraints.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Verify a search could open before the worker data arrived
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=9d7fb5406e1fa126985100929934cf5b51c600da --worktree -- components/preview/screens/CaseListScreen.tsx lib/preview/engine/searchCsqlRuntime.ts lib/preview/engine/searchInputValidation.ts lib/preview/hooks/useSearchInputRunState.ts lib/preview/runtimeMessages.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 lib/preview/hooks/__tests__/useSearchInputRunState.test.tsx -t 'keeps a guarded default pending' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |expected|actual' "$RUNNER_TEMP/old"|cut -c1-300|head -20
+          grep -Eq ' FAIL .*keeps a guarded default pending' "$RUNNER_TEMP/old"
