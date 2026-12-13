@@ -181,11 +181,11 @@ export function previousTaskRoutes(appId: string) {
 	};
 }
 
-/** Check job passes its existing case to Add note. The Basic menu uses
- * its own list. A named selection asks for that list explicitly. */
+/** Check job passes its existing case to Add note or starts itself again.
+ * Inspect can save a local change before the worker starts the self-link. */
 export function buildJobNoteBlueprint(
 	appId: string,
-	choice: "implicit" | "explicit" = "implicit",
+	link: "implicit" | "explicit" | "this-form" = "implicit",
 ): BlueprintDoc {
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
 	return buildDoc(
@@ -210,7 +210,17 @@ export function buildJobNoteBlueprint(
 						{
 							name: "Inspect",
 							type: "followup",
-							fields: [f({ kind: "text", id: "inspection" })],
+							postSubmit: link === "this-form" ? "module" : undefined,
+							fields: [
+								f({
+									kind: "text",
+									id: "inspection",
+									...(link === "this-form" && {
+										label: "Inspection",
+										caseWrite: { caseType: "job", property: "note" },
+									}),
+								}),
+							],
 						},
 					],
 				},
@@ -238,7 +248,7 @@ export function buildJobNoteBlueprint(
 		(candidate) => {
 			const [jobs, notes] = candidate.moduleOrder;
 			const [note] = candidate.formOrder[notes];
-			if (choice === "explicit") {
+			if (link === "explicit") {
 				candidate.forms[note].caseSelections = [
 					{
 						uuid: testUuid("job-choice"),
@@ -252,7 +262,10 @@ export function buildJobNoteBlueprint(
 			candidate.forms[candidate.formOrder[jobs][0]].formLinks = [
 				{
 					uuid: testUuid("add-job-note"),
-					target: { type: "form", moduleUuid: notes, formUuid: note },
+					target:
+						link === "this-form"
+							? { type: "this-form" }
+							: { type: "form", moduleUuid: notes, formUuid: note },
 				},
 			];
 		},

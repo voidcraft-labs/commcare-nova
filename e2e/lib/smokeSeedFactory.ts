@@ -875,6 +875,24 @@ export async function createSmokeBuilders(
 		return appId;
 	}
 
+	async function seedJobLink(link: "implicit" | "this-form") {
+		const appId = await seedRuntimeApp("Job notes", (id) =>
+			buildJobNoteBlueprint(id, link),
+		);
+		for (const name of ["Valve", "Pipe"]) {
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: "job",
+					case_name: name,
+					status: "open",
+					properties: { note: `${name} inspection` },
+				},
+			});
+		}
+		return { appId };
+	}
+
 	async function seedPreviousSharedCase(
 		extraChoice: Parameters<typeof buildPreviousSharedCaseBlueprint>[1],
 	) {
@@ -1487,21 +1505,8 @@ export async function createSmokeBuilders(
 			};
 		},
 
-		"job-note-link": async () => {
-			const appId = await seedRuntimeApp("Job notes", buildJobNoteBlueprint);
-			for (const name of ["Valve", "Pipe"]) {
-				await caseStore.insert({
-					appId,
-					row: {
-						case_type: "job",
-						case_name: name,
-						status: "open",
-						properties: { note: `${name} inspection` },
-					},
-				});
-			}
-			return { appId };
-		},
+		"job-note-link": () => seedJobLink("implicit"),
+		"job-self-link": () => seedJobLink("this-form"),
 		"previous-task": async () => {
 			const { appId, baseSeq } = await createExplicitBlankApp(
 				SEED.userId,

@@ -63,45 +63,88 @@ async function expectEmptyReturn(page: Page) {
 	return filter;
 }
 
-test("Web Apps offers Add note after replacing a closed job on a Basic list", {
-	tag: "@seed:job-note-link",
-}, async ({ scenario, page }) => {
-	const { appId } = seedFor(scenario, "job-note-link");
+async function openJobs(page: Page, appId: string) {
+	await openBuilder(page, `/build/${appId}`);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await page
+		.locator("main")
+		.getByRole("button", { name: /^Jobs\b/ })
+		.click();
+}
+
+async function replaceClosedJob(
+	page: Page,
+	menu: "Jobs" | "Notes",
+	form: "Check job" | "Add note",
+) {
 	const main = page.locator("main");
 	const trail = page.getByRole("navigation", { name: "Page navigation" });
 	const valve = main.getByRole("button", { name: /^View details for Valve\b/ });
 	const pipe = main.getByRole("button", { name: /^View details for Pipe\b/ });
 	const next = main.getByRole("button", { name: "Continue", exact: true });
-	const addNote = main.getByRole("button", { name: "Add note", exact: true });
-	await openBuilder(page, `/build/${appId}`);
-	await page.getByRole("button", { name: "Preview", exact: true }).click();
-	await main.getByRole("button", { name: /^Jobs\b/ }).click();
+	const linked = main.getByRole("button", { name: form, exact: true });
 	await valve.click();
 	await next.click();
 	await main.getByRole("button", { name: "Check job", exact: true }).click();
 	await main.getByRole("textbox", { name: "Done" }).fill("yes");
 	await main.getByRole("button", { name: "Submit", exact: true }).click();
 
-	// Check job passed Valve to Add note, but Valve just closed. Notes
-	// waits for a new choice even though only Pipe remains.
+	// Valve just closed. The list waits for a new choice even though
+	// only Pipe remains. The linked command comes after that choice.
 	const filter = await expectEmptyReturn(page);
-	await expect(trail).toContainText("Notes");
-	await expect(trail).not.toContainText("Add note");
-	await expect(addNote).toHaveCount(0);
+	await expect(trail).toContainText(menu);
+	await expect(trail).not.toContainText(form);
+	await expect(linked).toHaveCount(0);
 	await filter.press("Enter");
 	await expect(pipe).toBeVisible();
 	await expect(valve).toHaveCount(0);
 	await pipe.click();
 	await next.click();
 
-	// The choice comes before the form command, even on a one-form menu.
-	await expect(addNote).toBeVisible();
+	await expect(linked).toBeVisible();
 	await expect(trail).toContainText("Pipe");
+	return linked;
+}
+
+test("Web Apps offers Add note after replacing a closed job on a Basic list", {
+	tag: "@seed:job-note-link",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "job-note-link");
+	const main = page.locator("main");
+	const trail = page.getByRole("navigation", { name: "Page navigation" });
+	await openJobs(page, appId);
+	const addNote = await replaceClosedJob(page, "Notes", "Add note");
 	await addNote.click();
 	await expect(main.getByRole("textbox", { name: "Note" })).toHaveValue(
 		"Pipe inspection",
 	);
 	await expect(trail).toContainText(/Notes.*Pipe.*Add note/);
+});
+
+test("Web Apps offers both forms when a Basic self-link carries a closed job", {
+	tag: "@seed:job-self-link",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "job-self-link");
+	const main = page.locator("main");
+	const inspect = main.getByRole("button", { name: "Inspect", exact: true });
+	const inspection = main.getByRole("textbox", { name: "Inspection" });
+	await openJobs(page, appId);
+
+	// Saving Pipe makes the next opening signed. Choose Check job from
+	// its ordinary menu so no earlier link supplies its entry.
+	await main.getByRole("button", { name: /^View details for Pipe\b/ }).click();
+	await main.getByRole("button", { name: "Continue", exact: true }).click();
+	await inspect.click();
+	await expect(inspection).toHaveValue("Pipe inspection");
+	await inspection.fill("Pipe checked");
+	await main.getByRole("button", { name: "Submit", exact: true }).click();
+
+	await replaceClosedJob(page, "Jobs", "Check job");
+	await inspect.click();
+	await expect(inspection).toHaveValue("Pipe checked");
+	await expect(
+		page.getByRole("navigation", { name: "Page navigation" }),
+	).toContainText(/Jobs.*Pipe.*Inspect/);
 });
 
 test("Previous resumes the source task and retains its saved record world", {
