@@ -6052,6 +6052,9 @@ describe("engine → builder → executor acceptance", () => {
 											uuid: U("mixed"),
 											id: "mixed",
 											kind: "hidden",
+											...(branch === "always-text" && {
+												answerType: "multi_select" as const,
+											}),
 											calculate: ifExpr(
 												branch === "choices"
 													? useFallback
@@ -6787,9 +6790,13 @@ describe("engine → builder → executor acceptance", () => {
 	);
 
 	it.each(["yes", "no"])(
-		"reads the signed Advanced extension's generated worker update (open: %s)",
+		"reads the signed Advanced extension's generated worker update (open %s)",
 		async (answer) => {
-			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+			const {
+				doc: initial,
+				formUuid,
+				moduleUuid,
+			} = placementFixture("followup", {
 				operations: (type) => [
 					own(),
 					childCreate("ext", type, {
@@ -6798,9 +6805,9 @@ describe("engine → builder → executor acceptance", () => {
 					}),
 				],
 			});
-			doc.modules[moduleUuid].heldKind = "advanced";
+			initial.modules[moduleUuid].heldKind = "advanced";
 			const scope = new AuthoringScope(
-				readScopeOptions(doc, undefined, formUuid),
+				readScopeOptions(initial, undefined, formUuid),
 			);
 			// With only extension links, HQ leaves the create unowned. Nova
 			// supplies the worker through the Advanced open action's update.
@@ -6814,7 +6821,7 @@ describe("engine → builder → executor acceptance", () => {
 				`count(${create}) = 0 and count(${update}) = 0`,
 				scope,
 			);
-			doc.forms[formUuid].caseOperations?.push({
+			const reader: CaseOperation = {
 				uuid: OP_ROOT,
 				id: "read_extension",
 				action: "update",
@@ -6830,7 +6837,14 @@ describe("engine → builder → executor acceptance", () => {
 						),
 					},
 				],
-			});
+			};
+			const verdict = mutationCommitVerdict(
+				initial,
+				addCaseOperationMutations(initial, formUuid, reader),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			const doc = verdict.nextDoc;
 			assertAdmittedPreviewDoc(doc);
 			const { placements } = planPlacements(doc, formUuid);
 			expect(placements.get(OP("ext"))?.placement.kind).toBe("advanced");
