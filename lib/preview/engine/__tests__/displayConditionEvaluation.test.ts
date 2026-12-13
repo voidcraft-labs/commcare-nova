@@ -508,15 +508,15 @@ describe("formDisplayVisibility", () => {
 		const doc = buildPreviousSharedCaseBlueprint("app-1", "Another note");
 		const visits = doc.moduleOrder[1];
 		const [first, later] = doc.formOrder[visits];
-		const deviceCases = deviceCase(
+		const cases = deviceCase(
 			{ note: "Finished" },
 			"visit",
-			doc.caseTypes,
+			doc.caseTypes ?? [],
 		);
 		const command = (uuid: Uuid) => ({
 			session: SESSION,
 			selectedCase: navigationSelectedCase(doc, visits, uuid, "p1"),
-			deviceCases,
+			deviceCases: cases,
 			lookup: NO_LOOKUP,
 			types: previewExpressionContext(doc, {
 				entity: "form",
@@ -540,8 +540,7 @@ describe("formDisplayVisibility", () => {
 				condition: or(worker, finished),
 			}),
 		).toBe("shown");
-		// The later datum is absent. Core refuses an unguarded read
-		// rather than applying it to the visit already on the menu.
+		// Core refuses the unguarded read of the absent second visit.
 		const refused = {
 			kind: "refused",
 			refusal: {

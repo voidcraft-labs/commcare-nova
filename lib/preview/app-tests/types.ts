@@ -450,6 +450,9 @@ export type AppTestScreen =
 			resumesList?: { readonly openedFrom?: "case-list-menu-item" };
 			taskCases?: AppTestCaseSnapshot;
 			searchEntry?: SearchEvaluationInput["entry"];
+			/** Web Apps stopped while replaying a submitted frame. The local
+			 * list has no display rows until the worker requests a fresh page. */
+			partialFrame?: true;
 			registeredCaseId?: string;
 			/** The return frame ended on this search: its list shows no row
 			 *  (`PreviewSearchState`'s `listsNoRow`). */
