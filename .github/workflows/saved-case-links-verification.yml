@@ -26,18 +26,18 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Verify opening calculations and linked case selection
+      - name: Verify the saved menu, deep link and exact cases in the previous task
         run: |
-          npm test -- --maxWorkers=2 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formOpeningAction.postgres,formLinkEvaluation}.test.ts -t 'a saved case ID beside another connection|checks a calculated carried ID|closed episode|episode list|closed child ID|skipped child create|first Web Apps choice that rejects|opened through another menu|second menu lists|form links|form link evaluation|form-link evaluation'
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formOpeningAction.postgres,formLinkEvaluation}.test.ts -t 'closed episode|episode list|closed child ID|skipped child create|first Web Apps choice that rejects|opened through another menu|second menu lists|closed household|resumes Previous before|form-link worker|evaluateAfterSubmit|formLinkEvalContext|carriedCaseFor|projectTargetCaseSelections'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Confirm which changes need the new receipt and ID checks
+      - name: Check the submitted choices against the earlier reader
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=fb391159 --worktree -- lib/domain/{caseOperationLinks,caseLinkOwners}.ts lib/case-store/{postgres/store,submission}.ts lib/preview/{app-tests/submission,engine/{automaticCaseCarry,formLinkEvaluation,caseDataBinding,formOpeningAction}}.ts
+          git restore --source=fb391159 --worktree -- lib/case-store/{postgres/store,submission}.ts lib/preview/{app-tests/submission,engine/{automaticCaseCarry,formLinkEvaluation,caseDataBinding,formOpeningAction}}.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formOpeningAction.postgres,formLinkEvaluation}.test.ts -t 'a saved case ID beside another connection|checks a calculated carried ID|closed episode|episode list|closed child ID|skipped child create|first Web Apps choice that rejects|opened through another menu|second menu lists' > "$RUNNER_TEMP/previous" 2>&1; then
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formOpeningAction.postgres,formLinkEvaluation}.test.ts -t 'closed episode|episode list|closed child ID|skipped child create|first Web Apps choice that rejects|opened through another menu|second menu lists|closed household|resumes Previous before' > "$RUNNER_TEMP/previous" 2>&1; then
             tail -20 "$RUNNER_TEMP/previous"
             exit 1
           fi

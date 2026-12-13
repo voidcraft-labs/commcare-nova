@@ -112,11 +112,12 @@ deep link that supplied IDs for new cases, it also keeps those validated
 IDs by creation operation. A supplied ID records the allocation. Only an
 executed create records that the worker saved the case.
 
-When Previous on Android keeps an earlier choice for the same form,
+When Previous keeps an earlier choice for the same form,
 the receipt records a digest of the menu and the ordered choices from
 the submitted opening. Only the matching prefix on the current device
-journal can supply those records again. Earlier receipts without that
-digest keep the ordinary list checks.
+journal can supply those records again on Android. Web Apps uses that
+prefix to restart a list that no longer offers the case. Earlier
+receipts without that digest keep the ordinary list checks.
 
 On a form-initiated type change, the transaction preserves each untouched
 case value. Where a numeric property's declaration changes, it stores the

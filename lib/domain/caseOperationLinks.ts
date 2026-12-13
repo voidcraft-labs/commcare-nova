@@ -5,7 +5,6 @@ import {
 } from "./advancedEntryDatums";
 import type { BlueprintDoc } from "./blueprint";
 import { formSelectsSeveralCases } from "./caseEffectLayout";
-import { createsFreshCaseId } from "./caseIdentityCalculation";
 import { sameCaseOperationTargetIdentity } from "./caseOperationDependencies";
 import { normalizeCaseScalarTextValue } from "./caseScalarText";
 import { caseOperationExpressionSnapshotTypes } from "./caseTargetOrder";
@@ -14,12 +13,7 @@ import { entrySelections, rootSelectionAlignment } from "./entryDatumSupplies";
 import { entryPointAt, listedFormLinkPause } from "./entryPoints";
 import { type ExpressionNode, expressionChildren } from "./expression/children";
 import { fixedChoiceText } from "./expression/choiceValue";
-import {
-	type DatumRef,
-	type Expression,
-	isInstanceArm,
-	isTerm,
-} from "./expression/types";
+import { type Expression, isInstanceArm, isTerm } from "./expression/types";
 import { functionRow } from "./expression/vocabulary/functions";
 import { isDeviceCaseOptionsSource } from "./fields";
 import { entrySelectionSettings, formContentUuid } from "./formEntryCases";
@@ -70,26 +64,6 @@ type IdSupply = "id" | "id-or-empty" | "unchecked";
 function alternatives(values: readonly IdSupply[]): IdSupply {
 	if (values.includes("unchecked")) return "unchecked";
 	return values.includes("id-or-empty") ? "id-or-empty" : "id";
-}
-
-function datumSupply(
-	datum: DatumRef,
-	openingValues: ReadonlyMap<Uuid, IdSupply>,
-): IdSupply {
-	switch (datum.kind) {
-		case "entry-value":
-			return openingValues.get(datum.datum) ?? "unchecked";
-		case "tile-group-parents":
-			// The selected cases can have no matching index to join.
-			return "id-or-empty";
-		case "selected-case":
-		case "form-selection":
-		case "worker-record":
-		case "new-case":
-		case "new-child-case":
-			// Choices, checked automatic loads and allocated IDs.
-			return "id";
-	}
 }
 
 /** Only Android's ordinary StringWidget trims text before checking
@@ -320,7 +294,6 @@ export function caseLinkCanClear(
 		return !lookupHasGuard(doc, formUuid, operation, link);
 	if (link.target.kind !== "expression" || !link.keepTargetId) return false;
 
-	const openingValues = new Map<Uuid, IdSupply>();
 	function supply(output: Expression): IdSupply {
 		if (output.kind === "coalesce") {
 			for (const value of output.values) {
@@ -349,7 +322,6 @@ export function caseLinkCanClear(
 				...output.cases.map(({ then }) => supply(then)),
 				supply(output.fallback),
 			]);
-		if (output.kind === "call" && createsFreshCaseId(output)) return "id";
 		if (output.kind === "call" && output.fn === "cond") {
 			const possible: IdSupply[] = [];
 			for (let i = 0; i < output.args.length; i += 2) {
@@ -370,7 +342,6 @@ export function caseLinkCanClear(
 					? "unchecked"
 					: "id";
 			case "session-datum":
-				return datumSupply(term.datum, openingValues);
 			case "selected-case-row-id":
 			case "choice":
 				return "id";
@@ -403,25 +374,7 @@ export function caseLinkCanClear(
 				return "unchecked";
 		}
 	}
-	const values = doc.forms[formUuid]?.computedDatums;
-	if (!values?.length) return supply(link.target.expr) !== "id";
-
-	// CommCareSession.setComputedDatum keeps the calculated text, including
-	// spaces. Each entry computes its own values in order. The shared form
-	// reads them by the original keys, even when the entry's UUIDs differ.
-	const byKey = new Map(values.map((row) => [row.key, row.uuid]));
-	for (const entry of Object.values(doc.forms)) {
-		if (formContentUuid(doc, entry.uuid) !== formUuid) continue;
-		openingValues.clear();
-		for (const row of entry.computedDatums ?? []) {
-			const value = supply(row.value);
-			openingValues.set(row.uuid, value);
-			const shared = byKey.get(row.key);
-			if (shared) openingValues.set(shared, value);
-		}
-		if (supply(link.target.expr) !== "id") return true;
-	}
-	return false;
+	return supply(link.target.expr) !== "id";
 }
 
 /** Give consumers of a standalone operation its form's lookup behavior.

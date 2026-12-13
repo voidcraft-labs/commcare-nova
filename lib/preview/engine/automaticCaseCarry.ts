@@ -310,7 +310,6 @@ export async function verifiedAutomaticCaseCarry(
 		}).at(-1);
 	if (
 		receipt.previousChoicesDigest &&
-		keepsResult &&
 		source.uuid === audience.form &&
 		initialChoices?.length &&
 		previousChoicesDigest(audience.module, initialChoices) ===
@@ -323,6 +322,18 @@ export async function verifiedAutomaticCaseCarry(
 			initialChoices.map(({ selection, caseId }) => [selection, caseId]),
 		);
 		if (choices.size !== initialChoices.length) return;
+		// On Web Apps a refused earlier choice can only restart its
+		// picker. The worker still has to choose an eligible case.
+		if (!keepsResult)
+			return {
+				choices: new Map<Uuid, string>(),
+				rechecks: new Map(
+					initialChoices.map(({ selection, caseId }) => [
+						selection,
+						new Set([caseId]),
+					]),
+				),
+			};
 		if (effectivePostSubmit(doc, source.uuid) === "previous")
 			return { choices };
 		// A dependent chooser or a survey can reach Previous through
@@ -578,13 +589,11 @@ export async function verifiedAutomaticCaseCarry(
 			// a certain link. Android keeps the matched ID after closure.
 			const created = registration || sourceId !== primary?.id;
 			if (!certain || (!keepsResult && (created || implicit))) {
-				// Several pickers can match the same new case.
-				// Stop at the first one whose list rejects that exact ID.
-				if (created || ref.selection === own.uuid) {
-					const candidates = rechecks.get(ref.selection) ?? new Set<string>();
-					candidates.add(caseId);
-					rechecks.set(ref.selection, candidates);
-				}
+				// The submitted primary can fill an earlier picker too.
+				// Stop at the first list that rejects its exact ID.
+				const candidates = rechecks.get(ref.selection) ?? new Set<string>();
+				candidates.add(caseId);
+				rechecks.set(ref.selection, candidates);
 				continue;
 			}
 			if (!implicit) choices.set(ref.selection, caseId);

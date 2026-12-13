@@ -685,10 +685,6 @@ function openingChoices(
 	const identities = new Map<SelectionId, KnownTarget>();
 	const keyed = new Map<Uuid, CaseOperation>();
 	const selected = new Map<Uuid, SelectionId>();
-	const computed = new Map<
-		Uuid,
-		{ id: SelectionId; text: IdText | undefined }
-	>();
 	const menus = new Map<Uuid, SelectionId>();
 	const { address, answerScope } = caseAddresses(doc, formUuid);
 	const directIds = new Map<string, SelectionId>();
@@ -714,7 +710,6 @@ function openingChoices(
 		if (term.kind === "session-datum") {
 			const ref = term.datum;
 			if (ref.kind === "form-selection") id = selected.get(ref.selection);
-			if (ref.kind === "entry-value") id = computed.get(ref.datum)?.id;
 			if (ref.kind === "selected-case") id = menus.get(ref.module);
 			// The implicit menu chain omits its generated worker load.
 			if (
@@ -801,14 +796,6 @@ function openingChoices(
 		const text =
 			carriedIds &&
 			calculatedIdText(value, (node) => {
-				// A blank value can't address a case by itself, but can
-				// leave another ID intact when the form joins the two.
-				if (
-					node.kind === "term" &&
-					node.term.kind === "session-datum" &&
-					node.term.datum.kind === "entry-value"
-				)
-					return computed.get(node.term.datum.datum)?.text;
 				const origin = choiceId(node, inForm);
 				return origin && (carriedText.get(origin) ?? independentChoice);
 			});
@@ -851,24 +838,6 @@ function openingChoices(
 		}
 		return id;
 	};
-	const openingValue = (uuid: Uuid, value: Expression) => {
-		const calculation = calculate(value, false);
-		const id = bind(`selection:${uuid}`, calculation, {
-			kind: "expression",
-			expr: value,
-		});
-		if (value.kind === "concat") {
-			const inner = wrappedId(value);
-			const original = inner && choiceId(inner.middle, false);
-			if (inner && original && (inner.prefix || inner.suffix))
-				wrappedChoices.set(id, {
-					prefix: inner.prefix,
-					suffix: inner.suffix,
-					source: original,
-				});
-		}
-		return { id, text: calculation.text };
-	};
 	for (const row of orderCaseSelections(doc, entry)) {
 		const source = row.source;
 		let id: SelectionId = `selection:${row.uuid}`;
@@ -884,24 +853,23 @@ function openingChoices(
 			);
 		} else if (source.kind === "worker-record") {
 			id = workerId(id);
-		} else if (source.kind === "expression")
-			id = openingValue(row.uuid, source.value).id;
-		else id = bind(id, null);
+		} else if (source.kind === "expression") {
+			id = bind(id, calculate(source.value, false), {
+				kind: "expression",
+				expr: source.value,
+			});
+			if (source.value.kind === "concat") {
+				const inner = wrappedId(source.value);
+				const original = inner && choiceId(inner.middle, false);
+				if (inner && original && (inner.prefix || inner.suffix))
+					wrappedChoices.set(id, {
+						prefix: inner.prefix,
+						suffix: inner.suffix,
+						source: original,
+					});
+			}
+		} else id = bind(id, null);
 		selected.set(row.uuid, id);
-	}
-	// Opening values can read the entry's selections and earlier values.
-	// Bind once in order so a forward or cyclic reference never recurses.
-	const values = doc.forms[entry]?.computedDatums ?? [];
-	for (const row of values)
-		computed.set(row.uuid, openingValue(row.uuid, row.value));
-	if (entry !== formUuid && values.length) {
-		// Shared questions use the parent's UUID for the same saved key.
-		const local = new Map(values.map((row) => [row.key, row.uuid]));
-		for (const row of doc.forms[formUuid]?.computedDatums ?? []) {
-			const uuid = local.get(row.key);
-			const value = uuid && computed.get(uuid);
-			if (value) computed.set(row.uuid, value);
-		}
 	}
 	// A menu reference in the shared questions names the parent's choice,
 	// even when the entry used another list to supply it.
@@ -1030,7 +998,6 @@ function openingChoices(
 		lookups,
 		lookupIds,
 		selected,
-		computed,
 		identities,
 		keyed,
 		created,
@@ -1253,7 +1220,6 @@ function openingAliases(
 	};
 	const { types, choice, lookups, selected, identities, keyed } = opening;
 	const stable = new Set(selected.values());
-	for (const value of opening.computed.values()) stable.add(value.id);
 	const alternatives = generatedIdAlternatives(
 		operations,
 		choice,

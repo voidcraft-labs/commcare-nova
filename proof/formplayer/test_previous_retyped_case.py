@@ -6,6 +6,8 @@ visit even after the command. The external ID guard changes it to an open
 household. A property update alone should let the worker keep it.
 """
 
+import pytest
+
 from proof.formplayer import apps, test_shared_entry_carried_case as carried
 from proof.formplayer.hq import serve
 from proof.formplayer.test_advanced_index_unicode import _open_command
@@ -53,15 +55,16 @@ def _pick(web, screen, offered, chosen):
     return web.navigate([*screen["selections"], chosen])
 
 
-@carried.VARIANTS
+@pytest.mark.parametrize("variant", ["properties", "text-guard"])
 def test_previous_rechecks_the_first_visit_after_the_form_command(
-    hq, editor_driver, formplayer_runner, evidence, guarded,
+    hq, editor_driver, formplayer_runner, evidence, variant,
 ):
+    guarded = variant == "text-guard"
     with hq_check(carried.BASE.configuration) as (state, _):
         app_id = _author(state, editor_driver, guarded)
         namespace = operations.held_app(state, app_id).get_module(0).get_form(0).xmlns
         with (
-            serve(state, None, app_id, runner=formplayer_runner, database=carried._database()) as served,
+            serve(state, None, app_id, runner=formplayer_runner, database=carried._database(variant)) as served,
             served.run("previous-two-visits"),
         ):
             web = apps.web(formplayer_runner, served)
@@ -73,9 +76,9 @@ def test_previous_rechecks_the_first_visit_after_the_form_command(
             assert form["selections"] == [*first["selections"], carried.VISIT, carried.OTHER], form
             reply, xml = carried._submit(
                 served, web, form, "/data/age", 42, carried.LABEL,
-                namespace=namespace, prop="age_at_visit", expected=carried.VISIT, guarded=guarded,
+                namespace=namespace, prop="age_at_visit", expected=carried.VISIT, variant=variant,
             )
-            cases = carried._hq_cases(served.domain, None, carried.VISIT, guarded)
+            cases = carried._hq_cases(served.domain, None, carried.VISIT, variant)
             returned = reply["nextScreen"]
             evidence("previous-two-visits", {
                 "first": first, "second": second, "instance": xml, "cases": cases, "returned": returned,

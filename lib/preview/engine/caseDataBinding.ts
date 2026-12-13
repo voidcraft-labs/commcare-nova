@@ -4513,13 +4513,7 @@ async function submitFormWithinRequest(
 		// Previous can retain a choice other than the submitted primary.
 		// Bind that exact prefix to the entry which actually committed.
 		const retained =
-			run &&
-			generation &&
-			opening &&
-			!recordSelection &&
-			opening.choices.length &&
-			previewPlatformRules(admitted.device.platform).poppedEntrySelections ===
-				"session"
+			run && generation && opening && !recordSelection && opening.choices.length
 				? previousTaskRecordChoices(
 						committed,
 						projection.formUuid,
