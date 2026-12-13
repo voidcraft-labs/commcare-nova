@@ -10,6 +10,8 @@ import {
 	matchFrameToSource,
 	targetFrameChildren,
 } from "@/lib/commcare/formLinkProjection";
+import { wireChildren } from "@/lib/commcare/xpath/wire/serialize";
+import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
@@ -28,6 +30,7 @@ import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { formRouteUuids } from "@/lib/domain/listedForms";
 import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import type { DeviceReceiptRange } from "./deviceJournal";
+import { evaluateAfterSubmit, frameChoiceEntry } from "./formLinkEvaluation";
 import type {
 	FormOpeningAudience,
 	FormOpeningProjection,
@@ -54,6 +57,66 @@ function mayReturnToPrevious(doc: BlueprintDoc, source: Form): boolean {
 				guardedLinkDatums(doc, source.uuid, link).length === 0,
 		)
 	);
+}
+
+// Replay only operations whose value follows from the operands. A clock,
+// fresh draw, lookup, worker setting or case property can have changed by
+// the next opening. The destination list still applies in that situation.
+const receiptFunctions: ReadonlySet<string> = new Set([
+	"true",
+	"false",
+	"not",
+	"boolean",
+	"if",
+	"string",
+	"number",
+	"count",
+	"string-length",
+	"starts-with",
+	"ends-with",
+	"contains",
+	"substr",
+	"normalize-space",
+	"concat",
+	"selected",
+	"count-selected",
+	"selected-at",
+]);
+
+function readsOnlySubmittedId(node: WireExpr, id: string): boolean {
+	switch (node.k) {
+		case "str":
+		case "num":
+			return true;
+		case "path":
+			return (
+				node.root.k === "instance" &&
+				node.root.decl.id === "commcaresession" &&
+				node.steps.length === 3 &&
+				node.steps.every(
+					(step, index) =>
+						step.axis === "child" &&
+						step.predicates.length === 0 &&
+						step.name === ["session", "data", id][index],
+				)
+			);
+		case "call":
+			return (
+				receiptFunctions.has(node.fn) &&
+				node.args.every((arg) => readsOnlySubmittedId(arg, id))
+			);
+		case "cmp":
+		case "arith":
+		case "and":
+		case "or":
+		case "neg":
+		case "paren":
+			return wireChildren(node).every((child) =>
+				readsOnlySubmittedId(child, id),
+			);
+		default:
+			return false;
+	}
 }
 
 /** A device patch can include many records. Only the primary case of the
@@ -200,18 +263,53 @@ export async function verifiedAutomaticCaseCarry(
 			receipt.primaryId,
 			previousMenu,
 		);
-	const possible = formLinkEntries(source).filter(
+	// HQ matches declared case types in physical datum order. Only the
+	// submitted selection or a registration's own creation names the primary.
+	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const submitted = ownFormChoice(doc, source.uuid);
+	if (!registration && submitted?.source.kind !== "choose") return;
+	const primary = entryDatumIds(doc, ctx, menu, source.uuid).find(
+		(row) =>
+			row.scalar &&
+			row.refs.some((ref) =>
+				registration
+					? ref.kind === "new-case"
+					: ref.kind === "form-selection" && ref.selection === submitted?.uuid,
+			),
+	);
+
+	let possible = formLinkEntries(source).filter(
 		(entry) =>
 			entry.role === "otherwise" || entry.link.condition?.kind !== "match-none",
 	);
 	const [entry] = possible;
-	const certain =
+	let certain =
 		possible.length === 1 &&
 		entry.link.datums === undefined &&
 		(entry.role === "otherwise" ||
 			!entry.link.condition ||
 			entry.link.condition.kind === "match-all");
-	if (!certain && !restart) return;
+	if (!certain && !restart) {
+		// The device journal holds the exact selected ID. When that is
+		// everything the dispatch reads, replay the same projected stack
+		// and authorize only the command on top, including Otherwise.
+		if (!primary || !previousMenu) return;
+		const top = evaluateAfterSubmit({
+			input: {
+				doc,
+				formUuid: source.uuid,
+				routeMenuUuid: menu,
+				session: previousMenu.session,
+				usercase: {},
+				sessionDatums: new Map([[primary.id, { value: receipt.primaryId }]]),
+			},
+			canReplay: (predicate) => readsOnlySubmittedId(predicate, primary.id),
+		}).at(-1);
+		const confirmed = top && frameChoiceEntry(top);
+		if (!confirmed || confirmed.link.datums !== undefined) return;
+		possible = [confirmed];
+		certain = true;
+	}
 	// A receipt omits the result of link conditions. A possible link
 	// can restart a shared list before either command. Beyond that list,
 	// even a restart needs an exact form and a matched primary datum.
@@ -234,20 +332,6 @@ export async function verifiedAutomaticCaseCarry(
 	}
 	if (!target) return;
 
-	// HQ matches declared case types in physical datum order. Only the
-	// submitted selection or a registration's own creation names the primary.
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
-	const submitted = ownFormChoice(doc, source.uuid);
-	if (!registration && submitted?.source.kind !== "choose") return;
-	const primary = entryDatumIds(doc, ctx, menu, source.uuid).find(
-		(row) =>
-			row.scalar &&
-			row.refs.some((ref) =>
-				registration
-					? ref.kind === "new-case"
-					: ref.kind === "form-selection" && ref.selection === submitted?.uuid,
-			),
-	);
 	if (!primary) return;
 	const { matched } = matchFrameToSource(
 		targetFrameChildren(doc, ctx, target),

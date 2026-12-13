@@ -285,6 +285,7 @@ interface CandidateFrame {
  */
 function candidateFrames(
 	input: FormLinkEvaluationInput,
+	canReplay?: (predicate: NonNullable<ProjectedFormLink["xpath"]>) => boolean,
 ): readonly CandidateFrame[] {
 	const { doc, formUuid } = input;
 	const form = doc.forms[formUuid];
@@ -305,6 +306,16 @@ function candidateFrames(
 		input.routeMenuUuid,
 	);
 	if (projected === undefined) return [];
+	// A receipt may know less than the worker who submitted. Decide
+	// whether the whole dispatch can be replayed before evaluating any
+	// condition, including the negations used to choose Otherwise.
+	if (
+		canReplay &&
+		(projected.links.some(({ xpath }) => xpath && !canReplay(xpath)) ||
+			(projected.fallback.kind === "built-in" &&
+				!canReplay(projected.fallback.xpath)))
+	)
+		return [];
 	const print = (link: { readonly xpath?: ProjectedFormLink["xpath"] }) =>
 		link.xpath === undefined
 			? undefined
@@ -477,9 +488,12 @@ export function createFormLinkWorkerWorld(
  */
 export function evaluateAfterSubmit(args: {
 	readonly input: FormLinkEvaluationInput;
+	readonly canReplay?: (
+		predicate: NonNullable<ProjectedFormLink["xpath"]>,
+	) => boolean;
 }): readonly AfterSubmitFrameChoice[] {
 	const evalCtx = formLinkEvalContext(args.input);
-	return candidateFrames(args.input).flatMap((frame) =>
+	return candidateFrames(args.input, args.canReplay).flatMap((frame) =>
 		frame.source === undefined || toBoolean(evaluate(frame.source, evalCtx))
 			? [frame.choice]
 			: [],

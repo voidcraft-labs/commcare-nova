@@ -71,6 +71,7 @@ import { useNavigate } from "@/lib/routing/hooks";
 import {
 	pushBuilderHistory,
 	readBuilderHistoryMove,
+	useIsCurrentBuilderMove,
 } from "@/lib/routing/useClientPath";
 import {
 	useAccessPhase,
@@ -112,6 +113,11 @@ type RequestResult =
 	| { kind: "loading" }
 	| Exclude<OpeningResult, { kind: "opening" }>
 	| { kind: "ready"; opening: FormOpeningState };
+
+interface ChoiceVisit {
+	readonly move: number;
+	readonly signature: string;
+}
 
 /** A form opens through its signed opening where it needs one
  * (`formNeedsOpeningEvidence`) or where it walks its entry choice by choice
@@ -348,8 +354,10 @@ function ConfiguredFormEntry({
 			? target.opening
 			: undefined;
 	const [entry, setEntry] = useState(() => continuedEntry ?? uuidv4());
-	const [choiceFailure, setChoiceFailure] = useState<RequestResult>();
-	const pending = useRef(false);
+	const [failedChoice, setFailedChoice] = useState<
+		ChoiceVisit & { result: RequestResult }
+	>();
+	const pending = useRef<ChoiceVisit | undefined>(undefined);
 	const issuedHere = useRef<string | undefined>(undefined);
 	const mounted = useRef(false);
 	useEffect(() => {
@@ -792,7 +800,7 @@ function ConfiguredFormEntry({
 		screen.moduleUuid,
 	]);
 	const restart = useCallback(() => {
-		setChoiceFailure(undefined);
+		setFailedChoice(undefined);
 		setEntry(uuidv4());
 		setTarget({
 			...target,
@@ -802,8 +810,24 @@ function ConfiguredFormEntry({
 			cases: bound,
 		});
 	}, [target, screen.formUuid, setTarget, bound]);
+	// Back can restore an earlier choice at this same form address. Forward
+	// can revisit the same signed opening, with its Search still standing.
+	const choiceFailure =
+		useIsCurrentBuilderMove(failedChoice?.move) &&
+		failedChoice?.signature === stored?.binding.evidence.signature
+			? failedChoice
+			: undefined;
+	const isCurrentChoice = ({ move, signature }: ChoiceVisit) => {
+		const state = session.getState();
+		return (
+			mounted.current &&
+			readBuilderHistoryMove() === move &&
+			state.previewSessionId === run &&
+			state.previewCaseTarget?.opening?.binding.evidence.signature === signature
+		);
+	};
 	const failure =
-		choiceFailure ??
+		choiceFailure?.result ??
 		(initial.state.kind !== "ready" ? initial.state : undefined);
 	if (
 		failure?.kind === "record-unavailable" ||
@@ -820,9 +844,10 @@ function ConfiguredFormEntry({
 		 * form (`moduleScreenNavigation.ts::previewEarlierListAgain`), and the
 		 * form's own list otherwise. */
 		const chooseAnother = () => {
+			if (choiceFailure && !isCurrentChoice(choiceFailure)) return;
 			if (refused?.refused === "form-step") {
 				if (searchRewind) setSearchState(refused.menu, undefined);
-				if (choiceFailure) setChoiceFailure(undefined);
+				if (choiceFailure) setFailedChoice(undefined);
 				else restart();
 				return;
 			}
@@ -1013,12 +1038,15 @@ function ConfiguredFormEntry({
 			},
 		});
 		const choose = async (row: PreviewCaseChoice, automatic: boolean) => {
-			if (pending.current) return;
-			pending.current = true;
-			const move = readBuilderHistoryMove();
+			if (pending.current && isCurrentChoice(pending.current)) return;
+			const visit = {
+				move: readBuilderHistoryMove(),
+				signature: opening.binding.evidence.signature,
+			};
+			pending.current = visit;
 			const picker = {
 				session: run,
-				move,
+				move: visit.move,
 				moduleUuid: screen.moduleUuid,
 				selectionUuid: next.selectionUuid,
 			};
@@ -1027,14 +1055,10 @@ function ConfiguredFormEntry({
 			// after refusal must not replay or auto-select that candidate.
 			const refuse = (failure: RequestResult) => {
 				session.getState().resolvePreviewFrame(picker, "refused");
-				setChoiceFailure(failure);
+				setFailedChoice({ ...visit, result: failure });
 			};
 			const isCurrent = () =>
-				mounted.current &&
-				readBuilderHistoryMove() === move &&
-				session.getState().previewSessionId === run &&
-				session.getState().previewCaseTarget?.opening?.binding.evidence
-					.signature === opening.binding.evidence.signature;
+				pending.current === visit && isCurrentChoice(visit);
 			try {
 				if (next.selectionUuid === target?.menuChoiceOnRewind) {
 					// The command is still ahead of this choice. Search may have
@@ -1128,7 +1152,7 @@ function ConfiguredFormEntry({
 						message: "The chosen record could not be opened.",
 					});
 			} finally {
-				pending.current = false;
+				if (pending.current === visit) pending.current = undefined;
 			}
 		};
 		return (
