@@ -10,8 +10,8 @@ everything else should return to the module.
 
 **After submit** is where a form says that. It holds a short list of
 destinations, each a form or a module to open and, if you like, the condition
-it runs under, and an **Otherwise** row that says where the form goes when no
-destination with a condition or a carried case runs.
+it runs under, and an **Otherwise** row that says where the form goes when
+none of the destinations with a condition or a case check applies.
 
 ## Where to find it
 
@@ -31,8 +31,8 @@ The list is headed **After this form, these run in order**. Every destination
 whose condition is true runs, from the top down: on Android the next one opens
 when the worker finishes the one before it, and in Web Apps only the first one
 that applies opens. Each row says when it runs: **Every time**, **When** its
-condition is true, and, for a destination that carries a case, **When the case
-it carries is on the worker's device**. Two destinations can both apply at the
+condition is true, or **When the case it carries is on the worker's device**
+for a [case check](#carry-values). Two destinations can both apply at the
 same time, so order is part of what you are saying.
 
 Add one with **Go somewhere every time** or **Go somewhere when a condition is
@@ -42,12 +42,11 @@ position.
 
 ## Otherwise
 
-The **Otherwise** row is always last. It is where the form goes when no
-destination with a condition or a carried case runs, and it shows once a
-destination has one. It opens before a destination that runs every time.
-**Otherwise, go somewhere else** sets it, and until a destination has a
-condition the builder says **Give a destination a condition first, so there is
-a time when none runs.**
+The **Otherwise** row is always last. Choose **Otherwise, go somewhere else**
+once a destination has a condition or a case check. If none of those
+destinations applies, Otherwise opens before any destination that runs
+every time. A link that carries a case automatically can still run after
+Otherwise on Android.
 
 With no Otherwise, the app goes home when no destination runs, and the row
 reads **Otherwise, back to the app home**. The same choices say where a form
@@ -143,9 +142,10 @@ which one. The link's detail screen shows what its destination needs:
   manual assignment may be unavailable; Nova names the link and offers
   automatic matching or a destination whose forms read their own case, which
   supports manual values.
-- When **Work it out here** names a case the device doesn’t hold for
-  that type, the link skips that destination and tries the next one or
-  the form’s Otherwise.
+- For each **Work it out here** value that supplies a single case, the
+  link checks that the device holds that case with the right type. If
+  any check fails, the link skips the destination. An automatic match
+  or a value that supplies a list of cases adds no such check.
 - A module's form list needs nothing carried: the person picks a case when
   they arrive. A link to a module carries no values.
 
@@ -195,8 +195,8 @@ describes for each case.
 ## On a device
 
 On Android every destination that applies runs in order; in Web Apps the
-first does. The Otherwise runs when no destination with a condition or a
-carried case runs.
+first does. Passing a case automatically can take workers to different
+screens on the two platforms.
 
 For example, a worker picks a clinic on a list that also shows visits.
 A link automatically carries the clinic to a form that asks for a visit.
