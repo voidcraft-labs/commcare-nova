@@ -6237,19 +6237,7 @@ it.each([
 			for (const column of menu.caseListConfig.columns)
 				column.visibleInDetail = false;
 		}
-		const admitted = mutationCommitVerdict(
-			doc,
-			kind === "multilingual"
-				? [
-						{
-							kind: "addLanguage",
-							language: { language: "spa" },
-							wireCode: "es",
-						},
-					]
-				: [],
-			LOOKUP_CONTEXT_UNAVAILABLE,
-		);
+		const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
 		await h.seedAppWithBlueprint(admitted.nextDoc, {

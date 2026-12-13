@@ -756,6 +756,17 @@ export interface BuilderSessionState {
 	 *  case list feeds and the selected case. No-ops when shallow-equal so
 	 *  repeated sets don't notify subscribers. */
 	setPreviewCaseTarget: (target: PreviewCaseTarget | undefined) => void;
+	/** A new request ends the initial empty list. A successful choice
+	 *  also releases any later pickers the frame tried to answer. */
+	resolvePreviewFrame: (
+		picker: {
+			readonly session: string;
+			readonly move: number;
+			readonly moduleUuid: string;
+			readonly selectionUuid?: string;
+		},
+		outcome: "request-list" | "refused" | "selected",
+	) => void;
 	/** Set (or end) the Register launch's form entry. No-ops when the same
 	 *  launch is set again. */
 	setPreviewCaseListRegistrationEntry: (
@@ -1595,6 +1606,24 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 				setActiveFieldId(fieldId: string | undefined) {
 					if (fieldId === get().activeFieldId) return;
 					set({ activeFieldId: fieldId });
+				},
+
+				resolvePreviewFrame(picker, outcome) {
+					const { previewSessionId, previewFrameChoices: frame } = get();
+					if (
+						!frame ||
+						frame.session !== previewSessionId ||
+						frame.session !== picker.session ||
+						frame.move !== picker.move ||
+						frame.moduleUuid !== picker.moduleUuid ||
+						(frame.selectionUuids !== undefined &&
+							(!picker.selectionUuid ||
+								!frame.selectionUuids.includes(picker.selectionUuid)))
+					)
+						return;
+					if (outcome === "selected") set({ previewFrameChoices: undefined });
+					else if (!frame.requested)
+						set({ previewFrameChoices: { ...frame, requested: true } });
 				},
 
 				setPreviewCaseTarget(target: PreviewCaseTarget | undefined) {

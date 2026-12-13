@@ -156,8 +156,10 @@ export async function verifiedAutomaticCaseCarry(
 	if (formRouteUuids(doc, menu, source.uuid).length !== 1) return;
 	const implicit =
 		entrySelectionSettings(doc.forms[audience.form]) === undefined;
+	// A link can supply this exact choice either by name or as the
+	// implicit case of a menu that automatically opens its only match.
 	const restart =
-		!implicit && audience.device.platform === "web-apps"
+		audience.device.platform === "web-apps"
 			? {
 					choices: new Map<Uuid, string>(),
 					recheck: { selection: own.uuid, caseId: receipt.primaryId },
@@ -167,6 +169,7 @@ export async function verifiedAutomaticCaseCarry(
 	// rechecks the retained primary wherever it appears in that walk.
 	if (
 		restart &&
+		!implicit &&
 		source.uuid === audience.form &&
 		menu === audience.module &&
 		mayReturnToPrevious(doc, source)
