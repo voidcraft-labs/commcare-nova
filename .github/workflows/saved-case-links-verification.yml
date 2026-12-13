@@ -27,7 +27,7 @@ jobs:
           npm ci
       - name: Check choice identity and case property eligibility
         run: |
-          npm test -- --maxWorkers=2 --reporter=default lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/agent/authoring/__tests__/operationSemantics.test.ts lib/domain/{__tests__/{entryDatumSupplies,caseLinkOwners},expression/__tests__/{context,inference},expression/vocabulary/__tests__/characterization}.test.ts lib/commcare/validator/rules/case-search/__tests__/caseListRegistration.test.ts lib/commcare/xform/__tests__/withheldCount.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/__tests__/{formLinkProjection,linkCarriedCreates,extensionCaseEmission}.test.ts lib/domain/__tests__/advancedEntryDatums.test.ts lib/commcare/validator/rules/__tests__/advancedModule.test.ts lib/commcare/reader/caseManagement/__tests__/{saveToCase.hqShapes,preloads,advancedActions.hqShapes}.test.ts lib/commcare/reader/__tests__/readerWork.test.ts lib/doc/__tests__/diffDocsToMutations.caseRelations.test.ts
+          npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/agent/authoring/__tests__/operationSemantics.test.ts lib/domain/{__tests__/{entryDatumSupplies,caseLinkOwners},expression/__tests__/{context,inference},expression/vocabulary/__tests__/characterization}.test.ts lib/commcare/validator/rules/case-search/__tests__/caseListRegistration.test.ts lib/commcare/xform/__tests__/withheldCount.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/__tests__/{formLinkProjection,linkCarriedCreates,extensionCaseEmission}.test.ts lib/domain/__tests__/advancedEntryDatums.test.ts lib/commcare/validator/rules/__tests__/advancedModule.test.ts lib/commcare/reader/caseManagement/__tests__/{saveToCase.hqShapes,typeChangeMet}.test.ts lib/case-store/__tests__/caseOperationTargets.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Inspect the prior behavior
@@ -35,7 +35,7 @@ jobs:
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=aafcc14f --worktree -- lib/domain/{advancedModule,caseLinkOwners,appCaseRelations}.ts lib/commcare/caseTypeDepths.ts
-          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts -t 'parent choice' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=73ce59e3 --worktree -- lib/domain/advancedModule.ts lib/domain/caseLinkOwners.ts
+          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/doc/__tests__/referenceIndex.test.ts -t 'calculated carried' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-480 |head -70
           grep -q 'failed' "$RUNNER_TEMP/controls"

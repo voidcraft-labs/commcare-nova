@@ -80,6 +80,7 @@ import {
 import {
 	ancestorPath,
 	and,
+	concat,
 	type Expression,
 	eq,
 	exists,
@@ -2353,10 +2354,17 @@ describe("incremental maintenance", () => {
 
 	it.each([
 		"two choices",
+		"empty suffix",
+		"nested empty prefix",
+		"optional answer",
+		"fixed prefix",
+		"fixed suffix",
 		"literal alternative",
 		"calculated choice",
 		"condition only",
 		"typed lookup",
+		"typed unlink",
+		"raw unlink",
 	] as const)("checks a calculated carried ID (%s)", (mode) => {
 		const { doc, episodes, finish, note } = allocatedChildDoc(
 			testUuid("calculated-child"),
@@ -2385,6 +2393,17 @@ describe("incremental maintenance", () => {
 		const current = id(second.uuid);
 		const usePrior = eq(formField(note), literal("prior"));
 		let expr: Expression = ifExpr(usePrior, prior, current);
+		if (mode === "empty suffix") expr = concat(expr, term(literal("")));
+		if (mode === "nested empty prefix")
+			expr = ifExpr(
+				usePrior,
+				concat(term(literal("")), expr),
+				term(literal("other")),
+			);
+		if (mode === "optional answer") expr = concat(prior, term(formField(note)));
+		if (mode === "fixed prefix") expr = concat(term(literal("other-")), expr);
+		if (mode === "fixed suffix")
+			expr = concat(prior, term(formField(note)), term(literal("-other")));
 		if (mode === "condition only")
 			expr = ifExpr(
 				eq(prior, current),
@@ -2393,7 +2412,8 @@ describe("incremental maintenance", () => {
 			);
 		if (mode === "literal alternative")
 			expr = ifExpr(usePrior, prior, term(literal("other")));
-		if (mode === "calculated choice") {
+		const unlink = mode === "typed unlink" || mode === "raw unlink";
+		if (mode === "calculated choice" || unlink) {
 			const calculated = choice("calculated");
 			form.caseSelections.push({
 				...calculated,
@@ -2404,6 +2424,23 @@ describe("incremental maintenance", () => {
 			});
 			expr = id(calculated.uuid);
 		}
+		if (unlink) {
+			// Keep the carried write check active for both variants. Only
+			// the second change writes the property with unlike declarations.
+			for (const type of doc.caseTypes ?? [])
+				if (type.name === "episode" || type.name === "reviewed")
+					type.properties.push({
+						name: "comment",
+						label: proseText("Comment"),
+						data_type: "text",
+					});
+			own.placement = {
+				kind: "save-to-case",
+				path: ["nova_operations", "save_comment"],
+			};
+			own.writes = [{ property: "comment", value: term(literal("seen")) }];
+		}
+		const typed = mode === "typed lookup" || mode === "typed unlink";
 		form.caseOperations = [
 			own,
 			{
@@ -2413,14 +2450,28 @@ describe("incremental maintenance", () => {
 				caseType: "episode",
 				target: { kind: "expression", expr },
 				writes,
+				...(unlink && {
+					links: [
+						{
+							identifier: "parent",
+							relationship: "child" as const,
+							targetType: "household",
+							target: null,
+						},
+					],
+				}),
 				placement: {
 					kind: "save-to-case",
 					path: ["nova_operations", "save_note"],
-					...(mode !== "typed lookup" && { keepTargetId: true as const }),
+					...(!typed && { keepTargetId: true as const }),
 				},
 			},
 		];
-		const allowed = mode === "condition only" || mode === "typed lookup";
+		const allowed =
+			typed ||
+			mode === "condition only" ||
+			mode === "fixed prefix" ||
+			mode === "fixed suffix";
 		checkReviewedNote(doc, finish, allowed);
 	});
 

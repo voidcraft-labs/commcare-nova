@@ -659,62 +659,95 @@ function openingChoices(
 		}
 		return worker;
 	};
-	const calculate = (value: Expression, inForm: boolean) => {
+	const calculate = (
+		value: Expression,
+		inForm: boolean,
+	): { from: Origins; carries: boolean; nonempty: boolean } => {
 		const ids = new Set<SelectionId>();
 		let open = false;
-		visitAssignmentOutputs(
-			value,
-			[],
-			(output) => {
-				if (output.kind !== "term") {
-					open = true;
-					return;
-				}
-				const term = output.term;
-				// A blank ID fails entry or submission, so this branch
-				// cannot give the connection another owner.
-				if (
-					term.kind === "literal" &&
-					(term.value === "" || term.value === null)
-				)
-					return;
-				let id: SelectionId | undefined;
-				if (term.kind === "session-datum") {
-					const ref = term.datum;
-					if (ref.kind === "form-selection") id = selected.get(ref.selection);
-					if (ref.kind === "selected-case") id = menus.get(ref.module);
-					// The implicit menu chain omits its generated worker load.
-					if (
-						ref.kind === "worker-record" ||
-						(ref.kind === "form-selection" && !id)
-					) {
-						const uuid = implicitFormSelectionId(formUuid, "worker-record");
-						if (ref.kind === "worker-record" || ref.selection === uuid)
-							id = workerId(`selection:${uuid}`);
+		let carries = false;
+		let nonempty = true;
+		const collect = (expression: Expression): void =>
+			visitAssignmentOutputs(
+				expression,
+				[],
+				(output) => {
+					if (output.kind === "concat") {
+						// Empty text preserves the exact ID, including a choice
+						// between IDs. Follow its branches just like a bare value.
+						const parts = idParts(output);
+						if (parts.length === 1) return collect(parts[0]);
+						if (!parts.length) {
+							nonempty = false;
+							return;
+						}
+						open = true;
+						if (!carriedIds) return;
+						// A blank answer can leave a carried ID intact. Only one
+						// part can be required for that to happen. Summarize each
+						// part once without enumerating combinations of answers.
+						const values = parts.map((part) => calculate(part, inForm));
+						const required = values.filter((part) => part.nonempty);
+						if (!required.length) nonempty = false;
+						const candidates = required.length ? required : values;
+						if (required.length < 2 && candidates.some((part) => part.carries))
+							carries = true;
+						return;
 					}
-				} else if (
-					inForm &&
-					(term.kind === "selected-case-row-id" ||
-						(term.kind === "form-case" &&
-							term.property === "case_id" &&
-							term.caseType === moduleType) ||
-						(term.kind === "prop" &&
-							term.property === "case_id" &&
-							!term.listedCase &&
-							(term.caseType ?? moduleType) === moduleType &&
-							(!term.via || term.via.kind === "self")))
-				)
-					id = session;
-				if (id === undefined) open = true;
-				else ids.add(id);
-			},
-			true,
-		);
+					if (output.kind !== "term") {
+						open = true;
+						nonempty = false;
+						return;
+					}
+					const term = output.term;
+					// A blank ID fails entry or submission, so this branch
+					// cannot give the connection another owner.
+					if (term.kind === "literal") {
+						if (term.value === "" || term.value === null) nonempty = false;
+						else open = true;
+						return;
+					}
+					let id: SelectionId | undefined;
+					if (term.kind === "session-datum") {
+						const ref = term.datum;
+						if (ref.kind === "form-selection") id = selected.get(ref.selection);
+						if (ref.kind === "selected-case") id = menus.get(ref.module);
+						// The implicit menu chain omits its generated worker load.
+						if (
+							ref.kind === "worker-record" ||
+							(ref.kind === "form-selection" && !id)
+						) {
+							const uuid = implicitFormSelectionId(formUuid, "worker-record");
+							if (ref.kind === "worker-record" || ref.selection === uuid)
+								id = workerId(`selection:${uuid}`);
+						}
+					} else if (
+						inForm &&
+						(term.kind === "selected-case-row-id" ||
+							(term.kind === "form-case" &&
+								term.property === "case_id" &&
+								term.caseType === moduleType) ||
+							(term.kind === "prop" &&
+								term.property === "case_id" &&
+								!term.listedCase &&
+								(term.caseType ?? moduleType) === moduleType &&
+								(!term.via || term.via.kind === "self")))
+					)
+						id = session;
+					if (id === undefined) {
+						open = true;
+						nonempty = false;
+					} else ids.add(id);
+				},
+				true,
+			);
+		collect(value);
 		// An arbitrary alternative opens the type set, but another output
 		// can still return an ID passed in from the preceding form.
 		return {
 			from: open ? null : ids,
-			carries: carriedIds && !ids.isDisjointFrom(carriedIds),
+			carries: carries || (!!carriedIds && !ids.isDisjointFrom(carriedIds)),
+			nonempty,
 		};
 	};
 	const bind = (
@@ -1435,6 +1468,10 @@ function linkedCaseTypes(
 	);
 	const several = formSelectsSeveralCases(doc, formUuid);
 	const { choice, types, carriedIds } = opening;
+	const lookupType = (op: CaseOperation) =>
+		opening.lookups.has(op.uuid)
+			? (order.expressionSnapshotTypes.get(op.uuid)?.target ?? op.caseType)
+			: undefined;
 	// A mandatory typed lookup of a raw ID must find a case or submission
 	// fails. It constrains the opening snapshot before any changes run.
 	// A group, repeat or condition can skip that lookup.
@@ -1450,8 +1487,7 @@ function linkedCaseTypes(
 					op.forEach
 				)
 					continue;
-				const snapshot =
-					order.expressionSnapshotTypes.get(op.uuid)?.target ?? op.caseType;
+				const snapshot = lookupType(op);
 				if (snapshot) types.set(id, new Set([snapshot]));
 			}
 		}
@@ -1465,6 +1501,7 @@ function linkedCaseTypes(
 		for (const id of carry.final.keys())
 			consumers.set(id, new Map([["[]", id]]));
 	const representative = new Map<Uuid, Id>();
+	const snapshots = new Map<Id, string>();
 	const observedIds = new Set(
 		operations.filter((op) => op.links?.length).map(address),
 	);
@@ -1478,8 +1515,15 @@ function linkedCaseTypes(
 			continue;
 		if (!effects && !op.links?.length) continue;
 		const groups = consumers.get(target) ?? new Map<string, Id>();
-		const key = JSON.stringify([...(prerequisites.get(op.uuid) ?? [])].sort());
+		// A typed lookup and a direct write can use the same ID and
+		// condition. Only the lookup requires its type at form opening.
+		const snapshot = lookupType(op);
+		const key = JSON.stringify([
+			snapshot,
+			[...(prerequisites.get(op.uuid) ?? [])].sort(),
+		]);
 		const first = groups.get(key) ?? op.uuid;
+		if (snapshot) snapshots.set(first, snapshot);
 		groups.set(key, first);
 		consumers.set(target, groups);
 		representative.set(op.uuid, first);
@@ -1499,6 +1543,13 @@ function linkedCaseTypes(
 	// change between one use of the selected ID and the next.
 	let answers: ReturnType<typeof scalarTextFields> | undefined;
 	const canReach = (operation: CaseOperation, first: Id) => {
+		const required = snapshots.get(first);
+		if (required) {
+			const snapshot = lookupType(operation);
+			if (snapshot && snapshot !== required) return false;
+			const id = choice(operation);
+			if (id && types.get(id)?.has(required) === false) return false;
+		}
 		const when = conditional.get(operation.uuid);
 		if (!when || when.kind === "match-all") return true;
 		if (when.kind === "match-none") return false;
@@ -1517,8 +1568,13 @@ function linkedCaseTypes(
 		id: Id,
 		types: ReadonlySet<string>,
 	) => {
-		for (const first of consumers.get(id)?.values() ?? [])
-			current.set(first, types);
+		for (const first of consumers.get(id)?.values() ?? []) {
+			// Apply the lookup before the walk. Earlier changes in this form
+			// can still retype the case before the saved property reaches it.
+			const snapshot = snapshots.get(first);
+			if (!snapshot) current.set(first, types);
+			else if (types.has(snapshot)) current.set(first, new Set([snapshot]));
+		}
 	};
 	for (const [id, initial] of carry?.final ?? types) start(flow, id, initial);
 	if (!carry) for (const id of opens) start(flow, id, new Set());
