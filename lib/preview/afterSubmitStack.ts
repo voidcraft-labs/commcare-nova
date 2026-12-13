@@ -48,7 +48,10 @@ export interface AfterSubmitStackState<Route> {
 export const EMPTY_AFTER_SUBMIT_STACK: AfterSubmitStackState<never> =
 	Object.freeze({ pending: Object.freeze([]), snapshot: undefined });
 
-function sameStep(a: AfterSubmitPathStep, b: AfterSubmitPathStep): boolean {
+function matchesSnapshotStep(
+	a: AfterSubmitPathStep,
+	b: AfterSubmitPathStep,
+): boolean {
 	switch (a.kind) {
 		case "menu":
 			return b.kind === "menu" && a.moduleUuid === b.moduleUuid;
@@ -81,7 +84,7 @@ export function pathBeginsWith(
 	if (snapshot.length > path.length) return false;
 	return snapshot.every((step, index) => {
 		const at = path[index];
-		return at !== undefined && sameStep(step, at);
+		return at !== undefined && matchesSnapshotStep(step, at);
 	});
 }
 
@@ -153,7 +156,7 @@ export function afterSubmitPath(
 	let next = 0;
 	for (const moduleUuid of chain) {
 		steps.push({ kind: "menu", moduleUuid });
-		while (held[next]?.moduleUuid === moduleUuid) {
+		if (held[next]?.moduleUuid === moduleUuid) {
 			steps.push({ kind: "case", ...held[next] });
 			next++;
 		}
