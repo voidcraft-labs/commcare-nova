@@ -55,6 +55,7 @@ import {
 import { reachedPropertyType } from "@/lib/domain/columnRelation";
 import {
 	type RecordQueryContext,
+	recordFieldHeld,
 	recordQueryContext,
 	type SearchInputDecl,
 } from "@/lib/domain/expression/context";
@@ -634,10 +635,22 @@ export function compileTerm(
 					}),
 				);
 			const answers = formAnswersFor(term, ctx.bindings);
+			const type = ctx.formFieldTypes?.get(term.uuid);
+			// IntegerData loses the sign of zero before XPath division reads
+			// the answer as a double. DecimalData and copied text keep it.
+			if (
+				type === "int" &&
+				!ctx.formFieldCalculations?.has(term.uuid) &&
+				(recordFieldHeld(term, ctx) ?? "number") === "number"
+			) {
+				const value = answers?.get(term.uuid);
+				if (typeof value === "string" && /^-0+$/.test(value))
+					return eb.val("0");
+			}
 			// Hidden calculations retain the instance's lexical text even when
 			// their inferred answer type is multi-select. Use the canonical
 			// semantic type, not the visible question kind, at the SQL boundary.
-			if (ctx.formFieldTypes?.get(term.uuid) === "multi_select") {
+			if (type === "multi_select") {
 				const value = answers?.get(term.uuid);
 				if (typeof value === "string")
 					return eb.cast(

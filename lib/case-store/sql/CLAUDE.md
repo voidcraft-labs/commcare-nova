@@ -645,6 +645,10 @@ calculations as space-separated text; the term compiler converts that lexical
 value to a JSONB array before SQL evaluation, just as it does visible
 multi-select arrays. Other text bindings remain text.
 
+A Whole number answer loses the sign of zero in Core's `IntegerData` before
+XPath reads it. The term compiler binds `-0` as `0` for that question.
+A Decimal answer keeps its sign, so `1 div -0` gives `-Infinity` for it.
+
 Inside a filter on a generated case path, a relative field reads the
 candidate row's answer and its verified class. A `current()` field keeps
 the original calculation's answer and class through nested filters

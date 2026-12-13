@@ -851,6 +851,8 @@ def _numeric_writes(text_field):
         "backwards": f"{text} - /data/age",
         "weighted": f"(/data/age - number({text})) * /data/weight",
         "ratio": "/data/age div /data/weight",
+        "per_year": "12 div /data/age",
+        "converted_year": "12 div number(/data/age)",
         "remainder": f"{text} mod /data/weight",
         "converted": f"number({text})",
         "converted_copy": "/data/make_case/case/update/converted",
@@ -919,6 +921,25 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
     # XFormAnswerDataSerializer writes LongData as an integer. XPathPathExpr.unpackValue returns a
     # Double for that same node, so FunctionUtils.toString can give the next write a different spelling.
     columns = ("head", "backwards", "weighted", "ratio", "remainder", "converted", "adjustment", "held_total", "guarded")
+    # A Whole Number drops the sign of zero before division. A Decimal
+    # retains it, as the two zero-weight examples below show.
+    zero = _survey_run(core_runner, app, form, {
+        "/data/age": "-0", "/data/weight": "1.0", f"/data/{text_field}": "7",
+    })
+    assert zero["end"] == "submitted", zero
+    step = form_step(zero)
+    root = etree.fromstring(step["submission"].encode())
+    assert root.findtext("{*}age") == "0"
+    [case] = root.findall(f"{{*}}make_case/{{{CASE}}}case")
+    [device] = etree.fromstring(step["caseDb"].encode()).xpath("case[@case_id=$id]", id=case.get("case_id"))
+    submission, generated = unmarked_submission(zero)
+    processed = operations.process_case_blocks(state, submission)
+    assert processed.refusal is None, processed.refusal
+    key = case.get("case_id")
+    server = processed.touched[generated.get(key, key)].case
+    for name in ("per_year", "converted_year"):
+        assert case.findtext(f"{{{CASE}}}update/{{{CASE}}}{name}") == "Infinity"
+        assert device.findtext(name) == server.case_json[name] == "Infinity"
     for text, weight, values, converted_text in (
         ("0", "1.0", ("12", "-12", "12", "12", "0", "0", "0", "14", "1"), "0"),
         ("0", "2.0", ("12", "-12", "24", "6", "0", "0", "0", "14", "2"), "0"),
@@ -952,7 +973,8 @@ def _check_numeric_case_writes(state, core_runner, app, form, text_field):
         [case] = root.findall(f"{{*}}make_case/{{{CASE}}}case")
         case_id = case.attrib["case_id"]
         [update] = case.findall(f"{{{CASE}}}update")
-        properties = dict(zip(columns, values, strict=True), converted_text=converted_text, note="Reviewed")
+        properties = dict(zip(columns, values, strict=True), converted_text=converted_text, note="Reviewed",
+                          per_year="1", converted_year="1")
         properties["converted_copy"] = properties["converted"]
         # The product is wrapped again. A third calculation reads the wrapped number,
         # including the zero produced by a division within 1e-9 of a whole number.

@@ -3512,12 +3512,13 @@ function generatedFormNodeBindings(
 						continue;
 					}
 				}
-				// SQL returns a number for arithmetic over generated nodes.
-				// Calculations over answers already supplied the wrapped text.
-				// XPathPathExpr.unpackValue reads either as the wrapped Double.
+				// A typed link takes the ID from the matched case. Its text
+				// can have the same digits as the number used to look it up.
+				// Only a direct calculation keeps the original answer class.
+				const direct = !task.trimmed && task.linkTargetType === undefined;
 				let submitted: string | GeneratedScalar = value;
 				if (
-					!task.trimmed &&
+					direct &&
 					value !== "" &&
 					(typeof raw === "number" ||
 						task.value.numberCalculation !== undefined)
@@ -3526,7 +3527,7 @@ function generatedFormNodeBindings(
 						submitted: value,
 						xpathString: xpathToString(Number(value)),
 					};
-				else if (isGeneratedScalar(raw) && raw.submitted === value)
+				else if (direct && isGeneratedScalar(raw) && raw.submitted === value)
 					submitted = raw;
 				// Relevance is presence AND condition. Even a path filter
 				// inside the condition must wait until the source is present.
