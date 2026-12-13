@@ -795,13 +795,6 @@ async function prepareRunningCaseRead(
 			? await submittedDeviceCaseRead(args.appId, context, args.deviceJournal)
 			: undefined;
 	if (args.caseListConfig !== undefined && !keyedSearch) {
-		const globalRuntimeError = searchInputRuntimeGlobalError(
-			args.caseListConfig,
-			args.caseType,
-			inputValues ?? new Map(),
-			searchSession,
-			requireEnvironment(),
-		);
 		/* A runtime value of the search read data the worker's device lacks:
 		 * Core refuses the request as it sends it, so the search stops on a
 		 * phone. */
@@ -817,17 +810,24 @@ async function prepareRunningCaseRead(
 		 * (the device's cases, places, a lookup or a session datum) is judged
 		 * there, and reaches this read as the search's `refusal`; its message
 		 * is the same one the server's own pass gives. */
-		const refusal =
-			globalRuntimeError ??
-			(csqlRuntime?.refusal === undefined
-				? undefined
-				: searchRuntimeGlobalValidationMessage(csqlRuntime.refusal).message);
-		if (refusal !== undefined) {
-			return {
-				kind: "invalid-search",
-				message: refusal,
-				repair: "settings",
-			};
+		if (rules.searchFieldChecks) {
+			const refusal =
+				searchInputRuntimeGlobalError(
+					args.caseListConfig,
+					args.caseType,
+					inputValues ?? new Map(),
+					searchSession,
+					requireEnvironment(),
+				) ??
+				(csqlRuntime?.refusal === undefined
+					? undefined
+					: searchRuntimeGlobalValidationMessage(csqlRuntime.refusal).message);
+			if (refusal !== undefined)
+				return {
+					kind: "invalid-search",
+					message: refusal,
+					repair: "settings",
+				};
 		}
 		/* A row whose device value Preview's evaluator could not work out:
 		 * answering without it would show cases the device's search would not
@@ -864,7 +864,7 @@ async function prepareRunningCaseRead(
 		 * prompt's error (Formplayer's `doQuery` with `isDefaultSearch`); a
 		 * hidden value's own rejection of what it reads still stops it. */
 		const runtimeErrors =
-			args.defaultSearch === true
+			args.defaultSearch === true && rules.searchFieldChecks
 				? searchInputRuntimeQuoteErrors(
 						args.caseListConfig,
 						args.caseType,
@@ -903,18 +903,26 @@ async function prepareRunningCaseRead(
 	/* A blank value compared where CommCare's search cannot compare one, or
 	 * a row whose obligations the device found holding: the exported search
 	 * sends `match-none()` and finds nothing, with no message, so Preview
-	 * answers the same before reaching the case store. */
+	 * answers the same before reaching the case store. A live edit can keep
+	 * the submitted answers but change how a field matches. Recheck guards
+	 * over those answers even with recorded device values. The worker's
+	 * own reads stay as the device judged them at submission. */
 	if (
 		args.caseListConfig !== undefined &&
 		!keyedSearch &&
 		((csqlRuntime !== undefined && searchCsqlRejected(csqlRuntime)) ||
-			searchFindsNothing(
-				args.caseListConfig,
-				args.caseType,
-				inputValues ?? new Map(),
-				searchSession,
-				requireEnvironment(),
-			))
+			((rules.searchFieldChecks || searched) &&
+				searchFindsNothing(
+					args.caseListConfig,
+					args.caseType,
+					inputValues ?? new Map(),
+					searchSession,
+					requireEnvironment(),
+					{
+						sessionIndependentOnly:
+							!rules.searchFieldChecks && csqlRuntime !== undefined,
+					},
+				)))
 	) {
 		return {
 			kind: "matched-none",

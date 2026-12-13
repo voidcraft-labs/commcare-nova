@@ -61,7 +61,10 @@ import {
 } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { parseLookupRevision } from "@/lib/lookup/schema";
-import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import {
+	androidDevice,
+	webAppsDevice,
+} from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { buildDoc, caseListConfig, f } from "../../../__tests__/docHelpers";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
@@ -2493,43 +2496,120 @@ describe("loadCasesAction", () => {
 		},
 	);
 
-	it("shows the message of an obligation the browser found broken, before querying", async () => {
-		const { getSession } = await import("@/lib/auth-utils");
-		const { withProjectContext } = await import("@/lib/case-store");
-		vi.mocked(getSession).mockResolvedValueOnce({
-			user: { id: OWNER_A },
-			session: { id: "preview-session" },
-		} as unknown as Awaited<ReturnType<typeof getSession>>);
-		const store = actionStore({ query: appCaseQuery() });
-		vi.mocked(withProjectContext).mockResolvedValueOnce(store);
+	it.each([webAppsDevice(), androidDevice()])(
+		"handles a rejected request with no prompt on $platform before querying",
+		async (device) => {
+			const { getSession } = await import("@/lib/auth-utils");
+			const { withProjectContext } = await import("@/lib/case-store");
+			vi.mocked(getSession).mockResolvedValueOnce({
+				user: { id: OWNER_A },
+				session: { id: "preview-session" },
+			} as unknown as Awaited<ReturnType<typeof getSession>>);
+			const store = actionStore({ query: appCaseQuery() });
+			vi.mocked(withProjectContext).mockResolvedValueOnce(store);
 
-		const { loadCasesAction } = await import("../caseDataBinding");
-		const result = await loadCasesAction({
-			appId: APP_ID,
-			caseType: "patient",
-			...caseListCandidate(
+			const { loadCasesAction } = await import("../caseDataBinding");
+			const result = await loadCasesAction({
+				appId: APP_ID,
+				caseType: "patient",
+				device,
+				...caseListCandidate(
+					makeCaseListConfig({
+						columns: [plainColumn(NAME_COLUMN_UUID, "case_name", "Name")],
+					}),
+				),
+				search: true,
+				// What the browser reports when an obligation with no prompt holds
+				// over the device's cases, which the server does not hold.
+				csqlRuntime: {
+					segments: {},
+					choices: { "0": true },
+					refusal: "positive-number",
+				},
+			});
+
+			if (device.platform === "android")
+				expect(result).toMatchObject({ kind: "empty" });
+			else
+				expect(result).toEqual({
+					kind: "invalid-search",
+					message:
+						"This search's current distance needs to be a number greater than zero",
+					repair: "settings",
+				});
+			expect(appCaseQueryArg(vi.mocked(store.query))).toBeUndefined();
+		},
+	);
+
+	it.each(["phone", "case_name"] as const)(
+		"checks the current Android match for a retained answer against %s",
+		async (property) => {
+			const { getSession } = await import("@/lib/auth-utils");
+			const { withProjectContext } = await import("@/lib/case-store");
+			vi.mocked(getSession).mockResolvedValueOnce({
+				user: { id: OWNER_A },
+				session: { id: "preview-session" },
+			} as unknown as Awaited<ReturnType<typeof getSession>>);
+			const phone = `O'Brien said "hello"`;
+			const querySearchResults = searchResultPages(1, [
+				{ ...buildSyntheticRow({ phone }), case_name: phone, calculated: {} },
+			]);
+			vi.mocked(withProjectContext).mockResolvedValueOnce(
+				actionStore({ query: appCaseQuery(), querySearchResults }),
+			);
+			const candidate = caseListCandidate(
 				makeCaseListConfig({
 					columns: [plainColumn(NAME_COLUMN_UUID, "case_name", "Name")],
+					searchInputs: [
+						simpleSearchInputDef(
+							testUuid("phone"),
+							"phone",
+							"Phone",
+							"text",
+							property,
+						),
+						simpleSearchInputDef(
+							testUuid("other"),
+							"other",
+							"Other",
+							"text",
+							"label",
+						),
+					],
 				}),
-			),
-			search: true,
-			// What the browser reports when an obligation with no prompt holds
-			// over the device's cases, which the server does not hold.
-			csqlRuntime: {
-				segments: {},
-				choices: { "0": true },
-				refusal: "positive-number",
-			},
-		});
-
-		expect(result).toEqual({
-			kind: "invalid-search",
-			message:
-				"This search's current distance needs to be a number greater than zero",
-			repair: "settings",
-		});
-		expect(appCaseQueryArg(vi.mocked(store.query))).toBeUndefined();
-	});
+				buildBlueprint([
+					{
+						name: "patient",
+						properties: [
+							{ name: "phone", label: proseText("Phone"), data_type: "text" },
+							{ name: "label", label: proseText("Label"), data_type: "text" },
+						],
+					},
+				]),
+			);
+			const { loadCasesAction } = await import("../caseDataBinding");
+			const result = await loadCasesAction({
+				appId: APP_ID,
+				caseType: "patient",
+				device: androidDevice(),
+				...candidate,
+				search: true,
+				inputValues: { phone },
+				// The direct phone match had no guard and the other prompt
+				// was blank. Editing the match keeps the submission's wire.
+				csqlRuntime: { segments: {}, choices: {} },
+			});
+			if (property === "phone")
+				expect(result).toMatchObject({
+					kind: "rows",
+					rows: [{ case_name: phone }],
+				});
+			else {
+				expect(result).toMatchObject({ kind: "empty" });
+				expect(querySearchResults).not.toHaveBeenCalled();
+			}
+		},
+	);
 
 	it("returns an honest typed refusal when a selected persona disappeared", async () => {
 		const { getSession } = await import("@/lib/auth-utils");

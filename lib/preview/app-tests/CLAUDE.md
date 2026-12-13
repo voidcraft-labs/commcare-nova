@@ -247,7 +247,11 @@ runs as, by the persona's name. The Search screen opens as Preview opens it
 `engine/searchEvaluation.ts::evaluateSearchSnapshot`): a menu that opens on
 its search or its results refuses as it opens, and a list that opens first
 keeps its records, holds no search, observes `search.refusal` and refuses
-the `search` action, as Preview's Search pane shows the refusal. The list's
+the `search` action, as Preview's Search pane shows the refusal. A generated
+prompt check sees the same earlier case choices as the Search request,
+including the form's own selections when choosing a record for a form.
+An invalid answer stays on the prompt and runs no Results query, even if
+the screen still holds a previous submission. The list's
 assigned-case exclusion refuses only where a Results read is made, as the
 list's (`engine/serverSearchRead.ts::serverRecordsRead` over the snapshot's
 `exclusionRefusal`), so a menu on its Search screen opens. A refusal

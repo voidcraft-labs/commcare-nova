@@ -401,6 +401,11 @@ submitted map identity so it does not reload Results.
 An admitted draft command preserves its input Map identity when no foreign keys
 need filtering. SearchInputForm uses that identity to recognize its own debounced
 acknowledgement; cloning it could overwrite a newer local answer with an older echo.
+When a data refresh interrupts the form's typing delay, the run keeps
+the unsent edit in that same scope. A waiting screen holds the prior
+submission and its identity until recovery reconciles the actual fields.
+Checks from before the refresh can no longer post answers. A new worker,
+platform or Preview session starts a new run even during the wait.
 
 The Search screen has its OWN worker runtime beside the form's. A runtime
 admits one active worker scope `(entryKey, profile)` and retires the active
@@ -416,13 +421,13 @@ fixtures under their suite ids. The running Search screen's `session/data` is
 the map of its module's case list step (`entrySessionData.ts::caseListStepSession`:
 the datums supplied before the module's own selection, a parent selection or a
 copied root datum from the menu case map, the worker's record and a grouped
-tile's companion evaluated over the device's cases). Of the screen's reads
-only the search's runtime values (an advanced field's condition) can read a
-datum: the checker gives datum supplies to no starting value, hidden value,
-required condition, check or Search action condition
-(`lib/domain/expression/context.ts::slotContext`), so the screen opens alike
-over any step's map, and App Tests and the form check open it with none. The
-second runtime is needed because a user-authored
+tile's companion evaluated over the device's cases). A query's runtime
+values and the checks generated from them can read these datums. App Tests
+use the same step for the check and the request, including a selection
+made while entering a form. Starting values, hidden values, required
+conditions, authored checks and Search action conditions have no datum
+supplies (`lib/domain/expression/context.ts::slotContext`). The second
+runtime is needed because a user-authored
 `matches-pattern` runs ONLY in the worker (the JDK `Pattern` runtime is
 worker-only; the synchronous JavaRosa function table returns `unsupported` for
 a user pattern). `engine/searchInputConstraints.ts` is the split:
@@ -432,6 +437,68 @@ guesses), and `searchInputConstraintErrorsOnDevice` awaits the worker for those
 constraints through the `evaluateOnDevice` callback `CaseListScreen` supplies.
 Both judge `required.when` and `validation.rule` with the sibling answers
 bound, blank for the unanswered, exactly as Core does.
+
+Web Apps checks a nonblank answer in the order of the saved prompt.
+An earlier failed check skips later checks, including any pattern they
+would evaluate. A missing worker assignment reached in the XPath worker
+keeps the same explanation as one reached in synchronous evaluation.
+
+When a pattern chooses a Search clause, the prompt guard that protects its
+inputs also needs the XPath worker. In Web Apps, `engine/searchInputValidation.ts`
+defers that guard to the device evaluator. `searchCsqlRuntime.ts` requires the
+device result before asking the store to filter cases. A server App Test
+without that result stops before SQL. Both paths use `xpath/wirePatterns.ts`
+to identify each pattern call by its position. Generated calls such as the
+two replacements in `normalize-space` still run synchronously, including
+Java's end anchor before a final line break. A branch that
+skips the authored call can finish without the worker.
+
+On Android, `QueryRequestActivity` calls `getRawQueryParams(false)` even
+when a field check fails. The request still evaluates each generated
+`_xpath_query` wrapper, including those for simple fields whose answers
+cannot travel under the property key. A rejected row sends `match-none()`,
+whether its check names a field or reads only worker data. Android stays
+on Search with the answers intact. Direct property parameters can still
+match the same text. `composeRuntimeFilter` continues to match successful
+simple fields once. A missing device instance or a query Preview cannot
+evaluate still stops the read.
+
+A Search action beside a list can keep its submitted answers when an edit
+changes how a field matches. `useSubmittedSearchDeviceValues` compares
+`searchDeviceValuesSource` for these actions before showing Results and
+repeats the device evaluation if the query changed. Refreshing case data
+or changing a label preserves the same request. A form reading an earlier
+Search keeps the request recorded for that submission. The server also
+checks the current answer-only guards even when a browser sent an older
+request without those guards.
+Each Search press takes a fresh snapshot of the submitted answers, even
+when the draft is unchanged. Android stays on Search only for the specific
+submission that found nothing. Ordinary rerenders retain that snapshot.
+
+The Search screen waits for the device data its generated prompt checks
+read before accepting a manual Search. `pendingSearchPromptData` inspects
+the query's guards for fields the platform draws while the requested
+snapshot is missing. Android draws hidden values as fields too. The
+worker's groups, places and restored cases arrive together. Table rows
+arrive through the lookup provider. A query that reads those fixtures
+only to choose its results can open immediately. Its request waits in
+`searchWorld`. A table used by another clause can still be loading when
+an independent answer needs checking, so Preview can name its fixture by
+table identity before the definitions arrive. If a date shift needs the
+column type, Preview checks both possible server function names. They
+share the same device arguments, even within a choice or a nested shift.
+Only matching prompt checks survive this inspection. The actual request
+still requires the column type.
+`useSearchInputRunState` keeps a required guard table pending after a load
+failure. The Search pane and Results then offer the lookup provider's
+retry. An unrelated table failure leaves the prompt available.
+An edited action waits for every table its new request reads before
+caching the result. A retry with the same answers can then complete that
+request. An already evaluated request keeps its original values.
+
+When a worker pattern selects a branch, it sees the original answer.
+Only a direct numeric check on the selected branch applies the CSQL
+spelling rules. A calculated number can use a text answer as an input.
 
 The device-casedb readiness gate is committed in a layout effect. Descendant
 form activation runs in passive effects, so the gate still arrives first, but
@@ -2776,7 +2843,7 @@ A deep link, form link or list action can supply a case before the frame's first
 
 Two rules govern the args these `caseDataBinding` Server Actions take. The edge Cloud Armor CRS rules that punish breaking them run in **log-only / preview** mode today (`scripts/infra/setup-cloud-armor-lb.sh` — they record would-be blocks, they don't 403), so this is wire hygiene that keeps the previewed-match logs clean enough to eventually enforce, not a hard gate:
 
-- **Args must be plain JSON — never a `Map`/`Set`/`File`/`Blob`/`Date`.** React also refuses records with a null prototype; document arguments use `toRscSerializableDoc` at dispatch to make plain-object copies. React encodes a Server Action call as `multipart/form-data` the moment any argument holds one of those built-in objects (a `Map` serializes as `$Q`, which forces a `FormData`); a plain-JSON payload goes as a `text/plain` body. The multipart envelope's `\r\nContent-Disposition: form-data; name=` part-header is what CRS `921150` reads as header injection. The running-app search bag is a `Map` in the client (`SearchInputValues`) and crosses as a plain object (`searchInputValuesToWire` / `…FromWire`) for exactly this reason. A claim's case ids cross as a plain string array, and the viewer's position as a plain `{ latitude, longitude }` or `null`. A Search's runtime query values, evaluated in the browser, cross as plain objects (`{ segments, choices }`) for the server to fold: `engine/searchCsqlRuntime.ts::evaluateSearchCsqlRuntime` composes the module's filter and advanced-input rows as the export does (each in its own slot's context, each chosen case under the case list step's datum id), evaluates each runtime segment's value, each runtime choice's condition and each row's obligations over the Search screen's world (answers, the step's `session/data`, the device's cases and places, lookup tables), and keys them `<row>:<segment key>`, a row whose obligations hold as the choice `<row>`; `foldSearchCsql` folds each row with `lib/commcare/csql/fold.ts::foldCsqlRuntime`, a rejected row makes the read `empty`, unless one of its obligations that holds names no prompt and carries a worker message: the browser reports the kind of the obligation that holds first in such a row (Core evaluates no later one) as the wire's `refusal`, and the read is `invalid-search` with that kind's `searchRuntimeGlobalValidationMessage`, the message the server's own pass gives for an obligation it judges itself (a blank comparand and a broken list item stay silent). A simple input's answer still binds as its literal (`composeRuntimeFilter`). Each row is evaluated as Core evaluates its wrapper: its obligations in turn until one holds, then (if none does) its text, each choice's condition before the one branch it takes, so no piece of an untaken branch, or after a holding obligation, is ever evaluated. Each piece runs in Preview's synchronous evaluator first and, where that can't run it (a pattern the author wrote), in the Search screen's XPath worker, one piece at a time, each answered before the next is sent: the worker's watchdog starts when a request is sent and a timeout retires the whole worker, so a piece queued behind another would spend its budget waiting and take its siblings down. A piece with no value (or an obligation with none) marks the wire `unevaluated`, stops that row, and the read refuses the search. The values are worked out once per submission (`hooks/useSearchCsqlRuntime.ts::useSubmittedSearchDeviceValues`), once lookups are there and, for a search with a runtime piece that reads the device's cases (`moduleSearchReadsCaseDatabase`, the one predicate `caseDatabaseRequirements` also loads the snapshot by, memoized per case list config), once those are there; a failed load of them shows as a cases-load failure whose retry reads them again. Results wait for them; a menu whose forms read the search keeps them on its search (`PreviewSearchState.deviceValues`) under the search's own `submission` id, never its `attempt` (which restarts after Search again), worked out on the session from the Search press by `hooks/SearchDeviceValuesRecorder.tsx` (mounted beside the case database and lookup providers), so Results leaving before they are in loses nothing; its Results and its forms' snapshot only wait for that record (`waitsForRecord`), never work them out after a claim, so a claim posted mid-entry reads nothing again. A search action's values belong to its screen's own Search press. A read keyed by the registered case's id applies no row of the search. App Tests' records reads (`serverSearchRead.ts`) evaluate the same values on the server over the session's device. A browse list's filter that reads the case chosen in an earlier menu sends `chosenCaseIds` (module UUID to case id, from the same step map) as plain JSON, bound as `TermBindings.chosenCaseIds`. The server's own pass of a search's checks judges only obligations whose reads it holds (the answers and the session context); one that reads the device's cases, a lookup or a session datum is the browser's to judge, through the row it reports.
+- **Args must be plain JSON — never a `Map`/`Set`/`File`/`Blob`/`Date`.** React also refuses records with a null prototype; document arguments use `toRscSerializableDoc` at dispatch to make plain-object copies. React encodes a Server Action call as `multipart/form-data` the moment any argument holds one of those built-in objects (a `Map` serializes as `$Q`, which forces a `FormData`); a plain-JSON payload goes as a `text/plain` body. The multipart envelope's `\r\nContent-Disposition: form-data; name=` part-header is what CRS `921150` reads as header injection. The running-app search bag is a `Map` in the client (`SearchInputValues`) and crosses as a plain object (`searchInputValuesToWire` / `…FromWire`) for exactly this reason. A claim's case ids cross as a plain string array, and the viewer's position as a plain `{ latitude, longitude }` or `null`. A Search's runtime query values, evaluated in the browser, cross as plain objects (`{ segments, choices }`) for the server to fold: `engine/searchCsqlRuntime.ts::evaluateSearchCsqlRuntime` composes the module's filter and advanced-input rows as the export does (each in its own slot's context, each chosen case under the case list step's datum id), evaluates each runtime segment's value, each runtime choice's condition and each row's obligations over the Search screen's world (answers, the step's `session/data`, the device's cases and places, lookup tables), and keys them `<row>:<segment key>`, a row whose obligations hold as the choice `<row>`; `foldSearchCsql` folds each row with `lib/commcare/csql/fold.ts::foldCsqlRuntime`, a rejected row makes the read `empty`, unless the platform is Web Apps and one of its obligations that holds names no prompt and carries a worker message: the browser reports the kind of the obligation that holds first in such a row (Core evaluates no later one) as the wire's `refusal`, and the read is `invalid-search` with that kind's `searchRuntimeGlobalValidationMessage`, the message the server's own pass gives for an obligation it judges itself (a blank comparand and a broken list item stay silent). A simple input's answer still binds as its literal (`composeRuntimeFilter`). Android also evaluates a simple input's generated row for a possible rejection. Each row is evaluated as Core evaluates its wrapper: its obligations in turn until one holds, then (if none does) its text, each choice's condition before the one branch it takes, so no piece of an untaken branch, or after a holding obligation, is ever evaluated. Each piece runs in Preview's synchronous evaluator first and, where that can't run it (a pattern the author wrote), in the Search screen's XPath worker, one piece at a time, each answered before the next is sent: the worker's watchdog starts when a request is sent and a timeout retires the whole worker, so a piece queued behind another would spend its budget waiting and take its siblings down. A piece with no value (or an obligation with none) marks the wire `unevaluated`, stops that row, and the read refuses the search. The values are worked out once per submission (`hooks/useSearchCsqlRuntime.ts::useSubmittedSearchDeviceValues`), once lookups are there and, for a search with a runtime piece that reads the device's cases (`moduleSearchReadsCaseDatabase`, the one predicate `caseDatabaseRequirements` also loads the snapshot by, memoized per case list config), once those are there; a failed load of them shows as a cases-load failure whose retry reads them again. Results wait for them; a menu whose forms read the search keeps them on its search (`PreviewSearchState.deviceValues`) under the search's own `submission` id, never its `attempt` (which restarts after Search again), worked out on the session from the Search press by `hooks/SearchDeviceValuesRecorder.tsx` (mounted beside the case database and lookup providers), so Results leaving before they are in loses nothing; its Results and its forms' snapshot only wait for that record (`waitsForRecord`), never work them out after a claim, so a claim posted mid-entry reads nothing again. A search action's values belong to its screen's own Search press. A read keyed by the registered case's id applies no row of the search. App Tests' records reads (`serverSearchRead.ts`) evaluate the same values on the server over the session's device. A browse list's filter that reads the case chosen in an earlier menu sends `chosenCaseIds` (module UUID to case id, from the same step map) as plain JSON, bound as `TermBindings.chosenCaseIds`. The server's own pass of a search's checks judges only obligations whose reads it holds (the answers and the session context); one that reads the device's cases, a lookup or a session datum is the browser's to judge, through the row it reports.
 - **Expression-bearing reads carry their actual live document.** `loadCasesAction` and the Details projection of `loadCaseDataAction` take the live `BlueprintDoc` and `moduleUuid` beside their list settings. They validate the document's shape and require the supplied settings to match that exact module before deriving slot context, catalog types and order. Membership, actor and worker identity still resolve from the saved app; the candidate never authorizes data access. This keeps a property rename, retype or expression edit in one evaluation world. The payload is plain JSON, including its document and search answers. Raw form loads omit the expression context. `loadCaseCountAction` takes `(appId, caseType)` plus an optional parent selection, while sample populate/reset take the live `CaseType`. A nested parent-select Results or Details request carries one plain-JSON `ParentCaseSelection` with the selected parent type and ordered case-id set. The case store validates the complete set against the app, Project and type, then constrains both reads through the same union of direct non-extension case-index populations.
 
 A Web Apps link into an inline Search carries two distinct values.

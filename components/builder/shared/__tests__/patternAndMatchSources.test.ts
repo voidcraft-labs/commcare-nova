@@ -32,6 +32,7 @@ import {
 import { proseText } from "@/lib/domain/prose";
 import { buildMatch } from "../cards/PredicateVerbMenu";
 import type { ExpressionChangeAdmission } from "../editorContext";
+import { predicateCardSchemas } from "../editorSchemas";
 import {
 	matchSubjectCalculable,
 	matchSubjectExpression,
@@ -109,6 +110,23 @@ describe("match subject", () => {
 });
 
 describe("calculated pattern", () => {
+	it("starts an advanced Search pattern with its answer even without case properties", () => {
+		const { context, slot } = expressionEditorFixture("search-predicate", {
+			caseTypes: [{ ...PERSON, properties: [] }],
+			currentCaseType: "person",
+			knownInputs: [{ uuid: WORDS, name: "words", data_type: "text" }],
+		});
+		if (slot.slot !== "search_input_predicate")
+			throw new Error("The fixture needs an advanced Search field.");
+		const card = predicateCardSchemas["matches-pattern"];
+		expect(card.applicable(context)).toBe(true);
+		const seed = card.defaultValue(context);
+		expect(seed.left).toEqual(term(input(slot.member.searchInputUuid)));
+		expect(expressionEditVerdict(seed, context.expressionContext).ok).toBe(
+			true,
+		);
+	});
+
 	it("carries the written pattern, so the rule keeps its meaning", () => {
 		const seed = calculatedPatternSeed("^[0-9]+$");
 		expect(fixedPatternText(seed)).toBe("^[0-9]+$");

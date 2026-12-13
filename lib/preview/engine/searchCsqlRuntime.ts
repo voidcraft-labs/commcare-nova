@@ -37,19 +37,27 @@ import {
 import type { CsqlNode } from "@/lib/commcare/csql/tree";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
-import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
+import {
+	LOOKUP_FIXTURE_ID_PREFIX,
+	type LookupWireNaming,
+} from "@/lib/commcare/lookup/naming";
+import { inspectSearchChecks } from "@/lib/commcare/suite/case-search/moduleXPathQuery";
 import {
 	emitSearchFilterValue,
 	searchRequestKey,
 } from "@/lib/commcare/suite/case-search/nativeFilters";
 import { getAdvancedArmPredicates } from "@/lib/commcare/suite/case-search/searchPrompts";
 import {
+	type ComposedXPathQuery,
 	composeXPathQueryClauses,
 	type XPathQueryClause,
 } from "@/lib/commcare/suite/case-search/xpathQuery";
 import type { SearchInputInstanceId } from "@/lib/commcare/xpath/wire/fromExpression";
 import { STANDALONE_SEARCH_INPUT_INSTANCE_ID } from "@/lib/commcare/xpath/wire/instances";
-import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
+import {
+	serializeWire,
+	wireChildren,
+} from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	type BlueprintDoc,
@@ -57,6 +65,7 @@ import {
 	isOrdinaryCaseSearchConfig,
 	type Module,
 	materializableCaseTypes,
+	type SearchInputDef,
 	type SearchRuntimeValidationKind,
 	searchRuntimeValidationKinds,
 	type Uuid,
@@ -77,7 +86,6 @@ import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { toBoolean, xpathToString } from "../xpath/coerce";
 import { evaluate } from "../xpath/evaluator";
-import { invokeGeneratedJavaRosaFunction } from "../xpath/generatedJavaRosaFunctions";
 import { PreviewXPathRuntimeError } from "../xpath/runtimeError";
 import type { XPathInstance } from "../xpath/runtimeValues";
 import {
@@ -85,6 +93,7 @@ import {
 	type EvalContext,
 	type XPathValue,
 } from "../xpath/types";
+import { wirePatternHandler } from "../xpath/wirePatterns";
 import { previewDataRefusalOf } from "./dataRefusal";
 import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import type { PreviewSearchSessionValues } from "./identity";
@@ -109,9 +118,9 @@ import {
  * are its own choice of `match-none()`, keyed by the row alone (`<row>`).
  * `refusal` is the kind of a row's obligation that holds first (the device
  * evaluates no later one), when it has no prompt to blame and a message for
- * the worker: the Results read shows
- * its message (`searchRuntimeGlobalValidationMessage`), as it does for one
- * the server judges itself, rather than an empty list. `unevaluated` says
+ * the worker: the Web Apps Results read shows its message
+ * (`searchRuntimeGlobalValidationMessage`), as it does for one the server
+ * judges itself. Android sends the row as `match-none()`. `unevaluated` says
  * Preview's evaluator could not work out what the device sends for some row
  * (a function only the XPath worker's Java engine runs), so the Results read
  * refuses the search rather than answer it without that row.
@@ -153,16 +162,18 @@ function rowKey(row: number, key?: string): string {
 	return key === undefined ? `${row}` : `${row}:${key}`;
 }
 
-/** The rows the fold covers: the filter's and the advanced inputs'. */
+/** The filter and advanced inputs, plus the simple inputs' generated rows
+ * when their wrappers can reach HQ despite a failing prompt check. */
 function searchCsqlClauses(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
 	caseListConfig: CaseListConfig,
-	lookupNaming?: LookupWireNaming,
+	lookupNaming: LookupWireNaming | undefined,
+	includeDerived: boolean,
 ): readonly XPathQueryClause[] | undefined {
 	return composeXPathQueryClauses(
 		caseListConfig,
-		undefined,
+		includeDerived ? doc.modules[moduleUuid]?.caseType : undefined,
 		moduleExpressionContexts(doc, moduleUuid, lookupNaming),
 	);
 }
@@ -226,17 +237,23 @@ export function searchDeviceValuesSource(
 					]
 				: [],
 		),
-		rows: (searchCsqlClauses(doc, moduleUuid, caseListConfig) ?? []).map(
-			(clause) => ({
-				expression: clause.expression,
-				tree: emitted(() =>
-					emitCsqlTree(clause.expression, {
-						types: clause.context,
-						bindings: { searchInputInstanceId, datumId },
-					}),
-				),
-			}),
-		),
+		rows: (
+			searchCsqlClauses(
+				doc,
+				moduleUuid,
+				caseListConfig,
+				undefined,
+				session.searchFieldChecks === false,
+			) ?? []
+		).map((clause) => ({
+			expression: clause.expression,
+			tree: emitted(() =>
+				emitCsqlTree(clause.expression, {
+					types: clause.context,
+					bindings: { searchInputInstanceId, datumId },
+				}),
+			),
+		})),
 		worker,
 	});
 }
@@ -295,6 +312,96 @@ export function moduleSearchReadsCaseDatabase(
 		config.searchInputs.length > 0 ||
 		isOrdinaryCaseSearchConfig(module.caseSearchConfig);
 	return hasSearch && searchCsqlReadsCaseDatabase(config);
+}
+
+/** The same guards at opening and validation. No request bytes escape
+ * this inspection: the submitted query always needs real column types. */
+export function previewSearchChecks(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	config: CaseListConfig,
+	caseType: string | undefined,
+	lookup: PreviewLookupData | undefined,
+	datumId = caseListStepDatumId(doc, moduleUuid),
+): Pick<ComposedXPathQuery, "runtimeRejections"> | undefined | null {
+	try {
+		return inspectSearchChecks(
+			doc,
+			moduleUuid,
+			config,
+			caseType,
+			lookup?.naming,
+			datumId,
+		);
+	} catch {
+		// A temporarily invalid config supplies no secondary check.
+		return null;
+	}
+}
+
+/** Core checks starting answers as it opens, and Web Apps checks edited
+ * answers at submission. Only a guard attached to a prompt can need that
+ * data early. A separate clause waits for it at submission. The screen
+ * memoizes this inspection while a requested load is missing. */
+export function pendingSearchPromptData(
+	doc: BlueprintDoc,
+	module: Module | undefined,
+	missing: { readonly cases: boolean; readonly lookup: boolean },
+	data?: PreviewLookupData,
+	drawnInputs: readonly SearchInputDef[] = module?.caseListConfig
+		?.searchInputs ?? [],
+): "cases" | "lookup" | undefined {
+	const config = module?.caseListConfig;
+	if (!module || !config?.searchInputs.length || !drawnInputs.length) return;
+	const cases = missing.cases && moduleSearchReadsCaseDatabase(module);
+	if (!cases && !missing.lookup) return;
+
+	// Simple prompts derive a comparison of the answer alone, so omit them.
+	const datumId = caseListStepDatumId(doc, module.uuid);
+	const caseDatums = new Set<string>();
+	const prompts = new Set(drawnInputs.map((input) => input.name));
+	let lookup = false;
+	const emission = previewSearchChecks(
+		doc,
+		module.uuid,
+		config,
+		undefined,
+		data,
+		(ref) => {
+			const id = datumId(ref);
+			if (
+				id &&
+				(ref.kind === "worker-record" || ref.kind === "tile-group-parents")
+			)
+				caseDatums.add(id);
+			return id;
+		},
+	);
+	const waitsForCases = (node: WireExpr): boolean => {
+		if (node.k === "path" && node.root.k === "instance") {
+			const id = node.root.decl.id;
+			if (id.startsWith(LOOKUP_FIXTURE_ID_PREFIX)) lookup = true;
+			if (cases && (id === "groups" || id === "locations" || id === "casedb"))
+				return true;
+			if (
+				cases &&
+				id === "commcaresession" &&
+				node.steps[1]?.name === "data" &&
+				caseDatums.has(node.steps[2]?.name ?? "")
+			)
+				return true;
+		}
+		return wireChildren(node).some(waitsForCases);
+	};
+	for (const rejection of emission?.runtimeRejections ?? []) {
+		if (
+			!rejection.inputNames?.some((name) => prompts.has(name)) ||
+			isSilentRuntimeCsqlRejection(rejection.kind)
+		)
+			continue;
+		if (waitsForCases(rejection.condition)) return "cases";
+	}
+	return lookup && missing.lookup ? "lookup" : undefined;
 }
 
 /**
@@ -418,6 +525,7 @@ export async function evaluateSearchCsqlRuntime(
 					world.moduleUuid,
 					world.caseListConfig,
 					world.lookup?.naming,
+					world.session.searchFieldChecks === false,
 				)
 			: undefined;
 	if (clauses === undefined && !world.caseListConfig.searchFilters?.length)
@@ -439,21 +547,32 @@ export async function evaluateSearchCsqlRuntime(
 	const context = evalContext(instances, world.session);
 	let dataRefusal: { readonly instanceId: string } | undefined;
 	const piece = async (wire: WireExpr): Promise<XPathValue | undefined> => {
-		const source = serializeWire(wire, { target: "preview" }).text;
+		const printed = serializeWire(wire, { target: "preview" });
+		const source = printed.text;
 		try {
-			return evaluate(source, context);
+			return evaluate(source, {
+				...context,
+				invokeGeneratedFunction: wirePatternHandler(wire, printed),
+			});
 		} catch (error) {
-			/* Data the device lacks is Core's refusal of the request, never a
-			 * piece the worker could work out instead. */
-			const refused = previewDataRefusalOf(error);
-			if (refused?.reason.kind === "empty-instance") {
+			// A pattern can hand the whole condition to the worker before
+			// a later operand reads missing data. Both paths report it alike.
+			const missingData = (cause: unknown) => {
+				const refused = previewDataRefusalOf(cause);
+				if (refused?.reason.kind !== "empty-instance") return false;
 				dataRefusal ??= { instanceId: refused.reason.instanceId };
+				return true;
+			};
+			if (
+				missingData(error) ||
+				onDevice === undefined ||
+				signal?.aborted === true
+			)
 				return undefined;
-			}
-			if (onDevice === undefined || signal?.aborted === true) return undefined;
 			try {
 				return await onDevice({ source, instances });
-			} catch {
+			} catch (workerError) {
+				missingData(workerError);
 				return undefined;
 			}
 		}
@@ -497,7 +616,7 @@ export async function evaluateSearchCsqlRuntime(
 		} catch {
 			continue;
 		}
-		const outcome = await evaluateRow(tree, piece);
+		const outcome = await evaluateRow(tree, piece, clause.source === "derived");
 		if (outcome.kind === "unevaluated") {
 			unevaluated = true;
 			continue;
@@ -551,6 +670,7 @@ type RowOutcome =
 async function evaluateRow(
 	tree: CsqlNode,
 	piece: PieceEvaluator,
+	guardsOnly: boolean,
 ): Promise<RowOutcome> {
 	for (const rejection of csqlRuntimeRow(tree).rejections) {
 		const holds = await piece(rejection.condition);
@@ -559,6 +679,9 @@ async function evaluateRow(
 	}
 	const segments = new Map<string, string>();
 	const choices = new Map<string, boolean>();
+	// composeRuntimeFilter matches a simple field directly. Only a failing
+	// wrapper changes its meaning, so never send a second copy of the answer.
+	if (guardsOnly) return { kind: "sent", segments, choices };
 	const segment = async (key: string, wire: WireExpr): Promise<boolean> => {
 		if (segments.has(key)) return true;
 		const value = await piece(wire);
@@ -678,7 +801,6 @@ function evalContext(
 		position: 1,
 		getValue: () => undefined,
 		resolveXPathInstance: (id) => instances.get(id),
-		invokeGeneratedFunction: invokeGeneratedJavaRosaFunction,
 		dayNumberEpoch: dayNumberEpochOf(session),
 	};
 }
@@ -720,9 +842,8 @@ export interface SearchCsqlQuery {
 	readonly authored: Expression | undefined;
 	/** Whether a row reads an answer, so the worker's search narrows it. */
 	readonly readsAnswers: boolean;
-	/** Whether a row still holds a read of what only the device holds (its
-	 * cases, chosen cases, places, a query's projection) because no value
-	 * arrived for it: the store can't compile one, so the read refuses. */
+	/** A row still needs the device's data or Pattern engine because no value
+	 * arrived for it. The store cannot compile that row, so the read refuses. */
 	readonly unfoldedDeviceRead: boolean;
 	readonly nativeRefusal?: SearchRuntimeValidationKind | "json" | "child-count";
 }
@@ -757,16 +878,23 @@ export function foldSearchCsql(
 		moduleUuid,
 		caseListConfig,
 		lookupNaming,
+		searchCsqlRejected(wire),
 	);
 	if (clauses === undefined) return UNRESTRICTED_SEARCH_CSQL;
 	let rows: { readsAnswers: boolean; folded: Expression }[];
 	try {
-		rows = clauses.map((clause, row) => ({
-			readsAnswers: expressionReferencesAnySearchInput(clause.expression),
-			folded: foldCsqlRuntime(clause.expression, rowValues(wire, row), {
-				types: clause.context,
-			}),
-		}));
+		rows = clauses.flatMap((clause, row) => {
+			if (clause.source === "derived" && wire.choices[rowKey(row)] !== true)
+				return [];
+			return [
+				{
+					readsAnswers: expressionReferencesAnySearchInput(clause.expression),
+					folded: foldCsqlRuntime(clause.expression, rowValues(wire, row), {
+						types: clause.context,
+					}),
+				},
+			];
+		});
 	} catch (error) {
 		if (error instanceof InvalidSearchCountError)
 			return { ...UNRESTRICTED_SEARCH_CSQL, nativeRefusal: "child-count" };
@@ -811,12 +939,6 @@ export function foldSearchCsql(
 	};
 }
 
-/**
- * Whether a runtime piece reads what only the device holds: a query over its
- * cases, chosen cases or places, or a projection of one. The chosen case's
- * property is the one projection the store reads itself, from that case's
- * row with its id bound.
- */
 function textLiteral(value: Expression): string | undefined {
 	return value.kind === "term" &&
 		value.term.kind === "literal" &&
@@ -825,10 +947,15 @@ function textLiteral(value: Expression): string | undefined {
 		: undefined;
 }
 
+/** A query over the device's data or a pattern only the XPath worker can
+ * evaluate must be folded before the store reads a Search. The store can
+ * read a chosen case's property itself with its id bound. */
 function readsDeviceData(node: Expression | Term): boolean {
+	if (node.kind === "call" && node.fn === "replace") return true;
 	if (node.kind === "project" && readChosenCaseProperty(node) !== undefined)
 		return false;
 	switch (node.kind) {
+		case "matches-pattern":
 		case "cases":
 		case "selected-cases":
 		case "worker-groups":

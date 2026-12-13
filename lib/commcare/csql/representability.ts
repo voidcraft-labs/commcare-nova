@@ -355,7 +355,7 @@ function checkQuery(node: Expression, path: Path, walk: Walk): void {
 				reason: "pattern-match-not-csql",
 				path,
 				message:
-					"A pattern match can only run on the device, in a Search field's required condition or check. Search itself has no pattern matching. Use a text match or a comparison here.",
+					"A pattern can test a value the device knows before Search. To test a case in the results, use a text match or a comparison.",
 			});
 			return;
 		case "match":

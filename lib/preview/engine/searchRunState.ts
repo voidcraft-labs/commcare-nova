@@ -343,9 +343,11 @@ function visibleSubmittedAnswers(
 	state: SearchRunState,
 	draft: SearchInputValues,
 ): SearchInputValues {
+	// A Search press owns its own snapshot, even if the worker submits the
+	// same draft again. Android remembers which submission found no rows.
 	return state.hiddenWidgetKeys?.size
 		? new Map([...draft].filter(([key]) => !state.hiddenWidgetKeys?.has(key)))
-		: draft;
+		: new Map(draft);
 }
 
 export function restoreSearchRun(

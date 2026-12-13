@@ -9,10 +9,36 @@ import {
 	searchPromptWorkerPlaceFixture,
 	WORKER_PLACE_SEARCH_MENUS,
 } from "@/lib/commcare/__tests__/searchPromptFixture";
-import type { SearchInputDef } from "@/lib/domain";
-import { hiddenSearchInputDef, simpleSearchInputDef } from "@/lib/domain";
-import { sessionContext, term } from "@/lib/domain/expression";
-import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import {
+	advancedSearchInputDef,
+	hiddenSearchInputDef,
+	type SearchInputDef,
+	simpleSearchInputDef,
+} from "@/lib/domain";
+import {
+	and,
+	count,
+	eq,
+	ifExpr,
+	input,
+	literal,
+	matchAll,
+	matchesPattern,
+	prop,
+	sessionContext,
+	term,
+	whenInput,
+} from "@/lib/domain/expression";
+import {
+	caseListReadsResults,
+	caseListScreenStep,
+} from "@/lib/preview/caseListPhase";
+import {
+	ANDROID_RULES,
+	androidDevice,
+	WEB_APPS_RULES,
+	webAppsDevice,
+} from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import {
 	previewAsMe,
 	previewSessionValues,
@@ -72,6 +98,91 @@ it("keeps the query reference stable across draft renders and masks an old scope
 			.every((item) => item.submitted.size === 0),
 	).toBe(true);
 });
+
+it.each(["case_name", "phone"] as const)(
+	"runs Android Search again after no matches with the same answer against %s",
+	(property) => {
+		const screen = (target: string) => {
+			const fields = [
+				simpleSearchInputDef(
+					testUuid("phone"),
+					"phone",
+					"Phone",
+					"text",
+					target,
+				),
+			];
+			const doc = buildDoc({
+				caseTypes: [
+					{
+						name: "person",
+						properties: [{ name: "phone", label: "Phone", data_type: "text" }],
+					},
+				],
+				modules: [
+					{
+						uuid: "people",
+						name: "People",
+						caseType: "person",
+						caseListConfig: { ...caseListConfig([]), searchInputs: fields },
+					},
+				],
+			});
+			return {
+				searchInputs: fields,
+				environment: { doc, moduleUuid: doc.moduleOrder[0] },
+			};
+		};
+		const android = previewSessionValues(
+			previewAsMe({ id: "worker" }),
+			androidDevice(),
+		);
+		const { result, rerender, unmount } = renderHook(
+			(props) =>
+				useSearchInputRunState({
+					...props,
+					scopeKey: "people",
+					session: android,
+					rules: ANDROID_RULES,
+				}),
+			{ initialProps: screen("case_name") },
+		);
+		try {
+			const draft = new Map([["phone", `O'Brien said "hello"`]]);
+			const opening = result.current.defaults;
+			act(() => result.current.submit(draft));
+			const empty = result.current.submitted;
+			const reads = () =>
+				caseListReadsResults(
+					caseListScreenStep({
+						workflow: "listFirst",
+						formsReadSearch: false,
+						searchRelevant: true,
+						hasSubmitted: result.current.hasSubmitted,
+						submittedFoundNothing: empty === result.current.submitted,
+						rules: ANDROID_RULES,
+					}),
+					{
+						hasSubmitted: result.current.hasSubmitted,
+						readsRegisteredCase: false,
+					},
+				);
+			expect(reads()).toBe(false);
+			rerender(screen(property));
+			expect(result.current.submitted).toBe(empty);
+			act(() => result.current.submit(result.current.draft));
+			expect(reads()).toBe(true);
+			expect(result.current.draft).toBe(draft);
+			expect(result.current.defaults).toBe(opening);
+			expect(result.current.submitted).toEqual(draft);
+			const repeated = result.current.submitted;
+			rerender(screen(property));
+			expect(result.current.submitted).toBe(repeated);
+		} finally {
+			unmount();
+		}
+	},
+);
 
 it("hands a new revision of the screen one query reference, from its first render through the commit that stores it", () => {
 	/* A screen that adjusts its own state during render when the query
@@ -204,11 +315,216 @@ it("waits for the lookup data its choice lists read, then refuses an empty table
 	expect(result.current.refusal).toBeUndefined();
 });
 
+it("keeps a guarded default pending through a missing restore and a failed table load", () => {
+	if (promptLookupContext.kind !== "available")
+		throw new Error("The prompt fixture needs its lookup tables.");
+	const tables = promptLookupContext.definitions;
+	const lookup = previewLookupData({
+		projectRevision: "1",
+		definitions: tables,
+		rowsByTable: promptLookupRows,
+	});
+	const uuid = testUuid("guarded-query");
+	const initial = `O'Brien said "hello"`;
+	const condition = and(
+		matchesPattern(count({ kind: "worker-groups", where: [] }), "^1$"),
+		eq(
+			count({ kind: "table-rows", tableId: tables[0].id, where: [] }),
+			literal(3),
+		),
+	);
+	const fields = [
+		advancedSearchInputDef(
+			uuid,
+			"query",
+			"Query",
+			"text",
+			ifExpr(
+				condition,
+				whenInput(input(uuid), eq(prop("person", "case_name"), input(uuid))),
+				matchAll(),
+			),
+			{ default: term(literal(initial)) },
+		),
+	];
+	const environment = runEnvironment(fields);
+	const { result, rerender, unmount } = renderHook(
+		({
+			restored,
+			table,
+			scope,
+			revision,
+		}: {
+			restored: boolean;
+			table: "loading" | "error" | "ready";
+			scope?: string;
+			revision?: ReturnType<typeof runEnvironment>;
+		}) =>
+			useSearchInputRunState({
+				scopeKey: scope ?? "people",
+				searchInputs:
+					revision?.doc.modules[revision.moduleUuid].caseListConfig
+						?.searchInputs ?? fields,
+				session,
+				environment: {
+					...(revision ?? environment),
+					caseDatabase: restored
+						? {
+								rows: [],
+								indices: [],
+								workerGroups: [{ id: "north", name: "North", details: [] }],
+							}
+						: null,
+					lookup: table === "ready" ? lookup : undefined,
+				},
+				lookupLoading: table === "loading",
+				lookupLoadFailed: table === "error",
+			}),
+		{ initialProps: { restored: false, table: "ready" } },
+	);
+	try {
+		expect(result.current.pending).toBe(true);
+		expect(result.current.draft.size).toBe(0);
+		rerender({ restored: true, table: "error" });
+		expect(result.current.pending).toBe(true);
+		expect(result.current.pendingPromptData).toBe("lookup");
+		rerender({ restored: true, table: "loading" });
+		expect(result.current.pending).toBe(true);
+		rerender({ restored: true, table: "ready" });
+		expect(result.current.pending).toBeUndefined();
+		expect(result.current.draft.get("query")).toBe(initial);
+
+		const draft = new Map([["query", "Ben"]]);
+		act(() => result.current.changeDraft(draft));
+		const previous = result.current;
+		rerender({ restored: true, table: "loading" });
+		expect(result.current.pending).toBe(true);
+		expect(result.current.draft).toBe(draft);
+		act(() => previous.submit(draft));
+		rerender({ restored: true, table: "error" });
+		act(() => result.current.submit(draft));
+		expect(result.current.draft).toBe(draft);
+		expect(result.current.hasSubmitted).toBe(false);
+		rerender({ restored: true, table: "ready" });
+		act(() => previous.submit(draft));
+		expect(result.current.hasSubmitted).toBe(false);
+		expect(result.current.draft).toBe(draft);
+
+		act(() => result.current.submit(draft));
+		const submitted = result.current.submitted;
+		const edited = new Map([["query", "Ada"]]);
+		act(() => result.current.changeDraft(edited));
+		for (const table of ["loading", "error", "loading", "ready"] as const) {
+			rerender({ restored: true, table });
+			expect(result.current.submitted).toBe(submitted);
+			expect(result.current.hasSubmitted).toBe(true);
+			expect(result.current.draft).toBe(edited);
+		}
+		rerender({ restored: false, table: "ready" });
+		expect(result.current.submitted).toBe(submitted);
+		const updated = [
+			...fields,
+			simpleSearchInputDef(
+				testUuid("new-name"),
+				"name",
+				"Name",
+				"text",
+				"case_name",
+				{
+					default: term(literal("New")),
+				},
+			),
+		];
+		rerender({
+			restored: true,
+			table: "ready",
+			revision: runEnvironment(updated),
+		});
+		expect(result.current.draft.get("name")).toBe("New");
+		expect(result.current.draft.get("query")).toBe("Ada");
+		expect(result.current.submitted).toEqual(draft);
+
+		rerender({ restored: true, table: "loading", scope: "other" });
+		expect(result.current.draft.size).toBe(0);
+		expect(result.current.submitted.size).toBe(0);
+		rerender({ restored: true, table: "ready", scope: "other" });
+		expect(result.current.hasSubmitted).toBe(false);
+		expect(result.current.draft.get("query")).toBe(initial);
+	} finally {
+		unmount();
+	}
+});
+
+it("waits for a hidden field's guard only where the worker can answer it", () => {
+	const uuid = testUuid("hidden-name");
+	const fields = [
+		hiddenSearchInputDef(uuid, "query", "Query", term(literal("North"))),
+	];
+	const doc = buildDoc({
+		caseTypes: [{ name: "person", properties: [] }],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseSearchConfig: { workflow: "listFirst" },
+				caseListConfig: {
+					...caseListConfig([]),
+					searchInputs: fields,
+					searchCondition: ifExpr(
+						matchesPattern(count({ kind: "worker-groups", where: [] }), "^1$"),
+						whenInput(
+							input(uuid),
+							eq(prop("person", "case_name"), input(uuid)),
+						),
+						matchAll(),
+					),
+				},
+			},
+		],
+	});
+	const moduleUuid = doc.moduleOrder[0];
+	const { result, rerender, unmount } = renderHook(
+		({ android, projected }) =>
+			useSearchInputRunState({
+				scopeKey: android ? "android" : "web",
+				searchInputs: projected ? [] : fields,
+				session: android
+					? previewSessionValues(
+							previewAsMe({
+								id: "worker",
+								name: "Worker",
+								email: "worker@example.org",
+							}),
+							androidDevice(),
+						)
+					: session,
+				environment: { doc, moduleUuid, caseDatabase: null },
+				rules: android ? ANDROID_RULES : WEB_APPS_RULES,
+			}),
+		{ initialProps: { android: false, projected: false } },
+	);
+	try {
+		expect(result.current.pending).toBeUndefined();
+		expect(result.current.drawnInputs).toHaveLength(0);
+		expect(result.current.requestAnswers(result.current.draft)).toEqual({
+			query: "North",
+		});
+		rerender({ android: true, projected: false });
+		expect(result.current.drawnInputs).toHaveLength(1);
+		expect(result.current.pendingPromptData).toBe("cases");
+		rerender({ android: true, projected: true });
+		expect(result.current.pending).toBeUndefined();
+	} finally {
+		unmount();
+	}
+});
+
 function runEnvironment(inputs: readonly SearchInputDef[]) {
 	const doc = buildDoc({
 		caseTypes: [{ name: "person", properties: [] }],
 		modules: [
 			{
+				uuid: "people",
 				name: "People",
 				caseType: "person",
 				caseListConfig: { ...caseListConfig([]), searchInputs: [...inputs] },

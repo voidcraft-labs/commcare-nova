@@ -1394,6 +1394,22 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 			throw new AuthoringInputError("This argument needs a record property.");
 		return result;
 	}
+	/** A written pattern with both quotes uses literal(concat(...)).
+	 * A bare concat() is always a calculation, even over fixed pieces. */
+	function pattern(node: Node): string | ObjectValue {
+		if (node.kind === "literal" && typeof node.value === "string")
+			return node.value;
+		if (
+			node.kind === "call" &&
+			isCall(node, "literal") &&
+			node.args.length === 1
+		) {
+			const text = literalValue(node.args[0]);
+			if (typeof text === "string") return text;
+		}
+		return value(node);
+	}
+
 	function predicate(node: Node): ObjectValue {
 		if (node.kind === "literal" && typeof node.value === "boolean")
 			return { kind: node.value ? "match-all" : "match-none" };
@@ -1519,7 +1535,7 @@ function compiler(bindings: QueryBindings, caseNodeTest = false) {
 		}
 		if (name === "matches-pattern") {
 			arity(name, args);
-			return { kind: name, left: value(args[0]), pattern: string(args[1]) };
+			return { kind: name, left: value(args[0]), pattern: pattern(args[1]) };
 		}
 		if (name === "between") {
 			arity(name, args);

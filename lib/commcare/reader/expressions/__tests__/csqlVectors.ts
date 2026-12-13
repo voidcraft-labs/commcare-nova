@@ -169,6 +169,14 @@ export const CSQL_READER_VECTORS: readonly CsqlReaderVector[] = [
 	{ id: "fuzzy-match", csql: "fuzzy-match(village, 'nrth')", reads: EXACT },
 	{ id: "starts-with", csql: "starts-with(village, 'no')", reads: EXACT },
 	{
+		id: "server-regex",
+		csql: "regex(village, '^n')",
+		reads: {
+			entry:
+				"case-search/a-function-on-the-left-side-a-property-on-the-right-side",
+		},
+	},
+	{
 		id: "server-today",
 		csql: "dob < today()",
 		reads: EXACT,

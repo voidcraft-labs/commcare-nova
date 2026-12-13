@@ -59,6 +59,13 @@ def test_hq_builds_exactly_the_csql_the_reader_does_not_refuse_as_hqs(native):
                     verdict,
                 )
 
+    # XPathRegexFunc.regex can choose a clause on the worker. The very
+    # same function name in a server clause must reach filter_dsl's
+    # standalone-function refusal, not a malformed expression or a match.
+    by_id = {row["id"]: row for row in results}
+    assert by_id["equality"]["hq"] == "built"
+    assert by_id["server-regex"]["hq"] == "XPathFunctionException"
+
     write_evidence(
         exports,
         "csql-reader-parity",

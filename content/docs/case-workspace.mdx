@@ -755,12 +755,25 @@ Each field keeps its own answer and validation rule.
 
 A Search validation can use `.` to read the answer being checked. Use a
 named Search field reference to read another answer or write a required
-condition. Web Apps runs Search checks. Android sends the answer without
-running them. An Android app can keep a check brought in from CommCare HQ that calls
+condition. Web Apps checks answers before sending the search. Android sends
+the search even when a field fails a check. An Android app can keep a check
+brought in from CommCare HQ that calls
 `current()`. Use the field's current answer if the check needs to run in Web
 Apps. When publishing adds a check for a value HQ cannot receive, Web Apps
 keeps the field's existing validation message. The publish review identifies
 the added check.
+
+For example, a Search condition that compares text may need an answer
+without a mix of single and double quotation marks. Web Apps shows a
+message on the field. On Android that search finds no matches and the
+worker can edit the answer on the same screen. A field that sends the
+answer directly under the property’s own name can still match text with
+both kinds of quotation marks.
+
+If you change how a Search field matches while previewing a case list,
+Preview can use the same answers to show what the updated search finds.
+After a search finds no matches on Android, you can press **Search** again
+with the same answers. Changing a field label alone keeps the previous search.
 
 ### Search filters and project space matching
 
@@ -1093,6 +1106,17 @@ field, the canvas says the menu opens on the cases the search finds, and
 **Cases available** decides what workers see. While a saved Search button
 condition is false, a menu whose forms don't read the search opens on its case
 list.
+
+In both Web Apps and Android, a Search filter can use a pattern to choose
+which cases to request. For example, workers whose usernames start with
+`a` can see cases in the north village and everyone else can see cases
+in the south village. The app checks the username before sending the search.
+CommCare HQ can't check a pattern against each case in the search.
+
+When a filter uses a data table to check an answer, Preview waits for the
+table before opening Search. If the table doesn't load, **Try again**
+reloads it. When the table refreshes while you're working, Preview keeps
+what you typed and the answers you used for your last search.
 
 A condition that counts child cases in online Search follows the relationship
 and child filter saved in CommCare HQ. To find records that have no qualifying

@@ -881,7 +881,13 @@ as a device shows it (the text before a carriage return, each `\#` a `#`, each `
 `holdText`) less the characters
 up to U+0020 at both ends unless it is only spaces, and for a role whose translation is never blank
 (`translationRoleRequiresNonblank`) a blank-looking language beside a source that holds text takes
-the source's text. A Search field's validation message is held apart from the runtime guard's text
+the source's text.
+
+When Search contains a date calculation on a lookup, reviewing its prompt
+checks can precede loading the table definitions. `inspectXPathQueryChecks`
+can supply those checks only if both date interpretations give the same
+guards and use the same related cases. Publishing the query still needs
+the actual types. A Search field's validation message is held apart from the runtime guard's text
 joined after it (`search/prompts.ts::readValidation`, `search/guardSplit.ts::sharedGuardText`); where
 no language's message tells whether the guard is joined, the whole test is the rule, its refusal
 waits for the search settle (`PendingExpression.deferRefusal`), and a test ending with the guard the

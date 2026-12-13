@@ -82,6 +82,7 @@ import {
 import type { Expression } from "@/lib/domain/expression/types";
 import { searchAddressMatchesBlankPicker } from "@/lib/domain/modules";
 import { PLATFORMS } from "@/lib/domain/platforms";
+import { searchConditionOf } from "@/lib/domain/searchConditions";
 import { PREVIEW_LABEL_RENDERING, PreviewMarkdown } from "@/lib/markdown";
 import type { QuestionMessage } from "@/lib/preview/displayMessages";
 import {
@@ -249,9 +250,10 @@ interface SearchInputFormProps {
 	 *  at the schema layer. */
 	readonly searchInputs: ReadonlyArray<SearchInputDef>;
 	readonly searchInputGroups?: readonly SearchInputGroup[];
-	/** The always-on filter joins the input predicates in exported CSQL. It is
-	 * needed only to derive which prompt values require quote validation. */
+	/** Keep the Search override distinct so the prompt guards are derived
+	 * from the same condition and slot the exported query uses. */
 	readonly filter?: Expression;
+	readonly searchCondition?: Expression;
 	/** The module's case type supplies the expression-evaluation context. */
 	readonly caseType: CaseType | undefined;
 	/** Session-backed values used by computed search expressions in the exact
@@ -276,6 +278,8 @@ interface SearchInputFormProps {
 	) => SearchInputValues;
 	/** Fired with the new draft bag 300 ms after the user pauses typing. */
 	readonly onChange: (next: SearchInputValues) => void;
+	/** A refresh can remove the form while a keystroke is still local. */
+	readonly onInterruptedDraft?: (next: SearchInputValues) => void;
 	/** Optional running-app submit action. When present, the form owns the
 	 *  button so pressing Enter or clicking submits its latest local draft
 	 *  immediately, without waiting for the typing debounce. */
@@ -327,12 +331,14 @@ export function SearchInputForm({
 	searchInputs,
 	searchInputGroups,
 	filter,
+	searchCondition,
 	caseType,
 	session,
 	evaluateOnDevice,
 	environment,
 	value,
 	onChange,
+	onInterruptedDraft,
 	onSubmit,
 	submitLabel = "Search",
 	localizeValidationMessage = (source) => source,
@@ -389,9 +395,10 @@ export function SearchInputForm({
 	const readSession = awaitingWorker ? undefined : session;
 	/* What a check is judged against. A refusal judged against one of them
 	 * stands only while every one is still the same. */
+	const condition = searchConditionOf({ filter, searchCondition });
 	const judgedWorld = useMemo<SearchCheckWorld>(
-		() => ({ scopeKey, searchInputs, filter, environment, session }),
-		[scopeKey, searchInputs, filter, environment, session],
+		() => ({ scopeKey, searchInputs, filter: condition, environment, session }),
+		[scopeKey, searchInputs, condition, environment, session],
 	);
 	/* A check that reads data the worker's device lacks (a place key of a
 	 * worker assigned nowhere) is Core's refusal of the Search screen, which
@@ -533,6 +540,7 @@ export function SearchInputForm({
 				detailColumnOrder: [],
 				searchInputs: [...searchInputs],
 				...(filter !== undefined ? { filter } : {}),
+				...(searchCondition !== undefined ? { searchCondition } : {}),
 			};
 			let errors: ReturnType<
 				SearchInputValidationModule["searchInputSubmissionErrors"]
@@ -587,6 +595,7 @@ export function SearchInputForm({
 			language,
 			evaluateOnDevice,
 			filter,
+			searchCondition,
 			environment,
 			platformRules,
 			scopeKey,
@@ -731,7 +740,7 @@ export function SearchInputForm({
 	//     `setValues(new Map(...))`), echoing parent updates back as
 	//     user typing.
 	//   - The debounce effect stamps the draft right before invoking
-	//     `onChangeRef.current(draft)` so the parent's controlled
+	//     `onChangeRef.current.onChange(draft)` so the parent's controlled
 	//     echo doesn't trigger a second emission.
 	const lastEmittedRef = useRef<SearchInputValues>(value);
 
@@ -742,10 +751,10 @@ export function SearchInputForm({
 	// `onChange`, each parent re-render under 300 ms would clean up
 	// and reschedule the pending timer, and the upward emission
 	// would never actually fire under sustained re-render pressure.
-	const onChangeRef = useRef(onChange);
+	const onChangeRef = useRef({ onChange, onInterruptedDraft });
 	useEffect(() => {
-		onChangeRef.current = onChange;
-	}, [onChange]);
+		onChangeRef.current = { onChange, onInterruptedDraft };
+	}, [onChange, onInterruptedDraft]);
 
 	// Sync external `value` changes into the local draft AND stamp
 	// `lastEmittedRef` so the debounce effect's "draft already
@@ -772,9 +781,15 @@ export function SearchInputForm({
 		if (sourceDraft === lastEmittedRef.current) return;
 		const handle = setTimeout(() => {
 			lastEmittedRef.current = sourceDraft;
-			onChangeRef.current(sourceDraft);
+			onChangeRef.current.onChange(sourceDraft);
 		}, DEBOUNCE_MS);
-		return () => clearTimeout(handle);
+		return () => {
+			clearTimeout(handle);
+			// The run only retains this draft if the form left for a
+			// same-session data refresh. Never post a canceled change.
+			if (sourceDraft !== lastEmittedRef.current)
+				onChangeRef.current.onInterruptedDraft?.(sourceDraft);
+		};
 	}, [sourceDraft]);
 
 	// One mutator routed through every per-input change handler.

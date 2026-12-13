@@ -35,12 +35,14 @@ import {
 	isIn,
 	literal,
 	matchAll,
+	matchesPattern,
 	multiSelectAll,
 	multiSelectAny,
 	now,
 	prop,
 	qualifiedLiteral,
 	relationStep,
+	sessionContext,
 	sessionUser,
 	switchCase,
 	switchExpr,
@@ -148,6 +150,54 @@ const caseType = (name: string): Expression => ({
 	term: { kind: "case-type", caseType: name },
 });
 const lookup = term(input(LOOKUP));
+
+describe("a pattern the worker tests before Search", () => {
+	const search: ExpressionSlotRef = {
+		entity: "module",
+		uuid: chosen.members,
+		slot: "case_search_filter",
+	};
+	const username = sessionContext("username");
+	const village = member("village_name");
+	const north = term(literal("north"));
+	const south = term(literal("south"));
+	const choose = (test: Expression) =>
+		ifExpr(test, eq(village, north), eq(village, south));
+
+	it("can choose clauses, stand alone or choose a value in either Search condition", () => {
+		const pattern = matchesPattern(username, "^a");
+		for (const slot of [search, PREDICATE]) {
+			for (const rule of [
+				choose(pattern),
+				matchesPattern(lookup, concat(term(literal("^")), term(username))),
+				eq(village, ifExpr(pattern, north, south)),
+			])
+				expect(codes(slot, rule), said(slot, rule)).toEqual([]);
+		}
+		expect(codes(FILTER(chosen.members), choose(pattern))).toContain(
+			"pattern-match-unavailable",
+		);
+	});
+
+	it("cannot read a candidate case as the subject or the pattern", () => {
+		for (const slot of [search, PREDICATE]) {
+			for (const test of [
+				matchesPattern(village, "^a"),
+				matchesPattern(username, village),
+			]) {
+				expect(findings(slot, choose(test))).toContainEqual(
+					expect.objectContaining({
+						code: "pattern-match-unavailable",
+						path: ["if", "cond"],
+					}),
+				);
+				expect(codes(slot, eq(village, ifExpr(test, north, south)))).toContain(
+					"pattern-match-unavailable",
+				);
+			}
+		}
+	});
+});
 
 it("uses device coercions inside the value of a server Search", () => {
 	for (const filter of [

@@ -2085,6 +2085,8 @@ The `<remote-request>` block's `<session>` carries ONE `<data key="_xpath_query"
 
 CSQL text is a `CsqlNode` tree (`csql/tree.ts`) printed by `csql/print.ts::printCsql`, the only place CSQL text is assembled; each node's position (query, anchor, server value, raw argument, runtime; `csql/positions.ts`, whose core `lib/domain/expression/csqlPositions.ts` the checker reads too) decides its emission, and the wrapper is a wire tree printed by `serializeWire`. A runtime segment is on-device XPath and takes the on-device lowering; no lowering enters CSQL text, because HQ compares instants itself. Each runtime segment carries its raw read and a segment key, the checker path of its subtree in `csql/emitter.ts::prepareCsqlClause`'s clause. Each `_xpath_query` source is typed in its own slot (`xpathQuery.ts::composeXPathQueryClauses`), and a case chosen in an earlier menu prints under the id the module's case list step holds (`formLinkProjection.ts::caseListStepDatumId`; HQ JSON's `case_details.short.filter` takes the id before root alignment).
 
+A worker pattern can choose the clause in a runtime segment. Core evaluates
+`regex()` in the wrapper and sends only the chosen condition to HQ.
 A runtime segment can query the worker’s restored cases, lookup tables, and
 places. The reader discovers their project factories before it binds a
 Search-only dependency. Collection predicates use device rules, including

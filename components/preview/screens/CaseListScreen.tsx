@@ -137,7 +137,6 @@ import {
 	reachableCaseTypes,
 	SEARCH_RUNTIME_VALIDATION_MESSAGES,
 	searchScreenTitleText,
-	visibleSearchInputs,
 } from "@/lib/domain";
 import {
 	menuEmittedAdvanced,
@@ -157,6 +156,7 @@ import {
 	generatedWordingId,
 } from "@/lib/domain/generatedWording";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { searchConditionOf } from "@/lib/domain/searchConditions";
 import {
 	searchResultDetailColumns,
 	showsSearchResultOnDetail,
@@ -1013,8 +1013,6 @@ export function CaseListScreen({
 			searchConstraintsReadRestoredCases(config?.searchInputs ?? [])) ||
 			searchChoicesReadRestoredCases(config?.searchInputs ?? []) ||
 			searchDefaultsReadRestoredCases(config?.searchInputs ?? []));
-	const constraintCasesFailed =
-		waitsForConstraintCases && deviceCaseLoad.status === "error";
 	const searchRun = useSearchInputRunState({
 		scopeKey: JSON.stringify([
 			scopeEpoch,
@@ -1030,6 +1028,8 @@ export function CaseListScreen({
 		session: searchSession,
 		environment: searchEnvironment,
 		rules: platformRules,
+		projectedModule: mod,
+		lookupLoading: lookupStatus.kind === "loading",
 		lookupLoadFailed: lookupStatus.kind === "error",
 		waitsForConstraintCases,
 	});
@@ -1041,7 +1041,7 @@ export function CaseListScreen({
 	 * to fill in: Web Apps draws no field marked hidden, Android draws it
 	 * (`drawnSearchInputs`). */
 	const hasSearchInputs =
-		visibleSearchInputs(searchRun.drawnInputs).length > 0 ||
+		searchRun.drawnInputs.length > 0 ||
 		(platformRules.searchFieldGroups &&
 			(config?.searchInputGroups?.length ?? 0) > 0 &&
 			(config?.searchInputs.length ?? 0) > 0);
@@ -1180,7 +1180,7 @@ export function CaseListScreen({
 	 * (`automatic`) uses the original answers of Core’s query manager. */
 	const submitSearch = useCallback(
 		(next: ReadonlyMap<string, string>, automatic = false) => {
-			if (!currentSearchScreen.current) return;
+			if (!currentSearchScreen.current || !searchRun.acceptsAnswers()) return;
 			searchRun.submit(next, automatic);
 			if (moduleUuid === undefined) return;
 			const answers = searchRun.requestAnswers(next, automatic);
@@ -1211,6 +1211,7 @@ export function CaseListScreen({
 	 * `getAnswers`), Search pressed or not. */
 	const changeSearchDraft = useCallback(
 		(next: ReadonlyMap<string, string>) => {
+			if (!searchRun.acceptsAnswers()) return;
 			searchRun.changeDraft(next);
 			if (moduleUuid !== undefined)
 				setPreviewSearchInputs(moduleUuid, searchRun.requestAnswers(next));
@@ -1247,13 +1248,13 @@ export function CaseListScreen({
 		if (moduleUuid !== undefined)
 			setPreviewSearchState(moduleUuid, manualSearch());
 	}, [searchRun, moduleUuid, setPreviewSearchState]);
-	/* A retained flipbook submission belongs to the Search action. If a live
-	 * session/config edit makes that action irrelevant, show the ordinary case
-	 * list instead of silently keeping an inaccessible remote-search query. The
-	 * retained draft/submission resumes if the action becomes relevant again. */
-	const activeSearchInputValues = searchActionIsRelevant
-		? searchRun.submitted
-		: undefined;
+	/* The answer map starts empty, just like a Search submitted with every
+	 * prompt blank. Until a Search runs, Android browses the worker's own
+	 * cases. A retained submission applies only while its action is relevant. */
+	const activeSearchInputValues =
+		searchActionIsRelevant && searchRun.hasSubmitted
+			? searchRun.submitted
+			: undefined;
 	/* Registration can return to a list containing only the new case.
 	 * Formplayer can also return to an empty list after failing to select
 	 * a supplied case from a link, even when the Search itself found rows. */
@@ -1426,11 +1427,11 @@ export function CaseListScreen({
 			sort: sortChoice,
 		};
 		let next = place;
+		// Search again clears the submission but keeps the pick on Web Apps.
 		if (placeSeen.search !== activeSearchInputValues)
-			next =
-				activeSearchInputValues === undefined
-					? { ...next, sort: LIST_ORDER }
-					: caseListPlaceOnSearch(next, platformRules.caseListReturn);
+			next = searchActionIsRelevant
+				? caseListPlaceOnSearch(next, platformRules.caseListReturn)
+				: { ...next, sort: LIST_ORDER };
 		if (listShown && !placeSeen.shown) {
 			const how = readBuilderHistoryArrival();
 			next = caseListPlaceOnReturn(
@@ -2249,6 +2250,7 @@ export function CaseListScreen({
 	const deviceValues = useSubmittedSearchDeviceValues({
 		doc: menuSource.doc,
 		moduleUuid,
+		liveAction: !formsReadSearch,
 		submission:
 			fixedResultCaseIds !== undefined || activeSearchInputValues === undefined
 				? undefined
@@ -2303,6 +2305,7 @@ export function CaseListScreen({
 				readsRegisteredCase: fixedResultCaseIds !== undefined,
 			}) ||
 			deviceValues.kind === "pending" ||
+			deviceValues.kind === "lookup-failed" ||
 			deviceValues.kind === "unavailable"
 				? undefined
 				: caseType?.name,
@@ -2746,11 +2749,13 @@ export function CaseListScreen({
 	/* Clear lives with the search, where you would reach to start over, and
 	 * shows only where the platform's Search screen has one and there is
 	 * something to clear (`searchStanding.ts::previewSearchClearOffered`). */
-	const clearOffered = previewSearchClearOffered({
-		platformClears: platformRules.searchClear,
-		searched: searchRun.queryActive,
-		typed: searchRun.draftActive,
-	});
+	const clearOffered =
+		searchRun.pending !== true &&
+		previewSearchClearOffered({
+			platformClears: platformRules.searchClear,
+			searched: searchRun.queryActive,
+			typed: searchRun.draftActive,
+		});
 	const loadedRows = state.kind === "rows" ? state.rows : [];
 	const totalMatchingCases =
 		state.kind === "rows" ? (state.totalCount ?? loadedRows.length) : 0;
@@ -3196,7 +3201,9 @@ export function CaseListScreen({
 		(source: string) => localizedSearchValidationMessages.get(source) ?? source,
 		[localizedSearchValidationMessages],
 	);
-	const effectiveSearchFilter = effectiveFilterForEmission(config?.filter);
+	const effectiveSearchFilter = effectiveFilterForEmission(
+		searchConditionOf(config),
+	);
 	const zeroInputSearchActionIsRelevant =
 		!hasSearchInputs && searchActionIsRelevant && searchRun.pending !== true;
 	/* Skip to results runs its default search as the menu opens: the step
@@ -3370,8 +3377,8 @@ export function CaseListScreen({
 	 * rule (`searchStanding.ts::previewSearchRunFollows`). */
 	useEffect(() => {
 		if (moduleUuid === undefined || !current) return;
-		/* A screen with no field (waiting for its worker, or refused) holds no
-		 * answer to follow the context with: it follows once it opens. */
+		/* Follow the standing context only after any refreshed data has
+		 * been reconciled with the answers this screen holds. */
 		if (searchRun.pending === true || searchRun.refusal !== undefined) return;
 		const follows = previewSearchRunFollows({
 			standing: searchState,
@@ -3402,7 +3409,7 @@ export function CaseListScreen({
 		current &&
 		step === "search" &&
 		submittedSearchOf(searchState) === undefined &&
-		searchRun.pending !== true &&
+		(searchRun.pending !== true || searchRun.refreshing) &&
 		searchRun.refusal === undefined;
 	useEffect(() => {
 		if (searchScreenShown && moduleUuid !== undefined)
@@ -4452,6 +4459,24 @@ export function CaseListScreen({
 
 	// ── Panes ──
 
+	const searchDataFailure =
+		(waitsForConstraintCases || searchRun.pendingPromptData === "cases") &&
+		deviceCaseLoad.status === "error" ? (
+			<CasesLoadFailureNotice
+				onRetry={deviceCaseLoad.retry}
+				deviceCasesFailed
+			/>
+		) : (searchRun.pendingPromptData === "lookup" ||
+				deviceValues.kind === "lookup-failed") &&
+			lookupStatus.kind === "error" ? (
+			<CaseListEmptyNotice
+				title={message("searchTableLoadFailed")}
+				description={lookupStatus.message ?? message("searchTableNeeded")}
+				tone="error"
+				action={{ label: message("tryAgain"), onClick: retryLookupData }}
+			/>
+		) : undefined;
+
 	/* Browse: the pane sits beside Results whenever the action applies.
 	 * Search first: the pane IS the screen until a search completes, then it
 	 * steps aside for Results, which carries Search again. A Search screen
@@ -4516,12 +4541,7 @@ export function CaseListScreen({
 				</div>
 				{accessPhase === "authorized" &&
 					searchRun.pending === true &&
-					(constraintCasesFailed ? (
-						<CasesLoadFailureNotice
-							onRetry={deviceCaseLoad.retry}
-							deviceCasesFailed
-						/>
-					) : (
+					(searchDataFailure ?? (
 						<p
 							role="status"
 							data-search-waiting
@@ -4581,6 +4601,7 @@ export function CaseListScreen({
 							searchInputs={config?.searchInputs ?? []}
 							searchInputGroups={config?.searchInputGroups}
 							filter={config?.filter}
+							searchCondition={config?.searchCondition}
 							caseType={caseType}
 							session={searchSession}
 							evaluateOnDevice={evaluateSearchScreenXPath}
@@ -4588,6 +4609,7 @@ export function CaseListScreen({
 							value={searchRun.draft}
 							widgetAnswers={searchRun.widgetAnswers}
 							onChange={changeSearchDraft}
+							onInterruptedDraft={searchRun.holdDraft}
 							onSubmit={submitSearch}
 							submitLabel={searchButton}
 							localizeValidationMessage={localizeSearchValidationMessage}
@@ -5154,20 +5176,21 @@ export function CaseListScreen({
 					{message("searchAgain")}
 				</Button>
 			)}
+			{/* A table used only when sending the request can fail while
+			 * the prompts are still available for editing. */}
+			{deviceValues.kind === "lookup-failed" &&
+				searchRun.pending !== true &&
+				searchDataFailure}
 			{/* Results that open on the default search wait with the Search
 			 * screen, which opens only once what it reads has arrived: Formplayer
 			 * builds the screen's query manager before the automatic search runs
 			 * (`QueryScreen.init`), so no search runs before its choice lists are
 			 * judged. */}
-			{step === "results" &&
+			{searchPane === null &&
+				(step === "results" || (step === "browse" && searchActionIsRelevant)) &&
 				accessPhase === "authorized" &&
 				searchRun.pending === true &&
-				(constraintCasesFailed ? (
-					<CasesLoadFailureNotice
-						onRetry={deviceCaseLoad.retry}
-						deviceCasesFailed
-					/>
-				) : (
+				(searchDataFailure ?? (
 					<p
 						role="status"
 						data-search-waiting

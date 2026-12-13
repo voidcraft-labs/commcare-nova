@@ -1,14 +1,15 @@
 /** Running-preview validation that mirrors exported CommCare search prompts. */
 
+import { numericInputRejectionGate } from "@/lib/commcare/csql/runtimeCsqlNumericSafety";
 import { isSilentRuntimeCsqlRejection } from "@/lib/commcare/csql/segment";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
-import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
 import { workerPromptCheck } from "@/lib/commcare/generatedSearchWording";
+import { promptValidationTests } from "@/lib/commcare/suite/case-search/searchPrompts";
 import {
 	buildRuntimeCsqlPromptValidations,
 	type ComposedXPathQuery,
-	composeXPathQueryEmission,
 } from "@/lib/commcare/suite/case-search/xpathQuery";
+import { w } from "@/lib/commcare/xpath/wire/builders";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
@@ -19,30 +20,33 @@ import {
 } from "@/lib/domain";
 import { toBoolean } from "@/lib/preview/xpath/coerce";
 import { evaluate } from "@/lib/preview/xpath/evaluator";
-import { invokeGeneratedJavaRosaFunction } from "@/lib/preview/xpath/generatedJavaRosaFunctions";
-import type { XPathInstance } from "@/lib/preview/xpath/runtimeValues";
 import { dayNumberEpochOf } from "@/lib/preview/xpath/types";
+import {
+	WorkerPatternRequired,
+	wirePatternHandler,
+} from "@/lib/preview/xpath/wirePatterns";
 import type { PreviewPlatformRules } from "../platform";
 import { dateRangeInputErrors } from "./dateRangeInputValidation";
 import type { PreviewSearchSessionValues } from "./identity";
 import {
 	type SearchInputValues,
+	searchInputInstanceValues,
 	withSearchInputExpressionValues,
 } from "./runtimeBindings";
-import type { PreviewSearchEnvironment } from "./searchExpressionEvaluation";
+import { previewSearchChecks } from "./searchCsqlRuntime";
 import {
+	type PreviewSearchEnvironment,
+	type SearchScreenXPath,
+	searchScreenTree,
+	withSeededHiddenValues,
+} from "./searchExpressionEvaluation";
+import {
+	judgeable,
 	type SearchInputConstraintDeviceOptions,
 	searchInputConstraintErrors,
 	searchInputConstraintErrorsOnDevice,
 } from "./searchInputConstraints";
-import {
-	caseDatabaseXPathInstance,
-	commcareSessionXPathInstance,
-	locationsXPathInstance,
-	lookupXPathInstances,
-	searchInputXPathInstance,
-	workerGroupsXPathInstance,
-} from "./xpathInstances";
+import { searchScreenXPathInstances } from "./xpathInstances";
 
 const EMPTY_SEARCH_SESSION: PreviewSearchSessionValues = {
 	context: {},
@@ -91,52 +95,107 @@ export function searchInputRuntimeQuoteErrors(
 	environment: PreviewSearchEnvironment,
 	options?: RuntimeValidationOptions,
 ): ReadonlyMap<string, string> {
-	const emission = composedSearch(caseListConfig, caseType, environment);
-	if (emission === null) return new Map();
-
-	const validations = buildRuntimeCsqlPromptValidations(emission);
-	if (
-		emission === undefined ||
-		(emission.runtimeRejections?.length ?? 0) === 0 ||
-		validations.size === 0
-	) {
-		return new Map();
-	}
-	const errors = new Map<string, string>();
-	for (const rejection of emission.runtimeRejections ?? []) {
-		if (skipSessionBackedRejection(rejection, options)) continue;
-		const rejected = runtimeRejectionApplies(
-			rejection,
+	return synchronousChecks(
+		guardedPromptErrors(
 			caseListConfig,
+			caseType,
 			values,
 			session,
 			environment,
-		);
-		if (!rejected) continue;
-		for (const name of rejection.inputNames ?? []) {
-			const validation = validations.get(name);
-			if (validation !== undefined) {
-				const input = caseListConfig.searchInputs.find(
-					(one) => one.name === name,
+			options,
+		),
+	);
+}
+
+type PromptChecks = Generator<
+	SearchScreenXPath,
+	Map<string, string>,
+	boolean | undefined
+>;
+
+function synchronousChecks(checks: PromptChecks): Map<string, string> {
+	let step = checks.next();
+	while (!step.done) step = checks.next(undefined);
+	return step.value;
+}
+
+/** Core evaluates one assertion per answered prompt. Test the operands of
+ * that AND in the emitted order and stop at the first failure. A numeric
+ * guard may need a stricter spelling than the authored rule, which always
+ * sees the actual answer. Default Search asks for the guards alone. */
+function* guardedPromptErrors(
+	caseListConfig: CaseListConfig,
+	caseType: string | undefined,
+	values: SearchInputValues,
+	session: PreviewSearchSessionValues,
+	environment: PreviewSearchEnvironment,
+	options: RuntimeValidationOptions | undefined,
+	guardedPrompts?: Set<string>,
+): PromptChecks {
+	const errors = new Map<string, string>();
+	const emission = composedSearch(caseListConfig, caseType, environment);
+	if (!emission?.runtimeRejections?.length) return errors;
+	const rejections = new Map<WireExpr, RuntimeRejection>();
+	const guards = buildRuntimeCsqlPromptValidations(emission, rejections);
+	if (!guards.size) return errors;
+	const { searchInputs } = caseListConfig;
+	const answers = withSearchInputExpressionValues(searchInputs, values);
+	const contexts = moduleExpressionContexts(
+		environment.doc,
+		environment.moduleUuid,
+		environment.lookup?.naming,
+	);
+	for (const input of searchInputs) {
+		const guard = guards.get(input.name);
+		if (!guard || !answers.get(input.name)) continue;
+		guardedPrompts?.add(input.name);
+		const validation = input.kind !== "hidden" ? input.validation : undefined;
+		const rule = guardedPrompts && validation?.rule;
+		if (rule && !judgeable(rule, environment, options)) continue;
+		const authored = rule
+			? searchScreenTree(
+					rule,
+					contexts({
+						slot: "search_input_validation_rule",
+						member: { searchInputUuid: input.uuid },
+					}),
+					session,
+					environment.lookup,
+				)
+			: undefined;
+		for (const test of promptValidationTests(input, guard, authored)) {
+			const rejection = rejections.get(test);
+			if (rejection && skipSessionBackedRejection(rejection, options)) break;
+			const decision = evaluateCheck(
+				test,
+				caseListConfig,
+				values,
+				session,
+				environment,
+				rejection,
+			);
+			const holds =
+				decision !== undefined && typeof decision !== "boolean"
+					? yield decision
+					: decision;
+			if (holds === undefined) break;
+			if (holds) continue;
+			const wording =
+				options?.language &&
+				workerPromptCheck(
+					environment.doc,
+					environment.moduleUuid,
+					input.uuid,
+					options.language,
 				);
-				const wording =
-					input &&
-					options?.language &&
-					workerPromptCheck(
-						environment.doc,
-						environment.moduleUuid,
-						input.uuid,
-						options.language,
-					);
-				const nativeMessage =
-					input &&
-					input.kind !== "hidden" &&
-					(input.validation?.message === undefined ||
-						input.validation.keepMessage === true)
-						? searchInputValidationMessage(input)
-						: undefined;
-				errors.set(name, wording ?? nativeMessage ?? validation.message);
-			}
+			const nativeMessage =
+				!rejection ||
+				validation?.message === undefined ||
+				validation.keepMessage
+					? searchInputValidationMessage(input)
+					: undefined;
+			errors.set(input.name, wording ?? nativeMessage ?? guard.message);
+			break;
 		}
 	}
 	return errors;
@@ -164,13 +223,14 @@ export function searchInputRuntimeGlobalError(
 		if (skipSessionBackedRejection(rejection, options)) continue;
 		if ((rejection.inputNames?.length ?? 0) > 0) continue;
 		if (
-			!runtimeRejectionApplies(
-				rejection,
+			evaluateCheck(
+				rejection.condition,
 				caseListConfig,
 				values,
 				session,
 				environment,
-			)
+				rejection,
+			) !== true
 		)
 			continue;
 		return searchRuntimeGlobalValidationMessage(kind).message;
@@ -184,7 +244,8 @@ export function searchInputRuntimeGlobalError(
  * (`lib/commcare/csql/runtimeCsqlDateSafety.ts`), or a list item that would
  * break its list, which the exported `_xpath_query` wrapper answers with
  * `match-none()`. Preview answers the search with no rows, before it reaches
- * the case store.
+ * the case store. Android sends the request even when a prompt or settings
+ * check fails, so every rejected wrapper has this outcome there.
  */
 export function searchFindsNothing(
 	caseListConfig: CaseListConfig,
@@ -198,15 +259,17 @@ export function searchFindsNothing(
 	if (emission === null) return false;
 	return (emission?.runtimeRejections ?? []).some(
 		(rejection) =>
-			isSilentRuntimeCsqlRejection(rejection.kind) &&
+			(session.searchFieldChecks === false ||
+				isSilentRuntimeCsqlRejection(rejection.kind)) &&
 			!skipSessionBackedRejection(rejection, options) &&
-			runtimeRejectionApplies(
-				rejection,
+			evaluateCheck(
+				rejection.condition,
 				caseListConfig,
 				values,
 				session,
 				environment,
-			),
+				rejection,
+			) === true,
 	);
 }
 
@@ -225,23 +288,14 @@ function composedSearch(
 	caseListConfig: CaseListConfig,
 	caseType: string | undefined,
 	environment: PreviewSearchEnvironment,
-): ComposedXPathQuery | undefined | null {
-	try {
-		return composeXPathQueryEmission(
-			caseListConfig,
-			caseType,
-			moduleExpressionContexts(
-				environment.doc,
-				environment.moduleUuid,
-				environment.lookup?.naming,
-			),
-			environment.lookup?.naming,
-			undefined,
-			caseListStepDatumId(environment.doc, environment.moduleUuid),
-		);
-	} catch {
-		return null;
-	}
+): ReturnType<typeof previewSearchChecks> {
+	return previewSearchChecks(
+		environment.doc,
+		environment.moduleUuid,
+		caseListConfig,
+		caseType,
+		environment.lookup,
+	);
 }
 
 /**
@@ -253,102 +307,63 @@ function composedSearch(
  * (the server holds no device snapshot) is not judged here: the browser,
  * which holds it, judges it with the search's runtime values
  * (`searchCsqlRuntime.ts`), and a row it finds rejected finds nothing.
+ * If evaluation reaches a worker-only pattern, return the whole check
+ * with these same bindings for the Search screen. Global and silent
+ * rejections reach the server through the evaluated query wrapper.
  */
-function runtimeRejectionApplies(
-	rejection: RuntimeRejection,
+function evaluateCheck(
+	check: WireExpr,
 	caseListConfig: CaseListConfig,
 	values: SearchInputValues,
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
-): boolean {
-	const printed = serializeWire(rejection.condition, { target: "suite" });
-	const held = (id: string) =>
-		id === "search-input:results" ||
-		id === "commcaresession" ||
-		((id === "casedb" || id === "locations") &&
-			environment.caseDatabase !== undefined) ||
-		(environment.lookup !== undefined &&
-			lookupInstanceIds(environment).has(id));
-	if (![...printed.instances].every((instance) => held(instance.id)))
-		return false;
-	if (
-		environment.sessionData === undefined &&
-		readsSessionData(rejection.condition)
-	)
-		return false;
-	const expressionValues = withSearchInputExpressionValues(
+	rejection?: RuntimeRejection,
+): boolean | SearchScreenXPath | undefined {
+	if (environment.sessionData === undefined && readsSessionData(check))
+		return undefined;
+	const answers = searchInputInstanceValues(
 		caseListConfig.searchInputs,
-		values,
+		rejection
+			? values
+			: withSeededHiddenValues(
+					caseListConfig.searchInputs,
+					values,
+					session,
+					environment,
+				),
 	);
-	const inputNames = new Set(rejection.inputNames ?? []);
-	const answers = new Map(
-		caseListConfig.searchInputs.flatMap((input): [string, string][] => {
-			const value = expressionValues.get(input.name) ?? "";
-			if (value === "") return [];
-			return [
-				[
-					input.name,
-					inputNames.has(input.name) &&
-					!isValidRuntimeNumericSpelling(rejection.kind, value)
-						? "NaN"
-						: value,
-				],
-			];
-		}),
-	);
-	const instances = new Map<string, XPathInstance>([
-		[
-			"search-input:results",
-			searchInputXPathInstance(answers, "search-input:results"),
-		],
-		[
-			"commcaresession",
-			commcareSessionXPathInstance(session, environment.sessionData),
-		],
-		...(environment.lookup === undefined
-			? []
-			: lookupXPathInstances(environment.lookup, {
-					fixtureIteration: session.fixtureIteration,
-					includeFixtureAliases: true,
-				})),
-	]);
-	if (environment.caseDatabase !== undefined) {
-		instances.set(
-			"casedb",
-			caseDatabaseXPathInstance(
-				environment.caseDatabase,
-				materializableCaseTypes(environment.doc),
-			),
+	const test = rejection ? numericCheck(check, rejection, answers) : check;
+	const printed = serializeWire(test, {
+		target: rejection ? "suite" : "preview",
+	});
+	const instances = searchScreenXPathInstances({
+		session,
+		answers,
+		sessionData: environment.sessionData,
+		lookupData: environment.lookup,
+		caseDatabase: environment.caseDatabase ?? undefined,
+		caseTypes: materializableCaseTypes(environment.doc),
+		organization: environment.doc,
+	});
+	// A supplied, empty groups instance is available. A missing instance
+	// is the device's to judge.
+	for (const instance of printed.instances)
+		if (!instances.has(instance.id)) return undefined;
+	try {
+		return toBoolean(
+			evaluate(printed.text, {
+				contextPath: "",
+				position: 1,
+				getValue: () => undefined,
+				resolveXPathInstance: (id) => instances.get(id),
+				invokeGeneratedFunction: wirePatternHandler(test, printed),
+				dayNumberEpoch: dayNumberEpochOf(session),
+			}),
 		);
-		const groups = environment.caseDatabase?.workerGroups;
-		if (groups) instances.set("groups", workerGroupsXPathInstance(groups));
-		const locations = environment.caseDatabase?.locations;
-		if (locations !== undefined)
-			instances.set(
-				"locations",
-				locationsXPathInstance(locations, environment.doc),
-			);
+	} catch (error) {
+		if (!(error instanceof WorkerPatternRequired)) throw error;
+		return { source: printed.text, instances };
 	}
-	return toBoolean(
-		evaluate(printed.text, {
-			contextPath: "",
-			position: 1,
-			getValue: () => undefined,
-			resolveXPathInstance: (id) => instances.get(id),
-			invokeGeneratedFunction: invokeGeneratedJavaRosaFunction,
-			dayNumberEpoch: dayNumberEpochOf(session),
-		}),
-	);
-}
-
-function lookupInstanceIds(
-	environment: PreviewSearchEnvironment,
-): ReadonlySet<string> {
-	return new Set(
-		lookupXPathInstances(environment.lookup ?? null, {
-			includeFixtureAliases: true,
-		}).keys(),
-	);
 }
 
 /** Whether a condition reads a session datum, `session/data/<id>`. */
@@ -384,6 +399,33 @@ const UNSIGNED_CSQL_NUMBER = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
 const SIGNED_CSQL_NUMBER = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/;
 const NEGATIVE_ZERO = /^-0(?:\.0*)?$/;
 
+/** The CSQL printer prefixes a numeric rejection with its presence and
+ * branch conditions. Only the last operand checks the number. A malformed
+ * token fails there, while every selector still sees the original answer.
+ * A prompt tests the negation of the request's rejection. */
+function numericCheck(
+	test: WireExpr,
+	{ condition, kind, inputNames }: RuntimeRejection,
+	answers: SearchInputValues,
+): WireExpr {
+	if (kind !== "whole-number" && kind !== "nonnegative-whole-number")
+		return test;
+	if (inputNames?.length !== 1) return test;
+	const answer = answers.get(inputNames[0]);
+	if (!answer) return test;
+	const token = answer.trim();
+	// A child count canonicalizes negative zero before sending it.
+	const validSpelling =
+		kind === "whole-number"
+			? SIGNED_CSQL_NUMBER.test(token)
+			: UNSIGNED_CSQL_NUMBER.test(token) || NEGATIVE_ZERO.test(token);
+	if (validSpelling) return test;
+
+	const rejected = numericInputRejectionGate(condition, kind, inputNames[0]);
+	if (rejected === undefined) return test;
+	return test === condition ? rejected : w.not(rejected);
+}
+
 /**
  * One submission gate for every search-value constraint the running app
  * enforces before a query is sent.
@@ -406,14 +448,20 @@ export function searchInputSubmissionErrors(
 	environment: PreviewSearchEnvironment,
 	options?: RuntimeValidationOptions,
 ): ReadonlyMap<string, string> {
-	const errors = new Map(
-		searchInputRuntimeQuoteErrors(
+	// Android's QueryRequestActivity sends getRawQueryParams(false) even
+	// with a failing check. The query wrapper still applies in Results.
+	if (!rules.searchFieldChecks)
+		return dateRangeInputErrors(caseListConfig.searchInputs, values);
+	const guardedPrompts = new Set<string>();
+	const errors = synchronousChecks(
+		guardedPromptErrors(
 			caseListConfig,
 			caseType,
 			values,
 			session,
 			environment,
 			options,
+			guardedPrompts,
 		),
 	);
 	// A malformed/incomplete range prevents the query from being represented at
@@ -431,7 +479,7 @@ export function searchInputSubmissionErrors(
 		values,
 		session,
 		environment,
-		options,
+		{ ...options, guardedPrompts },
 	)) {
 		errors.set(name, message);
 	}
@@ -440,7 +488,7 @@ export function searchInputSubmissionErrors(
 
 /**
  * The same gate for the running Search screen, which can reach the XPath
- * worker: a pattern-bearing required condition or check is judged there
+ * worker: a pattern-bearing required condition, check or guard is judged there
  * instead of being left unjudged. Every other constraint is decided exactly
  * as in `searchInputSubmissionErrors`, so the two gates differ only in what
  * a Pattern engine adds.
@@ -455,16 +503,22 @@ export async function searchInputSubmissionErrorsOnDevice(
 	options: RuntimeValidationOptions &
 		Pick<SearchInputConstraintDeviceOptions, "evaluateOnDevice">,
 ): Promise<ReadonlyMap<string, string>> {
-	const errors = new Map(
-		searchInputRuntimeQuoteErrors(
-			caseListConfig,
-			caseType,
-			values,
-			session,
-			environment,
-			options,
-		),
+	if (!rules.searchFieldChecks)
+		return dateRangeInputErrors(caseListConfig.searchInputs, values);
+	const guardedPrompts = new Set<string>();
+	const checks = guardedPromptErrors(
+		caseListConfig,
+		caseType,
+		values,
+		session,
+		environment,
+		options,
+		guardedPrompts,
 	);
+	let step = checks.next();
+	while (!step.done)
+		step = checks.next(await options.evaluateOnDevice(step.value));
+	const errors = step.value;
 	for (const [name, message] of dateRangeInputErrors(
 		caseListConfig.searchInputs,
 		values,
@@ -477,23 +531,9 @@ export async function searchInputSubmissionErrorsOnDevice(
 		values,
 		session,
 		environment,
-		options,
+		{ ...options, guardedPrompts },
 	)) {
 		errors.set(name, message);
 	}
 	return errors;
-}
-
-/** CSQL numeric tokens are stricter than an XPath numeric value. Preserve the
- * emitted guard's vocabulary, including canonicalized negative zero. */
-function isValidRuntimeNumericSpelling(
-	kind: NonNullable<ComposedXPathQuery["runtimeRejections"]>[number]["kind"],
-	value: string,
-): boolean {
-	if (kind === "whole-number") return SIGNED_CSQL_NUMBER.test(value.trim());
-	if (kind === "nonnegative-whole-number") {
-		const trimmed = value.trim();
-		return UNSIGNED_CSQL_NUMBER.test(trimmed) || NEGATIVE_ZERO.test(trimmed);
-	}
-	return true;
 }
