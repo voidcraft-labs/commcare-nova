@@ -5215,6 +5215,7 @@ async function resolveOperationProgram(
 						return { caseId: evaluated, mergesExisting: false };
 					if (
 						usesCalculatedId &&
+						!childlessClose &&
 						openingRows !== undefined &&
 						!openingRows.has(evaluated)
 					)
