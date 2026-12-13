@@ -10,25 +10,19 @@ import {
 	orderCaseSelections,
 	orderSelectionIndex,
 } from "./caseSelectionIdentity";
-import { analyzeCaseOperationTargetOrder } from "./caseTargetOrder";
+import {
+	analyzeCaseOperationTargetOrder,
+	targetsOpeningChoice,
+} from "./caseTargetOrder";
 import { caseOperationLinkTypes } from "./caseTypeFormula";
 import { firstModuleListingForm } from "./formMembership";
 import {
 	type CaseOperation,
-	isSelectedEntryCaseTarget,
 	omitsEmptyCaseUpdate,
 	operationGuardKinds,
 	orderedCaseOperations,
 } from "./forms";
 import type { Uuid } from "./uuid";
-
-function targetsOpeningChoice(op: CaseOperation) {
-	return (
-		isSelectedEntryCaseTarget(op.target) &&
-		(op.placement?.kind === "advanced" ||
-			(op.placement?.kind === "save-to-case" && op.placement.directSelectionId))
-	);
-}
 
 /** A link can address a case created here or one the worker selected.
  * Earlier changes to the same ID determine which type receives the link. */
@@ -46,7 +40,7 @@ export function linkTypesDependOnLayout(
 
 type Order = Pick<
 	ReturnType<typeof analyzeCaseOperationTargetOrder>,
-	"directTargetTypes" | "aliasTargetTypes" | "guards"
+	"directTargetTypes" | "typeChangesMet" | "guards"
 >;
 
 type DirectLinkEffect = {
@@ -126,7 +120,7 @@ function linkedCaseTypes(
 	);
 	const opening = new Map<Id, ReadonlySet<string>>();
 	for (const op of operations) {
-		if (op.action === "create") producers.set(op.uuid, op);
+		producers.set(op.uuid, op);
 		const target = address(op);
 		if (target === undefined || !linkedIds.has(target) || op.action === "own")
 			continue;
@@ -180,7 +174,19 @@ function linkedCaseTypes(
 		const ownGroup = representative.get(operation.uuid);
 		// A calculation can reach the very same ID by a different path.
 		// Keep those possible types even when a named target has one origin.
-		const aliases = order.aliasTargetTypes.get(operation.uuid);
+		const met = order.typeChangesMet.get(operation.uuid);
+		const aliases =
+			met &&
+			new Set(
+				met.changes.flatMap((uuid) => {
+					const change = producers.get(uuid);
+					// An untyped ID can still receive a named type in the update.
+					if (change?.caseType === undefined) return [];
+					return [...caseOperationLinkTypes(change, change.caseType)].filter(
+						(type) => type !== "",
+					);
+				}),
+			);
 		const includeAliases = (types: ReadonlySet<string>) =>
 			aliases?.size ? new Set([...types, ...aliases]) : types;
 		const implicitType =

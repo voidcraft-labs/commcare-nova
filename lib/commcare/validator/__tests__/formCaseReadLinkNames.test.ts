@@ -758,7 +758,7 @@ describe("a read no one name walks for every member", () => {
 		expect(codes(changed)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
 	});
 
-	it.each(["conditional", "always", "alias"] as const)(
+	it.each(["conditional", "always", "alias", "untyped alias"] as const)(
 		"checks a home lookup on the selected case after a type change (%s)",
 		(change) => {
 			const changed = members(
@@ -769,7 +769,8 @@ describe("a read no one name walks for every member", () => {
 			const [own] = operations;
 			if (own?.action !== "own") throw new Error("Missing the member load.");
 			delete own.writes;
-			const alias = change === "alias";
+			const untyped = change === "untyped alias";
+			const alias = change === "alias" || untyped;
 			const severalTypes = change !== "always";
 			// A miss clears home by name regardless of its relationship. A hit
 			// writes an extension so the catalogs can distinguish this writer
@@ -784,7 +785,7 @@ describe("a read no one name walks for every member", () => {
 					uuid: OP("convert"),
 					id: "convert",
 					action: "update",
-					caseType: "member",
+					caseType: untyped ? "" : "member",
 					// The selected case and a read of that member's ID can
 					// address the same row through different expressions.
 					target: alias
@@ -797,6 +798,11 @@ describe("a read no one name walks for every member", () => {
 					placement: {
 						kind: "save-to-case",
 						path: ["nova_operations", "convert"],
+						...(untyped && {
+							keepTargetId: true,
+							editorCaseType: "commcare-user",
+							noRetypeKeyGuard: true,
+						}),
 					},
 				},
 				{

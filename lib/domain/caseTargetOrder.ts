@@ -611,7 +611,7 @@ export function possibleFinalSessionCaseTypes(
  * Runtime expression targets are authorized against the one pre-submission
  * case snapshot, even after an earlier operation has semantically retyped the
  * same identity. This projection keeps the snapshot lookup type separate from
- * the rolling type asserted by `caseOperationTargetTypeOrderViolations`.
+ * the rolling type checked by `analyzeCaseOperationTargetOrder`.
  */
 export function caseOperationExpressionSnapshotTypes(
 	doc: PersistableDoc,
@@ -624,22 +624,23 @@ export function caseOperationExpressionSnapshotTypes(
 		.expressionSnapshotTypes;
 }
 
+export function targetsOpeningChoice(operation: CaseOperation): boolean {
+	return (
+		operation.action !== "create" &&
+		operation.target?.kind === "expression" &&
+		((operation.placement?.kind === "save-to-case" &&
+			operation.placement.directSelectionId === true) ||
+			(operation.placement?.kind === "advanced" &&
+				isSelectedEntryCaseTarget(operation.target)))
+	);
+}
+
 function directOpeningSelection(
 	doc: PersistableDoc,
 	formUuid: Uuid,
 	operation: TargetedCaseOperation,
 ) {
-	if (
-		operation.action === "create" ||
-		operation.target.kind !== "expression" ||
-		!(
-			(operation.placement?.kind === "save-to-case" &&
-				operation.placement.directSelectionId === true) ||
-			(operation.placement?.kind === "advanced" &&
-				isSelectedEntryCaseTarget(operation.target))
-		)
-	)
-		return undefined;
+	if (!targetsOpeningChoice(operation)) return undefined;
 	const index = orderSelectionIndex(doc, formUuid, operation.target);
 	return index === undefined
 		? undefined
@@ -819,9 +820,6 @@ export function analyzeCaseOperationTargetOrder(
 	readonly violations: CaseOperationTargetTypeOrderViolation[];
 	readonly guards: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
 	readonly directTargetTypes: ReadonlyMap<Uuid, ReadonlySet<string>>;
-	/** Only the alternatives from earlier changes to a possibly aliased ID.
-	 * The direct target's own type history is tracked separately by the layout. */
-	readonly aliasTargetTypes: ReadonlyMap<Uuid, ReadonlySet<string>>;
 	readonly typeChangesMet: ReadonlyMap<Uuid, CaseChangeTypesMet>;
 	readonly expressionSnapshotTypes: ReadonlyMap<
 		Uuid,
@@ -971,7 +969,6 @@ export function analyzeCaseOperationTargetOrder(
 	>();
 
 	const directTargetTypes = new Map<Uuid, ReadonlySet<string>>();
-	const aliasTargetTypes = new Map<Uuid, ReadonlySet<string>>();
 	const typeChangesMet = new Map<Uuid, CaseChangeTypesMet>();
 	const allocationGuards = new Map<Uuid, ReadonlySet<Uuid>>();
 	const assertType = (
@@ -1090,7 +1087,6 @@ export function analyzeCaseOperationTargetOrder(
 					]),
 				],
 			});
-			aliasTargetTypes.set(operationUuid, possibleAliasTypes);
 			return known;
 		}
 		for (const possibleAliasType of possibleAliasTypes) {
@@ -1333,7 +1329,6 @@ export function analyzeCaseOperationTargetOrder(
 		guards,
 		expressionSnapshotTypes,
 		directTargetTypes,
-		aliasTargetTypes,
 		typeChangesMet,
 	};
 }

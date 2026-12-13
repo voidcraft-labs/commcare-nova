@@ -1173,10 +1173,9 @@ export interface AdvancedEntryActions {
 
 /** Whether a held Save to Case block of a `worker-record` update still
  *  expresses it (`placement.ts::saveToCaseReasons`). The update's block
- *  takes a condition group for its own condition; one it inherits from a
- *  conditional create it reads (`lib/doc/caseOperationOrder.ts::
- *  caseOperationConditionalGuardUuids`, which the domain cannot read) is not
- *  counted. */
+ *  counts a condition group for its own condition. It excludes conditions
+ *  inherited from a create it reads (`caseTargetOrder.ts::
+ *  caseOperationConditionalGuardUuids`). */
 function heldWorkerBlockExpresses(
 	f: CaseSlotFacts,
 	operation: CaseOperation,

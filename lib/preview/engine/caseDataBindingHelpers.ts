@@ -3452,7 +3452,7 @@ function* deriveCaseOperationProgram(
 		guards,
 		expressionSnapshotTypes: snapshotTypes,
 		directTargetTypes,
-		aliasTargetTypes,
+		typeChangesMet,
 	} = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
@@ -3499,7 +3499,7 @@ function* deriveCaseOperationProgram(
 	// can be hidden. An empty submitted write is not an implicit type change.
 	const linkEffects = directLinkEffects(doc, formUuid, record.contentCaseType, {
 		directTargetTypes,
-		aliasTargetTypes,
+		typeChangesMet,
 		guards,
 	});
 	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
