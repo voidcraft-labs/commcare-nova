@@ -15,6 +15,7 @@ import { caseOperationsWithLinkTypes } from "./caseLinkOwners";
 import { caseLinkCanClear } from "./caseOperationLinks";
 import {
 	implicitSelectionChain,
+	orderCaseSelections,
 	ownFormSelectionIndex,
 } from "./caseSelectionIdentity";
 import { rootSelectionAlignment } from "./entryDatumSupplies";
@@ -186,6 +187,18 @@ function visitParentSelections(
 	}
 	const own = ownFormSelectionIndex(doc, formUuid);
 	if (own === undefined) return;
+	// HQ replaces the chosen cases and their indexes, but both entries
+	// run the original form's XForm. Its reads still follow the original
+	// case types' walk even when a replacement supplies a different type.
+	const shared = doc.forms[formUuid].shadowOf;
+	const originalTypes = shared
+		? new Map(
+				orderCaseSelections(doc, shared.form).map((row) => [
+					row.uuid,
+					row.caseType,
+				]),
+			)
+		: undefined;
 	const byId = new Map(rows.map((row) => [row.uuid, row]));
 	const seen = new Set<Uuid>();
 	let row = rows[own];
@@ -199,6 +212,12 @@ function visitParentSelections(
 		const parent = byId.get(selection);
 		if (!parent) return;
 		visit(row.caseType, parent.caseType, identifier);
+		if (originalTypes) {
+			const childType = originalTypes.get(row.uuid) ?? row.caseType;
+			const parentType = originalTypes.get(parent.uuid) ?? parent.caseType;
+			if (childType !== row.caseType || parentType !== parent.caseType)
+				visit(childType, parentType, identifier);
+		}
 		row = parent;
 	}
 }

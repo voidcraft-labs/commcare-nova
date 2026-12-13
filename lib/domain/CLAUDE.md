@@ -584,8 +584,9 @@ several and its child links use one, it is that one, the name a parent
 selection lists a child under (an advanced chain's `index/<reference_id>`,
 a basic one's only child index), so a form reads the case a worker chose.
 When a form has its own choices, its own case's parent chain takes the
-place of the menu's default. The same holds for replacements in a shared
-form. Otherwise the saved Advanced load can name that link. Conflicting
+place of the menu's default. A shared entry can replace the type as well
+as the choice. Its link must still work for the original form's read
+because both entries run one XForm. Otherwise the saved Advanced load can name that link. Conflicting
 selections cannot share one ancestor read (`different-choices`). With no
 name fixed by a selection, Nova uses
 `parent` first among the names on every case, then the first in

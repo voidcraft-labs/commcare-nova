@@ -437,9 +437,15 @@ describe("the index a read of the household walks", () => {
 		);
 	});
 
-	it.each(["home and guardian", "home alone"])(
-		"refuses a read when a shared entry changes the parent choice and the app writes %s",
-		(written) => {
+	it.each([
+		["member", "guardian", "home and guardian"],
+		["member", "guardian", "home alone"],
+		["visit", "guardian", "home and guardian"],
+		["visit", "guardian", "home alone"],
+		["visit", "home", "home and guardian"],
+	] as const)(
+		"checks a shared %s entry's parent choice of %s when the app writes %s",
+		(caseType, identifier, written) => {
 			const links = [{ identifier: "home" }];
 			if (written === "home and guardian")
 				links.push({ identifier: "guardian" });
@@ -454,18 +460,29 @@ describe("the index a read of the household walks", () => {
 			const member = selections[1].source;
 			if (member.kind !== "choose" || !member.under)
 				throw new Error("Missing the member's household choice.");
-			member.under.identifier = "guardian";
-			const entry = U("guardian_visit");
+			// A visit can supply the member's ID slot. Both entries still
+			// open the original XForm, which reads through one index.
+			selections[1].caseType = caseType;
+			member.module = caseType === "visit" ? VISITS : MEMBERS;
+			member.under.identifier = identifier;
+			const entry = U("shared_visit");
 			doc.forms[entry] = {
 				uuid: entry,
-				id: "guardian_visit",
-				name: "Visit through guardian",
+				id: "shared_visit",
+				name: "Shared visit",
 				type: "followup",
 				shadowOf: { form: UNDER_TEST, selections },
 			};
 			doc.formOrder[MEMBERS].push(entry);
 			doc.fieldOrder[entry] = [];
 
+			if (identifier === "home") {
+				expect(codes(doc)).toEqual([]);
+				expect(memberForm(doc).relevant).toBe(
+					printed("home", "case_id_load_member1"),
+				);
+				return;
+			}
 			expect(codes(withoutHouseholdRead(doc))).toEqual([]);
 			expect(ancestorWalk(doc, "member", "household")).toEqual({
 				kind: "several",
