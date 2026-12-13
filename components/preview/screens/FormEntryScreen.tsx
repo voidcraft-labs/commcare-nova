@@ -65,6 +65,7 @@ import {
 	startingSearchRequest,
 } from "@/lib/preview/registrationReturnSearch";
 import { runtimeMessage } from "@/lib/preview/runtimeMessages";
+import { previewCaseChoiceOf } from "@/lib/preview/searchClaims";
 import { standingSearchResponseStatus } from "@/lib/preview/standingSearchRunAgain";
 import { searchResultsDocument } from "@/lib/preview/workerModule";
 import { useNavigate } from "@/lib/routing/hooks";
@@ -150,7 +151,11 @@ export function FormEntryScreen({
 	const hasLocalCases = usePreviewHasLocalCases();
 	const walks =
 		target?.formUuid === screen.formUuid &&
-		(target.menuChoiceOnRewind !== undefined ||
+		// Back restores the signed choices, including a pending picker.
+		// The original form link only launches the first arrival.
+		((target.opening?.binding.run === run &&
+			target.opening.binding.module === screen.moduleUuid) ||
+			target.menuChoiceOnRewind !== undefined ||
 			(target.entryChoices !== undefined &&
 				(target.openedByLink || entryWalksChoices(doc, screen.formUuid))));
 	const noMatchesAdmission = useCaseListRegistrationAdmission(
@@ -383,6 +388,7 @@ function ConfiguredFormEntry({
 	 * holds, as `FormScreen` does for a form that needs no opening. A
 	 * rewound menu is waiting for the worker to choose a replacement. */
 	const autoSelect =
+		!stored &&
 		held === undefined &&
 		target?.menuChoiceOnRewind === undefined &&
 		!ownChoices &&
@@ -764,6 +770,13 @@ function ConfiguredFormEntry({
 			? loaded
 			: undefined;
 	const projection = opening?.projection;
+	// A separate Browse command puts the choice after the form command.
+	// The link's rejected record must disappear from the trail. Back
+	// restores the signed picker without launching the link again.
+	const retryingLinkedCase =
+		(target?.openedByLink || stored?.next !== undefined) &&
+		!ownChoices &&
+		opening?.next?.moduleUuid === screen.moduleUuid;
 	/* Each opening this entry loads is saved on the session once. A later
 	 * session change that drops it (a submission's next task, a new case)
 	 * leaves it dropped, rather than handing the next entry of this form the
@@ -779,8 +792,9 @@ function ConfiguredFormEntry({
 		) {
 			savedOpening.current = opening.binding.evidence.signature;
 			const rewound =
-				opening.next &&
-				opening.next.selectionUuid === target?.menuChoiceOnRewind;
+				retryingLinkedCase ||
+				(opening.next &&
+					opening.next.selectionUuid === target?.menuChoiceOnRewind);
 			if (rewound) setMenuSelection(screen.moduleUuid, undefined);
 			setTarget({
 				...target,
@@ -793,6 +807,7 @@ function ConfiguredFormEntry({
 	}, [
 		opening,
 		stored,
+		retryingLinkedCase,
 		session,
 		run,
 		setTarget,
@@ -1135,8 +1150,15 @@ function ConfiguredFormEntry({
 				issuedHere.current = result.evidence.signature;
 				if (!automatic) pushBuilderHistory(window.location.href, false);
 				else session.getState().resolvePreviewFrame(picker, "selected");
+				const replacement = retryingLinkedCase
+					? result.projection.cases.rows.find(
+							(record) =>
+								record.case_id === result.projection.primaryCaseIds[0],
+						)
+					: undefined;
 				setTarget({
 					...target,
+					...(replacement && { cases: [previewCaseChoiceOf(replacement)] }),
 					formUuid: screen.formUuid,
 					entryChoices: openingEntryChoices(result.projection),
 					opening: {

@@ -138,6 +138,63 @@ test("Web Apps offers Add note after replacing a closed job on a Basic list", {
 	).toHaveText("Pipe");
 });
 
+test("Web Apps goes Back to a linked picker and saves the second choice", {
+	tag: "@seed:job-filtered-link",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "job-filtered-link");
+	const trail = page.getByRole("navigation", { name: "Page navigation" });
+	const main = page.locator("main");
+	const submit = main.getByRole("button", { name: "Submit", exact: true });
+	const picker = main.getByRole("region", { name: "Notes", exact: true });
+	const pipe = picker.getByRole("button", { name: /^Continue with Pipe\b/ });
+	const pump = picker.getByRole("button", { name: /^Continue with Pump\b/ });
+	const note = main.getByRole("textbox", { name: "Note" });
+	await openJobs(page, appId);
+	await main.getByRole("button", { name: /^View details for Valve\b/ }).click();
+	await main.getByRole("button", { name: "Continue", exact: true }).click();
+	await main.getByRole("button", { name: "Check job", exact: true }).click();
+	await expect(main.getByText("Check Valve inspection")).toBeVisible();
+	await submit.click();
+
+	// The command has already been chosen. Valve is open but outside its list.
+	const filter = await expectEmptyReturn(page);
+	await expect(trail).not.toContainText("Valve");
+	await filter.press("Enter");
+	await expect(pump).toBeVisible();
+	await expect(
+		picker.getByRole("button", { name: /^Continue with Valve\b/ }),
+	).toHaveCount(0);
+	await pipe.click();
+	await expect(note).toHaveValue("New note");
+	await expect(trail).toContainText("Pipe");
+
+	await page.goBack();
+	await expect(pipe).toBeVisible();
+	await expect(note).toHaveCount(0);
+	await pump.click();
+	await expect(note).toHaveValue("New note");
+	await expect(trail).toContainText("Pump");
+	await note.fill("Pump checked");
+	await submit.click();
+	await expect(main.getByRole("button", { name: /^Jobs\b/ })).toBeVisible();
+
+	const pool = smokeDatabase();
+	try {
+		const saved = await pool.query(
+			`SELECT case_name, status, properties->>'note' AS note
+			 FROM cases WHERE app_id = $1 AND case_type = 'job' ORDER BY case_name`,
+			[appId],
+		);
+		expect(saved.rows).toEqual([
+			{ case_name: "Pipe", status: "open", note: "Pipe inspection" },
+			{ case_name: "Pump", status: "open", note: "Pump checked" },
+			{ case_name: "Valve", status: "open", note: "Valve inspection" },
+		]);
+	} finally {
+		await pool.end();
+	}
+});
+
 test("Web Apps offers both forms when a Basic self-link carries a closed job", {
 	tag: "@seed:job-self-link",
 }, async ({ scenario, page }) => {

@@ -36,6 +36,7 @@ import {
 const SEEDS: ReadonlyArray<readonly [string, BlueprintDoc]> = [
 	["form links", buildFormLinksBlueprint("form-links-app")],
 	["job note link", buildJobNoteBlueprint("job-note-link")],
+	["filtered job link", buildJobNoteBlueprint("job-filtered-link", "filtered")],
 	["job self-link", buildJobNoteBlueprint("job-self-link", "this-form")],
 	["previous task", buildPreviousTaskBlueprint("previous-task-app")],
 	[
