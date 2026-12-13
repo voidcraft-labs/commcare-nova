@@ -5213,9 +5213,12 @@ async function resolveOperationProgram(
 					const row = evaluated === "" ? undefined : knownRows.get(evaluated);
 					if (usesCalculatedId && deviceCreates.has(evaluated))
 						return { caseId: evaluated, mergesExisting: false };
+					// A directly supplied ID can reach HQ without Core loading
+					// the case only when no action remains. Even an empty index
+					// is an action. The current access check below still applies.
 					if (
 						usesCalculatedId &&
-						!childlessClose &&
+						(!childlessClose || placement.emptyIndex) &&
 						openingRows !== undefined &&
 						!openingRows.has(evaluated)
 					)

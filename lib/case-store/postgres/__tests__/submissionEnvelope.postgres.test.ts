@@ -2541,10 +2541,14 @@ describe("ordered selected-case batches", () => {
 				kind: "save-to-case",
 				path: ["nova_operations", "close_patient"],
 				keepTargetId: true,
+				noImplicitUpdate: true,
 			},
 		};
 		await expect(
-			submit(store, request(direct, { ...opening, currentOwnerIds: [] })),
+			submit(
+				makeStore(PROJECT_A, "worker-2"),
+				request(direct, { ...opening, currentOwnerIds: ["worker-2"] }),
+			),
 		).rejects.toMatchObject({
 			rejection: { kind: "target", reason: "not-found-or-out-of-scope" },
 		});
