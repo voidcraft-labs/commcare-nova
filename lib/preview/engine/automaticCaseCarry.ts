@@ -46,6 +46,8 @@ export async function verifiedAutomaticCaseCarry(
 ): Promise<
 	| {
 			readonly bound?: string;
+			/** The latest primary may restart a shared list but cannot select a case. */
+			readonly recheck?: string;
 			readonly choices: ReadonlyMap<Uuid, string>;
 	  }
 	| undefined
@@ -147,7 +149,20 @@ export async function verifiedAutomaticCaseCarry(
 			entry.link.condition &&
 			entry.link.condition.kind !== "match-all")
 	)
-		return;
+		// A conditional link cannot authorize a carry. Web Apps can ask
+		// again at the common list, but only for this submission's ID.
+		return audience.device.platform === "web-apps" &&
+			possible.some((candidate) => {
+				const route = resolveFormLinkTarget(
+					doc,
+					source.uuid,
+					candidate.link.target,
+					menu,
+				);
+				return route?.type === "form" && route.moduleUuid === audience.module;
+			})
+			? { choices: new Map(), recheck: receipt.primaryId }
+			: undefined;
 	const target = resolveFormLinkTarget(
 		doc,
 		source.uuid,

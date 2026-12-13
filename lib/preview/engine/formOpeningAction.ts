@@ -1661,7 +1661,7 @@ async function readOpening(
 			// can still ask again without accepting that ID or any later one.
 			const refusedSharedChoice =
 				kept === false &&
-				expected === undefined &&
+				automatic?.recheck === choice.caseId &&
 				rows.has(choice.caseId) &&
 				sharedMenuChoice(doc, args.form)?.selection === choice.selection;
 			if (

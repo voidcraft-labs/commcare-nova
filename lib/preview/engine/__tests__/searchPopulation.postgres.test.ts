@@ -195,6 +195,7 @@ async function recordIds(
 		...result.read,
 		page: { offset: 0, limit: 10 },
 	});
+	if (resultRows.kind === "empty") return [];
 	if (resultRows.kind !== "rows")
 		throw new Error("Could not read the record list");
 	return resultRows.rows.map((row) => row.case_id).sort();

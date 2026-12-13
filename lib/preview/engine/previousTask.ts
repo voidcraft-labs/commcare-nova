@@ -7,13 +7,11 @@ import {
 } from "@/lib/commcare";
 import {
 	entryDatumIds,
-	formFrameChildren,
 	formLinkProjectionContext,
 } from "@/lib/commcare/formLinkProjection";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { CASE_LOADING_FORM_TYPES, moduleUuidOfForm } from "@/lib/domain";
 import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
-import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import {
 	menuOffersRecordType,
@@ -30,6 +28,7 @@ import { previewPlatformRules } from "../platform";
 import { caseRowToFormPreload } from "./caseDataBindingClient";
 import {
 	formDisplayVisibility,
+	formMenuFrame,
 	navigationSelectedCase,
 } from "./displayConditionEvaluation";
 import { entrySessionData } from "./entrySessionData";
@@ -153,23 +152,11 @@ export function sharedMenuChoice(doc: BlueprintDoc, formUuid: Uuid) {
 	const menu = own.source.module;
 	if (menu !== moduleUuidOfForm(doc, formUuid)) return;
 	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
-	const frame = formFrameChildren(doc, ctx, menu, formUuid);
-	const command = frame.findIndex(
-		(child) =>
-			child.type === "command" &&
-			ctx.commandTargets.get(child)?.formUuid === formUuid,
-	);
-	if (command < 0) return;
-	const prefix = frame.slice(0, command);
+	const frame = formMenuFrame(doc, ctx, menu, formUuid);
+	if (!frame) return;
+	const { prefix, choices } = frame;
 	const { screen } = screenOfFrame(ctx, prefix);
 	if (screen.kind !== "menu" || screen.moduleUuid !== menu) return;
-	const choices = prefix.flatMap((child) =>
-		child.type === "datum" &&
-		child.datum.requiresSelection &&
-		!child.datum.query
-			? [child.datum]
-			: [],
-	);
 	const [choice] = choices;
 	if (
 		choices.length === 1 &&
@@ -264,15 +251,6 @@ export function previousTaskCaseCarry(
 				selectedCase.datumId
 		)
 			return;
-		let missing = false;
-		walkExpressionTerms(condition, (term) => {
-			if (
-				term.kind === "session-datum" &&
-				selectedCase.datumIds?.(term.datum) !== selectedCase.datumId
-			)
-				missing = true;
-		});
-		if (missing) return;
 		const visibility = formDisplayVisibility({
 			condition,
 			selectedCase,
