@@ -33,9 +33,9 @@ jobs:
       - name: Check the previous saved link behavior
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=4977160a --worktree -- lib/commcare/reader/caseManagement/catalog.ts lib/commcare/reader/caseManagement/saveToCase.ts lib/domain/caseOperationDependencies.ts lib/domain/caseEffectLayout.ts lib/domain/caseTypeFormula.ts lib/doc/caseOperationOrder.ts lib/domain/deepEqual.ts lib/doc/deepEqual.ts lib/domain/forms.ts lib/commcare/xform/caseOps.ts lib/preview/engine/caseDataBindingHelpers.ts lib/case-store/postgres/submissionEnvelope.ts lib/case-store/submission.ts
+          git restore --source=1a025703 --worktree -- lib/case-store/postgres/submissionEnvelope.ts
           export NO_COLOR=1
           unset FORCE_COLOR
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts -t 'connections to a case created during the signed visit|conditional pet' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'connections to a case created during the signed visit|rejects a saved guard that would change a worker record' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |expected|actual|Error:|mismatch' "$RUNNER_TEMP/old" |cut -c1-260|head -42
-          grep -Eq ' FAIL .*connections to a case created during the signed visit' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*(connections to a case created during the signed visit|rejects a saved guard)' "$RUNNER_TEMP/old"

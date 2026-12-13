@@ -1162,21 +1162,13 @@ describe("engine → builder → executor acceptance", () => {
 			path: ["nova_operations", ...path],
 		});
 
-		async function checkCreatedCase(
-			operations: CaseOperation[],
-			value: string,
-			expectedType: string,
-			connections: readonly string[],
-			properties: Record<string, string> = {},
-		) {
+		async function submitVisit(operations: CaseOperation[], value: string) {
 			const doc = buildDoc(
 				{
 					appId: APP_ID,
 					caseTypes: [
-						{ name: "patient", properties: [] },
 						{ name: "photo", properties: [] },
-						{ name: "pet", properties: [] },
-						...["member", "visit"].map((name) => ({
+						...["patient", "pet", "member", "visit"].map((name) => ({
 							name,
 							properties: [{ name: "remark", label: "Remark" }],
 						})),
@@ -1240,6 +1232,17 @@ describe("engine → builder → executor acceptance", () => {
 				appId: APP_ID,
 				restoreScope: { ownerIds: [ACTOR] },
 			});
+			return { created, saved, restored };
+		}
+
+		async function checkCreatedCase(
+			operations: CaseOperation[],
+			value: string,
+			expectedType: string,
+			connections: readonly string[],
+			properties: Record<string, string> = {},
+		) {
+			const { created, saved, restored } = await submitVisit(operations, value);
 			for (const database of [saved.caseDatabasePatch, restored]) {
 				const row = database?.rows.find(
 					(one) => one.case_id === created.caseId,
@@ -1260,6 +1263,82 @@ describe("engine → builder → executor acceptance", () => {
 			}
 			return saved.operations;
 		}
+
+		it.each([true, false])(
+			"uses the selected case's type after a guarded rename and a later write (guard %s)",
+			async (guarded) => {
+				const session = { kind: "session" } as const;
+				const { created, saved, restored } = await submitVisit(
+					[
+						{
+							action: "create",
+							uuid: OP_ROOT,
+							id: "new_member",
+							caseType: "member",
+							placement: placement("new_member"),
+							target: { kind: "new" },
+							name: term(literal("New member")),
+						},
+						{
+							action: "update",
+							uuid: testUuid("reclassify"),
+							id: "reclassify",
+							caseType: "patient",
+							target: session,
+							retype: "pet",
+							retypeCondition: eq(answer, literal("Pip")),
+							placement: placement("reclassify"),
+						},
+						{
+							action: "update",
+							uuid: testUuid("connect-member"),
+							id: "connect_member",
+							caseType: "patient",
+							target: session,
+							rename: term(answer),
+							placement: {
+								...placement("connect_member"),
+								...(!guarded && { noRenameGuard: true }),
+							},
+							links: [
+								{
+									identifier: "member",
+									relationship: "child",
+									targetType: "member",
+									target,
+								},
+							],
+						},
+						{
+							action: "update",
+							uuid: testUuid("record-remark"),
+							id: "record_remark",
+							caseType: "patient",
+							target: session,
+							writes: [{ property: "remark", value: term(answer) }],
+							placement: placement("record_remark"),
+						},
+					],
+					"Pip",
+				);
+				for (const database of [saved.caseDatabasePatch, restored]) {
+					expect(
+						database?.rows.find((row) => row.case_id === SESSION_CASE),
+					).toMatchObject({
+						case_name: "Pip",
+						case_type: guarded ? "patient" : "pet",
+						properties: { remark: "Pip" },
+					});
+					expect(database?.indices).toContainEqual(
+						expect.objectContaining({
+							case_id: SESSION_CASE,
+							identifier: "member",
+							ancestor_id: created.caseId,
+						}),
+					);
+				}
+			},
+		);
 
 		it.each([
 			"saved index only",
@@ -1434,6 +1513,55 @@ describe("engine → builder → executor acceptance", () => {
 				);
 			},
 		);
+	});
+
+	it("rejects a saved guard that would change a worker record's type", async () => {
+		const { doc, formUuid } = acceptanceDoc(({ note }) => [
+			{
+				uuid: OP_ROOT,
+				id: "assign_area",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: term(formField(note)) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "assign_area"],
+					keepTargetId: true,
+				},
+				writes: [{ property: "location_id", value: term(literal("north")) }],
+			},
+		]);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "commcare-user",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		const workerId = "worker-record-for-guard";
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: workerId,
+				case_type: "commcare-user",
+				case_name: "Worker",
+				status: "open",
+				properties: { hq_user_id: ACTOR },
+			},
+		});
+		const { engine, opening } = await openPatientForm(doc, formUuid, store);
+		engine.setValue("/data/note", workerId);
+		await expect(
+			submit(doc, engine, store, undefined, undefined, opening),
+		).rejects.toMatchObject({
+			rejection: {
+				kind: "target",
+				operationUuid: OP_ROOT,
+				slot: "target",
+				reason: "managed-worker-record",
+			},
+		});
 	});
 
 	it("uses each saved index calculation on the signed cases and commits the other writes on a miss", async () => {

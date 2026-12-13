@@ -4923,6 +4923,8 @@ async function resolveOperationProgram(
 				closes ||
 				operation.retype ||
 				operation.retypeExpression ||
+				(instance.envelope.assignsTypeInGuard &&
+					operation.caseType !== USERCASE_CASE_TYPE) ||
 				operation.guardTypeExpressions?.length ||
 				operationGuardKinds(operation).some(
 					(kind) => fixedRetypeGuardType(operation, kind) !== undefined,
@@ -6042,12 +6044,12 @@ async function resolveOperationProgram(
 					ownUpdate
 				: advancedLoadBlock === "update" || closes;
 		const authored = openedInstance.envelope.operation;
-		// A guard on a change to an earlier create writes the declared
-		// type even if that ID arrived with another type. A create's own
-		// guard instead follows the type its calculation chose.
+		// A saved guard writes the type declared by the block, even if
+		// its writes reached a case of another type. A create's own guard
+		// follows the type its calculation chose.
 		const defaultGuardType =
 			operation.retype ??
-			(authored.target.kind === "op" ? authored.caseType : operation.caseType);
+			(authored.action === "create" ? operation.caseType : authored.caseType);
 		const guardEffects =
 			authored.placement?.kind === "save-to-case" &&
 			(authored.placement.fixedGuardTypes !== undefined ||
