@@ -107,6 +107,9 @@ function fixture(
 	extraFields: FieldSpec[] = [],
 ) {
 	const doc = buildDoc({
+		connectRoles: extraFields.some((field) => field.kind === "connect_activity")
+			? ["deliver"]
+			: [],
 		caseTypes: [SITE, { name: "referral", properties: [] }],
 		modules: [
 			{
@@ -663,8 +666,6 @@ it("checks selection through the result branches of a Connect delivery calculati
 				}),
 			}),
 		);
-		doc.connectRoles = ["deliver"];
-		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
 		return selectionCondition(doc)(withFallback("#form/recipient"));
 	};
 	expect(check(term(literal("1")))).toEqual([]);

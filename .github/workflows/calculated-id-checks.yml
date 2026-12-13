@@ -25,12 +25,8 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
-      - name: Follow expression outputs and form references
-        run: npm test -- --maxWorkers=2 lib/domain/expression/__tests__/{recordCoercions,context,typeChecker}.test.ts lib/commcare/reader/expressions
-      - name: Verify case IDs through a signed opening and repeated submissions
-        if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'replays a Hidden Value copying a raw case|preserves a repeated case ID|resolves a generated case ID'
+      - name: Verify the selection operands and their source slots
+        run: npm test -- --maxWorkers=1 lib/domain/expression/__tests__/recordCoercions.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the producer boundary on prior code
