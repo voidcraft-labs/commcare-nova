@@ -145,6 +145,7 @@ import {
 	walkExpressionNodes,
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
+import { updateSourcesByLoad } from "@/lib/domain/forms";
 import {
 	caseDatetimeValue,
 	caseInstantText,
@@ -1129,9 +1130,13 @@ function fixedTextGuard(step: ProgramStep, write: CaseOperationWrite) {
 }
 
 function usesTrimmedUpdate(step: ProgramStep, write: CaseOperationWrite) {
+	// The parent name reads a trimmed sibling. Its owner reads the
+	// question itself, before HQ normalizes the stored owner ID.
 	return (
 		fixedTextGuard(step, write) ||
-		(isFacetWriteThroughIndex(write) && write.nativeScalar !== "raw")
+		(isFacetWriteThroughIndex(write) &&
+			write.property === "case_name" &&
+			write.nativeScalar !== "raw")
 	);
 }
 
@@ -3103,6 +3108,27 @@ function operationWriteAnswerIsAbsent(
 	return answer?.link === false && producer.absentFields.has(answer.field);
 }
 
+/** The generated update and the write itself share HQ's count(answer) > 0
+ * check. A present blank still reaches the separate edit-mode comparison. */
+function operationFacetAnswerIsAbsent(
+	producer: PhysicalInstance,
+	facet: "owner" | "rename",
+): boolean {
+	if (!producer.absentFields) return false;
+	const { operation, nativeUpdateAnswerLeaves } = producer.envelope;
+	const placement = operation.placement;
+	const requiresAnswer =
+		writesFromBasicUserProperties(producer.envelope) ||
+		nativeUpdateAnswerLeaves ||
+		(placement?.kind === "save-to-case" &&
+			(facet === "owner"
+				? placement.nativeOwnerUpdate?.requiresPresentAnswer
+				: placement.renameRequiresPresentAnswer));
+	if (!requiresAnswer) return false;
+	const answer = caseWriteValueField(operation[facet]);
+	return answer?.link === false && producer.absentFields.has(answer.field);
+}
+
 interface GeneratedCaseLeaf {
 	readonly guards: readonly EvalRequest[];
 	readonly value: EvalRequest;
@@ -3144,6 +3170,17 @@ function generatedFormNodeBindings(
 		selectedCase: instance.perSelectedCase ? instance.selection : undefined,
 	});
 	const byOperation = new Map<Uuid, number[]>();
+	// HQ merges a load's update maps in form order. The path names its
+	// first operation, while another operation may supply the answer.
+	const updates = updateSourcesByLoad(
+		program.operations.flatMap((step) => {
+			const placement = step.physicalPlacement ?? step.operation.placement;
+			return placement?.kind === "advanced" &&
+				step.advancedLoadBlock !== undefined
+				? [[placement.tag, step.operation] as const]
+				: [];
+		}),
+	);
 	for (const [index, instance] of instances.entries()) {
 		const id = instance.envelope.operation.uuid;
 		const existing = byOperation.get(id);
@@ -3158,7 +3195,11 @@ function generatedFormNodeBindings(
 		term: FormNodeTerm & { node: FormCaseEffectRef },
 		consumer: FormReadCoordinates,
 	) => {
-		const id = term.node.operation;
+		const { operation, facet, via } = term.node;
+		const id =
+			facet.role === "property" && !via
+				? (updates.get(operation)?.get(facet.name) ?? operation)
+				: operation;
 		const indices = byOperation.get(id);
 		if (indices === undefined) return [];
 		const first = coordinates(instances[indices[0]]);
@@ -3715,7 +3756,6 @@ function generatedCaseLeaf(
 	let condition = write?.condition;
 	let trimmed =
 		write !== undefined && usesTrimmedUpdate(producer.envelope, write);
-	let requiresAnswer = write?.requiresPresentAnswer === true;
 	let changedProperty = write?.onlyIfChanged ? write.property : undefined;
 	let lookupType: string | undefined;
 	if (facet.role === "case-name") {
@@ -3792,10 +3832,10 @@ function generatedCaseLeaf(
 		facet.name === "case_name" &&
 		operation.rename !== undefined
 	) {
+		if (operationFacetAnswerIsAbsent(producer, "rename")) return;
 		expression = operation.rename;
 		condition = operation.renameCondition;
 		trimmed = guardedFacet(producer.envelope, "rename");
-		requiresAnswer = placement?.renameRequiresPresentAnswer === true;
 		if (operation.renameOnlyIfChanged) changedProperty = "case_name";
 	} else if (update && facet.name === "case_type") {
 		expression =
@@ -3805,6 +3845,7 @@ function generatedCaseLeaf(
 				: { kind: "term", term: { kind: "literal", value: operation.retype } });
 		condition = operation.retypeCondition ?? condition;
 	} else if (update && facet.name === "owner_id") {
+		if (!create && operationFacetAnswerIsAbsent(producer, "owner")) return;
 		expression =
 			(create ? operation.ownerAfterCreate?.value : operation.owner) ??
 			expression;
@@ -3813,13 +3854,9 @@ function generatedCaseLeaf(
 				? operation.ownerAfterCreate?.condition
 				: operation.ownerCondition) ?? condition;
 		trimmed = guardedFacet(producer.envelope, create ? "laterOwner" : "owner");
-		requiresAnswer =
-			placement?.nativeOwnerUpdate?.requiresPresentAnswer === true;
+		if (!create && operation.ownerOnlyIfChanged) changedProperty = "owner_id";
 	}
 	if (expression === undefined) return;
-	const answer = requiresAnswer ? caseWriteValueField(expression) : undefined;
-	if (answer?.link === false && producer.absentFields?.has(answer.field))
-		return;
 	const request = {
 		instance,
 		operationUuid: operation.uuid,
@@ -4344,18 +4381,7 @@ async function resolveOperationProgram(
 	for (const [index, instance] of instances.entries()) {
 		if (!executing[index]) continue;
 		const operation = instance.envelope.operation;
-		const basicWorker = writesFromBasicUserProperties(instance.envelope);
-		const ownerAnswer =
-			basicWorker ||
-			instance.envelope.nativeUpdateAnswerLeaves ||
-			(operation.placement?.kind === "save-to-case" &&
-				operation.placement.nativeOwnerUpdate?.requiresPresentAnswer)
-				? caseWriteValueField(operation.owner)
-				: undefined;
-		if (
-			ownerAnswer?.link === false &&
-			instance.absentFields?.has(ownerAnswer.field)
-		) {
+		if (operationFacetAnswerIsAbsent(instance, "owner")) {
 			skippedOwners.add(index);
 		} else if (operation.ownerCondition !== undefined) {
 			leafGuardSlots.push({ instance: index });
@@ -4387,17 +4413,7 @@ async function resolveOperationProgram(
 				slot: "case type change condition",
 			});
 		}
-		const renameAnswer =
-			basicWorker ||
-			instance.envelope.nativeUpdateAnswerLeaves ||
-			(operation.placement?.kind === "save-to-case" &&
-				operation.placement.renameRequiresPresentAnswer)
-				? caseWriteValueField(operation.rename)
-				: undefined;
-		if (
-			renameAnswer?.link === false &&
-			instance.absentFields?.has(renameAnswer.field)
-		) {
+		if (operationFacetAnswerIsAbsent(instance, "rename")) {
 			skippedRenames.add(index);
 		} else if (operation.renameCondition !== undefined) {
 			leafGuardSlots.push({ instance: index, rename: true });
@@ -5700,14 +5716,26 @@ async function resolveOperationProgram(
 						: undefined,
 			);
 		}
-		// An owner saved only when changed (`CaseFacetOnlyIfChanged`) is
-		// compared with the case's `owner_id` leaf, which a case holds as an
-		// attribute, so the comparison reads "". It compares the answer
-		// before the case processor trims its text. On a case the form creates,
-		// CommCare HQ's build then leaves
-		// the create block's own owner `-` (`autoset_owner_id_for_*`).
+		// HQ compares the missing owner_id child with the answer before
+		// trimming. Boolean false equals that empty child, but the text "0"
+		// differs. A skipped edit leaves a new case's create owner intact.
+		const ownerAnswer = caseWriteValueField(operation.owner);
 		const ownerKept =
-			operation.ownerOnlyIfChanged === true && evaluatedText(bag?.owner) === "";
+			operation.ownerOnlyIfChanged === true &&
+			caseUpdateIsUnchanged(
+				undefined,
+				{
+					property: "owner_id",
+					sourceAnswer:
+						ownerAnswer?.link === false ? ownerAnswer.field : undefined,
+				},
+				false,
+				instance,
+				program,
+				viewerZone(),
+				bag?.owner,
+				evaluatedText(bag?.owner),
+			);
 		let preparedOwner: string | undefined;
 		const omittedCreateOwner =
 			operation.action === "create" &&

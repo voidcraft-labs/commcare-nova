@@ -315,6 +315,9 @@ remains date-only. This does not change event-history policy.
 Finite numeric calculated/default answers for `single_select` and `multi_select`
 use the shared `numericAnswerText` after unpacking in
 `engine/calculatedAnswer.ts::calculatedAnswer`. Generic XPath string conversion remains unchanged.
+When a form submits a multiple-choice answer, `selectAnswerTokens` splits it
+on ordinary spaces, just as Core reads the selection. A nonbreaking space
+inside a lookup value stays part of one choice, including in case updates.
 
 The lookup choice check evaluates form expressions across workers without
 assuming the server's time zone or locale. It supplies the `unknown` day-number

@@ -22,9 +22,19 @@ import { findOne } from "domutils";
 import { type Kysely, sql } from "kysely";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	caseListConfig,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
 import { sharedWorkerRepeat } from "@/lib/__tests__/sharedWorkerRepeat";
+import {
+	AuthoringScope,
+	readScopeOptions,
+} from "@/lib/agent/authoring/bindings";
+import { parseQueryPredicate } from "@/lib/agent/authoring/queryExpressions";
 import type { CaseStore, LookupTableSchemas } from "@/lib/case-store";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
@@ -40,6 +50,7 @@ import type { Database } from "@/lib/case-store/sql/database";
 import {
 	advancedFixture,
 	choice,
+	chosen,
 	read,
 	U,
 	UNDER_TEST,
@@ -48,6 +59,7 @@ import { arithmeticFixture } from "@/lib/commcare/__tests__/arithmeticFixture";
 import {
 	childCreate,
 	OP,
+	OPT,
 	OWN,
 	own,
 	placementFixture,
@@ -85,6 +97,7 @@ import {
 	ancestorPath,
 	and,
 	arith,
+	type Choice,
 	coalesce,
 	concat,
 	count,
@@ -94,15 +107,18 @@ import {
 	double,
 	eq,
 	formatDate,
+	formExpressionFacts,
 	formField,
 	gt,
 	ifExpr,
+	isIn,
 	literal,
 	matchesPattern,
 	matchNone,
 	neq,
 	or,
 	prop,
+	qualifiedLiteral,
 	relationStep,
 	switchCase,
 	switchExpr,
@@ -116,7 +132,7 @@ import {
 } from "@/lib/domain/expression/temporalType";
 import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
-import { readLookupDefinitionsInTransaction } from "@/lib/lookup/definitionSnapshot";
+import { readLookupFixtureDataInTransaction } from "@/lib/lookup/fixtureSnapshot";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
 import {
@@ -146,6 +162,7 @@ import {
 	type FormOpeningProjection,
 	formNeedsOpeningEvidence,
 	openingCaseData,
+	restoreOpeningLookup,
 } from "../formOpeningSnapshot";
 import type { ResolvedPreviewIdentity } from "../identity";
 import { openingCaseAssignments } from "../openingCaseAssignments";
@@ -288,7 +305,10 @@ async function submitMutation(
 	opening?: FormOpeningProjection,
 ) {
 	const projection = validateCaptureSubmissionProjection(mutation);
-	const built = buildCaseOperationProgramFromDoc({
+	const buildProgram = mutation.operationAnswers?.workerHistory
+		? buildCaseOperationProgramWithRuntime
+		: buildCaseOperationProgramFromDoc;
+	const built = await buildProgram({
 		device: webAppsDevice(),
 		blueprint: doc,
 		mutation,
@@ -333,6 +353,7 @@ async function recordWorkerSubmission(args: {
 	readonly caseId: string;
 	readonly entryChoices: EntrySessionInput["entryChoices"];
 	readonly heldEntryValues: EntrySessionInput["heldEntryValues"];
+	readonly answers?: Readonly<Record<string, string>>;
 }) {
 	const record = formEntryRecord(args.doc, args.form);
 	const caseData =
@@ -369,6 +390,8 @@ async function recordWorkerSubmission(args: {
 				},
 			),
 		).toBe(true);
+		for (const [path, value] of Object.entries(args.answers ?? {}))
+			expect(await controller.setValueAtAsync(path, value)).toBe(true);
 		const checked = await controller.validateAllAsync();
 		expect(checked.kind).toBe("valid");
 		const submitted = await controller.computeSubmissionMutationAsync(
@@ -392,6 +415,70 @@ async function loadCase(store: CaseStore, caseId: string) {
 		caseType: "patient",
 	});
 	return rows.find((row) => row.case_id === caseId);
+}
+
+async function openSignedPatientForm(
+	store: CaseStore,
+	doc: BlueprintDoc,
+	form: Uuid,
+	lookup?: FormOpeningProjection["lookup"],
+) {
+	const snapshot = await store.readDeviceCaseDatabase({
+		appId: APP_ID,
+		restoreScope: { ownerIds: [ACTOR] },
+	});
+	const device = webAppsDevice();
+	const audience = {
+		app: APP_ID,
+		project: PROJECT,
+		actor: ACTOR,
+		worker: ACTOR,
+		session: "session",
+		persona: null,
+		device,
+		module: doc.moduleOrder[0],
+		form,
+		entry: ENTRY_KEY,
+		run: ENTRY_KEY,
+		revision: 0,
+		blueprintDigest: "0".repeat(64),
+	};
+	const entry = entrySessionData(doc, form, {
+		appId: APP_ID,
+		entryKey: ENTRY_KEY,
+		caseDatabase: snapshot,
+		session: IDENTITY.session,
+		boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
+		menuSelections: {},
+	});
+	const secret = "synthetic patient opening key";
+	const signed = await signFormOpening(secret, audience, {
+		cases: openingCaseData(snapshot),
+		lookup: lookup ?? {
+			projectRevision: "0",
+			definitions: [],
+			rowsByTable: {},
+		},
+		choices: [],
+		primaryCaseIds: [SESSION_CASE],
+		datums: { ...entry.datumsByRef },
+		resolvedEntries: { ...entry.resolvedEntryValues },
+		sessionData: { ...entry.data },
+		complete: true,
+	});
+	const input = buildEngineInput(doc, form, null);
+	if (!input) throw new Error("Expected the patient form");
+	const opening = await verifyFormOpening(secret, audience, signed);
+	const engine = new FormEngine(
+		input,
+		"patient",
+		undefined,
+		IDENTITY,
+		lookup ? restoreOpeningLookup(opening.lookup) : null,
+		snapshot,
+		{ device, sessionData: entry.data },
+	);
+	return { engine, opening, snapshot };
 }
 
 describe("engine → builder → executor acceptance", () => {
@@ -1313,55 +1400,10 @@ describe("engine → builder → executor acceptance", () => {
 			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 			const store = makeStore(true);
 			await seedSessionCase(store, doc);
-			const snapshot = await store.readDeviceCaseDatabase({
-				appId: APP_ID,
-				restoreScope: { ownerIds: [ACTOR] },
-			});
-			const device = webAppsDevice();
-			const audience = {
-				app: APP_ID,
-				project: PROJECT,
-				actor: ACTOR,
-				worker: ACTOR,
-				session: "session",
-				persona: null,
-				device,
-				module: doc.moduleOrder[0],
-				form: formUuid,
-				entry: ENTRY_KEY,
-				run: ENTRY_KEY,
-				revision: 0,
-				blueprintDigest: "0".repeat(64),
-			};
-			const entry = entrySessionData(doc, formUuid, {
-				appId: APP_ID,
-				entryKey: ENTRY_KEY,
-				caseDatabase: snapshot,
-				session: IDENTITY.session,
-				boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
-				menuSelections: {},
-			});
-			const secret = "synthetic signed opening date key";
-			const signed = await signFormOpening(secret, audience, {
-				cases: openingCaseData(snapshot),
-				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
-				choices: [],
-				primaryCaseIds: [SESSION_CASE],
-				datums: { ...entry.datumsByRef },
-				resolvedEntries: { ...entry.resolvedEntryValues },
-				sessionData: { ...entry.data },
-				complete: true,
-			});
-			const input = buildEngineInput(doc, formUuid, null);
-			if (!input) throw new Error("Expected the visit form");
-			const engine = new FormEngine(
-				input,
-				"patient",
-				undefined,
-				IDENTITY,
-				null,
-				snapshot,
-				{ device, sessionData: entry.data },
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
 			);
 			engine.setValue("/data/note", answer);
 			const result = await submit(
@@ -1370,7 +1412,7 @@ describe("engine → builder → executor acceptance", () => {
 				store,
 				undefined,
 				"Asia/Kolkata",
-				await verifyFormOpening(secret, audience, signed),
+				opening,
 			);
 			const db = dbHandle.db as unknown as Kysely<Database>;
 			const saved = await db
@@ -1436,6 +1478,446 @@ describe("engine → builder → executor acceptance", () => {
 					rows: [{ case_id: SESSION_CASE, opened_on: new Date(serverDate) }],
 				});
 			}
+		},
+	);
+
+	it.each([
+		// Answer, quantity, switch, = '1', != '1', in ('1','2'), selected('1'), = '1 2', quantity branch.
+		["", "", "C", "no", "yes", "no", "no", "no", "B"],
+		["1", "1", "A", "yes", "no", "yes", "yes", "no", "A"],
+		["2", "2", "B", "no", "yes", "yes", "no", "no", "C"],
+		["1 2", "3", "C", "no", "yes", "no", "yes", "yes", "D"],
+		["2 1", "0", "C", "no", "yes", "no", "yes", "no", "D"],
+		["01", "", "C", "no", "yes", "no", "no", "no", "B"],
+	] as const)(
+		"saves signed multi-select comparisons for %j and integer %j",
+		async (answer, quantity, branch, equal, different, member, hasOne, pair, amount) => {
+			const formUuid = testUuid("comparison-form");
+			const choices = read("choices");
+			const one: Choice = {
+				kind: "choice",
+				field: U("choices"),
+				options: [OPT("1")],
+			};
+			const two: Choice = { ...one, options: [OPT("2")] };
+			const text = (value: string) => term(literal(value));
+			const flag = (condition: Expression) =>
+				ifExpr(condition, text("yes"), text("no"));
+			// The first branch gives this result Text type. The other holds
+			// all choices in answer order, even beside a numeric literal.
+			const mixed = ifExpr(
+				eq(read("quantity"), literal(0)),
+				text("none"),
+				choices,
+			);
+			// The signed program resolves the choice UUIDs from the committed
+			// form. Each switch case is an equality in the emitted if chain.
+			const values = {
+				branch: switchExpr(
+					choices,
+					[switchCase(one, text("A")), switchCase(two, text("B"))],
+					text("C"),
+				),
+				equals_one: flag(eq(choices, one)),
+				reversed: flag(eq(one, choices)),
+				different: flag(neq(choices, one)),
+				member: flag(isIn(choices, one, two)),
+				has_one: flag({
+					kind: "multi-select-contains",
+					property: choices,
+					values: [one],
+					quantifier: "any",
+				}),
+				ordered_pair: flag(eq(choices, choice("choices", "1", "2"))),
+				as_number: ifExpr(
+					eq(mixed, literal(1)),
+					text("A"),
+					ifExpr(eq(mixed, literal(2)), text("B"), text("C")),
+				),
+				quantity_branch: ifExpr(
+					eq(read("quantity"), literal("1")),
+					text("A"),
+					ifExpr(
+						eq(read("quantity"), literal(null)),
+						text("B"),
+						ifExpr(eq(read("quantity"), literal(2)), text("C"), text("D")),
+					),
+				),
+			};
+			const doc = buildDoc({
+				appId: APP_ID,
+				caseTypes: [
+					{
+						name: "patient",
+						properties: Object.keys(values).map((name) => ({
+							name,
+							label: name,
+							data_type: "text" as const,
+						})),
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: formUuid,
+								name: "Follow up",
+								type: "followup",
+								fields: [
+									f({
+										uuid: U("choices"),
+										id: "choices",
+										kind: "multi_select",
+										optionsSource: {
+											kind: "inline",
+											options: ["1", "2", "01"].map((value) => ({
+												uuid: OPT(value),
+												value,
+												label: value,
+											})),
+										},
+									}),
+									f({ uuid: U("quantity"), id: "quantity", kind: "int" }),
+								],
+							},
+						],
+					},
+				],
+			});
+			doc.forms[formUuid].caseOperations?.push({
+				action: "update",
+				uuid: OP_ROOT,
+				id: "record_answers",
+				caseType: "patient",
+				target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "record_answers"],
+				},
+				writes: Object.entries(values).map(([property, value]) => ({
+					property,
+					value,
+				})),
+			});
+			assertAdmittedPreviewDoc(doc);
+			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			if (answer) expect(engine.setValue("/data/choices", answer)).toBe(true);
+			if (quantity)
+				expect(engine.setValue("/data/quantity", quantity)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, opening);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+				branch,
+				equals_one: equal,
+				reversed: equal,
+				different,
+				member,
+				has_one: hasOne,
+				ordered_pair: pair,
+				as_number: answer === "01" ? "A" : branch,
+				quantity_branch: amount,
+			});
+		},
+	);
+
+	// A record literal keeps its spelling on the wire (wireLiteral writes
+	// the Boolean primitive as 'true'). Neither operand names a choice UUID.
+	const conditionalChoice = (value: Expression) =>
+		ifExpr(
+			eq(read("choices"), literal("true 1")),
+			term(literal("none")),
+			value,
+		);
+	it.each([
+		["Boolean", "true", term(literal(true)), "match"],
+		["Boolean", "true 1", term(literal(true)), "other"],
+		["typed", "1", term(qualifiedLiteral("1", "multi_select")), "match"],
+		["typed", "true 1", term(qualifiedLiteral("1", "multi_select")), "other"],
+		["typed code", "", term(qualifiedLiteral("01", "multi_select")), "other"],
+		[
+			"conditional Boolean",
+			"",
+			conditionalChoice(term(literal(true))),
+			"other",
+		],
+		[
+			"conditional Boolean",
+			"true",
+			conditionalChoice(term(literal(true))),
+			"match",
+		],
+		[
+			"conditional choice",
+			"1",
+			conditionalChoice(term(qualifiedLiteral("1", "multi_select"))),
+			"match",
+		],
+	] as const)(
+		"compares a signed multi-select with a %s record literal for %j",
+		async (_kind, answer, operand, expected) => {
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				extraRoot: [
+					f({
+						id: "choices",
+						kind: "multi_select",
+						optionsSource: {
+							kind: "inline",
+							options: ["true", "1"].map((value) => ({
+								uuid: OPT(value),
+								value,
+								label: value,
+							})),
+						},
+					}),
+				],
+			});
+			doc.forms[formUuid].caseOperations = [
+				own(),
+				{
+					action: "update",
+					uuid: OP_ROOT,
+					id: "record_match",
+					caseType: "patient",
+					target: { kind: "expression", expr: chosen(moduleUuid) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_match"],
+					},
+					writes: [
+						{
+							property: "outcome",
+							value: ifExpr(
+								eq(read("choices"), operand),
+								term(literal("match")),
+								term(literal("other")),
+							),
+						},
+					],
+				},
+			];
+			assertAdmittedPreviewDoc(doc);
+			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			if (answer) expect(engine.setValue("/data/choices", answer)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, opening);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+				outcome: expected,
+			});
+		},
+	);
+
+	it.each([
+		// The choice and Boolean true both submit "1". Only the Boolean
+		// makes Core compare the other operand as a Boolean too.
+		["x", "1", "string", "no"],
+		["y", "1", "boolean", "yes"],
+		["", "0", "boolean", "no"],
+	] as const)(
+		"compares a signed mixed choice or Boolean for note %j",
+		async (note, value, calculatedClass, expected) => {
+			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+			addFixtureField(doc, formUuid, {
+				uuid: U("codes"),
+				id: "codes",
+				kind: "multi_select",
+				label: proseText("Codes"),
+				optionsSource: {
+					kind: "inline",
+					options: ["1", "other"].map((code) => ({
+						uuid: OPT(code),
+						value: code,
+						label: proseText(code),
+					})),
+				},
+			});
+			addFixtureField(doc, formUuid, {
+				uuid: U("flag"),
+				id: "flag",
+				kind: "hidden",
+				calculate: neq(formField(uuids.note), literal("")),
+			});
+			addFixtureField(doc, formUuid, {
+				uuid: U("mixed"),
+				id: "mixed",
+				kind: "hidden",
+				calculate: ifExpr(
+					eq(formField(uuids.note), literal("x")),
+					read("codes"),
+					read("flag"),
+				),
+			});
+			doc.forms[formUuid].caseOperations?.push({
+				uuid: OP_ROOT,
+				id: "compare_mixed",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "compare_mixed"],
+				},
+				writes: [
+					{
+						property: "op_status",
+						value: ifExpr(
+							eq(read("mixed"), literal("other")),
+							term(literal("yes")),
+							term(literal("no")),
+						),
+					},
+				],
+			});
+			assertAdmittedPreviewDoc(doc);
+			const fields = formExpressionFacts(doc, formUuid)?.fields;
+			expect(fields?.get(U("mixed"))?.type).toBe("multi_select");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { opening, snapshot } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			const mutation = await recordWorkerSubmission({
+				doc,
+				form: formUuid,
+				entry: ENTRY_KEY,
+				device: webAppsDevice(),
+				caseDatabase: snapshot,
+				caseId: SESSION_CASE,
+				entryChoices: formCaseSelections(doc, formUuid).map(({ uuid }) => ({
+					selectionUuid: uuid,
+					caseId: SESSION_CASE,
+					caseName: "Ada",
+				})),
+				heldEntryValues: opening.resolvedEntries,
+				answers: { "/data/codes": "1", "/data/note": note },
+			});
+			expect(
+				mutation.operationAnswers?.root.find(
+					(answer) => answer.fieldUuid === U("mixed"),
+				),
+			).toMatchObject({ value, calculatedClass });
+			await submitMutation(doc, store, mutation, undefined, undefined, opening);
+			expect((await loadCase(store, SESSION_CASE))?.properties.op_status).toBe(
+				expected,
+			);
+		},
+	);
+
+	const absoluteChoices = `field('${U("choices")}', 'absolute')`;
+	const selectionSources = {
+		pick: [read("pick")],
+		literal: [literal(true)],
+		"pick and literal": [read("pick"), literal(true)],
+		"absolute literal": `${absoluteChoices}, '1'`,
+		"absolute pick": `${absoluteChoices}, field('${U("pick")}', 'absolute')`,
+		"conditional pick":
+			"#form/choices, if(#form/pick = '1', #form/pick, true())",
+	} satisfies Record<
+		string,
+		string | Extract<Expression, { kind: "multi-select-contains" }>["values"]
+	>;
+	it.each([
+		// Core's selected('', '') matches. A nonempty answer has no blank token.
+		["any", "pick", "", "", "yes"],
+		["any", "pick", "1", "", "no"],
+		["any", "pick", "true 1", "1", "yes"],
+		["any", "pick", "11", "1", "no"],
+		["any", "pick and literal", "true", "1", "yes"],
+		["all", "pick and literal", "true", "1", "no"],
+		["all", "pick and literal", "true 1", "1", "yes"],
+		["any", "literal", "true 1", "", "yes"],
+		["any", "literal", "1", "", "no"],
+		["any", "absolute literal", "true 1", "", "yes"],
+		["any", "absolute pick", "11", "1", "no"],
+		["any", "absolute pick", "11", "11", "yes"],
+		["any", "conditional pick", "1", "1", "yes"],
+		["any", "conditional pick", "true", "11", "yes"],
+	] as const)(
+		"saves signed selected-%s using %s for %j with pick %j",
+		async (quantifier, source, choices, pick, expected) => {
+			const options = ["true", "1", "11"].map((value) => ({
+				value,
+				label: value,
+			}));
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				extraRoot: [
+					f({ id: "choices", kind: "multi_select", options }),
+					f({ id: "pick", kind: "single_select", options }),
+				],
+			});
+			const operands = selectionSources[source];
+			const selected: Expression =
+				typeof operands === "string"
+					? parseQueryPredicate(
+							`selected-${quantifier}(${operands})`,
+							new AuthoringScope({ doc, formUuid }),
+						)
+					: {
+							kind: "multi-select-contains",
+							property: read("choices"),
+							quantifier,
+							values: operands,
+						};
+			doc.forms[formUuid].caseOperations = [
+				own(),
+				{
+					action: "update",
+					uuid: OP_ROOT,
+					id: "record_selection",
+					caseType: "patient",
+					target: { kind: "expression", expr: chosen(moduleUuid) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_selection"],
+					},
+					writes: [
+						{
+							property: "outcome",
+							value: ifExpr(
+								selected,
+								term(literal("yes")),
+								term(literal("no")),
+							),
+						},
+					],
+				},
+			];
+			assertAdmittedPreviewDoc(doc);
+			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			if (choices) expect(engine.setValue("/data/choices", choices)).toBe(true);
+			if (pick) expect(engine.setValue("/data/pick", pick)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, opening);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+				outcome: expected,
+			});
 		},
 	);
 
@@ -7387,6 +7869,242 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});
 
+	it.each([
+		["owner_id", "always", "question", "worker-2", 1],
+		// HQ compares the missing owner_id child, even for the current owner.
+		["owner_id", "edit", "question", ACTOR, 1],
+		["owner_id", "edit", "question", "", 0],
+		["owner_id", "always", "question", "", 1],
+		["owner_id", "always", "question", undefined, 0],
+		["case_name", "always", "question", undefined, 0],
+		// Only Boolean false equals the missing child. Both branches submit "0".
+		["owner_id", "edit", "boolean", "0", 0],
+		["owner_id", "edit", "string", "0", 1],
+	] as const)(
+		"reads a signed shared load's %s through the primary case change (%s, %s, %j)",
+		async (property, mode, source, answer, present) => {
+			const calculated = source !== "question";
+			const {
+				doc: initial,
+				formUuid,
+				uuids,
+			} = acceptanceDoc(({ note }) => [
+				{
+					uuid: OP_ROOT,
+					id: property === "owner_id" ? "assign_owner" : "rename_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					...(property === "case_name"
+						? { rename: term(formField(note)) }
+						: {
+								owner: calculated ? read("next_owner") : term(formField(note)),
+							}),
+					...(mode === "edit" && { ownerOnlyIfChanged: true as const }),
+				},
+			]);
+			if (answer === undefined) {
+				const note = initial.fields[uuids.note];
+				if (note.kind !== "text") throw new Error("Missing note question");
+				note.relevant = matchNone();
+			}
+			if (calculated)
+				addFixtureField(initial, formUuid, {
+					uuid: U("next_owner"),
+					id: "next_owner",
+					kind: "hidden",
+					calculate: ifExpr(
+						eq(formField(uuids.note), literal("string")),
+						term(literal("0")),
+						matchNone(),
+					),
+				});
+			initial.modules[initial.moduleOrder[0]].heldKind = "advanced";
+			const primary = initial.forms[formUuid].caseOperations?.[0];
+			if (primary?.action !== "own") throw new Error("Missing the own change");
+			const leaf = `case-change-property('${primary.id}', '${property}', 'absolute')`;
+			const comparison = parseQueryPredicate(
+				answer && !calculated
+					? `${leaf} = '${answer}'`
+					: `count(${leaf}) = ${present}`,
+				new AuthoringScope(readScopeOptions(initial, undefined, formUuid)),
+			);
+			const reader = OP("read_change");
+			const verdict = mutationCommitVerdict(
+				initial,
+				addCaseOperationMutations(initial, formUuid, {
+					uuid: reader,
+					id: "read_change",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{
+							property: "op_status",
+							value: ifExpr(
+								comparison,
+								term(literal("match")),
+								term(literal("other")),
+							),
+						},
+					],
+				}),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			const doc = verdict.nextDoc;
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(primary.uuid)?.placement.kind).toBe("advanced");
+			expect(placements.get(OP_ROOT)?.sharesWith).toBe(primary.uuid);
+			expect(placements.get(reader)?.placement.kind).toBe("save-to-case");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { engine, opening, snapshot } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			let mutation: ReturnType<FormEngine["computeSubmissionMutation"]>;
+			if (calculated) {
+				mutation = await recordWorkerSubmission({
+					doc,
+					form: formUuid,
+					entry: ENTRY_KEY,
+					device: webAppsDevice(),
+					caseDatabase: snapshot,
+					caseId: SESSION_CASE,
+					entryChoices: formCaseSelections(doc, formUuid).map(({ uuid }) => ({
+						selectionUuid: uuid,
+						caseId: SESSION_CASE,
+						caseName: "Ada",
+					})),
+					heldEntryValues: opening.resolvedEntries,
+					answers: { "/data/external_code": "new-code", "/data/note": source },
+				});
+				expect(
+					mutation.operationAnswers?.root.find(
+						(entry) => entry.fieldUuid === U("next_owner"),
+					),
+				).toMatchObject({ value: answer, calculatedClass: source });
+			} else {
+				expect(engine.setValue("/data/external_code", "new-code")).toBe(true);
+				expect(engine.getState("/data/note").visible).toBe(
+					answer !== undefined,
+				);
+				if (answer) expect(engine.setValue("/data/note", answer)).toBe(true);
+				expect(engine.validateAll()).toBe(true);
+				mutation = engine.computeSubmissionMutation({
+					caseIds: [SESSION_CASE],
+					entryKey: ENTRY_KEY,
+				});
+			}
+			const receipt = await submitMutation(
+				doc,
+				store,
+				mutation,
+				undefined,
+				undefined,
+				opening,
+			);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				)?.owner_id,
+			).toBe(present ? answer : ACTOR);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+				external_id: "new-code",
+				owner_id: present && answer ? answer : ACTOR,
+				case_name: "Ada",
+				properties: { op_status: "match" },
+			});
+		},
+	);
+
+	it("keeps the signed parent owner answer intact for a later case update", async () => {
+		const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+		const patient = doc.caseTypes?.[0];
+		if (!patient) throw new Error("Expected the patient case type");
+		patient.parent_type = "patient";
+		const text = (value: string) => term(literal(value));
+		addFixtureField(doc, formUuid, {
+			uuid: U("next_owner"),
+			id: "next_owner",
+			kind: "hidden",
+			calculate: concat(text("  "), term(formField(uuids.note)), text("  ")),
+		});
+		const owner = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: OWN,
+				via: ["parent"],
+				facet: { role: "property", name: "owner_id" },
+			},
+			spelling: "absolute",
+		});
+		doc.forms[formUuid].caseOperations = [
+			own({
+				writes: [
+					{
+						property: "owner_id",
+						via: [{ identifier: "parent" }],
+						value: read("next_owner"),
+					},
+				],
+			}),
+			{
+				uuid: OP_ROOT,
+				id: "read_owner",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "op_status",
+						value: ifExpr(
+							eq(owner, literal("  worker-2  ")),
+							text("original"),
+							ifExpr(
+								eq(owner, literal("worker-2")),
+								text("trimmed"),
+								text("other"),
+							),
+						),
+					},
+					{
+						property: "visit_note",
+						value: concat(text("["), owner, text("]")),
+					},
+				],
+			},
+		];
+		assertAdmittedPreviewDoc(doc);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		await seedSecondSessionCase(store);
+		await store.update({
+			appId: APP_ID,
+			caseId: SESSION_CASE,
+			patch: { parent_case_id: SECOND_SESSION_CASE },
+			parentRelationship: "child",
+		});
+		const { engine, opening } = await openSignedPatientForm(
+			store,
+			doc,
+			formUuid,
+		);
+		expect(engine.setValue("/data/note", "worker-2")).toBe(true);
+		expect(engine.validateAll()).toBe(true);
+		await submit(doc, engine, store, undefined, undefined, opening);
+		expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+			op_status: "original",
+			visit_note: "[  worker-2  ]",
+		});
+		expect((await loadCase(store, SECOND_SESSION_CASE))?.owner_id).toBe(
+			"worker-2",
+		);
+	});
+
 	// The own change's write through the selected case's `parent` link is a
 	// block of its own under `/data/parents`, which HQ's build appends after
 	// the authored content (`app_manager/xform.py::XForm._add_case_updates`).
@@ -8911,6 +9629,73 @@ describe("engine → builder → executor acceptance", () => {
 		]);
 	});
 
+	it("saves only the matching visit's note for a signed relative selected-any condition", async () => {
+		const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+		addFixtureField(doc, uuids.visits, {
+			kind: "multi_select",
+			uuid: U("codes"),
+			id: "codes",
+			label: proseText("Codes"),
+			optionsSource: {
+				kind: "inline",
+				options: ["red", "blue"].map((value) => ({
+					uuid: OPT(value),
+					value,
+					label: proseText(value),
+				})),
+			},
+		});
+		doc.forms[formUuid].caseOperations?.push({
+			uuid: OP_REPEAT,
+			id: "record_visit",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+			forEach: { repeat: uuids.visits },
+			condition: parseQueryPredicate(
+				"selected-any(field('visits/codes', 'relative'), 'red')",
+				new AuthoringScope({ doc, formUuid }),
+			),
+			writes: [
+				{ property: "visit_note", value: term(formField(uuids.visitNote)) },
+			],
+		});
+		assertAdmittedPreviewDoc(doc);
+		expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		const { engine, opening } = await openSignedPatientForm(
+			store,
+			doc,
+			formUuid,
+		);
+		for (const [index, color] of ["red", "blue"].entries()) {
+			engine.addRepeat("/data/visits");
+			const row = `/data/visits[${index}]`;
+			expect(engine.setValue(`${row}/codes`, color)).toBe(true);
+			const note = `Visit ${index + 1}`;
+			expect(engine.setValue(`${row}/visit_note`, note)).toBe(true);
+		}
+		expect(engine.validateAll()).toBe(true);
+		const result = await submit(
+			doc,
+			engine,
+			store,
+			undefined,
+			undefined,
+			opening,
+		);
+		expect(
+			result.operations.filter((op) => op.operationUuid === OP_REPEAT),
+		).toMatchObject([
+			{ iteration: 0, executed: true },
+			{ iteration: 1, executed: false },
+		]);
+		expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+			visit_note: "Visit 1",
+		});
+	});
+
 	it("a blank authored key rejects before the own case's write can commit", async () => {
 		const { doc, formUuid } = acceptanceDoc((ids) => [
 			{
@@ -9234,7 +10019,7 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});
 
-	it("a lookup-backed false condition skips its operation while the own case's write commits", async () => {
+	async function seedLookupCodes(codes: readonly string[]) {
 		const appDb = dbHandle.db as Kysely<AppDatabase>;
 		/* A lookup writer reads its member's role on its own transaction, so the
 		 * table below is written by a member of the Project. */
@@ -9273,7 +10058,10 @@ describe("engine → builder → executor acceptance", () => {
 									dataType: "text",
 								},
 							],
-							rows: [],
+							rows: codes.map((value, index) => ({
+								key: `code_${index}`,
+								cells: [{ columnKey: "status", value }],
+							})),
 						},
 					],
 				},
@@ -9282,6 +10070,93 @@ describe("engine → builder → executor acceptance", () => {
 		const table = seeded.tables[0];
 		const columnId = table?.columnIds[0]?.id;
 		if (!table || !columnId) throw new Error("Lookup seed is incomplete.");
+		const lookupSnapshot = await appDb
+			.transaction()
+			.execute((tx) =>
+				readLookupFixtureDataInTransaction(tx, PROJECT, [table.tableId]),
+			);
+		return { table, columnId, lookupSnapshot };
+	}
+
+	it("keeps a nonbreaking space inside one signed lookup choice when saving and testing selected-any", async () => {
+		const code = "a\u00a0b";
+		const codes = [code, "a", "b"];
+		const { table, columnId, lookupSnapshot } = await seedLookupCodes(codes);
+		const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+		doc.fields[uuids.extra] = {
+			uuid: uuids.extra,
+			id: "codes",
+			label: proseText("Codes"),
+			kind: "multi_select",
+			optionsSource: {
+				kind: "lookup",
+				tableId: table.tableId,
+				valueColumnId: columnId,
+				labelColumnId: columnId,
+			},
+		};
+		doc.caseTypes?.[0].properties.push(
+			{ name: "codes", label: proseText("Codes"), data_type: "multi_select" },
+			{ name: "has_code", label: proseText("Whole code"), data_type: "text" },
+			{ name: "has_part", label: proseText("Either part"), data_type: "text" },
+		);
+		const answer = term(formField(uuids.extra));
+		const selectedAny = (first: string, ...rest: string[]) =>
+			ifExpr(
+				{
+					kind: "multi-select-contains",
+					property: answer,
+					values: [literal(first), ...rest.map(literal)],
+					quantifier: "any",
+				},
+				term(literal("yes")),
+				term(literal("no")),
+			);
+		doc.forms[formUuid].caseOperations?.push({
+			uuid: OP_ROOT,
+			id: "record_codes",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "record_codes"],
+			},
+			writes: [
+				{ property: "codes", value: answer },
+				{ property: "has_code", value: selectedAny(code) },
+				{ property: "has_part", value: selectedAny("a", "b") },
+			],
+		});
+		assertAdmittedPreviewDoc(doc, { kind: "available", ...lookupSnapshot });
+		expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		const { engine, opening } = await openSignedPatientForm(
+			store,
+			doc,
+			formUuid,
+			{
+				projectRevision: lookupSnapshot.projectRevision,
+				definitions: lookupSnapshot.definitions,
+				rowsByTable: Object.fromEntries(lookupSnapshot.rowsByTable),
+			},
+		);
+		expect(engine.getState("/data/codes").choices?.map((c) => c.value)).toEqual(
+			codes,
+		);
+		expect(engine.setValue("/data/codes", code)).toBe(true);
+		expect(engine.validateAll()).toBe(true);
+		await submit(doc, engine, store, undefined, undefined, opening);
+		expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+			codes: [code],
+			has_code: "yes",
+			has_part: "no",
+		});
+	});
+
+	it("a lookup-backed false condition skips its operation while the own case's write commits", async () => {
+		const { table, columnId, lookupSnapshot } = await seedLookupCodes([]);
 		const { doc, formUuid } = acceptanceDoc((ids) => [
 			{
 				uuid: OP_ROOT,
@@ -9303,11 +10178,6 @@ describe("engine → builder → executor acceptance", () => {
 		const store = makeStore();
 		await seedSessionCase(store, doc);
 
-		const lookupSnapshot = await appDb
-			.transaction()
-			.execute((tx) =>
-				readLookupDefinitionsInTransaction(tx, PROJECT, [table.tableId]),
-			);
 		const engine = engineFor(doc, formUuid, {
 			kind: "available",
 			...lookupSnapshot,

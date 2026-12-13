@@ -53,6 +53,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { reachedPropertyType } from "@/lib/domain/columnRelation";
+import { selectAnswerTokens } from "@/lib/domain/expression/choiceValue";
 import {
 	type RecordQueryContext,
 	recordFieldHeld,
@@ -407,10 +408,35 @@ export function operandRow(ctx: TermCompileContext): readonly unknown[] {
 	];
 }
 
+/** The operation has already bound its own iteration's answers. Only
+ * current() asks for the enclosing iteration inside a path filter. */
+function canBindFormFieldPath(field: FormFieldRef, bindings: TermBindings) {
+	return (
+		field.role === undefined &&
+		field.filters === undefined &&
+		(field.spelling !== "current" || bindings.originFormFields !== undefined)
+	);
+}
+
 export function formAnswersFor(field: FormFieldRef, bindings: TermBindings) {
 	return field.spelling === "current"
 		? bindings.originFormFields
 		: bindings.formFields;
+}
+
+/** A Hidden Value may inherit a choice type from one possible answer but
+ * hold a Boolean or number from the arm that ran. Its submitted spelling
+ * alone cannot distinguish that result from an option with the same code. */
+export function holdsMultipleChoices(
+	field: FormFieldRef,
+	ctx: TermCompileContext,
+) {
+	const held = recordFieldHeld(field, ctx);
+	if (held !== undefined && held !== "string") return false;
+	return (
+		ctx.formFieldTypes?.get(field.uuid) === "multi_select" ||
+		Array.isArray(formAnswersFor(field, ctx.bindings)?.get(field.uuid))
+	);
 }
 
 /** SQL has typed runtime bindings and row schemas, without an authored slot. */
@@ -621,19 +647,14 @@ export function compileTerm(
 				"",
 			);
 		case "field": {
-			const bracket = ctx.bindings.originFormFields !== undefined;
-			if (
-				term.role !== undefined ||
-				(!bracket && term.spelling !== undefined) ||
-				term.filters !== undefined
-			)
+			if (!canBindFormFieldPath(term, ctx.bindings))
 				throw new Error(
 					compilerBugMessage({
 						where: "compileTerm",
 						invariant:
-							"a form path with a role, spelling or filters reached a server query",
+							"a form path outside the answer binding scope reached a server query",
 						detail:
-							"Only a plain field read, bound to its answer through `TermBindings.formFields`, reaches an operation program.",
+							"Only unfiltered question reads have answer bindings. A current() path requires a form bracket.",
 					}),
 				);
 			const answers = formAnswersFor(term, ctx.bindings);
@@ -652,11 +673,11 @@ export function compileTerm(
 			// Hidden calculations retain the instance's lexical text even when
 			// their inferred answer type is multi-select. Use the canonical
 			// semantic type, not the visible question kind, at the SQL boundary.
-			if (type === "multi_select") {
+			if (holdsMultipleChoices(term, ctx)) {
 				const value = answers?.get(term.uuid);
 				if (typeof value === "string")
 					return eb.cast(
-						eb.val(JSON.stringify(value.split(/\s+/).filter(Boolean))),
+						eb.val(JSON.stringify(selectAnswerTokens(value))),
 						"jsonb",
 					);
 			}
@@ -2165,13 +2186,7 @@ export function boundComparandValue(
 			return id === undefined ? undefined : { value: id };
 		}
 		case "field":
-			if (
-				term.role !== undefined ||
-				(term.spelling !== undefined &&
-					ctx.bindings.originFormFields === undefined) ||
-				term.filters !== undefined
-			)
-				return undefined;
+			if (!canBindFormFieldPath(term, ctx.bindings)) return undefined;
 			return bound(term.uuid, formAnswersFor(term, ctx.bindings));
 		default:
 			return undefined;

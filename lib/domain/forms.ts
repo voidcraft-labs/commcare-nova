@@ -1172,6 +1172,29 @@ export type TargetedCaseOperation = CaseOperationFacets & {
  */
 export type CaseOperation = OwnCaseOperation | TargetedCaseOperation;
 
+/** Advanced Case Management combines all changes on one load into one
+ * update map. A write to a case above goes into a different transaction. */
+export function updateSourcesByLoad(
+	loads: Iterable<readonly [string | number, CaseOperation]>,
+): ReadonlyMap<Uuid, ReadonlyMap<string, Uuid>> {
+	const groups = new Map<string | number, Map<string, Uuid>>();
+	const result = new Map<Uuid, ReadonlyMap<string, Uuid>>();
+	for (const [load, operation] of loads) {
+		let sources = groups.get(load);
+		if (!sources) {
+			sources = new Map();
+			groups.set(load, sources);
+		}
+		result.set(operation.uuid, sources);
+		for (const write of operation.writes ?? [])
+			if (!write.via) sources.set(write.property, operation.uuid);
+		if (operation.owner !== undefined) sources.set("owner_id", operation.uuid);
+		if (operation.name !== undefined || operation.rename !== undefined)
+			sources.set("case_name", operation.uuid);
+	}
+	return result;
+}
+
 export function caseHasSubmittedAttribution(operation: CaseOperation): boolean {
 	return (
 		operation.modifiedAt !== undefined || operation.modifiedBy !== undefined
