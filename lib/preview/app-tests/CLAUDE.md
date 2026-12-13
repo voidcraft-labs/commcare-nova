@@ -204,8 +204,20 @@ when configured. Android keeps the offered result.
 The same platform rule applies when a form link or Previous supplies a
 choice, including a menu choice that opens its only match automatically.
 Web Apps walks the target choices in order and stops at the first
-missing record. Choosing another record there resumes the task. The
-next link reads the choices and opening values that reached the form,
+missing record. On that submission response the local list opens empty.
+Formplayer checks the full list but leaves the screen partly initialized
+when it rejects the supplied ID (`MenuSessionFactory.rebuildSessionFromFrame`).
+Core's `EntityScreen.initListSubScreen` then gets no rows. Automatic
+selection can still open the only match, and an automatic Search opens
+its own prompts or Results. A test that stays on the empty list can
+request a fresh first page with `page` at offset 0. A new visit also
+loads the eligible records. Until then, `observe` keeps the list empty
+and `select` cannot choose a record by ID. This applies to the submission
+response only. A choice from Search or Details keeps its own claim and
+return behavior.
+
+Choosing a replacement resumes the task. The next link reads the
+choices and opening values that reached the form,
 including that replacement. A shared form on a retained menu can reuse
 the submitted case only when it shares the submitting form's source and
 choice. When several forms share a choice before their commands, Web
@@ -335,8 +347,9 @@ does not add a persistent menu datum. Parent selectors and explicit link-carried
 selections keep the production menu-context lifetime. An explicit module
 destination reopens ordinary Results in a leaf case-first module. The `previous`
 destination instead uses the same native task projection as Preview: forms-first
-reopens that exact form's picker; case-first retains the ordered selection and
-returns to its module menu. It does not return to visited Details. The receipt
+reopens that exact form's picker. Case-first returns to the menu with the
+ordered selection unless Web Apps stops at a rejected choice as described
+above. It does not return to visited Details. The receipt
 world continues into the next form, including a just-closed retained record.
 An already chosen form command completes selection without rechecking its menu
 offering condition; a returned module menu evaluates its offerings normally.

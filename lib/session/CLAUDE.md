@@ -72,6 +72,14 @@ stay current. Back between manual choices in one signed form opening
 restores the earlier step and its Search. A new entry in that same
 form has a different key, even when Previous keeps the screen mounted.
 
+`previewFrameChoices` records the menu or form choices that a Web Apps
+submission supplied on one navigation move. It carries no case data.
+Reaching a supplied picker means the frame stopped before choosing that
+case. Its browse list starts empty until the worker requests rows.
+Search and automatic selection still run on arrival. Back, Forward and a
+fresh visit make a new request, even at the same address. This fact belongs
+to the current `previewSessionId` and move and never enters history.
+
 `previewParentCaseRequest` is a separate selector plus ordered return chain, so
 multi-level case ancestry can visit each required selector before the original
 module. A direct running leaf also records its exact `resumeLocation` (including

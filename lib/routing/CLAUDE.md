@@ -139,7 +139,9 @@ current one. A parent case's list cancelling its request is the user
 
 `readBuilderHistoryMove` counts every move to another entry or screen (a
 builder write, Back and Forward, a Project generation's reconcile; a language
-change and a record of standing searches are none). Work that navigates after
+change and a record of standing searches are none). `useIsCurrentBuilderMove`
+lets the list distinguish the first arrival after submission from any later
+visit to the same picker, including Back at the same address. Work that navigates after
 an await reads it when it begins and goes on only if it is unchanged, as
 `CaseListScreen` does for a choice whose claim or selection check lands after
 the worker has moved on. `readBuilderHistoryArrival` says how the last move came:

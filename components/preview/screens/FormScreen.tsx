@@ -224,7 +224,10 @@ import {
 } from "@/lib/preview/submitOffer";
 import { formChangesSessionCase } from "@/lib/preview/unheldCaseSubmit";
 import { useLocation, useNavigate } from "@/lib/routing/hooks";
-import { endPreviewStandingSearches } from "@/lib/routing/useClientPath";
+import {
+	endPreviewStandingSearches,
+	readBuilderHistoryMove,
+} from "@/lib/routing/useClientPath";
 import {
 	useAccessPhase,
 	useAppId,
@@ -2707,6 +2710,23 @@ function ReadyFormScreen({
 			 * signed opening checks its choice. Previous ends on the menu, so it
 			 * has to check the list here without opening a form. */
 			const rechecks = platformRules.automaticChoiceRewind === "recheck-list";
+			// Only the first arrival replays the frame. A signed opening keeps
+			// just its accepted prefix, so remember which pickers the frame
+			// tried to answer, independently of the answers it kept.
+			const recordFrameChoices = (
+				moduleUuid: Uuid,
+				choices?: readonly { selectionUuid: Uuid }[],
+			) => {
+				if (!rechecks) return;
+				session.setState({
+					previewFrameChoices: {
+						session: submitted.run,
+						move: readBuilderHistoryMove(),
+						moduleUuid,
+						selectionUuids: choices?.map((choice) => choice.selectionUuid),
+					},
+				});
+			};
 			let linkChoice: Uuid | undefined;
 			let retryMenu:
 				| { moduleUuid: Uuid; formUuid: Uuid; selectionUuid: Uuid }
@@ -2803,6 +2823,7 @@ function ReadyFormScreen({
 						settleAttempt({ kind: "idle" });
 						forgetCompletedPages();
 						navigate.openCaseList(moduleUuid);
+						recordFrameChoices(moduleUuid);
 						return;
 					}
 					retryMenu = previousChoice;
@@ -2836,6 +2857,7 @@ function ReadyFormScreen({
 				settleAttempt({ kind: "idle" });
 				forgetCompletedPages(formUuid);
 				navigate.openForm(moduleUuid, formUuid);
+				recordFrameChoices(moduleUuid, [retryMenu]);
 				return;
 			}
 			let targetCaseData = caseData;
@@ -2997,6 +3019,7 @@ function ReadyFormScreen({
 							openedByLink: true,
 						});
 						navigate.openForm(next.moduleUuid, next.formUuid);
+						recordFrameChoices(next.moduleUuid, route.task.entryChoices);
 					} else {
 						setPreviewCaseTarget({
 							formUuid: next.formUuid,
@@ -3066,9 +3089,10 @@ function ReadyFormScreen({
 									},
 								}
 							: undefined;
+					const carried = carriedFormChoices(route.caseSelections);
 					setPreviewCaseTarget({
 						formUuid: route.formUuid,
-						...carriedFormChoices(route.caseSelections),
+						...carried,
 						menuChoiceOnRewind: linkChoice,
 						...(recordSelection && { recordSelection }),
 						openedByLink: true,
@@ -3096,6 +3120,11 @@ function ReadyFormScreen({
 					});
 					settleAttempt({ kind: "idle" });
 					navigate.openForm(route.moduleUuid, route.formUuid);
+					if (
+						carried.entryChoices ||
+						(route.carried.kind === "carried" && route.carried.caseId !== "")
+					)
+						recordFrameChoices(route.moduleUuid, carried.entryChoices);
 					return;
 				}
 				/* Neither is ever pushed: each fails as its frame is routed. */

@@ -103,6 +103,8 @@ export function appTestBackScreen(
 	prior: AppTestScreen,
 	deviceCases: AppTestSessionState["deviceCases"],
 ): AppTestScreen {
+	if (prior.kind === "records" && prior.partialFrame)
+		return { ...prior, partialFrame: undefined };
 	if (prior.kind !== "form") return prior;
 	const {
 		caseListRegistrationLaunch: _ended,

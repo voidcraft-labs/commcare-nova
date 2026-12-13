@@ -857,8 +857,9 @@ async function observeAppTestWithEvaluation(
 			result.observation.screen === "results" ||
 			result.observation.screen === "browse"
 		) {
-			actions.push("select", "page");
-			if (appTestManualSelection(context, screen)) {
+			if (!screen.partialFrame) actions.push("select");
+			actions.push("page");
+			if (!screen.partialFrame && appTestManualSelection(context, screen)) {
 				actions.push("checkRecords");
 				if (screen.checkedCaseIds?.length) actions.push("continueSelection");
 			}
@@ -1321,8 +1322,15 @@ async function advanceAutomaticChoices(
 			));
 			continue;
 		}
-		if (!screen.formEntry?.next.autoSelectSingle) return cursor;
-		const read = await appTestRecords(context, scope, cursor);
+		if (!appTestEntryChoiceBehavior(context, screen)?.autoSelectSingle)
+			return cursor;
+		const read = await appTestRecords(
+			context,
+			scope,
+			cursor,
+			undefined,
+			screen.partialFrame ? 1 : undefined,
+		);
 		const behavior = appTestEntryChoiceBehavior(context, read.state.screen);
 		if (
 			!behavior?.autoSelectSingle ||
@@ -1351,8 +1359,13 @@ function appTestEntryChoiceBehavior(
 	context: AppTestContext,
 	screen: Extract<AppTestScreen, { kind: "records" }>,
 ) {
-	if (!screen.formEntry) return;
 	const mod = context.doc.modules[screen.moduleUuid];
+	// Previous can stop on the menu's own Advanced load before any form
+	// command. Web Apps admits automatic selection only without confirmation.
+	if (!screen.formEntry)
+		return screen.partialFrame && mod.autoSelectSingle
+			? { autoSelectSingle: true, confirms: false }
+			: undefined;
 	return entryChoiceBehavior(
 		screen.formEntry.next,
 		appTestEntrySearch(context, screen),
@@ -1776,6 +1789,14 @@ async function advanceAppTestOnScreen(
 			if (screen.kind !== "records" && screen.kind !== "details")
 				throw new AppTestActionError(
 					"Open a record list or Details tab before changing pages.",
+				);
+			if (
+				screen.kind === "records" &&
+				screen.partialFrame &&
+				action.offset !== 0
+			)
+				throw new AppTestActionError(
+					"This list needs its first page before another page is available.",
 				);
 			if (
 				screen.kind === "details" &&

@@ -1,6 +1,7 @@
 import "server-only";
 import { sql } from "kysely";
 import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
+import { projectPreviousTask } from "@/lib/commcare";
 import {
 	entryDatumIds,
 	entryFrameDatums,
@@ -113,13 +114,17 @@ export async function verifiedAutomaticCaseCarry(
 	}
 
 	// Only an independent picker can take the submitted primary ID. A
-	// signed Previous prefix above may precede a dependent or calculated
-	// primary, which the resumed walk must resolve for itself.
+	// registration can prove which new case Web Apps must recheck, but
+	// never supplies a selection that can bypass a list.
 	const menu = moduleUuidOfForm(doc, receipt.form_uuid);
+	const registration =
+		source.type === "registration" &&
+		source.formLinks?.length &&
+		audience.device.platform === "web-apps";
 	if (
 		!receipt.primaryId ||
 		!menu ||
-		!CASE_LOADING_FORM_TYPES.has(source.type) ||
+		(!registration && !CASE_LOADING_FORM_TYPES.has(source.type)) ||
 		!CASE_LOADING_FORM_TYPES.has(doc.forms[audience.form].type)
 	)
 		return;
@@ -128,7 +133,31 @@ export async function verifiedAutomaticCaseCarry(
 	// An ordinary scalar receipt omits the source menu and the results of
 	// link conditions. They must follow unambiguously from the submitted form.
 	if (formRouteUuids(doc, menu, source.uuid).length !== 1) return;
-	if (!source.formLinks?.length)
+	if (!source.formLinks?.length) {
+		// Previous can keep the form command and pop a later picker. Web
+		// Apps still rebuilds the shared choice before that command.
+		if (
+			audience.device.platform === "web-apps" &&
+			source.shadowOf &&
+			source.uuid === audience.form &&
+			menu === audience.module &&
+			effectivePostSubmit(doc, source.uuid) === "previous"
+		) {
+			const { destination, retainedSelections } = projectPreviousTask(
+				doc,
+				source.uuid,
+			);
+			if (destination.kind === "record-selection") {
+				const [first] = retainedSelections;
+				return destination.formUuid === audience.form &&
+					destination.moduleUuid === audience.module &&
+					first?.cardinality === "one" &&
+					first.selectionUuids?.length === 1 &&
+					first.selectionUuids[0] === own.uuid
+					? { choices: new Map(), recheck: receipt.primaryId }
+					: undefined;
+			}
+		}
 		return previousTaskCaseCarry(
 			doc,
 			source.uuid,
@@ -137,6 +166,7 @@ export async function verifiedAutomaticCaseCarry(
 			receipt.primaryId,
 			previousMenu,
 		);
+	}
 	const possible = formLinkEntries(source).filter(
 		(entry) =>
 			entry.role === "otherwise" || entry.link.condition?.kind !== "match-none",
@@ -176,17 +206,18 @@ export async function verifiedAutomaticCaseCarry(
 	)
 		return;
 
-	// HQ matches declared case types in physical datum order. A different
-	// selection or a new case of that type is not the source primary case.
+	// HQ matches declared case types in physical datum order. Only the
+	// submitted selection or a registration's own creation names the primary.
 	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
 	const submitted = ownFormChoice(doc, source.uuid);
-	if (submitted?.source.kind !== "choose") return;
+	if (!registration && submitted?.source.kind !== "choose") return;
 	const primary = entryDatumIds(doc, ctx, menu, source.uuid).find(
 		(row) =>
 			row.scalar &&
-			row.refs.some(
-				(ref) =>
-					ref.kind === "form-selection" && ref.selection === submitted.uuid,
+			row.refs.some((ref) =>
+				registration
+					? ref.kind === "new-case"
+					: ref.kind === "form-selection" && ref.selection === submitted?.uuid,
 			),
 	);
 	if (!primary) return;
@@ -214,6 +245,11 @@ export async function verifiedAutomaticCaseCarry(
 		if (!row.scalar || !ids.has(row.id)) continue;
 		const ref = row.refs.find((ref) => ref.kind === "form-selection");
 		if (!ref || !allowed.has(ref.selection)) continue;
+		if (registration) {
+			if (!implicit && ref.selection === own.uuid)
+				return { choices, recheck: receipt.primaryId };
+			continue;
+		}
 		if (!implicit) choices.set(ref.selection, receipt.primaryId);
 		else if (ref.selection === own.uuid)
 			return { bound: receipt.primaryId, choices };

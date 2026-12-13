@@ -141,7 +141,12 @@ export async function recheckAppTestEntryChoice(
 			caseIds: [caseId],
 		}),
 	);
-	return rows.some((row) => row.case_id === caseId) ? undefined : screen;
+	if (rows.some((row) => row.case_id === caseId)) return;
+	// MenuSessionFactory.rebuildSessionFromFrame checks the references,
+	// but a rejected step leaves needsFullInit false. Only a submitted
+	// frame gets this landing, separate from a worker's Search choice.
+	if (!appTestEntrySearch(context, source)) screen.partialFrame = true;
+	return screen;
 }
 
 /** Web Apps rebuilds link and Previous choices in order. If the list
@@ -339,6 +344,13 @@ export async function prepareAppTestRecords(
 		...state,
 		screen: {
 			...screen,
+			// An auto-launched Search has its own prompts or actual Results.
+			partialFrame:
+				read?.restoreScope &&
+				answers === undefined &&
+				screen.offset === undefined
+					? screen.partialFrame
+					: undefined,
 			searchAnswers: search.submitted,
 			completedInlineSearch: undefined as true | undefined,
 			resultDetails: undefined as Extract<
@@ -457,6 +469,10 @@ export async function appTestRecords(
 							context.store,
 							{
 								...read,
+								// EntityScreen.initListSubScreen gets no rows on a partial
+								// frame. Automatic selection still sees the references.
+								...(screen.partialFrame &&
+									automaticMaximum === undefined && { caseIds: [] }),
 								...(resultSearchAnswers && { resultSearchAnswers }),
 								...(automaticMaximum === undefined
 									? { page: { offset: screen.offset ?? 0, limit: 50 } }

@@ -6031,9 +6031,14 @@ it.each(["web-apps", "android"] as const)(
 		expect(await step({ kind: "submit" })).toMatchObject({
 			...(platform === "android"
 				? local
-				: { screen: "browse", results: { rows: [{ case_id: "b" }] } }),
+				: { screen: "browse", results: { kind: "empty" } }),
 			savedInTest: true,
 		});
+		if (platform === "web-apps")
+			expect(await step({ kind: "page", offset: 0 })).toMatchObject({
+				screen: "browse",
+				results: { rows: [{ case_id: "b" }] },
+			});
 	},
 );
 
@@ -6197,6 +6202,9 @@ it("saves a linked follow-up only on the Android device that closed the restored
 	expect(await checkJob("browser", "valve", "yes")).toMatchObject({
 		savedInTest: true,
 		screen: "browse",
+		results: { kind: "empty" },
+	});
+	expect(await advance("browser", { kind: "page", offset: 0 })).toMatchObject({
 		results: { rows: [{ case_id: "pipe" }] },
 	});
 	await advance("second", { kind: "finish" });
@@ -6205,6 +6213,7 @@ it("saves a linked follow-up only on the Android device that closed the restored
 it.each([
 	["web-apps", "basic"],
 	["web-apps", "advanced"],
+	["web-apps", "automatic"],
 	["android", "basic"],
 ] as const)(
 	"%s returns to the %s case-first ticket list or its saved commands after closing a ticket",
@@ -6221,7 +6230,12 @@ it.each([
 			prop("ticket", "condition"),
 			literal("Open"),
 		);
-		if (kind === "advanced") menu.heldKind = "advanced";
+		if (kind !== "basic") menu.heldKind = "advanced";
+		if (kind === "automatic") {
+			menu.autoSelectSingle = true;
+			for (const column of menu.caseListConfig.columns)
+				column.visibleInDetail = false;
+		}
 		const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
@@ -6283,7 +6297,34 @@ it.each([
 			answers: [{ path: "state", value: "Closed" }],
 		});
 		expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
-		if (platform === "web-apps") {
+		if (kind === "automatic") {
+			expect(current.observation).toMatchObject({
+				screen: "menu",
+				selected: [{ caseId: "b" }],
+			});
+		} else if (platform === "web-apps") {
+			// B is eligible but the submitted frame offered no rows. Neither
+			// observing again nor supplying B by ID can fetch a fresh page.
+			expect(current.observation).toMatchObject({
+				screen: "browse",
+				results: { kind: "empty" },
+				actions: expect.arrayContaining(["page"]),
+			});
+			expect(current.observation.actions).not.toContain("select");
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				requestId: "unlisted-ticket",
+				expectedStep: current.step,
+				action: { kind: "select", caseIds: ["b"] },
+			});
+			expect(current.observation).toMatchObject({
+				completed: false,
+				error: expect.stringContaining("visible results"),
+			});
+			expect(await step({ kind: "observe" })).toMatchObject({
+				results: { kind: "empty" },
+			});
+			await step({ kind: "page", offset: 0 });
 			expectTickets("b");
 			await choose("b");
 			expect(current.observation).toMatchObject({
@@ -6308,6 +6349,7 @@ it.each([
 	["android", "Search"],
 	["android", "Search with automatic local selection"],
 	["web-apps", "form link"],
+	["web-apps", "form link then default Search"],
 	["android", "form link"],
 	["web-apps", "implicit form link"],
 	["android", "implicit form link"],
@@ -6324,13 +6366,15 @@ it.each([
 		const previous = route === "form link then Previous" || stillOpen || longer;
 		const filtered = route === "filtered implicit form link";
 		const implicit = route === "implicit form link" || filtered;
-		const linked = route === "form link" || previous || implicit;
+		const linkedSearch = route === "form link then default Search";
+		const linked =
+			route === "form link" || linkedSearch || previous || implicit;
 		const automatic = route === "Search with automatic local selection";
-		const defaultSearch = route === "default Search";
+		const defaultSearch = route === "default Search" || linkedSearch;
 		const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
 		const visits = list();
-		if (!linked) {
-			visits.additionalCaseTypes = ["clinic"];
+		if (!linked) visits.additionalCaseTypes = ["clinic"];
+		if (!linked || linkedSearch)
 			visits.searchInputs = [
 				simpleSearchInputDef(
 					testUuid("visit-id"),
@@ -6340,7 +6384,6 @@ it.each([
 					"case_id",
 				),
 			];
-		}
 		// A list that automatically chooses one record can run on Web Apps
 		// only without confirmation. Keep both implicit link tests on that
 		// same list, including the two-match case that needs a manual choice.
@@ -6638,8 +6681,17 @@ it.each([
 			}
 		}
 		if (platform === "web-apps" && linked && !filtered) {
+			// An automatic Search skips the partial list and has its own
+			// Results. A local list first needs a new navigation request.
+			if (!linkedSearch) {
+				expect(current.observation).toMatchObject({
+					screen: "browse",
+					results: { kind: "empty" },
+				});
+				await step({ kind: "page", offset: 0 });
+			}
 			expect(current.observation).toMatchObject({
-				screen: "browse",
+				screen: linkedSearch ? "results" : "browse",
 				results: {
 					totalCount: 2,
 					rows: expect.arrayContaining([
@@ -6679,6 +6731,9 @@ it.each([
 				expect(current.observation).toMatchObject({
 					screen: "browse",
 					route: { moduleUuid: target, ancestorSelections: [] },
+					results: { kind: "empty" },
+				});
+				expect(await step({ kind: "page", offset: 0 })).toMatchObject({
 					results: { rows: [{ case_id: "visit-1" }] },
 				});
 				await choose("visit-1");
