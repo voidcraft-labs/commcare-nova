@@ -847,6 +847,26 @@ it("keeps the generated ID when concatenating empty text and its possible reuse 
 	expect(owners(clinic)).toEqual(["clinic", "reviewed"]);
 });
 
+it("keeps the source of a longer ID for a later calculation that recovers it", () => {
+	const { form, visit, clinic, connect, owners, create } = generatedVisit();
+	const review = create("review", "reviewed");
+	form.caseOperations = [visit, clinic, review, connect];
+	clinic.target = {
+		kind: "new",
+		expr: concat(term(literal("x")), { kind: "id-of", opUuid: visit.uuid }),
+	};
+	const longer = { kind: "id-of" as const, opUuid: clinic.uuid };
+	review.target = { kind: "new", expr: longer };
+	expect(owners(visit)).toEqual(["visit"]);
+	expect(owners(clinic)).toEqual(["reviewed"]);
+	review.target = {
+		kind: "new",
+		expr: { kind: "call", fn: "substr", args: [longer, term(literal(1))] },
+	};
+	expect(owners(visit)).toContain("reviewed");
+	expect(owners(visit)).not.toContain("clinic");
+});
+
 it.each(["root", "repeat"] as const)(
 	"follows a generated case ID reused by a second create at the %s",
 	(scope) => {

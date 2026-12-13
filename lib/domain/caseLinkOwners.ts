@@ -811,7 +811,10 @@ function generatedIdAlternatives(
 	choice: ReturnType<typeof openingChoices>["choice"],
 	freshIds: ReadonlyMap<Uuid, Uuid>,
 ) {
+	// A longer value cannot equal the original ID, but it can carry the
+	// original into a later calculation that strips the extra text.
 	const sources = new Map<Uuid, Set<Uuid>>();
+	const matches = new Map<Uuid, Set<Uuid>>();
 	const alternatives = new Map<Uuid | SelectionId, Set<Uuid | SelectionId>>();
 	if (!freshIds.size) return alternatives;
 	const add = (id: Uuid | SelectionId, other: Uuid | SelectionId) => {
@@ -824,7 +827,9 @@ function generatedIdAlternatives(
 		const id = choice(op);
 		if (id === undefined) continue;
 		const ids = new Set<Uuid>();
-		const collect = (output: Expression, extraText = false) => {
+		const origins = new Set<Uuid>();
+		type Use = "value" | "extended" | "part";
+		const collect = (output: Expression, use: Use) => {
 			// A worker's answer can be empty. Adding fixed text or a
 			// second fresh ID always makes a whole ID longer. A substring
 			// can still combine with other text to reconstruct the ID.
@@ -838,39 +843,46 @@ function generatedIdAlternatives(
 				);
 				// Fresh IDs have the same length. If this contains one whole
 				// ID it could only equal that ID, with every other part blank.
-				if (whole.length) {
-					if (!extraText && !fixed && whole.length === 1) collect(whole[0]);
-					return;
-				}
 				for (const part of parts) {
-					visitAssignmentOutputs(
-						part,
-						[],
-						(arm) => collect(arm, extraText || fixed),
-						true,
-					);
+					let role = use;
+					if (whole.length && (whole.length > 1 || whole[0] !== part))
+						role = "part";
+					else if (fixed && use === "value") role = "extended";
+					visitAssignmentOutputs(part, [], (arm) => collect(arm, role), true);
 				}
 				return;
 			}
-			if (extraText && output.kind === "id-of" && freshIds.has(output.opUuid))
-				return;
 			walkExpressionNodes(output, (part) => {
 				if (part.kind !== "id-of") return;
 				const fresh = freshIds.get(part.opUuid);
-				if (fresh) ids.add(fresh);
-				else {
-					for (const source of sources.get(part.opUuid) ?? []) ids.add(source);
+				if (fresh) {
+					origins.add(fresh);
+					if (use !== "part" && (use !== "extended" || output.kind !== "id-of"))
+						ids.add(fresh);
+					return;
 				}
+				const prior = sources.get(part.opUuid);
+				if (!prior) return;
+				for (const source of prior) origins.add(source);
+				if (use === "part") return;
+				// Copying an earlier value keeps only its possible matches.
+				// Transforming it can recover any ID that supplied its text.
+				const candidates =
+					output.kind === "id-of" && use === "value"
+						? matches.get(part.opUuid)
+						: prior;
+				for (const source of candidates ?? []) ids.add(source);
 			});
 		};
 		visitAssignmentOutputs(
 			op.target.expr,
 			[],
-			(output) => collect(output),
+			(output) => collect(output, "value"),
 			true,
 		);
+		if (origins.size) sources.set(op.uuid, origins);
 		if (!ids.size) continue;
-		sources.set(op.uuid, ids);
+		matches.set(op.uuid, ids);
 		for (const source of ids) {
 			add(id, source);
 			add(source, id);

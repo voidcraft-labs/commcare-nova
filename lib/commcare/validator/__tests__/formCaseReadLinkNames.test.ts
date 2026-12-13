@@ -1170,7 +1170,7 @@ describe("a read no one name walks for every member", () => {
 		"earlier empty update",
 	] as const)(
 		"checks a later link change when only the conversion needs a conditional pet (%s)",
-		(change) => {
+		async (change) => {
 			const changed = members(
 				[[{ identifier: "home" }], [], [{ identifier: "guardian" }]],
 				{ update: 2 },
@@ -1375,6 +1375,17 @@ describe("a read no one name walks for every member", () => {
 				implicit ? 0 : 1,
 			);
 			expect(catalog.edges("visit", "guardian")).toHaveLength(1);
+			if (!writesRemark) return;
+			const read = readHqApp(await readBackInput(writer, servedExport(writer)));
+			expect(read.defects).toEqual([]);
+			if (change === "number on the skipped type") {
+				expect(
+					read.kind === "read" ? [] : read.findings.map(({ code }) => code),
+				).toEqual([
+					"questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike",
+				]);
+			} else if (read.kind !== "read")
+				throw new Error(JSON.stringify(read.findings));
 		},
 	);
 

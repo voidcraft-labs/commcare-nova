@@ -35,8 +35,7 @@ jobs:
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=f8d7b3aa --worktree -- lib/domain/caseLinkOwners.ts
-          git restore --source=87d8b87c --worktree -- lib/commcare/reader/caseManagement/saveToCase.ts
-          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts -t 'keeps the generated ID when concatenating|keeps the most matching guarded names|refuses a saved check' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=54c48b3d --worktree -- lib/domain/caseLinkOwners.ts
+          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts -t 'keeps the source of a longer ID' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-440|head -50
           grep -q 'failed' "$RUNNER_TEMP/controls"
