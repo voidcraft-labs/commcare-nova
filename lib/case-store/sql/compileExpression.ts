@@ -978,7 +978,7 @@ export function compileCaseScalar(
 		// A JSON array here tags a number. Keep the choices as one string.
 		const text = readOnce(
 			"choice_answer",
-			compileTerm(expr.term, ctx),
+			compileTerm(expr.term, ctx, "comparison"),
 			caseLeafJsonText,
 		);
 		return sql`to_jsonb(${text})`;

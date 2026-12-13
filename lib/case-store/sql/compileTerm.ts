@@ -494,6 +494,7 @@ const eb = expressionBuilder<Database, keyof Database>();
 export function compileTerm(
 	term: Term,
 	ctx: TermCompileContext,
+	choices: "array" | "comparison" = "array",
 ): AliasableExpression<unknown> {
 	switch (term.kind) {
 		case "case-type":
@@ -670,14 +671,18 @@ export function compileTerm(
 				if (typeof value === "string" && /^-0+$/.test(value))
 					return eb.val("0");
 			}
-			// Hidden calculations retain the instance's lexical text even when
-			// their inferred answer type is multi-select. Use the canonical
-			// semantic type, not the visible question kind, at the SQL boundary.
+			// A Hidden Value can inherit a choice type while the reached
+			// branch holds text. Compare that exact string. Tokenize only
+			// for consumers of the stored choice array.
 			if (holdsMultipleChoices(term, ctx)) {
 				const value = answers?.get(term.uuid);
 				if (typeof value === "string")
 					return eb.cast(
-						eb.val(JSON.stringify(selectAnswerTokens(value))),
+						eb.val(
+							JSON.stringify(
+								choices === "comparison" ? value : selectAnswerTokens(value),
+							),
+						),
 						"jsonb",
 					);
 			}

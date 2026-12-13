@@ -1731,8 +1731,10 @@ describe("engine → builder → executor acceptance", () => {
 		["x", "1", "string", "no"],
 		["y", "1", "boolean", "yes"],
 		["", "0", "boolean", "no"],
+		["whole", "red  blue", "string", "no"],
+		["phrase", "red  blue", "string", "no"],
 	] as const)(
-		"compares a signed mixed choice or Boolean for note %j",
+		"compares a signed mixed choice, text or Boolean for note %j",
 		async (note, value, calculatedClass, expected) => {
 			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
 			addFixtureField(doc, formUuid, {
@@ -1753,7 +1755,14 @@ describe("engine → builder → executor acceptance", () => {
 				uuid: U("flag"),
 				id: "flag",
 				kind: "hidden",
-				calculate: neq(formField(uuids.note), literal("")),
+				calculate:
+					note === "whole" || note === "phrase"
+						? ifExpr(
+								neq(formField(uuids.note), literal("")),
+								term(literal("red  blue")),
+								neq(formField(uuids.note), literal("")),
+							)
+						: neq(formField(uuids.note), literal("")),
 			});
 			addFixtureField(doc, formUuid, {
 				uuid: U("mixed"),
@@ -1779,7 +1788,17 @@ describe("engine → builder → executor acceptance", () => {
 					{
 						property: "op_status",
 						value: ifExpr(
-							eq(read("mixed"), literal("other")),
+							note === "phrase"
+								? {
+										kind: "multi-select-contains",
+										property: read("mixed"),
+										quantifier: "any",
+										values: [literal("red blue")],
+									}
+								: eq(
+										read("mixed"),
+										literal(note === "whole" ? "red blue" : "other"),
+									),
 							term(literal("yes")),
 							term(literal("no")),
 						),
