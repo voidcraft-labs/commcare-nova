@@ -1,11 +1,17 @@
 import type { BlueprintDoc } from "../blueprint";
-import { detailTabForColumn, detailTabMembership } from "../detailTabs";
 import {
+	type DetailTab,
+	detailTabForColumn,
+	detailTabMembership,
+} from "../detailTabs";
+import {
+	type CaseListConfig,
 	type Column,
 	columnOnList,
 	type Module,
 	menuRecordTypes,
 } from "../modules";
+import type { Uuid } from "../uuid";
 import { type LookupTypeIndex, type RowScope, slotContext } from "./context";
 import { expressionRowScope } from "./typeChecker";
 
@@ -44,9 +50,37 @@ export function columnRunsOnResults(mod: Module, column: Column) {
 	);
 }
 
-/** A saved link walks from the row a reveal will supply. As in
- * withDetailFieldLayout, an item added back to Details joins the previous
- * visible field's tab, or the first tab if it comes before every field. */
+const heldWalkTabs = new WeakMap<
+	CaseListConfig,
+	ReadonlyMap<Uuid, DetailTab>
+>();
+
+/** As in withDetailFieldLayout, a restored field joins the preceding
+ * visible field's tab, or the first surviving tab at the start. The Hide
+ * control can omit a field to see which tabs will still have members. */
+export function detailWalkTabs(
+	config: CaseListConfig,
+	omit?: Uuid,
+): ReadonlyMap<Uuid, DetailTab> {
+	const held = omit === undefined && heldWalkTabs.get(config);
+	if (held) return held;
+	const owners = detailTabMembership(config);
+	const tabs = new Map<Uuid, DetailTab>();
+	const first = config.detailColumnOrder.find(
+		(id) => id !== omit && owners.has(id),
+	);
+	if (!first) return tabs;
+	let tab = owners.get(first);
+	for (const id of config.detailColumnOrder) {
+		if (id !== omit) tab = owners.get(id) ?? tab;
+		if (tab) tabs.set(id, tab);
+	}
+	if (omit === undefined && Object.isFrozen(config))
+		heldWalkTabs.set(config, tabs);
+	return tabs;
+}
+
+/** A saved link walks from the row a reveal will supply. */
 function retainedWalkTab(mod: Module, column: Column) {
 	const config = mod.caseListConfig;
 	if (
@@ -57,12 +91,7 @@ function retainedWalkTab(mod: Module, column: Column) {
 		column.visibleInDetail !== false
 	)
 		return;
-	const owners = detailTabMembership(config);
-	let tab = config.detailTabs[0];
-	for (const id of config.detailColumnOrder) {
-		if (id === column.uuid) return tab;
-		tab = owners.get(id) ?? tab;
-	}
+	return detailWalkTabs(config).get(column.uuid);
 }
 
 /** A shared property must exist in each of its row scopes. A Details-only

@@ -1,14 +1,13 @@
 /** Worker wording belonging to one output of a control. The output identity
  * stays with the control even when several controls use the same starting text. */
 
-import { caseTypesWithRelations } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
 import {
 	type CaseMappingRow,
 	caseMappingRowUuid,
 	caseMappingTextUnit,
 } from "./caseMappingRows";
-import { columnPropertyCaseType } from "./columnRelation";
+import { columnOptionOwners } from "./columnOptionOwners";
 import { walkExpressionNodes } from "./expression/walk";
 import { menuFormUuidsOf } from "./listedForms";
 import {
@@ -216,7 +215,7 @@ export function generatedWordingUnits(
 		});
 	};
 	const app = { kind: "app" } as const;
-	let relationTypes: ReturnType<typeof caseTypesWithRelations> | undefined;
+	const optionOwners = columnOptionOwners(doc);
 
 	const localization = effectiveAppLocalization(doc.localization);
 	const readsDetailLanguage = Object.values(doc.modules).some(
@@ -395,18 +394,8 @@ export function generatedWordingUnits(
 				moduleUuid,
 				columnUuid: column.uuid,
 			} as const;
-			if (column.kind === "plain" && column.via !== undefined)
-				relationTypes ??= caseTypesWithRelations(doc);
-			const propertyType =
-				column.kind === "plain"
-					? columnPropertyCaseType(
-							column,
-							mod.caseType,
-							column.via === undefined
-								? (doc.caseTypes ?? [])
-								: (relationTypes ?? []),
-						)
-					: undefined;
+			const owners =
+				column.kind === "plain" ? optionOwners(mod, column) : undefined;
 			if (column.kind === "image-map") {
 				for (const entry of column.mapping) {
 					for (const searchView of [false, true]) {
@@ -444,10 +433,13 @@ export function generatedWordingUnits(
 			}
 			const slots = [
 				...(byColumn.get(column.uuid) ?? []),
-				...(column.kind === "plain" && propertyType !== undefined
-					? (byProperty.get(
-							makeTranslationUnitId(propertyType, column.field),
-						) ?? [])
+				...(column.kind === "plain" && owners
+					? [...new Set([owners.results, owners.details])].flatMap((type) =>
+							type
+								? (byProperty.get(makeTranslationUnitId(type, column.field)) ??
+									[])
+								: [],
+						)
 					: []),
 			];
 			for (const base of slots) {
@@ -458,6 +450,12 @@ export function generatedWordingUnits(
 				const sort = base.role === "case-list-sort-label";
 				for (const searchView of [false, true]) {
 					for (const detail of sort ? [false] : [false, true]) {
+						if (
+							base.owner.kind === "case-property-option" &&
+							base.owner.caseType !==
+								(detail ? owners?.details : owners?.results)
+						)
+							continue;
 						const role = columnWordingRole(searchView, detail);
 						const dormant =
 							(searchView && (!search || search.formsReadSearch === true)) ||

@@ -1046,6 +1046,12 @@ The chat sidebar's thread picker is a row list, not a stack of cards. Its header
 
 ## Case-list workspace
 
+`planColumnHide` keeps the starting case of a linked field. If hiding a
+Results-only field would put its saved Details position on a records tab,
+the inspector describes the move to the last selected-case tab before
+hiding it. Without an anchor on such a tab, explain how to add one. Do
+not move a visible field or change the starting case of a different link.
+
 The Details editor stages a complete tab grouping, including a row source and
 fields from that source. Apply changes to the group in one batch so choosing a
 different data table can change its fields at the same time. Results placements,

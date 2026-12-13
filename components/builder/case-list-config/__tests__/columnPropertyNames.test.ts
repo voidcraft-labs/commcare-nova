@@ -26,6 +26,7 @@ import {
 	plainColumn,
 	tileCell,
 } from "@/lib/domain";
+import { type DetailTab, detailTabForColumn } from "@/lib/domain/detailTabs";
 import { eq, prop, term } from "@/lib/domain/expression";
 import { proseTemplateText, proseText } from "@/lib/domain/prose";
 import { nextColumnDisplay } from "../columnDisplayState";
@@ -53,6 +54,7 @@ import {
 	hideColumnControl,
 	keepColumnOnList,
 	listSearchSwitch,
+	planColumnHide,
 	removeColumnFromDisplay,
 	showColumnOnDisplay,
 } from "../workspaceProjection";
@@ -330,49 +332,181 @@ describe("property fields and Default order", () => {
 		expect(validateHqJson(app)).toEqual([]);
 	});
 
-	it("keeps a hidden walk on the row its Details tab will restore", () => {
-		const name = plainColumn(testUuid("name"), "case_name", "Name");
-		const off = { visibleInList: false, notOnList: true } as const;
-		const visit = plainColumn(
-			testUuid("visit-name"),
-			"case_name",
-			"Visit",
-			off,
+	const summaryName = plainColumn(testUuid("name"), "case_name", "Name");
+	const detailsOnly = { visibleInList: false, notOnList: true } as const;
+	const visitName = plainColumn(
+		testUuid("visit-name"),
+		"case_name",
+		"Visit",
+		detailsOnly,
+	);
+	const summary: DetailTab = {
+		uuid: testUuid("summary"),
+		title: "Summary",
+		startColumnUuid: summaryName.uuid,
+	};
+	function visits(first: Column): DetailTab {
+		return {
+			uuid: testUuid("visits"),
+			title: "Visits",
+			startColumnUuid: first.uuid,
+			rowSource: {
+				kind: "records",
+				rows: {
+					kind: "cases",
+					source: "casedb",
+					where: [
+						eq(
+							{ kind: "case-row-type" },
+							{ kind: "case-type", caseType: child.name },
+						),
+					],
+				},
+			},
+		};
+	}
+	// Both parents have the same property. Looking it up on the wrong one
+	// would pass ordinary validation but break a later rename.
+	const household = { ...parent, name: "household" };
+	const records = [
+		{ ...parent, parent_type: household.name },
+		child,
+		household,
+	];
+
+	it("keeps a hidden walk from Results on the selected case across a rename and reveal", () => {
+		const display = { ...linked, visibleInDetail: false };
+		const { doc, moduleUuid, config } = admittedWorkspace(
+			records,
+			resolveCaseListConfig({
+				columns: [summaryName, visitName, display],
+				searchInputs: [],
+				detailTabs: [summary, visits(visitName)],
+			}),
 		);
-		const display = { ...linked, ...off };
+		const unsafe = removeColumnFromDisplay(config.columns, id, "list")[2];
+		const result = mutationCommitVerdict(
+			doc,
+			columnSnapshotMutations(moduleUuid, display, unsafe),
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(result.ok ? [] : result.findings).toContainEqual(
+			expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
+		);
+		const plan = planColumnHide(moduleUuid, config, display, "list");
+		expect(plan.description).toContain("List search");
+		expect(plan.description).toContain("Summary");
+		const next = commitWorkspace(
+			doc,
+			withDetailFieldLayout(moduleUuid, config, plan.mutations),
+		);
+		const saved = next.modules[moduleUuid].caseListConfig;
+		if (!saved) throw new Error("Missing Details");
+		expect(saved.listColumnOrder).toEqual(config.listColumnOrder);
+		expect(saved.detailColumnOrder).toEqual([
+			summaryName.uuid,
+			id,
+			visitName.uuid,
+		]);
+		const renamed = commitWorkspace(next, [
+			{
+				kind: "renameCaseProperties",
+				renames: [{ caseType: household.name, from: unicode, to: "new_area" }],
+			},
+		]);
+		const stored = renamed.modules[moduleUuid].caseListConfig?.columns.find(
+			(column) => column.uuid === id,
+		);
+		if (!stored) throw new Error("Missing hidden column");
+		expect(stored).toEqual({ ...unsafe, field: "new_area" });
+		const [shown] = showColumnOnDisplay([stored], id, "list");
+		const restored = commitWorkspace(
+			renamed,
+			columnSnapshotMutations(moduleUuid, stored, shown),
+		);
+		const app = expandDoc(restored);
+		expect(app.modules[0].case_details.short.columns[1].field).toContain(
+			"new_area",
+		);
+		expect(validateHqJson(app)).toEqual([]);
+		const [details] = showColumnOnDisplay([unsafe], id, "detail");
+		const added = commitWorkspace(
+			next,
+			withDetailFieldLayout(
+				moduleUuid,
+				saved,
+				columnSnapshotMutations(moduleUuid, unsafe, details),
+			),
+		);
+		expect(
+			detailTabForColumn(added.modules[moduleUuid].caseListConfig, id)?.uuid,
+		).toBe(summary.uuid);
+	});
+
+	it("explains how to keep a hidden walk from Results when every tab lists other records", () => {
+		const display = { ...linked, visibleInDetail: false };
+		const { config, moduleUuid } = admittedWorkspace(
+			records,
+			resolveCaseListConfig({
+				columns: [
+					{ ...summaryName, visibleInDetail: false },
+					visitName,
+					display,
+				],
+				searchInputs: [],
+				detailTabs: [visits(visitName)],
+			}),
+		);
+		const plan = planColumnHide(moduleUuid, config, display, "list");
+		expect(plan.mutations).toEqual([]);
+		expect(plan.disabledReason).toContain("add a tab for the selected case");
+	});
+
+	it("protects a hidden walk when the first or only linked field would leave its records tab", () => {
+		const display = { ...linked, ...detailsOnly };
+		for (const rest of [[visitName], []]) {
+			const { doc, moduleUuid, config } = admittedWorkspace(
+				records,
+				resolveCaseListConfig({
+					columns: [summaryName, display, ...rest],
+					searchInputs: [],
+					detailTabs: [summary, visits(display)],
+				}),
+			);
+			const hidden = removeColumnFromDisplay(config.columns, id, "detail")[1];
+			const result = mutationCommitVerdict(
+				doc,
+				withDetailFieldLayout(
+					moduleUuid,
+					config,
+					columnSnapshotMutations(moduleUuid, display, hidden),
+				),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(result.ok ? [] : result.findings).toContainEqual(
+				expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
+			);
+			const plan = planColumnHide(moduleUuid, config, display, "detail");
+			expect(plan.mutations).toEqual([]);
+			expect(plan.disabledReason).toContain("Visits");
+			expect(plan.disabledReason).toContain("another field above");
+		}
+	});
+
+	it("keeps a hidden walk on the row its Details tab will restore", () => {
+		const display = { ...linked, ...detailsOnly };
 		const { doc, moduleUuid, config } = admittedWorkspace(
 			[parent, child],
 			resolveCaseListConfig({
-				columns: [name, visit, display],
+				columns: [summaryName, visitName, display],
 				searchInputs: [],
-				detailTabs: [
-					{
-						uuid: testUuid("summary"),
-						title: "Summary",
-						startColumnUuid: name.uuid,
-					},
-					{
-						uuid: testUuid("visits"),
-						title: "Visits",
-						startColumnUuid: visit.uuid,
-						rowSource: {
-							kind: "records",
-							rows: {
-								kind: "cases",
-								source: "casedb",
-								where: [
-									eq(
-										{ kind: "case-row-type" },
-										{ kind: "case-type", caseType: child.name },
-									),
-								],
-							},
-						},
-					},
-				],
+				detailTabs: [summary, visits(visitName)],
 			}),
 		);
 		const hidden = removeColumnFromDisplay(config.columns, id, "detail")[2];
+		expect(
+			planColumnHide(moduleUuid, config, display, "detail").hidden,
+		).toEqual(hidden);
 		const next = commitWorkspace(
 			doc,
 			withDetailFieldLayout(
@@ -383,6 +517,18 @@ describe("property fields and Default order", () => {
 		);
 		const saved = next.modules[moduleUuid].caseListConfig;
 		if (!saved) throw new Error("Missing Details");
+		expect(
+			planColumnHide(moduleUuid, saved, visitName, "detail").disabledReason,
+		).toContain("hidden link");
+		const [onResults] = showColumnOnDisplay([hidden], id, "list");
+		const result = mutationCommitVerdict(
+			next,
+			columnSnapshotMutations(moduleUuid, hidden, onResults),
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(result.ok ? [] : result.findings).toContainEqual(
+			expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
+		);
 		const shown = showColumnOnDisplay(saved.columns, id, "detail")[2];
 		const restored = commitWorkspace(
 			next,

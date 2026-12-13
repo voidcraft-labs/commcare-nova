@@ -28,19 +28,32 @@ jobs:
       - uses: ./.github/actions/pull-test-image
       - name: Exercise worker property names, physical ordering and Search
         run: |
-          npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__ components/builder/editor/fields/__tests__/optionsSourceModel.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts lib/commcare/validator/rules/__tests__/platforms.test.ts lib/domain/__tests__/{platforms,platformUses}.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/validator/rules/case-list/__tests__/sortComparison.test.ts lib/commcare/reader/{caseList/__tests__/columns.hqFormats,expressions/__tests__/propertyNameReads}.test.ts lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts lib/commcare/reader/caseList/__tests__/columns.relation.test.ts lib/domain/__tests__/caseListOrder.test.ts lib/commcare/__tests__/caseListOrderParity.test.ts lib/commcare/suite/case-list/__tests__/orderPlanOptions.test.ts lib/preview/engine/__tests__/{caseListFilterFields.test,caseListOrder.postgres.test,relatedColumns.postgres.test}.ts lib/commcare/reader/caseList/__tests__ lib/preview/engine/__tests__/caseReadChoreography.test.ts lib/preview/__tests__/caseListSortMenu.test.ts lib/commcare/validator/rules/case-list/__tests__ lib/doc/__tests__/{casePropertyRenameImpact,casePropertyRenames,referenceIndex}.test.ts
+          npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__ components/builder/editor/fields/__tests__/optionsSourceModel.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts lib/commcare/validator/rules/__tests__/platforms.test.ts lib/domain/__tests__/{platforms,platformUses}.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/validator/rules/case-list/__tests__/sortComparison.test.ts lib/commcare/reader/{caseList/__tests__/columns.hqFormats,expressions/__tests__/propertyNameReads}.test.ts lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts lib/commcare/reader/caseList/__tests__/columns.relation.test.ts lib/domain/__tests__/caseListOrder.test.ts lib/commcare/__tests__/caseListOrderParity.test.ts lib/commcare/suite/case-list/__tests__/orderPlanOptions.test.ts lib/preview/engine/__tests__/{caseListFilterFields.test,caseListOrder.postgres.test,relatedColumns.postgres.test}.ts lib/commcare/reader/caseList/__tests__ lib/preview/engine/__tests__/caseReadChoreography.test.ts lib/preview/__tests__/caseListSortMenu.test.ts lib/commcare/validator/rules/case-list/__tests__ lib/doc/__tests__/{casePropertyRenameImpact,casePropertyRenames,referenceIndex,localizationWorkspace}.test.ts lib/domain/__tests__/{translationUnits,localization}.test.ts lib/commcare/{__tests__/localizationEmission,reader/__tests__/generatedWording,validator/__tests__/localization}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
 
-      - name: Check original stored links and placements
+      - uses: actions/cache/restore@v6
+        if: ${{ !cancelled() }}
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        if: ${{ !cancelled() }}
+      - name: Exercise the Results and Details controls
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: browser
+        run: npm run test:smoke -- --project=browser case-workspace-surface.spec.ts --grep 'Unicode property name|older case link|native workspace' --workers=1 --fail-on-flaky-tests
+      - name: Inspect a failed browser step
+        if: failure()
+        run: find e2e -name error-context.md -exec head -120 {} \;
+      - name: Check the old Details label and hiding decisions
         if: ${{ !cancelled() }}
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=0ff03d1d --worktree -- components/builder/case-list-config lib ':!**/__tests__/**'
-          if npm test -- --maxWorkers=1 components/builder/case-list-config/__tests__/tileMutationPlan.test.ts -t 'Search Only' > "$RUNNER_TEMP/tiles" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/tiles" |cut -c1-330 |head -28
-          git restore --source=d9754784 --worktree -- components/builder/case-list-config lib ':!**/__tests__/**'
-          if npm test -- --maxWorkers=1 components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/commcare/__tests__/caseListOrderParity.test.ts lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts lib/preview/engine/__tests__/caseListFilterFields.test.ts lib/commcare/reader/caseList/__tests__/{order.hqShapes,listCanon}.test.ts -t "hidden walk|hidden tile sort carrier|worker.*(property|properties|field|sort|column)" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360 |head -55
+          git restore --source=3d8532e3 --worktree -- components/builder/case-list-config lib ':!**/__tests__/**'
+          if npm test -- --maxWorkers=1 components/builder/case-list-config/__tests__/columnPropertyNames.test.ts -t 'hidden walk' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360 |head -35
           grep -q 'failed' "$RUNNER_TEMP/controls"

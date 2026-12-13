@@ -5,15 +5,20 @@
 //
 // Both sequences name EVERY column, visible or not, which is what makes hiding
 // a genuinely reversible presentation choice: the place is held by the config's
-// ordering array, so a restored field returns exactly where the author had it.
+// ordering array. A linked Results field may need a different, disclosed
+// Details position to keep reading the selected case while hidden.
 // Results visibility and List search membership share one write.
 
+import { changedStoredWalk } from "@/lib/doc/caseDetailTabMutations";
+import { columnSnapshotMutations } from "@/lib/doc/caseListColumnMutations";
+import type { Mutation, Uuid } from "@/lib/doc/types";
 import {
 	type CaseListConfig,
 	type Column,
 	hasColumnPropertyName,
 	orderedColumns,
 } from "@/lib/domain";
+import { detailTabMembership } from "@/lib/domain/detailTabs";
 
 export type CaseDisplaySurface = "list" | "detail";
 
@@ -137,6 +142,77 @@ export function removeColumnFromDisplay(
 			...(action.leavesList && { notOnList: true as const }),
 		};
 	});
+}
+
+/** Keep the displayed field orders intact. When a Results-only link would
+ * otherwise inherit a records tab, its unused Details slot can move to the
+ * end of a selected-case tab. The inspector states the move before Hide. */
+export function planColumnHide(
+	moduleUuid: Uuid,
+	config: CaseListConfig,
+	column: Column,
+	surface: CaseDisplaySurface,
+): {
+	readonly hidden?: Column;
+	readonly mutations: Mutation[];
+	readonly description?: string;
+	readonly disabledReason?: string;
+} {
+	const action = hideColumnControl(column, surface, config.tile);
+	if (action.disabledReason) return { ...action, mutations: [] };
+	const [hidden] = removeColumnFromDisplay(
+		[column],
+		column.uuid,
+		surface,
+		config.tile,
+	);
+	const mutations = columnSnapshotMutations(moduleUuid, column, hidden);
+	const change = changedStoredWalk(config, config, hidden);
+	if (!change) return { ...action, hidden, mutations };
+	if (change.column.uuid !== column.uuid) {
+		const label = change.column.header ? ` “${change.column.header}”` : "";
+		return {
+			mutations: [],
+			disabledReason: `Hiding this field would change which case the hidden link${label} starts from. You can add the linked field back in Details first.`,
+		};
+	}
+	if (surface === "list") {
+		const owners = detailTabMembership(config);
+		const anchor = config.detailColumnOrder.findLast((id) => {
+			const tab = owners.get(id);
+			return tab && !tab.rowSource;
+		});
+		const tab = anchor && owners.get(anchor);
+		if (anchor && tab) {
+			mutations.push({
+				kind: "moveColumn",
+				moduleUuid,
+				surface: "detail",
+				uuid: column.uuid,
+				after: anchor,
+			});
+			return {
+				hidden,
+				mutations,
+				description: [
+					action.description,
+					`Its saved place in Details will move to the end of “${tab.title}” so the link still starts from the selected case.`,
+				].join(" "),
+			};
+		}
+		return {
+			mutations: [],
+			disabledReason:
+				"Hiding this link would change which case it starts from. In Edit tabs, you can add a tab for the selected case and put a field there first.",
+		};
+	}
+	const origin = change.from?.rowSource
+		? `a record in “${change.from.title}”`
+		: "the selected case";
+	return {
+		mutations: [],
+		disabledReason: `This link starts from ${origin}. In Edit tabs, you can place another field above it on the same tab before hiding it.`,
+	};
 }
 
 /**
