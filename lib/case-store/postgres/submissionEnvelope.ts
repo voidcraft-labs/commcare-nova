@@ -382,6 +382,14 @@ function writesFromBasicUserProperties(step: ProgramStep): boolean {
 	);
 }
 
+function usesNativeUpdateOwner(step: ProgramStep): boolean {
+	return (
+		writesFromBasicUserProperties(step) ||
+		step.advancedWorkerLoad === true ||
+		step.nativeUpdateAnswerLeaves === true
+	);
+}
+
 function programSteps(
 	program: CaseOperationProgram,
 	ordinary: ApplySubmissionArgs["ordinary"],
@@ -5788,19 +5796,16 @@ async function resolveOperationProgram(
 				)
 			)
 		) {
+			const nativeOwner = usesNativeUpdateOwner(instance.envelope);
 			preparedOwner = prepareText(
 				"owner",
 				evaluatedText(bag?.owner),
-				writesFromBasicUserProperties(instance.envelope) ||
-					instance.envelope.advancedWorkerLoad ||
-					instance.envelope.nativeUpdateAnswerLeaves ||
+				nativeOwner ||
 					instance.envelope.blankSavesNothing ||
 					(updateOwner !== undefined && !updateOwner.guarded)
 					? "allow"
 					: "reject",
-				writesFromBasicUserProperties(instance.envelope) ||
-					instance.envelope.advancedWorkerLoad ||
-					instance.envelope.nativeUpdateAnswerLeaves
+				nativeOwner
 					? "native-raw"
 					: updateOwner?.raw
 						? updateOwner.guarded
@@ -7040,24 +7045,26 @@ async function applyOperationEffects(
 				userIdPosition >= 0 &&
 				userIdPosition <
 					nativeOwner.position - Number(priorTypeRow) - Number(priorRenameRow));
-		// Core trims the explicit owner of a question-driven Advanced connection
-		// in the device case database. The submitted owner keeps its spelling in HQ.
+		// Core trims an update's owner in the device database only. HQ and
+		// other binds in the form still read the submitted spelling.
+		const updateOwner =
+			operation.action === "update" &&
+			entry.preparedOwner !== undefined &&
+			usesNativeUpdateOwner(entry.instance.envelope)
+				? normalizeCaseScalarTextValue(entry.preparedOwner)
+				: entry.preparedOwner;
 		const questionRelationship = operation.links?.some(
 			(link) => link.relationshipQuestion !== undefined,
 		);
 		const lateOwner =
-			operation.action === "create"
-				? entry.preparedLaterOwner
-				: entry.preparedOwner;
+			operation.action === "create" ? entry.preparedLaterOwner : updateOwner;
 		const earlyOwner =
 			(!ownerAfterWrites ? lateOwner : undefined) ??
 			(operation.action === "create" ? entry.preparedOwner : undefined);
 		if (earlyOwner !== undefined)
 			deviceOwners.set(localId, {
 				value:
-					entry.instance.envelope.advancedWorkerLoad ||
-					questionRelationship ||
-					nativeOwner !== undefined
+					questionRelationship || nativeOwner !== undefined
 						? normalizeCaseScalarTextValue(earlyOwner)
 						: earlyOwner,
 			});
@@ -7071,9 +7078,9 @@ async function applyOperationEffects(
 		}
 		if (
 			entry.instance.envelope.sharedOwnerFollowsUserId &&
-			entry.preparedOwner !== undefined
+			updateOwner !== undefined
 		)
-			deviceOwners.set(localId, { value: entry.preparedOwner });
+			deviceOwners.set(localId, { value: updateOwner });
 		if (ownerAfterWrites && lateOwner !== undefined)
 			deviceOwners.set(localId, {
 				value:
@@ -7926,7 +7933,7 @@ async function stampModified(
 }
 
 /** HQ supplies the submitting user when a case update leaves no owner.
- * Core keeps the raw answer in the local case patch until the next restore. */
+ * Core keeps the empty owner in the local case patch until the next restore. */
 function receivedCaseOwner(ownerId: string, actingUserId: string): string {
 	return receivedCaseDatetimeText(ownerId) || actingUserId;
 }

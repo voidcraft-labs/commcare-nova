@@ -8059,6 +8059,7 @@ describe("engine → builder → executor acceptance", () => {
 
 	it.each([
 		["owner_id", "always", "question", "worker-2", 1],
+		["owner_id", "always", "question", "  worker-2  ", 1],
 		// HQ compares the missing owner_id child, even for the current owner.
 		["owner_id", "edit", "question", ACTOR, 1],
 		["owner_id", "edit", "question", "", 0],
@@ -8215,7 +8216,7 @@ describe("engine → builder → executor acceptance", () => {
 				receipt.caseDatabasePatch?.rows.find(
 					(row) => row.case_id === SESSION_CASE,
 				),
-			).toMatchObject({ owner_id: owner, case_name: name?.trim() });
+			).toMatchObject({ owner_id: owner?.trim(), case_name: name?.trim() });
 			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
 				external_id: "new-code",
 				owner_id: owner || ACTOR,
@@ -8233,40 +8234,48 @@ describe("engine → builder → executor acceptance", () => {
 	] as const)(
 		"reads the signed %s worker rename from the planned %s source",
 		async (carrier, source, expected) => {
-			// The patient's external ID supplies a trimmed sibling. The note
+			// The patient's external ID supplies a trimmed sibling. Extra
 			// has the same answer but no other action generates one for it.
-			const leaf = term({
-				kind: "form-node",
-				node: {
-					kind: "form-case-effect",
-					operation: OP_ROOT,
-					facet: { role: "property", name: "case_name" },
-				},
-				spelling: "absolute",
-			});
-			const { doc, formUuid } = acceptanceDoc(({ externalCode, note }) => [
-				{
-					uuid: OP_ROOT,
-					id: "rename_worker",
-					action: "update",
-					caseType: "commcare-user",
-					target: { kind: "worker-record" },
-					rename: term(formField(source === "trimmed" ? externalCode : note)),
-				},
-				{
-					uuid: OP("copy_worker_name"),
-					id: "copy_worker_name",
-					action: "update",
-					caseType: "patient",
-					target: { kind: "session" },
-					writes: [
-						{
-							property: "op_status",
-							value: concat(term(literal("[")), leaf, term(literal("]"))),
+			const bracketed = (name: "case_name" | "owner_id") =>
+				concat(
+					term(literal("[")),
+					term({
+						kind: "form-node",
+						node: {
+							kind: "form-case-effect",
+							operation: OP_ROOT,
+							facet: { role: "property", name },
 						},
-					],
-				},
-			]);
+						spelling: "absolute",
+					}),
+					term(literal("]")),
+				);
+			const { doc, formUuid } = acceptanceDoc(
+				({ externalCode, extra, note }) => [
+					{
+						uuid: OP_ROOT,
+						id: "rename_worker",
+						action: "update",
+						caseType: "commcare-user",
+						target: { kind: "worker-record" },
+						rename: term(
+							formField(source === "trimmed" ? externalCode : extra),
+						),
+						owner: term(formField(note)),
+					},
+					{
+						uuid: OP("copy_worker_name"),
+						id: "copy_worker_name",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{ property: "op_status", value: bracketed("case_name") },
+							{ property: "visit_note", value: bracketed("owner_id") },
+						],
+					},
+				],
+			);
 			if (carrier === "advanced")
 				doc.modules[doc.moduleOrder[0]].heldKind = carrier;
 			assertAdmittedPreviewDoc(doc);
@@ -8295,7 +8304,8 @@ describe("engine → builder → executor acceptance", () => {
 				formUuid,
 			);
 			expect(engine.setValue("/data/external_code", "  Pat  ")).toBe(true);
-			expect(engine.setValue("/data/note", "  Pat  ")).toBe(true);
+			expect(engine.setValue("/data/extra", "  Pat  ")).toBe(true);
+			expect(engine.setValue("/data/note", "  worker-2  ")).toBe(true);
 			expect(engine.validateAll()).toBe(true);
 			const receipt = await submit(
 				doc,
@@ -8307,19 +8317,25 @@ describe("engine → builder → executor acceptance", () => {
 			);
 			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
 				external_id: "Pat",
-				properties: { op_status: `[${expected}]` },
+				properties: {
+					op_status: `[${expected}]`,
+					visit_note: "[  worker-2  ]",
+				},
 			});
 			const [worker] = await store.query({
 				reading: SEARCH_READING,
 				appId: APP_ID,
 				caseType: "commcare-user",
 			});
-			expect(worker.case_name).toBe(expected);
+			expect(worker).toMatchObject({
+				case_name: expected,
+				owner_id: "  worker-2  ",
+			});
 			expect(
 				receipt.caseDatabasePatch?.rows.find(
 					(row) => row.case_id === SECOND_SESSION_CASE,
-				)?.case_name,
-			).toBe("Pat");
+				),
+			).toMatchObject({ case_name: "Pat", owner_id: "worker-2" });
 		},
 	);
 

@@ -30,10 +30,10 @@ jobs:
         run: npm test -- --maxWorkers=1 lib/domain/expression/__tests__/recordCoercions.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Follow the actual question supplying the case name
+      - name: Check the owner in each worker record
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=8c74288a --worktree -- lib/case-store/postgres/submissionEnvelope.ts lib/case-store/submission.ts lib/preview/engine/caseDataBindingHelpers.ts
+          git restore --source=ad803206 --worktree -- lib/case-store/postgres/submissionEnvelope.ts lib/case-store/submission.ts lib/preview/engine/caseDataBindingHelpers.ts
           unset FORCE_COLOR
           export NO_COLOR=1
           if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'reads the signed .* worker rename|uses only the last source' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
