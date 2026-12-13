@@ -1443,6 +1443,7 @@ export function settleLinkOwners(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
 	bound: BlueprintDoc = doc,
+	pendingGroups?: ReadonlySet<Uuid>,
 ): BlueprintDoc {
 	const prior = PROVISIONAL_LINKS.get(ctx);
 	if (!prior || !doc.caseTypes) return doc;
@@ -1462,6 +1463,8 @@ export function settleLinkOwners(
 				bound,
 				uuid,
 				bound.modules[menu]?.caseType,
+				undefined,
+				pendingGroups,
 			))
 				if (operation.links?.length) byOperation.set(operation.uuid, types);
 		}

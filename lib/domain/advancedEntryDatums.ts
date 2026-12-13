@@ -79,6 +79,7 @@ import {
 	caseOperationRunsPerSelectedCase,
 	type Form,
 	formLinkEntries,
+	isSelectedEntryCaseTarget,
 	opensWithWorkerValue,
 	operationCaseType,
 	operationGuardKinds,
@@ -636,20 +637,21 @@ export function loadClause(
 	return undefined;
 }
 
-/** The updates whose guard depends on which action will carry them.
+/** Selected case changes whose guard depends on which action will carry them.
  * A close without answers can also get an ordering update in Save to Case.
  * An index on an update already establishes its block in finalGuardLiteral. */
 export function isUnplacedSessionGuard(op: CaseOperation): boolean {
 	if (op.placement !== undefined) return false;
+	const selected =
+		op.target?.kind === "session" || isSelectedEntryCaseTarget(op.target);
 	if (op.action === "close")
 		return (
-			op.target.kind === "session" &&
-			!op.writes?.length &&
-			op.closeCondition === undefined
+			selected &&
+			((!op.writes?.length && op.closeCondition === undefined) ||
+				operationGuardKinds(op).length > 0)
 		);
 	return (
-		(op.action === "own" ||
-			(op.action === "update" && op.target.kind === "session")) &&
+		(op.action === "own" || (op.action === "update" && selected)) &&
 		!op.links?.length &&
 		op.retype === undefined &&
 		op.retypeExpression === undefined &&
@@ -674,6 +676,18 @@ export function unplacedSessionGuardBlocks(
 	let facts: CaseSlotFacts | undefined;
 	let advanced: boolean | undefined;
 	for (const op of operations) {
+		// A typed lookup outside the opening choices cannot be an Advanced
+		// load. Its guard is a real type assignment even before publication.
+		if (
+			op.placement === undefined &&
+			op.action === "update" &&
+			op.target.kind === "expression" &&
+			!isSelectedEntryCaseTarget(op.target) &&
+			operationGuardKinds(op).length > 0
+		) {
+			blocks.add(op.uuid);
+			continue;
+		}
 		if (!isUnplacedSessionGuard(op)) continue;
 		const planned = placements?.get(op.uuid);
 		if (planned) {

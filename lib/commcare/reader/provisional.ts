@@ -1450,7 +1450,20 @@ export function* bindExpressionsSteps(
 		// Only carry the original property declarations and the revised
 		// connections into the next scan, never a previous inference.
 		if (next === catalog) {
-			next = settleLinkOwners(ctx, catalog, reading.doc);
+			// A group may itself read two links, only one of which binds on
+			// this pass. A missing tree is no evidence the group always runs.
+			const pendingGroups = new Set<Uuid>();
+			pending.forEach(({ ref, usesOnly }, index) => {
+				if (
+					!usesOnly &&
+					ref.entity === "field" &&
+					ref.slot === "relevant" &&
+					!reading.bound[index] &&
+					isContainerKindName(catalog.fields[ref.uuid]?.kind)
+				)
+					pendingGroups.add(ref.uuid);
+			});
+			next = settleLinkOwners(ctx, catalog, reading.doc, pendingGroups);
 			if (next !== catalog) layout = reading.bound;
 		}
 		if (next === catalog) {

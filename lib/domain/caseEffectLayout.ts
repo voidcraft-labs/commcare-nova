@@ -46,7 +46,9 @@ export type CaseEffectLayoutNode =
 	| {
 			readonly kind: "relevant-group";
 			readonly fieldUuid: Uuid;
-			readonly condition: Expression;
+			/** A source condition can depend on a link whose owners are still
+			 * being determined. Both branches remain possible until it binds. */
+			readonly condition: Expression | undefined;
 			readonly children: readonly CaseEffectLayoutNode[];
 	  };
 
@@ -76,6 +78,7 @@ export function caseEffectLayout(
 	appendedRoot?: readonly Uuid[],
 	includeGeneratedOnly = false,
 	placements?: ReadonlyMap<Uuid, CasePlacement>,
+	pendingGroups?: ReadonlySet<Uuid>,
 ): readonly CaseEffectLayoutNode[] | undefined {
 	const { children, parents } = submissionLayout(
 		formUuid,
@@ -209,15 +212,15 @@ export function caseEffectLayout(
 			} else {
 				const nested = walk(uuid);
 				if (nested.length === 0) continue;
+				const condition = "relevant" in field ? field.relevant : undefined;
 				if (
-					"relevant" in field &&
-					field.relevant &&
-					field.relevant.kind !== "match-all"
+					(condition && condition.kind !== "match-all") ||
+					pendingGroups?.has(uuid)
 				)
 					nodes.push({
 						kind: "relevant-group",
 						fieldUuid: uuid,
-						condition: field.relevant,
+						condition,
 						children: nested,
 					});
 				else nodes.push(...nested);
@@ -286,7 +289,7 @@ export function walkCaseTypeFlow(
 				for (const operation of node.operations)
 					apply(current, operation, node.kind, ancestors);
 			} else if (node.kind === "relevant-group") {
-				if (node.condition.kind === "match-none") continue;
+				if (node.condition?.kind === "match-none") continue;
 				const entered = new Map(current);
 				walk(node.children, entered, [...ancestors, node]);
 				// A new ID exists only on the executed branch. Later children

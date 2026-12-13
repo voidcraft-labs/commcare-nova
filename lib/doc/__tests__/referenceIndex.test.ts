@@ -19,6 +19,7 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
+	addFixtureField,
 	buildDoc,
 	caseListConfig,
 	f,
@@ -1708,7 +1709,7 @@ describe("incremental maintenance", () => {
 				},
 			];
 		else own.writes[0].via = [{ identifier, throughCaseType: "household" }];
-		return { doc, parent, household, member, check };
+		return { doc, parent, household, member, own, check };
 	}
 
 	function sharedUpdate(mode: "link" | "linked write") {
@@ -1932,39 +1933,34 @@ describe("incremental maintenance", () => {
 		check(hold(aligned, first, "other"), true);
 	});
 
-	it("refuses moving a question whose new root name would remove the link its choices need", () => {
-		const { first, aligned } = repeatedMembers();
-		const group = testUuid("details");
-		const uuid = testUuid("village-choice");
-		const grouped = edit(aligned, {
-			kind: "addField",
-			parentUuid: first,
-			field: { kind: "group", uuid: group, id: "details" },
-		});
-		const doc = edit(grouped, {
-			kind: "addField",
-			parentUuid: group,
-			field: {
-				kind: "single_select",
-				uuid,
-				id: "case_load_member0",
-				label: proseText("Village"),
-				optionsSource: {
-					kind: "cases",
-					caseType: "village",
-					labelProperty: "case_name",
-					filter: exists(ancestorPath(relationStep("guardian"))),
-				},
+	function villagePicker(id: string) {
+		return {
+			kind: "single_select" as const,
+			uuid: testUuid("village-choice"),
+			id,
+			label: proseText("Village"),
+			optionsSource: {
+				kind: "cases" as const,
+				caseType: "village",
+				labelProperty: "case_name",
+				filter: exists(ancestorPath(relationStep("guardian"))),
 			},
-		});
+		};
+	}
+
+	function expectLostGuardian(
+		doc: BlueprintDoc,
+		uuid: Uuid,
+		toParentUuid: Uuid,
+		picker: Uuid,
+	) {
 		assertAdmittedDoc(doc);
-		// At the root the question displaces the first load's tag. The
-		// destination reuses the first member and no village gets a guardian.
-		const move = { uuid, toParentUuid: first };
-		const command = { kind: "moveField" as const, ...move, after: null };
-		expect(
-			fieldPlacementVerdict(doc, { ...move, kind: "single_select" }),
-		).toMatchObject({ ok: false, reason: "expression-invalid-after-move" });
+		const command = {
+			kind: "moveField" as const,
+			uuid,
+			toParentUuid,
+			after: null,
+		};
 		const verdict = mutationCommitVerdict(
 			doc,
 			[command],
@@ -1973,10 +1969,34 @@ describe("incremental maintenance", () => {
 		expect(verdict.ok ? [] : verdict.findings).toContainEqual(
 			expect.objectContaining({
 				code: "CASE_SELECT_FILTER_INVALID",
-				location: expect.objectContaining({ fieldUuid: uuid }),
+				location: expect.objectContaining({ fieldUuid: picker }),
 				details: expect.objectContaining({ checkCode: "relation-destination" }),
 			}),
 		);
+		expect(
+			fieldPlacementVerdict(doc, {
+				uuid,
+				toParentUuid,
+				kind: doc.fields[uuid].kind,
+			}),
+		).toMatchObject({ ok: false, reason: "expression-invalid-after-move" });
+		return command;
+	}
+
+	it("refuses moving a question whose new root name would remove the link its choices need", () => {
+		const { first, aligned } = repeatedMembers();
+		const group = testUuid("details");
+		const field = villagePicker("case_load_member0");
+		const { uuid } = field;
+		const grouped = edit(aligned, {
+			kind: "addField",
+			parentUuid: first,
+			field: { kind: "group", uuid: group, id: "details" },
+		});
+		const doc = edit(grouped, { kind: "addField", parentUuid: group, field });
+		// At the root the question displaces the first load's tag. The
+		// destination reuses the first member and no village gets a guardian.
+		const command = expectLostGuardian(doc, uuid, first, uuid);
 
 		// A similar name that takes no load's place still shares inference.
 		const free = edit(doc, {
@@ -1988,6 +2008,105 @@ describe("incremental maintenance", () => {
 		const allowed = apply(free, [command]);
 		expect(shareInferenceAcrossMove(free, allowed, new Set([uuid]))).toBe(true);
 	});
+
+	it.each(["ordinary", "shared"] as const)(
+		"rechecks a village picker when moving a type change in the %s entry passing a case on Android",
+		(entry) => {
+			const { doc, own, member } = memberUpdate("link");
+			doc.appSettings.runsOnlyOn = "android";
+			// The destination saves only the link and keeps the incoming type.
+			delete own.writes;
+			own.placement = {
+				kind: "save-to-case",
+				path: ["nova_operations", "save_guardian"],
+				noImplicitUpdate: true,
+			};
+			const menu = doc.modules[chosen.households];
+			menu.caseType = "member";
+			if (!menu.caseListConfig) throw new Error("Expected the source list.");
+			menu.caseListConfig.additionalCaseTypes = ["village"];
+			const source = doc.forms[chosen.householdForm];
+			const link = {
+				uuid: testUuid("continue"),
+				target: {
+					type: "form" as const,
+					moduleUuid: chosen.members,
+					formUuid: chosen.memberForm,
+				},
+			};
+			if (entry === "ordinary") source.formLinks = [link];
+			else {
+				// Only the shared entry continues. In an Advanced menu Search
+				// can select a village even though browsing lists just members.
+				menu.caseListConfig.searchInputs = [
+					simpleSearchInputDef(
+						testUuid("search"),
+						"name",
+						"Name",
+						"text",
+						"case_name",
+					),
+				];
+				const choice = {
+					...member,
+					uuid: testUuid("source-choice"),
+					source: { kind: "choose" as const, module: menu.uuid },
+				};
+				source.caseSelections = [choice];
+				const uuid = testUuid("shared-source");
+				doc.forms[uuid] = {
+					uuid,
+					id: "shared_source",
+					name: "Shared source",
+					type: "followup",
+					shadowOf: {
+						form: source.uuid,
+						selections: [replacementFormSelection(choice)],
+					},
+					formLinks: [link],
+				};
+				doc.formOrder[menu.uuid].push(uuid);
+				doc.fieldOrder[uuid] = [];
+			}
+			const optional = testUuid("optional");
+			addFixtureField(doc, source.uuid, {
+				kind: "group",
+				uuid: optional,
+				id: "optional",
+				relevant: eq(
+					formField(uuidByFieldId(doc, "household_note")),
+					literal("join"),
+				),
+			});
+			const group = testUuid("enrollment");
+			addFixtureField(doc, optional, {
+				kind: "group",
+				uuid: group,
+				id: "enrollment",
+			});
+			const operationUuid = testUuid("convert");
+			source.caseOperations?.push({
+				uuid: operationUuid,
+				id: "convert",
+				action: "update",
+				caseType: "member",
+				target: { kind: "session" },
+				retype: "member",
+			});
+			addFixtureField(doc, group, {
+				kind: "case_change",
+				uuid: testUuid("convert-position"),
+				id: "convert",
+				operationUuid,
+			});
+			const picker = villagePicker("village");
+			addFixtureField(doc, group, picker);
+			doc.refIndex = buildReferenceIndex(doc);
+			// At the root the update always runs. The next form can no longer
+			// receive a village, so the picker loses its only guardian link.
+			expectLostGuardian(doc, group, source.uuid, picker.uuid);
+		},
+	);
 
 	it("tracks the selected case passed to another form on Android", () => {
 		const { doc, check } = sharedUpdate("link");

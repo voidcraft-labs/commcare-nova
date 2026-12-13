@@ -1161,6 +1161,7 @@ describe("a read no one name walks for every member", () => {
 		"saved index only",
 		"implicit type update",
 		"property write",
+		"date on the skipped type",
 		"session retype",
 		"disabled session retype",
 		"earlier empty update",
@@ -1282,12 +1283,21 @@ describe("a read no one name walks for every member", () => {
 					noImplicitUpdate: true,
 				}),
 			};
-			if (change === "property write") {
+			if (
+				change === "property write" ||
+				change === "date on the skipped type"
+			) {
 				const member = changed.caseTypes?.find(
 					(type) => type.name === "member",
 				);
 				if (!member) throw new Error("Missing the member case type.");
-				member.properties.push({ name: "remark", label: proseText("Remark") });
+				member.properties.push({
+					name: "remark",
+					label: proseText("Remark"),
+					...(change === "date on the skipped type" && {
+						data_type: "date" as const,
+					}),
+				});
 				update.writes = [{ property: "remark", value: term(answer) }];
 			}
 
@@ -1311,6 +1321,12 @@ describe("a read no one name walks for every member", () => {
 				...changed,
 				fields: { ...changed.fields, [note.uuid]: plain },
 			};
+			if (change === "date on the skipped type") {
+				// The household answer is text. Without the pet it would be
+				// written to the member's date property instead of the visit.
+				expect(codes(writer)).toEqual(["CASE_OPERATION_TARGET_TYPE_MISMATCH"]);
+				return;
+			}
 			expect(codes(writer)).toEqual([]);
 			const app = expandDoc(writer);
 			const form = app.modules[0]?.forms[0] as unknown as { unique_id: string };

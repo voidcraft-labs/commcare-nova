@@ -191,6 +191,59 @@ it("keeps the chosen type after an Advanced close and a saved close without an u
 	check(true);
 });
 
+it.each(["next form", "same form"] as const)(
+	"follows the text guard on a saved close before a link in the %s",
+	(where) => {
+		const { doc, first, next, last, check } = linkedVisits();
+		const source = doc.forms[next.formUuid];
+		const write = {
+			property: "external_id",
+			value: term(formField(doc.fieldOrder[next.formUuid][0])),
+		};
+		const close: CaseOperation = {
+			uuid: testUuid("finish-visit"),
+			id: "finish",
+			action: "close",
+			caseType: "visit",
+			target: { kind: "session" },
+			writes: [write],
+			placement: { kind: "save-to-case", path: ["nova_operations", "finish"] },
+		};
+		doc.forms[first.formUuid].formLinks = [next.link];
+		source.caseOperations = [close];
+		if (where === "next form") source.formLinks = [last.link];
+		else {
+			source.caseOperations.push({
+				uuid: testUuid("refer-visit"),
+				id: "refer",
+				action: "update",
+				caseType: "visit",
+				target: { kind: "session" },
+				links: doc.forms[last.formUuid].caseOperations?.[0].links,
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "refer"],
+					noImplicitUpdate: true,
+				},
+			});
+			delete doc.forms[last.formUuid].caseOperations;
+		}
+		check(false);
+		// Skipping only the close still submits the write and its guard.
+		close.closeCondition = { kind: "match-none" };
+		check(false);
+		close.writes = [{ ...write, nativeScalar: "raw" }];
+		check(true);
+		close.writes = [write];
+		delete close.placement;
+		check(false);
+		// Without a separate close condition an Advanced load can carry
+		// this answer without emitting a text guard.
+		delete close.closeCondition;
+		check(true);
+	},
+);
+
 it("follows an otherwise link through a cycle until a submitted type change", () => {
 	const { doc, first, next, last, check } = linkedVisits();
 	const start = doc.forms[first.formUuid];
@@ -661,6 +714,31 @@ it.each(["literal", "answer"] as const)(
 		// A successful typed lookup still changes that exact ID.
 		delete convert.placement;
 		expect(owners()).toEqual(["reviewed"]);
+		delete convert.retype;
+		convert.rename = term(literal("Checked"));
+		convert.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", "review"],
+			fixedGuardTypes: { text: "reviewed" },
+		};
+		expect(owners()).toEqual(["reviewed"]);
+		delete convert.placement.fixedGuardTypes;
+		convert.guardTypeExpressions = [
+			{ guard: "text", value: term(literal("clinic")) },
+		];
+		expect(owners()).toEqual(["clinic"]);
+		delete convert.guardTypeExpressions;
+		delete convert.placement;
+		expect(owners()).toEqual(["visit"]);
+		// Even without a guard, a successful lookup requires a visit
+		// on entry. Skipping the whole lookup removes that constraint.
+		delete convert.rename;
+		convert.writes = [{ property: "note", value: term(literal("checked")) }];
+		expect(owners()).toEqual(["visit"]);
+		convert.condition = { kind: "match-none" };
+		expect(owners()).toEqual(all);
+		delete convert.condition;
+		convert.retype = "reviewed";
 		connect.target = {
 			kind: "expression",
 			expr: term(
@@ -670,6 +748,63 @@ it.each(["literal", "answer"] as const)(
 			),
 		};
 		expect(owners()).toEqual(all);
+	},
+);
+
+it.each(["root", "repeat"] as const)(
+	"follows a generated case ID reused by a second create at the %s",
+	(scope) => {
+		const { doc, last } = linkedVisits();
+		const form = doc.forms[last.formUuid];
+		form.type = "survey";
+		const create = (
+			id: string,
+			caseType: string,
+		): Extract<CaseOperation, { action: "create" }> => ({
+			uuid: testUuid(id),
+			id,
+			action: "create",
+			caseType,
+			target: { kind: "new" },
+			name: term(literal("New case")),
+			placement: { kind: "save-to-case", path: ["nova_operations", id] },
+		});
+		const visit = create("first", "visit");
+		const clinic = create("second", "clinic");
+		clinic.target = {
+			kind: "new",
+			expr: { kind: "id-of", opUuid: visit.uuid },
+		};
+		const connect: CaseOperation = {
+			uuid: testUuid("connect"),
+			id: "connect",
+			action: "update",
+			caseType: "visit",
+			target: { kind: "op", opUuid: visit.uuid },
+			links: form.caseOperations?.[0].links,
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "connect"],
+				noImplicitUpdate: true,
+			},
+		};
+		form.caseOperations = [visit, clinic, connect];
+		if (scope === "repeat") repeatReviews(doc, last.formUuid);
+		const owners = () => {
+			const graph = appCaseRelationCatalog(doc);
+			return ["visit", "clinic"].filter(
+				(type) => graph.edges(type, "referral").length,
+			);
+		};
+		expect(owners()).toEqual(["clinic"]);
+		clinic.condition = eq(
+			formField(doc.fieldOrder[last.formUuid][0]),
+			literal("overwrite"),
+		);
+		expect(owners()).toEqual(["visit", "clinic"]);
+		delete clinic.condition;
+		clinic.target = { kind: "new" };
+		expect(owners()).toEqual(["visit"]);
 	},
 );
 

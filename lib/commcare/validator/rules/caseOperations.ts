@@ -115,6 +115,11 @@ import {
 	retainedExternalIdDayRead,
 } from "@/lib/domain/basicCaseSlots";
 import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
+import {
+	caseLinkEntriesOf,
+	directLinkEffects,
+	linkTypesDependOnLayout,
+} from "@/lib/domain/caseLinkOwners";
 import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
 import {
 	possibleCaseOperationWriteTypes,
@@ -549,6 +554,12 @@ export function validateCaseOperations(
 		operations,
 		placements,
 	);
+	const writeTargets = savedWriteTargets(
+		ctx,
+		operations,
+		placements,
+		targetOrder,
+	);
 	for (const violation of targetOrder.violations) {
 		const operation = operations.find(
 			(candidate) => candidate.uuid === violation.operationUuid,
@@ -653,7 +664,7 @@ export function validateCaseOperations(
 		validateOperation(ctx, operation, priorCreates, errors);
 		const writtenTypes = typesWrittenBy(
 			operation,
-			targetOrder.directTargetTypes.get(operation.uuid),
+			writeTargets.get(operation.uuid),
 		);
 		if (
 			writtenTypes !== undefined &&
@@ -2816,6 +2827,46 @@ function validateCreateTypeChoice(
 				"A create that chooses between case types needs a new case, compatible saved properties, and no connected case changes.",
 			),
 		);
+}
+
+/** The generated block keeps the types that fixed its wire shape. A required
+ * link can make an earlier conversion conditional, though, so a later saved
+ * property must also fit the case left behind when the conversion skips.
+ * Check each way of entering the same form that Preview can play. */
+function savedWriteTargets(
+	ctx: OperationRuleContext,
+	operations: readonly CaseOperation[],
+	placements: ReturnType<typeof planPlacements>["placements"],
+	order: ReturnType<typeof analyzeCaseOperationTargetOrder>,
+): ReadonlyMap<Uuid, ReadonlySet<string>> {
+	if (!linkTypesDependOnLayout(operations)) return order.directTargetTypes;
+	const saved = operations.filter(
+		(op) =>
+			op.writes?.length &&
+			placements.get(op.uuid)?.placement.kind === "save-to-case",
+	);
+	if (!saved.length) return order.directTargetTypes;
+	const targets = new Map<Uuid, ReadonlySet<string>>(order.directTargetTypes);
+	for (const entry of caseLinkEntriesOf(ctx.doc, ctx.formUuid)) {
+		const effects = directLinkEffects(
+			ctx.doc,
+			ctx.formUuid,
+			ctx.module.caseType,
+			order,
+			entry,
+		);
+		for (const operation of saved) {
+			const incoming = effects.get(operation.uuid)?.incoming;
+			if (!incoming?.size) continue;
+			const prior = targets.get(operation.uuid);
+			const declared = operationCaseType(ctx.doc, ctx.formUuid, operation);
+			targets.set(
+				operation.uuid,
+				new Set([...(prior ?? (declared ? [declared] : [])), ...incoming]),
+			);
+		}
+	}
+	return targets;
 }
 
 /** The types `operation`'s writes may reach, given the types its case may

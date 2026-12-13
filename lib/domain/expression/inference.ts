@@ -57,7 +57,7 @@ import type {
 	CaseType,
 	PersistableDoc,
 } from "../blueprint";
-import { linkTypesDependOnLayout } from "../caseLinkOwners";
+import { hasCarryingEntry, linkTypesDependOnLayout } from "../caseLinkOwners";
 import { fieldPreload } from "../casePreload";
 import {
 	CASTING_PROPERTY_TYPES,
@@ -331,9 +331,9 @@ function namedByInference(doc: PersistableDoc): ReadonlySet<string> {
  * Lets `moved`'s inference stand for `candidate`'s, when `candidate` is
  * `moved` with `subtree` moved to another parent in its own form and the move
  * provably decides no inferred fact. A move can change a Hidden Value's
- * context, a writer's repeat, or which case type receives a later link
- * through a new case's ID. Even moving an unrelated question can reorder
- * submitted changes in that last case. Returns whether inference was shared.
+ * context, a writer's repeat, or which case type receives a later link.
+ * Even moving an unrelated question can reorder submitted changes in that
+ * last case. Returns whether inference was shared.
  */
 export function shareInferenceAcrossMove(
 	moved: PersistableDoc,
@@ -345,9 +345,12 @@ export function shareInferenceAcrossMove(
 	if (first !== undefined) {
 		const source = withFieldParent(moved);
 		const form = formOfField(source, first);
+		// A change inside a group can decide which type Android passes
+		// to the form that writes the link, even through a shared entry.
 		if (
 			form !== undefined &&
-			linkTypesDependOnLayout(moved.forms[form].caseOperations ?? [])
+			(linkTypesDependOnLayout(moved.forms[form].caseOperations ?? []) ||
+				hasCarryingEntry(moved, form))
 		)
 			return false;
 		// A root question can take a generated load's name. The tag decides

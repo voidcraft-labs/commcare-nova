@@ -485,66 +485,79 @@ it("keeps both guardian owners when the worker condition also reads the guardian
 	expect(graph.edges("visit")).toEqual([guardian]);
 });
 
-it("keeps a member’s guardian when the conversion group condition depends on another link", async () => {
-	const companion = { ...guardian, identifier: "companion", targetType: "pet" };
-	const conversion = hasProperty("visit", companion, "district");
-	const note = hasProperty("member", guardian, "village");
-	const followup = testUuid("add-companion");
-	const record = testUuid("record-id");
-	const doc = memberRegistration(conversion, {
-		uuid: followup,
-		name: "Add companion",
-		type: "followup",
-		fields: [
-			f({ kind: "text", id: "record_id", uuid: record }),
-			f({ kind: "text", id: "note", relevant: note }),
-		],
-	});
-	doc.caseTypes?.push({
-		name: "pet",
-		properties: [{ name: "district", label: proseText("District") }],
-	});
-	// The ID can name a visit despite the member label. Until that link
-	// resolves, the conversion looks unconditional and the reader can lose
-	// the link that a member keeps when the group is skipped.
-	doc.forms[followup].caseOperations = [
-		...(doc.forms[followup].caseOperations ?? []),
-		{
-			uuid: testUuid("link-companion"),
-			id: "link_companion",
-			action: "update",
-			caseType: "member",
-			target: { kind: "expression", expr: term(formField(record)) },
-			placement: {
-				kind: "save-to-case",
-				path: ["nova_operations", "link_companion"],
-				keepTargetId: true,
-				noImplicitUpdate: true,
-			},
-			links: [
-				{
-					...companion,
-					target: { kind: "expression", expr: term(literal("pet-1")) },
-					keepTargetId: true,
-				},
+it.each(["another link", "both links"] as const)(
+	"keeps a member’s guardian when the conversion group condition depends on %s",
+	async (reads) => {
+		const companion = {
+			...guardian,
+			identifier: "companion",
+			targetType: "pet",
+		};
+		const district = hasProperty("visit", companion, "district");
+		const village = hasProperty("member", guardian, "village");
+		const both = reads === "both links";
+		const conversion = both ? and(district, village) : district;
+		const followup = testUuid("add-companion");
+		const record = testUuid("record-id");
+		const doc = memberRegistration(conversion, {
+			uuid: followup,
+			name: "Add companion",
+			type: "followup",
+			fields: [
+				f({ kind: "text", id: "record_id", uuid: record }),
+				// When both links are needed, only the conversion reads village.
+				...(both ? [] : [f({ kind: "text", id: "note", relevant: village })]),
 			],
-		},
-	];
-	const reading = readHqApp(await inputFor(exportedBody(doc)));
-	if (reading.kind !== "read")
-		throw new Error(JSON.stringify(reading.findings));
-	expect(reading.defects).toEqual([]);
-	const adopted = reading.draft.doc;
-	const graph = new CaseRelationCatalog(adopted.caseTypes ?? []);
-	expect(graph.edges("visit", "companion")).toEqual([companion]);
-	expect(graph.edges("member", "guardian")).toEqual([guardian]);
-	expect(adopted.fields[fieldNamed(adopted, "visits")]).toMatchObject({
-		relevant: conversion,
-	});
-	expect(adopted.fields[fieldNamed(adopted, "note")]).toMatchObject({
-		relevant: note,
-	});
-});
+		});
+		doc.caseTypes?.push({
+			name: "pet",
+			properties: [{ name: "district", label: proseText("District") }],
+		});
+		// The ID can name a visit despite the member label. Until that link
+		// resolves, the conversion looks unconditional and the reader can lose
+		// the link that a member keeps when the group is skipped.
+		doc.forms[followup].caseOperations = [
+			...(doc.forms[followup].caseOperations ?? []),
+			{
+				uuid: testUuid("link-companion"),
+				id: "link_companion",
+				action: "update",
+				caseType: "member",
+				target: { kind: "expression", expr: term(formField(record)) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "link_companion"],
+					keepTargetId: true,
+					noImplicitUpdate: true,
+				},
+				links: [
+					{
+						...companion,
+						target: { kind: "expression", expr: term(literal("pet-1")) },
+						keepTargetId: true,
+					},
+				],
+			},
+		];
+		const reading = readHqApp(await inputFor(exportedBody(doc)));
+		if (reading.kind !== "read")
+			throw new Error(JSON.stringify(reading.findings));
+		expect(reading.defects).toEqual([]);
+		const adopted = reading.draft.doc;
+		const graph = new CaseRelationCatalog(adopted.caseTypes ?? []);
+		expect(graph.edges("visit", "companion")).toEqual([companion]);
+		expect(graph.edges("member", "guardian")).toEqual([guardian]);
+		expect(graph.edges("visit", "guardian")).toEqual([guardian]);
+		expect(adopted.fields[fieldNamed(adopted, "visits")]).toMatchObject({
+			kind: "group",
+			relevant: conversion,
+		});
+		if (!both)
+			expect(adopted.fields[fieldNamed(adopted, "note")]).toMatchObject({
+				relevant: village,
+			});
+	},
+);
 
 it.each([
 	{ type: "registration", connect: "same" },
