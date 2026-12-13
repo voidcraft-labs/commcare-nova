@@ -409,6 +409,7 @@ class XPathWorkerEvaluationFailure extends Error {
 					? {
 							instanceId: cause.missedIn,
 							...(cause.missingInstance && { missingInstance: true }),
+							...(cause.missingSessionDatum && { missingSessionDatum: true }),
 						}
 					: undefined;
 	}

@@ -13,7 +13,7 @@ import type { VolatileObservation } from "./volatileValues";
  * not add request payloads to diagnostics.
  */
 
-export const XPATH_WORKER_PROTOCOL_VERSION = 13 as const;
+export const XPATH_WORKER_PROTOCOL_VERSION = 14 as const;
 
 /** Build identity shared by the host chunk and the independently bundled
  * public Worker. Production receives Cloud Build's immutable UUID; local and
@@ -225,7 +225,11 @@ export interface XPathRuntimeSuccess {
  * refusal and never reports it.
  */
 export type XPathWorkerDataRefusal =
-	| { readonly instanceId: string; readonly missingInstance?: true }
+	| {
+			readonly instanceId: string;
+			readonly missingInstance?: true;
+			readonly missingSessionDatum?: true;
+	  }
 	| { readonly kind: "invalid-case-opened-date" };
 
 export interface XPathRuntimeFailure {

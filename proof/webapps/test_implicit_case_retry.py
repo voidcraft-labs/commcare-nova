@@ -4,8 +4,10 @@ HQ's WorkflowHelper.get_frame_children puts the common visit before Finish
 even with Browse, which _get_entries_datums excludes. Core's CommCareSession
 checks every command in getDataNeededByAllEntries. Browse needs a different
 datum, so MenuSessionFactory.rebuildSessionFromFrame can select Finish before
-it rejects the clinic. Two eligible visits keep auto-selection from masking
-what Web Apps shows before Search, after Search and after the worker chooses.
+it rejects the clinic. Without Browse, CommCareSession.getNeededData still
+asks for a command when Finish is the only form. The menu ID names no entry
+and FormplayerPropertyManager.isAutoAdvanceMenu defaults to false. Two
+eligible visits keep auto-selection from masking what the worker sees.
 """
 
 from lxml import etree
@@ -28,7 +30,7 @@ INSPECT = "Inspect visit"
 VISIT_LIST = ["1"]
 
 
-def _author(state, *, browse):
+def _author(state, *, browse, single):
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, LoadUpdateAction
 
     author = Authoring(state, {}, "implicit-case-retry", operation=state.operation)
@@ -41,8 +43,11 @@ def _author(state, *, browse):
     _pages.save_module_attributes(author, app_id, 0, [("additional_case_types", "clinic")], "include clinics")
 
     new_advanced_module(author, app_id, "Completion")
-    _pages.new_form(author, app_id, 1)
-    for index, (title, field) in enumerate(((FINISH, "final_note"), (INSPECT, "comment"))):
+    forms = [(FINISH, "final_note")]
+    if not single:
+        _pages.new_form(author, app_id, 1)
+        forms.append((INSPECT, "comment"))
+    for index, (title, field) in enumerate(forms):
         _pages.save_form_attributes(author, app_id, 1, index, [("name", title)], title)
         ops.upload_form_source(author, app_id, 1, index, _source((field, title, "string")), field)
 
@@ -58,7 +63,7 @@ def _author(state, *, browse):
         [load] = visits.get_form(0).actions.load_update_cases
         load.case_properties = {"final_note": ConditionalCaseUpdate(question_path="/data/final_note")}
 
-    _pages.change_app_model(author, app_id, "give both forms the same visit selection", configure)
+    _pages.change_app_model(author, app_id, "use the same visit selection for every form", configure)
     if browse:
         _pages.save_module_attributes(author, app_id, 1, [
             ("case_list-show", "true"), ("case_list-label", "Browse"),
@@ -77,24 +82,30 @@ def test_replacing_a_clinic_offers_both_visit_forms(hq, formplayer_runner, edito
     _check_retry(formplayer_runner, editor_driver, evidence, browse=False)
 
 
+def test_replacing_a_clinic_still_offers_finish_when_it_is_the_only_form(
+    hq, formplayer_runner, editor_driver, evidence,
+):
+    _check_retry(formplayer_runner, editor_driver, evidence, browse=False, single=True)
+
+
 def test_browse_keeps_finish_selected_when_replacing_a_clinic(hq, formplayer_runner, editor_driver, evidence):
     _check_retry(formplayer_runner, editor_driver, evidence, browse=True)
 
 
-def _check_retry(formplayer_runner, editor_driver, evidence, *, browse):
+def _check_retry(formplayer_runner, editor_driver, evidence, *, browse, single=False):
     visit_list = [*VISIT_LIST, "0"] if browse else VISIT_LIST
-    choose_inspect = [] if browse else steps.click(
-        steps.MENU_ROW, INSPECT, within=steps.WITHIN_MS, or_skip_to="end",
+    followup_title = FINISH if single or browse else INSPECT
+    choose_form = [] if browse else steps.click(
+        steps.MENU_ROW, followup_title, within=steps.WITHIN_MS, or_skip_to="end",
     )
     # Keep the observed screen if a menu appears where the link should open a form.
     form, settle = steps.arrive(form=True)
     with hq_check(carried.BASE.configuration) as (state, _):
-        app_id = _author(state, browse=browse)
+        app_id = _author(state, browse=browse, single=single)
         app = operations.held_app(state, app_id)
         mixed, completion = app.get_modules()
         opening_xmlns = mixed.get_form(0).xmlns
-        finish_xmlns = completion.get_form(0).xmlns
-        inspect_xmlns = completion.get_form(1).xmlns
+        followup_xmlns = completion.get_form(0 if followup_title == FINISH else 1).xmlns
         suite = etree.fromstring(app.create_suite())
         with (
             serve(state, None, app_id, runner=formplayer_runner, database=carried._database()) as release,
@@ -113,7 +124,7 @@ def _check_retry(formplayer_runner, editor_driver, evidence, *, browse):
                 *steps.click(f"#menu-region [id='row-{carried.OTHER}']", within=steps.WITHIN_MS, or_skip_to="end"),
                 {"awaitRequest": {"method": "POST", "pathname": steps.NAVIGATE}, "sinceMark": True},
                 *steps.arrive(any_screen=True), steps.SCREEN,
-                *choose_inspect, {**form, "within": steps.WITHIN_MS, "orSkipTo": "end"}, settle,
+                *choose_form, {**form, "within": steps.WITHIN_MS, "orSkipTo": "end"}, settle,
                 *steps.answer("0", "Reviewed"), *steps.submit_and_land(),
                 {"label": "end"},
             ], release.acting, deadline=180)
@@ -138,7 +149,7 @@ def _check_retry(formplayer_runner, editor_driver, evidence, *, browse):
         ("datum", "case_id_load_visit0", SESSION + "case_id"),
         ("command", None, "'m1-f0'"),
     ], etree.tostring(frame)
-    forms = ["m1-f0", "m1-f1"]
+    forms = ["m1-f0"] if single else ["m1-f0", "m1-f1"]
     assert suite.xpath("./menu[@id='m1']/command/@id") == (forms + ["m1-case-list"] if browse else forms)
     for command in forms:
         [choice] = suite.xpath(f"./entry[command/@id='{command}']/session/datum[@nodeset]")
@@ -165,14 +176,16 @@ def _check_retry(formplayer_runner, editor_driver, evidence, *, browse):
         assert screen_kind(selection["screen"]) == "form", selection
         assert replaced["form"]["title"] == FINISH, replaced
     else:
-        assert [row["displayText"] for row in selection["screen"]["commands"]] == [FINISH, INSPECT], selection
-        assert [item["text"] for item in replaced["commands"]] == [FINISH, INSPECT], replaced
+        expected = [FINISH] if single else [FINISH, INSPECT]
+        assert screen_kind(selection["screen"]) == "commands", selection
+        assert [row["displayText"] for row in selection["screen"]["commands"]] == expected, selection
+        assert [item["text"] for item in replaced["commands"]] == expected, replaced
     assert [answer["status"] for answer in answers] == ["success", "success"], answers
     opening, followup = sent
     assert carried._submission(opening, opening_xmlns, "opening_note", "Ready")[0] == carried.CLINIC
-    if browse:
-        assert carried._submission(followup, finish_xmlns, "final_note", "Reviewed")[0] == carried.OTHER
+    if followup_title == FINISH:
+        assert carried._submission(followup, followup_xmlns, "final_note", "Reviewed")[0] == carried.OTHER
     else:
         root = etree.fromstring(followup)
-        assert etree.QName(root).namespace == inspect_xmlns
+        assert etree.QName(root).namespace == followup_xmlns
         assert root.findtext("{*}comment") == "Reviewed", followup

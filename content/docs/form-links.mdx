@@ -143,9 +143,9 @@ which one. The link's detail screen shows what its destination needs:
   manual assignment may be unavailable; Nova names the link and offers
   automatic matching or a destination whose forms read their own case, which
   supports manual values.
-- A destination that carries a case runs only when the worker's device holds
-  that case. A value that names no case of that type never opens the
-  destination; the next one, or the form's Otherwise, runs instead.
+- When **Work it out here** names a case the device doesn’t hold for
+  that type, the link skips that destination and tries the next one or
+  the form’s Otherwise.
 - A module's form list needs nothing carried: the person picks a case when
   they arrive. A link to a module carries no values.
 
@@ -196,5 +196,14 @@ describes for each case.
 
 On Android every destination that applies runs in order; in Web Apps the
 first does. The Otherwise runs when no destination with a condition or a
-carried case runs, and a carried case opens the destination directly. What you
-see in Preview is what the app does on the platform Preview runs as.
+carried case runs.
+
+For example, a worker picks a clinic on a list that also shows visits.
+A link automatically carries the clinic to a form that asks for a visit.
+Android can open the form on the clinic. Web Apps checks the visit list
+again. If the list opens empty, a search with no text shows the available
+visits. In Preview, press Enter in the empty filter to see them.
+
+If the menu asks for a visit before a form, choosing a replacement brings
+up the menu’s forms, even if the link named a particular one. If the form
+was already chosen, the worker continues in that form with the new visit.

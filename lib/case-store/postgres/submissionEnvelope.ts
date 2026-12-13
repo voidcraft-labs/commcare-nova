@@ -3461,11 +3461,13 @@ function generatedCaseLeaf(
 		requiresAnswer = placement?.renameRequiresPresentAnswer === true;
 		if (operation.renameOnlyIfChanged) changedProperty = "case_name";
 	} else if (update && facet.name === "case_type") {
+		// A later calculation can read the physical type leaf before the
+		// transaction applies the update. A shared entry keeps the value
+		// printed by the original form, even when its chosen case differs.
+		const type = operation.retype ?? producer.envelope.implicitType;
 		expression =
 			operation.retypeExpression ??
-			(operation.retype === undefined
-				? expression
-				: { kind: "term", term: { kind: "literal", value: operation.retype } });
+			(type === undefined ? expression : textValue(type));
 		condition = operation.retypeCondition ?? condition;
 	} else if (update && facet.name === "owner_id") {
 		expression =

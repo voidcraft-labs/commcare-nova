@@ -2078,7 +2078,10 @@ them apart from a fault by the error's type, never its message; a miss in the
 form's own instance stays a fault. The worker carries the instance id as
 `XPathRuntimeFailure.refusal`, beside the diagnostic `error` (which names no
 authored data), and `workerFailureError` raises it on the host as the same
-`XPathInvalidPathError`. Each surface says what a phone does and what to
+`XPathInvalidPathError`. A missing choice under `/session/data` also
+carries `missingSessionDatum` without the key. Only a missing worker value
+under `/session/user/data` calls for guidance about the worker's assignment.
+Each surface says what a phone does and what to
 change (`runtimeMessages.ts::dataRefusalCopy`, from
 `previewDataRefusalSubject`: places, a table by name, a question's or Search
 field's choices, a blank search answer), and nothing reaches `faultReporter`
@@ -2213,8 +2216,9 @@ Where the rejected choice precedes the form command, its replacement
 opens the menu. This includes an ordinary case-first list that can open
 its sole match automatically. A link can supply that list with a bound
 case ID. Each form resolves the menu's case through its own implicit
-selection. Where the choice follows the form command the worker stays
-in that form. A retry must still identify the exact picker and rejected
+selection. A separate Browse entry asking for a different case makes
+Core choose the command first. Where the choice follows the command the
+worker stays in that form. A retry must still identify the picker and rejected
 ID from the submission.
 
 A retained command continues its task even if the save changes its menu

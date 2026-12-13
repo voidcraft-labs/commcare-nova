@@ -10,7 +10,11 @@ import {
 	formLinkProjectionContext,
 } from "@/lib/commcare/formLinkProjection";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
-import { CASE_LOADING_FORM_TYPES, moduleUuidOfForm } from "@/lib/domain";
+import {
+	CASE_LOADING_FORM_TYPES,
+	moduleUuidOfForm,
+	screenChoosesCaseFirst,
+} from "@/lib/domain";
 import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import {
@@ -163,6 +167,10 @@ export function sharedMenuChoice(doc: BlueprintDoc, formUuid: Uuid) {
 	const { prefix, choices } = frame;
 	const { screen } = screenOfFrame(ctx, prefix);
 	if (screen.kind !== "menu" || screen.moduleUuid !== menu) return;
+	// HQ groups form entries when it builds the link frame. Core asks
+	// every entry on the screen, including a separate Browse command,
+	// whether it needs this case before choosing a command.
+	if (!screenChoosesCaseFirst(doc, screen)) return;
 	const [choice] = choices;
 	if (
 		choices.length === 1 &&

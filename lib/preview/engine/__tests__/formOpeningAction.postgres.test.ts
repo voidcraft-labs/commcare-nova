@@ -7485,6 +7485,7 @@ it.each([
 	async (route, change) => {
 		const shared = testUuid("shared-direct-selection");
 		const closes = change === "close" || change === "close-only";
+		const readsCloseType = route === "shared" && change === "close";
 		const alternate = "visitor";
 		const actual = "visitor-opened";
 		const { app, pool, request, device, doc } = await openPracticeForm(
@@ -7566,6 +7567,48 @@ it.each([
 					};
 				});
 
+				if (readsCloseType) {
+					// A later block on the second person reads the first block's
+					// generated update, even though the first choice was a visitor.
+					const person = blueprint.caseTypes?.find(
+						({ name }) => name === "person",
+					);
+					if (!person) throw new Error("Missing the person case type.");
+					person.properties.push({
+						name: "closed_case_type",
+						label: proseText("Closed case type"),
+					});
+					const leaf = term({
+						kind: "form-node",
+						node: {
+							kind: "form-case-effect",
+							operation: earlier.uuid,
+							facet: { role: "property", name: "case_type" },
+						},
+						spelling: "absolute",
+					});
+					visit.caseOperations?.push({
+						action: "update",
+						id: "record_type",
+						uuid: testUuid("record-first-close-type"),
+						caseType: "person",
+						target: { kind: "session" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "record_type"],
+						},
+						writes: [
+							{
+								property: "closed_case_type",
+								value: concat(
+									{ kind: "call", fn: "string", args: [leaf] },
+									term(literal("/")),
+									count(leaf),
+								),
+							},
+						],
+					});
+				}
 				blueprint.caseTypes?.push({ name: alternate, properties: [] });
 				const incoming = Object.values(blueprint.forms).find(
 					(form) => form.name === "Open the assigned pair",
@@ -7625,7 +7668,15 @@ it.each([
 		if (closes) {
 			// The close can also write the original form's type. Check the
 			// physical form, including when a shared choice supplies another ID.
-			const hq = expandDoc(hydratePersistedBlueprint(doc));
+			const nextDoc = hydratePersistedBlueprint(doc);
+			if (readsCloseType)
+				expect(
+					evaluateCommit({
+						nextDoc,
+						lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+					}),
+				).toEqual({ ok: true });
+			const hq = expandDoc(nextDoc);
 			const source = hq._attachments[`${hq.modules[0].forms[0].unique_id}.xml`];
 			if (typeof source !== "string") throw new Error("Missing visit XForm");
 			const head = onlyXml(xmlChildren(readXmlEvidence(source), "head"));
@@ -7642,6 +7693,18 @@ it.each([
 					.filter((row) => row.nodeset === `${block}/update/case_type`)
 					.map((row) => xpathEvidence(row.calculate)),
 			).toEqual(change === "close" ? [xpathEvidence("'person'")] : []);
+			if (readsCloseType) {
+				const leaf = `${block}/update/case_type`;
+				const saved =
+					"/data/nova_operations/record_type/case/update/closed_case_type";
+				expect(
+					binds
+						.filter((row) => row.nodeset === saved)
+						.map((row) => xpathEvidence(row.calculate)),
+				).toEqual([
+					xpathEvidence(`concat(string(${leaf}), '/', count(${leaf}))`),
+				]);
+			}
 		}
 		const launch = {
 			...request,
@@ -7714,7 +7777,8 @@ it.each([
 		);
 		expect(submitted.kind, JSON.stringify(submitted)).toBe("followup");
 		const { rows } = await pool.query(
-			`SELECT case_id, status, case_type, properties->>'second_note' AS note, properties->>'first_note' AS earlier FROM cases
+			`SELECT case_id, status, case_type, properties->>'second_note' AS note, properties->>'first_note' AS earlier,
+			 properties->>'closed_case_type' AS observed FROM cases
 			 WHERE app_id=$1 AND project_id=$2 AND case_id IN ('training-2', $3, 'visitor-absent') ORDER BY case_id`,
 			[app, project, actual],
 		);
@@ -7725,6 +7789,7 @@ it.each([
 				case_type: "person",
 				note: "Visit completed",
 				earlier: finalCaseEarlier,
+				observed: readsCloseType ? "person/1" : null,
 			},
 			{
 				case_id: "visitor-absent",
@@ -7732,6 +7797,7 @@ it.each([
 				case_type: alternate,
 				note: null,
 				earlier: null,
+				observed: null,
 			},
 			{
 				case_id: actual,
@@ -7739,6 +7805,7 @@ it.each([
 				case_type:
 					change === "retype" || change === "close" ? "person" : alternate,
 				note: null,
+				observed: null,
 				earlier: change.endsWith("property")
 					? "Visit completed"
 					: change === "native-absent"

@@ -6360,6 +6360,7 @@ it.each([
 	["closed registration", "both forms"],
 	["clinic", "both forms"],
 	["clinic", "Finish alone"],
+	["clinic", "separate Browse"],
 ] as const)(
 	"Web Apps resumes a rejected implicit visit link from a %s at the menu with %s",
 	async (route, menu) => {
@@ -6368,7 +6369,7 @@ it.each([
 		const completion = testUuid("completion");
 		const finish = testUuid("finish");
 		const inspect = testUuid("inspect");
-		const forms = menu === "both forms" ? [finish, inspect] : [finish];
+		const forms = menu === "Finish alone" ? [finish] : [finish, inspect];
 		const condition = registration
 			? matchAll()
 			: eq(
@@ -6448,6 +6449,8 @@ it.each([
 			},
 			(candidate) => {
 				candidate.modules[completion].autoSelectSingle = true;
+				if (menu === "separate Browse")
+					candidate.modules[completion].caseListMenuItem = {};
 			},
 		);
 		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
@@ -6500,15 +6503,20 @@ it.each([
 		expect(await step({ kind: "page", offset: 0 })).toMatchObject({
 			results: { totalCount: 2 },
 		});
-		expect(await step({ kind: "select", caseIds: ["visit-2"] })).toMatchObject({
-			screen: "menu",
-			route: { moduleUuid: completion },
-			selected: [{ caseId: "visit-2" }],
-			forms: forms.map((uuid) => ({ uuid, visibility: "shown" })),
-		});
-		// The link named Finish. Pick its sibling whenever the menu offers it.
+		const selected = await step({ kind: "select", caseIds: ["visit-2"] });
+		// Browse has a different case datum, so this menu already chose
+		// Finish before reaching its picker. Otherwise choose a command now.
 		const formUuid = menu === "both forms" ? inspect : finish;
-		expect(await step({ kind: "form", formUuid })).toMatchObject({
+		if (menu !== "separate Browse") {
+			expect(selected).toMatchObject({
+				screen: "menu",
+				route: { moduleUuid: completion },
+				selected: [{ id: "visit-2" }],
+				forms: forms.map((uuid) => ({ uuid, visibility: "shown" })),
+			});
+			await step({ kind: "form", formUuid });
+		}
+		expect(current.observation).toMatchObject({
 			screen: "form",
 			route: { formUuid, selectedRecordIds: ["visit-2"] },
 		});
