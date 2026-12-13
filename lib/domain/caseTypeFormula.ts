@@ -5,10 +5,12 @@ import type { Expression } from "./expression/types";
 import {
 	type CaseOperation,
 	caseOperationProtectsAuthoredKey,
+	type Form,
 	fixedRetypeGuardType,
 	guardTypeExpressionOf,
 	skippedRetypeGuardType,
 } from "./forms";
+import type { Uuid } from "./uuid";
 
 /** An overestimate of the type names a formula can emit. An open answer or
  * calculation can reach an undeclared type, so only identity-independent
@@ -70,6 +72,46 @@ export function caseOperationLinkTypes(
 			return open || names.size === 0 ? new Set([...initial, ...names]) : names;
 		}) ?? new Set(initial)
 	);
+}
+
+/** A later change can identify a new case by its create's UUID even when
+ * the create or one of its guards can leave several types on that ID.
+ * Follow those explicit references in form order, including changes that
+ * assign a type without writing a link. Where the caller has analyzed the
+ * full submission order, its incoming types take precedence. */
+export function* caseOperationsWithLinkTypes(
+	form: Pick<Form, "type" | "caseOperations">,
+	moduleType: string | undefined,
+	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
+) {
+	const created = new Map<Uuid, ReadonlySet<string>>();
+	for (const operation of form.caseOperations ?? []) {
+		const declared =
+			operation.action === "own" ? moduleType : operation.caseType;
+		const target =
+			operation.target?.kind === "op" ? operation.target.opUuid : undefined;
+		const prior = target === undefined ? undefined : created.get(target);
+		const initial = directTargetTypes?.get(operation.uuid) ?? prior ?? declared;
+		if (initial === undefined) continue;
+		const types = caseOperationLinkTypes(operation, initial);
+		const creating =
+			operation.action === "create" ||
+			(operation.action === "own" && form.type === "registration");
+		if (creating) created.set(operation.uuid, types);
+		else if (
+			target !== undefined &&
+			prior !== undefined &&
+			operation.condition?.kind !== "match-none"
+		) {
+			// A skipped change leaves the previous type for later changes.
+			const maySkip =
+				operation.forEach !== undefined ||
+				(operation.condition !== undefined &&
+					operation.condition.kind !== "match-all");
+			created.set(target, maySkip ? new Set([...prior, ...types]) : types);
+		}
+		yield { operation, declared, creating, types };
+	}
 }
 
 function resultTypes(

@@ -38,6 +38,7 @@ import {
 } from "@/lib/domain";
 import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import { ancestorWalk } from "@/lib/domain/advancedModule";
+import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { possibleCaseOperationResultTypes } from "@/lib/domain/caseTypeFormula";
 import {
 	coalesce,
@@ -749,6 +750,85 @@ describe("a read no one name walks for every member", () => {
 		});
 		expect(codes(changed)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
 	});
+
+	it.each(["create", "guard", "conditional update", "fixed update"] as const)(
+		"checks a later link change on the types left by a %s",
+		(source) => {
+			// One member keeps home. The next case can be a visit or a
+			// member. The update uses its ID on either branch and leaves it
+			// with just guardian, by adding guardian or by removing home.
+			const home = { identifier: "home" };
+			const guardian = { identifier: "guardian" };
+			const changed = members(
+				[
+					[home],
+					source === "guard" ? [home, guardian] : [],
+					source === "guard" ? [{ ...home, removes: true }] : [guardian],
+				],
+				{ update: 2 },
+			);
+			const operations = changed.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+			const [, , create, update] = operations;
+			if (create?.action !== "create" || update?.action !== "update")
+				throw new Error("Missing the new case and its later update.");
+			const answer = formField(changed.fieldOrder[HOUSEHOLD_VISIT][0]);
+			const type = ifExpr(
+				eq(answer, literal("join")),
+				term(literal("member")),
+				term(literal("visit")),
+			);
+			create.placement = {
+				kind: "save-to-case",
+				path: ["nova_operations", create.id],
+			};
+			if (source === "create") {
+				create.caseType = "";
+				create.typeExpression = type;
+			} else if (source === "guard") {
+				create.caseType = "visit";
+				create.guardTypeExpressions = [{ guard: "text", value: type }];
+			} else {
+				operations.splice(3, 0, {
+					uuid: OP("convert"),
+					id: "convert",
+					action: "update",
+					caseType: "member",
+					target: { kind: "op", opUuid: create.uuid },
+					retype: "visit",
+					...(source === "conditional update" && {
+						condition: neq(answer, literal("join")),
+					}),
+				});
+			}
+			update.caseType = "visit";
+			update.target = { kind: "op", opUuid: create.uuid };
+			update.placement = {
+				kind: "save-to-case",
+				path: ["nova_operations", update.id],
+			};
+
+			const catalog = appCaseRelationCatalog(changed);
+			if (source === "fixed update") {
+				expect(codes(changed)).toEqual([]);
+				expect(catalog.edges("member", "guardian")).toEqual([]);
+				expect(memberForm(changed).relevant).toBe(printed("home"));
+				return;
+			}
+			expect(codes(changed)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+			expect(ancestorWalk(changed, "member", "household")).toMatchObject({
+				kind: "several",
+				identifiers: ["home", "guardian"],
+				why: { kind: "no-name" },
+			});
+			expect(catalog.edges("member", "guardian")).toEqual([
+				{
+					identifier: "guardian",
+					targetType: "household",
+					relationship: "child",
+				},
+			]);
+		},
+	);
 
 	it("follows the link on the type a saved text guard restores", () => {
 		const changed = members([[{ identifier: "home" }]], {

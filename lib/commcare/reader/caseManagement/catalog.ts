@@ -1213,7 +1213,8 @@ function collectCatalogFacts(
 				// A guard's later type assignment moves the case and its
 				// connections together. The property's writer above stays put.
 				const owners =
-					caseType !== undefined && block.links.some((link) => link.target)
+					caseType !== undefined &&
+					block.links.some((link) => link.target !== null)
 						? proposedLinkTypes(block, caseType)
 						: [];
 				if (block.typeExpression || block.retypeExpression)
@@ -1793,8 +1794,13 @@ export function catalogAsRead(
 					const guards = operationGuardKinds(op);
 					for (const kind of guards)
 						noteType(caseTypes, fixedRetypeGuardType(op, kind));
-					for (const kind of guards)
-						noteType(caseTypes, savedSkippedGuardType(op, kind));
+					if (op.retypeCondition !== undefined)
+						for (const kind of guards)
+							if (
+								fixedRetypeGuardType(op, kind) === undefined &&
+								guardTypeExpressionOf(op, kind) === undefined
+							)
+								noteType(caseTypes, savedSkippedGuardType(op, kind));
 					for (const kind of guards) {
 						const formula = guardTypeExpressionOf(op, kind);
 						if (formula === undefined) continue;
@@ -1837,7 +1843,8 @@ export function catalogAsRead(
 						});
 				}
 				const owners =
-					initial !== undefined && op.links?.some((link) => link.target)
+					initial !== undefined &&
+					op.links?.some((link) => link.target !== null)
 						? caseOperationLinkTypes(op, initial)
 						: [];
 				if (calculatesType)

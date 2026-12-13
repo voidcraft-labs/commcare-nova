@@ -6,7 +6,7 @@ import {
 	CaseRelationCatalog,
 	relationMetadata,
 } from "./caseRelations";
-import { caseOperationLinkTypes } from "./caseTypeFormula";
+import { caseOperationsWithLinkTypes } from "./caseTypeFormula";
 import type { RelationPath, RelationStep } from "./expression/types";
 import { walkExpression } from "./expression/walk";
 import { entrySelectionSettings } from "./formEntryCases";
@@ -137,33 +137,29 @@ export function carrierCaseRelations(
 	} else if (form !== undefined) {
 		entity = "form";
 		edges.push(...caseChoiceRelations(entrySelectionSettings(form)));
-		for (const operation of form.caseOperations ?? []) {
-			const initial =
-				operation.action === "own" ? moduleCaseType : operation.caseType;
+		for (const { operation, declared, types } of caseOperationsWithLinkTypes(
+			form,
+			moduleCaseType,
+			directTargetTypes,
+		)) {
 			// A later read sees the type left by the last guard. A write
 			// through an index still runs at the main block's own position.
-			if (initial !== undefined && operation.links?.length) {
-				const origins = caseOperationLinkTypes(
-					operation,
-					directTargetTypes?.get(operation.uuid) ?? initial,
-				);
-				for (const link of operation.links) {
-					if (link.target === null) continue;
-					for (const origin of origins)
-						edges.push({
-							origin,
-							written: true,
-							edge: {
-								identifier: link.identifier,
-								targetType: link.targetType,
-								relationship: link.relationship,
-							},
-						});
-				}
+			for (const link of operation.links ?? []) {
+				if (link.target === null) continue;
+				for (const origin of types)
+					edges.push({
+						origin,
+						written: true,
+						edge: {
+							identifier: link.identifier,
+							targetType: link.targetType,
+							relationship: link.relationship,
+						},
+					});
 			}
 			for (const write of operation.writes ?? [])
 				if (write.via !== undefined)
-					steps(operation.retype ?? initial, write.via);
+					steps(operation.retype ?? declared, write.via);
 		}
 	} else if (ownRecordValue(doc.fields, uuid) !== undefined) {
 		entity = "field";
