@@ -145,6 +145,7 @@ import { retainSubmittedCases } from "./retainedState";
 import { submitAppTest } from "./submission";
 import type {
 	AppTestAction,
+	AppTestCaseSnapshot,
 	AppTestScreen,
 	AppTestSessionState,
 } from "./types";
@@ -1006,6 +1007,21 @@ async function observeAppTestWithEvaluation(
 	};
 }
 
+/** A choice can continue a task that holds the submitting form's cases.
+ * Keep those earlier answers and add the records restored by the claim. */
+function afterSearchClaim(
+	prior: AppTestCaseSnapshot,
+	restored: AppTestCaseSnapshot,
+) {
+	return prior === restored
+		? prior
+		: retainSubmittedCases(
+				overlayCaseDatabasePatch(restored, prior),
+				prior,
+				restored.submittedCaseIds,
+			);
+}
+
 /**
  * Post the claims CommCare posts at this step, as the browser's Preview does
  * (`lib/preview/searchClaims.ts`): a search action's claim when its result is
@@ -1156,25 +1172,37 @@ async function postAppTestClaims(
 		caseIds: posted,
 		fromSearches: memberships,
 	});
-	/* Android follows every claim with a sync, so a claim of a case the
-	 * worker already claimed still reads its device again there. */
-	if (created.length === 0 && !context.rules.claimThenSync)
-		return { context, state: next };
+	// Android follows every claim with a sync. On Web Apps a sibling
+	// session may have claimed a case after this session's last restore.
+	if (created.length === 0 && !context.rules.claimThenSync) {
+		const known = new Set(next.deviceCases.rows.map((row) => row.case_id));
+		if (posted.every((id) => known.has(id))) return { context, state: next };
+	}
 	const deviceCases = await context.store.readDeviceCaseDatabase({
 		appId: scope.appId,
 		restoreScope: context.restoreScope,
 	});
-	return {
-		context,
-		state: {
-			...next,
-			deviceCases,
-			screen:
-				screen.kind === "form" && screen.entryCases === before.deviceCases
-					? { ...screen, entryCases: deviceCases }
-					: screen,
-		},
-	};
+	let resumed = screen;
+	if (screen.kind === "form")
+		resumed = {
+			...screen,
+			entryCases:
+				screen.entryCases === before.deviceCases
+					? deviceCases
+					: afterSearchClaim(screen.entryCases, deviceCases),
+		};
+	else if (
+		(screen.kind === "menu" || screen.kind === "records") &&
+		screen !== resultSource &&
+		screen.taskCases
+	)
+		// A named picker resumes in selectAppTestEntryRecord below. A
+		// menu choice can lead to another list or a form menu first.
+		resumed = {
+			...screen,
+			taskCases: afterSearchClaim(screen.taskCases, deviceCases),
+		};
+	return { context, state: { ...next, deviceCases, screen: resumed } };
 }
 
 /** Finish an Advanced choice only after the Search action's claim and
@@ -1208,14 +1236,7 @@ async function selectAppTestEntryRecord(
 			!deviceCases.rows.some(({ case_id }) => case_id === row.case_id)
 		)
 			deviceCases = await readAppTestDeviceCaseDatabase(context, scope.appId);
-		const taskCases =
-			priorCases === deviceCases
-				? priorCases
-				: retainSubmittedCases(
-						overlayCaseDatabasePatch(deviceCases, priorCases),
-						priorCases,
-						deviceCases.submittedCaseIds,
-					);
+		const taskCases = afterSearchClaim(priorCases, deviceCases);
 		const held = taskCases.rows.find(({ case_id }) => case_id === row.case_id);
 		if (!held || normalizeCaseScalarTextValue(held.case_type) !== row.case_type)
 			throw new AppTestActionError(new SearchChoiceUnavailable().message);

@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 20
+          fetch-depth: 42
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -26,5 +26,21 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check the valid route and each rejected claim
-        run: npm test -- --maxWorkers=1 --repeats=2 --reporter=verbose lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'Search replacement of its primary record .*visitor, claim, web-apps.*claim refusals'
+      - name: Verify returning to Search after closing the earlier record
+        run: |
+          p=lib/preview/app-tests/__tests__/journey.postgres.test.ts
+          npm test -- --maxWorkers=1 "$p" -t 'Search claim after Previous|another worker|beyond the session|claim time|claim after|claim when|standalone Search|Previous.*menu'
+      - name: Compare the same claim with the earlier signed task
+        if: ${{ !cancelled() }}
+        run: |
+          p=lib/preview/app-tests/__tests__/journey.postgres.test.ts
+          git restore --source=0871cb00 --worktree -- lib/preview/app-tests/run.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 "$p" -t 'Search claim after Previous' > "$RUNNER_TEMP/previous" 2>&1; then tail -22 "$RUNNER_TEMP/previous";exit 1;fi
+          tail -55 "$RUNNER_TEMP/previous"
+          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/previous"
+      - if: ${{ !cancelled() }}
+        run: |
+          git restore --worktree -- lib/preview/app-tests/run.ts
+          npm run typecheck
