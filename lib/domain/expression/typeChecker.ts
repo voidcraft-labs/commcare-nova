@@ -7625,7 +7625,12 @@ function checkSelectionOperand(
 	errors: CheckError[],
 ): void {
 	const seen = new Set<ExpressionContext>();
-	function nonText(output: Expression, scope: TypingContext = ctx): boolean {
+	const seenThroughChoice = new Set<ExpressionContext>();
+	function nonText(
+		output: Expression,
+		scope: TypingContext = ctx,
+		throughChoice = false,
+	): boolean {
 		const literal = directLiteral(output);
 		// wireLiteral quotes Booleans but never numbers, even annotated ones.
 		if (literal) return typeof literal.value === "number";
@@ -7635,11 +7640,16 @@ function checkSelectionOperand(
 				output.term,
 				scope.lookupTables,
 			);
-			if (source && !seen.has(source.context)) {
-				seen.add(source.context);
+			// Recalculate.wrapData casts a Date to choice text, but handles
+			// numbers and Booleans first. A shared calculation can also reach
+			// this selection along a path with no choice answer.
+			const cast = throughChoice || source?.choiceAnswer === true;
+			const visited = cast ? seenThroughChoice : seen;
+			if (source && !visited.has(source.context)) {
+				visited.add(source.context);
 				let unsafe = false;
 				const check = (result: Expression) => {
-					unsafe ||= nonText(result, source.context);
+					unsafe ||= nonText(result, source.context, cast);
 				};
 				if (source.formatsInstant) {
 					// storedDatetimeValue converts each typed leaf to text.
@@ -7660,7 +7670,11 @@ function checkSelectionOperand(
 		}
 		const held = infer(output, scope, undefined, scope !== ctx).type?.held;
 		const kind = typeof held === "object" ? held.nodes : held;
-		return kind === "boolean" || kind === "number" || kind === "date";
+		return (
+			kind === "boolean" ||
+			kind === "number" ||
+			(kind === "date" && !throughChoice)
+		);
 	}
 	visitSelectionOutputs(value, path, (output, at) => {
 		if (nonText(output))

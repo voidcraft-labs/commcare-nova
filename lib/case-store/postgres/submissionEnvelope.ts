@@ -145,7 +145,7 @@ import {
 	walkExpressionNodes,
 	walkExpressionTerms,
 } from "@/lib/domain/expression/walk";
-import { updateSourcesByLoad } from "@/lib/domain/forms";
+import { loadUpdateKey } from "@/lib/domain/forms";
 import {
 	caseDatetimeValue,
 	caseInstantText,
@@ -379,6 +379,14 @@ function writesFromBasicUserProperties(step: ProgramStep): boolean {
 	return (
 		step.physicalPlacement?.kind === "basic" &&
 		step.physicalPlacement.slot === "usercase"
+	);
+}
+
+function usesNativeUpdateOwner(step: ProgramStep): boolean {
+	return (
+		writesFromBasicUserProperties(step) ||
+		step.advancedWorkerLoad === true ||
+		step.nativeUpdateAnswerLeaves === true
 	);
 }
 
@@ -1140,8 +1148,8 @@ function usesTrimmedUpdate(step: ProgramStep, write: CaseOperationWrite) {
 	);
 }
 
-/** A managed case name reads a trimmed sibling. Save to Case normally
- * applies replace() on the value itself. Both give a later bind text. */
+/** A managed rename can read the answer directly. A trimmed sibling or
+ * Save to Case's usual replace() gives a later bind text instead. */
 function guardedFacet(
 	step: ProgramStep,
 	facet: "name" | "rename" | "owner" | "laterOwner",
@@ -1152,6 +1160,8 @@ function guardedFacet(
 			facet === "rename" &&
 			sharedReadsTrimmedText(step, "case_name", operation.rename)
 		);
+	if (facet === "rename" && step.nativeRenameSource !== undefined)
+		return step.nativeRenameSource === "trimmed";
 	if (writesFromBasicUserProperties(step) || step.advancedWorkerLoad)
 		return false;
 	const physical = step.physicalPlacement ?? operation.placement;
@@ -3170,17 +3180,6 @@ function generatedFormNodeBindings(
 		selectedCase: instance.perSelectedCase ? instance.selection : undefined,
 	});
 	const byOperation = new Map<Uuid, number[]>();
-	// HQ merges a load's update maps in form order. The path names its
-	// first operation, while another operation may supply the answer.
-	const updates = updateSourcesByLoad(
-		program.operations.flatMap((step) => {
-			const placement = step.physicalPlacement ?? step.operation.placement;
-			return placement?.kind === "advanced" &&
-				step.advancedLoadBlock !== undefined
-				? [[placement.tag, step.operation] as const]
-				: [];
-		}),
-	);
 	for (const [index, instance] of instances.entries()) {
 		const id = instance.envelope.operation.uuid;
 		const existing = byOperation.get(id);
@@ -3196,9 +3195,12 @@ function generatedFormNodeBindings(
 		consumer: FormReadCoordinates,
 	) => {
 		const { operation, facet, via } = term.node;
+		// The physical path can name a different change from the one that
+		// supplies its final answer, even when that answer is irrelevant.
+		const sources = program.advancedUpdateSources?.get(operation);
 		const id =
-			facet.role === "property" && !via
-				? (updates.get(operation)?.get(facet.name) ?? operation)
+			facet.role === "property" && sources
+				? (sources.get(loadUpdateKey(facet.name, via)) ?? operation)
 				: operation;
 		const indices = byOperation.get(id);
 		if (indices === undefined) return [];
@@ -3934,14 +3936,14 @@ function caseUpdateIsUnchanged(
 	const beforeValue = row && caseWriteComparisonValue(row, property, zone);
 	// The update names the child owner_id, not the @owner_id attribute.
 	// An absent child unpacks to the empty string in Core.
-	const before = storedText(
+	const stored = storedText(
 		row &&
 			(property === "owner_id"
 				? beforeValue
 				: restoredCaseValue(row, property, beforeValue)),
 	);
-	if (property === "case_name")
-		return normalizeCaseScalarTextValue(before) === value;
+	const before =
+		property === "case_name" ? normalizeCaseScalarTextValue(stored) : stored;
 	if (trimmed) return before === value;
 	if (value === "") return before === "";
 	// A class supplied for a marked update cannot change the type of
@@ -5794,19 +5796,16 @@ async function resolveOperationProgram(
 				)
 			)
 		) {
+			const nativeOwner = usesNativeUpdateOwner(instance.envelope);
 			preparedOwner = prepareText(
 				"owner",
 				evaluatedText(bag?.owner),
-				writesFromBasicUserProperties(instance.envelope) ||
-					instance.envelope.advancedWorkerLoad ||
-					instance.envelope.nativeUpdateAnswerLeaves ||
+				nativeOwner ||
 					instance.envelope.blankSavesNothing ||
 					(updateOwner !== undefined && !updateOwner.guarded)
 					? "allow"
 					: "reject",
-				writesFromBasicUserProperties(instance.envelope) ||
-					instance.envelope.advancedWorkerLoad ||
-					instance.envelope.nativeUpdateAnswerLeaves
+				nativeOwner
 					? "native-raw"
 					: updateOwner?.raw
 						? updateOwner.guarded
@@ -5864,8 +5863,7 @@ async function resolveOperationProgram(
 							savedRename?.noRenameGuard
 							? "allow"
 							: "reject",
-						writesFromBasicUserProperties(instance.envelope) ||
-							instance.envelope.advancedWorkerLoad
+						instance.envelope.nativeRenameSource === "answer"
 							? "native-raw"
 							: savedRename?.rawRename
 								? savedRename.noRenameGuard
@@ -5931,15 +5929,26 @@ async function resolveOperationProgram(
 			}
 			return snapshots.get(caseId);
 		};
-		// A rename saved only when changed is compared with the case's name
-		// when the form opened, as HQ's `case/update/case_name` relevance
-		// compares the casedb `case_name` with the trimmed answer.
+		// Compare with the opening name using the same answer or generated
+		// sibling that a later calculation reads from this rename.
+		const renameAnswer = caseWriteValueField(operation.rename);
 		if (
 			operation.renameOnlyIfChanged === true &&
 			preparedRename !== undefined &&
-			normalizeCaseScalarTextValue(
-				(await storedValuesOf(target.caseId))?.case_name ?? "",
-			) === preparedRename
+			caseUpdateIsUnchanged(
+				await storedValuesOf(target.caseId),
+				{
+					property: "case_name",
+					sourceAnswer:
+						renameAnswer?.link === false ? renameAnswer.field : undefined,
+				},
+				guardedFacet(instance.envelope, "rename"),
+				instance,
+				program,
+				viewerZone(),
+				bag?.rename,
+				preparedRename,
+			)
 		)
 			preparedRename = undefined;
 		const emptyBlocks = new Set<string>();
@@ -7036,24 +7045,26 @@ async function applyOperationEffects(
 				userIdPosition >= 0 &&
 				userIdPosition <
 					nativeOwner.position - Number(priorTypeRow) - Number(priorRenameRow));
-		// Core trims the explicit owner of a question-driven Advanced connection
-		// in the device case database. The submitted owner keeps its spelling in HQ.
+		// Core trims an update's owner in the device database only. HQ and
+		// other binds in the form still read the submitted spelling.
+		const updateOwner =
+			operation.action === "update" &&
+			entry.preparedOwner !== undefined &&
+			usesNativeUpdateOwner(entry.instance.envelope)
+				? normalizeCaseScalarTextValue(entry.preparedOwner)
+				: entry.preparedOwner;
 		const questionRelationship = operation.links?.some(
 			(link) => link.relationshipQuestion !== undefined,
 		);
 		const lateOwner =
-			operation.action === "create"
-				? entry.preparedLaterOwner
-				: entry.preparedOwner;
+			operation.action === "create" ? entry.preparedLaterOwner : updateOwner;
 		const earlyOwner =
 			(!ownerAfterWrites ? lateOwner : undefined) ??
 			(operation.action === "create" ? entry.preparedOwner : undefined);
 		if (earlyOwner !== undefined)
 			deviceOwners.set(localId, {
 				value:
-					entry.instance.envelope.advancedWorkerLoad ||
-					questionRelationship ||
-					nativeOwner !== undefined
+					questionRelationship || nativeOwner !== undefined
 						? normalizeCaseScalarTextValue(earlyOwner)
 						: earlyOwner,
 			});
@@ -7067,9 +7078,9 @@ async function applyOperationEffects(
 		}
 		if (
 			entry.instance.envelope.sharedOwnerFollowsUserId &&
-			entry.preparedOwner !== undefined
+			updateOwner !== undefined
 		)
-			deviceOwners.set(localId, { value: entry.preparedOwner });
+			deviceOwners.set(localId, { value: updateOwner });
 		if (ownerAfterWrites && lateOwner !== undefined)
 			deviceOwners.set(localId, {
 				value:
@@ -7755,8 +7766,7 @@ async function applyMutationEffect(
 						scalars.case_name !== undefined) && {
 						allowBlankName: true,
 					}),
-					...((writesFromBasicUserProperties(entry.instance.envelope) ||
-						entry.instance.envelope.advancedWorkerLoad ||
+					...((entry.instance.envelope.nativeRenameSource === "answer" ||
 						savedRename?.rawRename ||
 						scalars.case_name !== undefined) && { keepNameText: true }),
 					patch: {
@@ -7923,7 +7933,7 @@ async function stampModified(
 }
 
 /** HQ supplies the submitting user when a case update leaves no owner.
- * Core keeps the raw answer in the local case patch until the next restore. */
+ * Core keeps the empty owner in the local case patch until the next restore. */
 function receivedCaseOwner(ownerId: string, actingUserId: string): string {
 	return receivedCaseDatetimeText(ownerId) || actingUserId;
 }

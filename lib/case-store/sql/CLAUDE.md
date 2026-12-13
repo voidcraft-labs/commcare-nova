@@ -668,9 +668,9 @@ An absolute question path, a relative path to the same question and its
 (`TreeReference.java::contextualize`).
 A form field binding follows its canonical semantic type, including Hidden
 Values whose calculation inherits multi-select. The instance carries such
-calculations as space-separated text; the term compiler converts that lexical
-value to a JSONB array before SQL evaluation, just as it does visible
-multi-select arrays. Only U+0020 separates choices (`DataUtil.java::splitOnSpaces`).
+calculations as text. Comparisons and membership checks read that exact text,
+including repeated spaces in a text branch. The term compiler converts the
+value to a JSONB array for storage. Only U+0020 separates choices (`DataUtil.java::splitOnSpaces`).
 Other text bindings remain text. When a Hidden Value can return either
 choices or a Boolean or number, the verified result class takes precedence
 over the inferred choice type before any tokenization.

@@ -1172,8 +1172,21 @@ export type TargetedCaseOperation = CaseOperationFacets & {
  */
 export type CaseOperation = OwnCaseOperation | TargetedCaseOperation;
 
+/** Each linked case has its own update map, keyed by the connection names
+ * that identify it on this load. Neither names nor properties contain "/". */
+export function loadUpdateKey(
+	property: string,
+	via?: CaseWriteVia | readonly string[],
+): string {
+	if (!via?.length) return property;
+	const path = via.map((step) =>
+		typeof step === "string" ? step : step.identifier,
+	);
+	return [...path, property].join("/");
+}
+
 /** Advanced Case Management combines all changes on one load into one
- * update map. A write to a case above goes into a different transaction. */
+ * update map. The last assignment wins before relevance or edit checks. */
 export function updateSourcesByLoad(
 	loads: Iterable<readonly [string | number, CaseOperation]>,
 ): ReadonlyMap<Uuid, ReadonlyMap<string, Uuid>> {
@@ -1187,7 +1200,7 @@ export function updateSourcesByLoad(
 		}
 		result.set(operation.uuid, sources);
 		for (const write of operation.writes ?? [])
-			if (!write.via) sources.set(write.property, operation.uuid);
+			sources.set(loadUpdateKey(write.property, write.via), operation.uuid);
 		if (operation.owner !== undefined) sources.set("owner_id", operation.uuid);
 		if (operation.name !== undefined || operation.rename !== undefined)
 			sources.set("case_name", operation.uuid);

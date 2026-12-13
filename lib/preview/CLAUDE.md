@@ -63,6 +63,14 @@ class. Only `current()` reads the answers of the operation that requested the
 filter. The operation can run from the root without supplying repeat answers
 there, including when the repeat has no rows.
 
+Advanced changes on one load share an update map. The last source for each
+property and linked case path wins before relevance or **Save only if changed**
+can omit it. Both the write and a later calculation use that source.
+For a rename, follow the question the action names. A fixed text column can
+give it a trimmed copy of the answer. When the action uses the answer itself,
+the submission and a later calculation keep its spaces. Core trims the
+name and owner in its local case.
+
 ## Unavailable inline choice answers
 
 Formplayer resolves each selection when it builds the visible question tree.

@@ -344,14 +344,24 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   Both operands must give Core strings in every result branch. This includes
   branches of a Hidden Value or a generated case update that supplies
   a choice, even through copies of that value. `calculatedSource` checks
-  those branches in the slot where the calculation runs. When the export
+  those branches in the slot where the calculation runs. A Hidden Value
+  bound to one or several choices converts a calculated Date to text.
+  Numbers and Booleans keep their classes (`Recalculate.java::wrapData`).
+  The checker follows a shared calculation separately through a choice
+  answer and through a direct read. When the export
   wraps a fixed column such as an external ID in its text guard, a later
   read gets text. The same applies to formatted date and time answers,
-  including those saved through a parent link. A timestamp formatter
+  including those saved through a parent link. Where Case Management
+  names a case or saves its external ID directly from a Date and time
+  question, the case node holds the answer's calendar day as a Date.
+  A Save to Case calculation that formats the same day gives text.
+  A timestamp formatter
   leaves a copied value of unknown type alone. A raw name, owner or
   linked case ID also keeps its original class. Case Management reads
-  the answer directly for an owner, including a parent's owner. The
-  ordinary Save to Case owner calculation gives text. Before a first
+  the answer directly for an owner, including a parent's owner. A
+  worker update or an Advanced load can rename a case directly from
+  an answer unless an action supplies its trimmed or formatted sibling.
+  Ordinary Save to Case name and owner calculations give text. Before a first
   publish, the first eligible worker update takes the Basic action.
   When several changes share an Advanced load, a property read names
   the first change and takes its value from the change that supplies
