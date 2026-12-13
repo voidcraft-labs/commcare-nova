@@ -566,6 +566,7 @@ describe("a saved case ID beside another connection", () => {
 			const doc = homeFromRestoredCase();
 			doc.modules[VISITS].caseType = caseType;
 			doc.modules[HOUSEHOLDS].parentModuleUuid = VISITS;
+			doc.moduleOrder = [VISITS, HOUSEHOLDS, MEMBERS];
 			doc.modules[HOUSEHOLDS].entryPoint = {
 				uuid: U("households_link"),
 				id: "households",
