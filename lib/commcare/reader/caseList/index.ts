@@ -763,7 +763,11 @@ function caseListPlace(
  * `search_config`; its clause in the filter prints as an export prints it, since nothing reads
  * that clause as a slot of its own.
  */
-function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
+function heldListLevels(
+	ctx: ReadContext,
+	mod: Module,
+	movedAnswers: ReadonlySet<Uuid>,
+): CaseListRewrites {
 	const held = new Map<string, { tree: Expression; level: PrintLevel }>();
 	const registrations = ctx.pending.list();
 	for (const index of ctx.pending.of("module", mod.uuid)) {
@@ -818,16 +822,20 @@ function heldListLevels(ctx: ReadContext, mod: Module): CaseListRewrites {
 				(one) => one.uuid === columnUuid,
 			);
 			if (column?.kind !== "calculated") return undefined;
-			return branch === "search-result"
-				? levelControl(
-						at(
-							`case_list_column_expression/${columnUuid}/search-result`,
-							column.searchResultCalculation?.expression,
-						),
-					)
-				: levelControl(
-						at(`case_list_column_expression/${columnUuid}`, column.expression),
-					);
+			// Only canonicalSearchAnswerColumn can move a single formula
+			// between these slots. A genuine two-formula column keeps each
+			// slot's own spelling, even when the expressions happen to agree.
+			const result = branch === "search-result";
+			const fromResult = movedAnswers.has(columnUuid) ? !result : result;
+			const key = `case_list_column_expression/${columnUuid}`;
+			return levelControl(
+				at(
+					fromResult ? `${key}/search-result` : key,
+					result
+						? column.searchResultCalculation?.expression
+						: column.expression,
+				),
+			);
 		},
 		filter: () =>
 			levelControl(at("case_list_filter", mod.caseListConfig?.filter)),
@@ -869,6 +877,7 @@ function listDifference(
 	doc: BlueprintDoc,
 	mod: Module,
 	reading: CaseListReading,
+	movedAnswers: ReadonlySet<Uuid>,
 	ownerRefused: DraftModule | undefined,
 ): string | undefined {
 	const inputs = readProjectionInputs(ctx);
@@ -878,7 +887,7 @@ function listDifference(
 		inputs.assets,
 		inputs.lookupNaming,
 		undefined,
-		heldListLevels(ctx, mod),
+		heldListLevels(ctx, mod, movedAnswers),
 		undefined,
 		(uuid) =>
 			ctx.draft.modules.find((menu) => menu.uuid === uuid)?.uniqueId ??
@@ -1499,7 +1508,7 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 			inputs.lookupNaming,
 		);
 		ctx.doc = settleSearchResultDetailColumns(ctx.doc, module.uuid, reading);
-		ctx.doc = settleSearchAnswerColumns(ctx.doc, module.uuid);
+		const movedAnswers = settleSearchAnswerColumns(ctx, module.uuid);
 		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading);
 		const resultBindings = new Set<string>();
 		for (const i of ctx.pending.of("module", module.uuid)) {
@@ -1577,6 +1586,7 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 				doc,
 				mod,
 				reading,
+				movedAnswers,
 				ownerExclusionRefused(ctx, module.uuid) ? module : undefined,
 			);
 		} catch (error) {
@@ -1644,9 +1654,10 @@ function settleInlineResultPropertyColumns(
  * the same field.
  */
 function settleSearchAnswerColumns(
-	doc: BlueprintDoc,
+	ctx: ReadContext,
 	moduleUuid: Uuid,
-): BlueprintDoc {
+): ReadonlySet<Uuid> {
+	const doc = ctx.doc;
 	const module = doc.modules[moduleUuid];
 	const settled = (module?.caseListConfig?.columns ?? []).flatMap(
 		(column, index) => {
@@ -1654,12 +1665,13 @@ function settleSearchAnswerColumns(
 			return canonical === undefined ? [] : [{ index, canonical }];
 		},
 	);
-	if (settled.length === 0) return doc;
-	return withCandidate(doc, (draft) => {
+	if (settled.length === 0) return new Set();
+	ctx.doc = withCandidate(doc, (draft) => {
 		const config = draft.modules[moduleUuid]?.caseListConfig;
 		for (const { index, canonical } of settled)
 			if (config) config.columns[index] = structuredClone(canonical);
 	});
+	return new Set(settled.map(({ canonical }) => canonical.uuid));
 }
 
 /** Place-bound result expressions are resolved after Search has declared
