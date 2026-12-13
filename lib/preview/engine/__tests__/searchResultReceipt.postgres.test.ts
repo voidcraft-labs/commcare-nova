@@ -31,6 +31,7 @@ import {
 	ifExpr,
 	literal,
 	mapExpressionAst,
+	matchNone,
 	prop,
 	input as searchInput,
 	sessionContext,
@@ -3193,15 +3194,24 @@ it.each([
 );
 
 it("keeps the saved address in sorted Details only for the automatic Search", {
-	timeout: 15_000,
+	timeout: 20_000,
 }, async () => {
 	const address = testUuid("sorted-address");
 	const region = testUuid("sorted-region");
+	const district = testUuid("sorted-district");
 	const column = testUuid("sorted-address-column");
+	const presence = testUuid("sorted-district-column");
 	const candidate = buildDoc({
 		appId: APP,
 		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" },
-		caseTypes: [{ name: "patient", properties: [] }],
+		caseTypes: [
+			{
+				name: "patient",
+				properties: [
+					{ name: "district", label: "District", data_type: "text" },
+				],
+			},
+		],
 		modules: [
 			{
 				name: "Patients",
@@ -3222,14 +3232,25 @@ it("keeps the saved address in sorted Details only for the automatic Search", {
 							),
 							{ sort: { direction: "asc", priority: 0 } },
 						),
+						calculatedColumn(
+							presence,
+							"District answer",
+							ifExpr(
+								whenInput(searchInput(district), matchNone()),
+								term(literal("missing")),
+								term(literal("present")),
+							),
+							{ sort: { direction: "asc", priority: 1 } },
+						),
 					],
 					searchInputs: [
 						simpleSearchInputDef(
-							testUuid("sorted-name"),
-							"name",
-							"Name",
+							district,
+							"district",
+							"District",
 							"text",
-							"case_name",
+							"district",
+							{ allowBlank: true, default: term(literal("")) },
 						),
 						{
 							uuid: address,
@@ -3273,6 +3294,21 @@ it("keeps the saved address in sorted Details only for the automatic Search", {
 		owner: ACTOR,
 		projectId: PROJECT,
 	});
+	const saved = await setPreviewSearchSettings(
+		{ appId: APP, projectId: PROJECT },
+		ACTOR,
+		LOCAL,
+		"0",
+		{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
+	);
+	if (saved.kind !== "saved") throw new Error(JSON.stringify(saved));
+	const device = {
+		...webAppsDevice(),
+		searchConfiguration: {
+			target: LOCAL,
+			revision: resolvePreviewSearchFacts(saved.catalog, LOCAL).revision,
+		},
+	};
 	const store = await withProjectContext(PROJECT, ACTOR, ACTOR);
 	await store.applySchemaChange({
 		appId: APP,
@@ -3285,7 +3321,7 @@ it("keeps the saved address in sorted Details only for the automatic Search", {
 			case_id: "amina",
 			case_type: "patient",
 			case_name: "Amina",
-			properties: {},
+			properties: { district: "" },
 		},
 	});
 	const scope = { appId: APP, projectId: PROJECT, actorUserId: ACTOR };
@@ -3295,8 +3331,16 @@ it("keeps the saved address in sorted Details only for the automatic Search", {
 		input: {
 			purpose: "Check the address on Results and Details",
 			platform: "web-apps",
+			searchTarget: LOCAL,
 			scenario: {
-				records: [{ id: "amina", caseType: "patient", name: "Amina" }],
+				records: [
+					{
+						id: "amina",
+						caseType: "patient",
+						name: "Amina",
+						properties: { district: "" },
+					},
+				],
 			},
 		},
 	});
@@ -3310,13 +3354,19 @@ it("keeps the saved address in sorted Details only for the automatic Search", {
 		return current.observation;
 	};
 	try {
-		for (const automatic of [true, false]) {
+		for (const mode of ["automatic", "omitted", "checked"]) {
+			const automatic = mode === "automatic";
+			const checked = mode === "checked";
 			if (!automatic) await step({ kind: "back" });
 			const results = automatic
 				? await step({ kind: "menu", moduleUuid })
-				: await step({ kind: "search", answers: [] });
+				: await step({
+						kind: "search",
+						answers: checked ? [{ name: "district:blank", value: "true" }] : [],
+					});
 			const calculated = {
 				[column]: automatic ? "North [Market street]" : "North []",
+				[presence]: mode === "omitted" ? "missing" : "present",
 			};
 			expect(results).toMatchObject({
 				screen: "results",
@@ -3330,11 +3380,33 @@ it("keeps the saved address in sorted Details only for the automatic Search", {
 
 			// The browser and pinned tile project the same completed Search.
 			// A stale picker value cannot survive a manual widget post.
+			const inputValues = {
+				region: "North",
+				district: "",
+				...(automatic && { home: "Market street" }),
+				...(checked && { [searchForBlankKey("district")]: "true" }),
+			};
+			const listed = await loadCasesAction({
+				appId: APP,
+				moduleUuid,
+				caseType: "patient",
+				blueprint: toRscSerializableDoc(doc),
+				caseListConfig: menu.caseListConfig,
+				search: true,
+				device,
+				inputValues,
+				defaultSearch: automatic,
+				page: { offset: 0, limit: 10 },
+			});
+			expect(listed).toMatchObject({
+				kind: "rows",
+				rows: [{ case_id: "amina", calculated }],
+			});
 			const reading = pinnedTileSearchReading(menu, {
 				kind: "completed",
-				attempt: automatic ? 1 : 2,
+				attempt: current.step,
 				submission: crypto.randomUUID(),
-				answers: { home: "Market street", region: "North" },
+				answers: { ...inputValues, home: "Market street" },
 				...(automatic && { automatic: true as const }),
 				matchCount: 1,
 			});
@@ -3354,7 +3426,7 @@ it("keeps the saved address in sorted Details only for the automatic Search", {
 				moduleUuid,
 				true,
 				undefined,
-				webAppsDevice(),
+				device,
 				reading?.answers,
 			);
 			expect(detail).toMatchObject({ kind: "row", row: { calculated } });

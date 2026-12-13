@@ -27,7 +27,7 @@ import type { FormEvaluationContext } from "./formEvaluationTypes";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
 import { previewSessionValues } from "./identity";
 import { previewLookupData } from "./lookupEvaluation";
-import { withSearchInputExpressionValues } from "./runtimeBindings";
+import { searchInputInstanceValues } from "./runtimeBindings";
 import {
 	RANGE_DRAFT_PARTS,
 	readSearchAnswerKey,
@@ -443,7 +443,7 @@ async function searchSnapshot(
 	const values = relevant
 		? withHiddenValues(run.submitted, run.submittedHidden)
 		: new Map<string, string>();
-	const expressionValues = withSearchInputExpressionValues(inputs, values, {
+	const expressionValues = searchInputInstanceValues(inputs, values, {
 		opening: openingSearch,
 	});
 	const excludedOwners = workerListExcludedOwners(

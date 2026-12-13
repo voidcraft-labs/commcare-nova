@@ -257,7 +257,6 @@ import {
 	type SearchInputValuesWire,
 	searchInputInstanceValues,
 	searchInputValuesFromWire,
-	withSearchInputExpressionValues,
 } from "./runtimeBindings";
 import { matchesSavedSearchRanges } from "./savedSearchRanges";
 import {
@@ -937,7 +936,7 @@ async function prepareRunningCaseRead(
 	const expressionInputValues =
 		inputValues === undefined || args.caseListConfig === undefined
 			? inputValues
-			: withSearchInputExpressionValues(
+			: searchInputInstanceValues(
 					args.caseListConfig.searchInputs,
 					inputValues,
 					{ opening: openingSearch },
@@ -3341,7 +3340,7 @@ export async function loadCaseDataAction(
 		const expressionInputValues = retainedAnswers
 			? new Map(retainedAnswers)
 			: resultDetailRead?.inputValues && caseListConfig
-				? withSearchInputExpressionValues(
+				? searchInputInstanceValues(
 						caseListConfig.searchInputs,
 						searchInputValuesFromWire(resultDetailRead.inputValues),
 					)
@@ -4012,10 +4011,7 @@ export async function loadFilterPreviewAction(args: {
 				searchSession,
 				previewPlatformRules(sampleDevice.platform),
 				parsedConfig.data.searchInputs,
-				withSearchInputExpressionValues(
-					parsedConfig.data.searchInputs,
-					new Map(),
-				),
+				new Map(),
 				args.viewerTimeZone,
 				/* The builder's sample is the author's view of stored data, not
 				 * a worker standing somewhere: `here()` reads blank. */

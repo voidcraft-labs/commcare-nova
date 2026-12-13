@@ -690,8 +690,9 @@ function substituteInputInPredicate(
 
 /**
  * Project the authenticated Preview session into the case-store compiler's
- * runtime binding vocabulary. Search-input expressions read the submitted
- * value (or CommCare's blank value for an unanswered known prompt); closed
+ * runtime binding vocabulary. The completed search-input instance supplies
+ * both the present nodes and their text. A known prompt without a node
+ * still reads as empty text in a scalar expression. Closed
  * session-context fields read the authenticated worker; a worker-data key the
  * worker's device lacks is Core's refusal (`AbsentWorkerFieldError`, which
  * `dataRefusal.ts::previewDataRefusalOf` reads), and a key every device holds
@@ -707,8 +708,10 @@ export function previewCaseStoreBindings(
 	doc?: BlueprintDoc,
 ): TermBindings {
 	const boundInputs = new Map<Uuid, string>();
+	const presentSearchInputs = new Set<Uuid>();
 	for (const input of searchInputs) {
 		boundInputs.set(input.uuid, inputValues.get(input.name) ?? "");
+		if (inputValues.has(input.name)) presentSearchInputs.add(input.uuid);
 	}
 
 	const sessionContext = new Map<string, string>();
@@ -718,6 +721,7 @@ export function previewCaseStoreBindings(
 
 	return {
 		searchInputs: boundInputs,
+		presentSearchInputs,
 		sessionContext,
 		detailLanguage:
 			doc === undefined
