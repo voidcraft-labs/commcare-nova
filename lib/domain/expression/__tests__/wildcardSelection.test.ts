@@ -146,22 +146,30 @@ describe("selection through wildcard children", () => {
 	});
 
 	it("uses the installed query row order for case choices on a form without case changes", () => {
-		const filter = (step: string) =>
+		const filter = (
+			step: string,
+			placement: "count" | "model-iteration" = "count",
+		) =>
 			survey([
 				f({
 					kind: "repeat",
 					id: "visits",
-					placement: "count",
+					placement,
 					repeat_mode: "query_bound",
 					data_source: { ids_query: "'first second'" },
 					children: [amount, label, f({ kind: "text", id: "other" })],
 				}),
+				// A named authoring path goes through the repeat's ID. A
+				// wildcard path follows every step, including the row wrapper.
 				f({
 					kind: "hidden",
 					uuid: codes,
 					id: "codes",
 					answerType: "multi_select",
-					calculate: `/data/visits/item[1]/${step}`,
+					calculate:
+						step === "@index"
+							? "/data/visits[1]/@index"
+							: `/data/visits/item[1]/${step}`,
 				}),
 				f({
 					kind: "single_select",
@@ -175,6 +183,8 @@ describe("selection through wildcard children", () => {
 				}),
 			]);
 		expectAdmittedDoc(filter("*[4]"));
+		expectAdmittedDoc(filter("@index", "model-iteration"));
+		expectAdmittedDoc(filter("*[2]", "model-iteration"));
 		for (const step of ["@index", "*[2]", "*[3]"])
 			expect(
 				runValidation(filter(step), LOOKUP_CONTEXT_UNAVAILABLE),

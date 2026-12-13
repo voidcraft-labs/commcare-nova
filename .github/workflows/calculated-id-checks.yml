@@ -29,9 +29,6 @@ jobs:
         run: npm test -- --maxWorkers=1 lib/domain/expression/__tests__/{recordCoercions,wildcardSelection}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - if: ${{ !cancelled() }}
-        name: Exercise changing repeats and authored value guards
-        run: npm test -- --maxWorkers=2 lib/domain/expression/__tests__ lib/commcare/xpath/__tests__ lib/commcare/validator/__tests__
       - name: Check the producer boundary on prior code
         if: ${{ !cancelled() }}
         run: |

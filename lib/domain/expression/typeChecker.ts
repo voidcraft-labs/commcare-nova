@@ -7622,7 +7622,7 @@ function selectionSourceNode(output: Expression): FormNodeRef | undefined {
 function filteredChildren<T>(
 	children: readonly T[],
 	predicates: readonly Expression[],
-	repeated?: (child: T) => boolean,
+	repeatLimit?: (child: T) => number | undefined,
 ): readonly T[] {
 	let candidates = children;
 	let optional = false;
@@ -7657,10 +7657,10 @@ function filteredChildren<T>(
 		let minimum = 0;
 		let maximum = 0;
 		candidates = candidates.filter((child) => {
-			const repeat = repeated?.(child);
-			maximum = repeat ? Infinity : maximum + 1;
+			const repeat = repeatLimit?.(child);
+			maximum += repeat ?? 1;
 			const possible = minimum < wanted && wanted <= maximum;
-			if (!optional && !repeat) minimum++;
+			if (!optional && repeat === undefined) minimum++;
 			return possible;
 		});
 		atMostOne = true;
@@ -7726,19 +7726,32 @@ function selectionDescendants(
 				}),
 			];
 			for (const row of rows) {
+				const localName =
+					aligned &&
+					row.find(
+						(child) =>
+							child.node && formNodeKey(child.node) === formNodeKey(aligned),
+					)?.name;
 				const matching = row.filter((child) =>
 					step.kind === "children"
-						? !child.attribute &&
-							(!aligned ||
-								(child.node &&
-									formNodeKey(child.node) === formNodeKey(aligned)))
+						? !child.attribute && (!aligned || child.name === localName)
 						: child.name === step.name &&
 							!!child.attribute === (step.kind === "attribute"),
 				);
 				for (const child of filteredChildren(
 					matching,
 					predicates.get(key) ?? [],
-					(child) => !!child.repeated,
+					(child) => {
+						if (!child.repeated) return;
+						// A named read counts only live rows. A wildcard over
+						// different names can also step over a template (TreeElement.getChild).
+						if (step.kind === "children" && !aligned && matching.length > 1)
+							return Infinity;
+						return child.node?.kind === "field" &&
+							repeatHasAtMostOneRow(form, child.node.uuid)
+							? 1
+							: Infinity;
+					},
 				)) {
 					if (child.node) next.set(formNodeKey(child.node), child.node);
 					else if (child.held && index === node.steps.length - 1)
