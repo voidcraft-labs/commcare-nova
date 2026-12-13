@@ -1,0 +1,144 @@
+"""A link to Finish carries a clinic into a menu that only takes visits.
+
+HQ's WorkflowHelper.get_frame_children puts the common visit before Finish.
+Formplayer's MenuSessionFactory.rebuildSessionFromFrame stops at the rejected
+case. With two eligible visits Core cannot auto-select one. Check what Web
+Apps shows there, after Search and after choosing a replacement, including
+whether the worker can submit Inspect instead of Finish.
+"""
+
+from lxml import etree
+
+from proof.formplayer import test_shared_entry_carried_case as carried
+from proof.formplayer.hq import serve
+from proof.formplayer.test_form_link_unhanded_create import SESSION
+from proof.formplayer.walk import screen_kind
+from proof.hq import operations
+from proof.hq.check import hq_check
+from proof.matrix import ops
+from proof.matrix.authoring import Authoring
+from proof.matrix.bases import _pages
+from proof.matrix.bases.hq_advanced import _source, new_advanced_module
+from proof.webapps import steps
+from proof.webapps.session import Session
+
+FINISH = "Finish visit"
+INSPECT = "Inspect visit"
+VISIT_LIST = ["1"]
+
+
+def _author(state):
+    from corehq.apps.app_manager.models import ConditionalCaseUpdate, LoadUpdateAction
+
+    author = Authoring(state, {}, "implicit-case-retry", operation=state.operation)
+    app_id = _pages.new_app(author)
+    _pages.turn_web_apps_on(author, app_id)
+    _pages.new_case_module(author, app_id, name="Visits and clinics", case_type="visit")
+    _pages.delete_form(author, app_id, 0, 0)
+    ops.upload_form_source(author, app_id, 0, 0, _source(("note", "Opening note", "string")), "opening note")
+    _pages.save_case_actions(author, app_id, 0, 0, updates={"opening_note": "/data/note"})
+    _pages.save_module_attributes(author, app_id, 0, [("additional_case_types", "clinic")], "include clinics")
+
+    new_advanced_module(author, app_id, "Completion")
+    _pages.new_form(author, app_id, 1)
+    for index, (title, field) in enumerate(((FINISH, "final_note"), (INSPECT, "comment"))):
+        _pages.save_form_attributes(author, app_id, 1, index, [("name", title)], title)
+        ops.upload_form_source(author, app_id, 1, index, _source((field, title, "string")), field)
+
+    def configure(app):
+        visits = app.get_module(1)
+        visits.case_type = "visit"
+        visits.auto_select_case = True
+        visits.case_details.long.columns = []
+        for form in visits.get_forms():
+            form.actions.load_update_cases = [LoadUpdateAction(
+                case_type="visit", case_tag="load_visit0", details_module=visits.unique_id,
+            )]
+        [load] = visits.get_form(0).actions.load_update_cases
+        load.case_properties = {"final_note": ConditionalCaseUpdate(question_path="/data/final_note")}
+
+    _pages.change_app_model(author, app_id, "choose one visit before either form", configure)
+    target = operations.held_app(state, app_id).get_module(1)
+    _pages.save_form_attributes(author, app_id, 0, 0, [
+        ("name", carried.START), ("post_form_workflow", "form"),
+        ("form_links_xpath_expressions", f"{SESSION}case_id = '{carried.CLINIC}'"),
+        ("form_links_form_ids", f"{target.unique_id}.{target.get_form(0).unique_id}"),
+        ("datums_json", "[]"), ("post_form_workflow_fallback", "default"),
+    ], "link the clinic to Finish without specifying any case")
+    return app_id
+
+
+def test_replacing_a_clinic_offers_both_visit_forms(hq, formplayer_runner, editor_driver, evidence):
+    with hq_check(carried.BASE.configuration) as (state, _):
+        app_id = _author(state)
+        app = operations.held_app(state, app_id)
+        mixed, completion = app.get_modules()
+        opening_xmlns = mixed.get_form(0).xmlns
+        inspect_xmlns = completion.get_form(1).xmlns
+        suite = etree.fromstring(app.create_suite())
+        [frame] = suite.xpath("./entry[command/@id='m0-f0']/stack/create")
+        assert [(node.tag, node.get("id"), node.get("value")) for node in frame] == [
+            ("command", None, "'m1'"),
+            ("datum", "case_id_load_visit0", SESSION + "case_id"),
+            ("command", None, "'m1-f0'"),
+        ], etree.tostring(frame)
+        for command in ("m1-f0", "m1-f1"):
+            [choice] = suite.xpath(f"./entry[command/@id='{command}']/session/datum[@nodeset]")
+            assert choice.get("id") == "case_id_load_visit0" and choice.get("autoselect") == "true"
+            assert choice.get("detail-select") and not choice.get("detail-confirm"), etree.tostring(choice)
+        with (
+            serve(state, None, app_id, runner=formplayer_runner, database=carried._database()) as release,
+            release.run("implicit-case-retry"),
+        ):
+            run = Session(release, editor_driver)._run([
+                *steps.open_app(app.name), *steps.choose(mixed.name["en"]), *steps.arrive(["0"]), steps.SCREEN,
+                *steps.select_case(carried.CLINIC), *steps.arrive(["0", carried.CLINIC]),
+                *steps.choose(carried.START), *steps.arrive(form=True),
+                *steps.answer("0", "Ready"), *steps.submit_and_land(), steps.SCREEN,
+                {"mark": True},
+                *steps.click("#case-list-search-button", visible=True, within=steps.WITHIN_MS, or_skip_to="end"),
+                {"awaitRequest": {"method": "POST", "pathname": steps.NAVIGATE}, "sinceMark": True},
+                *steps.arrive(any_screen=True), steps.SCREEN,
+                {"mark": True},
+                *steps.click(f"#menu-region [id='row-{carried.OTHER}']", within=steps.WITHIN_MS, or_skip_to="end"),
+                {"awaitRequest": {"method": "POST", "pathname": steps.NAVIGATE}, "sinceMark": True},
+                *steps.arrive(any_screen=True), steps.SCREEN,
+                *steps.click(steps.MENU_ROW, INSPECT, within=steps.WITHIN_MS, or_skip_to="end"),
+                *steps.arrive(form=True), *steps.answer("0", "Reviewed"), *steps.submit_and_land(),
+                {"label": "end"},
+            ], release.acting, deadline=180)
+            answers = [exchange.json() for exchange in run.answered("submit-all")]
+            navigation = []
+            for exchange in run.answered("navigate_menu"):
+                request = exchange.request_json()
+                if request.get("selections") in (VISIT_LIST, [*VISIT_LIST, carried.OTHER]):
+                    navigation.append({
+                        "selections": request["selections"], "search": request.get("search_text"),
+                        "screen": exchange.json(),
+                    })
+            sent = [receipt.instance for receipt in release.hq.submissions]
+            evidence("implicit-case-retry", {
+                "frame": etree.tostring(frame, encoding="unicode"), "screens": run.screens,
+                "answers": answers, "navigation": navigation, "sent": [xml.decode() for xml in sent],
+            })
+
+    assert not run.page_errors and not run.dialogs, (run.page_errors, run.dialogs)
+    assert [answer["status"] for answer in answers] == ["success", "success"], answers
+    before, linked, listed, menu = run.screens
+    assert {row["id"] for row in before["list"]["rows"]} == {f"row-{key}" for key in carried.MIXED}
+    landing = answers[0]["nextScreen"]
+    assert screen_kind(landing) == "entities" and landing["entities"] == [], landing
+    assert landing["selections"] == linked["route"]["selections"] == VISIT_LIST, linked
+    assert linked["list"]["rows"] == [] and linked["list"]["empty"]["visible"], linked
+    search, selection = navigation
+    ids = [row["id"] for row in search["screen"]["entities"]]
+    assert search["search"] == "" and sorted(ids) == sorted(carried.VISITS), search
+    assert [row["id"] for row in listed["list"]["rows"]] == [f"row-{key}" for key in ids], listed
+    assert menu["route"]["selections"] == selection["selections"] == [*VISIT_LIST, carried.OTHER], menu
+    assert [row["displayText"] for row in selection["screen"]["commands"]] == [FINISH, INSPECT], selection
+    assert [item["text"] for item in menu["commands"]] == [FINISH, INSPECT], menu
+    opening, inspected = sent
+    assert carried._submission(opening, opening_xmlns, "opening_note", "Ready")[0] == carried.CLINIC
+    root = etree.fromstring(inspected)
+    assert etree.QName(root).namespace == inspect_xmlns
+    assert root.findtext("{*}comment") == "Reviewed", inspected
