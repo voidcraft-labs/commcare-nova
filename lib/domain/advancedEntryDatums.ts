@@ -1268,12 +1268,9 @@ export interface AdvancedEntryActions {
 	readonly workerLoad: boolean;
 }
 
-/** Whether a held Save to Case block of an update or close still
- *  expresses it (`placement.ts::saveToCaseReasons`). The block
- *  takes a condition group for its own condition; one it inherits from a
- *  conditional create it reads (`lib/doc/caseOperationOrder.ts::
- *  caseOperationConditionalGuardUuids`, which the domain cannot read) is not
- *  counted. */
+/** Whether a held update or close stays in its Save to Case block.
+ * The placement validator checks the full path, including inherited
+ * conditions (`xform/caseOps.ts::saveToCaseBlockShape`). */
 function heldUpdateOrCloseBlockExpresses(
 	f: CaseSlotFacts,
 	operation: CaseOperation,
@@ -1285,6 +1282,11 @@ function heldUpdateOrCloseBlockExpresses(
 	if (writes.some((write) => write.via !== undefined)) return false;
 	if (!saveToCasePlacementHasScope(f, held, operation.forEach?.repeat))
 		return false;
+	// A lookup after a conditional type change inherits its condition
+	// group even when the update has no condition of its own. Trust the
+	// held expression block here. Guessing its path length can turn a
+	// typed lookup into a direct write on the shared entry's selection.
+	if (operation.target?.kind === "expression") return true;
 	const shape =
 		(f.severalCases && caseOperationRunsPerSelectedCase(operation) ? 2 : 0) +
 		(operation.action !== "own" &&
