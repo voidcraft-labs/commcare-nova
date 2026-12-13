@@ -78,6 +78,9 @@ const visits = testUuid("visits");
 const parent = testUuid("household-form");
 const shared = testUuid("shared-visit-form");
 const unrelated = testUuid("unrelated-shared-visit-form");
+const inspectVisit = testUuid("inspect-visit-form");
+const hidden = testUuid("hidden-visit-form");
+const compare = testUuid("compare-visits-form");
 const selection = testUuid("destination");
 const second = testUuid("second-visit");
 const review = testUuid("review-visit");
@@ -112,6 +115,14 @@ function linkedVisits(route: Route) {
 	const filtered = route === "filtered";
 	const survey = route === "survey" || route === "survey on its own list";
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+	const afterVisit =
+		route === "previous"
+			? [
+					{ uuid: inspectVisit, name: "Inspect visit" },
+					{ uuid: hidden, name: "File visit" },
+					{ uuid: compare, name: "Compare visits" },
+				]
+			: [];
 	// Web Apps can open the only matching visit automatically when the
 	// list has no details screen to confirm. Use the same entry on Android.
 	const completion = list();
@@ -179,6 +190,14 @@ function linkedVisits(route: Route) {
 							},
 						},
 						{ uuid: unrelated, name: "Check visit", type: "followup" },
+						...afterVisit.map((form) => ({
+							...form,
+							type: "followup" as const,
+							displayCondition: eq(
+								prop("visit", "visit_note"),
+								literal("Finished"),
+							),
+						})),
 					],
 				},
 				{
@@ -406,7 +425,8 @@ function linkedVisits(route: Route) {
 					});
 				}
 			}
-			for (const entry of [shared, unrelated]) {
+			if (route === "previous") doc.forms[hidden].hiddenFromMenu = true;
+			for (const entry of doc.formOrder[visits]) {
 				const form = doc.forms[entry];
 				form.shadowOf = {
 					form: parent,
@@ -419,7 +439,7 @@ function linkedVisits(route: Route) {
 						},
 					],
 				};
-				if (entry === shared && twoVisits(route))
+				if ((entry === shared && twoVisits(route)) || entry === compare)
 					form.shadowOf.selections.push({
 						kind: "add",
 						uuid: second,
@@ -974,6 +994,14 @@ it.each(devices)(
 			closeFormUuid,
 			inspectFormUuid,
 		} = PREVIOUS_TASK_SEED.caseFirst;
+		doc.forms[closeFormUuid].displayCondition = eq(
+			prop("ticket", "condition"),
+			literal("Open"),
+		);
+		doc.forms[inspectFormUuid].displayCondition = eq(
+			prop("ticket", "condition"),
+			literal("Closed with note"),
+		);
 		const { pool, blueprintDigest, run, generation } = await seedOpening(
 			device,
 			"closed ticket",
@@ -981,7 +1009,7 @@ it.each(devices)(
 		);
 		await pool.query(
 			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-			 VALUES ($1,$2,'ticket-a','ticket','Ticket A','open',$3,'{}'),
+			 VALUES ($1,$2,'ticket-a','ticket','Ticket A','open',$3,'{"condition":"Open"}'),
 			        ($1,$2,'ticket-b','ticket','Ticket B','closed',$3,'{}')`,
 			[app, project, member.id],
 		);
@@ -1003,7 +1031,10 @@ it.each(devices)(
 				attachmentRefs: [],
 				operationAnswers: {
 					root: [
-						{ fieldUuid: doc.fieldOrder[closeFormUuid][0], value: "Closed" },
+						{
+							fieldUuid: doc.fieldOrder[closeFormUuid][0],
+							value: "Closed with note",
+						},
 					],
 					repeats: [],
 				},
@@ -1060,6 +1091,8 @@ it.each(devices)(
 				: { kind: "record-unavailable" },
 		);
 		for (const change of [
+			// The same receipt cannot reopen a command the write just hid.
+			{ form: closeFormUuid },
 			{ bound: ["ticket-b"] },
 			{ receiptRange: undefined },
 			{ entry },
@@ -1129,7 +1162,17 @@ it.each(devices)(
 			}
 		}
 		if (device.platform === "android") {
+			expect(
+				await readFormOpeningAction({ ...sibling, form: inspectVisit }, device),
+			).toMatchObject({
+				kind: "opening",
+				projection: { primaryCaseIds: [saved], complete: true },
+			});
 			for (const change of [
+				// These have the same condition as Inspect. One is off the
+				// menu. The other reads a visit chosen after its command.
+				{ form: hidden },
+				{ form: compare },
 				{ carried: [{ selection, caseId: "clinic-2" }] },
 				{ receiptRange: undefined },
 				{ receiptRange: { generation, last: testUuid("opening-entry") } },

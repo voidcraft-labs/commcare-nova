@@ -28,7 +28,10 @@ import type {
 	FormOpeningAudience,
 	FormOpeningProjection,
 } from "./formOpeningSnapshot";
-import { previousTaskCaseCarry } from "./previousTask";
+import {
+	type PreviousTaskMenuData,
+	previousTaskCaseCarry,
+} from "./previousTask";
 import { openingCarryScope, previousChoicesDigest } from "./signedFormOpening";
 
 /** A device patch can include many records. Only the primary case of the
@@ -38,6 +41,7 @@ export async function verifiedAutomaticCaseCarry(
 	doc: BlueprintDoc,
 	audience: FormOpeningAudience,
 	range: DeviceReceiptRange,
+	previousMenu: PreviousTaskMenuData | undefined,
 	initialChoices?: FormOpeningProjection["choices"],
 ): Promise<
 	| {
@@ -129,6 +133,7 @@ export async function verifiedAutomaticCaseCarry(
 			audience.module,
 			audience.form,
 			receipt.primaryId,
+			previousMenu,
 		);
 	const possible = formLinkEntries(source).filter(
 		(entry) =>

@@ -79,7 +79,7 @@ import {
 import { type AppTestContext, appTestSearchResultWorld } from "./context";
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
-import { appTestEntrySearch } from "./records";
+import { appTestEntrySearch, appTestListPurpose } from "./records";
 import type { AppTestSessionState } from "./types";
 
 /** Details addresses the selected identity, not its old Results page/filter. */
@@ -127,7 +127,7 @@ export async function appTestDetails(
 					screen.moduleUuid,
 					selected.parentCase,
 				),
-		entry ? "form-selection" : undefined,
+		appTestListPurpose(context, screen.source),
 	);
 	const prior = state.history.findLast(
 		(frame) =>

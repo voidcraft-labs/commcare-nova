@@ -216,6 +216,10 @@ The choice before a command is still shared if one command asks for a
 second record. Previous on an ordinary case-first menu checks its list
 again on Web Apps too. If the save closed the case, Android can still
 offer the other forms for it while Web Apps asks for another case.
+The requesting menu determines the browse list even when no command
+has been chosen. An Advanced menu's local choice stays on the load's
+case type, including Details and the replacement list. A menu parent
+still constrains that list. A remote Search uses its own result types.
 Version 23 prevents resuming journeys that resolved these
 choices before their claim or skipped the destination list.
 

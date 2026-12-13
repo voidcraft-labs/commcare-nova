@@ -734,6 +734,10 @@ An automatic link can bypass the Android list only when the last receipt
 in this device journal proves which selected ID supplied the choice.
 An ambiguous source or route retains the list checks. The opening pins
 the actual type of each primary ID. No other restored row can replace it.
+When a worker picks a sibling form after Previous on Android, check
+its display condition against the submitted case in the saved snapshot.
+The menu must already supply the case the condition reads. A later
+question or case picker cannot supply it early.
 
 An entry that reads case or lookup values keeps its authorized opening projection through the running form. The signed manifest binds the app, Project, signed-in member and session, effective worker and persona, device, preview run, physical route, form, entry and committed revision. Manual choices and automatic values are ordered by their supplying identities. An initial case-form opening checks the ordered bound and parent selection counts before loading lookup rows or the worker's case snapshot. SQL evaluates case expressions and finds indexed destinations in that view, then verifies the current target's type and worker access under its write lock. Returning to an in-memory checkpoint uses its original entry. A full page reload starts a new preview session and device. Nova has no persisted worker-form draft. Durable submission receipts survive the entry and answer identical retries before the old data is consulted.
 

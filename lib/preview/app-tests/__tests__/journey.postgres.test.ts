@@ -6202,14 +6202,30 @@ it("saves a linked follow-up only on the Android device that closed the restored
 	await advance("second", { kind: "finish" });
 });
 
-it.each(["web-apps", "android"] as const)(
-	"%s returns to the case-first ticket list or its saved commands after closing a ticket",
-	async (platform) => {
+it.each([
+	["web-apps", "basic"],
+	["web-apps", "advanced"],
+	["android", "basic"],
+] as const)(
+	"%s returns to the %s case-first ticket list or its saved commands after closing a ticket",
+	async (platform, kind) => {
 		const doc = buildPreviousTaskBlueprint(scope.appId);
 		const { moduleUuid, closeFormUuid, inspectFormUuid } =
 			PREVIOUS_TASK_SEED.caseFirst;
+		const menu = doc.modules[moduleUuid];
+		if (!menu.caseListConfig) throw new Error("Missing ticket list");
+		// Both entries use the menu's own choice. Basic lists include the
+		// second record type. Advanced loads use only their declared type.
+		menu.caseListConfig.additionalCaseTypes = ["repair"];
+		menu.caseListConfig.filter = eq(
+			prop("ticket", "condition"),
+			literal("Open"),
+		);
+		if (kind === "advanced") menu.heldKind = "advanced";
+		const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
-		await h.seedAppWithBlueprint(doc, {
+		await h.seedAppWithBlueprint(admitted.nextDoc, {
 			id: scope.appId,
 			owner: scope.actorUserId,
 			projectId: scope.projectId,
@@ -6221,11 +6237,11 @@ it.each(["web-apps", "android"] as const)(
 				platform,
 				purpose: "Check the next task after closing a ticket",
 				scenario: {
-					records: ["a", "b"].map((id) => ({
+					records: ["a", "b", "c", "d"].map((id) => ({
 						id,
-						caseType: "ticket",
+						caseType: id === "c" ? "repair" : "ticket",
 						name: id.toUpperCase(),
-						properties: { condition: "Open" },
+						properties: { condition: id === "d" ? "On hold" : "Open" },
 					})),
 				},
 			},
@@ -6245,8 +6261,21 @@ it.each(["web-apps", "android"] as const)(
 			if (current.observation.screen === "details")
 				await step({ kind: "continue" });
 		};
+		const expectTickets = (...ids: string[]) => {
+			if (kind === "basic") ids.push("c");
+			expect(current.observation).toMatchObject({
+				screen: "browse",
+				results: {
+					totalCount: ids.length,
+					rows: expect.arrayContaining(
+						ids.map((id) => expect.objectContaining({ case_id: id })),
+					),
+				},
+			});
+		};
 		if (platform === "android") await step({ kind: "continue" });
 		await step({ kind: "menu", moduleUuid });
+		expectTickets("a", "b");
 		await choose("a");
 		await step({ kind: "form", formUuid: closeFormUuid });
 		await step({
@@ -6255,11 +6284,12 @@ it.each(["web-apps", "android"] as const)(
 		});
 		expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
 		if (platform === "web-apps") {
-			expect(current.observation).toMatchObject({
-				screen: "browse",
-				results: { rows: [{ case_id: "b" }] },
-			});
+			expectTickets("b");
 			await choose("b");
+			expect(current.observation).toMatchObject({
+				screen: "menu",
+				forms: [{ uuid: closeFormUuid }, { uuid: inspectFormUuid }],
+			});
 		}
 		const retained = platform === "android";
 		expect(

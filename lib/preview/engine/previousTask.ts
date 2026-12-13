@@ -13,6 +13,7 @@ import {
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { CASE_LOADING_FORM_TYPES, moduleUuidOfForm } from "@/lib/domain";
 import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
+import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import {
 	menuOffersRecordType,
@@ -27,7 +28,12 @@ import type {
 import { previewMenuCaseContext } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import { caseRowToFormPreload } from "./caseDataBindingClient";
+import {
+	formDisplayVisibility,
+	navigationSelectedCase,
+} from "./displayConditionEvaluation";
 import { entrySessionData } from "./entrySessionData";
+import { previewExpressionContext } from "./expressionContext";
 import type { SessionDatumValue } from "./formLinkEvaluation";
 import type { FormOpeningProjection } from "./formOpeningSnapshot";
 import {
@@ -207,6 +213,12 @@ function previousMenuChoice(
 		return { menu, selection: own.uuid };
 }
 
+export interface PreviousTaskMenuData {
+	readonly session: PreviewSearchSessionValues;
+	readonly caseDatabase: CaseDatabaseSnapshot;
+	readonly lookupData: PreviewLookupData;
+}
+
 /** Reuse a submitted primary ID only on its retained menu. The caller
  * proves the submission, source route and worker from the device journal.
  * A menu selection alone never grants this exception. */
@@ -216,6 +228,7 @@ export function previousTaskCaseCarry(
 	module: Uuid,
 	form: Uuid,
 	caseId: string,
+	data?: PreviousTaskMenuData,
 ): { bound?: string; choices: ReadonlyMap<Uuid, string> } | undefined {
 	if (effectivePostSubmit(doc, source) !== "previous") return;
 	const target = doc.forms[form];
@@ -225,8 +238,6 @@ export function previousTaskCaseCarry(
 		moduleUuidOfForm(doc, form) !== module
 	)
 		return;
-	const condition = target.displayCondition;
-	if (condition && condition.kind !== "match-all") return;
 	const kept = previousMenuChoice(
 		doc,
 		source,
@@ -235,13 +246,53 @@ export function previousTaskCaseCarry(
 	if (kept?.menu !== module) return;
 	// Ordinary case-first forms have distinct implicit selection identities.
 	// Their menu holds the one submitted case, including a just-closed case.
-	if (entrySelectionSettings(doc.forms[source]) === undefined)
-		return entrySelectionSettings(target) === undefined
-			? { bound: caseId, choices: new Map() }
-			: undefined;
-	const selection = sharedFormMenuSelection(doc, source, module, form);
+	const implicit = entrySelectionSettings(doc.forms[source]) === undefined;
+	if (implicit && entrySelectionSettings(target) !== undefined) return;
+	const selection = implicit
+		? ownFormChoice(doc, form)?.uuid
+		: sharedFormMenuSelection(doc, source, module, form);
 	if (!selection) return;
-	return { choices: new Map([[selection, caseId]]) };
+	const condition = target.displayCondition;
+	if (condition && condition.kind !== "match-all") {
+		if (!data) return;
+		// Core lists the form commands again after the write. A later
+		// picker can have the same type, but its datum is not on this menu.
+		const selectedCase = navigationSelectedCase(doc, module, form, caseId);
+		if (
+			!selectedCase ||
+			selectedCase.datumIds?.({ kind: "form-selection", selection }) !==
+				selectedCase.datumId
+		)
+			return;
+		let missing = false;
+		walkExpressionTerms(condition, (term) => {
+			if (
+				term.kind === "session-datum" &&
+				selectedCase.datumIds?.(term.datum) !== selectedCase.datumId
+			)
+				missing = true;
+		});
+		if (missing) return;
+		const visibility = formDisplayVisibility({
+			condition,
+			selectedCase,
+			session: data.session,
+			types: previewExpressionContext(
+				doc,
+				{ entity: "form", uuid: form, slot: "form_display_condition" },
+				data.lookupData,
+			),
+			deviceCases: {
+				snapshot: data.caseDatabase,
+				caseTypes: doc.caseTypes ?? [],
+			},
+			lookup: { kind: "data", data: data.lookupData },
+		});
+		if (visibility !== "shown") return;
+	}
+	return implicit
+		? { bound: caseId, choices: new Map() }
+		: { choices: new Map([[selection, caseId]]) };
 }
 
 /** A fresh choice made on the common list also supplies the next command
