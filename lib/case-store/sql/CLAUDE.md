@@ -518,7 +518,11 @@ and applies the same offset slices and binary64 clock parser as a fresh
 conversion. Both parse the clock in the worker's zone. Fractional days
 then use the JVM zone (`DateUtils.fractionalDaysSinceEpoch`). Preview
 passes `dayNumberEpoch` so Web Apps uses UTC and Android uses the device
-zone. A calendar day alone still projects to a SQL date.
+zone. A calendar day alone still projects to a SQL date. A bare date path
+is a nodeset. Core counts whole days from the JVM epoch after rounding
+to midnight in the worker's zone. A non-final value chosen by coalesce
+is unpacked, so a caller such as abs receives the Date directly and can
+see a fractional day. The final fallback retains the path.
 `__tests__/instantDraws.postgres.test.ts` counts the draws in the executed
 query and checks the size and estimated cost of a nested conversion.
 An imported bare comparison keeps Core's conversions. A server Search
