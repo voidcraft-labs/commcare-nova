@@ -453,7 +453,7 @@ it("returns a submenu with the submitted record even when another menu last sele
 });
 
 describe("the preceding task of a form that walks its own choices", () => {
-	it("keeps the shared primary before either command, but only for the same source and choice", () => {
+	it("maps a choice before the commands by its datum across different source forms", () => {
 		const parent = testUuid("source");
 		const other = testUuid("other-source");
 		const sibling = testUuid("sibling");
@@ -561,7 +561,10 @@ describe("the preceding task of a form that walks its own choices", () => {
 				task.sourceFormUuid,
 			);
 		expect(resume(sibling)).toEqual(opened.entryChoices);
-		expect(resume(unrelated)).toEqual([]);
+		const otherChoice = [
+			{ selectionUuid: testUuid("other-choice"), caseId: "clinic-1" },
+		];
+		expect(resume(unrelated)).toEqual(otherChoice);
 		expect(
 			previousTaskFormChoices(blueprint, sibling, task.selections),
 		).toEqual([]);
@@ -608,10 +611,11 @@ describe("the preceding task of a form that walks its own choices", () => {
 			for (const form of [FORM, sibling])
 				expect(sharedMenuChoice(ordered, form)).toEqual({
 					menu: MODULE,
+					datumId: "case_id_destination",
 					selection,
 				});
 			expect(resume(sibling, ordered)).toEqual(opened.entryChoices);
-			expect(resume(unrelated, ordered)).toEqual([]);
+			expect(resume(unrelated, ordered)).toEqual(otherChoice);
 			expect(
 				previousTaskFormChoices(ordered, FORM, task.selections, sibling),
 			).toEqual(opened.entryChoices);
@@ -645,6 +649,14 @@ describe("the preceding task of a form that walks its own choices", () => {
 		reversed.forms[FORM].shadowOf?.selections.reverse();
 		expect(sharedMenuChoice(reversed, FORM)).toBeUndefined();
 		expect(resume(sibling, reversed)).toEqual([]);
+		const different = structuredClone(blueprint);
+		const choice = different.forms[other].caseSelections?.[0];
+		if (!choice) throw new Error("Expected the other form to choose a case");
+		choice.tag = "separate";
+		expect(resume(unrelated, different)).toEqual([]);
+		expect(
+			previousTaskCaseCarry(different, FORM, MODULE, unrelated, "clinic-1"),
+		).toBeUndefined();
 	});
 
 	it("keeps the earlier choice the frame retains by its identity, not as a menu's", () => {

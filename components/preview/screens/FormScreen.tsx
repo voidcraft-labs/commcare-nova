@@ -2992,7 +2992,9 @@ function ReadyFormScreen({
 							? undefined
 							: {
 									moduleUuid: next.moduleUuid,
-									previousFormUuid: route.task.sourceFormUuid,
+									previousFormUuid:
+										route.task.sourceFormUuid ??
+										route.task.implicitMenuFormUuid,
 									...(next.kind === "record-selection" && {
 										formUuid: next.formUuid,
 										// Previous can start the same form again without

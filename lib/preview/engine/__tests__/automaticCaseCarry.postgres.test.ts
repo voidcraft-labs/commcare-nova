@@ -125,11 +125,13 @@ type VisitRoute =
 	| "retained primary"
 	| keyof typeof closedVisitLinks
 	| SavedRoute;
-type Route =
-	| VisitRoute
+type RegistrationRoute =
 	| "closed registration"
 	| "conditional registration"
-	| "automatic registration"
+	| "automatic registration";
+type Route =
+	| VisitRoute
+	| RegistrationRoute
 	| "automatic clinic"
 	| "ordinary previous"
 	| "prefix"
@@ -1796,14 +1798,11 @@ it.each([
 	verifyClosedRegistrationLink,
 );
 
-async function verifyClosedRegistrationLink(
-	route:
-		| "closed registration"
-		| "conditional registration"
-		| "automatic registration",
+async function closeRegisteredVisit(
+	device: PreviewDevice,
+	route: RegistrationRoute,
 ) {
-	const device = webAppsDevice();
-	const { doc, blueprintDigest, run, generation } = await seedVisits(
+	const { doc, blueprintDigest, run, generation, submit } = await seedVisits(
 		device,
 		route,
 	);
@@ -1841,43 +1840,41 @@ async function verifyClosedRegistrationLink(
 	expect(
 		result.caseDatabasePatch?.rows.find((row) => row.case_id === result.caseId),
 	).toMatchObject({ status: "closed" });
+	const automaticLink = route === "automatic registration";
 	const ordinary = route === "conditional registration";
+	const form = automaticLink ? finish : ordinary ? review : shared;
 	const projected = visitLinks(doc, device)(
 		start,
 		last,
 		[],
-		route === "automatic registration" ? finish : ordinary ? review : shared,
+		form,
 		opening.projection,
 		result.caseDatabasePatch,
 	);
-	if (route === "automatic registration") {
-		await verifyAutomaticRetry(
-			device,
-			{
-				...request,
-				...projected,
-				module: automatic,
-				form: finish,
-				entry: testUuid("finish-after-registration"),
-				receiptRange: { generation, last },
-			},
-			result.caseId,
-		);
-		return;
-	}
-	const first = ordinary ? reviewChoice : selection;
-	expect(projected.carried).toEqual([
-		{ selection: first, caseId: result.caseId },
-		...(ordinary ? [] : [{ selection: second, caseId: result.caseId }]),
-	]);
+	const caseId = result.caseId;
+	if (automaticLink) expect(projected.bound).toEqual([caseId]);
+	else
+		expect(projected.carried).toEqual([
+			{ selection: ordinary ? reviewChoice : selection, caseId },
+			...(ordinary ? [] : [{ selection: second, caseId }]),
+		]);
 	const linked = {
 		...request,
 		...projected,
-		module: ordinary ? reviews : visits,
-		form: ordinary ? review : shared,
+		module: automaticLink ? automatic : ordinary ? reviews : visits,
+		form,
 		entry: testUuid("after-registration"),
 		receiptRange: { generation, last },
 	};
+	return { linked, caseId, submit };
+}
+
+async function verifyClosedRegistrationLink(route: RegistrationRoute) {
+	const device = webAppsDevice();
+	const { linked, caseId } = await closeRegisteredVisit(device, route);
+	if (route === "automatic registration")
+		return verifyAutomaticRetry(device, linked, caseId);
+	const first = route === "conditional registration" ? reviewChoice : selection;
 	expect(await readFormOpeningAction(linked, device)).toMatchObject({
 		kind: "opening",
 		next: { selectionUuid: first },
@@ -1895,6 +1892,72 @@ async function verifyClosedRegistrationLink(
 		),
 	).toMatchObject({ kind: "reopen" });
 }
+
+it("opens Finish on the case the Android registration just closed", async () => {
+	const device = androidDevice();
+	const { linked, caseId, submit } = await closeRegisteredVisit(
+		device,
+		"automatic registration",
+	);
+	for (const change of [
+		{ form: inspectVisit },
+		{ bound: ["clinic-2"] },
+		{ receiptRange: undefined },
+	])
+		expect(
+			await readFormOpeningAction({ ...linked, ...change }, device),
+		).toMatchObject({ kind: "record-unavailable" });
+	const opened = await readFormOpeningAction(linked, device);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	expect(opened.projection).toMatchObject({
+		primaryCaseIds: [caseId],
+		complete: true,
+	});
+	const saved = await submit(finish, linked.entry, caseId, finalNote, "Done", {
+		run: linked.run,
+		module: automatic,
+		evidence: opened.evidence,
+	});
+	expect(
+		saved.caseDatabasePatch?.rows.find((row) => row.case_id === caseId),
+	).toMatchObject({ status: "closed", properties: { final_note: "Done" } });
+});
+
+it("keeps the Android registration ID in both matched visit choices", async () => {
+	const device = androidDevice();
+	const { linked, caseId } = await closeRegisteredVisit(
+		device,
+		"closed registration",
+	);
+	const first = { selection, caseId };
+	expect(await readFormOpeningAction(linked, device)).toMatchObject({
+		kind: "opening",
+		projection: {
+			primaryCaseIds: [caseId],
+			choices: [first, { selection: second, caseId }],
+			complete: true,
+		},
+	});
+	for (const change of [
+		{ receiptRange: undefined },
+		{ form: unrelated, carried: [first] },
+		{ carried: [first, { selection: second, caseId: "visit-2" }] },
+	])
+		expect(
+			await readFormOpeningAction({ ...linked, ...change }, device),
+		).toMatchObject({ kind: "reopen" });
+});
+
+it("refuses an Android registration link whose condition needs more than the new ID", async () => {
+	const device = androidDevice();
+	const { linked } = await closeRegisteredVisit(
+		device,
+		"conditional registration",
+	);
+	expect(await readFormOpeningAction(linked, device)).toMatchObject({
+		kind: "reopen",
+	});
+});
 
 it("keeps the shared primary through Android Previous and asks for the second visit again", async () => {
 	const device = androidDevice();

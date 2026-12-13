@@ -15,7 +15,10 @@ import {
 	moduleUuidOfForm,
 	screenChoosesCaseFirst,
 } from "@/lib/domain";
-import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
+import {
+	formCaseSelections,
+	ownFormChoice,
+} from "@/lib/domain/advancedEntryDatums";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import {
 	menuOffersRecordType,
@@ -52,7 +55,7 @@ export interface PreviousTask {
 	readonly destination: PreviousTaskProjection["destination"];
 	/** Present for a shared menu whose choice the submitting form supplied. */
 	readonly sourceFormUuid?: Uuid;
-	/** A case-first menu whose ordinary list Web Apps needs to replay. */
+	/** A case-first menu's ordinary choice. Web Apps replays its list. */
 	readonly implicitMenuFormUuid?: Uuid;
 	readonly selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
 	/** The submitting entry's own choices the preceding frame keeps, in
@@ -152,15 +155,11 @@ export function previousTaskRecordChoices(
 export function sharedMenuChoice(doc: BlueprintDoc, formUuid: Uuid) {
 	const form = doc.forms[formUuid];
 	if (!form) return;
-	// A shared entry names its choice. Ordinary forms with the same
-	// case-first list each have a distinct implicit selection UUID.
-	// The command's position in the frame determines what is shared.
+	// Both named and implicit choices can precede the form command.
+	// Core keys the common step by datum ID, even across different forms.
 	const implicit = entrySelectionSettings(form) === undefined;
-	if (!form.shadowOf && !implicit) return;
-	const own = ownFormChoice(doc, formUuid);
-	if (own?.source.kind !== "choose" || own.source.under) return;
-	const menu = own.source.module;
-	if (menu !== moduleUuidOfForm(doc, formUuid)) return;
+	const menu = moduleUuidOfForm(doc, formUuid);
+	if (!menu) return;
 	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
 	const frame = formMenuFrame(doc, ctx, menu, formUuid);
 	if (!frame) return;
@@ -173,22 +172,30 @@ export function sharedMenuChoice(doc: BlueprintDoc, formUuid: Uuid) {
 	if (!screenChoosesCaseFirst(doc, screen)) return;
 	const [choice] = choices;
 	if (
-		choices.length === 1 &&
-		choice.maximum === undefined &&
-		choice.selectionSourceModuleUuid === menu &&
-		choice.caseType === own.caseType &&
-		entryDatumIds(doc, ctx, menu, formUuid).some(
-			(row) =>
-				row.id === choice.id &&
-				row.scalar &&
-				row.refs.some(
-					(ref) => ref.kind === "form-selection" && ref.selection === own.uuid,
-				),
-		)
+		choices.length !== 1 ||
+		choice.maximum !== undefined ||
+		choice.selectionSourceModuleUuid !== menu
+	)
+		return;
+	// The primary may be a later choice of exactly the same type.
+	const datum = entryDatumIds(doc, ctx, menu, formUuid).find(
+		(row) => row.id === choice.id && row.scalar,
+	);
+	const selection = formCaseSelections(doc, formUuid).find((row) =>
+		datum?.refs.some(
+			(ref) => ref.kind === "form-selection" && ref.selection === row.uuid,
+		),
+	);
+	if (
+		selection?.source.kind === "choose" &&
+		!selection.source.under &&
+		selection.source.module === menu &&
+		selection.caseType === choice.caseType
 	)
 		return {
 			menu,
-			selection: own.uuid,
+			datumId: choice.id,
+			selection: selection.uuid,
 			...(implicit && { implicit: true as const }),
 		};
 }
@@ -249,13 +256,8 @@ export function previousTaskCaseCarry(
 		projectPreviousTask(doc, source),
 	);
 	if (kept?.menu !== module) return;
-	// Ordinary case-first forms have distinct implicit selection identities.
-	// Their menu holds the one submitted case, including a just-closed case.
-	const implicit = entrySelectionSettings(doc.forms[source]) === undefined;
-	if (implicit && entrySelectionSettings(target) !== undefined) return;
-	const selection = implicit
-		? ownFormChoice(doc, form)?.uuid
-		: sharedFormMenuSelection(doc, source, module, form);
+	const implicit = entrySelectionSettings(target) === undefined;
+	const selection = sharedFormMenuSelection(doc, source, module, form);
 	if (!selection) return;
 	const condition = target.displayCondition;
 	if (condition && condition.kind !== "match-all") {
@@ -299,19 +301,20 @@ function sharedFormMenuSelection(
 	source: Uuid,
 	module: Uuid,
 	form: Uuid,
+	supplier?: Uuid,
 ): Uuid | undefined {
 	const target = doc.forms[form];
+	if (!target || target.hiddenFromMenu) return;
+	const kept = sharedMenuChoice(doc, source);
 	if (
-		!target?.shadowOf ||
-		target.hiddenFromMenu ||
-		target.shadowOf.form !== doc.forms[source]?.shadowOf?.form
+		!kept ||
+		kept.menu !== module ||
+		(supplier && kept.selection !== supplier)
 	)
 		return;
-	const kept = sharedMenuChoice(doc, source);
-	if (!kept || kept.menu !== module) return;
 	const next = sharedMenuChoice(doc, form);
-	if (next?.menu !== module || next.selection !== kept.selection) return;
-	return kept.selection;
+	if (next?.menu !== module || next.datumId !== kept.datumId) return;
+	return next.selection;
 }
 
 /** A worker choosing a form from the retained menu resumes its common
@@ -328,11 +331,14 @@ export function previousTaskFormChoices(
 	const held = selections[menu];
 	if (held?.cases.length !== 1 || held.caseType !== doc.modules[menu]?.caseType)
 		return [];
+	if (held.sharedChoice && held.sharedChoice.formUuid !== sourceFormUuid)
+		return [];
 	const selectionUuid = sharedFormMenuSelection(
 		doc,
 		sourceFormUuid,
 		menu,
 		formUuid,
+		held.sharedChoice?.selectionUuid,
 	);
 	return selectionUuid ? [{ selectionUuid, caseId: held.cases[0].caseId }] : [];
 }
@@ -453,7 +459,10 @@ export function resolvePreviousTask(args: {
 	);
 	const form = args.doc.forms[args.formUuid];
 	const kept = previousMenuChoice(args.doc, args.formUuid, plan);
-	const shared = form.shadowOf ? kept : undefined;
+	const shared =
+		kept && entrySelectionSettings(form) !== undefined
+			? sharedMenuChoice(args.doc, args.formUuid)
+			: undefined;
 	const keepsSession =
 		previewPlatformRules(args.platform).poppedEntrySelections === "session";
 	// A link can walk an implicit choice (for example, a list that
@@ -517,8 +526,7 @@ export function resolvePreviousTask(args: {
 			const primary =
 				CASE_LOADING_FORM_TYPES.has(form.type) &&
 				(common ||
-					rechecksBeforeCommand ||
-					(retainedChoice &&
+					((rechecksBeforeCommand || retainedChoice) &&
 						ownFormChoice(args.doc, args.formUuid)?.uuid ===
 							walked.selectionUuid));
 			const priorSearch =
@@ -626,8 +634,7 @@ export function resolvePreviousTask(args: {
 	return {
 		destination: previousTaskDestination(args.doc, args.formUuid, plan),
 		...(shared && entryChoices.length > 0 && { sourceFormUuid: args.formUuid }),
-		...(implicitMenu &&
-			!keepsSession && { implicitMenuFormUuid: args.formUuid }),
+		...(implicitMenu && { implicitMenuFormUuid: args.formUuid }),
 		selections,
 		entryChoices,
 		caseDatabase: args.caseDatabase,

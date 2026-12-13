@@ -656,25 +656,26 @@ export function enterAppTestForm(
 			"This form is not available on the current menu.",
 		);
 	const selection = appTestMenuSelection(context, state, moduleUuid);
+	// A retained menu can hold a record outside the ordinary list. Carry
+	// this exact choice into the new form under its own selection identity.
+	const choices =
+		state.screen.kind === "menu" && state.screen.moduleUuid === moduleUuid
+			? previousTaskFormChoices(
+					context.doc,
+					formUuid,
+					state.selections,
+					state.screen.sharedFormUuid,
+				)
+			: [];
 	/* A form that keeps its own choices, or whose entry opens a single match
 	 * automatically, is walked choice by choice, as Preview walks it
 	 * (`entryWalksChoices`); a case this menu already chose is its own. */
 	if (
 		entry.form.caseSelections !== undefined ||
 		entry.form.shadowOf !== undefined ||
+		choices.length > 0 ||
 		(selection === undefined && entryWalksChoices(context.doc, formUuid))
 	) {
-		// The menu already collected this choice. Opening a sibling consumes
-		// the common datum without replaying the list or the form command.
-		const choices =
-			state.screen.kind === "menu" && state.screen.moduleUuid === moduleUuid
-				? previousTaskFormChoices(
-						context.doc,
-						formUuid,
-						state.selections,
-						state.screen.sharedFormUuid,
-					)
-				: [];
 		return appTestFormOpening(context, state, moduleUuid, formUuid, choices);
 	}
 	if (state.screen.kind === "menu" && state.screen.taskCases) {
@@ -828,10 +829,7 @@ export function selectAppTestRecords(
 			screen: {
 				kind: "menu",
 				moduleUuid: screen.moduleUuid,
-				// Implicit forms read the selected case directly from the menu.
-				...(screen.formEntry.opensMenu === "explicit" && {
-					sharedFormUuid: screen.formEntry.formUuid,
-				}),
+				sharedFormUuid: screen.formEntry.formUuid,
 				taskCases: screen.taskCases,
 			},
 		};

@@ -403,7 +403,7 @@ export type AppTestScreen =
 			moduleUuid: Uuid;
 			/** A leaf record's inline form chooser, not a persistent menu datum. */
 			selection?: PreviewMenuCaseSelection;
-			/** The entry supplying an explicit choice shared by other forms. */
+			/** The entry supplying the retained choice before the form command. */
 			sharedFormUuid?: Uuid;
 			taskCases?: AppTestCaseSnapshot;
 	  }
