@@ -1931,6 +1931,15 @@ async function readOpening(
 			error instanceof FlatClosePayloadTooLargeError
 		)
 			return { kind: "error", message: error.message } as const;
+		// SearchFrameUnavailableError is a submission rejection. Preserve
+		// its menu and recovery action before handling a general rejection.
+		if (error instanceof SearchFrameUnavailableError)
+			return {
+				kind: "search-unavailable",
+				menu: error.menu,
+				reason: error.reason,
+				message: error.message,
+			} as const;
 		if (
 			error instanceof Error &&
 			error.name === "CaptureSubmissionRejectedError"
@@ -1951,15 +1960,6 @@ async function readOpening(
 		const refusal = serverPreviewDataRefusalOf(error);
 		if (refusal)
 			return { kind: "data-refused", reason: refusal.reason } as const;
-		/* Reopening names the same Search again, so the worker is asked to run
-		 * it again, or to choose again from its results, instead. */
-		if (error instanceof SearchFrameUnavailableError)
-			return {
-				kind: "search-unavailable",
-				menu: error.menu,
-				reason: error.reason,
-				message: error.message,
-			} as const;
 		throw error;
 	}
 }
