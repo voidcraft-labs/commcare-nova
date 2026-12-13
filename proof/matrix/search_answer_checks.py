@@ -54,7 +54,7 @@ def built_checks(archive):
     return etree.tostring(queries[0], encoding="unicode")
 
 
-def exercise_search_checks(project, editor_driver, worker):
+def exercise_search_checks(project, editor_driver, worker, *, configure_visits=None):
     from proof.hq.conftest import nova_shaped_upload
 
     unit, app_id = project.unit, project.app_id
@@ -63,6 +63,8 @@ def exercise_search_checks(project, editor_driver, worker):
     _pages.turn_web_apps_on(author, app_id)
     _pages.save_case_actions(author, app_id, 1, 0, updates={"check_note": "/data/check_note"})
     checks_of_search_answers(author, app_id)
+    if configure_visits:
+        configure_visits(author, app_id)
     menu_id = project.module_id(1)
 
     def identities():
@@ -82,6 +84,9 @@ def exercise_search_checks(project, editor_driver, worker):
     def save(label):
         saved = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, menu_id)
         assert saved.save and saved.save.status == 200 and not saved.refused, saved
+        if configure_visits:
+            visits = pages.fresh_section_save(editor_driver, unit, pages.CASE_SEARCH, app_id, project.module_id(2))
+            assert visits.save and visits.save.status == 200 and not visits.refused, visits
         assert identities() == original
         verify(operations.held_app(unit, app_id).get_module(1).search_config.to_json(), label)
 
