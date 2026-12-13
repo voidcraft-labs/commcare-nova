@@ -47,7 +47,6 @@ import {
 	MutationWireCanonicalityError,
 } from "@/lib/doc/mutationAdmission";
 import { applyHoldPlacements } from "@/lib/doc/mutations/placements";
-import { joinedOpeningDayWrites } from "@/lib/doc/openingDayHistory";
 import {
 	admittedHoldChanges,
 	holdChangeRestores,
@@ -348,7 +347,7 @@ export function planConflictReplay(
 	replay: readonly (readonly Mutation[])[],
 	recorded: RecordedPlacementHolds,
 ): IdentityMovePlan {
-	const joined = joinedOpeningDayWrites(doc, laterHoldsKept(replay.flat()));
+	const joined = laterHoldsKept(replay.flat());
 	let admitted: AdmittedMutationBatch;
 	try {
 		// Cloned before admission: an admitted batch's frozen values carry the

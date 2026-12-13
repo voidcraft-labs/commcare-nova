@@ -1143,13 +1143,7 @@ export function createBlueprintMutations(
 			// The candidate commits, and the batch that produced it is kept
 			// verbatim. Persistence replays exactly these commands rather than
 			// re-deriving them by diffing the committed document against a base.
-			store
-				.getState()
-				.commitDoc(
-					verdict.nextDoc,
-					verdict.mutations,
-					lookupCommitState.lookupContext,
-				);
+			store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
 			return {
 				ok: true,
 				results: verdict.results,
@@ -1212,13 +1206,7 @@ export function createBlueprintMutations(
 				if (announce) notifyRejectedCommit(lines);
 				return { ok: false, messages: lines };
 			}
-			if (
-				state.applyHistoryStep(
-					action,
-					verdict.mutations,
-					lookupCommitState.lookupContext,
-				) === undefined
-			) {
+			if (state.applyHistoryStep(action, verdict.mutations) === undefined) {
 				const lines = [
 					action === "undo"
 						? "There is nothing left to undo, so nothing changed."

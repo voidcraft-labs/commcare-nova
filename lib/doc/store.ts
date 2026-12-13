@@ -68,13 +68,11 @@ import {
 	rebuildFieldParent,
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
-import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
 import {
 	type AdmittedMutationBatch,
 	admitMutationBatch,
 } from "@/lib/doc/mutationAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
-import { restoreOpeningDays } from "@/lib/doc/openingDayHistory";
 import {
 	admittedHoldChanges,
 	holdChangeRestores,
@@ -129,11 +127,7 @@ export type BlueprintDocState = BlueprintDoc & {
 	 * by the same reducer). See the implementation note for why this
 	 * exists instead of a second `applyMany` run.
 	 */
-	commitDoc: (
-		next: BlueprintDoc,
-		commands?: AdmittedMutationBatch,
-		lookupContext?: LookupValidationContext,
-	) => void;
+	commitDoc: (next: BlueprintDoc, commands?: AdmittedMutationBatch) => void;
 	/**
 	 * The commands dispatched since the last take, in order, and clear them.
 	 *
@@ -257,7 +251,6 @@ export type BlueprintDocState = BlueprintDoc & {
 	applyHistoryStep: (
 		action: HistoryAction,
 		batch: AdmittedMutationBatch,
-		lookupContext?: LookupValidationContext,
 	) => HistoryStepOutcome | undefined;
 	/**
 	 * The hold each target's latest recording wrote (a publish, a cutover's
@@ -728,7 +721,6 @@ export function createBlueprintDocStore() {
 		before: BlueprintDoc,
 		after: BlueprintDoc,
 		forward: AdmittedMutationBatch,
-		lookupContext?: LookupValidationContext,
 	): AdmittedMutationBatch | undefined {
 		if (forward.length !== 1) return undefined;
 		const mutation = forward[0];
@@ -765,19 +757,14 @@ export function createBlueprintDocStore() {
 				Object.hasOwn(previous, key) ? previous[key] : null,
 			]),
 		);
-		const inverse: Mutation[] = [
+		return admitMutationBatch([
 			{
 				kind: "updateField",
 				uuid: mutation.uuid,
 				targetKind: mutation.targetKind,
 				patch: inversePatch,
 			} as Mutation,
-		];
-		// A Hidden Value can change the type of a lookup formula even
-		// when its mark and the form are identical at the two endpoints.
-		if (mutation.targetKind === "hidden")
-			restoreOpeningDays(after, before, inverse, lookupContext);
-		return admitMutationBatch(inverse);
+		]);
 	}
 
 	/**
@@ -791,7 +778,6 @@ export function createBlueprintDocStore() {
 	function recordHistoryStep(
 		before: BlueprintDoc,
 		forward: AdmittedMutationBatch,
-		lookupContext?: LookupValidationContext,
 	): void {
 		if (forward.length === 0 || suppressionDepth > 0 || applyingHistory) return;
 		const rename =
@@ -800,19 +786,13 @@ export function createBlueprintDocStore() {
 				: undefined;
 		const scalarInverse =
 			rename === undefined
-				? directFieldPatchInverse(
-						before,
-						store.getState(),
-						forward,
-						lookupContext,
-					)
+				? directFieldPatchInverse(before, store.getState(), forward)
 				: undefined;
 		undoStack.push({
 			forward,
 			inverse:
 				rename === undefined
-					? (scalarInverse ??
-						deltaBetween(store.getState(), before, forward, lookupContext))
+					? (scalarInverse ?? deltaBetween(store.getState(), before, forward))
 					: admitMutationBatch([
 							invertCasePropertyRenameMutation(
 								rename,
@@ -840,13 +820,11 @@ export function createBlueprintDocStore() {
 		before: BlueprintDoc,
 		after: BlueprintDoc,
 		applied: AdmittedMutationBatch,
-		lookupContext?: LookupValidationContext,
 	): AdmittedMutationBatch {
 		const rename = applied.find(
 			(mutation) => mutation.kind === "renameCaseProperties",
 		);
-		if (rename === undefined)
-			return deltaBetween(after, before, applied, lookupContext);
+		if (rename === undefined) return deltaBetween(after, before, applied);
 		const holds = placementHoldChanges(after, before).map((change) =>
 			placementHoldEntry(change.target, change.to),
 		);
@@ -883,15 +861,14 @@ export function createBlueprintDocStore() {
 		from: BlueprintDoc,
 		to: BlueprintDoc,
 		recordedNonRenameForward: AdmittedMutationBatch,
-		lookupContext?: LookupValidationContext,
 	): AdmittedMutationBatch {
-		const inverse = diffDocsToMutations(
-			toPersistableDoc(from) as BlueprintDoc,
-			toPersistableDoc(to) as BlueprintDoc,
-			{ recordedNonRenameForward },
+		return admitMutationBatch(
+			diffDocsToMutations(
+				toPersistableDoc(from) as BlueprintDoc,
+				toPersistableDoc(to) as BlueprintDoc,
+				{ recordedNonRenameForward },
+			),
 		);
-		restoreOpeningDays(from, to, inverse, lookupContext);
-		return admitMutationBatch(inverse);
 	}
 
 	const store = create<BlueprintDocState>()(
@@ -976,7 +953,6 @@ export function createBlueprintDocStore() {
 					commitDoc: (
 						next: BlueprintDoc,
 						commands = EMPTY_ADMITTED_MUTATIONS,
-						lookupContext?: LookupValidationContext,
 					): void => {
 						const before = store.getState();
 						const queued = queueForPersistence(commands);
@@ -1012,7 +988,7 @@ export function createBlueprintDocStore() {
 								overlayDoc(draft as unknown as Record<string, unknown>, next);
 							});
 						}
-						recordHistoryStep(before, commands, lookupContext);
+						recordHistoryStep(before, commands);
 					},
 
 					undoBatch: (): AdmittedMutationBatch | undefined =>
@@ -1071,7 +1047,6 @@ export function createBlueprintDocStore() {
 					applyHistoryStep: (
 						action: HistoryAction,
 						batch: AdmittedMutationBatch,
-						lookupContext?: LookupValidationContext,
 					): HistoryStepOutcome | undefined => {
 						const from = action === "undo" ? undoStack : redoStack;
 						const entry = from.pop();
@@ -1091,22 +1066,12 @@ export function createBlueprintDocStore() {
 							? entry
 							: action === "undo"
 								? {
-										forward: inverseOfApplied(
-											before,
-											after,
-											batch,
-											lookupContext,
-										),
+										forward: inverseOfApplied(before, after, batch),
 										inverse: batch,
 									}
 								: {
 										forward: batch,
-										inverse: inverseOfApplied(
-											before,
-											after,
-											batch,
-											lookupContext,
-										),
+										inverse: inverseOfApplied(before, after, batch),
 									};
 						(action === "undo" ? redoStack : undoStack).push(moved);
 						syncHistoryFlags();

@@ -818,7 +818,7 @@ describe("a held opening day after an edit", () => {
 			const store = createBlueprintDocStore();
 			store.getState().load(doc);
 			store.getState().startTracking();
-			store.getState().commitDoc(builder.nextDoc, builder.mutations, TABLES);
+			store.getState().commitDoc(builder.nextDoc, builder.mutations);
 			historyStep(store, "undo");
 			expect(openingDays(store.getState())).toEqual(openingDays(doc));
 			historyStep(store, "redo");
@@ -874,7 +874,7 @@ describe("a held opening day after an edit", () => {
 		expect(openingDays(verdict.nextDoc)).toEqual(openingDays(prior));
 	});
 
-	it("restores the historical date column and its mark on gated undo", async () => {
+	it("restores the historical date column as the reader sees it on gated undo", async () => {
 		const store = await historicalDay();
 		const prior = store.getState();
 		const canSaveText = (doc: BlueprintDoc) =>
@@ -891,11 +891,24 @@ describe("a held opening day after an edit", () => {
 		);
 		if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
 		prior.startTracking();
-		prior.commitDoc(edit.nextDoc, edit.mutations, TABLES);
+		prior.commitDoc(edit.nextDoc, edit.mutations);
 		expect(canSaveText(store.getState())).toBe(false);
 		historyStep(store, "undo");
-		expect(openingDays(store.getState())).toEqual(openingDays(prior));
-		expect(canSaveText(store.getState())).toBe(true);
+		const restored = store.getState();
+		const [held] = openingDays(prior);
+		if (!held) throw new Error("Missing the historical opening day.");
+		const { reservedName, ...unmarked } = held;
+		expect(reservedName).toBe(true);
+		expect(openingDays(restored)).toEqual([unmarked]);
+		expect(canSaveText(restored)).toBe(false);
+		const lookup = { ...TABLES, rowsByTable: new Map([[TABLE, []]]) };
+		const served = servedExport(restored, { lookup });
+		const back = readWithLookup(
+			await readBackInput(restored, served, { lookup }),
+		);
+		expect(back.defects).toEqual([]);
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(openingDays(back.draft.doc)).toEqual([unmarked]);
 		historyStep(store, "redo");
 		expect(canSaveText(store.getState())).toBe(false);
 	});

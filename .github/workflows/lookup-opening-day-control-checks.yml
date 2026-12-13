@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 8
+          fetch-depth: 16
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -33,9 +33,9 @@ jobs:
       - name: Check the earlier behavior of typed writes and gated undo
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=579475e4 --worktree -- lib ':!**/__tests__/**'
+          git restore --source=3144606f --worktree -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts lib/routing/__tests__/openingDayHistory.test.ts -t "answer type of a Hidden Value|condition patch in the same placement retry" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts lib/routing/__tests__/openingDayHistory.test.ts -t "the historical date column as the reader|folds a restored Date|undo drops a redundant Date|undo restores the original Date column|commits a date column as its publish|saves an opening day with its typed edit" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-280 | head -65
           grep -q ' FAIL ' "$RUNNER_TEMP/controls"

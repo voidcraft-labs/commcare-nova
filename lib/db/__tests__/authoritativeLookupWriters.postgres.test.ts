@@ -720,7 +720,7 @@ it("saves an opening day with its typed edit and replays the exact history row",
 	);
 });
 
-it("commits and folds a gated undo that restores a historical date column and its mark", async () => {
+it("folds a restored Date without its obsolete mark and a redone Time with its needed mark", async () => {
 	const { appId, base, context, form, day, time, edit } =
 		await openingDayApp("historical-date");
 	const store = createBlueprintDocStore();
@@ -728,7 +728,7 @@ it("commits and folds a gated undo that restores a historical date column and it
 	store.getState().startTracking();
 	const verdict = mutationCommitVerdict(store.getState(), edit(time), context);
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
-	store.getState().commitDoc(verdict.nextDoc, verdict.mutations, context);
+	store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
 	const save = (mutations: ReturnType<typeof admitMutationBatch>) =>
 		commitGuardedBatchOpaque({
 			appId,
@@ -751,6 +751,9 @@ it("commits and folds a gated undo that restores a historical date column and it
 	);
 	const undo = store.getState().undoBatch();
 	if (undo === undefined) throw new Error("Missing the opening day inverse.");
+	// The inverse on its own would keep a mark the column no longer needs.
+	// Only the command batch the history gate finishes may enter the log.
+	await expect(save(undo)).rejects.toThrow(BlueprintCommitRejectedError);
 	for (const action of ["undo", "redo", "undo"] as const) {
 		expect(
 			runHistoryStep(store.getState(), action, {
@@ -759,16 +762,12 @@ it("commits and folds a gated undo that restores a historical date column and it
 			}),
 		).toMatchObject({ kind: "applied" });
 		const saved = await saveQueued();
-		// A second save with a new identity would apply the inverse on
-		// top of the date column, after the time answer has gone.
-		if (action === "undo")
-			await expect(save(undo)).rejects.toThrow(BlueprintCommitRejectedError);
 		const head = await loadApp(appId);
 		expect(head?.blueprint.forms[form]?.caseOperations?.[0]?.writes).toEqual([
 			{
 				property: "date_opened",
 				value: action === "undo" ? day : time,
-				reservedName: true,
+				...(action === "redo" && { reservedName: true }),
 			},
 		]);
 		expect(await foldOpeningDays(appId, base, context, saved.seq)).toEqual(
