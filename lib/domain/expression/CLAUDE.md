@@ -571,9 +571,14 @@ Python or Postgres.
   including within a repeat. Inside a record predicate a relative path
   starts at the candidate. The checker and reader both use
   `ExpressionContext.inRecordPredicate` for the implicit predicate around
-  a case or link ID and for explicit record queries. The innermost step
-  determines the context, even when a form step and a record query nest.
-  A retained ID calculated directly has no such predicate.
+  a case or link ID and for explicit record queries. The checker also
+  marks the operands a related property moves into a generated predicate
+  (`operandInRelationPredicate`). The property still names the starting
+  case in the authored expression, so the checker keeps its case type and
+  reports the relative answer at its original path. Sibling conditions
+  and the two comparisons of a range keep independent scopes. The innermost
+  step determines the context, even when a form step and a record query
+  nest. A retained ID calculated directly has no such predicate.
 - Record slots keep condition and value positions as a rule: a value where a
   condition belongs, or a condition where a value belongs, is `record-position`
   (reasons `condition-expected` and `value-expected`). Form logic takes Core's

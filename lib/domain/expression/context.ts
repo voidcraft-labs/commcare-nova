@@ -493,8 +493,8 @@ export interface ExpressionContext {
 	readonly sourceNode?: FormNodeRef;
 	readonly contextNode?: FormNodeRef;
 	readonly inFormStepTest?: true;
-	/** A relative path starts at a candidate record here. This can be
-	 * implicit when matching a case ID, or explicit in a nested predicate. */
+	/** A relative path starts at a candidate record here. A predicate can
+	 * be explicit or generated for a case ID or related property test. */
 	readonly inRecordPredicate?: true;
 	readonly rows: readonly RowScope[];
 	readonly lookupTables: LookupTypeIndex;

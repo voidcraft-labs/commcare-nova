@@ -213,12 +213,16 @@ this boundary. A filter evaluates at its exact addressed step, while
 ancestor remains in the emitted path, so no predicate disappears in a common
 prefix. Default-value emission anchors references at `current()`.
 
-Case layout discovery builds a temporary instance before the generated
-bind coordinates exist. Only its layout survives. `fromExpression.ts::prepareWire`
-uses the enclosing repeat or form root for the temporary expressions, so a
-relative answer can share a calculation with a read of a generated property.
-The final print derives both paths from the actual bind. A relative answer
-keeps that spelling even where a block supplies its own path to the question.
+The same case condition can run on a create, on the group containing its
+guards and on a later operation. Each print starts at the bind the writer
+supplies. `formNodeProjection.ts::formBindCoordinate` keeps its deepest named
+ancestor and every step below it, including a guard's attribute. A relative
+read from a filter starts at the candidate. A `current()` read still climbs
+from the bind. During layout discovery only the authored part of the path
+has names in the graph. The temporary expressions are discarded and the
+final print resolves every generated property against that layout.
+A relative answer keeps that spelling even where a block supplies its own
+path to the question.
 
 Case, lookup-table and location queries introduce lexical row scopes. Their
 filters and projected row values cannot reuse an outer selected-case override;

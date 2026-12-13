@@ -1753,10 +1753,11 @@ describe("engine → builder → executor acceptance", () => {
 		["y", "1", "boolean", "yes"],
 		["", "0", "boolean", "no"],
 		["whole", "red  blue", "string", "no"],
+		["whole", "red blue", "string", "yes"],
 		["phrase", "red  blue", "string", "no"],
 		["phrase", "red blue", "string", "yes"],
 	] as const)(
-		"compares a signed mixed choice, text or Boolean for note %j",
+		"compares a signed mixed choice, text or Boolean for note %j and value %j",
 		async (note, value, calculatedClass, expected) => {
 			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
 			addFixtureField(doc, formUuid, {
@@ -1801,6 +1802,38 @@ describe("engine → builder → executor acceptance", () => {
 					read("fallback"),
 				),
 			});
+			// The status leaf exists for both "yes" and "no". Its filter
+			// must compare the same exact answer as the direct calculation.
+			const counts: CaseOperationWrite[] = [];
+			if (note === "whole") {
+				const status = {
+					kind: "form-case-effect",
+					operation: OP_ROOT,
+					facet: { role: "property", name: "op_status" },
+				} as const;
+				for (const spelling of ["relative", "absolute"] as const) {
+					const property = `${spelling}_matches`;
+					doc.caseTypes?.[0].properties.push({
+						name: property,
+						label: proseText(property),
+						data_type: "int",
+					});
+					const candidate = term({ ...formField(U("mixed")), spelling });
+					counts.push({
+						property,
+						value: count(
+							term({
+								kind: "form-node",
+								node: status,
+								spelling,
+								filters: [
+									{ step: status, where: [eq(candidate, literal("red blue"))] },
+								],
+							}),
+						),
+					});
+				}
+			}
 			doc.forms[formUuid].caseOperations?.push({
 				uuid: OP_ROOT,
 				id: "compare_mixed",
@@ -1830,6 +1863,7 @@ describe("engine → builder → executor acceptance", () => {
 							term(literal("no")),
 						),
 					},
+					...counts,
 				],
 			});
 			assertAdmittedPreviewDoc(doc);
@@ -1875,9 +1909,15 @@ describe("engine → builder → executor acceptance", () => {
 				),
 			).toMatchObject({ value, calculatedClass });
 			await submitMutation(doc, store, mutation, undefined, undefined, opening);
-			expect((await loadCase(store, SESSION_CASE))?.properties.op_status).toBe(
-				expected,
-			);
+			const saved = (await loadCase(store, SESSION_CASE))?.properties;
+			expect(saved?.op_status).toBe(expected);
+			if (note === "whole") {
+				const matches = expected === "yes" ? 1 : 0;
+				expect(saved).toMatchObject({
+					relative_matches: matches,
+					absolute_matches: matches,
+				});
+			}
 		},
 	);
 
@@ -6339,6 +6379,64 @@ describe("engine → builder → executor acceptance", () => {
 						: ["switch", "skipped", "choices", "prefix"].includes(branch)
 							? "same"
 							: "different",
+			});
+		},
+	);
+	it.each([
+		["absolute", qualifiedLiteral(1, "text"), "same"],
+		["relative", qualifiedLiteral(1, "text"), "same"],
+		["relative", literal(1), "same"],
+		["relative", qualifiedLiteral("1", "int"), "different"],
+		["relative", literal("1"), "different"],
+	] as const)(
+		"compares the %s sibling update with the literal printed in the form (%j)",
+		async (spelling, value, expected) => {
+			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+			const note = term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation: OP_ROOT,
+					facet: { role: "property", name: "visit_note" },
+				},
+				spelling,
+			});
+			doc.forms[formUuid].caseOperations?.push({
+				uuid: OP_ROOT,
+				id: "review",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "review"],
+				},
+				writes: [
+					{ property: "visit_note", value: term(formField(uuids.note)) },
+					{
+						property: "op_status",
+						value: ifExpr(
+							eq(note, value),
+							term(literal("same")),
+							term(literal("different")),
+						),
+					},
+				],
+			});
+			assertAdmittedPreviewDoc(doc);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { opening, engine } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			expect(engine.setValue("/data/note", "01")).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, opening);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
+				visit_note: "01",
+				op_status: expected,
 			});
 		},
 	);

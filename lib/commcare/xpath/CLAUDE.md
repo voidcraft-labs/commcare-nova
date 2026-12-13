@@ -40,6 +40,10 @@ parent step climbs from that node (`Triggerable.apply`, `XPathPathExpr.eval`,
 operation UUID, property and relative spelling. A predicate supplies its
 own context, including when the reader has extracted an ID calculation
 from a case selector. Only `current()` returns to the original bind there.
+An independently saved formula on a generated case check starts below
+the named graph. `formBindCoordinate` supplies the named ancestor and the
+remaining steps to the bind. A read must climb those steps before it can
+select an answer or a case value. The check itself gains no readable identity.
 
 Every surface parses through `parseFormExpression`: the builder through
 `lib/doc/expressionText.ts::parseFormExpressionForSlot`, and the SA and MCP
