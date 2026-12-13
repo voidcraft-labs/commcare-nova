@@ -14,12 +14,14 @@ import { independentChoicesBlueprint } from "@/proof/targeted/documents/independ
 import type { CaseRow } from "../caseDataBindingTypes";
 import { formNavigation } from "../navigationProjection";
 import {
+	previousTaskCaseCarry,
 	previousTaskFormChoices,
 	previousTaskFormSelectors,
 	previousTaskRecordChoices,
 	resolvePreviousTask,
 	selectionsForModuleTask,
 	selectionsForStaticModuleTask,
+	sharedMenuChoice,
 } from "../previousTask";
 
 const MODULE = testUuid("records");
@@ -451,7 +453,7 @@ it("returns a submenu with the submitted record even when another menu last sele
 });
 
 describe("the preceding task of a form that walks its own choices", () => {
-	it("keeps a shared primary only for its own sibling, even when another form uses the same tag", () => {
+	it("keeps the shared primary before either command, but only for the same source and choice", () => {
 		const parent = testUuid("source");
 		const other = testUuid("other-source");
 		const sibling = testUuid("sibling");
@@ -574,7 +576,67 @@ describe("the preceding task of a form that walks its own choices", () => {
 			sourceFormUuid: FORM,
 			entryChoices: opened.entryChoices,
 			destination: { kind: "menu", moduleUuid: MODULE },
+			selections: {
+				[MODULE]: {
+					sharedChoice: { formUuid: FORM, selectionUuid: selection },
+				},
+			},
 		});
+
+		// The extra choice follows the first command. A link to either
+		// command meets the same visit first, in either display order.
+		const extra = testUuid("other-record");
+		blueprint.forms[FORM].shadowOf?.selections.push({
+			kind: "add",
+			uuid: extra,
+			name: "Other record",
+			tag: "other_record",
+			caseType: "record",
+			source: { kind: "choose", module: MODULE },
+		});
+		for (const order of [
+			[FORM, sibling, unrelated],
+			[sibling, FORM, unrelated],
+		]) {
+			blueprint.formOrder[MODULE] = order;
+			for (const form of [FORM, sibling])
+				expect(sharedMenuChoice(blueprint, form)).toEqual({
+					menu: MODULE,
+					selection,
+				});
+			expect(resume(sibling)).toEqual(opened.entryChoices);
+			expect(resume(unrelated)).toEqual([]);
+			expect(
+				previousTaskFormChoices(blueprint, FORM, task.selections, sibling),
+			).toEqual(opened.entryChoices);
+			// The source form's actual Previous ends on a picker. A link
+			// replacement there cannot authorize an automatic sibling carry.
+			expect(
+				previousTaskCaseCarry(blueprint, FORM, MODULE, sibling, "clinic-1"),
+			).toBeUndefined();
+		}
+		const saved = {
+			...opened,
+			platform: "web-apps" as const,
+			entryChoices: [
+				...opened.entryChoices,
+				{ selectionUuid: extra, caseId: "second" },
+			],
+		};
+		expect(resolvePreviousTask(saved)).toMatchObject({
+			destination: {
+				kind: "record-selection",
+				formUuid: FORM,
+				selectingModuleUuids: [MODULE],
+			},
+			entryChoices: opened.entryChoices,
+			selections: {},
+		});
+		// Move the additional choice ahead of the common visit. The form
+		// command is now the first point of divergence.
+		blueprint.forms[FORM].shadowOf?.selections.reverse();
+		expect(sharedMenuChoice(blueprint, FORM)).toBeUndefined();
+		expect(resume(sibling)).toEqual([]);
 	});
 
 	it("keeps the earlier choice the frame retains by its identity, not as a menu's", () => {

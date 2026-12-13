@@ -67,7 +67,10 @@ record differs from the session's selections (a crumb let a case go since,
 or a later list chose another) puts its selections back the same way
 (`replayPreviewSelections`), and the task's other facts stand; a form target
 whose form and cases are the entry's keeps what it carries beyond them. On
-Android (`rules.poppedEntrySelections: "session"`) nothing is returned.
+Android (`rules.poppedEntrySelections: "session"`) the menu and task
+stay current. Back between manual choices in one signed form opening
+restores the earlier step and its Search. A new entry in that same
+form has a different key, even when Previous keeps the screen mounted.
 
 `previewParentCaseRequest` is a separate selector plus ordered return chain, so
 multi-level case ancestry can visit each required selector before the original

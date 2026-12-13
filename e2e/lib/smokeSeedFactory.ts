@@ -874,6 +874,35 @@ export async function createSmokeBuilders(
 		return appId;
 	}
 
+	async function seedPreviousSharedCase(
+		extraChoice: Parameters<typeof buildPreviousSharedCaseBlueprint>[1],
+	) {
+		const appId = await seedRuntimeApp("Shared visits", (id) =>
+			buildPreviousSharedCaseBlueprint(id, extraChoice),
+		);
+		await caseStore.insert({
+			appId,
+			row: {
+				case_type: "clinic",
+				case_name: "Clinic",
+				status: "open",
+				properties: {},
+			},
+		});
+		for (const name of ["First visit", "Second visit"]) {
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: "visit",
+					case_name: name,
+					status: "open",
+					properties: { note: "Open" },
+				},
+			});
+		}
+		return { appId };
+	}
+
 	async function seedBatchDeepLink(
 		search: Parameters<typeof buildBatchDeepLinkBlueprint>[1],
 	) {
@@ -1491,33 +1520,8 @@ export async function createSmokeBuilders(
 				});
 			return { previousTask: { appId, routes: previousTaskRoutes(appId) } };
 		},
-		"previous-shared-case": async () => {
-			const appId = await seedRuntimeApp(
-				"Shared visits",
-				buildPreviousSharedCaseBlueprint,
-			);
-			await caseStore.insert({
-				appId,
-				row: {
-					case_type: "clinic",
-					case_name: "Clinic",
-					status: "open",
-					properties: {},
-				},
-			});
-			for (const name of ["First visit", "Second visit"]) {
-				await caseStore.insert({
-					appId,
-					row: {
-						case_type: "visit",
-						case_name: name,
-						status: "open",
-						properties: { note: "Open" },
-					},
-				});
-			}
-			return { appId };
-		},
+		"previous-shared-case": () => seedPreviousSharedCase("Another note"),
+		"previous-extra-visit": () => seedPreviousSharedCase("Visit note"),
 		"list-icon-action": async () => {
 			const bytes = Buffer.from(
 				"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWNQDmz5DwADiwH4gz7gMgAAAABJRU5ErkJggg==",

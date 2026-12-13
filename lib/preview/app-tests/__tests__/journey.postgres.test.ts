@@ -5,6 +5,10 @@ import { sql } from "kysely";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import {
+	buildPreviousTaskBlueprint,
+	PREVIOUS_TASK_SEED,
+} from "@/e2e/lib/previousTaskSeed";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import { makeAuthoringHarness } from "@/lib/agent/__tests__/authoringHarness";
 import { makeDurableAuthoringHarness } from "@/lib/agent/__tests__/durableAuthoringHarness";
@@ -6198,6 +6202,76 @@ it("saves a linked follow-up only on the Android device that closed the restored
 	await advance("second", { kind: "finish" });
 });
 
+it.each(["web-apps", "android"] as const)(
+	"%s returns to the case-first ticket list or its saved commands after closing a ticket",
+	async (platform) => {
+		const doc = buildPreviousTaskBlueprint(scope.appId);
+		const { moduleUuid, closeFormUuid, inspectFormUuid } =
+			PREVIOUS_TASK_SEED.caseFirst;
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(doc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "ticket",
+			expectedBlueprintSeq: 0,
+			input: {
+				platform,
+				purpose: "Check the next task after closing a ticket",
+				scenario: {
+					records: ["a", "b"].map((id) => ({
+						id,
+						caseType: "ticket",
+						name: id.toUpperCase(),
+						properties: { condition: "Open" },
+					})),
+				},
+			},
+		});
+		const step = async (action: AppTestAction) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				requestId: `ticket-${current.step}`,
+				expectedStep: current.step,
+				action,
+			});
+			expect(current.observation.error).toBeUndefined();
+			return current.observation;
+		};
+		const choose = async (id: string) => {
+			await step({ kind: "select", caseIds: [id] });
+			if (current.observation.screen === "details")
+				await step({ kind: "continue" });
+		};
+		if (platform === "android") await step({ kind: "continue" });
+		await step({ kind: "menu", moduleUuid });
+		await choose("a");
+		await step({ kind: "form", formUuid: closeFormUuid });
+		await step({
+			kind: "answer",
+			answers: [{ path: "state", value: "Closed" }],
+		});
+		expect(await step({ kind: "submit" })).toMatchObject({ savedInTest: true });
+		if (platform === "web-apps") {
+			expect(current.observation).toMatchObject({
+				screen: "browse",
+				results: { rows: [{ case_id: "b" }] },
+			});
+			await choose("b");
+		}
+		const retained = platform === "android";
+		expect(
+			await step({ kind: "form", formUuid: inspectFormUuid }),
+		).toMatchObject({
+			screen: "form",
+			route: { selectedRecordIds: [retained ? "a" : "b"] },
+			questions: [{ path: "state", value: retained ? "Closed" : "Open" }],
+		});
+	},
+);
+
 it.each([
 	["web-apps", "Search"],
 	["web-apps", "default Search"],
@@ -6211,11 +6285,13 @@ it.each([
 	["android", "form link then Previous"],
 	["web-apps", "form link then Previous"],
 	["web-apps", "form link then Previous with an Open visit"],
+	["web-apps", "form link then extra visit"],
 ] as const)(
 	"%s receives a clinic through %s for an Advanced visit choice",
 	async (platform, route) => {
 		const stillOpen = route === "form link then Previous with an Open visit";
-		const previous = route === "form link then Previous" || stillOpen;
+		const longer = route === "form link then extra visit";
+		const previous = route === "form link then Previous" || stillOpen || longer;
 		const filtered = route === "filtered implicit form link";
 		const implicit = route === "implicit form link" || filtered;
 		const linked = route === "form link" || previous || implicit;
@@ -6375,8 +6451,21 @@ it.each([
 					];
 					if (previous) {
 						candidate.forms[shared].postSubmit = "previous";
-						candidate.forms[candidate.formOrder[target][1]].shadowOf =
-							structuredClone(candidate.forms[shared].shadowOf);
+						const sibling = candidate.formOrder[target][1];
+						candidate.forms[sibling].shadowOf = structuredClone(
+							candidate.forms[shared].shadowOf,
+						);
+						if (longer || stillOpen)
+							candidate.forms[
+								longer ? shared : sibling
+							].shadowOf?.selections.push({
+								kind: "add",
+								uuid: testUuid("other-visit"),
+								tag: "other_visit",
+								name: "Other visit",
+								caseType: "visit",
+								source: { kind: "choose", module: target },
+							});
 						return;
 					}
 					candidate.forms[shared].formLinks = [
@@ -6535,6 +6624,10 @@ it.each([
 				// form command, so the worker still has to choose a form.
 				expectVisitMenu("visit-2");
 				await step({ kind: "form", formUuid: shared });
+				if (longer) {
+					expect(current.observation.screen).toBe("browse");
+					await choose("visit-1");
+				}
 			}
 		}
 		const chosen = platform === "android" ? "clinic-1" : "visit-2";
@@ -6563,6 +6656,12 @@ it.each([
 			const nextVisit = chooseAgain ? "visit-1" : chosen;
 			expectVisitMenu(nextVisit);
 			await step({ kind: "form", formUuid: sibling });
+			if (stillOpen) {
+				// The second form asks for another visit. The first visit
+				// remains the one the note belongs to.
+				expect(current.observation.screen).toBe("browse");
+				await choose("visit-1");
+			}
 			expect(current.observation).toMatchObject({
 				screen: "form",
 				route: { formUuid: sibling, selectedRecordIds: [nextVisit] },

@@ -59,6 +59,7 @@ import type { Event } from "@/lib/log/types";
 import { EMPTY_AFTER_SUBMIT_STACK } from "@/lib/preview/afterSubmitStack";
 import { effectivePreviewPlatform } from "@/lib/preview/platform";
 import { previewSelectionsTargetOf } from "@/lib/routing/previewSelectionsHistory";
+import { journalAfterSubmission } from "./previewJournal";
 import {
 	NO_SEARCH_INPUTS_GIVEN,
 	type PreviewSearchInputsGiven,
@@ -1565,18 +1566,15 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 
 				notePreviewSubmission(run, generation, entryKey, receipt) {
 					const current = get();
-					if (generation !== current.previewJournalGeneration) return;
-					const held = current.previewUnsyncedEntries;
-					if (held?.run === run && BigInt(held.order) >= BigInt(receipt.order))
-						return;
-					set({
-						previewUnsyncedEntries: {
-							run,
-							generation,
-							last: entryKey,
-							...receipt,
-						},
-					});
+					const next = journalAfterSubmission(
+						current,
+						run,
+						generation,
+						entryKey,
+						receipt,
+					);
+					if (next !== current.previewUnsyncedEntries)
+						set({ previewUnsyncedEntries: next });
 				},
 
 				setActiveFieldId(fieldId: string | undefined) {
@@ -1591,6 +1589,7 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 					 * is unchanged too. */
 					if (
 						current?.formUuid === target?.formUuid &&
+						current?.formEntryKey === target?.formEntryKey &&
 						current?.opening?.binding.evidence.signature ===
 							target?.opening?.binding.evidence.signature &&
 						previewCaseChoicesEqual(current?.cases, target?.cases) &&
@@ -1759,6 +1758,10 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 					const current = selections[moduleUuid];
 					if (
 						current?.caseType === selected?.caseType &&
+						current?.sharedChoice?.formUuid ===
+							selected?.sharedChoice?.formUuid &&
+						current?.sharedChoice?.selectionUuid ===
+							selected?.sharedChoice?.selectionUuid &&
 						previewMenuCasesEqual(current?.cases, selected?.cases)
 					) {
 						return;

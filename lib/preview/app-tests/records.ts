@@ -173,10 +173,9 @@ export async function resumeAppTestEntry(
 			for (const row of formCaseSelections(context.doc, target.formUuid))
 				if (row.source.kind === "choose" && pending.has(row.uuid))
 					delete selections[row.source.module];
-			const common =
-				target.kind === "form"
-					? sharedMenuChoice(context.doc, target.formUuid)
-					: undefined;
+			// Even a frame retaining the command for a later picker can
+			// stop before it when the shared choice no longer qualifies.
+			const common = sharedMenuChoice(context.doc, target.formUuid);
 			if (
 				target.kind === "menu" ||
 				(common?.menu === target.moduleUuid &&

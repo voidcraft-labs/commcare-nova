@@ -2175,20 +2175,24 @@ its visited-destination behavior.
 
 The first local case change can switch the next entry from a direct
 form to a signed opening. Keep the submitting form's worker available
-until its links finish evaluating. Publish its device receipt with the
-write, before a signed Previous lookup needs the new record. A stale
+until its links finish evaluating. A signed Previous lookup reads the
+journal as it will stand after this submission (`journalAfterSubmission`).
+Publish the receipt with the write when the lookup returns. A stale
 entry or a failure while routing still publishes the committed receipt
 once if the run is current. The journal checks generation and order.
 
 On Web Apps a choice shared before the form commands belongs to the
-menu. Both a link to a form and Previous check the carried ID against
+menu. Read that prefix from the command frame, even when one form asks
+for another record after its command. Both a link to a form and Previous check the carried ID against
 the local list before reaching the command. `readSharedMenuCase` does
 this without evaluating a form's opening calculations. If the ID no
 longer qualifies, picking a replacement leads to the menu. The new
 choice travels with the menu's history entry and is checked again by
 the signed opening of whichever form the worker chooses. A survey has
 no submitted primary case, even if one of its own choices has the
-menu's case type.
+menu's case type. Previous also replays an ordinary case-first choice
+on Web Apps. Closing the case takes it off the open list. Android can
+continue on the same case through the submitting entry's exact receipt.
 
 A retained command continues its task even if the save changes its menu
 visibility; a retained form command also continues that exact form through its

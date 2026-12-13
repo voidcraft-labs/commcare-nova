@@ -124,7 +124,6 @@ import type { EngineValidationCompletion } from "@/lib/preview/engine/engineCont
 import {
 	afterSubmitSessionDatums,
 	type EntrySessionData,
-	entrySessionData,
 } from "@/lib/preview/engine/entrySessionData";
 import type { InvalidFieldTarget } from "@/lib/preview/engine/formEngine";
 import {
@@ -156,6 +155,7 @@ import {
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import {
 	openingEntryChoices,
+	previousTaskMenuChoice,
 	resolvePreviousTask,
 	selectionsForModuleTask,
 	selectionsForStaticModuleTask,
@@ -246,6 +246,7 @@ import {
 	useSetPreviewMenuCaseSelection,
 	useSetPreviewSelectedCase,
 } from "@/lib/session/hooks";
+import { journalAfterSubmission } from "@/lib/session/previewJournal";
 import { recordRegisteredCase } from "@/lib/session/previewSearchState";
 import { useBuilderSessionApi } from "@/lib/session/provider";
 import type {
@@ -2733,48 +2734,49 @@ function ReadyFormScreen({
 						};
 				}
 			}
-			if (
-				rechecks &&
-				route.kind === "previous-task" &&
-				route.task.destination.kind === "menu" &&
-				route.task.sourceFormUuid
-			) {
-				const { moduleUuid } = route.task.destination;
-				const [held] = route.task.entryChoices;
-				const step = entrySessionData(doc, route.task.sourceFormUuid, {
-					appId: undefined,
-					routeModuleUuid: moduleUuid,
-					entryKey: "",
-					boundCases: [],
-					menuSelections: {},
-					entryChoices: [],
-					caseDatabase: route.task.caseDatabase,
-					session: input.session,
-					lookupData: input.lookupData,
-				}).nextSelection;
-				if (
-					!step ||
-					step.moduleUuid !== moduleUuid ||
-					step.selectionUuid !== held?.selectionUuid
-				)
-					throw new Error("The preceding record selector is unavailable.");
-				// This signed entry has finished evaluating its links. Previous
-				// must check its common choice against the just-saved device.
-				args.publishReceipt();
-				const journal = session.getState().previewUnsyncedEntries;
+			const previousChoice =
+				rechecks && route.kind === "previous-task"
+					? previousTaskMenuChoice(
+							doc,
+							route.task,
+							input.session,
+							input.lookupData,
+						)
+					: undefined;
+			if (previousChoice) {
+				const { moduleUuid, caseId, chosenCaseIds } = previousChoice;
+				// Read the just-saved list without unmounting the source form.
+				// Publishing the first receipt can change how the form opens.
+				const before = session.getState();
+				const journal =
+					result.deviceJournal &&
+					!result.receiptOutsideRun &&
+					submitted.entryKey
+						? journalAfterSubmission(
+								before,
+								submitted.receiptRun,
+								submitted.journalGeneration,
+								submitted.entryKey,
+								result.deviceJournal,
+							)
+						: before.previewUnsyncedEntries;
 				const checked = await readSharedMenuCase({
 					appId: submitted.appId,
 					doc,
 					moduleUuid,
-					caseId: held.caseId,
-					chosenCaseIds: step.chosenCaseIds,
+					caseId,
+					chosenCaseIds,
+					implicit: previousChoice.kind === "implicit",
 					device: previewDevice,
 					personaUuid: submitted.personaUuid,
 					journal: journal?.run === submitted.run ? journal : undefined,
 				});
 				if (
 					!isCurrent() ||
-					session.getState().previewUnsyncedEntries !== journal
+					session.getState().previewUnsyncedEntries !==
+						before.previewUnsyncedEntries ||
+					session.getState().previewJournalGeneration !==
+						before.previewJournalGeneration
 				) {
 					announceWrite();
 					settleAttempt({ kind: "idle" });
@@ -2789,12 +2791,22 @@ function ReadyFormScreen({
 					});
 					return;
 				}
-				if (checked.kind === "missing")
-					retryMenu = {
-						moduleUuid,
-						formUuid: route.task.sourceFormUuid,
-						selectionUuid: step.selectionUuid,
-					};
+				if (checked.kind === "missing") {
+					if (previousChoice.kind === "implicit") {
+						// An ordinary case-first menu chooses a record before
+						// the worker reaches any form.
+						retireCompletedTask();
+						announceWrite();
+						setPreviewSelectedCase(undefined);
+						for (const uuid of routeMenuSource.moduleOrder)
+							setPreviewMenuCaseSelection(uuid, undefined);
+						settleAttempt({ kind: "idle" });
+						forgetCompletedPages();
+						navigate.openCaseList(moduleUuid);
+						return;
+					}
+					retryMenu = previousChoice;
+				}
 			}
 			if (retryMenu) {
 				// The command following the refused choice was never reached.
@@ -2951,6 +2963,9 @@ function ReadyFormScreen({
 									previousFormUuid: route.task.sourceFormUuid,
 									...(next.kind === "record-selection" && {
 										formUuid: next.formUuid,
+										// Previous can start the same form again without
+										// unmounting it. Its last entry has already saved.
+										formEntryKey: uuidv4(),
 									}),
 									selectingModuleUuids:
 										next.kind === "record-selection"
@@ -2968,10 +2983,17 @@ function ReadyFormScreen({
 						/* A form that walks its own choices reopens at its next
 						 * list with the choices its preceding frame keeps, as a
 						 * link carries them. */
+						const shared = rechecks && sharedMenuChoice(doc, next.formUuid);
 						setPreviewCaseTarget({
 							formUuid: next.formUuid,
 							caseDatabase: refreshedCaseDatabase,
 							entryChoices: route.task.entryChoices,
+							...(shared &&
+								shared.menu === next.moduleUuid &&
+								route.task.entryChoices[0].selectionUuid ===
+									shared.selection && {
+									menuChoiceOnRewind: shared.selection,
+								}),
 							openedByLink: true,
 						});
 						navigate.openForm(next.moduleUuid, next.formUuid);

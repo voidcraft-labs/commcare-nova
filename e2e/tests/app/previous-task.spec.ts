@@ -1,7 +1,42 @@
+import type { Page } from "@playwright/test";
 import { Pool } from "pg";
 import { expect, seedFor, test } from "../../lib/appFixtures";
+import { pressTrailCrumb } from "../../lib/breadcrumbTrail";
 import { openBuilder } from "../../lib/pageLoads";
 import { PREVIOUS_TASK_SEED } from "../../lib/previousTaskSeed";
+
+async function closeTicket(page: Page, send: "Submit" | "Finish") {
+	const { caseFirst } = PREVIOUS_TASK_SEED;
+	const main = page.locator("main");
+	await main
+		.getByRole("button", {
+			name: new RegExp(`^View details for ${caseFirst.caseName}`),
+		})
+		.click();
+	await main.getByRole("button", { name: "Continue", exact: true }).click();
+	await main
+		.getByRole("button", { name: caseFirst.closeFormName, exact: true })
+		.click();
+	const ticketState = main.getByRole("textbox", { name: caseFirst.fieldLabel });
+	await expect(ticketState).toHaveValue("Before submission");
+	await ticketState.fill("Closed with note");
+	await main.getByRole("button", { name: send, exact: true }).click();
+	return ticketState;
+}
+
+async function expectEmptyTickets(page: Page) {
+	const { caseFirst } = PREVIOUS_TASK_SEED;
+	const main = page.locator("main");
+	await expect(main.locator("[data-case-list-empty-notice]")).toBeVisible();
+	await expect(
+		main.getByRole("button", { name: caseFirst.inspectFormName, exact: true }),
+	).toHaveCount(0);
+	await expect(
+		main.getByRole("button", {
+			name: new RegExp(`^View details for ${caseFirst.caseName}`),
+		}),
+	).toHaveCount(0);
+}
 
 test("Previous resumes the source task and retains its saved record world", {
 	tag: "@seed:previous-task",
@@ -47,23 +82,17 @@ test("Previous resumes the source task and retains its saved record world", {
 	).toBeEnabled();
 
 	await openBuilder(page, previousTask.routes.caseFirst);
-	await expect(
-		page.getByRole("button", { name: "Preview", exact: true }),
-	).toBeVisible();
 	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	const identity = page.getByRole("button", { name: /^Running as / });
+	await identity.click();
+	await page.getByRole("menuitemradio", { name: /^Android/ }).click();
+	await expect(identity).toHaveAccessibleName(/ on Android\. /);
+	await main.getByRole("button", { name: "Start", exact: true }).click();
 	await main
-		.getByRole("button", {
-			name: new RegExp(`^View details for ${caseFirst.caseName}`),
-		})
+		.getByRole("button", { name: new RegExp(`^${caseFirst.moduleName}`) })
 		.click();
-	await main.getByRole("button", { name: "Continue", exact: true }).click();
-	await main
-		.getByRole("button", { name: caseFirst.closeFormName, exact: true })
-		.click();
-	const ticketState = main.getByRole("textbox", { name: caseFirst.fieldLabel });
-	await expect(ticketState).toHaveValue("Before submission");
-	await ticketState.fill("Closed with note");
-	await main.getByRole("button", { name: "Submit", exact: true }).click();
+	const ticketState = await closeTicket(page, "Finish");
+	const finish = main.getByRole("button", { name: "Finish", exact: true });
 	await expect(
 		main.getByRole("button", { name: caseFirst.inspectFormName, exact: true }),
 	).toBeVisible({ timeout: 20_000 });
@@ -74,9 +103,7 @@ test("Previous resumes the source task and retains its saved record world", {
 		.getByRole("button", { name: caseFirst.inspectFormName, exact: true })
 		.click();
 	await expect(ticketState).toHaveValue("Closed with note");
-	await expect(
-		main.getByRole("button", { name: "Submit", exact: true }),
-	).toBeEnabled();
+	await expect(finish).toBeEnabled();
 	await expect(
 		page.getByRole("navigation", { name: "Page navigation" }),
 	).toContainText(caseFirst.caseName);
@@ -88,22 +115,25 @@ test("Previous resumes the source task and retains its saved record world", {
 		.getByRole("button", { name: caseFirst.inspectFormName, exact: true })
 		.click();
 	await expect(ticketState).toHaveValue("Closed with note");
-	await expect(
-		main.getByRole("button", { name: "Submit", exact: true }),
-	).toBeEnabled();
+	await expect(finish).toBeEnabled();
 	await ticketState.fill("Inspection saved");
-	await main.getByRole("button", { name: "Submit", exact: true }).click();
+	await finish.click();
 	// The next form's explicit module return retires the leaf selection and
 	// the prior receipt. Fresh Results no longer offer the closed ticket.
-	await expect(main.locator("[data-case-list-empty-notice]")).toBeVisible();
+	await expectEmptyTickets(page);
+});
+
+test("Web Apps Previous asks for another ticket after the only ticket closes", {
+	tag: "@seed:previous-task",
+}, async ({ scenario, page }) => {
+	const { previousTask } = seedFor(scenario, "previous-task");
+	await openBuilder(page, previousTask.routes.caseFirst);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
 	await expect(
-		main.getByRole("button", { name: caseFirst.inspectFormName, exact: true }),
-	).toHaveCount(0);
-	await expect(
-		main.getByRole("button", {
-			name: new RegExp(`^View details for ${caseFirst.caseName}`),
-		}),
-	).toHaveCount(0);
+		page.getByRole("button", { name: /^Running as / }),
+	).toHaveAccessibleName(/ in Web Apps\. /);
+	await closeTicket(page, "Submit");
+	await expectEmptyTickets(page);
 });
 
 test("Web Apps rechecks a shared visit before Previous offers either form", {
@@ -159,10 +189,20 @@ test("Web Apps rechecks a shared visit before Previous offers either form", {
 	await expect(sibling).toHaveCount(0);
 	await second.click();
 	await expectMenu("Second visit");
+	// The command is still ahead of the choice on the returned menu.
+	await page.goBack();
+	await expect(first).toBeVisible();
+	await expect(second).toBeVisible();
+	await page.goForward();
+	await expectMenu("Second visit");
 	await visit.click();
 	await saveNote("Open");
 
 	// The same record still qualifies. Previous goes straight to its menu.
+	await expectMenu("Second visit");
+	await pressTrailCrumb(page, "Home");
+	await expect(start).toBeVisible();
+	await page.goBack();
 	await expectMenu("Second visit");
 	await visit.click();
 	await saveNote("Seen");
@@ -175,7 +215,20 @@ test("Web Apps rechecks a shared visit before Previous offers either form", {
 	await expect(sibling).toHaveCount(0);
 	await first.click();
 	await expectMenu("First visit");
+	await pressTrailCrumb(page, "Home");
+	await expect(start).toBeVisible();
+	await page.goBack();
+	await expectMenu("First visit");
 	await sibling.click();
+	// Only the sibling's extra choice remains. Asking for the shared visit
+	// again would show the same rows but on a different step.
+	const otherVisit = main.getByRole("region", {
+		name: "Other visit",
+		exact: true,
+	});
+	await otherVisit
+		.getByRole("button", { name: /^Continue with First visit\b/ })
+		.click();
 	await saveNote("Reviewed");
 	await expect(start).toBeVisible();
 

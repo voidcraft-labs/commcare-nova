@@ -1,6 +1,8 @@
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import { menuEmittedAdvanced } from "@/lib/domain/advancedEntryDatums";
 import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
+import { menuOffersRecordType } from "@/lib/domain/modules";
 import { workerListDocument } from "../workerModule";
 import { loadCasesAction } from "./caseDataBinding";
 import { caseRowToFormPreload, viewerTimeZone } from "./caseDataBindingClient";
@@ -14,14 +16,19 @@ export async function readSharedMenuCase(args: {
 	readonly appId: string;
 	readonly doc: BlueprintDoc;
 	readonly moduleUuid: Uuid;
+	readonly implicit?: boolean;
 	readonly caseId: string;
 	readonly chosenCaseIds: Readonly<Record<string, string>>;
 	readonly device: PreviewDevice;
 	readonly personaUuid?: string;
 	readonly journal?: DeviceJournal;
 }) {
+	const purpose =
+		args.implicit && !menuEmittedAdvanced(args.doc, args.moduleUuid)
+			? undefined
+			: "form-selection";
 	const listed = toRscSerializableDoc(
-		workerListDocument(args.doc, args.moduleUuid, "form-selection", false),
+		workerListDocument(args.doc, args.moduleUuid, purpose, false),
 	);
 	const menu = listed.modules[args.moduleUuid];
 	if (!menu?.caseType) throw new Error("This record list is unavailable.");
@@ -51,7 +58,9 @@ export async function readSharedMenuCase(args: {
 	const row =
 		result.kind === "rows" &&
 		result.rows.find(
-			(row) => row.case_id === args.caseId && row.case_type === menu.caseType,
+			(row) =>
+				row.case_id === args.caseId &&
+				menuOffersRecordType(menu, row.case_type),
 		);
 	if (!row) {
 		const filter = menu.caseListConfig?.filter;

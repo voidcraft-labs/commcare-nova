@@ -35,7 +35,14 @@ import {
 const SEEDS: ReadonlyArray<readonly [string, BlueprintDoc]> = [
 	["form links", buildFormLinksBlueprint("form-links-app")],
 	["previous task", buildPreviousTaskBlueprint("previous-task-app")],
-	["previous shared case", buildPreviousSharedCaseBlueprint("shared-case")],
+	[
+		"previous shared case",
+		buildPreviousSharedCaseBlueprint("shared-case", "Another note"),
+	],
+	[
+		"previous extra visit",
+		buildPreviousSharedCaseBlueprint("extra-visit", "Visit note"),
+	],
 	["deep links", buildDeepLinksBlueprint("deep-links-app")],
 	[
 		"deep links with batch selection",

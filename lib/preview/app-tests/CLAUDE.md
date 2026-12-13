@@ -212,6 +212,10 @@ choice. When several forms share a choice before their commands, Web
 Apps checks that choice before showing the commands. A missing ID on
 a form link or on Previous leads to the list. Choosing a replacement
 shows the menu, even when the original link named a particular form.
+The choice before a command is still shared if one command asks for a
+second record. Previous on an ordinary case-first menu checks its list
+again on Web Apps too. If the save closed the case, Android can still
+offer the other forms for it while Web Apps asks for another case.
 Version 23 prevents resuming journeys that resolved these
 choices before their claim or skipped the destination list.
 

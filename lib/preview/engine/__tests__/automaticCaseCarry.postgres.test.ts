@@ -1,5 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import {
+	buildPreviousTaskBlueprint,
+	PREVIOUS_TASK_SEED,
+} from "@/e2e/lib/previousTaskSeed";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
 	onlyXml,
@@ -49,6 +53,7 @@ import type { PreviewDevice } from "../previewDevice";
 import {
 	openingEntryChoices,
 	previousTaskFormChoices,
+	previousTaskMenuChoice,
 	resolvePreviousTask,
 } from "../previousTask";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
@@ -93,6 +98,7 @@ type SavedRoute = "external ID guard" | "close with update" | "close only";
 type VisitRoute =
 	| "linked"
 	| "filtered"
+	| "conditional clinic"
 	| "previous"
 	| "retained primary"
 	| SavedRoute;
@@ -253,15 +259,16 @@ function linkedVisits(route: Route) {
 							],
 							formLinks: [
 								{
-									condition: filtered
-										? eq(
-												{
-													kind: "session-datum",
-													datum: { kind: "selected-case", module: startMenu },
-												},
-												literal("visit-1"),
-											)
-										: matchAll(),
+									condition:
+										filtered || route === "conditional clinic"
+											? eq(
+													{
+														kind: "session-datum",
+														datum: { kind: "selected-case", module: startMenu },
+													},
+													literal(filtered ? "visit-1" : "clinic-1"),
+												)
+											: matchAll(),
 									target: {
 										type: "form",
 										moduleUuid: visits,
@@ -896,10 +903,26 @@ it.each([
 	},
 );
 
-it.each(devices)(
-	"rechecks a changed case against a conditional link's list on $device.platform",
-	async ({ device }) => {
-		const { linked, request } = await beginVisit(device, "filtered");
+it.each(
+	devices.flatMap(({ device }) => [
+		{ device, route: "filtered" as const, refused: "visit-1" },
+		{ device, route: "conditional clinic" as const, refused: "clinic-1" },
+	]),
+)(
+	"rechecks $refused against a conditional link's list on $device.platform",
+	async ({ device, route, refused }) => {
+		const { linked, request } = await beginVisit(device, route);
+		expect(
+			await readFormOpeningAction(
+				{ ...linked, receiptRange: undefined },
+				device,
+			),
+		).toMatchObject({
+			kind:
+				route === "filtered" && device.platform === "web-apps"
+					? "record-not-selectable"
+					: "reopen",
+		});
 		for (const form of [shared, unrelated]) {
 			const opened = await readFormOpeningAction({ ...linked, form }, device);
 			if (device.platform === "android") {
@@ -907,9 +930,23 @@ it.each(devices)(
 				continue;
 			}
 			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
-			expect(opened.projection.submittedCaseIds).toContain("visit-1");
+			expect(opened.projection.submittedCaseIds).toContain(refused);
 			expect(opened.projection.primaryCaseIds).toEqual([]);
+			expect(opened.projection.choices).toEqual([]);
+			expect(opened.projection.carried).toEqual([]);
 			expect(opened.next?.selectionUuid).toBe(selection);
+			if (route === "conditional clinic")
+				expect(
+					await readFormOpeningAction(
+						{
+							...request,
+							form,
+							previous: opened.evidence,
+							choice: { selection, caseId: refused },
+						},
+						device,
+					),
+				).toMatchObject({ kind: "reopen" });
 			expect(
 				await readFormOpeningAction(
 					{
@@ -925,6 +962,111 @@ it.each(devices)(
 				projection: { primaryCaseIds: ["visit-2"], complete: true },
 			});
 		}
+	},
+);
+
+it.each(devices)(
+	"retains the closed ticket only on the preceding Android menu ($device.platform)",
+	async ({ device }) => {
+		const doc = buildPreviousTaskBlueprint(app);
+		const {
+			moduleUuid: module,
+			closeFormUuid,
+			inspectFormUuid,
+		} = PREVIOUS_TASK_SEED.caseFirst;
+		const { pool, blueprintDigest, run, generation } = await seedOpening(
+			device,
+			"closed ticket",
+			doc,
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			 VALUES ($1,$2,'ticket-a','ticket','Ticket A','open',$3,'{}'),
+			        ($1,$2,'ticket-b','ticket','Ticket B','closed',$3,'{}')`,
+			[app, project, member.id],
+		);
+		const bound = ["ticket-a"];
+		const entry = testUuid("close-ticket-entry");
+		const request = { app, blueprintDigest, run, module, bound };
+		const opened = await readFormOpeningAction(
+			{ ...request, form: closeFormUuid, entry },
+			device,
+		);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		const closed = await submitFormAction(
+			{
+				kind: "close",
+				entryKey: entry,
+				formUuid: closeFormUuid,
+				caseIds: bound,
+				formOpening: { module, run, evidence: opened.evidence },
+				attachmentRefs: [],
+				operationAnswers: {
+					root: [
+						{ fieldUuid: doc.fieldOrder[closeFormUuid][0], value: "Closed" },
+					],
+					repeats: [],
+				},
+			},
+			app,
+			blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			run,
+			undefined,
+			generation,
+		);
+		if (closed.kind !== "close" || !closed.caseDatabasePatch)
+			throw new Error(JSON.stringify(closed));
+		const task = resolvePreviousTask({
+			doc,
+			formUuid: closeFormUuid,
+			platform: device.platform,
+			submittedCaseIds: closed.caseIds,
+			selections: {},
+			caseDatabase: overlayCaseDatabasePatch(
+				restoreOpeningCases(opened.projection.cases),
+				closed.caseDatabasePatch,
+			),
+		});
+		const check = previousTaskMenuChoice(
+			doc,
+			task,
+			previewSessionValues(previewAsMe(member, doc), device),
+		);
+		if (device.platform === "web-apps")
+			expect(check).toMatchObject({
+				kind: "implicit",
+				moduleUuid: module,
+				caseId: bound[0],
+				chosenCaseIds: {},
+			});
+		else expect(check).toBeUndefined();
+		const inspect = {
+			...request,
+			entry: testUuid("inspect-ticket-entry"),
+			form: inspectFormUuid,
+			receiptRange: { generation, last: entry },
+		};
+		expect(await readFormOpeningAction(inspect, device)).toMatchObject(
+			device.platform === "android"
+				? {
+						kind: "opening",
+						projection: { primaryCaseIds: bound, complete: true },
+					}
+				: { kind: "record-unavailable" },
+		);
+		for (const change of [
+			{ bound: ["ticket-b"] },
+			{ receiptRange: undefined },
+			{ entry },
+		])
+			expect(
+				await readFormOpeningAction({ ...inspect, ...change }, device),
+			).toMatchObject({ kind: "record-unavailable" });
 	},
 );
 

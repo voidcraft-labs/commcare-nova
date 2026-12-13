@@ -188,8 +188,12 @@ selections part of the case target, the selected case, and the task they
 were held in), as Web Apps' address holds the session's `selections`.
 `usePreviewSelectionsArrival` writes it on every screen but Home on Web Apps
 and on every change of the selections (`recordPreviewSelections`, a record in
-place, never a move); Android shows every entry with the session as it
-stands, so it keeps none. `builderEntryState` gives a written entry a record
+place, never a move). A shared menu selection carries the form and choice
+that supplied it, so a fresh opening can check that ID even after Home.
+Android keeps a record for successive choices inside one signed form
+entry. Back restores only the earlier step of that same opening in that
+task, before reconciling its Search. The rest of the session stands.
+`builderEntryState` gives a written entry a record
 of its own, so no entry inherits another's. Back or Forward onto an entry of
 this session returns the entry's selections on Web Apps wherever the session
 holds others (past Home, an entry of an earlier or later task, which the
