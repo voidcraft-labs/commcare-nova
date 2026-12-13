@@ -35,7 +35,7 @@ jobs:
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=ee2e1d55 --worktree -- lib/domain/{advancedEntryDatums,basicCaseSlots}.ts
-          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts -t 'episode link placement' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=c92b6e5b --worktree -- lib/domain/{advancedEntryDatums,basicCaseSlots}.ts
+          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts -t 'opens an episode extension when' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-480 |head -70
           grep -q 'failed' "$RUNNER_TEMP/controls"

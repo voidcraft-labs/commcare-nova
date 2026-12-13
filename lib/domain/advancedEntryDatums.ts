@@ -1075,18 +1075,16 @@ function computeCarriedCreates(
 		matchAllocatedTags && repeatedType
 			? openingPositions(doc, formUuid, moduleUuid)
 			: undefined;
+	// A second match can itself call for an Advanced open. Keep the
+	// unplaced alternatives behind the actions that already supply IDs.
+	const canOpen = (row: CandidateNewCase) =>
+		!row.block || positions?.has(row.operationUuid);
 	const possible = new Set(
-		candidates.filter((row) => !row.block).map((row) => row.caseType),
+		candidates.filter(canOpen).map((row) => row.caseType),
 	);
-	const opened = new Set(
-		candidates
-			.filter((row) => positions?.has(row.operationUuid))
-			.map((row) => row.caseType),
+	const available = candidates.filter(
+		(row) => canOpen(row) || !possible.has(row.caseType),
 	);
-	const available = candidates.filter((row) => {
-		if (opened.has(row.caseType)) return positions?.has(row.operationUuid);
-		return !row.block || !possible.has(row.caseType);
-	});
 	if (positions) {
 		const ordinal = (row: CandidateNewCase) =>
 			positions.get(row.operationUuid) ?? Number.MAX_SAFE_INTEGER;

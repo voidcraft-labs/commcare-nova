@@ -518,4 +518,27 @@ describe("episode link placement", () => {
 			saveToCase: [{ subject: { operationUuid: REVIEW }, held: true }],
 		});
 	});
+
+	it("opens an episode extension when the first choice consumes the ordinary child", () => {
+		const doc = episodeDoc("extension");
+		const source = doc.forms[SOURCE].caseOperations;
+		const child = source?.find((operation) => operation.uuid === CHILD);
+		const extension = source?.find((operation) => operation.uuid === VISIT);
+		if (!source || child?.action !== "create" || extension?.action !== "create")
+			throw new Error("Expected the child and its sibling extension.");
+		doc.forms[SOURCE].caseOperations = [
+			...source.filter((operation) => operation.action !== "create"),
+			child,
+			{ ...extension, caseType: "episode" },
+		];
+		chooseTwoEpisodes(doc, "new_episode_0");
+		expect(projectedDatums(doc)).toEqual([
+			datum("new_episode_0", "episode_0"),
+			datum("current", "episode_1"),
+		]);
+		expect(planFormCaseWire(doc, SOURCE)).toMatchObject({
+			kind: "advanced",
+			datums: [{ operationUuid: CHILD }, { operationUuid: VISIT }],
+		});
+	});
 });
