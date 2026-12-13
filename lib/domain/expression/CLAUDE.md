@@ -348,8 +348,13 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   a case ID or read through a wildcard root even where the submission
   rule can read only the copy. A calculated ID in a repeat keeps its class
   through a copy or `id-of`. A root create sets its ID as text at opening,
-  and a lookup by ID also returns text. A Hidden Value
-  bound to one or several choices converts a calculated Date to text.
+  and a lookup by ID also returns text. A relationship taken from an
+  answer keeps that answer's class. A Hidden Value bound to a Time or
+  to one or several choices gives a calculated Date to XPath as text.
+  A successful `index-of` returns a number even though a miss gives blank text.
+  A query repeat's row index is a number in the count placement, where
+  `jr-insert` writes an integer element. Model iteration keeps the
+  index in an untyped attribute and XPath reads its text.
   Numbers and Booleans keep their classes (`Recalculate.java::wrapData`).
   The checker follows a shared calculation separately through a choice
   answer and through a direct read. When the export

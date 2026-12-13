@@ -36,6 +36,7 @@ import {
 	unavailablePlatform,
 } from "../platforms";
 import { hasInterpolatedNamePeriod, isPortableName } from "../portableName";
+import { effectiveQueryRepeatPlacement } from "../queryRepeatPlacement";
 import {
 	CASE_NODE_ATTRIBUTE_PROPERTIES,
 	isDeviceOnlyCaseProperty,
@@ -66,6 +67,7 @@ import {
 	choiceRowsAlwaysEmpty,
 	connectCalculationSlot,
 	type ExpressionContext,
+	type FormChild,
 	type FormExpressionFacts,
 	isOpeningValueRead,
 	projectedNodeKind,
@@ -160,6 +162,7 @@ import {
 	type Expression,
 	FIELD_ITEXT_SLOTS,
 	type FormNodeRef,
+	type FormNodeTerm,
 	formNodeKey,
 	isConditionArm,
 	isExpression,
@@ -5185,8 +5188,16 @@ function inferTerm(
 				);
 			}
 			if (term.kind === "repeat-row") {
-				if (term.attribute === "index")
-					return severalNodes(nodes("int", "string"), several);
+				if (term.attribute === "index") {
+					// jr-insert sets a bound integer element in a count repeat.
+					// Model iteration stores its index on an untyped attribute.
+					const count =
+						effectiveQueryRepeatPlacement(form, term.repeat) === "count";
+					return severalNodes(
+						nodes("int", count ? "number" : "string"),
+						several,
+					);
+				}
 				const query = form.expressionAt({
 					entity: "field",
 					uuid: term.repeat,
@@ -7605,6 +7616,155 @@ function selectionSourceNode(output: Expression): FormNodeRef | undefined {
 	if (output.term.kind === "field") return output.term;
 }
 
+/** EvaluationContext.expandReferenceAccumulator counts surviving children
+ * separately for each predicate and parent. A worker-dependent filter can
+ * remove earlier siblings, and a repeat can contribute zero or more rows. */
+function filteredChildren<T>(
+	children: readonly T[],
+	predicates: readonly Expression[],
+	repeatLimit?: (child: T) => number | undefined,
+): readonly T[] {
+	let candidates = children;
+	let optional = false;
+	let atMostOne = false;
+	for (const test of predicates) {
+		if (test.kind === "match-all") continue;
+		if (test.kind === "match-none") return [];
+		const literal = directLiteral(test);
+		if (literal && typeof literal.value !== "number") return [];
+		let position =
+			typeof literal?.value === "number"
+				? Math.trunc(literal.value)
+				: undefined;
+		if (test.kind === "eq") {
+			const isPosition = (value: Expression) =>
+				value.kind === "call" && value.fn === "position" && !value.args.length;
+			const number = isPosition(test.left)
+				? directLiteral(test.right)?.value
+				: isPosition(test.right)
+					? directLiteral(test.left)?.value
+					: undefined;
+			if (typeof number === "number" && Number.isInteger(number))
+				position = number;
+		}
+		if (position === undefined) {
+			optional = true;
+			continue;
+		}
+		if (position < 1 || (atMostOne && position > 1)) return [];
+		if (atMostOne) continue;
+		const wanted = position;
+		let minimum = 0;
+		let maximum = 0;
+		candidates = candidates.filter((child) => {
+			const repeat = repeatLimit?.(child);
+			maximum += repeat ?? 1;
+			const possible = minimum < wanted && wanted <= maximum;
+			if (!optional && repeat === undefined) minimum++;
+			return possible;
+		});
+		atMostOne = true;
+	}
+	return candidates;
+}
+
+/** Resolve dynamic descendants back to identities. A wildcard on the
+ * common prefix takes the evaluation node's name (TreeReference.contextualize).
+ * A named step after the wildcard matches children of each surviving parent. */
+function selectionDescendants(
+	term: FormNodeTerm,
+	scope: ExpressionContext,
+	children: ExpressionContext["formChildren"],
+): readonly (FormNodeRef | NonNullable<FormChild["held"]>)[] {
+	const { form } = scope;
+	const { node } = term;
+	if (!form) return [];
+	const graph = scope.formNodeGraph ?? formNodeGraph(form);
+	const predicates = new Map(
+		term.filters?.map(({ step, where }) => [formNodeKey(step), where]),
+	);
+	// A terminal wildcard under metadata has its own identity. The graph
+	// already lists its children in the order the metadata block uses.
+	if (node.kind === "form-meta" && node.role === "children")
+		return filteredChildren(
+			graph.children({ ...node, role: "container" }),
+			predicates.get(formNodeKey(node)) ?? [],
+		);
+	if (node.kind !== "form-child-path") return [];
+	const origin =
+		term.spelling === "current" ? scope.sourceNode : scope.contextNode;
+	const path = origin && graph.path(origin);
+	const generated = new Set<NonNullable<FormChild["held"]>>();
+	let parents: FormNodeRef[] = [node.anchor];
+	for (const [index, step] of node.steps.entries()) {
+		const key = formNodeKey({
+			...node,
+			steps: [node.steps[0], ...node.steps.slice(1, index + 1)],
+		});
+		const next = new Map<string, FormNodeRef>();
+		for (const parent of parents) {
+			const depth = path?.findIndex(
+				(part) => formNodeKey(part) === formNodeKey(parent),
+			);
+			const aligned =
+				depth !== undefined && depth >= 0 ? path?.[depth + 1] : undefined;
+			// A prepared authoring context can name ordinary answers before
+			// a device layout exists. Its field order is submission order.
+			const rows = children?.(parent) ?? [
+				graph.children(parent).flatMap((child): FormChild[] => {
+					if (child.kind !== "field") return [];
+					const field = form.fields.get(child.uuid);
+					return field
+						? [
+								{
+									node: child,
+									name: field.id,
+									repeated: field.kind === "repeat" && !child.role,
+								},
+							]
+						: [];
+				}),
+			];
+			for (const row of rows) {
+				const localName =
+					aligned &&
+					row.find(
+						(child) =>
+							child.node && formNodeKey(child.node) === formNodeKey(aligned),
+					)?.name;
+				const matching = row.filter((child) =>
+					step.kind === "children"
+						? !child.attribute && (!aligned || child.name === localName)
+						: child.name === step.name &&
+							!!child.attribute === (step.kind === "attribute"),
+				);
+				for (const child of filteredChildren(
+					matching,
+					predicates.get(key) ?? [],
+					(child) => {
+						if (!child.repeated) return;
+						// A named read counts only live rows. A wildcard over
+						// different names can also step over a template (TreeElement.getChild).
+						if (step.kind === "children" && !aligned && matching.length > 1)
+							return Infinity;
+						return child.node?.kind === "field" &&
+							repeatHasAtMostOneRow(form, child.node.uuid)
+							? 1
+							: Infinity;
+					},
+				)) {
+					if (child.node) next.set(formNodeKey(child.node), child.node);
+					else if (child.held && index === node.steps.length - 1)
+						generated.add(child.held);
+				}
+			}
+		}
+		parents = [...next.values()];
+		if (!parents.length) break;
+	}
+	return [...parents, ...generated];
+}
+
 /** XPathSelectedFunc.multiSelected needs two strings. A Hidden Value can
  * return a Boolean in one branch even when another gives it a choice type.
  * Keep the diagnostic on the operand that reads it in this expression. */
@@ -7615,24 +7775,49 @@ function checkSelectionOperand(
 	errors: CheckError[],
 ): void {
 	const seen = new Set<ExpressionContext>();
-	const seenThroughChoice = new Set<ExpressionContext>();
+	const seenThroughDateCast = new Set<ExpressionContext>();
 	function nonText(
 		output: Expression,
 		scope: TypingContext = ctx,
-		throughChoice = false,
+		throughDateCast = false,
 	): boolean {
 		const literal = directLiteral(output);
 		// wireLiteral quotes Booleans but never numbers, even annotated ones.
 		if (literal) return typeof literal.value === "number";
 		if (isConditionArm(output)) return true;
+		// The empty result of index-of is text, but a match returns a Double.
+		if (output.kind === "call" && output.fn === "index-of") return true;
 		const node = selectionSourceNode(output);
 		if (node && "form" in scope) {
+			if (
+				(node.kind === "form-child-path" ||
+					(node.kind === "form-meta" && node.role === "children")) &&
+				output.kind === "term" &&
+				output.term.kind === "form-node"
+			) {
+				const children = "form" in ctx ? ctx.formChildren : undefined;
+				return selectionDescendants(output.term, scope, children).some(
+					(child) => {
+						if (typeof child === "string")
+							return child !== "date" || !throughDateCast;
+						return nonText(
+							termExpression(
+								child.kind === "field" || child.kind === "repeat-row"
+									? child
+									: { kind: "form-node", node: child, spelling: "absolute" },
+							),
+							scope,
+							throughDateCast,
+						);
+					},
+				);
+			}
 			const source = scope.form?.calculatedSource?.(node, scope.lookupTables);
-			// Recalculate.wrapData casts a Date to choice text, but handles
+			// Recalculate.wrapData casts a Date to choice or time text, but handles
 			// numbers and Booleans first. A shared calculation can also reach
 			// this selection along a path with no choice answer.
-			const cast = throughChoice || source?.choiceAnswer === true;
-			const visited = cast ? seenThroughChoice : seen;
+			const cast = throughDateCast || source?.castsDateToText === true;
+			const visited = cast ? seenThroughDateCast : seen;
 			if (source && !visited.has(source.context)) {
 				visited.add(source.context);
 				let unsafe = false;
@@ -7661,7 +7846,7 @@ function checkSelectionOperand(
 		return (
 			kind === "boolean" ||
 			kind === "number" ||
-			(kind === "date" && !throughChoice)
+			(kind === "date" && !throughDateCast)
 		);
 	}
 	visitSelectionOutputs(value, path, (output, at) => {

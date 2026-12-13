@@ -1,4 +1,5 @@
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import type { FormChild } from "@/lib/domain/expression/context";
 import {
 	type FormNodeGraph,
 	type FormNodeStep,
@@ -42,6 +43,7 @@ export interface FormNodeProjection {
 	readonly graph: FormNodeGraph;
 	readonly discoveringCaseEffects?: true;
 	caseEffectChildren?(parent: FormNodeRef): readonly FormNodeRef[];
+	orderedChildren?(parent: FormNodeRef): readonly (readonly FormChild[])[];
 	step(node: FormNodeRef): FormNodeStep | undefined;
 	path(node: FormNodeRef): FormPath | undefined;
 }
@@ -120,7 +122,10 @@ function projectFormNodes(
 ): FormNodeProjection {
 	const authoredGraph = formNodeGraph(form);
 	let caseEffects: ReturnType<typeof caseEffectNodes> | null | undefined;
-	const effects = () => {
+	const effects = (needsChildOrder = false) => {
+		// A wildcard can read generated children even without case changes.
+		// Other callers on those forms never need to emit the layout.
+		if (!needsChildOrder && !form.caseOperationRepeats?.size) return;
 		if (caseEffects !== undefined) return caseEffects;
 		try {
 			caseEffects = caseEffectNodes(
@@ -327,6 +332,31 @@ function projectFormNodes(
 			path: coordinates,
 		},
 		caseEffectChildren: caseChildren,
+		orderedChildren(parent) {
+			const path =
+				parent.kind === "form-case-effect"
+					? caseCoordinate(parent)?.path
+					: base.path(parent);
+			const rows = path && effects(true)?.orderedChildren(path);
+			if (rows) return rows;
+			return [
+				authoredGraph.children(parent).flatMap((node) => {
+					const child = step(node);
+					return child
+						? [
+								{
+									...child,
+									node,
+									repeated:
+										node.kind === "field" &&
+										!node.role &&
+										form.fields.get(node.uuid)?.kind === "repeat",
+								},
+							]
+						: [];
+				}),
+			];
+		},
 		step(node) {
 			if (node.kind !== "form-case-effect") return step(node);
 			const tail = caseCoordinate(node)?.path.segments().at(-1);

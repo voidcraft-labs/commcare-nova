@@ -74,6 +74,7 @@ const SITE = {
 		{ name: "note", label: proseText("Note"), data_type: "text" as const },
 		{ name: "total", label: proseText("Total"), data_type: "text" as const },
 		{ name: "day", label: proseText("Day"), data_type: "date" as const },
+		{ name: "start", label: proseText("Start"), data_type: "time" as const },
 		{
 			name: "observed_at",
 			label: proseText("Observed at"),
@@ -670,6 +671,103 @@ it("checks selection through the result branches of a Connect delivery calculati
 	};
 	expect(check(term(literal("1")))).toEqual([]);
 	expect(check(numericNote)).toMatchObject([{ code: "incompatible-values" }]);
+});
+
+it("checks selection through a relationship copied from an Advanced answer", () => {
+	const source = withFallback(
+		"case-change-link-relationship('open_child', 'parent', 'absolute')",
+	);
+	const relationship = testUuid("relationship");
+	const check = (answer?: Uuid) => {
+		const doc = selectionDoc(
+			f({
+				kind: "hidden",
+				uuid: relationship,
+				id: "relationship",
+				calculate: "if(#form/note = '', 0, 'child')",
+			}),
+		);
+		doc.modules[MODULE].heldKind = "advanced";
+		doc.forms[FORM].caseOperations?.splice(-1, 0, {
+			uuid: testUuid("open-child"),
+			id: "open_child",
+			action: "create",
+			target: { kind: "new" },
+			placement: { kind: "advanced", tag: "child" },
+			caseType: "referral",
+			name: term(literal("Child")),
+			links: [
+				{
+					identifier: "parent",
+					target: { kind: "session" },
+					targetType: "site",
+					relationship: "child",
+					...(answer && { relationshipQuestion: answer }),
+				},
+			],
+		});
+		return selectionCondition(doc)(source);
+	};
+	expect(check()).toEqual([]);
+	expect(check(NOTE)).toEqual([]);
+	expect(check(relationship)).toMatchObject([{ code: "incompatible-values" }]);
+});
+
+it("checks selection through index-of on either side even when the other branch is a choice", () => {
+	const check = selectionCondition(
+		selectionDoc(
+			f({
+				kind: "hidden",
+				id: "token",
+				calculate:
+					"if(#form/note = 'x', #form/choice, index-of('red blue', 'red'))",
+			}),
+			f({
+				kind: "hidden",
+				id: "positions",
+				calculate:
+					"if(#form/note = 'x', #form/codes, index-of('red blue', 'red'))",
+			}),
+			f({
+				kind: "hidden",
+				id: "position_text",
+				answerType: "single_select",
+				calculate: "string(index-of('red blue', 'red'))",
+			}),
+		),
+	);
+	expect(check("selected-any(#form/codes, #form/position_text)")).toEqual([]);
+	for (const source of [
+		"selected-any(#form/positions, '1')",
+		withFallback("#form/token"),
+	])
+		expect(check(source), source).toMatchObject([
+			{ code: "incompatible-values" },
+		]);
+});
+
+it("checks selection through a Time answer that gives a date as text", () => {
+	const start = testUuid("time-answer");
+	const check = (calculate: string) => {
+		const doc = selectionDoc(
+			f({
+				uuid: start,
+				kind: "hidden",
+				id: "start",
+				answerType: "time",
+				calculate,
+			}),
+		);
+		doc.forms[FORM].caseOperations?.splice(-1, 0, {
+			...saveAmount,
+			writes: [{ property: "start", value: read(start) }],
+		});
+		return selectionCondition(doc)(generatedChoice("start"));
+	};
+	expect(check("today()")).toEqual([]);
+	expect(check("number(#form/note)")).toMatchObject([
+		{ code: "incompatible-values" },
+	]);
 });
 
 it("distinguishes a generated Save to Case link lookup from a raw target ID", () => {

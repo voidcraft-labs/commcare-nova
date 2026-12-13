@@ -748,6 +748,28 @@ export function formLogicFinding(
 			: {}),
 	};
 }
+/** Selection operands can reach a wildcard through a Hidden Value. The
+ * installed layout supplies positions and names only when that happens. */
+export function withFormChildren(
+	doc: BlueprintDoc | undefined,
+	ctx: ExpressionContext,
+	readsCaseEffect = false,
+): ExpressionContext {
+	const form = ctx.form;
+	if (!doc || !form) return ctx;
+	let projection: ReturnType<typeof formNodeProjection> | undefined;
+	const projected = () =>
+		(projection ??= formNodeProjection(doc, form, {
+			surface: "wire",
+			tolerateInvalidCaseLayout: true,
+		}));
+	return {
+		...ctx,
+		...(readsCaseEffect && { formNodeGraph: projected().graph }),
+		formChildren: (parent) => projected().orderedChildren?.(parent) ?? [],
+	};
+}
+
 export function formLogicFindings(
 	expression: Expression,
 	ctx: ExpressionContext,
@@ -807,16 +829,7 @@ export function formLogicFindings(
 		)
 			readsCaseEffect = true;
 	});
-	const checked =
-		doc !== undefined && form !== undefined && readsCaseEffect
-			? {
-					...ctx,
-					formNodeGraph: formNodeProjection(doc, form, {
-						surface: "wire",
-						tolerateInvalidCaseLayout: true,
-					}).graph,
-				}
-			: ctx;
+	const checked = withFormChildren(doc, ctx, readsCaseEffect);
 	return [
 		...semanticCheckErrors(checkExpression(expression, checked)).map((error) =>
 			formLogicFinding(error, checked, expression),

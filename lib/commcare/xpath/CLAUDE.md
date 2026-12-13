@@ -67,6 +67,14 @@ form's own source gave each node and prints through the same projection, so a
 path binds to the node it names whatever Nova would call it; normal authoring
 always uses the current declared structure.
 
+For a choice calculation that reads wildcard children, the validator
+asks the wire projection for children in their installed order. It
+includes generated siblings, such as a question's validation count and
+a query row's ID and index, even in a form that saves no cases. The
+selection check follows the identity of each possible answer, or the
+generated bind's held type for a child without an authored identity.
+The device layout is built on demand.
+
 `FormParseScope.reading` (`FormReadingHooks`) is present only while reading an
 app made in CommCare HQ. Without the hook the parser is as described here. With
 it, the parser asks the hook's folds before it binds a node (the folds come
