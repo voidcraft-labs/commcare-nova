@@ -41,6 +41,8 @@ import {
 	caseSlotFacts,
 	heldOwnOrCreateBlockExpresses,
 	isWorkerRecordUpdate,
+	needsCaseBlock,
+	saveToCasePlacementHasScope,
 	sharingCloses,
 	stateCondition,
 } from "./basicCaseSlots";
@@ -410,10 +412,7 @@ export function entryOperationCaseType(
 		return original;
 	if (op.action === "own" || op.target.kind === "session")
 		return formEntryRecord(doc, entryUuid).caseType;
-	const index =
-		op.target.kind === "worker-record"
-			? sharedWorkerSelectionIndex(doc, parent, op)
-			: chainLoadOfTarget(doc, parent.uuid, op.target);
+	const index = sharedSelectionIndex(doc, parent, op);
 	if (index === undefined) return original;
 	const selection = formCaseSelections(doc, parent.uuid)[index]?.uuid;
 	return shared.selections.find(
@@ -421,15 +420,31 @@ export function entryOperationCaseType(
 	)?.caseType;
 }
 
-/** The parent's worker update can be an independent XForm block, or an
- * update of an opening choice. Only the latter follows a replacement. */
-function sharedWorkerSelectionIndex(
+/** ShadowForm.source keeps the parent's XForm. A selected ID can be
+ * the input to a typed case lookup. A different type then yields no
+ * ID, never a write to the replacement. Only an Advanced load or a
+ * block taking the ID directly follows that choice. Include changes
+ * whose placement the next publish will determine. */
+function sharedSelectionIndex(
 	doc: BlueprintDoc,
 	parent: Form,
 	op: CaseOperation,
 ): number | undefined {
+	if (op.target?.kind !== "expression" && op.target?.kind !== "worker-record")
+		return undefined;
+	if (
+		op.target.kind === "expression" &&
+		op.placement?.kind === "save-to-case" &&
+		(op.placement.directSelectionId || op.placement.keepTargetId)
+	)
+		return chainLoadOfTarget(doc, parent.uuid, op.target);
 	const facts = caseSlotFacts(doc, parent.uuid);
-	if (heldWorkerBlockExpresses(facts, op)) return undefined;
+	if (
+		facts.positionedOperations.has(op.uuid) ||
+		needsCaseBlock(op) ||
+		heldUpdateOrCloseBlockExpresses(facts, op)
+	)
+		return undefined;
 	const load = advancedLoadOf(facts, op);
 	if (!load || loadClause(facts, op, load) !== undefined) return undefined;
 	return load.kind === "chain"
@@ -448,7 +463,7 @@ export function sharedWorkerTarget(
 	const parent = shared && doc.forms[shared.form];
 	if (!shared || !parent || parent.shadowOf || !isWorkerRecordUpdate(op))
 		return undefined;
-	const index = sharedWorkerSelectionIndex(doc, parent, op);
+	const index = sharedSelectionIndex(doc, parent, op);
 	if (index === undefined) return undefined;
 	const id = formCaseSelections(doc, parent.uuid)[index]?.uuid;
 	if (
@@ -1253,13 +1268,13 @@ export interface AdvancedEntryActions {
 	readonly workerLoad: boolean;
 }
 
-/** Whether a held Save to Case block of a `worker-record` update still
- *  expresses it (`placement.ts::saveToCaseReasons`). The update's block
+/** Whether a held Save to Case block of an update or close still
+ *  expresses it (`placement.ts::saveToCaseReasons`). The block
  *  takes a condition group for its own condition; one it inherits from a
  *  conditional create it reads (`lib/doc/caseOperationOrder.ts::
  *  caseOperationConditionalGuardUuids`, which the domain cannot read) is not
  *  counted. */
-function heldWorkerBlockExpresses(
+function heldUpdateOrCloseBlockExpresses(
 	f: CaseSlotFacts,
 	operation: CaseOperation,
 ): boolean {
@@ -1268,7 +1283,8 @@ function heldWorkerBlockExpresses(
 	const writes = operation.writes ?? [];
 	if (operationSavesOnlyChanged(operation)) return false;
 	if (writes.some((write) => write.via !== undefined)) return false;
-	if (held.repeat !== operation.forEach?.repeat) return false;
+	if (!saveToCasePlacementHasScope(f, held, operation.forEach?.repeat))
+		return false;
 	const shape =
 		(f.severalCases && caseOperationRunsPerSelectedCase(operation) ? 2 : 0) +
 		(operation.action !== "own" &&
@@ -1366,7 +1382,7 @@ function entryActionPlan(doc: BlueprintDoc, formUuid: Uuid): EntryActionPlan {
 			!carriedSet.has(op.uuid) &&
 			(op.action === "own" || op.action === "create"
 				? heldOwnOrCreateBlockExpresses(f, op)
-				: heldWorkerBlockExpresses(f, op))
+				: heldUpdateOrCloseBlockExpresses(f, op))
 		)
 			continue;
 		const load = advancedLoadOf(f, op);

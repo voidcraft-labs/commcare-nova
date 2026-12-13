@@ -1,9 +1,10 @@
 /**
  * HQ merges a shared entry's load by tag, keeping the original load's
  * case_properties (ShadowForm._merge_actions). The replacement case sees
- * those writes as well as the ones in its own menu. Missing that second
- * destination can pin a select type or turn a calendar day into a moment.
+ * those writes as well as the ones in its own menu. The parent's XForm
+ * also runs unchanged, including any type filter on a case lookup.
  */
+import { findAll } from "domutils";
 import { produce } from "immer";
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -26,11 +27,14 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
+import { planPlacements } from "../../../placement";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
+import { parseXml } from "../../../xmlParse";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
+import { sameXPathText } from "../../syntaxCompare";
 import { readHqApp } from "./heldReading";
 
 type Answer = "int" | "single_select" | "text" | "datetime";
@@ -304,27 +308,33 @@ it.each([
 it.each([
 	["close", 0, "text"],
 	["direct", 0, "text"],
-	["lookup", 0, "text"],
+	["lookup", 0, "single_select"],
 	["direct", 1, "single_select"],
 ] as const)(
 	"follows a %s Save to Case block when shared choice %i changes",
 	async (block, changed, expected) => {
-		let body = exportedBody(visits("int", "single_select", block));
+		const original = visits("int", "single_select", block);
+		let body = exportedBody(original);
 		const edited = actions(body);
 		edited.replacements[changed].case_type = "doctor";
 		edited.replacements[changed].details_module = edited.doctor;
-		for (let pass = 0; pass < 2; pass++) {
-			const result = readHqApp(await inputFor(body));
+		for (const held of [undefined, heldAppOf(original)]) {
+			const result = readHqApp(await inputFor(body, { held }));
 			if (result.kind !== "read")
 				throw new Error(JSON.stringify(result.findings));
 			expect(result.defects).toEqual([]);
 			const doc = result.draft.doc;
-			const doctor = effectiveCaseTypes(doc).find(
-				({ name }) => name === "doctor",
-			);
-			expect(
-				doctor?.properties.find(({ name }) => name === property)?.data_type,
-			).toBe(expected);
+			const noteOf = (type: string) =>
+				effectiveCaseTypes(doc)
+					.find(({ name }) => name === type)
+					?.properties.find(({ name }) => name === property);
+			expect(noteOf("patient")?.data_type).toBe("int");
+			expect(noteOf("doctor")?.data_type).toBe(expected);
+			if (expected === "single_select")
+				expect(noteOf("doctor")?.options?.map(({ value }) => value)).toEqual([
+					"seen",
+					"away",
+				]);
 			const parent = Object.values(doc.forms).find(
 				({ name }) => name === "Visit",
 			);
@@ -360,6 +370,27 @@ it.each([
 				case_type: "doctor",
 				details_module: next.doctor,
 			});
+			if (block === "close") continue;
+			const ids = Object.values(body._attachments as Record<string, string>)
+				.flatMap((xml) =>
+					findAll(
+						(node) =>
+							node.name === "bind" &&
+							node.attribs.nodeset ===
+								"/data/nova_operations/again/case/@case_id",
+						parseXml(xml).children,
+					),
+				)
+				.map((node) => node.attribs.calculate);
+			const selected = `instance('commcaresession')/session/data/case_id_${next.parent.case_tag}`;
+			const target =
+				block === "direct"
+					? selected
+					: `instance('casedb')/casedb/case[@case_id = ${selected} and @case_type = 'patient']/@case_id`;
+			expect(ids).toHaveLength(1);
+			expect(sameXPathText(ids[0], target, { ruleSet: "form" }), ids[0]).toBe(
+				true,
+			);
 		}
 	},
 );
@@ -425,6 +456,42 @@ function selectingDoctor(doc: BlueprintDoc) {
 		replacement.source = { kind: "choose", module: draft.moduleOrder[1] };
 	});
 }
+
+it("checks the replacement only when the edited change can take the Advanced load", () => {
+	const id = testUuid("block-note");
+	const original = selectingDoctor(visits("int", "single_select", "lookup"));
+	const edited = (conditional: boolean) =>
+		produce(original, (draft) => {
+			const update = draft.forms[visit].caseOperations?.find(
+				(op) => op.uuid === id,
+			);
+			if (update?.action !== "update") throw new Error("Expected an update.");
+			delete update.placement;
+			if (conditional) update.condition = eq(formField(answer), literal(1));
+		});
+	const placement = (doc: BlueprintDoc) =>
+		planPlacements(doc, visit).placements.get(id)?.placement.kind;
+	const guarded = edited(true);
+	expect(placement(guarded)).toBe("save-to-case");
+	expect(runValidation(guarded, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+
+	const direct = edited(false);
+	expect(placement(direct)).toBe("advanced");
+	expect(runValidation(direct, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+		expect.objectContaining({
+			code: "FIELD_KIND_PROPERTY_TYPE_MISMATCH",
+			location: expect.objectContaining({
+				formUuid: shared,
+				fieldUuid: answer,
+			}),
+			details: expect.objectContaining({
+				caseType: "doctor",
+				property,
+				declaredDataType: "single_select",
+			}),
+		}),
+	);
+});
 
 it("refuses the same answer on a doctor selected by the shared entry", () => {
 	const doc = selectingDoctor(visitsWithCreate());

@@ -173,6 +173,13 @@ the worker's own record through an automatic selection. If the block checks
 whether an answer is present, omitting the answer keeps the earlier value.
 A visible blank answer can clear it.
 
+When several entries share a form, a change that uses the case ID directly
+follows the case chosen at each entry. Some Save to Case changes also check
+the case type. For example, a change that looks up a patient by ID can't
+save to a doctor. A list of choices on the doctor stays a list of choices.
+If that change runs with a doctor's ID, the form can't submit. You can give
+the change a condition so it runs only when the worker chooses a patient.
+
 A form that updates the submitting worker's record can change its case name,
 its owner, or both. Each change can have its own condition, so the form can
 still save the worker's other details when a condition is false. The

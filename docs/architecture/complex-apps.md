@@ -4926,6 +4926,14 @@ A person can add another entry to an advanced menu and select the form whose que
 
 The wire distinguishes a command from a resource. HQ's `ShadowForm._merge_actions` walks just the extra load rows. A repeated parent tag keeps its writes and replaces the selection, and a new tag supplies an additional read-only record. Open actions come from the parent. HQ's form picker restricts the parent to an ordinary advanced form. A shared entry whose parent questions or case changes require an absent load cannot submit safely. Nova identifies the dependent entry and lets the person restore that opening choice.
 
+HQ's `ShadowForm.source` keeps the parent's XForm. A Save to Case update or
+close that takes a selection ID directly follows the replacement. A lookup
+by case ID and type keeps the parent's filter on the opening case database
+(`xform/caseOps.ts::emitTarget`). A miss cannot widen a property on the
+replacement type. If the block runs with an empty ID, Core rejects the case
+block (`CaseXmlParserUtil.validateMandatoryProperty`) and HQ rejects the
+submission (`casedb_base.py::get`). A condition can omit the block entirely.
+
 ### Automatic location on submitted forms
 
 Ordinary apps can request an Android device location for all forms, or on

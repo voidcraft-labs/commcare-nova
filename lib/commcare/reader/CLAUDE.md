@@ -1494,6 +1494,11 @@ A form whose root questions are all qualifying Question Lists reads them as sect
 
 Ordinary forms are identified by their namespace. A shadow's external identity uses its real aligned form id because every command sharing the parent's questions has the same effective namespace. Match `shadow_parent_form_id` within this source's scrubbed ids before resolving its ordinary parent. Only the parent supplies an XForm, question identities, case blocks and writes. Read a shadow's `extra_actions.load_update_cases` in its stored sequence and resolve each repeated tag against the parent. On publish, derive or look up the target parent id independently from the entry's own id. On read-back, align both real ids even after names or menu positions change.
 
+Use `entryOperationCaseType` for the catalog, writer inference and agreement.
+The replacement receives the Advanced load's writes and any Save to Case
+change that takes its ID directly. A typed lookup in the parent's XForm
+retains its case type filter, even when its input is that same selection.
+A miss leaves the ID blank. It supplies no writer for the replacement type.
 
 An ordinary Search address picker keeps a canonical single-quoted text
 default, a join of two fixed nonblank text pieces, or a fixed prefix followed
