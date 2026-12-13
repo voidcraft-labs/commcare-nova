@@ -32,6 +32,7 @@ import type {
 	CasePropertyDataType,
 	CaseType,
 	OrganizationLevel,
+	TargetedCaseOperation,
 	Uuid,
 } from "@/lib/domain";
 import { activityFactsSchema } from "@/lib/domain/connectSubmissionFacts";
@@ -151,6 +152,9 @@ export interface SubmittedCaptureLinkWrite {
  */
 export interface EnvelopeCaseOperation {
 	readonly operation: CaseOperation;
+	/** When binding an entry changes a targeted Save to Case operation,
+	 * the original block still determines which guards run. */
+	readonly savedOperation?: TargetedCaseOperation;
 	/** Where the exporter puts the operation, including a native block
 	 * shared by several logical operations or created by the own arm. */
 	readonly physicalPlacement?: CaseOperation["placement"];

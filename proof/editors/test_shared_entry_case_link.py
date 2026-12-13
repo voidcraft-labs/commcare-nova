@@ -1,17 +1,17 @@
 """A shared question can update a visit. Only the saved link guard also writes household to its type."""
 
 import base64
+from dataclasses import replace
 
 import pytest
 from lxml import etree
 
 from proof.core.client import load_answer_table
-from proof.core.test_session import commands, form_step
-from proof.editors import pages, test_retained_case_links as links, vellum
+from proof.core.test_session import commands, form_step, screens
+from proof.editors import compare, pages, test_retained_case_links as links, vellum
 from proof.editors.conftest import write_evidence
 from proof.editors.test_advanced_index_identifier import LOOKUP_FORM, _worker_case, _worker_database
 from proof.editors.test_remaining_save_to_case import CASE, VELLUM
-from proof.editors.test_save_to_case_type_expression import _built_archive
 from proof.hq import operations
 from proof.hq.check import hq_check
 from proof.hq.conftest import nova_shaped_upload
@@ -19,18 +19,26 @@ from proof.matrix import ops, retain
 from proof.matrix.authoring import Authoring
 from proof.matrix.bases import _pages
 from proof.matrix.bases.hq_advanced import _source, new_advanced_module
+from proof.matrix.bases.search import field as search_field, save_search
 from proof.matrix.variants.questions import SESSION_INSTANCE, _block, _with_blocks
 from proof.observe import casedata
-from proof.observe.sessions import admitted, unmarked_submission
+from proof.observe.build import arrange
+from proof.observe.sessions import HqSearches, admitted, answered_cases, unmarked_submission
 
 LABEL = "Age at visit"
 EDITED = "How old were they at this visit?"
 COMPANION = {"identifier": "companion", "targetType": "pet", "relationship": "child"}
 PET = "instance('casedb')/casedb/case[@case_id = 'pet-1' and @case_type = 'pet']/@case_id"
 GUARD = "nova_guard_save_type"
+SEARCH = ("search-all", "search-primary")
 
 
-def _author(author, guarded):
+def _configuration(mode):
+    return replace(links.CONFIGURATION, case_search_enabled=mode in SEARCH,
+                   flags={"CASE_SEARCH_ADVANCED"} if mode in ("search-all", "list-only") else set())
+
+
+def _author(author, mode):
     from corehq.apps.app_manager.models import LoadUpdateAction
 
     app_id = _pages.new_app(author)
@@ -46,7 +54,7 @@ def _author(author, guarded):
         [("update/age_at_visit", 'calculate="/data/age" relevant="count(/data/age) > 0"'),
          ("index/companion", f'calculate="{PET}"')],
     )]
-    if guarded:
+    if mode == "guarded":
         own = "current()/../../../save/case/@case_id"
         blocks.append(_block(
             GUARD, "household", "<update><case_type/></update>",
@@ -79,19 +87,63 @@ def _author(author, guarded):
         ]
 
     _pages.change_app_model(author, app_id, "shared visit selection", configure)
+    if mode == "list-only" or mode in SEARCH:
+        _pages.save_module_attributes(author, app_id, 1, [("additional_case_types", "clinic")], "include clinics")
+    if mode in SEARCH:
+        save_search(author, app_id, 1, fields=[search_field("case_name", "Record name")])
     return app_id
 
 
-def _walk(state, core_runner, app, xmlns, guarded, hit):
+def _database(hit):
+    old = (("companion", "pet", "old-pet", "child"),)
+    return _worker_database(
+        _worker_case("old-pet", "pet", "Old companion"),
+        _worker_case("pet-1", "pet" if hit else "clinic", "Candidate"),
+        _worker_case("selected-household", "household", "Household", indices=old),
+        _worker_case("selected-visit", "visit", "Visit", indices=old),
+        _worker_case("selected-clinic", "clinic", "Visit", indices=old),
+    )
+
+
+def _search(state, app_id, core_runner, app, database, restore, script, mode):
+    # Take the same path up to the visit list, then choose Search instead of the local row.
+    prefix = script[:script.index({"select": "selected-visit"})]
+    selected = "selected-clinic" if mode == "search-all" else "selected-visit"
+    path = [*prefix, {"select": "action 0"}, {"search": {"case_name": "Visit"}}, {"select": selected}]
+    searches = HqSearches(state, database, mode, state.operation, app_id)
+    responses = []
+
+    def answer(url, params):
+        status, body = searches(url, params)
+        responses.append(answered_cases(body))
+        return status, body
+
+    with searches.stack:
+        [run] = core_runner.session(app, restore=restore, script=[path], searches=answer)["runs"]
+    # SessionOp stops after the standalone request rewinds the selected ID. Formplayer continues below.
+    assert run["end"] == "no-form", run
+    [query] = screens(run, "search")
+    [request] = query["requests"]
+    assert request["status"] == 200 and set(request["caseTypes"]) == {"visit", "clinic"}, query
+    [found] = responses
+    assert {"selected-visit", "selected-clinic"} <= set(found), responses
+    local, results = screens(run, "case-list")
+    assert [row["caseId"] for row in local["rows"]] == ["selected-visit"]
+    offered = {"selected-visit", "selected-clinic"} if mode == "search-all" else {"selected-visit"}
+    assert {row["caseId"] for row in results["rows"]} == offered, results
+    [end] = screens(run, "no-form")
+    stack = end["stackAfterEnd"]
+    assert stack["nextFrameReady"] and [step["value"] for step in stack["steps"]
+                                        if step["id"] == "case_id_destination"] == [selected], stack
+    return {"hq": found, "run": run}
+
+
+def _walk(state, app_id, core_runner, app, xmlns, mode, hit):
     from casexml.apps.case.exceptions import IllegalCaseId
 
-    old = (("companion", "pet", "old-pet", "child"),)
-    household = _worker_case("selected-household", "household", "Household", indices=old)
-    visit = _worker_case("selected-visit", "visit", "Visit", indices=old)
-    database = _worker_database(
-        _worker_case("old-pet", "pet", "Old companion"),
-        _worker_case("pet-1", "pet" if hit else "clinic", "Candidate"), household, visit,
-    )
+    guarded = mode == "guarded"
+    database = _database(hit)
+    _, _, household, visit, _ = database.cases
     restore = casedata.restore(database, state.domain)
     found = core_runner.evaluate(
         formBase64=base64.b64encode(LOOKUP_FORM).decode(), restoreBase64=base64.b64encode(restore).decode(),
@@ -123,6 +175,12 @@ def _walk(state, core_runner, app, xmlns, guarded, hit):
         assert links._server_links(before) == [("companion", "pet", "child", "old-pet")]
         received = operations.process_case_blocks(state, payload, cases=cases)
         row = {"command": command, "script": run["script"], "worker": step}
+        if selected == visit:
+            [local] = screens(run, "case-list")
+            assert [item["caseId"] for item in local["rows"]] == [visit.case_id], local
+            row["list"] = local
+            if hit and mode in SEARCH:
+                row["search"] = _search(state, app_id, core_runner, app, database, restore, run["script"], mode)
         evidence.append(row)
         if guarded and not hit:
             # A blank ID in the second block refuses the submission. Core returns no post-submit database.
@@ -145,12 +203,14 @@ def _walk(state, core_runner, app, xmlns, guarded, hit):
     return evidence
 
 
-@pytest.mark.parametrize("guarded", [True, False], ids=["guarded", "unguarded"])
-def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, guarded):
-    journey = "shared-companion-" + ("guarded" if guarded else "unguarded")
-    with hq_check(links.CONFIGURATION) as (state, record):
+@pytest.mark.parametrize("mode", ["guarded", "unguarded", "list-only", *SEARCH])
+def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, mode):
+    guarded = mode == "guarded"
+    additional = ["clinic"] if mode == "list-only" or mode in SEARCH else []
+    journey = "shared-companion-" + mode
+    with hq_check(_configuration(mode)) as (state, record):
         author = Authoring(state, {}, links.BASE.id, editor_driver, state.operation)
-        app_id = _author(author, guarded)
+        app_id = _author(author, mode)
 
         def identities():
             return [(menu.unique_id, menu.get_form(0).unique_id, menu.get_form(0).xmlns)
@@ -161,6 +221,9 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, g
         assert shared == xmlns
 
         def observe(stage, label):
+            if mode in SEARCH:
+                search = pages.fresh_section_save(editor_driver, state, pages.CASE_SEARCH, app_id, original[1][0])
+                assert search.save and search.save.status == 200 and not search.refused, search
             for form_id in (parent, entry):
                 tab = pages.fresh_section_save(editor_driver, state, pages.ADVANCED_CASE_MANAGEMENT, app_id, form_id)
                 assert tab.save and tab.save.status == 200 and not tab.refused, tab
@@ -178,9 +241,25 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, g
             assert primary.case_tag == replacement.case_tag == "destination"
             assert (primary.case_type, primary.details_module) == ("household", original[0][0])
             assert (replacement.case_type, replacement.details_module) == ("visit", original[1][0])
-            with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as native:
+            assert held.get_module(1).additional_case_types == additional
+            built = compare.build(state, app_id, record)
+            assert not built.errors, built.errors
+            suite = etree.fromstring(built.files["suite.xml"])
+            [datum] = suite.xpath("./entry[command[@id='m1-f0']]/session/datum[@id='case_id_destination']")
+            assert datum.get("nodeset") == "instance('casedb')/casedb/case[@case_type='visit'][@status='open']"
+            requests = suite.findall("remote-request")
+            if mode in SEARCH:
+                [request] = requests
+                assert request.xpath("./session/query/data[@key='case_type']/@ref") == ["'visit'", "'clinic'"]
+                types = "@case_type='visit'" + (" or @case_type='clinic'" if mode == "search-all" else "")
+                assert request.find("session/datum").get("nodeset") == (
+                    f"instance('results')/results/case[{types}][not(commcare_is_related_case=true())]"
+                )
+            else:
+                assert not requests
+            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as native:
                 assert native["admitted"], native["problems"]
-                results = {name: _walk(state, core_runner, native["app"], xmlns, guarded, hit)
+                results = {name: _walk(state, app_id, core_runner, native["app"], xmlns, mode, hit)
                            for name, hit in (("hit", True), ("miss", False))}
             write_evidence(f"{journey}-{stage}", {"source": saved.stored_source, "results": results})
 
@@ -200,6 +279,14 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, g
             doc = {k: v for k, v in reading["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
             catalog = {row["name"]: row.get("relations", []) for row in doc["caseTypes"]}
             assert catalog["household"] == [COMPANION] and catalog["visit"] == ([] if guarded else [COMPANION])
+            if additional:
+                menu = doc["modules"][doc["moduleOrder"][1]]
+                listing = menu["caseListConfig"]
+                assert listing["additionalCaseTypes"] == additional
+                assert bool(listing.get("searchInputs")) == (mode in SEARCH)
+                expected = "primary-only" if mode == "search-primary" else None
+                assert menu.get("caseSearchConfig", {}).get("resultRecordTypes") == expected
+                assert catalog["clinic"] == ([COMPANION] if mode == "search-all" else []), catalog
             [shadow] = [form["shadowOf"] for form in doc["forms"].values() if form.get("shadowOf")]
             [choice] = shadow["selections"]
             assert (choice["kind"], choice["caseType"]) == ("replace", "visit")
@@ -245,3 +332,63 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, g
             "kind": "updateField", "uuid": age, "targetKind": adopted["fields"][age]["kind"],
             "patch": {"label": {"parts": [{"kind": "text", "text": EDITED}]}},
         })
+
+
+def test_shared_entry_search_rebuild(hq, editor_driver, formplayer_runner):
+    """Formplayer rebuilds the local Advanced list after Search rewinds to case_id_destination."""
+    from corehq.form_processor.models import CommCareCase
+
+    from proof.formplayer import apps
+    from proof.formplayer.hq import serve
+    from proof.formplayer.test_advanced_index_unicode import _open_command
+    from proof.formplayer.walk import questions, screen_kind
+
+    with hq_check(_configuration("search-all")) as (state, _):
+        author = Authoring(state, {}, links.BASE.id, editor_driver, state.operation)
+        app_id = _author(author, "search-all")
+        saved = ops.builder_save(author, app_id, 0, 0)
+        assert saved.loaded and saved.saved and not saved.page_errors and not saved.question_errors(), saved
+        with serve(state, None, app_id, runner=formplayer_runner, database=_database(True)) as served:
+            for selected in ("selected-clinic", "selected-visit"):
+                with served.run(f"shared-search-{selected}"):
+                    web = apps.web(formplayer_runner, served)
+                    local = web.navigate(["1"])
+                    if screen_kind(local) == "commands":
+                        local = _open_command(web, local, "Record visit age")
+                    assert screen_kind(local) == "entities", local
+                    assert [row["id"] for row in local["entities"]] == ["selected-visit"]
+                    [action] = local["actions"]
+                    path = [*map(str, local["selections"]), "action 0"]
+                    query = web.navigate(path)
+                    assert screen_kind(query) == "query", query
+                    data = {query["queryKey"]: {"inputs": {"case_name": "Visit"}, "execute": True}}
+                    results = web.navigate(path, query_data=data)
+                    assert screen_kind(results) == "entities", results
+                    assert {row["id"] for row in results["entities"]} == {"selected-visit", "selected-clinic"}
+                    rebuilt = web.navigate([*map(str, results["selections"]), selected], query_data=data)
+                    write_evidence(f"shared-search-{selected}", {
+                        "action": action, "local": local, "query": query, "results": results,
+                        "selected": selected, "rebuilt": rebuilt,
+                    })
+                    if selected == "selected-clinic":
+                        # MenuSessionFactory.rebuildSessionFromFrame only replays an ID in the local list.
+                        assert screen_kind(rebuilt) == "entities", rebuilt
+                        assert [row["id"] for row in rebuilt["entities"]] == ["selected-visit"]
+                        assert not served.hq.submissions
+                        clinic = CommCareCase.objects.get_case(selected, state.domain)
+                        assert clinic.type == "clinic" and "age_at_visit" not in clinic.case_json
+                        assert links._server_links(clinic) == [("companion", "pet", "child", "old-pet")]
+                        continue
+                    opened = (_open_command(web, rebuilt, "Record visit age")
+                              if screen_kind(rebuilt) == "commands" else rebuilt)
+                    assert screen_kind(opened) == "form", opened
+                    [age] = [node for node in questions(opened["tree"]) if node.get("binding") == "/data/age"]
+                    submitted = web.submit(opened["session_id"], {age["ix"]: 42})
+                    assert submitted["status"] == "success", submitted
+                    [receipt] = served.hq.submissions
+                    [block] = etree.fromstring(receipt.instance).iter(f"{CASE}case")
+                    assert block.get("case_id") == selected
+                    visit = CommCareCase.objects.get_case(selected, state.domain)
+                    assert visit.type == "visit" and visit.case_json["age_at_visit"] == "42"
+                    assert links._server_links(visit) == [("companion", "pet", "child", "pet-1")]
+                    write_evidence("shared-search-visit-submission", {"opened": opened, "submitted": submitted})

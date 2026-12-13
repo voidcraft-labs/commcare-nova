@@ -3850,6 +3850,11 @@ function* deriveCaseOperationProgram(
 				nativeUpdateAnswerLeaves: true as const,
 			}),
 			...(guardCaseType !== undefined && { guardCaseType }),
+			...(savedBlock &&
+				committedOperation.action !== "own" &&
+				operation !== committedOperation && {
+					savedOperation: committedOperation,
+				}),
 			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&
 				(ownSaveToCase ||
