@@ -2,7 +2,8 @@
 
 Both worker keys tie across the list. Reading either from the client instead can
 change the order. HQ compares both Date and Plain as strings, so the order alone
-cannot catch a date mistakenly declared on the client.
+cannot catch a date mistakenly declared on the client. The client's East option
+also has different wording on the list and detail. Neither belongs to the worker.
 """
 
 from dataclasses import replace
@@ -27,6 +28,7 @@ NAME = "Client visits"
 MENU = "Clients"
 STAMP = "2025-12-01T08:00:00.000Z"
 WORKER = (("area", "a"), ("seen", "team"))
+AREA_LABELS = {"case_short": "Eastern clinic", "case_long": "Riverside clinic"}
 DATABASE = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, WORKER, (
     *(casedata.CaseRecord(
         key, "client", name, casedata.USER_ID, STAMP, STAMP, None, (("area", area), ("seen", seen)),
@@ -43,10 +45,24 @@ DATABASE = casedata.CaseDatabase(casedata.USER_ID, casedata.USERNAME, WORKER, (
     ),
 ))
 BY_LABEL = [
-    ("client-b", ["Bea", "a", "team", "East", "blue"]),
+    ("client-b", ["Bea", "a", "team", AREA_LABELS["case_short"], "blue"]),
     ("client-c", ["Cy", "a", "team", "Middle", "yellow"]),
     ("client-a", ["Ana", "a", "team", "West", "red"]),
 ]
+
+
+def _area_overrides(menu):
+    from corehq.apps.app_manager import id_strings
+
+    # HQ's app_strings.py::_create_module_details_app_strings indexes the saved
+    # columns before deriving each key from the current expression and item.
+    overrides = {}
+    for view, detail in (("case_short", menu.case_details.short), ("case_long", menu.case_details.long)):
+        _, _, _, column, _ = detail.get_columns()
+        item = column.enum[2]
+        key = id_strings.detail_column_enum_variable(menu, view, column, item.key_as_variable)
+        overrides[key] = AREA_LABELS[view]
+    return overrides
 
 
 def _author(author):
@@ -117,7 +133,12 @@ def _check_read(doc, stage):
     properties = {p["name"]: p for p in client["properties"]}
     assert "data_type" not in properties["seen"]
     assert properties["area"]["data_type"] == "single_select"
-    assert [o["value"] for o in properties["area"]["options"]] == ["a", "m", "z"]
+    assert [(o["value"], o["label"]) for o in properties["area"]["options"]] == [
+        ("a", "West"), ("m", "Middle"), ("z", "East"),
+    ]
+    wording = [entry["value"] for entry in doc["localization"]["generatedSourceWording"].values()]
+    for label in AREA_LABELS.values():
+        assert wording.count(label) == 1, wording
     return module, columns[3]
 
 
@@ -151,10 +172,16 @@ def _journey(author, reader, observe):
                 saved = pages.fresh_section_save(author.driver, unit, page, app_id, menu_id)
                 assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
                 assert not saved.run["pageErrors"], saved.run["pageErrors"]
-        [held] = operations.held_app(unit, app_id).modules
+        if stage == "source":
+            saved_menu = operations.held_app(unit, app_id).get_module(0)
+            _pages.save_ui_translations(author, app_id, {"en": _area_overrides(saved_menu)})
+        app = operations.held_app(unit, app_id)
+        [held] = app.get_modules()
         [form] = held.forms
         assert (held.unique_id, form.unique_id, form.xmlns) == (menu_id, form_id, xmlns)
         _check_hq(held, stage)
+        for key, label in _area_overrides(held).items():
+            assert app.translations["en"][key] == label
         rows = observe(app_id, name)
         assert rows == (BY_LABEL[::-1] if stage == "edited" else BY_LABEL)
 
@@ -214,6 +241,12 @@ def test_hq_keeps_worker_and_client_columns(hq, editor_driver, core_runner):
             built = compare.build(unit, app_id, record)
             assert not built.errors, built.errors
             suite = etree.fromstring(built.files["suite.xml"])
+            strings = compare._parsed("en/app_strings.txt", built.files["en/app_strings.txt"])
+            for view, label in AREA_LABELS.items():
+                keys = suite.xpath(
+                    "./detail[@id=$detail]/field[4]/template//variable/locale/@id", detail=f"m0_{view}",
+                )
+                assert sorted(strings[key] for key in keys) == sorted(["West", "Middle", label]), (view, keys)
             sorts = suite.xpath("./detail[@id='m0_case_short']/field/sort")
             assert [(s.get("order"), s.get("type")) for s in sorts] == [
                 ("1", "string"), ("2", "string"), ("3", "string"),
@@ -238,10 +271,15 @@ def test_web_apps_keeps_worker_and_client_columns(hq, editor_driver, formplayer_
         def observe(app_id, name):
             with serve(unit, None, app_id, runner=formplayer_runner, database=DATABASE, label=name) as release:
                 _check_worker(release)
-                run = Session(release, editor_driver).run([*steps.open_app(NAME), *steps.choose(MENU), steps.SCREEN])
+                run = Session(release, editor_driver).run([
+                    *steps.open_app(NAME), *steps.choose(MENU), steps.SCREEN,
+                    *steps.click("#menu-region [id='row-client-b']"), steps.SCREEN,
+                ])
                 write_evidence(name, run.screens)
                 assert not run.page_errors and not run.dialogs, run
-                [listed] = run.screens
+                listed, selected = run.screens
+                assert {"header": "Client area", "value": AREA_LABELS["case_long"]} in selected["detail"]["rows"]
+                assert {"header": "Worker area", "value": "a"} in selected["detail"]["rows"]
                 return [(row["id"].removeprefix("row-"), [cell["text"] for cell in row["cells"]])
                         for row in listed["list"]["rows"]]
 
@@ -260,6 +298,11 @@ def test_android_keeps_worker_and_client_columns(hq, editor_driver):
                 _check_worker(release)
                 listed = _list(release, android.release_archive(release), name, "m0-f0", [])
                 write_evidence(name, listed)
+                # The command walk taps the first row, which changes when the sort reverses.
+                [tab] = listed["detail"]["tabs"]
+                expected = {"client-b": AREA_LABELS["case_long"], "client-a": "West"}[listed["order"][0]]
+                assert expected in tab["fields"][3]["texts"], tab
+                assert "a" in tab["fields"][1]["texts"], tab
                 return list(zip(listed["order"], map(_texts, listed["rows"]), strict=True))
 
         _journey(Authoring(unit, {}, BASE.id, editor_driver, unit.operation), "android", observe)
