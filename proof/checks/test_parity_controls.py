@@ -795,6 +795,14 @@ def _retained_variant_sources(root, row, monkeypatch):
     return base, variant
 
 
+def _opening_date_variant(monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    variant_id = "hq-case-management/save-to-case-date-opened-from-a-number-and-text"
+    row = next(row for row in json.loads((root / "matrix/variants.json").read_text()) if row["id"] == variant_id)
+    base, variant = _retained_variant_sources(root, row, monkeypatch)
+    return base, variant, row["entry"]
+
+
 @pytest.mark.parametrize("control", [
     None, "same-kind", "other-case", "other-case-type", "other-property", "multiple-choice",
     "type", "constraint", "relevant", "calculate", "retype",
@@ -802,10 +810,7 @@ def _retained_variant_sources(root, row, monkeypatch):
 ])
 def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, control):
     """One changed answer or target must stop the two forms from proving the mixed pair."""
-    root = Path(__file__).resolve().parents[1]
-    variant_id = "hq-case-management/save-to-case-date-opened-from-a-number-and-text"
-    row = next(row for row in json.loads((root / "matrix/variants.json").read_text()) if row["id"] == variant_id)
-    base, variant = _retained_variant_sources(root, row, monkeypatch)
+    base, variant, entry = _opening_date_variant(monkeypatch)
     if control in ("commcare-user", "user-owner-mapping-case", "commcare-case-claim"):
         # Keep both labels aligned with the menu. The selected case must
         # still be an ordinary case for these two updates to form a pair.
@@ -856,10 +861,31 @@ def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, contr
             binding.set("nodeset", f"{path}/update/visit_day")
         variant["_attachments"][filename] = etree.tostring(xml, encoding="unicode")
 
-    entry = row["entry"]
+    _check_opening_date_claims(base, variant, entry, paired=control is None)
+
+
+@pytest.mark.parametrize("calculate, paired", [
+    pytest.param("../../../../../members", True, id="relative-number-and-absolute-text"),
+    pytest.param("../../../../members", False, id="one-level-short"),
+    pytest.param("../../../../../../data/members", False, id="above-data-root"),
+    pytest.param("../../../../../visit_note/../members", False, id="parent-after-name"),
+    pytest.param("../../../../../members[1]", False, id="filtered-answer"),
+])
+def test_opening_date_writer_reads_from_its_update_bind(monkeypatch, calculate, paired):
+    """Only the first writer changes. Its path must reach the whole-number input directly."""
+    base, variant, entry = _opening_date_variant(monkeypatch)
+    filename = variant["modules"][0]["forms"][1]["unique_id"] + ".xml"
+    xml = etree.fromstring(variant["_attachments"][filename].encode())
+    [leaf] = xml.xpath("//*[@nodeset='/data/nova_operations/opened/case/update/date_opened']")
+    leaf.set("calculate", calculate)
+    variant["_attachments"][filename] = etree.tostring(xml, encoding="unicode")
+    _check_opening_date_claims(base, variant, entry, paired=paired)
+
+
+def _check_opening_date_claims(base, variant, entry, *, paired):
     assert entry == "forms-and-case-writes/any-other-mixed-writer-pair"
     uses, differences = parity.variant_differences(base, variant, [], [entry])
-    if control:
+    if not paired:
         assert uses == differences == []
         return
 
@@ -913,10 +939,7 @@ def test_opening_date_claims_follow_the_block_among_other_blocks_and_writes(
     """Only the two selected-case updates contribute, each under its own primary role."""
     from proof.matrix.variants.questions import MENU_CASE, _block, _with_blocks
 
-    root = Path(__file__).resolve().parents[1]
-    variant_id = "hq-case-management/save-to-case-date-opened-from-a-number-and-text"
-    row = next(row for row in json.loads((root / "matrix/variants.json").read_text()) if row["id"] == variant_id)
-    base, variant = _retained_variant_sources(root, row, monkeypatch)
+    base, variant, entry = _opening_date_variant(monkeypatch)
     if additional:
         variant["modules"][0]["search_config"] = {
             "properties": [], "default_properties": [], "additional_case_types": additional,
@@ -951,7 +974,7 @@ def test_opening_date_claims_follow_the_block_among_other_blocks_and_writes(
         [binding] = xml.xpath("//*[@nodeset='/data/members']")
         binding.set("type", "xsd:integer")
         variant["_attachments"][first] = etree.tostring(xml, encoding="unicode")
-    uses, differences = parity.variant_differences(base, variant, [], [row["entry"]])
+    uses, differences = parity.variant_differences(base, variant, [], [entry])
     if not paired:
         assert uses == differences == []
         return
@@ -959,8 +982,8 @@ def test_opening_date_claims_follow_the_block_among_other_blocks_and_writes(
     number = ("form:0.1", "number")
     assert sorted((one.use.artifact, etree.QName(one.use.at.element).localname, one.entries[0].id)
                   for one in uses) == sorted([
-        (*text, row["entry"]), (*text, parity.SAVE_TO_CASE_UPDATE),
-        (*number, row["entry"]), (*number, parity.HYPHENATED_UPDATE),
+        (*text, entry), (*text, parity.SAVE_TO_CASE_UPDATE),
+        (*number, entry), (*number, parity.HYPHENATED_UPDATE),
     ])
     assert _whats(differences) == ["unclaimed"] * 4
     claims = [parity.Record(one.use.artifact, one.use.where, one.use.key, one.entries[0].id, "held") for one in uses]
@@ -975,19 +998,16 @@ def _check_opening_pair_after(monkeypatch, blocks, paired, controls=""):
     """Keep both date writes intact and prepend the transactions to the number's form."""
     from proof.matrix.variants.questions import _replaced
 
-    root = Path(__file__).resolve().parents[1]
-    variant_id = "hq-case-management/save-to-case-date-opened-from-a-number-and-text"
-    row = next(row for row in json.loads((root / "matrix/variants.json").read_text()) if row["id"] == variant_id)
-    base, variant = _retained_variant_sources(root, row, monkeypatch)
+    base, variant, entry = _opening_date_variant(monkeypatch)
     filename = variant["modules"][0]["forms"][1]["unique_id"] + ".xml"
     variant["_attachments"][filename] = _replaced(variant["_attachments"][filename], [
         ("<nova_operations>", "".join(data for data, _ in blocks) + "<nova_operations>", 1),
         ("<itext>", "".join(binds for _, binds in blocks) + "<itext>", 1),
         ("<h:body>", "<h:body>" + controls, 1),
     ])
-    uses, differences = parity.variant_differences(base, variant, [], [row["entry"]])
+    uses, differences = parity.variant_differences(base, variant, [], [entry])
     expected = sorted((form, claim) for form in ("form:0.1", "form:0.2")
-                      for claim in (row["entry"], parity.SAVE_TO_CASE_UPDATE)) if paired else []
+                      for claim in (entry, parity.SAVE_TO_CASE_UPDATE)) if paired else []
     assert sorted((one.use.artifact, one.entries[0].id) for one in uses) == expected
     assert _whats(differences) == ["unclaimed"] * len(expected)
 
