@@ -706,6 +706,11 @@ Only a connection with a target can supply an Advanced menu's index name.
 The own change on a form that opens several cases also uses a lookup
 for a calculated connection without a direct ID. `caseLinkUsesLookup`
 recognizes it even in saved apps that predate `nativeIndex`.
+`saveToCaseActions.ts::generatedCaseTypes` supplies the link catalog,
+the commit gate and Preview with the type assignments the form submits.
+A shared row that saves only connections assigns the form’s declared type.
+An Advanced close on a load leaves the type alone, as does a saved
+close-only block with no update.
 
 A survey's standalone fresh root create may carry `ownerAfterCreate`, and so may any create
 that carries its `nativeUpdate` place, which only reading an HQ app sets

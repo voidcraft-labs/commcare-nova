@@ -1845,8 +1845,11 @@ function relationsAffectedByNewQuestion(
 		form &&
 		readsCaseCondition(doc, formUuid, readers) &&
 		layoutAffectsRelations(doc, form);
+	// Case Management needs every answer from the update, including
+	// the selected case's name, before it can take the guarded writes.
 	const guard =
-		(reads?.case_operation_rename ||
+		(reads?.case_operation_name ||
+			reads?.case_operation_rename ||
 			reads?.case_operation_owner ||
 			reads?.case_operation_write_value) &&
 		form &&

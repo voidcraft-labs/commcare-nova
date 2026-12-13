@@ -588,6 +588,28 @@ describe("every place Nova keeps a case operation in", () => {
 	// member of the row, so the canonical document keeps it whole, and a
 	// reading of its export gives that document back.
 	const KEEPING_UPDATES: Record<string, () => BlueprintDoc> = {
+		"a type change in the check on a connection": () =>
+			produce(
+				updateBesideBareOwn({
+					writes: [computedScore],
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "patient"],
+						fixedRetypeGuardType: "archive",
+					},
+					links: [
+						{
+							identifier: "contact",
+							relationship: "child",
+							targetType: "patient",
+							target: { kind: "expression", expr: answer("note") },
+						},
+					],
+				}),
+				(draft) => {
+					draft.caseTypes?.push({ name: "archive", properties: [] });
+				},
+			),
 		"a rename under a condition, beside a fixed text write": () =>
 			updateBesideBareOwn({
 				rename: answer("name"),

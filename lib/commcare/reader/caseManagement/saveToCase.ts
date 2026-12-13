@@ -4331,6 +4331,21 @@ function ownGuardsPrinted(read: NonNullable<BlockRead["proposal"]>): boolean {
 	);
 }
 
+/** A form's own action cannot write a separate type from a saved check.
+ * A literal on the placement matters as much as a calculation on the block. */
+function hasIndependentGuardType(
+	block: Pick<
+		ProposedBlock,
+		"guardTypeExpressions" | "fixedRetypeGuardType" | "fixedGuardTypes"
+	>,
+): boolean {
+	return (
+		block.guardTypeExpressions !== undefined ||
+		block.fixedRetypeGuardType !== undefined ||
+		block.fixedGuardTypes !== undefined
+	);
+}
+
 /** A block of the session's case as the form's own arm, as far as the
  *  guards the emitter gives an operation read it (`operationGuardKinds`):
  *  its name, owner, rows and links, and no rename, which the own arm states
@@ -5333,7 +5348,7 @@ export function readSaveToCaseBlocks(
 						read.segments.join("/") !== "operations/block" ||
 						read.retype !== undefined ||
 						read.retypeExpression !== undefined ||
-						read.guardTypeExpressions !== undefined ||
+						hasIndependentGuardType(read) ||
 						read.ownerCondition !== undefined ||
 						read.renameCondition !== undefined
 					)
@@ -5399,7 +5414,7 @@ export function readSaveToCaseBlocks(
 		firstBlock.rename === undefined &&
 		firstBlock.typeCalculation === undefined &&
 		firstBlock.typeChoice === undefined &&
-		firstBlock.guardTypeExpressions === undefined &&
+		!hasIndependentGuardType(firstBlock) &&
 		// A type change in the block, which the own arm does not hold.
 		firstBlock.retype === undefined &&
 		firstBlock.retypeExpression === undefined &&
@@ -8585,6 +8600,7 @@ export function updateBesideBareOwnAsOwnArm(doc: BlueprintDoc): BlueprintDoc {
 				const placement = placements.get(one.uuid)?.placement;
 				if (
 					placement?.kind !== "save-to-case" ||
+					hasIndependentGuardType(placement) ||
 					placement.repeat !== undefined ||
 					placement.path.join("/") !== `nova_operations/${one.id}`
 				)

@@ -637,12 +637,19 @@ export function loadClause(
 }
 
 /** The updates whose guard depends on which action will carry them.
- * An index on the update already establishes its block in finalGuardLiteral. */
+ * A close without answers can also get an ordering update in Save to Case.
+ * An index on an update already establishes its block in finalGuardLiteral. */
 export function isUnplacedSessionGuard(op: CaseOperation): boolean {
+	if (op.placement !== undefined) return false;
+	if (op.action === "close")
+		return (
+			op.target.kind === "session" &&
+			!op.writes?.length &&
+			op.closeCondition === undefined
+		);
 	return (
 		(op.action === "own" ||
 			(op.action === "update" && op.target.kind === "session")) &&
-		op.placement === undefined &&
 		!op.links?.length &&
 		op.retype === undefined &&
 		op.retypeExpression === undefined &&

@@ -324,7 +324,7 @@ def _submission(xml, namespace, prop, value, *, variant="properties"):
         expected.append([("case_type", "household")])
     for block, writes in zip(blocks, expected, strict=True):
         if variant == "companion":
-            linked._assert_companion_write(block)
+            linked._assert_companion_write(block, writes=writes)
             continue
         [update] = block
         assert update.tag == f"{CASE_NS}update", xml

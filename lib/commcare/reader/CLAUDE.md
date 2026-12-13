@@ -1332,10 +1332,14 @@ A change that holds one removes its line.
   check even if a preceding lookup has the same selector. It keeps previous
   guarded names when they still fit the ordered checks, including when an
   update beside a bare own arm reads as the own arm at the same block path.
-  Otherwise it takes the remaining matches in index order. The full block
-  comparison still checks every active bind, attribute and guard. A shared
-  update of several selected cases always prints its typed lookup without a
-  guard. An added type guard and its shared update are one unsupported block,
+  Otherwise it takes the remaining matches in index order.
+  An independent type assignment on a check keeps that update separate.
+  A later connection to the selected ID keeps its saved label even when
+  only an earlier check changed the selected case's type.
+  The full block comparison still checks every active bind, attribute
+  and guard. A shared update of several selected cases always prints its
+  typed lookup without a guard. An added type guard and its shared update
+  are one unsupported block,
   including their binds and the wrappers they alone use. The
   `shared-case-lookups-are-explicit` row compares older saved links with the
   explicit `nativeIndex: "lookup"` the reader returns. It leaves the saved

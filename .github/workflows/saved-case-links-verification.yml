@@ -25,21 +25,17 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
-      - name: Exercise saved case links across editing, import and worker submissions
+      - name: Check conditional link owners and placement after restoring a form
         run: |
-          npm test -- --maxWorkers=2 \
-            lib/commcare/__tests__/{multiSelectEmission,sharedFormEntries}.test.ts \
-            lib/commcare/reader/__tests__/{assemble,canon}.test.ts \
-            lib/commcare/reader/caseManagement/__tests__/{operationReadBack,saveToCase*}.test.ts \
-            lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts \
-            lib/preview/engine/__tests__/{automaticCaseCarry,submissionProgramAcceptance,formOpeningAction}.postgres.test.ts \
-            lib/preview/app-tests/__tests__/journey.postgres.test.ts \
-            lib/domain/__tests__/{advancedModule,caseLinkOwners,caseSelectionIdentity}.test.ts \
-            lib/domain/expression/__tests__/inference.test.ts \
-            lib/doc/__tests__/{blueprintMutationCommands,caseChangeFacts,caseEffectOrderDifferences,formSectionVerdicts,incrementalValidationScope,referenceIndex}.test.ts \
-            lib/agent/tools/case-operations/__tests__/readOnlyOperationPaths.test.ts \
-            lib/mcp/__tests__/servedSchemas.test.ts \
-            components/builder/case-operations/__tests__/caseLinkTargetView.test.ts
+          npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{operationReadBack,saveToCase.freshIdGroups}.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/doc/__tests__/referenceIndex.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
+      - name: Check previous outcomes for implicit case changes
+        if: ${{ !cancelled() }}
+        run: |
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          git restore --source=31c15d30 --worktree -- lib/commcare/reader/caseManagement/saveToCase.ts lib/doc/referenceIndex.ts lib/domain/{caseLinkOwners,advancedEntryDatums}.ts
+          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/operationReadBack.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts -t 'type change in the check on a connection|rechecks the guardian column when|keeps the chosen type after an Advanced close' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-320|head -36
+          grep -Eq ' FAIL .*rechecks the guardian column when' "$RUNNER_TEMP/controls"

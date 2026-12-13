@@ -143,11 +143,10 @@ def _search(state, app_id, core_runner, app, database, restore, script, mode):
     return {"hq": found, "run": run}
 
 
-def _assert_companion_write(block, *, hit=True):
+def _assert_companion_write(block, *, hit=True, writes=(("age_at_visit", "42"),)):
     update, index = block
     assert update.tag == f"{CASE}update" and index.tag == f"{CASE}index"
-    [answer] = update
-    assert (answer.tag, answer.text) == (f"{CASE}age_at_visit", "42")
+    assert [(node.tag, node.text) for node in update] == [(f"{CASE}{key}", value) for key, value in writes]
     expected = [("companion", "pet", "child", "pet-1" if hit else "")]
     assert links._xml_links(index) == expected
     return expected

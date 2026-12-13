@@ -1518,6 +1518,67 @@ describe("incremental maintenance", () => {
 		return { doc, parent, household, member, check };
 	}
 
+	it("rechecks the guardian column when the selected case name question arrives last", () => {
+		const { doc, parent, check } = linkedVillageColumn();
+		const list = doc.modules[chosen.members].caseListConfig;
+		if (!list) throw new Error("Expected the Members list.");
+		list.additionalCaseTypes = ["village"];
+		const name = testUuid("member-name");
+		const household = testUuid("new-household");
+		const answer = term(formField(uuidByFieldId(doc, "member_note")));
+		parent.caseOperations = [
+			{
+				uuid: testUuid("update-member"),
+				id: "update_member",
+				action: "own",
+				name: term(formField(name)),
+				writes: [{ property: "external_id", value: answer }],
+			},
+			{
+				uuid: household,
+				id: "new_household",
+				action: "create",
+				caseType: "household",
+				target: { kind: "new" },
+				name: term(literal("New household")),
+			},
+			{
+				uuid: testUuid("connect-guardian"),
+				id: "connect_guardian",
+				action: "update",
+				caseType: "member",
+				target: { kind: "session" },
+				writes: [{ property: "village_name", value: answer }],
+				links: [
+					{
+						identifier: "guardian",
+						relationship: "child",
+						targetType: "household",
+						target: { kind: "op", opUuid: household },
+					},
+				],
+			},
+		];
+		// Undo restores the form before its questions. Until the name
+		// arrives, the external ID guard writes the member type.
+		doc.refIndex = buildReferenceIndex(doc);
+		check(doc, true);
+		const complete = edit(doc, {
+			kind: "addField",
+			parentUuid: parent.uuid,
+			field: {
+				kind: "text",
+				uuid: name,
+				id: "member_name",
+				label: proseText("Member name"),
+			},
+		});
+		// Basic now saves both answers. A village keeps its type and
+		// the guardian column can only read households.
+		check(complete, false);
+		check(edit(complete, { kind: "removeField", uuid: name }), true);
+	});
+
 	function sharedVisit(conditions?: "text" | "choice" | "constant") {
 		const { doc, parent, household, member, check } = linkedVillageColumn();
 		parent.caseSelections = [household, member];

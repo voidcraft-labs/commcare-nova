@@ -167,6 +167,30 @@ it("assigns the menu type only when a shared row saves links without answers", (
 	check(false);
 });
 
+it("keeps the chosen type after an Advanced close and a saved close without an update", () => {
+	const { doc, first, next, last, check } = linkedVisits();
+	const close: CaseOperation = {
+		uuid: testUuid("close-review"),
+		id: "finish",
+		action: "close",
+		caseType: "visit",
+		target: { kind: "session" },
+	};
+	doc.forms[first.formUuid].formLinks = [next.link];
+	doc.forms[next.formUuid].caseOperations = [close];
+	doc.forms[next.formUuid].formLinks = [last.link];
+	check(true);
+	close.placement = { kind: "advanced", tag: "load_visit0" };
+	check(true);
+	close.placement = {
+		kind: "save-to-case",
+		path: ["nova_operations", "finish"],
+	};
+	check(false);
+	close.placement.noImplicitUpdate = true;
+	check(true);
+});
+
 it("follows an otherwise link through a cycle until a submitted type change", () => {
 	const { doc, first, next, last, check } = linkedVisits();
 	const start = doc.forms[first.formUuid];

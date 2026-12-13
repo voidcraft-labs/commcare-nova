@@ -1,16 +1,32 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FormSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	readBackInput,
 	servedExport,
 } from "@/lib/deployment/reading/__tests__/novaReading";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { proseText } from "@/lib/domain";
 import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
 import { caseOperationTargetsProvablyDistinct } from "@/lib/domain/caseTargetOrder";
-import { and, eq, formField, gt, literal, term } from "@/lib/domain/expression";
+import {
+	and,
+	count,
+	type Expression,
+	eq,
+	formField,
+	gt,
+	literal,
+	prop,
+	term,
+} from "@/lib/domain/expression";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { readHqApp } from "./heldReading";
 
@@ -35,7 +51,11 @@ type Visit =
 
 /** The survey creates inside the conversion group or at the start
  * of each row. The registration creates before both groups. */
-function visitForm(visit: Visit, wildcardConversion = false) {
+function visitForm(
+	visit: Visit,
+	wildcardConversion = false,
+	followup?: FormSpec,
+) {
 	const { type } = visit;
 	const repeated = type === "survey" && visit.repeated;
 	const when = "connect" in visit ? visit.connect : "same";
@@ -143,6 +163,7 @@ function visitForm(visit: Visit, wildcardConversion = false) {
 							type,
 							fields: repeated ? [when === "outer" ? outer : rows] : fields,
 						},
+						...(followup ? [followup] : []),
 					],
 				},
 			],
@@ -277,6 +298,101 @@ it("keeps both owners when the registration ID exists before the optional conver
 
 it("keeps the registration link on visit when both groups require the same answer", async () => {
 	await checkOwners({ type: "registration", connect: "same" }, []);
+});
+
+const clinic = { ...guardian, targetType: "clinic" };
+
+/** Only the follow-up writes a guardian on an unconverted member when
+ * the groups have the same condition. The query names no target type. */
+async function readGuardianVillage(connect: "same" | "always") {
+	const form = testUuid("clinic-followup");
+	const guardianId: Expression = {
+		kind: "project",
+		of: {
+			kind: "cases",
+			source: "casedb",
+			where: [
+				eq(prop("member", "case_id"), {
+					kind: "form-case",
+					caseType: "member",
+					property: "case_id",
+				}),
+			],
+		},
+		value: { kind: "case-index", caseType: "member", identifier: "guardian" },
+	};
+	const villages = count({
+		kind: "project",
+		of: {
+			kind: "cases",
+			source: "casedb",
+			where: [eq(prop("clinic", "case_id"), guardianId)],
+		},
+		value: prop("clinic", "village"),
+	});
+	const doc = visitForm({ type: "registration", connect }, false, {
+		uuid: form,
+		name: "Assign clinic",
+		type: "followup",
+		fields: [
+			f({ kind: "text", id: "note", relevant: gt(villages, literal(0)) }),
+		],
+	});
+	doc.caseTypes?.push({
+		name: "clinic",
+		properties: [{ name: "village", label: proseText("Village") }],
+	});
+	doc.forms[form].caseOperations = [
+		{
+			uuid: testUuid("assign-clinic"),
+			id: "member",
+			action: "own",
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "member"],
+				noImplicitUpdate: true,
+			},
+			links: [
+				{
+					...clinic,
+					target: { kind: "expression", expr: term(literal("clinic-1")) },
+					keepTargetId: true,
+				},
+			],
+		},
+	];
+	return readHqApp(await inputFor(exportedBody(doc)));
+}
+
+it("reads the clinic village when only visits can link to households", async () => {
+	const reading = await readGuardianVillage("same");
+	if (reading.kind !== "read")
+		throw new Error(JSON.stringify(reading.findings));
+	expect(reading.defects).toEqual([]);
+	const doc = reading.draft.doc;
+	const graph = new CaseRelationCatalog(doc.caseTypes ?? []);
+	expect(graph.edges("member")).toEqual([clinic]);
+	expect(graph.edges("visit")).toEqual([guardian]);
+	const note = Object.values(doc.fields).find((field) => field.id === "note");
+	expect(note).toMatchObject({
+		relevant: {
+			kind: "gt",
+			left: { kind: "count", via: { value: prop("clinic", "village") } },
+		},
+	});
+});
+
+it("refuses the village read when a member's guardian can be a clinic or a household", async () => {
+	expect(await readGuardianVillage("always")).toMatchObject({
+		kind: "account",
+		defects: [],
+		findings: [
+			{
+				code: "expressions-and-data/a-form-expression-outside-what-nova-types",
+				detail: { reason: "parse:case-query-untyped" },
+			},
+		],
+	});
 });
 
 it.each([

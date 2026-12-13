@@ -879,6 +879,24 @@ function linkedCaseTypes(
 		operations,
 	);
 	const form = doc.forms[formUuid];
+	// Only Save to Case can generate a type assignment. An Advanced
+	// close attached to a load closes the selected ID without an update.
+	const blockType = (operation: CaseOperation) => {
+		if (operation.placement && operation.placement.kind !== "save-to-case")
+			return;
+		const placed =
+			operation.placement !== undefined ||
+			sessionGuardBlocks.has(operation.uuid);
+		if (operation.action === "own")
+			return placed || operation.links?.length ? moduleType : undefined;
+		if (
+			operation.action === "close" &&
+			operation.target.kind === "session" &&
+			!placed
+		)
+			return;
+		return operation.caseType;
+	};
 	const own =
 		form.type === "registration"
 			? operations.find((op) => op.action === "own")?.uuid
@@ -1015,14 +1033,6 @@ function linkedCaseTypes(
 			const groups = id === undefined ? undefined : consumers.get(id);
 			const otherIds = possible.get(operation.uuid);
 			if (!groups && !otherIds?.length) return;
-			// The several-case row has no guard. When its only change
-			// is a connection, its update writes the form's declared type.
-			const ownUpdate = operation.action === "own";
-			const ownBlock =
-				ownUpdate &&
-				(operation.placement?.kind === "save-to-case" ||
-					sessionGuardBlocks.has(operation.uuid) ||
-					!!operation.links?.length);
 			const ownGroup = representative.get(operation.uuid);
 			// A calculation can reach the very same ID by a different path.
 			// Keep those possible types even when a named target has one origin.
@@ -1053,14 +1063,11 @@ function linkedCaseTypes(
 			const { implicitType, guardCaseType } = generatedCaseTypes(
 				operation,
 				form.type,
-				ownBlock ? moduleType : operation.caseType,
+				blockType(operation),
 				{
 					severalOwn: several,
 					sharesClose:
-						ownBlock &&
-						!several &&
-						form.type === "close" &&
-						!form.ownClosePlacement,
+						!several && form.type === "close" && !form.ownClosePlacement,
 					producer:
 						operation.target?.kind === "op"
 							? producers.get(operation.target.opUuid)
@@ -1117,11 +1124,10 @@ function linkedCaseTypes(
 			// Every entry runs the very same XForm. A guarded own update
 			// writes the parent menu's literal, including when this entry
 			// supplied a different type for the selected ID.
-			const fixed = guarded
-				? ownBlock
-					? guardCaseType
-					: undefined
-				: implicitType;
+			const fixed =
+				guarded && operation.action !== "own"
+					? undefined
+					: (guardCaseType ?? implicitType);
 			// A key guard refuses a retype of a known authored ID. Only the
 			// skipped branch can submit, including any type its guard writes.
 			const selected = choice(operation);

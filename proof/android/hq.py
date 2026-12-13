@@ -193,8 +193,8 @@ class DevicePeer:
 
     def _stored(self, submissions) -> list[dict]:
         """What HQ's receiver stored of each form the walk sent (its log reports are not forms): the form as HQ
-        keeps it (``XFormInstance``), and each case its case blocks name with its live links and the forms HQ applied to it
-        (``CaseTransaction``), or what HQ raised looking either up."""
+        keeps it (``XFormInstance``), and each case its case blocks name with its live links and the forms HQ
+        applied to it (``CaseTransaction``), or what HQ raised looking either up."""
         from corehq.form_processor.models import CaseTransaction, CommCareCase, XFormInstance
         from lxml import etree
 
