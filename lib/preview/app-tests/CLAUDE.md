@@ -228,6 +228,9 @@ choice. When several forms share a choice before their commands, Web
 Apps checks that choice before showing the commands. A missing ID on
 a form link or on Previous leads to the list. Choosing a replacement
 shows the menu, even when the original link named a particular form.
+This includes forms that load the menu's case implicitly. The menu
+holds the replacement even when it offers only one form. If the
+list comes after the form command, selection resumes that form.
 The choice before a command is still shared if one command asks for a
 second record. Previous on an ordinary case-first menu checks its list
 again on Web Apps too. If the save closed the case, Android can still

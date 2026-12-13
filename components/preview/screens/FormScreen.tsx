@@ -124,6 +124,7 @@ import type { EngineValidationCompletion } from "@/lib/preview/engine/engineCont
 import {
 	afterSubmitSessionDatums,
 	type EntrySessionData,
+	entryWalksChoices,
 } from "@/lib/preview/engine/entrySessionData";
 import type { InvalidFieldTarget } from "@/lib/preview/engine/formEngine";
 import {
@@ -2734,24 +2735,32 @@ function ReadyFormScreen({
 				| undefined;
 			if (rechecks && route.kind === "form") {
 				const shared = sharedMenuChoice(doc, route.formUuid);
-				const carried =
-					shared?.menu === route.moduleUuid
-						? route.caseSelections.find(
-								(choice) => choice.selectionUuid === shared.selection,
-							)
-						: undefined;
-				if (carried?.selectionUuid) {
-					linkChoice = carried.selectionUuid;
+				if (shared?.menu === route.moduleUuid) {
+					// A menu's implicit picker receives its case as the form's
+					// bound ID. It still comes before the form command.
+					let caseId: string | undefined;
+					if (shared.implicit) {
+						if (
+							!linkedCaseCollection &&
+							route.carried.kind === "carried" &&
+							route.carried.caseId !== "" &&
+							entryWalksChoices(doc, route.formUuid)
+						)
+							caseId = route.carried.caseId;
+					} else
+						caseId = route.caseSelections.find(
+							(choice) => choice.selectionUuid === shared.selection,
+						)?.caseId;
+					if (caseId !== undefined) linkChoice = shared.selection;
 					// A missing ID cannot be hydrated or sent as a signed choice.
 					if (
-						!refreshedCaseDatabase.rows.some(
-							(row) => row.case_id === carried.caseId,
-						)
+						caseId !== undefined &&
+						!refreshedCaseDatabase.rows.some((row) => row.case_id === caseId)
 					)
 						retryMenu = {
 							moduleUuid: route.moduleUuid,
 							formUuid: route.formUuid,
-							selectionUuid: linkChoice,
+							selectionUuid: shared.selection,
 						};
 				}
 			}

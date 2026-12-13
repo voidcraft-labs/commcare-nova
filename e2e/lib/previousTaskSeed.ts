@@ -1,8 +1,13 @@
 /** Previous tasks over saved real records. */
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	f,
+	type ModuleSpec,
+} from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
-import { eq, literal, prop } from "@/lib/domain/expression/builders";
+import { eq, literal, matchAll, prop } from "@/lib/domain/expression/builders";
 import { buildUrl } from "@/lib/routing/location";
 
 export const PREVIOUS_TASK_SEED = {
@@ -192,6 +197,69 @@ export function buildPreviousSharedCaseBlueprint(
 		config.columns[0].visibleInDetail = false;
 		return config;
 	};
+	// The Web Apps journey also has an ordinary case-first menu. Its two
+	// commands share an implicit picker, without a named entry selection.
+	const completion = testUuid("previous-completion");
+	const finish = testUuid("previous-finish");
+	const ordinary: ModuleSpec[] = [];
+	if (extraChoice === "Another note")
+		ordinary.push(
+			{
+				name: "Visit registration",
+				caseType: "visit",
+				caseListConfig: list(),
+				forms: [
+					{
+						name: "Register completed visit",
+						type: "registration",
+						closeCondition: matchAll(),
+						fields: [
+							f({
+								kind: "text",
+								id: "name",
+								label: "Visit name",
+								caseWrite: { caseType: "visit", property: "case_name" },
+							}),
+						],
+						formLinks: [
+							{
+								target: {
+									type: "form",
+									moduleUuid: completion,
+									formUuid: finish,
+								},
+							},
+						],
+					},
+				],
+			},
+			{
+				uuid: completion,
+				name: "Completion",
+				caseType: "visit",
+				caseListConfig: list(),
+				forms: [
+					{
+						uuid: finish,
+						name: "Finish visit",
+						type: "followup",
+						fields: [f({ kind: "text", id: "finish", label: "Final note" })],
+					},
+					{
+						name: "Inspect visit",
+						type: "followup",
+						fields: [
+							f({
+								kind: "text",
+								id: "inspect",
+								label: "Inspection note",
+								caseWrite: { caseType: "visit", property: "note" },
+							}),
+						],
+					},
+				],
+			},
+		);
 	return buildDoc(
 		{
 			appId,
@@ -261,9 +329,12 @@ export function buildPreviousSharedCaseBlueprint(
 						},
 					],
 				},
+				...ordinary,
 			],
 		},
 		(doc) => {
+			if (doc.modules[completion])
+				doc.modules[completion].autoSelectSingle = true;
 			const [households] = doc.moduleOrder;
 			const [parent] = doc.formOrder[households];
 			const selection = testUuid("previous-destination");

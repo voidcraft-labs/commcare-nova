@@ -606,10 +606,13 @@ async function seedOpening(
 		value: string,
 		formOpening: FormOpeningBinding,
 	) => {
-		const kind = doc.forms[formUuid].type === "close" ? "close" : "followup";
+		const change =
+			doc.forms[formUuid].type === "close"
+				? { kind: "close" as const }
+				: { kind: "followup" as const };
 		const result = await submitFormAction(
 			{
-				kind,
+				...change,
 				entryKey,
 				formUuid,
 				caseIds: [caseId],
@@ -631,7 +634,7 @@ async function seedOpening(
 			undefined,
 			generation,
 		);
-		if (result.kind !== kind)
+		if (result.kind !== change.kind)
 			throw new Error(
 				`${doc.forms[formUuid].name} (${route}): ${JSON.stringify(result)}`,
 			);

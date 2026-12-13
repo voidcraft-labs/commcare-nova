@@ -2209,6 +2209,14 @@ empty response belongs only to that arrival and that choice. A signed
 restart for an unavailable primary case never licenses using it as a
 replacement.
 
+Where the rejected choice precedes the form command, its replacement
+opens the menu. This includes an ordinary case-first list that can open
+its sole match automatically. A link can supply that list with a bound
+case ID. Each form resolves the menu's case through its own implicit
+selection. Where the choice follows the form command the worker stays
+in that form. A retry must still identify the exact picker and rejected
+ID from the submission.
+
 A retained command continues its task even if the save changes its menu
 visibility; a retained form command also continues that exact form through its
 selector without choosing again or rechecking its offering condition. A module

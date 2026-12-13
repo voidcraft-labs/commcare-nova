@@ -221,6 +221,52 @@ test("changing the worker language requests the ticket list again", {
 	await expectRemainingTicket(page);
 });
 
+test("Web Apps offers both forms after a link carries a closed visit to their shared list", {
+	tag: "@seed:previous-shared-case",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "previous-shared-case");
+	const main = page.locator("main");
+	const finish = main.getByRole("button", {
+		name: "Finish visit",
+		exact: true,
+	});
+	const inspect = main.getByRole("button", {
+		name: "Inspect visit",
+		exact: true,
+	});
+	await openBuilder(page, `/build/${appId}`);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await main.getByRole("button", { name: /^Visit registration\b/ }).click();
+	await main.getByRole("button", { name: "Register completed visit" }).click();
+	await main.getByRole("textbox", { name: "Visit name" }).fill("Done visit");
+	await main.getByRole("button", { name: "Submit", exact: true }).click();
+
+	// The link names Finish visit, but the visit is already closed. The
+	// list precedes that command, and two open visits remain.
+	const filter = await expectEmptyReturn(page);
+	await expect(finish).toHaveCount(0);
+	await expect(inspect).toHaveCount(0);
+	await filter.press("Enter");
+	await expect(
+		main.getByRole("button", { name: /^Continue with First visit\b/ }),
+	).toBeVisible();
+	await expect(
+		main.getByRole("button", { name: /^Continue with Done visit\b/ }),
+	).toHaveCount(0);
+	await main
+		.getByRole("button", { name: /^Continue with Second visit\b/ })
+		.click();
+	await expect(finish).toBeVisible();
+	await expect(inspect).toBeVisible();
+	await inspect.click();
+	await expect(
+		main.getByRole("textbox", { name: "Inspection note" }),
+	).toHaveValue("Open");
+	await expect(
+		page.getByRole("navigation", { name: "Page navigation" }),
+	).toContainText("Second visit");
+});
+
 test("Web Apps rechecks a shared visit before Previous offers either form", {
 	tag: "@seed:previous-shared-case",
 }, async ({ scenario, page }) => {

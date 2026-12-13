@@ -58,6 +58,7 @@ import {
 	formField,
 	input,
 	literal,
+	matchAll,
 	prop,
 	term,
 } from "@/lib/domain/expression";
@@ -6351,6 +6352,178 @@ it.each([
 			screen: "form",
 			route: { selectedRecordIds: [retained ? "a" : "b"] },
 			questions: [{ path: "state", value: retained ? "Closed" : "Open" }],
+		});
+	},
+);
+
+it.each([
+	["closed registration", "both forms"],
+	["clinic", "both forms"],
+	["clinic", "Finish alone"],
+] as const)(
+	"Web Apps resumes a rejected implicit visit link from a %s at the menu with %s",
+	async (route, menu) => {
+		const registration = route === "closed registration";
+		const start = testUuid("start");
+		const completion = testUuid("completion");
+		const finish = testUuid("finish");
+		const inspect = testUuid("inspect");
+		const forms = menu === "both forms" ? [finish, inspect] : [finish];
+		const condition = registration
+			? matchAll()
+			: eq(
+					{
+						kind: "session-datum",
+						datum: { kind: "selected-case", module: start },
+					},
+					literal("clinic-1"),
+				);
+		const list = () => {
+			const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+			config.columns[0].visibleInDetail = false;
+			return config;
+		};
+		const doc = buildDoc(
+			{
+				appId: scope.appId,
+				caseTypes: ["visit", "clinic"].map((name) => ({
+					name,
+					properties: [{ name: "note", label: "Note" }],
+				})),
+				modules: [
+					{
+						uuid: start,
+						name: "Start",
+						caseType: "visit",
+						caseListConfig: registration
+							? list()
+							: { ...list(), additionalCaseTypes: ["clinic"] },
+						forms: [
+							{
+								name: "Begin visit",
+								type: registration ? "registration" : "followup",
+								...(registration && { closeCondition: matchAll() }),
+								fields: [
+									f({
+										kind: "text",
+										id: "opening",
+										caseWrite: {
+											caseType: "visit",
+											property: registration ? "case_name" : "note",
+										},
+									}),
+								],
+								formLinks: [
+									{
+										condition,
+										target: {
+											type: "form",
+											moduleUuid: completion,
+											formUuid: finish,
+										},
+									},
+								],
+							},
+						],
+					},
+					{
+						uuid: completion,
+						name: "Completion",
+						caseType: "visit",
+						caseListConfig: list(),
+						forms: forms.map((uuid) => ({
+							uuid,
+							name: uuid === finish ? "Finish visit" : "Inspect visit",
+							type: "followup" as const,
+							fields: [
+								f({
+									kind: "text",
+									id: "note",
+									caseWrite: { caseType: "visit", property: "note" },
+								}),
+							],
+						})),
+					},
+				],
+			},
+			(candidate) => {
+				candidate.modules[completion].autoSelectSingle = true;
+			},
+		);
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(verdict.nextDoc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "completion",
+			expectedBlueprintSeq: 0,
+			input: {
+				platform: "web-apps",
+				purpose: "Choose a different visit and inspect it",
+				scenario: {
+					records: [
+						{ id: "clinic-1", caseType: "clinic", name: "Clinic" },
+						{ id: "visit-1", caseType: "visit", name: "First visit" },
+						{ id: "visit-2", caseType: "visit", name: "Second visit" },
+					],
+				},
+			},
+		});
+		const step = async (...actions: AppTestAction[]) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				requestId: `completion-${current.step}`,
+				expectedStep: current.step,
+				actions: actions.map((action) => ({ action })),
+			});
+			expect(current.observation.error).toBeUndefined();
+			return current.observation;
+		};
+		await step({ kind: "menu", moduleUuid: start });
+		if (!registration) await step({ kind: "select", caseIds: ["clinic-1"] });
+		expect(
+			await step(
+				{ kind: "form", formUuid: doc.formOrder[start][0] },
+				{ kind: "answer", answers: [{ path: "opening", value: "Begin" }] },
+				{ kind: "submit" },
+			),
+		).toMatchObject({
+			savedInTest: true,
+			screen: "browse",
+			route: { moduleUuid: completion },
+			results: { kind: "empty" },
+		});
+		expect(await step({ kind: "page", offset: 0 })).toMatchObject({
+			results: { totalCount: 2 },
+		});
+		expect(await step({ kind: "select", caseIds: ["visit-2"] })).toMatchObject({
+			screen: "menu",
+			route: { moduleUuid: completion },
+			selected: [{ caseId: "visit-2" }],
+			forms: forms.map((uuid) => ({ uuid, visibility: "shown" })),
+		});
+		// The link named Finish. Pick its sibling whenever the menu offers it.
+		const formUuid = menu === "both forms" ? inspect : finish;
+		expect(await step({ kind: "form", formUuid })).toMatchObject({
+			screen: "form",
+			route: { formUuid, selectedRecordIds: ["visit-2"] },
+		});
+		expect(
+			await step(
+				{ kind: "answer", answers: [{ path: "note", value: "Checked" }] },
+				{ kind: "submit" },
+			),
+		).toMatchObject({
+			savedInTest: true,
+			effects: {
+				caseDatabasePatch: {
+					rows: [{ case_id: "visit-2", properties: { note: "Checked" } }],
+				},
+			},
 		});
 	},
 );

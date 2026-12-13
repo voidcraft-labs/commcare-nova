@@ -146,7 +146,13 @@ export function previousTaskRecordChoices(
  * with more pickers after the command still shares that choice, even though
  * its own Previous would pop just the last picker. */
 export function sharedMenuChoice(doc: BlueprintDoc, formUuid: Uuid) {
-	if (!doc.forms[formUuid]?.shadowOf) return;
+	const form = doc.forms[formUuid];
+	if (!form) return;
+	// A shared entry names its choice. Ordinary forms with the same
+	// case-first list each have a distinct implicit selection UUID.
+	// The command's position in the frame determines what is shared.
+	const implicit = entrySelectionSettings(form) === undefined;
+	if (!form.shadowOf && !implicit) return;
 	const own = ownFormChoice(doc, formUuid);
 	if (own?.source.kind !== "choose" || own.source.under) return;
 	const menu = own.source.module;
@@ -172,7 +178,11 @@ export function sharedMenuChoice(doc: BlueprintDoc, formUuid: Uuid) {
 				),
 		)
 	)
-		return { menu, selection: own.uuid };
+		return {
+			menu,
+			selection: own.uuid,
+			...(implicit && { implicit: true as const }),
+		};
 }
 
 /** Only a Previous that actually ended on the menu can retain its primary

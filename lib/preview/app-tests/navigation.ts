@@ -828,7 +828,10 @@ export function selectAppTestRecords(
 			screen: {
 				kind: "menu",
 				moduleUuid: screen.moduleUuid,
-				sharedFormUuid: screen.formEntry.formUuid,
+				// Implicit forms read the selected case directly from the menu.
+				...(screen.formEntry.opensMenu === "explicit" && {
+					sharedFormUuid: screen.formEntry.formUuid,
+				}),
 				taskCases: screen.taskCases,
 			},
 		};
