@@ -67,6 +67,7 @@ function visitReadsSearch(options: {
 				name: "village",
 				label: "Village",
 				savedDefault: "Market street",
+				excludeFromRequest: true,
 			},
 			hiddenSearchInputDef(HIDDEN_INPUT, "region", "Region", term(literal(""))),
 		);

@@ -2593,8 +2593,14 @@ from its starting and hidden values
 (`MenuSessionRunnerService.answerQueryPrompts`,
 `RemoteQuerySessionManager.initUserAnswers`) and looks the case up in what
 that run finds, the submission's commit having cleared its confirmed
-selections (`RestoreFactory.commit`). On a menu whose query is its default
-search (skip to results), the replay runs it as one (`doQuery` with
+selections (`RestoreFactory.commit`). On a menu that opens on Search,
+`completedSearchRequest` sends each initialized answer whose prompt is
+included in the request. Core's `getRawQueryParams(false)` includes an
+empty value and a saved address unless the prompt excludes it. HQ matches
+an empty property parameter to a missing value
+(`corehq/apps/es/case_search.py::case_property_query`). A widget post
+omits a cleared field and the address picker. On a menu whose query is its
+default search (skip to results), the replay runs it as one (`doQuery` with
 `isDefaultSearch`): no prompt's answer is sent and a prompt's error stops
 nothing, so the server reads the run with `defaultSearch` and refuses a
 `startingSearch` whose `defaultSearch` differs from the menu's. The search
@@ -3106,6 +3112,6 @@ arrives. Chosen files use the normal staged capture owner and cleanup.
 Signed openings for a case write with `fromLinkedRecord` include the case the owning load selected and every record its ordered connections reach. Submission follows the signed index names from that case. It locks the signed route and checks actual types and current worker access. Repointing the index after entry leaves the submitted destination ID intact. Losing access to that destination rejects the whole submission. The committed form supplies the answer type.
 
 
-An address prompt has two distinct opening values. Core evaluates its expression into the Web Apps Search instance, which supplies calculated query data during automatic Search. The browser's address picker opens blank and manual Search supplies no address answer. Android skips the address prompt and its expression.
+An address prompt has two distinct opening values. Core evaluates its expression into the Web Apps Search instance, which supplies calculated query data during automatic Search. A Search-first replay after registration also sends that value under the prompt's name unless `excludeFromRequest` is set. The browser's address picker opens blank and manual Search supplies no address answer. Android skips the address prompt and its expression.
 
 Web Apps opens a Search picker from Core’s original prompt instance. After a field changes, the browser posts the values of all its widgets, including hidden text fields. Thus a hidden starting value of `#,#d2` can offer no district on opening and offer district `d2` after a worker types. `webSearchOpeningState` prepares these widget values for both the running screen and App Test. A cleared hidden widget stays unanswered through validation and submission. An address subscription fills a hidden text field just as it fills a drawn one. Android opens the hidden field as editable text and receives no address broadcast.

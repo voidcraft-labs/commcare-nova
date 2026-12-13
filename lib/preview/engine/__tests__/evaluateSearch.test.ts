@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { addressChoiceSearch } from "@/lib/commcare/__tests__/searchPromptFixture";
 import {
 	advancedSearchInputDef,
 	hiddenSearchInputDef,
@@ -102,6 +103,27 @@ it.each([
 		expect(opened.draft).toContainEqual({ name: "name", value: expected });
 	},
 );
+
+it("drops a choice supplied by a saved address on the first Search press", async () => {
+	const { doc, lookup } = addressChoiceSearch();
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing worker");
+	const context = {
+		identity,
+		device: webAppsDevice(),
+		cases: { rows: [], indices: [] },
+		lookup,
+	};
+	const moduleUuid = doc.moduleOrder[0];
+	const opening = await evaluateSearch(doc, { moduleUuid }, context);
+	expect(opening.draft).toContainEqual({ name: "district", value: "south" });
+	const pressed = await evaluateSearch(
+		doc,
+		{ moduleUuid, answers: [] },
+		context,
+	);
+	expect(pressed.submitted).toEqual([{ name: "case_name", value: "Ada" }]);
+});
 
 it("counts a saved address at opening and checks the posted values after the worker edits", async () => {
 	const village = testUuid("opening-address");

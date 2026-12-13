@@ -1100,7 +1100,7 @@ async function prepareRunningCaseRead(
 								caseType: args.caseType,
 								moduleUuid: environment.moduleUuid,
 							},
-							args.defaultSearch === true,
+							{ defaultSearch: args.defaultSearch, openingSearch },
 							undefined,
 							authoredExcludedOwnerIds,
 						)

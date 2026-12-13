@@ -82,7 +82,7 @@ export interface ServerSearchWorld {
 /** What the worker did on the records screen. */
 export interface ServerSearchRequest {
 	readonly completeForForm?: boolean;
-	/** The registered case opened a Visit through the menu's original query. */
+	/** Reopen the menu's query for a form after registering a case. */
 	readonly registrationReturn?: true;
 	readonly selectingForModuleUuid?: Uuid;
 	readonly advancedListItem?: boolean;
@@ -389,7 +389,10 @@ export async function serverRecordsRead(
 													caseType,
 													moduleUuid: request.moduleUuid,
 												},
-												search.defaultSearch,
+												{
+													defaultSearch: search.defaultSearch,
+													openingSearch: search.openingSearch,
+												},
 												request.endpointCaseIds,
 												inheritedOwnerRule
 													? search.authoredExcludedOwnerIds

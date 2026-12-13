@@ -46,8 +46,8 @@ export interface SearchRunState {
 	/** The hidden inputs' identity (name, uuid, value), so an edit to one
 	 *  moves the revision even though nobody answers it. */
 	readonly hiddenRevision: string;
-	/** Resolve the hidden inputs against the current session and lookup
-	 *  data; what a fresh search would carry. */
+	/** Resolve hidden values against the current session and lookup data.
+	 * A query without a widget post also keeps the original address. */
 	readonly resolveHidden: (
 		automatic?: boolean,
 		draft?: SearchInputValues,
@@ -64,7 +64,7 @@ export interface SearchRunState {
 	readonly draft: SearchInputValues;
 	/** The worker's answers as of the last Search. */
 	readonly submitted: SearchInputValues;
-	/** Hidden inputs' system-generated values, resolved when the worker searched. */
+	/** Answers carried outside the editable keys, including saved addresses. */
 	readonly submittedHidden: SearchInputValues;
 	readonly hasSubmitted: boolean;
 	/** The worker has edited, cleared or submitted this screen. Several

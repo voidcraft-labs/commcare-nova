@@ -685,6 +685,13 @@ the change, Nova keeps their edit. You can open the setting again to review
 the updated fields. Preview follows the same search behavior.
 A text field brought in from CommCare HQ may clear when a worker picks or clears its linked address. Nova keeps this behavior when the saved selector refers to a part the address does not supply. On Android, workers enter the linked fields themselves.
 An address field can have a starting calculation, including one brought in from CommCare HQ. In Web Apps, Search calculations can read that value as the screen opens. The picker opens blank. When the worker searches from the screen, Web Apps sends the receiving fields’ answers and leaves the address out. Android skips the address field and its starting calculation.
+
+After **Continue with the new case**, Web Apps can run a Search again without
+showing the picker. On a menu that opens on Search, the address field's
+starting value can then filter cases by the property with the same name.
+An address excluded from the request still supplies its starting value to
+calculations.
+
 When you remove an address field, Nova shows the fields that fill from it.
 Review each link and choose a different address field or **No address field**.
 
@@ -1186,23 +1193,28 @@ yet. The form opens with that search's answers, so a field can start from what
 the worker typed: a default value of `#search/patient_name` seeds the name from
 the name search field, and a hidden search field's value, such as a search
 time, can be saved to a case property as a record that the search happened.
-After submit, choose **Continue with the new case** to open the menu’s forms
-with that case selected, or return to Results. In Web Apps, a form opened
-after **Continue with the new case** runs the search again with each search
-field's starting value, not what the worker searched for, and opens only when
-that search finds the new case. Preview does the same and says when it
-doesn't, with one difference: where Web Apps still holds results for that
-same search, it reads them instead of searching again. That happens in a menu
+After submit, **Continue with the new case** opens the menu’s forms with
+that case selected. You can also return to Results. In Web Apps, a form
+opened after **Continue with the new case** runs the search again with
+each field's starting value. The form opens only when that search finds
+the new case. On a menu that opens on Search, a field
+sent directly to the project space with an empty starting value can narrow
+the results to cases where that property is blank. A field with no starting
+value adds no filter of its own.
+
+Preview runs the search again and says when it can't find the new case.
+Web Apps can reuse earlier results for the same search. That happens in a menu
 that skips to Results when the worker searched again before registering, and
 in a menu that opens on Search when the worker earlier searched with its
 starting values. Those results don't include the new case, so Web Apps shows
-"Could not select case" and opens no form, while Preview runs the search again
-and opens it. In a menu that skips to Results, that search runs as the Results
-the menu opens on do: no search field's answer is sent on its own, and a
-required field left empty doesn't stop it. A field's starting value still
-narrows the search wherever Nova matches that field itself, which is every
-field except an exact match on the property it's named after, and wherever a
-hidden field or a search filter reads it. A form there that reads a search answer, such as
+"Could not select case" and opens no form. Preview can open the form if
+the new search finds that case.
+
+In a menu that skips to Results, the new search runs the same way as the
+opening search. Web Apps sends no search field's answer on its own, and
+a required field left empty doesn't stop it. A starting value can still narrow
+the search through a calculated match or a search filter that reads it.
+A form there that reads a search answer, such as
 `#search/patient_name`, reads the starting value, and stops when no search
 field has a starting value. Web Apps shows those Results
 with no record and no **Register**. Search again to find the registered case.

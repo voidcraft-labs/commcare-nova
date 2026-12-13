@@ -388,7 +388,7 @@ async function searchSnapshot(
 				);
 				for (const [key, value] of found.errors) errors.set(key, value);
 				if (!found.openingBlocked)
-					run = changeSearchRunDraft(run, run, values, errors.size === 0);
+					run = changeSearchRunDraft(run, run, found.values, errors.size === 0);
 			}
 		} finally {
 			runtime.dispose();

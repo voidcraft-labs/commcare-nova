@@ -26,18 +26,20 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check Search openings and returns
-        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{evaluateSearch,searchRunState}.test.ts lib/preview/app-tests/__tests__/registrationReturnSearch.postgres.test.ts components/preview/shared/__tests__/SearchOpeningChecks.test.tsx lib/preview/engine/__tests__/{searchCsqlRuntime.test.ts,searchResultReceipt.postgres.test.ts} lib/preview/__tests__/{caseListRegistration,caseListRegistrationEntry}.test.ts lib/session/__tests__/previewSearchState.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts
+      - name: Validate Search choices, request parameters and returned case IDs
+        run: npm test -- --maxWorkers=2 components/preview/shared/__tests__/SearchOpeningChecks.test.tsx lib/preview/engine/__tests__/{evaluateSearch.test.ts,searchResultsSnapshot.postgres.test.ts} lib/preview/engine/__tests__/{completedSearchRequest,searchInputConstraints,searchInputValidation}.test.ts lib/preview/app-tests/__tests__/registrationReturnSearch.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Compare against the earlier manager
+      - name: Compare the previous press and registration replay
         if: ${{ !cancelled() }}
         run: |
-          base=c1d4b672c77a3ed0faa2cb54e4e1e625c05b1c25
+          base=41179aed712e4b41ad223fa080c202ba43a7377f
           git fetch --no-tags --depth=1 origin "$base"
           git restore -s "$base" -- lib components ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{evaluateSearch,searchRunState}.test.ts lib/preview/app-tests/__tests__/registrationReturnSearch.postgres.test.ts components/preview/shared/__tests__/SearchOpeningChecks.test.tsx > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |Expected:|Received:' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
-          grep -Eq " FAIL .*SearchOpeningChecks.test.tsx" "$RUNNER_TEMP/controls"
+          if npm test -- --maxWorkers=2 components/preview/shared/__tests__/SearchOpeningChecks.test.tsx lib/preview/engine/__tests__/{evaluateSearch.test.ts,searchResultsSnapshot.postgres.test.ts} -t 'starting address choice|first Search press|filters a registration return' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |Expected:|Received:|Error:' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
+          grep -Eq ' FAIL .*SearchOpeningChecks.test.tsx' "$RUNNER_TEMP/controls"
+          grep -Eq ' FAIL .*evaluateSearch.test.ts' "$RUNNER_TEMP/controls"
+          grep -Eq ' FAIL .*searchResultsSnapshot.postgres.test.ts' "$RUNNER_TEMP/controls"

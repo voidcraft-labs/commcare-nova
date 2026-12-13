@@ -565,6 +565,11 @@ export function SearchInputForm({
 		[platformRules.searchRangeStartingValue, searchInputs, sourceDraft],
 	);
 	const draft = displayed.draft;
+	// The first press can refresh choices that read earlier Search answers.
+	const submissionEnvironment =
+		opening && searchInputs.some((field) => "options" in field)
+			? environment
+			: checkEnvironment;
 	const judgeSubmission = useCallback(
 		async (candidate: SearchInputValues, quiet = false) => {
 			const request = ++validationRequestRef.current;
@@ -588,7 +593,7 @@ export function SearchInputForm({
 					caseType?.name,
 					candidate,
 					session,
-					checkEnvironment,
+					submissionEnvironment,
 					{
 						evaluateOnDevice,
 						language,
@@ -632,7 +637,7 @@ export function SearchInputForm({
 						}
 					: { scopeKey, attempted: errors.size > 0, openingBlocked, errors },
 			);
-			return errors;
+			return result;
 		},
 		[
 			caseType?.name,
@@ -641,7 +646,7 @@ export function SearchInputForm({
 			opening,
 			evaluateOnDevice,
 			filter,
-			checkEnvironment,
+			submissionEnvironment,
 			judgedWorld,
 			platformRules,
 			scopeKey,
@@ -909,9 +914,9 @@ export function SearchInputForm({
 		const judged = judgeSubmission(posted, quiet);
 		const request = validationRequestRef.current;
 		try {
-			const errors = await judged;
-			if (request === validationRequestRef.current && errors?.size === 0)
-				onSubmit(posted);
+			const result = await judged;
+			if (request === validationRequestRef.current && result?.errors.size === 0)
+				onSubmit(result.values);
 		} finally {
 			if (request === validationRequestRef.current) setValidating(false);
 		}
