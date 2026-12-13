@@ -378,8 +378,8 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
  * `childType` writes. A create that links nothing to `parentType` writes
  * no such name.
  *
- * - `one`: where the app names one, that name; where no link joins them,
- *   `parent`, HQ's own name for a subcase's index
+ * - `one`: where the app names one, that name. With no current writer,
+ *   follow the saved selection or fall back to `parent`, HQ's own name for a subcase's index
  *   (`xform.py::_create_casexml`). Where the app names several: the one
  *   name its child links use (`advancedChainIndex`, the name a parent
  *   selection of an advanced menu lists a `childType` case under, and the
@@ -439,7 +439,9 @@ export function ancestorWalk(
 			identifiers: [...selected],
 			why: { kind: "different-choices" },
 		};
-	if (names.length === 0) return one("parent");
+	// A saved list can still choose restored cases through a link this
+	// version of the app no longer writes on that type.
+	if (names.length === 0) return one(pair.savedSelections[0] ?? "parent");
 	if (names.length === 1 && (!selected.size || selected.has(names[0])))
 		return one(names[0]);
 	const createCount = facts.creates.get(childType) ?? 0;

@@ -80,10 +80,12 @@ import {
 import {
 	ancestorPath,
 	and,
+	type Expression,
 	eq,
 	exists,
 	fixedLocation,
 	formField,
+	ifExpr,
 	input,
 	isBlank,
 	literal,
@@ -2303,17 +2305,11 @@ describe("incremental maintenance", () => {
 		},
 	);
 
-	it("checks the saved answer on a retyped child even when Finish writes no index", () => {
-		const { doc, finish } = allocatedChildDoc(testUuid("reviewed-child"));
-		const own = doc.forms[finish].caseOperations?.find(
-			(op) => op.action === "own",
-		);
-		if (!own?.writes?.length || own.links?.length)
-			throw new Error("Expected a saved note without a connection.");
-		own.placement = {
-			kind: "save-to-case",
-			path: ["nova_operations", "finish_episode"],
-		};
+	function checkReviewedNote(
+		doc: BlueprintDoc,
+		finish: Uuid,
+		allowed: boolean,
+	) {
 		for (const type of doc.caseTypes ?? []) {
 			const note = type.properties.find((item) => item.name === "note");
 			if (note) note.data_type = type.name === "reviewed" ? "date" : "text";
@@ -2328,6 +2324,10 @@ describe("incremental maintenance", () => {
 			[{ kind: "setAppSettings", settings: { runsOnlyOn: "android" } }],
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
+		if (allowed) {
+			expect(result).toMatchObject({ ok: true });
+			return;
+		}
 		expect(result.ok ? [] : result.findings).toContainEqual(
 			expect.objectContaining({
 				code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
@@ -2335,6 +2335,93 @@ describe("incremental maintenance", () => {
 				details: expect.objectContaining({ reason: "type-change" }),
 			}),
 		);
+	}
+
+	it("checks the saved answer on a retyped child even when Finish writes no index", () => {
+		const { doc, finish } = allocatedChildDoc(testUuid("reviewed-child"));
+		const own = doc.forms[finish].caseOperations?.find(
+			(op) => op.action === "own",
+		);
+		if (!own?.writes?.length || own.links?.length)
+			throw new Error("Expected a saved note without a connection.");
+		own.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", "finish_episode"],
+		};
+		checkReviewedNote(doc, finish, false);
+	});
+
+	it.each([
+		"two choices",
+		"literal alternative",
+		"calculated choice",
+		"condition only",
+		"typed lookup",
+	] as const)("checks a calculated carried ID (%s)", (mode) => {
+		const { doc, episodes, finish, note } = allocatedChildDoc(
+			testUuid("calculated-child"),
+		);
+		const form = doc.forms[finish];
+		const own = form.caseOperations?.find((op) => op.action === "own");
+		if (!own?.writes?.length) throw new Error("Expected a saved note.");
+		const writes = own.writes;
+		delete own.writes;
+		const choice = (tag: string) => ({
+			uuid: testUuid(tag),
+			name: tag,
+			tag,
+			caseType: "episode",
+			source: { kind: "choose" as const, module: episodes },
+		});
+		const first = choice("prior");
+		const second = choice("current");
+		form.caseSelections = [first, second];
+		const id = (selection: Uuid) =>
+			term({
+				kind: "session-datum",
+				datum: { kind: "form-selection", selection },
+			});
+		const prior = id(first.uuid);
+		const current = id(second.uuid);
+		const usePrior = eq(formField(note), literal("prior"));
+		let expr: Expression = ifExpr(usePrior, prior, current);
+		if (mode === "condition only")
+			expr = ifExpr(
+				eq(prior, current),
+				term(literal("one")),
+				term(literal("two")),
+			);
+		if (mode === "literal alternative")
+			expr = ifExpr(usePrior, prior, term(literal("other")));
+		if (mode === "calculated choice") {
+			const calculated = choice("calculated");
+			form.caseSelections.push({
+				...calculated,
+				source: {
+					kind: "expression",
+					value: ifExpr(eq(prior, literal("one")), prior, current),
+				},
+			});
+			expr = id(calculated.uuid);
+		}
+		form.caseOperations = [
+			own,
+			{
+				uuid: testUuid("save-note"),
+				id: "save_note",
+				action: "update",
+				caseType: "episode",
+				target: { kind: "expression", expr },
+				writes,
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "save_note"],
+					...(mode !== "typed lookup" && { keepTargetId: true as const }),
+				},
+			},
+		];
+		const allowed = mode === "condition only" || mode === "typed lookup";
+		checkReviewedNote(doc, finish, allowed);
 	});
 
 	function checkReceivingForm(guarded: boolean) {

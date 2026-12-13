@@ -410,6 +410,36 @@ describe("the index a read of the household walks", () => {
 		expect(memberForm(doc).relevant).toBe(printed("parent"));
 	});
 
+	it("keeps the saved parent choice after the last writer changes the member's type", () => {
+		const doc = members([[{ identifier: "home" }]], {
+			advanced: true,
+			update: 0,
+		});
+		doc.caseTypes = [
+			...(doc.caseTypes ?? []),
+			{ name: "applicant", properties: [] },
+		];
+		const update = doc.forms[HOUSEHOLD_VISIT].caseOperations?.find(
+			(op) => op.action === "update",
+		);
+		if (!update) throw new Error("Missing the member update.");
+		update.retype = "applicant";
+		doc.modules[MEMBERS].parentCaseLink = {
+			parentUuid: HOUSEHOLDS,
+			identifier: "home",
+		};
+
+		expect(codes(doc)).toEqual([]);
+		expect(ancestorWalk(doc, "member", "household")).toEqual({
+			kind: "one",
+			identifier: "home",
+			relationship: undefined,
+		});
+		expect(memberForm(doc).relevant).toBe(
+			printed("home", "case_id_load_member1"),
+		);
+	});
+
 	it("follows the form's parent choice over an unused menu default", () => {
 		const doc = members(
 			[[{ identifier: "home" }, { identifier: "guardian" }]],
@@ -509,6 +539,39 @@ describe("the index a read of the household walks", () => {
 				return;
 			}
 			expectParentChoiceConflict(doc);
+		},
+	);
+
+	it.each(["parent", "guardian"])(
+		"checks a parent choice of %s when the writer supplies the parent type",
+		(identifier) => {
+			const doc = members([[{ identifier: "parent" }]], { advanced: true });
+			const memberType = doc.caseTypes?.find((type) => type.name === "member");
+			if (!memberType) throw new Error("Missing the member type.");
+			delete memberType.parent_type;
+			const rows = [...formCaseSelections(doc, UNDER_TEST)];
+			doc.forms[UNDER_TEST].caseSelections = rows;
+			shareMemberForm(doc, [
+				replacementFormSelection(rows[0]),
+				{
+					...replacementFormSelection(rows[1]),
+					caseType: "visit",
+					source: {
+						kind: "choose",
+						module: VISITS,
+						under: { selection: rows[0].uuid, identifier },
+					},
+				},
+			]);
+			expect(codes(withoutHouseholdRead(doc))).toEqual([]);
+			if (identifier === "guardian") {
+				expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+				return;
+			}
+			expect(codes(doc)).toEqual([]);
+			expect(memberForm(doc).relevant).toBe(
+				printed("parent", "case_id_load_member1"),
+			);
 		},
 	);
 

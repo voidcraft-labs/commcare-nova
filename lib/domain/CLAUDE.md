@@ -590,7 +590,9 @@ because both entries run one XForm. Otherwise the saved Advanced load can name t
 selections cannot share one ancestor read (`different-choices`). With no
 name fixed by a selection, Nova uses
 `parent` first among the names on every case, then the first in
-document order; `parent` where no link joins them. It is `several` where no
+document order. A saved choice still names the connection when the last
+writer moves to a different type. With neither a choice nor a writer the
+name is `parent`. It is `several` where no
 one name is on every such case (`no-name`) or the child links' one name is
 not (`child-name`), which the checker refuses at every read across that hop
 (`relation-ambiguous` reason `ancestor-link-names`, the gate's

@@ -634,6 +634,7 @@ function openingChoices(
 	incoming?: Carried,
 	unbound?: UnboundCaseConditions,
 	allocations: readonly Allocation[] = frameAllocations(doc, entry, operations),
+	carriedChoices?: readonly Uuid[],
 ) {
 	const targets = new Map<Uuid, SelectionId>();
 	const types = new Map<SelectionId, ReadonlySet<string>>();
@@ -644,6 +645,9 @@ function openingChoices(
 	const { address, answerScope } = caseAddresses(doc, formUuid);
 	const directIds = new Map<string, SelectionId>();
 	const carried = incoming ?? automaticCarriedTypes(doc, entry, unbound);
+	const carriedIds = carriedChoices?.length
+		? new Set(carriedChoices.map<SelectionId>((uuid) => `selection:${uuid}`))
+		: undefined;
 	const otherTypes = additionalTypes(doc, entry);
 	let worker: SelectionId | undefined;
 	let session: SelectionId | undefined;
@@ -655,7 +659,7 @@ function openingChoices(
 		}
 		return worker;
 	};
-	const calculate = (value: Expression, inForm: boolean): Origins => {
+	const calculate = (value: Expression, inForm: boolean) => {
 		const ids = new Set<SelectionId>();
 		let open = false;
 		visitAssignmentOutputs(
@@ -706,14 +710,20 @@ function openingChoices(
 			},
 			true,
 		);
-		return open ? null : ids;
+		// An arbitrary alternative opens the type set, but another output
+		// can still return an ID passed in from the preceding form.
+		return {
+			from: open ? null : ids,
+			carries: carriedIds && !ids.isDisjointFrom(carriedIds),
+		};
 	};
 	const bind = (
 		id: SelectionId,
-		from: Origins,
+		calculation: ReturnType<typeof calculate> | null,
 		identity?: KnownTarget,
 		repeat?: Uuid,
 	) => {
+		const from = calculation?.from;
 		if (from?.size === 1) return [...from][0];
 		if (identity?.kind === "expression") {
 			const key = address(identity.expr, repeat);
@@ -723,6 +733,7 @@ function openingChoices(
 				directIds.set(key.identity, id);
 			}
 		}
+		if (calculation?.carries) carriedIds?.add(id);
 		if (identity) identities.set(id, identity);
 		if (from) {
 			const possible = new Set<string>();
@@ -841,7 +852,7 @@ function openingChoices(
 				if (id === `selection:${op.uuid}`) created.set(id, op);
 			}
 		} else if (op.target?.kind === "expression") {
-			const from = calculate(op.target.expr, true);
+			const calculation = calculate(op.target.expr, true);
 			if (directChoice(op)) {
 				const copied = copiedCreateId(op.target.expr, allocations);
 				if (copied) {
@@ -851,9 +862,15 @@ function openingChoices(
 				}
 				targets.set(
 					op.uuid,
-					bind(`selection:${op.uuid}`, from, op.target, op.forEach?.repeat),
+					bind(
+						`selection:${op.uuid}`,
+						calculation,
+						op.target,
+						op.forEach?.repeat,
+					),
 				);
 			} else {
+				const { from } = calculation;
 				lookups.set(op.uuid, from);
 				if (from?.size === 1) lookupIds.set(op.uuid, [...from][0]);
 				else {
@@ -878,6 +895,7 @@ function openingChoices(
 				lookupIds.get(op.uuid));
 	return {
 		targets,
+		carriedIds,
 		types,
 		choice,
 		lookups,
@@ -1413,9 +1431,10 @@ function linkedCaseTypes(
 		submission.incoming,
 		unbound,
 		allocations,
+		"carriedChoices" in submission ? submission.carriedChoices : undefined,
 	);
 	const several = formSelectsSeveralCases(doc, formUuid);
-	const { choice, types } = opening;
+	const { choice, types, carriedIds } = opening;
 	// A mandatory typed lookup of a raw ID must find a case or submission
 	// fails. It constrains the opening snapshot before any changes run.
 	// A group, repeat or condition can skip that lookup.
@@ -1449,16 +1468,14 @@ function linkedCaseTypes(
 	const observedIds = new Set(
 		operations.filter((op) => op.links?.length).map(address),
 	);
-	// Trace the receiving choice through the same earlier changes as an
-	// indexed case. Other choices keep their ordinary write checks.
-	if ("carriedChoices" in submission && submission.carriedChoices)
-		for (const uuid of submission.carriedChoices) {
-			const id = opening.selected.get(uuid);
-			if (id !== undefined) observedIds.add(id);
-		}
 	for (const op of operations) {
 		const target = address(op);
-		if (carry || target === undefined || !observedIds.has(target)) continue;
+		if (carry || target === undefined) continue;
+		// A saved calculation can return a carried choice directly or via
+		// another calculation. A typed lookup still filters the opening ID.
+		const direct = opening.targets.get(op.uuid);
+		if (!observedIds.has(target) && !(direct && carriedIds?.has(direct)))
+			continue;
 		if (!effects && !op.links?.length) continue;
 		const groups = consumers.get(target) ?? new Map<string, Id>();
 		const key = JSON.stringify([...(prerequisites.get(op.uuid) ?? [])].sort());
