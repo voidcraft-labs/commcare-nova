@@ -116,7 +116,7 @@ describe("a Details tab's child case type", () => {
 			caseType: "contact",
 			condition: eq(
 				prop(
-					"visit",
+					"contact",
 					"case_name",
 					ancestorPath(relationStep("my.link", "visit")),
 				),
