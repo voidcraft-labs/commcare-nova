@@ -3120,18 +3120,16 @@ function compileSelfViaQuantifier(
  * bindings resolve before compilation, so input-bound → compile
  * `clause`; input-absent → `lit(true)` (the AND-chain identity).
  *
- * The wire counts field nodes. The caller omits an unanswered field
- * and can supply an empty string for Search for blank. That field
- * still counts as one and the wrapped clause runs. `is-blank` checks
- * the value separately.
+ * The wire counts field nodes. Preview supplies their identities separately
+ * because a scalar reads empty text for both an absent field and a checked
+ * blank. Other callers express presence by binding the field.
  */
 function compileWhenInputPresent(
 	pred: Extract<DomainExpression, { kind: "when-input-present" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	const isBound =
-		ctx.bindings.searchInputs?.has(pred.input.searchInputUuid) ?? false;
-	if (isBound) {
+	const answers = ctx.bindings.presentSearchInputs ?? ctx.bindings.searchInputs;
+	if (answers?.has(pred.input.searchInputUuid)) {
 		return compilePredicate(pred.clause, ctx);
 	}
 	return eb.lit(true) as Expression<SqlBool>;
