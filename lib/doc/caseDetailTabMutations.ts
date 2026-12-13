@@ -229,11 +229,16 @@ export type DetailChoiceGuards = ReadonlyMap<Uuid, "choice" | "saved">;
 export function detailChoiceGuards(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid | undefined,
+	incomingTabs?: CaseListConfig["detailTabs"],
 ): DetailChoiceGuards {
 	const guards = new Map<Uuid, "choice" | "saved">();
 	const mod = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
 	const config = mod?.caseListConfig;
-	if (!mod || !config?.detailTabs) return guards;
+	if (!mod || !config) return guards;
+	// A first records tab can take over a hidden field's position. Resolve
+	// its labels on the original selected case, before the new tabs exist.
+	if (!config.detailTabs && !incomingTabs?.some((tab) => tab.rowSource))
+		return guards;
 	const types = effectiveCaseTypes(doc);
 	const owners = columnOptionOwners(doc);
 	const entries = doc.localization
@@ -428,7 +433,7 @@ export function implicitTabMembershipChange(
 		const next = after.modules[uuid]?.caseListConfig;
 		if (!previous || !next) continue;
 		const change = changedStoredWalk(previous, next, {
-			choices: detailChoiceGuards(before, uuid),
+			choices: detailChoiceGuards(before, uuid, next.detailTabs),
 			sameTabRow(oldTab, nextTab) {
 				const from = detailTabRowScope(before, before.modules[uuid], oldTab);
 				const to = detailTabRowScope(after, after.modules[uuid], nextTab);

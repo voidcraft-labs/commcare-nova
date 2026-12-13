@@ -133,8 +133,9 @@ def _check_read(doc, stage):
     properties = {p["name"]: p for p in client["properties"]}
     assert "data_type" not in properties["seen"]
     assert properties["area"]["data_type"] == "single_select"
-    assert [(o["value"], o["label"]) for o in properties["area"]["options"]] == [
-        ("a", "West"), ("m", "Middle"), ("z", "East"),
+    assert properties["area"]["options"] == [
+        {"value": value, "label": {"parts": [{"kind": "text", "text": label}]}}
+        for value, label in (("a", "West"), ("m", "Middle"), ("z", "East"))
     ]
     wording = [entry["value"] for entry in doc["localization"]["generatedSourceWording"].values()]
     for label in AREA_LABELS.values():
