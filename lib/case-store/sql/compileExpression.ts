@@ -887,36 +887,74 @@ function booleanScalar(expr: DomainExpression, ctx: ExpressionCompileContext) {
 	return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
 }
 
-export function compileCaseScalar(
+function compileScalarBranches(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
-): AliasableExpression<unknown> {
+	branch: typeof compileCaseScalar,
+) {
 	// A predicate that compares one operand in several arms (`in`'s items,
 	// `between`'s bounds) reads it here, not through `compileExpression`:
 	// share it the same way.
 	const sharing = sharingScope(ctx.sharedOperands, expr);
 	if (sharing !== undefined)
 		return sharedOperandRead(sharing, expr, operandRow(ctx), (enclosing) =>
-			compileCaseScalar(expr, { ...ctx, sharedOperands: enclosing }),
+			branch(expr, { ...ctx, sharedOperands: enclosing }),
 		);
 	if (expr.kind === "call" && expr.fn === "index-of")
 		return compileCaseIndexOf(expr.args, ctx);
 	if (expr.kind === "call" && expr.fn === "cond")
-		return compileCond(expr.args, ctx, compileCaseScalar);
+		return compileCond(expr.args, ctx, branch);
 	if (expr.kind === "call" && expr.fn === "sleep")
-		return compileSleep(expr.args, ctx, compileCaseScalar);
+		return compileSleep(expr.args, ctx, branch);
 	if (expr.kind === "if")
-		return compileIf(expr.cond, expr.then, expr.else, ctx, compileCaseScalar);
+		return compileIf(expr.cond, expr.then, expr.else, ctx, branch);
 	if (expr.kind === "switch")
-		return compileSwitch(
-			expr.on,
-			expr.cases,
-			expr.fallback,
-			ctx,
-			compileCaseScalar,
-		);
+		return compileSwitch(expr.on, expr.cases, expr.fallback, ctx, branch);
 	if (expr.kind === "coalesce")
-		return compileCoalesce(expr.values, ctx, compileCaseScalar);
+		return compileCoalesce(expr.values, ctx, branch, true);
+}
+
+/** selected() checks the answer chosen by a branch, not the expression
+ * that chooses it. Keep the ordinary comparison and switch compilers. */
+function compileSelectionScalar(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const choice = compileScalarBranches(expr, ctx, compileSelectionScalar);
+	if (choice) return choice;
+	const value = compileScalarLeaf(expr, ctx);
+	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
+	const scalar = typeof held === "object" ? held.nodes : held;
+	// A date has a printable spelling but is not a string. Keep a
+	// non-string tag until the check runs. A blank node has no date.
+	if (scalar !== "date") return value;
+	if (blankAnswer(expr, ctx)) return sql`null::jsonb`;
+	return sql`jsonb_build_array(${value})`;
+}
+
+/** The device text check is volatile, so an invalid answer fails only
+ * if the worker reaches it. */
+export function compileSelectionText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return sql<string>`public.nova_device_text_argument(${compileSelectionScalar(expr, ctx)}, 'selected')`;
+}
+
+export function compileCaseScalar(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	return (
+		compileScalarBranches(expr, ctx, compileCaseScalar) ??
+		compileScalarLeaf(expr, ctx)
+	);
+}
+
+function compileScalarLeaf(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
 	const generated = generatedScalar(expr, ctx);
 	if (generated) return unpackGeneratedScalar(generated);
 	if (
@@ -1008,12 +1046,7 @@ export function compileHeldComparison(
 	return eb(ordered(left), operator, ordered(right));
 }
 
-type CaseNodeReading =
-	| "whole"
-	| "fractional"
-	| "comparison"
-	| "coerced"
-	| "selection";
+type CaseNodeReading = "whole" | "fractional" | "comparison" | "coerced";
 
 /** A bare comparison sees a literal's quoted spelling, the device's case
  * or fixture text, and a Date's viewer-local day. A Search result carries
@@ -1190,15 +1223,6 @@ function compileCaseNodeTestValue(
 	if (generated) return unpackGeneratedScalar(generated);
 	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
 	const scalar = typeof held === "object" ? held.nodes : held;
-	if (reading === "selection") {
-		// selected() requires an actual string. Preserve a Date as a
-		// non-string, even on a calculation with a choice question in its
-		// other branch. A blank question still unpacks as empty text.
-		const value = compileCaseScalar(expr, ctx);
-		if (scalar !== "date") return value;
-		if (blankAnswer(expr, ctx)) return sql`null::jsonb`;
-		return sql`jsonb_build_array(${value})`;
-	}
 	if (reading === "comparison") {
 		// Core returns a numeric NaN from date(NaN), distinct from a
 		// missing date. A SQL date cast alone would give both NULL.
@@ -1227,15 +1251,6 @@ function compileCaseNodeTestValue(
 		return sql`jsonb_build_array((${numericBranchOperand(compileExpression(expr, ctx), ctx)})::float8::text)`;
 	}
 	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
-}
-
-/** Type each branch before PostgreSQL combines them. The device text check
- * is volatile, so an invalid answer fails only if the worker reaches it. */
-export function compileSelectionText(
-	expr: DomainExpression,
-	ctx: ExpressionCompileContext,
-) {
-	return sql<string>`public.nova_device_text_argument(${compileCaseNodeTestValue(expr, ctx, "selection")}, 'selected')`;
 }
 
 /** Test the selected scalar once. A generated case value and a selection
@@ -3326,7 +3341,7 @@ function compileCoalesce(
 	values: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
 	branch: BranchCompiler = compileResultBranchValue,
-	heldValue = branch === compileCaseScalar,
+	heldValue = false,
 ): AliasableExpression<unknown> {
 	const promotions =
 		branch === compileResultBranchValue

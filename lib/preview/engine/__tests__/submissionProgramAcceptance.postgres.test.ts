@@ -105,6 +105,7 @@ import {
 	neq,
 	or,
 	prop,
+	qualifiedLiteral,
 	relationStep,
 	switchCase,
 	switchExpr,
@@ -5364,6 +5365,7 @@ describe("engine → builder → executor acceptance", () => {
 		"prefix",
 		"selected-text",
 		"single",
+		"guard",
 	])(
 		"checks a signed Hidden Value in a multi-select property (%s)",
 		async (branch) => {
@@ -5380,15 +5382,26 @@ describe("engine → builder → executor acceptance", () => {
 			const selected = ifExpr(
 				{
 					kind: "multi-select-contains",
-					property: read("mixed"),
-					values: [literal("1")],
+					property:
+						branch === "guard"
+							? ifExpr(
+									eq(
+										formField(U("mixed")),
+										qualifiedLiteral("other", "multi_select"),
+									),
+									read("mixed"),
+									read("codes"),
+								)
+							: read("mixed"),
+					values: [literal(branch === "guard" ? "other" : "1")],
 					quantifier: "any",
 				},
 				term(literal("yes")),
 				term(literal("no")),
 			);
 			const compared = () => {
-				if (rejects || branch === "selected-text") return selected;
+				if (rejects || branch === "selected-text" || branch === "guard")
+					return selected;
 				if (branch === "skipped")
 					return ifExpr(useFallback, term(literal("same")), selected);
 				if (branch === "prefix")
@@ -5681,7 +5694,7 @@ describe("engine → builder → executor acceptance", () => {
 				codes: stored,
 				padded: ["1"],
 				compared:
-					branch === "selected-text"
+					branch === "selected-text" || branch === "guard"
 						? "yes"
 						: ["switch", "skipped", "choices", "prefix"].includes(branch)
 							? "same"
