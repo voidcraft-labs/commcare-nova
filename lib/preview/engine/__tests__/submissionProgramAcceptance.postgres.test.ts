@@ -1786,12 +1786,27 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
-	it.each(["implicit update", "external ID guard", "ordinary answer"] as const)(
+	it.each([
+		"implicit update",
+		"external ID guard",
+		"worker alias",
+		"ordinary answer",
+	] as const)(
 		"protects the patient selected by a shared worker form (%s)",
 		async (change) => {
 			// Exercise submission of an already committed form independently
 			// of what the current authoring gate permits on the next edit.
-			const { doc, shared, selection, op } = sharedWorkerEntry(APP_ID, change);
+			const alias = change === "worker alias";
+			const { doc, shared, selection, op } = sharedWorkerEntry(
+				APP_ID,
+				alias ? "implicit update" : change,
+			);
+			const replacement = doc.forms[shared].shadowOf?.selections[0];
+			if (alias && replacement)
+				replacement.source = {
+					kind: "expression",
+					value: term(literal(SESSION_CASE)),
+				};
 			const input = buildEngineInput(doc, shared, null);
 			if (!input) throw new Error("Expected the shared worker form.");
 			const engine = new FormEngine(input);
@@ -1807,10 +1822,23 @@ describe("engine → builder → executor acceptance", () => {
 				appId: APP_ID,
 				restoreScope: { ownerIds: [ACTOR] },
 			});
+			// A calculated ID can still point to the device's worker record
+			// after another spelling of the ID changed the stored row.
+			const cases = openingCaseData(snapshot);
 			const pending = submit(doc, engine, store, undefined, undefined, {
-				cases: openingCaseData(snapshot),
+				cases: alias
+					? {
+							...cases,
+							rows: cases.rows.map((row) => ({
+								...row,
+								deviceReceivedCaseId: row.case_id,
+								case_type: "commcare-user",
+								properties: { hq_user_id: ACTOR },
+							})),
+						}
+					: cases,
 				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
-				choices: [{ selection, caseId: SESSION_CASE }],
+				choices: alias ? [] : [{ selection, caseId: SESSION_CASE }],
 				primaryCaseIds: [SESSION_CASE],
 				datums: {},
 				resolvedEntries: {},

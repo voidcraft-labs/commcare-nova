@@ -52,6 +52,7 @@ import { appTestDataRefusal } from "./dataRefusal";
 import { AppTestActionError, expectedAppTestRefusal } from "./errors";
 import { appTestHistoryEntry, enterAppTestMenu } from "./navigation";
 import { resumeAppTestForm } from "./records";
+import { retainSubmittedCases } from "./retainedState";
 import type {
 	AppTestAfterSubmitRoute,
 	AppTestScreen,
@@ -116,9 +117,6 @@ export async function submitAppTest(
 		screen.moduleUuid,
 		screen.formUuid,
 	);
-	const receivedRows = formContext.cases.rows.filter(
-		(row) => row.deviceReceivedCaseId !== undefined,
-	);
 	const firstMenuSupplier =
 		state.selections[screen.moduleUuid]?.firstMenuSupplier;
 	const retainsOpening =
@@ -126,8 +124,11 @@ export async function submitAppTest(
 		!!screen.entryChoices?.length ||
 		boundedFlatClose ||
 		formReadsStartingTime(context.doc, screen.formUuid) ||
-		receivedRows.length > 0 ||
-		formContext.cases.rows.some(hasReceivedCaseTypeSpelling) ||
+		formContext.cases.rows.some(
+			(row) =>
+				row.deviceReceivedCaseId !== undefined ||
+				hasReceivedCaseTypeSpelling(row),
+		) ||
 		form?.caseOperations?.some(
 			(operation) =>
 				operation.ownerAfterCreate !== undefined ||
@@ -174,11 +175,7 @@ export async function submitAppTest(
 					...(context.restoreScope.withoutWorkerProfileRecords && {
 						withoutWorkerProfileRecords: true,
 					}),
-					submittedCaseIds: receivedRows.flatMap((row) =>
-						row.case_id !== row.deviceReceivedCaseId || row.deviceLocalOpenedOn
-							? [row.case_id]
-							: [],
-					),
+					submittedCaseIds: screen.entryCases.submittedCaseIds,
 				},
 			},
 		}),
@@ -201,17 +198,31 @@ export async function submitAppTest(
 	});
 	if (!result.caseDatabasePatch)
 		throw new Error("The submission did not return its saved record state.");
-	const cases = overlayCaseDatabasePatch(
+	// Like Preview's device journal, count only rows with a case action.
+	// A receipt may repeat an unchanged selected case from the opening.
+	const patch = result.caseDatabasePatch;
+	const unchanged = new Set(
+		patch.unchangedCaseIds === "all"
+			? patch.rows.map((row) => row.case_id)
+			: patch.unchangedCaseIds,
+	);
+	const changed = patch.rows.flatMap(({ case_id }) =>
+		unchanged.has(case_id) ? [] : [case_id],
+	);
+	const cases = retainSubmittedCases(
+		overlayCaseDatabasePatch(screen.entryCases, patch),
 		screen.entryCases,
-		result.caseDatabasePatch,
+		changed,
 	);
 	// A linked task sees the submitting entry plus its own committed effects.
 	// The session catalog also retains unrelated records learned by later Sync.
-	const retainedPatch = boundedFlatClose
-		? localDeviceCasePatch(result.caseDatabasePatch)
-		: result.caseDatabasePatch;
+	const retainedPatch = boundedFlatClose ? localDeviceCasePatch(patch) : patch;
 	const deviceCases = retainedPatch
-		? overlayCaseDatabasePatch(state.deviceCases, retainedPatch)
+		? retainSubmittedCases(
+				overlayCaseDatabasePatch(state.deviceCases, retainedPatch),
+				state.deviceCases,
+				changed,
+			)
 		: state.deviceCases;
 	const identity = {
 		...context.identity,

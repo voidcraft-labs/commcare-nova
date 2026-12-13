@@ -384,6 +384,13 @@ export interface AppTestSnapshot {
 	testPlaceIds: readonly string[];
 	testAssignmentPersonaIds: readonly string[];
 }
+
+/** Only a case action in this session's own receipt can keep a case
+ * available for submission after it leaves the restore. */
+export interface AppTestCaseSnapshot extends CaseDatabaseSnapshot {
+	readonly submittedCaseIds?: readonly string[];
+}
+
 export type AppTestScreen =
 	| { kind: "home" }
 	/** Android's home screen, where an Android session starts and its `home`
@@ -398,7 +405,7 @@ export type AppTestScreen =
 			selection?: PreviewMenuCaseSelection;
 			/** A retained shared choice belongs to the form that submitted it. */
 			previousFormUuid?: Uuid;
-			taskCases?: CaseDatabaseSnapshot;
+			taskCases?: AppTestCaseSnapshot;
 	  }
 	| {
 			kind: "details";
@@ -439,7 +446,7 @@ export type AppTestScreen =
 			 *  list opens with this mark rather than its menu, as Preview's
 			 *  parent case request resumes the list it was asked from. */
 			resumesList?: { readonly openedFrom?: "case-list-menu-item" };
-			taskCases?: CaseDatabaseSnapshot;
+			taskCases?: AppTestCaseSnapshot;
 			searchEntry?: SearchEvaluationInput["entry"];
 			registeredCaseId?: string;
 			/** The return frame ended on this search: its list shows no row
@@ -471,7 +478,7 @@ export type AppTestScreen =
 			formUuid: Uuid;
 			caseIds: readonly string[];
 			entry?: FormEvaluationEntry;
-			entryCases: CaseDatabaseSnapshot;
+			entryCases: AppTestCaseSnapshot;
 			aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
 			entryChoices?: readonly PreviewEntryChoice[];
 			heldEntryValues?: Readonly<Record<string, string>>;
@@ -525,7 +532,7 @@ export interface AppTestSessionState {
 	selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
 	/** The worker's device holds this snapshot until sync or identity switch;
 	 * submissions overlay their transaction-captured patch, including closed rows. */
-	deviceCases: CaseDatabaseSnapshot;
+	deviceCases: AppTestCaseSnapshot;
 	/** The after-submit frames still to run on this session's platform
 	 *  (`lib/preview/afterSubmitStack.ts`): on Android the destinations
 	 *  beneath the one that opened, on Web Apps never any. */

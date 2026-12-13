@@ -66,6 +66,7 @@ import { previousTaskFormChoices } from "../engine/previousTask";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import {
 	SearchChoiceUnavailable,
+	type SearchClaimSource,
 	searchClaimMemberships,
 	searchClaimSelection,
 } from "../engine/searchClaimSelection";
@@ -123,6 +124,7 @@ import {
 	appTestRecordsHaveDetails,
 	appTestScreenCaseLists,
 	appTestScreenForms,
+	appTestSearchSource,
 	appTestStepBack,
 	caseListMenuItemLanding,
 	enterAppTestForm,
@@ -141,6 +143,7 @@ import {
 	recheckAppTestEntryChoice,
 	resumeAppTestForm,
 } from "./records";
+import { retainSubmittedCases } from "./retainedState";
 import { submitAppTest } from "./submission";
 import type {
 	AppTestAction,
@@ -343,7 +346,7 @@ async function readAppTestFlatClose(
 			throw new AppTestActionError(
 				"The selected records are no longer available.",
 			);
-		return cases;
+		return retainSubmittedCases(cases, state.deviceCases);
 	} catch (error) {
 		if (error instanceof CaptureSubmissionRejectedError)
 			throw new AppTestActionError(error.message);
@@ -1075,10 +1078,7 @@ async function postAppTestClaims(
 						frame.moduleUuid === moduleUuid &&
 						frame.searchAnswers !== undefined,
 				);
-	const bySource = new Map<
-		Uuid,
-		{ caseIds: string[]; answers: { name: string; value: string }[] }
-	>();
+	const bySource = new Map<Uuid, SearchClaimSource>();
 	for (const choice of [...atResult, ...atForm]) {
 		if (!choice.claimable) continue;
 		// Earlier retained sessions may still carry a choice made before
@@ -1092,15 +1092,18 @@ async function postAppTestClaims(
 				),
 			)?.uuid ??
 			(screen.kind === "form" ? screen.moduleUuid : undefined);
-		const answers =
-			menu &&
-			(choice.searchSource?.answers ?? sourceFrame(menu)?.searchAnswers);
-		if (!menu || !answers)
+		const search =
+			choice.searchSource ?? (menu && appTestSearchSource(sourceFrame(menu)));
+		if (!search)
 			throw new AppTestActionError(new SearchChoiceUnavailable().message);
-		const group = bySource.get(menu) ?? { caseIds: [], answers: [...answers] };
+		const group: SearchClaimSource = bySource.get(search.moduleUuid) ?? {
+			...search,
+			caseIds: [],
+			answers: [...search.answers],
+		};
 		if (!group.caseIds.includes(choice.caseId))
 			group.caseIds.push(choice.caseId);
-		bySource.set(menu, group);
+		bySource.set(search.moduleUuid, group);
 	}
 	const memberships = [];
 	for (const [moduleUuid, source] of bySource) {
@@ -1112,16 +1115,19 @@ async function postAppTestClaims(
 		const prior = Object.entries(selections).flatMap(([id, selection]) => {
 			const menu = context.doc.modules[id];
 			if (!menu || !selection.cases.length) return [];
-			const answers =
-				selection.cases[0].searchSource?.answers ??
+			const search =
+				selection.cases[0].searchSource ??
 				(selection.cases.some((choice) => choice.claimable)
-					? sourceFrame(menu.uuid)?.searchAnswers
+					? appTestSearchSource(sourceFrame(menu.uuid))
 					: undefined);
 			return [
 				{
 					moduleUuid: menu.uuid,
 					caseIds: selection.cases.map((row) => row.caseId),
-					...(answers && { answers: [...answers] }),
+					...(search && {
+						answers: [...search.answers],
+						defaultSearch: search.defaultSearch,
+					}),
 				},
 			];
 		});
@@ -1131,22 +1137,14 @@ async function postAppTestClaims(
 				memberships.push(
 					await searchClaimSelection(
 						world,
-						{
-							moduleUuid,
-							...source,
-							defaultSearch: frame.searchEntry?.defaultSearch,
-						},
+						source,
 						appTestFormEntryRead(frame.formEntry),
 					),
 				);
 				continue;
 			}
 			memberships.push(
-				...(await searchClaimMemberships(
-					world,
-					[{ moduleUuid, ...source }],
-					prior,
-				)),
+				...(await searchClaimMemberships(world, [source], prior)),
 			);
 		} catch (error) {
 			if (error instanceof SearchChoiceUnavailable)
@@ -1214,7 +1212,11 @@ async function selectAppTestEntryRecord(
 		const taskCases =
 			priorCases === deviceCases
 				? priorCases
-				: overlayCaseDatabasePatch(deviceCases, priorCases);
+				: retainSubmittedCases(
+						overlayCaseDatabasePatch(deviceCases, priorCases),
+						priorCases,
+						deviceCases.submittedCaseIds,
+					);
 		const held = taskCases.rows.find(({ case_id }) => case_id === row.case_id);
 		if (!held || normalizeCaseScalarTextValue(held.case_type) !== row.case_type)
 			throw new AppTestActionError(new SearchChoiceUnavailable().message);

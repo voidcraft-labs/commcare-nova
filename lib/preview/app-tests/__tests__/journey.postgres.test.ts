@@ -2302,7 +2302,11 @@ it("runs a skip-to-results menu's default search without its fields' starting va
 			formsReadSearch: null,
 		}),
 	).toMatchObject({ ok: true });
+	expect(
+		await author.call("addPersonas", { personas: [{ name: "Other worker" }] }),
+	).not.toHaveProperty("error");
 	const doc = await author.currentDoc();
+	const [other] = Object.values(doc.personas ?? {});
 	const people = Object.values(doc.modules).find(
 		(module) => module.name === "People",
 	);
@@ -2319,6 +2323,12 @@ it("runs a skip-to-results menu's default search without its fields' starting va
 		expectedBlueprintSeq: 0,
 		input: {
 			purpose: "Open every person, then search the assigned region",
+			owners: [
+				{
+					recordId: "south-person",
+					owner: { kind: "persona", personaUuid: other.uuid },
+				},
+			],
 			scenario: {
 				records: [
 					{
@@ -2369,6 +2379,25 @@ it("runs a skip-to-results menu's default search without its fields' starting va
 		error:
 			"Confirm how the project space matches “Region” in Preview search settings.",
 	});
+	// The failed Search left the automatic Results in place. Claiming
+	// the southern record must still omit the northern starting value.
+	let chosen = await continueAppTest(scope, {
+		testId: begun.testId,
+		expectedStep: searched.step,
+		requestId: "choose-south",
+		action: { kind: "select", caseIds: ["south-person"] },
+	});
+	if (chosen.observation.screen === "details")
+		chosen = await continueAppTest(scope, {
+			testId: begun.testId,
+			expectedStep: chosen.step,
+			requestId: "confirm-south",
+			action: { kind: "continue" },
+		});
+	expect(chosen.observation.error).toBeUndefined();
+	expect(await appTestClaimRows(begun.testId)).toMatchObject([
+		{ host: "south-person" },
+	]);
 });
 
 it("searches every open record of the type when only the device list has a condition", async () => {
@@ -6004,6 +6033,171 @@ it.each(["web-apps", "android"] as const)(
 	},
 );
 
+it("saves a linked follow-up only on the Android device that closed the restored case", {
+	timeout: 30_000,
+}, async () => {
+	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+	const doc = buildDoc(
+		{
+			appId: scope.appId,
+			caseTypes: [
+				{ name: "job", properties: [{ name: "note", label: "Note" }] },
+			],
+			modules: [
+				{
+					name: "Jobs",
+					caseType: "job",
+					caseListConfig: list(),
+					forms: [
+						{
+							name: "Check job",
+							type: "close",
+							closeCondition: "#form/done = 'yes'",
+							fields: [f({ kind: "text", id: "done" })],
+						},
+						{
+							name: "Inspect",
+							type: "followup",
+							fields: [f({ kind: "text", id: "inspection" })],
+						},
+					],
+				},
+				{
+					name: "Notes",
+					caseType: "job",
+					caseListConfig: list(),
+					forms: [
+						{
+							name: "Add note",
+							type: "followup",
+							fields: [
+								f({
+									kind: "text",
+									id: "note",
+									caseWrite: { caseType: "job", property: "note" },
+								}),
+							],
+						},
+					],
+				},
+			],
+		},
+		(candidate) => {
+			const [jobs, notes] = candidate.moduleOrder;
+			const [note] = candidate.formOrder[notes];
+			candidate.forms[note].caseSelections = [
+				{
+					uuid: testUuid("job-choice"),
+					tag: "job",
+					name: "Job",
+					caseType: "job",
+					source: { kind: "choose", module: notes },
+				},
+			];
+			candidate.forms[candidate.formOrder[jobs][0]].formLinks = [
+				{
+					uuid: testUuid("add-job-note"),
+					target: { type: "form", moduleUuid: notes, formUuid: note },
+				},
+			];
+		},
+	);
+	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+	await h.seedAppWithBlueprint(verdict.nextDoc, {
+		id: scope.appId,
+		owner: scope.actorUserId,
+		projectId: scope.projectId,
+	});
+	let current = await startAppTest(scope, {
+		requestId: "start-job-check",
+		expectedBlueprintSeq: 0,
+		input: {
+			purpose:
+				"Follow a job into its note form after deciding whether to close it",
+			sessions: [
+				{ id: "first", platform: "android" },
+				{ id: "second", platform: "android" },
+				{ id: "browser", platform: "web-apps" },
+			],
+			scenario: {
+				records: ["pump", "valve", "pipe"].map((id) => ({
+					id,
+					caseType: "job",
+					name: id,
+				})),
+			},
+		},
+	});
+	const [jobs, notes] = doc.moduleOrder;
+	const [check] = doc.formOrder[jobs];
+	const [note] = doc.formOrder[notes];
+	const advance = async (sessionId: string, ...actions: AppTestAction[]) => {
+		current = await continueAppTest(scope, {
+			testId: current.testId,
+			requestId: `job-${current.step}`,
+			expectedStep: current.step,
+			actions: actions.map((action) => ({ sessionId, action })),
+		});
+		return current.observation;
+	};
+	const checkJob = async (sessionId: string, caseId: string, done: string) => {
+		if (sessionId !== "browser")
+			expect(await advance(sessionId, { kind: "continue" })).toMatchObject({
+				screen: "home",
+			});
+		return advance(
+			sessionId,
+			{ kind: "menu", moduleUuid: jobs },
+			{ kind: "select", caseIds: [caseId] },
+			{ kind: "continue" },
+			{ kind: "form", formUuid: check },
+			{ kind: "answer", answers: [{ path: "done", value: done }] },
+			{ kind: "submit" },
+		);
+	};
+	const linked = {
+		savedInTest: true,
+		screen: "form",
+		route: { formUuid: note, selectedRecordIds: ["pump"] },
+	};
+	// Both phones have the same worker and open the same next form. Only
+	// one receipt contains an actual change to the device's case.
+	expect(await checkJob("first", "pump", "no")).toMatchObject({
+		...linked,
+		effects: { caseDatabasePatch: { unchangedCaseIds: "all" } },
+	});
+	expect(await checkJob("second", "pump", "yes")).toMatchObject({
+		...linked,
+		effects: {
+			caseDatabasePatch: { rows: [{ case_id: "pump", status: "closed" }] },
+		},
+	});
+	const saveNote = (sessionId: string) =>
+		advance(
+			sessionId,
+			{ kind: "answer", answers: [{ path: "note", value: sessionId }] },
+			{ kind: "submit" },
+		);
+	expect(await saveNote("second")).toMatchObject({ savedInTest: true });
+	expect(await saveNote("first")).toMatchObject({
+		completed: false,
+		error: expect.stringContaining("not-found-or-out-of-scope"),
+	});
+	const records = sql.id(appTestNamespace(current.testId), "cases");
+	const saved = await sql`
+		SELECT status, properties->>'note' AS note FROM ${records} WHERE case_id = 'pump'
+	`.execute(h.db());
+	expect(saved.rows).toEqual([{ status: "closed", note: "second" }]);
+	expect(await checkJob("browser", "valve", "yes")).toMatchObject({
+		savedInTest: true,
+		screen: "browse",
+		results: { rows: [{ case_id: "pipe" }] },
+	});
+	await advance("second", { kind: "finish" });
+});
+
 it.each([
 	["web-apps", "Search"],
 	["web-apps", "default Search"],
@@ -6364,7 +6558,24 @@ it.each([
 it("finds a searched record beyond the session's restore and writes its claim row when its form opens, which a second session of the worker reads at its next device read", {
 	timeout: 30_000,
 }, async () => {
-	const author = makeAuthoringHarness({}, noMatchesDoc());
+	const fixture = structuredClone(noMatchesDoc());
+	const patients = fixture.modules[HOST_MODULE];
+	if (!patients.caseListConfig) throw new Error("Missing patient list");
+	patients.caseSearchConfig = {
+		formsReadSearch: true,
+		workflow: "skipToResults",
+	};
+	patients.caseListConfig.searchInputs = [
+		simpleSearchInputDef(
+			NAME_INPUT,
+			"patient_name",
+			"Patient name",
+			"text",
+			"case_name",
+			{ default: term(literal("Nobody registered")) },
+		),
+	];
+	const author = makeAuthoringHarness({}, fixture);
 	expect(
 		await author.call("addPersonas", {
 			personas: [{ name: "Alice" }, { name: "Bob" }],
@@ -6425,19 +6636,14 @@ it("finds a searched record beyond the session's restore and writes its claim ro
 		(persona) => persona.name === "Alice",
 	);
 	if (!alice) throw new Error("Missing saved worker.");
-	const searchFor = (sessionId: string) => [
-		{ sessionId, action: { kind: "menu", moduleUuid: HOST_MODULE } },
-		{
-			sessionId,
-			action: {
-				kind: "search",
-				answers: [{ name: "patient_name", value: "Maya" }],
-			},
-		},
-	];
+	const openPatients = (sessionId: string) => ({
+		sessionId,
+		action: { kind: "menu", moduleUuid: HOST_MODULE },
+	});
 
-	// The search reads the Project's open patients, not Alice's restore.
-	expect(await advance(searchFor("alice"))).toMatchObject({
+	// The automatic Search finds Maya despite the starting name. The
+	// claim at form entry must replay that Search after the menu and Details.
+	expect(await advance([openPatients("alice")])).toMatchObject({
 		results: {
 			kind: "rows",
 			rows: [
@@ -6472,7 +6678,18 @@ it("finds a searched record beyond the session's restore and writes its claim ro
 	// A second session of the same worker shares the worker's claim rows, as
 	// two devices of one worker share HQ's: its search finds the record held,
 	// and its device holds it at its next read.
-	expect(await advance(searchFor("again"))).toMatchObject({
+	expect(
+		await advance([
+			openPatients("again"),
+			{
+				sessionId: "again",
+				action: {
+					kind: "search",
+					answers: [{ name: "patient_name", value: "Maya" }],
+				},
+			},
+		]),
+	).toMatchObject({
 		sessionId: "again",
 		results: {
 			kind: "rows",

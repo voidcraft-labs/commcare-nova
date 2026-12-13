@@ -5,6 +5,10 @@ import {
 	moduleFormsReadSearch,
 	moduleSearchWorkflow,
 	moduleShowsFormsInMenuAbove,
+	SEARCH_ADDRESS_PARTS,
+	type SearchInputDef,
+	searchAddressMatchesBlankPicker,
+	searchAddressReceiverSources,
 	type Uuid,
 } from "@/lib/domain";
 import type { LanguageTag } from "@/lib/domain/localization";
@@ -27,7 +31,10 @@ import type { FormEvaluationContext } from "./formEvaluationTypes";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
 import { previewSessionValues } from "./identity";
 import { previewLookupData } from "./lookupEvaluation";
-import { withSearchInputExpressionValues } from "./runtimeBindings";
+import {
+	searchForBlankKey,
+	withSearchInputExpressionValues,
+} from "./runtimeBindings";
 import {
 	RANGE_DRAFT_PARTS,
 	readSearchAnswerKey,
@@ -88,6 +95,43 @@ export interface SearchEvaluationInput {
 	answers?: readonly { name: string; value: string }[];
 	/** Verify a result's complete submission instead of editing the screen. */
 	readonly submittedForChoice?: boolean;
+}
+
+/** A Web Apps address picker sends no answer of its own. Its pick or clear
+ * can change hidden widgets, including after Clear reset the whole screen. */
+function hiddenAddressAnswerKeys(
+	inputs: readonly SearchInputDef[],
+	drawn: readonly SearchInputDef[],
+	submitted: ReadonlyMap<string, string>,
+) {
+	const pickers = drawn.filter((input) => input.kind === "address");
+	const keys = new Set<string>();
+	if (!pickers.length) return keys;
+	for (const input of inputs) {
+		if (input.kind === "address" || !input.addressReceiver) continue;
+		if (input.kind !== "hidden" && !input.hidden) continue;
+		const receiver = input.addressReceiver;
+		const sources = searchAddressReceiverSources(receiver);
+		if (!pickers.some(({ uuid }) => sources.includes(uuid))) continue;
+		// A subscription with no component the picker publishes can only
+		// remove the initial value. A retained value must match that default.
+		if (
+			!submitted.has(input.name) ||
+			((receiver.kind === "address" || receiver.kind === "address-events") &&
+				SEARCH_ADDRESS_PARTS.some((part) => receiver.parts.includes(part)))
+		)
+			keys.add(input.name);
+		if (
+			input.kind !== "hidden" &&
+			input.allowBlank &&
+			pickers.some(
+				({ uuid, allowBlank }) =>
+					allowBlank && searchAddressMatchesBlankPicker(receiver, inputs, uuid),
+			)
+		)
+			keys.add(searchForBlankKey(input.name));
+	}
+	return keys;
 }
 
 /** Runs the authored Search screen in the same bounded worker as FormEngine.
@@ -276,10 +320,8 @@ async function searchSnapshot(
 		const submitted = input.submittedForChoice
 			? fromCaller(answers)
 			: undefined;
-		const answerKeys = searchInputAnswerKeys(
-			submitted ? drawnSearchInputs(inputs, rules) : inputs,
-			rules,
-		);
+		const drawn = submitted ? drawnSearchInputs(inputs, rules) : inputs;
+		const answerKeys = searchInputAnswerKeys(drawn, rules);
 		// A completed Search has no edit order. Start with the screen's
 		// generated answers and replace the editable values together before
 		// refreshing dependent choices. A missing key means the worker cleared
@@ -288,6 +330,12 @@ async function searchSnapshot(
 		// omitted set still has to match the screen's generated answers.
 		const undrawnKeys =
 			submitted && rules.searchClear && undrawnSearchAnswerKeys(inputs, rules);
+		if (submitted && undrawnKeys) {
+			for (const key of hiddenAddressAnswerKeys(inputs, drawn, submitted)) {
+				answerKeys.add(key);
+				undrawnKeys.delete(key);
+			}
+		}
 		const cleared =
 			submitted &&
 			undrawnKeys &&
@@ -310,7 +358,9 @@ async function searchSnapshot(
 					completed.delete(start);
 					completed.delete(searchDraftKey(part.name, "opening"));
 				}
-				completed.delete(key);
+				// An explicit blank stops a hidden widget reseeding its default.
+				if (run.hiddenWidgetKeys?.has(key)) completed.set(key, "");
+				else completed.delete(key);
 			}
 		}
 		const refresh = (draft: typeof values) =>
@@ -335,8 +385,10 @@ async function searchSnapshot(
 			);
 			if (blankRefusal !== undefined)
 				throw new FormEvaluationInputError(blankRefusal);
-			const undrawn = undrawnSearchAnswerRefusal(inputs, rules, name);
-			if (undrawn !== undefined) throw new FormEvaluationInputError(undrawn);
+			if (!completed) {
+				const undrawn = undrawnSearchAnswerRefusal(inputs, rules, name);
+				if (undrawn !== undefined) throw new FormEvaluationInputError(undrawn);
+			}
 			if (!answerKeys.has(name) || seen.has(name))
 				throw new FormEvaluationInputError(
 					`Search answer ${suppliedName} is unavailable or repeated.`,
@@ -349,14 +401,12 @@ async function searchSnapshot(
 				changed.delete(searchDraftKey(draft.name, "starting"));
 				changed.delete(searchDraftKey(draft.name, "opening"));
 			}
+			// Android has already formatted the posted days in the worker's zone.
+			const pickerDay =
+				!completed && rangeEnd && rules.searchRangeChosenDay === "utc-midnight";
 			if (value === "" && !completed) changed.delete(name);
 			else
-				changed.set(
-					name,
-					rangeEnd && rules.searchRangeChosenDay === "utc-midnight"
-						? androidSelectedRangeDay(value)
-						: value,
-				);
+				changed.set(name, pickerDay ? androidSelectedRangeDay(value) : value);
 			if (!completed) values = refresh(changed);
 		}
 		if (completed) values = refresh(completed);

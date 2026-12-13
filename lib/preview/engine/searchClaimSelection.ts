@@ -11,10 +11,8 @@ import {
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { previewMenuCaseContext } from "../menuProjection";
-import { previewPlatformRules } from "../platform";
 import { runningCaseSelectionQuery } from "./caseDataBindingHelpers";
 import { readSearchAnswerKey } from "./searchDraftKeys";
-import { searchInputAnswerKeys } from "./searchRunState";
 import {
 	type ServerSearchRequest,
 	type ServerSearchWorld,
@@ -59,8 +57,8 @@ type SearchClaimMembership = SearchClaimSelection & {
 	readonly prerequisiteModule?: Uuid;
 };
 
-/** The browser supplies only what a worker could type. The committed entry,
- * hidden values, result limit, and restore all come from the authorized world. */
+/** Each choice carries the complete submission that produced its Results.
+ * The committed screen determines which answers a worker could change. */
 async function selectionMembership(
 	world: ServerSearchWorld,
 	source: ClaimPriorSelection,
@@ -76,21 +74,8 @@ async function selectionMembership(
 	const search = searching ? effectiveCaseSearchConfig(mod) : undefined;
 	if (searching && (!search || (formEntry && search.formsReadSearch)))
 		throw new SearchChoiceUnavailable();
-	const fields = mod.caseListConfig?.searchInputs ?? [];
-	const names = new Set(fields.map(({ name }) => name));
-	const keys = searchInputAnswerKeys(
-		fields,
-		previewPlatformRules(world.device.platform),
-	);
-	const submittedForChoice =
-		search && !search.formsReadSearch && !prior && !source.defaultSearch;
-	const answers = source.defaultSearch
-		? undefined
-		: submittedForChoice
-			? source.answers
-			: source.answers?.filter((input) =>
-					keys.has(readSearchAnswerKey(input.name, names)),
-				);
+	const submittedForChoice = searching && !source.defaultSearch;
+	const answers = submittedForChoice ? source.answers : undefined;
 	const prepared = await serverRecordsRead(
 		world,
 		{ moduleUuid: source.moduleUuid, answers, formEntry, submittedForChoice },
@@ -107,10 +92,12 @@ async function selectionMembership(
 		(!searching && !prepared.read.restoreScope)
 	)
 		throw new SearchChoiceUnavailable();
-	// A standalone Search gives its result to the pending form datum.
-	// Check the submitted inputs, including hidden and starting values,
-	// against that step. A different run cannot supply this choice.
+	// Recheck generated values for every submitted Search, including a
+	// parent choice or an inline Search. A pending form datum also keeps
+	// the opening answers of a default Search.
 	if ((formEntry || submittedForChoice) && source.answers) {
+		const fields = mod.caseListConfig?.searchInputs ?? [];
+		const names = new Set(fields.map(({ name }) => name));
 		const values = prepared.search.inputValues;
 		const submitted = new Map(
 			source.answers.map(({ name, value }) => [
