@@ -647,7 +647,15 @@ and comparison. A write to a list of choices stores the submitted spelling
 as a choice code. A day already carries its ISO spelling and stays a single
 choice. For a comparison with a number, the other choice answer supplies
 its exact text. At storage, trim the case value first. Only spaces
-separate its choice codes.
+separate its choice codes. A verified string answer still goes through
+that conversion and validation. Only a case copy can keep a legacy
+choice spelling verbatim.
+
+Core's `selected()` tests the actual string in the chosen branch. A
+number, Boolean or date fails that test when reached. Compile the
+alternatives to a common scalar type and check for text at evaluation
+time so that an unused branch cannot prevent submission. A prefix
+test instead reads the device text of each operand.
 
 A Whole number answer loses the sign of zero in Core's `IntegerData` before
 XPath reads it. The term compiler binds `-0` as `0` for that question.

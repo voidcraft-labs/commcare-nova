@@ -887,36 +887,74 @@ function booleanScalar(expr: DomainExpression, ctx: ExpressionCompileContext) {
 	return sql`to_jsonb((${compileExpression(expr, ctx)})::boolean)`;
 }
 
-export function compileCaseScalar(
+function compileScalarBranches(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
-): AliasableExpression<unknown> {
+	branch: typeof compileCaseScalar,
+) {
 	// A predicate that compares one operand in several arms (`in`'s items,
 	// `between`'s bounds) reads it here, not through `compileExpression`:
 	// share it the same way.
 	const sharing = sharingScope(ctx.sharedOperands, expr);
 	if (sharing !== undefined)
 		return sharedOperandRead(sharing, expr, operandRow(ctx), (enclosing) =>
-			compileCaseScalar(expr, { ...ctx, sharedOperands: enclosing }),
+			branch(expr, { ...ctx, sharedOperands: enclosing }),
 		);
 	if (expr.kind === "call" && expr.fn === "index-of")
 		return compileCaseIndexOf(expr.args, ctx);
 	if (expr.kind === "call" && expr.fn === "cond")
-		return compileCond(expr.args, ctx, compileCaseScalar);
+		return compileCond(expr.args, ctx, branch);
 	if (expr.kind === "call" && expr.fn === "sleep")
-		return compileSleep(expr.args, ctx, compileCaseScalar);
+		return compileSleep(expr.args, ctx, branch);
 	if (expr.kind === "if")
-		return compileIf(expr.cond, expr.then, expr.else, ctx, compileCaseScalar);
+		return compileIf(expr.cond, expr.then, expr.else, ctx, branch);
 	if (expr.kind === "switch")
-		return compileSwitch(
-			expr.on,
-			expr.cases,
-			expr.fallback,
-			ctx,
-			compileCaseScalar,
-		);
+		return compileSwitch(expr.on, expr.cases, expr.fallback, ctx, branch);
 	if (expr.kind === "coalesce")
-		return compileCoalesce(expr.values, ctx, compileCaseScalar);
+		return compileCoalesce(expr.values, ctx, branch, true);
+}
+
+/** selected() checks the answer chosen by a branch, not the expression
+ * that chooses it. Keep the ordinary comparison and switch compilers. */
+function compileSelectionScalar(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	const choice = compileScalarBranches(expr, ctx, compileSelectionScalar);
+	if (choice) return choice;
+	const value = compileScalarLeaf(expr, ctx);
+	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
+	const scalar = typeof held === "object" ? held.nodes : held;
+	// A date has a printable spelling but is not a string. Keep a
+	// non-string tag until the check runs. A blank node has no date.
+	if (scalar !== "date") return value;
+	if (blankAnswer(expr, ctx)) return sql`null::jsonb`;
+	return sql`jsonb_build_array(${value})`;
+}
+
+/** The device text check is volatile, so an invalid answer fails only
+ * if the worker reaches it. */
+export function compileSelectionText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return sql<string>`public.nova_device_text_argument(${compileSelectionScalar(expr, ctx)}, 'selected')`;
+}
+
+export function compileCaseScalar(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
+	return (
+		compileScalarBranches(expr, ctx, compileCaseScalar) ??
+		compileScalarLeaf(expr, ctx)
+	);
+}
+
+function compileScalarLeaf(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> {
 	const generated = generatedScalar(expr, ctx);
 	if (generated) return unpackGeneratedScalar(generated);
 	if (
@@ -2097,6 +2135,22 @@ export function compileDeviceTextExpression(
 	end)`;
 }
 
+/** Only a numeric calculation needs the verified text exception, since its
+ * normal write coerces the answer to a number. A string result by itself
+ * does not make a choice answer a copy of text from a case. */
+function keepsCalculatedNumberText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	if (expr.kind !== "term" || expr.term.kind !== "field") return false;
+	const id = expr.term.uuid;
+	const type = ctx.formFieldTypes?.get(id);
+	return (
+		(type === "decimal" || type === "int") &&
+		ctx.bindings.calculatedFieldClasses?.get(id) === "string"
+	);
+}
+
 /** Keep the source of a final case leaf when saving to a typed property.
  * A selection carries the chosen branch's provenance. Arithmetic, casts and
  * worker answers supply new values and undergo normal destination validation. */
@@ -2135,7 +2189,7 @@ function compileCaseCopyWrite(
 		const id = expr.term.uuid;
 		const supplied = ctx.bindings.formFields?.get(id);
 		const actual = ctx.bindings.calculatedFieldClasses?.get(id);
-		if (actual === "string" && typeof supplied === "string")
+		if (keepsCalculatedNumberText(expr, ctx) && typeof supplied === "string")
 			return sql`jsonb_build_object('caseLeaf', ${supplied}::text)`;
 		if (actual === "number" && typeof supplied === "string") {
 			if (supplied === "") return sql`null::jsonb`;
@@ -2205,12 +2259,7 @@ export function compileSubmissionValue(
 		let mayCopyVerifiedAnswer = false;
 		if (ctx.bindings.calculatedFieldClasses !== undefined)
 			visitAssignmentOutputs(expr, [], (output) => {
-				if (
-					output.kind === "term" &&
-					output.term.kind === "field" &&
-					ctx.bindings.calculatedFieldClasses?.get(output.term.uuid) ===
-						"string"
-				)
+				if (keepsCalculatedNumberText(output, ctx))
 					mayCopyVerifiedAnswer = true;
 			});
 		if (
@@ -3292,7 +3341,7 @@ function compileCoalesce(
 	values: ReadonlyArray<DomainExpression>,
 	ctx: ExpressionCompileContext,
 	branch: BranchCompiler = compileResultBranchValue,
-	heldValue = branch === compileCaseScalar,
+	heldValue = false,
 ): AliasableExpression<unknown> {
 	const promotions =
 		branch === compileResultBranchValue
