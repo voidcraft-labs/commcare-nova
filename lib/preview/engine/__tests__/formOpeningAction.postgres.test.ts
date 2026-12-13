@@ -4091,6 +4091,8 @@ it.each([
 it("replays signed answers before saving mixed numeric calculations to the chosen case", async () => {
 	const ageId = testUuid("arithmetic-age");
 	const weightId = testUuid("arithmetic-weight");
+	const wholeId = testUuid("arithmetic-whole");
+	const decimalId = testUuid("arithmetic-decimal");
 	const textId = testUuid("arithmetic-text");
 	const rateId = testUuid("arithmetic-rate");
 	const smallId = testUuid("arithmetic-small");
@@ -4099,6 +4101,9 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 	const hiddenCount = testUuid("arithmetic-hidden-count");
 	const age = term(formField(ageId));
 	const weight = term(formField(weightId));
+	const whole = term(formField(wholeId));
+	const decimal = term(formField(decimalId));
+	const convertedAge: Expression = { kind: "call", fn: "number", args: [age] };
 	const text = term(formField(textId));
 	const converted: Expression = { kind: "call", fn: "number", args: [text] };
 	const writes: CaseOperationWrite[] = [
@@ -4111,6 +4116,18 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 			value: arith("*", arith("-", age, converted), weight),
 		},
 		{ property: "ratio", value: arith("div", age, weight) },
+		// IntegerData loses the sign of zero, DecimalData keeps it.
+		// A conversion of the numerator must not affect either denominator.
+		{ property: "whole_zero", value: arith("div", age, whole) },
+		{
+			property: "converted_whole_zero",
+			value: arith("div", convertedAge, whole),
+		},
+		{ property: "decimal_zero", value: arith("div", age, decimal) },
+		{
+			property: "converted_decimal_zero",
+			value: arith("div", convertedAge, decimal),
+		},
 		{ property: "remainder", value: arith("mod", text, weight) },
 		{ property: "adjustment", value: { kind: "negate", value: converted } },
 		{ property: "unbounded", value: arith("div", text, arith("-", age, age)) },
@@ -4158,6 +4175,8 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 		fields: [
 			{ uuid: ageId, kind: "int", id: "age" },
 			{ uuid: weightId, kind: "decimal", id: "weight" },
+			{ uuid: wholeId, kind: "int", id: "whole" },
+			{ uuid: decimalId, kind: "decimal", id: "fraction" },
 			{ uuid: textId, kind: "text", id: "full_name" },
 			{ uuid: rateId, kind: "text", id: "rate" },
 			{ uuid: smallId, kind: "decimal", id: "factor" },
@@ -4174,6 +4193,8 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 		entered: {
 			age: "12",
 			weight: "2.5",
+			whole: "-0",
+			fraction: "-0",
 			full_name: "3.5",
 			rate: "0.07",
 			factor: "1.0E-4",
@@ -4187,6 +4208,10 @@ it("replays signed answers before saving mixed numeric calculations to the chose
 			backwards: "-8.5",
 			weighted: "21.25",
 			ratio: "4.8",
+			whole_zero: "Infinity",
+			converted_whole_zero: "Infinity",
+			decimal_zero: "-Infinity",
+			converted_decimal_zero: "-Infinity",
 			remainder: "1",
 			adjustment: "-3.5",
 			unbounded: "Infinity",
