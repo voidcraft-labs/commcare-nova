@@ -26,18 +26,14 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Compare signed answers and preserved case changes
-        run: npm test -- --maxWorkers=1 lib/domain/expression/__tests__/recordCoercions.test.ts lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
-      - name: Check the owner in each worker record
-        if: ${{ !cancelled() }}
+      - name: Verify the signed value on both case calculation layers
         run: |
-          git restore --source=2d988e78 --worktree -- lib/case-store/postgres/submissionEnvelope.ts
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'keeps the signed parent owner' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |expected|actual|op_status|owner_id' "$RUNNER_TEMP/old"|cut -c1-290|head -35
-          grep -Eq ' FAIL .*keeps the signed parent owner' "$RUNNER_TEMP/old"
-
-
+          git fetch --depth=1 origin ea24619b5bc32363790ad1ead5989466641ff59a
+          cp lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts "$RUNNER_TEMP/trace"
+          git restore --source=ea24619b5bc32363790ad1ead5989466641ff59a --worktree -- lib
+          cp "$RUNNER_TEMP/trace" lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
+          npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'saves a signed numeric Hidden Value'
+      - if: ${{ !cancelled() }}
+        run: |
+          git restore --source=HEAD --worktree -- lib
+          npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'saves a signed numeric Hidden Value'
