@@ -798,6 +798,7 @@ def _retained_variant_sources(root, row, monkeypatch):
 @pytest.mark.parametrize("control", [
     None, "same-kind", "other-case", "other-case-type", "other-property", "multiple-choice",
     "type", "constraint", "relevant", "calculate", "retype",
+    "commcare-user", "user-owner-mapping-case", "commcare-case-claim",
 ])
 def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, control):
     """One changed answer or target must stop the two forms from proving the mixed pair."""
@@ -805,7 +806,18 @@ def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, contr
     variant_id = "hq-case-management/save-to-case-date-opened-from-a-number-and-text"
     row = next(row for row in json.loads((root / "matrix/variants.json").read_text()) if row["id"] == variant_id)
     base, variant = _retained_variant_sources(root, row, monkeypatch)
-    if control:
+    if control in ("commcare-user", "user-owner-mapping-case", "commcare-case-claim"):
+        # Keep both labels aligned with the menu. The selected case must
+        # still be an ordinary case for these two updates to form a pair.
+        menu = variant["modules"][0]
+        menu["case_type"] = control
+        for index in (1, 2):
+            filename = menu["forms"][index]["unique_id"] + ".xml"
+            xml = etree.fromstring(variant["_attachments"][filename].encode())
+            [block] = xml.xpath("//*[local-name()='opened']")
+            block.set(f"{{{manifest_usage.VELLUM}}}case_type", control)
+            variant["_attachments"][filename] = etree.tostring(xml, encoding="unicode")
+    elif control:
         index = 2 if control == "multiple-choice" else 1
         filename = variant["modules"][0]["forms"][index]["unique_id"] + ".xml"
         xml = etree.fromstring(variant["_attachments"][filename].encode())

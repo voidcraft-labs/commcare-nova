@@ -7,7 +7,7 @@ permissions:
 jobs:
   targeted:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7
         with:
@@ -25,23 +25,17 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Focused reader and writer checks
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{typeChangeMet,datetimeSavedStraight,catalog,sharedWriters,saveToCase.keys}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/commcare/validator/__tests__/{caseOperations,hiddenValueWriterAgreement}.test.ts lib/commcare/reader/__tests__/{defects,claimsBindManifest}.test.ts lib/deployment/hqChanges/__tests__/plan.test.ts lib/domain/__tests__/effectiveCaseTypes.test.ts
+      - uses: ./.github/actions/pull-test-image
+      - name: Verify typed and direct case IDs through a shared form
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{sharedWriters,workerRecordKeys,operationReadBack}.test.ts lib/preview/engine/__tests__/{submissionProgramAuthority,submissionProgramAcceptance.postgres}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check earlier mixed, linked and hidden writer behavior
+      - name: Check the earlier inferred property and placement
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=6caba450f9473a97268aade8f6ca1baff9a6bb97 --worktree -- lib/deployment/hqChanges/plan.ts lib/commcare/reader/caseManagement/{catalog,saveToCase}.ts lib/domain/expression/inference.ts
+          git restore --source=HEAD~ --worktree -- lib/domain/{advancedEntryDatums,basicCaseSlots}.ts lib/commcare/placement.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/deployment/hqChanges/__tests__/plan.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts -t 'answer saved through the parent link|selected case opening date claims|checks a returned Hidden Value as one answer' > "$RUNNER_TEMP/previous" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |FIELD_KIND|Error: |expected|actual' "$RUNNER_TEMP/previous" |cut -c1-430 |head -46
-          grep -Eq ' FAIL .*answer saved through the parent link' "$RUNNER_TEMP/previous"
-          grep -Eq ' FAIL .*selected case opening date claims' "$RUNNER_TEMP/previous"
-          grep -Eq ' FAIL .*checks a returned Hidden Value as one answer' "$RUNNER_TEMP/previous"
-
-          git restore --source=4b013ea14f906ad2b6499eb34b9047865c30a598 --worktree -- lib/deployment/hqChanges/plan.ts lib/commcare/reader/caseManagement/{catalog,saveToCase}.ts lib/domain/expression/inference.ts
-          if npm test -- --maxWorkers=1 lib/deployment/hqChanges/__tests__/plan.test.ts -t 'datetime .* saved through the parent link' > "$RUNNER_TEMP/moment" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |expected|actual' "$RUNNER_TEMP/moment" |cut -c1-324 |head -15
-          grep -Eq ' FAIL .*datetime moment saved through the parent link' "$RUNNER_TEMP/moment"
+          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/sharedWriters.test.ts -t 'a lookup Save to Case|checks the replacement only' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          tail -94 "$RUNNER_TEMP/old"
+          grep -q ' FAIL ' "$RUNNER_TEMP/old"
