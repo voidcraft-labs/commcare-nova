@@ -4,6 +4,7 @@ import { buildJobNoteBlueprint } from "@/e2e/lib/previousTaskSeed";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import { proseText } from "@/lib/domain/prose";
 import { submitFormAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import { readFormOpeningAction } from "../formOpeningAction";
@@ -39,7 +40,7 @@ it("reopens only the linked Basic picker for the job the worker just closed", as
 	if (!list) throw new Error("Expected a Notes list");
 	doc.caseTypes?.push({
 		name: "repair",
-		properties: [{ name: "note", label: "Note" }],
+		properties: [{ name: "note", label: proseText("Note") }],
 	});
 	list.additionalCaseTypes = ["repair"];
 	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
