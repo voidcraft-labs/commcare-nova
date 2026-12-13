@@ -54,7 +54,7 @@ def _questions(name, *, needs_cases):
     return form.tostring(xml_declaration=True).decode()
 
 
-def _author(author, mode):
+def _author(author, mode, *, parent_type="household"):
     """The designer builds the transaction, including the bind with no calculation (saveToCase.js::getBindList)."""
     app_id = _pages.new_app(author)
     _pages.turn_web_apps_on(author, app_id)
@@ -69,10 +69,8 @@ def _author(author, mode):
             "parent_no_calculation": ("household", ""),
             "parent_no_type": ("", "''"),
         }
-    elif mode == "direct":
-        links = {"parent": ("", "/data/full_name")}
     else:
-        links = {"parent": ("household", PARENT)}
+        links = {"parent": (parent_type, PARENT if lookup else "/data/full_name")}
     links["sibling"] = ("household", SECOND if lookup else "/data/sibling_key")
     update = {
         "case_id": "/data/visit_key", "case_type": "visit", "user_id": "/data/meta/userID",
@@ -223,34 +221,68 @@ def _assert_read(doc, mode, links):
     assert all(case_type["name"] for case_type in doc["caseTypes"])
 
 
-def test_an_active_link_can_save_the_id_with_a_blank_type_in_hq(hq, core_runner, editor_driver, tmp_path):
-    """A blank type on an active ID is distinct from the empty ID of an unlink."""
+def _source_reader(author, app_id):
+    from corehq import privileges
+
+    state = author.state
+    base = replace(BASE, configuration=CONFIGURATION, declaration=Declaration(runs_only_on=None))
+    with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+        with author.step("case-links-reader"):
+            credential = operations.seed_api_user(state, "case-links@example.invalid", edit_locations=True)
+
+    def capture():
+        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
+            responses = retain.app_reads(author, app_id, credential)
+            data, media = retain.project_data_reads(author, app_id, credential)
+        return retain.reading_input(responses, data, media, base, claims="full")
+
+    return capture
+
+
+@pytest.mark.parametrize(("mode", "parent_type", "answers", "expected"), [
+    pytest.param("direct", "", [OTHER],
+                 "questions/a-savetocase-case-type-outside-the-case-type-grammar-or-longer-than-255-characters",
+                 id="blank-type"),
+    pytest.param("lookup", "clinic", [NEW, OTHER],
+                 "questions/savetocase-block-outside-nova-s-own-block-shape", id="different-type"),
+])
+def test_nova_stops_at_an_active_link_whose_type_it_cannot_keep(
+    hq, core_runner, editor_driver, tmp_path, mode, parent_type, answers, expected,
+):
+    """An active ID can have a blank label. A household lookup can write a clinic label with no retype."""
     with hq_check(CONFIGURATION) as (state, record):
         author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
-        app_id, links = _author(author, "direct")
+        app_id, links = _author(author, mode, parent_type=parent_type)
         form = operations.held_app(state, app_id).get_module(0).get_form(0)
         saved = vellum.fresh_open_and_save(editor_driver, state, app_id, form.unique_id)
         assert saved.loaded and saved.saved and not saved.page_errors and not saved.question_errors(), saved
-        _assert_source(core_runner, saved.stored_source, "direct", links, LABEL)
+        _assert_source(core_runner, saved.stored_source, mode, links, LABEL)
         seed = _seed(core_runner, links)
         built = compare.build(state, app_id, record)
         assert not built.errors, built.errors
         with admitted(core_runner, arrange(built.files, tmp_path)) as native:
             assert native["admitted"], native["problems"]
-            result = _submit(state, core_runner, native["app"], form, seed, "direct", links, OTHER, SIBLING)
-        write_evidence("retained-case-links-direct", {"source": saved.stored_source, "outcome": result})
+            # The lookup links a household under the clinic label but removes the old link for a clinic ID.
+            results = [_submit(state, core_runner, native["app"], form, seed, mode, links, answer, SIBLING)
+                       for answer in answers]
+
+        journey = f"retained-case-links-{mode}-refused"
+        capture = _source_reader(author, app_id)
+        [read] = retain.run_bundle([{"id": journey, "mode": "first-read", "input": capture()}])
+        assert read["kind"] == "account", read
+        assert [row["code"] for row in read["findings"]] == [expected], read["findings"]
+        [finding] = read["findings"]
+        assert finding["place"]["kind"] == "question" and finding["place"]["path"] == "record_visit", finding
+        write_evidence(journey, {"source": saved.stored_source, "outcomes": results, "finding": finding})
 
 
 @pytest.mark.parametrize("mode", ["unlink", "lookup", "guarded"])
 def test_vellum_keeps_the_saved_link_action_after_adoption_and_a_later_nova_edit(
     hq, core_runner, editor_driver, tmp_path, mode,
 ):
-    from corehq import privileges
-
-    base = replace(BASE, configuration=CONFIGURATION, declaration=Declaration(runs_only_on=None))
     journey = f"retained-case-links-{mode}"
     with hq_check(CONFIGURATION) as (state, record):
-        author = Authoring(state, {}, base.id, editor_driver, state.operation)
+        author = Authoring(state, {}, BASE.id, editor_driver, state.operation)
         app_id, links = _author(author, mode)
         original = operations.held_app(state, app_id).get_module(0).get_form(0)
         menu_id, form_id, xmlns = original.get_module().unique_id, original.unique_id, original.xmlns
@@ -275,15 +307,7 @@ def test_vellum_keeps_the_saved_link_action_after_adoption_and_a_later_nova_edit
             write_evidence(f"{journey}-{stage}", {"source": saved.stored_source, "outcomes": results})
 
         observe("original", LABEL)
-        with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
-            with author.step("case-links-reader"):
-                credential = operations.seed_api_user(state, "case-links@example.invalid", edit_locations=True)
-
-        def capture():
-            with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
-                responses = retain.app_reads(author, app_id, credential)
-                data, media = retain.project_data_reads(author, app_id, credential)
-            return retain.reading_input(responses, data, media, base, claims="full")
+        capture = _source_reader(author, app_id)
 
         def publish(stage, source, mutations=None):
             publish_to = {"appId": app_id, "domain": state.domain}
