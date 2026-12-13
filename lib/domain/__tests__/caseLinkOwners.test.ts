@@ -636,9 +636,18 @@ it.each(["literal", "answer"] as const)(
 
 function openingAnswer() {
 	const { doc, next, last } = linkedVisits();
+	const form = doc.forms[next.formUuid];
 	const question = doc.fields[doc.fieldOrder[next.formUuid][0]];
 	if (question.kind !== "text") throw new Error("Expected a Text question.");
 	question.default_value = term(literal("visit-1"));
+	// The question's starting value must run before the root create reads it.
+	form.caseChangeGroups = [
+		{
+			group: "nova_operations",
+			defaultPosition: "first",
+			beforeDataField: "end",
+		},
+	];
 	const answer = term(formField(question.uuid));
 	const create: CaseOperation = {
 		uuid: testUuid("create-clinic"),
@@ -648,12 +657,12 @@ function openingAnswer() {
 		target: { kind: "new", expr: answer },
 		name: term(literal("Clinic")),
 	};
-	return { doc, next, last, form: doc.forms[next.formUuid], answer, create };
+	return { doc, next, last, form, answer, create };
 }
 
-it.each(["repeat", "selected case"] as const)(
-	"only a create in a row uses the edited answer as its ID (%s)",
-	(row) => {
+it.each(["opening answer", "literal", "repeat", "selected case"] as const)(
+	"follows the ID the create actually uses (%s)",
+	(source) => {
 		const { doc, next, last, form, answer, create } = openingAnswer();
 		const connect: CaseOperation = {
 			uuid: testUuid("refer-after-create"),
@@ -669,21 +678,20 @@ it.each(["repeat", "selected case"] as const)(
 			},
 			links: doc.forms[last.formUuid].caseOperations?.[0].links,
 		};
-		// Only this form supplies the referral. At opening it creates a
-		// clinic under visit-1. The worker can enter visit-2 before saving.
+		// Only this form supplies the referral. The root create captures
+		// visit-1 on opening. The worker can enter visit-2 before saving.
 		delete doc.forms[last.formUuid].caseOperations;
 		form.caseOperations = [create, connect];
-		const owners = () => {
-			const graph = appCaseRelationCatalog(doc);
-			return ["visit", "clinic", "reviewed", "village"].filter(
-				(type) => graph.edges(type, "referral").length,
-			);
-		};
-		expect(owners()).toEqual(["visit", "clinic", "reviewed", "village"]);
-		// Both blocks now read the submitted answer, even when the
-		// question itself stays outside the repeat.
-		if (row === "repeat") repeatReviews(doc, next.formUuid);
-		else {
+		if (source === "literal") {
+			create.target = { kind: "new", expr: term(literal("visit-1")) };
+			connect.target = { kind: "expression", expr: term(literal("visit-1")) };
+		}
+		// In either kind of row both blocks read the submitted answer,
+		// even when the question itself stays outside the repeat.
+		if (source === "repeat" || source === "selected case")
+			delete form.caseChangeGroups;
+		if (source === "repeat") repeatReviews(doc, next.formUuid);
+		if (source === "selected case") {
 			const list = doc.modules[next.moduleUuid].caseListConfig;
 			if (!list) throw new Error("Expected the Review list.");
 			list.selection = { kind: "multiple", maximum: 5 };
@@ -695,9 +703,48 @@ it.each(["repeat", "selected case"] as const)(
 					runsPerSelectedCase: true,
 				};
 		}
-		expect(owners()).toEqual(["clinic"]);
+		const all = ["visit", "clinic", "reviewed", "village"];
+		const graph = appCaseRelationCatalog(doc);
+		const owners = all.filter((type) => graph.edges(type, "referral").length);
+		expect(owners).toEqual(source === "opening answer" ? all : ["clinic"]);
 	},
 );
+
+it("keeps one opening ID across creates that read the same Text answer", () => {
+	const { doc, form, last, answer, create } = openingAnswer();
+	const overwrite: CaseOperation = {
+		uuid: testUuid("overwrite-clinic"),
+		id: "overwrite",
+		action: "create",
+		caseType: "reviewed",
+		target: { kind: "new", expr: answer },
+		name: term(literal("Reviewed visit")),
+	};
+	form.formLinks = [last.link];
+	form.caseOperations = [create, overwrite];
+	const owners = () => {
+		const graph = appCaseRelationCatalog(doc);
+		return ["visit", "clinic", "reviewed"].filter(
+			(type) => graph.edges(type, "referral").length,
+		);
+	};
+	// Both creates capture visit-1. If that is the selected visit,
+	// the second create replaces the first before the next form opens.
+	expect(owners()).toEqual(["visit", "reviewed"]);
+	overwrite.condition = { kind: "match-none" };
+	expect(owners()).toEqual(["visit", "clinic"]);
+	delete overwrite.condition;
+	const other = testUuid("other-id");
+	addFixtureField(doc, form.uuid, {
+		uuid: other,
+		id: "other_id",
+		kind: "text",
+		label: proseText("Other visit ID"),
+		default_value: term(literal("visit-2")),
+	});
+	overwrite.target = { kind: "new", expr: term(formField(other)) };
+	expect(owners()).toEqual(["visit", "clinic", "reviewed"]);
+});
 
 it("carries a change through the captured ID even after an answer edit", () => {
 	const { doc, form, last, answer, create } = openingAnswer();

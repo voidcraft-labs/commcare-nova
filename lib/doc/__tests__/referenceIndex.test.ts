@@ -1344,6 +1344,8 @@ describe("incremental maintenance", () => {
 		const operations = form.caseOperations;
 		if (!operations) throw new Error("Expected the member change and link.");
 		const [create, convert, , connect] = operations;
+		if (convert.action !== "update" || connect.action !== "update")
+			throw new Error("Expected the two updates.");
 		const target = { kind: "expression" as const, expr: term(formField(name)) };
 		const placement = (id: string): SaveToCasePlacement => ({
 			kind: "save-to-case",
@@ -1368,20 +1370,21 @@ describe("incremental maintenance", () => {
 				placement: placement(connect.id),
 			},
 		];
+		// An incoming form diff installs both changes before the question.
+		// Until the ID is known the pet list can follow the member link.
+		const answer = doc.fields[name];
+		delete doc.fields[name];
+		doc.fieldOrder[visit] = [];
 		doc.refIndex = buildReferenceIndex(doc);
-		// With one ID the patient alone gets the link. Until the target
-		// is known, the pet list may follow it to the new member too.
-		check(doc, false);
-		const missing = edit(doc, { kind: "removeField", uuid: name });
-		check(missing, true);
-		check(
-			edit(missing, {
-				kind: "addField",
-				parentUuid: visit,
-				field: doc.fields[name],
-			}),
-			false,
-		);
+		check(doc, true);
+		const complete = edit(doc, {
+			kind: "addField",
+			parentUuid: visit,
+			field: answer,
+		});
+		// With one ID only patients can own the link.
+		check(complete, false);
+		check(edit(complete, { kind: "removeField", uuid: name }), true);
 	});
 
 	it("rebinds a linked column as a menu or a sibling form changes how a rename runs", () => {

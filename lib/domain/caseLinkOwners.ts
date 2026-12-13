@@ -604,11 +604,14 @@ function openingChoices(
 	const typedChanges = new Map<Uuid, string>();
 	const supplied = new Map<Uuid, SelectionId>();
 	const created = new Map<SelectionId, CaseOperation>();
-	const createIdentity = (
-		op: CaseOperation,
-		value: Expression | undefined,
-	): KnownTarget | undefined => {
-		if (!value) return { kind: "op", opUuid: op.uuid };
+	const captured = new Map<Uuid, SelectionId>();
+	const createId = (op: CaseOperation, value: Expression | undefined) => {
+		const id: SelectionId = `selection:${op.uuid}`;
+		if (!value) {
+			keyed.set(op.uuid, op);
+			return bind(id, null, { kind: "op", opUuid: op.uuid });
+		}
+		if (value.kind === "id-of") return supplied.get(value.opUuid);
 		// A root create captures the answer when the form opens. Later
 		// changes through that create use its captured ID, but reading the
 		// question again can give a different ID. Both kinds of repeat
@@ -621,9 +624,24 @@ function openingChoices(
 				caseOperationRunsPerSelectedCase(op) &&
 				formSelectsSeveralCases(doc, formUuid)
 			)
-		)
-			return;
-		return { kind: "expression", expr: value };
+		) {
+			// A Text default runs once. Case Management assignments follow
+			// every authored create, so all successful captures of this
+			// answer agree. A Hidden Value can recalculate between them.
+			const field = value.term.uuid;
+			if (doc.fields[field]?.kind === "text" && address(value)) {
+				const earlier = captured.get(field);
+				if (earlier) return earlier;
+				captured.set(field, id);
+			}
+			return bind(id, null);
+		}
+		return bind(
+			id,
+			calculate(value, true),
+			{ kind: "expression", expr: value },
+			op.forEach?.repeat,
+		);
 	};
 	for (const op of operations) {
 		if (op.action === "own" || op.target?.kind === "session") {
@@ -632,18 +650,8 @@ function openingChoices(
 		} else if (op.target?.kind === "new" && !generatedCreate(op)) {
 			// A supplied ID or a retry with the same authored key can
 			// overwrite an existing case. Later changes through the create
-			// retain the same calculation or namespaced key.
-			const value = op.target.expr;
-			if (!value) keyed.set(op.uuid, op);
-			const id =
-				value?.kind === "id-of"
-					? supplied.get(value.opUuid)
-					: bind(
-							`selection:${op.uuid}`,
-							value ? calculate(value, true) : null,
-							createIdentity(op, value),
-							op.forEach?.repeat,
-						);
+			// retain the ID that the create supplied.
+			const id = createId(op, op.target.expr);
 			if (id !== undefined) {
 				supplied.set(op.uuid, id);
 				if (id === `selection:${op.uuid}`) created.set(id, op);
