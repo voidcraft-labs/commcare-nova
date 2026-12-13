@@ -196,6 +196,7 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, g
                 "holds": [{"key": "app", "pointer": "", "value": None}],
             }])
             assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
+            links._assert_link_claims(source, reading, "nova_operations/save", "companion")
             doc = {k: v for k, v in reading["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
             catalog = {row["name"]: row.get("relations", []) for row in doc["caseTypes"]}
             assert catalog["household"] == [COMPANION] and catalog["visit"] == ([] if guarded else [COMPANION])
@@ -235,6 +236,7 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, g
                           "document": {"doc": doc, "identity": wire}},
             }])
             assert read["kind"] == "read" and read["differences"] == [], read
+            links._assert_link_claims(fresh, read, "nova_operations/save", "companion")
             return doc, fresh
 
         adopted, refreshed = publish("adopted", capture(), LABEL)

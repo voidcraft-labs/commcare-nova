@@ -869,11 +869,13 @@ def test_saved_lookup_belongs_to_the_type_written_by_the_text_guard(hq, core_run
             })
 
         def read(stage, **extra):
+            source = capture()
             [reading] = retain.run_bundle([{
-                "id": f"lookup-text-guard-{stage}", "mode": "first-read", "input": capture(),
+                "id": f"lookup-text-guard-{stage}", "mode": "first-read", "input": source,
                 "holds": [{"key": "app", "pointer": "", "value": None}], **extra,
             }])
             assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
+            links._assert_link_claims(source, reading, "photo", "selected")
             doc = reading["held"][0]["found"]
             [form] = doc["forms"].values()
             [operation] = form["caseOperations"]
