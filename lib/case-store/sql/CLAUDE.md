@@ -175,6 +175,22 @@ cases that lack the property.
 `is-blank` is `coalesce(text, '') = ''`, so absent, JSON `null` and empty text
 all read blank.
 
+On a device, `=`, `!=`, each `in` member and each `switch` test compare the
+whole multiple-choice answer. Core's `XPathPathExpr` reads `SelectMultiData`
+through `XFormAnswerDataSerializer.java::serializeAnswerData`, joining the
+choice values in answer order with one space. An empty selection reads as
+blank. So `red blue` differs from both `red` and `blue red`, while
+`selected(answer, 'red')` holds. `compileExpression.ts::multiSelectComparisonText`
+keeps this reading on either side, including a branch that chooses between
+an answer and text. The submission still writes the JSONB array. HQ Search
+keeps its own indexed comparison rules.
+
+For membership, Core's `XPathSelectedFunc` accepts a literal or the answer
+to a single-choice question. `compileDeviceSelection` trims the token as
+Java does and looks for the whole space-delimited phrase in the answer.
+Two blanks match. A Boolean literal prints as quoted text, while a numeric
+literal stays a number even with a text annotation and fails validation.
+
 On submission, a Hidden Value inferred as Text can hold a number or a
 Boolean, just as a numeric answer can hold copied text. The class in
 `formFieldHeld` decides which one Core reads. A generated case update can
@@ -191,6 +207,12 @@ equals true but differs from 1. Ordering reads true as 1. A number held as
 `1.0E-4` equals `0.0001`. The string with that spelling fails Core’s text
 conversion to a number. A blank numeric question matches a blank switch
 case. A numeric NaN in a calculation matches neither blank nor itself.
+When a form updates a parent, a later calculation sees the trimmed case
+name and the original answer for the owner. A managed owner update
+reads the question directly. Storage normalization happens afterward.
+On an Advanced load, the form path names the first case change. The
+update map takes each property from the last change that supplies it
+on that load. Linked parent updates keep their separate paths.
 
 A read standing where a condition belongs is Core's `toBoolean` of the value it
 unpacks to (`compilePredicate.ts::compileBareRead`): a form answer's truth is
@@ -299,6 +321,12 @@ children. As a result, `>= 0` finds parents with a qualifying child and
 bound spelling stays with the condition so publishing does not retokenize it.
 
 ## Case-list sort keys
+
+A calculated Search results column can compare each candidate with
+the row on display. Inside a nested predicate, `listedCase` keeps the
+displayed row's alias and case type for both a typed value and its stored
+text. A whole multi-select answer and a test for one of its choices use
+that same row.
 
 A Results read orders by the case list's order plan
 (`lib/domain/caseListOrder.ts`), each rule one `SortKey` of `lib/case-store/store.ts`. Each key compiles under the read's columns reading (`QueryArgs.reading.columns`, "Readings").
@@ -645,6 +673,12 @@ make a wrong identifier, depth, type, app, or Project change the expected result
 do not use an alternate valid path that reaches the same destination.
 
 ### Submission value bindings
+
+An absolute question path, a relative path to the same question and its
+`#form` spelling all read the answer from the operation's active iteration
+(`TreeReference.java::contextualize`).
+Comparisons and membership checks use the original answer, including
+repeated spaces in a text branch.
 
 A Hidden Value can inherit a list of choices from one branch and take
 another. A replayed number or Boolean keeps its class through calculation

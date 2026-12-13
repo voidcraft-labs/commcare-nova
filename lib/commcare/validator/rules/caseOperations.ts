@@ -168,6 +168,7 @@ import {
 	formLinkProjectionContext,
 } from "../../formLinkProjection";
 import { type ValidationError, validationError } from "../errors";
+import { withFormChildren } from "../formLogicFindings";
 import { checkErrorDetails, type LookupTypeIndex } from "../lookupTypeContext";
 
 interface OperationFieldContext {
@@ -3200,7 +3201,10 @@ function validateExpressionSlot(
 		);
 		return;
 	}
-	const result = checkExpression(expression, typeContext);
+	const result = checkExpression(
+		expression,
+		withFormChildren(ctx.doc, typeContext),
+	);
 	const typeErrors = slotTypeErrors(result, options.fieldOwnsAssignment);
 	if (typeErrors.length > 0)
 		errors.push(

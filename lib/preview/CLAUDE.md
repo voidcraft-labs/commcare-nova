@@ -63,6 +63,14 @@ class. Only `current()` reads the answers of the operation that requested the
 filter. The operation can run from the root without supplying repeat answers
 there, including when the repeat has no rows.
 
+Advanced changes on one load share an update map. The last source for each
+property and linked case path wins before relevance or **Save only if changed**
+can omit it. Both the write and a later calculation use that source.
+For a rename, follow the question the action names. A fixed text column can
+give it a trimmed copy of the answer. When the action uses the answer itself,
+the submission and a later calculation keep its spaces. Core trims the
+name and owner in its local case.
+
 ## Unavailable inline choice answers
 
 Formplayer resolves each selection when it builds the visible question tree.
@@ -315,6 +323,9 @@ remains date-only. This does not change event-history policy.
 Finite numeric calculated/default answers for `single_select` and `multi_select`
 use the shared `numericAnswerText` after unpacking in
 `engine/calculatedAnswer.ts::calculatedAnswer`. Generic XPath string conversion remains unchanged.
+When a form submits a multiple-choice answer, `selectAnswerTokens` splits it
+on ordinary spaces, just as Core reads the selection. A nonbreaking space
+inside a lookup value stays part of one choice, including in case updates.
 
 The lookup choice check evaluates form expressions across workers without
 assuming the server's time zone or locale. It supplies the `unknown` day-number
@@ -2979,6 +2990,12 @@ without manufacturing a Next.js request. Submission worker overlays match the
 `commcare-user` row's `hq_user_id`, not its distinct case UUID. The menu's
 default search runs where `caseListPhase.ts::caseListStep` is `results` with
 nothing submitted, in both the running app and journey observations.
+
+Resolve the case placement plan before evaluating a saved change, even on a
+form that has never been published. Case Management can assign the owner
+in an update after creating a case. An Advanced extension can generate that
+assignment from the current worker. Keep the initial owner and the update
+separate when a later calculation reads them.
 
 Form checks and isolated journey answers share `engine/formAnswerValue.ts`: typed location coordinates use the production picker formatter; malformed supplied values fail as test-input errors before evaluation. Raw location strings must satisfy the same grammar as case storage. Authored defaults and worker validation remain engine observations. This does not exercise the map or device GPS.
 

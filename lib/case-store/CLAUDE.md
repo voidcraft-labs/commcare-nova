@@ -294,9 +294,18 @@ both owner spellings are submitted, Core reads the last physical leaf as both
 `@owner_id` and `userid`. HQ applies the owner to its case column and stores the
 custom `userid` in its property map. Preview uses the physical form order for the
 receipt, including the question order in a several-case update.
-For an imported owner update with raw spelling, Core trims the submitted
-leaf. Postgres keeps the spelling received by HQ and applies HQ's owner
-fallback for an explicit empty value.
+For an owner update that reads the answer directly, including one on a
+linked case, Core trims the submitted leaf. Postgres keeps the spelling
+received by HQ and applies HQ's owner fallback for an explicit empty value.
+An update of the linked case's name can read a separate trimmed answer.
+
+For a Case Management registration, the initial owner and the answer
+that assigns the case are separate leaves. A skipped answer leaves the
+initial owner in place. A later calculation can read the update answer
+including its spaces, even when Core trims the stored owner. In a Save
+to Case create the owner belongs to the create itself, and an optional
+second assignment belongs to its update. Use the planned placement on
+the first run as well as the one recorded after publishing.
 
 The older bounded opening has separate limits of 101 physical close effects and 256 KiB of compact selected-case data with direct indices and property types. A read-only bounded follow-up can select up to 500 records under the same byte limit. A bounded follow-up uses the same authorized opening and selection recheck and records the submission without case changes. It checks the projected bytes before the relationship lock and again with the selected cases locked. Each raw database projection is measured and returned in one SQL snapshot. The bounded path locks schema keys without reading raw validator documents and performs the unconditional status change after checking the locked row and stored schema. The receipt replays before recalculating the live budget.
 

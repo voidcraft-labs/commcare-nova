@@ -104,6 +104,7 @@ import type { ReaderKnownCaseTypes } from "../types";
 import type { ReadSourceNames } from "../xform";
 import {
 	agreedComparedTypes,
+	type ComparedEvidence,
 	type ComparedType,
 	comparedTypes,
 	mergedCandidates,
@@ -1991,7 +1992,7 @@ function withComparedTypes(
 					declared.data_type === typed))
 		);
 	};
-	const found: ComparedType[] = [];
+	const found: ComparedEvidence[] = [];
 	const required: { readonly one: RequiredType; readonly index: number }[] = [];
 	pending.forEach((registration, index) => {
 		if (!live[index]) return;
@@ -2067,7 +2068,10 @@ function withComparedTypes(
 		if (!equal(doc) && equal(withTypes(doc, asMoments)))
 			found.push(...asMoments);
 	});
-	const agreed = agreedComparedTypes(found);
+	const agreed = agreedComparedTypes(
+		found,
+		required.map(({ one }) => one),
+	);
 	const compared = withTypes(doc, agreed);
 	const typedByComparison = new Set(
 		agreed.map((one) => JSON.stringify([one.caseType, one.property])),

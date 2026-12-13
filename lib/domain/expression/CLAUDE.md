@@ -341,6 +341,46 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   admits them; where a device evaluates one, it must be a single choice, since a
   device tests the whole value as one choice, and a value of no type (a `null`)
   is refused there too, since it prints as the blank text does.
+  Both operands must give Core strings in every result branch. This includes
+  branches of a Hidden Value, a generated case change or a Connect
+  calculation, even through copies of that value. `calculatedSource` checks
+  those branches in the slot where the calculation runs. A form can copy
+  a case ID or read through a wildcard root even where the submission
+  rule can read only the copy. A calculated ID in a repeat keeps its class
+  through a copy or `id-of`. A root create sets its ID as text at opening,
+  and a lookup by ID also returns text. A relationship taken from an
+  answer keeps that answer's class. A Hidden Value bound to a Time or
+  to one or several choices gives a calculated Date to XPath as text.
+  A successful `index-of` returns a number even though a miss gives blank text.
+  A query repeat's row index is a number in the count placement, where
+  `jr-insert` writes an integer element. Model iteration keeps the
+  index in an untyped attribute and XPath reads its text.
+  Numbers and Booleans keep their classes (`Recalculate.java::wrapData`).
+  The checker follows a shared calculation separately through a choice
+  answer and through a direct read. When the export
+  wraps a fixed column such as an external ID in its text guard, a later
+  read gets text. The same applies to formatted date and time answers,
+  including those saved through a parent link. Where Case Management
+  names a case or saves its external ID directly from a Date and time
+  question, the case node holds the answer's calendar day as a Date.
+  A Save to Case calculation that formats the same day gives text.
+  A timestamp formatter
+  leaves a copied value of unknown type alone. A raw name, owner or
+  linked case ID also keeps its original class. Case Management reads
+  the answer directly for an owner, including a parent's owner. A
+  worker update or an Advanced load can rename a case directly from
+  an answer unless an action supplies its trimmed or formatted sibling.
+  Ordinary Save to Case name and owner calculations give text. Before a first
+  publish, the first eligible worker update takes the Basic action.
+  When several changes share an Advanced load, a property read names
+  the first change and takes its value from the change that supplies
+  that property. Each source uses one
+  context so a cycle reaches the checker's existing recursion guard.
+  A record Boolean
+  literal prints as quoted text, while a Boolean calculation does not.
+  Annotating a number as text leaves it unquoted. For a device, the checker
+  refuses that spelling in membership and in comparisons with a whole
+  multiple-choice answer, including the tests within `in` and `switch`.
 - `quotient` divides whole numbers: the record checker refuses a decimal
   operand (`number-value` reason `whole-number-quotient`), as the record
   dialect does; `div` divides decimals.
@@ -510,6 +550,11 @@ Python or Postgres.
 
 ## Record rules worth knowing
 
+- When a calculation reads a submitted case change, derive the answer from
+  its placement. A worker name or fixed text property can read the original
+  answer directly. If another change creates a trimmed answer for the same
+  question, the worker change can read that sibling too. Resolve the shared
+  form once before classifying either value.
 - A whole Save to Case property calculation can use the form's numeric
   conversion on its own answers. `caseWriteNumberText.ts` recognizes only
   direct answers typed as whole numbers, decimals or text, numeric literals,
