@@ -5086,12 +5086,26 @@ it("projects translated choice labels in Results and Details while preserving st
 	await step({ kind: "finish" });
 });
 
-it.each([false, true])(
-	"retains two open worker forms across a competing submission and explicit sync (current-store guard: %s)",
+it.each([
+	[false, "direct"],
+	[true, "direct"],
+	[true, "linked"],
+] as const)(
+	"retains two open worker forms across a competing submission and explicit sync (current-store guard: %s, %s Cancel)",
 	{
 		timeout: 20_000,
 	},
-	async (guarded) => {
+	async (guarded, entry) => {
+		const linked = entry === "linked";
+		const target = { type: "form", moduleUuid: "Jobs", formUuid: "Cancel" };
+		const linkToCancel = {
+			toolName: "addFormLinks",
+			input: {
+				moduleUuid: "Jobs",
+				formUuid: "Start",
+				links: [{ link: { target } }],
+			},
+		};
 		const doc = await createEvaluationApp(
 			[
 				{
@@ -5100,6 +5114,7 @@ it.each([false, true])(
 					forms: [
 						{ name: "Complete", type: "followup" },
 						{ name: "Cancel", type: "followup" },
+						...(linked ? [{ name: "Start", type: "followup" as const }] : []),
 					],
 				},
 			],
@@ -5200,6 +5215,7 @@ it.each([false, true])(
 						input: { moduleUuid: "Jobs", formUuid, post_submit: "app_home" },
 					},
 				]),
+				...(linked ? [linkToCancel] : []),
 			],
 		);
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
@@ -5212,7 +5228,7 @@ it.each([false, true])(
 		const startInput = {
 			purpose:
 				"Hold a cancellation open while another worker completes the same job",
-			sessions: [{ id: "coordinator" }, { id: "worker" }],
+			sessions: [{ id: "coordinator", platform: "web-apps" }, { id: "worker" }],
 			scenario: {
 				records: [
 					{
@@ -5268,8 +5284,22 @@ it.each([false, true])(
 				error: "This form is not offered by the current record list.",
 			},
 		});
+		const enter = open("coordinator", linked ? "Start" : "Cancel").slice(1);
+		if (linked) {
+			// Start makes no change. Its link supplies the same job to Cancel
+			// through the menu's ordinary single-case choice.
+			const opened = await advance([...enter, { action: { kind: "submit" } }]);
+			expect(opened).toMatchObject({
+				observation: {
+					savedInTest: true,
+					screen: "form",
+					name: "Cancel",
+					route: { selectedRecordIds: ["job-1"] },
+				},
+			});
+		}
 		const held = await advance([
-			...open("coordinator", "Cancel").slice(1),
+			...(linked ? [] : enter),
 			{
 				action: {
 					kind: "answer",
