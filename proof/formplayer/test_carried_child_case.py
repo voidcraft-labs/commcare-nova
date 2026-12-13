@@ -165,6 +165,7 @@ def _journey(editor_driver, evidence, walk):
         carried._publish_twice(
             author, app_id, original, observe, evidence, check_doc=_check_doc,
             question="note", label=LABEL, edited=EDITED, link=("nova_operations/episode", "referral"),
+            new_case_name="episode_name",
         )
 
 

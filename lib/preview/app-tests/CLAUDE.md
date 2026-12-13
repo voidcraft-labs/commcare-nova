@@ -222,9 +222,11 @@ when configured. Android keeps the offered result.
 
 The same platform rule applies when a form link or Previous supplies a
 choice, including a menu choice that opens its only match automatically.
-An automatic link can carry a child ID allocated by the submitting entry.
-Even on an ordinary case list, Android keeps that choice and its saved
-type when Save to Case used the ID and changed the type.
+An automatic link can carry the submitted registration or a child ID
+allocated by the submitting entry. Even on an ordinary case list,
+Android keeps that choice and its saved type when Save to Case used
+the ID and changed the type. A Basic list includes its additional
+case types when Web Apps checks the ID and offers a replacement.
 Web Apps walks the target choices in order and stops at the first
 missing record. On that submission response the local list opens empty.
 Formplayer checks the full list but leaves the screen partly initialized

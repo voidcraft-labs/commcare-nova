@@ -190,6 +190,7 @@ export const PREVIOUS_VISIT_NOTE = testUuid("previous-visit-note");
 export function buildPreviousSharedCaseBlueprint(
 	appId: string,
 	extraChoice: "Visit note" | "Another note",
+	completionList: "automatic" | "mixed" = "automatic",
 ): BlueprintDoc {
 	const visits = testUuid("previous-visits");
 	const list = () => {
@@ -237,7 +238,10 @@ export function buildPreviousSharedCaseBlueprint(
 				uuid: completion,
 				name: "Completion",
 				caseType: "visit",
-				caseListConfig: list(),
+				caseListConfig:
+					completionList === "mixed"
+						? { ...list(), additionalCaseTypes: ["clinic"] }
+						: list(),
 				forms: [
 					{
 						uuid: finish,
@@ -333,7 +337,7 @@ export function buildPreviousSharedCaseBlueprint(
 			],
 		},
 		(doc) => {
-			if (doc.modules[completion])
+			if (doc.modules[completion] && completionList === "automatic")
 				doc.modules[completion].autoSelectSingle = true;
 			const [households] = doc.moduleOrder;
 			const [parent] = doc.formOrder[households];

@@ -27,6 +27,7 @@ import {
 	formCaseSelections,
 	ownFormChoice,
 } from "@/lib/domain/advancedEntryDatums";
+import { copiedIdExpression } from "@/lib/domain/caseLinkOwners";
 import {
 	entryDatumCaseId,
 	entryNewCaseKeyNumbering,
@@ -124,59 +125,85 @@ function readsOnlySubmittedIds(node: WireExpr, ids: SubmittedIds): boolean {
 	}
 }
 
+interface SubmittedEntry {
+	readonly app: string;
+	readonly form: Uuid;
+	readonly key: string;
+	readonly operations: readonly OperationEffectRecord[];
+}
+
 /** The entry allocates a child ID even if its create never runs. A Save
  * to Case block can create the case by reading that same datum. Require
  * the exact ID and an executed create that uses this allocation. A Text
  * answer can have the same spelling, as can an unrelated restored row. */
 function submittedChildIds(
 	doc: BlueprintDoc,
-	app: string,
-	receipt: {
-		readonly form_uuid: Uuid;
-		readonly entry_key: string;
-		readonly creates: readonly OperationEffectRecord[];
-	},
+	entry: SubmittedEntry,
 	rows: readonly EntryDatumId[],
 ) {
 	const ids = new Map<string, { value: string }>();
-	if (!receipt.creates.length) return ids;
+	if (!entry.operations.length) return ids;
 	const key = entryNewCaseKeyNumbering();
 	const allocated = new Map<string, string>();
 	const suppliers = new Map<Uuid, string>();
 	for (const row of rows) {
 		const ref = row.refs[0];
 		if (ref?.kind !== "new-child-case") continue;
-		const value = entryDatumCaseId(app, receipt.entry_key, key(ref));
+		const value = entryDatumCaseId(entry.app, entry.key, key(ref));
 		if (!row.scalar || !row.caseCreationOperationUuid) continue;
 		allocated.set(row.id, value);
 		suppliers.set(row.caseCreationOperationUuid, row.id);
 	}
 	if (!allocated.size) return ids;
 	const datumId = entryDatumIdResolver(rows);
-	const form = doc.forms[formContentUuid(doc, receipt.form_uuid)];
+	const form = doc.forms[formContentUuid(doc, entry.form)];
+	// An id-of can only read an earlier create. Follow exact copies in
+	// operation order, all the way back to the child that allocated the ID.
 	for (const operation of form.caseOperations ?? []) {
 		if (
 			operation.action !== "create" ||
 			operation.forEach ||
-			operation.target.kind !== "new"
+			operation.target.kind !== "new" ||
+			!operation.target.expr
 		)
 			continue;
-		const expr = operation.target.expr;
-		if (
-			expr?.kind !== "term" ||
-			expr.term.kind !== "session-datum" ||
-			expr.term.datum.kind !== "new-child-case"
-		)
-			continue;
-		const id = datumId(expr.term.datum);
+		const copy = copiedIdExpression(operation.target.expr);
+		const id =
+			copy?.kind === "id-of"
+				? suppliers.get(copy.opUuid)
+				: copy?.kind === "term" &&
+						copy.term.kind === "session-datum" &&
+						copy.term.datum.kind === "new-child-case"
+					? datumId(copy.term.datum)
+					: undefined;
 		if (id) suppliers.set(operation.uuid, id);
 	}
-	for (const { operationUuid, caseId } of receipt.creates) {
-		const id = suppliers.get(operationUuid);
-		if (id && caseId && allocated.get(id) === caseId)
-			ids.set(id, { value: caseId });
+	for (const effect of entry.operations) {
+		if (effect.action !== "create" || effect.executed !== true) continue;
+		const id = suppliers.get(effect.operationUuid);
+		if (id && effect.caseId && allocated.get(id) === effect.caseId)
+			ids.set(id, { value: effect.caseId });
 	}
 	return ids;
+}
+
+/** An App Test has already evaluated the link on the server. Its submitted
+ * operation and the browser's receipt must identify the same child. */
+export function carriesSubmittedChild(
+	doc: BlueprintDoc,
+	entry: SubmittedEntry & { readonly module: Uuid },
+	caseId: string,
+): boolean {
+	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const rows = entryDatumIds(doc, ctx, entry.module, entry.form);
+	for (const { value } of submittedChildIds(doc, entry, rows).values())
+		if (value === caseId) return true;
+	return false;
+}
+
+interface ChoiceRecheck {
+	readonly caseId: string;
+	readonly created: boolean;
 }
 
 /** A device patch can include many records. Check the tip of this worker's
@@ -190,10 +217,8 @@ export async function verifiedAutomaticCaseCarry(
 ): Promise<
 	| {
 			readonly bound?: string;
-			/** Can restart only this list, never supply a selection. */
-			readonly recheck?: FormOpeningProjection["choices"][number] & {
-				readonly child?: true;
-			};
+			/** Can restart only the matched lists, never supply a selection. */
+			readonly rechecks?: ReadonlyMap<Uuid, ChoiceRecheck>;
 			readonly choices: ReadonlyMap<Uuid, string>;
 	  }
 	| undefined
@@ -216,8 +241,9 @@ export async function verifiedAutomaticCaseCarry(
 			sql<string | null>`result->>'blueprintDigest'`.as("blueprintDigest"),
 			sql<boolean>`result->'recordSelection' is null`.as("scalar"),
 			sql<readonly OperationEffectRecord[]>`jsonb_path_query_array(result,
-				'$.operations[*] ? (@.action == "create" && @.executed == true
-					&& @.iteration == 0 && @.selection == 0)')`.as("creates"),
+				'$.operations[*] ? (@.iteration == 0 && @.selection == 0)')`.as(
+				"operations",
+			),
 			sql<
 				string | null
 			>`case when result->'primaryCaseIds' = jsonb_build_array(result->'primaryCaseIds'->>0)
@@ -242,6 +268,12 @@ export async function verifiedAutomaticCaseCarry(
 
 	const source = doc.forms[receipt.form_uuid];
 	if (!source) return;
+	const submittedEntry: SubmittedEntry = {
+		app: audience.app,
+		form: source.uuid,
+		key: receipt.entry_key,
+		operations: receipt.operations,
+	};
 	const keepsResult =
 		previewPlatformRules(audience.device.platform).automaticChoiceRewind ===
 		"keep-result";
@@ -276,11 +308,13 @@ export async function verifiedAutomaticCaseCarry(
 		if (effectivePostSubmit(doc, source.uuid) === "previous")
 			return { choices };
 		// A dependent chooser or a survey can reach Previous through
-		// Otherwise too. Replay with the signed prefix on its actual route.
+		// Otherwise too. A condition can read a child ID even when
+		// Previous keeps only the earlier choices on this route.
 		const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
-		const ids = new Map<string, { value: string }>();
+		const rows = entryDatumIds(doc, ctx, audience.module, source.uuid);
+		const ids = submittedChildIds(doc, submittedEntry, rows);
 		const own = ownFormChoice(doc, source.uuid);
-		for (const row of entryDatumIds(doc, ctx, audience.module, source.uuid)) {
+		for (const row of rows) {
 			if (!row.scalar) continue;
 			for (const ref of row.refs) {
 				if (ref.kind !== "form-selection") continue;
@@ -319,15 +353,15 @@ export async function verifiedAutomaticCaseCarry(
 	const implicit =
 		entrySelectionSettings(doc.forms[audience.form]) === undefined;
 	// A link can supply this choice by name or as the implicit menu case.
-	const restartFor = (caseId: string, child = false) => ({
-		choices: new Map<Uuid, string>(),
-		recheck: {
-			selection: own.uuid,
-			caseId,
-			...(child && { child: true as const }),
-		},
-	});
-	const restart = keepsResult || !primaryId ? undefined : restartFor(primaryId);
+	const restart =
+		keepsResult || !primaryId
+			? undefined
+			: {
+					choices: new Map<Uuid, string>(),
+					rechecks: new Map<Uuid, ChoiceRecheck>([
+						[own.uuid, { caseId: primaryId, created: false }],
+					]),
+				};
 	// Previous may keep the command and pop a later picker. Web Apps
 	// rechecks the retained primary wherever it appears in that walk.
 	if (
@@ -369,7 +403,7 @@ export async function verifiedAutomaticCaseCarry(
 	// can still supply its ID after the submitted blocks change its type.
 	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
 	const rows = entryDatumIds(doc, ctx, menu, source.uuid);
-	const ids = submittedChildIds(doc, audience.app, receipt, rows);
+	const ids = submittedChildIds(doc, submittedEntry, rows);
 	const submitted = ownFormChoice(doc, source.uuid);
 	const primary =
 		!primaryId || (!registration && submitted?.source.kind !== "choose")
@@ -385,7 +419,7 @@ export async function verifiedAutomaticCaseCarry(
 						),
 				);
 	if (primary && primaryId) ids.set(primary.id, { value: primaryId });
-	if (!ids.size) return;
+	if (!ids.size && keepsResult) return;
 
 	let possible = formLinkEntries(source).filter(
 		(entry) =>
@@ -445,7 +479,7 @@ export async function verifiedAutomaticCaseCarry(
 			break;
 		}
 	}
-	if (!target) return sharedRestart;
+	if (!target || !ids.size) return sharedRestart;
 
 	const { matched } = matchFrameToSource(
 		targetFrameChildren(doc, ctx, target),
@@ -463,6 +497,7 @@ export async function verifiedAutomaticCaseCarry(
 			.map((row) => row.uuid),
 	);
 	const choices = new Map<Uuid, string>();
+	const rechecks = sharedRestart?.rechecks ?? new Map<Uuid, ChoiceRecheck>();
 	for (const row of destinations) {
 		const sourceId = sources.get(row.id);
 		if (!row.scalar || !sourceId) continue;
@@ -472,13 +507,16 @@ export async function verifiedAutomaticCaseCarry(
 		if (!ref || !allowed.has(ref.selection)) continue;
 		// Web Apps must recheck even a certain creation link. Android
 		// keeps the matched new-case ID even if the form just closed it.
-		const child = sourceId !== primary?.id;
-		if (!certain || (!keepsResult && (registration || child))) {
-			if (ref.selection === own.uuid) return restartFor(caseId, child);
+		const created = registration || sourceId !== primary?.id;
+		if (!certain || (!keepsResult && created)) {
+			// Several independent pickers can match the same new case. Web
+			// Apps stops at the first one whose list rejects that ID.
+			if (created || ref.selection === own.uuid)
+				rechecks.set(ref.selection, { caseId, created });
 			continue;
 		}
 		if (!implicit) choices.set(ref.selection, caseId);
 		else if (ref.selection === own.uuid) return { bound: caseId, choices };
 	}
-	return sharedRestart ?? { choices };
+	return { choices, rechecks };
 }

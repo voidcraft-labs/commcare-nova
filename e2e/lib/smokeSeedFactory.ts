@@ -877,9 +877,10 @@ export async function createSmokeBuilders(
 
 	async function seedPreviousSharedCase(
 		extraChoice: Parameters<typeof buildPreviousSharedCaseBlueprint>[1],
+		completionList?: Parameters<typeof buildPreviousSharedCaseBlueprint>[2],
 	) {
 		const appId = await seedRuntimeApp("Shared visits", (id) =>
-			buildPreviousSharedCaseBlueprint(id, extraChoice),
+			buildPreviousSharedCaseBlueprint(id, extraChoice, completionList),
 		);
 		await caseStore.insert({
 			appId,
@@ -887,9 +888,10 @@ export async function createSmokeBuilders(
 				case_type: "clinic",
 				case_name: "Clinic",
 				status: "open",
-				properties: {},
+				properties: completionList === "mixed" ? { note: "Clinic note" } : {},
 			},
 		});
+		if (completionList === "mixed") return { appId };
 		for (const name of ["First visit", "Second visit"]) {
 			await caseStore.insert({
 				appId,
@@ -1527,6 +1529,8 @@ export async function createSmokeBuilders(
 		},
 		"previous-shared-case": () => seedPreviousSharedCase("Another note"),
 		"previous-extra-visit": () => seedPreviousSharedCase("Visit note"),
+		"mixed-visit-registration": () =>
+			seedPreviousSharedCase("Another note", "mixed"),
 		"allocated-child": async () => {
 			const appId = await seedRuntimeApp(
 				"Episode review",

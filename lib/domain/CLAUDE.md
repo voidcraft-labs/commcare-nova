@@ -703,6 +703,11 @@ new opening type. An incoming link to one choice leaves the other choices’
 lists intact. A manual assignment has a separate type check on the case
 it carries. The link catalog and reference index use the same evidence
 (`automaticCarryInputs`), including a source with no case writes.
+Match selections first, then IDs allocated for a registration or a
+child outside a repeat. Each ID keeps its place even if its own
+creation is disabled. A saved block can write under that ID before
+Case Management runs. Match the declared type and follow the submitted
+changes to find the case type Android passes on.
 Check a saved property's type against the case the form receives,
 even when the guard after the write restores the declared type.
 An incoming choice can change the write without changing the final

@@ -22,6 +22,7 @@ import {
 	registeredCaseOnDevice,
 	selectionsAfterRegistrationReturn,
 } from "../caseListRegistration";
+import { carriesSubmittedChild } from "../engine/automaticCaseCarry";
 import { validateCaptureSubmissionProjection } from "../engine/captureSubmissionValidation";
 import {
 	buildSubmissionOperationProgram,
@@ -656,18 +657,30 @@ export async function submitAppTest(
 				const target = next.route;
 				// The server evaluated this frame from the submitting entry.
 				// Even a plain menu needs the platform's choice behavior when
-				// the link supplies one of that entry's child IDs.
-				const carriedId =
-					target.carried.kind === "carried" ? target.carried.caseId : undefined;
-				const child =
+				// the link supplies a registration or child ID from that entry.
+				const walks = entryWalksChoices(context.doc, target.formUuid);
+				const registeredId =
+					mutation.kind === "registration" && result.primaryCaseIds.length === 1
+						? result.primaryCaseIds[0]
+						: undefined;
+				const created =
+					!walks &&
 					!next.collection &&
-					carriedId &&
-					form.caseOperations?.some(
-						(operation) =>
-							operation.action === "create" &&
-							caseIdFor(operation.uuid) === carriedId,
-					);
-				if (child || entryWalksChoices(context.doc, target.formUuid)) {
+					target.carried.kind === "carried" &&
+					(registeredId === target.carried.caseId ||
+						(built.program?.entryCaseKeys?.size &&
+							carriesSubmittedChild(
+								context.doc,
+								{
+									app: scope.appId,
+									form: screen.formUuid,
+									module: screen.moduleUuid,
+									key: enteredKey,
+									operations: result.operations,
+								},
+								target.carried.caseId,
+							)));
+				if (walks || created) {
 					// An implicit menu choice has no named selection on the
 					// frame. Bind its single carried ID to the form's own datum.
 					const own = ownFormChoice(context.doc, target.formUuid);

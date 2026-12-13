@@ -2367,13 +2367,16 @@ references but has not requested a full list. Core's
 show an empty list with eligible records still available. Search and
 automatic selection still follow the list settings. A fresh list request,
 including a blank filter submission, reads the eligible records. The
-empty response belongs only to that arrival and that choice. A signed
-restart for an unavailable primary case never licenses using it as a
-replacement.
+empty response belongs only to that arrival and that choice. When a
+link supplies the same new case to several independent choices, each
+picker checks that ID against its own list. The first rejection drops
+the rest of the carried choices. A signed restart for an unavailable
+case never licenses using it as a replacement.
 
 Where the rejected choice precedes the form command, its replacement
-opens the menu. Web Apps also rechecks a linked child on an ordinary
-case-first list, whether or not it opens a sole match automatically.
+opens the menu. Web Apps also rechecks a linked registration or child
+on an ordinary case-first list, whether or not it opens a sole match
+automatically. A Basic list offers all its configured case types.
 A link can supply that list with a bound
 case ID. Each form uses its own selection identity for the same physical
 datum, even when two named choices have different source forms. A second

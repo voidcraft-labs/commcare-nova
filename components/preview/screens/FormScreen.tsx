@@ -2713,9 +2713,15 @@ function ReadyFormScreen({
 				route.carried.kind === "carried"
 					? route.carried
 					: undefined;
-			const linkedChild =
+			const linkedType =
 				linkedCase &&
-				submission.childCases.find((row) => row.caseId === linkedCase.caseId);
+				(result.kind === "registration" && linkedCase.caseId === result.caseId
+					? caseDatabasePatch.rows.find(
+							(row) => row.case_id === linkedCase.caseId,
+						)?.case_type
+					: submission.childCases.find(
+							(row) => row.caseId === linkedCase.caseId,
+						)?.caseType);
 			/* Web Apps replays the common choice before either command. A link's
 			 * signed opening checks its choice. Previous ends on the menu, so it
 			 * has to check the list here without opening a form. */
@@ -2746,13 +2752,14 @@ function ReadyFormScreen({
 				const shared = sharedMenuChoice(doc, route.formUuid);
 				if (shared?.menu === route.moduleUuid) {
 					// A menu's implicit picker receives its case as the form's
-					// bound ID. A submitted child can need this picker again
+					// bound ID. A newly created case can need this picker again
 					// even on a list that never selects a match automatically.
 					let caseId: string | undefined;
 					if (shared.implicit) {
 						if (
 							linkedCase?.caseId &&
-							(linkedChild || entryWalksChoices(doc, route.formUuid))
+							(linkedType !== undefined ||
+								entryWalksChoices(doc, route.formUuid))
 						)
 							caseId = linkedCase.caseId;
 					} else
@@ -3124,9 +3131,7 @@ function ReadyFormScreen({
 												: [
 														{
 															caseId: linkedCase.caseId,
-															...(linkedChild && {
-																caseType: linkedChild.caseType,
-															}),
+															...(linkedType && { caseType: linkedType }),
 															...(linkedCase.caseName !== undefined && {
 																caseName: linkedCase.caseName,
 															}),

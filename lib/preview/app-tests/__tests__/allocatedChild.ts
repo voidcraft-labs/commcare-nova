@@ -87,7 +87,19 @@ export function allocatedChildDoc(
 								}),
 							],
 						},
-						{ uuid: inspect, name: "Inspect episode", type: "followup" },
+						{
+							uuid: inspect,
+							name: "Inspect episode",
+							type: "followup",
+							fields: [
+								f({
+									uuid: testUuid("episode-comment"),
+									kind: "text",
+									id: "comment",
+									label: proseText("Inspection comment"),
+								}),
+							],
+						},
 					],
 				},
 			],

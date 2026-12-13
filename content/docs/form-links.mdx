@@ -208,12 +208,19 @@ The same difference applies if a registration form opens and closes a
 case in one submission. Android can carry the new case into the next
 form. Web Apps checks whether the case still appears on the list.
 
+A form can also create a child case and change its type. For example,
+a household form opens an episode and immediately marks it as reviewed.
+An automatic link can still pass that child to an episode form. Android
+keeps the child. Web Apps checks the episode list and can ask the worker
+to choose another episode.
+
 If the menu asks for a visit before a form, choosing a replacement brings
 up the menu’s forms, even if the link named a particular one. If the form
 was already chosen, the worker continues in that form with the new visit.
 
 In Android Preview, a case outside the list can travel with the link when
-Preview can confirm the destination from the saved case ID. A condition
+Preview can confirm the destination from the saved case ID. For a child,
+Preview also checks that the submitted form created that child. A condition
 that depends on a worker’s role or a table can change after submission.
 If Preview can’t confirm which link ran, it checks the list and may ask
 you to reopen the form. An App Test can follow the link

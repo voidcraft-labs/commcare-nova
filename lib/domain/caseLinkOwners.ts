@@ -242,16 +242,6 @@ function observedTypes(
 	return result;
 }
 
-function frameDoc(doc: BlueprintDoc | PersistableDoc): BlueprintDoc {
-	// Root alignment caches by object identity. A mutable document can be
-	// read twice across an edit, so give each reading a fresh container.
-	return "fieldParent" in doc
-		? isDeeplySettled(doc)
-			? doc
-			: { ...doc }
-		: asWalkableDoc(doc);
-}
-
 interface Allocation {
 	readonly operationUuid: Uuid;
 	readonly caseType: string;
@@ -278,7 +268,7 @@ function frameAllocations(
 	const owner = firstModuleListingForm(doc.formOrder, entry);
 	const menu = owner === undefined ? undefined : doc.modules[owner];
 	if (!menu) return [];
-	const source = frameDoc(doc);
+	const source = "fieldParent" in doc ? doc : asWalkableDoc(doc);
 	// A parent selector's final eligibility itself depends on these
 	// connections. Read only the triggers, as for the entry's choices.
 	if (advancedKindTriggers(source, menu.uuid).length)
@@ -312,7 +302,7 @@ function frameChoices(doc: PersistableDoc, entry: Uuid): FrameChoice[] {
 	const owner = firstModuleListingForm(doc.formOrder, entry);
 	const menu = owner === undefined ? undefined : doc.modules[owner];
 	if (!menu) return [];
-	const source = frameDoc(doc);
+	const source = "fieldParent" in doc ? doc : asWalkableDoc(doc);
 	const selections = entrySelections(
 		source,
 		{

@@ -191,10 +191,17 @@ def _wire_identity(doc, original):
     return wire
 
 
-def _check_changes(source, reading, source_menu):
+def _check_changes(source, reading, source_menu, *, new_case_name=None):
     changes = set(reading["firstPublish"])
     assert "forms-and-settings-rewritten" in changes
     assert changes == {row["id"] for row in reading["firstPublishPlaces"]}
+    if new_case_name is not None:
+        places = {row["id"]: row["places"] for row in reading["firstPublishPlaces"]}
+        path = f"/form/{source_menu}.0/xform/data"
+        trimmed = f"{path}/nova_trimmed_{new_case_name}"
+        assert places["hidden-values-added"] == [trimmed], places
+        assert {trimmed, f"{path}/{new_case_name}"} <= set(places["case-names-checked"]), places
+        changes -= {"hidden-values-added", "case-names-checked"}
     assert changes <= {"forms-and-settings-rewritten", "incomplete-forms-tile-hidden", "case-settings-respelled",
                        "list-settings-respelled", "form-titles-written", "media-maps-respelled"}, changes
     # Saving the Basic form's settings changes the spelling of its two empty icon maps.
@@ -206,7 +213,8 @@ def _check_changes(source, reading, source_menu):
             assert not any((form.get(key) or {}).values()), (key, form.get(key))
 
 
-def _publish_twice(author, app_id, original, observe, evidence, *, check_doc, question, label, edited, link=None):
+def _publish_twice(author, app_id, original, observe, evidence, *, check_doc, question, label, edited, link=None,
+                   new_case_name=None):
     """A Basic follow-up in the last menu leads to another form. Edit the destination after HQ saves both."""
     from corehq import privileges
 
@@ -234,7 +242,7 @@ def _publish_twice(author, app_id, original, observe, evidence, *, check_doc, qu
         check_doc(doc)
         if link:
             links._assert_link_claims(source, reading, *link)
-        _check_changes(source, reading, len(original) - 1)
+        _check_changes(source, reading, len(original) - 1, new_case_name=None if edit else new_case_name)
         application = reading["application"]
         with author.step(f"publish-carried-{stage}"):
             reply = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))

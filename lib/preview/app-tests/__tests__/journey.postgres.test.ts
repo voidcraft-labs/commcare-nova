@@ -6657,12 +6657,21 @@ it.each([
 	},
 );
 
-it.each(PLATFORMS)(
-	"%s follows an allocated child ID after Save to Case changes its type",
-	async (platform) => {
+it.each([
+	["android", "episodes only"],
+	["web-apps", "episodes only"],
+	["web-apps", "episodes and reviewed cases"],
+] as const)(
+	"%s follows an allocated child ID after Save to Case changes its type (%s)",
+	async (platform, listed) => {
 		const { doc, households, episodes, start, finish } = allocatedChildDoc(
 			scope.appId,
 		);
+		if (listed === "episodes and reviewed cases") {
+			const list = doc.modules[episodes].caseListConfig;
+			if (!list) throw new Error("Expected an episode list");
+			list.additionalCaseTypes = ["reviewed"];
+		}
 		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
@@ -6709,7 +6718,8 @@ it.each(PLATFORMS)(
 			SELECT case_id FROM ${cases} WHERE case_type = 'reviewed'
 		`.execute(h.db());
 		expect(reviewed.rows).toHaveLength(1);
-		if (platform === "web-apps") {
+		const retry = platform === "web-apps" && listed === "episodes only";
+		if (retry) {
 			expect(linked).toMatchObject({
 				screen: "browse",
 				route: { moduleUuid: episodes },
@@ -6723,8 +6733,7 @@ it.each(PLATFORMS)(
 			).toMatchObject({ screen: "menu", route: { moduleUuid: episodes } });
 			await step({ kind: "form", formUuid: finish });
 		}
-		const caseId =
-			platform === "android" ? reviewed.rows[0].case_id : "eligible";
+		const caseId = retry ? "eligible" : reviewed.rows[0].case_id;
 		expect(current.observation).toMatchObject({
 			screen: "form",
 			route: { formUuid: finish, selectedRecordIds: [caseId] },
@@ -6741,7 +6750,7 @@ it.each(PLATFORMS)(
 					rows: [
 						{
 							case_id: caseId,
-							case_type: platform === "android" ? "reviewed" : "episode",
+							case_type: retry ? "episode" : "reviewed",
 							properties: { note: "Done" },
 						},
 					],
@@ -6754,6 +6763,7 @@ it.each(PLATFORMS)(
 
 it.each([
 	["web-apps", "implicit", "closed registration", "both forms"],
+	["web-apps", "implicit", "closed registration", "a Basic list with clinics"],
 	["web-apps", "implicit", "clinic", "both forms"],
 	["web-apps", "implicit", "clinic", "Finish alone"],
 	["web-apps", "implicit", "clinic", "separate Browse"],
@@ -6769,6 +6779,7 @@ it.each([
 	"%s follows an %s visit link from a %s with %s",
 	async (platform, choice, route, menu) => {
 		const registration = route === "closed registration";
+		const withClinics = menu === "a Basic list with clinics";
 		const closes = route === "visit closed by Finish";
 		const initial = route === "clinic" ? "clinic-1" : "visit-1";
 		const start = testUuid("start");
@@ -6837,7 +6848,9 @@ it.each([
 						uuid: completion,
 						name: "Completion",
 						caseType: "visit",
-						caseListConfig: list(),
+						caseListConfig: withClinics
+							? { ...list(), additionalCaseTypes: ["clinic"] }
+							: list(),
 						forms: forms.map((uuid) => ({
 							uuid,
 							name: uuid === finish ? "Finish visit" : "Inspect visit",
@@ -6854,7 +6867,7 @@ it.each([
 				],
 			},
 			(candidate) => {
-				candidate.modules[completion].autoSelectSingle = true;
+				if (!withClinics) candidate.modules[completion].autoSelectSingle = true;
 				if (choice === "explicit") {
 					// Each form owns its choice. The common tag puts the same
 					// case before either command on the Completion menu.
@@ -6918,7 +6931,8 @@ it.each([
 			{ kind: "answer", answers: [{ path: "opening", value: "Begin" }] },
 			{ kind: "submit" },
 		);
-		const visit = platform === "android" ? initial : "visit-2";
+		const visit =
+			platform === "android" ? initial : withClinics ? "clinic-1" : "visit-2";
 		if (platform === "android") {
 			// Finish got its case through the link. Previous keeps that same
 			// choice on the menu even when only the other visit is still open.
@@ -6948,7 +6962,7 @@ it.each([
 				results: { kind: "empty" },
 			});
 			expect(await step({ kind: "page", offset: 0 })).toMatchObject({
-				results: { totalCount: 2 },
+				results: { totalCount: withClinics ? 3 : 2 },
 			});
 			await step({ kind: "select", caseIds: [visit] });
 		}

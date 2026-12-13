@@ -43,6 +43,10 @@ const SEEDS: ReadonlyArray<readonly [string, BlueprintDoc]> = [
 		"previous extra visit",
 		buildPreviousSharedCaseBlueprint("extra-visit", "Visit note"),
 	],
+	[
+		"mixed visit list after registration",
+		buildPreviousSharedCaseBlueprint("mixed-visit", "Another note", "mixed"),
+	],
 	["deep links", buildDeepLinksBlueprint("deep-links-app")],
 	[
 		"deep links with batch selection",

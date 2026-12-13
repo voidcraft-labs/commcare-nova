@@ -34,7 +34,7 @@ import {
 	moduleFormsReadSearch,
 	moduleHasCaseListMenuItem,
 } from "./modules";
-import { isSettled } from "./settled";
+import { isDeeplySettled, isSettled } from "./settled";
 import type { Uuid } from "./uuid";
 
 /** A physical entry. A browse entry includes its own selection; a case-list
@@ -247,7 +247,9 @@ export function rootSelectionAlignment(
 		boundMismatches,
 		parentSelectionConflict,
 	};
-	if (prepared !== undefined) return result;
+	// Case changes can ask for the same entry twice during one edit.
+	// An unfinished edit keeps its identity while its selections change.
+	if (prepared !== undefined || !isDeeplySettled(doc)) return result;
 	let byEntry = alignments.get(doc);
 	if (byEntry === undefined) {
 		byEntry = new Map();
@@ -921,7 +923,7 @@ export function entryDatumSupplies(
 			};
 		}
 	} else result = caseListStepSupplies(doc, point.module);
-	if (prepared !== undefined) return result;
+	if (prepared !== undefined || !isDeeplySettled(doc)) return result;
 	let byPoint = supplies.get(doc);
 	if (byPoint === undefined) {
 		byPoint = new Map();

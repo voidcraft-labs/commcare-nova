@@ -1300,13 +1300,11 @@ async function readOpening(
 		): boolean {
 			if (keepsResult || kept === true) return false;
 			if (automaticCarry || (receiptRange && kept !== false)) return true;
-			const retry = automatic?.recheck;
-			return (
-				retry !== undefined &&
-				retry.selection === selection &&
-				retry.caseId === caseId &&
-				rows.has(caseId)
-			);
+			const retry =
+				selection === undefined
+					? undefined
+					: automatic?.rechecks?.get(selection);
+			return retry?.caseId === caseId && rows.has(caseId);
 		}
 		if (!args.previous && owner.caseSelections === undefined) {
 			const isCaseForm = owner.type === "followup" || owner.type === "close";
@@ -1326,12 +1324,9 @@ async function readOpening(
 			const under = parent
 				? parentCaseConstraint(doc, selectingMenu, menuSelections[parent])
 				: undefined;
-			// A menu can also be waiting for a replacement after Web Apps
-			// rejected a linked child. Only the signed step can resume it.
-			const walks =
-				bound.length === 0 &&
-				(entryWalksChoices(doc, args.form) ||
-					(!keepsResult && previous?.pendingSelectionModule === selectingMenu));
+			// A form whose datum opens its single match automatically walks its
+			// menu's choices here instead; each one is checked as it is reached.
+			const walks = bound.length === 0 && entryWalksChoices(doc, args.form);
 			if (
 				sealedRecords &&
 				!args.recordSelection?.endpoint &&
@@ -1377,11 +1372,11 @@ async function readOpening(
 						!automaticCarry,
 					));
 				if (kept !== true) {
+					const retry = own && automatic?.rechecks?.get(own.uuid);
 					if (
 						restartRefusedChoice(kept, automaticCarry, own?.uuid, bound[0]) &&
 						(entryWalksChoices(doc, args.form) ||
-							(automatic?.recheck?.child &&
-								automatic.recheck.caseId === bound[0]))
+							(retry?.created && retry.caseId === bound[0]))
 					)
 						bound = [];
 					else if (kept === false) return unavailable;
@@ -1676,7 +1671,7 @@ async function readOpening(
 					next.moduleUuid,
 					[choice.caseId],
 					under,
-					true,
+					!implicit || menuEntriesAreAdvanced(doc, args.module),
 					next.chosenCaseIds,
 					manual === undefined && !automaticCarry,
 				));

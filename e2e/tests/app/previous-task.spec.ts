@@ -221,10 +221,7 @@ test("changing the worker language requests the ticket list again", {
 	await expectRemainingTicket(page);
 });
 
-test("Web Apps offers both forms after a link carries a closed visit to their shared list", {
-	tag: "@seed:previous-shared-case",
-}, async ({ scenario, page }) => {
-	const { appId } = seedFor(scenario, "previous-shared-case");
+async function registerCompletedVisit(page: Page, appId: string) {
 	const main = page.locator("main");
 	const finish = main.getByRole("button", {
 		name: "Finish visit",
@@ -241,12 +238,20 @@ test("Web Apps offers both forms after a link carries a closed visit to their sh
 	await main.getByRole("textbox", { name: "Visit name" }).fill("Done visit");
 	await main.getByRole("button", { name: "Submit", exact: true }).click();
 
-	// The link names Finish visit, but the visit is already closed. The
-	// list precedes that command, and two open visits remain.
+	// The link names Finish visit, but the visit is already closed.
+	// The list precedes that command, so both forms wait for a choice.
 	const filter = await expectEmptyReturn(page);
 	await expect(finish).toHaveCount(0);
 	await expect(inspect).toHaveCount(0);
 	await filter.press("Enter");
+	return { main, finish, inspect };
+}
+
+test("Web Apps offers both forms after a link carries a closed visit to their shared list", {
+	tag: "@seed:previous-shared-case",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "previous-shared-case");
+	const { main, finish, inspect } = await registerCompletedVisit(page, appId);
 	await expect(
 		main.getByRole("button", { name: /^Continue with First visit\b/ }),
 	).toBeVisible();
@@ -265,6 +270,28 @@ test("Web Apps offers both forms after a link carries a closed visit to their sh
 	await expect(
 		page.getByRole("navigation", { name: "Page navigation" }),
 	).toContainText("Second visit");
+});
+
+test("Web Apps offers an additional case type on a Basic list after a registration closes its new visit", {
+	tag: "@seed:mixed-visit-registration",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "mixed-visit-registration");
+	const { main, finish, inspect } = await registerCompletedVisit(page, appId);
+	// No open visits remain. The same list also offers clinics.
+	const clinic = main.getByRole("button", { name: /^Continue with Clinic\b/ });
+	await expect(clinic).toBeVisible();
+	await expect(
+		main.getByRole("button", { name: /^Continue with Done visit\b/ }),
+	).toHaveCount(0);
+	await clinic.click();
+	await expect(finish).toBeVisible();
+	await inspect.click();
+	await expect(
+		main.getByRole("textbox", { name: "Inspection note" }),
+	).toHaveValue("Clinic note");
+	await expect(
+		page.getByRole("navigation", { name: "Page navigation" }),
+	).toContainText("Clinic");
 });
 
 async function reviewEpisode(

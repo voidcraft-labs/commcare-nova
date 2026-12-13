@@ -16,6 +16,7 @@ import {
 	formField,
 	ifExpr,
 	literal,
+	matchAll,
 	prop,
 	term,
 } from "../expression/builders";
@@ -103,6 +104,7 @@ function linkedVisits() {
 
 it("resolves a saved link beside a root create under a parent case list", () => {
 	const doc = chosenCaseDoc();
+	doc.caseTypes?.push({ name: "visit", properties: [] });
 	const form = doc.forms[chosen.memberForm];
 	form.caseOperations = [
 		{
@@ -141,7 +143,27 @@ it("applies the registration open after a block that uses its new case ID", () =
 	const form = doc.forms[first.formUuid];
 	form.type = "registration";
 	form.formLinks = [last.link];
-	const answer = formField(doc.fieldOrder[form.uuid][0]);
+	delete doc.modules[first.moduleUuid].caseListConfig?.additionalCaseTypes;
+	const name = doc.fieldOrder[form.uuid][0];
+	const answer = formField(name);
+	const question = doc.fields[name];
+	if (question.kind !== "text") throw new Error("Expected the visit name");
+	question.required = matchAll();
+	const status = testUuid("register-status");
+	const yes = testUuid("yes");
+	addFixtureField(doc, form.uuid, {
+		uuid: status,
+		id: "status",
+		label: proseText("Register visit?"),
+		kind: "single_select",
+		optionsSource: {
+			kind: "inline",
+			options: [
+				{ uuid: yes, value: "yes", label: proseText("Yes") },
+				{ uuid: testUuid("no"), value: "no", label: proseText("No") },
+			],
+		},
+	});
 	form.caseOperations = [
 		{
 			uuid: testUuid("register"),
@@ -169,7 +191,11 @@ it("applies the registration open after a block that uses its new case ID", () =
 	const reviewed = () =>
 		appCaseRelationCatalog(doc).edges("reviewed", "referral");
 	expect(reviewed()).toEqual([]);
-	form.openCondition = eq(answer, literal("register"));
+	form.openCondition = eq(formField(status), {
+		kind: "choice",
+		field: status,
+		options: [yes],
+	});
 	expect(reviewed()).toEqual([referral]);
 });
 

@@ -222,9 +222,19 @@ it("keeps the referral on both the listed episode and the reviewed case Android 
 	expect(stored.edges("reviewed", "referral")).toEqual([referral]);
 });
 
-it("follows a raw update of the child ID before passing it to the next form", () => {
-	const graph = appCaseRelationCatalog(linkedEpisodes(0, true));
+it("follows a raw update of the child ID before passing it to the next form", async () => {
+	const doc = linkedEpisodes(0, true);
+	const graph = appCaseRelationCatalog(doc);
 	expect(graph.edges("reviewed", "referral")).toEqual([referral]);
+	const read = readHqApp(
+		await inputFor(exportedBody(doc), {
+			recordDialect: recordDialectRoundTrip,
+		}),
+	);
+	if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+	expect(read.defects).toEqual([]);
+	const stored = new CaseRelationCatalog(read.draft.doc.caseTypes ?? []);
+	expect(stored.edges("reviewed", "referral")).toEqual([referral]);
 });
 
 it("leaves the referral off the reviewed case when the link carries its earlier sibling", () => {

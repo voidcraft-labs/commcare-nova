@@ -145,7 +145,7 @@ export function FormEntryScreen({
 		screen.moduleUuid,
 		menus,
 	).selectedCase;
-	// A child may already have changed type when its ID reaches the
+	// A new case may already have changed type when its ID reaches the
 	// next form. Even if the local and restored rows agree, the signed
 	// opening must check the link before accepting an unlisted type.
 	const linkedType =

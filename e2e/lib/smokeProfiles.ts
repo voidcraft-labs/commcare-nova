@@ -21,6 +21,7 @@ export const SMOKE_PROFILES = [
 	"previous-task",
 	"previous-shared-case",
 	"previous-extra-visit",
+	"mixed-visit-registration",
 	"allocated-child",
 	"deep-links",
 	"batch-deep-link",
