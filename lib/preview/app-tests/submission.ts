@@ -121,10 +121,6 @@ export async function submitAppTest(
 	// still runs over the records the worker had when the form opened.
 	const retainsOpening =
 		firstMenuSupplier !== undefined ||
-		// An ordinary case-first link can have a primary ID without a
-		// named choice. Its write needs the same restore and receipt checks,
-		// including when this device has not changed any of its cases.
-		screen.caseIds.length > 0 ||
 		!!screen.entryChoices?.length ||
 		boundedFlatClose ||
 		formReadsStartingTime(context.doc, screen.formUuid) ||
@@ -141,6 +137,16 @@ export async function submitAppTest(
 				),
 		);
 
+	const reads = {
+		cases: formContext.cases,
+		aliasLinks: formContext.aliasLinks,
+		locations: formContext.cases.locations,
+		currentOwnerIds: context.restoreScope.ownerIds,
+		...(context.restoreScope.withoutWorkerProfileRecords && {
+			withoutWorkerProfileRecords: true as const,
+		}),
+		submittedCaseIds: screen.entryCases.submittedCaseIds,
+	};
 	const built = await buildSubmissionOperationProgram({
 		appId: scope.appId,
 		committedApp: { blueprint: context.doc, mutation_seq: scope.blueprintSeq },
@@ -162,16 +168,7 @@ export async function submitAppTest(
 				primaryCaseIds: screen.caseIds,
 				datums: evaluated.entryDatums,
 				createIds: screen.entry.checkpoint.caseCreateIds,
-				reads: {
-					cases: formContext.cases,
-					aliasLinks: formContext.aliasLinks,
-					locations: formContext.cases.locations,
-					currentOwnerIds: context.restoreScope.ownerIds,
-					...(context.restoreScope.withoutWorkerProfileRecords && {
-						withoutWorkerProfileRecords: true,
-					}),
-					submittedCaseIds: screen.entryCases.submittedCaseIds,
-				},
+				reads,
 			},
 		}),
 		lookupTableSchemas: workerLookupSchemas(
@@ -189,6 +186,13 @@ export async function submitAppTest(
 	});
 	const result = await context.store.applySubmission({
 		...submissionEnvelopeArgs(mutation, scope.appId, built),
+		// A case-first form can have a primary ID without a named choice.
+		// Check the selection against this worker's restore and receipts
+		// without changing which writes read current values under lock.
+		...(!retainsOpening &&
+			screen.caseIds.length > 0 && {
+				selectionOpening: reads,
+			}),
 		...(boundedFlatClose && { boundedFlatClose: true }),
 	});
 	if (!result.caseDatabasePatch)

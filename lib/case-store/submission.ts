@@ -407,7 +407,8 @@ export interface ApplySubmissionArgs {
 	/** Server-derived only after verifying a bounded flat close's signed opening. */
 	readonly boundedFlatClose?: true;
 	readonly operations?: CaseOperationProgram;
-	/** Signed selection authority for a case-bearing form without a case block. */
+	/** Selection evidence when there is no case block or its expressions
+	 * read the current store. Only the server can supply this opening. */
 	readonly selectionOpening?: OpeningReadSet;
 	/**
 	 * Every submission claims this durable entry receipt before an ordinary or
