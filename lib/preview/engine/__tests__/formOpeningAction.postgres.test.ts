@@ -103,6 +103,7 @@ import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransactio
 import { workerListDocument } from "@/lib/preview/workerModule";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
+import { allocatedChildDoc } from "../../app-tests/__tests__/allocatedChild";
 import {
 	launchEntryPointAction,
 	updateEndpointCaseArgumentsAction,
@@ -16996,13 +16997,12 @@ it("replays a calculation over the case list's search text the signed opening ho
 	expect(saved.rows).toEqual([{ typed: "3" }]);
 }, 20_000);
 
-/* A deep link that supplies the new case's ID opens a form whose signed
- * session names that ID. Its submission creates the case under the ID the
- * opening signed and no other, whatever else the form's opening needs. */
-it("creates a deep link's case only under the ID its signed opening holds", async () => {
-	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic deep link supplies");
-	const app = "deep-link-supplied-id";
-	const doc = endpointWireFixture("registration-supplied");
+async function seedSignedApp(
+	app: string,
+	doc: BlueprintDoc,
+	device = webAppsDevice(),
+) {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic signed form opening");
 	await h.seedProjectMember(member.id, project, "owner");
 	await h.pool().query(
 		`INSERT INTO auth_session (id, "userId", token, "createdAt", "updatedAt", "expiresAt")
@@ -17014,16 +17014,256 @@ it("creates a deep link's case only under the ID its signed opening holds", asyn
 		owner: member.id,
 		projectId: project,
 	});
-	const device = webAppsDevice();
 	const context = await resolveAuthorizedPreviewContext({
 		appId: app,
 		device,
 		loadBlueprint: true,
 		required: "edit",
 	});
-	if (context.kind !== "ready" || !context.blueprint)
-		throw new Error("Expected the committed registration.");
+	if (
+		context.kind !== "ready" ||
+		!context.blueprint ||
+		context.baseSeq === undefined
+	)
+		throw new Error("Expected the committed app.");
 	const committed = hydratePersistedBlueprint(context.blueprint);
+	return { device, context, committed, expectedSeq: context.baseSeq };
+}
+
+it.each(["open", "closed", "detached"] as const)(
+	"checks the linked Basic patient against the selected household on Android (household %s)",
+	async (household) => {
+		const app = "linked-basic-patient";
+		const households = testUuid("households");
+		const patients = testUuid("patients");
+		const close = testUuid("close-patient");
+		const visit = testUuid("visit-patient");
+		const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+		const doc = buildDoc({
+			appId: app,
+			caseTypes: [
+				{ name: "household", properties: [] },
+				{
+					name: "patient",
+					parent_type: "household",
+					properties: [{ name: "visits", label: "Visits", data_type: "int" }],
+				},
+			],
+			modules: [
+				{
+					uuid: households,
+					name: "Households",
+					caseType: "household",
+					caseListConfig: list(),
+					forms: [
+						{
+							name: "Review household",
+							type: "followup",
+							fields: [{ kind: "text", id: "notes", label: "Notes" }],
+						},
+					],
+				},
+				{
+					uuid: patients,
+					name: "Patients",
+					caseType: "patient",
+					parentCaseModuleUuid: households,
+					caseListConfig: list(),
+					forms: [
+						{
+							uuid: close,
+							name: "Close patient",
+							type: "close",
+							fields: [{ kind: "text", id: "reason", label: "Reason" }],
+							formLinks: [
+								{
+									target: {
+										type: "form",
+										moduleUuid: patients,
+										formUuid: visit,
+									},
+								},
+							],
+						},
+						{
+							uuid: visit,
+							name: "Visit",
+							type: "followup",
+							fields: [
+								{
+									kind: "hidden",
+									id: "visits",
+									answerType: "int",
+									calculate: "1",
+									caseWrite: { caseType: "patient", property: "visits" },
+								},
+							],
+						},
+					],
+				},
+			],
+		});
+		const operations = doc.forms[close].caseOperations;
+		if (operations?.[0]?.action !== "own")
+			throw new Error("Expected the patient close.");
+		if (household === "closed")
+			operations.push({
+				uuid: testUuid("close-household"),
+				id: "close_household",
+				action: "close",
+				caseType: "household",
+				target: {
+					kind: "expression",
+					expr: term({
+						kind: "session-datum",
+						datum: { kind: "selected-case", module: households },
+					}),
+				},
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "close_household"],
+					noImplicitUpdate: true,
+				},
+			});
+		if (household === "detached")
+			operations[0].links = [
+				{
+					identifier: "parent",
+					relationship: "child",
+					targetType: "household",
+					target: null,
+				},
+			];
+		const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
+		const { device, committed } = await seedSignedApp(
+			app,
+			doc,
+			androidDevice(),
+		);
+		expect(formNeedsOpeningEvidence(committed, visit)).toBe(true);
+		const pool = h.pool();
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,'home','household','Home','open',$3,'{}'),
+			       ($1,$2,'second','household','Second home','open',$3,'{}'),
+			       ($1,$2,'away','household','Away','open',$3,'{}'),
+			       ($1,$2,'patient','patient','Patient','open',$3,'{}'),
+			       ($1,$2,'earlier','patient','Earlier patient','open',$3,'{}')`,
+			[app, project, member.id],
+		);
+		await pool.query(
+			`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+			VALUES ('patient','home','household','parent','child',1),
+			       ('patient','second','household','other','child',1),
+			       ('patient','home','household','host','extension',1),
+			       ('earlier','home','household','parent','child',1)`,
+		);
+		const run = v7();
+		const generation = v7();
+		const blueprintDigest = await blueprintRevisionDigest(committed);
+		const request = { app, module: patients, blueprintDigest, run };
+		const closePatient = async (caseId: string, previous?: string) => {
+			const entry = v7();
+			const opened = await readFormOpeningAction(
+				{
+					...request,
+					form: close,
+					entry,
+					parentChoices: { [households]: ["home"] },
+					bound: [caseId],
+					...(previous && { receiptRange: { generation, last: previous } }),
+				},
+				device,
+			);
+			if (opened.kind !== "opening" || !opened.projection.complete)
+				throw new Error(JSON.stringify(opened));
+			const result = await submitFormAction(
+				{
+					kind: "close",
+					caseIds: [caseId],
+					formUuid: close,
+					entryKey: entry,
+					attachmentRefs: [],
+					formOpening: { module: patients, run, evidence: opened.evidence },
+					operationAnswers: { root: [], repeats: [] },
+				},
+				app,
+				blueprintDigest,
+				undefined,
+				undefined,
+				undefined,
+				device,
+				undefined,
+				run,
+				undefined,
+				generation,
+			);
+			if (result.kind !== "close") throw new Error(JSON.stringify(result));
+			expect(result.caseDatabasePatch?.rows).toContainEqual(
+				expect.objectContaining({ case_id: caseId, status: "closed" }),
+			);
+			if (household === "closed")
+				expect(result.caseDatabasePatch?.rows).toContainEqual(
+					expect.objectContaining({ case_id: "home", status: "closed" }),
+				);
+			if (household === "detached")
+				expect(
+					result.caseDatabasePatch?.indices.filter(
+						(edge) => edge.case_id === caseId && edge.ancestor_id === "home",
+					),
+				).toMatchObject([{ relationship: "extension", depth: 1 }]);
+			return entry;
+		};
+		const earlier =
+			household === "open" ? await closePatient("earlier") : undefined;
+		const last = await closePatient("patient", earlier);
+		const open = (parent: string, patient: string) =>
+			readFormOpeningAction(
+				{
+					...request,
+					entry: v7(),
+					form: visit,
+					parentChoices: { [households]: [parent] },
+					bound: [patient],
+					receiptRange: { generation, last },
+				},
+				device,
+			);
+		const unavailable = { kind: "record-unavailable" };
+		if (household === "detached") {
+			// The matching IDs remain in the receipt, but only an extension
+			// connects them after the close. A Basic list excludes that edge.
+			expect(await open("home", "patient")).toMatchObject(unavailable);
+			return;
+		}
+		if (earlier) {
+			// Both closed patients are still on this device, and the selected
+			// patient has two households. Only the submitted pair can continue.
+			expect(await open("home", "earlier")).toMatchObject(unavailable);
+			expect(await open("away", "patient")).toMatchObject(unavailable);
+			expect(await open("second", "patient")).toMatchObject(unavailable);
+		}
+		expect(await open("home", "patient")).toMatchObject({
+			kind: "opening",
+			projection: {
+				complete: true,
+				parentChoices: { [households]: ["home"] },
+				primaryCaseIds: ["patient"],
+			},
+		});
+	},
+);
+
+/* A deep link that supplies the new case's ID opens a form whose signed
+ * session names that ID. Its submission creates the case under the ID the
+ * opening signed and no other, whatever else the form's opening needs. */
+it("creates a deep link's case only under the ID its signed opening holds", async () => {
+	const app = "deep-link-supplied-id";
+	const { device, context, committed } = await seedSignedApp(
+		app,
+		endpointWireFixture("registration-supplied"),
+	);
 	// The form records no worker history, so nothing else ties the IDs.
 	expect(formNeedsWorkerHistory(committed, ENDPOINT_FORM)).toBe(false);
 	const blueprintDigest = await blueprintRevisionDigest(committed);
@@ -17122,3 +17362,115 @@ it("creates a deep link's case only under the ID its signed opening holds", asyn
 		);
 	expect(saved.rows).toEqual([{ case_id: "planned-visit" }]);
 }, 20_000);
+
+it("reopens the Web Apps episode list when Save to Case changes the type of a child named by a deep link", async () => {
+	const app = "deep-link-supplied-child-id";
+	const { doc, households, episodes, start, finish, name } =
+		allocatedChildDoc(app);
+	const form = doc.forms[start];
+	const child = form.caseOperations?.find(
+		(op) => op.action === "create" && op.placement?.kind === "basic",
+	);
+	if (!child) throw new Error("Expected a Basic child case.");
+	const entryPointUuid = testUuid("review-episode-link");
+	form.entryPoint = { uuid: entryPointUuid, id: "review_episode" };
+	form.entryCaseCreations = [child.uuid];
+	const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!admitted.ok) throw new Error(JSON.stringify(admitted.findings));
+	const { device, committed, expectedSeq } = await seedSignedApp(app, doc);
+	await h.pool().query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'home','household','Home','open',$3,'{}'),
+		       ($1,$2,'eligible','episode','Eligible','open',$3,'{}')`,
+		[app, project, member.id],
+	);
+	const caseId = "planned-episode";
+	const entrySupplies = {
+		entryPointUuid,
+		creations: [{ operationUuid: child.uuid, caseId }],
+	};
+	const launched = await launchEntryPointAction({
+		appId: app,
+		device,
+		expectedSeq,
+		selections: [{ moduleUuid: households, caseIds: ["home"] }],
+		...entrySupplies,
+	});
+	if (launched.kind !== "ready") throw new Error(JSON.stringify(launched));
+	const target = launched.launch.formTarget;
+	expect(target).toMatchObject({ formUuid: start, entrySupplies });
+	const run = launched.launch.run ?? v7();
+	const entry = v7();
+	const generation = v7();
+	const blueprintDigest = await blueprintRevisionDigest(committed);
+	const request = { app, blueprintDigest, run };
+	const opened = await readFormOpeningAction(
+		{
+			...request,
+			module: households,
+			form: start,
+			entry,
+			bound: target?.cases?.map((choice) => choice.caseId),
+			entrySupplies,
+		},
+		device,
+	);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	const saved = await submitFormAction(
+		{
+			kind: "followup",
+			formUuid: start,
+			entryKey: entry,
+			caseIds: ["home"],
+			entrySupplies,
+			formOpening: { run, module: households, evidence: opened.evidence },
+			attachmentRefs: [],
+			operationAnswers: {
+				root: [{ fieldUuid: name, value: "New episode" }],
+				repeats: [],
+			},
+		},
+		app,
+		blueprintDigest,
+		undefined,
+		undefined,
+		undefined,
+		device,
+		undefined,
+		run,
+		undefined,
+		generation,
+	);
+	if (saved.kind !== "followup") throw new Error(JSON.stringify(saved));
+	expect(saved.caseDatabasePatch?.rows).toContainEqual(
+		expect.objectContaining({ case_id: caseId, case_type: "reviewed" }),
+	);
+
+	const next = { ...request, module: episodes, form: finish, entry: v7() };
+	const linked = {
+		...next,
+		bound: [caseId],
+		receiptRange: { generation, last: entry },
+	};
+	expect(
+		await readFormOpeningAction({ ...linked, bound: ["home"] }, device),
+	).toMatchObject({ kind: "record-unavailable" });
+	const retry = await readFormOpeningAction(linked, device);
+	if (retry.kind !== "opening" || !retry.next)
+		throw new Error(JSON.stringify(retry));
+	expect(retry.next.moduleUuid).toBe(episodes);
+	expect(retry.projection.primaryCaseIds).toEqual([]);
+	expect(
+		await readFormOpeningAction(
+			{
+				...next,
+				previous: retry.evidence,
+				choice: { selection: retry.next.selectionUuid, caseId: "eligible" },
+			},
+			device,
+		),
+	).toMatchObject({
+		kind: "opening",
+		projection: { primaryCaseIds: ["eligible"], complete: true },
+	});
+});

@@ -57,20 +57,27 @@ def test_previous_keeps_the_closed_ticket_for_inspection(hq, android_walk_eviden
 def test_pending_link_keeps_the_closed_ticket(hq, android_walk_evidence):
     """StackFrameStep.defineStep evaluates the review's subject before the intervening survey opens.
 
-    Recomputing it after the survey would lose the ID. Reopening the list could substitute the other ticket.
+    The first close supplies the ticket automatically. The second explicitly copies the other ticket's ID
+    with string(). Recomputing it after the survey would lose the ID. A fresh list could substitute another ticket.
     """
-    paths = [["m0", f"@case:{tickets.FIRST}", "m0-f0"], ["m0", f"@case:{tickets.OTHER}", "m0-f1"]]
+    paths = [
+        ["m0", f"@case:{tickets.FIRST}", "m0-f0"],
+        ["m0", f"@case:{tickets.OTHER}", "m0-f1"],
+        ["m0", f"@case:{tickets.OTHER}", "m0-f2"],
+    ]
     walks, sent = _walk_tickets(paths, android_walk_evidence, link_reports=True)
-    close, report, pending, inspect, direct = sent
-    assert tickets.written_report(report), report
-    for steps, ticket, source, review, closed in (
-        (walks[0], tickets.FIRST, close, pending, True),
-        (walks[1], tickets.OTHER, inspect, direct, False),
+    close, report, pending, inspect, direct, assign, second_report, assigned = sent
+    for survey in (report, second_report):
+        assert tickets.written_report(survey), survey
+    for steps, command, ticket, source, review, closed in (
+        (walks[0], "m0-f0", tickets.FIRST, close, pending, True),
+        (walks[1], "m0-f1", tickets.OTHER, inspect, direct, False),
+        (walks[2], "m0-f2", tickets.OTHER, assign, assigned, True),
     ):
         [choice] = [step["list"] for step in steps if "list" in step]
         assert choice["chose"] == ticket, steps
         forms = [step for step in steps if "form" in step]
-        commands = ["m0-f0", "m1-f0", "m1-f1"] if closed else ["m0-f1", "m1-f1"]
+        commands = [command, "m1-f0", "m1-f1"] if closed else [command, "m1-f1"]
         assert [step["session"]["command"] for step in forms] == commands, steps
         assert forms[0]["session"]["selectedCase"] == ticket, forms
         tickets.written_note(source, ticket, closed=closed)

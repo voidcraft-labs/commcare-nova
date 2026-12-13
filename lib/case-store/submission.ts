@@ -96,8 +96,12 @@ export interface SubmissionReceiptClaim extends SubmissionReceiptIdentity {
 	readonly expectedAppMutationSeq: number;
 	/** Signed opening choices retained by Previous on this device. */
 	readonly previousChoicesDigest?: string;
-	/** Ordered menu, selected records and command of an Android entry. */
-	readonly openingPathDigest?: string;
+	/** Case IDs in the signed entry's selection order, including a
+	 * survey's choices and repeated use of a single list. */
+	readonly openingSelections?: readonly (string | null)[];
+	/** Selected cases a queued Android link can test, before applying
+	 * this entry's writes on the device. */
+	readonly linkGuardTypes?: readonly (readonly [string, string])[];
 	readonly openingCarryScope?: string;
 	readonly openingModuleUuid?: Uuid;
 	/** Digest of the exact committed Blueprint whose after-submit topology the
@@ -524,6 +528,11 @@ export interface SubmissionEnvelopeResult {
 	readonly openingCarryScope?: string;
 	/** The signed menu where the worker reached a form shared by several menus. */
 	readonly openingModuleUuid?: Uuid;
+	/** Creation IDs supplied by the deep link instead of minted by this entry. */
+	readonly suppliedCaseIds?: readonly (readonly [Uuid, string])[];
+	readonly openingSelections?: readonly (string | null)[];
+	/** Exact case types for manual link guards after this submission. */
+	readonly linkGuardTypes?: readonly (readonly [string, string])[];
 	readonly deviceJournalOrder?: string;
 	/** The immutable selection this accepted form ran over, for a linked opening. */
 	readonly recordSelection?: { readonly id: Uuid; readonly revision: Uuid };

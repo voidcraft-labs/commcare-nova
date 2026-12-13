@@ -12,6 +12,7 @@ import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { menuOffersRecordType } from "@/lib/domain/modules";
 import {
 	parentCaseConstraint,
 	previewCaseSelectionPath,
@@ -145,10 +146,31 @@ export function FormEntryScreen({
 		screen.moduleUuid,
 		menus,
 	).selectedCase;
+	// The previous menu may offer an additional type, or a case may
+	// have changed type. Even if the local and restored rows agree, the
+	// signed opening must check the link before accepting an unlisted type.
+	const linkedType =
+		target?.formUuid === screen.formUuid &&
+		(target.openedByLink || target.opening) &&
+		target.cases?.length === 1
+			? target.cases[0].caseType
+			: undefined;
 	const hasCarriedSelection =
 		carried?.firstMenuSupplier !== undefined ||
-		carried?.recordSelection !== undefined;
+		carried?.recordSelection !== undefined ||
+		(linkedType !== undefined &&
+			!menuOffersRecordType(
+				menuWithInheritedCaseSettings(doc, screen.moduleUuid),
+				linkedType,
+			));
 	const hasLocalCases = usePreviewHasLocalCases();
+	// A Basic form can carry the entire parent path into a later form.
+	// Bind those choices before the first submission, even if it only
+	// closes the last case and never reads its parents.
+	const carriesParents =
+		previewPlatformRules(device.platform).afterSubmitFrames === "stack" &&
+		doc.forms[screen.formUuid]?.formLinks?.length &&
+		previewCaseSelectionPath(doc, screen.moduleUuid).length > 1;
 	const walks =
 		target?.formUuid === screen.formUuid &&
 		// Restore the picker while a choice is pending. A completed
@@ -247,6 +269,7 @@ export function FormEntryScreen({
 			(target?.formUuid === screen.formUuid &&
 				target.recordSelection !== undefined) ||
 			hasCarriedSelection ||
+			carriesParents ||
 			hasLocalCases ||
 			authoredBoundedFlatSelection(doc, screen.moduleUuid, screen.formUuid) ||
 			formNeedsOpeningEvidence(doc, screen.formUuid)

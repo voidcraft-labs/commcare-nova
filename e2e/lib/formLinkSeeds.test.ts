@@ -36,6 +36,7 @@ import {
 const SEEDS: ReadonlyArray<readonly [string, BlueprintDoc]> = [
 	["form links", buildFormLinksBlueprint("form-links-app")],
 	["job note link", buildJobNoteBlueprint("job-note-link")],
+	["repair to job note", buildJobNoteBlueprint("job-repair-link", "mixed")],
 	["filtered job link", buildJobNoteBlueprint("job-filtered-link", "filtered")],
 	[
 		"form-only job note",
@@ -50,6 +51,10 @@ const SEEDS: ReadonlyArray<readonly [string, BlueprintDoc]> = [
 	[
 		"previous extra visit",
 		buildPreviousSharedCaseBlueprint("extra-visit", "Visit note"),
+	],
+	[
+		"mixed visit list after registration",
+		buildPreviousSharedCaseBlueprint("mixed-visit", "Another note", "mixed"),
 	],
 	["deep links", buildDeepLinksBlueprint("deep-links-app")],
 	[

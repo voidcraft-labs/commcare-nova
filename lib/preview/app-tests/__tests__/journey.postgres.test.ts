@@ -71,6 +71,7 @@ import { sectionEntryDoc } from "../../engine/__tests__/fixtures/sectionEntry";
 import * as evaluation from "../../engine/evaluateForm";
 import { continueAppTest, startAppTest } from "../service";
 import type { AppTestAction } from "../types";
+import { allocatedChildDoc, nestedChildId } from "./allocatedChild";
 
 /* Every journey here evaluates the app several times, and each evaluation
  * starts its own worker thread (about a third of a second on a CI runner), so
@@ -6897,6 +6898,128 @@ it("keeps the Previous task's records for a held Search choice in Web Apps", asy
 	});
 	await advance("first", { kind: "finish" });
 });
+
+it.each([
+	["android", "episodes only", "direct"],
+	["android", "episodes only", "nested substring"],
+	["web-apps", "episodes only", "direct"],
+	["web-apps", "episodes and reviewed cases", "direct"],
+] as const)(
+	"%s follows an allocated child ID after Save to Case changes its type (%s, %s)",
+	async (platform, listed, copy) => {
+		const { doc, households, episodes, start, finish, inspect } =
+			allocatedChildDoc(scope.appId, {
+				createId: copy === "nested substring" ? nestedChildId : undefined,
+			});
+		if (platform === "android") {
+			// The second link carries the submitted primary. Finish never
+			// created this case, and the list still excludes reviewed cases.
+			doc.forms[finish].formLinks = [
+				{
+					uuid: testUuid("inspect-reviewed-episode"),
+					target: { type: "form", moduleUuid: episodes, formUuid: inspect },
+				},
+			];
+		}
+		if (listed === "episodes and reviewed cases") {
+			const list = doc.modules[episodes].caseListConfig;
+			if (!list) throw new Error("Expected an episode list");
+			list.additionalCaseTypes = ["reviewed"];
+		}
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(verdict.nextDoc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "episode",
+			expectedBlueprintSeq: 0,
+			input: {
+				platform,
+				purpose: "Check which episode receives the note after review",
+				scenario: {
+					records: [
+						{ id: "home", caseType: "household", name: "Home" },
+						{ id: "eligible", caseType: "episode", name: "Eligible" },
+					],
+				},
+			},
+		});
+		const step = async (...actions: AppTestAction[]) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				requestId: `episode-${current.step}`,
+				expectedStep: current.step,
+				actions: actions.map((action) => ({ action })),
+			});
+			expect(current.observation.error).toBeUndefined();
+			return current.observation;
+		};
+		if (platform === "android") await step({ kind: "continue" });
+		const linked = await step(
+			{ kind: "menu", moduleUuid: households },
+			{ kind: "select", caseIds: ["home"] },
+			{ kind: "form", formUuid: start },
+			{ kind: "answer", answers: [{ path: "episode_name", value: "New" }] },
+			{ kind: "submit" },
+		);
+		expect(linked.savedInTest).toBe(true);
+		const cases = sql.id(appTestNamespace(current.testId), "cases");
+		const reviewed = await sql<{ case_id: string }>`
+			SELECT case_id FROM ${cases} WHERE case_type = 'reviewed'
+		`.execute(h.db());
+		expect(reviewed.rows).toHaveLength(1);
+		const retry = platform === "web-apps" && listed === "episodes only";
+		if (retry) {
+			expect(linked).toMatchObject({
+				screen: "browse",
+				route: { moduleUuid: episodes },
+				results: { kind: "empty" },
+			});
+			expect(await step({ kind: "page", offset: 0 })).toMatchObject({
+				results: { totalCount: 1, rows: [{ case_id: "eligible" }] },
+			});
+			expect(
+				await step({ kind: "select", caseIds: ["eligible"] }),
+			).toMatchObject({ screen: "menu", route: { moduleUuid: episodes } });
+			await step({ kind: "form", formUuid: finish });
+		}
+		const caseId = retry ? "eligible" : reviewed.rows[0].case_id;
+		expect(current.observation).toMatchObject({
+			screen: "form",
+			route: { formUuid: finish, selectedRecordIds: [caseId] },
+		});
+		expect(
+			await step(
+				{ kind: "answer", answers: [{ path: "note", value: "Done" }] },
+				{ kind: "submit" },
+			),
+		).toMatchObject({
+			savedInTest: true,
+			effects: {
+				caseDatabasePatch: {
+					rows: [
+						{
+							case_id: caseId,
+							case_type: retry ? "episode" : "reviewed",
+							properties: { note: "Done" },
+						},
+					],
+				},
+			},
+		});
+		if (platform === "android")
+			expect(current.observation).toMatchObject({
+				screen: "form",
+				route: { formUuid: inspect, selectedRecordIds: [caseId] },
+				questions: [{ path: "comment" }],
+			});
+		await step({ kind: "finish" });
+	},
+);
 
 it.each([
 	["web-apps", "implicit", "closed registration", "both forms"],
