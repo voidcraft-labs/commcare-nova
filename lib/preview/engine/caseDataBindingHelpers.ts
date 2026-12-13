@@ -3782,7 +3782,11 @@ function* deriveCaseOperationProgram(
 		// declared type and leaves are fixed before a shared entry supplies
 		// another case or an answer becomes irrelevant.
 		const savedBlock = authoredCaseChanges.has(operation.uuid);
-		const { implicitType, guardCaseType } = generatedCaseTypes(
+		const {
+			create: creates,
+			implicitType,
+			guardCaseType,
+		} = generatedCaseTypes(
 			committedOperation,
 			form.type,
 			savedBlock

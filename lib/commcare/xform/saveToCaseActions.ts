@@ -59,6 +59,7 @@ export function generatedCaseTypes(
 					close,
 				));
 	return {
+		create,
 		implicitType: implicit ? declaredType : undefined,
 		guardCaseType:
 			!sharedRow && operationGuardKinds(operation).length > 0
