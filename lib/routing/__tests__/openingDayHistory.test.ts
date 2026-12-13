@@ -17,7 +17,7 @@ import { extractLookupReferenceTargets } from "@/lib/doc/lookupReferences";
 import { NO_RECORDED_HOLDS } from "@/lib/doc/placementHolds";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { Mutation } from "@/lib/doc/types";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, Expression, PersistableDoc } from "@/lib/domain";
 import {
 	formField,
 	ifExpr,
@@ -51,11 +51,30 @@ function tables(other: "date" | "text", revision = "1") {
 	if (context.kind !== "available") throw new Error("Missing lookup data.");
 	return { ...context, projectRevision: parseLookupRevision(revision) };
 }
-const write = (doc: BlueprintDoc) =>
+const write = (doc: PersistableDoc) =>
 	doc.forms[FORM]?.caseOperations?.find(({ uuid }) => uuid === HELD)
 		?.writes?.[0];
 
-const replaceWithToday = (): Mutation => ({
+function historicalLookup(column: typeof valueColumnId) {
+	const historical = structuredClone(heldClosed());
+	const opening = write(historical);
+	if (!opening) throw new Error("Missing the held write.");
+	opening.property = "date_opened";
+	opening.value = lookup(column);
+	return historical;
+}
+
+function withoutOpeningMark(doc: BlueprintDoc) {
+	const expected = structuredClone(toPersistableDoc(doc));
+	const opening = write(expected);
+	if (!opening) throw new Error("Missing the held write.");
+	delete opening.reservedName;
+	return expected;
+}
+
+const updateOpeningDay = (
+	patch: { value: Expression } | { condition: Expression },
+): Mutation => ({
 	kind: "updateForm",
 	uuid: FORM,
 	patch: {},
@@ -63,15 +82,17 @@ const replaceWithToday = (): Mutation => ({
 		operation: "update-write",
 		uuid: HELD,
 		key: { property: "date_opened" },
-		patch: { value: today() },
+		patch,
 	},
 });
 
-function trackedOpeningDay(historical: BlueprintDoc) {
+function trackedOpeningDay(
+	historical: BlueprintDoc,
+	lookupContext = tables("text"),
+) {
 	const store = createBlueprintDocStore();
 	store.getState().load(toPersistableDoc(historical));
 	store.getState().startTracking();
-	const lookupContext = tables("text");
 	const check = (mutations: Mutation[]) => {
 		const result = mutationCommitVerdict(
 			store.getState(),
@@ -80,6 +101,17 @@ function trackedOpeningDay(historical: BlueprintDoc) {
 		);
 		if (!result.ok) throw new Error(JSON.stringify(result.findings));
 		return result;
+	};
+	const commit = (edit: ReturnType<typeof check>) => {
+		store.getState().commitDoc(edit.nextDoc, edit.mutations);
+	};
+	const applyPeer = (edit: ReturnType<typeof check>) => {
+		store.getState().beginRemoteApply();
+		try {
+			store.getState().applyMany(edit.mutations);
+		} finally {
+			store.getState().endRemoteApply();
+		}
 	};
 	const step = (action: "undo" | "redo", current = lookupContext) => {
 		expect(
@@ -90,7 +122,7 @@ function trackedOpeningDay(historical: BlueprintDoc) {
 		).toMatchObject({ kind: "applied" });
 		return store.getState();
 	};
-	return { store, check, step, lookupContext };
+	return { store, check, commit, applyPeer, step, lookupContext };
 }
 
 // The lookup chooses an answer, but the question kinds determine whether
@@ -143,18 +175,23 @@ function conditionalOpeningDay(
 }
 
 it.each([1, 2] as const)(
-	"undo restores a historical mark after a Date to Time conversion with %i distinct answers",
+	"undo drops a redundant Date mark and redo restores the Time mark for %i distinct answers",
 	(count) => {
-		const { store, opening, convert, step, lookupContext } =
-			conditionalOpeningDay("date", count);
-		const original = toPersistableDoc(store.getState());
+		const { store, opening, convert, commit, step } = conditionalOpeningDay(
+			"date",
+			count,
+		);
+		const unmarked = withoutOpeningMark(store.getState());
 		const edit = convert("time");
-		store.getState().commitDoc(edit.nextDoc, edit.mutations, lookupContext);
+		commit(edit);
 		expect(write(store.getState())).toEqual(opening);
-		expect(toPersistableDoc(step("undo"))).toEqual(original);
+		expect(toPersistableDoc(step("undo"))).toEqual(unmarked);
+		// The original conversion changed only the questions. Redo must
+		// also reverse the mark removal that the gate added to Undo.
 		expect(toPersistableDoc(step("redo"))).toEqual(
 			toPersistableDoc(edit.nextDoc),
 		);
+		expect(toPersistableDoc(step("undo"))).toEqual(unmarked);
 	},
 );
 
@@ -190,19 +227,16 @@ it.each([
 		expected: { kind: "hidden", default_value: now() },
 	},
 ] as const)(
-	"undo restores a historical mark after $change",
+	"undo restores the day without the redundant mark after $change",
 	({ kind, mutation, expected }) => {
-		const { store, check, step, lookupContext } = conditionalOpeningDay(
-			kind,
-			1,
-		);
+		const { store, check, commit, step } = conditionalOpeningDay(kind, 1);
 		const before = store.getState();
 		const edit = check([mutation]);
 		expect(edit.mutations).toHaveLength(1);
 		expect(edit.nextDoc.fields[CLOSED_FIELD]).toMatchObject(expected);
 		expect(edit.nextDoc.forms).toEqual(before.forms);
-		store.getState().commitDoc(edit.nextDoc, edit.mutations, lookupContext);
-		expect(toPersistableDoc(step("undo"))).toEqual(toPersistableDoc(before));
+		commit(edit);
+		expect(toPersistableDoc(step("undo"))).toEqual(withoutOpeningMark(before));
 		expect(toPersistableDoc(step("redo"))).toEqual(
 			toPersistableDoc(edit.nextDoc),
 		);
@@ -210,14 +244,10 @@ it.each([
 );
 
 it("undo drops the mark after another tab changes the unused text column to Date", () => {
-	const historical = structuredClone(heldClosed());
-	const opening = write(historical);
-	if (!opening) throw new Error("Missing the held write.");
-	opening.property = "date_opened";
-	opening.value = lookup(labelColumnId);
-	const { store, check, step, lookupContext } = trackedOpeningDay(historical);
-	const edit = check([replaceWithToday()]);
-	store.getState().commitDoc(edit.nextDoc, edit.mutations, lookupContext);
+	const historical = historicalLookup(labelColumnId);
+	const { store, check, commit, step } = trackedOpeningDay(historical);
+	const edit = check([updateOpeningDay({ value: today() })]);
+	commit(edit);
 	expect(write(store.getState())).toEqual({
 		property: "date_opened",
 		value: today(),
@@ -226,10 +256,7 @@ it("undo drops the mark after another tab changes the unused text column to Date
 
 	const retyped = tables("date", "2");
 	const undone = step("undo", retyped);
-	expect(write(undone)).toEqual({
-		property: "date_opened",
-		value: opening.value,
-	});
+	expect(toPersistableDoc(undone)).toEqual(withoutOpeningMark(historical));
 	expect(toPersistableDoc(step("redo", retyped))).toEqual(
 		toPersistableDoc(edit.nextDoc),
 	);
@@ -241,22 +268,25 @@ it("undo drops the mark after another tab changes the unused text column to Date
 it.each([1, 2] as const)(
 	"undo respects a peer's Time to Date conversion in a formula with %i distinct answers",
 	(count) => {
-		const { store, opening, check, convert, step, lookupContext } =
-			conditionalOpeningDay("time", count);
-		const edit = check([replaceWithToday()]);
-		store.getState().commitDoc(edit.nextDoc, edit.mutations, lookupContext);
+		const {
+			store,
+			opening,
+			check,
+			commit,
+			applyPeer,
+			convert,
+			step,
+			lookupContext,
+		} = conditionalOpeningDay("time", count);
+		const edit = check([updateOpeningDay({ value: today() })]);
+		commit(edit);
 		store.getState().takeCommandBatches();
 		expect(write(store.getState())).toEqual({
 			property: "date_opened",
 			value: today(),
 		});
 		const peer = convert("date");
-		store.getState().beginRemoteApply();
-		try {
-			store.getState().applyMany(peer.mutations);
-		} finally {
-			store.getState().endRemoteApply();
-		}
+		applyPeer(peer);
 		const beforeUndo = store.getState();
 		const undone = step("undo");
 		expect(undone.fields).toEqual(peer.nextDoc.fields);
@@ -284,70 +314,97 @@ it.each([1, 2] as const)(
 );
 
 it.each(["date", "text"] as const)(
-	"undo restores a historical opening day after switching to a %s column",
+	"undo restores the original Date column unmarked and redo restores the %s column",
 	(dataType) => {
-		const lookupContext = tables(dataType);
-		const historical = structuredClone(heldClosed());
-		const opening = write(historical);
-		if (!opening) throw new Error("Missing the held write.");
-		opening.property = "date_opened";
-		opening.value = lookup(valueColumnId);
-		const store = createBlueprintDocStore();
-		store.getState().load(toPersistableDoc(historical));
-		store.getState().startTracking();
-		const edit = mutationCommitVerdict(
-			store.getState(),
-			[
-				{
-					kind: "updateForm",
-					uuid: FORM,
-					patch: {},
-					caseOperationPatch: {
-						operation: "update-write",
-						uuid: HELD,
-						key: { property: "date_opened" },
-						patch: { value: lookup(labelColumnId) },
-					},
-				},
-			],
-			lookupContext,
+		const historical = historicalLookup(valueColumnId);
+		const { store, check, commit, step } = trackedOpeningDay(
+			historical,
+			tables(dataType),
 		);
-		if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
-		store.getState().commitDoc(edit.nextDoc, edit.mutations, lookupContext);
-		expect(write(store.getState())).toEqual({
+		const edit = check([updateOpeningDay({ value: lookup(labelColumnId) })]);
+		commit(edit);
+		const switched = {
 			property: "date_opened",
 			value: lookup(labelColumnId),
 			...(dataType === "text" && { reservedName: true }),
-		});
-		const inverse = store.getState().undoBatch();
-		if (!inverse) throw new Error("Missing the opening day inverse.");
-		for (const action of ["undo", "redo", "undo"] as const) {
-			expect(
-				runHistoryStep(store.getState(), action, {
-					canEdit: true,
-					lookupCommitState: { kind: "ready", lookupContext },
-				}),
-			).toMatchObject({ kind: "applied" });
-			expect(toPersistableDoc(store.getState())).toEqual(
-				toPersistableDoc(action === "undo" ? historical : edit.nextDoc),
-			);
-			if (action === "undo")
-				expect(
-					mutationCommitVerdict(store.getState(), inverse, lookupContext).ok,
-				).toBe(false);
-		}
+		};
+		expect(write(store.getState())).toStrictEqual(switched);
+		const restored = withoutOpeningMark(historical);
+		expect(toPersistableDoc(step("undo"))).toEqual(restored);
+		expect(write(step("redo"))).toStrictEqual(switched);
+		expect(toPersistableDoc(step("undo"))).toEqual(restored);
 	},
 );
 
+it("redo drops the Text mark if the unused column became a Date after undo", () => {
+	const historical = historicalLookup(valueColumnId);
+	const { store, check, commit, step } = trackedOpeningDay(historical);
+	const value = lookup(labelColumnId);
+	commit(check([updateOpeningDay({ value })]));
+	expect(write(store.getState())).toStrictEqual({
+		property: "date_opened",
+		value,
+		reservedName: true,
+	});
+	const undone = step("undo");
+	expect(extractLookupReferenceTargets(undone).columnTargets).toEqual([
+		{ tableId, columnId: valueColumnId },
+	]);
+	const retyped = tables("date", "2");
+	expect(write(step("redo", retyped))).toStrictEqual({
+		property: "date_opened",
+		value,
+	});
+	expect(toPersistableDoc(step("undo", retyped))).toEqual(
+		withoutOpeningMark(historical),
+	);
+});
+
+it("undo restores a held Text column with its mark when it still supplies text", () => {
+	const historical = historicalLookup(labelColumnId);
+	const { store, check, commit, step } = trackedOpeningDay(historical);
+	const edit = check([updateOpeningDay({ value: lookup(valueColumnId) })]);
+	commit(edit);
+	expect(write(store.getState())).toStrictEqual({
+		property: "date_opened",
+		value: lookup(valueColumnId),
+	});
+	expect(toPersistableDoc(step("undo"))).toEqual(toPersistableDoc(historical));
+	expect(toPersistableDoc(step("redo"))).toEqual(
+		toPersistableDoc(edit.nextDoc),
+	);
+});
+
+it("a condition edit and an unrelated peer edit leave a historical Date mark alone", () => {
+	const historical = historicalLookup(valueColumnId);
+	const { store, check, commit, applyPeer, step } =
+		trackedOpeningDay(historical);
+	const condition = isBlank(formField(CLOSED_FIELD));
+	const edit = check([updateOpeningDay({ condition })]);
+	commit(edit);
+	const conditional = { ...write(historical), condition };
+	expect(write(store.getState())).toStrictEqual(conditional);
+	const peer = check([{ kind: "setAppName", name: "Updated visits" }]);
+	applyPeer(peer);
+	expect(write(store.getState())).toStrictEqual(conditional);
+	expect(toPersistableDoc(step("undo"))).toEqual({
+		...toPersistableDoc(historical),
+		appName: "Updated visits",
+	});
+	expect(toPersistableDoc(step("redo"))).toEqual(
+		toPersistableDoc(peer.nextDoc),
+	);
+});
+
 it("keeps another edit when placement recovery joins a lookup edit and its undo", () => {
-	const { store, check, step, lookupContext } = conditionalOpeningDay(
+	const { store, check, commit, step, lookupContext } = conditionalOpeningDay(
 		"date",
 		2,
 	);
 	const initial = store.getState();
-	const edit = check([replaceWithToday()]);
-	store.getState().commitDoc(edit.nextDoc, edit.mutations, lookupContext);
-	step("undo");
+	const edit = check([updateOpeningDay({ value: today() })]);
+	commit(edit);
+	expect(toPersistableDoc(step("undo"))).toEqual(withoutOpeningMark(initial));
 	const batches = store.getState().takeCommandBatches();
 	expect(batches).toHaveLength(2);
 	const plan = planConflictReplay(
@@ -357,100 +414,80 @@ it("keeps another edit when placement recovery joins a lookup edit and its undo"
 	);
 	const restored = mutationCommitVerdict(initial, plan.batch, lookupContext);
 	if (!restored.ok) throw new Error(JSON.stringify(restored.findings));
-	expect(restored.nextDoc.appName).toBe("Updated visits");
-	expect(write(restored.nextDoc)).toEqual(write(initial));
+	expect(toPersistableDoc(restored.nextDoc)).toEqual({
+		...withoutOpeningMark(initial),
+		appName: "Updated visits",
+	});
+	expect(restored.mutations).toEqual(plan.batch);
 });
 
-it("retains the historical lookup after a condition patch in the same placement retry", () => {
-	const { store, check, step, lookupContext } = conditionalOpeningDay(
+it("keeps the condition when placement recovery also restores the lookup unmarked", () => {
+	const { store, check, commit, step, lookupContext } = conditionalOpeningDay(
 		"date",
 		1,
 	);
 	const initial = store.getState();
-	const edit = check([replaceWithToday()]);
-	store.getState().commitDoc(edit.nextDoc, edit.mutations, lookupContext);
+	const edit = check([updateOpeningDay({ value: today() })]);
+	commit(edit);
 	const saved = store.getState();
 	saved.takeCommandBatches();
 	step("undo");
+	const condition = isBlank(formField(CLOSED_FIELD));
 	const plan = planConflictReplay(
 		saved,
 		[
-			[
-				{
-					kind: "updateForm",
-					uuid: FORM,
-					patch: {},
-					caseOperationPatch: {
-						operation: "update-write",
-						uuid: HELD,
-						key: { property: "date_opened" },
-						patch: { condition: null },
-					},
-				},
-			],
+			[updateOpeningDay({ condition })],
 			...store.getState().takeCommandBatches(),
 		],
 		NO_RECORDED_HOLDS,
 	);
 	const restored = mutationCommitVerdict(saved, plan.batch, lookupContext);
 	if (!restored.ok) throw new Error(JSON.stringify(restored.findings));
-	expect(write(restored.nextDoc)).toEqual(write(initial));
+	expect(write(restored.nextDoc)).toStrictEqual({
+		...write(withoutOpeningMark(initial)),
+		condition,
+	});
 	expect(restored.mutations).toEqual(plan.batch);
 });
 
-it("restores a removed case change with its old mark only on undo", () => {
-	const lookupContext = tables("text");
-	const historical = structuredClone(heldClosed());
-	const operation = historical.forms[FORM].caseOperations?.find(
-		({ uuid }) => uuid === HELD,
-	);
-	if (!operation) throw new Error("Missing the held change.");
-	operation.writes = [
-		{
-			property: "date_opened",
-			value: lookup(valueColumnId),
-			reservedName: true,
-		},
-	];
-	const store = createBlueprintDocStore();
-	store.getState().load(toPersistableDoc(historical));
-	store.getState().startTracking();
-	const remove = mutationCommitVerdict(
-		store.getState(),
-		[
+it.each([
+	{ type: "Date", column: valueColumnId, marked: false },
+	{ type: "Text", column: labelColumnId, marked: true },
+])(
+	"adding or undoing removal of a case change settles its $type lookup",
+	({ column, marked }) => {
+		const historical = historicalLookup(column);
+		const { store, check, commit, step } = trackedOpeningDay(historical);
+		const operation = historical.forms[FORM].caseOperations?.find(
+			({ uuid }) => uuid === HELD,
+		);
+		if (!operation) throw new Error("Missing the held change.");
+		const remove = check([
 			{
 				kind: "updateForm",
 				uuid: FORM,
 				patch: {},
 				caseOperationChange: { operation: "remove", uuid: HELD },
 			},
-		],
-		lookupContext,
-	);
-	if (!remove.ok) throw new Error(JSON.stringify(remove.findings));
-	store.getState().commitDoc(remove.nextDoc, remove.mutations, lookupContext);
-	const add = mutationCommitVerdict(
-		store.getState(),
-		[
+		]);
+		commit(remove);
+		expect(write(store.getState())).toBeUndefined();
+		const add = check([
 			{
 				kind: "updateForm",
 				uuid: FORM,
 				patch: {},
 				caseOperationChange: { operation: "add", value: operation },
 			},
-		],
-		lookupContext,
-	);
-	if (!add.ok) throw new Error(JSON.stringify(add.findings));
-	expect(write(add.nextDoc)).toEqual({
-		property: "date_opened",
-		value: lookup(valueColumnId),
-	});
-	expect(
-		runHistoryStep(store.getState(), "undo", {
-			canEdit: true,
-			lookupCommitState: { kind: "ready", lookupContext },
-		}),
-	).toMatchObject({ kind: "applied" });
-	expect(write(store.getState())).toEqual(write(historical));
-});
+		]);
+		const expected = marked
+			? toPersistableDoc(historical)
+			: withoutOpeningMark(historical);
+		expect(toPersistableDoc(add.nextDoc)).toEqual(expected);
+		expect(toPersistableDoc(step("undo"))).toEqual(expected);
+		expect(toPersistableDoc(step("redo"))).toEqual(
+			toPersistableDoc(remove.nextDoc),
+		);
+		expect(toPersistableDoc(step("undo"))).toEqual(expected);
+	},
+);

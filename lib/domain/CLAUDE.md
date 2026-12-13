@@ -433,8 +433,8 @@ rule (`caseWriteMark.ts::caseWriteMarkFlips`): the reader settles a reading
 by it, and the reducer settles every batch by it
 (`doc/mutations/index.ts::dropUnneededCaseWriteMarks`), so an edit that lets
 the write be admitted unmarked (its value, or the question it saves, now
-gives a day) drops the mark in the same batch, whichever editor made it, and
-undo puts it back with the edit. An edit that leaves the mark needed, its
+gives a day) drops the mark in the same batch, whichever editor made it.
+Undo puts it back when the restored value needs it. An edit that leaves the mark needed, its
 value's included, keeps it. When a data table's column type decides, the
 commit gate finishes the judgment against the Project's definitions
 (`doc/commitVerdicts.ts::settleLookupCaseWrites`). Changing the value from a

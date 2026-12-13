@@ -97,12 +97,6 @@ import {
 } from "@/lib/doc/mutationSequenceAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
-import {
-	caseWriteAt,
-	markedLookupOpeningDay,
-	staleOpeningDayRestore,
-	writeUpdateIn,
-} from "@/lib/doc/openingDayHistory";
 import type {
 	Mutation,
 	MutationRefusal,
@@ -111,6 +105,7 @@ import type {
 import { offeredChoiceRefusal } from "@/lib/doc/userFacingErrors";
 import {
 	type BlueprintDoc,
+	type CaseOperationWrite,
 	type Column,
 	MODULE_REFERENCE_SLOTS,
 	orderedColumns,
@@ -124,8 +119,10 @@ import {
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression, MatchMode } from "@/lib/domain/expression/types";
+import { walkExpressionNodes } from "@/lib/domain/expression/walk";
 import { sameCaseWriteKey } from "@/lib/domain/forms";
 import type { Platform, PlatformFeatureId } from "@/lib/domain/platforms";
+import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
 
 /** Where a refused edit names a platform the app runs on: the checker's
  * `CheckError.platform`, which a picker turns into its picker line. */
@@ -683,13 +680,6 @@ export function* prepareMutationCandidateSteps(
 			pending ??= new Set();
 			pending.add(mutation.uuid);
 		}
-		if (staleOpeningDayRestore(prevDoc, nextDoc, mutation))
-			return {
-				mutations,
-				nextDoc: prevDoc,
-				results: [],
-				targetAdmissionIssue: true,
-			};
 	}
 	const moveIssue = implicitTabMembershipChange(prevDoc, nextDoc, mutations);
 	if (moveIssue)
@@ -710,6 +700,17 @@ export function* prepareMutationCandidateSteps(
 			casePropertyRenamePlan: renamePlan.plan,
 		}),
 	};
+}
+
+function markedLookupOpeningDay(write: CaseOperationWrite): boolean {
+	if (!write.reservedName || write.property !== CASE_OPENED_DAY_PROPERTY)
+		return false;
+	let readsTable = false;
+	walkExpressionNodes(write.value, (node) => {
+		if (node.kind === "table-lookup" || node.kind === "table-rows")
+			readsTable = true;
+	});
+	return readsTable;
 }
 
 /**
@@ -745,12 +746,12 @@ export function settleLookupCaseWrites(
 				types,
 			);
 			const changed = flips.filter(({ operation, key }) => {
-				// An inverse restores exactly the value and mark the author had.
-				// Preparation has checked both ends against the recorded edit.
-				const update = writeUpdateIn(prepared.mutations, form, operation, key);
-				if (update?.restoreOpeningDayAgainst !== undefined) return false;
+				// Undo restores the value like any other edit. The Project
+				// definitions decide whether it still needs the old mark.
 				const value = (from: BlueprintDoc) =>
-					caseWriteAt(from, form, operation, key)?.value;
+					from.forms[form]?.caseOperations
+						?.find((op) => op.uuid === operation)
+						?.writes?.find((write) => sameCaseWriteKey(write, key))?.value;
 				return (
 					!deepEqual(value(pending.before), value(doc)) ||
 					!prior.some(
