@@ -1305,13 +1305,11 @@ async function readOpening(
 			if (keepsResult || kept === true) return false;
 			if (walks && (automaticCarry || (receiptRange && kept !== false)))
 				return true;
-			// An ordinary menu opens a signed picker only for the submitted
-			// primary ID that the link matched to this exact choice.
-			const retry = automatic?.recheck;
+			// A linked case may supply several choices. Only restart
+			// the list that rejected this exact submitted ID.
 			return (
-				retry !== undefined &&
-				retry.selection === selection &&
-				retry.caseId === caseId &&
+				selection !== undefined &&
+				automatic?.rechecks?.get(selection)?.has(caseId) === true &&
 				rows.has(caseId)
 			);
 		}

@@ -131,8 +131,8 @@ export async function verifiedAutomaticCaseCarry(
 ): Promise<
 	| {
 			readonly bound?: string;
-			/** Can restart only this list, never supply a selection. */
-			readonly recheck?: FormOpeningProjection["choices"][number];
+			/** Can restart only the matched lists, never supply a selection. */
+			readonly rechecks?: ReadonlyMap<Uuid, ReadonlySet<string>>;
 			readonly choices: ReadonlyMap<Uuid, string>;
 	  }
 	| undefined
@@ -322,7 +322,7 @@ export async function verifiedAutomaticCaseCarry(
 			? undefined
 			: {
 					choices: new Map<Uuid, string>(),
-					recheck: { selection: own.uuid, caseId: receipt.primaryId },
+					rechecks: new Map([[own.uuid, new Set([receipt.primaryId])]]),
 				};
 	// Previous may keep the command and pop a later picker. Web Apps
 	// rechecks the retained primary wherever it appears in that walk.
@@ -490,21 +490,22 @@ export async function verifiedAutomaticCaseCarry(
 			.map((row) => row.uuid),
 	);
 	const choices = new Map<Uuid, string>();
+	const rechecks = new Map<Uuid, Set<string>>();
 	for (const row of destinations) {
 		if (!row.scalar || !ids.has(row.id)) continue;
 		const ref = row.refs.find((ref) => ref.kind === "form-selection");
 		if (!ref || !allowed.has(ref.selection)) continue;
-		// Web Apps rebuilds even a certain link to the menu's own list.
-		// Only the matched datum can restart it. Android keeps the ID.
+		// Each named list can ask for a replacement, even on a survey
+		// without a primary case. Only its own matched ID can restart it.
 		if (!certain || (!keepsResult && (registration || implicit))) {
-			if (ref.selection === own?.uuid) return restart;
+			rechecks.set(ref.selection, new Set([receipt.primaryId]));
 			continue;
 		}
 		if (!implicit) choices.set(ref.selection, receipt.primaryId);
 		else if (ref.selection === own?.uuid)
 			return { bound: receipt.primaryId, choices };
 	}
-	return { choices };
+	return { choices, rechecks };
 }
 
 function primaryDatum(
