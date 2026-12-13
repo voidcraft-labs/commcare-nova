@@ -61,10 +61,10 @@ import javax.xml.transform.stream.StreamResult;
  * items in the order the screen lists them ({@code items}), which is the order Core gives the prompt's itemset
  * (ItemsetBinding.getChoices, sorted where the itemset holds a sort).
  *
- * Then the search itself, its prompts left as the screen opened them: the server is the project's own test
- * requester (ModernHttpRequesterMock), which answers with every case of the asked types the device holds, in
- * HQ's search response shape, as the Core runner answers a search (proof/core, CaseData.searchResults). The
- * screen's result goes back to home, and the walk goes on to the list behind it.
+ * Then the search itself, leaving prompts as opened unless the walk names text or a spinner label for them.
+ * On a served device HQ answers. Otherwise the project's test requester (ModernHttpRequesterMock) returns
+ * every case of the requested types the device holds in HQ's response shape, as the Core runner does
+ * (proof/core, CaseData.searchResults). Home receives the result and the walk continues to the list.
  */
 final class Queries {
     /** Set by the reader for the request it is answering; null where the request names none. */
@@ -125,7 +125,13 @@ final class Queries {
             JSONObject supplied = namedAnswers.getJSONObject(storage);
             for (java.util.Iterator<String> keys = supplied.keys(); keys.hasNext();) {
                 String key = keys.next();
-                ((EditText)boxes(activity).get(key)).setText(supplied.getString(key));
+                View widget = boxes(activity).get(key);
+                String value = supplied.getString(key);
+                if (widget instanceof android.widget.Spinner) {
+                    selectLabel((android.widget.Spinner)widget, value);
+                } else {
+                    ((EditText)widget).setText(value);
+                }
             }
             ShadowLooper.idleMainLooper();
             query.put("RemoteQuerySessionManager.getUserQueryValues", new JSONObject(manager.getUserQueryValues(false)));
@@ -208,6 +214,16 @@ final class Queries {
     private static Hashtable<String, View> boxes(QueryRequestActivity activity) throws Exception {
         return (Hashtable<String, View>)Screens.field(Screens.field(activity, "mRequestUiController"),
                 "promptsBoxes");
+    }
+
+    private static void selectLabel(android.widget.Spinner spinner, String label) {
+        for (int index = 0; index < spinner.getCount(); index++) {
+            if (label.equals(String.valueOf(spinner.getItemAtPosition(index)))) {
+                spinner.setSelection(index);
+                return;
+            }
+        }
+        throw new IllegalArgumentException("No Search option with label " + label);
     }
 
     /** Each prompt shown as a list of choices, by its key, with the text of each choice in the screen's order. */

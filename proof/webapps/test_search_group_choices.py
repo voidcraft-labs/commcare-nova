@@ -113,24 +113,35 @@ def _web_choices(release, driver, expected, stage, evidence):
 
 def _android_choices(release, expected, stage, evidence):
     command = "search_command.m0"
+    key, label = expected[0]
     blobs = Blobs()
     record = observe.app(release, blobs, label=f"group-choices-{stage}", archive=observe.release_archive(release),
-                         commands=[command])
+                         commands=[command], search_answers={"results": {"district": label}})
     answer = blobs.get_json(record["answer"])
     exchanges = blobs.get_json(record["hq"])
     assert answer["install"] == "Installed" and answer["signIn"].startswith("Success("), answer
     walk = answer["walks"][command]
-    evidence(f"group-choices-{stage}", {"walk": walk, "requests": exchanges})
-    [query] = [step["query"] for step in walk["steps"] if "typed" in step.get("query", {})]
+    completed = answer["completedSearches"]
+    evidence(f"group-choices-{stage}", {"walk": walk, "requests": exchanges, "completed": completed})
+    assert not walk.get("raised"), walk
+    [query] = [step["query"] for step in walk["steps"] if "query" in step]
     assert query["items"]["district"] == [""] + [name for _, name in expected], query
     typed = query["typed"]
-    key, label = expected[0]
     assert typed["given"]["district"] == label, typed
-    assert typed["RemoteQuerySessionManager.getRawQueryParams"]["district"] == [key], typed
-    # The native walk also probes an untouched spinner. Attribute the request to this press.
-    sent = exchanges[typed["hqAnsweredBeforePress"]:typed["hqAnsweredAfterPress"]]
-    [request] = [item for item in sent if "/phone/search/" in item["url"]]
-    assert request["status"] == 200 and parse_qs(urlsplit(request["url"]).query)["district"] == [key], request
+    assert query["RemoteQuerySessionManager.getUserQueryValues"] == {"district": key}, query
+    # The probe and the walk each press Search. Each must send its own request.
+    for press in (typed, query):
+        assert press["RemoteQuerySessionManager.getRawQueryParams"]["district"] == [key], press
+        sent = exchanges[press["hqAnsweredBeforePress"]:press["hqAnsweredAfterPress"]]
+        [request] = [item for item in sent if "/phone/search/" in item["url"]]
+        assert request["status"] == 200, request
+        assert parse_qs(urlsplit(request["url"]).query, keep_blank_values=True)["district"] == [key], request
+    assert completed == [{
+        "query": "results", "submitted": {"district": key},
+        "sources": {"results": True, "search-input:results": False},
+    }], completed
+    [results] = [step["list"] for step in walk["steps"] if "list" in step]
+    assert results["order"] == [f"client-{key}"], results
 
 
 @pytest.mark.parametrize("reader", [
