@@ -180,7 +180,12 @@ Boolean, just as a numeric answer can hold copied text. The class in
 `formFieldHeld` decides which one Core reads. A generated case update can
 contain a wrapped number, Boolean, ordinary text or a blank. Equality, membership,
 ordering and a switch over these values keep the chosen class through each
-branch. For equality a Boolean on either side makes Core compare both as
+branch. A path filter sees the same answer as a direct comparison. Only a
+choice array joins its codes with spaces. A calculation returning text keeps
+every space even when its other branch reads a choice list. A literal's
+wire type comes from its value. The number `1` matches the text `01`, but
+the quoted code `'1'` does not, whatever the destination type.
+For equality a Boolean on either side makes Core compare both as
 Booleans before considering numbers (`XPathEqExpr.testEquality`). So 2
 equals true but differs from 1. Ordering reads true as 1. A number held as
 `1.0E-4` equals `0.0001`. The string with that spelling fails Core’s text

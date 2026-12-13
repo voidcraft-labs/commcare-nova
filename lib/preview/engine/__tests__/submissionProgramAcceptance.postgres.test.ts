@@ -5379,6 +5379,47 @@ describe("engine → builder → executor acceptance", () => {
 			const stored = multiple ? ["1", "other"] : [expected];
 			const mixedType = branch === "single" ? "single_select" : "multi_select";
 			const rejects = branch === "reached" || branch === "date-selected";
+			// Compare what Core reads before storage converts the choice
+			// answer to tokens or an annotation supplies a SQL cast.
+			const code = {
+				kind: "form-case-effect",
+				operation: OP_ROOT,
+				facet: { role: "property", name: "visit_code" },
+			} as const;
+			const reference = {
+				kind: "form-node",
+				node: code,
+				spelling: "absolute",
+			} as const;
+			const sibling = term(reference);
+			const exact = eq(
+				read("padded_mixed"),
+				qualifiedLiteral("1", "multi_select"),
+			);
+			const filtered = term({
+				...reference,
+				filters: [{ step: code, where: [exact] }],
+			});
+			const check = (value: Expression) =>
+				ifExpr(value, term(literal("yes")), term(literal("no")));
+			const checks: CaseOperationWrite[] =
+				branch === "choices"
+					? [
+							{ property: "visit_code", value: term(literal("01")) },
+							{
+								property: "by_number",
+								value: check(eq(sibling, qualifiedLiteral(1, "text"))),
+							},
+							{
+								property: "by_code",
+								value: check(eq(sibling, qualifiedLiteral("1", "int"))),
+							},
+							{
+								property: "by_filter",
+								value: check(gt(count(filtered), literal(0))),
+							},
+						]
+					: [];
 			const selected = ifExpr(
 				{
 					kind: "multi-select-contains",
@@ -5443,6 +5484,11 @@ describe("engine → builder → executor acceptance", () => {
 									options,
 								},
 								{ name: "compared", label: "Comparison", data_type: "text" },
+								...checks.map(({ property }) => ({
+									name: property,
+									label: property,
+									data_type: "text" as const,
+								})),
 								{
 									name: "padded",
 									label: "Padded code",
@@ -5563,6 +5609,7 @@ describe("engine → builder → executor acceptance", () => {
 									property: "compared",
 									value: compared(),
 								},
+								...checks,
 							],
 						},
 					];
@@ -5693,6 +5740,12 @@ describe("engine → builder → executor acceptance", () => {
 			expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
 				codes: stored,
 				padded: ["1"],
+				...(branch === "choices" && {
+					visit_code: "01",
+					by_number: "yes",
+					by_code: "no",
+					by_filter: "no",
+				}),
 				compared:
 					branch === "selected-text" || branch === "guard"
 						? "yes"
