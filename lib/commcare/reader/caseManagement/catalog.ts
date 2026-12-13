@@ -17,7 +17,6 @@ import {
 	caseListColumnTextShows,
 	fixedRetypeGuardType,
 	type Module,
-	orderedCaseOperations,
 	type Uuid,
 } from "@/lib/domain";
 import { caseChoiceRelations } from "@/lib/domain/appCaseRelations";
@@ -29,7 +28,7 @@ import {
 	relationMetadata,
 } from "@/lib/domain/caseRelations";
 import {
-	caseOperationLinkTypes,
+	caseOperationsWithLinkTypes,
 	caseTypeFormulaOutputs,
 	possibleCaseOperationResultTypes,
 	possibleCaseOperationWriteTypes,
@@ -84,6 +83,7 @@ import {
 	CASE_SCALAR_PROPERTY_NAMES,
 	isStandardCaseListProperty,
 } from "@/lib/domain/standardCaseProperties";
+import { planPlacements } from "../../placement";
 import { chargeWork, rethrowWorkStop } from "../../workMeter";
 import { withCandidate } from "../candidate";
 import { additionalListTypesOf } from "../caseList/sourceRecordTypes";
@@ -1748,8 +1748,33 @@ function recordComparedTypes(
  *  and each property a type holds carried onto each type a change of the
  *  document gives such a case (`carryRetypedProperties`). */
 export function catalogAsRead(
-	doc: BlueprintDoc,
+	source: BlueprintDoc,
 ): NonNullable<BlueprintDoc["caseTypes"]> {
+	// Before the first publish only the actual placement tells us whether
+	// a rename or a link writes a final type check. The reader sees the
+	// placed block. Derive that same placement here without changing source.
+	const unplaced = Object.values(source.forms).filter((form) =>
+		form.caseOperations?.some(
+			(op) =>
+				op.action === "update" &&
+				op.placement === undefined &&
+				operationGuardKinds(op).length > 0,
+		),
+	);
+	const doc =
+		unplaced.length === 0
+			? source
+			: withCandidate(source, (draft) => {
+					for (const form of unplaced) {
+						const { placements } = planPlacements(source, form.uuid);
+						for (const op of draft.forms[form.uuid].caseOperations ?? []) {
+							if (op.placement !== undefined || op.action !== "update")
+								continue;
+							const placed = placements.get(op.uuid)?.placement;
+							if (placed?.kind === "save-to-case") op.placement = placed;
+						}
+					}
+				});
 	const caseTypes: Catalog = [];
 	const directTargetTypes = directTargetTypesOf(doc);
 	const links: ReadLink[] = [];
@@ -1785,7 +1810,12 @@ export function catalogAsRead(
 				if (caseType !== undefined)
 					reads.push({ caseType, property: opening.property });
 			}
-			for (const op of orderedCaseOperations(form)) {
+			for (const { operation: op, types } of caseOperationsWithLinkTypes(
+				doc,
+				formUuid,
+				menuType,
+				directTargetTypes.get(formUuid),
+			)) {
 				const caseType = op.action === "own" ? menuType : op.caseType;
 				noteType(caseTypes, caseType);
 				// The draft declares each saved check in wire order, even if
@@ -1845,7 +1875,7 @@ export function catalogAsRead(
 				const owners =
 					initial !== undefined &&
 					op.links?.some((link) => link.target !== null)
-						? caseOperationLinkTypes(op, initial)
+						? types
 						: [];
 				if (calculatesType)
 					for (const type of owners)
