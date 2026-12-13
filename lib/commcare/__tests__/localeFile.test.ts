@@ -561,14 +561,11 @@ describe("a choice's label with a backslash right before a reference chip", () =
 			}),
 		);
 		// The choice's label under the column's generated key, in each detail that shows it.
-		const values = zip
-			.readAsText("en/app_strings.txt")
-			.split("\n")
-			.filter((one) => one.includes(".enum.knova_text_0="))
-			.map((one) => one.slice(one.indexOf("=") + 1));
-		expect(values.length).toBeGreaterThan(0);
-		for (const value of values)
-			expect(value).toBe("Stage \\#patient/case_name");
+		const lines = zip.readAsText("en/app_strings.txt").split("\n");
+		for (const side of ["short", "long"])
+			expect(lines).toContain(
+				`m0.case_${side}.case_if(stage  'a', $nova_text_0000000000, stage)_2.enum.knova_text_0000000000=Stage \\#patient/case_name`,
+			);
 		expect(deviceShows(printed)).toBe(printed);
 	});
 });

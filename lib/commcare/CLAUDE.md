@@ -38,7 +38,16 @@ properties for every language, not only the runtime default.
 Optional XForm itext entries and their body/bind references are gated on
 effective content across every configured language, not source content alone.
 Suite multi-select option filtering carries original catalog indexes through to
-localized variables. Direct-CCZ app-string values are spelled byte for byte as
+localized variables. An option label or interval message uses the complete
+stored HQ expression as its locale field, with every `#` and `=` removed
+(`id_strings.py::detail_column_enum_variable`). Its suffix names the stored
+mapping key (`MappingItem.key_as_variable`). An option or interval uses the
+fixed-width placeholder, an ordinary value mapping the saved value. Each
+detail uses its own field position and row type. Only the header uses
+`calculated_property`. The local XPath can use shorter variable names because
+its declarations still point at those same locale IDs.
+
+Direct-CCZ app-string values are spelled byte for byte as
 HQ's build spells them (`localeFile.ts::hqLocaleFileValue`, which is
 `commcare_translations.py::dumps`: a Python-blank text as a non-breaking space,
 a line break as `\n`, a `#` no backslash precedes as `\#`), so a worker reads

@@ -11,7 +11,7 @@
 
 import {
 	changedStoredWalk,
-	storedWalk,
+	hiddenDetailWalk,
 } from "@/lib/doc/caseDetailTabMutations";
 import { columnSnapshotMutations } from "@/lib/doc/caseListColumnMutations";
 import type { Mutation, Uuid } from "@/lib/doc/types";
@@ -226,7 +226,7 @@ export function resultsLinkDisabledReasons(config: CaseListConfig) {
 	if (!config.detailTabs) return reasons;
 	const walks = detailWalkTabs(config);
 	for (const column of config.columns) {
-		if (!storedWalk(column)) continue;
+		if (!column.notOnList || !hiddenDetailWalk(column)) continue;
 		const tab = walks.get(column.uuid);
 		if (tab?.rowSource)
 			reasons.set(

@@ -26,14 +26,17 @@ import {
 	type CaseType,
 	type Column,
 	calculatedColumn,
+	casePropertyOptionTranslationUnitId,
 	columnSort,
 	intervalColumn,
 	linkColumn,
 	plainColumn,
 	tileCell,
+	translationUnitsById,
 } from "@/lib/domain";
 import { type DetailTab, detailTabForColumn } from "@/lib/domain/detailTabs";
 import { eq, literal, prop, term } from "@/lib/domain/expression";
+import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { proseTemplateText, proseText } from "@/lib/domain/prose";
 import { nextColumnDisplay } from "../columnDisplayState";
 import {
@@ -378,6 +381,29 @@ describe("property fields and Default order", () => {
 		child,
 		household,
 	];
+	// A shared field can keep showing the household's label in Results
+	// while its saved Details position must still read the patient's label.
+	const option = (label: string) => ({
+		...area,
+		name: "area",
+		options: [{ value: "north", label: proseText(label) }],
+	});
+	const tabbedLinks = [
+		{
+			screen: "Details only",
+			display: { ...linked, ...detailsOnly },
+			caseTypes: records,
+		},
+		{
+			screen: "shared with Results",
+			display: plainColumn(id, "area", "Area", { via: linked.via }),
+			caseTypes: [
+				{ ...records[0], properties: [option("North clinic")] },
+				child,
+				{ ...household, properties: [option("North district")] },
+			],
+		},
+	];
 
 	it("keeps a hidden walk from Results on the selected case across a rename and reveal", () => {
 		const display = { ...linked, visibleInDetail: false };
@@ -467,36 +493,38 @@ describe("property fields and Default order", () => {
 		expect(plan.disabledReason).toContain("add a tab for the selected case");
 	});
 
-	it("protects a hidden walk when the first or only linked field would leave its records tab", () => {
-		const display = { ...linked, ...detailsOnly };
-		for (const rest of [[visitName], []]) {
-			const { doc, moduleUuid, config } = admittedWorkspace(
-				records,
-				resolveCaseListConfig({
-					columns: [summaryName, display, ...rest],
-					searchInputs: [],
-					detailTabs: [summary, visits(display)],
-				}),
-			);
-			const hidden = removeColumnFromDisplay(config.columns, id, "detail")[1];
-			const result = mutationCommitVerdict(
-				doc,
-				withDetailFieldLayout(
-					moduleUuid,
-					config,
-					columnSnapshotMutations(moduleUuid, display, hidden),
-				),
-				LOOKUP_CONTEXT_UNAVAILABLE,
-			);
-			expect(result.ok ? [] : result.findings).toContainEqual(
-				expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
-			);
-			const plan = planColumnHide(moduleUuid, config, display, "detail");
-			expect(plan.mutations).toEqual([]);
-			expect(plan.disabledReason).toContain("Visits");
-			expect(plan.disabledReason).toContain("another field above");
-		}
-	});
+	it.each(tabbedLinks)(
+		"protects a hidden walk when the first or only linked field would leave its records tab ($screen)",
+		({ display, caseTypes }) => {
+			for (const rest of [[visitName], []]) {
+				const { doc, moduleUuid, config } = admittedWorkspace(
+					caseTypes,
+					resolveCaseListConfig({
+						columns: [summaryName, display, ...rest],
+						searchInputs: [],
+						detailTabs: [summary, visits(display)],
+					}),
+				);
+				const hidden = removeColumnFromDisplay(config.columns, id, "detail")[1];
+				const result = mutationCommitVerdict(
+					doc,
+					withDetailFieldLayout(
+						moduleUuid,
+						config,
+						columnSnapshotMutations(moduleUuid, display, hidden),
+					),
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				);
+				expect(result.ok ? [] : result.findings).toContainEqual(
+					expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
+				);
+				const plan = planColumnHide(moduleUuid, config, display, "detail");
+				expect(plan.mutations).toEqual([]);
+				expect(plan.disabledReason).toContain("Visits");
+				expect(plan.disabledReason).toContain("another field above");
+			}
+		},
+	);
 
 	it("keeps a hidden walk on the row its Details tab will restore", () => {
 		const display = { ...linked, ...detailsOnly };
@@ -547,115 +575,144 @@ describe("property fields and Default order", () => {
 		expect(validateHqJson(expandDoc(restored))).toEqual([]);
 	});
 
-	it("protects a hidden walk when its anchor is deleted, moved or regrouped", () => {
-		const display = { ...linked, ...detailsOnly };
-		const tab = visits(visitName);
-		const { doc, moduleUuid, config } = admittedWorkspace(
-			records,
-			resolveCaseListConfig({
-				columns: [summaryName, visitName, display],
-				searchInputs: [],
-				detailTabs: [summary, tab],
-			}),
-		);
-		const plan = planColumnHide(moduleUuid, config, display, "detail");
-		const next = commitWorkspace(
-			doc,
-			withDetailFieldLayout(moduleUuid, config, plan.mutations),
-		);
-		const saved = next.modules[moduleUuid].caseListConfig;
-		if (!saved) throw new Error("Missing Details");
-		const refused = (mutations: Mutation[]) => {
-			const result = mutationCommitVerdict(
-				next,
-				mutations,
-				LOOKUP_CONTEXT_UNAVAILABLE,
+	it.each(tabbedLinks)(
+		"protects a hidden walk when its anchor is deleted, moved or regrouped ($screen)",
+		({ display, caseTypes }) => {
+			const tab = visits(visitName);
+			const { doc, moduleUuid, config } = admittedWorkspace(
+				caseTypes,
+				resolveCaseListConfig({
+					columns: [summaryName, visitName, display],
+					searchInputs: [],
+					detailTabs: [summary, tab],
+				}),
 			);
-			expect(result.ok ? [] : result.findings).toContainEqual(
-				expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
+			const plan = planColumnHide(moduleUuid, config, display, "detail");
+			const next = commitWorkspace(
+				doc,
+				withDetailFieldLayout(moduleUuid, config, plan.mutations),
 			);
-			if (result.ok) throw new Error("Expected a refusal");
-			expect(userFacingError(result.findings[0])).toMatch(
-				/Area.*add it back in Details/,
+			const saved = next.modules[moduleUuid].caseListConfig;
+			if (!saved) throw new Error("Missing Details");
+			const base = casePropertyOptionTranslationUnitId(
+				parent.name,
+				display.field,
+				"north",
 			);
-			expect(result.nextDoc).toBe(next);
-		};
-		const remove = {
-			kind: "removeColumn",
-			moduleUuid,
-			uuid: visitName.uuid,
-		} as const;
-		refused(withDetailFieldLayout(moduleUuid, saved, [remove]));
-		expect(deleteColumnDisabledReason(saved, visitName)).toMatch(
-			/Area.*Details/,
-		);
-		expect(resultsLinkDisabledReasons(saved).get(id)).toMatch(
-			/Visits.*Details/,
-		);
-		refused([
-			{
-				kind: "moveColumn",
+			const wording = generatedWordingId(id, "caseDetails", base);
+			expect(translationUnitsById(next).get(wording)?.generated).toEqual({
+				role: "caseDetails",
+				base,
+				dormant: true,
+			});
+			const refused = (mutations: Mutation[]) => {
+				const result = mutationCommitVerdict(
+					next,
+					mutations,
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				);
+				expect(result.ok ? [] : result.findings).toContainEqual(
+					expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
+				);
+				if (result.ok) throw new Error("Expected a refusal");
+				expect(userFacingError(result.findings[0])).toMatch(
+					/Area.*add it back in Details/,
+				);
+				expect(result.nextDoc).toBe(next);
+			};
+			const remove = {
+				kind: "removeColumn",
 				moduleUuid,
-				surface: "detail",
-				uuid: id,
-				after: summaryName.uuid,
-			},
-		]);
-		const reordered = reorderDetailTabFields(moduleUuid, saved, [
-			visitName.uuid,
-			summaryName.uuid,
-		]);
-		if ("error" in reordered) throw new Error(reordered.error);
-		refused(reordered.mutations);
-
-		// Even a tab with the very same identity can switch from Visits to
-		// Patients. Both parents have Area, so existence alone cannot tell.
-		const groups = (source: DetailTab) => {
-			const change = planDetailTabGroups(moduleUuid, saved, [
-				{ ...summary, fields: [summaryName.uuid] },
-				{ ...source, fields: [visitName.uuid] },
+				uuid: visitName.uuid,
+			} as const;
+			refused(withDetailFieldLayout(moduleUuid, saved, [remove]));
+			expect(deleteColumnDisabledReason(saved, visitName)).toMatch(
+				/Area.*Details/,
+			);
+			if (display.notOnList)
+				expect(resultsLinkDisabledReasons(saved).get(id)).toMatch(
+					/Visits.*Details/,
+				);
+			else expect(resultsLinkDisabledReasons(saved).has(id)).toBe(false);
+			refused([
+				{
+					kind: "moveColumn",
+					moduleUuid,
+					surface: "detail",
+					uuid: id,
+					after: summaryName.uuid,
+				},
 			]);
-			if ("error" in change) throw new Error(change.error);
-			return change.mutations;
-		};
-		refused(groups(visits(visitName, parent.name)));
-		const filtered = visits(visitName);
-		if (
-			filtered.rowSource?.kind !== "records" ||
-			filtered.rowSource.rows.kind !== "cases"
-		)
-			throw new Error("Expected a case query");
-		filtered.rowSource.rows.where.push(
-			eq(prop(child.name, "case_name"), literal("Checkup")),
-		);
-		const kept = commitWorkspace(next, groups(filtered));
-		expect(kept.modules[moduleUuid].caseListConfig?.detailTabs?.[1]).toEqual(
-			filtered,
-		);
+			const reordered = reorderDetailTabFields(moduleUuid, saved, [
+				visitName.uuid,
+				summaryName.uuid,
+			]);
+			if ("error" in reordered) throw new Error(reordered.error);
+			refused(reordered.mutations);
 
-		// Follow the suggested recovery. Once visible, Area can anchor its
-		// own tab and deleting the other field keeps the link on a Visit.
-		const [shown] = showColumnOnDisplay([saved.columns[2]], id, "detail");
-		const restored = commitWorkspace(
-			next,
-			withDetailFieldLayout(
-				moduleUuid,
-				saved,
-				columnSnapshotMutations(moduleUuid, saved.columns[2], shown),
-			),
-		);
-		const visible = restored.modules[moduleUuid].caseListConfig;
-		if (!visible) throw new Error("Missing Details");
-		expect(deleteColumnDisabledReason(visible, visitName)).toBeUndefined();
-		const removed = commitWorkspace(
-			restored,
-			withDetailFieldLayout(moduleUuid, visible, [remove]),
-		);
-		expect(
-			detailTabForColumn(removed.modules[moduleUuid].caseListConfig, id),
-		).toEqual(visits(display));
-		expect(validateHqJson(expandDoc(removed))).toEqual([]);
-	});
+			// Even a tab with the very same identity can switch from Visits to
+			// Patients. Both parents have Area, so existence alone cannot tell.
+			const groups = (source: DetailTab) => {
+				const change = planDetailTabGroups(moduleUuid, saved, [
+					{ ...summary, fields: [summaryName.uuid] },
+					{ ...source, fields: [visitName.uuid] },
+				]);
+				if ("error" in change) throw new Error(change.error);
+				return change.mutations;
+			};
+			refused(groups(visits(visitName, parent.name)));
+			const filtered = visits(visitName);
+			if (
+				filtered.rowSource?.kind !== "records" ||
+				filtered.rowSource.rows.kind !== "cases"
+			)
+				throw new Error("Expected a case query");
+			filtered.rowSource.rows.where.push(
+				eq(prop(child.name, "case_name"), literal("Checkup")),
+			);
+			const kept = commitWorkspace(next, groups(filtered));
+			expect(kept.modules[moduleUuid].caseListConfig?.detailTabs?.[1]).toEqual(
+				filtered,
+			);
+
+			// Follow the suggested recovery. Once visible, Area can anchor its
+			// own tab and deleting the other field keeps the link on a Visit.
+			const [shown] = showColumnOnDisplay([saved.columns[2]], id, "detail");
+			const restored = commitWorkspace(
+				next,
+				withDetailFieldLayout(
+					moduleUuid,
+					saved,
+					columnSnapshotMutations(moduleUuid, saved.columns[2], shown),
+				),
+			);
+			const visible = restored.modules[moduleUuid].caseListConfig;
+			if (!visible) throw new Error("Missing Details");
+			expect(deleteColumnDisabledReason(visible, visitName)).toBeUndefined();
+			const removed = commitWorkspace(
+				restored,
+				withDetailFieldLayout(moduleUuid, visible, [remove]),
+			);
+			expect(
+				detailTabForColumn(removed.modules[moduleUuid].caseListConfig, id),
+			).toEqual(visits(display));
+			expect(translationUnitsById(removed).get(wording)?.generated).toEqual({
+				role: "caseDetails",
+				base,
+			});
+			const app = expandDoc(removed);
+			if (!display.notOnList) {
+				const { short, long } = app.modules[0].case_details;
+				expect(short.columns[1]).toMatchObject({
+					enum: [{ value: { en: "North district" } }],
+				});
+				expect(long.columns[1]).toMatchObject({
+					enum: [{ value: { en: "North clinic" } }],
+				});
+			}
+			expect(validateHqJson(app)).toEqual([]);
+		},
+	);
 
 	it("keeps a hidden walk on the selected case when a renamed tile link returns to Rows", () => {
 		const display = {

@@ -175,24 +175,31 @@ it("keeps each parent’s labels when hiding and restoring a shared field", () =
 	const app = expandDoc(current);
 	expect(validateHqJson(app)).toEqual([]);
 	const { short, long } = app.modules[0].case_details;
+	const path =
+		"instance('casedb')/casedb/case[@case_id = current()/index/parent]/area";
+	const field = `if(${path} = 'n', $nova_text_0000000000, ${path})`;
+	const key = "nova_text_0000000000";
 	expect(short.columns[1]).toMatchObject({
-		enum: [{ value: { en: "North district", es: "Distrito norte" } }],
+		field,
+		enum: [{ key, value: { en: "North district", es: "Distrito norte" } }],
 	});
 	expect(long.columns[2]).toMatchObject({
-		enum: [{ value: { en: "North clinic", es: "Clínica norte" } }],
+		field,
+		enum: [{ key, value: { en: "North clinic", es: "Clínica norte" } }],
 	});
-	const wording = Object.entries(app.translations?.es ?? {});
-	for (const [side, text] of [
-		["case_short", "Hogar del norte"],
-		["case_long", "Consulta del norte"],
-	] as const) {
-		const prefix = `m0.${side}.`;
-		expect(
-			wording
-				.filter(([key]) => key.startsWith(prefix) && key.includes(".enum."))
-				.map(([, value]) => value),
-		).toEqual([text]);
-	}
+	// HQ names a label by its stored expression (including both walks),
+	// removing every # and =. A shorter key leaves the ordinary label visible.
+	const clean = field.replaceAll("=", "");
+	expect(
+		Object.fromEntries(
+			Object.entries(app.translations?.es ?? {}).filter(([id]) =>
+				id.includes(".enum."),
+			),
+		),
+	).toEqual({
+		[`m0.case_short.case_${clean}_2.enum.k${key}`]: "Hogar del norte",
+		[`m0.case_long.case_${clean}_3.enum.k${key}`]: "Consulta del norte",
+	});
 
 	const removed = commit(current, [{ kind: "removeColumn", ...column }]);
 	expect(removed.localization?.translations.spa ?? {}).toEqual({});

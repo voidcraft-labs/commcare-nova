@@ -178,7 +178,10 @@ import {
 	mappingKeyText,
 	nativeMappingKeys,
 } from "./mappingCondition";
-import { columnStoredAsExpression } from "./orderPlanOptions";
+import {
+	columnStoredAsExpression,
+	hqEnumPlaceholder,
+} from "./orderPlanOptions";
 import {
 	resultCalculationChoice,
 	resultCalculationExpressionWire,
@@ -363,11 +366,30 @@ function detailColumnLocaleBase(
 	position: number,
 	word?: string,
 ): string {
+	return storedColumnLocaleBase(
+		target,
+		detailKind,
+		moduleIndex,
+		hqColumnFieldText(field, word),
+		position,
+	);
+}
+
+/** HQ uses the stored field verbatim for enum values, including the entire
+ * expression of a translated calculation. Only a header substitutes
+ * `calculated_property` (id_strings.py::detail_column_enum_variable). */
+function storedColumnLocaleBase(
+	target: DetailTarget,
+	detailKind: DetailKind,
+	moduleIndex: number,
+	field: string,
+	position: number,
+): string {
 	const localeType = DETAIL_LOCALE_TYPE[target][detailKind];
 	// HQ drops `#` and `=` from the field, which an app strings file cannot
 	// hold in a key (`id_strings.py::_clean_field_for_mobile`): `#owner_name`
 	// is `owner_name` here.
-	const cleaned = hqColumnFieldText(field, word).replace(/[#=]/g, "");
+	const cleaned = field.replace(/[#=]/g, "");
 	return `m${moduleIndex}.${localeType}.case_${cleaned}_${position}`;
 }
 
@@ -530,6 +552,8 @@ function localizedVariable(
 	source: string,
 	unitId: TranslationUnitId,
 ): LocalizedDisplayProjection {
+	// The variable is local to this XPath. The locale it points at is shared
+	// with HQ, where the variable name comes from the actual mapping key.
 	const name = `knova_text_${index}`;
 	return {
 		xpath: w.enumLabelVar(index),
@@ -603,6 +627,18 @@ function buildCalculatedTemplateBlock(
  */
 function plainDisplayXpath(field: WireExpr): WireExpr {
 	return field;
+}
+
+/** The expression stored in HQ's field, before HQ binds its enum variables.
+ * The same tree names the label locales and the field the editor saves. */
+export function hqOptionLabelField(
+	field: WireExpr,
+	property: CaseProperty,
+	doc: CaseListEmitContext["proseDoc"],
+): WireExpr {
+	return plainSelectDisplayXpath(field, property, doc, (_option, index) =>
+		w.hqEnumVar(index),
+	);
 }
 
 /**
@@ -1236,21 +1272,28 @@ function propertyDisplayProjection(
 		strings: {},
 		translationUnits: {},
 	});
-	const valueLocaleId = (index: number): string =>
-		`${detailColumnLocaleBase(
+	const expressionStem = (expression: WireExpr): string =>
+		storedColumnLocaleBase(
 			ctx.target,
 			ctx.detailKind,
 			ctx.moduleIndex,
-			columnFieldText(column),
+			serializeWire(expression, { target: "hq-json", interpolation: "none" })
+				.text,
 			position,
-			heldWord(column, ctx),
-		)}.enum.knova_text_${index}`;
+		);
 	const variable = (
+		stem: string,
 		index: number,
 		source: string,
 		unitId: TranslationUnitId,
+		key = hqEnumPlaceholder(index),
 	): LocalizedDisplayProjection =>
-		localizedVariable(index, valueLocaleId(index), source, unitId);
+		localizedVariable(
+			index,
+			`${stem}.enum.${keyAsVariable(key)}`,
+			source,
+			unitId,
+		);
 	const combineVariables = (
 		projections: readonly LocalizedDisplayProjection[],
 		xpath: WireExpr,
@@ -1290,8 +1333,12 @@ function propertyDisplayProjection(
 				return plain(plainDisplayXpath(field));
 			}
 			const options = property.options ?? [];
+			const stem = expressionStem(
+				hqOptionLabelField(field, property, ctx.proseDoc),
+			);
 			const projections = options.map((option, index) =>
 				variable(
+					stem,
 					index,
 					printProseTemplate(option.label, ctx.proseDoc),
 					casePropertyOptionTranslationUnitId(
@@ -1358,15 +1405,17 @@ function propertyDisplayProjection(
 		case "phone":
 			return plain(phoneDisplayXpath(field));
 		case "id-mapping": {
+			const stem = columnStoredAsExpression(column)
+				? expressionStem(columnPropertyPath(column))
+				: detailColumnLocaleBase(
+						ctx.target,
+						ctx.detailKind,
+						ctx.moduleIndex,
+						columnFieldText(column),
+						position,
+						heldWord(column, ctx),
+					);
 			if (column.behavior === "first-match") {
-				const stem = detailColumnLocaleBase(
-					ctx.target,
-					ctx.detailKind,
-					ctx.moduleIndex,
-					columnFieldText(column),
-					position,
-					heldWord(column, ctx),
-				);
 				const wireKeys = suiteMappingKeys(
 					column.uuid,
 					column.mapping.map((entry) => ({ ...entry, match: "exact" })),
@@ -1409,9 +1458,11 @@ function propertyDisplayProjection(
 			}
 			const projections = column.mapping.map((entry, index) =>
 				variable(
+					stem,
 					index,
 					entry.label,
 					caseMappingTextUnit(column.uuid, entry, "mapping"),
+					entry.value ?? "",
 				),
 			);
 			return combineVariables(
@@ -1468,6 +1519,7 @@ function propertyDisplayProjection(
 			return plain(linkColumnDisplayXpath(field, column.linkText));
 		case "interval": {
 			const projection = variable(
+				expressionStem(intervalColumnDisplayXpath(column, w.hqEnumVar(0))),
 				0,
 				column.text,
 				makeTranslationUnitId("column", column.uuid, "text"),
