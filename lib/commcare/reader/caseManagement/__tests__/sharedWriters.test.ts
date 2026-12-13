@@ -46,6 +46,13 @@ const shared = testUuid("shared-visit");
 const selection = testUuid("selected");
 const answer = testUuid("visit-answer");
 
+function firstSelection() {
+	return term({
+		kind: "session-datum",
+		datum: { kind: "form-selection", selection },
+	});
+}
+
 function visits(
 	parent: Exclude<Answer, "single_select">,
 	ordinary: Answer,
@@ -195,13 +202,7 @@ function visits(
 				target:
 					block === "close"
 						? { kind: "session" }
-						: {
-								kind: "expression",
-								expr: term({
-									kind: "session-datum",
-									datum: { kind: "form-selection", selection },
-								}),
-							},
+						: { kind: "expression", expr: firstSelection() },
 				placement: {
 					kind: "save-to-case",
 					path: ["nova_operations", "again"],
@@ -305,6 +306,30 @@ it.each([
 	},
 );
 
+function expectSelectedId(
+	body: Record<string, unknown>,
+	path: string,
+	block: "direct" | "lookup",
+) {
+	const ids = Object.values(body._attachments as Record<string, string>)
+		.flatMap((xml) =>
+			findAll(
+				(node) =>
+					node.name === "bind" &&
+					node.attribs.nodeset === `/data/${path}/case/@case_id`,
+				parseXml(xml).children,
+			),
+		)
+		.map((node) => node.attribs.calculate);
+	const selected = `instance('commcaresession')/session/data/case_id_${actions(body).parent.case_tag}`;
+	const target =
+		block === "direct"
+			? selected
+			: `instance('casedb')/casedb/case[@case_id = ${selected} and @case_type = 'patient']/@case_id`;
+	expect(ids).toHaveLength(1);
+	expect(sameXPathText(ids[0], target, { ruleSet: "form" }), ids[0]).toBe(true);
+}
+
 it.each([
 	["close", 0, "text"],
 	["direct", 0, "text"],
@@ -370,27 +395,8 @@ it.each([
 				case_type: "doctor",
 				details_module: next.doctor,
 			});
-			if (block === "close") continue;
-			const ids = Object.values(body._attachments as Record<string, string>)
-				.flatMap((xml) =>
-					findAll(
-						(node) =>
-							node.name === "bind" &&
-							node.attribs.nodeset ===
-								"/data/nova_operations/again/case/@case_id",
-						parseXml(xml).children,
-					),
-				)
-				.map((node) => node.attribs.calculate);
-			const selected = `instance('commcaresession')/session/data/case_id_${next.parent.case_tag}`;
-			const target =
-				block === "direct"
-					? selected
-					: `instance('casedb')/casedb/case[@case_id = ${selected} and @case_type = 'patient']/@case_id`;
-			expect(ids).toHaveLength(1);
-			expect(sameXPathText(ids[0], target, { ruleSet: "form" }), ids[0]).toBe(
-				true,
-			);
+			if (block !== "close")
+				expectSelectedId(body, "nova_operations/again", block);
 		}
 	},
 );
@@ -456,6 +462,73 @@ function selectingDoctor(doc: BlueprintDoc) {
 		replacement.source = { kind: "choose", module: draft.moduleOrder[1] };
 	});
 }
+
+it("keeps a patient lookup when the earlier type change supplies its condition", async () => {
+	const source = selectingDoctor(visits("int", "single_select", "lookup"));
+	const patient = source.caseTypes?.find(({ name }) => name === "patient");
+	if (!patient) throw new Error("Expected the patient type.");
+	const path = ["nova_operations", "nova_condition_again", "again"] as const;
+	const original = produce(source, (draft) => {
+		draft.caseTypes?.push({ ...structuredClone(patient), name: "admitted" });
+		const operations = draft.forms[visit].caseOperations;
+		const again = operations?.[1];
+		if (!operations || again?.action !== "update")
+			throw new Error("Expected the second update.");
+		again.caseType = "admitted";
+		again.placement = { kind: "save-to-case", path: [...path] };
+		operations.splice(1, 0, {
+			uuid: testUuid("promote"),
+			id: "promote",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "expression", expr: firstSelection() },
+			condition: eq(formField(answer), literal(1)),
+			retype: "admitted",
+		});
+	});
+	const planned = planPlacements(original, visit).placements;
+	expect(planned.get(testUuid("block-note"))).toMatchObject({
+		held: true,
+		placement: { kind: "save-to-case", path },
+	});
+	expect(runValidation(original, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const body = exportedBody(original);
+	expectSelectedId(body, path.join("/"), "lookup");
+	const result = readHqApp(await inputFor(body));
+	if (result.kind !== "read") throw new Error(JSON.stringify(result.findings));
+	expect(result.defects).toEqual([]);
+	const doc = result.draft.doc;
+	const parent = Object.values(doc.forms).find(({ name }) => name === "Visit");
+	const later = parent?.caseOperations?.find(
+		(op) => op.caseType === "admitted",
+	);
+	expect(later).toMatchObject({
+		action: "update",
+		placement: { kind: "save-to-case", path },
+		writes: [{ property }],
+	});
+	expect(later?.condition).toBeUndefined();
+	const noteOf = (type: string) =>
+		effectiveCaseTypes(doc)
+			.find(({ name }) => name === type)
+			?.properties.find(({ name }) => name === property);
+	expect(noteOf("admitted")?.data_type).toBe("int");
+	expect(noteOf("doctor")?.data_type).toBe("single_select");
+	expectSelectedId(exportedBody(doc), path.join("/"), "lookup");
+
+	// Without the producer's condition the extra group is a stale placement.
+	const stale = produce(original, (draft) => {
+		const promote = draft.forms[visit].caseOperations?.[1];
+		if (promote?.action !== "update") throw new Error("Expected a promotion.");
+		delete promote.condition;
+	});
+	expect(runValidation(stale, LOOKUP_CONTEXT_UNAVAILABLE)).toContainEqual(
+		expect.objectContaining({
+			code: "HELD_PLACEMENT_INEXPRESSIBLE",
+			details: expect.objectContaining({ reason: "block-shape" }),
+		}),
+	);
+});
 
 it("checks the replacement only when the edited change can take the Advanced load", () => {
 	const id = testUuid("block-note");

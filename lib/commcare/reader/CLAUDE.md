@@ -1499,6 +1499,9 @@ The replacement receives the Advanced load's writes and any Save to Case
 change that takes its ID directly. A typed lookup in the parent's XForm
 retains its case type filter, even when its input is that same selection.
 A miss leaves the ID blank. It supplies no writer for the replacement type.
+When `withoutInheritedConditions` removes a producer's condition from a
+later update, its held lookup still uses the opening type. The placement
+validator counts the inherited group when it checks the block's path.
 
 An ordinary Search address picker keeps a canonical single-quoted text
 default, a join of two fixed nonblank text pieces, or a fixed prefix followed
