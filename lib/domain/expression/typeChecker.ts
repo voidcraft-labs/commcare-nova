@@ -7615,24 +7615,26 @@ function checkSelectionOperand(
 	errors: CheckError[],
 ): void {
 	const seen = new Set<ExpressionContext>();
-	const seenThroughChoice = new Set<ExpressionContext>();
+	const seenThroughDateCast = new Set<ExpressionContext>();
 	function nonText(
 		output: Expression,
 		scope: TypingContext = ctx,
-		throughChoice = false,
+		throughDateCast = false,
 	): boolean {
 		const literal = directLiteral(output);
 		// wireLiteral quotes Booleans but never numbers, even annotated ones.
 		if (literal) return typeof literal.value === "number";
 		if (isConditionArm(output)) return true;
+		// The empty result of index-of is text, but a match returns a Double.
+		if (output.kind === "call" && output.fn === "index-of") return true;
 		const node = selectionSourceNode(output);
 		if (node && "form" in scope) {
 			const source = scope.form?.calculatedSource?.(node, scope.lookupTables);
-			// Recalculate.wrapData casts a Date to choice text, but handles
+			// Recalculate.wrapData casts a Date to choice or time text, but handles
 			// numbers and Booleans first. A shared calculation can also reach
 			// this selection along a path with no choice answer.
-			const cast = throughChoice || source?.choiceAnswer === true;
-			const visited = cast ? seenThroughChoice : seen;
+			const cast = throughDateCast || source?.castsDateToText === true;
+			const visited = cast ? seenThroughDateCast : seen;
 			if (source && !visited.has(source.context)) {
 				visited.add(source.context);
 				let unsafe = false;
@@ -7661,7 +7663,7 @@ function checkSelectionOperand(
 		return (
 			kind === "boolean" ||
 			kind === "number" ||
-			(kind === "date" && !throughChoice)
+			(kind === "date" && !throughDateCast)
 		);
 	}
 	visitSelectionOutputs(value, path, (output, at) => {

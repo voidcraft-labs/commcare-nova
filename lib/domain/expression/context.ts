@@ -115,6 +115,7 @@ import {
 import { formTranslationUnits } from "../translationUnits";
 import { userPropertySlugsByUuid } from "../users";
 import type { Uuid } from "../uuid";
+import { formField, term } from "./builders";
 import { expressionChildren } from "./children";
 import type { FormNodeGraph } from "./formNodes";
 import {
@@ -363,7 +364,7 @@ export interface FormExpressionFacts extends FormStructure {
 				value: Expression;
 				context: ExpressionContext;
 				formatsInstant?: boolean;
-				choiceAnswer?: boolean;
+				castsDateToText?: boolean;
 		  }
 		| undefined;
 	readonly fields: ReadonlyMap<
@@ -957,6 +958,22 @@ function caseCalculationSlot(
 		if (answer)
 			return { slot: { ...base, slot: "case_operation_name" }, answer };
 	}
+	if (facet.role === "link-relationship") {
+		// An Advanced open copies the answer directly onto the index's
+		// relationship attribute. A fixed relationship has no calculation.
+		const question = source.links?.find(
+			(link) => link.identifier === facet.name,
+		)?.relationshipQuestion;
+		if (!question) return;
+		return {
+			slot: {
+				...base,
+				slot: "case_operation_link_target_expression",
+				member: { ...base.member, identifier: facet.name },
+			},
+			answer: term(formField(question)),
+		};
+	}
 	if (facet.role !== "property") {
 		const slot = rawCaseFacetSlot(doc, uuid, source, facet);
 		return slot ? { slot } : undefined;
@@ -1191,15 +1208,16 @@ function buildFormFacts(
 			let slot: FieldExpressionSlotRef | FormExpressionSlotRef | undefined;
 			let answer: Expression | undefined;
 			let formatsInstant: boolean | undefined;
-			let choiceAnswer: boolean | undefined;
+			let castsDateToText: boolean | undefined;
 			if (
 				node.kind === "field" &&
 				fields.get(node.uuid)?.hiddenValueSource === "calculate"
 			) {
 				const field = doc.fields[node.uuid];
-				choiceAnswer =
+				castsDateToText =
 					field?.kind === "hidden" &&
-					(field.answerType === "single_select" ||
+					(field.answerType === "time" ||
+						field.answerType === "single_select" ||
 						field.answerType === "multi_select");
 				slot = { entity: "field", uuid: node.uuid, slot: "calculate" };
 			} else if (node.kind === "form-case-effect") {
@@ -1235,7 +1253,7 @@ function buildFormFacts(
 				if (!context) return;
 				contexts.set(key, context);
 			}
-			return { value, context, formatsInstant, choiceAnswer };
+			return { value, context, formatsInstant, castsDateToText };
 		},
 		selectionCaseType(selection) {
 			selections ??= new Map(
