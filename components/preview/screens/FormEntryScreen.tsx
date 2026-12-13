@@ -1091,6 +1091,13 @@ function ConfiguredFormEntry({
 				}
 				issuedHere.current = result.evidence.signature;
 				if (!automatic) pushBuilderHistory(window.location.href, false);
+				else {
+					// A single match replaces the rejected carry on this same move.
+					// The opening dropped every later carry along with it.
+					const frame = session.getState().previewFrameChoices;
+					if (frame?.session === run && frame.move === move)
+						session.setState({ previewFrameChoices: undefined });
+				}
 				setTarget({
 					...target,
 					formUuid: screen.formUuid,

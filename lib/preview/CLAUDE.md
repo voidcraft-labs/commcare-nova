@@ -2198,6 +2198,17 @@ menu's case type. Previous also replays an ordinary case-first choice
 on Web Apps. Closing the case takes it off the open list. Android can
 continue on the same case through the submitting entry's exact receipt.
 
+When a Web Apps submission tries to carry a choice that the list rejects,
+Formplayer's `MenuSessionFactory.rebuildSessionFromFrame` has checked the
+references but has not requested a full list. Core's
+`EntityScreen.initListSubScreen` supplies no rows. This first response can
+show an empty list with eligible records still available. Search and
+automatic selection still follow the list settings. A fresh list request,
+including a blank filter submission, reads the eligible records. The
+empty response belongs only to that arrival and that choice. A signed
+restart for an unavailable primary case never licenses using it as a
+replacement.
+
 A retained command continues its task even if the save changes its menu
 visibility; a retained form command also continues that exact form through its
 selector without choosing again or rechecking its offering condition. A module

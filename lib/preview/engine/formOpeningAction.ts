@@ -1656,20 +1656,17 @@ async function readOpening(
 					next.chosenCaseIds,
 					manual === undefined && !automaticCarry,
 				));
-			// A conditional link can carry a case of another type from a
-			// mixed list. Its receipt proves no automatic selection. Web Apps
-			// can still ask again without accepting that ID or any later one.
-			const refusedSharedChoice =
-				kept === false &&
-				automatic?.recheck === choice.caseId &&
-				rows.has(choice.caseId) &&
-				sharedMenuChoice(doc, args.form)?.selection === choice.selection;
+			// A restart-only receipt names both the case and the picker.
+			// It cannot select that case, or skip to a later choice.
+			const restart =
+				automatic?.recheck?.selection === choice.selection &&
+				automatic.recheck.caseId === choice.caseId &&
+				rows.has(choice.caseId);
 			if (
 				manual === undefined &&
 				!keepsResult &&
 				kept !== true &&
-				(automaticCarry ||
-					(receiptRange && (kept !== false || refusedSharedChoice)))
+				(automaticCarry || restart || (receiptRange && kept !== false))
 			) {
 				carried.clear();
 				break;

@@ -210,9 +210,13 @@ when it rejects the supplied ID (`MenuSessionFactory.rebuildSessionFromFrame`).
 Core's `EntityScreen.initListSubScreen` then gets no rows. Automatic
 selection can still open the only match, and an automatic Search opens
 its own prompts or Results. A test that stays on the empty list can
-request a fresh first page with `page` at offset 0. A new visit also
-loads the eligible records. Until then, `observe` keeps the list empty
-and `select` cannot choose a record by ID. This applies to the submission
+request a fresh first page with `page` at offset 0. Returning with Back
+or changing the worker's language also loads the eligible records
+(`web_form_session.js::changeLang` requests the same menu in that language).
+Choosing the current language sends no request
+(`menus/views.js::LanguageOptionView.onChangeLang`). Like `observe`, it
+keeps the list empty, and `select` cannot choose a record by ID until the
+worker loads a fresh list. This applies to the submission
 response only. A choice from Search or Details keeps its own claim and
 return behavior.
 

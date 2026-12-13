@@ -146,6 +146,13 @@ export function buildPreviousTaskBlueprint(appId: string): BlueprintDoc {
 	 * is not being transferred. */
 	return {
 		...doc,
+		localization: {
+			sourceLanguage: "eng",
+			defaultLanguage: "eng",
+			languageOrder: ["eng", "spa"],
+			wireCodes: { eng: "en", spa: "es" },
+			translations: { spa: {} },
+		},
 		forms: {
 			...doc.forms,
 			[formsFirst.formUuid]: {

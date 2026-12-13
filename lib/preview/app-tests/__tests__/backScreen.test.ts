@@ -37,7 +37,19 @@ it("reopens a launched form as a fresh entry the Register launch no longer reach
 	expect(reopened.kind === "form" && reopened.entryCases).toBe(deviceCases);
 });
 
-it("returns to any other screen as it was", () => {
+it("requests the list again on Back after leaving an empty submission response", () => {
+	const cases: CaseDatabaseSnapshot = { rows: [], indices: [] };
+	const records = {
+		kind: "records",
+		moduleUuid: HOST,
+		taskCases: cases,
+	} as const;
+	expect(appTestBackScreen({ ...records, partialFrame: true }, cases)).toEqual(
+		records,
+	);
+});
+
+it("returns to an ordinary list as it was", () => {
 	const records: AppTestScreen = { kind: "records", moduleUuid: HOST };
 	expect(appTestBackScreen(records, { rows: [], indices: [] })).toBe(records);
 });

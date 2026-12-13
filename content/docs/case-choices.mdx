@@ -119,8 +119,9 @@ calculate its own case ID. Answers go to the case the worker opens.
 For example, a form asks for a visit. A worker finds a clinic through
 Search or arrives from a form that passes along the clinic. On Android,
 the form can open on that clinic. Web Apps checks the visit list again.
-If the clinic isn’t on the list, the worker chooses a visit. You can try
-the route on each platform in Preview to see which case changes.
+If a form passes a clinic that isn’t on the list, Web Apps can open
+an empty list. A search with no text shows all available visits. In
+Preview, pressing Enter in the empty filter does the same thing.
 
 Saving an ordinary answer leaves the case type alone. Some forms from
 CommCare HQ also set the type when they save an external ID or close
@@ -134,8 +135,9 @@ If the form returns to the previous task on Android, the worker can
 choose a different last case while keeping the earlier choices.
 On Web Apps, a menu where several forms share one list checks the
 case again before showing the forms. For example, saving a visit as
-complete can take it off a list of open visits. The worker can choose
-another visit and then pick a form. A form that asks for another
+complete can take it off a list of open visits. If the list opens empty,
+the worker can search it or open it again to choose another visit
+and then pick a form. A form that asks for another
 record after that still opens its own picker.
 
 If an entry should open a different form, choose it under **Form this entry opens**. The entry takes the new form’s opening choices, followed by its own extra choices. It keeps its calculated values and adds the ones the new form supplies.

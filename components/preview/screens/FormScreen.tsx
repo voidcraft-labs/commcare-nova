@@ -2723,6 +2723,7 @@ function ReadyFormScreen({
 						session: submitted.run,
 						move: readBuilderHistoryMove(),
 						moduleUuid,
+						language: language.language,
 						selectionUuids: choices?.map((choice) => choice.selectionUuid),
 					},
 				});

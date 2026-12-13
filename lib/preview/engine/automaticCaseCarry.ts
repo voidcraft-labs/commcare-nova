@@ -13,7 +13,10 @@ import {
 import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
+	type Form,
 	formLinkEntries,
+	guardedLinkDatums,
+	type ResolvedFormLinkTarget,
 	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
@@ -32,8 +35,26 @@ import type {
 import {
 	type PreviousTaskMenuData,
 	previousTaskCaseCarry,
+	sharedMenuChoice,
 } from "./previousTask";
 import { openingCarryScope, previousChoicesDigest } from "./signedFormOpening";
+
+/** HQ's built-in fallback uses the same frame as a direct Previous. A
+ * conditional link may have failed, but an unguarded true condition makes
+ * the fallback's negation false for every submission. */
+function mayReturnToPrevious(doc: BlueprintDoc, source: Form): boolean {
+	if (!source.formLinks)
+		return effectivePostSubmit(doc, source.uuid) === "previous";
+	return (
+		source.otherwise?.kind === "destination" &&
+		source.otherwise.destination === "previous" &&
+		!source.formLinks.some(
+			(link) =>
+				link.condition?.kind === "match-all" &&
+				guardedLinkDatums(doc, source.uuid, link).length === 0,
+		)
+	);
+}
 
 /** A device patch can include many records. Only the primary case of the
  * submitted form names its own selection. Check the tip of this worker's
@@ -47,8 +68,8 @@ export async function verifiedAutomaticCaseCarry(
 ): Promise<
 	| {
 			readonly bound?: string;
-			/** The latest primary may restart a shared list but cannot select a case. */
-			readonly recheck?: string;
+			/** Can restart only this list, never supply a selection. */
+			readonly recheck?: FormOpeningProjection["choices"][number];
 			readonly choices: ReadonlyMap<Uuid, string>;
 	  }
 	| undefined
@@ -130,34 +151,44 @@ export async function verifiedAutomaticCaseCarry(
 		return;
 	const own = ownFormChoice(doc, audience.form);
 	if (own?.source.kind !== "choose" || own.source.under) return;
-	// An ordinary scalar receipt omits the source menu and the results of
-	// link conditions. They must follow unambiguously from the submitted form.
+	// A scalar receipt omits the source menu. A second possible route
+	// leaves even the list to restart uncertain.
 	if (formRouteUuids(doc, menu, source.uuid).length !== 1) return;
-	if (!source.formLinks?.length) {
-		// Previous can keep the form command and pop a later picker. Web
-		// Apps still rebuilds the shared choice before that command.
+	const implicit =
+		entrySelectionSettings(doc.forms[audience.form]) === undefined;
+	const restart =
+		!implicit && audience.device.platform === "web-apps"
+			? {
+					choices: new Map<Uuid, string>(),
+					recheck: { selection: own.uuid, caseId: receipt.primaryId },
+				}
+			: undefined;
+	// Previous may keep the command and pop a later picker. Web Apps
+	// rechecks the retained primary wherever it appears in that walk.
+	if (
+		restart &&
+		source.uuid === audience.form &&
+		menu === audience.module &&
+		mayReturnToPrevious(doc, source)
+	) {
+		const { destination, retainedSelections } = projectPreviousTask(
+			doc,
+			source.uuid,
+		);
 		if (
-			audience.device.platform === "web-apps" &&
-			source.shadowOf &&
-			source.uuid === audience.form &&
-			menu === audience.module &&
-			effectivePostSubmit(doc, source.uuid) === "previous"
-		) {
-			const { destination, retainedSelections } = projectPreviousTask(
-				doc,
-				source.uuid,
-			);
-			if (destination.kind === "record-selection") {
-				const [first] = retainedSelections;
-				return destination.formUuid === audience.form &&
-					destination.moduleUuid === audience.module &&
-					first?.cardinality === "one" &&
-					first.selectionUuids?.length === 1 &&
-					first.selectionUuids[0] === own.uuid
-					? { choices: new Map(), recheck: receipt.primaryId }
-					: undefined;
-			}
-		}
+			destination.kind === "record-selection" &&
+			destination.formUuid === audience.form &&
+			destination.moduleUuid === audience.module &&
+			retainedSelections.some(
+				(row) =>
+					row.cardinality === "one" &&
+					row.selectionUuids?.length === 1 &&
+					row.selectionUuids[0] === own.uuid,
+			)
+		)
+			return restart;
+	}
+	if (!source.formLinks?.length)
 		return previousTaskCaseCarry(
 			doc,
 			source.uuid,
@@ -166,45 +197,39 @@ export async function verifiedAutomaticCaseCarry(
 			receipt.primaryId,
 			previousMenu,
 		);
-	}
 	const possible = formLinkEntries(source).filter(
 		(entry) =>
 			entry.role === "otherwise" || entry.link.condition?.kind !== "match-none",
 	);
 	const [entry] = possible;
-	if (
-		possible.length !== 1 ||
-		entry.link.datums !== undefined ||
-		(entry.role === "destination" &&
-			entry.link.condition &&
-			entry.link.condition.kind !== "match-all")
-	)
-		// A conditional link cannot authorize a carry. Web Apps can ask
-		// again at the common list, but only for this submission's ID.
-		return audience.device.platform === "web-apps" &&
-			possible.some((candidate) => {
-				const route = resolveFormLinkTarget(
-					doc,
-					source.uuid,
-					candidate.link.target,
-					menu,
-				);
-				return route?.type === "form" && route.moduleUuid === audience.module;
-			})
-			? { choices: new Map(), recheck: receipt.primaryId }
-			: undefined;
-	const target = resolveFormLinkTarget(
-		doc,
-		source.uuid,
-		entry.link.target,
-		menu,
-	);
-	if (
-		target?.type !== "form" ||
-		target.moduleUuid !== audience.module ||
-		target.formUuid !== audience.form
-	)
-		return;
+	const certain =
+		possible.length === 1 &&
+		entry.link.datums === undefined &&
+		(entry.role === "otherwise" ||
+			!entry.link.condition ||
+			entry.link.condition.kind === "match-all");
+	if (!certain && !restart) return;
+	// A receipt omits the result of link conditions. A possible link
+	// can restart a shared list before either command. Beyond that list,
+	// even a restart needs an exact form and a matched primary datum.
+	const shared = !certain && sharedMenuChoice(doc, audience.form);
+	let target: ResolvedFormLinkTarget | undefined;
+	for (const { link } of possible) {
+		const route = resolveFormLinkTarget(doc, source.uuid, link.target, menu);
+		if (route?.type !== "form" || route.moduleUuid !== audience.module)
+			continue;
+		if (
+			shared &&
+			shared.menu === route.moduleUuid &&
+			shared.selection === own.uuid
+		)
+			return restart;
+		if (route.formUuid === audience.form && link.datums === undefined) {
+			target = route;
+			break;
+		}
+	}
+	if (!target) return;
 
 	// HQ matches declared case types in physical datum order. Only the
 	// submitted selection or a registration's own creation names the primary.
@@ -230,8 +255,6 @@ export async function verifiedAutomaticCaseCarry(
 	);
 	// The implicit menu case is bound directly. Named choices can each
 	// receive the same primary ID, but only where their exact datum matched.
-	const implicit =
-		entrySelectionSettings(doc.forms[audience.form]) === undefined;
 	const destinations = implicit
 		? entryDatumIds(doc, ctx, audience.module, audience.form)
 		: formLinkTargetDatumIds(doc, ctx, target);
@@ -245,9 +268,8 @@ export async function verifiedAutomaticCaseCarry(
 		if (!row.scalar || !ids.has(row.id)) continue;
 		const ref = row.refs.find((ref) => ref.kind === "form-selection");
 		if (!ref || !allowed.has(ref.selection)) continue;
-		if (registration) {
-			if (!implicit && ref.selection === own.uuid)
-				return { choices, recheck: receipt.primaryId };
+		if (registration || !certain) {
+			if (ref.selection === own.uuid) return restart;
 			continue;
 		}
 		if (!implicit) choices.set(ref.selection, receipt.primaryId);

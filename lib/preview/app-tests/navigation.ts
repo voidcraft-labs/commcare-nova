@@ -93,6 +93,14 @@ export function appTestEntryScreen(platform: Platform): AppTestScreen {
 		: { kind: "home" };
 }
 
+/** Back and a change of language both ask Web Apps for the list again.
+ * The empty list from the submission belongs to that response alone. */
+export function revisitAppTestList(screen: AppTestScreen): AppTestScreen {
+	return screen.kind === "records" && screen.partialFrame
+		? { ...screen, partialFrame: undefined }
+		: screen;
+}
+
 /**
  * The screen Back returns to. A form it returns to opens a fresh entry,
  * reading the session's device cases and its search again; that entry is no
@@ -103,9 +111,7 @@ export function appTestBackScreen(
 	prior: AppTestScreen,
 	deviceCases: AppTestSessionState["deviceCases"],
 ): AppTestScreen {
-	if (prior.kind === "records" && prior.partialFrame)
-		return { ...prior, partialFrame: undefined };
-	if (prior.kind !== "form") return prior;
+	if (prior.kind !== "form") return revisitAppTestList(prior);
 	const {
 		caseListRegistrationLaunch: _ended,
 		entry: _retired,
