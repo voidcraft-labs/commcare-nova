@@ -168,12 +168,17 @@ export function previousTaskRoutes(appId: string) {
 	};
 }
 
-/** The mixed list can supply a clinic to the link. Neither shared entry
- * accepts that ID on its list of open visits. Both use the same choice
- * before the worker picks a form, as in test_previous_shared_case.py. */
-export function buildPreviousSharedCaseBlueprint(appId: string): BlueprintDoc {
+export const PREVIOUS_VISIT_NOTE = testUuid("previous-visit-note");
+
+/** The mixed list can supply a clinic to the link. Both shared entries
+ * choose an open visit before the form command. Only one has a second
+ * picker after its command, so Previous from Visit note can land either
+ * on the menu or at that second picker. */
+export function buildPreviousSharedCaseBlueprint(
+	appId: string,
+	extraChoice: "Visit note" | "Another note",
+): BlueprintDoc {
 	const visits = testUuid("previous-visits");
-	const first = testUuid("previous-visit-note");
 	const list = () => {
 		const config = caseListConfig([{ field: "case_name", header: "Name" }]);
 		config.columns[0].visibleInDetail = false;
@@ -217,7 +222,7 @@ export function buildPreviousSharedCaseBlueprint(appId: string): BlueprintDoc {
 					},
 					forms: [
 						{
-							uuid: first,
+							uuid: PREVIOUS_VISIT_NOTE,
 							name: "Visit note",
 							type: "followup",
 							postSubmit: "previous",
@@ -238,7 +243,11 @@ export function buildPreviousSharedCaseBlueprint(appId: string): BlueprintDoc {
 							],
 							formLinks: [
 								{
-									target: { type: "form", moduleUuid: visits, formUuid: first },
+									target: {
+										type: "form",
+										moduleUuid: visits,
+										formUuid: PREVIOUS_VISIT_NOTE,
+									},
 								},
 							],
 						},
@@ -261,7 +270,8 @@ export function buildPreviousSharedCaseBlueprint(appId: string): BlueprintDoc {
 			];
 			doc.modules[visits].heldKind = "advanced";
 			for (const entry of doc.formOrder[visits]) {
-				doc.forms[entry].shadowOf = {
+				const form = doc.forms[entry];
+				form.shadowOf = {
 					form: parent,
 					selections: [
 						{
@@ -272,6 +282,15 @@ export function buildPreviousSharedCaseBlueprint(appId: string): BlueprintDoc {
 						},
 					],
 				};
+				if (form.name === extraChoice)
+					form.shadowOf.selections.push({
+						kind: "add",
+						uuid: testUuid("previous-other-visit"),
+						tag: "second",
+						name: "Other visit",
+						caseType: "visit",
+						source: { kind: "choose", module: visits },
+					});
 			}
 		},
 	);
