@@ -269,7 +269,7 @@ function fixedComparisonText(
  * Compute an upper bound on the codes that can make a condition true. */
 function conditionTextValues(
 	condition: Expression | undefined,
-	field: ScalarTextField,
+	field: ScalarTextField | undefined,
 ): TextPossibilities {
 	const all = (exact: boolean): TextPossibilities => ({
 		values: new Set(),
@@ -295,6 +295,9 @@ function conditionTextValues(
 			union ? complement(all(true)) : all(true),
 		);
 	}
+	// Without a scalar answer only the logical constants above can
+	// exclude a change. Keep every other clause unknown under negation.
+	if (field === undefined) return all(false);
 	if (condition.kind === "eq" || condition.kind === "neq") {
 		const { left, right } = condition;
 		const text = isScalarAnswer(left, field)
@@ -326,13 +329,18 @@ export function disjointCaseOperationConditions(
 ): boolean {
 	if (left?.kind === "match-none" || right?.kind === "match-none") return true;
 	if (left === undefined || right === undefined) return false;
-	return rootTextFields.some((field) => {
+	const disjointFor = (field: ScalarTextField | undefined) => {
 		const shared = intersectText(
 			conditionTextValues(left, field),
 			conditionTextValues(right, field),
 		);
 		return !shared.excluded && shared.values.size === 0;
-	});
+	};
+	// A stored not(true()) already rules out a change before the first
+	// Text or Single choice question arrives.
+	return rootTextFields.length === 0
+		? disjointFor(undefined)
+		: rootTextFields.some(disjointFor);
 }
 
 /**

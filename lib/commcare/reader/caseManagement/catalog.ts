@@ -21,7 +21,10 @@ import {
 } from "@/lib/domain";
 import { caseChoiceRelations } from "@/lib/domain/appCaseRelations";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
-import { caseOperationsWithLinkTypes } from "@/lib/domain/caseLinkOwners";
+import {
+	caseOperationsWithLinkTypes,
+	linkTypesDependOnLayout,
+} from "@/lib/domain/caseLinkOwners";
 import { casePropertyShowsOptionLabels } from "@/lib/domain/caseListOrder";
 import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
 import {
@@ -159,7 +162,8 @@ function noteType(caseTypes: Catalog, name: string | undefined): void {
 
 /** One link out of a case type, by its identifier. */
 interface ReadLink {
-	readonly child: string;
+	readonly children: readonly string[];
+	readonly source?: { readonly form: Uuid; readonly operation: Uuid };
 	readonly identifier: string;
 	readonly parent: string;
 	readonly relationship: "child" | "extension";
@@ -195,11 +199,12 @@ function noteParents(
 ): void {
 	const graph = new CaseRelationCatalog([]);
 	for (const link of links)
-		graph.note(link.child, {
-			identifier: link.identifier,
-			targetType: link.parent,
-			relationship: link.relationship,
-		});
+		for (const child of link.children)
+			graph.note(child, {
+				identifier: link.identifier,
+				targetType: link.parent,
+				relationship: link.relationship,
+			});
 	for (const selected of selections) {
 		if (selected.identifier !== undefined) {
 			graph.note(selected.child, {
@@ -1067,7 +1072,7 @@ function collectCatalogFacts(
 					op.action === "create"
 				)
 					links.push({
-						child: caseType,
+						children: [caseType],
 						identifier: op.linkIdentifier ?? "parent",
 						parent: menuType,
 						relationship: "child",
@@ -1114,7 +1119,7 @@ function collectCatalogFacts(
 							: (["child", "extension"] as const);
 					for (const relationship of relationships)
 						links.push({
-							child: caseType,
+							children: [caseType],
 							identifier: link.identifier,
 							parent: link.targetType,
 							relationship,
@@ -1223,13 +1228,13 @@ function collectCatalogFacts(
 				for (const link of block.links) {
 					noteType(caseTypes, link.targetType);
 					if (link.target === null) continue;
-					for (const child of owners)
-						links.push({
-							child,
-							identifier: link.identifier,
-							parent: link.targetType,
-							relationship: link.relationship,
-						});
+					links.push({
+						children: [...owners],
+						source: { form: form.uuid, operation: block.uuid },
+						identifier: link.identifier,
+						parent: link.targetType,
+						relationship: link.relationship,
+					});
 				}
 			}
 			// A preload is a default reading the case's property.
@@ -1324,6 +1329,8 @@ function finishCaseCatalog(
 	// a type some change names keeps its place.
 	for (const link of links) noteType(caseTypes, link.parent);
 	noteParents(caseTypes, links, selections, ctx.input.held?.caseTypes);
+	if (links.some((link) => link.source))
+		PROVISIONAL_LINKS.set(ctx, { links, selections, initial: caseTypes });
 	const selects = selectTypes(
 		writes.flatMap((one) =>
 			one.read === true
@@ -1371,6 +1378,84 @@ function finishCaseCatalog(
 	 * document a birth builds from the construction batch holds none. */
 	ctx.writeDraft(() => {
 		app.caseTypes = next.length === 0 ? null : (next as Catalog);
+	});
+}
+
+/** The first pass needs links to bind expressions. Keep their sources
+ * separate until generated conditions and calculated case IDs are bound.
+ * A tentative copy in the catalog is not an independent declaration. */
+const PROVISIONAL_LINKS = new WeakMap<
+	ReadContext,
+	{
+		readonly links: readonly ReadLink[];
+		readonly selections: readonly SelectedRelation[];
+		readonly initial: Catalog;
+	}
+>();
+
+export function settleLinkOwners(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+): BlueprintDoc {
+	const first = PROVISIONAL_LINKS.get(ctx);
+	if (!first || !doc.caseTypes) return doc;
+	const sources = new Set(first.links.map((link) => link.source?.form));
+	const owners = new Map<Uuid, ReadonlySet<string>>();
+	for (const menu of doc.moduleOrder) {
+		for (const uuid of doc.formOrder[menu] ?? []) {
+			if (
+				!sources.has(uuid) ||
+				!linkTypesDependOnLayout(doc.forms[uuid]?.caseOperations ?? [])
+			)
+				continue;
+			for (const { operation, types } of caseOperationsWithLinkTypes(
+				doc,
+				uuid,
+				doc.modules[menu]?.caseType,
+			))
+				if (operation.links?.length) owners.set(operation.uuid, types);
+		}
+	}
+	const affected = new Set<string>();
+	const links = first.links.map((link) => {
+		const types = link.source && owners.get(link.source.operation);
+		if (
+			!types ||
+			(link.children.length === types.size &&
+				link.children.every((name) => types.has(name)))
+		)
+			return link;
+		for (const name of link.children) affected.add(name);
+		for (const name of types) affected.add(name);
+		return { ...link, children: [...types] };
+	});
+	if (!affected.size) return doc;
+
+	// Rebuild from every writer, menu and retained declaration. Removing a
+	// single edge would also remove an identical link from another source.
+	const revised: Catalog = doc.caseTypes.map(({ name }) => ({
+		name,
+		properties: [],
+	}));
+	noteParents(revised, links, first.selections, ctx.input.held?.caseTypes);
+	const initialParents = new Set(
+		first.initial
+			.filter((type) => type.parent_type !== undefined)
+			.map((type) => type.name),
+	);
+	return withCandidate(doc, (draft) => {
+		for (const [index, type] of (draft.caseTypes ?? []).entries()) {
+			if (!affected.has(type.name)) continue;
+			const { name: _name, properties: _properties, ...next } = revised[index];
+			// The Search and expression readers can add a parent inferred
+			// from a subcase query where no link supplied one.
+			if (next.parent_type !== undefined || initialParents.has(type.name)) {
+				delete type.parent_type;
+				delete type.relationship;
+			}
+			delete type.relations;
+			Object.assign(type, next);
+		}
 	});
 }
 
@@ -1888,14 +1973,13 @@ export function catalogAsRead(
 						link.relationshipQuestion === undefined
 							? [link.relationship]
 							: (["child", "extension"] as const);
-					for (const child of owners)
-						for (const relationship of relationships)
-							links.push({
-								child,
-								identifier: link.identifier,
-								parent: link.targetType,
-								relationship,
-							});
+					for (const relationship of relationships)
+						links.push({
+							children: [...owners],
+							identifier: link.identifier,
+							parent: link.targetType,
+							relationship,
+						});
 				}
 			}
 			for (const fieldUuid of formStructure(doc, formUuid)?.fields.keys() ??

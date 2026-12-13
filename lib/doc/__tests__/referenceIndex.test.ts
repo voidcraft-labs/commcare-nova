@@ -1208,6 +1208,14 @@ describe("declarations index", () => {
 });
 
 describe("incremental maintenance", () => {
+	// Index maintenance runs after each reducer, including intermediate
+	// states in which a form is still waiting for its questions.
+	function edit(current: BlueprintDoc, mutation: Mutation) {
+		return produce(current, (draft) => {
+			applyMutations(draft, [mutation]);
+		});
+	}
+
 	function visitWithMemberLink() {
 		const patients = testUuid("patients");
 		const pets = testUuid("pets");
@@ -1324,17 +1332,11 @@ describe("incremental maintenance", () => {
 			expect(owners).toEqual(linked ? ["member"] : types);
 			expect(current.refIndex).toEqual(buildReferenceIndex(current));
 		};
-		// Index maintenance runs after each reducer, including intermediate
-		// states in which a form is still waiting for its questions.
-		const edit = (current: BlueprintDoc, mutation: Mutation) =>
-			produce(current, (draft) => {
-				applyMutations(draft, [mutation]);
-			});
-		return { doc, visit, patients, pets, name, check, edit };
+		return { doc, visit, patients, pets, name, check };
 	}
 
 	it("rebinds a linked column as a menu or a sibling form changes how a rename runs", () => {
-		const { doc, patients, pets, check, edit } = visitWithMemberLink();
+		const { doc, patients, pets, check } = visitWithMemberLink();
 		check(doc, false);
 		check(
 			edit(doc, {
@@ -1394,7 +1396,7 @@ describe("incremental maintenance", () => {
 	});
 
 	it("rechecks the link when an Advanced rename gains the answer it reads", () => {
-		const { doc, patients, visit, name, check, edit } = visitWithMemberLink();
+		const { doc, patients, visit, name, check } = visitWithMemberLink();
 		const advanced = edit(doc, {
 			kind: "holdPlacements",
 			holds: [
@@ -1420,7 +1422,7 @@ describe("incremental maintenance", () => {
 		]);
 	});
 
-	function sharedVisit(conditions?: "text" | "choice") {
+	function sharedVisit(conditions?: "text" | "choice" | "constant") {
 		const doc = chosenCaseDoc();
 		delete doc.modules[chosen.members].parentCaseModuleUuid;
 		delete doc.modules[chosen.households].parentCaseModuleUuid;
@@ -1463,14 +1465,20 @@ describe("incremental maintenance", () => {
 				label: proseText("Action"),
 				optionsSource: { kind: "inline", options: [option, other] },
 			};
+		const convert =
+			conditions === "constant"
+				? ({ kind: "not", clause: { kind: "match-all" } } as const)
+				: eq(answer, literal("convert"));
 		const connect =
-			conditions === "choice"
-				? eq(answer, {
-						kind: "choice",
-						field: fieldUuid,
-						options: [option.uuid],
-					})
-				: eq(answer, literal("connect"));
+			conditions === "constant"
+				? ({ kind: "match-all" } as const)
+				: conditions === "choice"
+					? eq(answer, {
+							kind: "choice",
+							field: fieldUuid,
+							options: [option.uuid],
+						})
+					: eq(answer, literal("connect"));
 		const householdId = {
 			kind: "expression" as const,
 			expr: chosenCase(chosen.households),
@@ -1483,7 +1491,7 @@ describe("incremental maintenance", () => {
 				target: householdId,
 				caseType: "household",
 				retype: "village",
-				...(conditions && { condition: eq(answer, literal("convert")) }),
+				...(conditions && { condition: convert }),
 				placement: {
 					kind: "save-to-case",
 					path: ["nova_operations", "become_village"],
@@ -1516,17 +1524,15 @@ describe("incremental maintenance", () => {
 		);
 		doc.refIndex = buildReferenceIndex(doc);
 		const check = (current: BlueprintDoc, open: boolean) => {
-			const readers = referencingCarrierUuids(
-				current,
-				casePropertyTargetKey("member", "village_name"),
+			const owners = ["household", "member"].filter((type) =>
+				referencingCarrierUuids(
+					current,
+					casePropertyTargetKey(type, "village_name"),
+				).includes(chosen.villages),
 			);
-			expect(readers.includes(chosen.villages)).toBe(open);
+			expect(owners).toEqual(open ? ["household", "member"] : ["household"]);
 			expect(current.refIndex).toEqual(buildReferenceIndex(current));
 		};
-		const edit = (current: BlueprintDoc, mutation: Mutation) =>
-			produce(current, (draft) => {
-				applyMutations(draft, [mutation]);
-			});
 		const uuid = testUuid("other-entry");
 		const shared = edit(doc, {
 			kind: "addForm",
@@ -1548,11 +1554,11 @@ describe("incremental maintenance", () => {
 				},
 			},
 		});
-		return { doc, shared, uuid, parent, fieldUuid, option, other, check, edit };
+		return { doc, shared, uuid, parent, fieldUuid, option, other, check };
 	}
 
 	it("updates a linked column when a shared entry can supply one ID for two choices", () => {
-		const { doc, shared, uuid, parent, check, edit } = sharedVisit();
+		const { doc, shared, uuid, parent, check } = sharedVisit();
 		// Two manual choices name distinct types. If a calculation picks
 		// the member's ID, the earlier change can put the link on a village.
 		check(doc, true);
@@ -1573,8 +1579,22 @@ describe("incremental maintenance", () => {
 		check(edit(away, back), true);
 	});
 
+	it("keeps a constant false change excluded with or without an unrelated question", () => {
+		const { shared, parent, fieldUuid, check } = sharedVisit("constant");
+		const empty = edit(shared, { kind: "removeField", uuid: fieldUuid });
+		check(empty, true);
+		const add: Mutation = {
+			kind: "addField",
+			parentUuid: parent.uuid,
+			field: shared.fields[fieldUuid],
+		};
+		const plan = planReferenceIndexMaintenance(empty, add);
+		expect(plan.previousRelationEvidence?.has(parent.uuid)).toBe(false);
+		check(edit(empty, add), true);
+	});
+
 	it("rules out a shared ID again when the answer separating two changes arrives", () => {
-		const { shared, parent, fieldUuid, check, edit } = sharedVisit("text");
+		const { shared, parent, fieldUuid, check } = sharedVisit("text");
 		check(shared, true);
 		const missing = edit(shared, { kind: "removeField", uuid: fieldUuid });
 		check(missing, false);
@@ -1589,7 +1609,7 @@ describe("incremental maintenance", () => {
 	});
 
 	it("uses the current choice value to decide whether two changes can run together", () => {
-		const { shared, fieldUuid, parent, option, other, check, edit } =
+		const { shared, fieldUuid, parent, option, other, check } =
 			sharedVisit("choice");
 		check(shared, true);
 		const missing = edit(shared, {
