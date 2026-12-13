@@ -11478,6 +11478,16 @@ def test_guarded_search_result_does_not_classify_an_unrecognized_branch(manifest
     assert classes.search_result_calculation(field, manifest) is expected
 
 
+def _scalar_answer_counts(answer, guard):
+    return (
+        f"count({guard})",
+        f"count(string({guard}))",
+        f"count(concat('Entered: ', {guard}))",
+        f"count(count({answer}))",
+        f"not(count({answer} = ''))",
+    )
+
+
 def test_standalone_search_answer_guard_requires_the_submitted_branch_and_the_named_answer(manifest):
     rows = "instance('search-input:results')/input/field"
     village = f"{rows}[@name = 'village']"
@@ -11493,16 +11503,21 @@ def test_standalone_search_answer_guard_requires_the_submitted_branch_and_the_na
         fields = _app_uses(app, manifest, "schema:DetailColumn.field")
         return [classes.search_result_calculation(field, manifest) for field in fields]
 
-    for value in (village, guard):
+    for value in (village, guard, f"string({guard})", f"count({village})"):
         assert held(value) == [True, True]
         assert held(guard, local=value) == [False, False]
+    assert held(guard, local="count(./case_name)") == [True, True]
+    assert held(guard, local="count(string(./case_name))") == [False, False]
     for value in (
         guard.replace("results", "results:inline", 1),
         guard.replace("'village'", "'missing'"),
         guard.replace("> 0", "> 1"),
         guard.replace(", '')", ", 'unknown')"),
-        f"count({guard})",
+        *_scalar_answer_counts(village, guard),
     ):
+        assert held(value) == [False, False], value
+    app["modules"][0]["search_config"]["auto_launch"] = False
+    for value in (village, guard):
         assert held(value) == [False, False], value
 
 
@@ -11528,7 +11543,7 @@ def test_inline_search_calculations_require_their_own_query_and_each_answer_path
         assert len(fields) == 2
         return [classes.search_result_calculation(field, manifest) for field in fields]
 
-    for expression in (home, shown, presence):
+    for expression in (home, shown, presence, f"string({guard})", f"string(count({home}))"):
         assert held(expression) == [True, True], expression
     for expression in (
         shown.replace("results:visits", "results:inline"),
@@ -11537,13 +11552,14 @@ def test_inline_search_calculations_require_their_own_query_and_each_answer_path
         shown.replace("@name", "@id"),
         shown.replace("> 0", "> 1"),
         shown.replace(", '')", ", 'unknown')"),
-        f"count({guard})",
+        *_scalar_answer_counts(home, guard),
         f"concat({area}, instance('results:visits')/results/case)",
     ):
         assert held(expression) == [False, False], expression
     config = module["search_config"]
     config["auto_launch"] = False
-    assert held(shown) == [False, False]
+    for expression in (home, guard, shown):
+        assert held(expression) == [False, False], expression
     config["auto_launch"] = True
     config["properties"].append(_prompt("home"))
     assert held(shown) == [False, False]

@@ -9013,7 +9013,8 @@ def search_result_calculation(use, manifest):
             or standalone_result_detail_without_prompt(use, manifest)):
         return False
     search = module.get("search_config")
-    if (not isinstance(search, dict) or search.get("case_search_endpoint_id")
+    # HQ validates the entire case detail before any roster branch can run (validate_detail_columns).
+    if (not isinstance(search, dict) or search.get("auto_launch") is not True or search.get("case_search_endpoint_id")
             or (at.nearest("Application") or {}).get("cloudcare_enabled") is not True
             or at.owner.get("format", "plain") not in {"plain", "markdown"} or not at.owner.get("useXpathExpression")):
         return False
@@ -9061,14 +9062,14 @@ def search_result_calculation(use, manifest):
             # A guard still reads the submitted query. It cannot supply an answer on the ordinary case route.
             if name == "if" and len(args) == 3 and args[0] == rows_present:
                 return submitted and args[1] in paths and args[2] == ["text", ""]
-            if name == "count" and len(args) == 1:
-                # Presence counts the named nodes, never the scalar fallback of a guarded read.
-                branch = _call_of(args[0], "if", 3)
-                if inline or (branch and branch[0] == rows_present):
-                    return submitted and args[0] in paths
+            # Core's XPathCountFunc requires a nodeset. Only a path supplies one here, and
+            # the inline presence check counts the named answer itself.
+            if name == "count":
+                return (len(args) == 1 and args[0][0] == "path" and (not inline or args[0] in paths)
+                        and admissible(args[0], submitted=submitted))
             accepted = {
                 "concat": len(args) >= 2, "if": len(args) == 3, "cond": len(args) == 3,
-                "count": len(args) == 1, "string": len(args) == 1, "not": len(args) == 1,
+                "string": len(args) == 1, "not": len(args) == 1,
                 "true": not args, "false": not args,
             }
             return accepted.get(name, False) and all(admissible(arg, submitted=submitted) for arg in args)
@@ -9089,8 +9090,7 @@ def search_result_calculation(use, manifest):
         outer = _call_of(tree, "if", 3) or _call_of(tree, "cond", 3)
         if outer and outer[0] == expression_tree("count(current()/../../results) > 0"):
             return admissible(outer[1], submitted=True) and admissible(outer[2])
-        if (kind != "short" or search.get("auto_launch") is not True
-                or (module.get("case_list") or {}).get("show") or detail.get("case_tile_template")):
+        if kind != "short" or (module.get("case_list") or {}).get("show") or detail.get("case_tile_template"):
             return False
     return any(path in paths for path in _paths(tree)) and admissible(tree, submitted=True)
 
