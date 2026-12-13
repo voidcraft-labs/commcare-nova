@@ -177,8 +177,12 @@ export function CaseListCanvas({
 			? undefined
 			: platformPickerLine(severalCasesRefusal);
 	const projection = projectCaseWorkspaceColumns(config);
-	const availableProperties = unrepresentedColumnProperties(config, caseType);
-	const repeatableProperties = representedColumnProperties(config, caseType);
+	const availableProperties = unrepresentedColumnProperties(config, caseType, {
+		platforms,
+	});
+	const repeatableProperties = representedColumnProperties(config, caseType, {
+		platforms,
+	});
 	const selectedColumnUuid =
 		selection?.type === "column" ? selection.uuid : null;
 	const tile = config.tile;

@@ -19,6 +19,7 @@ import {
 import { literal, term } from "@/lib/domain/expression";
 import {
 	type ColumnEditContext,
+	canReuseColumnProperty,
 	columnCardSchemas,
 	resolveColumnProperty,
 } from "./columnEditorSchemas";
@@ -110,8 +111,7 @@ export function preservedColumnSwap(
 			currentValue.readFrom,
 		);
 		if (
-			sourceProperty === undefined ||
-			!targetSchema.applicableForProperty(sourceProperty)
+			!canReuseColumnProperty(ctx, currentValue, sourceProperty, targetKind)
 		) {
 			return undefined;
 		}
@@ -285,10 +285,7 @@ export function columnAdmittedForContext(
 		column.via,
 		column.readFrom,
 	);
-	return (
-		property !== undefined &&
-		columnCardSchemas[column.kind].applicableForProperty(property)
-	);
+	return canReuseColumnProperty(ctx, column, property, column.kind);
 }
 
 /** Explain only changes that discard meaningful authored work. Ordinary

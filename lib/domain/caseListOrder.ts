@@ -470,7 +470,7 @@ export function casePropertyShowsOptionLabels(
  * where a property field is re-rooted at the results roster.
  */
 export function hqStoresColumnAsExpression(
-	column: Column,
+	column: Pick<Column, "kind"> & { readonly showChoice?: "saved-value" },
 	property: CaseListOrderProperty | undefined,
 ): boolean {
 	switch (column.kind) {

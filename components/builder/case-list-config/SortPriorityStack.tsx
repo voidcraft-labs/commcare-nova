@@ -67,7 +67,6 @@ import {
 	type CalculatedSort,
 	type CaseListConfig,
 	columnSort,
-	hasColumnPropertyName,
 	orderedColumns,
 	sortBlanks,
 	type UserProperty,
@@ -97,11 +96,11 @@ import { AuthoredDragPreviewLabel } from "./canvas/canvasChrome";
 import { seedColumnForProperty } from "./seeds";
 import { blanksAfterDirectionChange } from "./sortBlanksChoice";
 import {
-	canOrderSavedColumn,
 	choicesAfterMove,
 	columnsAfterRuleSequence,
 	columnsWithChoiceOrder,
 	orderChoiceColumn,
+	orderChoiceSources,
 	orderingCalculationRow,
 	resolveSortedColumns,
 	ruleWithComparison,
@@ -223,10 +222,7 @@ export function CaseOrderingComposer({
 	);
 	const orderChoices = useMemo<readonly SearchableChoice<OrderChoice>[]>(() => {
 		const choices: SearchableChoice<OrderChoice>[] = [];
-		const properties = caseType?.properties.filter(hasColumnPropertyName) ?? [];
-		const propertyByName = new Map(
-			properties.map((property) => [property.name, property]),
-		);
+		const { properties, saved } = orderChoiceSources(unsorted, caseType);
 		const sortedPropertyNames = new Set(
 			sorted.flatMap((column) =>
 				column.kind === "calculated" ? [] : [column.field],
@@ -282,11 +278,7 @@ export function CaseOrderingComposer({
 			});
 		}
 
-		for (const column of unsorted) {
-			if (column.kind !== "calculated" && propertyByName.has(column.field)) {
-				continue;
-			}
-			if (!canOrderSavedColumn(column, caseType?.properties ?? [])) continue;
+		for (const column of saved) {
 			const choice = offered(column);
 			const disabledReason = withheld(choice);
 			choices.push({

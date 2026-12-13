@@ -140,6 +140,7 @@ import {
 	visibleSearchInputs,
 } from "@/lib/domain";
 import { formContextPatch } from "@/lib/domain/caseFormContext";
+import { detailTabForColumn } from "@/lib/domain/detailTabs";
 import type { Expression } from "@/lib/domain/expression";
 import { resolveAppLanguage } from "@/lib/domain/localization";
 import { requestedRecordTypes } from "@/lib/domain/modules";
@@ -3266,6 +3267,13 @@ function ColumnInspectorBody({
 }) {
 	const canEdit = useCanEdit();
 	const orderPlan = useCaseListOrderPlan(moduleUuid, config);
+	const listField = orderPlan?.fields.find(
+		(field) => field.column.uuid === column.uuid,
+	);
+	const needsRawField =
+		listField?.hidden === true ||
+		(listField === undefined && column.sort !== undefined) ||
+		detailTabForColumn(config, column.uuid)?.orderFields?.includes(column.uuid);
 	const [confirmingDelete, setConfirmingDelete] = useState(false);
 	/* Focus lands here when the tile section removes itself, its own button
 	 * goes with it, and an unmounted action never drops focus on the page. */
@@ -3308,6 +3316,7 @@ function ColumnInspectorBody({
 				key={column.uuid}
 				value={column}
 				onChange={onChange}
+				needsRawField={needsRawField}
 				caseTypes={caseTypes}
 				userProperties={userProperties}
 				currentCaseType={currentCaseType}

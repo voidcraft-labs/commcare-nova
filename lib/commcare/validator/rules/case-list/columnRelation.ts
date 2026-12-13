@@ -182,7 +182,8 @@ export function nativeDetailNames(
 		const raw =
 			column.kind !== "calculated" &&
 			!isHqDetailField(column.field) &&
-			(properties.has(column.uuid) || detailUsesProperty(mod, doc, column));
+			(properties.has(column.uuid) ||
+				detailOrStoredColumnUsesProperty(mod, doc, column));
 		if (raw || badSorts.has(column.uuid))
 			errors.push(
 				relationError(
@@ -198,13 +199,16 @@ export function nativeDetailNames(
 }
 
 /** A Details tab may read a different case type from Results. Its hidden
- * order fields store the raw value even when a shown item displays labels. */
-function detailUsesProperty(
+ * order fields store the raw value even when a shown item displays labels.
+ * A column hidden on both screens belongs to no tab. Check its saved
+ * display against the menu case so it can be shown again without repair. */
+function detailOrStoredColumnUsesProperty(
 	mod: Module,
 	doc: BlueprintDoc,
 	column: Exclude<Column, { kind: "calculated" }>,
 ): boolean {
-	if (column.visibleInDetail === false) return false;
+	if (column.visibleInDetail === false && column.visibleInList !== false)
+		return false;
 	const tab = detailTabForColumn(mod.caseListConfig, column.uuid);
 	const row = detailColumnRowScope(doc, mod, column);
 	const property = columnProperty(
