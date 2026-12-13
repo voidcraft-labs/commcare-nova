@@ -99,6 +99,7 @@ import {
 	gt,
 	ifExpr,
 	literal,
+	match,
 	matchesPattern,
 	matchNone,
 	neq,
@@ -5351,15 +5352,64 @@ describe("engine → builder → executor acceptance", () => {
 			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
 		},
 	);
-	it.each(["if", "switch", "date", "string", "choices", "skipped"])(
-		"saves a signed Hidden Value in a multi-select property (%s)",
+	it.each([
+		"if",
+		"switch",
+		"date",
+		"string",
+		"choices",
+		"skipped",
+		"reached",
+		"date-selected",
+		"prefix",
+		"selected-text",
+		"single",
+	])(
+		"checks a signed Hidden Value in a multi-select property (%s)",
 		async (branch) => {
 			const form = testUuid("calculated-choice");
 			const useFallback = eq(formField(U("note")), literal("y"));
 			const day = "2026-06-15";
-			const multiple = branch === "string" || branch === "choices";
-			const expected = multiple ? "1 other" : branch === "date" ? day : "1";
+			const multiple = ["string", "choices", "selected-text"].includes(branch);
+			const asDate = branch.startsWith("date");
+			const verifiedText = multiple || branch === "single";
+			const expected = multiple ? "1 other" : asDate ? day : "1";
 			const stored = multiple ? ["1", "other"] : [expected];
+			const mixedType = branch === "single" ? "single_select" : "multi_select";
+			const rejects = branch === "reached" || branch === "date-selected";
+			const selected = ifExpr(
+				{
+					kind: "multi-select-contains",
+					property: read("mixed"),
+					values: [literal("1")],
+					quantifier: "any",
+				},
+				term(literal("yes")),
+				term(literal("no")),
+			);
+			const compared = () => {
+				if (rejects || branch === "selected-text") return selected;
+				if (branch === "skipped")
+					return ifExpr(useFallback, term(literal("same")), selected);
+				if (branch === "prefix")
+					return ifExpr(
+						match(
+							coalesce(
+								ifExpr(useFallback, read("codes"), read("mixed")),
+								read("codes"),
+							),
+							"oth",
+							"starts-with",
+						),
+						term(literal("same")),
+						term(literal("different")),
+					);
+				return ifExpr(
+					eq(formField(U("mixed")), formField(U("codes"))),
+					term(literal("same")),
+					term(literal("different")),
+				);
+			};
 			const options = [
 				{ value: day, label: "Visit day" },
 				{ value: "1", label: "One" },
@@ -5407,7 +5457,7 @@ describe("engine → builder → executor acceptance", () => {
 										{
 											uuid: U("codes"),
 											id: "codes",
-											kind: "multi_select",
+											kind: mixedType,
 											options,
 										},
 										{
@@ -5436,12 +5486,12 @@ describe("engine → builder → executor acceptance", () => {
 											kind: "hidden",
 											calculate: ifExpr(
 												useFallback,
-												branch === "date"
+												asDate
 													? read("visit_day")
-													: branch === "string"
-														? term(literal("1 other"))
+													: verifiedText
+														? term(literal(expected))
 														: term(literal(1)),
-												branch === "date" || branch === "string"
+												asDate || verifiedText
 													? term(literal(1))
 													: term(literal("other")),
 											),
@@ -5498,27 +5548,7 @@ describe("engine → builder → executor acceptance", () => {
 								},
 								{
 									property: "compared",
-									value:
-										branch === "skipped"
-											? ifExpr(
-													useFallback,
-													term(literal("same")),
-													ifExpr(
-														{
-															kind: "multi-select-contains",
-															property: read("mixed"),
-															values: [literal("1")],
-															quantifier: "any",
-														},
-														term(literal("yes")),
-														term(literal("no")),
-													),
-												)
-											: ifExpr(
-													eq(formField(U("mixed")), formField(U("codes"))),
-													term(literal("same")),
-													term(literal("different")),
-												),
+									value: compared(),
 								},
 							],
 						},
@@ -5527,8 +5557,8 @@ describe("engine → builder → executor acceptance", () => {
 			);
 			assertAdmittedPreviewDoc(doc);
 			const fields = formExpressionFacts(doc, form)?.fields;
-			expect(fields?.get(U("mixed"))?.type).toBe("multi_select");
-			expect(fields?.get(U("padded_mixed"))?.type).toBe("multi_select");
+			expect(fields?.get(U("mixed"))?.type).toBe(mixedType);
+			expect(fields?.get(U("padded_mixed"))?.type).toBe(mixedType);
 			const store = makeStore(true);
 			await seedSessionCase(store, doc);
 			const snapshot = await store.readDeviceCaseDatabase({
@@ -5605,11 +5635,7 @@ describe("engine → builder → executor acceptance", () => {
 				),
 			).toMatchObject({
 				value: expected,
-				calculatedClass: multiple
-					? "string"
-					: branch === "date"
-						? "date"
-						: "number",
+				calculatedClass: verifiedText ? "string" : asDate ? "date" : "number",
 			});
 			const projection = validateCaptureSubmissionProjection(mutation);
 			const built = await buildCaseOperationProgramWithRuntime({
@@ -5620,7 +5646,7 @@ describe("engine → builder → executor acceptance", () => {
 				identity: IDENTITY,
 				opening: await verifyFormOpening(secret, audience, signed),
 			});
-			const result = await store.applySubmission(
+			const submission = store.applySubmission(
 				submissionEnvelopeArgs(mutation, APP_ID, {
 					...built,
 					submissionReceipt: {
@@ -5635,6 +5661,17 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				}),
 			);
+			if (rejects) {
+				await expect(submission).rejects.toMatchObject({
+					rejection: {
+						kind: "expression",
+						reason: "invalid-value",
+						operationUuid: OP_ROOT,
+					},
+				});
+				return;
+			}
+			const result = await submission;
 			expect(
 				result.caseDatabasePatch?.rows.find(
 					(row) => row.case_id === SESSION_CASE,
@@ -5643,9 +5680,12 @@ describe("engine → builder → executor acceptance", () => {
 			expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
 				codes: stored,
 				padded: ["1"],
-				compared: ["switch", "skipped", "choices"].includes(branch)
-					? "same"
-					: "different",
+				compared:
+					branch === "selected-text"
+						? "yes"
+						: ["switch", "skipped", "choices", "prefix"].includes(branch)
+							? "same"
+							: "different",
 			});
 		},
 	);

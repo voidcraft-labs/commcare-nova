@@ -1008,7 +1008,12 @@ export function compileHeldComparison(
 	return eb(ordered(left), operator, ordered(right));
 }
 
-type CaseNodeReading = "whole" | "fractional" | "comparison" | "coerced";
+type CaseNodeReading =
+	| "whole"
+	| "fractional"
+	| "comparison"
+	| "coerced"
+	| "selection";
 
 /** A bare comparison sees a literal's quoted spelling, the device's case
  * or fixture text, and a Date's viewer-local day. A Search result carries
@@ -1185,6 +1190,15 @@ function compileCaseNodeTestValue(
 	if (generated) return unpackGeneratedScalar(generated);
 	const held = heldTypeOf(expr, recordQueryContextFor(ctx));
 	const scalar = typeof held === "object" ? held.nodes : held;
+	if (reading === "selection") {
+		// selected() requires an actual string. Preserve a Date as a
+		// non-string, even on a calculation with a choice question in its
+		// other branch. A blank question still unpacks as empty text.
+		const value = compileCaseScalar(expr, ctx);
+		if (scalar !== "date") return value;
+		if (blankAnswer(expr, ctx)) return sql`null::jsonb`;
+		return sql`jsonb_build_array(${value})`;
+	}
 	if (reading === "comparison") {
 		// Core returns a numeric NaN from date(NaN), distinct from a
 		// missing date. A SQL date cast alone would give both NULL.
@@ -1213,6 +1227,15 @@ function compileCaseNodeTestValue(
 		return sql`jsonb_build_array((${numericBranchOperand(compileExpression(expr, ctx), ctx)})::float8::text)`;
 	}
 	return sql`to_jsonb((${compileDeviceTextExpression(expr, ctx)})::text)`;
+}
+
+/** Type each branch before PostgreSQL combines them. The device text check
+ * is volatile, so an invalid answer fails only if the worker reaches it. */
+export function compileSelectionText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	return sql<string>`public.nova_device_text_argument(${compileCaseNodeTestValue(expr, ctx, "selection")}, 'selected')`;
 }
 
 /** Test the selected scalar once. A generated case value and a selection
@@ -2097,6 +2120,22 @@ export function compileDeviceTextExpression(
 	end)`;
 }
 
+/** Only a numeric calculation needs the verified text exception, since its
+ * normal write coerces the answer to a number. A string result by itself
+ * does not make a choice answer a copy of text from a case. */
+function keepsCalculatedNumberText(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+) {
+	if (expr.kind !== "term" || expr.term.kind !== "field") return false;
+	const id = expr.term.uuid;
+	const type = ctx.formFieldTypes?.get(id);
+	return (
+		(type === "decimal" || type === "int") &&
+		ctx.bindings.calculatedFieldClasses?.get(id) === "string"
+	);
+}
+
 /** Keep the source of a final case leaf when saving to a typed property.
  * A selection carries the chosen branch's provenance. Arithmetic, casts and
  * worker answers supply new values and undergo normal destination validation. */
@@ -2135,7 +2174,7 @@ function compileCaseCopyWrite(
 		const id = expr.term.uuid;
 		const supplied = ctx.bindings.formFields?.get(id);
 		const actual = ctx.bindings.calculatedFieldClasses?.get(id);
-		if (actual === "string" && typeof supplied === "string")
+		if (keepsCalculatedNumberText(expr, ctx) && typeof supplied === "string")
 			return sql`jsonb_build_object('caseLeaf', ${supplied}::text)`;
 		if (actual === "number" && typeof supplied === "string") {
 			if (supplied === "") return sql`null::jsonb`;
@@ -2205,12 +2244,7 @@ export function compileSubmissionValue(
 		let mayCopyVerifiedAnswer = false;
 		if (ctx.bindings.calculatedFieldClasses !== undefined)
 			visitAssignmentOutputs(expr, [], (output) => {
-				if (
-					output.kind === "term" &&
-					output.term.kind === "field" &&
-					ctx.bindings.calculatedFieldClasses?.get(output.term.uuid) ===
-						"string"
-				)
+				if (keepsCalculatedNumberText(output, ctx))
 					mayCopyVerifiedAnswer = true;
 			});
 		if (

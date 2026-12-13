@@ -27,4 +27,17 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Check the classes of signed choice answers
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'saves a signed Hidden Value in a multi-select property'
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'checks a signed Hidden Value in a multi-select property'
+      - name: Check case storage and selection on the previous implementation
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=bdcdbde1 --worktree -- lib/case-store/sql/compileExpression.ts lib/case-store/sql/compilePredicate.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'checks a signed Hidden Value in a multi-select property' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |padded|AssertionError|Error:|error:|Received|Expected|^\+' "$RUNNER_TEMP/old" |head -40
+          grep -Eq ' FAIL .*checks a signed Hidden Value' "$RUNNER_TEMP/old"
+      - if: ${{ !cancelled() }}
+        run: |
+          git restore --source=HEAD --worktree -- lib
+          npm run typecheck
