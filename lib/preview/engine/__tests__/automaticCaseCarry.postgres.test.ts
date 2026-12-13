@@ -278,7 +278,9 @@ function linkedVisits(route: Route) {
 			// HQ kept this menu Advanced. Shared entries alone cannot make
 			// their menu Advanced, even when they replace a record choice.
 			doc.modules[visits].heldKind = "advanced";
-			if (route === "previous" || route === "retained primary") {
+			// Surveys open directly. The ordinary inbound link cannot supply
+			// a second choice from a different list.
+			if (route === "previous" || route === "retained primary" || survey) {
 				delete doc.forms[shared].formLinks;
 				delete doc.forms[shared].otherwise;
 				doc.forms[shared].postSubmit = "previous";

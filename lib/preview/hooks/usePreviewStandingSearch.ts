@@ -37,6 +37,7 @@ import { previewStandingSearch } from "../searchStanding";
  *  where the worker has left it behind. */
 export function usePreviewStandingSearchState(
 	moduleUuid: string | undefined,
+	formStep?: string,
 ): PreviewSearchState | undefined {
 	const state = usePreviewSearchState(moduleUuid);
 	const standing = usePreviewStandingSearches();
@@ -49,8 +50,12 @@ export function usePreviewStandingSearchState(
 			standing,
 			contexts,
 		);
-		return previewStandingSearch(held[moduleUuid], standing);
-	}, [contexts, moduleUuid, standing, state]);
+		const search = previewStandingSearch(held[moduleUuid], standing);
+		// A new choice can render before arrival prunes the previous one.
+		if (search?.kind === "action" || search?.kind === "manual")
+			return search.formStep === formStep ? search : undefined;
+		return formStep === undefined ? search : undefined;
+	}, [contexts, formStep, moduleUuid, standing, state]);
 }
 
 /** Completed query data retained by this navigation entry. */
@@ -105,14 +110,17 @@ export function usePreviewStandingSearchesForEntry() {
  *  current history entry, named there with its context in the entry's
  *  record before the session holds it, so no render sees the search without its standing, and
  *  a change of its context is recorded there too. */
-export function useSetPreviewStandingSearchState(): (
-	moduleUuid: string,
-	state: PreviewSearchState | undefined,
-) => void {
+export function useSetPreviewStandingSearchState(
+	formStep?: string,
+): (moduleUuid: string, state: PreviewSearchState | undefined) => void {
 	const set = useSetPreviewSearchState();
 	const session = useBuilderSessionApi();
 	return useCallback(
-		(moduleUuid, state) => {
+		(moduleUuid, next) => {
+			const state =
+				formStep && (next?.kind === "action" || next?.kind === "manual")
+					? { ...next, formStep }
+					: next;
 			const { previewSearchStates, previewSessionId } = session.getState();
 			const recorded = readCurrentPreviewStandingSearches();
 			const held = previewSearchesOnEntry(
@@ -144,6 +152,6 @@ export function useSetPreviewStandingSearchState(): (
 			}
 			set(moduleUuid, state);
 		},
-		[session, set],
+		[formStep, session, set],
 	);
 }

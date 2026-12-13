@@ -7,7 +7,7 @@ permissions:
 jobs:
   targeted:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 27
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,4 +44,14 @@ jobs:
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'Search|previous|Previous|claim'
+        run: npm test -- --maxWorkers=1 lib/preview/__tests__/searchStanding.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts
+      - name: Confirm the original signed opening stopped
+        if: ${{ !cancelled() }}
+        run: |
+          export NO_COLOR=1
+          unset FORCE_COLOR
+          git restore --source=9e4989a1 --worktree -- lib/preview/engine/{formOpeningAction,previousTask}.ts
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'survey on its own list|shared sibling through Previous on web-apps' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/earlier"|cut -c1-335|head -18
+          grep -Eq ' FAIL .*survey on its own list' "$RUNNER_TEMP/earlier"
+          grep -Eq ' FAIL .*shared sibling through Previous' "$RUNNER_TEMP/earlier"

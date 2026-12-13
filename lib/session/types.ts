@@ -261,6 +261,9 @@ export type PreviewSearchState =
 			 * and lets go as every search does, and a list built afresh takes
 			 * it back. */
 			readonly kind: "action";
+			/** A standalone Search inside a form belongs to this opening and
+			 * choice, even when another choice uses the very same list. */
+			readonly formStep?: string;
 			readonly submission: string;
 			readonly answers: PreviewSearchAnswers;
 			/** The menu's default search, which the list ran as it opened:
@@ -279,6 +282,7 @@ export type PreviewSearchState =
 			 * and lets go as a search does: a crumb, Home, a submission and a
 			 * new session drop it, and Formplayer runs the default search. */
 			readonly kind: "manual";
+			readonly formStep?: string;
 			readonly submission: string;
 	  }
 	| {

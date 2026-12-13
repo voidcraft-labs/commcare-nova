@@ -349,6 +349,7 @@ import {
 	previewCaseChoiceOf,
 } from "@/lib/preview/searchClaims";
 import {
+	formSearchStep,
 	previewSearchAfterClear,
 	previewSearchClearOffered,
 	previewSearchReopened,
@@ -470,6 +471,7 @@ function searchFormCommand(
 interface CaseListScreenProps {
 	readonly caseListMapConfirmed?: boolean | null;
 	entryStep?: {
+		readonly selectionUuid: Uuid;
 		readonly command: Extract<CalloutCommand, { kind: "form" }>;
 		readonly opening: AndroidLookupOpening;
 		readonly chosenCaseIds: Readonly<Record<string, string>>;
@@ -590,8 +592,11 @@ export function CaseListScreen({
 	/* The module's search where it stands on this history entry: one the
 	 * worker left behind (a crumb above the list, a submission) is the menu's
 	 * to run again (`searchStanding.ts`). */
-	const searchState = usePreviewStandingSearchState(moduleUuid);
-	const setPreviewSearchState = useSetPreviewStandingSearchState();
+	const formStep = entryStep
+		? formSearchStep(entryStep.opening.entry, entryStep.selectionUuid)
+		: undefined;
+	const searchState = usePreviewStandingSearchState(moduleUuid, formStep);
+	const setPreviewSearchState = useSetPreviewStandingSearchState(formStep);
 	/* The answers the worker gives the module's query, which Web Apps keeps
 	 * for it and runs a search history gives back with
 	 * (`previewSearchState.ts::searchWithLatestInputs`). */
@@ -1026,6 +1031,7 @@ export function CaseListScreen({
 			scopeEpoch,
 			previewSessionId,
 			moduleUuid,
+			formStep,
 			device.searchConfiguration?.revision,
 		]),
 		rangeTarget:

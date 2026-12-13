@@ -19,6 +19,7 @@ import { literal, term } from "@/lib/domain/expression";
 import { previewMenuSelectionsLetGo } from "@/lib/preview/menuProjection";
 import { PREVIEW_PLATFORM_RULES } from "@/lib/preview/platform";
 import {
+	formSearchStep,
 	type PreviewSearchReplay,
 	previewSearchAfterClear,
 	previewSearchArrival,
@@ -129,6 +130,84 @@ describe("a search stands while the worker is on the path past its list", () => 
 			standingOn({ kind: "cases", moduleUuid: browsing.moduleUuid }),
 		).toEqual(["browse-search"]);
 	});
+
+	it.each(["action", "manual"] as const)(
+		"keeps a form choice's %s Search on its own step when two choices borrow the same list",
+		(kind) => {
+			const moduleUuid = searching.moduleUuid;
+			const formUuid = doc.formOrder[moduleUuid][0];
+			const list = SEARCH_STANDING_SEED.finding.moduleUuid;
+			const entry = testUuid("visit");
+			const first = testUuid("first-person");
+			const second = testUuid("second-person");
+			const search = {
+				kind,
+				submission: "choice-search",
+				answers: { patient_name: "Ama" },
+				formStep: formSearchStep(entry, first),
+			};
+			const remaining = (selectionUuid: typeof first, visit = entry) => {
+				const screen = previewSearchScreenOf(
+					doc,
+					{ kind: "form", moduleUuid, formUuid },
+					{
+						...noFacts,
+						caseTarget: {
+							formUuid,
+							opening: {
+								entry: visit,
+								blueprintDigest: "0".repeat(64),
+								binding: {
+									module: moduleUuid,
+									run: testUuid("preview"),
+									evidence: {
+										version: 1,
+										content: "",
+										signature: "0".repeat(64),
+									},
+								},
+								projection: {
+									cases: { rows: [], indices: [] },
+									lookup: {
+										projectRevision: "0",
+										definitions: [],
+										rowsByTable: {},
+									},
+									choices: [],
+									primaryCaseIds: [],
+									datums: {},
+									resolvedEntries: {},
+									sessionData: {},
+									complete: false,
+								},
+								next: {
+									name: "Patient",
+									moduleUuid: list,
+									selectionUuid,
+									chosenCaseIds: {},
+									confirms: true,
+									autoSelectSingle: false,
+								},
+							},
+						},
+					},
+				);
+				if (!screen) throw new Error("Expected the form's choice screen.");
+				return previewSearchesStandingAt(
+					doc,
+					{ ...states, [list]: search },
+					new Set([...both, search.submission]),
+					screen,
+					{},
+				).sort();
+			};
+			expect(remaining(first)).toEqual(["choice-search", "patients-search"]);
+			expect(remaining(second)).toEqual(["patients-search"]);
+			expect(remaining(first, testUuid("next-visit"))).toEqual([
+				"patients-search",
+			]);
+		},
+	);
 
 	it("stands on a menu past its list: one holding the list's case, or one whose forms read it", () => {
 		// Patients' forms read the search: its menu lists them after the
