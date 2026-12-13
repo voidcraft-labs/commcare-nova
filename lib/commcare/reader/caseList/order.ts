@@ -20,15 +20,20 @@ import {
 	columnFieldText,
 	columnSort,
 	defaultSortBlanks,
+	moduleFormsReadSearch,
 	type SortComparison,
 	type SortDirection,
 	savedFieldSortId,
 	sortBlanks,
 } from "@/lib/domain/modules";
 import { NO_ENTRIES, recordFromEntries } from "@/lib/domain/records";
+import { readsOnlySearchAnswers } from "@/lib/domain/searchResultDetail";
 import { isStandardCaseListProperty } from "@/lib/domain/standardCaseProperties";
 import type { LookupWireNaming } from "../../lookup/naming";
-import { caseListOrderOptions } from "../../suite/case-list/orderPlanOptions";
+import {
+	caseListOrderOptions,
+	moduleCaseListOrderPlan,
+} from "../../suite/case-list/orderPlanOptions";
 import { rethrowWorkStop } from "../../workMeter";
 import { withCandidate } from "../candidate";
 import {
@@ -40,10 +45,12 @@ import {
 	take,
 } from "../claims";
 import type { DraftModule, ReadContext } from "../context";
+import { EXPRESSION_CLAIMS } from "../expressions/findings";
 import { pythonBlank } from "../heldText";
 import { externalKey } from "../identity";
-import { isJsonObject, type JsonCursor } from "../jsonCursor";
+import { isJsonObject, type JsonCursor, objectMembers } from "../jsonCursor";
 import { pendingPlaceholder } from "../pendingExpressions";
+import type { ReadProjectionInputs } from "../projectionInputs";
 import { recordSyntaxKey, sameXPathText } from "../syntaxCompare";
 import {
 	appCodes,
@@ -61,6 +68,7 @@ import {
 	translatedTexts,
 } from "./columns";
 import {
+	type CaseListReading,
 	displayNames,
 	type JoinedColumn,
 	type JoinedDetails,
@@ -1081,6 +1089,75 @@ export function readSortElements(
 		numericColumns,
 		defaulted: false,
 	};
+}
+
+/**
+ * HQ gives a positional sort to the first short column with the named field's
+ * exact text. A guard withheld for the source comparison can make two fields
+ * identical on publish. Check the actual order plan, including rules that
+ * another rule would replace, before accepting that rewrite.
+ */
+export function refuseMovedAnswerSorts(
+	ctx: ReadContext,
+	doc: BlueprintDoc,
+	reading: CaseListReading,
+	stored: readonly {
+		readonly column: Readonly<Record<string, unknown>>;
+		readonly index: number;
+	}[],
+	inputs: ReadProjectionInputs,
+): void {
+	const mod = doc.modules[reading.module.uuid];
+	if (!mod || stored.length < 2 || !moduleFormsReadSearch(mod)) return;
+	const answers = new Set(
+		mod.caseListConfig?.columns.flatMap((column) =>
+			column.sort &&
+			column.kind === "calculated" &&
+			readsOnlySearchAnswers(column.expression)
+				? [column.uuid]
+				: [],
+		),
+	);
+	if (!answers.size) return;
+	const plan = moduleCaseListOrderPlan(
+		mod,
+		doc,
+		inputs.assets !== undefined,
+		inputs.lookupNaming,
+		inputs.identity.columnFieldWord,
+	);
+	const first = new Map<unknown, number>();
+	for (const [position, { column }] of stored.entries())
+		if (!first.has(column.field)) first.set(column.field, position);
+	// In HQ's positional pass the last distinct key for a text wins, in
+	// first-insertion order. A named tile can retain the other rows too.
+	const source = objectMembers(reading.short.peek("columns"));
+	const winner = new Map<unknown, number>();
+	for (const key of new Set(
+		reading.sort.sources.map((row) => row.peek("field")),
+	)) {
+		const match = typeof key === "string" && CALCULATED_FIELD.exec(key);
+		if (!match) continue;
+		const index = Number(match[1]);
+		winner.set(source?.[index]?.field, index);
+	}
+	for (const { column, element, landsOn } of plan.authored) {
+		if (element.kind !== "positional" || !answers.has(column)) continue;
+		const named = stored[element.position];
+		if (!named) continue;
+		const text = named.column.field;
+		const before =
+			winner.get(text) === named.index ? first.get(text) : undefined;
+		if (before === landsOn) continue;
+		ctx.accounting.findingAt(
+			EXPRESSION_CLAIMS[
+				"usexpathexpression-field-xpath-outside-valueexpression"
+			],
+			reading.short.place,
+			`${reading.short.pointer}/columns/${named.index}/field`,
+			{ reason: "search-answer-sort-placement" },
+		);
+	}
 }
 
 /** Keep a native comparison which the final writer types do not imply.

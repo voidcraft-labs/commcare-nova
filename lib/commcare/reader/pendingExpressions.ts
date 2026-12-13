@@ -128,7 +128,7 @@ export interface PendingRegistry {
 	register(
 		expression: PendingExpression,
 		at: ClaimSite,
-		options?: { readonly event?: DefaultEvent },
+		options?: RegistrationOptions,
 	): number;
 	/** Every registration, in registration order: what `readExpressions` takes. */
 	list(): readonly PendingExpression[];
@@ -140,12 +140,16 @@ export interface PendingRegistry {
 	/** The index of the first registration read from `attribute` of `element`, where one was. */
 	firstAt(element: object, attribute: string): number | undefined;
 	/** The node the registration at `index` was read from, and its event where it is a default. */
-	site(index: number): {
-		readonly at: ClaimSite;
-		readonly event?: DefaultEvent;
-	};
+	site(index: number): RegistrationOptions & { readonly at: ClaimSite };
 	/** What the expression stage answered for the registration at `index`. */
 	outcome(index: number): PendingOutcome;
+}
+
+interface RegistrationOptions {
+	readonly event?: DefaultEvent;
+	/** A second physical occurrence of the same expression. Results and Details
+	 * can share a column but each owns its uses and first-publish changes. */
+	readonly alsoAt?: Extract<ClaimSite, { readonly json: unknown }>;
 }
 
 /** The registry a reading holds, with the one write the expression stage makes. */
@@ -178,7 +182,7 @@ const NOTHING_BOUND: PendingOutcome = Object.freeze({
 
 export function pendingRegistry(): AnsweredPendingRegistry {
 	const expressions: PendingExpression[] = [];
-	const sites: { readonly at: ClaimSite; readonly event?: DefaultEvent }[] = [];
+	const sites: ReturnType<PendingRegistry["site"]>[] = [];
 	let outcomes: PendingOutcome[] = [];
 	const byEntity = new Map<string, number[]>();
 	const entityKey = (entity: string, uuid: string) => `${entity}/${uuid}`;
@@ -192,9 +196,7 @@ export function pendingRegistry(): AnsweredPendingRegistry {
 	return {
 		register(expression, at, options) {
 			expressions.push(expression);
-			sites.push(
-				options?.event === undefined ? { at } : { at, event: options.event },
-			);
+			sites.push({ at, ...options });
 			const index = expressions.length - 1;
 			const key = entityKey(expression.ref.entity, expression.ref.uuid);
 			const indices = byEntity.get(key);

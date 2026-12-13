@@ -9,23 +9,37 @@ import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { compileCcz } from "@/lib/commcare/compiler";
 import { expandDoc } from "@/lib/commcare/expander";
 import { calculatedColumnTypeCheck } from "@/lib/commcare/validator/rules/case-list/calculatedColumnTypeCheck";
+import {
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
 import { assertAdmittedDoc } from "@/lib/doc/__tests__/admittedDoc";
 import {
 	parseFormExpressionForSlot,
 	projectFormExpression,
 } from "@/lib/doc/expressionText";
 import { type BlueprintDoc, calculatedColumn, type Module } from "@/lib/domain";
-import { input, term } from "@/lib/domain/expression";
-import { simpleSearchInputDef } from "@/lib/domain/modules";
+import {
+	concat,
+	ifExpr,
+	input,
+	literal,
+	matchNone,
+	term,
+	whenInput,
+} from "@/lib/domain/expression";
+import { orderedColumns, simpleSearchInputDef } from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import type { Uuid } from "@/lib/domain/uuid";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import type { AppJson } from "../../caseList/__tests__/listReading";
 import { readHqApp } from "../../index";
 
 type JsonObject = Record<string, unknown>;
 
 const VILLAGE = "00000000-0000-4000-8000-0000000c2a01" as Uuid;
 const COLUMN_UUID = "00000000-0000-4000-8000-0000000c2a02" as Uuid;
+const CLIENT_NAME = "00000000-0000-4000-8000-0000000c2a03" as Uuid;
 const INLINE_OWN_PROPERTY =
 	"instance('results:inline')/results/case[not(commcare_is_related_case = true())][@case_id = current()/@case_id]/village";
 const COLUMN =
@@ -101,6 +115,86 @@ async function read(body: JsonObject) {
 	if (outcome.kind !== "account")
 		throw new Error("The column read to a document, with no finding.");
 	return outcome;
+}
+
+const rows = "instance('search-input:results:inline')/input/field";
+const village = `${rows}[@name = 'village']`;
+const guard = (field: string) => `if(count(${rows}) > 0, ${field}, '')`;
+const shortPath = "/modules/0/case_details/short/columns";
+const longPath = "/modules/0/case_details/long/columns";
+
+/** Each screen has its own saved columns. Only Results carries the sort rules. */
+async function readSortedAnswers(
+	written: BlueprintDoc,
+	results: readonly (readonly [header: string, field: string])[],
+	details: readonly (readonly [header: string, field: string])[],
+	changes: readonly (readonly [screen: "short" | "long", index: number])[],
+) {
+	const body = exportedBody(written, {
+		root: { cloudcare_enabled: true },
+	}) as AppJson;
+	const { short, long } = body.modules[0].case_details;
+	for (const [screen, fields] of [
+		[short, results],
+		[long, details],
+	] as const)
+		for (const [header, field] of fields)
+			screen.columns.push({
+				...screen.columns[0],
+				header: { en: header },
+				useXpathExpression: true,
+				field,
+			});
+	short.sort_elements = results.map((_, i) => ({
+		field: `_cc_calculated_${i + 1}`,
+		type: "plain",
+		direction: "ascending",
+		blanks: "first",
+		display: { en: "" },
+		sort_calculation: "",
+	}));
+	const reading = await inputFor(body, {
+		recordDialect: recordDialectRoundTrip,
+	});
+	const first = readHqApp(reading);
+	expect(first.defects).toEqual([]);
+	if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+	const { doc, facts } = first.draft;
+	const menu = doc.moduleOrder[0];
+	const held = doc.modules[menu].caseListConfig;
+	if (!held) throw new Error("The reading lost the case list.");
+
+	// The review points to every original field that changes on publication.
+	const saved = (reading.source.raw as AppJson).modules[0].case_details;
+	for (const [screen, fields] of [
+		[saved.short, results],
+		[saved.long, details],
+	] as const)
+		expect(screen.columns.slice(1).map(({ field }) => field)).toEqual(
+			fields.map(([, field]) => field),
+		);
+	expect(facts.rewrites).toHaveLength(changes.length);
+	for (const [screen, index] of changes)
+		expect(facts.rewrites).toContainEqual({
+			id: "empty-rows-guard",
+			key: "schema:DetailColumn.field",
+			place: {
+				kind: screen === "short" ? "case-list" : "case-detail",
+				menu: 0,
+				name: "Clients",
+			},
+			pointer: `/modules/0/case_details/${screen}/columns/${index}/field`,
+		});
+	const published = servedExport(doc, { root: { cloudcare_enabled: true } });
+	const pair = (published.body as AppJson).modules[0].case_details;
+	expect(pair.short.sort_elements).toEqual(short.sort_elements);
+	const back = readHqApp(await readBackInput(doc, published));
+	expect(back.defects).toEqual([]);
+	if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+	expect(back.draft.facts.rewrites).toEqual([]);
+	expect(back.draft.facts.detailColumnOwners).toEqual(facts.detailColumnOwners);
+	expect(back.draft.doc.modules[menu].caseListConfig).toEqual(held);
+	return { held, pair, owners: facts.detailColumnOwners };
 }
 
 describe("a list column that reads a search's results", () => {
@@ -240,6 +334,144 @@ describe("a list column that reads a search's results", () => {
 			const printed = short(body);
 			expect(reprinted.columns).toEqual(printed.columns);
 			expect(reprinted.sort_elements).toEqual(printed.sort_elements);
+		},
+	);
+
+	it("keeps sorted Search answers on Results and Details and discloses only missing guards", async () => {
+		const written = app(true);
+		const config = written.modules[written.moduleOrder[0]].caseListConfig;
+		if (!config) throw new Error("The menu lost its case list.");
+		config.searchInputs.push(
+			simpleSearchInputDef(CLIENT_NAME, "name", "Client", "text", "case_name"),
+		);
+		const name = `${rows}[@name = 'name']`;
+		// HQ saved the first calculation bare and guarded one answer in the second.
+		// The count needs the answer nodes themselves, even for a blank answer.
+		const presence = `if(if(count(${village}), false(), true()), 'missing', 'present')`;
+		const partial = `concat(${guard(name)}, ' / ', ${village})`;
+		const placeColumn = ["Village", village] as const;
+		const combined = ["Client and village", partial] as const;
+		const supplied = ["Village supplied", presence] as const;
+		const { held, pair, owners } = await readSortedAnswers(
+			written,
+			[placeColumn, combined, supplied],
+			[supplied, placeColumn, combined],
+			[
+				["short", 1],
+				["short", 2],
+				["long", 2],
+				["long", 3],
+			],
+		);
+		const [title, area, label, status] = held.listColumnOrder;
+		expect(held.detailColumnOrder).toEqual([title, status, area, label]);
+		expect(owners).toEqual([
+			{ uuid: title, short: `${shortPath}/0`, long: `${longPath}/0` },
+			{ uuid: area, short: `${shortPath}/1`, long: `${longPath}/2` },
+			{ uuid: label, short: `${shortPath}/2`, long: `${longPath}/3` },
+			{ uuid: status, short: `${shortPath}/3`, long: `${longPath}/1` },
+		]);
+		const [place, client] = held.searchInputs;
+		expect([place.name, client.name]).toEqual(["village", "name"]);
+		const answer = term(input(place.uuid));
+		expect(orderedColumns(held, "list").slice(1)).toMatchObject([
+			{ expression: answer, sort: { priority: 0 } },
+			{
+				expression: concat(
+					term(input(client.uuid)),
+					term(literal(" / ")),
+					answer,
+				),
+				sort: { priority: 1 },
+			},
+			{
+				expression: ifExpr(
+					whenInput(input(place.uuid), matchNone()),
+					term(literal("missing")),
+					term(literal("present")),
+				),
+				sort: { priority: 2 },
+			},
+		]);
+		const full = `concat(${guard(name)}, ' / ', ${guard(village)})`;
+		expect(pair.short.columns.slice(1).map(({ field }) => field)).toEqual([
+			guard(village),
+			full,
+			presence,
+		]);
+		expect(pair.long.columns.slice(1).map(({ field }) => field)).toEqual([
+			presence,
+			guard(village),
+			full,
+		]);
+	});
+
+	it.each(["home", "away"])(
+		"checks the rest of a partly guarded calculation before sharing a column (%s)",
+		async (suffix) => {
+			const name = `${rows}[@name = 'name']`;
+			const label = (left: string, right: string, text: string) =>
+				`concat(${left}, ' / ', ${right}, ' ${text}')`;
+			const { held, pair } = await readSortedAnswers(
+				app(true),
+				[["Location", label(guard(name), village, "home")]],
+				[["Location", label(name, guard(village), suffix)]],
+				[
+					["short", 1],
+					["long", 1],
+				],
+			);
+			const result = orderedColumns(held, "list")[1];
+			const detail = orderedColumns(held, "detail")[1];
+			expect(detail.uuid === result.uuid).toBe(suffix === "home");
+			expect(pair.short.columns[1].field).toBe(
+				label(guard(name), guard(village), "home"),
+			);
+			expect(pair.long.columns[1].field).toBe(
+				label(guard(name), guard(village), suffix),
+			);
+		},
+	);
+
+	it.each([
+		["short", "Village"],
+		["long", "Village"],
+		["long", "Village searched"],
+	] as const)(
+		"keeps the guard change on %s when the Details heading is %s",
+		async (bare, heading) => {
+			const guarded = guard(village);
+			const { held, pair, owners } = await readSortedAnswers(
+				app(true),
+				[["Village", bare === "short" ? village : guarded]],
+				[[heading, bare === "long" ? village : guarded]],
+				[[bare, 1]],
+			);
+			const result = orderedColumns(held, "list")[1];
+			const detail = orderedColumns(held, "detail")[1];
+			expect(result).toMatchObject({
+				header: "Village",
+				expression: term(input(held.searchInputs[0].uuid)),
+				sort: { direction: "asc", priority: 0 },
+			});
+			const short = `${shortPath}/1`;
+			const long = `${longPath}/1`;
+			if (heading === "Village") {
+				expect(detail.uuid).toBe(result.uuid);
+				expect(owners.slice(1)).toEqual([{ uuid: result.uuid, short, long }]);
+			} else {
+				expect(detail.uuid).not.toBe(result.uuid);
+				expect(owners.slice(1)).toEqual([
+					{ uuid: result.uuid, short },
+					{ uuid: detail.uuid, long },
+				]);
+			}
+			expect(pair.short.columns.slice(1)).toMatchObject([
+				{ header: { en: "Village" }, field: guarded },
+			]);
+			expect(pair.long.columns.slice(1)).toMatchObject([
+				{ header: { en: heading }, field: guarded },
+			]);
 		},
 	);
 

@@ -81,10 +81,12 @@ import {
 	lookupEvaluateExtrasControl,
 } from "../../suite/case-list/deviceLookup";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
-import type { FormSyntax } from "../../xpath/formSyntax";
+import { type FormSyntax, visitSyntax } from "../../xpath/formSyntax";
 import { scannedInstances } from "../../xpath/instanceSources";
 import { w } from "../../xpath/wire/builders";
+import { guardValue } from "../../xpath/wire/emptyRows";
 import { sessionContextPath } from "../../xpath/wire/fromExpression";
+import { searchInputInstance } from "../../xpath/wire/instances";
 import { applicationReading } from "../appShell";
 import { withCandidate } from "../candidate";
 import { indexTarget } from "../caseManagement/basicActions";
@@ -98,6 +100,7 @@ import {
 	take,
 } from "../claims";
 import type { DraftModule, ReadContext } from "../context";
+import { core, flat } from "../expressions/folds";
 import { detailSourceSpans } from "../fixtureRows";
 import {
 	holdText,
@@ -127,6 +130,7 @@ import { readMediaMap } from "../xform/media";
 import { storedColumnKind } from "./columnIdentity";
 import {
 	appCodes,
+	type ColumnExpressionSource,
 	type ColumnOptions,
 	type ColumnProposal,
 	type ColumnReading,
@@ -1074,6 +1078,9 @@ function tileRowMixesTabs(
 /** One Nova column the join made, before its identity is minted. */
 export interface JoinedColumn {
 	proposal: ColumnProposal;
+	/** Registrations of a Search result formula, its separately spelled
+	 * Details field, and the ordinary branch of a two-formula column. */
+	resultSources?: { result: number; detail?: number; ordinary?: number };
 	visibleInList?: false;
 	visibleInDetail?: false;
 	notOnList?: true;
@@ -1102,13 +1109,48 @@ export interface JoinedDetails {
 	readonly detailOrder: number[];
 }
 
+/** A join proposal only. Remove just the guard the writer puts around a
+ * named Search answer, including inside a larger calculation. Both original
+ * fields must still bind to one tree and print back at their own levels. */
+function withoutAnswerGuards(
+	text: string,
+	inputInstance: `search-input:${string}`,
+): string {
+	const parsed = sharedFormSyntax(text);
+	if (!parsed.ok || !parsed.node) return text;
+	let result = "";
+	let from = 0;
+	visitSyntax(parsed.node, (node) => {
+		if (node.kind !== "call" || node.name !== "if" || node.args.length !== 3)
+			return;
+		const answer = node.args[1];
+		const test = flat(answer)?.steps[1]?.where[0];
+		if (!test) return;
+		const condition = core(test);
+		if (condition.kind !== "binary") return;
+		const name = literalText(condition.right, true);
+		if (name === undefined) return;
+		const read = w.instance(searchInputInstance(inputInstance), [
+			w.step("input"),
+			w.step("field", [w.eq(w.context([w.attr("name")]), w.str(name))]),
+		]);
+		const guarded = hqXPathText(hqXPath(guardValue(read)));
+		if (!sameXPathText(text.slice(node.from, node.to), guarded)) return;
+		result += text.slice(from, node.from) + text.slice(answer.from, answer.to);
+		from = node.to;
+	});
+	return result + text.slice(from);
+}
+
 /** Two proposals of one Nova column: kind, field or expression tree, header in every language,
  *  and the kind's own slots. */
 function sameProposal(
 	a: ColumnProposal,
 	b: ColumnProposal,
 	imagePathKey: (path: string) => string,
+	inputInstance?: `search-input:${string}`,
 ): boolean {
+	if (!sameHeader(a, b) || !sameJson(a.texts, b.texts)) return false;
 	const slots = (proposal: ColumnProposal) =>
 		recordFromEntries(
 			Object.entries(proposal.column).filter(
@@ -1161,20 +1203,26 @@ function sameProposal(
 			(ta === undefined || tb === undefined || !sameXPathText(ta, tb))
 		)
 			return false;
-		if (
-			resultA !== resultB &&
-			(resultA === undefined ||
-				resultB === undefined ||
-				!sameXPathText(resultA, resultB))
-		)
-			return false;
+		if (resultA !== resultB) {
+			if (resultA === undefined || resultB === undefined) return false;
+			if (!sameXPathText(resultA, resultB)) {
+				if (!searchOnly || !inputInstance) return false;
+				if (
+					!sameXPathText(
+						withoutAnswerGuards(resultA, inputInstance),
+						withoutAnswerGuards(resultB, inputInstance),
+					)
+				)
+					return false;
+			}
+		}
 	} else if (!sameJson(restA, restB)) return false;
 	if ((a.conditions?.size ?? 0) !== (b.conditions?.size ?? 0)) return false;
 	for (const [index, source] of a.conditions ?? []) {
 		const twin = b.conditions?.get(index);
 		if (!twin || !sameXPathText(source.text, twin.text)) return false;
 	}
-	return sameHeader(a, b) && sameJson(a.texts, b.texts);
+	return true;
 }
 
 /** Whether two proposals hold the same header text in every language. */
@@ -1337,6 +1385,7 @@ export function joinDetailColumns(
 	long: readonly (ColumnProposal | undefined)[],
 	named: ReadonlySet<number> = new Set(),
 	imagePathKey: (path: string) => string = (path) => path,
+	inputInstance?: `search-input:${string}`,
 ): JoinedDetails {
 	const columns: JoinedColumn[] = [];
 	const joinedLong = new Map<number, number>();
@@ -1357,7 +1406,9 @@ export function joinDetailColumns(
 						sameHiddenField(proposal, candidate) &&
 						(sortNamed || sameHeader(proposal, candidate)),
 				)
-			: first((candidate) => sameProposal(proposal, candidate, imagePathKey));
+			: first((candidate) =>
+					sameProposal(proposal, candidate, imagePathKey, inputInstance),
+				);
 		const index = columns.length;
 		if (partner === -1) {
 			columns.push({
@@ -1401,14 +1452,6 @@ export function joinDetailColumns(
 	return { columns, listOrder, detailOrder };
 }
 
-/** A calculated column's `field`, or a mapping condition's `key`, in the detail its expression was not registered from: the same
- *  tree, so the expression stage's claim of the registration holds it too. */
-export interface ColumnFieldTwin {
-	readonly registration: number;
-	readonly site: { readonly json: JsonCursor; readonly key: string };
-	readonly place: HqPlace;
-}
-
 /** What the second pass compares for one menu's case list. */
 export interface CaseListReading {
 	readonly module: DraftModule;
@@ -1421,8 +1464,6 @@ export interface CaseListReading {
 	readonly joined: JoinedDetails;
 	/** The registration of the list filter, where the short detail holds one. */
 	readonly filter?: number;
-	/** The `field` of each calculated column's other detail, held by its registration's claim. */
-	readonly twins: readonly ColumnFieldTwin[];
 	/** Whether every column and key was read: false where a finding stands on the list. */
 	readonly whole: boolean;
 	/** The stored columns of each detail an inert row dropped, by index: no build writes them. */
@@ -2571,11 +2612,12 @@ export function readCaseDetails(
 			? (typeof search.instance_name === "string" && search.instance_name) ||
 				"inline"
 			: undefined;
-	const calculatedSearchInputInstance = autoLaunch
-		? inlineName === undefined
-			? "search-input:results"
-			: `search-input:results:${inlineName}`
-		: undefined;
+	const calculatedSearchInputInstance: `search-input:${string}` | undefined =
+		autoLaunch
+			? inlineName === undefined
+				? "search-input:results"
+				: `search-input:results:${inlineName}`
+			: undefined;
 	const caseList = module.json.peek("case_list");
 	const standaloneAndroidAnswers =
 		ctx.input.source.cloudcareEnabled === false &&
@@ -2711,6 +2753,7 @@ export function readCaseDetails(
 			short.peek("sort_elements"),
 		),
 		(path) => sourceInstallationSignatureOf(ctx, path),
+		calculatedSearchInputInstance,
 	);
 	const sort = readSortElements(ctx, module, short, joined, shortCursors, {
 		offersSearch: shared.offersSearch,
@@ -3219,9 +3262,12 @@ export function readCaseDetails(
 		if (detailed.length) config.detailTabs = detailed;
 	}
 	const named = applicationReading(ctx)?.languages.tagOf !== undefined;
-	const twins: ColumnFieldTwin[] = [];
 	joined.columns.forEach((column, index) => {
 		const uuid = uuids[index] as Uuid;
+		const other =
+			column.proposal.json === shortProposals[column.short ?? -1]?.json
+				? longProposals[column.long ?? -1]
+				: shortProposals[column.short ?? -1];
 		const built = {
 			...column.proposal.column,
 			uuid,
@@ -3271,7 +3317,8 @@ export function readCaseDetails(
 					if (source !== undefined || row.when !== undefined || known)
 						row.uuid = matched;
 					if (source) {
-						const registration = ctx.pending.register(
+						const twin = other?.conditions?.get(index);
+						ctx.pending.register(
 							{
 								ref: {
 									entity: "module",
@@ -3285,14 +3332,10 @@ export function readCaseDetails(
 								key: source.key,
 							},
 							source.at,
+							twin && twin.at.json !== source.at.json
+								? { alsoAt: twin.at }
+								: undefined,
 						);
-						const other =
-							column.proposal.json === shortProposals[column.short ?? -1]?.json
-								? longProposals[column.long ?? -1]
-								: shortProposals[column.short ?? -1];
-						const twin = other?.conditions?.get(index);
-						if (twin && twin.at.json !== source.at.json)
-							twins.push({ registration, site: twin.at, place: twin.place });
 					}
 				}
 			}
@@ -3333,59 +3376,75 @@ export function readCaseDetails(
 				: text;
 		const resultFormula = column.proposal.resultFormula;
 		const expression = column.proposal.expression;
-		// The column's other detail holds the same tree (the join's equality), so its `field`
-		// is held as the registered one is.
 		const twin =
-			column.proposal.json === shortProposals[column.short ?? -1]?.json
-				? longProposals[column.long ?? -1]
-				: shortProposals[column.short ?? -1];
-		const twinOf = (registration: number) => {
-			if (twin !== undefined && twin.json !== column.proposal.json)
-				twins.push({
-					registration,
-					site: { json: twin.json, key: "field" },
-					place: twin.json.place,
-				});
-		};
+			other && other.json !== column.proposal.json
+				? { alsoAt: { json: other.json, key: "field" } }
+				: undefined;
 		if (built.kind === "calculated" && resultFormula !== undefined) {
-			// A search-only calculation is the whole field of each detail that shows it.
-			const physical =
-				expression === undefined
-					? screens.filter((_, i) =>
-							i === 0 ? column.short !== undefined : column.long !== undefined,
-						)
-					: [column.short !== undefined ? screens[0] : screens[1]];
-			const registration = ctx.pending.register(
-				{
-					suiteDetails: physical.flatMap((screen) => screen.ids),
-					suiteSources:
-						physical.length === 2
-							? both
-							: physical[0]?.reached
-								? physical[0].sources
-								: undefined,
-					ref: {
-						entity: "module",
-						uuid: module.uuid,
-						slot: "case_list_column_expression",
-						member: { columnUuid: uuid, branch: "search-result" },
+			const register = (
+				source: ColumnExpressionSource,
+				physical: typeof screens,
+				also?: typeof twin,
+			) =>
+				ctx.pending.register(
+					{
+						suiteDetails: physical.flatMap((screen) => screen.ids),
+						suiteSources:
+							physical.length === 2
+								? both
+								: physical[0]?.reached
+									? physical[0].sources
+									: undefined,
+						ref: {
+							entity: "module",
+							uuid: module.uuid,
+							slot: "case_list_column_expression",
+							member: { columnUuid: uuid, branch: "search-result" },
+						},
+						text: calculationText(source.text),
+						mode: source.mode,
+						place: source.place,
+						key: source.key,
+						readerClaimed: true,
+						sharedSourceClasses: true,
 					},
-					text: calculationText(resultFormula.text),
-					mode: resultFormula.mode,
-					place: resultFormula.place,
-					key: resultFormula.key,
-					readerClaimed: true,
-					sharedSourceClasses: true,
-				},
-				resultFormula.at,
-			);
-			if (expression === undefined) twinOf(registration);
+					source.at,
+					also,
+				);
+			// Equal spellings share one registration. With different guards each
+			// screen owns its claims and any change the first publish makes.
+			if (
+				expression === undefined &&
+				other?.resultFormula &&
+				!sameXPathText(resultFormula.text, other.resultFormula.text)
+			) {
+				column.resultSources = {
+					result: register(resultFormula, [screens[0]]),
+					detail: register(other.resultFormula, [screens[1]]),
+				};
+			} else {
+				const physical =
+					expression === undefined
+						? screens.filter((_, i) =>
+								i === 0
+									? column.short !== undefined
+									: column.long !== undefined,
+							)
+						: [column.short !== undefined ? screens[0] : screens[1]];
+				column.resultSources = {
+					result: register(
+						resultFormula,
+						physical,
+						expression === undefined ? twin : undefined,
+					),
+				};
+			}
 		}
 		if (built.kind === "calculated" && expression !== undefined) {
 			const physical = screens.filter((_, i) =>
 				i === 0 ? column.short !== undefined : column.long !== undefined,
 			);
-			const registration = ctx.pending.register(
+			const ordinary = ctx.pending.register(
 				{
 					suiteDetails: physical.flatMap((screen) => screen.ids),
 					suiteSources:
@@ -3411,8 +3470,9 @@ export function readCaseDetails(
 					...(resultFormula !== undefined && { sharedSourceClasses: true }),
 				},
 				expression.at,
+				twin,
 			);
-			twinOf(registration);
+			if (column.resultSources) column.resultSources.ordinary = ordinary;
 			(built as { expression: unknown }).expression =
 				pendingPlaceholder("value");
 		}
@@ -3536,7 +3596,6 @@ export function readCaseDetails(
 		uuids,
 		joined,
 		...(filter !== undefined && { filter }),
-		twins,
 		whole,
 		dropped,
 	});

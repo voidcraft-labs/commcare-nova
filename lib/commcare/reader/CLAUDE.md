@@ -1436,6 +1436,12 @@ When that step moves a formula, the comparison with HQ follows its original
 slot for the spelling of each read. Both screens must still reproduce the
 source with the unchanged expression tree. A column with separate ordinary
 and Search calculations keeps each spelling on its own branch.
+When Results and Details share a calculation, each saved field owns its
+XPath uses and any change listed in review. Two spellings that differ by
+guards around Search answers can share a column only when both bind to
+the same tree and reproduce their own source. Check the actual exported
+fields too. HQ assigns a positional sort to the first matching field text.
+A rewrite that moves the sort to another header or loses it stops the read.
 So a sorted column over the answers reads back ordinary and an unsorted one search-only, and the
 `search-answer-column-shape` canonical choice moves a document holding the other shape to the
 one the reading returns.

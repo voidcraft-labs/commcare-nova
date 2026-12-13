@@ -1492,6 +1492,15 @@ In a Web Apps menu where workers start with Search, a Details-only calculated va
 
 A plain calculated column shown only on Results can also show any of those submitted answers when the menu opens Search first and has no separate case list. Start with an empty text value and choose the prompt under **Submitted Search answer**. You can add text before or after the answer. An unanswered prompt leaves those additions in place. In a mobile-only app, Android keeps the returned cases and cannot display the submitted Search answers in these columns.
 
+In Web Apps, a calculated column can use the answers from the Search that
+opened Results. When a worker opens Details, the calculation keeps those
+answers. A starting value used by an automatic Search can be different
+from what the worker sends when they search again.
+
+For an app brought in from CommCare HQ, review shows where publishing
+will add a check for missing answers. If the check would move the sort to
+another column or remove it, Nova stops before bringing in the app.
+
 A Results or Details calculation brought in from CommCare HQ can use a rule to choose between a
 returned case and a submitted answer. On Android, a branch that uses the
 returned case can run. If the rule reaches for a submitted answer, Android
