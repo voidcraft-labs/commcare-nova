@@ -46,12 +46,7 @@ export async function verifiedAutomaticCaseCarry(
 	  }
 	| undefined
 > {
-	if (
-		!range.generation ||
-		range.last === audience.entry ||
-		!CASE_LOADING_FORM_TYPES.has(doc.forms[audience.form].type)
-	)
-		return;
+	if (!range.generation || range.last === audience.entry) return;
 	const scope = openingCarryScope({
 		...audience,
 		journalGeneration: range.generation,
@@ -66,11 +61,11 @@ export async function verifiedAutomaticCaseCarry(
 			sql<string | null>`result->>'previousChoicesDigest'`.as(
 				"previousChoicesDigest",
 			),
+			sql<string | null>`result->>'blueprintDigest'`.as("blueprintDigest"),
+			sql<boolean>`result->'recordSelection' is null`.as("scalar"),
 			sql<
 				string | null
-			>`case when result->>'blueprintDigest' = ${audience.blueprintDigest}
-				and result->'primaryCaseIds' = jsonb_build_array(result->'primaryCaseIds'->>0)
-				and result->'recordSelection' is null
+			>`case when result->'primaryCaseIds' = jsonb_build_array(result->'primaryCaseIds'->>0)
 				then result->'primaryCaseIds'->>0 end`.as("primaryId"),
 		])
 		.where("app_id", "=", audience.app)
@@ -82,19 +77,19 @@ export async function verifiedAutomaticCaseCarry(
 		.limit(1)
 		.executeTakeFirst();
 	if (
-		!receipt?.primaryId ||
+		!receipt?.scalar ||
+		receipt.blueprintDigest !== audience.blueprintDigest ||
 		receipt.entry_key !== range.last ||
 		Number(receipt.app_mutation_seq) !== audience.revision
 	)
 		return;
 
 	const source = doc.forms[receipt.form_uuid];
-	const menu = moduleUuidOfForm(doc, receipt.form_uuid);
-	if (!source || !menu || !CASE_LOADING_FORM_TYPES.has(source.type)) return;
+	if (!source) return;
 	if (receipt.previousChoicesDigest) {
-		// Previous can retain earlier choices independent of the submitted
-		// primary case. Only the exact ordered prefix from this form's signed
-		// walk on this route can reopen it past those choices.
+		// Even a form without a primary case can return to a later picker.
+		// Only the exact ordered prefix from this form's signed walk on this
+		// route can reopen it past the choices already made.
 		if (
 			audience.device.platform !== "android" ||
 			source.uuid !== audience.form ||
@@ -114,6 +109,14 @@ export async function verifiedAutomaticCaseCarry(
 	// Only an independent picker can take the submitted primary ID. A
 	// signed Previous prefix above may precede a dependent or calculated
 	// primary, which the resumed walk must resolve for itself.
+	const menu = moduleUuidOfForm(doc, receipt.form_uuid);
+	if (
+		!receipt.primaryId ||
+		!menu ||
+		!CASE_LOADING_FORM_TYPES.has(source.type) ||
+		!CASE_LOADING_FORM_TYPES.has(doc.forms[audience.form].type)
+	)
+		return;
 	const own = ownFormChoice(doc, audience.form);
 	if (own?.source.kind !== "choose" || own.source.under) return;
 	// An ordinary scalar receipt omits the source menu and the results of

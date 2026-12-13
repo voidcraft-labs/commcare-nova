@@ -86,7 +86,7 @@ export function previousTaskRecordChoices(
 /** A menu can stand for a shared entry's own choice when that one scalar
  * is the common prefix retained before its form command. Two independent
  * choices from the same list must stay separate on the entry. */
-function sharedMenuChoice(
+export function sharedMenuChoice(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	plan?: PreviousTaskProjection,
@@ -122,20 +122,34 @@ export function previousTaskCaseCarry(
 	form: Uuid,
 	caseId: string,
 ): { choices: ReadonlyMap<Uuid, string> } | undefined {
+	if (effectivePostSubmit(doc, source) !== "previous") return;
+	const selection = sharedFormMenuSelection(doc, source, module, form);
+	if (!selection) return;
+	return { choices: new Map([[selection, caseId]]) };
+}
+
+/** A fresh choice made on the common list also supplies the next command
+ * when the worker reached that list through a link. Only a signed Previous
+ * can reuse a submitted ID without checking the list again. */
+function sharedFormMenuSelection(
+	doc: BlueprintDoc,
+	source: Uuid,
+	module: Uuid,
+	form: Uuid,
+): Uuid | undefined {
 	const target = doc.forms[form];
 	if (
 		!target?.shadowOf ||
 		target.hiddenFromMenu ||
 		(target.displayCondition && target.displayCondition.kind !== "match-all") ||
-		target.shadowOf.form !== doc.forms[source]?.shadowOf?.form ||
-		effectivePostSubmit(doc, source) !== "previous"
+		target.shadowOf.form !== doc.forms[source]?.shadowOf?.form
 	)
 		return;
 	const kept = sharedMenuChoice(doc, source);
 	if (!kept || kept.menu !== module) return;
 	const next = sharedMenuChoice(doc, form);
 	if (next?.menu !== module || next.selection !== kept.selection) return;
-	return { choices: new Map([[kept.selection, caseId]]) };
+	return kept.selection;
 }
 
 /** A worker choosing a form from the retained menu resumes its common
@@ -152,19 +166,13 @@ export function previousTaskFormChoices(
 	const held = selections[menu];
 	if (held?.cases.length !== 1 || held.caseType !== doc.modules[menu]?.caseType)
 		return [];
-	const carried = previousTaskCaseCarry(
+	const selectionUuid = sharedFormMenuSelection(
 		doc,
 		sourceFormUuid,
 		menu,
 		formUuid,
-		held.cases[0].caseId,
 	);
-	return carried
-		? Array.from(carried.choices, ([selectionUuid, caseId]) => ({
-				selectionUuid,
-				caseId,
-			}))
-		: [];
+	return selectionUuid ? [{ selectionUuid, caseId: held.cases[0].caseId }] : [];
 }
 
 /** Retire a destination's leaf selection when the new module frame omits it.

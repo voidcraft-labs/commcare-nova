@@ -35,8 +35,8 @@ jobs:
         run: |
           export NO_COLOR=1
           unset FORCE_COLOR
-          git restore --source=eca1afc5 --worktree -- lib/preview/engine/previousTask.ts
-          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t "keeps the shared primary through Android Previous" > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          git restore --source=f557d7e2 --worktree -- lib/preview/engine/automaticCaseCarry.ts
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t "resumes Android Previous from a survey without a primary case" > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/earlier"|cut -c1-335|head -15
-          grep -Eq ' FAIL .*keeps the shared primary through Android Previous' "$RUNNER_TEMP/earlier"
-          grep -q 'absent from the saved device state' "$RUNNER_TEMP/earlier"
+          grep -Eq ' FAIL .*resumes Android Previous from a survey without a primary case' "$RUNNER_TEMP/earlier"
+          grep -q "FAIL .*survey without a primary" "$RUNNER_TEMP/earlier"
