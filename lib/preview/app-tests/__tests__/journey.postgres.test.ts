@@ -6357,14 +6357,18 @@ it.each([
 );
 
 it.each([
-	["closed registration", "both forms"],
-	["clinic", "both forms"],
-	["clinic", "Finish alone"],
-	["clinic", "separate Browse"],
+	["web-apps", "closed registration", "both forms"],
+	["web-apps", "clinic", "both forms"],
+	["web-apps", "clinic", "Finish alone"],
+	["web-apps", "clinic", "separate Browse"],
+	["android", "visit kept open", "both forms"],
+	["android", "visit closed by Finish", "both forms"],
 ] as const)(
-	"Web Apps resumes a rejected implicit visit link from a %s at the menu with %s",
-	async (route, menu) => {
+	"%s follows an implicit visit link from a %s with %s",
+	async (platform, route, menu) => {
 		const registration = route === "closed registration";
+		const closes = route === "visit closed by Finish";
+		const initial = platform === "android" ? "visit-1" : "clinic-1";
 		const start = testUuid("start");
 		const completion = testUuid("completion");
 		const finish = testUuid("finish");
@@ -6377,7 +6381,7 @@ it.each([
 						kind: "session-datum",
 						datum: { kind: "selected-case", module: start },
 					},
-					literal("clinic-1"),
+					literal(initial),
 				);
 		const list = () => {
 			const config = caseListConfig([{ field: "case_name", header: "Name" }]);
@@ -6451,6 +6455,10 @@ it.each([
 				candidate.modules[completion].autoSelectSingle = true;
 				if (menu === "separate Browse")
 					candidate.modules[completion].caseListMenuItem = {};
+				if (platform === "android") {
+					candidate.forms[finish].postSubmit = "previous";
+					if (closes) candidate.forms[finish].type = "close";
+				}
 			},
 		);
 		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
@@ -6465,8 +6473,8 @@ it.each([
 			requestId: "completion",
 			expectedBlueprintSeq: 0,
 			input: {
-				platform: "web-apps",
-				purpose: "Choose a different visit and inspect it",
+				platform,
+				purpose: "Check which visit the Completion menu keeps",
 				scenario: {
 					records: [
 						{ id: "clinic-1", caseType: "clinic", name: "Clinic" },
@@ -6486,39 +6494,63 @@ it.each([
 			expect(current.observation.error).toBeUndefined();
 			return current.observation;
 		};
+		if (platform === "android") await step({ kind: "continue" });
 		await step({ kind: "menu", moduleUuid: start });
-		if (!registration) await step({ kind: "select", caseIds: ["clinic-1"] });
-		expect(
-			await step(
-				{ kind: "form", formUuid: doc.formOrder[start][0] },
-				{ kind: "answer", answers: [{ path: "opening", value: "Begin" }] },
-				{ kind: "submit" },
-			),
-		).toMatchObject({
-			savedInTest: true,
-			screen: "browse",
-			route: { moduleUuid: completion },
-			results: { kind: "empty" },
-		});
-		expect(await step({ kind: "page", offset: 0 })).toMatchObject({
-			results: { totalCount: 2 },
-		});
-		const selected = await step({ kind: "select", caseIds: ["visit-2"] });
+		if (!registration) await step({ kind: "select", caseIds: [initial] });
+		const linked = await step(
+			{ kind: "form", formUuid: doc.formOrder[start][0] },
+			{ kind: "answer", answers: [{ path: "opening", value: "Begin" }] },
+			{ kind: "submit" },
+		);
+		const visit = platform === "android" ? "visit-1" : "visit-2";
+		if (platform === "android") {
+			// Finish got its case through the link. Previous keeps that same
+			// choice on the menu even when only the other visit is still open.
+			expect(linked).toMatchObject({
+				savedInTest: true,
+				screen: "form",
+				route: { formUuid: finish, selectedRecordIds: [visit] },
+			});
+			expect(
+				await step(
+					{ kind: "answer", answers: [{ path: "note", value: "Finished" }] },
+					{ kind: "submit" },
+				),
+			).toMatchObject({
+				savedInTest: true,
+				effects: {
+					caseDatabasePatch: {
+						rows: [{ case_id: visit, status: closes ? "closed" : "open" }],
+					},
+				},
+			});
+		} else {
+			expect(linked).toMatchObject({
+				savedInTest: true,
+				screen: "browse",
+				route: { moduleUuid: completion },
+				results: { kind: "empty" },
+			});
+			expect(await step({ kind: "page", offset: 0 })).toMatchObject({
+				results: { totalCount: 2 },
+			});
+			await step({ kind: "select", caseIds: [visit] });
+		}
 		// Browse has a different case datum, so this menu already chose
 		// Finish before reaching its picker. Otherwise choose a command now.
 		const formUuid = menu === "both forms" ? inspect : finish;
 		if (menu !== "separate Browse") {
-			expect(selected).toMatchObject({
+			expect(current.observation).toMatchObject({
 				screen: "menu",
 				route: { moduleUuid: completion },
-				selected: [{ id: "visit-2" }],
+				selected: [platform === "android" ? { caseId: visit } : { id: visit }],
 				forms: forms.map((uuid) => ({ uuid, visibility: "shown" })),
 			});
 			await step({ kind: "form", formUuid });
 		}
 		expect(current.observation).toMatchObject({
 			screen: "form",
-			route: { formUuid, selectedRecordIds: ["visit-2"] },
+			route: { formUuid, selectedRecordIds: [visit] },
 		});
 		expect(
 			await step(
@@ -6529,7 +6561,7 @@ it.each([
 			savedInTest: true,
 			effects: {
 				caseDatabasePatch: {
-					rows: [{ case_id: "visit-2", properties: { note: "Checked" } }],
+					rows: [{ case_id: visit, properties: { note: "Checked" } }],
 				},
 			},
 		});

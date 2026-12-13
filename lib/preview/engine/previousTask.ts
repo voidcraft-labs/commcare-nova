@@ -456,10 +456,11 @@ export function resolvePreviousTask(args: {
 	const shared = form.shadowOf ? kept : undefined;
 	const keepsSession =
 		previewPlatformRules(args.platform).poppedEntrySelections === "session";
-	// Inline Search supplies its own result set. Ordinary case-first
-	// entries use the local list, including the open-status constraint.
+	// A link can walk an implicit choice (for example, a list that
+	// automatically opens its only match). It still belongs to the menu.
+	// Android keeps the submitted ID. Only Web Apps rechecks the list.
+	// Inline Search and a choice from the first menu have their own source.
 	const implicitMenu =
-		!keepsSession &&
 		kept &&
 		entrySelectionSettings(form) === undefined &&
 		!moduleOwnFormsReadSearch(args.doc.modules[kept.menu]) &&
@@ -625,7 +626,8 @@ export function resolvePreviousTask(args: {
 	return {
 		destination: previousTaskDestination(args.doc, args.formUuid, plan),
 		...(shared && entryChoices.length > 0 && { sourceFormUuid: args.formUuid }),
-		...(implicitMenu && { implicitMenuFormUuid: args.formUuid }),
+		...(implicitMenu &&
+			!keepsSession && { implicitMenuFormUuid: args.formUuid }),
 		selections,
 		entryChoices,
 		caseDatabase: args.caseDatabase,

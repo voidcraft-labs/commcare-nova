@@ -237,6 +237,8 @@ The choice before a command is still shared if one command asks for a
 second record. Previous on an ordinary case-first menu checks its list
 again on Web Apps too. If the save closed the case, Android can still
 offer the other forms for it while Web Apps asks for another case.
+On Android the ID belongs to that menu even when a link supplied the
+case to a form that automatically opens a single match.
 The requesting menu determines the browse list even when no command
 has been chosen. An Advanced menu's local choice stays on the load's
 case type, including Details and the replacement list. A menu parent
