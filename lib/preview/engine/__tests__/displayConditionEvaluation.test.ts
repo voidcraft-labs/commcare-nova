@@ -508,7 +508,11 @@ describe("formDisplayVisibility", () => {
 		const doc = buildPreviousSharedCaseBlueprint("app-1", "Another note");
 		const visits = doc.moduleOrder[1];
 		const [first, later] = doc.formOrder[visits];
-		const cases = deviceCase({ note: "Finished" }, "visit", doc.caseTypes);
+		const cases = deviceCase(
+			{ note: "Finished" },
+			"visit",
+			doc.caseTypes ?? [],
+		);
 		const command = (uuid: Uuid) => ({
 			session: SESSION,
 			selectedCase: navigationSelectedCase(doc, visits, uuid, "p1"),

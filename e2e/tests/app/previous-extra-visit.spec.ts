@@ -10,7 +10,10 @@ test("Android Previous keeps the clinic for a new visit on the same form", {
 	const main = page.locator("main");
 	const clinic = main.getByRole("button", { name: /^Continue with Clinic\b/ });
 	const finish = main.getByRole("button", { name: "Finish", exact: true });
-	const note = main.getByRole("textbox", { name: /^Note\b/ });
+	const note = main.getByRole("textbox", {
+		name: "Question 1. Note",
+		exact: true,
+	});
 	const otherVisit = main.getByRole("region", {
 		name: "Other visit",
 		exact: true,
@@ -32,6 +35,7 @@ test("Android Previous keeps the clinic for a new visit on the same form", {
 
 	// The link supplies the clinic for both choices, even though neither
 	// list offers it. Android goes straight to the shared questions.
+	await expect(note).toBeEditable();
 	await note.fill("First note");
 	await finish.click();
 
