@@ -630,6 +630,9 @@ numbers. The separate tests of `backup` must still agree with that type.
 A decimal comparison also accepts a whole number. When an ordering
 requires a number and a quoted integer needs a whole number, the
 property with both constraints reads as a whole number.
+A whole-number position such as an operand of `quotient` can also narrow
+a decimal suggested by a comparison with another property. The reader
+checks the whole-number spelling against the source before keeping it.
 The same distinction applies when comparing the accepted document with its
 export. Search still refuses conversions that only a device can perform.
 
