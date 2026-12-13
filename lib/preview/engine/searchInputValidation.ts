@@ -255,7 +255,7 @@ function composedSearch(
 	caseListConfig: CaseListConfig,
 	caseType: string | undefined,
 	environment: PreviewSearchEnvironment,
-): ComposedXPathQuery | undefined | null {
+): ReturnType<typeof previewSearchChecks> {
 	return previewSearchChecks(
 		environment.doc,
 		environment.moduleUuid,

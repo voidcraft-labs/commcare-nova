@@ -31,6 +31,7 @@ import {
 	InvalidSearchJsonError,
 } from "@/lib/commcare/csql/fold";
 import {
+	dedupeRuntimeRejections,
 	isSilentRuntimeCsqlRejection,
 	type RuntimeCsqlRejection,
 } from "@/lib/commcare/csql/segment";
@@ -73,19 +74,28 @@ import {
 } from "@/lib/domain";
 import { expressionChildren } from "@/lib/domain/expression/children";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
-import { csqlRuntimeRoots } from "@/lib/domain/expression/csqlPositions";
+import {
+	csqlPositionAt,
+	csqlPositionKey,
+	csqlPositions,
+	csqlRuntimeRoots,
+} from "@/lib/domain/expression/csqlPositions";
 import {
 	isValidWrittenHqGeopoint,
 	parseWrittenHqSearchRadius,
 } from "@/lib/domain/expression/geopoint";
 import {
-	type Expression,
-	isExpression,
-	type Term,
-} from "@/lib/domain/expression/types";
+	type AstMapHooks,
+	mapExpressionAst,
+} from "@/lib/domain/expression/mapAst";
+import {
+	asTemporalType,
+	type TemporalType,
+} from "@/lib/domain/expression/temporalType";
+import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
+import type { Expression, Term } from "@/lib/domain/expression/types";
 import {
 	expressionReferencesAnySearchInput,
-	expressionReferencesSearchInput,
 	walkExpressionNodes,
 } from "@/lib/domain/expression/walk";
 import { searchConditionOf } from "@/lib/domain/searchConditions";
@@ -315,10 +325,46 @@ export function moduleSearchReadsCaseDatabase(
 	return hasSearch && searchCsqlReadsCaseDatabase(config);
 }
 
-/** The same guards at opening and validation. A table's identity suffices
- * to print a count before its rows arrive. A date calculation can need
- * the actual column type. Keep that clause separate until the definitions
- * arrive so it cannot disable a check on an independent field. */
+/** The server picks date-add or datetime-add from its operand's type.
+ * Until a lookup supplies that type, inspect both possible spellings.
+ * Only the function name changes: the device checks its arguments and
+ * the same branch and presence conditions in either case. */
+function lookupDateChecks(clause: XPathQueryClause) {
+	const positions = csqlPositions(clause.expression);
+	const unresolved = new Set<string>();
+	walkExpressionNodes(clause.expression, (node, path) => {
+		if (
+			node.kind === "date-add" &&
+			node.searchResult === undefined &&
+			csqlPositionAt(positions, path) === "server-value" &&
+			asTemporalType(
+				scalarDataType(typeOf(node.date, clause.context)?.data),
+			) === undefined &&
+			!expressionLookupsCovered(node.date, undefined)
+		)
+			unresolved.add(csqlPositionKey(path));
+	});
+	if (unresolved.size === 0) return;
+	return (searchResult: TemporalType): XPathQueryClause => {
+		const hooks: AstMapHooks = {
+			mapExpression(node, path) {
+				if (
+					node.kind === "date-add" &&
+					node.searchResult === undefined &&
+					unresolved.has(csqlPositionKey(path))
+				)
+					return mapExpressionAst({ ...node, searchResult }, hooks, path);
+			},
+		};
+		return {
+			...clause,
+			expression: mapExpressionAst(clause.expression, hooks),
+		};
+	};
+}
+
+/** The same guards at opening and validation. No request bytes escape
+ * this inspection: the submitted query always needs real column types. */
 export function previewSearchChecks(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
@@ -326,8 +372,7 @@ export function previewSearchChecks(
 	caseType: string | undefined,
 	lookup: PreviewLookupData | undefined,
 	datumId = caseListStepDatumId(doc, moduleUuid),
-	needsDefinition?: (expression: Expression) => void,
-): ComposedXPathQuery | undefined | null {
+): Pick<ComposedXPathQuery, "runtimeRejections"> | undefined | null {
 	try {
 		const naming = lookup?.naming ?? identityLookupWireNaming();
 		const clauses = composeXPathQueryClauses(
@@ -336,24 +381,31 @@ export function previewSearchChecks(
 			moduleExpressionContexts(doc, moduleUuid, naming),
 		);
 		if (!clauses) return;
-		const emit = (rows: readonly XPathQueryClause[]) =>
-			emitXPathQueryClauses(config, rows, naming, undefined, datumId);
+		const checks = (rows: readonly XPathQueryClause[]) =>
+			emitXPathQueryClauses(config, rows, naming, undefined, datumId)
+				.runtimeRejections ?? [];
 		try {
-			return emit(clauses);
+			return { runtimeRejections: checks(clauses) };
 		} catch (error) {
 			if (lookup !== undefined) throw error;
-			const ready = clauses.filter((clause) => {
-				if (expressionLookupsCovered(clause.expression, undefined)) return true;
-				try {
-					emit([clause]);
-					return true;
-				} catch {
-					needsDefinition?.(clause.expression);
-					return false;
-				}
-			});
-			if (ready.length === clauses.length) throw error;
-			return emit(ready);
+			const alternatives = clauses.map(lookupDateChecks);
+			if (!alternatives.some(Boolean)) throw error;
+			// Two alternatives, regardless of how many operands lack types.
+			// The mapper shares unchanged subtrees and retains every gate.
+			const inspect = (type: TemporalType) =>
+				checks(
+					clauses.map((clause, index) => alternatives[index]?.(type) ?? clause),
+				);
+			const runtimeRejections = inspect("date");
+			const withTime = inspect("datetime");
+			// Both sets are already deduplicated by condition, kind and prompt.
+			if (
+				runtimeRejections.length !== withTime.length ||
+				dedupeRuntimeRejections([...runtimeRejections, ...withTime]).length !==
+					runtimeRejections.length
+			)
+				throw error;
+			return { runtimeRejections };
 		}
 	} catch {
 		// A temporarily invalid config supplies no secondary check.
@@ -397,20 +449,6 @@ export function pendingSearchPromptData(
 			)
 				caseDatums.add(id);
 			return id;
-		},
-		(expression) => {
-			// Only a value the worker supplies could acquire a guard
-			// once this clause's types resolve. A presence gate or a
-			// choice between query clauses contributes no answer bytes.
-			lookup ||= csqlRuntimeRoots(expression).some(
-				({ within, node }) =>
-					within !== "query" &&
-					drawnInputs.some((field) =>
-						isExpression(node)
-							? expressionReferencesSearchInput(node, field.uuid)
-							: node.kind === "input" && node.searchInputUuid === field.uuid,
-					),
-			);
 		},
 	);
 	const waitsForCases = (node: WireExpr): boolean => {

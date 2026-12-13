@@ -264,19 +264,21 @@ it("keeps a guarded default pending through a missing restore and a failed table
 			restored,
 			table,
 			scope,
-			inputs = fields,
+			revision,
 		}: {
 			restored: boolean;
 			table: "loading" | "error" | "ready";
 			scope?: string;
-			inputs?: readonly SearchInputDef[];
+			revision?: ReturnType<typeof runEnvironment>;
 		}) =>
 			useSearchInputRunState({
 				scopeKey: scope ?? "people",
-				searchInputs: inputs,
+				searchInputs:
+					revision?.doc.modules[revision.moduleUuid].caseListConfig
+						?.searchInputs ?? fields,
 				session,
 				environment: {
-					...environment,
+					...(revision ?? environment),
 					caseDatabase: restored
 						? {
 								rows: [],
@@ -344,7 +346,11 @@ it("keeps a guarded default pending through a missing restore and a failed table
 				},
 			),
 		];
-		rerender({ restored: true, table: "ready", inputs: updated });
+		rerender({
+			restored: true,
+			table: "ready",
+			revision: runEnvironment(updated),
+		});
 		expect(result.current.draft.get("name")).toBe("New");
 		expect(result.current.draft.get("query")).toBe("Ada");
 		expect(result.current.submitted).toEqual(draft);
@@ -389,7 +395,7 @@ it("waits for a hidden field's guard only where the worker can answer it", () =>
 	});
 	const moduleUuid = doc.moduleOrder[0];
 	const { result, rerender, unmount } = renderHook(
-		({ android, projected }: { android: boolean; projected?: boolean }) =>
+		({ android, projected }) =>
 			useSearchInputRunState({
 				scopeKey: android ? "android" : "web",
 				searchInputs: projected ? [] : fields,
@@ -406,7 +412,7 @@ it("waits for a hidden field's guard only where the worker can answer it", () =>
 				environment: { doc, moduleUuid, caseDatabase: null },
 				rules: android ? ANDROID_RULES : WEB_APPS_RULES,
 			}),
-		{ initialProps: { android: false } },
+		{ initialProps: { android: false, projected: false } },
 	);
 	try {
 		expect(result.current.pending).toBeUndefined();
@@ -414,7 +420,7 @@ it("waits for a hidden field's guard only where the worker can answer it", () =>
 		expect(result.current.requestAnswers(result.current.draft)).toEqual({
 			query: "North",
 		});
-		rerender({ android: true });
+		rerender({ android: true, projected: false });
 		expect(result.current.drawnInputs).toHaveLength(1);
 		expect(result.current.pendingPromptData).toBe("cases");
 		rerender({ android: true, projected: true });
@@ -429,6 +435,7 @@ function runEnvironment(inputs: readonly SearchInputDef[]) {
 		caseTypes: [{ name: "person", properties: [] }],
 		modules: [
 			{
+				uuid: "people",
 				name: "People",
 				caseType: "person",
 				caseListConfig: { ...caseListConfig([]), searchInputs: [...inputs] },
