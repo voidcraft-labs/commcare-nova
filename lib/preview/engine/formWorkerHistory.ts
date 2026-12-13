@@ -132,7 +132,12 @@ export function caseCalculationRoots(
 							found = true;
 							return;
 						}
-					} else if (isFormCaseEffectRead(node)) {
+					} else if (
+						node.kind === "form-child-path" ||
+						isFormCaseEffectRead(node)
+					) {
+						// A wildcard can select a typed child at runtime. Its
+						// declared result cannot tell us which answer was copied.
 						found = true;
 						return;
 					}

@@ -195,3 +195,72 @@ def test_relative_worker_update_keeps_answer_presence(hq, core_runner, editor_dr
             [write] = operation["writes"]
             assert write["property"] == "visits" and write["value"] == answer
             assert write["condition"]["kind"] == "neq"
+
+
+@pytest.mark.parametrize(("amount", "expected"), [("1", "yes"), ("2", "no")])
+def test_relative_wildcard_copy_keeps_numeric_equality(hq, core_runner, editor_driver, tmp_path, amount, expected):
+    """Core compares the copied Integer to Text 01 as a number even on a multiple-choice bind."""
+    question = "/data/amounts/amount"
+    path = "/data/make_case/case/update/code_matches"
+
+    def calculation(name):
+        return f"if(../../../../codes = ../../../../{name}, 'yes', 'no')"
+
+    def source(xmlns):
+        root = etree.fromstring(_source(xmlns, "'visit'").encode())
+        model = root.find(f".//{{{XFORMS}}}model")
+        make_case = model.find(f"{{{XFORMS}}}instance")[0].find("{*}make_case")
+        amounts = etree.Element(f"{{{xmlns}}}amounts")
+        etree.SubElement(amounts, f"{{{xmlns}}}amount")
+        make_case.addprevious(amounts)
+        make_case.addprevious(etree.Element(f"{{{xmlns}}}codes"))
+        group = etree.SubElement(root.find("{*}body"), f"{{{XFORMS}}}group", ref="/data/amounts")
+        etree.SubElement(group, f"{{{XFORMS}}}label").text = "Amounts"
+        control = etree.SubElement(group, f"{{{XFORMS}}}input", ref=question)
+        etree.SubElement(control, f"{{{XFORMS}}}label").text = "Amount"
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=question, type="xsd:int")
+        # FormDef.initialize runs the wildcard calculation after opening assignments.
+        # A later edit to the named child does not fire a trigger indexed by '*'.
+        ready = model.find(f"{{{XFORMS}}}setvalue")
+        ready.addprevious(etree.Element(f"{{{XFORMS}}}setvalue", event="xforms-ready", ref=question, value=amount))
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/codes",
+                         type="xsd:listItems", calculate="/data/amounts/*[1]")
+        update = etree.SubElement(make_case.find(f"{{{CASE}}}case"), f"{{{CASE}}}update")
+        etree.SubElement(update, f"{{{CASE}}}code_matches")
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=path, calculate=calculation("selection"))
+        return etree.tostring(root, encoding="unicode")
+
+    def observe(stored, app, form, name):
+        [copy] = stored.findall(f".//{{{XFORMS}}}bind[@nodeset='/data/codes']")
+        assert (copy.get("type"), copy.get("calculate")) == ("xsd:listItems", "/data/amounts/*[1]")
+        [bind] = stored.findall(f".//{{{XFORMS}}}bind[@nodeset='{path}']")
+        assert bind.get("calculate") == calculation(name)
+        run = _survey_run(core_runner, app, form, {question: None, f"/data/{name}": "01"})
+        assert run["end"] == "submitted", run
+        step = form_step(run)
+        [amount_input] = [event for event in step["events"] if event.get("dataPath") == question]
+        assert amount_input["dataType"] == "integer"
+        sent = etree.fromstring(step["submission"].encode())
+        assert sent.findtext(f"{{*}}{name}") == "01"
+        assert sent.findtext("{*}amounts/{*}amount") == sent.findtext("{*}codes") == amount
+        [case] = sent.findall(f"{{*}}make_case/{{{CASE}}}case")
+        assert case.findtext(f"{{{CASE}}}update/{{{CASE}}}code_matches") == expected
+        case_id = case.attrib["case_id"]
+        [device] = etree.fromstring(step["caseDb"].encode()).xpath("case[@case_id=$id]", id=case_id)
+        submission, generated = unmarked_submission(run)
+        applied = operations.process_case_blocks(state, submission)
+        assert applied.refusal is None, applied
+        server = applied.touched[generated.get(case_id, case_id)].case
+        assert device.findtext("code_matches") == server.case_json["code_matches"] == expected
+
+    with hq_check(CONFIGURATION) as (state, record), hq_redis.shared(None):
+        readings = _round_trip(state, record, editor_driver, core_runner, tmp_path,
+                               registry.base("hq-case-management"), source, observe)
+        for operation, answer in readings:
+            [write] = operation["writes"]
+            assert write["property"] == "code_matches" and write["value"]["kind"] == "if"
+            test = write["value"]["cond"]
+            assert test["kind"] == "eq" and test["right"] == answer
+            copy = test["left"]["term"]
+            assert copy["kind"] == "field" and copy["spelling"] == "relative"
+            assert copy["uuid"] != answer["term"]["uuid"]

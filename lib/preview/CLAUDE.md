@@ -40,6 +40,9 @@ number or Boolean, even through a copy. A Boolean and the text `0` can
 both submit `0` while only the Boolean tests false. A Hidden Value copying
 a generated case property can keep a number even when it stores text.
 So can a copy through an unformatted case name, owner, target ID or link ID.
+When a wildcard selects a child inside a group, the chosen answer also
+supplies its class. Replay the copy even when it goes through another
+Hidden Value. A wildcard used solely in a condition needs no such copy.
 `rawCaseFacetSlot` distinguishes these values from calculated text such as
 a trimmed name or the result of looking up a case by ID. A comparison
 alone can need the replayed class. The number `0.0001` and the string `1.0E-4`

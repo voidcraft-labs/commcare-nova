@@ -24,6 +24,7 @@ def _calculations(sibling):
         sibling: "concat('Visit ', /data/selection)",
         "copied": f"../{sibling}",
         "chosen": f"if(/data/selection = 'north', ../{sibling}, ../../../../fallback)",
+        "amount_match": "if(../../../../amount = 1, 'first', if(../../../../amount = 2, 'second', 'other'))",
         "visit_code": "'01'",
         # Keep a visible value even when the filter removes the only leaf.
         "choice_match": f"concat('match:', ../{sibling}[../../../../colors = ../../../../phrase])",
@@ -38,9 +39,13 @@ def _visit_source(xmlns):
     data = model.find(f"{{{XFORMS}}}instance")[0]
     body = root.find("{*}body")
     make_case = data.find("{*}make_case")
-    for name, label in (("fallback", "Other visit"), ("phrase", "Color codes")):
+    for name, label, bind_type in (
+        ("fallback", "Other visit", "xsd:string"),
+        ("phrase", "Color codes", "xsd:string"),
+        ("amount", "Amount", "xsd:double"),
+    ):
         make_case.addprevious(etree.Element(f"{{{xmlns}}}{name}"))
-        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"/data/{name}", type="xsd:string")
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"/data/{name}", type=bind_type)
         question = etree.SubElement(body, f"{{{XFORMS}}}input", ref=f"/data/{name}")
         etree.SubElement(question, f"{{{XFORMS}}}label").text = label
     make_case.addprevious(etree.Element(f"{{{xmlns}}}colors"))
@@ -62,25 +67,30 @@ def _check_submissions(author, app_id, core_runner, app, form, sibling):
     from corehq.form_processor.models import CommCareCase
 
     state = author.state
-    for selection, chosen, phrase, choice_match in (
-        ("north", "Visit north", "red  blue", "match:"),
-        ("south", "Unscheduled", "red blue", "match:Visit south"),
+    # XPathEqExpr.testEquality matches differences below 1e-12. The submitted answer stays precise.
+    for selection, chosen, phrase, choice_match, amount, amount_match in (
+        ("north", "Visit north", "red  blue", "match:", "1.0000000000005", "first"),
+        ("south", "Unscheduled", "red blue", "match:Visit south", "2.0000000000005", "second"),
+        ("west", "Unscheduled", "red blue", "match:Visit west", "1.000000000002", "other"),
     ):
         answers = {
             "/data/selection": selection, "/data/fallback": "Unscheduled",
-            "/data/phrase": phrase, "/data/colors": "1 2",
+            "/data/phrase": phrase, "/data/amount": amount, "/data/colors": "1 2",
         }
         run = _survey_run(core_runner, app, form, answers)
         assert run["end"] == "submitted", run
         step = form_step(run)
+        [question] = [event for event in step["events"] if event.get("dataPath") == "/data/amount"]
+        assert (question["dataType"], question["text"], question["answer"]) == ("decimal", "Amount", amount)
         root = etree.fromstring(step["submission"].encode())
+        assert root.findtext("{*}amount") == amount
         assert (root.findtext("{*}colors"), root.findtext("{*}phrase")) == ("red blue", phrase)
         [case] = root.findall(f"{{*}}make_case/{{{CASE}}}case")
         case_id = case.attrib["case_id"]
         [update] = case.findall(f"{{{CASE}}}update")
         expected = {
             sibling: f"Visit {selection}", "copied": f"Visit {selection}", "chosen": chosen,
-            "visit_code": "01", "choice_match": choice_match,
+            "amount_match": amount_match, "visit_code": "01", "choice_match": choice_match,
             "number_match": f"match:Visit {selection}", "text_match": "match:",
         }
         assert sorted((leaf.tag, leaf.text) for leaf in update) == sorted(
@@ -155,12 +165,23 @@ def test_relative_case_reads_follow_the_property_through_rename(hq, core_runner,
         [form_uuid] = doc["formOrder"][module_uuid]
         [operation] = doc["forms"][form_uuid]["caseOperations"]
         writes = {row["property"]: row for row in operation["writes"]}
-        answers = {field["id"]: {"kind": "term", "term": {"kind": "field", "uuid": field["uuid"]}}
-                   for field in doc["fields"].values()}
+        fields = {field["id"]: field for field in doc["fields"].values()}
+        answers = {name: {"kind": "term", "term": {"kind": "field", "uuid": field["uuid"]}}
+                   for name, field in fields.items()}
 
         def relative_answer(name):
             return {"kind": "term", "term": {**answers[name]["term"], "spelling": "relative"}}
 
+        assert fields["amount"]["kind"] == "decimal"
+        assert writes["amount_match"]["value"] == {
+            "kind": "switch", "on": relative_answer("amount"),
+            "cases": [
+                {"when": {"kind": "literal", "value": number},
+                 "then": {"kind": "term", "term": {"kind": "literal", "value": result}}}
+                for number, result in ((1, "first"), (2, "second"))
+            ],
+            "fallback": {"kind": "term", "term": {"kind": "literal", "value": "other"}},
+        }
         relative = {"kind": "term", "term": {
             "kind": "form-node", "spelling": "relative",
             "node": {"kind": "form-case-effect", "operation": operation["uuid"],
