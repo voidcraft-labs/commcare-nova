@@ -28,9 +28,8 @@ CLINIC = "selected-clinic"
 TYPES = {VISIT: "visit", OTHER: "visit", CLINIC: "clinic", "selected-household": "household"}
 START = "Begin visit"
 FINISH = "Record visit age"
-CONFIG = replace(shared._configuration("list-only"), privileges=shared.links.CONFIGURATION.privileges | {
-    "FORM_LINK_WORKFLOW",
-})
+LIST_CONFIG = shared._configuration("list-only")
+CONFIG = replace(LIST_CONFIG, privileges=LIST_CONFIG.privileges | {"FORM_LINK_WORKFLOW"})
 
 
 def _database():
@@ -99,9 +98,9 @@ def test_formplayer_rechecks_the_automatic_link_against_the_visit_list(hq, edito
                 name = f"carried-{started or 'direct'}"
                 with served.run(name):
                     web = apps.web(formplayer_runner, served)
-                    before = len(served.hq.submissions)
                     if started:
                         source = _choose(web, web.navigate(["2"]), {VISIT, OTHER, CLINIC}, started, START)
+                        before = len(served.hq.submissions)
                         initial = _submit(web, source, "/data/note", "Ready")
                         evidence(name + "-landing", initial)
                         [receipt] = served.hq.submissions[before:]
@@ -114,18 +113,20 @@ def test_formplayer_rechecks_the_automatic_link_against_the_visit_list(hq, edito
                             form = _choose(web, listing, {VISIT, OTHER}, OTHER, FINISH)
                     else:
                         form = _choose(web, web.navigate(["1"]), {VISIT, OTHER}, VISIT, FINISH)
+                    before = len(served.hq.submissions)
                     result = _submit(web, form, "/data/age", 42)
-                    [final] = served.hq.submissions[before + int(bool(started)):]
+                    [final] = served.hq.submissions[before:]
                     block = _block(final.instance)
                     assert block.get("case_id") == finished
                     _assert_finish(block)
                     rows = {}
                     for key, kind in TYPES.items():
                         case = CommCareCase.objects.get_case(key, state.domain)
-                        rows[key] = (case.type, case.case_json, shared.links._server_links(case))
+                        indices = shared.links._server_links(case)
+                        rows[key] = (case.type, case.case_json, indices)
                         assert case.type == kind, rows
                         assert case.case_json.get("opening_note") == ("Ready" if key == started else None), rows
                         assert case.case_json.get("age_at_visit") == ("42" if key == finished else None), rows
                         target = "pet-1" if key == finished else "old-pet"
-                        assert shared.links._server_links(case) == [("companion", "pet", "child", target)], rows
+                        assert indices == [("companion", "pet", "child", target)], rows
                     evidence(name, {"response": result, "instance": final.instance.decode(), "cases": rows})

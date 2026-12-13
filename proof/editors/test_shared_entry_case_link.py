@@ -20,6 +20,7 @@ from proof.matrix.authoring import Authoring
 from proof.matrix.bases import _pages
 from proof.matrix.bases.hq_advanced import _source, new_advanced_module
 from proof.matrix.bases.search import field as search_field, save_search
+from proof.matrix.registry import Declaration
 from proof.matrix.variants.questions import SESSION_INSTANCE, _block, _with_blocks
 from proof.observe import casedata
 from proof.observe.build import arrange
@@ -41,11 +42,12 @@ def _configuration(mode):
     return replace(links.CONFIGURATION, case_search_enabled=mode in SEARCH, flags=flags)
 
 
-def _author(author, mode):
+def _author(author, mode, *, web_apps=True):
     from corehq.apps.app_manager.models import LoadUpdateAction
 
     app_id = _pages.new_app(author)
-    _pages.turn_web_apps_on(author, app_id)
+    if web_apps:
+        _pages.turn_web_apps_on(author, app_id)
     new_advanced_module(author, app_id, "Households")
     new_advanced_module(author, app_id, "Visits")
     parent = ops.upload_form_source(author, app_id, 0, 0, _source(("age", LABEL, "int")), "age")
@@ -159,7 +161,9 @@ def _walk(state, app_id, core_runner, app, xmlns, mode, hit):
     trace = core_runner.session(app, restore=restore, answer_table=table, question_kinds={"/data/age": "visit-age"})
     evidence = []
     for command, selected in (("m0-f0", household), ("m1-f0", visit)):
-        [run] = [one for one in trace["runs"] if command in commands(one)]
+        matches = [one for one in trace["runs"] if command in commands(one)]
+        assert len(matches) == 1, (command, trace["runs"])
+        [run] = matches
         step = form_step(run)
         assert step and step.get("xmlns") == xmlns, run
         payload, _ = unmarked_submission(run)
@@ -213,7 +217,10 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, m
     journey = "shared-companion-" + mode
     with hq_check(_configuration(mode)) as (state, record):
         author = Authoring(state, {}, links.BASE.id, editor_driver, state.operation)
-        app_id = _author(author, mode)
+        # The Case List editor keeps list-first on Android. With Web Apps on it saves Search First,
+        # so Core would immediately leave the local list before a worker could choose a visit.
+        web_apps = mode not in SEARCH
+        app_id = _author(author, mode, web_apps=web_apps)
 
         def identities():
             return [(menu.unique_id, menu.get_form(0).unique_id, menu.get_form(0).xmlns)
@@ -238,6 +245,10 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, m
             assert names == (["save", GUARD] if guarded else ["save"])
             assert identities() == original
             held = operations.held_app(state, app_id)
+            assert held.cloudcare_enabled == web_apps
+            if mode in SEARCH:
+                workflow = held.get_module(1).search_config
+                assert not workflow.auto_launch and not workflow.inline_search
             assert held.get_form(entry).shadow_parent_form_id == parent
             [primary] = held.get_form(parent).actions.load_update_cases
             [replacement] = held.get_form(entry).extra_actions.load_update_cases
@@ -267,7 +278,13 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, m
             write_evidence(f"{journey}-{stage}", {"source": saved.stored_source, "results": results})
 
         observe("original", LABEL)
-        capture = links._source_reader(author, app_id)
+        read_source = links._source_reader(author, app_id)
+
+        def capture():
+            source = read_source()
+            if not web_apps:
+                source["declaration"] = Declaration("android").as_json()
+            return source
 
         def publish(stage, source, label, edit=None):
             target = {"appId": app_id, "domain": state.domain}
@@ -280,6 +297,8 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, m
             assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
             links._assert_link_claims(source, reading, "nova_operations/save", "companion")
             doc = {k: v for k, v in reading["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
+            if not web_apps:
+                assert doc["appSettings"]["runsOnlyOn"] == "android"
             catalog = {row["name"]: row.get("relations", []) for row in doc["caseTypes"]}
             assert catalog["household"] == [COMPANION] and catalog["visit"] == ([] if guarded else [COMPANION])
             if additional:

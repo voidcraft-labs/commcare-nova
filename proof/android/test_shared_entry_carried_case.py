@@ -34,7 +34,7 @@ def test_android_uses_the_automatic_links_id_without_another_case_choice(hq, edi
     for menu, choices in offered.items():
         listing = walks[menu]["steps"][-1]
         assert set(listing["list"]["order"]) == choices, listing
-        for selected in choices:
+        for selected in sorted(choices):
             path = f"{menu}/@case:{selected}/{menu}-f0"
             walk = walks[path]
             assert "raised" not in walk, walk
@@ -64,7 +64,7 @@ def test_android_uses_the_automatic_links_id_without_another_case_choice(hq, edi
                     }, case
 
     # Every walk starts fresh. The full menu walk also submits the household entry once.
-    started, finished = Counter(), Counter()
+    starts, finishes = Counter(), Counter()
     for receipt in stored:
         assert receipt["form"]["normal"], receipt
         block = carried._block(receipt["form"]["xml"].encode())
@@ -73,10 +73,10 @@ def test_android_uses_the_automatic_links_id_without_another_case_choice(hq, edi
         assert receipt["instanceID"] in case["forms"] and case["type"] == carried.TYPES[key], receipt
         if block.findtext("{*}update/{*}opening_note") == "Ready":
             assert case["properties"]["opening_note"] == "Ready", receipt
-            started[key] += 1
+            starts[key] += 1
         else:
             carried._assert_finish(block)
             assert case["properties"]["age_at_visit"] == "42", receipt
-            finished[key] += 1
-    assert started == Counter(offered["m2"])
-    assert finished == Counter(carried.TYPES.keys()) + Counter(visits)
+            finishes[key] += 1
+    assert starts == Counter(offered["m2"])
+    assert finishes == Counter(carried.TYPES.keys()) + Counter(visits)
