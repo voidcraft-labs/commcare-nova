@@ -1,7 +1,10 @@
 import type { Page } from "@playwright/test";
 import { Pool } from "pg";
 import { expect, seedFor, test } from "../../lib/appFixtures";
-import { pressTrailCrumb } from "../../lib/breadcrumbTrail";
+import {
+	expectTrailCrumbOffered,
+	pressTrailCrumb,
+} from "../../lib/breadcrumbTrail";
 import { openBuilder } from "../../lib/pageLoads";
 import { PREVIOUS_TASK_SEED } from "../../lib/previousTaskSeed";
 
@@ -118,7 +121,14 @@ test("Web Apps offers Add note after replacing a closed job on a Basic list", {
 	await expect(main.getByRole("textbox", { name: "Note" })).toHaveValue(
 		"Pipe inspection",
 	);
-	await expect(trail).toContainText(/Notes.*Pipe.*Add note/);
+	await expect(
+		trail.locator('[data-breadcrumb-trail] [aria-current="location"]'),
+	).toHaveText("Add note");
+	await pressTrailCrumb(page, "Pipe");
+	await expect(addNote).toBeVisible();
+	await expect(
+		trail.locator('[data-breadcrumb-trail] [aria-current="location"]'),
+	).toHaveText("Pipe");
 });
 
 test("Web Apps offers both forms when a Basic self-link carries a closed job", {
@@ -142,9 +152,12 @@ test("Web Apps offers both forms when a Basic self-link carries a closed job", {
 	await replaceClosedJob(page, "Jobs", "Check job");
 	await inspect.click();
 	await expect(inspection).toHaveValue("Pipe checked");
+	await expectTrailCrumbOffered(page, "Pipe");
 	await expect(
-		page.getByRole("navigation", { name: "Page navigation" }),
-	).toContainText(/Jobs.*Pipe.*Inspect/);
+		page
+			.getByRole("navigation", { name: "Page navigation" })
+			.locator('[data-breadcrumb-trail] [aria-current="location"]'),
+	).toHaveText("Inspect");
 });
 
 test("Previous resumes the source task and retains its saved record world", {

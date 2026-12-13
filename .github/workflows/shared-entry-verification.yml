@@ -26,10 +26,9 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Exercise signed link selection and device journeys
+      - name: Compare closed cases across two phones and current values after Sync
         run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts e2e/lib/formLinkSeeds.test.ts lib/commcare/__tests__/formLinkParity.test.ts lib/preview/__tests__/afterSubmitRouting.test.ts
-          npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'closed registration|follows an existing job across menus with inline Search saved'
+          npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'saves a linked follow-up only|competing submission|resumes the .*task|retains .*closed|returns to the .*ticket|follows an .* visit link'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - uses: actions/cache/restore@v6
@@ -52,9 +51,9 @@ jobs:
       - name: Compare earlier linked openings
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=d5749378 --worktree -- lib components ':!**/__tests__/**'
+          git restore --source=78018e3d --worktree -- lib components ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'otherwise over an unguarded link|explicitly copies|registration links to a visit|with a Basic list with clinics' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'saves a linked follow-up only' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360 |head -35
           grep -q 'failed' "$RUNNER_TEMP/controls"
