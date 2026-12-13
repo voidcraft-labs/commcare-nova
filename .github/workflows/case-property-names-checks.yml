@@ -28,7 +28,7 @@ jobs:
       - uses: ./.github/actions/pull-test-image
       - name: Exercise worker property names, physical ordering and Search
         run: |
-          npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__ components/builder/editor/fields/__tests__/optionsSourceModel.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts lib/commcare/validator/rules/__tests__/platforms.test.ts lib/domain/__tests__/{platforms,platformUses}.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/validator/rules/case-list/__tests__/sortComparison.test.ts lib/commcare/reader/{caseList/__tests__/columns.hqFormats,expressions/__tests__/propertyNameReads}.test.ts lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts lib/commcare/reader/caseList/__tests__/columns.relation.test.ts lib/domain/__tests__/caseListOrder.test.ts lib/commcare/__tests__/caseListOrderParity.test.ts lib/commcare/suite/case-list/__tests__/orderPlanOptions.test.ts lib/preview/engine/__tests__/{caseListFilterFields.test,caseListOrder.postgres.test,relatedColumns.postgres.test}.ts lib/commcare/reader/caseList/__tests__ lib/preview/engine/__tests__/caseReadChoreography.test.ts lib/preview/__tests__/caseListSortMenu.test.ts lib/commcare/validator/rules/case-list/__tests__ lib/doc/__tests__/{casePropertyRenameImpact,casePropertyRenames,referenceIndex,localizationWorkspace}.test.ts lib/domain/__tests__/{translationUnits,localization}.test.ts lib/commcare/{__tests__/localizationEmission,reader/__tests__/generatedWording,validator/__tests__/localization}.test.ts
+          npm test -- --maxWorkers=2 components/builder/case-list-config/__tests__ components/builder/editor/fields/__tests__/optionsSourceModel.test.ts lib/commcare/validator/__tests__/platformAvailability.test.ts lib/commcare/validator/rules/__tests__/platforms.test.ts lib/domain/__tests__/{platforms,platformUses}.test.ts lib/domain/expression/__tests__/typeCheckerCsql.test.ts lib/commcare/validator/rules/case-list/__tests__/sortComparison.test.ts lib/commcare/reader/{caseList/__tests__/columns.hqFormats,expressions/__tests__/propertyNameReads}.test.ts lib/commcare/validator/rules/case-list/__tests__/nativeDetailNames.test.ts lib/commcare/reader/caseList/__tests__/columns.relation.test.ts lib/domain/__tests__/caseListOrder.test.ts lib/commcare/__tests__/caseListOrderParity.test.ts lib/commcare/suite/case-list/__tests__/orderPlanOptions.test.ts lib/preview/engine/__tests__/{caseListFilterFields.test,caseListOrder.postgres.test,relatedColumns.postgres.test}.ts lib/commcare/reader/caseList/__tests__ lib/preview/engine/__tests__/caseReadChoreography.test.ts lib/preview/__tests__/caseListSortMenu.test.ts lib/commcare/validator/rules/case-list/__tests__ lib/doc/__tests__/{caseColumnOptionHistory,detailTabMembership,casePropertyRenameImpact,casePropertyRenames,referenceIndex,localizationWorkspace}.test.ts lib/domain/__tests__/{translationUnits,localization}.test.ts lib/commcare/{__tests__/localizationEmission,reader/__tests__/generatedWording,validator/__tests__/localization}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
 
@@ -48,12 +48,12 @@ jobs:
       - name: Inspect a failed browser step
         if: failure()
         run: find e2e -name error-context.md -exec head -120 {} \;
-      - name: Check the old Details label and hiding decisions
+      - name: Compare earlier translations and placement
         if: ${{ !cancelled() }}
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=3d8532e3 --worktree -- components/builder/case-list-config lib ':!**/__tests__/**'
-          if npm test -- --maxWorkers=1 components/builder/case-list-config/__tests__/columnPropertyNames.test.ts -t 'hidden walk' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=9978673f --worktree -- components/builder/case-list-config lib ':!**/__tests__/**'
+          if npm test -- --maxWorkers=1 components/builder/case-list-config/__tests__/columnPropertyNames.test.ts lib/doc/__tests__/caseColumnOptionHistory.test.ts -t 'shared field|anchor is deleted|renamed tile link' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360 |head -35
           grep -q 'failed' "$RUNNER_TEMP/controls"

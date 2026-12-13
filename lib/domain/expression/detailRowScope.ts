@@ -26,6 +26,15 @@ export function detailColumnRowScope(
 	const tab =
 		detailTabForColumn(mod.caseListConfig, column.uuid) ??
 		retainedWalkTab(mod, column);
+	return detailTabRowScope(doc, mod, tab, tables);
+}
+
+export function detailTabRowScope(
+	doc: BlueprintDoc,
+	mod: Module,
+	tab: DetailTab | undefined,
+	tables: LookupTypeIndex = new Map(),
+): RowScope | undefined {
 	const source = tab?.rowSource;
 	if (!source || !tab) return;
 	if (source.kind === "children")

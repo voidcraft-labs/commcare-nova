@@ -7,7 +7,10 @@ import {
 } from "@/lib/domain";
 import { type DetailTab, detailTabMembership } from "@/lib/domain/detailTabs";
 import type { Expression } from "@/lib/domain/expression";
-import { detailWalkTabs } from "@/lib/domain/expression/detailRowScope";
+import {
+	detailTabRowScope,
+	detailWalkTabs,
+} from "@/lib/domain/expression/detailRowScope";
 import { columnAddMutation } from "./caseListColumnMutations";
 import { deepEqual } from "./deepEqual";
 import { withDetailFieldLayout } from "./detailFieldVisibility";
@@ -213,7 +216,7 @@ export function reorderDetailTabFields(
 	return planDetailTabGroups(moduleUuid, config, groups);
 }
 
-function storedWalk(column: Column): boolean {
+export function storedWalk(column: Column): boolean {
 	return (
 		column.kind !== "calculated" &&
 		column.via !== undefined &&
@@ -229,14 +232,21 @@ function walkSource(column: Column, tabs: ReadonlyMap<Uuid, DetailTab>) {
 	return tabs.get(column.uuid);
 }
 
-/** Changing visibility must not silently move a stored link from the
- * selected case to a tab's records, or vice versa. A tab can lose its first
- * or last visible member, so check the neighboring hidden links too. The
- * optional replacement previews the same change before the layout write. */
+/** A saved link must keep its source even if an edit changes only its
+ * neighbors. Hide and Delete preview losing an anchor before the layout
+ * write. Admission checks the actual final order, tabs and record types. */
 export function changedStoredWalk(
 	before: CaseListConfig,
 	after: CaseListConfig,
-	replacement?: Column,
+	{
+		replacement,
+		remove,
+		sameTabRow,
+	}: {
+		replacement?: Column;
+		remove?: Uuid;
+		sameTabRow?: (previous: DetailTab, next: DetailTab) => boolean;
+	} = {},
 ) {
 	if (!before.detailTabs && !after.detailTabs) return;
 	if (
@@ -251,9 +261,11 @@ export function changedStoredWalk(
 	const oldTabs = detailWalkTabs(before);
 	const nextTabs = detailWalkTabs(
 		after,
-		replacement?.visibleInDetail === false ? replacement.uuid : undefined,
+		replacement?.visibleInDetail === false ? replacement.uuid : remove,
 	);
+	const checkedTabs = new Set<Uuid>();
 	for (const saved of after.columns) {
+		if (saved.uuid === remove) continue;
 		const column =
 			replacement && replacement.uuid === saved.uuid ? replacement : saved;
 		if (column.kind === "calculated" || !column.via) continue;
@@ -268,10 +280,27 @@ export function changedStoredWalk(
 			continue;
 		const from = walkSource(old, oldTabs);
 		const to = walkSource(column, nextTabs);
-		if (from?.uuid === to?.uuid || deepEqual(from?.rowSource, to?.rowSource))
+		if (from && from.uuid === to?.uuid && checkedTabs.has(from.uuid)) continue;
+		if (deepEqual(from?.rowSource, to?.rowSource)) continue;
+		// A changed filter can keep the same kind of record. Tab identity
+		// alone is insufficient when the author changes Records in this tab.
+		if (
+			from?.rowSource &&
+			to?.rowSource &&
+			from.uuid === to.uuid &&
+			from.rowSource.kind === to.rowSource.kind &&
+			sameTabRow?.(from, to)
+		) {
+			checkedTabs.add(from.uuid);
 			continue;
-		return { column, from, to };
+		}
+		return { column, from, wasHidden: storedWalk(old) };
 	}
+}
+
+export interface DetailTabMoveIssue {
+	readonly moduleUuid: Uuid;
+	readonly hiddenLink?: string;
 }
 
 /** Recheck the old and new field identities at admission. A stale neighbor
@@ -280,24 +309,50 @@ export function implicitTabMembershipChange(
 	before: BlueprintDoc,
 	after: BlueprintDoc,
 	mutations: readonly Mutation[],
-): Uuid | undefined {
+): DetailTabMoveIssue | undefined {
 	const moved = new Set<Uuid>();
 	const explicit = new Set<Uuid>();
-	const visibility = new Set<Uuid>();
+	const layouts = new Set<Uuid>();
 	for (const m of mutations) {
-		if (m.kind === "updateColumn" && m.visibilityPatch)
-			visibility.add(m.moduleUuid);
-		if (m.kind === "moveColumn" && m.surface === "detail")
+		if (
+			m.kind === "addColumn" ||
+			m.kind === "removeColumn" ||
+			(m.kind === "updateColumn" && m.visibilityPatch)
+		)
+			layouts.add(m.moduleUuid);
+		if (m.kind === "moveColumn" && m.surface === "detail") {
 			moved.add(m.moduleUuid);
-		if (m.kind === "setCaseListMeta" && "detailTabs" in m.patch)
+			layouts.add(m.moduleUuid);
+		}
+		if (m.kind === "setCaseListMeta" && "detailTabs" in m.patch) {
 			explicit.add(m.uuid);
+			layouts.add(m.uuid);
+		}
 	}
-	// withDetailFieldLayout emits a detailTabs patch even for an ordinary
-	// hide. That patch is not permission to change a link's source.
-	for (const uuid of visibility) {
+	// An explicit grouping names only visible fields. It cannot authorize
+	// a change to the case a hidden link reads.
+	for (const uuid of layouts) {
 		const previous = before.modules[uuid]?.caseListConfig;
 		const next = after.modules[uuid]?.caseListConfig;
-		if (previous && next && changedStoredWalk(previous, next)) return uuid;
+		if (!previous || !next) continue;
+		const change = changedStoredWalk(previous, next, {
+			sameTabRow(oldTab, nextTab) {
+				const from = detailTabRowScope(before, before.modules[uuid], oldTab);
+				const to = detailTabRowScope(after, after.modules[uuid], nextTab);
+				return (
+					from?.kind === "case" &&
+					from.caseType !== undefined &&
+					to?.kind === "case" &&
+					from.root === to.root &&
+					from.caseType === to.caseType
+				);
+			},
+		});
+		if (change)
+			return {
+				moduleUuid: uuid,
+				...(change.wasHidden && { hiddenLink: change.column.header }),
+			};
 	}
 	for (const uuid of moved) {
 		const previous = before.modules[uuid]?.caseListConfig;
@@ -306,7 +361,8 @@ export function implicitTabMembershipChange(
 			continue;
 		const prior = detailTabMembership(previous);
 		for (const [id, tab] of detailTabMembership(next)) {
-			if (prior.has(id) && prior.get(id)?.uuid !== tab.uuid) return uuid;
+			if (prior.has(id) && prior.get(id)?.uuid !== tab.uuid)
+				return { moduleUuid: uuid };
 		}
 	}
 }

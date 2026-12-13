@@ -91,7 +91,7 @@ describe("tile plans commit real document transitions", () => {
 			undefined,
 		]);
 		const drawn = structuredClone(w.config.columns);
-		w.commit(planTileLayoutDisable(w.moduleUuid, w.config.columns));
+		w.apply(planTileLayoutDisable(w));
 		expect(w.config.tile).toBeUndefined();
 		expect(w.config.columns).toEqual(drawn);
 		w.apply(planTileLayoutEnable(w));
@@ -107,7 +107,7 @@ describe("tile plans commit real document transitions", () => {
 			tile: tileCell(0, 0, 12, 1),
 		});
 		const w = workspace([guide, site], {});
-		w.commit(planTileLayoutDisable(w.moduleUuid, w.config.columns));
+		w.apply(planTileLayoutDisable(w));
 		const changed = { ...site, field: guide.field };
 		w.commit(columnSnapshotMutations(w.moduleUuid, site, changed));
 		expect(planTileLayoutEnable(w)).toEqual({
@@ -150,7 +150,7 @@ describe("tile plans commit real document transitions", () => {
 			/Search Only format.*Rows/,
 		);
 
-		w.commit(planTileLayoutDisable(w.moduleUuid, w.config.columns));
+		w.apply(planTileLayoutDisable(w));
 		expect(tileRevealDisabledReason(hidden, w.config.tile)).toBeUndefined();
 		w.commit(columnSnapshotMutations(w.moduleUuid, hidden, shown));
 		expect(w.config.columns[1]).toEqual(shown);

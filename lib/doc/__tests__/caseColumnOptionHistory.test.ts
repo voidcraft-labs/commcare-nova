@@ -1,0 +1,201 @@
+import { expect, it } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { expandDoc } from "@/lib/commcare/expander";
+import { validateHqJson } from "@/lib/commcare/validator/hqJsonOracle";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import {
+	addLanguageMutation,
+	heldLanguageWireCodes,
+} from "@/lib/doc/languageMutations";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import {
+	type BlueprintDoc,
+	type Mutation,
+	mutationSchema,
+} from "@/lib/doc/types";
+import {
+	casePropertyOptionTranslationUnitId,
+	plainColumn,
+	proseText,
+	translationUnitsById,
+} from "@/lib/domain";
+import { eq } from "@/lib/domain/expression";
+import { generatedWordingId } from "@/lib/domain/generatedWording";
+import { assertAdmittedDoc } from "./admittedDoc";
+
+const area = testUuid("parent-area");
+const household = casePropertyOptionTranslationUnitId("household", "area", "n");
+const patient = casePropertyOptionTranslationUnitId("patient", "area", "n");
+const results = generatedWordingId(area, "caseRows", household);
+const visits = generatedWordingId(area, "caseDetails", patient);
+const labels = [
+	[household, proseText("Distrito norte")],
+	[patient, proseText("Clínica norte")],
+	[results, "Hogar del norte"],
+	[visits, "Consulta del norte"],
+] as const;
+
+function areaProperty(label: string) {
+	return {
+		name: "area",
+		label: proseText("Area"),
+		data_type: "single_select" as const,
+		options: [{ value: "n", label: proseText(label) }],
+	};
+}
+
+function commit(doc: BlueprintDoc, mutations: Mutation[]) {
+	const verdict = mutationCommitVerdict(
+		doc,
+		mutations.map((mutation) => mutationSchema.parse(mutation)),
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	return verdict.nextDoc;
+}
+
+// The same parent/area walk starts on a Patient in Results and a Visit
+// in Details. Both options store "n", so the code alone cannot identify one.
+function translatedList() {
+	const name = plainColumn(testUuid("patient-name"), "case_name", "Name");
+	const visit = plainColumn(testUuid("visit-name"), "case_name", "Visit", {
+		visibleInList: false,
+		notOnList: true,
+	});
+	const isVisit = eq(
+		{ kind: "case-row-type" },
+		{ kind: "case-type", caseType: "visit" },
+	);
+	const doc = buildDoc({
+		caseTypes: [
+			{ name: "household", properties: [areaProperty("North district")] },
+			{
+				name: "patient",
+				parent_type: "household",
+				properties: [areaProperty("North clinic")],
+			},
+			{ name: "visit", parent_type: "patient", properties: [] },
+		],
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseListMenuItem: {},
+				caseListConfig: {
+					searchInputs: [],
+					columns: [
+						name,
+						visit,
+						plainColumn(area, "area", "Area", {
+							via: [{ identifier: "parent" }],
+						}),
+					],
+					detailTabs: [
+						{
+							uuid: testUuid("summary"),
+							title: "Summary",
+							startColumnUuid: name.uuid,
+						},
+						{
+							uuid: testUuid("visits"),
+							title: "Visits",
+							startColumnUuid: visit.uuid,
+							rowSource: {
+								kind: "records",
+								rows: { kind: "cases", source: "casedb", where: [isVisit] },
+							},
+						},
+					],
+				},
+			},
+		],
+	});
+	assertAdmittedDoc(doc);
+	const units = translationUnitsById(doc);
+	return commit(doc, [
+		addLanguageMutation(heldLanguageWireCodes(doc), { language: "spa" }),
+		...labels.map(([unitId, value]): Mutation => {
+			const unit = units.get(unitId);
+			if (!unit) throw new Error(`Missing label for ${unitId}`);
+			return {
+				kind: "setTranslation",
+				language: "spa",
+				unitId,
+				entry: {
+					value,
+					sourceFingerprint: unit.sourceFingerprint,
+					origin: "human",
+					review: "reviewed",
+					translatedFrom: "eng",
+				},
+			};
+		}),
+	]);
+}
+
+it("keeps each parent’s labels when hiding and restoring a shared field", () => {
+	let current = translatedList();
+	const column = { moduleUuid: current.moduleOrder[0], uuid: area };
+	const entries = current.localization?.translations.spa;
+	for (const [id, value] of labels) expect(entries?.[id]?.value).toEqual(value);
+
+	const update = { kind: "updateColumn", ...column } as const;
+	for (const surface of ["detail", "list"] as const) {
+		const hidden = commit(current, [
+			{
+				...update,
+				visibilityPatch: {
+					surface,
+					visible: false,
+					...(surface === "list" && { notOnList: true }),
+				},
+			},
+		]);
+		expect(hidden.localization?.translations.spa).toEqual(entries);
+		const units = translationUnitsById(hidden);
+		for (const [screen, base, wording, role] of [
+			["list", household, results, "caseRows"],
+			["detail", patient, visits, "caseDetails"],
+		] as const) {
+			const dormant = surface === screen;
+			expect(units.get(base)?.dormant ?? false).toBe(dormant);
+			expect(units.get(wording)?.generated).toEqual({
+				role,
+				base,
+				...(dormant && { dormant: true }),
+			});
+		}
+		current = commit(hidden, [
+			{ ...update, visibilityPatch: { surface, visible: true } },
+		]);
+		expect(current.localization?.translations.spa).toEqual(entries);
+	}
+
+	const app = expandDoc(current);
+	expect(validateHqJson(app)).toEqual([]);
+	const { short, long } = app.modules[0].case_details;
+	expect(short.columns[1]).toMatchObject({
+		enum: [{ value: { en: "North district", es: "Distrito norte" } }],
+	});
+	expect(long.columns[2]).toMatchObject({
+		enum: [{ value: { en: "North clinic", es: "Clínica norte" } }],
+	});
+	const wording = Object.entries(app.translations?.es ?? {});
+	for (const [side, text] of [
+		["case_short", "Hogar del norte"],
+		["case_long", "Consulta del norte"],
+	] as const) {
+		const prefix = `m0.${side}.`;
+		expect(
+			wording
+				.filter(([key]) => key.startsWith(prefix) && key.includes(".enum."))
+				.map(([, value]) => value),
+		).toEqual([text]);
+	}
+
+	const removed = commit(current, [{ kind: "removeColumn", ...column }]);
+	expect(removed.localization?.translations.spa ?? {}).toEqual({});
+	const units = translationUnitsById(removed);
+	for (const [id] of labels) expect(units.has(id)).toBe(false);
+});

@@ -9,7 +9,10 @@
 // Details position to keep reading the selected case while hidden.
 // Results visibility and List search membership share one write.
 
-import { changedStoredWalk } from "@/lib/doc/caseDetailTabMutations";
+import {
+	changedStoredWalk,
+	storedWalk,
+} from "@/lib/doc/caseDetailTabMutations";
 import { columnSnapshotMutations } from "@/lib/doc/caseListColumnMutations";
 import type { Mutation, Uuid } from "@/lib/doc/types";
 import {
@@ -19,6 +22,7 @@ import {
 	orderedColumns,
 } from "@/lib/domain";
 import { detailTabMembership } from "@/lib/domain/detailTabs";
+import { detailWalkTabs } from "@/lib/domain/expression/detailRowScope";
 
 export type CaseDisplaySurface = "list" | "detail";
 
@@ -144,9 +148,95 @@ export function removeColumnFromDisplay(
 	});
 }
 
-/** Keep the displayed field orders intact. When a Results-only link would
- * otherwise inherit a records tab, its unused Details slot can move to the
- * end of a selected-case tab. The inspector states the move before Hide. */
+/** Taking a Results-only link off the list can make it inherit a records
+ * tab. Keep the visible orders intact and state the new Details positions
+ * before Hide or the return to Rows. Multiple links keep their order. */
+export function planStoredLinkPositions(
+	moduleUuid: Uuid,
+	config: CaseListConfig,
+	leavingList: readonly Column[],
+): {
+	readonly mutations: Mutation[];
+	readonly description?: string;
+	readonly disabledReason?: string;
+} {
+	const mutations: Mutation[] = [];
+	if (!config.detailTabs || !leavingList.length) return { mutations };
+	const walks = detailWalkTabs(config);
+	const links = leavingList.filter(
+		(column) =>
+			column.kind !== "calculated" &&
+			column.via &&
+			column.visibleInDetail === false &&
+			walks.get(column.uuid)?.rowSource,
+	);
+	if (!links.length) return { mutations };
+	const moving = new Set(links.map((column) => column.uuid));
+	const owners = detailTabMembership(config);
+	let after = config.detailColumnOrder.findLast((id) => {
+		const tab = owners.get(id);
+		return tab && !tab.rowSource;
+	});
+	const tab = after && owners.get(after);
+	if (!after || !tab)
+		return {
+			mutations,
+			disabledReason:
+				"A hidden link would start from a different case. In Edit tabs, you can add a tab for the selected case and put a field there first.",
+		};
+	for (const uuid of config.detailColumnOrder) {
+		if (!moving.has(uuid)) continue;
+		mutations.push({
+			kind: "moveColumn",
+			moduleUuid,
+			surface: "detail",
+			uuid,
+			after,
+		});
+		after = uuid;
+	}
+	const subject =
+		links.length > 1
+			? `The saved places for ${links.length} hidden links`
+			: `The saved place for ${links[0].header ? `“${links[0].header}”` : "this link"}`;
+	return {
+		mutations,
+		description: `${subject} will move to the end of “${tab.title}” in Details to keep reading the selected case. Visible fields stay in place.`,
+	};
+}
+
+function anchorReason(link: Column) {
+	const label = link.header ? ` “${link.header}”` : "";
+	return `This would change which case the hidden link${label} starts from. You can add the linked field back in Details first.`;
+}
+
+export function deleteColumnDisabledReason(
+	config: CaseListConfig,
+	column: Column,
+) {
+	if (column.visibleInDetail === false) return;
+	const change = changedStoredWalk(config, config, { remove: column.uuid });
+	return change && anchorReason(change.column);
+}
+
+/** Results reads the selected case. A hidden link that reads a tab's
+ * records can be restored to Details without changing its meaning. */
+export function resultsLinkDisabledReasons(config: CaseListConfig) {
+	const reasons = new Map<Uuid, string>();
+	if (!config.detailTabs) return reasons;
+	const walks = detailWalkTabs(config);
+	for (const column of config.columns) {
+		if (!storedWalk(column)) continue;
+		const tab = walks.get(column.uuid);
+		if (tab?.rowSource)
+			reasons.set(
+				column.uuid,
+				`This link starts from a record in “${tab.title}”. You can add it back in Details.`,
+			);
+	}
+	return reasons;
+}
+
 export function planColumnHide(
 	moduleUuid: Uuid,
 	config: CaseListConfig,
@@ -167,45 +257,22 @@ export function planColumnHide(
 		config.tile,
 	);
 	const mutations = columnSnapshotMutations(moduleUuid, column, hidden);
-	const change = changedStoredWalk(config, config, hidden);
-	if (!change) return { ...action, hidden, mutations };
-	if (change.column.uuid !== column.uuid) {
-		const label = change.column.header ? ` “${change.column.header}”` : "";
-		return {
-			mutations: [],
-			disabledReason: `Hiding this field would change which case the hidden link${label} starts from. You can add the linked field back in Details first.`,
-		};
-	}
 	if (surface === "list") {
-		const owners = detailTabMembership(config);
-		const anchor = config.detailColumnOrder.findLast((id) => {
-			const tab = owners.get(id);
-			return tab && !tab.rowSource;
-		});
-		const tab = anchor && owners.get(anchor);
-		if (anchor && tab) {
-			mutations.push({
-				kind: "moveColumn",
-				moduleUuid,
-				surface: "detail",
-				uuid: column.uuid,
-				after: anchor,
-			});
-			return {
-				hidden,
-				mutations,
-				description: [
-					action.description,
-					`Its saved place in Details will move to the end of “${tab.title}” so the link still starts from the selected case.`,
-				].join(" "),
-			};
-		}
+		if (!action.leavesList) return { hidden, mutations };
+		const positions = planStoredLinkPositions(moduleUuid, config, [column]);
+		if (positions.disabledReason) return positions;
 		return {
-			mutations: [],
-			disabledReason:
-				"Hiding this link would change which case it starts from. In Edit tabs, you can add a tab for the selected case and put a field there first.",
+			hidden,
+			mutations: [...mutations, ...positions.mutations],
+			description: [action.description, positions.description]
+				.filter(Boolean)
+				.join(" "),
 		};
 	}
+	const change = changedStoredWalk(config, config, { replacement: hidden });
+	if (!change) return { hidden, mutations };
+	if (change.column.uuid !== column.uuid)
+		return { mutations: [], disabledReason: anchorReason(change.column) };
 	const origin = change.from?.rowSource
 		? `a record in “${change.from.title}”`
 		: "the selected case";

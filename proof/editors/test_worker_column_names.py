@@ -16,13 +16,13 @@ from proof.hq import operations, redis as hq_redis
 from proof.hq.check import hq_check
 from proof.hq.configuration import Configuration
 from proof.hq.conftest import nova_shaped_upload
-from proof.matrix import ops, retain
+from proof.matrix import ops, registry, retain
 from proof.matrix.author import READER
 from proof.matrix.authoring import Authoring
-from proof.matrix.bases import _pages, case_lists, new_app
+from proof.matrix.bases import _pages, case_lists
 from proof.observe import casedata
 
-BASE = replace(new_app.BASE, configuration=Configuration(privileges={"CLOUDCARE", "USERCASE"}))
+BASE = replace(registry.base("hq-new-app"), configuration=Configuration(privileges={"CLOUDCARE", "USERCASE"}))
 NAME = "Client visits"
 MENU = "Clients"
 STAMP = "2025-12-01T08:00:00.000Z"

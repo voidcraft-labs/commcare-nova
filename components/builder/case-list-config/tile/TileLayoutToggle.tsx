@@ -30,17 +30,14 @@ export type CaseListArrangement = "rows" | "tile";
 
 export function TileLayoutToggle({
 	value,
-	tileDisabledReason,
+	disabledReason,
 	rowsConsequence,
 	onChange,
 }: {
 	readonly value: CaseListArrangement;
-	/** Present when the case list cannot currently be laid out as a tile;
-	 *  the option stays visible and explains itself. */
-	readonly tileDisabledReason: string | undefined;
-	/** Present when going back to rows takes a tile setting with it, the
-	 *  cells always survive, but a setting that only a tile can carry
-	 *  cannot, so the author confirms it first. */
+	/** The unavailable alternative remains visible with its recovery. */
+	readonly disabledReason: string | undefined;
+	/** Confirm any change to a tile setting or a saved Details position. */
 	readonly rowsConsequence: string | undefined;
 	readonly onChange: (next: CaseListArrangement) => void;
 }) {
@@ -48,14 +45,14 @@ export function TileLayoutToggle({
 	const reasonId = useId();
 	const rowsRef = useRef<HTMLButtonElement>(null);
 	const [confirmingRows, setConfirmingRows] = useState(false);
+	const rowsBlocked = value === "tile" ? disabledReason : undefined;
+	const tileBlocked = value === "rows" ? disabledReason : undefined;
 
 	return (
 		<div className="min-w-0">
 			<fieldset
 				className="m-0 flex gap-1 rounded-lg border border-white/[0.06] bg-nova-deep/50 p-1"
-				aria-describedby={
-					tileDisabledReason === undefined ? undefined : reasonId
-				}
+				aria-describedby={disabledReason === undefined ? undefined : reasonId}
 			>
 				<legend id={legendId} className="sr-only">
 					How Results arranges its information
@@ -65,7 +62,10 @@ export function TileLayoutToggle({
 					label="Rows"
 					icon={tablerLayoutRows}
 					active={value === "rows"}
-					hint="One line per field. Your tile arrangement is kept."
+					hint={
+						rowsBlocked ?? "One line per field. Your tile arrangement is kept."
+					}
+					disabled={rowsBlocked !== undefined}
 					onClick={() => {
 						if (rowsConsequence !== undefined) {
 							setConfirmingRows(true);
@@ -79,19 +79,19 @@ export function TileLayoutToggle({
 					icon={tablerLayoutGrid}
 					active={value === "tile"}
 					hint={
-						tileDisabledReason ??
+						tileBlocked ??
 						"Lay the fields out on a grid, the way a worker sees them"
 					}
-					disabled={tileDisabledReason !== undefined}
+					disabled={tileBlocked !== undefined}
 					onClick={() => onChange("tile")}
 				/>
 			</fieldset>
-			{tileDisabledReason !== undefined && (
+			{disabledReason !== undefined && (
 				<p
 					id={reasonId}
 					className="mt-2 max-w-xs text-[13px] leading-relaxed text-nova-text-muted"
 				>
-					{tileDisabledReason}
+					{disabledReason}
 				</p>
 			)}
 			<AlertDialog open={confirmingRows} onOpenChange={setConfirmingRows}>
@@ -100,11 +100,14 @@ export function TileLayoutToggle({
 						<AlertDialogTitle className="font-display tracking-tighter">
 							Show Results as rows?
 						</AlertDialogTitle>
-						<AlertDialogDescription>{rowsConsequence}</AlertDialogDescription>
+						<AlertDialogDescription>
+							{rowsBlocked ?? rowsConsequence}
+						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
 						<AlertDialogCancel>Cancel</AlertDialogCancel>
 						<AlertDialogAction
+							disabled={rowsBlocked !== undefined}
 							onClick={() => {
 								setConfirmingRows(false);
 								onChange("rows");

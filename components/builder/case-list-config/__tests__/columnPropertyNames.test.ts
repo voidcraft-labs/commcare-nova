@@ -7,6 +7,10 @@ import {
 import { expandDoc } from "@/lib/commcare/expander";
 import { validateHqJson } from "@/lib/commcare/validator/hqJsonOracle";
 import {
+	planDetailTabGroups,
+	reorderDetailTabFields,
+} from "@/lib/doc/caseDetailTabMutations";
+import {
 	columnSnapshotBatchMutations,
 	columnSnapshotMutations,
 } from "@/lib/doc/caseListColumnMutations";
@@ -16,6 +20,8 @@ import {
 } from "@/lib/doc/commitVerdicts";
 import { withDetailFieldLayout } from "@/lib/doc/detailFieldVisibility";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import type { Mutation } from "@/lib/doc/types";
+import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
 	type CaseType,
 	type Column,
@@ -27,7 +33,7 @@ import {
 	tileCell,
 } from "@/lib/domain";
 import { type DetailTab, detailTabForColumn } from "@/lib/domain/detailTabs";
-import { eq, prop, term } from "@/lib/domain/expression";
+import { eq, literal, prop, term } from "@/lib/domain/expression";
 import { proseTemplateText, proseText } from "@/lib/domain/prose";
 import { nextColumnDisplay } from "../columnDisplayState";
 import {
@@ -51,11 +57,13 @@ import {
 } from "../sortPriority";
 import { planTileLayoutDisable } from "../tile/tileMutationPlan";
 import {
+	deleteColumnDisabledReason,
 	hideColumnControl,
 	keepColumnOnList,
 	listSearchSwitch,
 	planColumnHide,
 	removeColumnFromDisplay,
+	resultsLinkDisabledReasons,
 	showColumnOnDisplay,
 } from "../workspaceProjection";
 import { admittedWorkspace, commitWorkspace } from "./admittedWorkspace";
@@ -345,7 +353,7 @@ describe("property fields and Default order", () => {
 		title: "Summary",
 		startColumnUuid: summaryName.uuid,
 	};
-	function visits(first: Column): DetailTab {
+	function visits(first: Column, caseType = child.name): DetailTab {
 		return {
 			uuid: testUuid("visits"),
 			title: "Visits",
@@ -356,10 +364,7 @@ describe("property fields and Default order", () => {
 					kind: "cases",
 					source: "casedb",
 					where: [
-						eq(
-							{ kind: "case-row-type" },
-							{ kind: "case-type", caseType: child.name },
-						),
+						eq({ kind: "case-row-type" }, { kind: "case-type", caseType }),
 					],
 				},
 			},
@@ -542,6 +547,182 @@ describe("property fields and Default order", () => {
 		expect(validateHqJson(expandDoc(restored))).toEqual([]);
 	});
 
+	it("protects a hidden walk when its anchor is deleted, moved or regrouped", () => {
+		const display = { ...linked, ...detailsOnly };
+		const tab = visits(visitName);
+		const { doc, moduleUuid, config } = admittedWorkspace(
+			records,
+			resolveCaseListConfig({
+				columns: [summaryName, visitName, display],
+				searchInputs: [],
+				detailTabs: [summary, tab],
+			}),
+		);
+		const plan = planColumnHide(moduleUuid, config, display, "detail");
+		const next = commitWorkspace(
+			doc,
+			withDetailFieldLayout(moduleUuid, config, plan.mutations),
+		);
+		const saved = next.modules[moduleUuid].caseListConfig;
+		if (!saved) throw new Error("Missing Details");
+		const refused = (mutations: Mutation[]) => {
+			const result = mutationCommitVerdict(
+				next,
+				mutations,
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			expect(result.ok ? [] : result.findings).toContainEqual(
+				expect.objectContaining({ code: "CASE_DETAIL_TAB_MOVE_NEEDS_GROUP" }),
+			);
+			if (result.ok) throw new Error("Expected a refusal");
+			expect(userFacingError(result.findings[0])).toMatch(
+				/Area.*add it back in Details/,
+			);
+			expect(result.nextDoc).toBe(next);
+		};
+		const remove = {
+			kind: "removeColumn",
+			moduleUuid,
+			uuid: visitName.uuid,
+		} as const;
+		refused(withDetailFieldLayout(moduleUuid, saved, [remove]));
+		expect(deleteColumnDisabledReason(saved, visitName)).toMatch(
+			/Area.*Details/,
+		);
+		expect(resultsLinkDisabledReasons(saved).get(id)).toMatch(
+			/Visits.*Details/,
+		);
+		refused([
+			{
+				kind: "moveColumn",
+				moduleUuid,
+				surface: "detail",
+				uuid: id,
+				after: summaryName.uuid,
+			},
+		]);
+		const reordered = reorderDetailTabFields(moduleUuid, saved, [
+			visitName.uuid,
+			summaryName.uuid,
+		]);
+		if ("error" in reordered) throw new Error(reordered.error);
+		refused(reordered.mutations);
+
+		// Even a tab with the very same identity can switch from Visits to
+		// Patients. Both parents have Area, so existence alone cannot tell.
+		const groups = (source: DetailTab) => {
+			const change = planDetailTabGroups(moduleUuid, saved, [
+				{ ...summary, fields: [summaryName.uuid] },
+				{ ...source, fields: [visitName.uuid] },
+			]);
+			if ("error" in change) throw new Error(change.error);
+			return change.mutations;
+		};
+		refused(groups(visits(visitName, parent.name)));
+		const filtered = visits(visitName);
+		if (
+			filtered.rowSource?.kind !== "records" ||
+			filtered.rowSource.rows.kind !== "cases"
+		)
+			throw new Error("Expected a case query");
+		filtered.rowSource.rows.where.push(
+			eq(prop(child.name, "case_name"), literal("Checkup")),
+		);
+		const kept = commitWorkspace(next, groups(filtered));
+		expect(kept.modules[moduleUuid].caseListConfig?.detailTabs?.[1]).toEqual(
+			filtered,
+		);
+
+		// Follow the suggested recovery. Once visible, Area can anchor its
+		// own tab and deleting the other field keeps the link on a Visit.
+		const [shown] = showColumnOnDisplay([saved.columns[2]], id, "detail");
+		const restored = commitWorkspace(
+			next,
+			withDetailFieldLayout(
+				moduleUuid,
+				saved,
+				columnSnapshotMutations(moduleUuid, saved.columns[2], shown),
+			),
+		);
+		const visible = restored.modules[moduleUuid].caseListConfig;
+		if (!visible) throw new Error("Missing Details");
+		expect(deleteColumnDisabledReason(visible, visitName)).toBeUndefined();
+		const removed = commitWorkspace(
+			restored,
+			withDetailFieldLayout(moduleUuid, visible, [remove]),
+		);
+		expect(
+			detailTabForColumn(removed.modules[moduleUuid].caseListConfig, id),
+		).toEqual(visits(display));
+		expect(validateHqJson(expandDoc(removed))).toEqual([]);
+	});
+
+	it("keeps a hidden walk on the selected case when a renamed tile link returns to Rows", () => {
+		const display = {
+			...linked,
+			field: "area",
+			visibleInDetail: false,
+			tile: tileCell(0, 1, 12, 1),
+		};
+		const name = { ...summaryName, tile: tileCell(0, 0, 12, 1) };
+		const { doc, moduleUuid, config } = admittedWorkspace(
+			[
+				records[0],
+				child,
+				{ ...household, properties: [{ ...area, name: "area" }] },
+			],
+			resolveCaseListConfig({
+				columns: [name, visitName, display],
+				searchInputs: [],
+				tile: {},
+				detailTabs: [summary, visits(visitName)],
+			}),
+		);
+		const hide = planColumnHide(moduleUuid, config, display, "list");
+		const next = commitWorkspace(
+			doc,
+			withDetailFieldLayout(moduleUuid, config, hide.mutations),
+		);
+		const renamed = commitWorkspace(next, [
+			{
+				kind: "renameCaseProperties",
+				renames: [{ caseType: household.name, from: "area", to: unicode }],
+			},
+		]);
+		const saved = renamed.modules[moduleUuid].caseListConfig;
+		if (!saved) throw new Error("Missing Details");
+		expect(saved.columns[2].notOnList).toBeUndefined();
+		const plan = planTileLayoutDisable({ moduleUuid, config: saved });
+		if (!plan.ok) throw new Error(plan.reason);
+		expect(plan.rowsConsequence).toContain("Summary");
+		const rows = commitWorkspace(renamed, plan.mutations);
+		const updated = rows.modules[moduleUuid].caseListConfig;
+		if (!updated) throw new Error("Missing Results");
+		expect(updated.tile).toBeUndefined();
+		expect(updated.listColumnOrder).toEqual(saved.listColumnOrder);
+		expect(updated.detailColumnOrder).toEqual([name.uuid, id, visitName.uuid]);
+		expect(updated.columns[2]).toMatchObject({
+			field: unicode,
+			notOnList: true,
+			tile: display.tile,
+		});
+		expect(resultsLinkDisabledReasons(updated).has(id)).toBe(false);
+		expect(validateHqJson(expandDoc(rows))).toEqual([]);
+		const onlyVisits = admittedWorkspace(records, {
+			...saved,
+			columns: [
+				{ ...name, visibleInDetail: false },
+				visitName,
+				saved.columns[2],
+			],
+			detailTabs: [visits(visitName)],
+		});
+		expect(planTileLayoutDisable(onlyVisits)).toMatchObject({
+			ok: false,
+			reason: expect.stringContaining("add a tab for the selected case"),
+		});
+	});
+
 	it("won’t hide property displays that need to stay visible for Default order", () => {
 		const sort = columnSort("asc", 0);
 		const sorted = plainColumn(id, unicode, "Area", { sort });
@@ -586,10 +767,9 @@ describe("property fields and Default order", () => {
 				tile: {},
 			}),
 		);
-		const next = commitWorkspace(
-			doc,
-			planTileLayoutDisable(moduleUuid, config.columns),
-		);
+		const plan = planTileLayoutDisable({ moduleUuid, config });
+		if (!plan.ok) throw new Error(plan.reason);
+		const next = commitWorkspace(doc, plan.mutations);
 		const rows = next.modules[moduleUuid].caseListConfig;
 		expect(rows?.tile).toBeUndefined();
 		expect(rows?.columns).toEqual([name, { ...hidden, notOnList: true }]);
