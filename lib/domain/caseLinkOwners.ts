@@ -37,6 +37,7 @@ import { firstModuleListingForm } from "./formMembership";
 import {
 	type CaseOperation,
 	caseOperationProtectsAuthoredKey,
+	caseOperationRunsPerSelectedCase,
 	type Form,
 	formLinkEntries,
 	omitsEmptyCaseUpdate,
@@ -603,6 +604,27 @@ function openingChoices(
 	const typedChanges = new Map<Uuid, string>();
 	const supplied = new Map<Uuid, SelectionId>();
 	const created = new Map<SelectionId, CaseOperation>();
+	const createIdentity = (
+		op: CaseOperation,
+		value: Expression | undefined,
+	): KnownTarget | undefined => {
+		if (!value) return { kind: "op", opUuid: op.uuid };
+		// A root create captures the answer when the form opens. Later
+		// changes through that create use its captured ID, but reading the
+		// question again can give a different ID. Both kinds of repeat
+		// calculate the create's ID from the live answer instead.
+		if (
+			value.kind === "term" &&
+			value.term.kind === "field" &&
+			!op.forEach &&
+			!(
+				caseOperationRunsPerSelectedCase(op) &&
+				formSelectsSeveralCases(doc, formUuid)
+			)
+		)
+			return;
+		return { kind: "expression", expr: value };
+	};
 	for (const op of operations) {
 		if (op.action === "own" || op.target?.kind === "session") {
 			if (session && doc.forms[formUuid].type !== "registration")
@@ -619,9 +641,7 @@ function openingChoices(
 					: bind(
 							`selection:${op.uuid}`,
 							value ? calculate(value, true) : null,
-							value
-								? { kind: "expression", expr: value }
-								: { kind: "op", opUuid: op.uuid },
+							createIdentity(op, value),
 							op.forEach?.repeat,
 						);
 			if (id !== undefined) {

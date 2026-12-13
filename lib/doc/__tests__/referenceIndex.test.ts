@@ -1338,6 +1338,52 @@ describe("incremental maintenance", () => {
 		return { doc, visit, patients, pets, name, check };
 	}
 
+	it("refreshes a linked column when the ID supplying two changes arrives", () => {
+		const { doc, visit, name, check } = visitWithMemberLink();
+		const form = doc.forms[visit];
+		const operations = form.caseOperations;
+		if (!operations) throw new Error("Expected the member change and link.");
+		const [create, convert, , connect] = operations;
+		const target = { kind: "expression" as const, expr: term(formField(name)) };
+		const placement = (id: string): SaveToCasePlacement => ({
+			kind: "save-to-case",
+			path: ["nova_operations", id],
+			keepTargetId: true,
+		});
+		form.caseOperations = [
+			create,
+			{
+				...convert,
+				caseType: "pet",
+				target,
+				retype: "patient",
+				retypeCondition: undefined,
+				placement: placement(convert.id),
+			},
+			{
+				...connect,
+				caseType: "pet",
+				target,
+				writes: [{ property: "remark", value: term(literal("Seen")) }],
+				placement: placement(connect.id),
+			},
+		];
+		doc.refIndex = buildReferenceIndex(doc);
+		// With one ID the patient alone gets the link. Until the target
+		// is known, the pet list may follow it to the new member too.
+		check(doc, false);
+		const missing = edit(doc, { kind: "removeField", uuid: name });
+		check(missing, true);
+		check(
+			edit(missing, {
+				kind: "addField",
+				parentUuid: visit,
+				field: doc.fields[name],
+			}),
+			false,
+		);
+	});
+
 	it("rebinds a linked column as a menu or a sibling form changes how a rename runs", () => {
 		const { doc, patients, pets, check } = visitWithMemberLink();
 		check(doc, false);

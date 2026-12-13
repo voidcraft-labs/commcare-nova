@@ -634,6 +634,95 @@ it.each(["literal", "answer"] as const)(
 	},
 );
 
+function openingAnswer() {
+	const { doc, next, last } = linkedVisits();
+	const question = doc.fields[doc.fieldOrder[next.formUuid][0]];
+	if (question.kind !== "text") throw new Error("Expected a Text question.");
+	question.default_value = term(literal("visit-1"));
+	const answer = term(formField(question.uuid));
+	const create: CaseOperation = {
+		uuid: testUuid("create-clinic"),
+		id: "create",
+		action: "create",
+		caseType: "clinic",
+		target: { kind: "new", expr: answer },
+		name: term(literal("Clinic")),
+	};
+	return { doc, next, last, form: doc.forms[next.formUuid], answer, create };
+}
+
+it.each(["repeat", "selected case"] as const)(
+	"only a create in a row uses the edited answer as its ID (%s)",
+	(row) => {
+		const { doc, next, last, form, answer, create } = openingAnswer();
+		const connect: CaseOperation = {
+			uuid: testUuid("refer-after-create"),
+			id: "refer",
+			action: "update",
+			caseType: "visit",
+			target: { kind: "expression", expr: answer },
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "refer"],
+				keepTargetId: true,
+				noImplicitUpdate: true,
+			},
+			links: doc.forms[last.formUuid].caseOperations?.[0].links,
+		};
+		// Only this form supplies the referral. At opening it creates a
+		// clinic under visit-1. The worker can enter visit-2 before saving.
+		delete doc.forms[last.formUuid].caseOperations;
+		form.caseOperations = [create, connect];
+		const owners = () => {
+			const graph = appCaseRelationCatalog(doc);
+			return ["visit", "clinic", "reviewed", "village"].filter(
+				(type) => graph.edges(type, "referral").length,
+			);
+		};
+		expect(owners()).toEqual(["visit", "clinic", "reviewed", "village"]);
+		// Both blocks now read the submitted answer, even when the
+		// question itself stays outside the repeat.
+		if (row === "repeat") repeatReviews(doc, next.formUuid);
+		else {
+			const list = doc.modules[next.moduleUuid].caseListConfig;
+			if (!list) throw new Error("Expected the Review list.");
+			list.selection = { kind: "multiple", maximum: 5 };
+			for (const op of form.caseOperations)
+				op.placement = {
+					...op.placement,
+					kind: "save-to-case",
+					path: ["nova_selected_cases", "item", "nova_operations", op.id],
+					runsPerSelectedCase: true,
+				};
+		}
+		expect(owners()).toEqual(["clinic"]);
+	},
+);
+
+it("carries a change through the captured ID even after an answer edit", () => {
+	const { doc, form, last, answer, create } = openingAnswer();
+	const { review } = visitChanges(answer);
+	review.placement = {
+		kind: "save-to-case",
+		path: ["nova_operations", "review"],
+		keepTargetId: true,
+	};
+	form.formLinks = [last.link];
+	form.caseOperations = [create, review];
+	const owners = () => {
+		const graph = appCaseRelationCatalog(doc);
+		return ["visit", "clinic", "reviewed"].filter(
+			(type) => graph.edges(type, "referral").length,
+		);
+	};
+	// Reviewing a different ID leaves the first case a clinic. Naming the
+	// create itself always reviews that clinic, regardless of later edits.
+	expect(owners()).toEqual(["visit", "clinic", "reviewed"]);
+	review.target = { kind: "op", opUuid: create.uuid };
+	delete review.placement;
+	expect(owners()).toEqual(["visit", "reviewed"]);
+});
+
 it("keeps an answer’s ID through nested rows until the supplying row ends", () => {
 	const { doc, next, last } = linkedVisits();
 	const form = doc.forms[next.formUuid];

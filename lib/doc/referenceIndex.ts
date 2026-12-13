@@ -1854,7 +1854,15 @@ function relationsAffectedByNewQuestion(
 			ownRecordValue(writers, formUuid)?.case_operation_link_target_type) ||
 			(carryingEntries(doc, form).length > 0 &&
 				form.caseOperations?.some(isUnplacedSessionGuard)));
-	if (condition || guard) affected.push(formUuid);
+	// The supplying row determines whether two changes always address
+	// the same case. During a form diff the target question can arrive
+	// after both changes and the list column that follows their link.
+	const target =
+		(reads?.case_operation_target_expression ||
+			reads?.case_operation_target_id_from) &&
+		form &&
+		layoutAffectsRelations(doc, form);
+	if (condition || guard || target) affected.push(formUuid);
 	const menu = doc.modules[menuUuid];
 	if (
 		form &&

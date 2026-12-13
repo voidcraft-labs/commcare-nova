@@ -25,19 +25,17 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Verify opening ID types and link effects
-        run: npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement lib/doc/__tests__/referenceIndex.test.ts lib/commcare/__tests__/sharedFormEntries.test.ts
+      - name: Verify the ID used at opening and at save, and the indexed links
+        run: npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/doc/__tests__/referenceIndex.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Exercise admission and link evaluation on each case type
-        if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/__tests__/assemble.test.ts lib/domain/__tests__/caseSelectionIdentity.test.ts lib/commcare/reader/__tests__/canon.test.ts lib/commcare/__tests__/entryDatumIds.test.ts
-      - name: Verify selection and catalog witnesses on previous code
+      - name: Verify the same controls on the earlier implementation
         if: ${{ !cancelled() }}
         run: |
           export NO_COLOR=1
           unset FORCE_COLOR
-          git restore --source=f65f72f3 --worktree -- lib/domain/caseLinkOwners.ts
-          if npm test -- --maxWorkers=1 lib/domain/__tests__/caseLinkOwners.test.ts > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          git restore --source=c0a7c375 --worktree -- lib/domain/caseLinkOwners.ts lib/doc/referenceIndex.ts
+          if npm test -- --maxWorkers=1 lib/domain/__tests__/caseLinkOwners.test.ts lib/doc/__tests__/referenceIndex.test.ts -t 'edited answer as its ID|ID supplying two changes|through the captured ID' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/earlier"|cut -c1-310|head -25
-          grep -Eq ' FAIL .*(same answer|same direct ID)' "$RUNNER_TEMP/earlier"
+          grep -Eq ' FAIL .*edited answer as its ID' "$RUNNER_TEMP/earlier"
+          grep -Eq ' FAIL .*ID supplying two changes' "$RUNNER_TEMP/earlier"
