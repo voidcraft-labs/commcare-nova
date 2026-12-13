@@ -37,6 +37,6 @@ jobs:
           export NO_COLOR=1
           unset FORCE_COLOR
           git restore --source=HEAD~ --worktree -- lib/case-store/sql/compileExpression.ts lib/preview/engine/formWorkerHistory.ts
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts -t 'signed relative (Decimal|Text|Hidden Values)|a device switch takes' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/sql/__tests__/compileExpression.harness.postgres.test.ts -t 'keeps numeric and quoted switch cases' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           tail -161 "$RUNNER_TEMP/old"
           grep -Eq ' FAIL ' "$RUNNER_TEMP/old"

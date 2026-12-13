@@ -3515,8 +3515,8 @@ function switchNeedsCaseScalar(
 	if (type === "int" || type === "decimal") return true;
 	if (
 		!canReturnMultiSelect(on, ctx) &&
-		(ctx.formFieldTypes === undefined ||
-			(type !== "text" && type !== "single_select"))
+		type !== "text" &&
+		type !== "single_select"
 	)
 		return false;
 	return cases.some(
