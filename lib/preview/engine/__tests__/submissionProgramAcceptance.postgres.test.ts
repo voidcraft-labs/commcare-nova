@@ -5549,7 +5549,7 @@ describe("engine → builder → executor acceptance", () => {
 											retypeCondition: eq(formField(answer), literal("change")),
 											placement: {
 												kind: "save-to-case" as const,
-												path: ["connect"],
+												path: ["nova_operations", "connect"],
 												...(mode === "fixed guard"
 													? { fixedRetypeGuardType: "patient" }
 													: { skippedRetypeGuardType: "patient" }),
