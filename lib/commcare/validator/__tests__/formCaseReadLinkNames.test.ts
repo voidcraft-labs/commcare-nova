@@ -291,24 +291,6 @@ async function readLinkCatalogs(writer: BlueprintDoc) {
 	const again = readHqApp(await readBackInput(adopted, servedExport(adopted)));
 	if (again.kind !== "read") throw new Error(JSON.stringify(again.findings));
 	return [first, again].map((reading) => {
-		for (const form of Object.values(reading.draft.doc.forms))
-			if (form.caseOperations?.some((op) => op.links?.length))
-				console.log(
-					"RETAINED",
-					reading === first,
-					form.type,
-					JSON.stringify(
-						[
-							...analyzeCaseOperationTargetOrder(
-								reading.draft.doc,
-								form.uuid,
-								form.caseOperations,
-							).guards,
-						].map(([id, ids]) => [id, [...ids]]),
-					),
-					JSON.stringify(form.caseOperations),
-					JSON.stringify(reading.draft.doc.caseTypes),
-				);
 		expect(reading.defects).toEqual([]);
 		return new CaseRelationCatalog(reading.draft.doc.caseTypes ?? []);
 	});
@@ -1370,7 +1352,7 @@ describe("a read no one name walks for every member", () => {
 						kind: "save-to-case",
 						path:
 							condition === "whole change"
-								? ["nova_operations", "if_visit", "convert"]
+								? ["nova_operations", "nova_condition_convert", "convert"]
 								: ["nova_operations", "convert"],
 					},
 				},
@@ -1396,7 +1378,7 @@ describe("a read no one name walks for every member", () => {
 						kind: "save-to-case",
 						path:
 							condition === "whole change"
-								? ["nova_operations", "if_linked", "connect"]
+								? ["nova_operations", "nova_condition_connect", "connect"]
 								: ["nova_operations", "connect"],
 					},
 				},
@@ -1420,6 +1402,8 @@ describe("a read no one name walks for every member", () => {
 				"guardian",
 			);
 
+			// Use the emitter's condition wrappers. An ordinary form group
+			// has its own relevance and does not grant an inherited guard.
 			// The follow-on block inherits the condition on the whole change.
 			// A condition on the type alone leaves the later block unguarded.
 			const order = analyzeCaseOperationTargetOrder(

@@ -25,5 +25,18 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Verify conversion and link declarations
-        run: npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts -t 'separate household count|condition on whole change'
+      - uses: ./.github/actions/pull-test-image
+      - name: Check saved links and counts by their owning type
+        run: npm test -- --maxWorkers=2 lib/doc/__tests__/referenceIndex.test.ts lib/doc/__tests__/caseChangeFacts.test.ts lib/commcare/reader/caseManagement lib/commcare/reader/__tests__/canon.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Check the previous saved link behavior
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=a6d95e5f --worktree -- lib/commcare/reader/caseManagement/catalog.ts lib/commcare/reader/expressions/index.ts lib/commcare/reader/search/index.ts lib/commcare/reader/provisional.ts
+          git restore --source=HEAD --worktree -- lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts
+          export NO_COLOR=1
+          unset FORCE_COLOR
+          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts -t 'separate household count' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |AssertionError|Tests  |expected|actual|Error:|mismatch' "$RUNNER_TEMP/old" |cut -c1-260|head -42
+          grep -Eq ' FAIL .*separate household count.*(column|Search)' "$RUNNER_TEMP/old"
