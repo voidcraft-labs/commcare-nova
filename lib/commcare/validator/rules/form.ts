@@ -83,6 +83,7 @@ import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { USERCASE_CASE_TYPE } from "@/lib/domain/usercase";
 import { HQ_CASE_RESERVED_WORDS } from "../../constants";
 import { type ValidationError, validationError } from "../errors";
+import { withFormChildren } from "../formLogicFindings";
 import {
 	checkErrorDetails,
 	type LookupTypeIndex,
@@ -480,7 +481,7 @@ function ownCaseConditionValidation(
 				`Nova was checking ${subject} in “${ctx.formName}” and found no place for it in the form.`,
 			);
 		const typeErrors = semanticCheckErrors(
-			checkExpression(condition, typeContext),
+			checkExpression(condition, withFormChildren(doc, typeContext)),
 		);
 		const first = typeErrors[0];
 		if (first === undefined) continue;

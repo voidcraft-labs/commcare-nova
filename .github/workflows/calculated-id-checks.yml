@@ -26,7 +26,7 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - name: Verify the selection operands and their source slots
-        run: npm test -- --maxWorkers=1 lib/domain/expression/__tests__/recordCoercions.test.ts
+        run: npm test -- --maxWorkers=1 lib/domain/expression/__tests__/{recordCoercions,wildcardSelection}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the producer boundary on prior code
@@ -34,7 +34,7 @@ jobs:
         run: |
           export NO_COLOR=1
           unset FORCE_COLOR
-          git restore --source=611e0c95 --worktree -- lib/domain/expression/{context,typeChecker}.ts
-          if npm test -- --maxWorkers=1 lib/domain/expression/__tests__/recordCoercions.test.ts > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          git restore --source=611e0c95 --worktree -- lib/commcare/validator/formLogicFindings.ts lib/commcare/validator/rules/caseOperations.ts lib/commcare/validator/rules/caseOptionsSource.ts lib/commcare/validator/rules/form.ts lib/commcare/validator/rules/lookupOptionsSource.ts lib/commcare/xpath/caseEffectNodes.ts lib/commcare/xpath/formNodeProjection.ts lib/domain/expression/context.ts lib/domain/expression/typeChecker.ts
+          if npm test -- --maxWorkers=1 lib/domain/expression/__tests__/{recordCoercions,wildcardSelection}.test.ts > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/earlier"|cut -c1-310|head -35
-          grep -Eq ' FAIL .*selection' "$RUNNER_TEMP/earlier"
+          grep -Eq ' FAIL .*wildcard children' "$RUNNER_TEMP/earlier"

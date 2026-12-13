@@ -731,15 +731,15 @@ it("checks selection through index-of on either side even when the other branch 
 			f({
 				kind: "hidden",
 				id: "position_text",
-				calculate:
-					"if(#form/note = 'x', #form/choice, string(index-of('red blue', 'red')))",
+				answerType: "single_select",
+				calculate: "string(index-of('red blue', 'red'))",
 			}),
 		),
 	);
 	expect(check("selected-any(#form/codes, #form/position_text)")).toEqual([]);
 	for (const source of [
 		"selected-any(#form/positions, '1')",
-		"selected-any(#form/codes, #form/token)",
+		withFallback("#form/token"),
 	])
 		expect(check(source), source).toMatchObject([
 			{ code: "incompatible-values" },

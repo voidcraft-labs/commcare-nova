@@ -1,4 +1,5 @@
 import type { BlueprintDoc } from "@/lib/domain";
+import type { FormChild } from "@/lib/domain/expression/context";
 import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import {
 	type FormCaseEffectRef,
@@ -80,6 +81,9 @@ interface CaseEffectCoordinate {
 export interface CaseEffectNodes {
 	lookup(node: FormCaseEffectRef): CaseEffectCoordinate | undefined;
 	children(parent: FormPath): readonly FormCaseEffectRef[];
+	orderedChildren(
+		parent: FormPath,
+	): readonly (readonly FormChild[])[] | undefined;
 	multiplicity(path: FormPath): number | undefined;
 	selectedCaseRow(node: FormCaseEffectRef): FormNodeRef | undefined;
 }
@@ -96,6 +100,8 @@ export function caseEffectNodes(
 	const byParent = new Map<string, Map<string, FormCaseEffectRef>>();
 	const physicalOccurrences = new Map<string, number>();
 	const selectedRows = new Set<string>();
+	const known = new Map<string, FormNodeRef>();
+	let root: DevicePrimaryNode | undefined;
 	if (form.caseOperationRepeats?.size) {
 		const device = devicePrimaryInstance(
 			doc,
@@ -116,10 +122,10 @@ export function caseEffectNodes(
 			for (const child of node.children)
 				countPhysicalNodes(child, `${path}/${child.name}`);
 		}
-		countPhysicalNodes(device.root, `/${device.root.name}`);
+		root = device.root;
+		countPhysicalNodes(root, `/${root.name}`);
 		for (const scope of device.selectedCaseScopes)
 			selectedRows.add(scope.row.toXPath());
-		const known = new Map<string, FormNodeRef>();
 		const visited = new Set<string>();
 		function indexAuthored(node: FormNodeRef): void {
 			const key = formNodeKey(node);
@@ -235,6 +241,35 @@ export function caseEffectNodes(
 		}
 	}
 	return {
+		orderedChildren(parent) {
+			if (!root) return;
+			// The authored graph and the changes share one sibling order.
+			// Preserve it even across a shared prefix and repeated names.
+			let rows = [root];
+			for (const step of parent.segments().slice(1)) {
+				if (step.kind === "attribute") return [];
+				rows = rows.flatMap((row) =>
+					row.children.filter((child) => child.name === step.name),
+				);
+			}
+			const key = parent.toXPath();
+			const identity = (name: string) => {
+				const path = `${key}/${name}`;
+				return known.get(path) ?? byParent.get(key)?.get(path);
+			};
+			return rows.map((row) => [
+				...row.children.map(({ name, repeat }) => ({
+					name,
+					node: identity(name),
+					repeated: repeat,
+				})),
+				...Object.keys(row.attributes).map((name) => ({
+					name,
+					node: identity(`@${name}`),
+					attribute: true,
+				})),
+			]);
+		},
 		lookup: (node) => byKey.get(formNodeKey(node)),
 		multiplicity: (path) => physicalOccurrences.get(path.toXPath()),
 		selectedCaseRow: (node) =>

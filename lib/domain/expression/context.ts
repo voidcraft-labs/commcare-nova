@@ -450,6 +450,15 @@ function ancestorHopsUnresolvedOf(
 	}
 	return result;
 }
+/** Children of one parent in the running form. A generated sibling with
+ * no expression identity still occupies a position in a wildcard read. */
+export interface FormChild {
+	readonly name: string;
+	readonly node?: FormNodeRef;
+	readonly attribute?: boolean;
+	readonly repeated?: boolean;
+}
+
 /** The actual slot stays fixed while rows and the lexical form node rebind. */
 export interface ExpressionContext {
 	/** A visible inline control reached on every Web Apps opening. */
@@ -472,6 +481,11 @@ export interface ExpressionContext {
 	readonly form?: FormExpressionFacts;
 	/** The supplied form projection, for nodes present only in a native build. */
 	readonly formNodeGraph?: FormNodeGraph;
+	/** The ordered children behind a wildcard, resolved only if a selection
+	 * reads them. Separate siblings can have the same generated path. */
+	readonly formChildren?: (
+		parent: FormNodeRef,
+	) => readonly (readonly FormChild[])[];
 	readonly sourceNode?: FormNodeRef;
 	readonly contextNode?: FormNodeRef;
 	readonly inFormStepTest?: true;

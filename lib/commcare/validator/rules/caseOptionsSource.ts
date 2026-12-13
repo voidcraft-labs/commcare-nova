@@ -13,6 +13,7 @@ import {
 	type ValidationErrorCode,
 	validationError,
 } from "../errors";
+import { withFormChildren } from "../formLogicFindings";
 import {
 	checkErrorDetails,
 	type LookupTypeIndex,
@@ -86,7 +87,10 @@ export function validateCaseOptionsSources(
 			);
 			if (context === undefined || context.form === undefined)
 				throw new Error("A saved case choice filter has no owning slot.");
-			const checked = checkExpression(source.filter, context);
+			const checked = checkExpression(
+				source.filter,
+				withFormChildren(doc, context),
+			);
 			for (const error of semanticCheckErrors(checked))
 				finding(
 					"CASE_SELECT_FILTER_INVALID",
