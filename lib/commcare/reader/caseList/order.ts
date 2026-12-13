@@ -48,7 +48,7 @@ import type { DraftModule, ReadContext } from "../context";
 import { EXPRESSION_CLAIMS } from "../expressions/findings";
 import { pythonBlank } from "../heldText";
 import { externalKey } from "../identity";
-import { isJsonObject, type JsonCursor } from "../jsonCursor";
+import { isJsonObject, type JsonCursor, objectMembers } from "../jsonCursor";
 import { pendingPlaceholder } from "../pendingExpressions";
 import type { ReadProjectionInputs } from "../projectionInputs";
 import { recordSyntaxKey, sameXPathText } from "../syntaxCompare";
@@ -1129,10 +1129,26 @@ export function refuseMovedAnswerSorts(
 	const first = new Map<unknown, number>();
 	for (const [position, { column }] of stored.entries())
 		if (!first.has(column.field)) first.set(column.field, position);
+	// In HQ's positional pass the last distinct key for a text wins, in
+	// first-insertion order. A named tile can retain the other rows too.
+	const source = objectMembers(reading.short.peek("columns"));
+	const winner = new Map<unknown, number>();
+	for (const key of new Set(
+		reading.sort.sources.map((row) => row.peek("field")),
+	)) {
+		const match = typeof key === "string" && CALCULATED_FIELD.exec(key);
+		if (!match) continue;
+		const index = Number(match[1]);
+		winner.set(source?.[index]?.field, index);
+	}
 	for (const { column, element, landsOn } of plan.authored) {
 		if (element.kind !== "positional" || !answers.has(column)) continue;
 		const named = stored[element.position];
-		if (!named || first.get(named.column.field) === landsOn) continue;
+		if (!named) continue;
+		const text = named.column.field;
+		const before =
+			winner.get(text) === named.index ? first.get(text) : undefined;
+		if (before === landsOn) continue;
 		ctx.accounting.findingAt(
 			EXPRESSION_CLAIMS[
 				"usexpathexpression-field-xpath-outside-valueexpression"

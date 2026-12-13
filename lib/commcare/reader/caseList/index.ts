@@ -1,8 +1,8 @@
 /**
  * The case list stages: every menu's two details read into its case list
  * (`readCaseLists`), and accepted over the bound document by the production
- * projection (`settleCaseLists`): one call of
- * `hqJson/caseList.ts::projectCaseListForHq` per menu, whose short and long
+ * projection (`settleCaseLists`): `hqJson/caseList.ts::projectCaseListForHq`,
+ * whose short and long
  * details, sort elements, filter and tile keys must equal the stored ones
  * after the inert claims and the same-state rows.
  */
@@ -16,14 +16,6 @@ import type {
 	Module,
 	Uuid,
 } from "@/lib/domain";
-/**
- * The case list stages: every menu's two details read into its case list
- * (`readCaseLists`), and accepted over the bound document by the production
- * projection (`settleCaseLists`): one call of
- * `hqJson/caseList.ts::projectCaseListForHq` per menu, whose short and long
- * details, sort elements, filter and tile keys must equal the stored ones
- * after the inert claims and the same-state rows.
- */
 import { caseContextLine } from "@/lib/domain/caseFormContext";
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
@@ -768,10 +760,12 @@ function heldListLevels(
 	ctx: ReadContext,
 	mod: Module,
 	movedAnswers: ReadonlySet<Uuid>,
+	otherScreen: ReadonlySet<number>,
 ): CaseListRewrites {
 	const held = new Map<string, { tree: Expression; level: PrintLevel }>();
 	const registrations = ctx.pending.list();
 	for (const index of ctx.pending.of("module", mod.uuid)) {
+		if (otherScreen.has(index)) continue;
 		const ref = (registrations[index] as PendingExpression).ref;
 		const { expression, level } = ctx.pending.outcome(index);
 		if (expression === undefined || level === undefined) continue;
@@ -827,7 +821,7 @@ function heldListLevels(
 			// between these slots. A genuine two-formula column keeps each
 			// slot's own spelling, even when the expressions happen to agree.
 			const result = branch === "search-result";
-			const fromResult = movedAnswers.has(columnUuid) ? !result : result;
+			const fromResult = movedAnswers.has(column.uuid) ? !result : result;
 			const key = `case_list_column_expression/${columnUuid}`;
 			return levelControl(
 				at(
@@ -879,24 +873,30 @@ function listDifference(
 	mod: Module,
 	reading: CaseListReading,
 	movedAnswers: ReadonlySet<Uuid>,
+	separate: { short: ReadonlySet<number>; long: ReadonlySet<number> },
 	ownerRefused: DraftModule | undefined,
 ): string | undefined {
 	const inputs = readProjectionInputs(ctx);
-	const projected = projectCaseListForHq(
-		mod,
-		withReadTexts(doc, ctx.translations),
-		inputs.assets,
-		inputs.lookupNaming,
-		undefined,
-		heldListLevels(ctx, mod, movedAnswers),
-		undefined,
-		(uuid) =>
-			ctx.draft.modules.find((menu) => menu.uuid === uuid)?.uniqueId ??
-			String(uuid),
-	);
-	const pair = printed(projected.caseDetails) as {
-		short: JsonObject;
-		long: JsonObject;
+	const project = (otherScreen: ReadonlySet<number>) =>
+		projectCaseListForHq(
+			mod,
+			withReadTexts(doc, ctx.translations),
+			inputs.assets,
+			inputs.lookupNaming,
+			undefined,
+			heldListLevels(ctx, mod, movedAnswers, otherScreen),
+			undefined,
+			(uuid) =>
+				ctx.draft.modules.find((menu) => menu.uuid === uuid)?.uniqueId ??
+				String(uuid),
+		).caseDetails;
+	// Both screens print the same column. Only distinct original spellings
+	// need a second projection with their own withheld rewrites.
+	const results = project(separate.long);
+	const details = separate.short.size ? project(separate.short) : results;
+	const pair = {
+		short: printed(results.short) as JsonObject,
+		long: printed(details.long) as JsonObject,
 	};
 	const codes = appCodes(ctx);
 	if (
@@ -1494,7 +1494,8 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 		ctx.doc = settleSearchResultDetailColumns(ctx.doc, module.uuid, reading);
 		const movedAnswers = settleSearchAnswerColumns(ctx, module.uuid);
 		settleInlineResultPropertyColumns(ctx.doc, module.uuid, reading);
-		const resultBindings = new Map<string, number>();
+		const resultBindings = new Map<string, number[]>();
+		const separate = { short: new Set<number>(), long: new Set<number>() };
 		for (const i of ctx.pending.of("module", module.uuid)) {
 			const next = registrations[i];
 			if (
@@ -1502,27 +1503,43 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 				next.ref.slot !== "case_list_column_expression"
 			)
 				continue;
-			if (ctx.pending.outcome(i).expression !== undefined)
-				resultBindings.set(
-					JSON.stringify([
-						next.ref.member.columnUuid,
-						next.ref.member.branch ?? null,
-					]),
-					i,
-				);
+			const key = JSON.stringify([
+				next.ref.member.columnUuid,
+				next.ref.member.branch ?? null,
+			]);
+			const held = resultBindings.get(key) ?? [];
+			held.push(i);
+			resultBindings.set(key, held);
 		}
 		for (const [index, joined] of reading.joined.columns.entries()) {
 			if (!joined.proposal.resultFormula) continue;
 			const uuid = reading.uuids[index];
-			const result = resultBindings.get(
-				JSON.stringify([uuid, "search-result"]),
-			);
+			const [result, detail] =
+				resultBindings.get(JSON.stringify([uuid, "search-result"])) ?? [];
+			const ordinary = resultBindings.get(JSON.stringify([uuid, null]))?.[0];
 			if (
 				result === undefined ||
+				ctx.pending.outcome(result).expression === undefined ||
 				(joined.proposal.expression !== undefined &&
-					!resultBindings.has(JSON.stringify([uuid, null])))
+					(ordinary === undefined ||
+						ctx.pending.outcome(ordinary).expression === undefined))
 			)
 				continue;
+			if (detail !== undefined) {
+				const site = ctx.pending.site(detail).at;
+				if (
+					!("json" in site) ||
+					!sameJson(
+						ctx.pending.outcome(result).expression,
+						ctx.pending.outcome(detail).expression,
+					)
+				)
+					continue;
+				separate.short.add(result);
+				separate.long.add(detail);
+				site.json.take("field", COLUMN_CLAIMS.searchResultCalculation, String)
+					.value;
+			}
 			joined.proposal.json.take(
 				"field",
 				COLUMN_CLAIMS.searchResultCalculation,
@@ -1568,6 +1585,7 @@ export function settleCaseLists(ctx: ReadContext, app: DraftApp): void {
 				mod,
 				reading,
 				movedAnswers,
+				separate,
 				ownerExclusionRefused(ctx, module.uuid) ? module : undefined,
 			);
 		} catch (error) {

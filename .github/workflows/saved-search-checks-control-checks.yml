@@ -34,7 +34,9 @@ jobs:
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore -s af6fe363828f6d7db7036266a676d0047b44c9e9 -- lib/commcare/reader/{caseList/{details,index,order},pendingExpressions,provisional}.ts
-          if npm test -- --maxWorkers=1 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore -s ab49a63535c2ea86d1de04a3b613c5fd9f9ac00d -- lib/commcare/reader/{caseList/{details,index,order},pendingExpressions,provisional}.ts
+          if npm test -- --maxWorkers=1 lib/commcare/reader/expressions/__tests__/resultsInListColumn.test.ts lib/commcare/reader/caseList/__tests__/order.searchAnswers.test.ts > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |Expected:|Received:|Error:|schema:DetailColumn.field' "$RUNNER_TEMP/controls" | cut -c1-240 | sed -n '1,80p'
           grep -q 'keeps sorted Search answers' "$RUNNER_TEMP/controls"
+          grep -q 'keeps the guard change' "$RUNNER_TEMP/controls"
+          grep -q 'stops if guarding' "$RUNNER_TEMP/controls"

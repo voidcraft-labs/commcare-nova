@@ -81,10 +81,12 @@ import {
 	lookupEvaluateExtrasControl,
 } from "../../suite/case-list/deviceLookup";
 import { DERIVED_WIRE_IDENTITY } from "../../wireIdentity";
-import type { FormSyntax } from "../../xpath/formSyntax";
+import { type FormSyntax, visitSyntax } from "../../xpath/formSyntax";
 import { scannedInstances } from "../../xpath/instanceSources";
 import { w } from "../../xpath/wire/builders";
+import { guardValue } from "../../xpath/wire/emptyRows";
 import { sessionContextPath } from "../../xpath/wire/fromExpression";
+import { searchInputInstance } from "../../xpath/wire/instances";
 import { applicationReading } from "../appShell";
 import { withCandidate } from "../candidate";
 import { indexTarget } from "../caseManagement/basicActions";
@@ -98,6 +100,7 @@ import {
 	take,
 } from "../claims";
 import type { DraftModule, ReadContext } from "../context";
+import { core, flat, instanceId } from "../expressions/folds";
 import { detailSourceSpans } from "../fixtureRows";
 import {
 	holdText,
@@ -127,6 +130,7 @@ import { readMediaMap } from "../xform/media";
 import { storedColumnKind } from "./columnIdentity";
 import {
 	appCodes,
+	type ColumnExpressionSource,
 	type ColumnOptions,
 	type ColumnProposal,
 	type ColumnReading,
@@ -1102,6 +1106,46 @@ export interface JoinedDetails {
 	readonly detailOrder: number[];
 }
 
+/** A join proposal only. Remove just the guard the writer puts around a
+ * named Search answer, including inside a larger calculation. Both original
+ * fields must still bind to one tree and print back at their own levels. */
+function withoutAnswerGuards(text: string): string {
+	const parsed = sharedFormSyntax(text);
+	if (!parsed.ok || !parsed.node) return text;
+	let result = "";
+	let from = 0;
+	visitSyntax(parsed.node, (node) => {
+		if (node.kind !== "call" || node.name !== "if" || node.args.length !== 3)
+			return;
+		const answer = node.args[1];
+		const path = flat(answer);
+		const id = instanceId(path);
+		const test = path?.steps[1]?.where[0];
+		if (!id?.startsWith("search-input:results") || !test) return;
+		const condition = core(test);
+		if (condition.kind !== "binary") return;
+		const name = literalText(condition.right, true);
+		if (name === undefined) return;
+		const read = w.instance(
+			searchInputInstance(id as `search-input:${string}`),
+			[
+				w.step("input"),
+				w.step("field", [w.eq(w.context([w.attr("name")]), w.str(name))]),
+			],
+		);
+		if (
+			!sameXPathText(
+				text.slice(node.from, node.to),
+				hqXPathText(hqXPath(guardValue(read))),
+			)
+		)
+			return;
+		result += text.slice(from, node.from) + text.slice(answer.from, answer.to);
+		from = node.to;
+	});
+	return result + text.slice(from);
+}
+
 /** Two proposals of one Nova column: kind, field or expression tree, header in every language,
  *  and the kind's own slots. */
 function sameProposal(
@@ -1165,7 +1209,14 @@ function sameProposal(
 			resultA !== resultB &&
 			(resultA === undefined ||
 				resultB === undefined ||
-				!sameXPathText(resultA, resultB))
+				(!sameXPathText(resultA, resultB) &&
+					!(
+						searchOnly &&
+						sameXPathText(
+							withoutAnswerGuards(resultA),
+							withoutAnswerGuards(resultB),
+						)
+					)))
 		)
 			return false;
 	} else if (!sameJson(restA, restB)) return false;
@@ -3328,38 +3379,60 @@ export function readCaseDetails(
 				? { alsoAt: { json: other.json, key: "field" } }
 				: undefined;
 		if (built.kind === "calculated" && resultFormula !== undefined) {
-			// A search-only calculation is the whole field of each detail that shows it.
-			const physical =
-				expression === undefined
-					? screens.filter((_, i) =>
-							i === 0 ? column.short !== undefined : column.long !== undefined,
-						)
-					: [column.short !== undefined ? screens[0] : screens[1]];
-			ctx.pending.register(
-				{
-					suiteDetails: physical.flatMap((screen) => screen.ids),
-					suiteSources:
-						physical.length === 2
-							? both
-							: physical[0]?.reached
-								? physical[0].sources
-								: undefined,
-					ref: {
-						entity: "module",
-						uuid: module.uuid,
-						slot: "case_list_column_expression",
-						member: { columnUuid: uuid, branch: "search-result" },
+			const register = (
+				source: ColumnExpressionSource,
+				physical: typeof screens,
+				also?: typeof twin,
+			) =>
+				ctx.pending.register(
+					{
+						suiteDetails: physical.flatMap((screen) => screen.ids),
+						suiteSources:
+							physical.length === 2
+								? both
+								: physical[0]?.reached
+									? physical[0].sources
+									: undefined,
+						ref: {
+							entity: "module",
+							uuid: module.uuid,
+							slot: "case_list_column_expression",
+							member: { columnUuid: uuid, branch: "search-result" },
+						},
+						text: calculationText(source.text),
+						mode: source.mode,
+						place: source.place,
+						key: source.key,
+						readerClaimed: true,
+						sharedSourceClasses: true,
 					},
-					text: calculationText(resultFormula.text),
-					mode: resultFormula.mode,
-					place: resultFormula.place,
-					key: resultFormula.key,
-					readerClaimed: true,
-					sharedSourceClasses: true,
-				},
-				resultFormula.at,
-				expression === undefined ? twin : undefined,
-			);
+					source.at,
+					also,
+				);
+			// Equal spellings share one registration. With different guards each
+			// screen owns its claims and any change the first publish makes.
+			if (
+				expression === undefined &&
+				other?.resultFormula &&
+				!sameXPathText(resultFormula.text, other.resultFormula.text)
+			) {
+				register(resultFormula, [screens[0]]);
+				register(other.resultFormula, [screens[1]]);
+			} else {
+				const physical =
+					expression === undefined
+						? screens.filter((_, i) =>
+								i === 0
+									? column.short !== undefined
+									: column.long !== undefined,
+							)
+						: [column.short !== undefined ? screens[0] : screens[1]];
+				register(
+					resultFormula,
+					physical,
+					expression === undefined ? twin : undefined,
+				);
+			}
 		}
 		if (built.kind === "calculated" && expression !== undefined) {
 			const physical = screens.filter((_, i) =>
