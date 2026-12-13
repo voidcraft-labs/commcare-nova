@@ -10,13 +10,18 @@ import { createRef, useImperativeHandle, useMemo } from "react";
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
-import { addressChoiceSearch } from "@/lib/commcare/__tests__/searchPromptFixture";
+import {
+	addressChoiceSearch,
+	promptLookupContext,
+	promptLookupRows,
+} from "@/lib/commcare/__tests__/searchPromptFixture";
 import {
 	lookupTableIdSchema,
 	type SearchInputDef,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	and,
 	count,
 	eq,
 	gt,
@@ -62,7 +67,7 @@ vi.mock(
 );
 
 function openingSearch(
-	kind: "requirement" | "validation",
+	kind: "requirement" | "validation" | "post",
 	evaluateOnDevice?: () => Promise<boolean>,
 ) {
 	const phone = testUuid("opening-phone");
@@ -70,7 +75,9 @@ function openingSearch(
 	const total = count(term(input(phone)));
 	const rule = evaluateOnDevice
 		? matchesPattern(input(name), "^[A-Z]")
-		: eq(total, literal(0));
+		: kind === "post"
+			? gt(total, literal(0))
+			: eq(total, literal(0));
 	const message =
 		kind === "requirement" ? "Please add a name." : "Please check the name.";
 	const fields: SearchInputDef[] = [
@@ -92,8 +99,37 @@ function openingSearch(
 					},
 		),
 	];
+	let lookup: ReturnType<typeof previewLookupData> | undefined;
+	if (kind === "post") {
+		if (promptLookupContext.kind !== "available")
+			throw new Error("The prompt fixture needs its lookup tables.");
+		lookup = previewLookupData({
+			projectRevision: "1",
+			definitions: promptLookupContext.definitions,
+			rowsByTable: promptLookupRows,
+		});
+		const tableId = lookup.definitions[0].id;
+		fields.push(
+			simpleSearchInputDef(
+				testUuid("opening-region"),
+				"region",
+				"Region",
+				"text",
+				"region",
+				{
+					required: {
+						when: and(
+							eq(total, literal(0)),
+							gt(count({ kind: "table-rows", tableId, where: [] }), literal(0)),
+						),
+						message: "Please add a region.",
+					},
+				},
+			),
+		);
+	}
 	const caseDatabase = { rows: [], indices: [] };
-	if (evaluateOnDevice) {
+	if (evaluateOnDevice && kind !== "post") {
 		fields.push(
 			simpleSearchInputDef(
 				testUuid("opening-clinic"),
@@ -137,12 +173,24 @@ function openingSearch(
 		}
 	>();
 	const clearRef = createRef<SearchFormClear>();
-	function ControlledSearch({ scope }: { scope: string }) {
+	function ControlledSearch({
+		scope,
+		snapshot = lookup,
+	}: {
+		scope: string;
+		snapshot?: typeof lookup | null;
+	}) {
 		const answers = useCompletedStandingSearchAnswers(doc);
 		const setStanding = useSetPreviewStandingSearchState();
 		const environment = useMemo(
-			() => ({ doc, moduleUuid, caseDatabase, earlierSearchAnswers: answers }),
-			[answers],
+			() => ({
+				doc,
+				moduleUuid,
+				caseDatabase,
+				earlierSearchAnswers: answers,
+				lookup: snapshot ?? undefined,
+			}),
+			[answers, snapshot],
 		);
 		const current = useSearchInputRunState({
 			scopeKey: scope,
@@ -150,8 +198,10 @@ function openingSearch(
 			session,
 			environment,
 			rules: WEB_APPS_RULES,
+			lookupLoading: snapshot === null,
 		});
 		useImperativeHandle(runRef, () => ({ ...current, answers, setStanding }));
+		if (current.pending) return null;
 		return (
 			<SearchInputForm
 				clearRef={clearRef}
@@ -163,7 +213,10 @@ function openingSearch(
 				platformRules={WEB_APPS_RULES}
 				value={current.draft}
 				openingAnswers={current.openingAnswers}
+				hasPostedErrors={current.hasPostedErrors}
+				onPostErrors={current.recordPostErrors}
 				widgetAnswers={current.widgetAnswers}
+				onInterruptedDraft={current.holdDraft}
 				onChange={(next) => {
 					onChange(next);
 					current.changeDraft(next);
@@ -183,6 +236,20 @@ function openingSearch(
 		message,
 		moduleUuid,
 		run: runRef.current,
+		current: () => runRef.current,
+		refresh: (regions: "same" | "empty") => {
+			rerender(<ControlledSearch scope="people" snapshot={null} />);
+			expect(screen.queryByRole("textbox", { name: /Name/ })).toBeNull();
+			const snapshot =
+				lookup && regions === "empty"
+					? previewLookupData({
+							projectRevision: "2",
+							definitions: lookup.definitions,
+							rowsByTable: new Map([[lookup.definitions[0].id, []]]),
+						})
+					: lookup;
+			rerender(<ControlledSearch scope="people" snapshot={snapshot} />);
+		},
 		standingAnswers: () => runRef.current?.answers,
 		onSubmit,
 		onChange,
@@ -194,6 +261,49 @@ function openingSearch(
 		},
 	};
 }
+
+it("keeps failed Web Apps posts across a table refresh without replacing Results", async () => {
+	const search = openingSearch("post");
+	const press = () =>
+		fireEvent.click(screen.getByRole("button", { name: "Search" }));
+	const answer = (value: string) =>
+		fireEvent.input(screen.getByRole("textbox", { name: /Phone/ }), {
+			target: { value },
+		});
+	try {
+		// The empty Phone default counts at opening. The untouched post
+		// omits it, so Name fails its check and Region becomes required.
+		expect(screen.queryByText("Required.")).toBeNull();
+		press();
+		await screen.findByText(search.message);
+		expect(screen.getByText("Required.")).toBeTruthy();
+		search.refresh("same");
+		expect(screen.getByText("Required.")).toBeTruthy();
+		await screen.findByText(search.message);
+		expect(screen.getByText("Please add a region.")).toBeTruthy();
+		expect(search.current()?.hasSubmitted).toBe(false);
+		expect(search.onSubmit).not.toHaveBeenCalled();
+
+		answer("123");
+		await waitFor(() => expect(screen.queryByText(search.message)).toBeNull());
+		expect(search.current()?.hasPostedErrors).toBe(false);
+		press();
+		await waitFor(() => expect(search.onSubmit).toHaveBeenCalledOnce());
+		const submitted = search.current()?.submitted;
+		expect(submitted?.get("phone")).toBe("123");
+		answer("");
+		press();
+		await screen.findByText(search.message);
+		search.refresh("empty");
+		await screen.findByText(search.message);
+		expect(screen.queryByText("Required.")).toBeNull();
+		expect(screen.queryByText("Please add a region.")).toBeNull();
+		expect(search.current()?.submitted).toBe(submitted);
+		expect(search.onSubmit).toHaveBeenCalledOnce();
+	} finally {
+		search.unmount();
+	}
+});
 
 it("keeps the starting address choice until a worker submits or edits the Search", async () => {
 	const { doc, fields, lookup } = addressChoiceSearch();
@@ -316,11 +426,11 @@ it.each(["requirement", "validation"] as const)(
 
 // Hold the device reply, leaving the opening and posted checks, the draft
 // acknowledgement and the submit decision to the running Search screen.
-function pendingCheck() {
+function pendingCheck(kind: "validation" | "post" = "validation") {
 	const started = Promise.withResolvers<void>();
 	const reply = Promise.withResolvers<boolean>();
 	const worker = vi.fn(async () => true);
-	const search = openingSearch("validation", worker);
+	const search = openingSearch(kind, worker);
 	const name = screen.getByRole<HTMLInputElement>("textbox", { name: /Name/ });
 	const submit = screen.getByRole<HTMLButtonElement>("button", {
 		name: "Search",
@@ -350,6 +460,27 @@ function pendingCheck() {
 		},
 	};
 }
+
+it("ignores a failed post that finishes after a table refresh", async () => {
+	const search = pendingCheck("post");
+	try {
+		search.worker.mockResolvedValueOnce(true); // Pass the opening check.
+		search.hold();
+		try {
+			fireEvent.click(search.submit);
+			await waitFor(() => expect(search.worker).toHaveBeenCalledTimes(2));
+			search.refresh("same");
+		} finally {
+			await search.release(false);
+		}
+		expect(search.current()?.openingAnswers).toBe(search.run.defaults);
+		expect(screen.queryByText("Required.")).toBeNull();
+		expect(screen.queryByText(search.message)).toBeNull();
+		expect(search.onSubmit).not.toHaveBeenCalled();
+	} finally {
+		search.unmount();
+	}
+});
 
 it("keeps a pending press when the parent acknowledges the same edit", async () => {
 	const search = pendingCheck();

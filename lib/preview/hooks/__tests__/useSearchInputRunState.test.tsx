@@ -9,6 +9,10 @@ import {
 	searchPromptWorkerPlaceFixture,
 	WORKER_PLACE_SEARCH_MENUS,
 } from "@/lib/commcare/__tests__/searchPromptFixture";
+import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
+import { composeModuleXPathQueryEmission } from "@/lib/commcare/suite/case-search/moduleXPathQuery";
+import { searchPromptWire } from "@/lib/commcare/suite/case-search/searchPrompts";
+import { buildRuntimeCsqlPromptValidations } from "@/lib/commcare/suite/case-search/xpathQuery";
 import {
 	advancedSearchInputDef,
 	hiddenSearchInputDef,
@@ -455,7 +459,7 @@ it("keeps a guarded default pending through a missing restore and a failed table
 	}
 });
 
-it("waits for a hidden field's guard only where the worker can answer it", () => {
+it("waits for a hidden guard on Web Apps only with a starting value and always on Android where it can be edited", () => {
 	const uuid = testUuid("hidden-name");
 	const fields = [
 		hiddenSearchInputDef(uuid, "query", "Query", term(literal("North"))),
@@ -483,11 +487,23 @@ it("waits for a hidden field's guard only where the worker can answer it", () =>
 		],
 	});
 	const moduleUuid = doc.moduleOrder[0];
+	const guard = buildRuntimeCsqlPromptValidations(
+		composeModuleXPathQueryEmission(doc, moduleUuid),
+	).get("query");
+	const prompt = searchPromptWire(
+		fields[0],
+		guard,
+		moduleExpressionContexts(doc, moduleUuid),
+	);
+	expect(prompt.hidden).toBe(true);
+	expect(prompt.defaultValue).toBeDefined();
+	expect(prompt.validation).toBeDefined();
+	const unseeded = [hiddenSearchInputDef(uuid, "query", "Query", undefined)];
 	const { result, rerender, unmount } = renderHook(
-		({ android, projected }) =>
+		({ android, projected, seeded }) =>
 			useSearchInputRunState({
 				scopeKey: android ? "android" : "web",
-				searchInputs: projected ? [] : fields,
+				searchInputs: projected ? [] : seeded ? fields : unseeded,
 				session: android
 					? previewSessionValues(
 							previewAsMe({
@@ -501,18 +517,17 @@ it("waits for a hidden field's guard only where the worker can answer it", () =>
 				environment: { doc, moduleUuid, caseDatabase: null },
 				rules: android ? ANDROID_RULES : WEB_APPS_RULES,
 			}),
-		{ initialProps: { android: false, projected: false } },
+		{ initialProps: { android: false, projected: false, seeded: true } },
 	);
 	try {
-		expect(result.current.pending).toBeUndefined();
+		expect(result.current.pendingPromptData).toBe("cases");
 		expect(result.current.drawnInputs).toHaveLength(0);
-		expect(result.current.requestAnswers(result.current.draft)).toEqual({
-			query: "North",
-		});
-		rerender({ android: true, projected: false });
+		rerender({ android: false, projected: false, seeded: false });
+		expect(result.current.pending).toBeUndefined();
+		rerender({ android: true, projected: false, seeded: false });
 		expect(result.current.drawnInputs).toHaveLength(1);
 		expect(result.current.pendingPromptData).toBe("cases");
-		rerender({ android: true, projected: true });
+		rerender({ android: true, projected: true, seeded: true });
 		expect(result.current.pending).toBeUndefined();
 	} finally {
 		unmount();

@@ -92,6 +92,7 @@ import {
 	evaluateSearchCsqlRuntime,
 	moduleSearchReadsCaseDatabase,
 } from "../searchCsqlRuntime";
+import { manualSearchSubmission } from "../searchInputValidation";
 import {
 	keepSearchResultDetail,
 	readKeptSearchResultDetail,
@@ -101,9 +102,12 @@ import {
 import {
 	applySearchAddressMessage,
 	changeSearchRunDraft,
+	clearSearchRun,
 	openSearchRunState,
 	refreshSearchChoices,
+	restoreSearchRun,
 	webSearchOpeningState,
+	withHiddenValues,
 } from "../searchRunState";
 import {
 	readSubmissionSearchFrames,
@@ -6434,6 +6438,59 @@ async function seedSearchingApp(
 	};
 	return { doc, moduleUuid, visit, registration, device, search };
 }
+
+it("keeps a cleared hidden Region absent when Results rechecks Name", async () => {
+	const { doc, moduleUuid, device, search } = await seedSearchingApp();
+	vi.stubEnv("BETTER_AUTH_SECRET", "cleared search widget test");
+	const blueprint = structuredClone(doc);
+	const config = blueprint.modules[moduleUuid].caseListConfig;
+	const name = config?.searchInputs[0];
+	if (!config || name?.kind !== "simple")
+		throw new Error("Expected the Name prompt.");
+	const region = testUuid("cleared-region");
+	config.searchInputs = [
+		hiddenSearchInputDef(region, "region", "Region", term(literal("north"))),
+		{
+			...name,
+			validation: {
+				rule: eq(count(term(searchInput(region))), literal(0)),
+				message: "Leave Region blank.",
+			},
+		},
+	];
+	const session = previewSessionValues(
+		previewAsMe({ id: ACTOR, name: "Amara", email: "amara@dimagi.com" }),
+		device,
+	);
+	const environment = { doc: blueprint, moduleUuid };
+	const opened = webSearchOpeningState(
+		config.searchInputs,
+		openSearchRunState(moduleUuid, config.searchInputs, session, environment),
+	);
+	const check = (draft: ReadonlyMap<string, string>) =>
+		manualSearchSubmission(
+			previewPlatformRules(device.platform),
+			config,
+			"patient",
+			opened.widgetAnswers(new Map(draft).set("name", "Old name")),
+			session,
+			environment,
+			{},
+		);
+	expect((await check(opened.draft)).errors.get("name")).toBe(
+		"Leave Region blank.",
+	);
+	const cleared = clearSearchRun(opened, opened);
+	const checked = await check(cleared.draft);
+	expect(checked.errors.size).toBe(0);
+	const sent = changeSearchRunDraft(cleared, opened, checked.values, true);
+	const answers = withHiddenValues(sent.submitted, sent.submittedHidden);
+	expect(answers).toEqual(new Map([["name", "Old name"]]));
+	const { result } = await search(blueprint, Object.fromEntries(answers));
+	expect(result).toMatchObject({ kind: "rows", rows: [{ case_id: "served" }] });
+	const restored = restoreSearchRun(opened, opened, answers);
+	expect((await check(restored.draft)).errors.size).toBe(0);
+});
 
 /* A Search response is evidence for the document it ran on. Preview lists
  * the app as the builder has it, saved or not; a form opens on a Search only

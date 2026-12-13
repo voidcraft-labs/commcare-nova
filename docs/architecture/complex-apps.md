@@ -2076,6 +2076,10 @@ preserves a period in a literal relationship name. HQ interpolates periods in
 required expressions during build, so those expressions cannot address dotted
 relationship names. These predicates can use `matches-pattern` (JavaRosa
 `regex()`, evaluated in Preview's dedicated Search worker runtime).
+Both platforms evaluate the required conditions and the full check for
+each nonempty starting answer as the query manager opens, including any
+check generated for the Search filter. An evaluation error stops the
+opening. A false check still allows the screen to open.
 Enforcement of prompt checks is Web Apps only. Where an app also runs on Android, the
 Search field's platform note says Android searches without checking the
 answer.

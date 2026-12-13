@@ -1,10 +1,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
 import { resolveDeviceTimeZone } from "@/lib/domain/deviceTimeZone";
-import {
-	evaluateInDeviceZone,
-	evaluateInIsolatedDeviceZone,
-} from "../xpath/coreDays";
+import { evaluateInIsolatedDeviceZone } from "../xpath/coreDays";
 import {
 	evaluateAuthorizedFormOpeningSnapshot,
 	evaluateFormSnapshot,
@@ -14,9 +11,11 @@ import {
 	FormRefusedError,
 } from "./formEvaluationTypes";
 import { previewLookupData } from "./lookupEvaluation";
-import { openingSearchAnswers } from "./openingSearchAnswers";
 import { evaluatePostSubmissionSnapshot } from "./postSubmissionEvaluation";
-import { evaluateSearchSnapshot } from "./searchEvaluation";
+import {
+	evaluateOpeningSearchSnapshot,
+	evaluateSearchSnapshot,
+} from "./searchEvaluation";
 import type { SubmissionReplayAllowance } from "./submissionReplayLimit";
 import { dataRefusalTransfer } from "./surfacedDataRefusal";
 import {
@@ -54,10 +53,10 @@ try {
 		workerData.kind === "verify-submission"
 			? await verifiedCalculationIndexes(workerData.input, workerData.allowance)
 			: workerData.kind === "opening-search-answers"
-				? evaluateInDeviceZone(
+				? await evaluateInIsolatedDeviceZone(
 						resolveDeviceTimeZone(workerData.input.viewerTimeZone) ?? "UTC",
 						() =>
-							openingSearchAnswers({
+							evaluateOpeningSearchSnapshot({
 								...workerData.input,
 								lookup: previewLookupData(workerData.input.lookup),
 							}),

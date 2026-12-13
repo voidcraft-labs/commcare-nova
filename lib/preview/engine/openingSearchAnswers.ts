@@ -32,7 +32,7 @@ export function formNeedsStartingSearchAnswers(
  * `startingFor` names a menu whose Search the form runs again from its
  * starting values past a registration's return: its answers are read
  * whatever the form reads of them. */
-export function openingSearchAnswers(args: {
+export function prepareOpeningSearchAnswers(args: {
 	readonly doc: BlueprintDoc;
 	readonly form: Uuid;
 	readonly module: Uuid;
@@ -97,7 +97,14 @@ export function openingSearchAnswers(args: {
 		},
 	});
 	if (read.kind === "refused") throw read.refusal;
-	return read.value;
+	return read;
+}
+
+/** Replay of an already accepted submission only needs its held answers. */
+export function openingSearchAnswers(
+	args: Parameters<typeof prepareOpeningSearchAnswers>[0],
+) {
+	return prepareOpeningSearchAnswers(args)?.value;
 }
 
 /** Whether a rerun's kept answers are the starting answers the opening works

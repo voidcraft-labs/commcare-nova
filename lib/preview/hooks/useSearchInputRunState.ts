@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Module, SearchInputDef } from "@/lib/domain";
+import {
+	type Module,
+	type SearchInputDef,
+	searchPromptStartingExpression,
+} from "@/lib/domain";
 import { PLATFORMS } from "@/lib/domain/platforms";
 import { PreviewDataRefusal, readPreviewScreen } from "../engine/dataRefusal";
 import {
@@ -11,6 +15,7 @@ import {
 import type { SearchInputValues } from "../engine/runtimeBindings";
 import { pendingSearchPromptData } from "../engine/searchCsqlRuntime";
 import type { PreviewSearchEnvironment } from "../engine/searchExpressionEvaluation";
+import type { SearchInputConstraintDeviceOptions } from "../engine/searchInputConstraints";
 import {
 	buildSearchRunState,
 	changeSearchRunDraft,
@@ -19,6 +24,7 @@ import {
 	hasNonEmptyValue,
 	openSearchRunState,
 	reconcileSearchRunState,
+	recordSearchPostErrors,
 	restoreSearchRun,
 	type SearchRunState,
 	searchScreenOpeningCovered,
@@ -32,13 +38,17 @@ import {
 	previewPlatformRules,
 } from "../platform";
 
+import { useSearchOpeningCheck } from "./useSearchOpeningCheck";
 import {
 	type SearchRangeTarget,
 	useSearchRangeOpening,
 } from "./useSearchRangeOpening";
 export interface SearchInputRunState {
+	readonly scopeKey: string;
 	readonly defaults: SearchInputValues;
 	readonly openingAnswers?: SearchInputValues;
+	readonly hasPostedErrors: boolean;
+	readonly recordPostErrors: (rejected: SearchInputValues | undefined) => void;
 	readonly openingMessage?: string;
 	readonly retryOpening?: () => void;
 	/** The starting values cannot open, and trying again finds the same
@@ -116,6 +126,7 @@ export function useSearchInputRunState(args: {
 	>;
 	/** The effective menu can omit Search for a particular selection. */
 	readonly projectedModule?: Module;
+	readonly evaluateOnDevice?: SearchInputConstraintDeviceOptions["evaluateOnDevice"];
 	readonly lookupLoading?: boolean;
 	/** An ordinary choice list can open over the data it holds. A generated
 	 *  guard needs its table to decide whether to allow the request. */
@@ -140,20 +151,34 @@ export function useSearchInputRunState(args: {
 	const lookup = args.environment.lookup;
 	const lookupMissing =
 		args.lookupLoading === true || args.lookupLoadFailed === true;
-	const pendingPromptData = useMemo(
-		() =>
-			pendingSearchPromptData(
-				doc,
-				menu,
-				{
-					cases: casesMissing,
-					lookup: lookupMissing,
-				},
-				lookup,
-				drawnInputs,
+	const pendingPromptData = useMemo(() => {
+		if (!casesMissing && !lookupMissing) return;
+		// Core also checks populated hidden prompts as it builds the
+		// manager. Only drawn prompts can gain an answer from typing.
+		const drawn = new Set(drawnInputs);
+		return pendingSearchPromptData(
+			doc,
+			menu,
+			{
+				cases: casesMissing,
+				lookup: lookupMissing,
+			},
+			lookup,
+			args.searchInputs.filter(
+				(input) =>
+					drawn.has(input) ||
+					searchPromptStartingExpression(input) !== undefined,
 			),
-		[doc, menu, casesMissing, lookupMissing, lookup, drawnInputs],
-	);
+		);
+	}, [
+		doc,
+		menu,
+		casesMissing,
+		lookupMissing,
+		lookup,
+		args.searchInputs,
+		drawnInputs,
+	]);
 	const ranges = useSearchRangeOpening(
 		args.scopeKey,
 		args.environment.moduleUuid,
@@ -162,7 +187,7 @@ export function useSearchInputRunState(args: {
 		args.rangeTarget,
 		!waitingForWorker,
 	);
-	const pending =
+	const waitingForData =
 		waitingForWorker ||
 		args.waitsForConstraintCases === true ||
 		pendingPromptData !== undefined ||
@@ -176,14 +201,14 @@ export function useSearchInputRunState(args: {
 				args.session.searchAddressPicker,
 			));
 
-	const read = useMemo(
+	const initialized = useMemo(
 		() =>
 			ranges.refusal
 				? {
 						kind: "refused" as const,
 						refusal: new PreviewDataRefusal(ranges.refusal),
 					}
-				: pending
+				: waitingForData
 					? undefined
 					: readPreviewScreen(() =>
 							openSearchRunState(
@@ -192,10 +217,13 @@ export function useSearchInputRunState(args: {
 								args.session,
 								args.environment,
 								ranges.opened,
+								undefined,
+								menu,
 							),
 						),
 		[
-			pending,
+			waitingForData,
+			menu,
 			ranges.refusal,
 			ranges.opened,
 			args.scopeKey,
@@ -204,6 +232,12 @@ export function useSearchInputRunState(args: {
 			args.environment,
 		],
 	);
+	const read = useSearchOpeningCheck(
+		initialized,
+		initialized?.kind === "read" ? initialized.value.checkOpening : undefined,
+		args.evaluateOnDevice,
+	);
+	const pending = waitingForData || read === undefined;
 	/* An initial wait or refusal holds no field. A refresh within an open
 	 * screen has no new revision to reconcile until its data arrives. */
 	const webWidgets = rules.hiddenSearchField === "hidden";
@@ -276,6 +310,7 @@ export function useSearchInputRunState(args: {
 		[current.submitted, current.submittedHidden],
 	);
 	return {
+		scopeKey: current.scopeKey,
 		refreshing,
 		acceptsAnswers,
 		pendingPromptData,
@@ -284,6 +319,7 @@ export function useSearchInputRunState(args: {
 		openingStopped: ranges.stopped,
 		defaults: current.defaults,
 		openingAnswers: untouchedSearchAnswers(current),
+		hasPostedErrors: current.hasPostedErrors,
 		draft: current.draft,
 		submitted,
 		draftActive: hasNonEmptyValue(current.draft),
@@ -312,6 +348,12 @@ export function useSearchInputRunState(args: {
 			if (!acceptsAnswers()) return;
 			setStored((previous) =>
 				changeSearchRunDraft(previous, desired, next, false),
+			);
+		},
+		recordPostErrors: (rejected) => {
+			if (!acceptsAnswers()) return;
+			setStored((previous) =>
+				recordSearchPostErrors(previous, desired, rejected),
 			);
 		},
 		submit: (next, automatic) => {

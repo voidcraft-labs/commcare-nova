@@ -24,8 +24,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { BlueprintDoc, CaseListConfig, Uuid } from "@/lib/domain";
-import { searchConditionOf } from "@/lib/domain/searchConditions";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import {
 	type CaseListStepSession,
 	caseListStepSession,
@@ -35,10 +34,7 @@ import {
 	type PreviewSearchSessionValues,
 	previewSessionValues,
 } from "@/lib/preview/engine/identity";
-import {
-	expressionLookupsCovered,
-	type PreviewLookupData,
-} from "@/lib/preview/engine/lookupEvaluation";
+import { searchRequestLookupsCovered } from "@/lib/preview/engine/lookupEvaluation";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import type { SearchInputValues } from "@/lib/preview/engine/runtimeBindings";
 import {
@@ -147,27 +143,6 @@ export function submittedSearchDeviceValues(
 	return world === "failed" ? { kind: "unavailable" } : { kind: "pending" };
 }
 
-/** Only the expressions that build the request need their tables here.
- * The screen handles prompt defaults and checks separately. */
-function searchRequestLookupsCovered(
-	config: CaseListConfig,
-	lookup: PreviewLookupData | undefined,
-): boolean {
-	const condition = searchConditionOf(config);
-	return (
-		(!condition || expressionLookupsCovered(condition, lookup)) &&
-		config.searchInputs.every(
-			(input) =>
-				input.kind !== "advanced" ||
-				expressionLookupsCovered(input.predicate, lookup),
-		) &&
-		(config.searchFilters ?? []).every(
-			(filter) =>
-				!("value" in filter) || expressionLookupsCovered(filter.value, lookup),
-		)
-	);
-}
-
 /**
  * Whether the world a search's values read is there to read. The worker
  * must have arrived: a session still waiting for its worker holds none of
@@ -248,15 +223,17 @@ export function useSubmittedSearchDeviceValues(args: {
 		() => previewSessionValues(identity, withNavigationWidth(device)),
 		[identity, device],
 	);
-	// A live edit may introduce a table while retaining the same answers.
-	// Without its definition the emitter can omit a clause, and a retry
-	// changes neither the submission key nor the source of that clause.
-	const live = args.liveAction === true && args.submission !== undefined;
+	// A table can choose a clause without affecting any prompt. Both the
+	// recorder and Results must wait for it, or the emitter can omit that
+	// clause and the submission will keep the incomplete request on retry.
+	const unrecorded =
+		args.submission !== undefined && args.kept?.key !== args.submission.key;
 	const config = module?.caseListConfig;
 	const lookup = lookupStatus.kind === "data" ? lookupStatus.data : undefined;
 	const missingRequestLookup = useMemo(
-		() => live && !!config && !searchRequestLookupsCovered(config, lookup),
-		[live, config, lookup],
+		() =>
+			unrecorded && !!config && !searchRequestLookupsCovered(config, lookup),
+		[unrecorded, config, lookup],
 	);
 	const world = searchWorld({
 		session,
@@ -271,6 +248,7 @@ export function useSubmittedSearchDeviceValues(args: {
 	// and retire an in-flight evaluation on that same change. A case refresh
 	// or a wording edit keeps the request the device already sent.
 	const { doc, moduleUuid } = args;
+	const live = args.liveAction === true && unrecorded;
 	const actionSource = useMemo(
 		() =>
 			live && moduleUuid !== undefined

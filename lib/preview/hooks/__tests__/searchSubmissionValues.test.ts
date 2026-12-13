@@ -4,9 +4,19 @@
 // one submission is never sent for another.
 
 import { renderHook, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	caseListConfig,
+} from "@/lib/__tests__/docHelpers";
+import {
+	FOLLOWUP_FORM,
+	HOST_MODULE,
+	noMatchesDoc,
+} from "@/lib/commcare/__tests__/noMatchesWireFixture";
 import {
 	promptLookupContext,
 	promptLookupRows,
@@ -24,47 +34,70 @@ import {
 	sessionContext,
 	whenInput,
 } from "@/lib/domain/expression";
-import { androidDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { proseText } from "@/lib/domain/prose";
+import {
+	androidDevice,
+	webAppsDevice,
+} from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { loadSearchResultsSnapshotAction } from "@/lib/preview/engine/caseDataBinding";
 import { previewAsMe } from "@/lib/preview/engine/identity";
 import { previewLookupData } from "@/lib/preview/engine/lookupEvaluation";
 import {
+	pendingSearchPromptData,
 	searchCsqlForRead,
 	searchCsqlRejected,
 } from "@/lib/preview/engine/searchCsqlRuntime";
 import type { SearchScreenXPath } from "@/lib/preview/engine/searchExpressionEvaluation";
 import { usePreviewLookupStatus } from "@/lib/preview/engine/useLookupPreviewData";
 import { evaluateAsync } from "@/lib/preview/xpath/asyncEvaluator";
+import { usePreviewDevice } from "@/lib/session/hooks";
+import {
+	recordRegisteredCase,
+	recordSearchDeviceValues,
+	searchesAwaitingDeviceValues,
+	searchRunPastItsList,
+} from "@/lib/session/previewSearchState";
 import {
 	searchWorld,
 	submittedSearchDeviceValues,
 	useSubmittedSearchDeviceValues,
 } from "../useSearchCsqlRuntime";
+import { useSearchResultsSnapshot } from "../useSearchResultsSnapshot";
 
 const device = androidDevice();
 const worker = previewAsMe({ id: "worker", name: "Worker" });
 vi.mock("@/lib/session/hooks", () => ({
-	usePreviewDevice: () => device,
+	usePreviewDevice: vi.fn(() => device),
+	usePreviewMenuCaseSelections: () => ({}),
+	usePreviewPersonaUuid: () => undefined,
+	useAccessPhase: () => "authorized",
 }));
 vi.mock("@/lib/preview/hooks/useSelectedPreviewIdentity", () => ({
 	useSelectedPreviewIdentity: () => worker,
 }));
+const engine = {
+	evaluateSearchScreenXPath: (_module: string, xpath: SearchScreenXPath) =>
+		evaluateAsync(xpath.source, {
+			contextPath: "",
+			position: 1,
+			getValue: () => undefined,
+			resolveXPathInstance: (id) => xpath.instances.get(id),
+		}),
+};
 vi.mock("@/lib/preview/engine/provider", () => ({
-	useBuilderFormEngine: () => ({
-		evaluateSearchScreenXPath: (_module: string, xpath: SearchScreenXPath) =>
-			evaluateAsync(xpath.source, {
-				contextPath: "",
-				position: 1,
-				getValue: () => undefined,
-				resolveXPathInstance: (id) => xpath.instances.get(id),
-			}),
-	}),
+	useBuilderFormEngine: () => engine,
 }));
 vi.mock("@/lib/preview/engine/useNavigationDeviceCases", () => ({
 	useNavigationDeviceCases: () => ({ snapshot: null }),
 	useDeviceCaseDatabaseLoad: () => ({ status: "idle" }),
 }));
+const reload = vi.fn();
 vi.mock("@/lib/preview/engine/useLookupPreviewData", () => ({
 	usePreviewLookupStatus: vi.fn(() => ({ kind: "idle" })),
+	usePreviewLookupReload: () => reload,
+}));
+vi.mock("@/lib/preview/engine/caseDataBinding", () => ({
+	loadSearchResultsSnapshotAction: vi.fn(),
 }));
 
 it("rebuilds a Search action in both directions when a live edit changes the request behind the same answers", async () => {
@@ -158,14 +191,18 @@ it("rebuilds a Search action in both directions when a live edit changes the req
 const submission = { key: "search-b", answers: new Map([["name", "Ada"]]) };
 const value = { segments: { '0:["right"]': "Ada" }, choices: {} };
 
-it("waits for a table added to a submitted Search and folds the edited guard after retry", async () => {
+function searchLookup(rowsByTable = promptLookupRows) {
 	if (promptLookupContext.kind !== "available")
 		throw new Error("The prompt fixture needs its lookup tables.");
-	const lookup = previewLookupData({
+	return previewLookupData({
 		projectRevision: "1",
 		definitions: promptLookupContext.definitions,
-		rowsByTable: promptLookupRows,
+		rowsByTable,
 	});
+}
+
+it("waits for a table added to a submitted Search and folds the edited guard after retry", async () => {
+	const lookup = searchLookup();
 	const moduleUuid = testUuid("edited-lookup");
 	const id = testUuid("name");
 	const condition = ifExpr(
@@ -250,6 +287,133 @@ it("waits for a table added to a submitted Search and folds the edited guard aft
 		tables.mockReset();
 	}
 });
+
+it.each(["history", "registration"])(
+	"retries a table used only to send a form's Search after %s",
+	async (route) => {
+		const doc = noMatchesDoc();
+		doc.caseTypes?.[0].properties.push({
+			name: "village",
+			label: proseText("Village"),
+		});
+		addFixtureField(doc, FOLLOWUP_FORM, {
+			uuid: testUuid("result-count"),
+			kind: "int",
+			id: "found",
+			label: proseText("Found"),
+			default_value: count({
+				kind: "cases",
+				source: "search-results",
+				where: [],
+			}),
+		});
+		const menu = doc.modules[HOST_MODULE];
+		const config = menu.caseListConfig;
+		if (!config) throw new Error("The list needs a Search configuration.");
+		const [[tableId, rows]] = promptLookupRows;
+		const lookup = searchLookup(new Map([[tableId, rows.slice(0, 1)]]));
+		const selected = eq(prop("patient", "village"), literal("North"));
+		config.searchCondition = ifExpr(
+			matchesPattern(count({ kind: "table-rows", tableId, where: [] }), "^1$"),
+			selected,
+			eq(prop("patient", "village"), literal("South")),
+		);
+		expect(
+			pendingSearchPromptData(doc, menu, { cases: false, lookup: true }),
+		).toBeUndefined();
+		const history = route === "history";
+		const listed = {
+			kind: "completed" as const,
+			submission: "listed",
+			answers: { patient_name: "Bo" },
+			matchCount: history ? 1 : 0,
+			attempt: 1,
+			resultReceipt: "listed-response",
+		};
+		const initial = history
+			? searchRunPastItsList(
+					listed,
+					{ patient_name: "Ada" },
+					new Set(["patient_name"]),
+				)
+			: recordRegisteredCase(listed, "registered", true, true, "web-apps");
+		const tables = vi.mocked(usePreviewLookupStatus);
+		const read = vi.mocked(loadSearchResultsSnapshotAction);
+		read.mockResolvedValue({
+			kind: "data",
+			snapshot: { rows: [], totalMatches: 1, primaryIds: ["registered"] },
+		});
+		vi.mocked(usePreviewDevice).mockReturnValue(webAppsDevice());
+		tables.mockReturnValue({ kind: "error" });
+		const { result, rerender, unmount } = renderHook(() => {
+			// History runs the recorder above the form. A registration
+			// return runs the request from its starting values in the form.
+			const [search, setSearch] = useState(initial);
+			const [job] = searchesAwaitingDeviceValues({ [HOST_MODULE]: search });
+			const recorder = useSubmittedSearchDeviceValues({
+				doc,
+				moduleUuid: HOST_MODULE,
+				submission: job && {
+					key: job.submission,
+					answers: new Map(Object.entries(job.answers)),
+				},
+				onWorkedOut: (key, values) =>
+					setSearch(
+						(state) => recordSearchDeviceValues(state, key, values) ?? state,
+					),
+				sessionData: {},
+			});
+			const form = useSearchResultsSnapshot({
+				enabled: true,
+				appId: "app",
+				doc,
+				moduleUuid: HOST_MODULE,
+				formUuid: FOLLOWUP_FORM,
+				caseTypes: doc.caseTypes ?? [],
+				language: "eng",
+				searchState: search,
+			});
+			return { recorder, form };
+		});
+		try {
+			if (history) expect(result.current.recorder.kind).toBe("lookup-failed");
+			expect(result.current.form.state).toMatchObject({
+				kind: "error",
+				reason: "lookup",
+			});
+			result.current.form.retry();
+			expect(reload).toHaveBeenCalledOnce();
+			tables.mockReturnValue({ kind: "loading" });
+			rerender();
+			expect(result.current.form.state.kind).toBe("loading");
+			expect(read).not.toHaveBeenCalled();
+			tables.mockReturnValue({ kind: "data", data: lookup });
+			rerender();
+			await waitFor(() => expect(result.current.form.state.kind).toBe("data"));
+			expect(read).toHaveBeenCalledOnce();
+			expect(
+				searchCsqlForRead({
+					doc,
+					moduleUuid: HOST_MODULE,
+					caseListConfig: config,
+					keyed: false,
+					lookupNaming: lookup.naming,
+					wire: read.mock.calls[0][0].csqlRuntime,
+				}),
+			).toMatchObject({ unfoldedDeviceRead: false, query: selected });
+			tables.mockReturnValue({ kind: "error" });
+			rerender();
+			expect(result.current.form.state.kind).toBe("data");
+			expect(read).toHaveBeenCalledOnce();
+		} finally {
+			unmount();
+			read.mockReset();
+			reload.mockReset();
+			tables.mockReset();
+			vi.mocked(usePreviewDevice).mockReset();
+		}
+	},
+);
 
 describe("submittedSearchDeviceValues", () => {
 	it("sends nothing without a submission", () => {

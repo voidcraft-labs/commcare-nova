@@ -416,7 +416,10 @@ A pending Search belongs to the answers, opening and worker data that it
 checked. An edit or a new opening retires that check and makes Search
 available again. A debounced acknowledgement of the same answers keeps
 the check. When Clear runs a search, it checks the cleared widgets after
-the parent resets its response.
+the parent resets its response. Results keeps a cleared hidden field
+absent. Only a fresh opening supplies its starting value again. After a
+failed Web Apps post, a table refresh restores the fields, errors and
+required marks for that Search. Results keeps the last successful post.
 
 The Search screen has its OWN worker runtime beside the form's. A runtime
 admits one active worker scope `(entryKey, profile)` and retires the active
@@ -448,6 +451,17 @@ guesses), and `searchInputConstraintErrorsOnDevice` awaits the worker for those
 constraints through the `evaluateOnDevice` callback `CaseListScreen` supplies.
 Both judge `required.when` and `validation.rule` with the sibling answers
 bound, blank for the unanswered, exactly as Core does.
+
+Both platforms construct the query manager before a worker can edit the
+starting answers or an automatic Search can run. During construction,
+`readSearchScreenConditionsAtOpen` runs each required condition and each
+nonempty answer’s combined check in prompt order, including hidden values.
+The check follows `promptValidationTests`, so an earlier false operand can
+skip a pattern. A false result leaves the screen available. If evaluating a
+pattern fails, the screen cannot open. `useSearchOpeningCheck` waits for the
+Search worker and drops superseded results. The form evaluation worker runs
+the same checks for App Tests and fresh linked form openings. A form that
+already holds completed Search answers keeps those answers.
 
 Web Apps checks a nonblank answer in the order of the saved prompt.
 An earlier failed check skips later checks, including any pattern they
@@ -481,7 +495,9 @@ repeats the device evaluation if the query changed. Refreshing case data
 or changing a label preserves the same request. A form reading an earlier
 Search keeps the request recorded for that submission. The server also
 checks the current answer-only guards even when a browser sent an older
-request without those guards.
+request without those guards. An authored check that needs the worker
+can still leave an independent generated condition for the server to
+check. On the device the first failed check ends that field's checks.
 Each Search press takes a fresh snapshot of the submitted answers, even
 when the draft is unchanged. Android stays on Search only for the specific
 submission that found nothing. Ordinary rerenders retain that snapshot.
@@ -506,6 +522,9 @@ retry. An unrelated table failure leaves the prompt available.
 An edited action waits for every table its new request reads before
 caching the result. A retry with the same answers can then complete that
 request. An already evaluated request keeps its original values.
+Forms that read Search answers, form history and a return from registration
+also wait for tables used only by the request when no recorded values
+are available. They offer the same retry if those tables fail to load.
 
 When a worker pattern selects a branch, it sees the original answer.
 Only a direct numeric check on the selected branch applies the CSQL

@@ -23,6 +23,7 @@ import { XPathRuntime } from "../xpath/workerClient";
 import { deserializeXPathWorkerValue } from "../xpath/workerProjection";
 import {
 	PreviewDataRefusal,
+	previewDataRefusalOf,
 	readPreviewScreen,
 	workerFailureError,
 } from "./dataRefusal";
@@ -31,6 +32,7 @@ import type { FormEvaluationContext } from "./formEvaluationTypes";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
 import { previewSessionValues } from "./identity";
 import { previewLookupData } from "./lookupEvaluation";
+import { prepareOpeningSearchAnswers } from "./openingSearchAnswers";
 import { searchInputInstanceValues } from "./runtimeBindings";
 import {
 	RANGE_DRAFT_PARTS,
@@ -117,9 +119,66 @@ export async function evaluateSearchSnapshot(
 	context: FormEvaluationContext,
 ) {
 	try {
-		return await searchSnapshot(doc, input, context);
+		return await withSearchWorker(
+			input.moduleUuid,
+			context.device,
+			(evaluate) => searchSnapshot(doc, input, context, evaluate),
+		);
 	} catch (error) {
 		throw surfacedRefusal(error, "search");
+	}
+}
+
+/** A linked form can build its own query manager without showing Search.
+ * Run its pending checks before the opening records any starting answers. */
+export async function evaluateOpeningSearchSnapshot(
+	args: Parameters<typeof prepareOpeningSearchAnswers>[0],
+) {
+	const opening = prepareOpeningSearchAnswers(args);
+	if (opening?.checkOpening)
+		await withSearchWorker(
+			args.startingFor ?? args.module,
+			args.device,
+			opening.checkOpening,
+		);
+	return opening?.value;
+}
+
+async function withSearchWorker<T>(
+	moduleUuid: Uuid,
+	device: FormEvaluationContext["device"],
+	read: (
+		evaluate: (xpath: SearchScreenXPath) => Promise<boolean>,
+	) => Promise<T>,
+) {
+	let runtime: XPathRuntime | undefined;
+	const evaluateOnDevice = async (xpath: SearchScreenXPath) => {
+		runtime ??= new XPathRuntime({
+			workerFactory: createInProcessXPathWorkerFactory(),
+		});
+		const result = await runtime.request(
+			{
+				entryKey: `search:${moduleUuid}`,
+				revision: 0,
+				profile: "search",
+				source: xpath.source,
+				instances: searchScreenWorkerInstances(xpath),
+				dayNumberEpoch: previewPlatformRules(device.platform).dayNumberEpoch,
+			},
+			{ signal: AbortSignal.timeout(30_000) },
+		);
+		if (!result.ok) {
+			if (result.refusal !== undefined) throw workerFailureError(result);
+			throw new FormEvaluationInputError(
+				`The search check could not be evaluated (${result.error.code}).`,
+			);
+		}
+		return toBoolean(deserializeXPathWorkerValue(result.value));
+	};
+	try {
+		return await read(evaluateOnDevice);
+	} finally {
+		runtime?.dispose();
 	}
 }
 
@@ -127,6 +186,7 @@ async function searchSnapshot(
 	doc: BlueprintDoc,
 	input: SearchEvaluationInput,
 	context: FormEvaluationContext,
+	evaluateOnDevice: (xpath: SearchScreenXPath) => Promise<boolean>,
 ) {
 	const language = resolveAppLanguage(doc.localization, input.language);
 	const menu = projectWorkerModule(doc, language, input.moduleUuid);
@@ -241,26 +301,42 @@ async function searchSnapshot(
 			heldRanges.set(field.uuid, answer);
 		}
 	}
-	const opened = readPreviewScreen(() => {
-		const initial = openSearchRunState(
+	let opened = readPreviewScreen(() =>
+		openSearchRunState(
 			input.moduleUuid,
 			inputs,
 			session,
 			environment,
 			heldRanges,
 			opensWidgets ? rules.searchChoiceOrder : undefined,
-		);
-		if (!opensWidgets || rules.searchRangeStartingValue !== "date-picker")
-			return initial;
-		const widgets = webSearchOpeningState(inputs, initial);
-		const shown = webSearchRangeDraft(inputs, widgets.draft);
-		if (shown.unavailable)
-			throw new PreviewDataRefusal({
-				kind: "unreadable-starting-range",
-				...shown.unavailable,
-			});
-		return { ...widgets, draft: shown.draft };
-	});
+			mod,
+		),
+	);
+	if (opened.kind === "read" && opened.value.checkOpening) {
+		try {
+			await opened.value.checkOpening(evaluateOnDevice);
+		} catch (error) {
+			const refusal = previewDataRefusalOf(error);
+			if (!refusal) throw error;
+			opened = { kind: "refused", refusal };
+		}
+	}
+	if (
+		opened.kind === "read" &&
+		opensWidgets &&
+		rules.searchRangeStartingValue === "date-picker"
+	) {
+		const widgets = webSearchOpeningState(inputs, opened.value);
+		opened = readPreviewScreen(() => {
+			const shown = webSearchRangeDraft(inputs, widgets.draft);
+			if (shown.unavailable)
+				throw new PreviewDataRefusal({
+					kind: "unreadable-starting-range",
+					...shown.unavailable,
+				});
+			return { ...widgets, draft: shown.draft };
+		});
+	}
 	if (
 		opened.kind === "refused" &&
 		(initialStep !== "browse" ||
@@ -351,63 +427,36 @@ async function searchSnapshot(
 				rules.searchChoiceOrder,
 			).answers;
 		}
-		const runtime = new XPathRuntime({
-			workerFactory: createInProcessXPathWorkerFactory(),
-		});
-		try {
-			const evaluateOnDevice = async (xpath: SearchScreenXPath) => {
-				const result = await runtime.request(
-					{
-						entryKey: `search:${input.moduleUuid}`,
-						revision: 0,
-						profile: "search",
-						source: xpath.source,
-						instances: searchScreenWorkerInstances(xpath),
-						dayNumberEpoch: rules.dayNumberEpoch,
-					},
-					{ signal: AbortSignal.timeout(30_000) },
-				);
-				if (!result.ok) {
-					if (result.refusal !== undefined) throw workerFailureError(result);
-					throw new FormEvaluationInputError(
-						`The search check could not be evaluated (${result.error.code}).`,
-					);
-				}
-				return toBoolean(deserializeXPathWorkerValue(result.value));
-			};
-			if (initialized) {
-				const found = await searchInputSubmissionErrorsOnDevice(
-					rules,
-					config,
-					mod.caseType,
-					values,
-					session,
-					{ ...environment, openingSearch: true },
-					{ language, evaluateOnDevice },
-				);
-				for (const [key, value] of found) errors.set(key, value);
-				if (errors.size === 0) run = initialized;
-			} else {
-				const found = await manualSearchSubmission(
-					rules,
-					config,
-					mod.caseType,
-					values,
-					session,
-					environment,
-					{
-						language,
-						openingAnswers:
-							answers?.length === 0 ? untouchedSearchAnswers(run) : undefined,
-						evaluateOnDevice,
-					},
-				);
-				for (const [key, value] of found.errors) errors.set(key, value);
-				if (!found.openingBlocked)
-					run = changeSearchRunDraft(run, run, found.values, errors.size === 0);
-			}
-		} finally {
-			runtime.dispose();
+		if (initialized) {
+			const found = await searchInputSubmissionErrorsOnDevice(
+				rules,
+				config,
+				mod.caseType,
+				values,
+				session,
+				{ ...environment, openingSearch: true },
+				{ language, evaluateOnDevice },
+			);
+			for (const [key, value] of found) errors.set(key, value);
+			if (errors.size === 0) run = initialized;
+		} else {
+			const found = await manualSearchSubmission(
+				rules,
+				config,
+				mod.caseType,
+				values,
+				session,
+				environment,
+				{
+					language,
+					openingAnswers:
+						answers?.length === 0 ? untouchedSearchAnswers(run) : undefined,
+					evaluateOnDevice,
+				},
+			);
+			for (const [key, value] of found.errors) errors.set(key, value);
+			if (!found.openingBlocked)
+				run = changeSearchRunDraft(run, run, found.values, errors.size === 0);
 		}
 	}
 	/* The case list's step decides what the worker sees, as on the running

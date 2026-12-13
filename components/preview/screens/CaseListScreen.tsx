@@ -1010,8 +1010,7 @@ export function CaseListScreen({
 	const clearFormRef = useRef<SearchFormClear>(null);
 	const waitsForConstraintCases =
 		navigationDeviceCases.snapshot === null &&
-		((platformRules.searchFieldChecks &&
-			searchConstraintsReadRestoredCases(config?.searchInputs ?? [])) ||
+		(searchConstraintsReadRestoredCases(config?.searchInputs ?? []) ||
 			searchChoicesReadRestoredCases(config?.searchInputs ?? []) ||
 			searchDefaultsReadRestoredCases(config?.searchInputs ?? []));
 	const searchRun = useSearchInputRunState({
@@ -1030,6 +1029,7 @@ export function CaseListScreen({
 		environment: searchEnvironment,
 		rules: platformRules,
 		projectedModule: mod,
+		evaluateOnDevice: current ? evaluateSearchScreenXPath : undefined,
 		lookupLoading: lookupStatus.kind === "loading",
 		lookupLoadFailed: lookupStatus.kind === "error",
 		waitsForConstraintCases,
@@ -4598,7 +4598,7 @@ export function CaseListScreen({
 					searchRun.refusal === undefined &&
 					searchRun.pending !== true && (
 						<SearchInputForm
-							key={`${scopeEpoch}:${previewSessionId}:${moduleUuid}:${current}`}
+							key={`${searchRun.scopeKey}:${current}`}
 							clearRef={clearFormRef}
 							landmarkLabel={title ?? undefined}
 							scopeKey={moduleUuid}
@@ -4612,6 +4612,8 @@ export function CaseListScreen({
 							environment={searchEnvironment}
 							value={searchRun.draft}
 							openingAnswers={searchRun.openingAnswers}
+							hasPostedErrors={searchRun.hasPostedErrors}
+							onPostErrors={searchRun.recordPostErrors}
 							widgetAnswers={searchRun.widgetAnswers}
 							onChange={changeSearchDraft}
 							onInterruptedDraft={searchRun.holdDraft}

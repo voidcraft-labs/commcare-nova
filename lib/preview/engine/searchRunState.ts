@@ -2,6 +2,7 @@
 
 import {
 	joinMultiSelectSearchAnswer,
+	type Module,
 	MULTI_SELECT_SEARCH_ANSWER_DELIMITER,
 	type SearchInputDef,
 	searchAddressReceiveExpression,
@@ -31,7 +32,10 @@ import {
 	resolveSearchInputChoices,
 	resolveSearchInputDefaults,
 } from "@/lib/preview/engine/searchExpressionEvaluation";
-import { readSearchScreenConditionsAtOpen } from "@/lib/preview/engine/searchInputConstraints";
+import {
+	readSearchScreenConditionsAtOpen,
+	type SearchOpeningCheck,
+} from "@/lib/preview/engine/searchInputConstraints";
 import type { LookupChoice } from "@/lib/preview/engine/types";
 import type { PreviewPlatformRules } from "@/lib/preview/platform";
 import {
@@ -67,13 +71,16 @@ export interface SearchRunState {
 	/** Answers carried outside the editable keys, including saved addresses. */
 	readonly submittedHidden: SearchInputValues;
 	readonly hasSubmitted: boolean;
-	/** The worker has edited, cleared or submitted this screen. Several
+	/** The worker has edited, cleared or posted this screen. Several
 	 * changes can coalesce into a draft identical to the opening widgets. */
 	readonly responseReplaced: boolean;
+	/** A failed post keeps corrections live, including after a data refresh.
+	 * The refreshed screen judges the draft again against the new data. */
+	readonly hasPostedErrors: boolean;
 	readonly touched: ReadonlySet<string>;
 }
 
-/** A field change or a completed Search replaces the opening response. */
+/** A field change or a post, even one with errors, replaces the opening response. */
 export function untouchedSearchAnswers(run: SearchRunState) {
 	return run.responseReplaced ? undefined : run.defaults;
 }
@@ -118,6 +125,24 @@ function webSearchOpeningValues(
 	return edited ?? starting;
 }
 
+/** A Web Apps post replaces every hidden answer, including one omitted
+ * by query.js::getAnswers. Keep a cleared widget as "" while checking and
+ * refreshing the draft so opening defaults cannot fill it again. Its
+ * search-input instance and its submitted map both omit that field. */
+export function fillHiddenSearchWidgets(
+	inputs: readonly SearchInputDef[],
+	draft: SearchInputValues,
+	defaults?: SearchInputValues,
+): SearchInputValues {
+	let answers: Map<string, string> | undefined;
+	for (const input of inputs) {
+		if (input.kind !== "hidden" || draft.has(input.name)) continue;
+		answers ??= new Map(draft);
+		answers.set(input.name, defaults?.get(input.name) ?? "");
+	}
+	return answers ?? draft;
+}
+
 /** Keep Core's original defaults for a search launched directly into its
  * results. A search from the Web Apps screen sends its prompt views' values. */
 export function webSearchOpeningState(
@@ -131,16 +156,13 @@ export function webSearchOpeningState(
 		keyShapes.set(input.name, `${input.uuid}:hidden`);
 	const widgetAnswers = (draft: SearchInputValues, cleared = false) => {
 		if (hiddenWidgets.every((input) => draft.has(input.name))) return draft;
-		const seeded = cleared
-			? new Map<string, string>()
-			: webSearchOpeningValues(hiddenWidgets, opened.resolveHidden());
-		const answers = new Map(draft);
-		// A cleared widget prevents a later query refresh from reseeding the
-		// manager's raw default. The input instance omits unanswered fields.
-		for (const input of hiddenWidgets)
-			if (!answers.has(input.name))
-				answers.set(input.name, seeded.get(input.name) ?? "");
-		return answers;
+		return fillHiddenSearchWidgets(
+			hiddenWidgets,
+			draft,
+			cleared
+				? undefined
+				: webSearchOpeningValues(hiddenWidgets, opened.resolveHidden()),
+		);
 	};
 	return {
 		...opened,
@@ -353,6 +375,24 @@ export function changeSearchRunDraft(
 		submitted: visibleSubmittedAnswers(changed, changed.draft),
 		submittedHidden: desired.resolveHidden(automatic, changed.draft),
 		hasSubmitted: true,
+		hasPostedErrors: false,
+	};
+}
+
+/** Web Apps updates its prompts on a failed post (query.js::updateModels).
+ * A correction that clears the errors leaves the typing debounce alone. */
+export function recordSearchPostErrors(
+	previous: SearchRunState,
+	desired: SearchRunState,
+	rejected: SearchInputValues | undefined,
+): SearchRunState {
+	if (rejected === undefined)
+		return previous.hasPostedErrors
+			? { ...previous, hasPostedErrors: false }
+			: previous;
+	return {
+		...changeSearchRunDraft(previous, desired, rejected, false),
+		hasPostedErrors: true,
 	};
 }
 
@@ -388,6 +428,7 @@ export function restoreSearchRun(
 			),
 		),
 		hasSubmitted: true,
+		hasPostedErrors: false,
 		responseReplaced: true,
 		touched: changedKeys(base.draft, draft, base.touched, base.keyShapes),
 	};
@@ -404,6 +445,7 @@ export function clearSearchRun(
 		submitted: new Map(),
 		submittedHidden: new Map(),
 		hasSubmitted: false,
+		hasPostedErrors: false,
 		responseReplaced: true,
 		// An intentional clear must survive later default refreshes.
 		touched: new Set(base.allowedKeys),
@@ -489,6 +531,7 @@ export function buildSearchRunState(
 		submitted: new Map(),
 		submittedHidden: new Map(),
 		hasSubmitted: false,
+		hasPostedErrors: false,
 		responseReplaced: false,
 		touched: new Set(),
 	};
@@ -653,7 +696,8 @@ export function openSearchRunState(
 	environment: PreviewSearchEnvironment,
 	openedRanges?: ReadonlyMap<Uuid, Readonly<Record<string, string>>>,
 	shownChoiceOrder?: PreviewPlatformRules["searchChoiceOrder"],
-): SearchRunState {
+	menu?: Module,
+): SearchRunState & { readonly checkOpening?: SearchOpeningCheck } {
 	const read = resolveSearchInputDefaults(
 		searchInputs,
 		session,
@@ -675,13 +719,14 @@ export function openSearchRunState(
 		environment,
 		refreshed.answers,
 	);
-	readSearchScreenConditionsAtOpen(
+	const checkOpening = readSearchScreenConditionsAtOpen(
 		searchInputs,
 		opened.defaults,
 		session,
 		environment,
+		menu,
 	);
-	return opened;
+	return checkOpening ? { ...opened, checkOpening } : opened;
 }
 
 /** Core rebuilds each select in prompt order from the current answer instance.
@@ -697,7 +742,13 @@ export function refreshSearchChoices(
 	const hidden =
 		session.hiddenSearchField === "editable"
 			? new Map<string, string>()
-			: resolveSearchHiddenValues(searchInputs, session, environment);
+			: resolveSearchHiddenValues(
+					searchInputs.filter(
+						(input) => input.kind === "hidden" && !draft.has(input.name),
+					),
+					session,
+					environment,
+				);
 	const choices = new Map<string, readonly LookupChoice[] | undefined>();
 	let answers: Map<string, string> | undefined;
 	for (let pass = 0; pass < searchInputs.length; pass++) {
@@ -877,6 +928,7 @@ export function reconcileSearchRunState(
 				? desired.resolveHidden()
 				: previous.submittedHidden,
 		hasSubmitted: previous.hasSubmitted,
+		hasPostedErrors: previous.hasPostedErrors,
 		responseReplaced: previous.responseReplaced,
 		touched,
 	};

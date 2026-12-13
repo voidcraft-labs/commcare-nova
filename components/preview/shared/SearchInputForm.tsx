@@ -276,6 +276,10 @@ interface SearchInputFormProps {
 	readonly value: SearchInputValues;
 	/** The manager's raw defaults until the worker edits or submits. */
 	readonly openingAnswers?: SearchInputValues;
+	/** After a refresh, check the rejected post against the new data. */
+	readonly hasPostedErrors?: boolean;
+	/** A rejected widget post, or undefined once corrected. */
+	readonly onPostErrors?: (rejected: SearchInputValues | undefined) => void;
 	readonly widgetAnswers?: (
 		draft: SearchInputValues,
 		cleared?: boolean,
@@ -342,6 +346,8 @@ export function SearchInputForm({
 	environment,
 	value,
 	openingAnswers,
+	hasPostedErrors = false,
+	onPostErrors,
 	onChange,
 	onInterruptedDraft,
 	onSubmit,
@@ -354,7 +360,7 @@ export function SearchInputForm({
 	const { language } = useBuilderLanguage();
 	const [validationState, setValidationState] = useState({
 		scopeKey,
-		attempted: false,
+		attempted: hasPostedErrors,
 		openingBlocked: false,
 		errors: new Map<string, string>() as ReadonlyMap<string, string>,
 	});
@@ -572,14 +578,21 @@ export function SearchInputForm({
 		[platformRules.searchRangeStartingValue, searchInputs, sourceDraft],
 	);
 	const draft = displayed.draft;
+	// A parent render can replace these callbacks without retiring a check
+	// or restarting the typing delay.
+	const onChangeRef = useRef({ onChange, onInterruptedDraft, onPostErrors });
+	useLayoutEffect(() => {
+		onChangeRef.current = { onChange, onInterruptedDraft, onPostErrors };
+	}, [onChange, onInterruptedDraft, onPostErrors]);
 	// Capture earlier answers when the worker presses Search. Resolving an
 	// older request can rebuild them without changing this draft or its choices.
 	const judgeSubmission = useCallback(
 		async (
 			candidate: SearchInputValues,
 			submissionEnvironment: PreviewSearchEnvironment,
-			quiet = false,
+			action: "submit" | "clear" | "correction",
 		) => {
+			const quiet = action === "clear";
 			const request = ++validationRequestRef.current;
 			const superseded = () => request !== validationRequestRef.current;
 			const caseListConfig = {
@@ -629,6 +642,12 @@ export function SearchInputForm({
 			}
 			if (superseded()) return undefined;
 			const { errors, openingBlocked } = result;
+			if (platformRules.searchFieldChecks && !openingBlocked) {
+				if (action === "submit" && errors.size > 0)
+					onChangeRef.current.onPostErrors?.(result.values);
+				else if (action === "correction" && errors.size === 0)
+					onChangeRef.current.onPostErrors?.(undefined);
+			}
 			lastValidatedDraftRef.current = draft;
 			setValidationFailure(undefined);
 			setCheckRefusal(undefined);
@@ -688,7 +707,7 @@ export function SearchInputForm({
 		) {
 			return;
 		}
-		void judgeSubmission(draft, correctionEnvironment());
+		void judgeSubmission(draft, correctionEnvironment(), "correction");
 	}, [
 		awaitingWorker,
 		draft,
@@ -798,18 +817,6 @@ export function SearchInputForm({
 	//     `onChangeRef.current.onChange(draft)` so the parent's controlled
 	//     echo doesn't trigger a second emission.
 	const lastEmittedRef = useRef<SearchInputValues>(value);
-
-	// Pin the callback in a ref so the debounce effect's deps stay
-	// `[draft]` alone. A parent passing an inline arrow
-	// `(next) => setValues(next)` produces a fresh `onChange`
-	// identity every render; if the debounce effect depended on
-	// `onChange`, each parent re-render under 300 ms would clean up
-	// and reschedule the pending timer, and the upward emission
-	// would never actually fire under sustained re-render pressure.
-	const onChangeRef = useRef({ onChange, onInterruptedDraft });
-	useEffect(() => {
-		onChangeRef.current = { onChange, onInterruptedDraft };
-	}, [onChange, onInterruptedDraft]);
 
 	// Sync external `value` changes into the local draft AND stamp
 	// `lastEmittedRef` so the debounce effect's "draft already
@@ -927,7 +934,11 @@ export function SearchInputForm({
 		const posted = widgetAnswers(draft);
 		setValidating(true);
 		// Only the newest validation can retire the busy state.
-		const judged = judgeSubmission(posted, environment, quiet);
+		const judged = judgeSubmission(
+			posted,
+			environment,
+			quiet ? "clear" : "submit",
+		);
 		const request = validationRequestRef.current;
 		try {
 			const result = await judged;

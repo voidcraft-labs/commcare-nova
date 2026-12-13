@@ -115,6 +115,85 @@ function locationInput(uuid: typeof FIRST, name: string, property: string) {
 	);
 }
 
+it.each(["direct", "alias", "worker guard"] as const)(
+	"keeps a cleared hidden answer absent on a %s Results check",
+	async (source) => {
+		const message = "Leave Region blank.";
+		const validation = {
+			rule: eq(count(term(input(SECOND))), literal(0)),
+			message,
+		};
+		const name = source === "direct" ? "phone" : "lookup";
+		const config: CaseListConfig = {
+			...resolveCaseListConfig({
+				columns: [],
+				searchInputs: [
+					hiddenSearchInputDef(
+						SECOND,
+						"region",
+						"Region",
+						term(literal("north")),
+					),
+					source === "worker guard"
+						? advancedSearchInputDef(FIRST, name, "Phone", "text", matchAll(), {
+								validation,
+							})
+						: simpleSearchInputDef(FIRST, name, "Phone", "text", "phone", {
+								validation,
+							}),
+				],
+			}),
+			...(source === "worker guard" && {
+				searchCondition: ifExpr(
+					matchesPattern(sessionContext("username"), "^asha$"),
+					whenInput(input(FIRST), eq(prop("patient", "phone"), input(FIRST))),
+					matchAll(),
+				),
+			}),
+		};
+		const session = {
+			context: { username: "asha" },
+			user: {},
+			userPropertySlugs: {},
+		};
+		const environment = validationEnvironment(config);
+		const omitted = new Map([[name, "123"]]);
+		const supplied = new Map(omitted).set("region", "north");
+		for (const [values, opening, expected] of [
+			[omitted, false, undefined],
+			[omitted, true, message],
+			[supplied, false, message],
+		] as const) {
+			const args = [
+				WEB_APPS_RULES,
+				config,
+				"patient",
+				values,
+				session,
+				opening
+					? { ...environment, openingSearch: true as const }
+					: environment,
+			] as const;
+			expect(searchInputSubmissionErrors(...args).get(name)).toBe(expected);
+			const checked = await searchInputSubmissionErrorsOnDevice(...args, {
+				evaluateOnDevice: evaluateOnWorker,
+			});
+			expect(checked.get(name)).toBe(expected);
+		}
+		expect(omitted.has("region")).toBe(false);
+		expect(
+			searchInputSubmissionErrors(
+				ANDROID_RULES,
+				config,
+				"patient",
+				supplied,
+				session,
+				environment,
+			).size,
+		).toBe(0);
+	},
+);
+
 describe("a Search answer containing both quotation marks", () => {
 	const value = `O'Brien said "hello"`;
 	const worker = previewAsMe({ id: "worker", name: "Worker" });
@@ -1515,6 +1594,41 @@ describe("searchInputSubmissionErrors — Search screen required conditions and 
 			).resolves.toEqual(expected);
 		},
 	);
+
+	it("rechecks the generated match after an edit even when the authored check needs the worker", async () => {
+		const quoted = `O'Brien said "hello"`;
+		const answers = new Map([["phone", quoted]]);
+		for (const property of ["phone", "case_name"]) {
+			const config = resolveCaseListConfig({
+				columns: [],
+				searchInputs: [
+					simpleSearchInputDef(FIRST, "phone", "Phone", "text", property, {
+						validation: { rule: matchesPattern(input(FIRST), "^O") },
+					}),
+				],
+			});
+			const environment = validationEnvironment(config);
+			const worker = await searchInputSubmissionErrorsOnDevice(
+				WEB_APPS_RULES,
+				config,
+				"patient",
+				answers,
+				undefined,
+				environment,
+				{ evaluateOnDevice: evaluateOnWorker },
+			);
+			const replay = searchInputSubmissionErrors(
+				WEB_APPS_RULES,
+				config,
+				"patient",
+				answers,
+				undefined,
+				environment,
+			);
+			expect(replay).toEqual(worker);
+			expect(replay.has("phone")).toBe(property === "case_name");
+		}
+	});
 
 	it("lets an authored check message win over the CSQL quote error on one prompt", () => {
 		// The worker can act on the authored sentence directly; the system

@@ -70,8 +70,8 @@ import { previewSessionValues } from "./identity";
 import { previewLookupData } from "./lookupEvaluation";
 import { openingRecordChoices } from "./namedFormOpeningRecords";
 import { openingCaseAssignments } from "./openingCaseAssignments";
-import { openingSearchAnswers } from "./openingSearchAnswers";
 import { searchInputInstanceValues } from "./runtimeBindings";
+import { evaluateOpeningSearchSnapshot } from "./searchEvaluation";
 import {
 	availablePages,
 	pagesToValidate,
@@ -385,7 +385,7 @@ async function runFormSnapshot(
 				context.searchAnswers.map(({ name, value }) => [name, value]),
 			);
 		else if (input.searchAnswers === undefined && authorized)
-			searchAnswers = openingSearchAnswers({
+			searchAnswers = await evaluateOpeningSearchSnapshot({
 				doc,
 				form: input.formUuid,
 				module: module.uuid,

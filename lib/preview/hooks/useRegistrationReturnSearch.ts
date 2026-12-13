@@ -17,6 +17,7 @@ import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
 import { previewSessionValues } from "@/lib/preview/engine/identity";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import { moduleSearchReadsCaseDatabase } from "@/lib/preview/engine/searchCsqlRuntime";
+import { searchConstraintsReadRestoredCases } from "@/lib/preview/engine/searchExpressionEvaluation";
 import {
 	openSearchRunState,
 	withHiddenValues,
@@ -33,6 +34,7 @@ import {
 	useCaseListStepSession,
 	useSubmittedSearchDeviceValues,
 } from "./useSearchCsqlRuntime";
+import { useLinkedSearchOpening } from "./useSearchOpeningCheck";
 import { useSelectedPreviewIdentity } from "./useSelectedPreviewIdentity";
 
 /**
@@ -63,16 +65,20 @@ export function useRegistrationReturnSearch(args: {
 			? "waiting"
 			: searchWorld({
 					session,
-					readsCaseDatabase: moduleSearchReadsCaseDatabase(module),
+					readsCaseDatabase:
+						moduleSearchReadsCaseDatabase(module) ||
+						searchConstraintsReadRestoredCases(
+							module.caseListConfig?.searchInputs ?? [],
+						),
 					deviceCases: deviceCases.snapshot,
 					deviceCasesLoad: deviceCasesLoad.status,
 					lookup,
 				});
-	const opened = useMemo(() => {
+	const initial = useMemo(() => {
 		if (moduleUuid === undefined || module === undefined || world !== "ready")
 			return undefined;
-		return readPreviewScreen(() => {
-			const state = openSearchRunState(
+		return readPreviewScreen(() =>
+			openSearchRunState(
 				moduleUuid,
 				module.caseListConfig?.searchInputs ?? [],
 				session,
@@ -83,9 +89,8 @@ export function useRegistrationReturnSearch(args: {
 					sessionData: step.data,
 					caseDatabase: deviceCases.snapshot,
 				},
-			);
-			return withHiddenValues(state.defaults, state.resolveHidden());
-		});
+			),
+		);
 	}, [
 		doc,
 		moduleUuid,
@@ -96,6 +101,18 @@ export function useRegistrationReturnSearch(args: {
 		step.data,
 		deviceCases.snapshot,
 	]);
+	const ready = useLinkedSearchOpening(
+		moduleUuid,
+		initial,
+		initial?.kind === "read" ? initial.value.checkOpening : undefined,
+	);
+	const opened = useMemo(() => {
+		if (ready?.kind !== "read") return ready;
+		const state = ready.value;
+		return readPreviewScreen(() =>
+			withHiddenValues(state.defaults, state.resolveHidden()),
+		);
+	}, [ready]);
 	const deviceValues = useSubmittedSearchDeviceValues({
 		doc,
 		moduleUuid,
@@ -122,6 +139,7 @@ export function useRegistrationReturnSearch(args: {
 		if (opened.kind === "refused")
 			return { kind: "refused", reason: opened.refusal.reason };
 		if (valuesKind === "unavailable") return { kind: "unavailable", retry };
+		if (valuesKind === "lookup-failed") return { kind: "lookup-failed" };
 		if (valuesKind !== "ready") return { kind: "waiting" };
 		return { kind: "ready", answers: opened.value, csqlRuntime };
 	}, [submission, world, opened, valuesKind, csqlRuntime, retry]);

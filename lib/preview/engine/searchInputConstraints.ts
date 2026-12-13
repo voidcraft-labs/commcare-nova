@@ -27,9 +27,14 @@
 // holds no Pattern engine, so a pattern-bearing constraint is Preview's to
 // enforce, the same standing a lookup-bearing one has there.
 
+import type { RuntimeCsqlRejection } from "@/lib/commcare/csql/segment";
 import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
 import { workerPromptCheck } from "@/lib/commcare/generatedSearchWording";
+import { promptValidationTests } from "@/lib/commcare/suite/case-search/searchPrompts";
+import { buildRuntimeCsqlPromptValidations } from "@/lib/commcare/suite/case-search/xpathQuery";
+import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
+	type Module,
 	type SearchInputDef,
 	searchInputRequiredMessage,
 	searchInputValidationMessage,
@@ -44,17 +49,22 @@ import {
 import { readsSearchConstraintCaseQuery } from "@/lib/domain/expression/ruleSets";
 import type { LanguageTag } from "@/lib/domain/localization";
 import type { PreviewPlatformRules } from "../platform";
+import { PreviewDataRefusal, previewDataRefusalOf } from "./dataRefusal";
 import type { PreviewSearchSessionValues } from "./identity";
 import { predicateLookupsCovered } from "./lookupEvaluation";
 import {
 	type SearchInputValues,
 	withSearchInputExpressionValues,
 } from "./runtimeBindings";
+import { evaluateCheck } from "./searchCheckEvaluation";
+import { previewSearchChecks } from "./searchCsqlRuntime";
 import {
 	emitPreviewSearchPredicate,
 	evaluatePreviewSearchPredicate,
 	type PreviewSearchEnvironment,
 	type SearchScreenXPath,
+	searchScreenTree,
+	withSeededHiddenValues,
 } from "./searchExpressionEvaluation";
 
 /** The platform's rule for a Search field's required condition and checks:
@@ -284,46 +294,128 @@ export async function searchInputRequiredMarksOnDevice(
 	return marks;
 }
 
-/**
- * Read the Search screen's conditions as it opens, as Core's query manager
- * reads them whatever the platform does with the verdicts
- * (`RemoteQuerySessionManager.java`: its constructor runs
- * `validateUserAnswers`, which Formplayer reaches through
- * `QueryScreen.init` and Android through
- * `QueryRequestActivity.initRemoteQuerySessionManager`): every visible
- * prompt's required condition, and the check of each prompt its starting
- * value answers. A read of data the device lacks (a place key of a worker
- * assigned nowhere) throws Core's refusal, which stops the screen on both
- * platforms, though Android shows no mark and checks no answer. A
- * pattern-bearing condition, and one whose lookup carriers the held
- * snapshot does not cover, is left unread here.
- */
+export type SearchOpeningCheck = (
+	evaluate: SearchInputConstraintDeviceOptions["evaluateOnDevice"],
+) => Promise<void>;
+
+/** Core's query manager evaluates each requirement and each answered
+ * prompt's full assertion on both platforms, before drawing any widgets.
+ * A false assertion records a field error, so the screen still opens.
+ * A failed evaluation stops it, even on Android. Keep the emitted AND
+ * order, including imported checks that place a guard before a pattern. */
 export function readSearchScreenConditionsAtOpen(
 	searchInputs: readonly SearchInputDef[],
 	startingValues: SearchInputValues,
 	session: PreviewSearchSessionValues,
 	environment: PreviewSearchEnvironment,
-): void {
-	const judge = constraintJudge(
+	menu: Module | undefined = environment.doc.modules[environment.moduleUuid],
+): SearchOpeningCheck | undefined {
+	if (!searchInputs.length) return;
+	const opening = { ...environment, openingSearch: true as const };
+	const values = withSeededHiddenValues(
 		searchInputs,
 		startingValues,
 		session,
-		{ ...environment, openingSearch: true },
-		undefined,
+		opening,
 	);
-	const answers = withSearchInputExpressionValues(
-		searchInputs,
-		startingValues,
-		{
-			opening: true,
-		},
+	const answers = withSearchInputExpressionValues(searchInputs, values, {
+		opening: true,
+	});
+	const contexts = moduleExpressionContexts(
+		environment.doc,
+		environment.moduleUuid,
+		environment.lookup?.naming,
 	);
-	for (const input of searchInputs) {
-		if (input.kind === "hidden") continue;
-		judge(input.required?.when, input.uuid, "search_input_required_when");
-		if ((answers.get(input.name) ?? "") !== "")
-			judge(input.validation?.rule, input.uuid, "search_input_validation_rule");
+	const config = menu?.caseListConfig;
+	const emission =
+		config && answers.size
+			? previewSearchChecks(
+					environment.doc,
+					environment.moduleUuid,
+					config,
+					menu?.caseType,
+					environment.lookup,
+				)
+			: undefined;
+	const rejections = new Map<WireExpr, RuntimeCsqlRejection>();
+	const guards = buildRuntimeCsqlPromptValidations(
+		emission ?? undefined,
+		rejections,
+	);
+
+	function* reads(): Generator<
+		{ input: SearchInputDef; xpath: SearchScreenXPath },
+		void,
+		boolean
+	> {
+		for (const input of searchInputs) {
+			const tree = (predicate: Expression, slot: ConstraintCheck["slot"]) =>
+				searchScreenTree(
+					predicate,
+					contexts({ slot, member: { searchInputUuid: input.uuid } }),
+					session,
+					environment.lookup,
+				);
+			const check = (test: WireExpr) =>
+				evaluateCheck(
+					test,
+					{ searchInputs },
+					values,
+					session,
+					opening,
+					rejections.get(test),
+				);
+			const when = input.kind !== "hidden" && input.required?.when;
+			if (when && judgeable(when, opening, undefined)) {
+				const result = check(tree(when, "search_input_required_when"));
+				if (typeof result === "object") yield { input, xpath: result };
+			}
+			if (!answers.get(input.name)) continue;
+			const rule = input.kind !== "hidden" && input.validation?.rule;
+			if (rule && !judgeable(rule, opening, undefined)) continue;
+			const authored = rule
+				? tree(rule, "search_input_validation_rule")
+				: undefined;
+			for (const test of promptValidationTests(
+				input,
+				guards.get(input.name),
+				authored,
+			)) {
+				const result = check(test);
+				const holds =
+					typeof result === "object" ? yield { input, xpath: result } : result;
+				if (!holds) break;
+			}
+		}
 	}
+
+	const initial = reads();
+	const first = initial.next();
+	if (first.done) return;
+	// Each subscription owns its cursor. An obsolete screen can stop
+	// sending checks without changing the next opening's answers.
+	let resume = true;
+	return async (evaluate) => {
+		const checks = resume ? initial : reads();
+		let step = resume ? first : checks.next();
+		resume = false;
+		while (!step.done) {
+			const { input, xpath } = step.value;
+			let holds: boolean;
+			try {
+				holds = await evaluate(xpath);
+			} catch (error) {
+				throw (
+					previewDataRefusalOf(error) ??
+					new PreviewDataRefusal({
+						kind: "search-opening-check",
+						input: input.label || input.name,
+					})
+				);
+			}
+			step = checks.next(holds);
+		}
+	};
 }
 
 /** One constraint to judge: which prompt, what it says, and how the
