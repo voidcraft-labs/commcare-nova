@@ -88,7 +88,7 @@ const doc = {
 const viewer = params.get("viewer") === "true";
 /* The member's Project role: `admin` may stop publishing, `editor` may not. */
 const role = params.get("role") ?? undefined;
-/* The App setup Publishing section in place of the dialog. */
+/* The App setup Publishing section stays mounted behind the dialog. */
 const section = params.get("section") === "true";
 /* `server:domain` of a project space the check when the builder opens found
  * changed in CommCare HQ, as `HqChangesCheck` writes it to the session. */
@@ -241,10 +241,9 @@ function Content() {
 			<Button onClick={() => setDestination("beta")}>
 				Change deployment target
 			</Button>
+			{mounted && section && <PublishingSection />}
 			{mounted &&
-				(section ? (
-					<PublishingSection />
-				) : params.get("links") === "true" ? (
+				(params.get("links") === "true" ? (
 					<DeploymentEntryPointLinks
 						appId={appId}
 						view={{

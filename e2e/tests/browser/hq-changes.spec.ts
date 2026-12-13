@@ -10,7 +10,10 @@ import type {
 	HqChangesReview,
 	HqChangesStage,
 } from "@/lib/deployment/hqChanges/types";
-import { APP_PREVIEW_NOTE } from "@/lib/deployment/remoteChanges";
+import {
+	APP_PREVIEW_NOTE,
+	hqChangedMessage,
+} from "@/lib/deployment/remoteChanges";
 import { buildSetupArtifact } from "@/lib/deployment/setupArtifact";
 import {
 	type DeploymentRemoteChange,
@@ -828,6 +831,159 @@ test("a save in CommCare HQ that changed nothing leaves Upload available after a
 	} finally {
 		finishRecording.resolve();
 		finishReading.resolve();
+		await routes.removeAll();
+		await closePageWithUnload(page);
+		await streams.close();
+	}
+});
+
+test("recording an unchanged HQ app keeps table and place choices visible after a peer edit", async ({
+	page,
+}) => {
+	const table = {
+		kind: "lookup-table",
+		novaResourceId: "table-clinics",
+		observedDigest: "digest-clinics",
+	} as const;
+	const place = {
+		kind: "location",
+		novaResourceId: "place-north",
+		observedDigest: "digest-north",
+	} as const;
+	const resources: DeploymentRemoteChange[] = [
+		{
+			...table,
+			name: "Clinics",
+			identity: "clinics",
+			parts: ["A row changed"],
+			note: null,
+			baselineKnown: true,
+			since: PUBLISHED,
+			canBringIn: false,
+		},
+		{
+			...place,
+			name: "North",
+			identity: "north",
+			parts: ["The name changed"],
+			note: null,
+			baselineKnown: true,
+			since: PUBLISHED,
+			canBringIn: false,
+		},
+	];
+	function refused(
+		remoteChanges: DeploymentRemoteChange[],
+	): PublishResponseBody {
+		return {
+			...CHANGED_IN_HQ,
+			refusal: {
+				...CHANGED_IN_HQ.refusal,
+				remoteChanges,
+				failure: {
+					code: "hq_changed",
+					message: hqChangedMessage(remoteChanges),
+					details: remoteChanges.map((change) => change.name),
+				},
+			},
+		};
+	}
+	const nextTable = { ...table, observedDigest: "digest-new-rows" };
+	const answers = [
+		refused([APP_CHANGE, ...resources]),
+		refused([{ ...resources[0], ...nextTable }, resources[1]]),
+		LANDED,
+	];
+	const streams = await appStreams();
+	const routes = removableRoutes(page);
+	const finishRecording = Promise.withResolvers<void>();
+	try {
+		let view = recordView();
+		await answerNova(page, () => [view], streams.route("own"));
+		const uploads = await recorded(
+			routes,
+			"/api/commcare/upload",
+			(route, index) => route.fulfill({ json: answers[index] }),
+		);
+		await recorded(routes, "/api/commcare/changes/review", (route) =>
+			fulfillStream(route, stream(unchangedSave)),
+		);
+		const bringIns = await recorded(
+			routes,
+			"/api/commcare/changes/bring-in",
+			async (route) => {
+				await finishRecording.promise;
+				await fulfillStream(
+					route,
+					stream({ kind: "recorded", deployment: recordView() }),
+				);
+			},
+		);
+		await publish(page);
+		await expect.poll(() => bringIns.length).toBe(1);
+		const clinics = page.getByRole("checkbox", {
+			name: "Publish over this Clinics",
+		});
+		const north = page.getByRole("checkbox", {
+			name: "Publish over this North",
+		});
+		const publishOver = page.getByRole("button", {
+			name: "Publish over these changes",
+			exact: true,
+		});
+		await clinics.check();
+		await expect.poll(() => streams.openedBy("own")).toBe(1);
+		view = recordView({
+			ids: ["lookup-session-column-added"],
+			touchesWorkers: true,
+			of: "next-publish",
+		});
+		await streams.send("mutation", {
+			seq: 1,
+			kind: "autosave",
+			actorId: "peer",
+			batchId: "peer-change",
+			mutations: [{ kind: "setAppName", name: "Peer changed title" }],
+		});
+		const warning = page.getByText(
+			FIRST_PUBLISH_SENTENCES["lookup-session-column-added"],
+		);
+		await expect(warning).toBeVisible();
+		finishRecording.resolve();
+		await expect(panel(page)).toHaveCount(0);
+		await expect(warning).toBeVisible();
+		await expect(page.getByRole("alert").getByRole("listitem")).toHaveText([
+			"Clinics",
+			"North",
+		]);
+		await expect(clinics).toBeChecked();
+		await expect(north).not.toBeChecked();
+		await expect(publishOver).toBeDisabled();
+		expect(uploads).toHaveLength(1);
+		await north.check();
+		await publishOver.click();
+
+		/* HQ changed only the table again. The place's tick still answers
+		 * its question, but the new table needs a fresh choice. */
+		await expect(clinics).not.toBeChecked();
+		await expect(north).toBeChecked();
+		await expect(publishOver).toBeDisabled();
+		expect(uploads[1]).toMatchObject({
+			discard_remote_changes: [table, place],
+			lookupSessionNoticeShown: true,
+		});
+		await clinics.check();
+		await publishOver.click();
+		await expect(
+			page.getByText(APP_PREVIEW_NOTE, { exact: true }),
+		).toBeVisible();
+		expect(uploads).toHaveLength(3);
+		expect(uploads[2]).toMatchObject({
+			discard_remote_changes: [place, nextTable],
+			lookupSessionNoticeShown: true,
+		});
+	} finally {
+		finishRecording.resolve();
 		await routes.removeAll();
 		await closePageWithUnload(page);
 		await streams.close();
