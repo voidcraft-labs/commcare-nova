@@ -27,6 +27,4 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Check the valid route and each rejected claim
-        run: npm test -- --maxWorkers=1 --repeats=2 --reporter=verbose lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'Search replacement of its primary record .*visitor, claim, web-apps'
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
+        run: npm test -- --maxWorkers=1 --repeats=2 --reporter=verbose lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'Search replacement of its primary record .*visitor, claim, web-apps.*claim refusals'

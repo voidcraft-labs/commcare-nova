@@ -8777,8 +8777,8 @@ it.each([
 				expect(await choose(result)).toMatchObject({ kind: "reopen" });
 				const choice = { selection, caseId: replacement, search: result };
 				const claimRequest = { ...launch, previous, choice };
-				// Check all rejected claims on a fresh copy of the same app.
-				// The matching opening journey claims, restores and submits the case.
+				// Prove that rejected requests leave the same opening usable.
+				// The other journey carries a first-time claim through submission.
 				if (outcome === "claim refusals") {
 					// The ordinary menu still needs its parent. Only the signed
 					// picker can supply this Search without a menu selection.
@@ -8822,13 +8822,13 @@ it.each([
 						[app],
 					);
 					expect(claims.rows).toEqual([]);
-					return;
 				}
 				const claim = await claimFormSearchResultAction(claimRequest, device);
 				expect(claim, JSON.stringify(claim)).toMatchObject({
 					kind: "claimed",
 					created: [replacement],
 				});
+				if (outcome === "claim refusals") return;
 			}
 			if (actualType === "outreach")
 				expect(await choose()).toMatchObject({ kind: "reopen" });
