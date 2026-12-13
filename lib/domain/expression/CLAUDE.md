@@ -140,12 +140,26 @@ rebind only their context node, retaining the original slot, source node,
 profile, and entry supplies. `expressionContextAtPath` performs the same rebinding
 for the editor's semantic path.
 
+`caseQueryKeyType` asks the checker for the case type of an ID before
+binding the candidate row. A form's nested case query hides the enclosing
+candidate even during that step. The checker keeps ID inference separate
+from the full walk so a projected ID does not require checking all nested
+predicates again. The full walk checks those predicates in their actual rows.
+
 `typeOf` uses the same walk and cache without applying the slot's root expectation.
 Its `NodeType` separates semantic `data`, Core's native `held` class, and optional
 record identity `caseIdOf`. `scalarDataType` projects scalar data for consumers
 that need it; row nodes and sequences have no scalar projection. Case-query row
 typing follows an explicit record-type predicate or identity-bearing case-id
 comparison. A custom property's qualifier never invents the query's row type.
+A form's `case-index` term retains the case type that owns the link. Its
+`caseIdOf` is the unique declared destination of that index on the device
+case row. A missing or ambiguous link supplies no type to another query.
+The same rule applies when a repeat's row ID comes from an index projection.
+An existing ID equality can instead bind the row to the proven owner of
+the projected index. Its properties keep their reference identities. Only
+an unchanged equality supplies that prior binding when editing. New ID
+operands follow the declared destination.
 In a record rule `sleep(ms, value)` types as `value`, which Core returns as it
 evaluated (`XPathSleepFunc.evalBody`); the list filter and the calculated sort
 of a menu without Search hold it (`vocabulary/caseRowDraws.ts`), and the case
@@ -371,6 +385,46 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   admits them; where a device evaluates one, it must be a single choice, since a
   device tests the whole value as one choice, and a value of no type (a `null`)
   is refused there too, since it prints as the blank text does.
+  Both operands must give Core strings in every result branch. This includes
+  branches of a Hidden Value, a generated case change or a Connect
+  calculation, even through copies of that value. `calculatedSource` checks
+  those branches in the slot where the calculation runs. A form can copy
+  a case ID or read through a wildcard root even where the submission
+  rule can read only the copy. A calculated ID in a repeat keeps its class
+  through a copy or `id-of`. A root create sets its ID as text at opening,
+  and a lookup by ID also returns text. A relationship taken from an
+  answer keeps that answer's class. A Hidden Value bound to a Time or
+  to one or several choices gives a calculated Date to XPath as text.
+  A successful `index-of` returns a number even though a miss gives blank text.
+  A query repeat's row index is a number in the count placement, where
+  `jr-insert` writes an integer element. Model iteration keeps the
+  index in an untyped attribute and XPath reads its text.
+  Numbers and Booleans keep their classes (`Recalculate.java::wrapData`).
+  The checker follows a shared calculation separately through a choice
+  answer and through a direct read. When the export
+  wraps a fixed column such as an external ID in its text guard, a later
+  read gets text. The same applies to formatted date and time answers,
+  including those saved through a parent link. Where Case Management
+  names a case or saves its external ID directly from a Date and time
+  question, the case node holds the answer's calendar day as a Date.
+  A Save to Case calculation that formats the same day gives text.
+  A timestamp formatter
+  leaves a copied value of unknown type alone. A raw name, owner or
+  linked case ID also keeps its original class. Case Management reads
+  the answer directly for an owner, including a parent's owner. A
+  worker update or an Advanced load can rename a case directly from
+  an answer unless an action supplies its trimmed or formatted sibling.
+  Ordinary Save to Case name and owner calculations give text. Before a first
+  publish, the first eligible worker update takes the Basic action.
+  When several changes share an Advanced load, a property read names
+  the first change and takes its value from the change that supplies
+  that property. Each source uses one
+  context so a cycle reaches the checker's existing recursion guard.
+  A record Boolean
+  literal prints as quoted text, while a Boolean calculation does not.
+  Annotating a number as text leaves it unquoted. For a device, the checker
+  refuses that spelling in membership and in comparisons with a whole
+  multiple-choice answer, including the tests within `in` and `switch`.
 - `quotient` divides whole numbers: the record checker refuses a decimal
   operand (`number-value` reason `whole-number-quotient`), as the record
   dialect does; `div` divides decimals.
@@ -400,9 +454,13 @@ never stored raw-XPath validation codes. There is no printed-source checker.
   normalization materializes that proven direction. Remaining paths expand to
   `(<ancestor-form> or <subcase-form>)` in CSQL; Postgres compiles their two
   single-hop variants as a `unionAll`.
-- `parent` is the only relation identifier the `CaseType.parent_type` graph can
-  infer. Every custom saved index name needs an explicit `throughCaseType` /
-  `ofCaseType`; never pretend a custom index follows the `parent_type` graph.
+- A named link can supply its destination when the effective catalog has one
+  matching case type in the requested direction. A custom link with no known
+  destination or several possible destinations needs an explicit
+  `throughCaseType` or `ofCaseType`. The Builder compares every effective link
+  in `inferenceFingerprint`. A group condition can change which case receives
+  a link and invalidate a different menu's filter even when every property
+  keeps its type.
 - A repeat count's expectation is a whole number: `int`, or a read of a single
   select whose inline choices are whole numbers (ASCII digits with an optional
   sign, inside Java's `int` range, the part of `Integer.parseInt` Nova admits).
@@ -419,7 +477,8 @@ never stored raw-XPath validation codes. There is no printed-source checker.
 - A query repeat's `relevant` evaluates at its row (`{kind: "field", uuid}`),
   in both placements, so a stored condition prints relative to the row.
 - `count(self)` is the cardinality of the current row: `1` without a filter, or
-  `1`/`0` according to its `where`.
+  `1`/`0` according to its `where`. The condition runs inline, so a relative
+  path still starts at the enclosing form node or candidate record.
 - `case-list-search-text` is a value arm, not a `Term`: it names no identity,
   since no datum supplies it and its node names no list. It is what the worker
   typed into the evaluating entry's one case list's search box, read as text
@@ -554,6 +613,34 @@ Python or Postgres.
 
 ## Record rules worth knowing
 
+- When a calculation reads a submitted case change, derive the answer from
+  its placement. A worker name or fixed text property can read the original
+  answer directly. If another change creates a trimmed answer for the same
+  question, the worker change can read that sibling too. Resolve the shared
+  form once before classifying either value.
+- A whole Save to Case property calculation can use the form's numeric
+  conversion on its own answers. `caseWriteNumberText.ts` recognizes only
+  direct answers typed as whole numbers, decimals or text, numeric literals,
+  unary minus, the five form arithmetic operators and one-argument `number()`.
+  A calculation that uses a Text answer or an explicit conversion takes
+  Core's form rules in that slot, including the normal single-answer check
+  through every nested call. Its number is submitted as text and follows
+  ordinary assignment to the destination, including a declared single-choice
+  property. Fixed text columns keep their own trim and length checks. Plain
+  numeric arithmetic keeps its numeric writer type. A guard, case ID, record
+  query or branch of a different expression gets no extra calls or coercions.
+  A direct answer can retain a relative path from its own case bind,
+  including within a repeat. Inside a record predicate a relative path
+  starts at the candidate. The checker and reader both use
+  `ExpressionContext.inRecordPredicate` for the implicit predicate around
+  a case or link ID and for explicit record queries. The checker also
+  marks the operands a related property moves into a generated predicate
+  (`operandInRelationPredicate`). The property still names the starting
+  case in the authored expression, so the checker keeps its case type and
+  reports the relative answer at its original path. Sibling conditions
+  and the two comparisons of a range keep independent scopes. The innermost
+  step determines the context, even when a form step and a record query
+  nest. A retained ID calculated directly has no such predicate.
 - Record slots keep condition and value positions as a rule: a value where a
   condition belongs, or a condition where a value belongs, is `record-position`
   (reasons `condition-expected` and `value-expected`). Form logic takes Core's

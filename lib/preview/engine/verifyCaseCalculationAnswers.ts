@@ -14,14 +14,19 @@ import {
 	resolveDeviceTimeZone,
 	unknownDeviceTimeZoneMessage,
 } from "@/lib/domain/deviceTimeZone";
+import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { DeviceLocation } from "@/lib/domain/locationCapture";
-import { evaluateRuntimeAsync } from "../xpath/asyncEvaluator";
+import {
+	evaluateChoiceProjection,
+	evaluateRuntimeAsync,
+} from "../xpath/asyncEvaluator";
 import { xpathToString } from "../xpath/coerce";
 import { evaluateInIsolatedDeviceZone } from "../xpath/coreDays";
 import {
 	isXPathNodeSet,
 	unpackXPathRuntimeValue,
+	XPathNodesetCardinalityError,
 	type XPathRuntimeValue,
 } from "../xpath/runtimeValues";
 import { dayNumberEpochOf } from "../xpath/types";
@@ -39,10 +44,7 @@ import {
 	restoreOpeningCases,
 	restoreOpeningLookup,
 } from "./formOpeningSnapshot";
-import {
-	caseCalculationRoots,
-	formWorkerHistorySchema,
-} from "./formWorkerHistory";
+import { formWorkerHistorySchema } from "./formWorkerHistory";
 import type { ResolvedPreviewIdentity } from "./identity";
 import { openingCaseAssignments } from "./openingCaseAssignments";
 import { openingSearchAnswers } from "./openingSearchAnswers";
@@ -64,7 +66,7 @@ export interface CaseCalculationVerification {
 	readonly entryUuid: Uuid;
 	readonly entryKey?: string;
 	readonly answers: SubmissionOperationAnswers;
-	readonly consumedFields: ReadonlySet<Uuid>;
+	readonly calculationRoots: ReadonlySet<Uuid>;
 	readonly opening: FormOpeningProjection;
 	readonly searchFrames?: readonly CompletedFormSearch[];
 	readonly device: PreviewDevice;
@@ -99,10 +101,7 @@ export function submissionCalculationEntries(
 export function hasCaseCalculationsToVerify(
 	args: CaseCalculationVerification,
 ): boolean {
-	const { doc, formUuid, consumedFields } = args;
-	return (
-		caseCalculationRoots(doc, doc.forms[formUuid], consumedFields).length > 0
-	);
+	return args.calculationRoots.size > 0;
 }
 
 function buildCaseCalculationEngine(
@@ -223,14 +222,14 @@ function buildCaseCalculationEngine(
 	return engine;
 }
 
-/** The synchronous program builder serves only entries whose case changes
- * need no replay of a Hidden Value. */
+/** The synchronous program builder has no replay. It serves only entries
+ * without Hidden Values that need submission replay. */
 export function requireNoCaseCalculations(
 	args: CaseCalculationVerification,
 ): undefined {
 	if (hasCaseCalculationsToVerify(args))
 		throw new Error(
-			"This submission's case changes need a Hidden Value checked by worker-history replay. Build its program with `buildCaseOperationProgramWithRuntime`, which runs that replay.",
+			"This submission's case changes read a Hidden Value that needs worker-history replay. Build its program with `buildCaseOperationProgramWithRuntime`, which runs that replay.",
 		);
 	return undefined;
 }
@@ -243,9 +242,7 @@ export async function verifyCaseCalculationAnswersAsync(
 	allowance: SubmissionReplayAllowance,
 	/** Called with the number of actions replayed, after each one. */
 	onProgress?: (replayed: number) => void,
-): Promise<
-	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
-> {
+): Promise<ReadonlyMap<SubmissionAnswerEntry, ScalarHeld> | undefined> {
 	if (!hasCaseCalculationsToVerify(args)) return undefined;
 	const zone = resolveDeviceTimeZone(args.viewerTimeZone);
 	if (zone === undefined)
@@ -322,19 +319,32 @@ async function replaySubmission(
 				throw invalid();
 			return observed.value;
 		};
-		const result = await evaluateRuntimeAsync(source, context, {
+		const tools = {
 			signal,
 			deviceTimeZone: zone,
 			delay: () => Promise.resolve(),
-		});
-		if (reading !== undefined && used > 0) {
+		};
+		const finishReading = () => {
+			if (reading === undefined || used === 0) return;
 			if (used !== reading.values.length) throw invalid();
 			nextReading++;
+		};
+		try {
+			const result =
+				typeof mode === "object"
+					? await evaluateChoiceProjection(source, context, mode, tools)
+					: calculationResult(
+							{ nodeset: mode === "nodeset-values-or-scalar" },
+							await evaluateRuntimeAsync(source, context, tools),
+						);
+			finishReading();
+			return result;
+		} catch (error) {
+			// A custom warning can recover after using a device reading. Check
+			// the exact sequence before FormEngine handles that failure.
+			if (error instanceof XPathNodesetCardinalityError) finishReading();
+			throw error;
 		}
-		return calculationResult(
-			{ nodeset: mode === "nodeset-values-or-scalar" },
-			result,
-		);
 	}) as FormEngineAsyncEvaluator;
 	try {
 		await engine.initializeAsync(evaluate);
@@ -355,14 +365,7 @@ async function replaySubmission(
 		throw invalid();
 	const actual = engine.computeOperationAnswers();
 	if (!actual) throw invalid();
-	const held = new Map<SubmissionAnswerEntry, "number" | "string">();
-	const roots = new Set(
-		caseCalculationRoots(
-			args.doc,
-			args.doc.forms[args.formUuid],
-			args.consumedFields,
-		),
-	);
+	const held = new Map<SubmissionAnswerEntry, ScalarHeld>();
 	const compare = (
 		reported: readonly SubmissionAnswerEntry[],
 		replayed: readonly SubmissionAnswerEntry[],
@@ -375,14 +378,15 @@ async function replaySubmission(
 			if (
 				!value ||
 				value.absent !== entry.absent ||
-				value.untypedAnswerClass !== entry.untypedAnswerClass ||
 				JSON.stringify(value.value) !== JSON.stringify(entry.value) ||
+				(args.calculationRoots.has(entry.fieldUuid as Uuid) &&
+					value.untypedAnswerClass !== entry.untypedAnswerClass) ||
 				(entry.calculatedClass !== undefined &&
 					value.calculatedClass !== entry.calculatedClass)
 			)
 				throw invalid();
 			if (
-				roots.has(entry.fieldUuid as Uuid) &&
+				args.calculationRoots.has(entry.fieldUuid as Uuid) &&
 				value.calculatedClass !== undefined
 			)
 				held.set(entry, value.calculatedClass);

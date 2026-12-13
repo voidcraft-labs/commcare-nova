@@ -48,6 +48,7 @@ DOCUMENTS = (
     "prompt-checkboxes",
     "targeted-worker-messages",
     "targeted-form-behavior-pragmas",
+    "targeted-gps-question",
     "targeted-repeat-invitations",
     "targeted-capture-widgets",
     "targeted-face-photo",

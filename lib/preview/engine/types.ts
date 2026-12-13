@@ -41,6 +41,9 @@ export interface FieldState {
 	 *  question shows the keypad's message. Only set on a Text question with
 	 *  a number keypad, and only while that typed answer stands. */
 	keypadRefused?: true;
+	/** A selected Web Apps position now identifies another case or no
+	 * case. Only an explicit selection or clear resolves that uncertainty. */
+	webChoiceRefused?: true;
 	/** Label with hashtag refs evaluated to runtime values. Only set when the label contains refs. */
 	resolvedLabel?: string;
 	/** Hint with hashtag refs evaluated to runtime values. Only set when the hint contains refs. */
@@ -137,6 +140,7 @@ export function fieldStatesEqual(a: FieldState, b: FieldState): boolean {
 		a.edited === b.edited &&
 		a.captureFileName === b.captureFileName &&
 		a.acceptedAnswer === b.acceptedAnswer &&
+		a.webChoiceRefused === b.webChoiceRefused &&
 		a.errorMessage === b.errorMessage &&
 		a.resolvedLabel === b.resolvedLabel &&
 		a.resolvedHint === b.resolvedHint &&

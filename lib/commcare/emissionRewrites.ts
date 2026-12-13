@@ -1,3 +1,6 @@
+import type { ExpressionContext } from "@/lib/domain/expression/context";
+import type { Expression, RelationPath } from "@/lib/domain/expression/types";
+import type { InstanceRoot } from "./xpath/wire/rowScope";
 import type { WireExpr } from "./xpath/wire/tree";
 
 /**
@@ -64,6 +67,15 @@ export const EMISSION_REWRITES: Readonly<
 	"validation-counts-moved": { behavior: "changes" },
 };
 
+/** The form step and row bindings at one comparison. A projected value
+ * or a relationship can change the current node within the same row type. */
+export interface ComparisonContext {
+	readonly types: ExpressionContext;
+	readonly root: InstanceRoot;
+	readonly comparisonRelations?: readonly RelationPath[];
+	readonly comparisonProjection?: Expression;
+}
+
 export interface RewriteControl {
 	/** Rewrites the print leaves out, so the reader can compare with text that never had them. */
 	readonly withhold: ReadonlySet<EmissionRewriteId>;
@@ -74,9 +86,16 @@ export interface RewriteControl {
 	 *  The reader's level for a source that spells a rewrite at some of a slot's sites and not at
 	 *  others. */
 	readonly withholdSite?: (id: EmissionRewriteId) => boolean;
+	/** A review can print a single predicate of an otherwise unprintable
+	 * query. Resolve its row against the original query's type or ID tests. */
+	readonly comparisonQueries?: WeakMap<Expression, Expression>;
 	/** An adoption review can observe resolved tests and which ones compare
 	 * instants. A previously lowered pair can now be two ordinary numbers. */
-	readonly observeComparison?: (comparison: WireExpr, lowered: boolean) => void;
+	readonly observeComparison?: (
+		comparison: WireExpr,
+		lowered: boolean,
+		context: ComparisonContext,
+	) => void;
 }
 
 /** A site whose rewrite applies to this print: reports it to the control

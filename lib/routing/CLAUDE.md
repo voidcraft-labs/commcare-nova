@@ -139,7 +139,9 @@ current one. A parent case's list cancelling its request is the user
 
 `readBuilderHistoryMove` counts every move to another entry or screen (a
 builder write, Back and Forward, a Project generation's reconcile; a language
-change and a record of standing searches are none). Work that navigates after
+change and a record of standing searches are none). `useIsCurrentBuilderMove`
+lets the list distinguish the first arrival after submission from any later
+visit to the same picker, including Back at the same address. Work that navigates after
 an await reads it when it begins and goes on only if it is unchanged, as
 `CaseListScreen` does for a choice whose claim or selection check lands after
 the worker has moved on. `readBuilderHistoryArrival` says how the last move came:
@@ -188,8 +190,12 @@ selections part of the case target, the selected case, and the task they
 were held in), as Web Apps' address holds the session's `selections`.
 `usePreviewSelectionsArrival` writes it on every screen but Home on Web Apps
 and on every change of the selections (`recordPreviewSelections`, a record in
-place, never a move); Android shows every entry with the session as it
-stands, so it keeps none. `builderEntryState` gives a written entry a record
+place, never a move). A shared menu selection carries the form and choice
+that supplied it, so a fresh opening can check that ID even after Home.
+Android keeps a record for successive choices inside one signed form
+entry. Back restores only the earlier step of that same opening in that
+task, before reconciling its Search. The rest of the session stands.
+`builderEntryState` gives a written entry a record
 of its own, so no entry inherits another's. Back or Forward onto an entry of
 this session returns the entry's selections on Web Apps wherever the session
 holds others (past Home, an entry of an earlier or later task, which the

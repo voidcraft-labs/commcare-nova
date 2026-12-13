@@ -18,6 +18,7 @@ import {
 	FIELD_PROSE_SLOTS,
 	type Field,
 	fieldProseTemplate,
+	isDeviceCaseOptionsSource,
 	type Uuid,
 } from "@/lib/domain";
 import {
@@ -31,19 +32,22 @@ import type {
 	FieldExpressionSlotRef,
 	FormNodeRef,
 } from "@/lib/domain/expression/types";
+import { drawsPerCaseRowCheck } from "@/lib/domain/expression/vocabulary/caseRowDraws";
 import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { expressionAt } from "@/lib/domain/expressionSource";
 import { formRootName } from "@/lib/domain/formAnswerRoot";
 import { effectiveQueryRepeatPlacement } from "@/lib/domain/queryRepeatPlacement";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
 import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
+import type { PreviewPlatformRules } from "../platform";
 import {
 	deviceFormProgram,
 	needsDevicePrimaryTree,
 } from "./deviceInstanceTemplate";
+import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import type { FieldTreeNode } from "./fieldTree";
 import type { FormExpressionRuntime } from "./formExpressionRuntime";
-import { stripIndices } from "./instancePaths";
+import { rebaseOntoContext, stripIndices } from "./instancePaths";
 
 function formReadPaths(
 	expression: Expression,
@@ -81,7 +85,17 @@ type ExpressionType =
 
 export interface InitializationExpression {
 	readonly path: string;
-	readonly type: "calculate" | "relevant";
+	readonly type: "calculate" | "relevant" | "required";
+	/** One evaluation in the original context, then one cast per target. */
+	readonly shared?: { readonly source: string; readonly targets: string[] };
+}
+
+interface TriggerBinding {
+	readonly type: InitializationExpression["type"];
+	readonly targets: string[];
+	readonly source: string;
+	contextDepth: number;
+	readonly dependencies: readonly string[];
 }
 
 interface DagNode {
@@ -89,6 +103,7 @@ interface DagNode {
 	expressions: {
 		type: ExpressionType;
 		expr: string;
+		shareable?: boolean;
 		dependencies?: readonly string[];
 	}[];
 }
@@ -124,6 +139,8 @@ export type RepeatCountResolver = (repeatPath: string) => number;
 export interface ExpressionEvaluationPaths {
 	readonly values: readonly string[];
 	readonly required: readonly string[];
+	/** Formplayer reloads triggerables before the request changes the form. */
+	readonly triggerablesOnly?: boolean;
 	/** Paths whose wording, choices and validation run without their
 	 * calculation or condition: Core evaluates those when it shows a question
 	 * (`FormEntryPrompt`, `ItemsetBinding`, `FormDef.evaluateConstraint`),
@@ -215,6 +232,10 @@ function collectFieldPaths(
  * doc's `fieldOrder` index.
  */
 export class TriggerDag {
+	constructor(
+		private readonly bindOrder: PreviewPlatformRules["formBindOrder"] = "document",
+	) {}
+
 	/** Map from generic path → the DagNode for that field */
 	private nodes = new Map<string, DagNode>();
 	/** Map from generic dependency path → set of generic paths that depend on it */
@@ -242,6 +263,7 @@ export class TriggerDag {
 	/** Query repeats, whose condition belongs to each row: a cascade
 	 * narrowed to one row evaluates that row's condition alone. */
 	private queryRepeatPaths = new Set<string>();
+	private casePresentation = new Set<string>();
 	/** The nodes the engine writes for a query repeat's result
 	 * (`registerQueryWrapper`), each with what it follows. They hold no
 	 * expression, so an initialization reaches past them by these. */
@@ -253,10 +275,7 @@ export class TriggerDag {
 	 * dominating node's (`updateStopContextualizingAtFromDominator`). Level 0
 	 * is `data`. */
 	private narrowStops = new Map<string, number>();
-	private initializationDependencies = new Map<
-		string,
-		{ type: "calculate" | "relevant"; dependencies: readonly string[] }[]
-	>();
+	private bindings: TriggerBinding[] = [];
 
 	/** Build the DAG from a field tree. `doc` is the surface the
 	 *  tree's fields live on (the engine's input slice / the
@@ -272,6 +291,7 @@ export class TriggerDag {
 		this.dependedOnBy.clear();
 		this.repeatPaths.clear();
 		this.queryRepeatPaths.clear();
+		this.casePresentation.clear();
 		this.derivedNodes.clear();
 		this.narrowStops.clear();
 		this.settleFreeEdges = [];
@@ -307,32 +327,154 @@ export class TriggerDag {
 		this.addSettleFreeEdges();
 		this.sortedPaths = this.topologicalSort();
 		this.propagateNarrowStops();
-		this.initializationDependencies.clear();
-		for (const [path, node] of this.nodes) {
-			const expressions = node.expressions.flatMap(({ type, dependencies }) =>
-				type === "calculate" || type === "relevant"
-					? [
-							{
-								type,
-								dependencies: (dependencies ?? []).filter(
-									(dependency) => dependency !== path,
-								),
-							},
-						]
-					: [],
-			);
-			this.initializationDependencies.set(path, expressions);
-		}
+		this.bindings = this.orderedBindings();
 	}
 
-	initializationExpressions(path: string): InitializationExpression[] {
-		return (this.initializationDependencies.get(stripIndices(path)) ?? []).map(
-			({ type }) => ({ path, type }),
+	/** Core's FormDef.finalizeTriggerables removes a layer of roots at a
+	 * time, in bind order. A required condition follows the values it reads
+	 * but never changes its answer or triggers readers of that answer. */
+	private orderedBindings(): TriggerBinding[] {
+		const ready = new Map<string, number>();
+		const layer = (dependencies: readonly string[]) => {
+			let result = 0;
+			for (const dependency of dependencies) {
+				// A parent condition also changes reads of an ordinary answer
+				// with no triggerable of its own.
+				for (
+					let path = dependency;
+					path;
+					path = path.slice(0, path.lastIndexOf("/"))
+				)
+					result = Math.max(result, ready.get(path) ?? 0);
+			}
+			return result;
+		};
+		for (const path of this.sortedPaths) {
+			let next = layer(this.derivedNodes.get(path) ?? []);
+			for (const { type, dependencies } of this.nodes.get(path)?.expressions ??
+				[])
+				if (type === "calculate" || type === "relevant")
+					next = Math.max(next, layer(dependencies ?? []) + 1);
+			if (next) ready.set(path, next);
+		}
+		const bindings: (TriggerBinding & { layer: number })[] = [];
+		const shared = new Map<string, TriggerBinding>();
+		for (const [path, node] of this.nodes) {
+			for (const {
+				type,
+				expr,
+				shareable,
+				dependencies = [],
+			} of node.expressions) {
+				if (type !== "calculate" && type !== "relevant" && type !== "required")
+					continue;
+				// FormDef.addTriggerable compares the action, the expression and
+				// its absolute triggers, including self reads. Keep the first bind's
+				// order and intersect its context with each additional target.
+				const key = shareable
+					? JSON.stringify([type, expr, [...dependencies].sort()])
+					: undefined;
+				const existing = key && shared.get(key);
+				if (existing) {
+					existing.contextDepth = Math.min(
+						existing.contextDepth,
+						sharedSteps(existing.targets[0], path),
+					);
+					existing.targets.push(path);
+					continue;
+				}
+				const reads =
+					type === "required"
+						? dependencies
+						: dependencies.filter((dependency) => dependency !== path);
+				const binding: TriggerBinding & { layer: number } = {
+					type,
+					source: expr,
+					targets: [path],
+					contextDepth: Infinity,
+					dependencies: reads,
+					layer: layer(reads),
+				};
+				if (key) shared.set(key, binding);
+				bindings.push(binding);
+			}
+		}
+		// Core removes roots one dependency layer at a time. Their relative
+		// order comes from the loaded definition, including after deserialization.
+		return bindings.sort(
+			(a, b) =>
+				a.layer - b.layer ||
+				(this.bindOrder === "conditions-first"
+					? Number(a.type === "calculate") - Number(b.type === "calculate")
+					: 0),
 		);
 	}
 
+	/** Triggerable.apply evaluates once per concrete shared context. Bind
+	 * the original target to that context, then expand all its targets there.
+	 * A repeat shared by the targets keeps a result per row. A repeat below
+	 * their common context receives that one result throughout. */
+	private *applications(
+		{ targets, type, source, contextDepth }: TriggerBinding,
+		repeatCount: RepeatCountResolver,
+		selected: (generic: string) => readonly string[],
+	): Generator<InitializationExpression> {
+		if (targets.length === 1) {
+			for (const path of selected(targets[0])) yield { path, type };
+			return;
+		}
+		const contexts = new Set<string>();
+		for (const generic of targets)
+			for (const path of selected(generic))
+				contexts.add(
+					path
+						.split("/")
+						.slice(0, contextDepth + 1)
+						.join("/"),
+				);
+		for (const context of contexts) {
+			const steps = anchorSteps(context);
+			const paths = targets.flatMap((target) =>
+				this.narrowed(target, repeatCount, steps, true),
+			);
+			yield {
+				path: rebaseOntoContext(targets[0], context),
+				type,
+				shared: { source, targets: paths },
+			};
+		}
+	}
+
+	/** Keep the same order for a full reload, a narrowed cascade and an edit. */
+	*triggerables(
+		work: ExpressionEvaluationPaths,
+		repeatCount: RepeatCountResolver,
+	): Generator<InitializationExpression> {
+		if (!work.values.length && !work.required.length) return;
+		const byPath = (paths: readonly string[]) => {
+			const result = new Map<string, string[]>();
+			for (const path of paths) {
+				const generic = stripIndices(path);
+				const concrete = result.get(generic) ?? [];
+				concrete.push(path);
+				result.set(generic, concrete);
+			}
+			return result;
+		};
+		const values = byPath(work.values);
+		const required = byPath(work.required);
+		for (const binding of this.bindings) {
+			const selected = binding.type === "required" ? required : values;
+			yield* this.applications(
+				binding,
+				repeatCount,
+				(path) => selected.get(path) ?? [],
+			);
+		}
+	}
+
 	/** Initialization actions trigger only the dependent calculations and
-	 * relevance bindings. A label or required rule must not trigger an unrelated
+	 * conditions. A label or required rule must not trigger an unrelated
 	 * calculation attached to the same question. A relevance change also changes
 	 * reads of its descendants, matching the ordinary cascade topology.
 	 *
@@ -355,28 +497,25 @@ export class TriggerDag {
 					: undefined,
 		}));
 		const result: InitializationExpression[] = [];
-		const seen = new Set<string>();
-		for (const path of this.sortedPaths) {
-			for (const { type, dependencies } of this.initializationDependencies.get(
-				path,
-			) ?? []) {
-				for (const change of changes) {
-					const triggered = change.reached
-						? change.reached.get(path)?.has(type)
-						: dependencies.includes(change.path);
-					if (!triggered) continue;
-					for (const concrete of this.narrowed(
-						path,
-						repeatCount,
-						change.steps,
-					)) {
-						const key = `${concrete}\u0000${type}`;
-						if (seen.has(key)) continue;
-						seen.add(key);
-						result.push({ path: concrete, type });
-					}
-				}
-			}
+		for (const binding of this.bindings) {
+			const active = changes.filter((change) =>
+				change.reached
+					? change.reached.has(binding)
+					: binding.dependencies.includes(change.path),
+			);
+			if (!active.length) continue;
+			for (const application of this.applications(
+				binding,
+				repeatCount,
+				(path) => [
+					...new Set(
+						active.flatMap(({ steps }) =>
+							this.narrowed(path, repeatCount, steps),
+						),
+					),
+				],
+			))
+				result.push(application);
 		}
 		return result;
 	}
@@ -393,11 +532,14 @@ export class TriggerDag {
 		const reached = this.initializationReach(root, [root]);
 		const steps = anchorSteps(rowPath);
 		const result: InitializationExpression[] = [];
-		for (const path of this.sortedPaths)
-			for (const { type } of this.initializationDependencies.get(path) ?? [])
-				if (reached.get(path)?.has(type))
-					for (const concrete of this.narrowed(path, repeatCount, steps))
-						result.push({ path: concrete, type });
+		for (const binding of this.bindings)
+			if (reached.has(binding))
+				for (const application of this.applications(
+					binding,
+					repeatCount,
+					(path) => this.narrowed(path, repeatCount, steps),
+				))
+					result.push(application);
 		return result;
 	}
 
@@ -409,7 +551,7 @@ export class TriggerDag {
 	private initializationReach(
 		changedPath: string,
 		roots: readonly string[] = [],
-	): Map<string, Set<"calculate" | "relevant">> {
+	): Set<TriggerBinding> {
 		const changed = new Set([changedPath]);
 		const rooted = (path: string) =>
 			roots.some((root) => path === root || path.startsWith(`${root}/`));
@@ -421,7 +563,7 @@ export class TriggerDag {
 				if (descendant.startsWith(`${path}/`)) changed.add(descendant);
 			for (const attribute of this.rowAttributes(path)) changed.add(attribute);
 		};
-		const reached = new Map<string, Set<"calculate" | "relevant">>();
+		const reached = new Set<TriggerBinding>();
 		for (let progress = true; progress; ) {
 			progress = false;
 			for (const path of this.sortedPaths) {
@@ -433,23 +575,22 @@ export class TriggerDag {
 					if (this.queryRepeatPaths.has(path)) descendantsChanged(path);
 					progress = true;
 				}
-				for (const {
-					type,
-					dependencies,
-				} of this.initializationDependencies.get(path) ?? []) {
-					if (reached.get(path)?.has(type)) continue;
-					if (
-						!rooted(path) &&
-						!dependencies.some((dependency) => changed.has(dependency))
-					)
-						continue;
-					const types = reached.get(path) ?? new Set();
-					types.add(type);
-					reached.set(path, types);
+			}
+			for (const binding of this.bindings) {
+				if (reached.has(binding)) continue;
+				const { targets, type, dependencies } = binding;
+				if (
+					!targets.some(rooted) &&
+					!dependencies.some((dependency) => changed.has(dependency))
+				)
+					continue;
+				reached.add(binding);
+				if (type === "required") continue;
+				for (const path of targets) {
 					changed.add(path);
 					if (type === "relevant") descendantsChanged(path);
-					progress = true;
 				}
+				progress = true;
 			}
 		}
 		return reached;
@@ -494,7 +635,7 @@ export class TriggerDag {
 					}
 			// Required changes metadata, not an answer or its relevance. Core's
 			// Condition.canCascade excludes ACTION_REQUIRE, so these dependents
-			// refresh after the value cascade without becoming new seeds.
+			// join the ordered pass without becoming new seeds.
 			const changed = new Set([generic, ...visited]);
 			const required = new Set<string>();
 			for (const [path, node] of this.nodes)
@@ -555,24 +696,36 @@ export class TriggerDag {
 			: [];
 	}
 
-	/** What a screen shows of every node, with no calculation or condition run:
-	 * each required condition, and each node's wording, choices and
-	 * validation. The pass after an initialization program, which has already
-	 * run every calculation and condition as Core runs them. */
+	/** Wording, choices and validation after the calculations and conditions
+	 * have run. Displaying the tree never runs a triggerable again. */
 	getPresentationWork(
 		repeatCount: RepeatCountResolver,
 	): ExpressionEvaluationPaths {
-		const required: string[] = [];
 		const presentation: string[] = [];
 		for (const generic of this.sortedPaths) {
 			const expressions = this.nodes.get(generic)?.expressions ?? [];
-			const concretes = this.materialize(generic, repeatCount);
-			if (expressions.some(({ type }) => type === "required"))
-				required.push(...concretes);
 			if (expressions.some(({ type }) => ON_DEMAND.has(type)))
-				presentation.push(...concretes);
+				presentation.push(...this.materialize(generic, repeatCount));
 		}
-		return { values: [], required, presentation };
+		return { values: [], required: [], presentation };
+	}
+
+	/** Reading these controls can materialize a missing property in the
+	 * open form's case tree. Android creates their prompts on screen entry. */
+	get hasCasePresentation(): boolean {
+		return this.casePresentation.size > 0;
+	}
+
+	presentsCases(path: string): boolean {
+		return this.casePresentation.has(stripIndices(path));
+	}
+
+	casePresentationPaths(repeatCount: RepeatCountResolver): string[] {
+		return this.sortedPaths.flatMap((path) =>
+			this.casePresentation.has(path)
+				? this.materialize(path, repeatCount)
+				: [],
+		);
 	}
 
 	/** A node's concrete instances once narrowed to an anchor
@@ -587,8 +740,9 @@ export class TriggerDag {
 		generic: string,
 		repeatCount: RepeatCountResolver,
 		anchor: readonly AnchorStep[],
+		alreadyNarrowed = false,
 	): string[] {
-		const stop = this.narrowStops.get(generic);
+		const stop = alreadyNarrowed ? undefined : this.narrowStops.get(generic);
 		let concretes = [""];
 		let genericSoFar = "";
 		let level = 0;
@@ -787,7 +941,7 @@ export class TriggerDag {
 		}
 		// Required changes metadata, not an answer or its relevance. Core's
 		// Condition.canCascade excludes ACTION_REQUIRE, so these dependents
-		// refresh after the value cascade without becoming new BFS seeds.
+		// join the ordered pass without becoming new BFS seeds.
 		const changed = new Set([...changedPaths.map(stripIndices), ...visited]);
 		const required = new Set<string>();
 		for (const [path, node] of this.nodes) {
@@ -816,10 +970,8 @@ export class TriggerDag {
 
 	/** Every node's work, as Formplayer does it on each request: it rebuilds
 	 *  the form session and Core's `FormDef.initialize(false, …)` runs
-	 *  `initAllTriggerables`, so every calculate, relevance, output and
-	 *  choices expression re-evaluates in dependency order, and every
-	 *  required condition refreshes. Defaults and start-of-form setvalues are
-	 *  initialization, not triggerables, so they never run here. */
+	 *  `initAllTriggerables`. Leave wording, choices and constraints for the
+	 *  action itself. Defaults and start-of-form setvalues never run here. */
 	getAllWork(repeatCount: RepeatCountResolver): ExpressionEvaluationPaths {
 		const values: string[] = [];
 		const required: string[] = [];
@@ -833,7 +985,7 @@ export class TriggerDag {
 			)
 				required.push(...concretes);
 		}
-		return { values, required };
+		return { values, required, triggerablesOnly: true };
 	}
 
 	/** Expand a path (concrete or generic) to every live concrete instance
@@ -985,6 +1137,11 @@ export class TriggerDag {
 			const ref = { entity: "field", uuid: field.uuid, slot } as const;
 			const expression = expressionAt(runtime.doc, ref);
 			if (expression === undefined) return;
+			if (
+				type === "validation" &&
+				expressionReadsCaseDatabase(expression, runtime.doc)
+			)
+				this.casePresentation.add(path);
 			const dependencies = formReadPaths(
 				expression,
 				runtime.projection,
@@ -995,6 +1152,12 @@ export class TriggerDag {
 			expressions.push({
 				type,
 				expr: runtime.lower(expression, ref),
+				// XPathFuncExpr.equals excludes expressions containing random()
+				// or uuid(). Query repeat conditions have a separate row evaluator.
+				shareable:
+					type !== "validation" &&
+					!(field.kind === "repeat" && field.repeat_mode === "query_bound") &&
+					!drawsPerCaseRowCheck(expression),
 				dependencies,
 			});
 			for (const dependency of dependencies) {
@@ -1038,8 +1201,8 @@ export class TriggerDag {
 			}
 		}
 		add("relevant", "relevant", "trigger");
-		add("calculate", "calculate", "trigger");
 		add("required", "required", "metadata");
+		add("calculate", "calculate", "trigger");
 		add("validate", "validation", "settle-free");
 		const templates = (
 			[...FIELD_PROSE_SLOTS, "addFirstLabel", "addLabel"] as const
@@ -1058,6 +1221,12 @@ export class TriggerDag {
 		if (wording.length > 0) {
 			expressions.push({ type: "output", expr: "" });
 			for (const part of wording) {
+				if (
+					part.kind === "case-ref" ||
+					(part.kind === "value" &&
+						expressionReadsCaseDatabase(part.expression, runtime.doc))
+				)
+					this.casePresentation.add(path);
 				// A calculated value redraws its text when anything it reads
 				// changes, as a reference does when its answer does.
 				if (part.kind === "value") {
@@ -1082,7 +1251,15 @@ export class TriggerDag {
 			field.optionsSource.kind !== "inline"
 		) {
 			expressions.push({ type: "choices", expr: "" });
-			for (const expression of choiceSourceExpressions(field.optionsSource))
+			const sources = choiceSourceExpressions(field.optionsSource);
+			if (
+				isDeviceCaseOptionsSource(field.optionsSource) ||
+				sources.some((expression) =>
+					expressionReadsCaseDatabase(expression, runtime.doc),
+				)
+			)
+				this.casePresentation.add(path);
+			for (const expression of sources)
 				for (const dependency of formReadPaths(
 					expression,
 					runtime.projection,

@@ -6,7 +6,10 @@ import {
 	sourceFromBaseline,
 } from "@/lib/deployment/hqChanges/baselineSource";
 import { normalizeHqAppSource } from "@/lib/deployment/hqSourceBaseline";
-import { servedExport } from "@/lib/deployment/reading/__tests__/novaReading";
+import {
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
 import {
 	mutationCommitVerdict,
 	mutationCommitVerdictWithPrevalidation,
@@ -26,17 +29,33 @@ import {
 import type { Mutation } from "@/lib/doc/types";
 import {
 	type BlueprintDoc,
+	type CaseOperationLink,
+	effectiveCaseSearchConfig,
 	type FormCaseSelection,
 	proseText,
+	simpleSearchInputDef,
 	snapshotTranslationUnits,
+	standaloneSearchResultTypeScope,
 	type Uuid,
 } from "@/lib/domain";
 import {
 	formCaseSelections,
 	formEntryRecord,
 } from "@/lib/domain/advancedEntryDatums";
+import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
+import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
-import { term } from "@/lib/domain/expression/builders";
+import {
+	and,
+	count,
+	eq,
+	gt,
+	literal,
+	prop,
+	sessionUserProperty,
+	term,
+} from "@/lib/domain/expression/builders";
+import type { Expression } from "@/lib/domain/expression/types";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
 import { buildEngineInput } from "@/lib/preview/engine/engineInput";
 import {
@@ -48,10 +67,19 @@ import { expandDoc } from "../expander";
 import {
 	entryDatumIds,
 	formLinkProjectionContext,
+	projectAfterSubmit,
+	sessionDataRef,
 } from "../formLinkProjection";
+import { planPlacements } from "../placement";
 import { namingFromHqPages } from "../reader/__tests__/hqPageNames";
+import { exportedBody, inputFor } from "../reader/__tests__/novaExport";
 import { readCases } from "../reader/caseManagement/__tests__/caseReading";
-import type { HqAnyForm } from "../types";
+import { readHqApp } from "../reader/caseManagement/__tests__/heldReading";
+import { catalogAsRead } from "../reader/caseManagement/catalog";
+import { knownCaseTypesOf } from "../reader/caseManagement/knownCaseTypes";
+import { fieldNamed } from "../reader/expressions/__tests__/expressionReadFixture";
+import type { ReaderInput } from "../reader/types";
+import type { AdvancedFormActions, HqAnyForm, HqApplication } from "../types";
 import { fieldKindMatchesPropertyType } from "../validator/rules/fieldKindMatchesPropertyType";
 import { sharedFormDependencies } from "../validator/rules/sharedForm";
 import {
@@ -62,10 +90,15 @@ import {
 import {
 	advancedFixture,
 	HOUSEHOLDS,
+	MEMBERS,
+	read as readQuestion,
+	U,
+	VISIT_REVIEW,
 	VISITS,
 } from "./advancedPlacementFixture";
 import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
 import { onlyXml, readXmlEvidence, xmlChildren } from "./xmlEvidence";
+import { xpathEvidence } from "./xpathEvidence";
 
 function choose(name: string, tag: string): FormCaseSelection {
 	return {
@@ -448,7 +481,7 @@ describe("two entries opening the same questions", () => {
 		]);
 	});
 
-	it("saves the parent’s answer into the replacement record type and names each affected entry on removal", () => {
+	function sharedAgeWrite(link?: CaseOperationLink) {
 		const { doc, parent, morning, evening, destination } = sharedEntries();
 		const age = doc.fieldOrder[parent].find(
 			(uuid) => doc.fields[uuid].id === "age",
@@ -466,6 +499,7 @@ describe("two entries opening the same questions", () => {
 							uuid: testUuid("write-age"),
 							id: "save",
 							action: "own",
+							...(link && { links: [link] }),
 							writes: [
 								{
 									property: "age_at_visit",
@@ -490,6 +524,11 @@ describe("two entries opening the same questions", () => {
 				},
 			]);
 		});
+		return { configured, parent, morning, evening, age, destination };
+	}
+
+	it("saves the parent’s answer into the replacement record type and names each affected entry on removal", () => {
+		const { configured, parent, morning, evening, age } = sharedAgeWrite();
 		expect(formEntryRecord(configured, morning)).toMatchObject({
 			caseType: "visit",
 			contentCaseType: "household",
@@ -532,6 +571,725 @@ describe("two entries opening the same questions", () => {
 			expect(fieldRemoval.message).toContain(name);
 		}
 	});
+
+	function readSharedLink(
+		input: ReaderInput,
+		guarded: boolean,
+		replacement = "visit",
+	) {
+		const [menu] = input.source.raw.modules as HqApplication["modules"];
+		if (menu.doc_type !== "AdvancedModule")
+			throw new Error("Expected the household menu.");
+		const [, parent, morning] = menu.forms;
+		if (parent.doc_type !== "AdvancedForm" || morning.doc_type !== "ShadowForm")
+			throw new Error("Expected an advanced form and its shared entry.");
+		expect(morning.shadow_parent_form_id).toBe(parent.unique_id);
+		const destination = (actions: AdvancedFormActions) =>
+			actions.load_update_cases
+				.filter((row) => row.case_tag === "destination")
+				.map((row) => row.case_type);
+		expect(destination(parent.actions)).toEqual(["household"]);
+		expect(destination(morning.extra_actions)).toEqual([replacement]);
+		const xml = input.source.modules[0].forms[1].attachment;
+		if (!xml) throw new Error("Expected the shared XForm.");
+		const html = readXmlEvidence(xml);
+		const head = onlyXml(xmlChildren(html, "head"));
+		const model = onlyXml(
+			head.children.filter(
+				(node) =>
+					node.name === "model" && node.uri === "http://www.w3.org/2002/xforms",
+			),
+		);
+		const instance = onlyXml(
+			xmlChildren(model, "instance").filter((node) => !node.attributes.src),
+		);
+		const data = onlyXml(instance.children);
+		const group = onlyXml(xmlChildren(data, "nova_operations"));
+		expect(group.children.map((node) => node.name)).toEqual(
+			guarded ? ["save", "nova_guard_save_type"] : ["save"],
+		);
+		const saved = onlyXml(group.children[0].children);
+		expect(saved).toMatchObject({
+			name: "case",
+			uri: "http://commcarehq.org/case/transaction/v2",
+		});
+		// A real answer update leaves no implicit case_type in the main block.
+		const update = onlyXml(xmlChildren(saved, "update"));
+		expect(onlyXml(update.children).name).toBe("age_at_visit");
+		const index = onlyXml(xmlChildren(saved, "index"));
+		expect(onlyXml(index.children)).toMatchObject({
+			name: "companion",
+			attributes: { case_type: "pet", relationship: "child" },
+		});
+		const binds = xmlChildren(model, "bind");
+		const calculation = (path: string) => {
+			const nodeset = `/data/nova_operations/${path}`;
+			const bind = onlyXml(
+				binds.filter((row) => row.attributes.nodeset === nodeset),
+			);
+			return xpathEvidence(bind.attributes.calculate);
+		};
+		expect(calculation("save/case/@case_id")).toEqual(
+			xpathEvidence(
+				"instance('commcaresession')/session/data/case_id_destination",
+			),
+		);
+		expect(calculation("save/case/update/age_at_visit")).toEqual(
+			xpathEvidence("/data/age"),
+		);
+		const pet =
+			"instance('casedb')/casedb/case[@case_id='pet-1' and @case_type='pet']/@case_id";
+		expect(calculation("save/case/index/companion")).toEqual(
+			xpathEvidence(pet),
+		);
+		if (guarded) {
+			const check = onlyXml(group.children[1].children);
+			expect(check).toMatchObject({
+				name: "case",
+				uri: saved.uri,
+				children: [{ name: "update", children: [{ name: "case_type" }] }],
+			});
+			const id = "current()/../../../save/case/@case_id";
+			expect(calculation("nova_guard_save_type/case/@case_id")).toEqual(
+				xpathEvidence(
+					`if(count(${pet}) > 0 and string(${pet}) != ${id}, ${id}, '')`,
+				),
+			);
+			expect(calculation("nova_guard_save_type/case/update/case_type")).toEqual(
+				xpathEvidence("'household'"),
+			);
+		}
+		const read = readHqApp(input);
+		if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+		expect(read.defects).toEqual([]);
+		return read.draft.doc;
+	}
+
+	function linkedVisitEntries() {
+		const { doc, morning, helper, destination, parent } = sharedEntries();
+		const [refer] = doc.formOrder[MEMBERS];
+		const companion = {
+			identifier: "companion",
+			relationship: "child",
+			targetType: "pet",
+		} as const;
+		const configured = produce(doc, (d) => {
+			const visits = d.modules[VISITS].caseListConfig;
+			if (!visits) throw new Error("Expected the visit list.");
+			visits.additionalCaseTypes = ["clinic"];
+			d.caseTypes?.push({ name: "clinic", properties: [] });
+			d.forms[VISIT_REVIEW].formLinks = [
+				{
+					uuid: testUuid("to-morning"),
+					target: { type: "form", moduleUuid: HOUSEHOLDS, formUuid: morning },
+				},
+			];
+			d.forms[morning].shadowOf = {
+				form: parent,
+				selections: [
+					{
+						...helper,
+						kind: "add",
+						caseType: "visit",
+						source: { kind: "expression", value: term(literal("visit-1")) },
+					},
+					{
+						kind: "replace",
+						selection: destination.uuid,
+						caseType: "visit",
+						source: { kind: "choose", module: VISITS },
+					},
+				],
+			};
+			d.forms[morning].formLinks = [
+				{
+					uuid: testUuid("to-refer"),
+					target: { type: "form", moduleUuid: MEMBERS, formUuid: refer },
+				},
+			];
+			// Give Refer a separate Advanced visit list that never offers clinics.
+			delete d.modules[MEMBERS].parentCaseModuleUuid;
+			d.modules[MEMBERS].caseType = "visit";
+			d.modules[MEMBERS].autoSelectSingle = true;
+			d.forms[refer].caseOperations = [
+				{
+					uuid: testUuid("save-companion"),
+					id: "save",
+					action: "own",
+					writes: [{ property: "remark", value: term(literal("referred")) }],
+					links: [
+						{
+							...companion,
+							nativeIndex: "lookup",
+							target: { kind: "expression", expr: term(literal("pet-1")) },
+						},
+					],
+				},
+			];
+		});
+		return { configured, morning, companion };
+	}
+
+	it("carries a shared entry’s selected visit past a calculated visit on the next form link", () => {
+		const { configured, morning, companion } = linkedVisitEntries();
+		const ctx = formLinkProjectionContext(configured);
+		const frame = (uuid: Uuid) =>
+			projectAfterSubmit(configured, ctx, uuid)?.links[0].children;
+		expect(frame(VISIT_REVIEW)).toContainEqual({
+			type: "datum",
+			id: "case_id_destination",
+			value: sessionDataRef("case_id"),
+		});
+		expect(frame(morning)).toContainEqual({
+			type: "datum",
+			id: "case_id_load_visit0",
+			value: sessionDataRef("case_id_destination"),
+		});
+		expect(
+			appCaseRelationCatalog(configured).edges("clinic", "companion"),
+		).toEqual([companion]);
+	});
+
+	it.each(["load_visit0", "other"])(
+		"matches repeated visits by the receiving form’s implicit tags when the first choice is %s",
+		(tag) => {
+			const { configured, morning, companion } = linkedVisitEntries();
+			const doc = produce(configured, (d) => {
+				delete d.forms[VISIT_REVIEW].formLinks;
+				d.modules[MEMBERS].parentCaseModuleUuid = VISITS;
+				const list = d.modules[VISITS].caseListConfig;
+				if (!list) throw new Error("Expected the visit list.");
+				list.searchInputs = [
+					simpleSearchInputDef(
+						testUuid("visit-name"),
+						"case_name",
+						"Name",
+						"text",
+						"case_name",
+					),
+				];
+				// Only the second choice can return a clinic. If the first
+				// choice keeps its ID at the destination, it is consumed there.
+				const first = d.forms[morning].shadowOf?.selections[0];
+				if (first?.kind !== "add") throw new Error("Expected an extra choice.");
+				first.tag = tag;
+				first.source = { kind: "choose", module: MEMBERS };
+			});
+			const link = projectAfterSubmit(
+				doc,
+				formLinkProjectionContext(doc),
+				morning,
+			)?.links[0];
+			const consumed = tag === "load_visit0";
+			expect(link?.children).toContainEqual({
+				type: "datum",
+				id: "case_id_load_visit0",
+				value: sessionDataRef(`case_id_${tag}`),
+			});
+			expect(link?.children).toContainEqual({
+				type: "datum",
+				id: "case_id_load_visit1",
+				value: sessionDataRef(
+					consumed ? "case_id_destination" : "case_id_other",
+				),
+			});
+			expect(appCaseRelationCatalog(doc).edges("clinic", "companion")).toEqual(
+				consumed ? [companion] : [],
+			);
+		},
+	);
+
+	function expectVisitSearch(
+		doc: BlueprintDoc,
+		scope: "all" | "primary" | undefined,
+	) {
+		const pkg = compileCczParts(expandDoc(doc), doc.appName, doc, {
+			runtimeTarget: TEST_RUNTIME_TARGET,
+		});
+		const suite = readXmlEvidence(pkg.files["suite.xml"]);
+		const one = (node: typeof suite, name: string) =>
+			onlyXml(xmlChildren(node, name));
+		const morning = onlyXml(
+			xmlChildren(suite, "entry").filter(
+				(row) => xmlChildren(row, "command")[0]?.attributes.id === "m0-f2",
+			),
+		);
+		const choice = onlyXml(
+			xmlChildren(one(morning, "session"), "datum").filter(
+				(row) => row.attributes.id === "case_id_destination",
+			),
+		);
+		// An advanced load uses the chosen list's details but only its own type.
+		expect(xpathEvidence(choice.attributes.nodeset)).toEqual(
+			xpathEvidence(
+				"instance('casedb')/casedb/case[@case_type='visit'][@status='open']",
+			),
+		);
+		const list = onlyXml(
+			xmlChildren(suite, "detail").filter(
+				(row) => row.attributes.id === choice.attributes["detail-select"],
+			),
+		);
+		const requests = xmlChildren(suite, "remote-request");
+		if (!scope) {
+			expect(xmlChildren(list, "action")).toHaveLength(0);
+			expect(requests).toHaveLength(0);
+			return;
+		}
+		// Both searches request clinics. Only one lets a worker choose one.
+		const request = onlyXml(requests);
+		const push = one(one(one(list, "action"), "stack"), "push");
+		expect(one(push, "command").attributes.value).toBe(
+			`'${one(request, "command").attributes.id}'`,
+		);
+		const session = one(request, "session");
+		const query = one(session, "query");
+		expect(
+			xmlChildren(query, "data")
+				.filter((row) => row.attributes.key === "case_type")
+				.map((row) => row.attributes.ref),
+		).toEqual(["'visit'", "'clinic'"]);
+		const types =
+			scope === "all"
+				? "@case_type='visit' or @case_type='clinic'"
+				: "@case_type='visit'";
+		expect(xpathEvidence(one(session, "datum").attributes.nodeset)).toEqual(
+			xpathEvidence(
+				`instance('results')/results/case[${types}][not(commcare_is_related_case=true())]`,
+			),
+		);
+	}
+
+	it.each([
+		"guarded",
+		"unguarded",
+		"list only",
+		"all types",
+		"primary only",
+	] as const)(
+		"keeps the shared entry’s companion link on the final case type (%s)",
+		async (mode) => {
+			const guarded = mode === "guarded";
+			const scope =
+				mode === "all types"
+					? "all"
+					: mode === "primary only"
+						? "primary"
+						: undefined;
+			const mixed = mode === "list only" || scope !== undefined;
+			const companion = {
+				identifier: "companion",
+				relationship: "child",
+				targetType: "pet",
+			} as const;
+			const link: CaseOperationLink = {
+				...companion,
+				target: { kind: "expression", expr: term(literal("pet-1")) },
+				...(!guarded && { nativeIndex: "lookup" as const }),
+			};
+			const { configured: original } = sharedAgeWrite(link);
+			const configured = produce(original, (draft) => {
+				if (!mixed) return;
+				const menu = draft.modules[VISITS];
+				const list = menu.caseListConfig;
+				if (!list || !draft.caseTypes)
+					throw new Error("Expected a case list and catalog.");
+				list.additionalCaseTypes = ["clinic"];
+				draft.caseTypes.push({ name: "clinic", properties: [] });
+				if (!scope) return;
+				list.searchInputs = [
+					simpleSearchInputDef(
+						testUuid("visit-name-search"),
+						"case_name",
+						"Record name",
+						"text",
+						"case_name",
+					),
+				];
+				menu.caseSearchConfig =
+					scope === "all" ? {} : { resultRecordTypes: "primary-only" };
+			});
+			const verdict = mutationCommitVerdict(
+				configured,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			if (mixed) expectVisitSearch(configured, scope);
+
+			// The first reading has no Nova catalog. The second gets exactly
+			// the information a later publish can carry across from the first.
+			const project = scope
+				? {
+						advancedCaseSearchApplied: scope === "all",
+						sourceSearchIndexingAvailable: true,
+					}
+				: {};
+			const first = readSharedLink(
+				await inputFor(servedExport(configured).body, project),
+				guarded,
+			);
+			const again = readSharedLink(
+				{ ...(await readBackInput(first, servedExport(first))), ...project },
+				guarded,
+			);
+			for (const doc of [first, again]) {
+				const entry = Object.values(doc.forms).find(
+					(form) => form.name === "Morning visit",
+				);
+				if (!entry?.shadowOf) throw new Error("Expected the shared visit.");
+				const record = formEntryRecord(doc, entry.uuid);
+				expect(record.caseType).toBe("visit");
+				const menu = record.menu;
+				if (!menu) throw new Error("Expected the replacement case list.");
+				expect(menu.caseListConfig?.additionalCaseTypes ?? []).toEqual(
+					mixed ? ["clinic"] : [],
+				);
+				expect(effectiveCaseSearchConfig(menu) !== undefined).toBe(
+					scope !== undefined,
+				);
+				expect(standaloneSearchResultTypeScope(menu)).toBe(scope);
+				const own = doc.forms[entry.shadowOf.form].caseOperations?.find(
+					(operation) => operation.action === "own",
+				);
+				expect(own?.links).toEqual([link]);
+				const held = knownCaseTypesOf(doc);
+				for (const type of ["household", "visit", "clinic"])
+					expect(held.targetOf(type, "companion")).toBeUndefined();
+			}
+			// The successful guard writes household to the same ID. Without it,
+			// the morning entry leaves a visit or a selectable Search result.
+			for (const graph of [
+				appCaseRelationCatalog(configured),
+				new CaseRelationCatalog(catalogAsRead(configured)),
+				new CaseRelationCatalog(first.caseTypes ?? []),
+				new CaseRelationCatalog(catalogAsRead(first)),
+				new CaseRelationCatalog(again.caseTypes ?? []),
+				new CaseRelationCatalog(catalogAsRead(again)),
+			]) {
+				expect(graph.edges("household", "companion")).toEqual([companion]);
+				expect(graph.edges("visit", "companion")).toEqual(
+					guarded ? [] : [companion],
+				);
+				expect(graph.edges("clinic", "companion")).toEqual(
+					scope === "all" ? [companion] : [],
+				);
+			}
+		},
+	);
+
+	const companionIds = {
+		kind: "project",
+		of: {
+			kind: "cases",
+			source: "casedb",
+			where: [
+				eq({ kind: "case-row-type" }, { kind: "case-type", caseType: "visit" }),
+			],
+		},
+		value: { kind: "case-index", caseType: "visit", identifier: "companion" },
+	} satisfies Expression;
+
+	function calculatedCompanion(
+		mode: "isolated" | "worker" | "ambiguous" = "isolated",
+	) {
+		const link = (targetType: string): CaseOperationLink => ({
+			identifier: "companion",
+			relationship: "child",
+			targetType,
+			target: { kind: "expression", expr: term(literal(`${targetType}-1`)) },
+			nativeIndex: "lookup",
+		});
+		const { configured, parent, morning, destination } = sharedAgeWrite(
+			link("pet"),
+		);
+		const visit = testUuid("chosen-visit");
+		const doc = produce(configured, (d) => {
+			d.forms[morning].shadowOf = {
+				form: parent,
+				selections: [
+					{
+						kind: "add",
+						uuid: visit,
+						name: "Visit",
+						tag: "visit",
+						caseType: "visit",
+						source: { kind: "choose", module: VISITS },
+					},
+					{
+						kind: "replace",
+						selection: destination.uuid,
+						caseType: "household",
+						source: {
+							kind: "expression",
+							value: term({
+								kind: "session-datum",
+								datum: { kind: "form-selection", selection: visit },
+							}),
+						},
+					},
+				],
+			};
+			const pets = d.fields[U("pets")];
+			if (pets.kind !== "repeat") throw new Error("Expected a repeat.");
+			d.fields[pets.uuid] = {
+				...pets,
+				repeat_mode: "query_bound",
+				data_source: { ids_query: companionIds },
+			};
+			if (mode === "worker") {
+				const note = d.fields[U("note")];
+				if (note.kind !== "label") throw new Error("Expected a note.");
+				note.label = {
+					parts: [
+						{ kind: "text", text: "Visit for " },
+						{ kind: "field-ref", uuid: U("name") },
+					],
+				};
+			}
+			if (mode === "ambiguous")
+				d.forms[VISIT_REVIEW].caseOperations = [
+					{
+						uuid: testUuid("other-companion"),
+						id: "other_companion",
+						action: "own",
+						writes: [{ property: "remark", value: term(literal("reviewed")) }],
+						links: [link("member")],
+					},
+				];
+		});
+		// Neither property has a writer or a list column. Each condition must
+		// establish its own destination from the shared entry's calculated ID.
+		const cases = "instance('casedb')/casedb/case";
+		const ids = `${cases}[@case_type='visit']/index/companion`;
+		// The only read of role is in the condition that needs the settled link.
+		const worker =
+			mode === "worker"
+				? " and instance('commcaresession')/session/user/data/role = 'chw'"
+				: "";
+		return inputFor(
+			exportedBody(doc, {
+				xml: (xml) =>
+					xml
+						.replace(
+							'nodeset="/data/name"',
+							`nodeset="/data/name" relevant="count(${cases}[@case_id=${ids}]/village) > 0${worker}"`,
+						)
+						.replace(
+							'nodeset="/data/pets/item/pet_name"',
+							`nodeset="/data/pets/item/pet_name" relevant="count(${cases}[@case_id=current()/../@id]/district) > 0"`,
+						),
+			}),
+		);
+	}
+
+	function hasPetProperty(key: Expression, property: string) {
+		return gt(
+			count({
+				kind: "project",
+				of: {
+					kind: "cases",
+					source: "casedb",
+					where: [eq(prop("pet", "case_id"), key)],
+				},
+				value: prop("pet", property),
+			}),
+			literal(0),
+		);
+	}
+
+	it("binds the companion’s properties directly and through a repeat when a calculated replacement supplies the visit ID", async () => {
+		const doc = readSharedLink(await calculatedCompanion(), false, "household");
+		const again = readSharedLink(
+			await readBackInput(doc, servedExport(doc)),
+			false,
+			"household",
+		);
+		expect(again.caseTypes).toEqual(doc.caseTypes);
+		for (const field of ["name", "pet_name"]) {
+			const uuid = fieldNamed(doc, field);
+			const initial = doc.fields[uuid];
+			if (!("relevant" in initial))
+				throw new Error(`Expected the ${field} condition.`);
+			expect(again.fields[uuid]).toMatchObject({ relevant: initial.relevant });
+		}
+		const entry = Object.values(doc.forms).find(
+			(form) => form.name === "Morning visit",
+		);
+		if (!entry?.shadowOf) throw new Error("Expected the shared visit.");
+		const [visit, destination] = formCaseSelections(doc, entry.uuid);
+		expect(visit).toMatchObject({
+			tag: "visit",
+			caseType: "visit",
+			source: { kind: "choose" },
+		});
+		expect(destination).toMatchObject({
+			tag: "destination",
+			caseType: "household",
+			source: {
+				kind: "expression",
+				value: term({
+					kind: "session-datum",
+					datum: { kind: "form-selection", selection: visit.uuid },
+				}),
+			},
+		});
+		const types = doc.caseTypes ?? [];
+		const graph = new CaseRelationCatalog(types);
+		const edge = {
+			identifier: "companion",
+			relationship: "child",
+			targetType: "pet",
+		};
+		expect(graph.edges("household", "companion")).toEqual([edge]);
+		expect(graph.edges("visit", "companion")).toEqual([edge]);
+		expect(graph.edges("member", "companion")).toEqual([]);
+		expect(graph.edges("pet", "companion")).toEqual([]);
+		for (const property of ["village", "district"])
+			expect(
+				types
+					.filter((type) => type.properties.some((p) => p.name === property))
+					.map((type) => type.name),
+			).toEqual(["pet"]);
+		const pets = fieldNamed(doc, "pets");
+		expect(doc.fields[pets]).toMatchObject({
+			data_source: { ids_query: companionIds },
+		});
+		const row = term({
+			kind: "repeat-row",
+			repeat: pets,
+			attribute: "id",
+			spelling: "current",
+		});
+		for (const [field, property, key] of [
+			["name", "village", companionIds],
+			["pet_name", "district", row],
+		] as const)
+			expect(doc.fields[fieldNamed(doc, field)]).toMatchObject({
+				relevant: hasPetProperty(key, property),
+			});
+	});
+
+	it("keeps the label’s answer and binds the worker role when the companion’s village becomes readable", async () => {
+		const doc = readSharedLink(
+			await calculatedCompanion("worker"),
+			false,
+			"household",
+		);
+		const name = fieldNamed(doc, "name");
+		const note = fieldNamed(doc, "note");
+		const role = doc.userPropertyOrder?.[0];
+		if (!role) throw new Error("Expected the worker’s role.");
+		const again = readSharedLink(
+			await readBackInput(doc, servedExport(doc)),
+			false,
+			"household",
+		);
+		for (const read of [doc, again]) {
+			expect(read.userPropertyOrder).toEqual([role]);
+			expect(read.userProperties).toEqual({
+				[role]: { uuid: role, slug: "role", label: "role" },
+			});
+			expect(read.fields[name]).toMatchObject({
+				relevant: and(
+					hasPetProperty(companionIds, "village"),
+					eq(sessionUserProperty(role), literal("chw")),
+				),
+			});
+			expect(read.fields[note]).toMatchObject({
+				kind: "label",
+				label: {
+					parts: [
+						{ kind: "text", text: "Visit for " },
+						{ kind: "field-ref", uuid: name },
+					],
+				},
+			});
+		}
+	});
+
+	it("refuses to guess the companion’s properties when visits can also link to members", async () => {
+		const result = readHqApp(await calculatedCompanion("ambiguous"));
+		expect(result).toMatchObject({
+			kind: "account",
+			defects: [],
+			findings: [
+				{ detail: { reason: "parse:case-query-untyped" } },
+				{ detail: { reason: "parse:case-query-untyped" } },
+			],
+		});
+	});
+
+	it.each(["literal", "answer"] as const)(
+		"follows the earlier external ID write for a shared entry’s later link before publish (%s)",
+		(source) => {
+			const { configured, parent, morning } = sharedAgeWrite();
+			const own = testUuid("save-code");
+			const later = testUuid("link-pet");
+			const companion = {
+				identifier: "companion",
+				relationship: "child",
+				targetType: "pet",
+			} as const;
+			const value =
+				source === "literal" ? term(literal("EXT-1")) : readQuestion("name");
+			const doc = produce(configured, (draft) => {
+				draft.forms[parent].caseOperations = [
+					{
+						uuid: own,
+						id: "save_code",
+						action: "own",
+						writes: [{ property: "external_id", value }],
+					},
+					{
+						uuid: later,
+						id: "link_pet",
+						action: "update",
+						caseType: "household",
+						target: { kind: "session" },
+						writes: [{ property: "age_at_visit", value: readQuestion("age") }],
+						links: [
+							{
+								...companion,
+								target: { kind: "expression", expr: term(literal("pet-1")) },
+								nativeIndex: "lookup",
+							},
+						],
+					},
+				];
+			});
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			expect(formEntryRecord(doc, morning).caseType).toBe("visit");
+			const { placements } = planPlacements(doc, parent);
+			expect(placements.get(own)).toMatchObject({
+				held: false,
+				placement:
+					source === "literal"
+						? { kind: "save-to-case" }
+						: { kind: "advanced", tag: "destination" },
+			});
+			expect(placements.get(later)).toMatchObject({
+				held: false,
+				placement: { kind: "save-to-case" },
+			});
+			// Only the literal needs a text guard that writes household. The
+			// later lookup has an ordinary update and no type guard of its own.
+			for (const graph of [
+				appCaseRelationCatalog(doc),
+				new CaseRelationCatalog(catalogAsRead(doc)),
+			]) {
+				expect(graph.edges("household", "companion")).toEqual([companion]);
+				expect(graph.edges("visit", "companion")).toEqual(
+					source === "literal" ? [] : [companion],
+				);
+			}
+		},
+	);
 
 	it("binds a calculated extra choice to the preceding replacement and ignores entry-owned case writes", async () => {
 		const { doc, morning, destination, helper } = sharedEntries();

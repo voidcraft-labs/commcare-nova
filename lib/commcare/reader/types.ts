@@ -166,6 +166,9 @@ export interface ReaderHeldApp {
 		Uuid,
 		ReadonlyMap<Uuid, string>
 	>;
+	/** A guard lists the selectors it checks, without their link names.
+	 * The previous names disambiguate identical selectors on a re-read. */
+	readonly guardedIndexLinks: ReadonlyMap<Uuid, ReadonlySet<string>>;
 	/** Names chosen in Nova, which HQ holds only as record tags. The presence
 	 * of a form here also retains an intentionally empty set of choices. */
 	readonly formEntryChoices: ReadonlyMap<Uuid, ReadonlyMap<string, string>>;

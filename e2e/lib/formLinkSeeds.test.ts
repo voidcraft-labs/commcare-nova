@@ -27,6 +27,7 @@ import {
 } from "./deepLinksSeed";
 import { buildFormLinksBlueprint, FORM_LINKS_SEED } from "./formLinksSeed";
 import {
+	buildPreviousSharedCaseBlueprint,
 	buildPreviousTaskBlueprint,
 	PREVIOUS_TASK_SEED,
 } from "./previousTaskSeed";
@@ -34,6 +35,18 @@ import {
 const SEEDS: ReadonlyArray<readonly [string, BlueprintDoc]> = [
 	["form links", buildFormLinksBlueprint("form-links-app")],
 	["previous task", buildPreviousTaskBlueprint("previous-task-app")],
+	[
+		"previous shared case",
+		buildPreviousSharedCaseBlueprint("shared-case", "Another note"),
+	],
+	[
+		"previous extra visit",
+		buildPreviousSharedCaseBlueprint("extra-visit", "Visit note"),
+	],
+	[
+		"mixed visit list after registration",
+		buildPreviousSharedCaseBlueprint("mixed-visit", "Another note", "mixed"),
+	],
 	["deep links", buildDeepLinksBlueprint("deep-links-app")],
 	[
 		"deep links with batch selection",

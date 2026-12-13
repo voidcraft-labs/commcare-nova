@@ -59,6 +59,7 @@ import type {
 	SqlBool,
 } from "kysely";
 import { expressionBuilder, sql } from "kysely";
+import { recordFieldHeld } from "@/lib/domain/expression/context";
 import {
 	DISTANCE_UNITS,
 	distanceToMeters,
@@ -150,16 +151,21 @@ import {
 import { compileCoreDistance } from "./compileCaseDistance";
 import {
 	type CompilePredicateThunk,
+	canReturnMultiSelect,
 	canReturnNumericCaseText,
 	caseScalarEquality,
 	compileCaseScalar,
+	compileComparisonValues,
 	compileDeviceTextExpression,
 	compileExpression,
 	compileHeldComparison,
 	compileReadingText,
-	compileTemporalValues,
+	compileScalarTest,
+	compileSelectionText,
 	deviceNumbersEqual,
+	deviceSelectionText,
 	type ExpressionCompileContext,
+	multiSelectComparisonText,
 	orderedCaseNumber,
 } from "./compileExpression";
 import { compileRelationPath, restoredTypeRows } from "./compileRelationPath";
@@ -348,11 +354,15 @@ export function compilePredicate(
 		pred.args[0]?.kind === "term"
 	)
 		return compileBareRead(pred.args[0].term, ctx);
-	if (!isConditionArm(pred))
-		return compileExpression(
-			pred,
-			expressionContextFor(ctx),
-		) as Expression<SqlBool>;
+	if (!isConditionArm(pred)) {
+		const context = expressionContextFor(ctx);
+		if (
+			ctx.reading !== "search" &&
+			canReturnNumericCaseText(pred, context, "comparison")
+		)
+			return compileScalarTest(pred, context, "comparison");
+		return compileExpression(pred, context) as Expression<SqlBool>;
+	}
 	const normalizedSubject = normalizeRelationEvaluationScopes(pred, {
 		caseTypes: [...ctx.caseTypeSchemas.values()],
 		...(ctx.currentCaseType === undefined
@@ -466,8 +476,8 @@ export function compilePredicate(
  * Core's coercions and admit any read. A bound value is decided here, before
  * the query runs: its truth follows what CommCare holds the answer as
  * (`TermCompileContext.formFieldHeld`, else its type), since the text `false`
- * is false for a yes or no and true for a typed answer. A read the row holds
- * is true where its text is not blank, as a `casedb` node holds text.
+ * is false for a yes or no and true for a typed answer. A generated case
+ * update still holds the calculated value, while a casedb node holds text.
  */
 function compileBareRead(
 	term: Term,
@@ -477,6 +487,12 @@ function compileBareRead(
 		return eb.lit(
 			heldTruth(term.value, literalHeld(term.value), term),
 		) as Expression<SqlBool>;
+	if (term.kind === "form-node")
+		return compileScalarTest(
+			{ kind: "term", term },
+			expressionContextFor(ctx),
+			"comparison",
+		);
 	const bound = boundComparandValue(term, ctx);
 	// A form answer with no binding is `compileTerm`'s missing-binding refusal.
 	if (term.kind === "field" && bound === undefined) compileTerm(term, ctx);
@@ -484,7 +500,7 @@ function compileBareRead(
 		return negateTwoValued(compileAbsenceCheck({ kind: "term", term }, ctx));
 	const held: ScalarHeld =
 		term.kind === "field"
-			? (ctx.formFieldHeld?.get(term.uuid) ??
+			? (recordFieldHeld(term, ctx) ??
 				typedHeld(ctx.formFieldTypes?.get(term.uuid)))
 			: "string";
 	return eb.lit(heldTruth(bound.value, held, term)) as Expression<SqlBool>;
@@ -605,8 +621,12 @@ function compileValueExprOperand(
 export function expressionContextFor(
 	ctx: PredicateCompileContext,
 ): ExpressionCompileContext {
-	const compilePredicateThunk: CompilePredicateThunk = (pred, exprCtx) =>
-		compilePredicate(pred, exprCtx);
+	const compilePredicateThunk: CompilePredicateThunk = (pred, exprCtx) => {
+		// A column or trim guard can display NaN. Its conditions still use
+		// Core's comparisons, where NaN never orders above a number.
+		const { deviceCaseCalculation: _display, ...condition } = exprCtx;
+		return compilePredicate(pred, condition);
+	};
 	return { ...ctx, compilePredicate: compilePredicateThunk };
 }
 
@@ -784,18 +804,26 @@ function compileEquality(
 	if (ctx.reading !== "search") {
 		const context = expressionContextFor(ctx);
 		if (
-			canReturnNumericCaseText(left, context) ||
-			canReturnNumericCaseText(right, context) ||
+			canReturnNumericCaseText(left, context, "comparison") ||
+			canReturnNumericCaseText(right, context, "comparison") ||
 			(ctx.reading === "casedb" &&
 				(readsRestoredCaseCount(left) || readsRestoredCaseCount(right)))
 		) {
+			// The untyped blank prints as ''. A Boolean operand therefore
+			// compares with false, even when its submitted spelling is "0".
 			const operand = (value: DomainExpression) =>
-				scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
+				value.kind === "term" &&
+				value.term.kind === "literal" &&
+				value.term.value === null
+					? ("text" as const)
+					: scalarDataType(typeOf(value, recordQueryContextFor(ctx))?.data);
 			const supported = (type: ReturnType<typeof operand>) =>
 				type === "int" ||
 				type === "decimal" ||
+				type === "boolean" ||
 				type === "text" ||
-				type === "single_select";
+				type === "single_select" ||
+				type === "multi_select";
 			if (supported(operand(left)) && supported(operand(right))) {
 				return caseScalarEquality(
 					compileCaseScalar(left, context),
@@ -823,6 +851,21 @@ function compileEquality(
 		return compileEquality(coerced.number, coerced.literal, ctx);
 	if (coerced?.kind === "text-number")
 		return compileTextAsNumberEquality(coerced.text, coerced.number, ctx);
+	// A missing choice answer is the empty string. Compile the other
+	// operand as choice text too, before the generic blank shortcut can
+	// read a quoted choice code as JSON or a Boolean.
+	if (ctx.reading !== "search") {
+		const context = expressionContextFor(ctx);
+		if (
+			canReturnMultiSelect(left, context) ||
+			canReturnMultiSelect(right, context)
+		)
+			return eb(
+				deviceSelectionText(left, context),
+				"=",
+				deviceSelectionText(right, context),
+			);
+	}
 	const leftConstant = constantComparand(left, ctx);
 	const rightConstant = constantComparand(right, ctx);
 	if (rightConstant?.blank) return compileAbsenceCheck(left, ctx);
@@ -1043,9 +1086,11 @@ function compileTextAsNumberEquality(
 ): Expression<SqlBool> {
 	// The text and, where it spells a decimal, its number are each read once
 	// (`bindOnce`): the number only behind the shape that makes it one.
+	const context = expressionContextFor(ctx);
 	const trimmed = eb.fn<string>("btrim", [
 		eb.cast<string>(
-			compileDeviceTextExpression(text, expressionContextFor(ctx)),
+			multiSelectComparisonText(text, context) ??
+				compileDeviceTextExpression(text, context),
 			"text",
 		),
 		eb.val(JAVA_TRIMMED_CHARACTERS),
@@ -1448,7 +1493,7 @@ function searchKeywordValue(
  * blank orders nothing: a device reads `''` as `NaN`, which no number is
  * above or below, and a blank bound text cast to a typed operand would fail
  * the query. The casedb reading's viewer-midnight promotion applies when a
- * system date meets a datetime (`compileTemporalValues`).
+ * system date meets a datetime (`compileComparisonValues`).
  */
 function compileOrderedComparison(
 	left: DomainExpression,
@@ -1756,18 +1801,17 @@ function compileOrderedComparison(
 	}
 	if (operator !== "=" && ctx.reading !== "search") {
 		const context = expressionContextFor(ctx);
-		if (
-			canReturnNumericCaseText(left, context) ||
-			canReturnNumericCaseText(right, context)
-		) {
+		const usesScalar = (value: DomainExpression) =>
+			canReturnNumericCaseText(value, context, "comparison");
+		if (usesScalar(left) || usesScalar(right)) {
 			const operand = (value: DomainExpression) =>
-				canReturnNumericCaseText(value, context)
+				usesScalar(value) || !isNumberOperand(value, ctx)
 					? orderedCaseNumber(value, context)
 					: sql<number>`(${compileExpression(value, context)})::float8`;
 			return eb(operand(left), operator, operand(right));
 		}
 	}
-	const [a, b] = compileTemporalValues(
+	const [a, b] = compileComparisonValues(
 		[left, right],
 		expressionContextFor(ctx),
 	);
@@ -1929,15 +1973,15 @@ function compileBetween(
  * (any-key-exists) for `quantifier: "any"`, `?&` (all-keys-exist) for
  * `quantifier: "all"`.
  *
- * Non-string tokens (numbers, booleans) reject at the SQL boundary. The
- * schema's `.refine` rejects all-null lists at parse.
+ * Core accepts a single choice from another question as the token. HQ's
+ * search binding resolves runtime tokens before compiling its index query.
  */
 function compileMultiSelectContains(
 	pred: Extract<DomainExpression, { kind: "multi-select-contains" }>,
 	ctx: PredicateCompileContext,
 ): Expression<SqlBool> {
-	const stringValues: string[] = [];
-	for (const v of pred.values) {
+	if (ctx.reading !== "search") return compileDeviceSelection(pred, ctx);
+	const stringValues = pred.values.map((v) => {
 		if (v.kind !== "literal")
 			throw new Error(
 				compilerBugMessage({
@@ -1945,46 +1989,15 @@ function compileMultiSelectContains(
 					invariant:
 						"a `multi-select-contains` with a runtime value reached a server query",
 					detail:
-						"Selection values reach a Postgres slot as literal tokens; a CSQL slot's fold splits a runtime value into them first.",
+						"A CSQL slot resolves runtime selections to literal search tokens before compilation.",
 				}),
 			);
-		if (ctx.reading === "search") {
-			const text =
-				v.serverNumber && typeof v.value === "string"
-					? serverNumberKeyword(v.value)
-					: listItemText(v.value);
-			if (text !== undefined) {
-				stringValues.push(text);
-				continue;
-			}
-		}
-		if (v.value === null) {
-			// The wire prints a blank value as `selected(P, '')`, which Core
-			// holds where P is blank or holds two spaces in a row
-			// (`XPathSelectedFunc.multiSelected`); the case row test below
-			// reads it so, under both device readings. The key-existence
-			// operators have no blank key.
-			if (ctx.reading === "casedb" || ctx.reading === "results")
-				stringValues.push("");
-			continue;
-		}
-		if (typeof v.value !== "string") {
-			throw new Error(
-				typeCheckerBypassMessage({
-					where: "compilePredicate.compileMultiSelectContains",
-					summary:
-						"`multi-select-contains` accepts only string-typed token literals",
-					expected:
-						"every token literal in `values` to have `typeof value === 'string'`",
-					received: `a token literal whose runtime type is \`${typeof v.value}\` (value: \`${String(v.value)}\`)`,
-					hint: "multi-select tokens are wire-form strings; the JSONB key-existence operators `?|` / `?&` match by string equality only. Cast the literal to a string at the AST authoring site, or correct the AST to use the right token type.",
-				}),
-			);
-		}
-		stringValues.push(v.value);
-	}
+		return v.serverNumber && typeof v.value === "string"
+			? serverNumberKeyword(v.value)
+			: (listItemText(v.value) ?? "");
+	});
 
-	if (ctx.reading === "search" && pred.property.kind === "prop") {
+	if (pred.property.kind === "prop") {
 		const entries = compileSearchIndexTexts(pred.property, ctx);
 		const hits = stringValues.map((query) => {
 			if (query === "") return searchIndexedPropertyMissing(entries);
@@ -2002,72 +2015,72 @@ function compileMultiSelectContains(
 		});
 		return pred.quantifier === "all" ? eb.and(hits) : eb.or(hits);
 	}
+	const left = compileValueExprOperand(pred.property, ctx);
+	return eb(left, quantifierToOperator(pred.quantifier), eb.val(stringValues));
+}
 
-	// `pred.property` carries `kind: "prop"` per `propertyRefSchema`;
-	// passing the shape directly avoids TypeScript's spread-overwrite
-	// warning. `compileTerm` inherits the JSONB read + `::jsonb` cast
-	// for `multi_select` properties.
-	const left =
-		pred.property.kind === "prop"
-			? compileTerm(pred.property, ctx)
-			: compileValueExprOperand(pred.property, ctx);
-
-	if (ctx.reading === "casedb" || ctx.reading === "results") {
-		// Core tests space-delimited substrings, including when a former Text
-		// property or a calculated selection supplied the lexical value, over
-		// a restored case and over a search result alike.
-		const matchesOne = (text: AliasableExpression<unknown>, option: string) =>
-			sql<boolean>`strpos(
-			' ' || coalesce(${text}, '') || ' ',
-			' ' || btrim(${option}, ${JAVA_TRIMMED_CHARACTERS}) || ' '
-		) > 0`;
-		const combine = (matches: Expression<SqlBool>[]) =>
-			pred.quantifier === "all" ? eb.and(matches) : eb.or(matches);
-		const matchesIn =
-			(options: readonly string[]) => (text: AliasableExpression<unknown>) =>
-				combine(options.map((option) => matchesOne(text, option)));
-		if (pred.property.kind === "prop")
-			return matchesIn(stringValues)(compileStoredText(pred.property, ctx));
-		if (stringValues.length === 0) return matchesIn(stringValues)(left);
-		// A calculated selection, and its text, are each read once per test
-		// (`bindOnce`): the first option's test reads the text, and the text
-		// reads the selection's JSON type first. `to_jsonb` keeps a selection a
-		// calculation gives as text (an `if` over two texts) as it is, and a
-		// selection property's JSON as it is.
-		const selectionMatches = (
-			selection: AliasableExpression<unknown>,
-			options: readonly string[],
-		) =>
-			bindOnce("selection", sql`to_jsonb(${selection})`, (bound) =>
-				bindOnce(
-					"selection_text",
-					sql`case when jsonb_typeof(${bound}) = 'array' then
-						(select string_agg(token, ' ' order by position)
-						 from jsonb_array_elements_text(${bound}) with ordinality as tokens(token, position))
-						else ${bound} #>> '{}' end`,
-					matchesIn(options),
-				),
-			) as Expression<SqlBool>;
-		// The wire prints the selection in each option's `selected(P, v)`
-		// (`fromExpression.ts`, `multi-select-contains`), and Core evaluates
-		// each print it reaches afresh (`XPathBoolExpr.evalRaw` stops at the
-		// first `or` that holds or `and` that fails). A selection that draws
-		// (`caseRowDraws.ts`: `random()`, `uuid()`) is drawn again for each
-		// option, so each option's test compiles a draw of its own.
-		const calculated = pred.property;
-		if (drawsPerCaseRowCheck(calculated))
-			return combine(
-				stringValues.map((option) =>
-					selectionMatches(compileValueExprOperand(calculated, ctx), [option]),
-				),
+function compileDeviceSelection(
+	pred: Extract<DomainExpression, { kind: "multi-select-contains" }>,
+	ctx: PredicateCompileContext,
+): Expression<SqlBool> {
+	const tokens = pred.values.map((v) => {
+		if (v.kind === "choice")
+			throw new Error(
+				compilerBugMessage({
+					where: "compilePredicate.compileDeviceSelection",
+					invariant: "an unresolved choice reached a device selection",
+					detail:
+						"Bind the chosen option to its saved value before compiling the selection.",
+				}),
 			);
-		return selectionMatches(left, stringValues);
-	}
+		if (v.kind !== "literal")
+			return compileSelectionText(v, expressionContextFor(ctx));
+		// wireLiteral prints Booleans in quotes. A number stays a number
+		// even when it carries a text type, and XPathSelectedFunc rejects it.
+		if (typeof v.value === "number")
+			throw new Error(
+				typeCheckerBypassMessage({
+					where: "compilePredicate.compileDeviceSelection",
+					summary: "Core requires string-typed token literals",
+					expected: "a token printed as text",
+					received: `a numeric token (${v.value})`,
+					hint: "Use a quoted choice value in a device selection.",
+				}),
+			);
+		return eb.val(String(v.value ?? ""));
+	});
+	// Core tests space-delimited substrings, including when a former Text
+	// property or a calculated selection supplied the lexical value, over
+	// a restored case and over a search result alike.
+	const matchesOne = (
+		text: AliasableExpression<unknown>,
+		option: Expression<unknown>,
+	) =>
+		sql<boolean>`strpos(
+		' ' || coalesce(${text}, '') || ' ',
+		' ' || btrim(coalesce(${option}, ''), ${JAVA_TRIMMED_CHARACTERS}) || ' '
+	) > 0`;
+	const combine = (matches: Expression<SqlBool>[]) =>
+		pred.quantifier === "all" ? eb.and(matches) : eb.or(matches);
+	const matchesIn =
+		(options: readonly Expression<unknown>[]) =>
+		(text: AliasableExpression<unknown>) =>
+			combine(options.map((option) => matchesOne(text, option)));
+	if (pred.property.kind === "prop")
+		return matchesIn(tokens)(compileStoredText(pred.property, ctx));
 
-	const operatorToken = quantifierToOperator(pred.quantifier);
-	// `eb.val(stringValues)` lets pg's driver apply native
-	// array-binding (not a stringified blob).
-	return eb(left, operatorToken, eb.val(stringValues));
+	// Bind a calculated answer once. A selection that draws random() or
+	// uuid() must draw again for every selected() call Core reaches.
+	const calculated = pred.property;
+	const selectionMatches = (options: readonly Expression<unknown>[]) =>
+		bindOnce(
+			"selection_text",
+			compileSelectionText(calculated, expressionContextFor(ctx)),
+			matchesIn(options),
+		) as Expression<SqlBool>;
+	if (drawsPerCaseRowCheck(calculated))
+		return combine(tokens.map((option) => selectionMatches([option])));
+	return selectionMatches(tokens);
 }
 
 /** `MultiSelectQuantifier` → JSONB containment operator. */
@@ -2148,10 +2161,17 @@ function compileMatch(
 	}
 	// A calculated property is one reading; a stored one is read per index
 	// text in a search.
+	const matchText = (value: DomainExpression) => {
+		const context = expressionContextFor(ctx);
+		if (
+			ctx.reading !== "search" &&
+			canReturnNumericCaseText(value, context, "text")
+		)
+			return eb.cast<string>(compileReadingText(value, context), "text");
+		return eb.cast<string>(compileValueExprOperand(value, ctx), "text");
+	};
 	const calculated =
-		pred.property.kind === "prop"
-			? undefined
-			: eb.cast<string>(compileValueExprOperand(pred.property, ctx), "text");
+		pred.property.kind === "prop" ? undefined : matchText(pred.property);
 	const storedReadings =
 		pred.property.kind !== "prop"
 			? undefined
@@ -2229,7 +2249,7 @@ function compileMatch(
 									typeOf(pred.value, recordQueryContextFor(ctx))?.data,
 								),
 							)
-						: eb.cast<string>(compileValueExprOperand(pred.value, ctx), "text");
+						: matchText(pred.value);
 
 		// A prefix, similar or computed fuzzy date match reads the value in each
 		// reading's test, and a search's similar match tests it first; every mode
@@ -3159,7 +3179,10 @@ function compileAbsenceCheck(
 	// '' asks PostgreSQL to cast the empty string to that type and throws.
 	// Casting both uses also gives otherwise-untyped runtime bindings a type
 	// in the IS NULL arm. NULL stays NULL; nonempty values stay nonblank.
-	const operand = compileReadingText(left, expressionContextFor(ctx));
+	const context = expressionContextFor(ctx);
+	const operand =
+		multiSelectComparisonText(left, context) ??
+		compileReadingText(left, context);
 	return blankText(eb.cast(operand, "text"));
 }
 

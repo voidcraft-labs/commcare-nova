@@ -407,6 +407,8 @@ export interface IdentityResolver {
 
 /** The keys one reading, or one call that names entities, has claimed under a resolver. */
 export interface IdentityClaims {
+	/** Try a set of names against the same reservations without claiming them. */
+	fork(): IdentityClaims;
 	/** `place` is where in HQ's app the entity was read, in the finding's place vocabulary. */
 	claim(
 		key: ExternalKey,
@@ -448,12 +450,19 @@ export function sortIdentityMapEntries(
  * resolver claim alike.
  */
 export function claimsUnder(resolver: IdentityResolver): IdentityClaims {
-	const claimed = new Map<
+	return identityClaims(resolver, new Map(), new Set());
+}
+
+function identityClaims(
+	resolver: IdentityResolver,
+	claimed: Map<
 		string,
 		{ readonly entry: IdentityMapEntry; readonly place: string }
-	>();
-	const ids = new Set<Uuid>();
+	>,
+	ids: Set<Uuid>,
+): IdentityClaims {
 	return {
+		fork: () => identityClaims(resolver, new Map(claimed), new Set(ids)),
 		claim(key, place, siblings) {
 			const text = externalKeyText(key);
 			const first = claimed.get(text);

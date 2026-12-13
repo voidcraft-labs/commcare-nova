@@ -21,7 +21,6 @@ import {
 	type OnDeviceDateAddIssue,
 } from "@/lib/commcare/validator/onDeviceCompatibility";
 import { rethrowWorkStop } from "@/lib/commcare/workMeter";
-import { saveToCaseActions } from "@/lib/commcare/xform/saveToCaseActions";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { w } from "@/lib/commcare/xpath/wire/builders";
 import { toWire } from "@/lib/commcare/xpath/wire/fromExpression";
@@ -45,10 +44,12 @@ import {
 	type CaseOperation,
 	type CaseOperationWrite,
 	type CasePlacement,
+	type CasePropertyDataType,
 	type CaseTarget,
 	type CaseWriteVia,
 	caseCreateHasNoManagedIdentity,
 	caseDataTypeForFieldKind,
+	caseLinkUsesLookup,
 	caseOperationRunsPerSelectedCase,
 	casePropertyNameFitsHqSubmission,
 	caseSelectionCardinality,
@@ -61,6 +62,7 @@ import {
 	formFieldCanKeyCreate,
 	formFieldCorrelatesWithCreate,
 	formFieldSharesCreateKey,
+	formSelectsSeveralCases,
 	HQ_CASE_PROPERTY_NAME_LENGTH_MESSAGE,
 	hasUpdateOnlyCaseFacets,
 	heldOnlyCaseWriteNameSentence,
@@ -78,6 +80,8 @@ import {
 	isWritableStandardCaseOperationProperty,
 	isWritableStandardCaseProperty,
 	laterOwnerIneligibility,
+	linkKeepsNativeIndex,
+	linkRequiresTypeGuard,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
 	type Module,
 	operationCanReadFormField,
@@ -112,10 +116,18 @@ import {
 	retainedExternalIdDayRead,
 } from "@/lib/domain/basicCaseSlots";
 import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
+import {
+	automaticCarriedTypes,
+	caseLinkEntriesOf,
+	directLinkEffects,
+	savedWriteTypesDependOnLayout,
+} from "@/lib/domain/caseLinkOwners";
 import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
 import {
 	possibleCaseOperationWriteTypes,
 	preservesAuthoredCreateType,
+	textHeldBesideNumber,
+	textHoldDeclaration,
 } from "@/lib/domain/caseTypeFormula";
 import {
 	openingDayNeedsSlotCheck,
@@ -164,6 +176,10 @@ import {
 	freeCaseOperationName,
 } from "@/lib/domain/questionId";
 import { expressionSlotValues } from "@/lib/domain/referenceSlots";
+import {
+	generatedCaseTypes,
+	saveToCaseActions,
+} from "@/lib/domain/saveToCaseActions";
 import { WRITABLE_STANDARD_CASE_PROPERTY_WORDS } from "@/lib/domain/standardCaseProperties";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { workerRecordWriteNameAllowed } from "@/lib/domain/usercase";
@@ -175,6 +191,7 @@ import {
 	formLinkProjectionContext,
 } from "../../formLinkProjection";
 import { type ValidationError, validationError } from "../errors";
+import { withFormChildren } from "../formLogicFindings";
 import { checkErrorDetails, type LookupTypeIndex } from "../lookupTypeContext";
 
 interface OperationFieldContext {
@@ -249,6 +266,7 @@ export type LinkInvalidReason =
 	| "duplicate"
 	| "name"
 	| "target-kind"
+	| "shared-lookup"
 	| "relationship-question"
 	| "self-link";
 
@@ -317,6 +335,45 @@ export function sharedEntryWriteFindings(
 	const errors: ValidationError[] = [];
 	for (const { op, actual } of changed) {
 		const worker = actual === USERCASE_CASE_TYPE;
+		const declared = operationCaseType(doc, parent.uuid, op);
+		if (worker || declared === USERCASE_CASE_TYPE) {
+			const placements = planPlacements(doc, parent.uuid).placements;
+			const block = placements.get(op.uuid);
+			if (block?.placement.kind === "save-to-case" && !block.sharesWith) {
+				const operations = orderedCaseOperations(parent);
+				const target = op.target;
+				const { implicitType, guardCaseType } = generatedCaseTypes(
+					op,
+					parent.type,
+					declared,
+					{
+						severalOwn: caseSlotFacts(doc, parent.uuid).severalCases,
+						sharesClose: placements.get("own-close")?.sharesWith === op.uuid,
+						producer:
+							target?.kind === "op"
+								? operations.find(({ uuid }) => uuid === target.opUuid)
+								: undefined,
+						severalTypes: analyzeCaseOperationTargetOrder(
+							doc,
+							parent.uuid,
+							operations,
+							placements,
+						).directTargetTypes.has(op.uuid),
+					},
+				);
+				if (implicitType !== undefined || guardCaseType !== undefined)
+					errors.push(
+						opError(
+							ctx,
+							op,
+							"CASE_OPERATION_TARGET_INVALID",
+							worker
+								? `“${entry.name}” would change the worker record’s case type. You can choose a list with the original form’s case type.`
+								: `“${entry.name}” would turn the selected case into a worker record. You can choose a list with the original form’s case type.`,
+						),
+					);
+			}
+		}
 		if (worker && op.action === "own") {
 			validateOwnWorkerFacets(ctx, op, errors);
 			if (entry.type === "close")
@@ -508,6 +565,12 @@ export function validateCaseOperations(
 		operations,
 		placements,
 	);
+	const writeTargets = savedWriteTargets(
+		ctx,
+		operations,
+		placements,
+		targetOrder,
+	);
 	for (const violation of targetOrder.violations) {
 		const operation = operations.find(
 			(candidate) => candidate.uuid === violation.operationUuid,
@@ -612,7 +675,7 @@ export function validateCaseOperations(
 		validateOperation(ctx, operation, priorCreates, errors);
 		const writtenTypes = typesWrittenBy(
 			operation,
-			targetOrder.directTargetTypes.get(operation.uuid),
+			writeTargets.get(operation.uuid),
 		);
 		if (
 			writtenTypes !== undefined &&
@@ -1200,6 +1263,66 @@ function validateOperation(
 	validateLinks(ctx, operation, priorCreates, errors);
 }
 
+/** A shared update cannot emit a guarded lookup. Its saved expression
+ * links predate the explicit lookup marker and already clear on a miss.
+ * Admit edits of those links without changing their behavior, but never
+ * turn a new guard into a removal (or vice versa on a menu change). */
+export function implicitSharedLookupChange(
+	before: BlueprintDoc,
+	after: BlueprintDoc,
+): ValidationError | undefined {
+	if (
+		before.forms === after.forms &&
+		before.modules === after.modules &&
+		before.formOrder === after.formOrder
+	)
+		return;
+	for (const moduleUuid of after.moduleOrder) {
+		const menu = after.modules[moduleUuid];
+		if (!menu) continue;
+		const sameMenu =
+			menu === before.modules[moduleUuid] &&
+			before.formOrder[moduleUuid] === after.formOrder[moduleUuid];
+		for (const formUuid of after.formOrder[moduleUuid] ?? []) {
+			const form = after.forms[formUuid];
+			const previous = before.forms[formUuid];
+			if (!form || (sameMenu && form === previous)) continue;
+			const own = form.caseOperations?.find(
+				(operation) => operation.action === "own",
+			);
+			if (!own?.links?.some(linkRequiresTypeGuard)) continue;
+			const shared = formSelectsSeveralCases(after, formUuid);
+			if (!shared && !formSelectsSeveralCases(before, formUuid)) continue;
+			const prior = previous?.caseOperations?.find(
+				(operation) => operation.uuid === own.uuid,
+			);
+			for (const link of own.links) {
+				if (!linkRequiresTypeGuard(link)) continue;
+				const held = prior?.links?.find(
+					({ identifier }) => identifier === link.identifier,
+				);
+				const wasLookup =
+					!!prior &&
+					!!held &&
+					caseLinkUsesLookup(before, formUuid, prior, held);
+				if (shared === wasLookup) continue;
+				return caseOperationError(
+					"CASE_OPERATION_LINK_INVALID",
+					shared
+						? "To check a calculated connection for each selected case, you can add a separate case change for the cases this form opened."
+						: "This change would stop the form from saving when a calculated connection finds no case. You can keep multiple selection or remove the connection first.",
+					{ moduleUuid, moduleName: menu.name, formUuid, formName: form.name },
+					own,
+					{
+						linkIdentifier: link.identifier,
+						reason: "shared-lookup" satisfies LinkInvalidReason,
+					},
+				);
+			}
+		}
+	}
+}
+
 function validateLinks(
 	ctx: OperationRuleContext,
 	operation: CaseOperation,
@@ -1341,9 +1464,30 @@ function validateLinks(
 			);
 		}
 		linkIds.add(link.identifier);
+		const savedUnlink =
+			link.target === null && operation.placement?.kind === "save-to-case";
 		// A connection references the worker's record without writing to it.
-		if (link.targetType !== USERCASE_CASE_TYPE)
+		if (
+			link.targetType !== USERCASE_CASE_TYPE &&
+			!(savedUnlink && link.targetType === "")
+		)
 			validateCaseType(ctx, operation, link.targetType, errors);
+		if (
+			link.nativeIndex !== undefined &&
+			(link.keepTargetId ||
+				!linkKeepsNativeIndex(link.nativeIndex, link.target) ||
+				placementsOfForm().placements.get(operation.uuid)?.placement.kind !==
+					"save-to-case")
+		)
+			errors.push(
+				opError(
+					ctx,
+					operation,
+					"CASE_OPERATION_LINK_INVALID",
+					"This calculation needs its original connection in Save to Case. You can choose a new target for the connection.",
+					{ reason: "target-kind" satisfies LinkInvalidReason },
+				),
+			);
 		if (
 			link.keepTargetId &&
 			(placementsOfForm().placements.get(operation.uuid)?.placement.kind !==
@@ -2735,6 +2879,48 @@ function validateCreateTypeChoice(
 		);
 }
 
+/** The generated block keeps the types that fixed its wire shape. A required
+ * link can make an earlier conversion conditional, though, so a later saved
+ * property must also fit the case left behind when the conversion skips.
+ * Android can also supply a different type from the previous form,
+ * including to a change that only saves an answer. */
+function savedWriteTargets(
+	ctx: OperationRuleContext,
+	operations: readonly CaseOperation[],
+	placements: ReturnType<typeof planPlacements>["placements"],
+	order: ReturnType<typeof analyzeCaseOperationTargetOrder>,
+): ReadonlyMap<Uuid, ReadonlySet<string>> {
+	if (!savedWriteTypesDependOnLayout(ctx.doc, ctx.formUuid, operations))
+		return order.directTargetTypes;
+	const saved = operations.filter(
+		(op) =>
+			op.writes?.length &&
+			placements.get(op.uuid)?.placement.kind === "save-to-case",
+	);
+	if (!saved.length) return order.directTargetTypes;
+	const targets = new Map<Uuid, ReadonlySet<string>>(order.directTargetTypes);
+	for (const entry of caseLinkEntriesOf(ctx.doc, ctx.formUuid)) {
+		const effects = directLinkEffects(
+			ctx.doc,
+			ctx.formUuid,
+			ctx.module.caseType,
+			order,
+			entry,
+		);
+		for (const operation of saved) {
+			const incoming = effects.get(operation.uuid)?.incoming;
+			if (!incoming?.size) continue;
+			const prior = targets.get(operation.uuid);
+			const declared = operationCaseType(ctx.doc, ctx.formUuid, operation);
+			targets.set(
+				operation.uuid,
+				new Set([...(prior ?? (declared ? [declared] : [])), ...incoming]),
+			);
+		}
+	}
+	return targets;
+}
+
 /** The types `operation`'s writes may reach, given the types its case may
  *  hold where it runs (`incomingTypes`): a type change of its own adds the
  *  type it gives, and one under a condition keeps the incoming types too. */
@@ -2815,6 +3001,10 @@ export function changesHeldAcrossUnlikeDeclarations(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	moduleUuid: Uuid,
+	previousType?: (
+		caseType: string,
+		property: string,
+	) => CasePropertyDataType | undefined,
 ): ReadonlySet<Uuid> {
 	const form = doc.forms[formUuid];
 	const module = doc.modules[moduleUuid];
@@ -2838,7 +3028,13 @@ export function changesHeldAcrossUnlikeDeclarations(
 		if (operation === undefined || !sameBlockTextWalked(operation))
 			found.add(uuid);
 	}
-	if (operations.length < 2) return found;
+	// Even the first change can receive a case that the preceding form
+	// converted before handing its ID to this one.
+	if (
+		operations.length < 2 &&
+		!savedWriteTypesDependOnLayout(doc, formUuid, operations)
+	)
+		return found;
 	const placements = planPlacements(doc, formUuid).placements;
 	const order = analyzeCaseOperationTargetOrder(
 		doc,
@@ -2846,10 +3042,28 @@ export function changesHeldAcrossUnlikeDeclarations(
 		operations,
 		placements,
 	);
-	const declaration = (caseType: string, property: string) => {
-		const declared = ctx.caseTypesByName
+	const writeTargets = savedWriteTargets(ctx, operations, placements, order);
+	// Android can pass a case whose type no block in this form names.
+	// If only this write uses the property there, the export gives the
+	// reader no declaration. Consult the previous one only for that type.
+	let carried: Set<string> | undefined;
+	const carriedDeclaration = (caseType: string, property: string) => {
+		const previous = previousType?.(caseType, property);
+		if (previous === undefined) return;
+		if (!carried) {
+			carried = new Set();
+			for (const entry of caseLinkEntriesOf(doc, formUuid))
+				for (const types of automaticCarriedTypes(doc, entry)?.values() ?? [])
+					for (const type of types) carried.add(type);
+		}
+		return carried.has(caseType) ? previous : undefined;
+	};
+	const propertyOf = (caseType: string, property: string) =>
+		ctx.caseTypesByName
 			.get(caseType)
 			?.properties.find(({ name }) => name === property);
+	const declaration = (caseType: string, property: string) => {
+		const declared = propertyOf(caseType, property);
 		return declared === undefined
 			? undefined
 			: JSON.stringify([
@@ -2857,23 +3071,63 @@ export function changesHeldAcrossUnlikeDeclarations(
 					(declared.options ?? []).map(({ value }) => value).sort(),
 				]);
 	};
-	// Two of `types` that each declare a property `writes` saves, unlike.
+	// Two types declare a saved property differently. With prior types,
+	// at least one declaration must come from a newly reached type.
 	const declaredUnlike = (
 		writes: CaseOperation["writes"],
 		types: ReadonlySet<string>,
+		prior?: ReadonlySet<string>,
 	) =>
-		(writes ?? []).some(
-			(write) =>
-				write.via === undefined &&
-				!Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property) &&
-				new Set(
-					[...types].flatMap((caseType) => {
-						const one = declaration(caseType, write.property);
-						return one === undefined ? [] : [one];
-					}),
-				).size > 1,
-		);
+		(writes ?? []).some((write) => {
+			if (
+				write.via !== undefined ||
+				Object.hasOwn(WRITABLE_STANDARD_CASE_PROPERTY_WORDS, write.property)
+			)
+				return false;
+			const declarations = new Set<string>();
+			const carriedTypes: string[] = [];
+			let added = false;
+			for (const type of types) {
+				const one = declaration(type, write.property);
+				if (one === undefined) {
+					if (prior && !prior.has(type)) {
+						const held = carriedDeclaration(type, write.property);
+						if (held !== undefined) carriedTypes.push(held);
+					}
+					continue;
+				}
+				declarations.add(one);
+				if (!prior?.has(type)) added = true;
+			}
+			if (added && declarations.size > 1) return true;
+			if (!carriedTypes.length) return false;
+			for (const type of types) {
+				const current = textHoldDeclaration(propertyOf(type, write.property));
+				if (current !== undefined) carriedTypes.push(current);
+			}
+			return textHeldBesideNumber(carriedTypes);
+		});
 	for (const operation of operations) {
+		const direct = order.directTargetTypes.get(operation.uuid);
+		const saved = writeTargets.get(operation.uuid);
+		// A skipped conversion can add a destination. Keep the write's own
+		// declaration where that type has none, and leave incompatible
+		// destinations to the ordinary target-type finding.
+		if (saved && saved.size > (direct?.size ?? 1)) {
+			const declared = operationCaseType(doc, formUuid, operation);
+			const prior = typesWrittenBy(
+				operation,
+				direct ?? new Set(declared ? [declared] : []),
+			);
+			const reached = typesWrittenBy(operation, saved);
+			if (
+				reached &&
+				declaredUnlike(operation.writes, reached, prior) &&
+				writesFitCaseTypes(ctx, operation, reached, undefined, true)
+			)
+				found.add(operation.uuid);
+		}
+		if (operations.length < 2) continue;
 		const met = order.typeChangesMet.get(operation.uuid);
 		if (met !== undefined) {
 			// The walked met shape is a type that declares the property nowhere.
@@ -2881,10 +3135,7 @@ export function changesHeldAcrossUnlikeDeclarations(
 				found.add(operation.uuid);
 			continue;
 		}
-		const written = typesWrittenBy(
-			operation,
-			order.directTargetTypes.get(operation.uuid),
-		);
+		const written = typesWrittenBy(operation, direct);
 		if (
 			written !== undefined &&
 			written.size > 1 &&
@@ -2896,6 +3147,7 @@ export function changesHeldAcrossUnlikeDeclarations(
 	const own = operations.find((operation) => operation.action === "own");
 	const ownType = module.caseType;
 	if (
+		operations.length < 2 ||
 		own === undefined ||
 		ownType === undefined ||
 		!CASE_LOADING_FORM_TYPES.has(form.type)
@@ -3253,7 +3505,10 @@ function validateExpressionSlot(
 		);
 		return;
 	}
-	const result = checkExpression(expression, typeContext);
+	const result = checkExpression(
+		expression,
+		withFormChildren(ctx.doc, typeContext),
+	);
 	const typeErrors = slotTypeErrors(result, options.fieldOwnsAssignment);
 	if (typeErrors.length > 0)
 		errors.push(

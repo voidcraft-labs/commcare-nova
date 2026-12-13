@@ -64,6 +64,7 @@ import { FormParseRefusal, refuse } from "./formParseIssues";
 import type { FormParseScope } from "./formParseScope";
 import {
 	anyNameTest,
+	caseRowIdentities,
 	type FormSyntax,
 	literalInstanceId,
 	readFormSyntax,
@@ -72,6 +73,8 @@ import {
 export interface FormPathBinder {
 	readonly scope: FormParseScope;
 	readonly projection?: FormNodeProjection;
+	readonly caseQueries: WeakMap<FormSyntax, Expression>;
+	readonly savedCaseIds: WeakSet<FormSyntax>;
 	bind(node: FormSyntax, context: ExpressionContext): Expression;
 	term(
 		value: Term,
@@ -170,6 +173,17 @@ function anyChild(node: FormSyntax): boolean {
 		anyNameTest(node) ||
 		(node.kind === "axis" && node.axis === "child" && anyChild(node.value))
 	);
+}
+function contextStep(node: FormSyntax): "self" | "parent" | undefined {
+	if (node.kind === "self" || node.kind === "parent") return node.kind;
+	if (
+		node.kind === "axis" &&
+		(node.axis === "self" || node.axis === "parent") &&
+		node.value.kind === "call" &&
+		node.value.name === "node" &&
+		node.value.args.length === 0
+	)
+		return node.axis;
 }
 function expressionTerm(
 	value: Expression | Term | undefined,
@@ -446,11 +460,18 @@ function rowValue(
 		}
 		if (!named.attribute && named.name === "index" && tail.length === 1) {
 			const identifier = name(tail[0].node);
+			const saved = binder.hint(whole);
+			const unqualified =
+				saved?.kind === "project" &&
+				saved.value.kind === "case-index" &&
+				saved.value.caseType === undefined;
 			if (identifier !== undefined && !identifier.attribute)
 				return {
 					kind: "case-index",
 					identifier: identifier.name,
-					...(row.caseType === undefined ? {} : { caseType: row.caseType }),
+					...(row.caseType === undefined || unqualified
+						? {}
+						: { caseType: row.caseType }),
 				};
 		}
 		if (tail.length > 0)
@@ -490,6 +511,15 @@ function rowValue(
 				? "case_name"
 				: named.name;
 		let caseType = row.caseType;
+		if (binder.savedCaseIds.has(whole)) {
+			const saved = expressionTerm(binder.hint(whole));
+			if (
+				saved?.kind === "prop" &&
+				saved.property === "case_id" &&
+				saved.caseType === undefined
+			)
+				caseType = undefined;
+		}
 		if (
 			!named.attribute &&
 			row.root === "casedb" &&
@@ -1161,34 +1191,33 @@ function instancePath(
 			kind: "case",
 			root: id === "casedb" ? "casedb" : "results:inline",
 		});
-		const identityPredicates: Expression[] = [];
-		const collect = (node: FormSyntax): void => {
-			if (node.kind === "group") {
-				collect(node.value);
-				return;
+		const groupedOperands =
+			id === "casedb" &&
+			context.form !== undefined &&
+			context.ruleSet === "form";
+		const unboundIds = new Set<Expression>();
+		const identityPredicates = caseRowIdentities(
+			predicates,
+			groupedOperands,
+			name,
+		).map((identity) => {
+			// Only an unchanged equality can supply the existing row binding.
+			// The second pass always binds the actual operands in that row.
+			const { test } = identity;
+			const saved = groupedOperands ? binder.hint(test) : undefined;
+			if (saved?.kind === "eq") {
+				if ("attribute" in identity)
+					binder.savedCaseIds.add(identity.attribute);
+				return identityKey(saved);
 			}
-			if (node.kind === "binary" && node.op === "and") {
-				collect(node.left);
-				collect(node.right);
-				return;
-			}
-			if (node.kind !== "binary" || node.op !== "=") return;
-			for (const [target, value] of [
-				[node.left, node.right],
-				[node.right, node.left],
-			] as const) {
-				const n = name(target);
-				if (!n?.attribute || (n.name !== "case_type" && n.name !== "case_id"))
-					continue;
-				if (n.name === "case_type" && value.kind !== "string") continue;
-				identityPredicates.push(identityKey(binder.bind(node, neutral)));
-				return;
-			}
-		};
-		predicates.forEach(collect);
+			const predicate = identityKey(binder.bind(test, neutral));
+			unboundIds.add(predicate);
+			return predicate;
+		});
 		const inferred = expressionRowScope(
 			{ ...base, where: identityPredicates },
 			context,
+			unboundIds,
 		);
 		const typed: CaseRowScope =
 			inferred?.kind === "case"
@@ -1408,8 +1437,21 @@ export function bindFormPath(
 	const reading = binder.scope.reading;
 	if (reading !== undefined && path.steps[0]?.node.kind === "hashtag")
 		refuseReadHashtag(path.steps[0].node);
-	if (path.root?.kind === "call" && path.root.name === "instance")
-		return instancePath(binder, path, context, whole);
+	if (path.root?.kind === "call" && path.root.name === "instance") {
+		// An ID test binds first against a neutral row, then against the
+		// inferred one. A nested case instance supplies its own row in both
+		// passes. Reuse only that complete query at this exact syntax site,
+		// never a relative step, predicate or lookup capturing the outer row.
+		const prior = binder.caseQueries.get(whole);
+		if (prior !== undefined) return prior;
+		const result = instancePath(binder, path, context, whole);
+		if (
+			result.kind === "cases" ||
+			(result.kind === "project" && result.of.kind === "cases")
+		)
+			binder.caseQueries.set(whole, result);
+		return result;
+	}
 	// HQ writes `current()` for the listed case in a slot that has no form and
 	// lists cases (`EntriesHelper.get_filter_xpath`): its steps are that row's.
 	// Core keeps the first row a predicate rescopes to as `current()` through
@@ -1559,6 +1601,53 @@ export function refuseReadHashtag(node: FormSyntax): never {
 	);
 }
 
+/** A submission's outer case row supplies record references. Core evaluates
+ * a climb from the bind itself (Triggerable.apply, XPathPathExpr.eval).
+ * Inside a predicate the candidate supplies the context instead. */
+function climbsFromCaseBind(
+	scope: FormParseScope,
+	context: ExpressionContext,
+	steps: readonly Step[],
+): boolean {
+	const { slot } = scope;
+	if (
+		slot.entity !== "form" ||
+		context.profile.scope !== "submission" ||
+		(scope.sourceNode?.kind !== "form-case-effect" && !scope.sourceSuffix) ||
+		context.contextNode !== scope.sourceNode ||
+		context.inFormStepTest ||
+		context.inRecordPredicate ||
+		context.projectedNode !== undefined ||
+		context.rows.length !== 1 ||
+		context.rows[0]?.kind !== "case"
+	)
+		return false;
+	const first = steps.find(({ node }) => contextStep(node) !== "self");
+	return first !== undefined && contextStep(first.node) === "parent";
+}
+
+/** A guard calculation starts below the named form graph. Reach the
+ * graph before resolving any child, or a short climb could silently
+ * select a question beside the guard's ancestor. */
+function climbToNamedNode(
+	steps: Step[],
+	suffix: readonly string[],
+	whole: FormSyntax,
+): Step[] {
+	let climbed = 0;
+	for (const [index, step] of steps.entries()) {
+		const move = contextStep(step.node);
+		if (move === undefined || step.where.length) break;
+		if (move === "parent") climbed++;
+		if (climbed === suffix.length) return steps.slice(index + 1);
+	}
+	return refuse(
+		"relative-unknown",
+		whole,
+		"This path stays inside the generated case check. You can use the full path to an answer in the form.",
+	);
+}
+
 function bindFormNodePath(
 	binder: FormPathBinder,
 	path: ReadPath,
@@ -1603,14 +1692,7 @@ function bindFormNodePath(
 		path.root === undefined &&
 		path.steps.length > 0 &&
 		path.steps.every(
-			({ node, where }) =>
-				where.length === 0 &&
-				(node.kind === "self" ||
-					(node.kind === "axis" &&
-						node.axis === "self" &&
-						node.value.kind === "call" &&
-						node.value.name === "node" &&
-						node.value.args.length === 0)),
+			({ node, where }) => where.length === 0 && contextStep(node) === "self",
 		) &&
 		row === undefined &&
 		context.projectedNode === undefined &&
@@ -1772,7 +1854,8 @@ function bindFormNodePath(
 		path.root === undefined &&
 		first?.node.kind !== "hashtag" &&
 		row !== undefined &&
-		row.kind !== "repeat"
+		row.kind !== "repeat" &&
+		!climbsFromCaseBind(binder.scope, context, path.steps)
 	)
 		return projectedExpression(
 			binder,
@@ -1920,23 +2003,26 @@ function bindFormNodePath(
 			whole,
 			"This expression has no current question. You can read a record property or a session value instead.",
 		);
+	if (
+		binder.scope.sourceSuffix &&
+		(spelling === "current" ||
+			(spelling === "relative" && !context.inFormStepTest))
+	)
+		steps = climbToNamedNode(steps, binder.scope.sourceSuffix, whole);
 	for (const step of steps) {
 		let node = step.node;
 		if (
 			node.kind === "axis" &&
 			(node.axis === "self" || node.axis === "parent")
 		) {
-			if (
-				node.value.kind !== "call" ||
-				node.value.name !== "node" ||
-				node.value.args.length !== 0
-			)
+			const kind = contextStep(node);
+			if (kind === undefined)
 				refuse(
 					"axis",
 					node,
 					"This axis needs a direct named path. You can use . or .. instead.",
 				);
-			node = { ...node, kind: node.axis === "self" ? "self" : "parent" };
+			node = { ...node, kind };
 		}
 		if (node.kind === "parent") {
 			if (hasName)

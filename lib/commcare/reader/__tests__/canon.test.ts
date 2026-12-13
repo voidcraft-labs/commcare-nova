@@ -132,6 +132,7 @@ import { readHqApp } from "../index";
 import { sameJson } from "../jsonCursor";
 import { hydrated, publishedCorpus } from "./publishedDocuments";
 import { readerInput, sourceFromBody } from "./readerInput";
+import { legacySharedLookup } from "./sharedLookup";
 
 /**
  * One producer document of the lane's corpus, by its id. The producers' documents are built
@@ -2381,6 +2382,11 @@ const PAIRS: readonly Pair[] = [
 		other: () => searchAnswerColumn(),
 	},
 	{
+		id: "shared-case-lookups-are-explicit",
+		name: "a shared update saved before lookup markers",
+		other: legacySharedLookup,
+	},
+	{
 		id: "selected-case-row-layouts-are-held",
 		name: "a several-case form whose selected-case row holds no layout",
 		afterEarlierRows: true,
@@ -2617,6 +2623,7 @@ const TOLD_TYPES: readonly string[] = [
 
 describe("a read back of Nova's export", () => {
 	const cases: readonly (readonly [string, () => BlueprintDoc])[] = [
+		["a shared update saved before lookup markers", legacySharedLookup],
 		[
 			"a list whose columns array is in neither screen's order",
 			() =>

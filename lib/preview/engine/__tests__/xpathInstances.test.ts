@@ -16,6 +16,7 @@ import {
 	androidDevice,
 	webAppsDevice,
 } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import { evaluateAsync } from "../../xpath/asyncEvaluator";
 import { evaluateInDeviceZone } from "../../xpath/coreDays";
 import { evaluate } from "../../xpath/evaluator";
 import type { XPathInstance } from "../../xpath/runtimeValues";
@@ -92,6 +93,200 @@ it("keeps a saved status beside the lifecycle and reads the built-in modificatio
 		),
 	).toBe(0);
 });
+
+it("caches a missing case child only after a direct scalar read in that instance", () => {
+	const saved = row();
+	const open = () => {
+		const instance = caseDatabaseXPathInstance({ rows: [saved], indices: [] });
+		return context(new Map([["casedb", instance]]));
+	};
+	const ctx = open();
+	const cases = "instance('casedb')/casedb/case";
+	const selected = `${cases}[@case_id='case-1']`;
+	const count = `count(${selected}/flag)`;
+	expect(evaluate(`count(${cases}/flag)`, ctx)).toBe(0);
+	expect(evaluate(`${selected}/flag`, ctx)).toBe("");
+	expect(evaluate(count, ctx)).toBe(0);
+	expect(evaluate(`${cases}/flag`, ctx)).toBe("");
+	expect(evaluate(count, ctx)).toBe(1);
+	const patients = `${cases}[@case_type = 'patient']`;
+	expect(
+		evaluate(
+			`count(${patients}[index/parent = 'house']) + count(${patients}/index/parent)`,
+			ctx,
+		),
+	).toBe(0);
+	expect(evaluate(count, open())).toBe(0);
+	expect(saved.properties).toEqual({ district: "north" });
+});
+
+it("reads the left case property before the right branch only for eager operators", () => {
+	const instance = caseDatabaseXPathInstance({ rows: [row()], indices: [] });
+	const ctx = context(new Map([["casedb", instance]]));
+	const cases = "instance('casedb')/casedb/case";
+	const branch = (name: string) => `if(count(${name}) = 1, early, late)`;
+	expect(evaluate(`count(${cases}[flag = ${branch("flag")}])`, ctx)).toBe(1);
+	expect(evaluate(`count(${cases}/early)`, ctx)).toBe(1);
+	expect(evaluate(`count(${cases}/late)`, ctx)).toBe(0);
+	expect(evaluate(`count(${cases}[score < ${branch("score")}])`, ctx)).toBe(0);
+	expect(evaluate(`count(${cases}/late)`, ctx)).toBe(1);
+});
+
+it.each([false, true])(
+	"expands case predicates in operand and row order (async: %s)",
+	async (asyncPath) => {
+		const first = row({ properties: { score: "1" } });
+		const second = row({ case_id: "case-2", properties: {} });
+		const read = (source: string, rows: CaseRow[]) => {
+			const instance = caseDatabaseXPathInstance({ rows, indices: [] });
+			const ctx = context(new Map([["casedb", instance]]));
+			return asyncPath ? evaluateAsync(source, ctx, {}) : evaluate(source, ctx);
+		};
+		const cases = "instance('casedb')/casedb/case";
+		const patients = `${cases}[@case_type = 'patient']`;
+		const test = asyncPath
+			? "regex('a', 'a') and flag != 'yes'"
+			: "flag != 'yes'";
+		expect(
+			await read(
+				`${patients}[${test}]/score > count(${cases}[@status = 'open']/flag)`,
+				[first],
+			),
+		).toBe(true);
+		const score = `${patients}[${test}]/score`;
+		const late = asyncPath
+			? "regex('a', 'a') and late = 'yes'"
+			: "late = 'yes'";
+		const right = `${patients}[count(${patients}/score) = 1][${late}][1]/amount`;
+		expect(
+			await read(
+				`count(${patients}[score < ${right}]) + count(${patients}/late)`,
+				[second],
+			),
+		).toBe(1);
+		expect(
+			await read(
+				`count(${patients}[if(true(), score, 0) < cond(false(), 0, ${right})]) + count(${patients}/late)`,
+				[second],
+			),
+		).toBe(1);
+		expect(
+			await read(`if(true(), ${score}, 0) > count(${patients}/flag)`, [first]),
+		).toBe(true);
+		expect(
+			await read(
+				`cond(false(), 0, true(), if(false(), 0, ${score}), 0) > if(true(), count(${patients}/flag), 0)`,
+				[first],
+			),
+		).toBe(true);
+		expect(
+			await read(
+				`if(count(${patients}[flag = 'yes']) = 0, ${score}, 0) > count(${patients}/flag)`,
+				[first],
+			),
+		).toBe(false);
+		expect(
+			await read(`count(${patients}[${test}][count(${patients}/flag) = 2])`, [
+				first,
+				second,
+			]),
+		).toBe(1);
+		expect(
+			await read(
+				`${patients}[${test}][count(${patients}/flag) = 2][1]/@case_id`,
+				[first, second],
+			),
+		).toBe("case-2");
+	},
+);
+
+// StandardCaseReadsRuntimeTest observes the same case tree in Core. A count
+// after the expression distinguishes a delayed read from a skipped one.
+it.each([false, true])(
+	"reads case arguments when the consuming function needs them (async: %s)",
+	async (asyncPath) => {
+		const patients = "instance('casedb')/casedb/case[@case_type='patient']";
+		const count = `count(${patients}/flag)`;
+		const predicate = asyncPath ? "sleep(1, flag != 'yes')" : "flag != 'yes'";
+		const names = `${patients}[${predicate}]/case_name`;
+		const read = async (source: string) => {
+			const instance = caseDatabaseXPathInstance({
+				rows: [row()],
+				indices: [],
+			});
+			const ctx = context(new Map([["casedb", instance]]));
+			const delays: number[] = [];
+			const result = asyncPath
+				? await evaluateAsync(source, ctx, {
+						delay: async (ms) => {
+							delays.push(ms);
+						},
+					})
+				: evaluate(source, ctx);
+			return [result, evaluate(count, ctx), delays];
+		};
+		const once = asyncPath ? [1] : [];
+		for (const path of [
+			names,
+			`cond(false(), '', if(true(), ${names}, ''))`,
+			`depend(${names}, 'given')`,
+			`coalesce('', ${names})`,
+		]) {
+			expect(await read(`concat(${path}, ${count})`), path).toEqual([
+				"Ada0",
+				1,
+				once,
+			]);
+		}
+		for (const name of ["coalesce", "depend"]) {
+			expect(await read(`${name}('given', ${names})`)).toEqual([
+				"given",
+				0,
+				[],
+			]);
+			expect(await read(`${name}('given', count(${names}))`)).toEqual([
+				"given",
+				1,
+				once,
+			]);
+		}
+		expect(await read(`concat(coalesce(${names}, 'given'), ${count})`)).toEqual(
+			["Ada1", 1, once],
+		);
+		expect(await read(`substr('', ${names})`)).toEqual(["", 0, []]);
+		expect(await read(`format-date('', ${names})`)).toEqual(["", 0, []]);
+		const afterFlag = `${patients}[${count}=1][${predicate}]/case_name`;
+		expect(
+			await read(`count(${patients}[concat(flag, ${afterFlag})='Ada'])`),
+		).toEqual([1, 1, once]);
+		expect(
+			await read(`join(${names}, ${patients}[${count}=0]/case_name)`),
+		).toEqual(["Ada", 1, once]);
+		if (asyncPath)
+			expect(await read(`concat(sleep(2, ${names}), ${count})`)).toEqual([
+				"Ada0",
+				1,
+				[2, 1],
+			]);
+	},
+);
+
+it.each([false, true])(
+	"projects a matched row before another row can read its missing child (async: %s)",
+	async (asyncPath) => {
+		const rows = [row(), row({ case_id: "case-2", case_name: "Bea" })];
+		const instance = caseDatabaseXPathInstance({ rows, indices: [] });
+		const ctx = context(new Map([["casedb", instance]]));
+		const patients = "instance('casedb')/casedb/case[@case_type='patient']";
+		const first = asyncPath ? "regex(case_name, 'Ada')" : "case_name = 'Ada'";
+		const later = `count(${patients}[flag != 'yes']) > 0`;
+		const source = `count(${patients}[if(${first}, true(), ${later})]/flag)`;
+		expect(
+			asyncPath ? await evaluateAsync(source, ctx) : evaluate(source, ctx),
+		).toBe(1);
+		expect(evaluate(`count(${patients}/flag)`, ctx)).toBe(2);
+	},
+);
 
 it("reads Android's completed Search results and stops only when the form reaches the missing answers", () => {
 	const results = {
@@ -638,12 +833,9 @@ describe("Preview structural XPath instances", () => {
 		expect(
 			evaluate("instance('commcaresession')/session/context/deviceid", ctx),
 		).toBe("Formplayer");
-		expect(
-			evaluate(
-				"count(instance('commcaresession')/session/context/window_width)",
-				ctx,
-			),
-		).toBe(0);
+		const width = "instance('commcaresession')/session/context/window_width";
+		expect(evaluate(width, ctx)).toBe("");
+		expect(evaluate(`count(${width})`, ctx)).toBe(0);
 	});
 
 	it("projects a completed search's answers as the inline search-input instance", () => {

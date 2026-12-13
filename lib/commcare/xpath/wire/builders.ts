@@ -82,6 +82,10 @@ export const w = {
 	/** Its operand in parentheses in every mode, a primary to its parent. */
 	paren: (expr: WireExpr): WireExpr => ({ k: "paren", expr }),
 	call,
+	authoredPattern: (
+		fn: "regex" | "replace",
+		args: readonly WireExpr[],
+	): WireExpr => ({ k: "call", fn, args, authoredPattern: true }),
 	path,
 	step,
 	wildcard: (predicates: readonly WireExpr[] = []): WireStep => ({

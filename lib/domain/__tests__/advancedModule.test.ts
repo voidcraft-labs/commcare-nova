@@ -172,6 +172,17 @@ describe("advancedChainIndex", () => {
 			identifier: "household",
 		});
 	});
+
+	it("ignores a removal's type label when choosing the index to follow", () => {
+		const doc = chainDoc({
+			register: [create("first", "member", [link("home", "household")])],
+			ownLinks: [{ ...link("former", "household"), target: null }],
+		});
+		expect(advancedChainIndex(doc, "member", "household")).toEqual({
+			kind: "one",
+			identifier: "home",
+		});
+	});
 });
 
 /**

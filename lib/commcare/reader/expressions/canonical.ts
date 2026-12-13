@@ -44,7 +44,11 @@ import {
 	canonicalizeRelationPath,
 	normalizeRelationEvaluationScopes,
 } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
-import { literalShape } from "@/lib/domain/expression/ruleSets";
+import {
+	literalShape,
+	literalType,
+	typesCompatible,
+} from "@/lib/domain/expression/ruleSets";
 import {
 	effectiveFilterForEmission,
 	simplifyForEmission,
@@ -82,10 +86,10 @@ import {
 	untextualType,
 	usesWrittenSystemDateBound,
 } from "./folds";
+import { literalMode } from "./literalMode";
 
 /** What the emitter's print of the slot binds beside its context: the
- *  questions whose read prints as the path the emitter binds it to, whatever
- *  its spelling, where `xform/caseOps.ts` prints the slot from a Save to Case
+ *  questions with a bound path where `xform/caseOps.ts` prints the slot from a Save to Case
  *  block's node, and every question of the form in a select's choices from a
  *  table or from cases (`bindLookupFilterFieldPaths`;
  *  `readExpression.ts::slotPrintUnder`). */
@@ -159,7 +163,7 @@ function isComparison(node: Expression): node is Comparison {
 	return COMPARISON_KINDS.has(node.kind);
 }
 
-/** `node`, an `if` that tests one subject against a literal at two or more
+/** `node`, an `if` that tests one subject against a literal or choice at two or more
  *  levels of its `else` chain (a `switch` on that subject at the end of the
  *  chain among them), as that one `switch`: a device and CSQL print each case
  *  of a `switch` as the `if` of its test, so both print the same. The one
@@ -175,7 +179,7 @@ export function switchOfIfChain(node: Expression): Expression {
 		!at.cond.heldCoreComparison
 	) {
 		const when = termOf(at.cond.right);
-		if (when?.kind !== "literal") break;
+		if (when?.kind !== "literal" && when?.kind !== "choice") break;
 		if (on === undefined) on = at.cond.left;
 		else if (!sameJson(on, at.cond.left)) break;
 		// biome-ignore lint/suspicious/noThenProperty: The persisted branch is data, not a callable thenable.
@@ -241,14 +245,23 @@ function choiceSelection(
 	const [only] = node.values;
 	if (only?.kind !== "literal" || node.property.kind === "prop")
 		return undefined;
+	// A record token's text annotation does not appear in selected().
+	// The parser sees a quoted value whether it names an option or not.
+	const token: Literal =
+		context.ruleSet === "record" &&
+		!printsCsql(context) &&
+		typeof only.value === "string" &&
+		only.data_type !== undefined
+			? { kind: "literal", value: only.value }
+			: only;
 	const choice = choiceOf(
-		{ kind: "term", term: only },
+		{ kind: "term", term: token },
 		node.property as Expression,
 		context,
 	);
-	return choice?.kind === "term"
-		? { ...node, values: [choice.term] as Selection["values"] }
-		: undefined;
+	if (choice?.kind === "term" && choice.term.kind === "choice")
+		return { ...node, values: [choice.term] };
+	return token === only ? undefined : { ...node, values: [token] };
 }
 
 /** Whether the slot's tree prints as CSQL: a Search field's condition, and a
@@ -322,14 +335,14 @@ function joinedSelection(node: Expression): Selection | undefined {
 			};
 }
 
-/** `node`, an `or` of two or more equalities of one operand with a literal,
- *  as the membership of those literals. */
+/** `node`, an `or` of two or more equalities of one operand with a fixed
+ *  value, as the membership of those values. */
 function joinedMembership(node: Expression): Expression | undefined {
 	if (node.kind !== "or" || node.clauses.length < 2) return undefined;
 	const first = node.clauses[0];
 	if (first?.kind !== "eq") return undefined;
 
-	const values: Literal[] = [];
+	const values: SwitchCase["when"][] = [];
 	for (const clause of node.clauses) {
 		if (
 			clause.kind !== "eq" ||
@@ -337,9 +350,9 @@ function joinedMembership(node: Expression): Expression | undefined {
 			!sameJson(clause.left, first.left)
 		)
 			return undefined;
-		const literal = termOf(clause.right);
-		if (literal?.kind !== "literal") return undefined;
-		values.push(literal);
+		const value = termOf(clause.right);
+		if (value?.kind !== "literal" && value?.kind !== "choice") return undefined;
+		values.push(value);
 	}
 	const [head, ...rest] = values;
 	return head === undefined
@@ -452,13 +465,13 @@ function relocationSite(
 		: undefined;
 }
 
-/** Whether a read prints as the path the slot's print binds its question to,
- *  whatever its spelling: a question read with no role and no filter
- *  (`fromExpression.ts` prints such a read as its binding). */
+/** A relative read prints from its actual node even when the slot binds
+ * the same question to another path (`fromExpression.ts`). */
 function boundRead(read: FormRead, print: SlotPrint): boolean {
 	return (
 		read.kind === "field" &&
 		read.role === undefined &&
+		read.spelling !== "relative" &&
 		read.filters === undefined &&
 		print.boundFields?.has(read.uuid) === true
 	);
@@ -489,43 +502,6 @@ function shapedLiteral(
 	return typed.data_type === undefined
 		? literal
 		: { ...literal, data_type: typed.data_type };
-}
-
-/** The mode the slot prints in, from its context: a validation condition,
- *  another XForm attribute, or an HQ JSON slot under its interpolation. */
-function modeOf(context: ExpressionContext): WireMode {
-	const slot = context.slot;
-	if (slot.entity === "field")
-		return { target: "xform", constraint: slot.slot === "validate" };
-	if (slot.entity === "form") {
-		if (slot.slot === "form_display_condition")
-			return {
-				target: "hq-json",
-				interpolation:
-					context.form !== undefined &&
-					CASE_LOADING_FORM_TYPES.has(context.form.type)
-						? "case"
-						: "no-case",
-			};
-		if (
-			slot.slot === "form_badge" ||
-			slot.slot === "form_link_condition" ||
-			slot.slot === "form_link_datum_xpath"
-		)
-			return { target: "hq-json", interpolation: "none" };
-		return { target: "xform", constraint: false };
-	}
-	switch (slot.slot) {
-		case "module_display_condition":
-		case "search_input_required_when":
-			return { target: "hq-json", interpolation: "no-case" };
-		case "case_list_filter":
-			return { target: "hq-json", interpolation: "case" };
-		case "search_input_validation_rule":
-			return { target: "hq-json", interpolation: "no-dots" };
-		default:
-			return { target: "hq-json", interpolation: "none" };
-	}
 }
 
 /** The slots whose emission drops boolean identities. */
@@ -2142,8 +2118,20 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 		// switch's case among them.
 		id: "null-literal",
 		rewrite(node, context, at) {
+			let keepNull: boolean | undefined;
 			const blank = (literal: Literal): Literal => {
 				if (literal.value !== null) return literal;
+				// A device reads each test as an equality with the subject.
+				// Keep its typed blank even when the inner tests of an if
+				// chain have already folded into a switch.
+				if (node.kind === "in" || node.kind === "switch") {
+					const subject = node.kind === "in" ? node.left : node.on;
+					keepNull ??=
+						context.ruleSet === "record" &&
+						printsOnDevice(context, at) &&
+						shapedLiteralText("", subject, context, false).value === null;
+					if (keepNull) return literal;
+				}
 				const { data_type: _type, ...rest } = literal;
 				return { ...rest, value: "" };
 			};
@@ -2557,6 +2545,32 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 			}
 			if (node.kind === "multi-select-contains")
 				return choiceSelection(node, context);
+			if (node.kind === "in" || node.kind === "switch") {
+				const subject = node.kind === "in" ? node.left : node.on;
+				const named = (value: SwitchCase["when"]) => {
+					const result = choiceOf(
+						{ kind: "term", term: value },
+						subject,
+						context,
+					);
+					return result?.kind === "term" && result.term.kind === "choice"
+						? result.term
+						: undefined;
+				};
+				if (node.kind === "in") {
+					const values = node.values.map((value) => named(value) ?? value);
+					return values.some((value, index) => value !== node.values[index])
+						? { ...node, values: values as typeof node.values }
+						: undefined;
+				}
+				const cases = node.cases.map((entry) => {
+					const when = named(entry.when);
+					return when === undefined ? entry : { ...entry, when };
+				});
+				return cases.some((entry, index) => entry !== node.cases[index])
+					? { ...node, cases: cases as typeof node.cases }
+					: undefined;
+			}
 			const slot = context.slot;
 			if (at.root && slot.entity === "field" && slot.slot === "default_value")
 				return choiceOf(
@@ -2683,6 +2697,20 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 		rewrite(node, context) {
 			if (context.ruleSet !== "record" || node.kind !== "if") return undefined;
 			const folded = switchOfIfChain(node);
+			// Equal text can hide a numeric conversion. Only canonicalize
+			// to a switch if the switch itself accepts each comparison.
+			if (folded.kind === "switch") {
+				const subject = scalarDataType(typeOf(folded.on, context)?.data);
+				if (
+					subject !== undefined &&
+					folded.cases.some(
+						({ when }) =>
+							when.kind === "literal" &&
+							!typesCompatible(subject, literalType(when)),
+					)
+				)
+					return undefined;
+			}
 			return folded === node ? undefined : folded;
 		},
 	},
@@ -2765,7 +2793,7 @@ export const PRINT_COLLISIONS: readonly PrintCollision[] = [
 		id: "literal-pieces",
 		rewrite(node, context) {
 			if (node.kind !== "concat") return undefined;
-			const mode = modeOf(context);
+			const mode = literalMode(context);
 			if (mode.target !== "xform" && mode.target !== "hq-json")
 				return undefined;
 			const pieces: Expression[] = [];

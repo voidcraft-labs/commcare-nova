@@ -53,8 +53,9 @@ import {
 	formSyntaxKey,
 	matchFormSyntax,
 	readFormSyntax,
+	rowBindingKey,
 } from "./formSyntax";
-import { formUserProperty } from "./referenceBindings";
+import { formChoice, formUserProperty } from "./referenceBindings";
 
 export type { FormParseIssue, FormParseIssueCode } from "./formParseIssues";
 export type {
@@ -172,9 +173,14 @@ export function bindFormSyntax(
 			};
 			collect(scope.current, []);
 			matchFormSyntax(before.node, rootNode, (oldNode, newNode) => {
-				if (formSyntaxKey(oldNode) !== formSyntaxKey(newNode)) return;
 				const hint = byBounds.get(`${oldNode.from}:${oldNode.to}`);
-				if (hint !== undefined) hints.set(newNode, hint);
+				if (hint === undefined) return;
+				const key =
+					hint.kind === "eq" ||
+					(hint.kind === "project" && hint.value.kind === "case-index")
+						? rowBindingKey
+						: formSyntaxKey;
+				if (key(oldNode) === key(newNode)) hints.set(newNode, hint);
 			});
 		}
 	}
@@ -250,28 +256,8 @@ export function bindFormSyntax(
 			)
 		)
 			return term(priorTerm, bounds);
-		const values = field.kind === "multi_select" ? text.split(" ") : [text];
-		const options = values.map((selected) =>
-			field.choices?.kind === "inline"
-				? field.choices.options.find((option) => option.value === selected)
-						?.uuid
-				: undefined,
-		);
-		if (
-			options.length === 0 ||
-			!options.every(
-				(uuid): uuid is NonNullable<typeof uuid> => uuid !== undefined,
-			)
-		)
-			return value;
-		return term(
-			{
-				kind: "choice",
-				field: other.uuid,
-				options: options as [typeof other.uuid, ...(typeof other.uuid)[]],
-			},
-			bounds,
-		);
+		const choice = formChoice(text, other.uuid, ctx);
+		return choice === undefined ? value : term(choice, bounds);
 	}
 	function hashtag(
 		node: Extract<FormSyntax, { kind: "hashtag" }>,
@@ -927,6 +913,8 @@ export function bindFormSyntax(
 	const foldApi: FoldApi = { bind, term, remember };
 	const binder: FormPathBinder = {
 		scope,
+		caseQueries: new WeakMap(),
+		savedCaseIds: new WeakSet(),
 		projection:
 			scope.sourceProjection ??
 			(context.form === undefined

@@ -25,7 +25,10 @@ import {
 import { locationFixtureRows } from "@/lib/organization/footprint";
 import { caseColumnLabel } from "../caseColumnLabel";
 import { ordinaryCaseResultCell } from "../caseMap";
-import { parentCaseConstraint } from "../caseSelectionNavigation";
+import {
+	formEntryParentCase,
+	parentCaseConstraint,
+} from "../caseSelectionNavigation";
 import { tileResultsColumns } from "../caseTileRendering";
 import {
 	type ColumnDisplayContext,
@@ -69,11 +72,14 @@ import { previewPlatformRules } from "../platform";
 import {
 	projectWorkerColumn,
 	projectWorkerModule,
+	type WorkerListPurpose,
 	workerDetailTabTitle,
+	workerListReadConfig,
 } from "../workerModule";
 import { type AppTestContext, appTestSearchResultWorld } from "./context";
 import { readingSurface } from "./dataRefusal";
 import { AppTestActionError } from "./errors";
+import { appTestEntrySearch, appTestListPurpose } from "./records";
 import type { AppTestSessionState } from "./types";
 
 /** Details addresses the selected identity, not its old Results page/filter. */
@@ -98,7 +104,8 @@ export async function appTestDetails(
 		screen.moduleUuid,
 		state.selections,
 	);
-	if (selected.requiredParentCase)
+	const entry = screen.source.formEntry;
+	if (!entry && selected.requiredParentCase)
 		throw new AppTestActionError("Select the required parent record first.");
 	const searched = recordsReadSearch(mod, screen.source);
 	const reading = searchedReading(searched);
@@ -108,9 +115,19 @@ export async function appTestDetails(
 		mod.uuid,
 		screen.caseId,
 		searched,
-		state.deviceCases,
+		screen.source.taskCases ?? state.deviceCases,
 		screen.source.searchAnswers,
-		parentCaseConstraint(context.doc, screen.moduleUuid, selected.parentCase),
+		entry
+			? formEntryParentCase(
+					entry.next.under,
+					appTestEntrySearch(context, screen.source),
+				)
+			: parentCaseConstraint(
+					context.doc,
+					screen.moduleUuid,
+					selected.parentCase,
+				),
+		appTestListPurpose(context, screen.source),
 	);
 	const prior = state.history.findLast(
 		(frame) =>
@@ -352,9 +369,10 @@ function displayRowArgs(
 	deviceCases: AppTestSessionState["deviceCases"],
 	answers?: readonly { name: string; value: string }[],
 	parentCase?: ReturnType<typeof parentCaseConstraint>,
+	purpose?: WorkerListPurpose,
 ) {
 	const menu = menuWithInheritedCaseSettings(context.doc, moduleUuid);
-	const config = menu?.caseListConfig;
+	const config = workerListReadConfig(menu?.caseListConfig, purpose, searched);
 	if (!menu?.caseType || !config)
 		throw new AppTestActionError("This case layout is unavailable.");
 	const caseType = menu.caseType;

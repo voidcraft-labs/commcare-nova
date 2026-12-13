@@ -336,6 +336,7 @@ function caseOperationPatchSchemaFor(
 				.unwrap()
 				.nullable()
 				.optional(),
+			nativeIndex: linkSchema.shape.nativeIndex.unwrap().nullable().optional(),
 		})
 		.refine((patch) => Object.keys(patch).length > 0, {
 			error: "A case-operation link patch must change at least one slot.",

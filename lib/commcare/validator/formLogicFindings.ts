@@ -385,14 +385,19 @@ export function formLogicFinding(
 				childCaseType: hop.childType,
 				parentCaseType: hop.parentType,
 				identifiers: hop.identifiers.join(" "),
+				...(hop.why.kind === "different-choices" && {
+					selectionConflict: "true",
+				}),
 				...(hop.why.kind === "child-name" && {
 					childIdentifier: hop.why.identifier,
 				}),
 			};
 			message =
-				hop.why.kind === "child-name"
-					? `${owner.slotSubject} reads the ${term.caseType} case's "${term.property}", but this app links a ${hop.childType} case to its ${hop.parentType} case as ${hop.why.identifier}, the one name a ${hop.childType} case is listed under its ${hop.parentType} case by, and not every ${hop.childType} case it links carries ${hop.why.identifier} (it links them under ${names}). A form reads through one name, so this read would be blank for the ${hop.childType} cases without ${hop.why.identifier}, or read a ${hop.parentType} case other than the one they are listed under. You can link every ${hop.childType} case to its ${hop.parentType} case as ${hop.why.identifier}, or remove this read.`
-					: `${owner.slotSubject} reads the ${term.caseType} case's "${term.property}", but this app links a ${hop.childType} case to its ${hop.parentType} case under several names (${names}), and no one name is on every ${hop.childType} case it links. A form reads through one name, so this read would be blank for the cases linked under another. You can link every ${hop.childType} case to its ${hop.parentType} case under one name, or remove this read.`;
+				hop.why.kind === "different-choices"
+					? `${owner.slotSubject} reads the ${term.caseType} case's "${term.property}". Forms choose a ${hop.childType} case under a ${hop.parentType} case through different links (${names}). This formula follows one link and could read a different case. You can use the same link for those choices or remove this read.`
+					: hop.why.kind === "child-name"
+						? `${owner.slotSubject} reads the ${term.caseType} case's "${term.property}", but this app links a ${hop.childType} case to its ${hop.parentType} case as ${hop.why.identifier}, the one name a ${hop.childType} case is listed under its ${hop.parentType} case by, and not every ${hop.childType} case it links carries ${hop.why.identifier} (it links them under ${names}). A form reads through one name, so this read would be blank for the ${hop.childType} cases without ${hop.why.identifier}, or read a ${hop.parentType} case other than the one they are listed under. You can link every ${hop.childType} case to its ${hop.parentType} case as ${hop.why.identifier}, or remove this read.`
+						: `${owner.slotSubject} reads the ${term.caseType} case's "${term.property}", but this app links a ${hop.childType} case to its ${hop.parentType} case under several names (${names}), and no one name is on every ${hop.childType} case it links. A form reads through one name, so this read could be blank or return a value from a different case. You can link every ${hop.childType} case to its ${hop.parentType} case under one name, or remove this read.`;
 			break;
 		}
 		case "unknown-search-input":
@@ -748,6 +753,28 @@ export function formLogicFinding(
 			: {}),
 	};
 }
+/** Selection operands can reach a wildcard through a Hidden Value. The
+ * installed layout supplies positions and names only when that happens. */
+export function withFormChildren(
+	doc: BlueprintDoc | undefined,
+	ctx: ExpressionContext,
+	readsCaseEffect = false,
+): ExpressionContext {
+	const form = ctx.form;
+	if (!doc || !form) return ctx;
+	let projection: ReturnType<typeof formNodeProjection> | undefined;
+	const projected = () =>
+		(projection ??= formNodeProjection(doc, form, {
+			surface: "wire",
+			tolerateInvalidCaseLayout: true,
+		}));
+	return {
+		...ctx,
+		...(readsCaseEffect && { formNodeGraph: projected().graph }),
+		formChildren: (parent) => projected().orderedChildren?.(parent) ?? [],
+	};
+}
+
 export function formLogicFindings(
 	expression: Expression,
 	ctx: ExpressionContext,
@@ -807,16 +834,7 @@ export function formLogicFindings(
 		)
 			readsCaseEffect = true;
 	});
-	const checked =
-		doc !== undefined && form !== undefined && readsCaseEffect
-			? {
-					...ctx,
-					formNodeGraph: formNodeProjection(doc, form, {
-						surface: "wire",
-						tolerateInvalidCaseLayout: true,
-					}).graph,
-				}
-			: ctx;
+	const checked = withFormChildren(doc, ctx, readsCaseEffect);
 	return [
 		...semanticCheckErrors(checkExpression(expression, checked)).map((error) =>
 			formLogicFinding(error, checked, expression),

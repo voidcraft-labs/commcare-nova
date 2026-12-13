@@ -2677,11 +2677,9 @@ const NO_DECLARATIONS: FormDeclarations = {
  *  question takes, so the path read is the longest plain path of the slot's
  *  text that holds the span, absolute, or relative or from `current()` read
  *  from the question a question's slot evaluates at (`folds.ts::contextPathText`).
- *  Core reads the path, and HQ's
- *  form builder offers a block's case id as a reference, while Nova holds the
- *  read of a create's id only in a case operation's slots
- *  (`folds.ts::operationId`), so elsewhere it is a form expression Nova's
- *  checker narrows, never a read of a node that is not there. */
+ *  A question's supported references bind as physical case-effect nodes.
+ *  An unresolved read of an existing create here is a form expression
+ *  outside what Nova types. */
 function readsOperationId(
 	doc: BlueprintDoc,
 	pending: PendingExpression,

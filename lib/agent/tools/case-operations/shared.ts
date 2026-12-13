@@ -20,6 +20,7 @@ import {
 	caseOperationSchema,
 	isReservedCaseOperationWrite,
 	type OwnCaseOperation,
+	operationWithSharedLookups,
 	orderedCaseOperations,
 	RESERVED_CASE_OPERATION_TYPES,
 	type RelationStep,
@@ -320,6 +321,21 @@ const linkInputSchema = z.strictObject({
 		),
 });
 
+/** Only edits can return an existing Save to Case unlink with no type. */
+const editedLinks = z
+	.array(
+		z.union([
+			linkInputSchema,
+			linkInputSchema.extend({
+				targetType: z
+					.literal("")
+					.describe("Keep this empty only when the saved removal has no type."),
+				target: z.null(),
+			}),
+		]),
+	)
+	.optional();
+
 /** Each write saves to its key, its property on the case its `via` walks
  *  to; two writes of one key in one change save to the same place. */
 function uniqueWriteKeys(
@@ -597,7 +613,7 @@ export const ownOperationInputSchema = z
 		owner: valueSchema.optional(),
 		ownerOnlyIfChanged: ownerOnlyIfChangedInputSchema,
 		writes: z.array(ownWriteInputSchema).optional(),
-		links: z.array(linkInputSchema).optional(),
+		links: editedLinks,
 	})
 	.superRefine((value, ctx) => {
 		uniqueWriteKeys(value.writes, ctx);
@@ -625,8 +641,8 @@ export type CaseOperationInput = z.infer<typeof caseOperationInputSchema>;
  *  own case. */
 export const caseOperationUpdateInputSchema = z.discriminatedUnion("action", [
 	ownOperationInputSchema,
-	createOperationInputSchema,
-	updateOperationInputSchema,
+	createOperationInputSchema.safeExtend({ links: editedLinks }),
+	updateOperationInputSchema.safeExtend({ links: editedLinks }),
 	closeOperationInputSchema,
 ]);
 
@@ -844,7 +860,9 @@ export function projectedCaseOperations(
 ): readonly CaseOperation[] {
 	const operations = orderedCaseOperations(doc.forms[formUuid] ?? {});
 	return [
-		...operations.filter((operation) => operation.action === "own"),
+		...operations
+			.filter((operation) => operation.action === "own")
+			.map((operation) => operationWithSharedLookups(doc, formUuid, operation)),
 		...operations.filter((operation) => operation.action !== "own"),
 	];
 }

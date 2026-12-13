@@ -9,6 +9,7 @@ import {
 	joinDatumOwnerPredicate,
 } from "./completedSearchRequest";
 import { verifySubmissionCaseCalculations } from "./evaluateForm";
+import { caseCalculationRoots } from "./formWorkerHistory";
 import {
 	type CaseCalculationVerification,
 	requireNoCaseCalculations,
@@ -51,6 +52,7 @@ import {
 	entryOperationCaseType,
 	formEntryRecord,
 	menuEmittedAdvanced,
+	ownFormChoice,
 	sharedWorkerTarget,
 } from "@/lib/domain/advancedEntryDatums";
 import {
@@ -75,8 +77,13 @@ import {
 import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTest";
 import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
 import { textHeldBesideNumberWriteIndexes } from "@/lib/domain/expression/textHeldBesideNumber";
+import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
-import { operationGuardKinds } from "@/lib/domain/forms";
+import {
+	loadUpdateKey,
+	updateSourcesByLoad,
+	writesFixedTextColumn,
+} from "@/lib/domain/forms";
 import { locationPropertiesOf } from "@/lib/domain/organization";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { needsDevicePrimaryTree } from "./deviceInstanceTemplate";
@@ -137,7 +144,10 @@ import {
 import { planPlacements } from "@/lib/commcare/placement";
 import { advancedLoadDatumId } from "@/lib/commcare/session";
 import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
-import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
+import {
+	generatedNodePaths,
+	planGeneratedNodes,
+} from "@/lib/commcare/xform/generatedNodes";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
@@ -184,6 +194,7 @@ import {
 	isParentUserWritePath,
 	type LanguageTag,
 	type Module,
+	operationWithSharedLookups,
 	orderedCaseOperations,
 	orderedColumns,
 	organizationLevelsOf,
@@ -202,6 +213,7 @@ import {
 	captureContentType,
 	committedCapturePath,
 } from "@/lib/domain/captureFormats";
+import { directLinkEffects } from "@/lib/domain/caseLinkOwners";
 import {
 	captureLinkSavedBy,
 	caseWriteCalendarDayRead,
@@ -242,6 +254,7 @@ import {
 import type { LookupTableId } from "@/lib/domain/lookupIds";
 import { asWalkableDoc } from "@/lib/domain/mediaRefs";
 import { rewriteExpressionSlotValues } from "@/lib/domain/referenceSlots";
+import { generatedCaseTypes } from "@/lib/domain/saveToCaseActions";
 import { log } from "@/lib/logger";
 import type { CaseListSortChoice } from "../caseListSortMenu";
 import { previewPlatformRules } from "../platform";
@@ -2530,13 +2543,11 @@ function caseOperationAnswerScopes(
 	formUuid: Uuid,
 	answers: SubmissionOperationAnswers,
 	operations: readonly CaseOperation[],
-	ownConditions: readonly Expression[],
+	referencedByScope: ReadonlyMap<Uuid | undefined, ReadonlySet<Uuid>>,
 	appendedRoot: readonly Uuid[] | undefined,
 	placements: ReadonlyMap<Uuid, CasePlacement>,
-	consumedFields: ReadonlySet<Uuid>,
-	verifiedClasses:
-		| ReadonlyMap<SubmissionAnswerEntry, "number" | "string">
-		| undefined,
+	calculationRoots: ReadonlySet<Uuid>,
+	verifiedClasses: ReadonlyMap<SubmissionAnswerEntry, ScalarHeld> | undefined,
 	hasSignedOpening: boolean,
 	serverEvaluatedAnswers = false,
 ): Pick<CaseOperationProgram, "scopes" | "scopeOrder" | "effectOrder"> {
@@ -2544,10 +2555,7 @@ function caseOperationAnswerScopes(
 	const bindings = (entries: readonly SubmissionAnswerEntry[]) => {
 		const formFields = new Map<Uuid, SubmissionAnswerEntry["value"]>();
 		const absentFields = new Set<Uuid>();
-		const calculatedClasses = new Map<
-			Uuid,
-			NonNullable<SubmissionAnswerEntry["calculatedClass"]>
-		>();
+		const calculatedClasses = new Map<Uuid, ScalarHeld>();
 		const untypedAnswerClasses = new Map<
 			Uuid,
 			NonNullable<SubmissionAnswerEntry["untypedAnswerClass"]>
@@ -2569,15 +2577,19 @@ function caseOperationAnswerScopes(
 				absent ||
 				typeof value !== "string" ||
 				value === "" ||
-				!consumedFields.has(field)
+				!calculationRoots.has(field)
 			)
 				continue;
 			const authored = fields?.get(field);
 			if (authored?.hiddenValueSource !== "calculate") continue;
-			if (authored.type !== "decimal" && authored.type !== "int") continue;
 			const verified = verifiedClasses?.get(entry);
+			// A text destination cannot tell a numeric branch from a string
+			// with exactly the same spelling. Only the replay or a server
+			// evaluation can supply that class.
 			if (
-				(calculatedClass === "string" || hasSignedOpening) &&
+				(authored.type === "text" ||
+					(calculatedClass !== undefined && calculatedClass !== "number") ||
+					hasSignedOpening) &&
 				!serverEvaluatedAnswers &&
 				verified === undefined
 			)
@@ -2587,7 +2599,12 @@ function caseOperationAnswerScopes(
 			const held = verified ?? calculatedClass;
 			if (
 				held === "string" ||
-				(held === "number" && Number.isFinite(Number(value)))
+				held === "date" ||
+				held === "boolean" ||
+				(held === "number" &&
+					(Number.isFinite(Number(value)) ||
+						((verified !== undefined || serverEvaluatedAnswers) &&
+							(value === "Infinity" || value === "-Infinity"))))
 			)
 				calculatedClasses.set(field, held);
 		}
@@ -2728,11 +2745,7 @@ function caseOperationAnswerScopes(
 			scope === undefined ? [] : (form?.fields.get(scope)?.repeats ?? []);
 		const context = scope === undefined ? [] : [...path, scope];
 		if (form !== undefined) {
-			for (const field of operationFormFieldRefs(
-				operations,
-				scope,
-				ownConditions,
-			)) {
+			for (const field of referencedByScope.get(scope) ?? []) {
 				const repeats = form.fields.get(field)?.repeats;
 				const last = repeats?.at(-1);
 				if (
@@ -2954,6 +2967,7 @@ function sameEnclosingOperationAnswers(
  * lookup read.
  */
 interface AppTestCaseOpening {
+	readonly primaryCaseIds: readonly string[];
 	readonly startedAt?: string;
 	readonly firstMenuSupplier?: Uuid;
 	readonly datums?: Readonly<Record<string, string>>;
@@ -3228,7 +3242,9 @@ function committedProgramForm(
 			return bindProgramChoices(value, options);
 		},
 	);
-	const operations = orderedCaseOperations(form);
+	const operations = orderedCaseOperations(form).map((operation) =>
+		operationWithSharedLookups(doc, formUuid, operation),
+	);
 	return {
 		operations,
 		...(form?.openCondition === undefined
@@ -3300,7 +3316,7 @@ function* deriveCaseOperationProgram(
 ): Generator<
 	CaseCalculationVerification,
 	BuiltSubmissionOperations,
-	ReadonlyMap<SubmissionAnswerEntry, "number" | "string"> | undefined
+	ReadonlyMap<SubmissionAnswerEntry, ScalarHeld> | undefined
 > {
 	const { mutation } = args;
 	const entryUuid = args.projection.formUuid;
@@ -3330,21 +3346,30 @@ function* deriveCaseOperationProgram(
 	}
 	const caseTypeSchemas = buildCaseTypeMap(blueprint);
 	const record = formEntryRecord(doc, entryUuid);
-	const actualTypes = record.calculatedId === true;
+	// A calculated ID or a choice already accepted by a signed entry can
+	// replace the primary record. Only its own IDs carry that authority.
 	const opening = args.opening;
+	const primaryIds =
+		opening?.primaryCaseIds ?? args.testOpening?.primaryCaseIds;
+	const cases = opening?.cases ?? args.testOpening?.reads.cases;
 	let openingRows:
 		| readonly { case_id: string; case_type: string }[]
 		| undefined;
-	if (opening && actualTypes) {
-		const ids = new Set(opening.primaryCaseIds);
-		openingRows = opening.cases.rows.filter(({ case_id }) => ids.has(case_id));
-	} else if (opening?.firstMenuSupplier || opening?.recordSelection) {
-		openingRows = opening.cases.rows;
-	} else if (
-		args.testOpening &&
-		(args.testOpening.firstMenuSupplier || actualTypes)
+	if (
+		primaryIds &&
+		cases &&
+		record.requiresCase &&
+		(record.calculatedId ||
+			ownFormChoice(doc, entryUuid)?.source.kind === "choose")
 	) {
-		openingRows = args.testOpening.reads.cases.rows;
+		const ids = new Set(primaryIds);
+		openingRows = cases.rows.filter(({ case_id }) => ids.has(case_id));
+	} else if (
+		opening?.firstMenuSupplier ||
+		opening?.recordSelection ||
+		args.testOpening?.firstMenuSupplier
+	) {
+		openingRows = cases?.rows;
 	}
 	const ordinaryAction = committedSelection(
 		form,
@@ -3444,16 +3469,17 @@ function* deriveCaseOperationProgram(
 	 * property. */
 
 	const plannedPlacements = planPlacements(doc, formUuid).placements;
-	const {
-		guards,
-		expressionSnapshotTypes: snapshotTypes,
-		directTargetTypes,
-	} = analyzeCaseOperationTargetOrder(
+	const order = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
 		operations,
 		plannedPlacements,
 	);
+	const {
+		guards,
+		expressionSnapshotTypes: snapshotTypes,
+		directTargetTypes,
+	} = order;
 	const operationsByUuid = new Map(operations.map((op) => [op.uuid, op]));
 	const own = operations.find((operation) => operation.action === "own");
 	const sharedLeaves =
@@ -3468,14 +3494,24 @@ function* deriveCaseOperationProgram(
 				)
 			: undefined;
 	const caseWire = planFormCaseWire(doc, formUuid, { captures: true });
-	const advancedPlacements =
-		caseWire.kind === "advanced" ? plannedPlacements : undefined;
+	let generatedPaths: ReturnType<typeof generatedNodePaths> | undefined;
 	const advancedLoads = new Map(
 		caseWire.kind === "advanced"
 			? caseWire.actions.load_update_cases.map(
 					(load) => [load.case_tag, load] as const,
 				)
 			: [],
+	);
+	// planFormCaseWire merges a load's case properties in committed order.
+	// Keep the same source for both the submitted write and a later read,
+	// even if the winning answer is absent or unchanged.
+	const advancedUpdateSources = updateSourcesByLoad(
+		operations.flatMap((operation) => {
+			const placement = plannedPlacements.get(operation.uuid)?.placement;
+			return placement?.kind === "advanced" && advancedLoads.has(placement.tag)
+				? [[placement.tag, operation] as const]
+				: [];
+		}),
 	);
 	const advancedOpen = new Map(
 		caseWire.kind === "advanced"
@@ -3490,7 +3526,15 @@ function* deriveCaseOperationProgram(
 			subject.kind === "operation" ? [subject.operationUuid] : [],
 		),
 	);
+	const linkEffects = directLinkEffects(
+		doc,
+		formUuid,
+		record.contentCaseType,
+		order,
+		entryUuid,
+	);
 	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
+	const severalOwn = ownSaveToCase && caseSlotFacts(doc, formUuid).severalCases;
 	const ownCase =
 		own === undefined || record.caseType === undefined || form.type === "survey"
 			? undefined
@@ -3619,7 +3663,7 @@ function* deriveCaseOperationProgram(
 			entryUuid,
 			committedOperation,
 		);
-		const boundOperation: CaseOperation =
+		let boundOperation: CaseOperation =
 			actualType !== undefined &&
 			workerSelection !== undefined &&
 			committedOperation.action === "update"
@@ -3642,6 +3686,31 @@ function* deriveCaseOperationProgram(
 						committedOperation.caseType !== actualType
 					? { ...committedOperation, caseType: actualType }
 					: committedOperation;
+		const sources = advancedUpdateSources.get(committedOperation.uuid);
+		if (sources) {
+			const supplies = (key: string) =>
+				sources.get(key) === committedOperation.uuid;
+			boundOperation = {
+				...boundOperation,
+				...(boundOperation.writes && {
+					writes: boundOperation.writes.filter(({ property, via }) =>
+						supplies(loadUpdateKey(property, via)),
+					),
+				}),
+				...(!supplies("case_name") && {
+					name: undefined,
+					nameOnlyIfChanged: undefined,
+					rename: undefined,
+					renameCondition: undefined,
+					renameOnlyIfChanged: undefined,
+				}),
+				...(!supplies("owner_id") && {
+					owner: undefined,
+					ownerCondition: undefined,
+					ownerOnlyIfChanged: undefined,
+				}),
+			};
+		}
 		const route = boundOperation.writes?.find(
 			(write) => !write.fromLinkedRecord && isParentUserWritePath(write.via),
 		);
@@ -3655,16 +3724,23 @@ function* deriveCaseOperationProgram(
 			throw new CaptureSubmissionRejectedError(
 				"The linked cases no longer match this form. Reopen it to load the current case types.",
 			);
-		const placement = advancedPlacements?.get(
-			committedOperation.uuid,
-		)?.placement;
+		const placement = plannedPlacements.get(committedOperation.uuid)?.placement;
+		const basicWorker =
+			placement?.kind === "basic" && placement.slot === "usercase";
 		const load =
 			placement?.kind === "advanced"
 				? advancedLoads.get(placement.tag)
 				: undefined;
 		const advancedWorkerLoad = load?.auto_select?.mode === "usercase";
+		const workerUpdates =
+			basicWorker && caseWire.kind === "basic"
+				? caseWire.actions.usercase_update.update
+				: advancedWorkerLoad
+					? load?.case_properties
+					: undefined;
 		const nativeUpdateAnswerLeaves =
 			load !== undefined ||
+			basicWorker ||
 			(boundOperation.action === "own" &&
 				form.type !== "registration" &&
 				caseWire.kind === "basic" &&
@@ -3672,10 +3748,21 @@ function* deriveCaseOperationProgram(
 		// HQ's native case actions emit count(answer) > 0 on their direct
 		// update leaves, even on an Open and on a non-primary load.
 		const withNativePresence =
-			placement?.kind === "advanced" && boundOperation.writes
+			(placement?.kind === "advanced" || basicWorker) && boundOperation.writes
 				? {
 						...boundOperation,
 						writes: boundOperation.writes.map((write) => {
+							// A worker-record update takes its fixed text directly
+							// unless another write supplied a trimmed sibling.
+							const path =
+								workerUpdates?.[loadUpdateKey(write.property, write.via)]
+									?.question_path;
+							if (path && writesFixedTextColumn(write)) {
+								generatedPaths ??= generatedNodePaths(doc, formUuid, null);
+								if (generatedPaths.get(path)?.purpose !== "trimmed")
+									write = { ...write, nativeScalar: "raw" };
+							}
+							if (basicWorker) return write;
 							const source =
 								caseWriteCalendarDayRead(doc, write.value) ?? write.value;
 							return caseWriteValueField(source)?.link === false
@@ -3725,8 +3812,8 @@ function* deriveCaseOperationProgram(
 		}
 		const snapshot = snapshotTypes.get(operation.uuid);
 		const producer =
-			operation.action === "update" && operation.target.kind === "op"
-				? operationsByUuid.get(operation.target.opUuid)
+			committedOperation.target?.kind === "op"
+				? operationsByUuid.get(committedOperation.target.opUuid)
 				: undefined;
 		const dateOverwrite = dateRetypeOverwrite(
 			doc,
@@ -3765,10 +3852,40 @@ function* deriveCaseOperationProgram(
 					: loadKeys.length > 0 || load.close_condition.type !== "never"
 						? "childless"
 						: "omitted";
-		const targetTypes = directTargetTypes.get(operation.uuid);
+		const directTypes = directTargetTypes.get(operation.uuid);
+		// Only a physical Save to Case block makes these assignments. Its
+		// declared type and leaves are fixed before a shared entry supplies
+		// another case or an answer becomes irrelevant.
+		const savedBlock = authoredCaseChanges.has(operation.uuid);
+		const {
+			create: creates,
+			implicitType,
+			guardCaseType,
+		} = generatedCaseTypes(
+			committedOperation,
+			form.type,
+			savedBlock
+				? (committedOperation.caseType ?? record.contentCaseType)
+				: undefined,
+			{
+				producer,
+				severalTypes: directTypes !== undefined,
+				severalOwn,
+				sharesClose:
+					plannedPlacements.get("own-close")?.sharesWith === operation.uuid,
+			},
+		);
+		// Skipping an earlier change can leave the linked case at its
+		// original type. This affects which records can receive the write
+		// without changing the type assignments printed in the block.
+		const incoming = savedBlock
+			? linkEffects.get(operation.uuid)?.incoming
+			: undefined;
+		const targetTypes = incoming
+			? new Set([...(directTypes ?? []), ...incoming])
+			: directTypes;
 		const usesSavedNameRules = (value: Expression | undefined) => {
-			if (value === undefined || authoredCaseChanges.has(operation.uuid))
-				return false;
+			if (value === undefined || savedBlock) return false;
 			const fieldUuid = bareRead(value);
 			const field = fieldUuid === undefined ? undefined : doc.fields[fieldUuid];
 			return (
@@ -3776,15 +3893,28 @@ function* deriveCaseOperationProgram(
 				(caseNameUsesSavedValidation(field) || caseNameUsesSavedRequired(field))
 			);
 		};
-		const creates =
-			operation.action === "create" ||
-			(operation.action === "own" && form.type === "registration");
 		const rename =
 			operation.action === "own" && form.type !== "registration"
 				? operation.name
 				: operation.action === "create" || operation.action === "update"
 					? operation.rename
 					: undefined;
+		// A rename can read the question itself or a trimmed sibling supplied
+		// by another action. Follow the path chosen for this exact update.
+		const renamePath =
+			operation.rename === undefined
+				? undefined
+				: basicWorker && caseWire.kind === "basic"
+					? caseWire.actions.usercase_update.update.name?.question_path
+					: load?.case_properties.name?.question_path;
+		let nativeRenameSource: EnvelopeCaseOperation["nativeRenameSource"];
+		if (renamePath !== undefined) {
+			generatedPaths ??= generatedNodePaths(doc, formUuid, null);
+			nativeRenameSource =
+				generatedPaths.get(renamePath)?.purpose === "trimmed"
+					? "trimmed"
+					: "answer";
+		}
 		const blankNameWrites = new Set(
 			operation.writes?.flatMap(({ property, value, via }, index) =>
 				property === "case_name" &&
@@ -3815,17 +3945,27 @@ function* deriveCaseOperationProgram(
 			...(usesSavedNameRules(rename) && {
 				allowBlankRename: true as const,
 			}),
-			...(placement !== undefined && { physicalPlacement: placement }),
+			...(placement !== undefined && {
+				physicalPlacement: placement,
+			}),
+			...(creates &&
+				((placement?.kind === "basic" && operation.owner !== undefined) ||
+					(placement?.kind === "advanced" &&
+						advancedOpen.get(placement.tag)?.case_properties.owner_id !==
+							undefined)) && { ownerInUpdate: true as const }),
+			...(nativeRenameSource !== undefined && { nativeRenameSource }),
 			...(nativeEntryLinkIds.size > 0 && { nativeEntryLinkIds }),
 			...(advancedLoadBlock !== undefined && { advancedLoadBlock }),
 			...(advancedWorkerLoad && { advancedWorkerLoad: true as const }),
 			...(nativeUpdateAnswerLeaves && {
 				nativeUpdateAnswerLeaves: true as const,
 			}),
-			...(authoredCaseChanges.has(operation.uuid) &&
-				boundOperation.action !== "own" &&
-				operationGuardKinds(boundOperation).length > 0 && {
-					assignsTypeInGuard: true as const,
+			...(guardCaseType !== undefined && { guardCaseType }),
+			...(implicitType !== undefined && { implicitType }),
+			...(savedBlock &&
+				committedOperation.action !== "own" &&
+				operation !== committedOperation && {
+					savedOperation: committedOperation,
 				}),
 			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&
@@ -3854,7 +3994,7 @@ function* deriveCaseOperationProgram(
 										answer: answer.field,
 										direct: answer.link,
 										...(answer.link &&
-											!authoredCaseChanges.has(operation.uuid) && {
+											!savedBlock && {
 												omitIfHidden: true as const,
 											}),
 										repeats: formFacts?.fields.get(capture)?.repeats ?? [],
@@ -3897,16 +4037,21 @@ function* deriveCaseOperationProgram(
 			operationFormFieldRefs(scheduledOperations, repeat, ownConditions),
 		]),
 	);
-	const consumedFields = new Set(
-		[...referencedByScope.values()].flatMap((fields) => [...fields]),
+	// A filter can be the only reader of a Hidden Value inside a repeat.
+	// Verify it in each candidate row without adding it to the origin's bag.
+	const consumedFields = operationFormFieldRefs(
+		scheduledOperations,
+		"all",
+		ownConditions,
 	);
+	const calculationRoots = caseCalculationRoots(doc, formUuid, consumedFields);
 	const verifyOpeningCalculations = args.opening !== undefined;
 	const { scopes, scopeOrder, effectOrder } = caseOperationAnswerScopes(
 		doc,
 		formUuid,
 		answers,
 		scheduledOperations,
-		ownConditions,
+		referencedByScope,
 		appendedRoot,
 		new Map(
 			envelopeOperations.flatMap(({ operation, physicalPlacement }) =>
@@ -3915,7 +4060,7 @@ function* deriveCaseOperationProgram(
 					: [[operation.uuid, physicalPlacement] as const],
 			),
 		),
-		consumedFields,
+		calculationRoots,
 		verifyOpeningCalculations && !args.serverEvaluatedAnswers
 			? yield {
 					doc,
@@ -3923,7 +4068,7 @@ function* deriveCaseOperationProgram(
 					entryUuid,
 					entryKey: mutation.entryKey,
 					answers,
-					consumedFields,
+					calculationRoots,
 					opening: args.opening,
 					searchFrames: args.searchFrames,
 					device: args.device,
@@ -3998,6 +4143,7 @@ function* deriveCaseOperationProgram(
 			formUuid,
 			...(startedAt !== undefined && { formStartedAt: startedAt }),
 			operations: envelopeOperations,
+			...(advancedUpdateSources.size > 0 && { advancedUpdateSources }),
 			...(ownCase === undefined ? {} : { ownCase }),
 			...(entryCaseKeys.size > 0 && { entryCaseKeys }),
 			...(formFacts !== undefined &&

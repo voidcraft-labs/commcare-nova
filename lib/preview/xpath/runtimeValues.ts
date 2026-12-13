@@ -49,7 +49,9 @@ export interface XPathInstance {
  * Core refuses as it refuses any invalid path; Preview presents that as a
  * refusal, never a fault.
  */
-export type XPathPathValidity = true | { readonly missedIn: string | null };
+export type XPathPathValidity =
+	| true
+	| { readonly missedIn: string | null; readonly missingSessionDatum?: true };
 
 /**
  * Ordered JavaRosa-shaped nodeset. `validPath` distinguishes a real empty
@@ -63,6 +65,9 @@ export class XPathNodeSet {
 	/** Schema representatives that survive an empty live selection. */
 	readonly schemaNodes: readonly XPathNode[];
 	readonly validity: XPathPathValidity;
+	/** A lazy direct read can cache a blank case child. Expanding the
+	 * nodeset (count, predicates, etc.) alone never performs that read. */
+	onEmptyScalar?: () => void;
 
 	constructor(
 		candidates: readonly XPathNode[],
@@ -140,6 +145,18 @@ export function isXPathSequence(value: unknown): value is XPathSequence {
 	return value instanceof XPathSequence;
 }
 
+/** User data outside the domain of an XPath function, as distinct from
+ * malformed syntax, fixture acquisition or evaluator failures. */
+export class XPathFunctionArgumentError extends Error {}
+export class XPathFunctionRangeError extends RangeError {}
+
+export function isXPathFunctionInputError(error: unknown) {
+	return (
+		error instanceof XPathFunctionArgumentError ||
+		error instanceof XPathFunctionRangeError
+	);
+}
+
 /** StorageBackedTreeRoot requires a string for its indexed equality lookup. */
 export class XPathFixtureIndexTypeError extends Error {
 	constructor() {
@@ -171,7 +188,11 @@ export class XPathInvalidPathError extends Error {
 	readonly missedIn: string | null;
 	readonly missingInstance: boolean;
 
-	constructor(missedIn: string | null, missingInstance = false) {
+	constructor(
+		missedIn: string | null,
+		missingInstance = false,
+		readonly missingSessionDatum?: true,
+	) {
 		super("XPath references a path that does not exist in the instance.");
 		this.name = "XPathInvalidPathError";
 		this.missedIn = missedIn;
@@ -189,20 +210,28 @@ export class XPathInvalidCaseOpenedDateError extends Error {
 
 /** The refusal an invalid nodeset raises when a value is read from it. */
 export function invalidPathError(nodeset: XPathNodeSet): XPathInvalidPathError {
+	const miss = nodeset.validity === true ? undefined : nodeset.validity;
 	return new XPathInvalidPathError(
-		nodeset.validity === true ? null : nodeset.validity.missedIn,
+		miss?.missedIn ?? null,
+		false,
+		miss?.missingSessionDatum,
 	);
 }
 
 /** Mirrors XPathNodeset.unpack(): empty → blank, singleton → value, many → error. */
 export function unpackXPathRuntimeValue(value: XPathRuntimeValue): XPathValue {
 	if (isXPathSequence(value)) {
-		throw new Error("XPath sequence cannot be converted to a scalar value.");
+		throw new XPathFunctionArgumentError(
+			"XPath sequence cannot be converted to a scalar value.",
+		);
 	}
 	if (isXPathCoreNull(value)) throw new CoreUnroundableDateError(value.what);
 	if (!isXPathNodeSet(value)) return value;
 	if (!value.validPath) throw invalidPathError(value);
-	if (value.nodes.length === 0) return "";
+	if (value.nodes.length === 0) {
+		value.onEmptyScalar?.();
+		return "";
+	}
 	if (value.nodes.length > 1) {
 		throw new XPathNodesetCardinalityError(
 			value.nodes.map((node) => node.path),

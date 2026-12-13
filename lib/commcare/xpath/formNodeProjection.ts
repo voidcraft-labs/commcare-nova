@@ -1,4 +1,5 @@
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import type { FormChild } from "@/lib/domain/expression/context";
 import {
 	type FormNodeGraph,
 	type FormNodeStep,
@@ -42,19 +43,27 @@ export interface FormNodeProjection {
 	readonly graph: FormNodeGraph;
 	readonly discoveringCaseEffects?: true;
 	caseEffectChildren?(parent: FormNodeRef): readonly FormNodeRef[];
+	orderedChildren?(parent: FormNodeRef): readonly (readonly FormChild[])[];
 	step(node: FormNodeRef): FormNodeStep | undefined;
 	path(node: FormNodeRef): FormPath | undefined;
 }
 
-/** Resolve an emitted bind's lexical target to the coordinate from which
- * that bind evaluates its relative and current paths. */
-export function formNodeAt(
+export interface FormBindCoordinate {
+	readonly sourceNode: FormNodeRef;
+	readonly sourceSuffix?: readonly string[];
+}
+
+/** The graph names the nodes an expression can read. A bind can also
+ * stand below them, for example on a generated guard's case ID. Keep
+ * every remaining step of the writer's path to that bind. */
+export function formBindCoordinate(
 	projection: FormNodeProjection,
 	segments: readonly string[],
-): FormNodeRef | undefined {
+): FormBindCoordinate | undefined {
 	let node: FormNodeRef = projection.graph.root;
 	if (segments[0] !== projection.step(node)?.name) return undefined;
-	for (const segment of segments.slice(1)) {
+	for (let index = 1; index < segments.length; index++) {
+		const segment = segments[index];
 		const matches = (child: FormNodeRef) => {
 			const step = projection.step(child);
 			return (
@@ -65,10 +74,11 @@ export function formNodeAt(
 		const child: FormNodeRef | undefined =
 			projection.graph.children(node).find(matches) ??
 			projection.caseEffectChildren?.(node).find(matches);
-		if (child === undefined) return undefined;
+		if (child === undefined)
+			return { sourceNode: node, sourceSuffix: segments.slice(index) };
 		node = child;
 	}
-	return node;
+	return { sourceNode: node };
 }
 
 /** Each settled document's projections, by form structure and options. A
@@ -120,7 +130,10 @@ function projectFormNodes(
 ): FormNodeProjection {
 	const authoredGraph = formNodeGraph(form);
 	let caseEffects: ReturnType<typeof caseEffectNodes> | null | undefined;
-	const effects = () => {
+	const effects = (needsChildOrder = false) => {
+		// A wildcard can read generated children even without case changes.
+		// Other callers on those forms never need to emit the layout.
+		if (!needsChildOrder && !form.caseOperationRepeats?.size) return;
 		if (caseEffects !== undefined) return caseEffects;
 		try {
 			caseEffects = caseEffectNodes(
@@ -327,6 +340,13 @@ function projectFormNodes(
 			path: coordinates,
 		},
 		caseEffectChildren: caseChildren,
+		orderedChildren(parent) {
+			const path =
+				parent.kind === "form-case-effect"
+					? caseCoordinate(parent)?.path
+					: base.path(parent);
+			return path ? (effects(true)?.orderedChildren(path) ?? []) : [];
+		},
 		step(node) {
 			if (node.kind !== "form-case-effect") return step(node);
 			const tail = caseCoordinate(node)?.path.segments().at(-1);

@@ -3,6 +3,8 @@ import { withSnapshotDecimals } from "@/lib/case-store/restoredCaseValue";
 import type { CaseRow } from "@/lib/case-store/store";
 import {
 	type BlueprintDoc,
+	type CaseOperation,
+	type CaseOperationLink,
 	formContentUuid,
 	operationSavesOnlyChanged,
 	type Uuid,
@@ -294,6 +296,33 @@ export function formNeedsOpeningEvidence(
 	);
 }
 
+/** A link can read the case database even when a Text answer supplies
+ * the entire ID. Keep the opening even when the worker had no cases. */
+function linkReadsOpeningCases(link: CaseOperationLink): boolean {
+	return (
+		link.target?.kind === "worker-record" ||
+		(link.target?.kind === "expression" && !link.keepTargetId)
+	);
+}
+
+/** Preview and App Tests must resolve a typed selector against the
+ * records the worker had on opening, even when the search value comes
+ * entirely from the form. */
+export function operationNeedsOpeningRecords(
+	operation: CaseOperation,
+): boolean {
+	return (
+		operation.ownerAfterCreate !== undefined ||
+		operationSavesOnlyChanged(operation) ||
+		operation.links?.some(linkReadsOpeningCases) === true ||
+		(operation.action !== "own" &&
+			(operation.target.kind === "expression" ||
+				operation.target.kind === "worker-record" ||
+				(operation.target.kind === "new" &&
+					operation.target.expr !== undefined)))
+	);
+}
+
 /** The entry's own choices, records, lookups and session values the opening
  * signs, apart from the worker history a Hidden Value needs. */
 export function formOpeningHoldsEntryInputs(
@@ -316,17 +345,8 @@ export function formOpeningHoldsEntryInputs(
 	if (
 		operations.some(
 			(operation) =>
-				operation.ownerAfterCreate !== undefined ||
-				operation.links?.some(
-					(link) => link.target?.kind === "worker-record",
-				) ||
-				operation.writes?.some((write) => write.via) ||
-				operationSavesOnlyChanged(operation) ||
-				(operation.action !== "own" &&
-					(operation.target.kind === "expression" ||
-						operation.target.kind === "worker-record" ||
-						(operation.target.kind === "new" &&
-							operation.target.expr !== undefined))),
+				operationNeedsOpeningRecords(operation) ||
+				operation.writes?.some((write) => write.via),
 		)
 	)
 		return true;

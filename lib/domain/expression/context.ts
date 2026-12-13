@@ -1,12 +1,24 @@
 import {
+	advancedEntryActions,
+	advancedUpdateSources,
 	entryOperationCaseType,
 	formCaseSelections,
+	menuEntriesAreAdvanced,
 } from "../advancedEntryDatums";
 import { ancestorWalk } from "../advancedModule";
-import { registrationMintsOwnCaseId } from "../basicCaseSlots";
+import {
+	basicCaseSlots,
+	basicCreatedNameCalendarDay,
+	basicOwnNameCalendarDay,
+	basicWorkerAction,
+	caseSlotFacts,
+	needsCaseBlock,
+	registrationMintsOwnCaseId,
+} from "../basicCaseSlots";
 import type { BlueprintDoc, CaseType } from "../blueprint";
 import { caseListLookupCountSource } from "../caseListLookupCount";
 import type { CasePropertyDataType } from "../casePropertyTypes";
+import { caseScalarTextSiblings } from "../caseScalarTextGuard";
 import {
 	possibleCaseOperationWriteTypes,
 	severalTypesOfBlockWrites,
@@ -19,6 +31,15 @@ import {
 	reachableCaseTypes,
 	toReachableIndex,
 } from "../caseTypes";
+import {
+	caseNameCalendarDayRead,
+	caseWriteCalendarDayRead,
+	caseWriteValueField,
+	formCaseWriteViews,
+	isViewAt,
+	rawCaseFacetSlot,
+	savesFormattedInstant,
+} from "../caseWriteViews";
 import { detailConditionFixtures, detailTabForColumn } from "../detailTabs";
 import {
 	detailEntrySupplies,
@@ -30,14 +51,18 @@ import {
 } from "../entryDatumSupplies";
 import { formOfField } from "../fieldForm";
 import type { SelectOption } from "../fields";
+import { fieldValueType, writesMoment } from "../fieldValueType";
 import { resolveFormLinkTarget } from "../formLinkTargets";
 import {
 	CASE_LOADING_FORM_TYPES,
+	type CaseOperation,
 	caseOperationRunsPerSelectedCase,
 	caseWriteKeyOf,
+	loadUpdateKey,
 	operationCaseType,
 	orderedCaseOperations,
 	sameCaseWriteKey,
+	writesFixedTextColumn,
 } from "../forms";
 import { menuWithInheritedCaseSettings } from "../listedForms";
 import type { TranslationUnitId } from "../localization";
@@ -74,12 +99,14 @@ import { declaredPlatforms, type Platform } from "../platforms";
 import { proseText } from "../prose";
 import { searchSupplierAddresses } from "../referenceNames";
 import {
+	expressionSlotKey,
 	expressionSlotValues,
 	FIELD_REFERENCE_SLOTS,
 	type FieldReferenceSlot,
 	FORM_REFERENCE_SLOTS,
 	type FormReferenceSlot,
 } from "../referenceSlots";
+import { isDeeplySettled } from "../settled";
 import {
 	CASE_DEVICE_NAME_PROPERTY,
 	CASE_OPENED_DAY_PROPERTY,
@@ -91,6 +118,7 @@ import {
 import { formTranslationUnits } from "../translationUnits";
 import { userPropertySlugsByUuid } from "../users";
 import type { Uuid } from "../uuid";
+import { formField, term } from "./builders";
 import { expressionChildren } from "./children";
 import type { FormNodeGraph } from "./formNodes";
 import {
@@ -107,8 +135,13 @@ import { expressionRowScope } from "./typeChecker";
 import {
 	datumRefKey,
 	type Expression,
+	type FieldExpressionSlotRef,
+	type FormCaseEffectRef,
+	type FormExpressionSlotRef,
+	type FormFieldRef,
 	type FormNodeRef,
 	formReadNode,
+	isExpression,
 	isQueriedChoiceSlot,
 	isSearchChoiceSlot,
 	type SlotContextRef,
@@ -275,6 +308,7 @@ export function withProjectedNode(
 		...ctx,
 		rows: [],
 		contextNode: undefined,
+		inRecordPredicate: true,
 		projectedNode: projectedNodeKind(source),
 		projectedLookupColumn: projectedTableColumn(source),
 		projectedRestoredCase: projectedRestoredCase(source),
@@ -298,11 +332,13 @@ export type RowScope =
 	| { readonly kind: "worker-group"; readonly root: "worker-groups" }
 	| { readonly kind: "repeat"; readonly root: "form"; readonly repeat: Uuid };
 /** The per-document facts the checker reads. Inference supplies `caseTypes`,
- * `hiddenTypes`, `submittedOutputs`, `hiddenHeld` and `clockLost`. The rest
- * are read from the document as authored. */
+ * `writerOpinions`, `hiddenTypes`, `submittedOutputs`, `hiddenHeld` and
+ * `clockLost`. The rest are read from the document as authored. */
 export interface ExpressionFacts {
 	/** The effective catalog, standard properties included. */
 	readonly caseTypes: readonly CaseType[];
+	/** Absent while resolving the writers themselves. */
+	readonly writerOpinions?: ExpressionInference["writerOpinions"];
 	/** A Hidden Value's data type; absent is unknown. */
 	readonly hiddenTypes: ReadonlyMap<Uuid, CasePropertyDataType>;
 	/** Each Hidden Value's individual results, available after inference settles.
@@ -325,6 +361,19 @@ export interface ExpressionFacts {
 	readonly moduleSearchInputs: ReadonlyMap<Uuid, readonly SearchInputDecl[]>;
 }
 export interface FormExpressionFacts extends FormStructure {
+	/** The expression that supplies the node's value before it is read by
+	 * another calculation, checked with the producer's own slot rules. */
+	calculatedSource?(
+		node: FormNodeRef,
+		lookupTables: LookupTypeIndex,
+	):
+		| {
+				value: Expression;
+				context: ExpressionContext;
+				formatsInstant?: boolean;
+				castsDateToText?: boolean;
+		  }
+		| undefined;
 	readonly fields: ReadonlyMap<
 		Uuid,
 		FormStructureField & {
@@ -334,6 +383,9 @@ export interface FormExpressionFacts extends FormStructure {
 		}
 	>;
 	readonly readableCaseTypes: ReadonlyMap<string, ReadonlySet<string>>;
+	/** A form may load several cases of the same type or choose from the
+	 * same menu twice. Each ID belongs to its particular entry step. */
+	readonly selectionCaseType: (selection: Uuid) => string | undefined;
 	/** Each ancestor type the form reads across a hop no one index name
 	 * walks for every case the app links (`advancedModule.ts::ancestorWalk`),
 	 * with the first such hop: a read of that type walks one name and reads
@@ -376,6 +428,7 @@ export interface AncestorHopUnresolved {
 	readonly parentType: string;
 	readonly identifiers: readonly string[];
 	readonly why:
+		| { readonly kind: "different-choices" }
 		| { readonly kind: "no-name" }
 		| { readonly kind: "child-name"; readonly identifier: string };
 }
@@ -405,6 +458,18 @@ function ancestorHopsUnresolvedOf(
 	}
 	return result;
 }
+/** Children of one parent in the running form. A generated sibling with
+ * no expression identity still occupies a position in a wildcard read. */
+export interface FormChild {
+	readonly name: string;
+	readonly node?: FormNodeRef;
+	/** A generated leaf without an addressable identity can still have
+	 * a typed bind, such as the count behind a question's validation. */
+	readonly held?: "number" | "date" | "boolean";
+	readonly attribute?: boolean;
+	readonly repeated?: boolean;
+}
+
 /** The actual slot stays fixed while rows and the lexical form node rebind. */
 export interface ExpressionContext {
 	/** A visible inline control reached on every Web Apps opening. */
@@ -427,9 +492,17 @@ export interface ExpressionContext {
 	readonly form?: FormExpressionFacts;
 	/** The supplied form projection, for nodes present only in a native build. */
 	readonly formNodeGraph?: FormNodeGraph;
+	/** The ordered children behind a wildcard, resolved only if a selection
+	 * reads them. Separate siblings can have the same generated path. */
+	readonly formChildren?: (
+		parent: FormNodeRef,
+	) => readonly (readonly FormChild[])[];
 	readonly sourceNode?: FormNodeRef;
 	readonly contextNode?: FormNodeRef;
 	readonly inFormStepTest?: true;
+	/** A relative path starts at a candidate record here. A predicate can
+	 * be explicit or generated for a case ID or related property test. */
+	readonly inRecordPredicate?: true;
 	readonly rows: readonly RowScope[];
 	readonly lookupTables: LookupTypeIndex;
 	readonly supplies: EntryDatumSupplies;
@@ -486,10 +559,28 @@ export interface RecordQueryContext {
 		 * its type gives. */
 		readonly calculationOf?: (id: Uuid) => Expression | undefined;
 		readonly formFieldHeld: ReadonlyMap<Uuid, ScalarHeld>;
+		/** Inside a form bracket, current() keeps the original row's classes. */
+		readonly originFormFieldHeld?: ReadonlyMap<Uuid, ScalarHeld>;
 		readonly knownInputs: readonly SearchInputDecl[];
 		readonly operationIds: ReadonlySet<Uuid>;
 	};
 }
+
+/** One field can have different classes in the two rows of a single test. */
+export function recordFieldHeld(
+	field: FormFieldRef,
+	bindings: {
+		readonly formFieldHeld?: ReadonlyMap<Uuid, ScalarHeld>;
+		readonly originFormFieldHeld?: ReadonlyMap<Uuid, ScalarHeld>;
+	},
+): ScalarHeld | undefined {
+	const classes =
+		field.spelling === "current" && bindings.originFormFieldHeld !== undefined
+			? bindings.originFormFieldHeld
+			: bindings.formFieldHeld;
+	return classes?.get(field.uuid);
+}
+
 export type TypingContext = ExpressionContext | RecordQueryContext;
 export function activeRowScope(ctx: ExpressionContext): RowScope | undefined;
 export function activeRowScope(
@@ -522,19 +613,28 @@ export function pushRowScope(
 	}
 	if (!("root" in row))
 		throw new Error("An authored expression row is missing its instance root.");
-	return { ...ctx, rows: [...ctx.rows, row] };
+	return {
+		...ctx,
+		rows: [...ctx.rows, row],
+		inRecordPredicate: row.root === "form" ? undefined : true,
+	};
 }
 export function withFormContextNode(
 	ctx: ExpressionContext,
 	node: FormNodeRef,
 ): ExpressionContext {
-	return { ...ctx, contextNode: node };
+	return { ...ctx, contextNode: node, inRecordPredicate: undefined };
 }
 
 /** The facts no inference decides. */
 export type UntypedExpressionFacts = Omit<
 	ExpressionFacts,
-	"caseTypes" | "hiddenTypes" | "submittedOutputs" | "hiddenHeld" | "clockLost"
+	| "caseTypes"
+	| "hiddenTypes"
+	| "submittedOutputs"
+	| "hiddenHeld"
+	| "clockLost"
+	| "writerOpinions"
 >;
 
 const untypedFacts = new WeakMap<BlueprintDoc, UntypedExpressionFacts>();
@@ -658,6 +758,7 @@ export function expressionFacts(doc: BlueprintDoc): ExpressionFacts {
 	const result: ExpressionFacts = {
 		...untypedExpressionFacts(doc),
 		caseTypes: inference.caseTypes,
+		writerOpinions: inference.writerOpinions,
 		hiddenTypes: inference.hiddenTypes,
 		submittedOutputs: inference.submittedOutputs,
 		hiddenHeld: inference.hiddenHeld,
@@ -703,6 +804,7 @@ export function recordQueryContext(input: {
 	readonly formFieldTypes?: RecordQueryContext["bindings"]["formFieldTypes"];
 	readonly calculationOf?: RecordQueryContext["bindings"]["calculationOf"];
 	readonly formFieldHeld?: RecordQueryContext["bindings"]["formFieldHeld"];
+	readonly originFormFieldHeld?: RecordQueryContext["bindings"]["originFormFieldHeld"];
 	readonly knownInputs?: readonly SearchInputDecl[];
 	readonly organizationLevels?: Readonly<Record<string, OrganizationLevel>>;
 	readonly userPropertySlugs?: ReadonlyMap<Uuid, string>;
@@ -732,6 +834,7 @@ export function recordQueryContext(input: {
 			formFieldTypes: input.formFieldTypes ?? new Map(),
 			calculationOf: input.calculationOf,
 			formFieldHeld: input.formFieldHeld ?? new Map(),
+			originFormFieldHeld: input.originFormFieldHeld,
 			knownInputs: input.knownInputs ?? [],
 			operationIds: input.operationIds ?? new Set(),
 		},
@@ -807,6 +910,256 @@ function readableCaseTypesOf(
 	byKey.set(key, result);
 	return result;
 }
+/** Before first publish, use the same action eligibility as the planner. */
+function managedCaseAction(
+	doc: BlueprintDoc,
+	form: FormStructure,
+	operation: CaseOperation,
+): boolean {
+	if (needsCaseBlock(operation)) return false;
+	const id = form.formUuid;
+	const facts = caseSlotFacts(doc, id);
+	if (facts.positionedOperations.has(operation.uuid)) return false;
+	if (operation.placement) return operation.placement.kind !== "save-to-case";
+	if (menuEntriesAreAdvanced(doc, form.moduleUuid)) {
+		return (
+			advancedUpdateSources(doc, id, operation.uuid) !== undefined ||
+			advancedEntryActions(doc, id).opens.some(
+				(open) => open.operationUuid === operation.uuid,
+			)
+		);
+	}
+	if (operation.action === "own") return basicCaseSlots(doc, id).ownBasic;
+	if (operation.action === "update")
+		return basicWorkerAction(facts)?.uuid === operation.uuid;
+	return (
+		operation.action === "create" &&
+		basicCaseSlots(doc, id).creates.get(operation.uuid)?.kind === "basic"
+	);
+}
+
+/** A case node can be read by a later calculation in the same form.
+ * Follow the original expression only where the writer leaves its
+ * result on that node. A text guard or timestamp formatter takes over
+ * otherwise, even if the first expression returned a number or a Date. */
+function caseCalculationSlot(
+	doc: BlueprintDoc,
+	form: FormStructure,
+	facts: ExpressionFacts,
+	node: FormCaseEffectRef,
+	hasTrimmedSibling: (field: Uuid) => boolean,
+):
+	| {
+			slot: FormExpressionSlotRef;
+			answer?: Expression;
+			formatsInstant?: boolean;
+	  }
+	| undefined {
+	const { facet, via = [] } = node;
+	const uuid = form.formUuid;
+	const sources =
+		facet.role === "property" && menuEntriesAreAdvanced(doc, form.moduleUuid)
+			? advancedUpdateSources(doc, uuid, node.operation)
+			: undefined;
+	const operation =
+		facet.role === "property" && sources
+			? (sources.get(loadUpdateKey(facet.name, via)) ?? node.operation)
+			: node.operation;
+	const source = doc.forms[uuid]?.caseOperations?.find(
+		(op) => op.uuid === operation,
+	);
+	if (!source) return;
+	const placement =
+		source.placement?.kind === "save-to-case" ? source.placement : undefined;
+	const base = {
+		entity: "form" as const,
+		uuid,
+		member: { operationUuid: operation },
+	};
+	// HQ names the question itself for a calendar day. The untyped case
+	// node holds a Date even though the authored name formats it as text.
+	if (
+		source.name?.kind === "format-date" &&
+		(facet.role === "case-name" ||
+			(facet.role === "property" &&
+				!via.length &&
+				facet.name === "case_name")) &&
+		managedCaseAction(doc, form, source)
+	) {
+		const slots = caseSlotFacts(doc, uuid);
+		const answer =
+			facet.role === "property"
+				? basicOwnNameCalendarDay(slots, source)
+				: menuEntriesAreAdvanced(doc, form.moduleUuid)
+					? caseNameCalendarDayRead(doc, source.name)
+					: basicCreatedNameCalendarDay(slots, source);
+		if (answer)
+			return { slot: { ...base, slot: "case_operation_name" }, answer };
+	}
+	if (facet.role === "link-relationship") {
+		// An Advanced open copies the answer directly onto the index's
+		// relationship attribute. A fixed relationship has no calculation.
+		const question = source.links?.find(
+			(link) => link.identifier === facet.name,
+		)?.relationshipQuestion;
+		if (!question) return;
+		return {
+			slot: {
+				...base,
+				slot: "case_operation_link_target_expression",
+				member: { ...base.member, identifier: facet.name },
+			},
+			answer: term(formField(question)),
+		};
+	}
+	if (facet.role !== "property") {
+		const slot = rawCaseFacetSlot(doc, uuid, source, facet);
+		return slot ? { slot } : undefined;
+	}
+
+	const module = doc.modules[form.moduleUuid];
+	const shared =
+		source.action === "own" &&
+		CASE_LOADING_FORM_TYPES.has(form.type) &&
+		module !== undefined &&
+		caseSelectionCardinality(module) === "multiple";
+	if (via.length === 0) {
+		if (
+			facet.name === "case_name" &&
+			(source.rename || source.action === "own")
+		) {
+			if (shared && caseWriteValueField(source.name) === undefined)
+				return { slot: { ...base, slot: "case_operation_name" } };
+			if (source.rename && managedCaseAction(doc, form, source)) {
+				const answer = caseWriteValueField(source.rename);
+				if (!answer || answer.link || hasTrimmedSibling(answer.field)) return;
+				const field = doc.fields[answer.field];
+				const views = formCaseWriteViews(doc, uuid).get(answer.field) ?? [];
+				return {
+					slot: { ...base, slot: "case_operation_rename" },
+					formatsInstant:
+						!!field &&
+						fieldValueType(field, facts.caseTypes, views) === "datetime",
+				};
+			}
+			if (placement?.rawRename)
+				return {
+					slot: {
+						...base,
+						slot:
+							source.action === "own"
+								? "case_operation_name"
+								: "case_operation_rename",
+					},
+				};
+			return;
+		}
+		if (facet.name === "owner_id") {
+			const later = source.ownerAfterCreate;
+			if (later?.keepOwnerTextAfterWrites || later?.nativeUpdate?.raw)
+				return { slot: { ...base, slot: "case_operation_later_owner" } };
+			if (
+				placement?.nativeOwnerUpdate?.raw ||
+				shared ||
+				(source.owner && managedCaseAction(doc, form, source))
+			)
+				return { slot: { ...base, slot: "case_operation_owner" } };
+		}
+		if (facet.name === "case_type" && source.retypeExpression)
+			return { slot: { ...base, slot: "case_operation_retype_expression" } };
+	}
+	const write = source.writes?.find(
+		(row) =>
+			row.property === facet.name &&
+			(row.via?.length ?? 0) === via.length &&
+			via.every((name, index) => row.via?.[index]?.identifier === name),
+	);
+	if (!write) return;
+	const slot: FormExpressionSlotRef = {
+		entity: "form",
+		uuid,
+		slot: "case_operation_write_value",
+		member: { operationUuid: operation, ...caseWriteKeyOf(write) },
+	};
+	const managed = managedCaseAction(doc, form, source);
+	const day = caseWriteCalendarDayRead(doc, write.value);
+	if (day && managed) return { slot, answer: day };
+	const answer = caseWriteValueField(write.value);
+	if (answer?.link) return;
+	if (
+		writesFixedTextColumn(write) ||
+		(isFacetWriteThroughIndex(write) && write.property === "case_name")
+	) {
+		if (shared) {
+			if (answer) return;
+		} else if (managed) {
+			if (answer && hasTrimmedSibling(answer.field)) return;
+		} else if (write.nativeScalar !== "raw") return;
+	}
+	const field = answer && doc.fields[answer.field];
+	const views = field
+		? (formCaseWriteViews(doc, uuid).get(field.uuid) ?? [])
+		: [];
+	if (managed || shared || via.length) {
+		// A managed update reads the sibling of a date and time answer,
+		// including when the update belongs to the selected case's parent.
+		const view = views.find((one) =>
+			isViewAt(
+				one,
+				{ operationUuid: operation, slot: "write", via: write.via },
+				write.property,
+			),
+		);
+		return {
+			slot,
+			formatsInstant: !!(
+				field &&
+				view &&
+				writesMoment(field, facts.caseTypes, views, view)
+			),
+		};
+	}
+	const target = source.retype ?? operationCaseType(doc, uuid, source);
+	const destination = facts.caseTypes
+		.find((type) => type.name === target)
+		?.properties.find((property) => property.name === write.property);
+	return {
+		slot,
+		formatsInstant: savesFormattedInstant(
+			write,
+			day,
+			destination?.data_type,
+			field && fieldValueType(field, facts.caseTypes, views),
+		),
+	};
+}
+
+/** The untyped Connect nodes whose values come from authored calculations. */
+export function connectCalculationSlot(
+	node: FormNodeRef,
+): FieldExpressionSlotRef | undefined {
+	if (node.kind === "connect-assessment" && node.role === "score")
+		return {
+			entity: "field",
+			uuid: node.activity,
+			slot: "assessment_user_score",
+		};
+	if (node.kind === "connect-delivery") {
+		const slot = {
+			"entity-id": "deliver_entity_id",
+			"entity-name": "deliver_entity_name",
+			"work-area-id": "deliver_work_area_id",
+		} as const;
+		const role = node.role;
+		if (
+			role === "entity-id" ||
+			role === "entity-name" ||
+			role === "work-area-id"
+		)
+			return { entity: "field", uuid: node.activity, slot: slot[role] };
+	}
+}
+
 function buildFormFacts(
 	doc: BlueprintDoc,
 	structure: FormStructure,
@@ -861,9 +1214,94 @@ function buildFormFacts(
 			}),
 		}));
 	});
-	return {
+	let selections: ReadonlyMap<Uuid, string> | undefined;
+	// A worker update can read a name or fixed column from the answer
+	// itself. Another action can supply a trimmed sibling for both.
+	let trimmed: ReadonlySet<Uuid> | undefined;
+	function hasTrimmedSibling(field: Uuid): boolean {
+		if (!trimmed) {
+			const uuid = structure.formUuid;
+			const operations = new Map(
+				caseSlotFacts(doc, uuid).operations.map((op) => [op.uuid, op]),
+			);
+			trimmed = caseScalarTextSiblings(doc, uuid, {
+				placedBasic(id) {
+					const op = operations.get(id);
+					return !!op && managedCaseAction(doc, structure, op);
+				},
+			});
+		}
+		return trimmed.has(field);
+	}
+	// A producer always uses its own slot. Reuse its context so a cycle
+	// reaches inference's in-progress entry, even through another selection.
+	const producers = new WeakMap<
+		LookupTypeIndex,
+		Map<string, ExpressionContext>
+	>();
+	const result: FormExpressionFacts = {
 		...structure,
 		fields,
+		calculatedSource(node, lookupTables) {
+			let slot: FieldExpressionSlotRef | FormExpressionSlotRef | undefined;
+			let answer: Expression | undefined;
+			let formatsInstant: boolean | undefined;
+			let castsDateToText: boolean | undefined;
+			if (
+				node.kind === "field" &&
+				fields.get(node.uuid)?.hiddenValueSource === "calculate"
+			) {
+				const field = doc.fields[node.uuid];
+				castsDateToText =
+					field?.kind === "hidden" &&
+					(field.answerType === "time" ||
+						field.answerType === "single_select" ||
+						field.answerType === "multi_select");
+				slot = { entity: "field", uuid: node.uuid, slot: "calculate" };
+			} else if (node.kind === "form-case-effect") {
+				const calculated = caseCalculationSlot(
+					doc,
+					structure,
+					facts,
+					node,
+					hasTrimmedSibling,
+				);
+				slot = calculated?.slot;
+				answer = calculated?.answer;
+				formatsInstant = calculated?.formatsInstant;
+			} else slot = connectCalculationSlot(node);
+			if (!slot) return;
+			const value = answer ?? structure.expressionAt(slot);
+			if (!isExpression(value)) return;
+			let contexts = producers.get(lookupTables);
+			if (!contexts) {
+				contexts = new Map();
+				producers.set(lookupTables, contexts);
+			}
+			const key = expressionSlotKey(slot);
+			let context = contexts.get(key);
+			if (!context) {
+				context = resolveSlotContext(
+					doc,
+					slot,
+					lookupTables,
+					{ form: structure, facts },
+					result,
+				);
+				if (!context) return;
+				contexts.set(key, context);
+			}
+			return { value, context, formatsInstant, castsDateToText };
+		},
+		selectionCaseType(selection) {
+			selections ??= new Map(
+				formCaseSelections(doc, structure.formUuid).map((row) => [
+					row.uuid,
+					row.caseType,
+				]),
+			);
+			return selections.get(selection);
+		},
 		searchResultsName: module?.searchResultsName,
 		searchSuppliers: supplied.map((uuid) => ({
 			module: uuid,
@@ -899,6 +1337,7 @@ function buildFormFacts(
 			doc.forms[structure.formUuid]?.type !== "registration" ||
 			registrationMintsOwnCaseId(doc, structure.formUuid),
 	};
+	return result;
 }
 export function formExpressionFacts(
 	doc: BlueprintDoc,
@@ -992,6 +1431,13 @@ function ownerForm(doc: BlueprintDoc, slot: SlotContextRef): Uuid | undefined {
 	return formOfField(doc, slot.uuid);
 }
 
+interface SlotContextOptions {
+	readonly form?: FormStructure;
+	readonly facts?: ExpressionFacts;
+	/** A shared entry can replace the selection receiving a parent write. */
+	readonly sharedEntryUuid?: Uuid;
+}
+
 /**
  * Resolve an actual owning slot, including an absent optional expression.
  * `options.facts` replaces the document's facts: inference types each Hidden
@@ -1002,23 +1448,49 @@ export function slotContext(
 	doc: BlueprintDoc,
 	slot: SlotContextRef,
 	lookupTables: LookupTypeIndex,
-	options: {
-		readonly form?: FormStructure;
-		readonly facts?: ExpressionFacts;
-		/** A shared entry can replace the selection receiving a parent write. */
-		readonly sharedEntryUuid?: Uuid;
-	} = {},
+	options: SlotContextOptions = {},
+): ExpressionContext | undefined {
+	return resolveSlotContext(doc, slot, lookupTables, options);
+}
+
+/** Answer types change during inference, but each form's entry stays
+ * fixed. Share its projection for one run, even on an unfinished edit. */
+export function inferenceFieldContext(doc: BlueprintDoc) {
+	const inferenceEntries = new Map<Uuid, EntryDatumSupplies>();
+	const lookupTables: LookupTypeIndex = new Map();
+	return (slot: FieldExpressionSlotRef, facts: ExpressionFacts) =>
+		resolveSlotContext(doc, slot, lookupTables, { facts, inferenceEntries });
+}
+
+function resolveSlotContext(
+	doc: BlueprintDoc,
+	slot: SlotContextRef,
+	lookupTables: LookupTypeIndex,
+	options: SlotContextOptions & {
+		readonly inferenceEntries?: Map<Uuid, EntryDatumSupplies>;
+	},
+	producerForm?: FormExpressionFacts,
 ): ExpressionContext | undefined {
 	const facts = options.facts ?? expressionFacts(doc);
 	const formUuid = options.form?.formUuid ?? ownerForm(doc, slot);
+	// The emitter passes the saved structure to every printed slot. A
+	// pending structure needs its own facts and entry. The identical saved
+	// structure on a frozen document can share both across all slots.
+	const prepared =
+		options.form &&
+		!options.facts &&
+		isDeeplySettled(doc) &&
+		options.form === formStructure(doc, options.form.formUuid)
+			? undefined
+			: options.form;
 	let form =
-		options.form === undefined
+		prepared === undefined
 			? formUuid === undefined
 				? undefined
 				: options.facts === undefined
 					? formExpressionFacts(doc, formUuid)
 					: provisionalFormExpressionFacts(doc, formUuid, options.facts)
-			: buildFormFacts(doc, options.form, facts);
+			: (producerForm ?? buildFormFacts(doc, prepared, facts));
 	const moduleUuid = slot.entity === "module" ? slot.uuid : form?.moduleUuid;
 	const module =
 		moduleUuid === undefined
@@ -1043,6 +1515,7 @@ export function slotContext(
 	let projectedNode: ExpressionContext["projectedNode"];
 	let projectedLookupColumn: ExpressionContext["projectedLookupColumn"];
 	let sourceNode: FormNodeRef | undefined;
+	let inCaseSelector = false;
 	let supplies: EntryDatumSupplies = { refs: [] };
 	let targetSupplies: EntryDatumSupplies | undefined;
 	if (slot.entity === "field") {
@@ -1187,15 +1660,15 @@ export function slotContext(
 							},
 						];
 		}
-		supplies = sharedFormDatumSupplies(
-			doc,
-			{
-				kind: "form",
-				module: moduleUuid,
-				form: form.formUuid,
-			},
-			options.form,
-		);
+		const entries = options.inferenceEntries;
+		supplies =
+			entries?.get(form.formUuid) ??
+			sharedFormDatumSupplies(
+				doc,
+				{ kind: "form", module: moduleUuid, form: form.formUuid },
+				prepared,
+			);
+		entries?.set(form.formUuid, supplies);
 	} else if (slot.entity === "form") {
 		const saved = doc.forms[slot.uuid];
 		const declaration: FormReferenceSlot | undefined =
@@ -1213,7 +1686,7 @@ export function slotContext(
 				module: moduleUuid,
 				form: slot.uuid,
 			},
-			options.form,
+			prepared,
 		);
 		if (
 			slot.slot === "form_selection_source" ||
@@ -1261,8 +1734,7 @@ export function slotContext(
 		) {
 			if (saved === undefined) return undefined;
 			const caseFirst =
-				formRouteBeforeCase(doc, moduleUuid, slot.uuid, options.form) ===
-				undefined;
+				formRouteBeforeCase(doc, moduleUuid, slot.uuid, prepared) === undefined;
 			profile = slotProfile(
 				"record",
 				"session",
@@ -1279,7 +1751,7 @@ export function slotContext(
 					module: moduleUuid,
 					form: slot.uuid,
 				},
-				options.form,
+				prepared,
 			);
 		} else if (
 			slot.slot === "form_open_condition" ||
@@ -1377,6 +1849,19 @@ export function slotContext(
 				(slot.slot === "case_operation_target_expression" &&
 					operation.target?.kind !== "new") ||
 				slot.slot === "case_operation_link_target_expression";
+			// A case selected by its type and ID evaluates the ID inside
+			// a candidate predicate. A retained direct ID stays at the bind.
+			if (slot.slot === "case_operation_link_target_expression")
+				inCaseSelector = !operation.links?.some(
+					(link) =>
+						link.identifier === slot.member.identifier && link.keepTargetId,
+				);
+			else if (target)
+				inCaseSelector = !(
+					operation.placement?.kind === "save-to-case" &&
+					(operation.placement.directSelectionId ||
+						operation.placement.keepTargetId)
+				);
 			// The parent owns the expression and its answers. The entry selects
 			// the starting case, before any retype or step through a link.
 			const entry = options.sharedEntryUuid;
@@ -1433,9 +1918,7 @@ export function slotContext(
 					const declared = doc.caseTypes
 						?.find(({ name }) => name === type)
 						?.properties.find(({ name }) => name === property);
-					const inferred = inferExpressionTypes(doc)
-						.writerOpinions.get(type)
-						?.get(property);
+					const inferred = facts.writerOpinions?.get(type)?.get(property);
 					if (declared?.data_type !== undefined)
 						destinations.add(declared.data_type);
 					for (const opinion of inferred ?? []) destinations.add(opinion);
@@ -1459,9 +1942,7 @@ export function slotContext(
 							?.find(({ name }) => name === type)
 							?.properties.find(({ name }) => name === property);
 						const inferred = [
-							...(inferExpressionTypes(doc)
-								.writerOpinions.get(type)
-								?.get(property) ?? []),
+							...(facts.writerOpinions?.get(type)?.get(property) ?? []),
 						];
 						const opinion = inferred.length === 1 ? inferred[0] : undefined;
 						return declared === undefined
@@ -2032,6 +2513,7 @@ export function slotContext(
 		...(sourceNode === undefined
 			? {}
 			: { sourceNode, contextNode: sourceNode }),
+		...(inCaseSelector && { inRecordPredicate: true as const }),
 		rows,
 		lookupTables,
 		supplies,

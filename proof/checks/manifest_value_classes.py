@@ -14835,14 +14835,24 @@ def selected_case_opening_writer(use):
         return None
     if not _selected_case_keeps_type(form, block, selected, menu):
         return None
-    leaf = form.bind(f"{path}/case/update/date_opened")
+    leaf_path = f"{path}/case/update/date_opened"
+    leaf = form.bind(leaf_path)
     if leaf is None or {"type", "constraint", "relevant"}.intersection(leaf.attrib):
         return None
     answer = expression_tree(leaf.get("calculate") or "")
-    if (not answer or answer[:2] != ["path", "absolute"]
-            or not all(axis == "child" and not predicates for axis, _, predicates in answer[4])):
+    if (not answer or answer[0] != "path" or answer[1] not in ("absolute", "relative")
+            or answer[3] or _parent_after_name(answer)):
         return None
-    question = "/" + "/".join(name for _, name, _ in answer[4])
+    # Core's Triggerable.apply evaluates the calculate from the bound leaf.
+    # A direct answer can climb to the data root, then descend by name.
+    context = leaf_path if answer[1] == "relative" else "/"
+    steps = answer[4]
+    if (any(axis not in ("parent", "child") for axis, _, _ in steps)
+            or sum(axis == "parent" for axis, _, _ in steps) >= context.count("/")):
+        return None
+    question = _resolved(context, steps)
+    if question is None:
+        return None
     controls = form.question_controls(question)
     if (form.node(question) is None or form.in_repeat(question) or not controls
             or any(_local(control) != "input" for control in controls)):

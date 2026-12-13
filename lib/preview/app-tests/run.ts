@@ -11,6 +11,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { caseMapSources } from "@/lib/domain/caseMap";
+import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import { APP_TEST_RECORD_LIMIT } from "@/lib/domain/caseSelectionLimits";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
@@ -47,17 +48,26 @@ import { caseListMenuItemDetailAction } from "../caseListMenuItemRoute";
 import { caseListStep } from "../caseListPhase";
 import { caseListActionChoices } from "../caseListRegistration";
 import { caseMapRows, workerMapOffered } from "../caseMap";
-import { caseSelectionRowAction } from "../caseSelectionNavigation";
+import {
+	caseSelectionRowAction,
+	entryChoiceBehavior,
+} from "../caseSelectionNavigation";
 import { deviceHomeButtons } from "../deviceHome";
 import { caseRowToFormPreload } from "../engine/caseDataBindingClient";
-import { localDeviceCasePatch } from "../engine/caseDatabasePatch";
+import type { CaseRowWithCalculated } from "../engine/caseDataBindingTypes";
+import {
+	localDeviceCasePatch,
+	overlayCaseDatabasePatch,
+} from "../engine/caseDatabasePatch";
 import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
 import { previewNavigationMedia } from "../engine/navigationMedia";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import {
 	SearchChoiceUnavailable,
+	type SearchClaimSource,
 	searchClaimMemberships,
+	searchClaimSelection,
 } from "../engine/searchClaimSelection";
 import { drawnSearchInputs } from "../engine/searchRunState";
 import { availablePages } from "../engine/sectionPaging";
@@ -113,6 +123,7 @@ import {
 	appTestRecordsHaveDetails,
 	appTestScreenCaseLists,
 	appTestScreenForms,
+	appTestSearchSource,
 	appTestStepBack,
 	caseListMenuItemLanding,
 	enterAppTestForm,
@@ -121,12 +132,16 @@ import {
 	selectAppTestRecords,
 } from "./navigation";
 import {
+	appTestEntrySearch,
+	appTestFormEntryRead,
 	appTestRecords,
 	appTestSearchWorld,
 	appTestStartingSearch,
 	offeredAppTestRows,
 	prepareAppTestRecords,
+	recheckAppTestEntryChoice,
 } from "./records";
+import { retainSubmittedCases } from "./retainedState";
 import { submitAppTest } from "./submission";
 import type {
 	AppTestAction,
@@ -329,7 +344,7 @@ async function readAppTestFlatClose(
 			throw new AppTestActionError(
 				"The selected records are no longer available.",
 			);
-		return cases;
+		return retainSubmittedCases(cases, state.deviceCases);
 	} catch (error) {
 		if (error instanceof CaptureSubmissionRejectedError)
 			throw new AppTestActionError(error.message);
@@ -842,8 +857,9 @@ async function observeAppTestWithEvaluation(
 			result.observation.screen === "results" ||
 			result.observation.screen === "browse"
 		) {
-			actions.push("select", "page");
-			if (appTestManualSelection(context, screen)) {
+			if (!screen.partialFrame) actions.push("select");
+			actions.push("page");
+			if (!screen.partialFrame && appTestManualSelection(context, screen)) {
 				actions.push("checkRecords");
 				if (screen.checkedCaseIds?.length) actions.push("continueSelection");
 			}
@@ -1061,14 +1077,11 @@ async function postAppTestClaims(
 						frame.moduleUuid === moduleUuid &&
 						frame.searchAnswers !== undefined,
 				);
-	const bySource = new Map<
-		Uuid,
-		{ caseIds: string[]; answers: { name: string; value: string }[] }
-	>();
+	const bySource = new Map<Uuid, SearchClaimSource>();
 	for (const choice of [...atResult, ...atForm]) {
 		if (!choice.claimable) continue;
-		// Earlier retained sessions may still carry a choice made before
-		// selections held their search. Its original records screen is durable.
+		// A choice posted at Results still has its source screen. A later
+		// form claim uses the Search retained with each selected record.
 		const menu =
 			choice.searchSource?.moduleUuid ??
 			(atResult.includes(choice) ? resultSource?.moduleUuid : undefined) ??
@@ -1078,15 +1091,18 @@ async function postAppTestClaims(
 				),
 			)?.uuid ??
 			(screen.kind === "form" ? screen.moduleUuid : undefined);
-		const answers =
-			menu &&
-			(choice.searchSource?.answers ?? sourceFrame(menu)?.searchAnswers);
-		if (!menu || !answers)
+		const search =
+			choice.searchSource ?? (menu && appTestSearchSource(sourceFrame(menu)));
+		if (!search)
 			throw new AppTestActionError(new SearchChoiceUnavailable().message);
-		const group = bySource.get(menu) ?? { caseIds: [], answers: [...answers] };
+		const group: SearchClaimSource = bySource.get(search.moduleUuid) ?? {
+			...search,
+			caseIds: [],
+			answers: [...search.answers],
+		};
 		if (!group.caseIds.includes(choice.caseId))
 			group.caseIds.push(choice.caseId);
-		bySource.set(menu, group);
+		bySource.set(search.moduleUuid, group);
 	}
 	const memberships = [];
 	for (const [moduleUuid, source] of bySource) {
@@ -1098,26 +1114,36 @@ async function postAppTestClaims(
 		const prior = Object.entries(selections).flatMap(([id, selection]) => {
 			const menu = context.doc.modules[id];
 			if (!menu || !selection.cases.length) return [];
-			const answers =
-				selection.cases[0].searchSource?.answers ??
+			const search =
+				selection.cases[0].searchSource ??
 				(selection.cases.some((choice) => choice.claimable)
-					? sourceFrame(menu.uuid)?.searchAnswers
+					? appTestSearchSource(sourceFrame(menu.uuid))
 					: undefined);
 			return [
 				{
 					moduleUuid: menu.uuid,
 					caseIds: selection.cases.map((row) => row.caseId),
-					...(answers && { answers: [...answers] }),
+					...(search && {
+						answers: [...search.answers],
+						defaultSearch: search.defaultSearch,
+					}),
 				},
 			];
 		});
 		try {
+			const world = appTestSearchWorld(context, scope, before);
+			if (frame === resultSource && frame?.formEntry) {
+				memberships.push(
+					await searchClaimSelection(
+						world,
+						source,
+						appTestFormEntryRead(frame.formEntry),
+					),
+				);
+				continue;
+			}
 			memberships.push(
-				...(await searchClaimMemberships(
-					appTestSearchWorld(context, scope, before),
-					[{ moduleUuid, ...source }],
-					prior,
-				)),
+				...(await searchClaimMemberships(world, [source], prior)),
 			);
 		} catch (error) {
 			if (error instanceof SearchChoiceUnavailable)
@@ -1148,6 +1174,86 @@ async function postAppTestClaims(
 					? { ...screen, entryCases: deviceCases }
 					: screen,
 		},
+	};
+}
+
+/** Finish an Advanced choice only after the Search action's claim and
+ * restore. Functions before this datum keep their values. Functions and
+ * further choices after it must see the case the worker just claimed. */
+async function selectAppTestEntryRecord(
+	context: AppTestContext,
+	scope: AppTestScope,
+	state: AppTestSessionState,
+	source: Extract<AppTestScreen, { kind: "records" }>,
+	row: CaseRowWithCalculated,
+): Promise<AppTestSessionState> {
+	const atList = { ...state, screen: source };
+	let current: AppTestSessionState = atList;
+	if (appTestEntrySearch(context, source)) {
+		const claimed = await postAppTestClaims(
+			context,
+			scope,
+			atList,
+			atList,
+			[previewCaseChoiceOf(row)],
+			source,
+		);
+		// A sibling session may already have claimed the result. Its claim
+		// need not be in this session's last restore. Retain the earlier
+		// choices' data while adding the newly restored cases.
+		const priorCases = source.taskCases ?? state.deviceCases;
+		let deviceCases = claimed.state.deviceCases;
+		if (
+			deviceCases === state.deviceCases &&
+			!deviceCases.rows.some(({ case_id }) => case_id === row.case_id)
+		)
+			deviceCases = await readAppTestDeviceCaseDatabase(context, scope.appId);
+		const taskCases =
+			priorCases === deviceCases
+				? priorCases
+				: retainSubmittedCases(
+						overlayCaseDatabasePatch(deviceCases, priorCases),
+						priorCases,
+						deviceCases.submittedCaseIds,
+					);
+		const held = taskCases.rows.find(({ case_id }) => case_id === row.case_id);
+		if (!held || normalizeCaseScalarTextValue(held.case_type) !== row.case_type)
+			throw new AppTestActionError(new SearchChoiceUnavailable().message);
+		const screen =
+			taskCases === deviceCases ? source : { ...source, taskCases };
+		current = { ...claimed.state, deviceCases, screen };
+		const retry =
+			context.rules.searchChoiceRewind === "recheck-list"
+				? await recheckAppTestEntryChoice(
+						context,
+						scope,
+						current,
+						screen,
+						row.case_id,
+					)
+				: undefined;
+		if (retry) {
+			// Continue leaves Details and its old Search results behind.
+			const prior = state.history.at(-1);
+			return {
+				...current,
+				screen: retry,
+				history:
+					state.screen.kind === "details" &&
+					prior?.kind === "records" &&
+					prior.formEntry?.next.selectionUuid ===
+						source.formEntry?.next.selectionUuid
+						? state.history.slice(0, -1)
+						: state.history,
+			};
+		}
+	}
+	return {
+		...selectAppTestRecords(context, current, [row]),
+		history: [
+			...state.history,
+			appTestHistoryEntry(state.screen, state.selections),
+		],
 	};
 }
 
@@ -1216,16 +1322,25 @@ async function advanceAutomaticChoices(
 			));
 			continue;
 		}
-		if (!screen.formEntry?.next.autoSelectSingle) return cursor;
-		const read = await appTestRecords(context, scope, cursor);
+		if (!appTestEntryChoiceBehavior(context, screen)?.autoSelectSingle)
+			return cursor;
+		const read = await appTestRecords(
+			context,
+			scope,
+			cursor,
+			undefined,
+			screen.partialFrame ? 1 : undefined,
+		);
+		const behavior = appTestEntryChoiceBehavior(context, read.state.screen);
 		if (
+			!behavior?.autoSelectSingle ||
 			read.result?.kind !== "rows" ||
 			read.result.totalCount !== 1 ||
 			read.result.rows.length !== 1
 		)
 			return read.state;
 		const [row] = read.result.rows;
-		if (screen.formEntry.next.confirms)
+		if (behavior.confirms)
 			return {
 				...read.state,
 				screen: {
@@ -1240,6 +1355,26 @@ async function advanceAutomaticChoices(
 	return cursor;
 }
 
+function appTestEntryChoiceBehavior(
+	context: AppTestContext,
+	screen: Extract<AppTestScreen, { kind: "records" }>,
+) {
+	const mod = context.doc.modules[screen.moduleUuid];
+	// Previous can stop on the menu's own Advanced load before any form
+	// command. Web Apps admits automatic selection only without confirmation.
+	if (!screen.formEntry)
+		return screen.partialFrame && mod.autoSelectSingle
+			? { autoSelectSingle: true, confirms: false }
+			: undefined;
+	return entryChoiceBehavior(
+		screen.formEntry.next,
+		appTestEntrySearch(context, screen),
+		mod.caseListConfig?.columns.some(
+			(column) => column.visibleInDetail !== false,
+		) ?? false,
+	);
+}
+
 function appTestRecordSelection(
 	context: AppTestContext,
 	screen: Extract<AppTestScreen, { kind: "records" }>,
@@ -1248,14 +1383,16 @@ function appTestRecordSelection(
 	const multiple =
 		!screen.formEntry && caseSelectionCardinality(mod ?? {}) !== "single";
 	const rowAction = caseSelectionRowAction({
-		hasDetails: appTestRecordsHaveDetails(
-			context,
-			screen,
-			mod?.caseListConfig !== undefined &&
-				orderedColumns(mod.caseListConfig, "detail").some(
-					(column) => column.visibleInDetail !== false,
-				),
-		),
+		hasDetails:
+			appTestEntryChoiceBehavior(context, screen)?.confirms ??
+			appTestRecordsHaveDetails(
+				context,
+				screen,
+				mod?.caseListConfig !== undefined &&
+					orderedColumns(mod.caseListConfig, "detail").some(
+						(column) => column.visibleInDetail !== false,
+					),
+			),
 		multiple,
 		canContinue: appTestCanContinue(context, screen),
 	});
@@ -1414,6 +1551,16 @@ async function advanceAppTestOnScreen(
 			const read = await appTestDetails(context, scope, state);
 			if (read.result.kind !== "row")
 				throw new AppTestActionError("This record is no longer available.");
+			if (screen.source.formEntry) {
+				next = await selectAppTestEntryRecord(
+					context,
+					scope,
+					state,
+					screen.source,
+					read.result.row,
+				);
+				break;
+			}
 			if (isCaseListMenuItemList(context, screen.source)) {
 				/* The list as it stood before the choice. Android's detail
 				 * answers Done there (`EntityDetailActivity.java` in view
@@ -1642,6 +1789,14 @@ async function advanceAppTestOnScreen(
 			if (screen.kind !== "records" && screen.kind !== "details")
 				throw new AppTestActionError(
 					"Open a record list or Details tab before changing pages.",
+				);
+			if (
+				screen.kind === "records" &&
+				screen.partialFrame &&
+				action.offset !== 0
+			)
+				throw new AppTestActionError(
+					"This list needs its first page before another page is available.",
 				);
 			if (
 				screen.kind === "details" &&
@@ -1940,6 +2095,14 @@ async function advanceAppTestOnScreen(
 						: recordsScreen,
 					selected[0].case_id,
 				);
+			else if (recordsScreen.formEntry)
+				next = await selectAppTestEntryRecord(
+					context,
+					scope,
+					read.state,
+					recordsScreen,
+					selected[0],
+				);
 			else if (isCaseListMenuItemList(context, recordsScreen))
 				/* A case list menu entry's list holds no form: the choice takes
 				 * the entry's route from the list with nothing chosen. */
@@ -1952,14 +2115,15 @@ async function advanceAppTestOnScreen(
 						appTestHistoryEntry(read.state.screen, state.selections),
 					],
 				};
-			({ context, state: next } = await postAppTestClaims(
-				context,
-				scope,
-				state,
-				next,
-				selected.map(previewCaseChoiceOf),
-				recordsScreen,
-			));
+			if (!recordsScreen.formEntry)
+				({ context, state: next } = await postAppTestClaims(
+					context,
+					scope,
+					state,
+					next,
+					selected.map(previewCaseChoiceOf),
+					recordsScreen,
+				));
 			extra = staged
 				? { selectedCount: selected.length }
 				: {

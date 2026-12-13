@@ -13,6 +13,7 @@ import {
 	questionChoiceReadSentence,
 } from "@/lib/domain/lookupRead";
 import { type ValidationError, validationError } from "../errors";
+import { withFormChildren } from "../formLogicFindings";
 import {
 	checkErrorDetails,
 	type LookupTypeIndex,
@@ -102,7 +103,8 @@ export function validateLookupOptionsSources(
 		walkExpressionTerms(filter, (term, path) =>
 			terms.set(JSON.stringify(path), term),
 		);
-		for (const error of semanticCheckErrors(checkExpression(filter, ctx))) {
+		const result = checkExpression(filter, withFormChildren(doc, ctx));
+		for (const error of semanticCheckErrors(result)) {
 			const term = terms.get(JSON.stringify(error.path));
 			const reason =
 				error.code === "case-data-unavailable"

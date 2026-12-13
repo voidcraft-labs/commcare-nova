@@ -333,6 +333,10 @@ export interface PreviewPlatformRules {
 	 *  → `session/FormSession.java` → Core `model/FormDef.java::initialize(false, …)`
 	 *  → `initAllTriggerables`); Android re-evaluates what an answer reaches. */
 	readonly recalculation: "every-request" | "on-change";
+	/** Installed Web Apps reads the stored FormDef (SqlStorage.newObject).
+	 * FormDef.readExternal restores conditions before calculations. Android
+	 * uses the XML bind order the first time FormLoaderTask opens a form. */
+	readonly formBindOrder: "conditions-first" | "document";
 	/** The epoch a day number counts from. Core
 	 *  `model/utils/DateUtils.java::EPOCH_TIME` is computed at class load in
 	 *  the JVM's zone, `Etc/UTC` for Formplayer (manifest
@@ -706,6 +710,14 @@ export interface PreviewPlatformRules {
 	 * the browser names to the cases the worker's list could show.
 	 */
 	readonly chosenCaseFilter: "tests-again" | "kept-as-listed";
+	/** A standalone Search rewinds the result ID into the pending datum.
+	 * Formplayer's MenuSessionFactory rebuilds the original list and checks
+	 * referencesContainStep. Android resumes with the datum already filled
+	 * (SessionFrame.rewindToMarkAndSet, CommCareSession.getNeededDatum). */
+	readonly searchChoiceRewind: "recheck-list" | "keep-result";
+	/** A form link can supply a case before the next form asks for it.
+	 * Formplayer rebuilds the target list. Android uses the supplied ID. */
+	readonly automaticChoiceRewind: "recheck-list" | "keep-result";
 }
 
 /** The one table. Both members are frozen, and the `satisfies` makes a field
@@ -775,6 +787,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		hereValue: "lat-lon",
 		formScreens: "one-screen",
 		recalculation: "every-request",
+		formBindOrder: "conditions-first",
 		dayNumberEpoch: "utc",
 		fixtureIteration: "covering-index",
 		help: "label-icon",
@@ -844,6 +857,8 @@ export const PREVIEW_PLATFORM_RULES = {
 		gridMenuAudio: "none",
 		caseMap: "switched-first-address",
 		chosenCaseFilter: "tests-again",
+		searchChoiceRewind: "recheck-list",
+		automaticChoiceRewind: "recheck-list",
 	}),
 	android: Object.freeze({
 		recentFormActivity: false,
@@ -909,6 +924,7 @@ export const PREVIEW_PLATFORM_RULES = {
 		hereValue: "lat-lon-alt-acc",
 		formScreens: "field-list-or-question",
 		recalculation: "on-change",
+		formBindOrder: "document",
 		dayNumberEpoch: "device-zone",
 		fixtureIteration: "dense-id-spans",
 		help: "info-button",
@@ -978,6 +994,8 @@ export const PREVIEW_PLATFORM_RULES = {
 		gridMenuAudio: "hold",
 		caseMap: "address-and-layers",
 		chosenCaseFilter: "kept-as-listed",
+		searchChoiceRewind: "keep-result",
+		automaticChoiceRewind: "keep-result",
 	}),
 } as const satisfies Readonly<Record<Platform, PreviewPlatformRules>>;
 

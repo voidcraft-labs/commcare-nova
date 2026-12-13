@@ -1,4 +1,5 @@
 import { ancestorIndex } from "@/lib/domain/advancedModule";
+import { formReadCaseTypes } from "@/lib/domain/appCaseRelations";
 import type { BlueprintDoc, CaseType } from "@/lib/domain/blueprint";
 import { reachableCaseTypes } from "@/lib/domain/caseTypes";
 
@@ -11,17 +12,21 @@ import { reachableCaseTypes } from "@/lib/domain/caseTypes";
  * reads, its case operations, after-submit links, HQ's case-load metadata,
  * Preview and the reader; no expression or emitted text is inspected.
  * `caseTypes` is the catalog whose `parent_type` chain is walked, the
- * document's own where absent.
+ * document's effective catalog including writer-supplied parents where absent.
  */
 export function caseTypeHopMap(
 	doc: BlueprintDoc,
 	moduleCaseType: string | undefined,
-	caseTypes: readonly CaseType[] = doc.caseTypes ?? [],
+	caseTypes?: readonly CaseType[],
 ): ReadonlyMap<string, readonly string[]> {
 	const hops = new Map<string, readonly string[]>();
+	if (!moduleCaseType) return hops;
 	let below: string | undefined;
 	let walked: readonly string[] = [];
-	for (const type of reachableCaseTypes(moduleCaseType, caseTypes)) {
+	for (const type of reachableCaseTypes(
+		moduleCaseType,
+		caseTypes ?? formReadCaseTypes(doc),
+	)) {
 		if (below !== undefined)
 			walked = [...walked, ancestorIndex(doc, below, type.name)];
 		hops.set(type.name, walked);

@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { buildCaseTypeMap } from "@/lib/case-store";
 import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import { FlatClosePayloadTooLargeError } from "@/lib/case-store/flatCloseBudget";
 import { getCaseStoreDatabase } from "@/lib/case-store/postgres/connection";
@@ -8,6 +9,7 @@ import {
 	type PreviewSelectionAudience,
 	readSealedPreviewSelection,
 } from "@/lib/case-store/postgres/previewCaseSelections";
+import { CaseSearchUnavailableError } from "@/lib/case-store/searchRequest";
 import { firstMenuSuppliesForm } from "@/lib/commcare/formLinkProjection";
 import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
@@ -24,6 +26,8 @@ import {
 	caseSelectionCanFlowBetweenModules,
 	caseSelectionMaximum,
 	creationLaunchSchema,
+	effectiveAppLocalization,
+	effectiveCaseSearchConfig,
 	entryPointByUuid,
 	entryPointInventory,
 	formLinkEntries,
@@ -36,7 +40,8 @@ import {
 import {
 	formCaseSelections,
 	menuEmittedAdvanced,
-	ownFormSelectionIndex,
+	menuEntriesAreAdvanced,
+	ownFormChoice,
 } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import { calloutCommandSchema } from "@/lib/domain/calloutCommand";
@@ -73,11 +78,14 @@ import {
 	androidCompanionListFrameTexts,
 } from "./androidCompanionProtocol";
 import { androidListLookupResult } from "./androidListLookup";
+import { verifiedAutomaticCaseCarry } from "./automaticCaseCarry";
 import { loadCasesAction } from "./caseDataBinding";
 import { readCaseDatabaseSnapshot } from "./caseDataBindingHelpers";
-import type { ParentCaseSelection } from "./caseDataBindingTypes";
+import type {
+	ClaimSearchedCasesResult,
+	ParentCaseSelection,
+} from "./caseDataBindingTypes";
 import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
-import { previewDataRefusalOf } from "./dataRefusal";
 import { deviceReceiptRangeSchema } from "./deviceJournal";
 import { readRetainedEndpointCaseFixture } from "./endpointCaseFixture";
 import {
@@ -123,6 +131,14 @@ import {
 } from "./openingSearchAnswers";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import { atNavigationWidth, type PreviewDevice } from "./previewDevice";
+import { sharedMenuChoice } from "./previousTask";
+import {
+	SearchChoiceUnavailable,
+	searchClaimFailure,
+	searchClaimInputSchema,
+	searchClaimSelection,
+} from "./searchClaimSelection";
+import { serverPreviewDataRefusalOf } from "./serverDataRefusal";
 import {
 	openingCarryScope,
 	signFormOpening,
@@ -191,13 +207,36 @@ const requestSchema = z.strictObject({
 	previous: signedOpeningSchema.optional(),
 	restore: z.literal(true).optional(),
 	resumeInto: z.uuid().optional(),
-	choice: manualChoiceSchema.optional(),
+	choice: manualChoiceSchema
+		.extend({
+			search: searchClaimInputSchema
+				.extend({ caseType: z.string().min(1) })
+				.optional(),
+		})
+		.optional(),
 	carried: z.array(manualChoiceSchema).optional(),
 	androidEntryPoint: androidEntryPointOpeningSchema.optional(),
 	/** The form entries the device submitted since it last synced, in the
 	 * order of their receipts: it holds each one's committed patch. */
 	receiptRange: deviceReceiptRangeSchema.optional(),
 });
+
+// Only a manual choice on an already signed opening can post this claim.
+const claimRequestSchema = requestSchema
+	.pick({
+		app: true,
+		module: true,
+		form: true,
+		run: true,
+		entry: true,
+		blueprintDigest: true,
+		persona: true,
+		viewerTimeZone: true,
+		navigationWidth: true,
+		previous: true,
+		choice: true,
+	})
+	.required({ previous: true, choice: true });
 
 function validSelectionIds(ids: readonly string[], maximum: number): boolean {
 	return ids.length <= maximum && new Set(ids).size === ids.length;
@@ -206,6 +245,8 @@ function validSelectionIds(ids: readonly string[], maximum: number): boolean {
 function tablesForOpening(doc: BlueprintDoc, form: Uuid) {
 	const contentUuid = formContentUuid(doc, form);
 	const content = doc.forms[contentUuid];
+	const menuId = moduleUuidOfForm(doc, form);
+	const selections = formCaseSelections(doc, form);
 	// The questions and writes run from the source form. Keep entry
 	// expressions scoped to the active route since shared choices reuse IDs.
 	const carriers = [
@@ -213,6 +254,15 @@ function tablesForOpening(doc: BlueprintDoc, form: Uuid) {
 		...(formStructure(doc, contentUuid)?.fields.keys() ?? []),
 		...(content.caseOperations ?? []).map((op) => op.uuid),
 	];
+	// A standalone Search can read tables in its starting or hidden
+	// values, including when Web Apps reopens a Basic list.
+	for (const { source } of selections) {
+		if (source.kind !== "choose") continue;
+		const menu = menuWithInheritedCaseSettings(doc, source.module);
+		const search = menu && effectiveCaseSearchConfig(menu);
+		if (search && !search.formsReadSearch && !search.projectSearch)
+			carriers.push(source.module);
+	}
 	const tables = new Set([
 		...caseOperationProgramLookupTableIds(doc, carriers),
 		...collectConfigLookupTableIds(
@@ -222,7 +272,6 @@ function tablesForOpening(doc: BlueprintDoc, form: Uuid) {
 	]);
 	/* A Search's starting and hidden answers, which the form reads or which
 	 * the opening works out for a rerun from them, may read lookups. */
-	const menuId = moduleUuidOfForm(doc, form);
 	for (const supplier of menuId
 		? formSearchReads(doc, form, menuId).keys()
 		: []) {
@@ -231,7 +280,7 @@ function tablesForOpening(doc: BlueprintDoc, form: Uuid) {
 			for (const table of caseOperationProgramLookupTableIds(doc, [supplier]))
 				tables.add(table);
 	}
-	for (const { source } of formCaseSelections(doc, form)) {
+	for (const { source } of selections) {
 		if (source.kind === "table") tables.add(source.table);
 		if (source.kind === "choose")
 			for (const id of collectConfigLookupTableIds(
@@ -247,12 +296,29 @@ export async function readFormOpeningAction(
 	device: PreviewDevice,
 ) {
 	const result = await readOpening(input, device);
-	if (result.kind === "receipt-run-ready")
+	if (result.kind === "receipt-run-ready" || result.kind === "claim-result")
 		return {
 			kind: "reopen",
 			message: FORM_RECORDS_UNLOADED,
 		} as const;
 	return result;
+}
+
+/** Claim the result on the signed step before rewinding it into the form.
+ * Web Apps can still refuse it on the original list after the claim lands. */
+export async function claimFormSearchResultAction(
+	input: z.input<typeof claimRequestSchema>,
+	device: PreviewDevice,
+): Promise<ClaimSearchedCasesResult> {
+	const result = await readOpening(input, device, "claim");
+	if (result.kind === "claim-result") return result.claim;
+	if (result.kind === "unauthenticated") return result;
+	return {
+		kind: "refused",
+		message:
+			("message" in result ? result.message : undefined) ??
+			new SearchChoiceUnavailable().message,
+	};
 }
 
 export async function authorizeSavedFormReceiptRun(
@@ -267,8 +333,11 @@ export async function authorizeSavedFormReceiptRun(
 async function readOpening(
 	input: z.input<typeof requestSchema>,
 	device: PreviewDevice,
+	operation: "open" | "claim" = "open",
 ) {
-	const parsed = requestSchema.safeParse(input);
+	const parsed = (
+		operation === "claim" ? claimRequestSchema : requestSchema
+	).safeParse(input);
 	const reopen = {
 		kind: "reopen",
 		message: FORM_RECORDS_CHANGED,
@@ -302,8 +371,9 @@ async function readOpening(
 			menu,
 			laterLists,
 		}) as const;
-	if (!parsed.success) return reopen;
-	const args = parsed.data;
+	if (!parsed.success || (operation === "claim" && !parsed.data.choice?.search))
+		return reopen;
+	const args: z.output<typeof requestSchema> = parsed.data;
 	try {
 		const context = await resolveAuthorizedPreviewContext({
 			workerSession: true,
@@ -963,7 +1033,7 @@ async function readOpening(
 				complete: false,
 			};
 		}
-		const snapshot = restoreOpeningCases(prior.cases);
+		let snapshot = restoreOpeningCases(prior.cases);
 		const rows = new Map(snapshot.rows.map((row) => [row.case_id, row]));
 		function restoredTypeOf(id: string): string | undefined {
 			const row = rows.get(id);
@@ -1013,9 +1083,15 @@ async function readOpening(
 				})
 			)
 				return false;
-			const carried = boundAfterSubmit
-				? ids.filter((id) => submittedCaseIds.has(id))
-				: [];
+			// An older receipt range can retain an unfiltered local record
+			// after it leaves the restore. A changed row alone never proves
+			// that a link supplied this datum or that a filter accepts it.
+			const carried =
+				boundAfterSubmit &&
+				!receiptRange?.generation &&
+				listedWithFilter.modules[module]?.caseListConfig?.filter === undefined
+					? ids.filter((id) => submittedCaseIds.has(id))
+					: [];
 			if (
 				carried.length &&
 				parentCase &&
@@ -1124,7 +1200,7 @@ async function readOpening(
 			};
 		}
 		const owner = doc.forms[args.form];
-		const bound =
+		let bound =
 			sealedRecords?.map(({ caseId }) => caseId) ??
 			args.bound ??
 			prior.primaryCaseIds;
@@ -1179,6 +1255,55 @@ async function readOpening(
 			)
 		)
 			return reopen;
+		const implicit = entrySelectionSettings(owner) === undefined;
+		const keepsResult = platformRules.automaticChoiceRewind === "keep-result";
+		const automatic =
+			receiptRange &&
+			!args.androidEntryPoint &&
+			!prior.androidEndpointBlankCases &&
+			!entrySupplies &&
+			!sealedRecords &&
+			!args.firstMenuSupplier &&
+			!args.androidLookup?.length &&
+			(implicit
+				? !previous &&
+					!chain.length &&
+					!args.carried?.length &&
+					bound.length === 1
+				: (args.carried ?? prior.carried)?.length && !args.bound?.length)
+				? await verifiedAutomaticCaseCarry(
+						doc,
+						audience,
+						receiptRange,
+						keepsResult
+							? { session, caseDatabase: snapshot, lookupData }
+							: undefined,
+						!previous &&
+							!args.bound &&
+							!Object.keys(parentChoices).length &&
+							!args.carried?.some((choice) => choice.androidLookup)
+							? args.carried
+							: undefined,
+					)
+				: undefined;
+		const own = ownFormChoice(doc, args.form);
+		// A restart-only receipt names both the case and the picker, even
+		// when a link supplied the picker as a bound ID. It cannot select
+		// that case or skip to a later choice.
+		function restartRefusedChoice(
+			kept: Awaited<ReturnType<typeof chosenAvailable>>,
+			automaticCarry: boolean,
+			selection: Uuid | undefined,
+			caseId: string,
+		): boolean {
+			if (keepsResult || kept === true) return false;
+			if (automaticCarry || (receiptRange && kept !== false)) return true;
+			const retry =
+				selection === undefined
+					? undefined
+					: automatic?.rechecks?.get(selection);
+			return retry?.caseId === caseId && rows.has(caseId);
+		}
 		if (!args.previous && owner.caseSelections === undefined) {
 			const isCaseForm = owner.type === "followup" || owner.type === "close";
 			if (
@@ -1228,18 +1353,33 @@ async function readOpening(
 			)
 				return unavailable;
 			if (!sealedRecords) {
+				const automaticCarry =
+					automatic?.bound !== undefined &&
+					automatic.bound === bound[0] &&
+					rows.has(bound[0]);
 				// A case the list's filter alone refuses on Web Apps says so; any
 				// other the list no longer holds is unavailable.
-				const kept = await chosenAvailable(
-					selectingMenu,
-					bound,
-					under,
-					advancedEntry,
-					undefined,
-					true,
-				);
-				if (kept === false) return unavailable;
-				if (kept !== true) return notSelectable(kept, "own", selectingMenu);
+				const kept =
+					(automaticCarry && keepsResult) ||
+					(await chosenAvailable(
+						selectingMenu,
+						bound,
+						under,
+						advancedEntry,
+						undefined,
+						!automaticCarry,
+					));
+				if (kept !== true) {
+					const retry = own && automatic?.rechecks?.get(own.uuid);
+					if (
+						restartRefusedChoice(kept, automaticCarry, own?.uuid, bound[0]) &&
+						(entryWalksChoices(doc, args.form) ||
+							(retry?.created && retry.caseId === bound[0]))
+					)
+						bound = [];
+					else if (kept === false) return unavailable;
+					else return notSelectable(kept, "own", selectingMenu);
+				}
 			}
 		} else if (args.bound) return reopen;
 		const lookupCounts = [...(prior.caseListLookupCounts ?? [])];
@@ -1388,19 +1528,173 @@ async function readOpening(
 				caseIds: [next.under.caseId],
 				index: next.under.identifier,
 			};
+			const search = manual?.search;
+			if (search) {
+				// A signed picker can also be a Basic list asking for a
+				// replacement. Only that step can receive its Search result.
+				if (
+					previous?.pendingSelectionModule !== next.moduleUuid ||
+					search.moduleUuid !== next.moduleUuid ||
+					androidEndpointBlankCases?.includes(choice.caseId)
+				)
+					return reopen;
+				const localization = effectiveAppLocalization(doc.localization);
+				const language = localization.languageOrder.find(
+					(tag) => localization.wireCodes[tag] === context.device.appLanguage,
+				);
+				if (!language) return reopen;
+				const { lookup } = prior;
+				const membership = await searchClaimSelection(
+					{
+						doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+						appId: args.app,
+						projectId: context.scope.projectId,
+						language,
+						identity: context.identity,
+						device: atNavigationWidth(context.device, args.navigationWidth),
+						deviceCases: snapshot,
+						lookup: {
+							...lookup,
+							rowsByTable: new Map(
+								lookup.definitions.map(({ id }) => [
+									id,
+									lookup.rowsByTable[id] ?? [],
+								]),
+							),
+						},
+						caseTypeSchemas: buildCaseTypeMap(doc),
+						timeZone: openingDeviceTimeZone(args.viewerTimeZone),
+						restoreScope: context.restoreScope,
+						selections: menuSelections,
+					},
+					{ ...search, caseIds: [choice.caseId] },
+					{
+						routeModuleUuid: args.module,
+						chosenCaseIds: next.chosenCaseIds,
+						sessionData: reached.data,
+						under: next.under,
+					},
+				);
+				// Narrow the selectable rows *after* the server's result limit
+				// and the Search datum. A supporting or request-only case can
+				// be in the response without being offered to the worker.
+				const [offered] = await context.store.query({
+					...membership.query,
+					caseIds: [choice.caseId],
+				});
+				if (
+					offered?.heldOnDevice === undefined ||
+					offered.case_id !== choice.caseId ||
+					offered.case_type !== search.caseType
+				)
+					return reopen;
+				if (operation === "claim") {
+					// A sibling session may already have restored the result. Only
+					// an unheld case needs a claim. The store rechecks membership
+					// in the same transaction as the write.
+					const posted = offered.heldOnDevice
+						? { created: [], alreadyClaimed: [] }
+						: await context.store.claimCases({
+								appId: args.app,
+								caseIds: [choice.caseId],
+								fromSearches: [membership],
+								expectedAppMutationSeq: audience.revision,
+							});
+					return {
+						kind: "claim-result",
+						claim: { kind: "claimed", ...posted },
+					} as const;
+				}
+				if (!offered.heldOnDevice) return reopen;
+				if (!rows.has(choice.caseId)) {
+					// A claim posted at Results may have brought new cases onto
+					// the device. Keep the earlier values and submitted patches
+					// exactly as signed. Only the worker's restore can add rows.
+					const current = await readCaseDatabaseSnapshot(context.store, {
+						appId: args.app,
+						restoreScope: context.restoreScope,
+					});
+					const skip = new Set([
+						...(snapshot.unsyncedReceivedCaseIds ?? []),
+						...(androidEndpointBlankCases ?? []),
+					]);
+					const added = current.rows.filter(
+						(row) => !rows.has(row.case_id) && !skip.has(row.case_id),
+					);
+					const ids = new Set(added.map((row) => row.case_id));
+					if (!ids.has(choice.caseId)) return reopen;
+					for (const row of added) rows.set(row.case_id, row);
+					snapshot = {
+						...snapshot,
+						rows: [...snapshot.rows, ...added],
+						indices: [
+							...snapshot.indices,
+							...current.indices.filter((edge) => ids.has(edge.case_id)),
+						],
+						propertyTypes: {
+							...current.propertyTypes,
+							...snapshot.propertyTypes,
+						},
+					};
+					prior = { ...prior, cases: openingCaseData(snapshot) };
+				}
+				if (restoredTypeOf(choice.caseId) !== offered.case_type) return reopen;
+			}
 			const opensBlank =
 				manual === undefined &&
 				androidEndpointBlankCases?.includes(choice.caseId);
+			const expected =
+				manual === undefined
+					? automatic?.choices.get(choice.selection)
+					: undefined;
+			// Web Apps may already have asked for a replacement on a list
+			// shared by all the menu's forms. It must pass the normal list
+			// check. Only the original ID can use an automatic carry.
+			if (
+				expected !== undefined &&
+				expected !== choice.caseId &&
+				(keepsResult ||
+					sharedMenuChoice(doc, args.form)?.selection !== choice.selection)
+			)
+				return reopen;
+			const automaticCarry =
+				expected === choice.caseId && rows.has(choice.caseId);
+			// Android keeps the rewound ID. Formplayer rebuilds the original
+			// datum and looks up the ID in that list, even after a claim.
 			const kept =
 				opensBlank ||
+				(automaticCarry && keepsResult) ||
+				(search !== undefined &&
+					platformRules.searchChoiceRewind === "keep-result") ||
 				(await chosenAvailable(
 					next.moduleUuid,
 					[choice.caseId],
 					under,
-					true,
+					!implicit || menuEntriesAreAdvanced(doc, args.module),
 					next.chosenCaseIds,
-					manual === undefined,
+					manual === undefined && !automaticCarry,
 				));
+			if (
+				manual === undefined &&
+				restartRefusedChoice(
+					kept,
+					automaticCarry,
+					choice.selection,
+					choice.caseId,
+				)
+			) {
+				carried.clear();
+				break;
+			}
+			if (search && kept !== true)
+				return {
+					...notSelectable(
+						kept || { filterDraws: false },
+						"form-step",
+						next.moduleUuid,
+					),
+					searchRewind: true,
+				} as const;
 			if (kept === false) return reopen;
 			if (kept !== true)
 				return notSelectable(kept, "form-step", next.moduleUuid);
@@ -1439,11 +1733,6 @@ async function readOpening(
 			};
 			reached = resolve(choices);
 		}
-		const ownIndex = ownFormSelectionIndex(doc, args.form);
-		const own =
-			ownIndex === undefined
-				? undefined
-				: formCaseSelections(doc, args.form)[ownIndex];
 		const ownCaseId = own && reached.reachedCaseIds.get(own.uuid);
 		// A walked case form is complete only once its own case is reached.
 		const caseForm = owner.type === "followup" || owner.type === "close";
@@ -1615,7 +1904,9 @@ async function readOpening(
 			secret,
 			audience,
 			projection,
-			args.previous,
+			// A claim can add rows. Only reuse the immutable data section
+			// while it still describes this opening's device.
+			previous?.cases === projection.cases ? args.previous : undefined,
 		);
 		const activityNotice = activity
 			? await recordWebActivityOpening(
@@ -1639,13 +1930,8 @@ async function readOpening(
 			error instanceof FlatClosePayloadTooLargeError
 		)
 			return { kind: "error", message: error.message } as const;
-		if (error instanceof AppAccessError)
-			return { kind: "error", message: "App not found." } as const;
-		const refusal = previewDataRefusalOf(error);
-		if (refusal)
-			return { kind: "data-refused", reason: refusal.reason } as const;
-		/* Reopening names the same Search again, so the worker is asked to run
-		 * it again, or to choose again from its results, instead. */
+		// SearchFrameUnavailableError is a submission rejection. Preserve
+		// its menu and recovery action before handling a general rejection.
 		if (error instanceof SearchFrameUnavailableError)
 			return {
 				kind: "search-unavailable",
@@ -1658,6 +1944,21 @@ async function readOpening(
 			error.name === "CaptureSubmissionRejectedError"
 		)
 			return reopen;
+		if (operation === "claim")
+			return {
+				kind: "claim-result",
+				claim: searchClaimFailure(error, args.app),
+			} as const;
+		if (error instanceof AppAccessError)
+			return { kind: "error", message: "App not found." } as const;
+		if (
+			error instanceof SearchChoiceUnavailable ||
+			error instanceof CaseSearchUnavailableError
+		)
+			return reopen;
+		const refusal = serverPreviewDataRefusalOf(error);
+		if (refusal)
+			return { kind: "data-refused", reason: refusal.reason } as const;
 		throw error;
 	}
 }

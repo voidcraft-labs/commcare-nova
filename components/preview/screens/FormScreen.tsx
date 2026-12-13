@@ -76,6 +76,7 @@ import {
 } from "@/lib/domain/generatedWording";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { LanguageTag } from "@/lib/domain/localization";
+import { menuOffersRecordType } from "@/lib/domain/modules";
 import {
 	afterSubmitFrameLanding,
 	afterSubmitRoute,
@@ -123,6 +124,7 @@ import type { EngineValidationCompletion } from "@/lib/preview/engine/engineCont
 import {
 	afterSubmitSessionDatums,
 	type EntrySessionData,
+	entryWalksChoices,
 } from "@/lib/preview/engine/entrySessionData";
 import type { InvalidFieldTarget } from "@/lib/preview/engine/formEngine";
 import {
@@ -153,12 +155,16 @@ import {
 } from "@/lib/preview/engine/identity";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import {
+	openingEntryChoices,
+	previousTaskMenuChoice,
 	resolvePreviousTask,
 	selectionsForModuleTask,
 	selectionsForStaticModuleTask,
+	sharedMenuChoice,
 } from "@/lib/preview/engine/previousTask";
 import { searchInputInstanceValues } from "@/lib/preview/engine/runtimeBindings";
 import { moduleSearchReadsCaseDatabase } from "@/lib/preview/engine/searchCsqlRuntime";
+import { readSharedMenuCase } from "@/lib/preview/engine/sharedMenuCase";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import {
 	type PreviewLookupStatus,
@@ -219,7 +225,10 @@ import {
 } from "@/lib/preview/submitOffer";
 import { formChangesSessionCase } from "@/lib/preview/unheldCaseSubmit";
 import { useLocation, useNavigate } from "@/lib/routing/hooks";
-import { endPreviewStandingSearches } from "@/lib/routing/useClientPath";
+import {
+	endPreviewStandingSearches,
+	readBuilderHistoryMove,
+} from "@/lib/routing/useClientPath";
 import {
 	useAccessPhase,
 	useAppId,
@@ -241,6 +250,7 @@ import {
 	useSetPreviewMenuCaseSelection,
 	useSetPreviewSelectedCase,
 } from "@/lib/session/hooks";
+import { journalAfterSubmission } from "@/lib/session/previewJournal";
 import { recordRegisteredCase } from "@/lib/session/previewSearchState";
 import { useBuilderSessionApi } from "@/lib/session/provider";
 import type {
@@ -1196,7 +1206,7 @@ function ReadyFormScreen({
 	 *  otherwise the menu's exact own-type selection (including deliberate
 	 *  same-type structural inheritance) wins before the first auto-selected
 	 *  row. A different-type menu parent constrains that fallback query above. */
-	const effectiveCases = useMemo(
+	const effectiveCases = useMemo<readonly PreviewCaseChoice[] | undefined>(
 		() =>
 			explicitCases ??
 			menuCaseContext.selectedCase?.cases ??
@@ -1205,6 +1215,7 @@ function ReadyFormScreen({
 				: [
 						{
 							caseId: autoRow.case_id,
+							caseType: autoRow.case_type,
 							caseName: autoRow.case_name || "Case",
 						},
 					]),
@@ -1221,6 +1232,15 @@ function ReadyFormScreen({
 		!severalCaseForm && effectiveCaseIds?.length === 1
 			? effectiveCaseIds[0]
 			: undefined;
+	/* A mixed list can supply a row of another type. Read and watch that
+	 * row where it is stored. The form's references still bind by depth
+	 * under the declared type, just as they do in an opening snapshot. */
+	const chosenType =
+		effectiveCaseId === undefined ? undefined : effectiveCases?.[0]?.caseType;
+	const preloadType =
+		chosenType && menuOffersRecordType(entryRecord.menu, chosenType)
+			? chosenType
+			: recordType;
 	/* The cases this form's session holds, in the order they were chosen:
 	 * those chosen before its own, then its own, chosen on the list a menu
 	 * after its case names, else the list that chose the menu's case, else
@@ -1268,7 +1288,7 @@ function ReadyFormScreen({
 		(carriedTargetMatches ? previewCaseTarget?.caseDatabase : undefined);
 	const replacementRevision = useCaseDataReplacementRevision(
 		appId,
-		mod?.caseType,
+		preloadType ?? mod?.caseType,
 	);
 	/* A form retained by Activity may outlive the case population it was
 	 * opened from. Associate the replacement revision with the current case
@@ -1325,7 +1345,7 @@ function ReadyFormScreen({
 	 * the auto-select list query doesn't carry. */
 	const { state: caseDataState } = useCaseData({
 		appId,
-		caseType: recordType,
+		caseType: preloadType,
 		caseId: openedCases ? undefined : effectiveCaseId,
 		ancestorDepth: Math.max(0, reachableChain.length - 1),
 		// A case-loading form runs on the worker's device, so it may only
@@ -1412,10 +1432,17 @@ function ReadyFormScreen({
 		(previewCaseTarget?.formUuid === formUuid
 			? previewCaseTarget.entrySupplies
 			: undefined);
+	// The opening can finish before its history entry has been replaced.
+	// Use the choices it reached even on that first render and on resume.
+	const openedChoices = useMemo(
+		() => projection && openingEntryChoices(projection),
+		[projection],
+	);
 	const entryChoices =
-		previewCaseTarget?.formUuid === formUuid
+		openedChoices ??
+		(previewCaseTarget?.formUuid === formUuid
 			? previewCaseTarget.entryChoices
-			: undefined;
+			: undefined);
 	const entrySession = useMemo(
 		() =>
 			appId === undefined || mode !== "preview"
@@ -2104,6 +2131,7 @@ function ReadyFormScreen({
 		readonly result: SubmissionSuccess;
 		readonly isCurrent: () => boolean;
 		readonly settleAttempt: (status: SubmitStatus) => void;
+		readonly publishReceipt: () => void;
 		/** Announce the landed write to every surface reading case data. */
 		readonly announceWrite: () => void;
 	}): Promise<void> => {
@@ -2139,6 +2167,7 @@ function ReadyFormScreen({
 		const announceWrite = (): void => {
 			if (announced) return;
 			announced = true;
+			args.publishReceipt();
 			args.announceWrite();
 		};
 		const retireCompletedTask = (): void => {
@@ -2678,6 +2707,184 @@ function ReadyFormScreen({
 			const linkedCaseCollection = next.collection;
 			const linkedCaseCollections =
 				linkedCaseCollection === undefined ? [] : [linkedCaseCollection];
+			const linkedCase =
+				!linkedCaseCollection &&
+				route.kind === "form" &&
+				route.carried.kind === "carried"
+					? route.carried
+					: undefined;
+			const linkedType =
+				linkedCase &&
+				(result.kind === "registration" && linkedCase.caseId === result.caseId
+					? caseDatabasePatch.rows.find(
+							(row) => row.case_id === linkedCase.caseId,
+						)?.case_type
+					: submission.childCases.find(
+							(row) => row.caseId === linkedCase.caseId,
+						)?.caseType);
+			/* Web Apps replays the common choice before either command. A link's
+			 * signed opening checks its choice. Previous ends on the menu, so it
+			 * has to check the list here without opening a form. */
+			const rechecks = platformRules.automaticChoiceRewind === "recheck-list";
+			// Only the first arrival replays the frame. A signed opening keeps
+			// just its accepted prefix, so remember which pickers the frame
+			// tried to answer, independently of the answers it kept.
+			const recordFrameChoices = (
+				moduleUuid: Uuid,
+				choices?: readonly { selectionUuid: Uuid }[],
+			) => {
+				if (!rechecks) return;
+				session.setState({
+					previewFrameChoices: {
+						session: submitted.run,
+						move: readBuilderHistoryMove(),
+						moduleUuid,
+						language: language.language,
+						selectionUuids: choices?.map((choice) => choice.selectionUuid),
+					},
+				});
+			};
+			let linkChoice: Uuid | undefined;
+			let retryMenu:
+				| { moduleUuid: Uuid; formUuid: Uuid; selectionUuid: Uuid }
+				| undefined;
+			if (rechecks && route.kind === "form") {
+				const shared = sharedMenuChoice(doc, route.formUuid);
+				if (shared?.menu === route.moduleUuid) {
+					// A menu's implicit picker receives its case as the form's
+					// bound ID. A newly created case can need this picker again
+					// even on a list that never selects a match automatically.
+					let caseId: string | undefined;
+					if (shared.implicit) {
+						if (
+							linkedCase?.caseId &&
+							(linkedType !== undefined ||
+								entryWalksChoices(doc, route.formUuid))
+						)
+							caseId = linkedCase.caseId;
+					} else
+						caseId = route.caseSelections.find(
+							(choice) => choice.selectionUuid === shared.selection,
+						)?.caseId;
+					if (caseId !== undefined) linkChoice = shared.selection;
+					// A missing ID cannot be hydrated or sent as a signed choice.
+					if (
+						caseId !== undefined &&
+						!refreshedCaseDatabase.rows.some((row) => row.case_id === caseId)
+					)
+						retryMenu = {
+							moduleUuid: route.moduleUuid,
+							formUuid: route.formUuid,
+							selectionUuid: shared.selection,
+						};
+				}
+			}
+			const previousChoice =
+				rechecks && route.kind === "previous-task"
+					? previousTaskMenuChoice(
+							doc,
+							route.task,
+							input.session,
+							input.lookupData,
+						)
+					: undefined;
+			if (previousChoice) {
+				const { moduleUuid, caseId, chosenCaseIds } = previousChoice;
+				// Read the just-saved list without unmounting the source form.
+				// Publishing the first receipt can change how the form opens.
+				const before = session.getState();
+				const journal =
+					result.deviceJournal &&
+					!result.receiptOutsideRun &&
+					submitted.entryKey
+						? journalAfterSubmission(
+								before,
+								submitted.receiptRun,
+								submitted.journalGeneration,
+								submitted.entryKey,
+								result.deviceJournal,
+							)
+						: before.previewUnsyncedEntries;
+				const checked = await readSharedMenuCase({
+					appId: submitted.appId,
+					doc,
+					moduleUuid,
+					caseId,
+					chosenCaseIds,
+					implicit: previousChoice.kind === "implicit",
+					device: previewDevice,
+					personaUuid: submitted.personaUuid,
+					journal: journal?.run === submitted.run ? journal : undefined,
+				});
+				if (
+					!isCurrent() ||
+					session.getState().previewUnsyncedEntries !==
+						before.previewUnsyncedEntries ||
+					session.getState().previewJournalGeneration !==
+						before.previewJournalGeneration
+				) {
+					announceWrite();
+					settleAttempt({ kind: "idle" });
+					return;
+				}
+				if (checked.kind !== "selected" && checked.kind !== "missing") {
+					announceWrite();
+					settleAttempt({
+						kind: "error",
+						message:
+							"Your answers were saved, but the record list didn't load. You can reopen the menu to try again.",
+					});
+					return;
+				}
+				if (checked.kind === "missing") {
+					if (previousChoice.kind === "implicit") {
+						// An ordinary case-first menu chooses a record before
+						// the worker reaches any form.
+						retireCompletedTask();
+						announceWrite();
+						setPreviewSelectedCase(undefined);
+						for (const uuid of routeMenuSource.moduleOrder)
+							setPreviewMenuCaseSelection(uuid, undefined);
+						settleAttempt({ kind: "idle" });
+						forgetCompletedPages();
+						navigate.openCaseList(moduleUuid);
+						recordFrameChoices(moduleUuid);
+						return;
+					}
+					retryMenu = previousChoice;
+				}
+			}
+			if (retryMenu) {
+				// The command following the refused choice was never reached.
+				// Use its signed picker, then let the worker choose any command.
+				const { moduleUuid, formUuid, selectionUuid } = retryMenu;
+				retireCompletedTask();
+				announceWrite();
+				setPreviewSelectedCase(undefined);
+				if (route.kind === "previous-task") {
+					for (const uuid of routeMenuSource.moduleOrder)
+						setPreviewMenuCaseSelection(uuid, undefined);
+				} else setPreviewMenuCaseSelection(moduleUuid, undefined);
+				session.getState().setPreviewTaskContinuation({
+					moduleUuid,
+					formUuid,
+					formEntryKey: uuidv4(),
+					selectingModuleUuids: [],
+					caseDatabase: refreshedCaseDatabase,
+				});
+				setPreviewCaseTarget({
+					formUuid,
+					entryChoices: [],
+					openedByLink: true,
+					menuChoiceOnRewind: selectionUuid,
+					caseDatabase: refreshedCaseDatabase,
+				});
+				settleAttempt({ kind: "idle" });
+				forgetCompletedPages(formUuid);
+				navigate.openForm(moduleUuid, formUuid);
+				recordFrameChoices(moduleUuid, [retryMenu]);
+				return;
+			}
 			let targetCaseData = caseData;
 			let targetFormCaseData: ReturnType<typeof caseDatabaseToFormPreloads>;
 			if (route.kind === "module" || route.kind === "form") {
@@ -2800,8 +3007,12 @@ function ReadyFormScreen({
 							? undefined
 							: {
 									moduleUuid: next.moduleUuid,
+									previousFormUuid: route.task.sourceFormUuid,
 									...(next.kind === "record-selection" && {
 										formUuid: next.formUuid,
+										// Previous can start the same form again without
+										// unmounting it. Its last entry has already saved.
+										formEntryKey: uuidv4(),
 									}),
 									selectingModuleUuids:
 										next.kind === "record-selection"
@@ -2819,13 +3030,21 @@ function ReadyFormScreen({
 						/* A form that walks its own choices reopens at its next
 						 * list with the choices its preceding frame keeps, as a
 						 * link carries them. */
+						const shared = rechecks && sharedMenuChoice(doc, next.formUuid);
 						setPreviewCaseTarget({
 							formUuid: next.formUuid,
 							caseDatabase: refreshedCaseDatabase,
 							entryChoices: route.task.entryChoices,
+							...(shared &&
+								shared.menu === next.moduleUuid &&
+								route.task.entryChoices[0].selectionUuid ===
+									shared.selection && {
+									menuChoiceOnRewind: shared.selection,
+								}),
 							openedByLink: true,
 						});
 						navigate.openForm(next.moduleUuid, next.formUuid);
+						recordFrameChoices(next.moduleUuid, route.task.entryChoices);
 					} else {
 						setPreviewCaseTarget({
 							formUuid: next.formUuid,
@@ -2895,23 +3114,26 @@ function ReadyFormScreen({
 									},
 								}
 							: undefined;
+					const carried = carriedFormChoices(route.caseSelections);
 					setPreviewCaseTarget({
 						formUuid: route.formUuid,
-						...carriedFormChoices(route.caseSelections),
+						...carried,
+						menuChoiceOnRewind: linkChoice,
 						...(recordSelection && { recordSelection }),
 						openedByLink: true,
 						...(linkedCaseCollection !== undefined
 							? { cases: linkedCaseCollection.cases }
-							: route.carried.kind === "carried"
+							: linkedCase
 								? {
 										cases:
-											route.carried.caseId === ""
+											linkedCase.caseId === ""
 												? []
 												: [
 														{
-															caseId: route.carried.caseId,
-															...(route.carried.caseName !== undefined && {
-																caseName: route.carried.caseName,
+															caseId: linkedCase.caseId,
+															...(linkedType && { caseType: linkedType }),
+															...(linkedCase.caseName !== undefined && {
+																caseName: linkedCase.caseName,
 															}),
 														},
 													],
@@ -2924,6 +3146,11 @@ function ReadyFormScreen({
 					});
 					settleAttempt({ kind: "idle" });
 					navigate.openForm(route.moduleUuid, route.formUuid);
+					if (
+						carried.entryChoices ||
+						(route.carried.kind === "carried" && route.carried.caseId !== "")
+					)
+						recordFrameChoices(route.moduleUuid, carried.entryChoices);
 					return;
 				}
 				/* Neither is ever pushed: each fails as its frame is routed. */
@@ -3282,9 +3509,24 @@ function ReadyFormScreen({
 			return;
 		}
 
-		/* The mutation that landed, kept beside the result: the after-submit
-		 * links need the case types of the children it created, which the
-		 * result reports only by id. */
+		/* Publishing the first local case changes FormEntryScreen from a
+		 * direct form to a signed opening. Doing that while this entry is
+		 * evaluating its links unmounts the source and cancels its worker.
+		 * Publish with the write, before anything reads the next screen. */
+		let pendingReceipt: SubmissionSuccess["deviceJournal"];
+		const publishReceipt = () => {
+			const receipt = pendingReceipt;
+			if (!receipt) return;
+			pendingReceipt = undefined;
+			const state = session.getState();
+			if (submitted.run === state.previewSessionId)
+				state.notePreviewSubmission(
+					submitted.receiptRun,
+					submitted.journalGeneration,
+					submittedEntryKey,
+					receipt,
+				);
+		};
 		let validation: EngineValidationCompletion | undefined;
 		try {
 			const submitStableAnswers = async (): Promise<
@@ -3449,20 +3691,12 @@ function ReadyFormScreen({
 			if (
 				typeof result !== "string" &&
 				"deviceJournal" in result &&
-				result.deviceJournal &&
 				!result.receiptOutsideRun
-			) {
-				const state = session.getState();
-				if (submitted.run === state.previewSessionId)
-					state.notePreviewSubmission(
-						submitted.receiptRun,
-						submitted.journalGeneration,
-						submittedEntryKey,
-						result.deviceJournal,
-					);
-			}
+			)
+				pendingReceipt = result.deviceJournal;
 
 			if (!isCurrent()) {
+				publishReceipt();
 				if (
 					result !== "stale" &&
 					result !== "invalid" &&
@@ -3598,6 +3832,7 @@ function ReadyFormScreen({
 					result,
 					isCurrent,
 					settleAttempt,
+					publishReceipt,
 					announceWrite: () => {
 						if (
 							result.kind === "survey" &&
@@ -3670,6 +3905,9 @@ function ReadyFormScreen({
 				kind: "error",
 				message: "Could not submit form. Try again.",
 			});
+		} finally {
+			// A committed write belongs to this run even if routing failed.
+			publishReceipt();
 		}
 	};
 

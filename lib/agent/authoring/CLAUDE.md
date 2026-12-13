@@ -54,7 +54,9 @@ display with its numeric offset. It does not promise viewer-local conversion or
 absolute chronology from the device runtime's stored timestamp parsing.
 Expression guidance distinguishes skipping a write from clearing a saved numeric
 value with a typed blank form answer; text blanks and numeric coercion are not
-substitutes. This uses the existing operation and field model.
+substitutes. In the complete calculation for a Text property, `numeric(value)`
+retains Core's native conversion of an answer. Its result can be blank even
+when the operation runs. This uses the existing operation and field model.
 
 Write results report completed operations with `ok: true`, created identities,
 and any consequential side effects. Confirmation and rejection remain explicit.
@@ -102,6 +104,16 @@ and question behavior separately.
 `quotient()` stores a distinct integer-division operation and rejects decimal operands.
 `-x` on a non-literal stores `negate`; a literal opposite a static-choice answer
 stores a `choice`.
+For `selected-any` and `selected-all`, a record property stays a bare reference
+and a multi-select answer is a field expression. Fixed values that name inline
+choices bind to their UUIDs only when the choices print back as the exact text,
+including spaces. That includes compatible `text` and `multi_select` literals
+and the fixed Boolean values CommCare reads as the text `true` and `false`.
+Incompatible annotations remain visible to the checker. A numeric literal
+needs quotes to serve as a choice on the device, even in a branch with a
+text annotation. A single-choice answer keeps its own question reference.
+Server Search still needs a property on the left, including
+for `search-selected-all`.
 Explicit numeric types and literal punctuation survive printing and editing.
 
 Form logic uses `parseFormExpression` through the actual `ExpressionSlotRef`.

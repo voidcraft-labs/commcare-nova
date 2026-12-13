@@ -269,6 +269,7 @@ export function applyMutation(
 function dropUncheckedGuardTypeExpressions(
 	draft: Draft<BlueprintDoc>,
 	muts: readonly Mutation[],
+	batch: ReferenceIndexBatch,
 ): void {
 	const touched = new Set<Uuid>();
 	for (const mut of muts)
@@ -287,6 +288,7 @@ function dropUncheckedGuardTypeExpressions(
 			if (kept.length === formulas.length) continue;
 			if (operation.action !== "create" && operation.action !== "update")
 				continue;
+			batch.beforeFormSettlement(draft as unknown as BlueprintDoc, formUuid);
 			if (kept.length === 0) delete operation.guardTypeExpressions;
 			else operation.guardTypeExpressions = kept;
 		}
@@ -446,7 +448,7 @@ export function applyMutations(
 	for (const mut of reductionMutations) {
 		results.push(applyOne(draft, mut, batch, above));
 	}
-	dropUncheckedGuardTypeExpressions(draft, muts);
+	dropUncheckedGuardTypeExpressions(draft, muts, batch);
 	if (draft.appSettings.retainedMenuOrder !== undefined) {
 		const saved = draft.appSettings.retainedMenuOrder;
 		const folded = new Set(
@@ -538,12 +540,15 @@ export function applyMutations(
 					},
 				];
 			});
-			if (next.length === 0) delete form.caseChangeGroups;
-			else if (
-				next.length !== held.length ||
-				next.some((position, index) => position !== held[index])
+			if (
+				next.length > 0 &&
+				next.length === held.length &&
+				next.every((position, index) => position === held[index])
 			)
-				form.caseChangeGroups = next;
+				continue;
+			batch.beforeFormSettlement(draft as unknown as BlueprintDoc, form.uuid);
+			if (next.length === 0) delete form.caseChangeGroups;
+			else form.caseChangeGroups = next;
 		}
 	}
 	// Keep the relative positions of surviving imported occurrences. The

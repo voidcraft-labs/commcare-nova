@@ -1,0 +1,3026 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { testUuid } from "@/__tests__/helpers/uuid";
+import {
+	buildPreviousTaskBlueprint,
+	PREVIOUS_TASK_SEED,
+} from "@/e2e/lib/previousTaskSeed";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	onlyXml,
+	readXmlEvidence,
+	xmlChildren,
+} from "@/lib/commcare/__tests__/xmlEvidence";
+import { xpathEvidence } from "@/lib/commcare/__tests__/xpathEvidence";
+import { expandDoc } from "@/lib/commcare/expander";
+import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import {
+	type BlueprintDoc,
+	contentRunsOn,
+	declaredPlatforms,
+	PLATFORMS,
+	simpleSearchInputDef,
+	type Uuid,
+} from "@/lib/domain";
+import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
+import {
+	eq,
+	formField,
+	literal,
+	matchAll,
+	matchNone,
+	neq,
+	prop,
+	sessionContext,
+	term,
+} from "@/lib/domain/expression";
+import { carriedFormChoices } from "../../afterSubmitRouting";
+import { allocatedChildDoc } from "../../app-tests/__tests__/allocatedChild";
+import { loadCasesAction, submitFormAction } from "../caseDataBinding";
+import { blueprintRevisionDigest } from "../caseDataBindingClient";
+import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
+import { entrySessionData } from "../entrySessionData";
+import {
+	evaluateAfterSubmit,
+	frameChoiceEntry,
+	projectTargetCaseSelections,
+} from "../formLinkEvaluation";
+import {
+	claimFormSearchResultAction,
+	readFormOpeningAction,
+} from "../formOpeningAction";
+import {
+	type FormOpeningBinding,
+	type FormOpeningProjection,
+	restoreOpeningCases,
+} from "../formOpeningSnapshot";
+import { previewAsMe, previewSessionValues } from "../identity";
+import type { PreviewDevice } from "../previewDevice";
+import {
+	openingEntryChoices,
+	previousTaskFormChoices,
+	previousTaskMenuChoice,
+	resolvePreviousTask,
+	sharedMenuChoice,
+} from "../previousTask";
+import { readSharedMenuCase } from "../sharedMenuCase";
+import type { CaseDatabaseSnapshot } from "../xpathInstances";
+import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
+
+const member = vi.hoisted(() => ({
+	id: "automatic-link-member",
+	email: "worker@example.invalid",
+	session: "automatic-link-session",
+}));
+vi.mock("@/lib/auth-utils", async (original) => ({
+	...(await original<typeof import("@/lib/auth-utils")>()),
+	getSession: async () => ({
+		user: { id: member.id, name: "Worker", email: member.email },
+		session: { id: member.session },
+	}),
+}));
+const h = setupAppStateTestDb("automatic_link_", { authSchema: "migrated" });
+afterEach(() => vi.unstubAllEnvs());
+
+const app = "automatic-case-carry";
+const project = "automatic-link-project";
+const visits = testUuid("visits");
+const parent = testUuid("household-form");
+const shared = testUuid("shared-visit-form");
+const unrelated = testUuid("unrelated-shared-visit-form");
+const inspectVisit = testUuid("inspect-visit-form");
+const hidden = testUuid("hidden-visit-form");
+const compare = testUuid("compare-visits-form");
+const selection = testUuid("destination");
+const second = testUuid("second-visit");
+const review = testUuid("review-visit");
+const reviews = testUuid("review-menu");
+const reviewChoice = testUuid("review-choice");
+const firstSearch = testUuid("first-search");
+const shortcut = testUuid("review-shortcut");
+const reviewNote = testUuid("review-note");
+const automatic = testUuid("automatic-visits");
+const finish = testUuid("finish-visit");
+const finalNote = testUuid("final-note");
+const note = testUuid("visit-note");
+const start = testUuid("start-visit");
+const startMenu = testUuid("start-menu");
+const openingNote = testUuid("opening-note");
+
+const closedVisitLinks = {
+	"closed primary": undefined,
+	"no matching link": matchNone(),
+	"another worker's link": eq(
+		sessionContext("userid"),
+		literal("other-worker"),
+	),
+	"always matching link": matchAll(),
+};
+
+type SavedRoute = "external ID guard" | "close with update" | "close only";
+type VisitRoute =
+	| "linked"
+	| "filtered"
+	| "conditional clinic"
+	| "saved note"
+	| "calculated visit"
+	| "otherwise clinic"
+	| "worker name"
+	| "worker record"
+	| "previous"
+	| "previous with a missing visit"
+	| "retained primary"
+	| "fallback primary"
+	| keyof typeof closedVisitLinks
+	| SavedRoute;
+type RegistrationRoute =
+	| "closed registration"
+	| "conditional registration"
+	| "basic registration"
+	| "basic registration with Search"
+	| "automatic registration";
+type Route =
+	| VisitRoute
+	| RegistrationRoute
+	| "automatic clinic"
+	| "ordinary previous"
+	| "prefix"
+	| "survey"
+	| "survey on its own list";
+
+function closesVisit(route: Route): route is keyof typeof closedVisitLinks {
+	return Object.hasOwn(closedVisitLinks, route);
+}
+
+function basicRegistration(route: Route) {
+	return (
+		route === "basic registration" || route === "basic registration with Search"
+	);
+}
+
+function visitIdInput() {
+	return simpleSearchInputDef(
+		testUuid("visit-id"),
+		"case_id",
+		"Visit ID",
+		"text",
+		"case_id",
+	);
+}
+
+function twoVisits(route: Route) {
+	return (
+		route === "linked" ||
+		route === "retained primary" ||
+		route === "fallback primary" ||
+		closesVisit(route) ||
+		route === "closed registration"
+	);
+}
+
+function startCondition(route: Route) {
+	const selected = (caseId: string) =>
+		eq(
+			{
+				kind: "session-datum",
+				datum: { kind: "selected-case", module: startMenu },
+			},
+			literal(caseId),
+		);
+	switch (route) {
+		case "filtered":
+			return selected("visit-1");
+		case "conditional clinic":
+			// A Basic form read back from HQ calls the same datum the
+			// opened case's ID, even when the list supplied a clinic.
+			return neq(
+				{ kind: "form-case", caseType: "visit", property: "case_id" },
+				literal("visit-2"),
+			);
+		case "automatic clinic":
+			return selected("clinic-1");
+		case "saved note":
+			return eq(
+				{ kind: "form-case", caseType: "visit", property: "opening_note" },
+				literal("Ready"),
+			);
+		case "otherwise clinic":
+			return selected("clinic-2");
+		case "worker name":
+			return eq(sessionContext("username"), literal(member.email));
+		case "worker record":
+			return eq(
+				{ kind: "session-user", source: "worker-record", field: "hq_user_id" },
+				literal(member.id),
+			);
+		default:
+			return matchAll();
+	}
+}
+
+function linkedVisits(route: Route) {
+	const filtered = route === "filtered";
+	const calculated = route === "calculated visit";
+	const registration =
+		route === "closed registration" ||
+		route === "conditional registration" ||
+		basicRegistration(route) ||
+		route === "automatic registration";
+	const toCompletion =
+		basicRegistration(route) ||
+		route === "automatic registration" ||
+		route === "automatic clinic";
+	const survey = route === "survey" || route === "survey on its own list";
+	const previous =
+		route === "previous" || route === "previous with a missing visit";
+	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+	const afterVisit = previous
+		? [
+				{ uuid: inspectVisit, name: "Inspect visit" },
+				{ uuid: hidden, name: "File visit" },
+				{ uuid: compare, name: "Compare visits" },
+			]
+		: [];
+	// Web Apps can open the only matching visit automatically when the
+	// list has no details screen to confirm. Use the same entry on Android.
+	const completion = list();
+	completion.columns[0].visibleInDetail = false;
+	if (route === "basic registration with Search")
+		completion.searchInputs = [visitIdInput()];
+	const finishTarget = {
+		type: "form" as const,
+		moduleUuid: automatic,
+		formUuid: finish,
+	};
+	const reviewTarget = {
+		type: "form" as const,
+		moduleUuid: reviews,
+		formUuid: review,
+	};
+	return buildDoc(
+		{
+			appId: app,
+			caseTypes: ["household", "visit", "clinic"].map((name) => ({
+				name,
+				properties: [
+					{ name: "opening_note", label: "Opening note" },
+					{ name: "visit_note", label: "Visit note" },
+					{ name: "review_note", label: "Review note" },
+					{ name: "final_note", label: "Final note" },
+				],
+			})),
+			modules: [
+				{
+					name: "Households",
+					caseType: "household",
+					caseListConfig: list(),
+					forms: [
+						{
+							uuid: parent,
+							name: "Review",
+							type: "followup",
+							fields: [f({ uuid: note, kind: "text", id: "visit_note" })],
+						},
+					],
+				},
+				{
+					uuid: visits,
+					name: "Visits",
+					caseType: "visit",
+					caseListConfig: {
+						...list(),
+						...(filtered && {
+							filter: eq(prop("visit", "case_name"), literal("Second visit")),
+						}),
+					},
+					forms: [
+						{
+							uuid: shared,
+							name: "Record visit",
+							type: "followup",
+							formLinks: [
+								{
+									condition: matchNone(),
+									target: {
+										type: "form",
+										moduleUuid: visits,
+										formUuid: unrelated,
+									},
+								},
+							],
+							otherwise: {
+								kind: "link",
+								uuid: testUuid("otherwise-review"),
+								target: reviewTarget,
+							},
+						},
+						{ uuid: unrelated, name: "Check visit", type: "followup" },
+						...afterVisit.map((form) => ({
+							...form,
+							type: "followup" as const,
+							displayCondition: eq(
+								prop("visit", "visit_note"),
+								literal("Finished"),
+							),
+						})),
+					],
+				},
+				{
+					uuid: reviews,
+					name: "Reviews",
+					caseType: route === "survey" ? "household" : "visit",
+					caseListConfig: list(),
+					forms: [
+						{
+							uuid: review,
+							name: "Review visit",
+							type: survey
+								? "survey"
+								: route === "ordinary previous"
+									? "close"
+									: "followup",
+							fields: [
+								f({
+									uuid: reviewNote,
+									kind: "text",
+									id: "review_note",
+									...(!survey && {
+										caseWrite: { caseType: "visit", property: "review_note" },
+									}),
+								}),
+							],
+							formLinks: [{ target: finishTarget }],
+						},
+						{
+							name: "Other review",
+							type: "followup",
+							fields: [f({ kind: "text", id: "comment" })],
+						},
+					],
+				},
+				{
+					uuid: automatic,
+					name: "Completion",
+					caseType: "visit",
+					caseListConfig: completion,
+					...(route === "basic registration with Search" && {
+						caseSearchConfig: {},
+					}),
+					forms: [
+						{
+							uuid: finish,
+							name: "Finish visit",
+							type: "followup",
+							fields: [
+								f({
+									uuid: finalNote,
+									kind: "text",
+									id: "final_note",
+									caseWrite: { caseType: "visit", property: "final_note" },
+								}),
+							],
+						},
+						...(toCompletion
+							? [
+									{
+										uuid: inspectVisit,
+										name: "Inspect visit",
+										type: "followup" as const,
+										fields: [f({ kind: "text", id: "comment" })],
+									},
+								]
+							: []),
+					],
+				},
+				{
+					uuid: startMenu,
+					name: "Visits and clinics",
+					caseType: "visit",
+					caseListConfig:
+						registration || calculated
+							? list()
+							: { ...list(), additionalCaseTypes: ["clinic"] },
+					forms: [
+						{
+							uuid: start,
+							name: "Begin visit",
+							type: registration ? "registration" : "followup",
+							...(registration && { closeCondition: matchAll() }),
+							fields: calculated
+								? []
+								: [
+										f({
+											uuid: openingNote,
+											kind: "text",
+											id: "opening_note",
+											caseWrite: {
+												caseType: "visit",
+												property: registration ? "case_name" : "opening_note",
+											},
+										}),
+									],
+							formLinks: [
+								{
+									condition: startCondition(route),
+									target: toCompletion
+										? finishTarget
+										: {
+												type: "form",
+												moduleUuid: visits,
+												formUuid: shared,
+											},
+								},
+							],
+						},
+					],
+				},
+			],
+		},
+		(doc) => {
+			// HQ kept this menu Advanced. Shared entries alone cannot make
+			// their menu Advanced, even when they replace a record choice.
+			doc.modules[visits].heldKind = "advanced";
+			if (calculated) {
+				// The shared source calculates its visit, closes it, then
+				// explicitly assigns that same ID to the destination list.
+				doc.modules[startMenu].heldKind = "advanced";
+				doc.forms[start].shadowOf = {
+					form: parent,
+					selections: [
+						{
+							kind: "replace",
+							selection,
+							caseType: "visit",
+							source: { kind: "expression", value: term(literal("visit-1")) },
+						},
+					],
+				};
+				const [link] = doc.forms[start].formLinks ?? [];
+				link.datums = [
+					{
+						name: { kind: "form-selection", selection },
+						xpath: term({
+							kind: "session-datum",
+							datum: { kind: "form-selection", selection },
+						}),
+					},
+				];
+			}
+			if (route === "otherwise clinic" || route === "worker record")
+				doc.forms[start].otherwise = {
+					kind: "link",
+					uuid: testUuid("otherwise-clinic"),
+					target: { type: "form", moduleUuid: visits, formUuid: unrelated },
+				};
+			if (route === "conditional registration") {
+				doc.forms[start].formLinks = [
+					{
+						uuid: testUuid("conditional-review"),
+						condition: eq(sessionContext("userid"), literal(member.id)),
+						target: reviewTarget,
+					},
+				];
+			}
+			const condition =
+				route === "fallback primary"
+					? matchNone()
+					: closesVisit(route) && closedVisitLinks[route];
+			if (condition) {
+				doc.forms[shared].formLinks = [
+					{ uuid: testUuid("review-link"), condition, target: reviewTarget },
+				];
+				doc.forms[shared].otherwise = {
+					kind: "destination",
+					destination: "previous",
+				};
+			} else if (
+				previous ||
+				route === "retained primary" ||
+				route === "closed primary" ||
+				route === "ordinary previous" ||
+				survey
+			) {
+				// A link to Review cannot supply an extra household choice.
+				delete doc.forms[shared].formLinks;
+				delete doc.forms[shared].otherwise;
+				doc.forms[shared].postSubmit = "previous";
+			}
+			if (!basicRegistration(route))
+				doc.modules[automatic].autoSelectSingle = true;
+			doc.forms[review].caseSelections = [
+				{
+					uuid: reviewChoice,
+					name: "Visit to review",
+					tag: "review",
+					caseType: "visit",
+					source: { kind: "choose", module: reviews },
+				},
+			];
+			if (route === "ordinary previous") {
+				const form = doc.forms[review];
+				delete form.formLinks;
+				form.postSubmit = "previous";
+				form.caseSelections?.push({
+					uuid: second,
+					name: "Household",
+					tag: "household",
+					caseType: "household",
+					source: { kind: "choose", module: doc.moduleOrder[0] },
+				});
+			}
+			if (route === "prefix" || survey) {
+				doc.appSettings.runsOnlyOn = "android";
+				const records = doc.modules[visits];
+				records.caseSearchConfig = { workflow: "listFirst" };
+				records.caseListConfig = {
+					...list(),
+					additionalCaseTypes: ["clinic"],
+					searchInputs: [visitIdInput()],
+				};
+				const form = doc.forms[review];
+				delete form.formLinks;
+				form.postSubmit = "previous";
+				form.caseSelections = [
+					{
+						uuid: firstSearch,
+						name: "Search visits",
+						tag: "searched",
+						caseType: "visit",
+						source: { kind: "choose", module: visits },
+					},
+					{
+						uuid: second,
+						name: "Prior record",
+						tag: "prior",
+						caseType:
+							route === "survey on its own list" ? "household" : "visit",
+						source: {
+							kind: "choose",
+							module:
+								route === "survey on its own list"
+									? doc.moduleOrder[0]
+									: visits,
+						},
+					},
+					...(survey ? [] : (form.caseSelections ?? [])),
+				];
+				doc.modules[shortcut] = {
+					uuid: shortcut,
+					id: "review_shortcut",
+					name: "Review shortcut",
+					formsFromMenu: { menuUuid: reviews },
+					caseListConfig: list(),
+				};
+				doc.moduleOrder.push(shortcut);
+				doc.formOrder[shortcut] = [];
+			}
+			doc.forms[parent].caseSelections = [
+				{
+					uuid: selection,
+					name: "Household",
+					tag: "destination",
+					caseType: "household",
+					source: { kind: "choose", module: doc.moduleOrder[0] },
+				},
+			];
+			const household = doc.forms[parent];
+			household.caseOperations = [
+				{
+					uuid: testUuid("save-visit"),
+					id: "save",
+					action: "own",
+					writes: [{ property: "visit_note", value: term(formField(note)) }],
+				},
+			];
+			if (route === "linked") {
+				doc.caseTypes?.push({ name: "pet", properties: [] });
+				household.caseOperations[0].links = [
+					{
+						identifier: "companion",
+						relationship: "child",
+						targetType: "pet",
+						target: { kind: "expression", expr: term(literal("pet-1")) },
+						nativeIndex: "lookup",
+					},
+				];
+			}
+			const closeOnly =
+				route === "close only" || calculated || closesVisit(route);
+			if (
+				route === "external ID guard" ||
+				route === "close with update" ||
+				closeOnly
+			) {
+				const [save] = household.caseOperations;
+				save.placement = {
+					kind: "save-to-case",
+					path: ["nova_operations", "save"],
+				};
+				if (route === "external ID guard") {
+					save.writes?.push({
+						property: "external_id",
+						value: term(formField(note)),
+					});
+				} else {
+					household.caseOperations.push({
+						uuid: testUuid("shut-visit"),
+						id: "shut",
+						action: "close",
+						caseType: "household",
+						target: { kind: "session" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "shut"],
+							...(closeOnly && { noImplicitUpdate: true as const }),
+						},
+					});
+				}
+			}
+			if (previous) doc.forms[hidden].hiddenFromMenu = true;
+			if (route === "previous")
+				doc.forms[compare].displayCondition = eq(
+					sessionContext("userid"),
+					literal(member.id),
+				);
+			for (const entry of doc.formOrder[visits]) {
+				const form = doc.forms[entry];
+				form.shadowOf = {
+					form: parent,
+					selections: [
+						{
+							kind: "replace",
+							selection,
+							caseType: "visit",
+							source: { kind: "choose", module: visits },
+						},
+					],
+				};
+				if ((entry === shared && twoVisits(route)) || entry === compare)
+					form.shadowOf.selections.push({
+						kind: "add",
+						uuid: second,
+						name: "Other visit",
+						tag: "second",
+						caseType: "visit",
+						source: { kind: "choose", module: visits },
+					});
+			}
+		},
+	);
+}
+
+async function seedOpening(
+	device: PreviewDevice,
+	route: string,
+	doc: BlueprintDoc,
+) {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic automatic case carry");
+	if (
+		route !== "prefix" &&
+		route !== "survey" &&
+		route !== "survey on its own list"
+	) {
+		expect(contentRunsOn(doc)).toEqual(PLATFORMS);
+		expect(declaredPlatforms(doc)).toEqual(PLATFORMS);
+	}
+	const admitted = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!admitted.ok)
+		throw new Error(
+			admitted.findings
+				.map(({ code, location, message }) =>
+					[
+						`${route} (${code})`,
+						location.moduleName,
+						location.formName,
+						message,
+					]
+						.filter(Boolean)
+						.join(" / "),
+				)
+				.join("\n"),
+		);
+	await h.seedAppWithBlueprint(doc, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	await h.seedProjectMember(member.id, project, "editor");
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	const blueprintDigest = await blueprintRevisionDigest(doc);
+	const run = testUuid("visit-run");
+	const generation = testUuid("visit-generation");
+	const submit = async (
+		formUuid: Uuid,
+		entryKey: string,
+		caseId: string,
+		fieldUuid: Uuid,
+		value: string,
+		formOpening: FormOpeningBinding,
+	) => {
+		const change =
+			doc.forms[formUuid].type === "close"
+				? { kind: "close" as const }
+				: { kind: "followup" as const };
+		const result = await submitFormAction(
+			{
+				...change,
+				entryKey,
+				formUuid,
+				caseIds: [caseId],
+				formOpening,
+				attachmentRefs: [],
+				operationAnswers: {
+					root: [{ fieldUuid, value }],
+					repeats: [],
+				},
+			},
+			app,
+			blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			run,
+			undefined,
+			generation,
+		);
+		if (result.kind !== change.kind)
+			throw new Error(
+				`${doc.forms[formUuid].name} (${route}): ${JSON.stringify(result)}`,
+			);
+		expect(result.caseIds).toEqual([caseId]);
+		return result;
+	};
+	return { doc, pool, blueprintDigest, run, generation, submit };
+}
+
+async function seedVisits(
+	device: PreviewDevice,
+	route: Route,
+	fallback = false,
+) {
+	const doc = linkedVisits(route);
+	if (fallback) {
+		const form = doc.forms[review];
+		delete form.postSubmit;
+		form.formLinks = [
+			{
+				uuid: testUuid("review-elsewhere"),
+				target: { type: "module", moduleUuid: visits },
+				condition: matchNone(),
+			},
+		];
+		form.otherwise = { kind: "destination", destination: "previous" };
+	}
+	const fixture = await seedOpening(device, route, doc);
+	await fixture.pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'clinic-1','clinic','Clinic','open',$3,'{}'),
+		       ($1,$2,'clinic-2','clinic','Other clinic','open',$3,'{}'),
+		       ($1,$2,'visit-1','visit','Visit','open',$3,'{}'),
+		       ($1,$2,'visit-2','visit','Second visit','open',$4,'{}')`,
+		[
+			app,
+			project,
+			member.id,
+			route === "basic registration with Search" ? "other-worker" : member.id,
+		],
+	);
+	if (route === "linked")
+		await fixture.pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,'pet-1','pet','Companion','open',$3,'{}')`,
+			[app, project, member.id],
+		);
+	if (route === "survey on its own list" || route === "ordinary previous")
+		await fixture.pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,'household-1','household','Home','open',$3,'{}')`,
+			[app, project, member.id],
+		);
+	return fixture;
+}
+
+async function beginVisit(
+	device: PreviewDevice,
+	route: VisitRoute | "automatic clinic",
+) {
+	const { doc, pool, blueprintDigest, run, generation, submit } =
+		await seedVisits(device, route);
+	const last = testUuid("opening-entry");
+	const calculated = route === "calculated visit";
+	const selected = route === "filtered" || calculated ? "visit-1" : "clinic-1";
+	// Only the Basic list supplies a bound case. The calculated entry
+	// must reach its visit without any worker selection.
+	const beginning = await readFormOpeningAction(
+		{
+			app,
+			blueprintDigest,
+			run,
+			form: start,
+			module: startMenu,
+			entry: last,
+			...(!calculated && { bound: [selected] }),
+		},
+		device,
+	);
+	if (beginning.kind !== "opening") throw new Error(JSON.stringify(beginning));
+	expect(beginning.projection.primaryCaseIds).toEqual([selected]);
+	const begin = await submit(
+		start,
+		last,
+		selected,
+		calculated ? note : openingNote,
+		"Ready",
+		{ module: startMenu, run, evidence: beginning.evidence },
+	);
+	if (calculated)
+		expect(begin.caseDatabasePatch?.rows).toMatchObject([
+			{ case_id: selected, case_type: "visit", status: "closed" },
+		]);
+	const projectLink = visitLinks(doc, device);
+	const form =
+		route === "automatic clinic"
+			? finish
+			: route === "otherwise clinic"
+				? unrelated
+				: shared;
+	const projected = projectLink(
+		start,
+		last,
+		begin.caseIds,
+		form,
+		beginning.projection,
+		begin.caseDatabasePatch,
+	);
+	if (route !== "automatic clinic")
+		expect(projected.carried).toEqual([
+			{ selection, caseId: selected },
+			...(twoVisits(route) ? [{ selection: second, caseId: selected }] : []),
+		]);
+	const request = {
+		app,
+		blueprintDigest,
+		run,
+		form,
+		module: route === "automatic clinic" ? automatic : visits,
+		entry: testUuid("finish-entry"),
+	};
+	const linked = {
+		...request,
+		...projected,
+		receiptRange: { generation, last },
+	};
+	return {
+		doc,
+		request,
+		linked,
+		submit,
+		pool,
+		last,
+		generation,
+		run,
+		projectLink,
+	};
+}
+
+function visitLinks(doc: BlueprintDoc, device: PreviewDevice) {
+	// Use the same frame and choice projection as FormScreen. The shared
+	// entry must receive the replacement's identity, not just a menu case.
+	const identity = previewAsMe(member, doc);
+	if (!identity) throw new Error("Expected the Preview worker");
+	const session = previewSessionValues(identity, device);
+	return (
+		formUuid: Uuid,
+		entryKey: string,
+		caseIds: readonly string[],
+		expectedForm: Uuid,
+		opening: FormOpeningProjection,
+		patch?: CaseDatabaseSnapshot,
+	) => {
+		const cases = restoreOpeningCases(opening.cases);
+		const entry = entrySessionData(doc, formUuid, {
+			appId: app,
+			session,
+			entryKey,
+			boundCases: caseIds.map((caseId) => ({ caseId })),
+			heldEntryValues: opening.resolvedEntries,
+			entryChoices: opening.choices.map(({ selection, caseId }) => ({
+				selectionUuid: selection,
+				caseId,
+			})),
+			menuSelections: {},
+			caseDatabase: cases,
+		});
+		const input = {
+			doc,
+			formUuid,
+			session,
+			usercase: identity.usercase,
+			sessionDatums: entry.values,
+			caseDatabase: patch ? overlayCaseDatabasePatch(cases, patch) : cases,
+		};
+		const frame = evaluateAfterSubmit({ input }).at(-1);
+		const link = frame && frameChoiceEntry(frame);
+		if (!link) throw new Error("Expected a link after submitting the visit");
+		expect(link.link.target).toMatchObject({
+			type: "form",
+			formUuid: expectedForm,
+		});
+		const projected = projectTargetCaseSelections(input, formUuid, link);
+		const carried = carriedFormChoices(projected).entryChoices?.map(
+			({ selectionUuid, caseId }) => ({ selection: selectionUuid, caseId }),
+		);
+		return carried
+			? { carried }
+			: { bound: projected.map((row) => row.caseId) };
+	};
+}
+
+const devices = [
+	{ device: androidDevice(), saved: "clinic-1" },
+	{ device: webAppsDevice(), saved: "visit-1" },
+];
+
+async function recordVisit(
+	device: PreviewDevice,
+	saved: string,
+	route: Exclude<VisitRoute, "filtered">,
+) {
+	const fixture = await beginVisit(device, route);
+	const { request, linked, submit, last, run } = fixture;
+	const other = closesVisit(route) ? "visit-2" : saved;
+	let opened = await readFormOpeningAction(linked, device);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	if (saved === "visit-1") {
+		expect(openingEntryChoices(opened.projection)).toEqual([]);
+		expect(opened.projection.primaryCaseIds).toEqual([]);
+		for (const next of twoVisits(route) ? [selection, second] : [selection]) {
+			expect(opened.next?.selectionUuid).toBe(next);
+			opened = await readFormOpeningAction(
+				{
+					...request,
+					previous: opened.evidence,
+					choice: { selection: next, caseId: next === second ? other : saved },
+				},
+				device,
+			);
+			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		}
+	} else if (route === "linked") {
+		for (const change of [
+			{ carried: [{ selection, caseId: "clinic-2" }] },
+			{
+				carried: [
+					{ selection, caseId: saved },
+					{ selection: second, caseId: "clinic-2" },
+				],
+			},
+			{ form: unrelated, carried: [{ selection, caseId: saved }] },
+			{ receiptRange: { generation: testUuid("other-generation"), last } },
+			{ receiptRange: undefined },
+			{ run: testUuid("other-run") },
+		]) {
+			expect(
+				await readFormOpeningAction({ ...linked, ...change }, device),
+			).toMatchObject({ kind: "reopen" });
+		}
+	}
+	expect(opened.projection.primaryCaseIds).toEqual([saved]);
+	expect(opened.projection.choices).toEqual([
+		{ selection, caseId: saved },
+		...(twoVisits(route) ? [{ selection: second, caseId: other }] : []),
+	]);
+	const result = await submit(shared, request.entry, saved, note, "Finished", {
+		run,
+		module: visits,
+		evidence: opened.evidence,
+	});
+	return { ...fixture, result, opened };
+}
+
+it.each(devices)(
+	"follows a case through shared, explicit and automatic choices on $device.platform",
+	async ({ device, saved }) => {
+		const {
+			request,
+			linked,
+			submit,
+			pool,
+			generation,
+			run,
+			projectLink,
+			opened,
+			result,
+		} = await recordVisit(device, saved, "linked");
+		expect(result.caseDatabasePatch?.indices).toContainEqual(
+			expect.objectContaining({
+				case_id: saved,
+				identifier: "companion",
+				ancestor_id: "pet-1",
+				target_case_type: "pet",
+				relationship: "child",
+			}),
+		);
+		const next = {
+			...request,
+			module: reviews,
+			form: review,
+			entry: testUuid("review-entry"),
+			...projectLink(
+				shared,
+				request.entry,
+				result.caseIds,
+				review,
+				opened.projection,
+				result.caseDatabasePatch,
+			),
+			receiptRange: { generation, last: request.entry },
+		};
+		expect(next.carried).toEqual([{ selection: reviewChoice, caseId: saved }]);
+		const reviewing = await readFormOpeningAction(next, device);
+		if (reviewing.kind !== "opening")
+			throw new Error(JSON.stringify(reviewing));
+		expect(reviewing.projection.primaryCaseIds).toEqual([saved]);
+		const reviewed = await submit(
+			review,
+			next.entry,
+			saved,
+			reviewNote,
+			"Reviewed",
+			{ run, module: reviews, evidence: reviewing.evidence },
+		);
+		const last = {
+			...request,
+			module: automatic,
+			form: finish,
+			entry: testUuid("final-entry"),
+			...projectLink(
+				review,
+				next.entry,
+				reviewed.caseIds,
+				finish,
+				reviewing.projection,
+				reviewed.caseDatabasePatch,
+			),
+			receiptRange: { generation, last: next.entry },
+		};
+		expect(last.bound).toEqual([saved]);
+		if (saved === "clinic-1") {
+			for (const change of [
+				{ bound: ["clinic-2"] },
+				{ receiptRange: undefined },
+			])
+				expect(
+					await readFormOpeningAction({ ...last, ...change }, device),
+				).toMatchObject({ kind: "record-unavailable" });
+		}
+		const finishing = await readFormOpeningAction(last, device);
+		if (finishing.kind !== "opening")
+			throw new Error(JSON.stringify(finishing));
+		expect(finishing.projection.primaryCaseIds).toEqual([saved]);
+		await submit(finish, last.entry, saved, finalNote, "Done", {
+			run,
+			module: automatic,
+			evidence: finishing.evidence,
+		});
+		const rows = await pool.query(
+			`SELECT c.case_id, c.case_type, c.properties, i.ancestor_id
+		FROM cases c LEFT JOIN case_indices i ON i.case_id=c.case_id AND i.identifier='companion'
+		WHERE c.app_id=$1 AND c.project_id=$2 ORDER BY c.case_id`,
+			[app, project],
+		);
+		expect(
+			rows.rows.filter((row) => row.case_type === "commcare-user"),
+		).toMatchObject([
+			{ properties: { hq_user_id: member.id }, ancestor_id: null },
+		]);
+		expect(
+			rows.rows.filter((row) => row.case_type !== "commcare-user"),
+		).toEqual(
+			["clinic-1", "clinic-2", "pet-1", "visit-1", "visit-2"].map((id) => ({
+				case_id: id,
+				case_type: id.split("-")[0],
+				ancestor_id: id === saved ? "pet-1" : null,
+				properties: {
+					...(id === "clinic-1" && { opening_note: "Ready" }),
+					...(id === saved && {
+						visit_note: "Finished",
+						review_note: "Reviewed",
+						final_note: "Done",
+					}),
+				},
+			})),
+		);
+		expect(await readFormOpeningAction(linked, device)).toMatchObject({
+			kind: "reopen",
+		});
+	},
+);
+
+it.each([
+	{
+		route: "external ID guard",
+		typeBlock: "nova_guard_save_text",
+		caseType: "household",
+		status: "open",
+		externalId: "Finished",
+	},
+	{
+		route: "close with update",
+		typeBlock: "shut",
+		caseType: "household",
+		status: "closed",
+		externalId: null,
+	},
+	{
+		route: "close only",
+		typeBlock: null,
+		caseType: "clinic",
+		status: "closed",
+		externalId: null,
+	},
+] as const)(
+	"applies the household form's $route to the clinic carried by Android",
+	async ({ route, typeBlock, caseType, status, externalId }) => {
+		const { doc, pool, result } = await recordVisit(
+			androidDevice(),
+			"clinic-1",
+			route,
+		);
+		// The Visits command uses the Household XForm. Check which block, if
+		// any, actually writes the type to the selected ID in that form.
+		const hq = expandDoc(doc);
+		const physical = hq.modules[0].forms[0].unique_id;
+		expect(hq.modules[1].forms[0]).toMatchObject({
+			shadow_parent_form_id: physical,
+		});
+		const source = hq._attachments[`${physical}.xml`];
+		if (typeof source !== "string") throw new Error("Missing Household XForm");
+		const head = onlyXml(xmlChildren(readXmlEvidence(source), "head"));
+		const model = onlyXml(
+			head.children.filter((node) => node.name === "model"),
+		);
+		const binds = xmlChildren(model, "bind").map((node) => node.attributes);
+		expect(binds.map((bind) => bind.nodeset)).toContain(
+			route === "external ID guard"
+				? "/data/nova_operations/save/case/update/external_id"
+				: "/data/nova_operations/shut/case/@case_id",
+		);
+		const types = binds.filter((bind) =>
+			bind.nodeset?.endsWith("/case/update/case_type"),
+		);
+		expect(
+			types.map((bind) => [bind.nodeset, xpathEvidence(bind.calculate)]),
+		).toEqual(
+			typeBlock === null
+				? []
+				: [
+						[
+							`/data/nova_operations/${typeBlock}/case/update/case_type`,
+							xpathEvidence("'household'"),
+						],
+					],
+		);
+		const selected = {
+			case_id: "clinic-1",
+			case_type: caseType,
+			status,
+			external_id: externalId,
+			properties: { opening_note: "Ready", visit_note: "Finished" },
+		};
+		expect(
+			result.caseDatabasePatch?.rows.find((row) => row.case_id === "clinic-1"),
+		).toMatchObject(selected);
+		const rows = await pool.query(
+			`SELECT case_id, case_type, status, external_id, properties FROM cases
+		WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
+			[app, project],
+		);
+		expect(
+			rows.rows.filter((row) => row.case_type === "commcare-user"),
+		).toMatchObject([
+			{
+				external_id: member.id,
+				status: "open",
+				properties: { hq_user_id: member.id },
+			},
+		]);
+		expect(
+			rows.rows.filter((row) => row.case_type !== "commcare-user"),
+		).toEqual([
+			selected,
+			...["clinic-2", "visit-1", "visit-2"].map((id) => ({
+				case_id: id,
+				case_type: id.startsWith("visit") ? "visit" : "clinic",
+				status: "open",
+				external_id: null,
+				properties: {},
+			})),
+		]);
+	},
+);
+
+const conditionalVisits = [
+	{ route: "filtered", selected: "visit-1" },
+	{ route: "conditional clinic", selected: "clinic-1" },
+] as const;
+
+it.each(conditionalVisits)(
+	"carries $selected only to the signed conditional link's target on Android",
+	async ({ route, selected }) => {
+		const device = androidDevice();
+		const { linked, generation } = await beginVisit(device, route);
+		expect(await readFormOpeningAction(linked, device)).toMatchObject({
+			kind: "opening",
+			projection: {
+				primaryCaseIds: [selected],
+				choices: [{ selection, caseId: selected }],
+				complete: true,
+			},
+		});
+		for (const change of [
+			{ receiptRange: undefined },
+			{ receiptRange: { generation, last: testUuid("other-entry") } },
+			{ form: unrelated },
+			// Even a visit the list would offer cannot replace the signed ID.
+			{ carried: [{ selection, caseId: "visit-2" }] },
+		])
+			expect(
+				await readFormOpeningAction({ ...linked, ...change }, device),
+			).toMatchObject({ kind: "reopen" });
+	},
+);
+
+it("carries the clinic only to Otherwise when the conditional link names another ID on Android", async () => {
+	const device = androidDevice();
+	const { linked } = await beginVisit(device, "otherwise clinic");
+	expect(await readFormOpeningAction(linked, device)).toMatchObject({
+		kind: "opening",
+		projection: {
+			primaryCaseIds: ["clinic-1"],
+			choices: [{ selection, caseId: "clinic-1" }],
+			complete: true,
+		},
+	});
+	expect(
+		await readFormOpeningAction({ ...linked, form: shared }, device),
+	).toMatchObject({ kind: "reopen" });
+});
+
+it("still checks the Android list when a link reads a saved property", async () => {
+	const device = androidDevice();
+	const { linked } = await beginVisit(device, "saved note");
+	expect(await readFormOpeningAction(linked, device)).toMatchObject({
+		kind: "reopen",
+	});
+});
+
+it("refuses a conditional link that only the current worker name can confirm on Android", async () => {
+	const device = androidDevice();
+	const { linked } = await beginVisit(device, "worker name");
+	// The frame ran, but the receipt does not prove the name at submission.
+	expect(await readFormOpeningAction(linked, device)).toMatchObject({
+		kind: "reopen",
+	});
+});
+
+it("refuses both a conditional link and Otherwise when Android needs the worker record", async () => {
+	const device = androidDevice();
+	const { linked } = await beginVisit(device, "worker record");
+	// The ID on the restored worker record selected Record visit. A blank
+	// value would select Check visit. The receipt holds no worker record.
+	for (const form of [shared, unrelated])
+		expect(
+			await readFormOpeningAction({ ...linked, form }, device),
+		).toMatchObject({ kind: "reopen" });
+});
+
+it.each([
+	...conditionalVisits,
+	{ route: "calculated visit", selected: "visit-1" },
+] as const)(
+	"rechecks $selected on a shared Web Apps list ($route)",
+	async ({ route, selected }) => {
+		const device = webAppsDevice();
+		const { linked, request } = await beginVisit(device, route);
+		expect(
+			await readFormOpeningAction(
+				{ ...linked, receiptRange: undefined },
+				device,
+			),
+		).toMatchObject({
+			kind: route === "filtered" ? "record-not-selectable" : "reopen",
+		});
+		for (const form of [shared, unrelated]) {
+			const opened = await readFormOpeningAction({ ...linked, form }, device);
+			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+			expect(opened.projection.submittedCaseIds).toContain(selected);
+			expect(opened.projection.primaryCaseIds).toEqual([]);
+			expect(opened.projection.choices).toEqual([]);
+			expect(opened.projection.carried).toEqual([]);
+			expect(opened.next?.selectionUuid).toBe(selection);
+			if (route !== "filtered")
+				expect(
+					await readFormOpeningAction(
+						{
+							...request,
+							form,
+							previous: opened.evidence,
+							choice: { selection, caseId: selected },
+						},
+						device,
+					),
+				).toMatchObject({ kind: "reopen" });
+			expect(
+				await readFormOpeningAction(
+					{
+						...request,
+						form,
+						previous: opened.evidence,
+						choice: { selection, caseId: "visit-2" },
+					},
+					device,
+				),
+			).toMatchObject({
+				kind: "opening",
+				projection: { primaryCaseIds: ["visit-2"], complete: true },
+			});
+		}
+	},
+);
+
+it.each([
+	...devices.map(({ device }) => ({ device, route: "direct" })),
+	{ device: androidDevice(), route: "otherwise" },
+	{ device: androidDevice(), route: "active link" },
+])(
+	"retains the closed ticket only on the preceding Android menu ($device.platform, $route)",
+	async ({ device, route }) => {
+		const doc = buildPreviousTaskBlueprint(app);
+		const {
+			moduleUuid: module,
+			closeFormUuid,
+			inspectFormUuid,
+		} = PREVIOUS_TASK_SEED.caseFirst;
+		if (route !== "direct") {
+			const close = doc.forms[closeFormUuid];
+			delete close.postSubmit;
+			close.formLinks = [
+				{
+					uuid: testUuid("send-open-ticket"),
+					condition: neq(
+						{ kind: "session-datum", datum: { kind: "selected-case", module } },
+						literal(route === "otherwise" ? "ticket-a" : "ticket-b"),
+					),
+					target: {
+						type: "module",
+						moduleUuid: PREVIOUS_TASK_SEED.formsFirst.moduleUuid,
+					},
+				},
+			];
+			close.otherwise = { kind: "destination", destination: "previous" };
+		}
+		doc.forms[closeFormUuid].displayCondition = eq(
+			prop("ticket", "condition"),
+			literal("Open"),
+		);
+		doc.forms[inspectFormUuid].displayCondition = eq(
+			prop("ticket", "condition"),
+			literal("Closed with note"),
+		);
+		const { pool, blueprintDigest, run, generation } = await seedOpening(
+			device,
+			"closed ticket",
+			doc,
+		);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			 VALUES ($1,$2,'ticket-a','ticket','Ticket A','open',$3,'{"condition":"Open"}'),
+			        ($1,$2,'ticket-b','ticket','Ticket B','closed',$3,'{}')`,
+			[app, project, member.id],
+		);
+		const bound = ["ticket-a"];
+		const entry = testUuid("close-ticket-entry");
+		const request = { app, blueprintDigest, run, module, bound };
+		const opened = await readFormOpeningAction(
+			{ ...request, form: closeFormUuid, entry },
+			device,
+		);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		const closed = await submitFormAction(
+			{
+				kind: "close",
+				entryKey: entry,
+				formUuid: closeFormUuid,
+				caseIds: bound,
+				formOpening: { module, run, evidence: opened.evidence },
+				attachmentRefs: [],
+				operationAnswers: {
+					root: [
+						{
+							fieldUuid: doc.fieldOrder[closeFormUuid][0],
+							value: "Closed with note",
+						},
+					],
+					repeats: [],
+				},
+			},
+			app,
+			blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			run,
+			undefined,
+			generation,
+		);
+		if (closed.kind !== "close" || !closed.caseDatabasePatch)
+			throw new Error(JSON.stringify(closed));
+		const task = resolvePreviousTask({
+			doc,
+			formUuid: closeFormUuid,
+			platform: device.platform,
+			submittedCaseIds: closed.caseIds,
+			selections: {},
+			caseDatabase: overlayCaseDatabasePatch(
+				restoreOpeningCases(opened.projection.cases),
+				closed.caseDatabasePatch,
+			),
+		});
+		const check = previousTaskMenuChoice(
+			doc,
+			task,
+			previewSessionValues(previewAsMe(member, doc), device),
+		);
+		if (device.platform === "web-apps")
+			expect(check).toMatchObject({
+				kind: "implicit",
+				moduleUuid: module,
+				caseId: bound[0],
+				chosenCaseIds: {},
+			});
+		else expect(check).toBeUndefined();
+		const inspect = {
+			...request,
+			entry: testUuid("inspect-ticket-entry"),
+			form: inspectFormUuid,
+			receiptRange: { generation, last: entry },
+		};
+		expect(await readFormOpeningAction(inspect, device)).toMatchObject(
+			device.platform === "android" && route !== "active link"
+				? {
+						kind: "opening",
+						projection: { primaryCaseIds: bound, complete: true },
+					}
+				: { kind: "record-unavailable" },
+		);
+		for (const change of [
+			// The same receipt cannot reopen a command the write just hid.
+			{ form: closeFormUuid },
+			{ bound: ["ticket-b"] },
+			{ receiptRange: undefined },
+			{ entry },
+		])
+			expect(
+				await readFormOpeningAction({ ...inspect, ...change }, device),
+			).toMatchObject({ kind: "record-unavailable" });
+	},
+);
+
+it.each(devices)(
+	"returns to a shared sibling through Previous on $device.platform",
+	async ({ device, saved }) => {
+		const { doc, opened, result, request, generation } = await recordVisit(
+			device,
+			saved,
+			"previous",
+		);
+		if (!result.caseDatabasePatch) throw new Error("Expected a visit update");
+		const task = resolvePreviousTask({
+			doc,
+			formUuid: shared,
+			platform: device.platform,
+			submittedCaseIds: result.caseIds,
+			selections: {},
+			entryChoices: openingEntryChoices(opened.projection),
+			caseDatabase: overlayCaseDatabasePatch(
+				restoreOpeningCases(opened.projection.cases),
+				result.caseDatabasePatch,
+			),
+		});
+		const again = previousTaskFormChoices(
+			doc,
+			unrelated,
+			task.selections,
+			task.sourceFormUuid,
+		);
+		expect(again).toEqual([{ selectionUuid: selection, caseId: saved }]);
+		const sibling = {
+			...request,
+			form: unrelated,
+			entry: testUuid("sibling-entry"),
+			carried: again.map(({ selectionUuid, caseId }) => ({
+				selection: selectionUuid,
+				caseId,
+			})),
+			receiptRange: { generation, last: request.entry },
+		};
+		expect(await readFormOpeningAction(sibling, device)).toMatchObject({
+			kind: "opening",
+			projection: { primaryCaseIds: [saved], complete: true },
+		});
+		if (device.platform === "web-apps") {
+			// After the common list asks again, the replacement precedes
+			// either command. It must still be a visit on that list.
+			for (const form of [shared, unrelated]) {
+				const choose = (caseId: string) =>
+					readFormOpeningAction(
+						{ ...sibling, form, carried: [{ selection, caseId }] },
+						device,
+					);
+				expect(await choose("visit-2")).toMatchObject({
+					kind: "opening",
+					projection: { primaryCaseIds: ["visit-2"], complete: true },
+				});
+				expect(await choose("clinic-2")).toMatchObject({ kind: "reopen" });
+			}
+		}
+		if (device.platform === "android") {
+			expect(
+				await readFormOpeningAction({ ...sibling, form: inspectVisit }, device),
+			).toMatchObject({
+				kind: "opening",
+				projection: { primaryCaseIds: [saved], complete: true },
+			});
+			// Compare's condition reads only the worker. Its later visit
+			// remains unchosen until the command opens the second picker.
+			expect(
+				await readFormOpeningAction({ ...sibling, form: compare }, device),
+			).toMatchObject({
+				kind: "opening",
+				next: { selectionUuid: second },
+				projection: { choices: sibling.carried, complete: false },
+			});
+			for (const change of [
+				{ form: hidden },
+				{ carried: [{ selection, caseId: "clinic-2" }] },
+				{ receiptRange: undefined },
+				{ receiptRange: { generation, last: testUuid("opening-entry") } },
+			])
+				expect(
+					await readFormOpeningAction({ ...sibling, ...change }, device),
+				).toMatchObject({ kind: "reopen" });
+		}
+	},
+);
+
+it("refuses a shared sibling that reads the later visit on the Previous menu", async () => {
+	const device = androidDevice();
+	const { request, generation } = await recordVisit(
+		device,
+		"clinic-1",
+		"previous with a missing visit",
+	);
+	expect(
+		await readFormOpeningAction(
+			{
+				...request,
+				form: compare,
+				entry: testUuid("compare-entry"),
+				carried: [{ selection, caseId: "clinic-1" }],
+				receiptRange: { generation, last: request.entry },
+			},
+			device,
+		),
+	).toMatchObject({
+		kind: "data-refused",
+		reason: {
+			kind: "empty-instance",
+			instanceId: "commcaresession",
+			missingSessionDatum: true,
+		},
+	});
+});
+
+async function closeRecordedVisit(route: keyof typeof closedVisitLinks) {
+	const device = webAppsDevice();
+	const fixture = await recordVisit(device, "visit-1", route);
+	const { doc, result, opened } = fixture;
+	if (!result.caseDatabasePatch) throw new Error("Expected a visit update");
+	const cases = overlayCaseDatabasePatch(
+		restoreOpeningCases(opened.projection.cases),
+		result.caseDatabasePatch,
+	);
+	expect(cases.rows.find((row) => row.case_id === "visit-1")).toMatchObject({
+		status: "closed",
+	});
+	const identity = previewAsMe(member, doc);
+	if (!identity) throw new Error("Expected the Preview worker");
+	const frame = evaluateAfterSubmit({
+		input: {
+			doc,
+			formUuid: shared,
+			session: previewSessionValues(identity, device),
+			usercase: identity.usercase,
+			sessionDatums: new Map(),
+			caseDatabase: cases,
+		},
+	}).at(-1);
+	return { ...fixture, device, cases, frame };
+}
+
+it("refuses to restart from an unreachable Previous fallback on Web Apps", async () => {
+	const { device, request, generation, frame } = await closeRecordedVisit(
+		"always matching link",
+	);
+	expect(frame?.kind).toBe("destination");
+	expect(
+		await readFormOpeningAction(
+			{
+				...request,
+				entry: testUuid("unreachable-fallback"),
+				carried: [{ selection, caseId: "visit-1" }],
+				receiptRange: { generation, last: request.entry },
+			},
+			device,
+		),
+	).toMatchObject({ kind: "reopen" });
+});
+
+it.each([
+	"closed primary",
+	"no matching link",
+	"another worker's link",
+] as const)(
+	"asks again at the shared list when Web Apps Previous keeps the command but the visit closed (%s)",
+	verifyClosedVisitReturn,
+);
+
+async function verifyClosedVisitReturn(route: keyof typeof closedVisitLinks) {
+	const {
+		doc,
+		device,
+		opened,
+		result,
+		request,
+		generation,
+		submit,
+		cases,
+		frame,
+	} = await closeRecordedVisit(route);
+	expect(frame).toEqual({
+		kind: route === "closed primary" ? "post-submit" : "otherwise",
+		destination: "previous",
+	});
+	const task = resolvePreviousTask({
+		doc,
+		formUuid: shared,
+		platform: device.platform,
+		submittedCaseIds: result.caseIds,
+		selections: {},
+		entryChoices: openingEntryChoices(opened.projection),
+		caseDatabase: cases,
+	});
+	expect(task.destination).toMatchObject({
+		kind: "record-selection",
+		moduleUuid: visits,
+		formUuid: shared,
+	});
+	const carried = task.entryChoices.map(({ selectionUuid, caseId }) => ({
+		selection: selectionUuid,
+		caseId,
+	}));
+	expect(carried).toEqual([{ selection, caseId: "visit-1" }]);
+	const next = { ...request, entry: testUuid("next-shared-visit") };
+	const again = {
+		...next,
+		carried,
+		receiptRange: { generation, last: request.entry },
+	};
+	const resumed = await readFormOpeningAction(again, device);
+	if (resumed.kind !== "opening") throw new Error(JSON.stringify(resumed));
+	expect(resumed.next?.selectionUuid).toBe(selection);
+	expect(resumed.projection).toMatchObject({
+		choices: [],
+		carried: [],
+		primaryCaseIds: [],
+		complete: false,
+	});
+	// The earlier clinic is in this journal too. Only this visit on the
+	// retained command can restart the list, never a manual choice.
+	for (const change of [
+		{ carried: [{ selection, caseId: "clinic-1" }] },
+		{ form: unrelated },
+		{ receiptRange: undefined },
+	])
+		expect(
+			await readFormOpeningAction({ ...again, ...change }, device),
+		).toMatchObject({ kind: "reopen" });
+	expect(
+		await readFormOpeningAction(
+			{ ...next, previous: resumed.evidence, choice: carried[0] },
+			device,
+		),
+	).toMatchObject({ kind: "reopen" });
+	let picking = resumed;
+	for (const step of [selection, second]) {
+		expect(picking.next?.selectionUuid).toBe(step);
+		const chosen = await readFormOpeningAction(
+			{
+				...next,
+				previous: picking.evidence,
+				choice: { selection: step, caseId: "visit-2" },
+			},
+			device,
+		);
+		if (chosen.kind !== "opening") throw new Error(JSON.stringify(chosen));
+		picking = chosen;
+	}
+	expect(picking.projection).toMatchObject({
+		primaryCaseIds: ["visit-2"],
+		complete: true,
+	});
+	await submit(shared, next.entry, "visit-2", note, "Done", {
+		run: request.run,
+		module: visits,
+		evidence: picking.evidence,
+	});
+	expect(await readFormOpeningAction(again, device)).toMatchObject({
+		kind: "reopen",
+	});
+}
+
+it("restarts only the retained visit picker on an ordinary Web Apps form with a later household", async () => {
+	const device = webAppsDevice();
+	const { doc, blueprintDigest, run, generation, submit } = await seedVisits(
+		device,
+		"ordinary previous",
+	);
+	const request = {
+		app,
+		blueprintDigest,
+		run,
+		module: reviews,
+		form: review,
+		entry: testUuid("complete-review"),
+	};
+	const visit = { selection: reviewChoice, caseId: "visit-1" };
+	const household = { selection: second, caseId: "household-1" };
+	let opened = await readFormOpeningAction(request, device);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	for (const choice of [visit, household]) {
+		expect(opened.next?.selectionUuid).toBe(choice.selection);
+		opened = await readFormOpeningAction(
+			{ ...request, previous: opened.evidence, choice },
+			device,
+		);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	}
+	const result = await submit(
+		review,
+		request.entry,
+		visit.caseId,
+		reviewNote,
+		"Done",
+		{ run, module: reviews, evidence: opened.evidence },
+	);
+	if (!result.caseDatabasePatch) throw new Error("Expected a visit update");
+	expect(
+		result.caseDatabasePatch.rows.find((row) => row.case_id === visit.caseId),
+	).toMatchObject({ status: "closed" });
+	const task = resolvePreviousTask({
+		doc,
+		formUuid: review,
+		platform: device.platform,
+		submittedCaseIds: result.caseIds,
+		selections: {},
+		entryChoices: openingEntryChoices(opened.projection),
+		caseDatabase: overlayCaseDatabasePatch(
+			restoreOpeningCases(opened.projection.cases),
+			result.caseDatabasePatch,
+		),
+	});
+	expect(task.destination).toMatchObject({
+		kind: "record-selection",
+		formUuid: review,
+	});
+	const carried = task.entryChoices.map(({ selectionUuid, caseId }) => ({
+		selection: selectionUuid,
+		caseId,
+	}));
+	expect(carried).toEqual([visit]);
+	const again = {
+		...request,
+		entry: testUuid("next-review"),
+		carried,
+		receiptRange: { generation, last: request.entry },
+	};
+	expect(await readFormOpeningAction(again, device)).toMatchObject({
+		kind: "opening",
+		next: { selectionUuid: reviewChoice },
+		projection: {
+			choices: [],
+			carried: [],
+			primaryCaseIds: [],
+			complete: false,
+		},
+	});
+	// The very same ID on the later picker is not the verified choice.
+	const replacement = { ...visit, caseId: "visit-2" };
+	expect(
+		await readFormOpeningAction({ ...again, carried: [replacement] }, device),
+	).toMatchObject({
+		kind: "opening",
+		next: { selectionUuid: second },
+		projection: { choices: [replacement], primaryCaseIds: ["visit-2"] },
+	});
+	expect(
+		await readFormOpeningAction(
+			{
+				...again,
+				carried: [replacement, { ...household, caseId: visit.caseId }],
+			},
+			device,
+		),
+	).toMatchObject({ kind: "reopen" });
+});
+
+it("restarts the automatic picker when a conditional link carries a clinic into the visit list", async () => {
+	const device = webAppsDevice();
+	const { linked } = await beginVisit(device, "automatic clinic");
+	await verifyAutomaticRetry(device, linked, "clinic-1");
+});
+
+async function verifyAutomaticRetry(
+	device: PreviewDevice,
+	linked: Awaited<ReturnType<typeof beginVisit>>["linked"],
+	refused: string,
+	{
+		sibling = inspectVisit,
+		unrelatedId = "clinic-2",
+		replacement = "visit-2",
+		autoSelectSingle = true,
+	} = {},
+) {
+	expect(linked.bound).toEqual([refused]);
+	const opened = await readFormOpeningAction(linked, device);
+	if (opened.kind !== "opening" || !opened.next)
+		throw new Error(JSON.stringify(opened));
+	const { selectionUuid } = opened.next;
+	expect(opened.next).toMatchObject({
+		moduleUuid: linked.module,
+		autoSelectSingle,
+	});
+	expect(opened.projection).toMatchObject({
+		primaryCaseIds: [],
+		choices: [],
+		complete: false,
+	});
+	for (const change of [
+		{ bound: [unrelatedId] },
+		{ form: sibling },
+		{ receiptRange: undefined },
+	])
+		expect(
+			await readFormOpeningAction({ ...linked, ...change }, device),
+		).toMatchObject({ kind: "record-unavailable" });
+	const choose = (caseId: string) =>
+		readFormOpeningAction(
+			{
+				app,
+				blueprintDigest: linked.blueprintDigest,
+				run: linked.run,
+				entry: linked.entry,
+				form: linked.form,
+				module: linked.module,
+				previous: opened.evidence,
+				choice: { selection: selectionUuid, caseId },
+			},
+			device,
+		);
+	expect(await choose(refused)).toMatchObject({ kind: "reopen" });
+	expect(await choose(replacement)).toMatchObject({
+		kind: "opening",
+		projection: { primaryCaseIds: [replacement], complete: true },
+	});
+}
+
+const priorRecord = testUuid("prior-record");
+const currentEpisode = testUuid("current-episode");
+type EpisodeTarget =
+	| "ordinary"
+	| "automatic"
+	| "two episodes"
+	| "household first";
+
+async function linkAllocatedChild(
+	device: PreviewDevice,
+	target: EpisodeTarget = "ordinary",
+	source: "child ID" | "skipped create" | "literal ID" = "child ID",
+) {
+	const last = testUuid("review-episode-entry");
+	const caseId = entryDatumCaseId(app, last, "new-child-case:episode");
+	const { doc, households, episodes, start, name, finish, inspect, note } =
+		allocatedChildDoc(app, {
+			autoSelectSingle: target === "automatic",
+			skipCreate: source === "skipped create",
+			literalId: source === "literal ID" ? caseId : undefined,
+		});
+	const named = target === "two episodes" || target === "household first";
+	if (named) {
+		// The last episode choice supplies the form's own case. A link
+		// can supply the same child ID to both independent episode choices.
+		doc.forms[finish].caseSelections = [
+			{
+				uuid: priorRecord,
+				name: "Prior record",
+				tag: "prior",
+				caseType: target === "two episodes" ? "episode" : "household",
+				source: {
+					kind: "choose",
+					module: target === "two episodes" ? episodes : households,
+				},
+			},
+			{
+				uuid: currentEpisode,
+				name: "Current episode",
+				tag: "current",
+				caseType: "episode",
+				source: { kind: "choose", module: episodes },
+			},
+		];
+	}
+	const { pool, blueprintDigest, run, generation, submit } = await seedOpening(
+		device,
+		source,
+		doc,
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'home','household','Home','open',$3,'{}'),
+		       ($1,$2,'other','reviewed','Other','open',$3,'{}'),
+		       ($1,$2,'eligible','episode','Eligible','open',$3,'{}')`,
+		[app, project, member.id],
+	);
+	if (target === "two episodes")
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,'earlier','episode','Earlier','open',$3,'{}')`,
+			[app, project, member.id],
+		);
+	if (source === "skipped create")
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,$4,'reviewed','Existing','open',$3,'{}')`,
+			[app, project, member.id, caseId],
+		);
+	const request = { app, blueprintDigest, run };
+	const opening = await readFormOpeningAction(
+		{
+			...request,
+			module: households,
+			form: start,
+			entry: last,
+			bound: ["home"],
+		},
+		device,
+	);
+	if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
+	const result = await submit(start, last, "home", name, "New episode", {
+		module: households,
+		run,
+		evidence: opening.evidence,
+	});
+	const patch = result.caseDatabasePatch;
+	if (!patch) throw new Error("Expected the household submission");
+	const saved = patch.rows.find((row) => row.case_id === caseId);
+	if (source === "skipped create") expect(saved).toBeUndefined();
+	else expect(saved).toMatchObject({ case_type: "reviewed" });
+	const projected = visitLinks(doc, device)(
+		start,
+		last,
+		result.caseIds,
+		finish,
+		opening.projection,
+		patch,
+	);
+	if (!named) expect(projected.bound).toEqual([caseId]);
+	const destination = {
+		...request,
+		module: episodes,
+		form: finish,
+		entry: testUuid("finish-episode-entry"),
+	};
+	const linked = {
+		...destination,
+		...projected,
+		receiptRange: { generation, last },
+	};
+	return { caseId, linked, destination, submit, inspect, note };
+}
+
+it("keeps the allocated child ID on Android after Save to Case changes its type", async () => {
+	const device = androidDevice();
+	const { caseId, linked, submit, inspect, note } =
+		await linkAllocatedChild(device);
+	for (const change of [
+		{ bound: ["other"] },
+		{ bound: ["home"] },
+		{ form: inspect },
+		{ receiptRange: undefined },
+	])
+		expect(
+			await readFormOpeningAction({ ...linked, ...change }, device),
+		).toMatchObject({ kind: "record-unavailable" });
+	const opened = await readFormOpeningAction(linked, device);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	expect(opened.projection).toMatchObject({
+		primaryCaseIds: [caseId],
+		complete: true,
+	});
+	const saved = await submit(linked.form, linked.entry, caseId, note, "Done", {
+		run: linked.run,
+		module: linked.module,
+		evidence: opened.evidence,
+	});
+	expect(
+		saved.caseDatabasePatch?.rows.find((row) => row.case_id === caseId),
+	).toMatchObject({ case_type: "reviewed", properties: { note: "Done" } });
+});
+
+it.each([false, true])(
+	"rechecks the allocated child ID on Web Apps after a type change (auto-select %s)",
+	async (autoSelectSingle) => {
+		const device = webAppsDevice();
+		const { caseId, linked, inspect } = await linkAllocatedChild(
+			device,
+			autoSelectSingle ? "automatic" : "ordinary",
+		);
+		await verifyAutomaticRetry(device, linked, caseId, {
+			sibling: inspect,
+			unrelatedId: "other",
+			replacement: "eligible",
+			autoSelectSingle,
+		});
+	},
+);
+
+it.each(["two episodes", "household first"] as const)(
+	"retries the first Web Apps choice that rejects the allocated child ID (%s)",
+	async (target) => {
+		const device = webAppsDevice();
+		const { caseId, linked, destination } = await linkAllocatedChild(
+			device,
+			target,
+		);
+		const household = { selection: priorRecord, caseId: "home" };
+		const episode = { selection: currentEpisode, caseId };
+		const both = target === "two episodes";
+		expect(linked.carried).toEqual([
+			both ? { selection: priorRecord, caseId } : household,
+			episode,
+		]);
+		const first = both ? priorRecord : currentEpisode;
+		const retained = both ? [] : [household];
+		for (const change of [
+			{ receiptRange: undefined },
+			{
+				carried: [
+					...retained,
+					{ selection: first, caseId: "other" },
+					...(both ? [episode] : []),
+				],
+			},
+		])
+			expect(
+				await readFormOpeningAction({ ...linked, ...change }, device),
+			).toMatchObject({ kind: "reopen" });
+		let opened = await readFormOpeningAction(linked, device);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		expect(opened.next?.selectionUuid).toBe(first);
+		expect(opened.projection).toMatchObject({
+			choices: retained,
+			carried: [],
+			primaryCaseIds: [],
+			complete: false,
+		});
+		const earlier = { selection: priorRecord, caseId: "earlier" };
+		if (both) {
+			opened = await readFormOpeningAction(
+				{ ...destination, previous: opened.evidence, choice: earlier },
+				device,
+			);
+			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+			expect(opened.next?.selectionUuid).toBe(currentEpisode);
+			expect(opened.projection).toMatchObject({
+				choices: [earlier],
+				primaryCaseIds: [],
+				complete: false,
+			});
+		}
+		const choice = { selection: currentEpisode, caseId: "eligible" };
+		expect(
+			await readFormOpeningAction(
+				{ ...destination, previous: opened.evidence, choice },
+				device,
+			),
+		).toMatchObject({
+			kind: "opening",
+			projection: {
+				choices: [both ? earlier : household, choice],
+				primaryCaseIds: ["eligible"],
+				complete: true,
+			},
+		});
+	},
+);
+
+it.each(["skipped create", "literal ID"] as const)(
+	"refuses an unrelated record matching the allocated child ID on Android (%s)",
+	async (source) => {
+		const device = androidDevice();
+		const { linked } = await linkAllocatedChild(device, "ordinary", source);
+		expect(await readFormOpeningAction(linked, device)).toMatchObject({
+			kind: "record-unavailable",
+		});
+	},
+);
+
+it.each([
+	"closed registration",
+	"conditional registration",
+	"basic registration",
+	"automatic registration",
+] as const)(
+	"asks again when a Web Apps registration links to a visit it just closed (%s)",
+	verifyClosedRegistrationLink,
+);
+
+async function closeRegisteredVisit(
+	device: PreviewDevice,
+	route: RegistrationRoute,
+) {
+	const { doc, blueprintDigest, run, generation, submit } = await seedVisits(
+		device,
+		route,
+	);
+	const last = testUuid("register-visit");
+	const request = { app, blueprintDigest, run };
+	const opening = await readFormOpeningAction(
+		{ ...request, module: startMenu, form: start, entry: last },
+		device,
+	);
+	if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
+	const result = await submitFormAction(
+		{
+			kind: "registration",
+			entryKey: last,
+			formUuid: start,
+			formOpening: { module: startMenu, run, evidence: opening.evidence },
+			attachmentRefs: [],
+			operationAnswers: {
+				root: [{ fieldUuid: openingNote, value: "Completed visit" }],
+				repeats: [],
+			},
+		},
+		app,
+		blueprintDigest,
+		undefined,
+		undefined,
+		undefined,
+		device,
+		undefined,
+		run,
+		undefined,
+		generation,
+	);
+	if (result.kind !== "registration") throw new Error(JSON.stringify(result));
+	expect(
+		result.caseDatabasePatch?.rows.find((row) => row.case_id === result.caseId),
+	).toMatchObject({ status: "closed" });
+	const bound = route === "automatic registration" || basicRegistration(route);
+	const ordinary = route === "conditional registration";
+	const form = bound ? finish : ordinary ? review : shared;
+	const projected = visitLinks(doc, device)(
+		start,
+		last,
+		[],
+		form,
+		opening.projection,
+		result.caseDatabasePatch,
+	);
+	const caseId = result.caseId;
+	if (bound) expect(projected.bound).toEqual([caseId]);
+	else
+		expect(projected.carried).toEqual([
+			{ selection: ordinary ? reviewChoice : selection, caseId },
+			...(ordinary ? [] : [{ selection: second, caseId }]),
+		]);
+	const linked = {
+		...request,
+		...projected,
+		module: bound ? automatic : ordinary ? reviews : visits,
+		form,
+		entry: testUuid("after-registration"),
+		receiptRange: { generation, last },
+	};
+	return { doc, linked, caseId, submit };
+}
+
+async function verifyClosedRegistrationLink(route: RegistrationRoute) {
+	const device = webAppsDevice();
+	const { linked, caseId } = await closeRegisteredVisit(device, route);
+	if (route === "automatic registration" || basicRegistration(route))
+		return verifyAutomaticRetry(device, linked, caseId, {
+			autoSelectSingle: route === "automatic registration",
+		});
+	const first = route === "conditional registration" ? reviewChoice : selection;
+	expect(await readFormOpeningAction(linked, device)).toMatchObject({
+		kind: "opening",
+		next: { selectionUuid: first },
+		projection: {
+			choices: [],
+			carried: [],
+			primaryCaseIds: [],
+			complete: false,
+		},
+	});
+	expect(
+		await readFormOpeningAction(
+			{ ...linked, carried: [{ selection: first, caseId: "clinic-1" }] },
+			device,
+		),
+	).toMatchObject({ kind: "reopen" });
+}
+
+it("claims a Search result on the Basic Web Apps list after a closed registration", async () => {
+	const device = webAppsDevice();
+	const { doc, linked } = await closeRegisteredVisit(
+		device,
+		"basic registration with Search",
+	);
+	const opened = await readFormOpeningAction(linked, device);
+	if (opened.kind !== "opening" || !opened.next)
+		throw new Error(JSON.stringify(opened));
+	const { selectionUuid: selection, moduleUuid, chosenCaseIds } = opened.next;
+	expect(opened.next).toMatchObject({
+		moduleUuid: automatic,
+		autoSelectSingle: false,
+	});
+	expect(sharedMenuChoice(doc, finish)).toMatchObject({
+		menu: moduleUuid,
+		selection,
+		implicit: true,
+	});
+
+	// The choice precedes both form commands. Web Apps opens standalone
+	// Search first, then checks the chosen ID on the worker's own list.
+	const { run, entry, blueprintDigest, receiptRange } = linked;
+	const journal = { run, ...receiptRange };
+	const caseId = "visit-2";
+	const results = await loadCasesAction({
+		appId: app,
+		blueprint: doc,
+		moduleUuid,
+		caseType: "visit",
+		caseListConfig: doc.modules[moduleUuid].caseListConfig,
+		chosenCaseIds,
+		device,
+		deviceJournal: journal,
+		previewRun: run,
+		search: true,
+		searchSubmission: testUuid("visit-search"),
+		inputValues: { case_id: caseId },
+		page: { offset: 0, limit: 10 },
+	});
+	if (results.kind !== "rows") throw new Error(JSON.stringify(results));
+	expect(results.rows).toMatchObject([
+		{ case_id: caseId, case_type: "visit", heldOnDevice: false },
+	]);
+	const recheck = () =>
+		readSharedMenuCase({
+			appId: app,
+			doc,
+			moduleUuid,
+			implicit: true,
+			caseId,
+			chosenCaseIds,
+			device,
+			journal,
+		});
+	const request = {
+		app,
+		module: moduleUuid,
+		form: finish,
+		run,
+		blueprintDigest,
+	};
+	const claim = (value: string) =>
+		claimFormSearchResultAction(
+			{
+				...request,
+				entry,
+				previous: opened.evidence,
+				choice: {
+					selection,
+					caseId,
+					search: {
+						moduleUuid,
+						caseType: "visit",
+						answers: [{ name: "case_id", value }],
+					},
+				},
+			},
+			device,
+		);
+	expect(await claim("visit-1")).toMatchObject({ kind: "refused" });
+	expect(await recheck()).toMatchObject({ kind: "missing" });
+	expect(await claim(caseId)).toMatchObject({
+		kind: "claimed",
+		created: [caseId],
+	});
+	const checked = await recheck();
+	if (checked.kind !== "selected") throw new Error(JSON.stringify(checked));
+	expect(checked.selection.cases).toMatchObject([{ caseId }]);
+	expect(
+		await readFormOpeningAction(
+			{
+				...request,
+				entry: testUuid("finish-claimed-visit"),
+				receiptRange,
+				bound: checked.selection.cases.map((row) => row.caseId),
+			},
+			device,
+		),
+	).toMatchObject({
+		kind: "opening",
+		projection: { primaryCaseIds: [caseId], complete: true },
+	});
+});
+
+it("opens Finish on the case the Android registration just closed", async () => {
+	const device = androidDevice();
+	const { linked, caseId, submit } = await closeRegisteredVisit(
+		device,
+		"automatic registration",
+	);
+	for (const change of [
+		{ form: inspectVisit },
+		{ bound: ["clinic-2"] },
+		{ receiptRange: undefined },
+	])
+		expect(
+			await readFormOpeningAction({ ...linked, ...change }, device),
+		).toMatchObject({ kind: "record-unavailable" });
+	const opened = await readFormOpeningAction(linked, device);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	expect(opened.projection).toMatchObject({
+		primaryCaseIds: [caseId],
+		complete: true,
+	});
+	const saved = await submit(finish, linked.entry, caseId, finalNote, "Done", {
+		run: linked.run,
+		module: automatic,
+		evidence: opened.evidence,
+	});
+	expect(
+		saved.caseDatabasePatch?.rows.find((row) => row.case_id === caseId),
+	).toMatchObject({ status: "closed", properties: { final_note: "Done" } });
+});
+
+it("keeps the Android registration ID in both matched visit choices", async () => {
+	const device = androidDevice();
+	const { linked, caseId } = await closeRegisteredVisit(
+		device,
+		"closed registration",
+	);
+	const first = { selection, caseId };
+	expect(await readFormOpeningAction(linked, device)).toMatchObject({
+		kind: "opening",
+		projection: {
+			primaryCaseIds: [caseId],
+			choices: [first, { selection: second, caseId }],
+			complete: true,
+		},
+	});
+	for (const change of [
+		{ receiptRange: undefined },
+		{ form: unrelated, carried: [first] },
+		{ carried: [first, { selection: second, caseId: "visit-2" }] },
+	])
+		expect(
+			await readFormOpeningAction({ ...linked, ...change }, device),
+		).toMatchObject({ kind: "reopen" });
+});
+
+it("refuses an Android registration link whose condition needs more than the new ID", async () => {
+	const device = androidDevice();
+	const { linked } = await closeRegisteredVisit(
+		device,
+		"conditional registration",
+	);
+	expect(await readFormOpeningAction(linked, device)).toMatchObject({
+		kind: "reopen",
+	});
+});
+
+it.each(["retained primary", "fallback primary"] as const)(
+	"keeps the shared primary through Android Previous and asks for the second visit again (%s)",
+	async (route) => {
+		const device = androidDevice();
+		const { doc, opened, result, request, generation } = await recordVisit(
+			device,
+			"clinic-1",
+			route,
+		);
+		if (!result.caseDatabasePatch) throw new Error("Expected a visit update");
+		// Both choices came from the same link. The first replaces the parent
+		// form's own case and the sibling shares only that choice.
+		const saved = {
+			doc,
+			formUuid: shared,
+			platform: device.platform,
+			submittedCaseIds: result.caseIds,
+			selections: {},
+			entryChoices: openingEntryChoices(opened.projection),
+			caseDatabase: overlayCaseDatabasePatch(
+				restoreOpeningCases(opened.projection.cases),
+				result.caseDatabasePatch,
+			),
+		};
+		const task = resolvePreviousTask(saved);
+		expect(task.destination).toEqual({
+			kind: "record-selection",
+			moduleUuid: visits,
+			formUuid: shared,
+			selectingModuleUuids: [visits],
+		});
+		expect(task.selections).toEqual({});
+		const carried = task.entryChoices.map(({ selectionUuid, caseId }) => ({
+			selection: selectionUuid,
+			caseId,
+		}));
+		expect(carried).toEqual([{ selection, caseId: "clinic-1" }]);
+		for (const change of [
+			{ submittedCaseIds: ["clinic-2"] },
+			{ entryChoices: saved.entryChoices.toReversed() },
+		])
+			expect(() => resolvePreviousTask({ ...saved, ...change })).toThrow(
+				"absent from the saved device state",
+			);
+
+		const again = {
+			...request,
+			entry: testUuid("next-shared-visit"),
+			carried,
+			receiptRange: { generation, last: request.entry },
+		};
+		const resumed = await readFormOpeningAction(again, device);
+		if (resumed.kind !== "opening") throw new Error(JSON.stringify(resumed));
+		expect(resumed.next?.selectionUuid).toBe(second);
+		expect(resumed.projection).toMatchObject({
+			choices: carried,
+			primaryCaseIds: ["clinic-1"],
+			complete: false,
+		});
+		for (const change of [
+			{ carried: [{ selection, caseId: "clinic-2" }] },
+			{ receiptRange: undefined },
+		])
+			expect(
+				await readFormOpeningAction({ ...again, ...change }, device),
+			).toMatchObject({ kind: "reopen" });
+		const choice = { selection: second, caseId: "visit-2" };
+		expect(
+			await readFormOpeningAction(
+				{ ...request, entry: again.entry, previous: resumed.evidence, choice },
+				device,
+			),
+		).toMatchObject({
+			kind: "opening",
+			projection: {
+				choices: [...carried, choice],
+				primaryCaseIds: ["clinic-1"],
+				complete: true,
+			},
+		});
+	},
+);
+
+it.each([
+	...devices.map(({ device }) => ({ device, route: "direct" })),
+	{ device: androidDevice(), route: "otherwise" },
+	{ device: androidDevice(), route: "active link" },
+	{ device: androidDevice(), route: "allocated child ID otherwise" },
+	{ device: androidDevice(), route: "allocated child ID active link" },
+])(
+	"resumes Previous before a dependent member choice on $device.platform ($route)",
+	async ({ device, route }) => {
+		const created =
+			route === "allocated child ID otherwise" ||
+			route === "allocated child ID active link";
+		const active =
+			route === "active link" || route === "allocated child ID active link";
+		const newHousehold = testUuid("open-household");
+		const home = testUuid("household-choice");
+		const person = testUuid("member-choice");
+		const visit = testUuid("member-visit");
+		const members = testUuid("members");
+		const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+		const doc = buildDoc(
+			{
+				appId: app,
+				caseTypes: [
+					{
+						name: "household",
+						properties: [{ name: "first_note", label: "First note" }],
+					},
+					{ name: "member", parent_type: "household", properties: [] },
+				],
+				modules: [
+					{
+						name: "Households",
+						caseType: "household",
+						caseListConfig: {
+							...list(),
+							filter: eq(prop("household", "first_note"), literal("Open")),
+						},
+						forms: [
+							{
+								name: "Review",
+								type: "followup",
+								fields: [f({ kind: "text", id: "review" })],
+							},
+						],
+					},
+					{
+						uuid: members,
+						name: "Members",
+						caseType: "member",
+						caseListConfig: list(),
+						forms: [
+							{
+								uuid: visit,
+								name: "Visit",
+								type: "followup",
+								postSubmit: "previous",
+								fields: [f({ uuid: note, kind: "text", id: "note" })],
+							},
+							{
+								name: "Other work",
+								type: "survey",
+								fields: [f({ kind: "text", id: "other" })],
+							},
+						],
+					},
+				],
+			},
+			(doc) => {
+				const form = doc.forms[visit];
+				form.caseSelections = [
+					{
+						uuid: home,
+						name: "Household",
+						tag: "home",
+						caseType: "household",
+						source: { kind: "choose", module: doc.moduleOrder[0] },
+					},
+					{
+						uuid: person,
+						name: "Member",
+						tag: "person",
+						caseType: "member",
+						source: {
+							kind: "choose",
+							module: members,
+							under: { selection: home, identifier: "parent" },
+						},
+					},
+				];
+				form.caseOperations = [
+					{
+						action: "update",
+						id: "finish_household",
+						uuid: testUuid("finish-household"),
+						caseType: "household",
+						target: {
+							kind: "expression",
+							expr: term({
+								kind: "session-datum",
+								datum: { kind: "form-selection", selection: home },
+							}),
+						},
+						writes: [{ property: "first_note", value: term(formField(note)) }],
+					},
+				];
+				if (created)
+					form.caseOperations.push({
+						action: "create",
+						id: "new_household",
+						uuid: newHousehold,
+						caseType: "household",
+						target: { kind: "new" },
+						name: term(formField(note)),
+					});
+				if (route !== "direct") {
+					delete form.postSubmit;
+					const compareId = active ? neq : eq;
+					form.formLinks = [
+						{
+							uuid: testUuid("member-link"),
+							target: { type: "module", moduleUuid: members },
+							condition: created
+								? compareId(
+										{
+											kind: "session-datum",
+											datum: {
+												kind: "new-child-case",
+												caseType: "household",
+												operation: newHousehold,
+											},
+										},
+										literal("another-household"),
+									)
+								: eq(
+										{
+											kind: "session-datum",
+											datum: { kind: "form-selection", selection: home },
+										},
+										literal(route === "otherwise" ? "b" : "a"),
+									),
+						},
+					];
+					form.otherwise = { kind: "destination", destination: "previous" };
+				}
+			},
+		);
+		const { pool, blueprintDigest, run, generation, submit } =
+			await seedOpening(device, "dependent", doc);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'a','household','A','open',$3,'{"first_note":"Open"}'),
+		       ($1,$2,'b','household','B','open',$3,'{"first_note":"Open"}'),
+		       ($1,$2,'c','household','C','open',$3,'{"first_note":"Done"}'),
+		       ($1,$2,'child-a','member','Amy','open',$3,'{}'),
+		       ($1,$2,'child-b','member','Bea','open',$3,'{}')`,
+			[app, project, member.id],
+		);
+		await pool.query(
+			`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+		VALUES ('child-a','a','household','parent','child',1),
+		       ('child-b','b','household','parent','child',1)`,
+		);
+		const request = {
+			app,
+			blueprintDigest,
+			run,
+			module: members,
+			form: visit,
+			entry: testUuid("visit-member"),
+		};
+		const household = { selection: home, caseId: "a" };
+		const child = { selection: person, caseId: "child-a" };
+		let opened = await readFormOpeningAction(request, device);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		for (const choice of [household, child]) {
+			expect(opened.next?.selectionUuid).toBe(choice.selection);
+			opened = await readFormOpeningAction(
+				{ ...request, previous: opened.evidence, choice },
+				device,
+			);
+			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		}
+		expect(opened.projection.primaryCaseIds).toEqual(["child-a"]);
+		const result = await submit(visit, request.entry, "child-a", note, "Done", {
+			run,
+			module: members,
+			evidence: opened.evidence,
+		});
+		if (!result.caseDatabasePatch)
+			throw new Error("Expected a household update");
+		expect(
+			result.caseDatabasePatch.rows.find((row) => row.case_id === "a")
+				?.properties.first_note,
+		).toBe("Done");
+		if (created) {
+			const createdId = entryDatumCaseId(
+				app,
+				request.entry,
+				"new-child-case:household",
+			);
+			expect(
+				result.caseDatabasePatch.rows.find((row) => row.case_id === createdId),
+			).toMatchObject({ case_type: "household", case_name: "Done" });
+		}
+		const task = resolvePreviousTask({
+			doc,
+			formUuid: visit,
+			platform: device.platform,
+			submittedCaseIds: result.caseIds,
+			selections: {},
+			entryChoices: openingEntryChoices(opened.projection),
+			caseDatabase: overlayCaseDatabasePatch(
+				restoreOpeningCases(opened.projection.cases),
+				result.caseDatabasePatch,
+			),
+		});
+		expect(task.destination).toMatchObject({
+			kind: "record-selection",
+			formUuid: visit,
+		});
+		const carried = task.entryChoices.map(({ selectionUuid, caseId }) => ({
+			selection: selectionUuid,
+			caseId,
+		}));
+		expect(carried).toEqual([household]);
+		const again = {
+			...request,
+			entry: testUuid("next-member"),
+			carried,
+			receiptRange: { generation, last: request.entry },
+		};
+		const resumed = await readFormOpeningAction(again, device);
+		if (active) {
+			expect(resumed.kind).toBe("reopen");
+			return;
+		}
+		if (resumed.kind !== "opening") throw new Error(JSON.stringify(resumed));
+		expect(resumed.projection.primaryCaseIds).toEqual([]);
+		if (device.platform === "web-apps") {
+			expect(resumed.projection.choices).toEqual([]);
+			expect(resumed.next?.selectionUuid).toBe(home);
+			return;
+		}
+		expect(resumed.projection.choices).toEqual([household]);
+		expect(resumed.next).toMatchObject({
+			selectionUuid: person,
+			under: { caseId: "a", identifier: "parent" },
+		});
+		for (const change of [
+			{ carried: [{ selection: home, caseId: "c" }] },
+			{ receiptRange: undefined },
+		]) {
+			expect(
+				await readFormOpeningAction({ ...again, ...change }, device),
+			).toMatchObject({ kind: "reopen" });
+		}
+		const continueVisit = {
+			...request,
+			entry: again.entry,
+			previous: resumed.evidence,
+		};
+		expect(
+			await readFormOpeningAction(
+				{
+					...continueVisit,
+					choice: { selection: person, caseId: "child-b" },
+				},
+				device,
+			),
+		).toMatchObject({ kind: "reopen" });
+		expect(
+			await readFormOpeningAction({ ...continueVisit, choice: child }, device),
+		).toMatchObject({
+			kind: "opening",
+			projection: {
+				choices: [household, child],
+				primaryCaseIds: ["child-a"],
+				complete: true,
+			},
+		});
+	},
+);
+
+it.each([
+	["survey", false],
+	["survey on its own list", false],
+	["survey", true],
+] as const)(
+	"resumes Android Previous from a %s without a submitted primary case (fallback %s)",
+	async (route, fallback) => {
+		const device = androidDevice();
+		const { doc, blueprintDigest, run, generation } = await seedVisits(
+			device,
+			route,
+			fallback,
+		);
+		const request = {
+			app,
+			blueprintDigest,
+			run,
+			module: reviews,
+			form: review,
+			entry: testUuid("survey-entry"),
+		};
+		// Standalone Search offers clinics. The ordinary visit picker cannot
+		// accept a clinic, so resuming here requires the survey's exact receipt.
+		const clinic = { selection: firstSearch, caseId: "clinic-1" };
+		const other = {
+			selection: second,
+			caseId: route === "survey" ? "visit-1" : "household-1",
+		};
+		let opened = await readFormOpeningAction(request, device);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		for (const choice of [
+			{
+				...clinic,
+				search: {
+					moduleUuid: visits,
+					caseType: "clinic",
+					answers: [{ name: "case_id", value: clinic.caseId }],
+				},
+			},
+			other,
+		]) {
+			expect(opened.next?.selectionUuid).toBe(choice.selection);
+			opened = await readFormOpeningAction(
+				{ ...request, previous: opened.evidence, choice },
+				device,
+			);
+			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		}
+		expect(opened.projection).toMatchObject({
+			choices: [clinic, other],
+			complete: true,
+		});
+		if (route === "survey")
+			expect(opened.projection.primaryCaseIds).toEqual([]);
+		const result = await submitFormAction(
+			{
+				kind: "survey",
+				entryKey: request.entry,
+				formUuid: review,
+				formOpening: { run, module: reviews, evidence: opened.evidence },
+				attachmentRefs: [],
+			},
+			app,
+			blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			run,
+			undefined,
+			generation,
+		);
+		if (result.kind !== "survey") throw new Error(JSON.stringify(result));
+		expect(result.deviceJournal).toBeDefined();
+		const task = resolvePreviousTask({
+			doc,
+			formUuid: review,
+			platform: device.platform,
+			submittedCaseIds: [],
+			selections: {},
+			entryChoices: openingEntryChoices(opened.projection),
+			caseDatabase: restoreOpeningCases(opened.projection.cases),
+		});
+		expect(task.destination).toMatchObject({
+			kind: "record-selection",
+			formUuid: review,
+		});
+		const carried = task.entryChoices.map(({ selectionUuid, caseId }) => ({
+			selection: selectionUuid,
+			caseId,
+		}));
+		expect(carried).toEqual([clinic]);
+		const again = {
+			...request,
+			entry: testUuid("next-survey"),
+			carried,
+			receiptRange: { generation, last: request.entry },
+		};
+		expect(await readFormOpeningAction(again, device)).toMatchObject({
+			kind: "opening",
+			next: { selectionUuid: second },
+			projection: {
+				choices: [clinic],
+				...(route === "survey" && { primaryCaseIds: [] }),
+				complete: false,
+			},
+		});
+		for (const change of [
+			{ carried: [{ ...clinic, caseId: "clinic-2" }] },
+			{ carried: [clinic, other] },
+			{ module: shortcut },
+			{ run: testUuid("another-survey-run") },
+			{ receiptRange: { generation, last: testUuid("another-survey") } },
+			{ receiptRange: undefined },
+		]) {
+			expect(
+				await readFormOpeningAction({ ...again, ...change }, device),
+				JSON.stringify(change),
+			).toMatchObject({ kind: "reopen" });
+		}
+	},
+);
+
+it("reopens only the ordered choices Android Previous retained before the last visit", async () => {
+	const device = androidDevice();
+	const { doc, blueprintDigest, run, generation, submit } = await seedVisits(
+		device,
+		"prefix",
+	);
+	const request = {
+		app,
+		blueprintDigest,
+		run,
+		module: reviews,
+		form: review,
+		entry: testUuid("previous-review"),
+	};
+	const prefix = [
+		{ selection: firstSearch, caseId: "clinic-1" },
+		{ selection: second, caseId: "visit-1" },
+	];
+	let opened = await readFormOpeningAction(request, device);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	for (const choice of [
+		{
+			...prefix[0],
+			search: {
+				moduleUuid: visits,
+				caseType: "clinic",
+				answers: [{ name: "case_id", value: "clinic-1" }],
+			},
+		},
+		prefix[1],
+		{ selection: reviewChoice, caseId: "visit-2" },
+	]) {
+		expect(opened.next?.selectionUuid).toBe(choice.selection);
+		opened = await readFormOpeningAction(
+			{ ...request, previous: opened.evidence, choice },
+			device,
+		);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	}
+	expect(opened.projection.primaryCaseIds).toEqual(["visit-2"]);
+	const result = await submit(
+		review,
+		request.entry,
+		"visit-2",
+		reviewNote,
+		"Checked",
+		{
+			run,
+			module: reviews,
+			evidence: opened.evidence,
+		},
+	);
+	if (!result.caseDatabasePatch) throw new Error("Expected the reviewed visit");
+	const task = resolvePreviousTask({
+		doc,
+		formUuid: review,
+		platform: device.platform,
+		submittedCaseIds: result.caseIds,
+		selections: {},
+		entryChoices: openingEntryChoices(opened.projection),
+		caseDatabase: overlayCaseDatabasePatch(
+			restoreOpeningCases(opened.projection.cases),
+			result.caseDatabasePatch,
+		),
+	});
+	expect(task.destination).toMatchObject({
+		kind: "record-selection",
+		formUuid: review,
+	});
+	const carried = task.entryChoices.map(({ selectionUuid, caseId }) => ({
+		selection: selectionUuid,
+		caseId,
+	}));
+	expect(carried).toEqual(prefix);
+	const again = {
+		...request,
+		entry: testUuid("next-review"),
+		carried,
+		receiptRange: { generation, last: request.entry },
+	};
+	expect(await readFormOpeningAction(again, device)).toMatchObject({
+		kind: "opening",
+		next: { selectionUuid: reviewChoice },
+		projection: { choices: prefix, primaryCaseIds: [], complete: false },
+	});
+	for (const change of [
+		{ carried: [{ selection: firstSearch, caseId: "clinic-2" }, prefix[1]] },
+		{ carried: [prefix[1], prefix[0]] },
+		{ carried: [prefix[0]] },
+		{ carried: [prefix[0], prefix[0]] },
+		{ module: shortcut },
+		{ receiptRange: undefined },
+	]) {
+		expect(
+			await readFormOpeningAction({ ...again, ...change }, device),
+			JSON.stringify(change),
+		).toMatchObject({ kind: "reopen" });
+	}
+});

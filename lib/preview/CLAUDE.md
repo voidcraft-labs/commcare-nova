@@ -33,6 +33,48 @@ transaction. Android's narrowed recalculation can keep the total each
 repeat row saw when added. Web Apps can recalculate all rows on its next
 request. The submission uses the state the chosen platform reaches.
 
+`formWorkerHistory.ts::caseCalculationRoots` selects the numeric Hidden
+Values a case change reads, the Hidden Values a property calculation uses
+as numeric operands and any calculated Hidden Value that can return a
+number or Boolean, even through a copy. It also includes saved metadata
+whose source can return a date or text. A Boolean and the text `0` can
+both submit `0` while only the Boolean tests false. A Hidden Value copying
+a generated case property can keep a number even when it stores text.
+So can a copy through an unformatted case name, owner, target ID or link ID.
+When a wildcard selects a child inside a group, the chosen answer also
+supplies its class. Replay the copy even when it goes through another
+Hidden Value. A wildcard used solely in a condition needs no such copy.
+`rawCaseFacetSlot` distinguishes these values from calculated text such as
+a trimmed name or the result of looking up a case by ID. A comparison
+alone can need the replayed class. The number `0.0001` and the string `1.0E-4`
+have the same submitted spelling. Only the number equals the numeric
+literal `0.0001` in Core.
+An exact case ID set when a form opens follows Core's `SetValueAction`.
+Its text comes from the wrapped answer. An ID calculated in a repeat
+keeps its answer type when another expression in the row reads it.
+When a target or link selects a case by ID and type, Preview and App
+Tests both need the worker's opening records. Core compares each ID
+using the search value's type, then returns the matched ID as text.
+A direct ID keeps the calculated spelling, even when a condition
+selects a numeric Hidden Value for a link.
+A number used solely in the condition of a calculation that always returns
+text does not make its result numeric. Where **Save only if changed** also
+reads the untyped answer's class, that class must match the replay too.
+
+When a case change filters repeat rows, replay includes Hidden Values read
+only inside the filter. Each candidate row supplies its own verified answer
+class. Only `current()` reads the answers of the operation that requested the
+filter. The operation can run from the root without supplying repeat answers
+there, including when the repeat has no rows.
+
+Advanced changes on one load share an update map. The last source for each
+property and linked case path wins before relevance or **Save only if changed**
+can omit it. Both the write and a later calculation use that source.
+For a rename, follow the question the action names. A fixed text column can
+give it a trimmed copy of the answer. When the action uses the answer itself,
+the submission and a later calculation keep its spaces. Core trims the
+name and owner in its local case.
+
 ## Unavailable inline choice answers
 
 Formplayer resolves each selection when it builds the visible question tree.
@@ -212,8 +254,52 @@ setvalues never re-run, so a calculate reading `now()`, `random()` or `uuid()`
 changes after an unrelated answer, and the response that made rows shows them
 narrowed while the next shows every row current. A worker-backed answer is
 applied to the instance after that opening pass (`stagedValues`). Wording,
-choices and validation run in every row the cascade reaches, as Core evaluates
-them when it shows a question. Android keeps what earlier changes left.
+choices and validation run after the triggerables in every row the cascade
+reaches, as Core evaluates them when it shows a question. Independent required
+and relevance conditions run in bind order. Equivalent absolute conditions share
+the first evaluation across their targets. At each dependency layer, installed
+Web Apps runs conditions before calculations (`FormDef.readExternal` via
+`CommCareConfigEngine.loadFormByXmlns`). Android Preview models a fresh
+`FormLoaderTask` opening the XML in document order. A phone reopening the
+cached definition can instead use the serialized order. Web Apps resolves
+an answered choice against its list before checking the constraint, including
+on Submit. The check precedes the answer's cascade. Blur and App Test
+inspection keep the verdict for that answer even if rendering a warning
+or another question created blank properties. Formplayer's Walker draws
+relevant prompts in control order, including after a repeat insertion or
+removal. For a case choice, Formplayer resolves the displayed position
+before that walk. If the position now means a different case, Preview
+keeps the worker's selection unconfirmed until the worker clears or
+confirms it. A rebuild of the choices cannot confirm it for the worker.
+This includes starting values at Submit. An explicit case selection
+records the positions the worker saw, even when a preceding answer
+is still updating the list. A held answer resolves to the first matching
+row for each code.
+Android waits to
+read cases for a prompt until that control is relevant on the current screen
+(`FormEntryController`, `FormEntryPrompt`). This includes questions revealed
+by another answer on that screen and the enclosing group and repeat titles
+that `QuestionsView` displays. Android prepares app inputs before the widget
+draws its own wording. Re-entering an already displayed section for paging
+does not draw it again. A retained App Test saves the entry before inspecting
+validation on later pages, so those checks cannot seed the next answer.
+Only Next and Submit keep the case reads from Android constraints and
+warnings. Checks for the displayed state or for a changed answer are advisory.
+On a required blank Android skips the constraint but still reads its warning
+before showing the required message. On a field list Android probes shared
+hints before constructing widgets.
+On an edit it compares the surviving prompts before it rebuilds the app inputs.
+The Android Add dialog resolves the title and
+the invitation for the current number of entries (`FormEntryCaption.getRepeatText`).
+Opening a case-backed dialog records its repeat path for replay even when the
+worker declines. Other dialogs in the queue and the following question wait
+until they open, including on the first page (`FormEntryActivityUIController`,
+`EVENT_PROMPT_NEW_REPEAT`).
+When a choice list removes an answer,
+its dependent calculations settle before the next list decides whether to
+keep its own answer. Signed replay evaluates each selected row's label,
+value and sort expression in the same case tree.
+Android keeps what earlier changes left.
 **Day numbers**: below.
 
 Hidden calculations retain their evaluated numeric and boolean types in the live
@@ -226,14 +312,38 @@ the double, and its text is that holding's (`3e9` is `3000000000`, `1e-10` is
 `0`, `2e-9` is `2.0E-9`), never XPath's string of the double, so a Hidden Value
 saved to a text property stores what a device submits.
 
+The form and a Save to Case calculation share `numericAnswer.ts` for Whole
+number and Decimal answers. A Decimal can carry exponent notation. A Text
+answer used in arithmetic instead goes through `xpath/coerce.ts::toNumber`,
+so the same exponent text yields NaN and an untyped case leaf is blank.
+When the form trims a fixed column such as the external ID, its `replace`
+converts that number to the string `NaN` before submitting it.
+
 Calculated/default datetime answers retain the XPath Date's instant, including
 hidden writers whose effective destination is datetime. Both synchronous and
-worker evaluation use `FormEngine.computedFieldValue`; generic XPath string(Date)
+worker evaluation use `engine/calculatedAnswer.ts::calculatedAnswer`; generic XPath string(Date)
 remains date-only. This does not change event-history policy.
 
 Finite numeric calculated/default answers for `single_select` and `multi_select`
 use the shared `numericAnswerText` after unpacking in
-`FormEngine.computedFieldValue`. Generic XPath string conversion remains unchanged.
+`engine/calculatedAnswer.ts::calculatedAnswer`. Generic XPath string conversion remains unchanged.
+When a form submits a multiple-choice answer, `selectAnswerTokens` splits it
+on ordinary spaces, just as Core reads the selection. A nonbreaking space
+inside a lookup value stays part of one choice, including in case updates.
+
+The lookup choice check evaluates form expressions across workers without
+assuming the server's time zone or locale. It supplies the `unknown` day-number
+epoch and a `checkCaseConversion` callback. A numeric date conversion raises
+`UnknownDayNumberEpochError` and the callback declines a device-dependent
+case conversion on its actual input. Only the assignment that reaches the
+conversion needs qualification. Live Preview uses a concrete epoch and
+leaves the callback unset.
+A reference with no relevant nodes cannot supply a position
+(`XPathPositionFunc`). Both running a form and checking its rows see
+`XPathEmptyPositionError` from the synchronous evaluator. A function
+that rejects an argument reports `XPathFunctionArgumentError` or
+`XPathFunctionRangeError`. The lookup checker can recognize that refusal
+without treating failures reading the source as bad arguments.
 
 `regex()` and `replace()` target Formplayer's OpenJDK 17 `Pattern` contract,
 which is the one stable CommCare host runtime. TeaVM compiles the pinned
@@ -458,9 +568,9 @@ as printed references.
 
 Each controller revision owns one worker evaluation world. Its first request
 copies the main structure plus the engine-lifetime secondary snapshots; later
-expressions reuse that world and carry only changed main-instance scalar
+expressions reuse that world and carry changed main-instance scalar
 values and their expression-local context. No request carries hashtag values,
-because no printed source holds a hashtag (worker protocol 8). A topology change reinitializes the
+because no printed source holds a hashtag. A topology change reinitializes the
 world. Repeat cardinality participates explicitly in that topology signature;
 a zero-row bound repeat retains one dormant template subtree whose value keys
 alone cannot distinguish it from a live row. Never restore recursive
@@ -476,10 +586,36 @@ A worker read prints a string literal of the identity's usercase value only
 when the snapshot holds no `commcare-user` row for the worker
 (`engine/workerExpressionBindings.ts::previewWorkerPropertyBinding`).
 
-The casedb projection separates schema from cardinality. Dynamic property and
-index names remain valid through template metadata, but an absent property or
-index identifier is an empty nodeset and `count(...)` is zero; Preview never
-materializes a blank synthetic element. Device reads trim element text using Core’s Java boundary-space rule. A numeric Decimal value reads as the text the untyped case update
+The casedb projection separates schema from cardinality. An absent property
+or index identifier has a valid path and starts with zero nodes. A direct
+scalar read such as `flag = 'yes'` inside a case predicate asks Core for
+the child at position zero. Core caches one blank child on that case
+(`XPathLazyNodeset.unpack`, `StorageBackedChildElement.getChild` and
+`CaseChildElement`). A later `count(.../flag)` sees one node. A count alone
+or a scalar path that includes a predicate expands the existing nodes and
+leaves a missing child absent. Preview applies this rule to direct case
+properties. Index lookups can be satisfied by Core's storage index without
+reading a child. A blank property never changes a stored row or creates a case.
+Web Apps starts with a fresh case tree on each Formplayer request, including
+submission. Android retains the tree while the form stays open. Worker
+protocol 15 keeps the blanks introduced in version 14, identified by
+restore position and property name, and distinguishes missing session
+choices from missing worker information.
+The engine supplies them again when a worker revision or a repeat rebuilds
+the world. Even when a warning falls back after an evaluation error, replay
+needs the case reads and random draws consumed before the error.
+An Android App Test also carries them across turns of that same
+entry in its server-owned checkpoint. Signed replay and the non-writing evaluator use the same request
+boundaries. Each case reaches all its predicates before the next case starts.
+Equality and arithmetic read the left scalar before evaluating the right
+side. Ordered comparisons evaluate both sides before reading their scalars.
+This includes the guards in `if` and `cond`. When either function returns a
+case path, the predicates wait until the comparison reads that path. With
+two paths the comparison unpacks the left before expanding the right.
+Function arguments can carry unevaluated paths. A later argument can count
+nodes before the function unpacks its first argument. Each matched case
+supplies its projected value before evaluation advances to the next row.
+Device reads trim element text using Core’s Java boundary-space rule. A numeric Decimal value reads as the text the untyped case update
 saved. Core saves a whole seven as `7` and a fraction as its Java decimal text.
 A retained string such as `007.0` reads verbatim. Index `@case_type` comes from the
 type captured on the stored edge, not the target case's current type.
@@ -488,7 +624,7 @@ case type, including a type retired from the current blueprint. Stored types
 win property by property while a blueprint retype awaits schema healing;
 active materializable declarations fill properties absent from the stored
 catalog. This prevents existing decimal/date JSON from silently changing XPath
-text during either window. For an unassigned dependency HQ restores its last modifying worker as the owner. The restored owner supplies both the owner attribute and the `userid` child. A later value restored under `userid` replaces the same device entry. A saved dynamic property named `case-id` exposes the record ID in the device tree. Without that property the child is absent.
+text during either window. For an unassigned dependency HQ restores its last modifying worker as the owner. The restored owner supplies both the owner attribute and the `userid` child. A later value restored under `userid` replaces the same device entry. A saved dynamic property named `case-id` exposes the record ID in the device tree. Without that property the child starts absent.
 
 The casedb load signal is structural:
 `engine/expressionCaseReads.ts::expressionReadsCaseDatabase` loads the device
@@ -711,11 +847,63 @@ ones (`formCaseSelections`), walked only where the caller passes
 `entryChoices`, and a derived choice the session already holds a case for is
 that case.
 
+The original form supplies each Save to Case type assignment. Read
+the placement and update leaves before a shared entry supplies another
+case or an answer becomes irrelevant. A saved close without an update
+keeps the opened type. A close with an update can replace it.
+A link can reach an earlier create whose type change was skipped.
+Include that case type when resolving the target, after determining
+the original block's type assignments. A hidden answer cannot turn a
+property update into an implicit type change.
+
+Preview and App Tests share `operationNeedsOpeningRecords`. Its
+`linkReadsOpeningCases` check keeps the signed opening for typed
+connections even when a Text answer supplies the entire ID. A case
+added later cannot turn a miss into a match. The shared update of a
+several-case form uses an unguarded lookup even when the saved change
+predates the explicit lookup marker. A shared update with only links
+also writes the original form's case type.
+
+An Advanced form's local list follows the parent named on its choice.
+That list can open its only match automatically. Standalone Search has
+its own Details setting and waits for the worker to choose. A return
+to the local list restores the parent restriction. Use `hasSubmitted`
+to distinguish that list from a blank Search. If Web Apps rejects a
+Search choice, clear this step’s search on the current history entry
+and in the session. Reopen on prompts or on a fresh default search
+according to the menu. Other menus keep their own searches.
+
+For a shared entry's manual choice, Android keeps an ID returned by a
+standalone Search or supplied by an automatic form link. Web Apps checks
+the original list again. A Search choice has to match the signed step,
+the submitted Search, the returned rows and the worker's restore. Keep
+earlier rows and answers intact when a claim adds a newly restored case.
+An automatic link can bypass the Android list only when the last receipt
+in this device journal proves which ID supplied the choice. Match the
+entry's original declared types in order, even when the case changed type.
+For a child, derive its ID from the entry key and the exact session datum.
+The receipt must show that its create ran, or that a Save to Case block
+created the case by reading that same datum. A skipped child action can
+still supply the ID. A matching value from a question or another case in
+the saved patch cannot prove which action supplied it.
+When every link condition depends only on those IDs and stable operations,
+replay the projected conditions, including Otherwise. Only the first
+command reached can use this receipt. When Otherwise returns to Previous,
+verify that the fallback ran before reusing the menu choice or earlier
+choices from the signed opening. A current worker value or a fresh
+restore cannot stand in for the value when the form was submitted.
+An ambiguous source or route retains the list checks. The opening pins
+the actual type of each primary ID. No other restored row can replace it.
+When a worker picks a sibling form after Previous on Android, check
+its display condition against the submitted case in the saved snapshot.
+The menu must already supply the case the condition reads. A later
+question or case picker cannot supply it early.
+
 An entry that reads case or lookup values keeps its authorized opening projection through the running form. The signed manifest binds the app, Project, signed-in member and session, effective worker and persona, device, preview run, physical route, form, entry and committed revision. Manual choices and automatic values are ordered by their supplying identities. An initial case-form opening checks the ordered bound and parent selection counts before loading lookup rows or the worker's case snapshot. SQL evaluates case expressions and finds indexed destinations in that view, then verifies the current target's type and worker access under its write lock. Returning to an in-memory checkpoint uses its original entry. A full page reload starts a new preview session and device. Nova has no persisted worker-form draft. Durable submission receipts survive the entry and answer identical retries before the old data is consulted.
 
 The signed opening of a form that reads Search keeps the completed Search receipt or the query manager's starting and hidden answers. Submission reads only the Search receipts that signed opening names; a submission cannot name one, and an opening whose form reads no Search names none. Direct openings evaluate their starting answers once in the worker's calendar, before the form uses them. Web Apps supplies the current navigation width for that evaluation. A resumed form reads the saved answers even after the window is resized. The signed device data carries the worker's case-sharing groups, including when no case row is needed to open. The mounted form, ready actions and submission replay read that instance again when the worker resumes.
 
-An entry whose case changes read a numeric Hidden Value records the order of the worker's edits, repeat gestures, Android returns and saves. The isolated submission worker replays those actions against the signed opening and checks the resulting answers and repeat positions. It uses the device's calendar through asynchronous evaluation, including when a node value is read after an expression finishes. This preserves a repeat's total captured when its row was added and the local date of an evening answer that falls on the next day in UTC. Every submission of such an entry carries that history and a signed opening, and the replay is the only check of its numeric Hidden Values: it recomputes each one the case changes read, blank, default or calculated, with the class the replayed calculation held. A submission without the history, such as one from a tab opened before Preview recorded it, is refused with an invitation to refresh the page and open the form again. Entries without case, Search or journal inputs can sign their worker context without copying the restore. Case Choices and question text that reads a case or worker record keep the signed restore even when no expression references it. Clients compress the history in the JSON submission carrier. The submit action reconstructs the same receipt input for either carrier, and only after it has authorized the caller for the app: a caller with no access is told the app was not found before any of the archive is decoded, and an archive longer than a Server Action body can carry is refused unread (`workerHistoryArchive.ts`). An answer is replayed if its question was shown at any point from the start of the previous answers action to its own: Web Apps queues an answer behind the request in flight and Formplayer writes it even to a question that request hid, so Preview applies and records it the same way. A repeat click whose row a queued removal took away does nothing and records nothing. A Submit pressed again with no worker action, and no typed answer the number keypad refused, since the last pass that found the entry valid reuses that pass (`EngineController.validateAsync`; a refused answer leaves the instance as it was but makes the entry invalid, as Web Apps holds Submit disabled while it shows), so a request whose response was lost is sent again unchanged and the server answers it from its receipt or saves it exactly once. The replay runs in the zone the browser reports, read through the server's `Intl` (`lib/domain/deviceTimeZone.ts::resolveDeviceTimeZone`, the one definition the case store's SQL reads too), whether that is an `Area/Location` name, a name without a slash such as `EST5EDT`, or a fixed offset such as `+05:30`; a zone the server cannot read is named at opening and at submission (`unknownDeviceTimeZoneMessage`), and in place of a case list, a Search's results or a case's details whose reading needs it (`unreadableViewerTimeZoneMessage`, carried as the read's `error` with `timeZone` set, `caseDataBindingTypes.ts::ReadErrorResult`, and shown with no Try again, since reading again finds the same), instead of being read as UTC; a Search whose starting dates need it shows the message and stops (`useSearchRangeOpening`'s `stopped`). The replay earns its time as it moves (`submissionReplayLimit.ts`): 30 seconds, plus 500 ms for each action it has replayed and one for the action it is on, five to ten times what a 300-calculation Web Apps form costs per action on a hosted runner. The worker reports each replayed action to the request (`evaluateForm.ts::runEvaluationWorker`), so an action that stalls ends the replay one step after the last one that finished, and actions the history holds after it buy nothing. Whatever the history, a replay ends at five minutes, a ceiling fixed in code and not derived from Cloud Run's request limit (an hour, `config/runtime-capabilities.json`), and sooner if the request's own time, that limit less a 30-second reserve which every evaluation in the submission shares, runs out first. Running out of either tells the worker that nothing was saved, and is not reported as a fault. The replay takes a recorded screen or section move only to a screen or section the form has at that point, and a repeat gesture only on a repeat the worker adds and removes rows of (`FormEngine.replayWorkerAction`). The registration a menu offers after an empty Search opens and submits only on its own menu's kept response with zero matches, whether or not the form reads it (`xpathInstances.ts::formOpeningSearches`): no link, entry point or form link opens it. It always needs a signed opening (`formOpeningSnapshot.ts::formNeedsOpeningEvidence`), so Preview opens it through one and a submission that carries none is refused before anything is saved.
+An entry whose case changes read a Hidden Value that can return a number or Boolean records the order of the worker's edits, repeat gestures, Android returns and saves. The isolated submission worker replays those actions against the signed opening and checks the resulting answers and repeat positions. It uses the device's calendar through asynchronous evaluation, including when a node value is read after an expression finishes. This preserves a repeat's total captured when its row was added and the local date of an evening answer that falls on the next day in UTC. Every submission of such an entry carries that history and a signed opening, and the replay is the only check of its numeric Hidden Values: it recomputes each one the case changes read, blank, default or calculated, with the class the replayed calculation held. A submission without the history, such as one from a tab opened before Preview recorded it, is refused with an invitation to refresh the page and open the form again. Entries without case, Search or journal inputs can sign their worker context without copying the restore. Case Choices and question text that reads a case or worker record keep the signed restore even when no expression references it. Clients compress the history in the JSON submission carrier. The submit action reconstructs the same receipt input for either carrier, and only after it has authorized the caller for the app: a caller with no access is told the app was not found before any of the archive is decoded, and an archive longer than a Server Action body can carry is refused unread (`workerHistoryArchive.ts`). An answer is replayed if its question was shown at any point from the start of the previous answers action to its own: Web Apps queues an answer behind the request in flight and Formplayer writes it even to a question that request hid, so Preview applies and records it the same way. A repeat click whose row a queued removal took away does nothing and records nothing. A Submit pressed again with no worker action, and no typed answer the number keypad refused, since the last pass that found the entry valid reuses that pass (`EngineController.validateAsync`; a refused answer leaves the instance as it was but makes the entry invalid, as Web Apps holds Submit disabled while it shows), so a request whose response was lost is sent again unchanged and the server answers it from its receipt or saves it exactly once. The replay runs in the zone the browser reports, read through the server's `Intl` (`lib/domain/deviceTimeZone.ts::resolveDeviceTimeZone`, the one definition the case store's SQL reads too), whether that is an `Area/Location` name, a name without a slash such as `EST5EDT`, or a fixed offset such as `+05:30`; a zone the server cannot read is named at opening and at submission (`unknownDeviceTimeZoneMessage`), and in place of a case list, a Search's results or a case's details whose reading needs it (`unreadableViewerTimeZoneMessage`, carried as the read's `error` with `timeZone` set, `caseDataBindingTypes.ts::ReadErrorResult`, and shown with no Try again, since reading again finds the same), instead of being read as UTC; a Search whose starting dates need it shows the message and stops (`useSearchRangeOpening`'s `stopped`). The replay earns its time as it moves (`submissionReplayLimit.ts`): 30 seconds, plus 500 ms for each action it has replayed and one for the action it is on, five to ten times what a 300-calculation Web Apps form costs per action on a hosted runner. The worker reports each replayed action to the request (`evaluateForm.ts::runEvaluationWorker`), so an action that stalls ends the replay one step after the last one that finished, and actions the history holds after it buy nothing. Whatever the history, a replay ends at five minutes, a ceiling fixed in code and not derived from Cloud Run's request limit (an hour, `config/runtime-capabilities.json`), and sooner if the request's own time, that limit less a 30-second reserve which every evaluation in the submission shares, runs out first. Running out of either tells the worker that nothing was saved, and is not reported as a fault. The replay takes a recorded screen or section move only to a screen or section the form has at that point, and a repeat gesture only on a repeat the worker adds and removes rows of (`FormEngine.replayWorkerAction`). The registration a menu offers after an empty Search opens and submits only on its own menu's kept response with zero matches, whether or not the form reads it (`xpathInstances.ts::formOpeningSearches`): no link, entry point or form link opens it. It always needs a signed opening (`formOpeningSnapshot.ts::formNeedsOpeningEvidence`), so Preview opens it through one and a submission that carries none is refused before anything is saved.
 
 A list with an authored limit above 100 uses the worker's saved collection. It is scoped to the signed-in actor, Project, app, worker, run, and source list. Preview reads and checks choices in pages. Automatic selection keeps datum order and stops before opening a form if the full eligible set exceeds the maximum. The signed opening binds the collection's revision and the selected order. The submission sends that opening evidence and the store rechecks the selection in the write transaction. The older flat selection evidence keeps its bounded verifier so an existing opening can finish. App Tests use a disposable namespace and use the bounded flat path only when the entire configured maximum fits. Direct Web Apps links carry their own ordered case arguments under the same scoped selection header. Each occurrence has its own ordinal and the authorized form opening and submission keep repeats. Choice-page edits and the final launch use revisioned handles, and list selection limits still apply to the list itself.
 
@@ -1472,9 +1660,13 @@ it, pass a search population instead of a restore scope
 cases of the module's case type, with the owner exclusion and filters, as HQ's
 case search reads them, each row marked `heldOnDevice` by the worker's restore.
 Choosing a row the device does not hold claims it (`searchClaims.ts`). A claim
-is a case row (`claimSearchedCasesAction`), posted where CommCare posts it: at
-the chosen result, or as a case form opens in a menu whose forms read the
-search, or by a Web Apps entry point's launch. A several-case list's saved
+is a case row posted at the chosen result, as a case form opens in a menu
+whose forms read the search, or by a Web Apps entry point's launch. A menu
+claim uses `claimSearchedCasesAction`. For an Advanced form's own choice,
+`claimFormSearchResultAction` verifies the pending step and the submitted
+Search against the same signed opening that will receive the result. A
+parent required by the source menu has no part in that Search. Web Apps
+still checks the form's local list after the claim. A several-case list's saved
 selection is also the source of its claim. The server checks its audience, the
 current app revision and every selected record's membership in the completed
 Search in one transaction. Only records absent from the selection's restore
@@ -1927,6 +2119,15 @@ Preview derives navigation from the effective Search action, not from the mere p
 
 What a worker sees first is the author's workflow (`moduleSearchWorkflow`) as the platform plays it, decided by `lib/preview/caseListPhase.ts::caseListStep` in order: Android keeps the Search screen after a submitted search found nothing (`zeroSearchResults`); a module with no effective search is `browse`; a menu whose forms read the search (`moduleFormsReadSearch`) starts in `results` under skip to results in Web Apps. Android waits in `search` for the worker to submit the query in either inline workflow. A held Android case can open from Results; an unheld case returns to the device home with Session Refresh Required and the form does not post a claim. On Web Apps (`searchActionAutoLaunch`), with the Search button's condition holding, skip to results is `results` and search first is `search` until a search is submitted; everything else is `browse`: list first, search first and skip to results on Android, and a false Search button condition in Web Apps. A search first with no visible field is `search` with only its Search button. `search` shows only the Search pane, no results query runs (`useCases` gets no case type); `results` shows a search's rows with a **Search again** ghost action that clears the run and refocuses the first prompt, and for skip to results Search again opens the Search screen until the worker searches, as the Web Apps client asks for the query screen with a forced manual search; that request is the module's search state `manual`, which stands and lets go as a search does (`searchStanding.ts::previewSearchReopened`), so a crumb above the list, Home, a submission or a new session drop it and the menu runs its default search again, as Web Apps drops `force_manual_search` with the address's query data (`proof/formplayer/test_search.py::test_formplayer_runs_the_default_search_unless_search_again_forces_its_screen` holds Formplayer to the switch, and `proof/webapps/test_search.py::test_web_apps_forces_the_sidebars_search_and_runs_the_default_search_again_after_home` the client to forcing its own search and dropping it at Home). The default search runs where the step is `results` with nothing submitted, and those Results read nothing until it has (`caseListPhase.ts::caseListReadsResults`): their rows are the default search's, hidden values included. A search that stands on the screen is the list's standing query, whether its menu's forms read it or a Search action ran it: a list shown again takes it back with the worker's answers, and no default search runs over it (`caseListPhase.ts::caseListLaunchesDefaultSearch`), as Formplayer answers the prompts from the session's query data before it runs the query (`MenuSessionRunnerService.java::handleQueryScreen`) and Web Apps restores that query data with the page's address on a step back through history (`cloudcare/js/formplayer/utils/utils.js::CloudcareUrl.fromJson`). A search the worker left behind (a crumb above the list, a submission, Home, § The completed-search context) stands no more, so the list runs its default search again, or opens on its list, on a list Preview only hid as on one built afresh: the screen's run follows the module's search where it stands, a Search action's included (`searchStanding.ts::previewSearchRunFollows`). The list's search run and its default search belong to one Preview session (`previewSessionId` in the run's scope and in the opening, `caseListPhase.ts::caseListDefaultSearchOpening` and `caseListDefaultSearchLaunch`): a new worker, platform or Preview run starts the run over and runs the default search again with the list's settings unchanged, as Formplayer builds a new session's query screen afresh, and a Search screen refused as it opens runs none (`caseListLaunchesDefaultSearch`'s `refused`), until the refusal lifts. A list Preview only hid (a form of the menu returned to it) keeps its state; one built afresh (history returning to it past another module's list) is where the gate decides, which `e2e/tests/app/search-workflow.spec.ts` holds. Where the Search button's condition decides the step (Web Apps' search first and skip to results) and is not yet decided (the session waiting for its worker, its lookup tables loading), the screen waits, showing neither the worker's list nor the Search screen (`caseListScreenStep`); a condition whose lookup load failed is false. The `results` of a menu whose forms do not read the search is the Search action's Results (the search population, `heldOnDevice`, the claim at the chosen result). `resultsConstraintContext` reads an unconstrained empty answer on `results` as the worker's search rather than an invitation to add case data, so the empty state and the unfiltered-count probe say "nothing matched" there. Post-submit routing reads the after-submit plan, so a case form in a menu whose forms read the search returns to the module (Search) rather than to a previous screen that was the search itself.
 
+On Android, a list with a standalone Search action opens on the worker's
+device cases. The draft and a blank submission can both hold an empty
+answer map. Only a relevant action with `searchRun.hasSubmitted` supplies
+Search results, including a blank or automatic Search. A fixed registration
+result has its own case IDs. When Back restores a submitted Search on a new
+screen, `caseListReadsResults` keeps the device list and its Register action
+out of view until the action condition and the answers are ready. If the
+condition is false, the worker can browse the device list again.
+
 Expression-bearing Results and Details reads carry the caller's actual live
 `BlueprintDoc` plus module UUID. The action authorizes the app and worker from
 the saved app, then parses that candidate and checks that its module owns the
@@ -2045,7 +2246,10 @@ them apart from a fault by the error's type, never its message; a miss in the
 form's own instance stays a fault. The worker carries the instance id as
 `XPathRuntimeFailure.refusal`, beside the diagnostic `error` (which names no
 authored data), and `workerFailureError` raises it on the host as the same
-`XPathInvalidPathError`. Each surface says what a phone does and what to
+`XPathInvalidPathError`. A missing choice under `/session/data` also
+carries `missingSessionDatum` without the key. Only a missing worker value
+under `/session/user/data` calls for guidance about the worker's assignment.
+Each surface says what a phone does and what to
 change (`runtimeMessages.ts::dataRefusalCopy`, from
 `previewDataRefusalSubject`: places, a table by name, a question's or Search
 field's choices, a blank search answer), and nothing reaches `faultReporter`
@@ -2144,6 +2348,59 @@ newly created record. Browser and App Tests use this same resolver for both a
 static destination and a conditional link's false fallback. Normal Back keeps
 its visited-destination behavior.
 
+The first local case change can switch the next entry from a direct
+form to a signed opening. Keep the submitting form's worker available
+until its links finish evaluating. A signed Previous lookup reads the
+journal as it will stand after this submission (`journalAfterSubmission`).
+Publish the receipt with the write when the lookup returns. A stale
+entry or a failure while routing still publishes the committed receipt
+once if the run is current. The journal checks generation and order.
+
+On Web Apps a choice shared before the form commands belongs to the
+menu. Read that prefix from the command frame, even when one form asks
+for another record after its command. Both a link to a form and Previous check the carried ID against
+the local list before reaching the command. `readSharedMenuCase` does
+this without evaluating a form's opening calculations. If the ID no
+longer qualifies, picking a replacement leads to the menu. The new
+choice travels with the menu's history entry and is checked again by
+the signed opening of whichever form the worker chooses. A survey has
+no submitted primary case, even if one of its own choices has the
+menu's case type. Previous also replays an ordinary case-first choice
+on Web Apps. Closing the case takes it off the open list. Android can
+continue on the same case through the submitting entry's exact receipt.
+
+When a Web Apps submission tries to carry a choice that the list rejects,
+Formplayer's `MenuSessionFactory.rebuildSessionFromFrame` has checked the
+references but has not requested a full list. Core's
+`EntityScreen.initListSubScreen` supplies no rows. This first response can
+show an empty list with eligible records still available. Search and
+automatic selection still follow the list settings. A fresh list request,
+including a blank filter submission, reads the eligible records. The
+empty response belongs only to that arrival and that choice. When a
+link supplies the same new case to several independent choices, each
+picker checks that ID against its own list. The first rejection drops
+the rest of the carried choices. A signed restart for an unavailable
+case never licenses using it as a replacement.
+
+Where the rejected choice precedes the form command, its replacement
+opens the menu. Web Apps also rechecks a linked registration or child
+on an ordinary case-first list, whether or not it opens a sole match
+automatically. A Basic list offers all its configured case types.
+A replacement can come from the list's standalone Search. Verify the
+signed pending choice and the Search result before a claim, then
+check the claimed case against the original list.
+
+A link can supply that list with a bound case ID. Each form uses its
+own selection identity for the same physical datum, even when two
+named choices have different source forms. A second
+picker after the command still needs a separate answer. Android can keep
+the exact new case a registration just closed when its link supplies that
+ID, or the submitted primary that Previous kept on this menu.
+A separate Browse entry asking for a different case makes
+Core choose the command first. Where the choice follows the command the
+worker stays in that form. A retry must still identify the picker and rejected
+ID from the submission.
+
 A retained command continues its task even if the save changes its menu
 visibility; a retained form command also continues that exact form through its
 selector without choosing again or rechecking its offering condition. A module
@@ -2237,6 +2494,11 @@ screen's menu's command was chosen, `menuProjection.ts::previewSelectionsBeforeC
 its own menu's list and every case its menu holds where the screen is past
 that list, and a list it was reached past, the host of a Register action, a
 Results launch, the list that chose a form's case, a parent case request).
+When a form asks another menu for a list, the address stays on the form.
+Its signed opening names the current list and the choice that needs it.
+Standalone Search and Search again belong to that entry and choice, so
+Back can restore them on that step and another choice using the same
+list opens with its own Search settings.
 A structural menu above is on the path only where it chose its case before
 the command: a forms-first menu's list that chose a submenu's parent case did
 so after the submenu's command, so the submenu's own menu, and its crumb,
@@ -2869,6 +3131,12 @@ without manufacturing a Next.js request. Submission worker overlays match the
 default search runs where `caseListPhase.ts::caseListStep` is `results` with
 nothing submitted, in both the running app and journey observations.
 
+Resolve the case placement plan before evaluating a saved change, even on a
+form that has never been published. Case Management can assign the owner
+in an update after creating a case. An Advanced extension can generate that
+assignment from the current worker. Keep the initial owner and the update
+separate when a later calculation reads them.
+
 Form checks and isolated journey answers share `engine/formAnswerValue.ts`: typed location coordinates use the production picker formatter; malformed supplied values fail as test-input errors before evaluation. Raw location strings must satisfy the same grammar as case storage. Authored defaults and worker validation remain engine observations. This does not exercise the map or device GPS.
 
 ## Spoken field positions
@@ -3077,7 +3345,12 @@ An incomplete save keeps the engine checkpoint, entry key, signed opening and au
 
 ### Android app answers
 
-The form engine computes the request in the concrete invoking row. The
+Android's `WidgetFactory` calls `IntentCallout.generate` when it builds the
+question. The form engine evaluates the sent values in the invoking row
+when that question is drawn. Case reads therefore occur even if the worker
+never presses the button or cancels the dialog. Launch adds the question's
+current answer to the prepared inputs. A live document edit refreshes
+the inputs even if the worker remains on the same screen. The
 Preview dialog offers local result entry. `androidAppWrites` implements the
 ordered native protocols and tracks the native return flag separately from
 the writes. The controller checks entry and row identity when a return

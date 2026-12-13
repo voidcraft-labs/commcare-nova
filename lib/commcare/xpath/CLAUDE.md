@@ -33,6 +33,18 @@ pending declarations during atomic authoring; it is not a partial document.
 and logical field paths through the same finite form graph. Predicate context
 moves to the addressed node while `current()` retains the source carrier.
 
+A Save to Case expression has a case row in scope for record properties.
+When the reader supplies its physical bind node, a path starting with a
+parent step climbs from that node (`Triggerable.apply`, `XPathPathExpr.eval`,
+`TreeReference.anchor`). A sibling write such as `../outcome` keeps the
+operation UUID, property and relative spelling. A predicate supplies its
+own context, including when the reader has extracted an ID calculation
+from a case selector. Only `current()` returns to the original bind there.
+An independently saved formula on a generated case check starts below
+the named graph. `formBindCoordinate` supplies the named ancestor and the
+remaining steps to the bind. A read must climb those steps before it can
+select an answer or a case value. The check itself gains no readable identity.
+
 Every surface parses through `parseFormExpression`: the builder through
 `lib/doc/expressionText.ts::parseFormExpressionForSlot`, and the SA and MCP
 through `::parseAuthoredFormExpression`, whose `authoring` scope adds short
@@ -66,6 +78,14 @@ names, and by the reader of CommCare HQ's apps, which passes the names the
 form's own source gave each node and prints through the same projection, so a
 path binds to the node it names whatever Nova would call it; normal authoring
 always uses the current declared structure.
+
+For a choice calculation that reads wildcard children, the validator
+asks the wire projection for children in their installed order. It
+includes generated siblings, such as a question's validation count and
+a query row's ID and index, even in a form that saves no cases. The
+selection check follows the identity of each possible answer, or the
+generated bind's held type for a child without an authored identity.
+The device layout is built on demand.
 
 `FormParseScope.reading` (`FormReadingHooks`) is present only while reading an
 app made in CommCare HQ. Without the hook the parser is as described here. With
@@ -120,6 +140,26 @@ ordinary table uses its tag and a table sharing a runtime name uses
 `item-list:<tag>`. The suite uses the qualified name for all tables. An HQ
 form's own instance declaration binds its local ID to the fixture source. A
 loading catalog cannot establish that a table is missing.
+
+For a case query, `formSyntax.ts::caseRowIdentities` finds the row's guaranteed type and ID
+equalities across grouped operands, conjunctions and successive predicates. The form binder
+and HQ reader share this walk. An alternative or nested predicate cannot supply the outer
+row's identity. The binder keeps each original test in place and asks the checker for the
+row scope before binding the rest of the query. During one bind a nested case instance
+path supplies its own row and can be shared between those two passes at that syntax site.
+Relative steps and lookups that capture a candidate still bind against each actual row.
+An ID projected through a named link belongs to the reached case, including when a
+query repeat supplies it. The index itself belongs to the source. An unchanged ID
+comparison in a saved formula can already bind its row to that source. The checker
+retains this binding only when the projected index and its own row agree on the owner.
+Grouping an ID or type once left its reference unqualified. An unchanged
+binding keeps that absence too, including through an edit to another predicate.
+Adding parentheses around an operand keeps the binding when the parsed
+operators and operands still agree. Repeated arguments that stay in place
+keep their own references through edits to a different argument. If a move
+or deletion makes the match ambiguous, the binder takes no repeated hint.
+All reads in that row must still agree with the resulting scope. An equality
+against every child (`* = 'north'`) remains outside case choice filters.
 
 `formPathBinding.ts` binds a search results read without the related-case
 exclusion as a read that includes the related rows (`includeRelatedSearchRows`),

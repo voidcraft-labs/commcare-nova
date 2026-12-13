@@ -44,7 +44,12 @@
  * Memoised per document reference; never persisted.
  */
 
-import { entryOperationCaseType } from "../advancedEntryDatums";
+import {
+	advancedLoadTags,
+	entryOperationCaseType,
+} from "../advancedEntryDatums";
+import { ancestorWalk } from "../advancedModule";
+import { advancedCaseBlockName } from "../advancedTags";
 import { caseTypesWithRelations } from "../appCaseRelations";
 import type {
 	BlueprintDoc,
@@ -52,12 +57,14 @@ import type {
 	CaseType,
 	PersistableDoc,
 } from "../blueprint";
+import { hasCarryingEntry, linkTypesDependOnLayout } from "../caseLinkOwners";
 import { fieldPreload } from "../casePreload";
 import {
 	CASTING_PROPERTY_TYPES,
 	type CasePropertyDataType,
 	NUMERIC_DATA_TYPES,
 } from "../casePropertyTypes";
+import { declaredCaseRelations } from "../caseRelations";
 import {
 	declaredTextBesideNumber,
 	possibleCaseOperationWriteTypes,
@@ -74,6 +81,7 @@ import { fieldValueType, keepsHiddenClock } from "../fieldValueType";
 import { firstModulesListingForms } from "../formMembership";
 import { openingAssignmentPropertyType } from "../formOpeningAssignments";
 import { orderedCaseOperations, RESERVED_CASE_OPERATION_TYPES } from "../forms";
+import { declaresAndroid } from "../platforms";
 import { proseText } from "../prose";
 import {
 	CASE_LOCATION_PROPERTY,
@@ -86,12 +94,12 @@ import {
 } from "../standardCaseProperties";
 import { USERCASE_CASE_TYPE, usercaseCaseType } from "../usercase";
 import type { Uuid } from "../uuid";
+import { caseWriteNumberText } from "./caseWriteNumberText";
 import { fixedChoiceText } from "./choiceValue";
 import {
 	type ExpressionFacts,
-	type LookupTypeIndex,
+	inferenceFieldContext,
 	recordQueryContext,
-	slotContext,
 	untypedExpressionFacts,
 } from "./context";
 import { isIsoDateText } from "./datePattern";
@@ -289,7 +297,6 @@ export interface HiddenWriterVerdict {
 	readonly findings: readonly HiddenWriterFinding[];
 }
 
-const EMPTY_LOOKUP: LookupTypeIndex = new Map();
 const INFERENCE_CACHE = new WeakMap<PersistableDoc, ExpressionInference>();
 const IN_PROGRESS = new WeakSet<PersistableDoc>();
 
@@ -352,20 +359,48 @@ function namedByInference(doc: PersistableDoc): ReadonlySet<string> {
 /**
  * Lets `moved`'s inference stand for `candidate`'s, when `candidate` is
  * `moved` with `subtree` moved to another parent in its own form and the move
- * provably decides no inferred fact. Inference reads a field's position only
- * through a Hidden Value (its slot's context), a case writer (the form's case
- * write inventory, which session supplies read), or a field a Hidden Value or
- * case operation names (its repeats); every other read is the field's kind,
- * its case write and its form, which a move within the form keeps. So a
- * subtree that holds no Hidden Value and no case writer, and no field of
- * which any Hidden Value or case operation names, leaves every fact as it
- * was. Returns whether the inference was shared.
+ * provably decides no inferred fact. A move can change a Hidden Value's
+ * context, a writer's repeat, or which case type receives a later link.
+ * Even moving an unrelated question can reorder submitted changes in that
+ * last case. Returns whether inference was shared.
  */
 export function shareInferenceAcrossMove(
 	moved: PersistableDoc,
 	candidate: PersistableDoc,
 	subtree: ReadonlySet<Uuid>,
 ): boolean {
+	if (INFERENCE_CACHE.has(candidate)) return false;
+	const [first] = subtree;
+	if (first !== undefined) {
+		const source = withFieldParent(moved);
+		const form = formOfField(source, first);
+		// A change inside a group can decide which type Android passes
+		// to the form that writes the link, even through a shared entry.
+		if (
+			form !== undefined &&
+			(linkTypesDependOnLayout(moved.forms[form].caseOperations ?? []) ||
+				hasCarryingEntry(moved, form))
+		)
+			return false;
+		// A root question can take a generated load's name. The tag decides
+		// which repeated choice an automatic link carries on Android. A child
+		// menu can take that tag from a root form with no links of its own.
+		if (
+			form !== undefined &&
+			moved.forms[form].caseSelections === undefined &&
+			moved.fieldOrder[form] !== candidate.fieldOrder[form] &&
+			moved.fields[first]?.id.startsWith(advancedCaseBlockName("")) &&
+			declaresAndroid(moved)
+		) {
+			const before = advancedLoadTags(source, form);
+			const after = advancedLoadTags(withFieldParent(candidate), form);
+			if (
+				before.length !== after.length ||
+				before.some((tag, index) => tag !== after[index])
+			)
+				return false;
+		}
+	}
 	const named = namedByInference(moved);
 	for (const uuid of subtree) {
 		const field = moved.fields[uuid];
@@ -377,7 +412,6 @@ export function shareInferenceAcrossMove(
 		)
 			return false;
 	}
-	if (INFERENCE_CACHE.has(candidate)) return false;
 	INFERENCE_CACHE.set(candidate, inferExpressionTypes(moved));
 	return true;
 }
@@ -385,16 +419,17 @@ export function shareInferenceAcrossMove(
 const FINGERPRINT_CACHE = new WeakMap<PersistableDoc, string>();
 
 /**
- * Every fact inference decides that can reach another form or module, as one
- * comparable string: each catalog property's existence and type, each writing
- * Hidden Value's data type, held class and clock, and every writer opinion. Two documents with the same
- * fingerprint give every slot the same inferred facts, so a commit that
- * leaves it unchanged moved no verdict through inference.
+ * The expression facts that can reach another form or module include each
+ * catalog property's existence and type, the destinations of every named
+ * link, the parent link each form read follows, each writing Hidden Value's
+ * data type, held class and clock, and every writer opinion. A change to any
+ * of them needs a whole-app check.
  */
 export function inferenceFingerprint(doc: PersistableDoc): string {
 	const cached = FINGERPRINT_CACHE.get(doc);
 	if (cached !== undefined) return cached;
 	const inference = inferExpressionTypes(doc);
+	const view = withFieldParent(doc);
 	const sorted = <T>(entries: Iterable<[string, T]>) =>
 		[...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 	const isWriter = (uuid: Uuid) => inference.hiddenOpinions.has(uuid);
@@ -404,15 +439,35 @@ export function inferenceFingerprint(doc: PersistableDoc): string {
 		// Catalog order is authoring metadata, not an inferred fact: declaring a
 		// writer-only property moves it without changing any type.
 		sorted(
-			inference.caseTypes.map((caseType) => [
-				caseType.name,
-				sorted(
-					caseType.properties.map((property) => [
-						property.name,
-						property.data_type ?? null,
-					]),
-				),
-			]),
+			inference.caseTypes.map((type) => {
+				const { name, parent_type, properties } = type;
+				const walk =
+					parent_type === undefined
+						? undefined
+						: ancestorWalk(view, name, parent_type);
+				return [
+					name,
+					[
+						parent_type ?? null,
+						walk?.kind === "one" ? walk.identifier : null,
+						// The effective catalog already sorts and deduplicates named
+						// links. Expand its compact parent with the default child kind.
+						declaredCaseRelations(type).map(
+							({ identifier, targetType, relationship }) => [
+								identifier,
+								targetType,
+								relationship ?? null,
+							],
+						),
+						sorted(
+							properties.map((property) => [
+								property.name,
+								property.data_type ?? null,
+							]),
+						),
+					],
+				];
+			}),
 		),
 		// A Hidden Value that writes no property is read only inside its own
 		// form, which a commit editing it already re-validates; only a writer's
@@ -864,6 +919,7 @@ const propertyKey = (caseType: string, property: string): string =>
 	`${caseType}\u0000${property}`;
 
 class Inference {
+	private readonly fieldContext: ReturnType<typeof inferenceFieldContext>;
 	private readonly relationTypes: readonly CaseType[];
 	private readonly declaredTypes: readonly CaseType[];
 	private readonly untyped: ReturnType<typeof untypedExpressionFacts>;
@@ -910,6 +966,7 @@ class Inference {
 	>();
 
 	constructor(private readonly doc: BlueprintDoc) {
+		this.fieldContext = inferenceFieldContext(doc);
 		this.relationTypes = caseTypesWithRelations(doc);
 		this.untyped = untypedExpressionFacts(doc);
 		const declared = this.relationTypes;
@@ -1483,11 +1540,9 @@ class Inference {
 		};
 		if (site.source === undefined || site.expression === undefined)
 			return unknown;
-		const ctx = slotContext(
-			this.doc,
+		const ctx = this.fieldContext(
 			{ entity: "field", uuid: site.field.uuid, slot: site.source },
-			EMPTY_LOOKUP,
-			{ facts },
+			facts,
 		);
 		if (ctx === undefined) return unknown;
 		const expression = site.expression;
@@ -1682,6 +1737,23 @@ class Inference {
 			formFieldHeld: this.operationHeld,
 			operationIds: write.operationIds,
 		});
+		// An operation supplies a value to the destination's storage. A text
+		// literal can initialize a single choice, an integer can enter a decimal
+		// property, and ISO day text can enter a date. A block that may save
+		// text beside a declared number keeps that number's declaration.
+		const assignedType = (type: CasePropertyDataType, isoDateText: boolean) =>
+			destination !== undefined &&
+			(isWriteAssignable(type, destination, isoDateText) ||
+				(write.textBesideNumber && type === "text"))
+				? destination
+				: type;
+		// Core converts these answers in the form and submits the result as text.
+		if (
+			caseWriteNumberText(write.value, (uuid) =>
+				context.bindings.formFieldTypes.get(uuid),
+			)
+		)
+			return assignedType("text", false);
 		const copiedInto = numericCopyDestination(
 			write.value,
 			context,
@@ -1777,17 +1849,9 @@ class Inference {
 				resolved = opinion;
 			}
 		}
-		if (resolved === undefined) return undefined;
-		// An operation supplies a value to the destination's storage; it does
-		// not redefine the destination's type. A text literal can initialize a
-		// single-choice property, an integer can enter a decimal one, and an
-		// ISO date text a date one. A block that may save text beside a
-		// declared number keeps the text without retyping that property.
-		return destination !== undefined &&
-			(isWriteAssignable(resolved, destination, everyIsoDateText) ||
-				(write.textBesideNumber && resolved === "text"))
-			? destination
-			: resolved;
+		return resolved === undefined
+			? undefined
+			: assignedType(resolved, everyIsoDateText);
 	}
 
 	private readonly formFieldTypeCache = new WeakMap<

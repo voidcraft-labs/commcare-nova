@@ -351,6 +351,7 @@ function BuilderScreens() {
 		)
 			setContinuation({
 				moduleUuid: loc.moduleUuid,
+				previousFormUuid: continuation.previousFormUuid,
 				selectingModuleUuids: [],
 				caseDatabase: continuation.caseDatabase,
 			});

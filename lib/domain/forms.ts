@@ -519,12 +519,7 @@ export function writesFixedTextColumn(write: { property: string }): boolean {
  */
 export function operationGuardKinds(operation: CaseOperation): GuardKind[] {
 	const kinds: GuardKind[] = [];
-	if (
-		(operation.links ?? []).some(
-			(link) => link.target?.kind === "expression" && !link.keepTargetId,
-		)
-	)
-		kinds.push("type");
+	if ((operation.links ?? []).some(linkRequiresTypeGuard)) kinds.push("type");
 	if (caseOperationProtectsAuthoredKey(operation)) kinds.push("retype");
 	const withoutNativeTextGuard =
 		operation.action === "create" &&
@@ -738,8 +733,29 @@ export const caseOperationLinkSchema = z.strictObject({
 	relationshipQuestion: uuidSchema.optional(),
 	/** A native Save to Case index submits the target ID independently of its type label. */
 	keepTargetId: z.literal(true).optional(),
+	/** A saved calculation on an unlink, or an unguarded lookup whose
+	 * missing result removes the connection. */
+	nativeIndex: z.enum(["empty", "lookup"]).optional(),
 });
 export type CaseOperationLink = z.infer<typeof caseOperationLinkSchema>;
+
+export function linkRequiresTypeGuard(link: CaseOperationLink): boolean {
+	return (
+		link.target?.kind === "expression" &&
+		!link.keepTargetId &&
+		link.nativeIndex !== "lookup"
+	);
+}
+
+/** Only keep the saved calculation when the link still has its matching target. */
+export function linkKeepsNativeIndex(
+	index: CaseOperationLink["nativeIndex"],
+	target: CaseTarget | null,
+): boolean {
+	return index === "empty"
+		? target === null
+		: index === "lookup" && target?.kind === "expression";
+}
 
 /**
  * Whether a link's saved-ID flag (`keepTargetId`) still describes it after
@@ -762,11 +778,16 @@ export function linkKeepsSavedTargetId(
 	);
 }
 
-/** A direct index saves the ID and type label independently. */
+/** These links do not require a case to have the written label after
+ * earlier effects. A saved lookup filters by type on the opening cases. */
 export function linksCaseIdWithoutTypeAssertion(
 	link: CaseOperationLink,
 ): boolean {
-	return link.keepTargetId === true || link.target?.kind === "op";
+	return (
+		link.keepTargetId === true ||
+		link.nativeIndex === "lookup" ||
+		link.target?.kind === "op"
+	);
 }
 
 /**
@@ -1172,6 +1193,42 @@ export type TargetedCaseOperation = CaseOperationFacets & {
  */
 export type CaseOperation = OwnCaseOperation | TargetedCaseOperation;
 
+/** Each linked case has its own update map, keyed by the connection names
+ * that identify it on this load. Neither names nor properties contain "/". */
+export function loadUpdateKey(
+	property: string,
+	via?: CaseWriteVia | readonly string[],
+): string {
+	if (!via?.length) return property;
+	const path = via.map((step) =>
+		typeof step === "string" ? step : step.identifier,
+	);
+	return [...path, property].join("/");
+}
+
+/** Advanced Case Management combines all changes on one load into one
+ * update map. The last assignment wins before relevance or edit checks. */
+export function updateSourcesByLoad(
+	loads: Iterable<readonly [string | number, CaseOperation]>,
+): ReadonlyMap<Uuid, ReadonlyMap<string, Uuid>> {
+	const groups = new Map<string | number, Map<string, Uuid>>();
+	const result = new Map<Uuid, ReadonlyMap<string, Uuid>>();
+	for (const [load, operation] of loads) {
+		let sources = groups.get(load);
+		if (!sources) {
+			sources = new Map();
+			groups.set(load, sources);
+		}
+		result.set(operation.uuid, sources);
+		for (const write of operation.writes ?? [])
+			sources.set(loadUpdateKey(write.property, write.via), operation.uuid);
+		if (operation.owner !== undefined) sources.set("owner_id", operation.uuid);
+		if (operation.name !== undefined || operation.rename !== undefined)
+			sources.set("case_name", operation.uuid);
+	}
+	return result;
+}
+
 export function caseHasSubmittedAttribution(operation: CaseOperation): boolean {
 	return (
 		operation.modifiedAt !== undefined || operation.modifiedBy !== undefined
@@ -1574,6 +1631,27 @@ export function advancedIndexHoldsSelectedId(
 	return (
 		placement?.kind === "advanced" &&
 		(target?.kind === "session" || isSelectedEntryCaseTarget(target))
+	);
+}
+
+/** A non-create with no update leaves normally writes its declared type
+ * before closing the case or saving its links. Retained close-only and
+ * index-only blocks, and direct IDs with several possible types, can omit it. */
+export function omitsEmptyCaseUpdate(
+	operation: CaseOperation,
+	producer: CaseOperation | undefined,
+	severalTypes: boolean,
+	closes: boolean,
+): boolean {
+	return (
+		(operation.action === "close" && operation.closeCondition !== undefined) ||
+		(operation.placement?.kind === "save-to-case" &&
+			operation.placement.noImplicitUpdate === true) ||
+		((severalTypes ||
+			(producer?.action === "create" &&
+				(producer.typeExpression !== undefined ||
+					producer.typeChoice !== undefined))) &&
+			(closes || (operation.links?.length ?? 0) > 0))
 	);
 }
 

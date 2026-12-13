@@ -32,6 +32,12 @@ the ID the original form assigned it. A calculated ID can keep part of a
 longer string. For example, if an HQ form uses `substr` to keep the final five
 characters of a generated value, Nova keeps that calculation when you republish.
 
+Some forms read a question’s starting value for the case ID as the form
+opens. A later answer won’t change that ID. If the create always runs
+and the ID is always blank when the form reads it, Nova flags the
+problem before bringing the app in. A create inside a repeat can use
+the answer in its own row.
+
 A form that updates several selected cases can also create a case with a
 calculated ID. If that ID belongs to a selected case, what happens to it
 follows the order of the saved case changes. The shared update still reaches
@@ -172,6 +178,13 @@ the record ID that the worker chose. A Save to Case block can also update
 the worker's own record through an automatic selection. If the block checks
 whether an answer is present, omitting the answer keeps the earlier value.
 A visible blank answer can clear it.
+
+When several entries share a form, a change that uses the case ID directly
+follows the case chosen at each entry. Some Save to Case changes also check
+the case type. For example, a change that looks up a patient by ID can't
+save to a doctor. A list of choices on the doctor stays a list of choices.
+If that change runs with a doctor's ID, the form can't submit. You can give
+the change a condition so it runs only when the worker chooses a patient.
 
 A form that updates the submitting worker's record can change its case name,
 its owner, or both. Each change can have its own condition, so the form can
@@ -594,6 +607,10 @@ patient. A condition can also check whether related cases exist or are missing.
 These rules travel with the exported form, including when no other question
 reads case information.
 
+In a Save to Case change brought in from HQ, a calculation can use another
+value the same change saves. If you rename that property, the calculation
+follows the new name.
+
 A Save to Case change brought in from HQ can keep a property named
 `status` beside the case's open or closed state. It can also keep a property
 named `last_modified`. Workers still see the built-in modification date
@@ -695,10 +712,15 @@ brings that case's current type along in the same edit, including a type changed
 by an earlier operation, so the target and type cannot get temporarily out of
 sync.
 
-In Preview, a calculation that produces no case id or names a case that is no
-longer available is refused beside the running form. The whole submission is
-atomic: no case is created, changed, linked, or unlinked until every target can
-be resolved.
+When a connection requires a matching case, an empty or unavailable case ID
+stops the whole submission. Preview shows the reason beside the form.
+
+Some saved connections use **A case lookup**. You can see this on a change
+brought in from CommCare HQ and on an older form that updates several
+selected cases. The lookup checks the cases available when the form opened.
+If no case matches the ID and type, a successful submission removes that
+connection. A form that removes a connection by name can also keep a blank
+case type on that removal.
 
 To calculate a second type within the same create, use **Choose the type after
 creating the case**. For either a create or an update, use **When the type
@@ -709,6 +731,9 @@ A form brought in from CommCare HQ can have a separate calculation that sets the
 after a Save to Case change. If the calculation uses another question,
 changing that answer can determine the final type even when the earlier type
 change has its own condition. Preview runs both changes in their saved order.
+
+When the final check repeats the same condition, editing the condition
+once updates both places. A separate calculation keeps its own rule.
 
 A type change keeps existing answers in their original form. For example,
 `007` stays `007` when the new type treats it as a number. A numeric comparison
@@ -749,6 +774,16 @@ underscores, dots and hyphens. A case list column reads only through a link
 whose name starts with a letter and holds no dots, so a column offers only
 those. Nova and an MCP agent add or remove one such link
 with `set_case_type_parent` and its `link` setting.
+
+When forms use several link names for the same parent type, a formula that
+reads that parent needs one name it can follow on every linked case. For
+example, if a visit uses both `home` and `guardian` to link to a household,
+another form can replace `home` with a link to a clinic. The formula can
+still use `guardian` if every linked visit keeps it and the worker’s
+selection agrees. A form with its own case choices uses those choices
+instead of the menu’s defaults. If one form uses `home` and another uses
+`guardian`, they could reach different households. Nova shows which
+formula needs attention.
 
 ## When a form's link opens the case it creates
 

@@ -41,7 +41,7 @@ import { XPathRuntime } from "../../xpath/workerClient";
 import { deserializeXPathWorkerValue } from "../../xpath/workerProjection";
 import { evaluateXPathWorkerRequest } from "../../xpath/workerRuntime";
 import { SetvalueRefusal, type SetvalueRefusalDetails } from "../answerCast";
-import type { SubmissionMutation } from "../caseDataBindingTypes";
+import type { CaseRow, SubmissionMutation } from "../caseDataBindingTypes";
 import { buildEngineInput } from "../engineInput";
 import {
 	type CaseDataByType,
@@ -201,6 +201,7 @@ function fixedWorldEvaluator(engine: FormEngine, worldKey: string) {
 			instances: engine.workerInstances(path, world, stateOverrides),
 		});
 		if (!result.ok) throw new Error(result.error.code);
+		engine.recordCaseBlanks(result.newCaseBlanks);
 		if (result.nodesetValues !== undefined) {
 			return {
 				kind: "nodeset-values" as const,
@@ -2019,6 +2020,51 @@ describe("FormEngine", () => {
 			});
 		},
 	);
+
+	it("keeps the sign of zero only for Decimal answers when recalculating in the worker", async () => {
+		// The wildcard makes the worker receive the device tree's typed
+		// values. A change from 0 to -0 must reach that same worker.
+		const input = dTree(
+			[
+				{
+					id: "amounts",
+					kind: "group",
+					children: [
+						{ id: "whole", kind: "int" },
+						{ id: "quantity", kind: "decimal" },
+					],
+				},
+				{
+					id: "by_whole",
+					kind: "hidden",
+					calculate: "count(/data/amounts/*) div /data/amounts/whole",
+				},
+				{
+					id: "by_decimal",
+					kind: "hidden",
+					calculate: "count(/data/amounts/*) div /data/amounts/quantity",
+				},
+			],
+			"survey",
+		);
+		const engine = new FormEngine(
+			input,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			{ stagedAsync: true },
+		);
+		const { evaluateAsync } = fixedWorldEvaluator(engine, "signed-zero");
+		await engine.initializeAsync(evaluateAsync);
+		await engine.setValueAsync("/data/amounts/whole", "-0", evaluateAsync);
+		expect(engine.getState("/data/by_whole").value).toBe("Infinity");
+		await engine.setValueAsync("/data/amounts/quantity", "0", evaluateAsync);
+		expect(engine.getState("/data/by_decimal").value).toBe("Infinity");
+		await engine.setValueAsync("/data/amounts/quantity", "-0", evaluateAsync);
+		expect(engine.getState("/data/by_decimal").value).toBe("-Infinity");
+	});
 
 	it("hands the case operations a numeric answer as the worker entered it, never truncated", () => {
 		const engine = new FormEngine(
@@ -7225,6 +7271,86 @@ describe("FormEngine session data", () => {
 		);
 		expect(engine.getState("/data/where").value).toBe("North");
 	});
+
+	it.each([false, true])(
+		"counts the selected case's flag after the question reads it (worker: %s)",
+		async (stagedAsync) => {
+			const cases = "instance('casedb')/casedb/case";
+			const selected = "instance('commcaresession')/session/data/case_id";
+			const flag = `${cases}[@case_id = ${selected}][@status = 'open']/flag`;
+			const input = dTree(
+				[
+					{ id: "visit_note", kind: "text" },
+					{
+						id: "reason",
+						kind: "text",
+						relevant: `count(${cases}[${selected} = (@case_id)][flag = 'yes']) > 0`,
+					},
+					{ id: "flags", kind: "hidden", calculate: `count(${flag})` },
+					{ id: "answer", kind: "hidden", calculate: flag },
+					{
+						id: "all_flags",
+						kind: "hidden",
+						calculate: `count(${cases}[@case_type = 'patient']/flag)`,
+					},
+				],
+				"followup",
+				[
+					{
+						name: "patient",
+						properties: [{ name: "flag", label: proseText("Flag") }],
+					},
+				],
+				"patient",
+			);
+			const patientRow = (id: string, value?: string): CaseRow => ({
+				case_id: id,
+				app_id: "app-1",
+				case_type: "patient",
+				owner_id: "worker-1",
+				status: "open",
+				opened_on: null,
+				modified_on: null,
+				closed_on: null,
+				case_name: id,
+				external_id: null,
+				parent_case_id: null,
+				properties: value === undefined ? {} : { flag: value },
+			});
+			const rows = [
+				patientRow("flagged", "yes"),
+				patientRow("unflagged", "no"),
+				patientRow("missing"),
+				patientRow("untouched"),
+			];
+			for (const [caseId, value, shown, count, total] of [
+				["missing", "", false, "1", "3"],
+				["flagged", "yes", true, "1", "2"],
+				["unflagged", "no", false, "1", "2"],
+				["not-restored", "", false, "0", "2"],
+			] as const) {
+				const engine = new FormEngine(
+					input,
+					"patient",
+					undefined,
+					null,
+					null,
+					{ rows, indices: [] },
+					{ stagedAsync, sessionData: { case_id: caseId } },
+				);
+				const note = "/data/visit_note";
+				if (stagedAsync) {
+					const { evaluateAsync } = fixedWorldEvaluator(engine, caseId);
+					await engine.initializeAsync(evaluateAsync);
+					await engine.setValueAsync(note, "Visited", evaluateAsync);
+				} else engine.setValue(note, "Visited");
+				expect(engine.getState("/data/reason").visible, caseId).toBe(shown);
+				expect(engine.getState("/data/flags").value, caseId).toBe(count);
+				expect(engine.getState("/data/answer").value, caseId).toBe(value);
+				expect(engine.getState("/data/all_flags").value, caseId).toBe(total);
+			}
+		},
+	);
 });
 
 describe("form logic's Preview print", () => {

@@ -4,7 +4,12 @@ import { readFileSync } from "node:fs";
 import { v7 } from "uuid";
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	listIconVisits,
 	visitActionForm,
@@ -18,6 +23,13 @@ import {
 	endpointWireFixture,
 } from "@/lib/commcare/__tests__/endpointWireFixture";
 import { mediaIds } from "@/lib/commcare/__tests__/mediaWireFixtures";
+import {
+	onlyXml,
+	readXmlEvidence,
+	xmlChildren,
+} from "@/lib/commcare/__tests__/xmlEvidence";
+import { xpathEvidence } from "@/lib/commcare/__tests__/xpathEvidence";
+import { expandDoc } from "@/lib/commcare/expander";
 import {
 	formFrameChildren,
 	formLinkProjectionContext,
@@ -44,6 +56,8 @@ import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
 	type CaseOperation,
+	type CaseOperationWrite,
+	type Expression,
 	effectiveCaseTypes,
 	type FormSelectionSource,
 	NEW_APP_SETTINGS,
@@ -54,6 +68,7 @@ import {
 import type { CalloutCommand } from "@/lib/domain/calloutCommand";
 import { deriveAuthoredCaseId } from "@/lib/domain/caseOperationIdentity";
 import {
+	arith,
 	caseListSearchText,
 	concat,
 	count,
@@ -61,12 +76,16 @@ import {
 	eq,
 	formatDate,
 	formField,
+	idOf,
+	ifExpr,
 	literal,
 	matchAll,
 	matchNone,
 	neq,
 	now,
 	prop,
+	switchCase,
+	switchExpr,
 	tableLookup,
 	term,
 } from "@/lib/domain/expression";
@@ -100,6 +119,7 @@ import {
 	androidCompanionListFrameTexts,
 } from "../androidCompanionProtocol";
 import {
+	claimSearchedCasesAction,
 	loadCasesAction,
 	openPreviewSelectionAction,
 	submitFormAction,
@@ -109,12 +129,16 @@ import {
 	blueprintRevisionDigest,
 	caseDatabaseToFormPreloads,
 } from "../caseDataBindingClient";
+import type { SubmissionAnswerEntry } from "../caseDataBindingTypes";
+import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
 import { EngineController } from "../engineController";
 import { caseListStepSession } from "../entrySessionData";
 import {
 	authorizeSavedFormReceiptRun,
+	claimFormSearchResultAction,
 	readFormOpeningAction,
 } from "../formOpeningAction";
+import { FORM_RECORDS_CHANGED } from "../formOpeningMessages";
 import {
 	formNeedsOpeningEvidence,
 	restoreOpeningCases,
@@ -124,6 +148,8 @@ import { formNeedsWorkerHistory } from "../formWorkerHistory";
 import { firstMenuCases, firstMenuSelections } from "../frameLanding";
 import { previewAsPersona } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
+import type { PreviewDevice } from "../previewDevice";
+import { openingEntryChoices, resolvePreviousTask } from "../previousTask";
 import { openingCarryScope, signFormOpening } from "../signedFormOpening";
 import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
 import { caseDatabaseXPathInstance } from "../xpathInstances";
@@ -2583,7 +2609,9 @@ it.each([
 		}
 		const docs = createBlueprintDocStore();
 		docs.getState().load(saved);
-		const engine = new EngineController();
+		const engine = new EngineController(
+			new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+		);
 		try {
 			engine.setDocStore(docs);
 			engine.setPreviewDevice(device);
@@ -2611,9 +2639,12 @@ it.each([
 				expect(
 					await engine.setValueAtAsync("/data/visited_on", "2026-01-30"),
 				).toBe(true);
+			const checked = await engine.validateAllAsync();
+			expect(checked.kind).toBe("valid");
 			const ready = await engine.computeSubmissionMutationAsync(
 				{ caseIds: request.bound },
 				request.entry,
+				checked,
 			);
 			if (!ready)
 				throw new Error("Preview could not prepare the signed visit.");
@@ -2624,20 +2655,55 @@ it.each([
 			expect(typeof answer?.value).toBe("string");
 			const deviceValue =
 				scalar === "date" ? String(answer?.value).slice(0, 10) : answer?.value;
-			const result = await submitFormAction(
-				{
-					...ready.mutation,
+			const submit = async (mutation: typeof ready.mutation) => {
+				const packed = await packSubmissionWorkerHistory({
+					...mutation,
 					formOpening: { run: request.run, module, evidence: opening.evidence },
-				},
-				app,
-				request.blueprintDigest,
-				Intl.DateTimeFormat().resolvedOptions().timeZone,
-				undefined,
-				undefined,
-				device,
-				undefined,
-				request.run,
-			);
+				});
+				return submitFormAction(
+					packed.mutation,
+					app,
+					request.blueprintDigest,
+					Intl.DateTimeFormat().resolvedOptions().timeZone,
+					undefined,
+					undefined,
+					device,
+					undefined,
+					request.run,
+					undefined,
+					undefined,
+					packed.historyData,
+				);
+			};
+			if (
+				sourceKind === "edited-only" &&
+				note === "number" &&
+				prior === "007"
+			) {
+				const answers = ready.mutation.operationAnswers;
+				if (!answers?.workerHistory)
+					throw new Error("Expected the signed visit's worker history.");
+				// The Save only if changed comparison also reads the class
+				// on the untyped answer. It must agree with the replay.
+				expect(
+					await submit({
+						...ready.mutation,
+						operationAnswers: {
+							...answers,
+							root: answers.root.map((entry) =>
+								entry.fieldUuid === hidden
+									? { ...entry, untypedAnswerClass: "string" as const }
+									: entry,
+							),
+						},
+					}),
+				).toEqual({
+					kind: "error",
+					message:
+						"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
+				});
+			}
+			const result = await submit(ready.mutation);
 			if (result.kind !== "followup") throw new Error(JSON.stringify(result));
 			const expected = receivedText ?? deviceValue;
 			const effects = {
@@ -4034,6 +4100,1410 @@ it.each([
 	},
 	20_000,
 );
+
+it("replays signed answers before saving mixed numeric calculations to the chosen case", async () => {
+	const ageId = testUuid("arithmetic-age");
+	const weightId = testUuid("arithmetic-weight");
+	const wholeId = testUuid("arithmetic-whole");
+	const decimalId = testUuid("arithmetic-decimal");
+	const textId = testUuid("arithmetic-text");
+	const rateId = testUuid("arithmetic-rate");
+	const smallId = testUuid("arithmetic-small");
+	const emptyId = testUuid("arithmetic-empty");
+	const invalidId = testUuid("arithmetic-invalid");
+	const hiddenCount = testUuid("arithmetic-hidden-count");
+	const age = term(formField(ageId));
+	const weight = term(formField(weightId));
+	const whole = term(formField(wholeId));
+	const decimal = term(formField(decimalId));
+	const convertedAge: Expression = { kind: "call", fn: "number", args: [age] };
+	const text = term(formField(textId));
+	const converted: Expression = { kind: "call", fn: "number", args: [text] };
+	const writes: CaseOperationWrite[] = [
+		{ property: "head", value: arith("+", age, converted) },
+		{ property: "implicit_sum", value: arith("+", age, text) },
+		{ property: "backwards", value: arith("-", text, age) },
+		{ property: "decimal_sum", value: arith("+", weight, text) },
+		{
+			property: "weighted",
+			value: arith("*", arith("-", age, converted), weight),
+		},
+		{ property: "ratio", value: arith("div", age, weight) },
+		// IntegerData loses the sign of zero, DecimalData keeps it.
+		// A conversion of the numerator must not affect either denominator.
+		{ property: "whole_zero", value: arith("div", age, whole) },
+		{
+			property: "converted_whole_zero",
+			value: arith("div", convertedAge, whole),
+		},
+		{ property: "decimal_zero", value: arith("div", age, decimal) },
+		{
+			property: "converted_decimal_zero",
+			value: arith("div", convertedAge, decimal),
+		},
+		{ property: "remainder", value: arith("mod", text, weight) },
+		{ property: "adjustment", value: { kind: "negate", value: converted } },
+		{ property: "unbounded", value: arith("div", text, arith("-", age, age)) },
+		{
+			property: "negative_infinity",
+			value: arith("div", text, {
+				kind: "negate",
+				value: arith("-", age, age),
+			}),
+		},
+		{
+			property: "small",
+			value: arith("*", text, term(formField(smallId))),
+		},
+		{
+			property: "fee",
+			value: arith("*", term(literal(3)), term(formField(rateId))),
+		},
+		{
+			property: "invalid",
+			value: arith("+", weight, term(formField(invalidId))),
+		},
+		{
+			property: "missing",
+			value: arith("+", weight, term(formField(emptyId))),
+		},
+		{
+			property: "guarded",
+			value: arith("+", weight, term(formField(emptyId))),
+			condition: neq(formField(emptyId), literal("")),
+		},
+		// Reading a numeric Hidden Value makes Preview replay the worker's
+		// answers against the signed opening before applying the case change.
+		{
+			property: "held_total",
+			value: arith("+", text, {
+				kind: "call",
+				fn: "number",
+				args: [term(formField(hiddenCount))],
+			}),
+		},
+	];
+	await checkSignedCaseArithmetic({
+		writes,
+		fields: [
+			{ uuid: ageId, kind: "int", id: "age" },
+			{ uuid: weightId, kind: "decimal", id: "weight" },
+			{ uuid: wholeId, kind: "int", id: "whole" },
+			{ uuid: decimalId, kind: "decimal", id: "fraction" },
+			{ uuid: textId, kind: "text", id: "full_name" },
+			{ uuid: rateId, kind: "text", id: "rate" },
+			{ uuid: smallId, kind: "decimal", id: "factor" },
+			{ uuid: emptyId, kind: "text", id: "optional_amount" },
+			{ uuid: invalidId, kind: "text", id: "note" },
+			{
+				uuid: hiddenCount,
+				kind: "hidden",
+				id: "hidden_count",
+				answerType: "int",
+				calculate: arith("+", age, term(literal(2))),
+			},
+		],
+		entered: {
+			age: "12",
+			weight: "2.5",
+			whole: "-0",
+			fraction: "-0",
+			full_name: "3.5",
+			rate: "0.07",
+			factor: "1.0E-4",
+			note: "Alice",
+		},
+		tamper: (answer) =>
+			answer.fieldUuid === textId ? { ...answer, value: "7" } : answer,
+		expected: {
+			head: "15.5",
+			implicit_sum: "15.5",
+			backwards: "-8.5",
+			weighted: "21.25",
+			ratio: "4.8",
+			whole_zero: "Infinity",
+			converted_whole_zero: "Infinity",
+			decimal_zero: "-Infinity",
+			converted_decimal_zero: "-Infinity",
+			remainder: "1",
+			adjustment: "-3.5",
+			unbounded: "Infinity",
+			negative_infinity: "-Infinity",
+			small: "3.5E-4",
+			fee: "0.21000000000000002",
+			decimal_sum: "6",
+			held_total: "17.5",
+			invalid: "",
+			missing: "",
+			guarded: "old",
+		},
+	});
+});
+
+it.each([
+	["Web Apps", "with scaling", webAppsDevice(), "number", "1", 0.0001],
+	["Android", "with scaling", androidDevice(), "string", "", 0.0001],
+	["Web Apps", "without scaling", webAppsDevice(), "number", undefined, 0.0001],
+	["Android", "without scaling", androidDevice(), "string", undefined, 0.0001],
+	["Web Apps", "against '01'", webAppsDevice(), "number", undefined, "01"],
+	["Android", "against '01'", androidDevice(), "string", undefined, "01"],
+] as const)(
+	"replays the %s read of a missing property before comparing a Hidden Value %s",
+	async (_, _comparison, device, held, scaled, threshold) => {
+		const selected =
+			"instance('casedb')/casedb/case[@case_id = instance('commcaresession')/session/data/case_id]";
+		const mixed = testUuid("arithmetic-mixed");
+		// Web Apps runs the display condition first, caching a blank scaled
+		// child. Android counts before that read. Both branches submit the
+		// same text. Only the double equals 0.0001 or turns '01' into 1.
+		const original = threshold === "01" ? "1" : "1.0E-4";
+		const number = threshold === "01" ? "1" : "0.0001";
+		const writes: CaseOperationWrite[] = [
+			{ property: "original", value: term(formField(mixed)) },
+			{
+				property: "comparison",
+				value: ifExpr(
+					eq(formField(mixed), literal(threshold)),
+					term(literal("A")),
+					ifExpr(
+						eq(formField(mixed), literal(2)),
+						term(literal("B")),
+						term(literal("C")),
+					),
+				),
+			},
+		];
+		if (scaled !== undefined)
+			writes.push({
+				property: "scaled",
+				value: arith(
+					"*",
+					{ kind: "call", fn: "number", args: [term(formField(mixed))] },
+					term(literal(10000)),
+				),
+			});
+		await checkSignedCaseArithmetic({
+			device,
+			before: { original: "old" },
+			reads: ["scaled"],
+			fields: [
+				{
+					uuid: mixed,
+					kind: "hidden",
+					id: "mixed",
+					calculate: `if(count(${selected}[@status = 'open']/scaled) = 1, ${number}, '${original}')`,
+				},
+				{ kind: "text", id: "note" },
+				{
+					kind: "text",
+					id: "reason",
+					relevant: `count(${selected}[scaled = 'yes']) > 0`,
+				},
+			],
+			writes,
+			entered: { note: "Visited" },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== mixed) return answer;
+				expect(answer).toMatchObject({
+					value: original,
+					calculatedClass: held,
+				});
+				return {
+					...answer,
+					calculatedClass: held === "number" ? "string" : "number",
+				};
+			},
+			expected: {
+				original,
+				comparison: held === "number" ? "A" : "C",
+				...(scaled !== undefined && { scaled }),
+			},
+		});
+	},
+);
+
+it.each([
+	["", ""],
+	["0", "0"],
+	["2.5", "7.5"],
+] as const)(
+	"multiplies a generated amount by an optional Decimal (%s)",
+	async (price, cost) => {
+		const amount = testUuid("cost-amount");
+		const quantity = testUuid("cost-quantity");
+		const rate = testUuid("cost-price");
+		const total = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: amount,
+				facet: { role: "property", name: "total" },
+			},
+			spelling: "absolute",
+		});
+		await checkSignedCaseArithmetic({
+			fields: [
+				{ uuid: quantity, kind: "text", id: "quantity" },
+				{ uuid: rate, kind: "decimal", id: "price" },
+			],
+			entered: { quantity: "3", ...(price !== "" && { price }) },
+			producer: {
+				uuid: amount,
+				id: "save_quantity",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(quantity))],
+						},
+					},
+				],
+			},
+			writes: [
+				{ property: "cost", value: arith("*", total, term(formField(rate))) },
+			],
+			expected: { total: "3", cost },
+		});
+	},
+);
+
+it.each([
+	["1", "ID-1", "yes"],
+	["3000000000", "ID-3.0E9", "no"],
+	["0.0001", "ID-1.0E-4", "no"],
+] as const)(
+	"replays a Hidden Value copying a generated update of %s before formatting and comparing it",
+	async (entered, label, matched) => {
+		const amount = testUuid("generated-amount");
+		const copy = testUuid("copied-update");
+		const producer = testUuid("make-case");
+		const decimal = entered === "0.0001";
+		const submitted = decimal ? "1.0E-4" : entered;
+		await checkSignedCaseArithmetic({
+			...(decimal && {
+				otherCase: {
+					existingId: submitted,
+					alternateIds: [entered],
+					expectedName: "Other",
+				},
+				links: [
+					{
+						identifier: "parent",
+						relationship: "child",
+						targetType: "patient",
+						keepTargetId: true,
+						target: {
+							kind: "expression",
+							expr: ifExpr(
+								eq(formField(amount), literal(entered)),
+								term(formField(copy)),
+								term(literal("other")),
+							),
+						},
+					},
+				],
+			}),
+			producer: {
+				uuid: producer,
+				id: "make_case",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "make_case"],
+				},
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(amount))],
+						},
+					},
+				],
+			},
+			fields: [
+				{ uuid: amount, kind: "text", id: "amount" },
+				{
+					uuid: copy,
+					kind: "hidden",
+					id: "copy",
+					calculate: term({
+						kind: "form-node",
+						node: {
+							kind: "form-case-effect",
+							operation: producer,
+							facet: { role: "property", name: "total" },
+						},
+						spelling: "absolute",
+					}),
+				},
+			],
+			writes: [
+				{
+					property: "label",
+					value: concat(term(literal("ID-")), term(formField(copy))),
+				},
+				{
+					property: "matched",
+					value: ifExpr(
+						eq(formField(copy), literal("01")),
+						term(literal("yes")),
+						term(literal("no")),
+					),
+				},
+			],
+			entered: { amount: entered },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== copy) return answer;
+				expect(answer).toMatchObject({
+					value: submitted,
+					calculatedClass: "number",
+				});
+				return { ...answer, calculatedClass: "string" };
+			},
+			expected: { total: submitted, label, matched },
+		});
+		if (decimal) {
+			const links = await h
+				.pool()
+				.query(
+					`SELECT ancestor_id FROM case_indices WHERE case_id='selected' AND identifier='parent'`,
+				);
+			expect(links.rows).toEqual([{ ancestor_id: submitted }]);
+		}
+	},
+);
+
+it.each(["name", "ID"] as const)(
+	"replays a Hidden Value copying a raw case %s before formatting and comparing it",
+	async (facet) => {
+		const amount = testUuid("raw-case-amount");
+		const total = testUuid("raw-case-total");
+		const other = testUuid("raw-case-change");
+		const copy = testUuid("raw-case-copy");
+		// The case leaf and its copy submit the digits. Only the number formats
+		// in scientific notation and compares equal to the zero-padded spelling.
+		const digits = "3000000000";
+		const generatedTotal = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: total,
+				facet: { role: "property", name: "total" },
+			},
+			spelling: "absolute",
+		});
+		const operation: CaseOperation =
+			facet === "name"
+				? {
+						uuid: other,
+						id: "make_case",
+						action: "create",
+						caseType: "patient",
+						target: { kind: "new" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "make_case"],
+							createScalars: { rawName: true },
+						},
+						name: generatedTotal,
+					}
+				: {
+						uuid: other,
+						id: "update_case",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "expression", expr: generatedTotal },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "update_case"],
+							keepTargetId: true,
+						},
+						rename: term(literal("Visited")),
+					};
+		await checkSignedCaseArithmetic({
+			producer: {
+				uuid: total,
+				id: "save_total",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "save_total"],
+				},
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(amount))],
+						},
+					},
+				],
+			},
+			otherCase: {
+				operation,
+				...(facet === "ID" && { existingId: digits }),
+				expectedName: facet === "name" ? digits : "Visited",
+			},
+			fields: [
+				{ uuid: amount, kind: "text", id: "amount" },
+				{
+					uuid: copy,
+					kind: "hidden",
+					id: "copy",
+					calculate: term({
+						kind: "form-node",
+						node: {
+							kind: "form-case-effect",
+							operation: other,
+							facet: { role: facet === "name" ? "case-name" : "case-id" },
+						},
+						spelling: "absolute",
+					}),
+				},
+			],
+			writes: [
+				{
+					property: "label",
+					value: concat(term(literal("ID-")), term(formField(copy))),
+				},
+				{
+					property: "matched",
+					value: ifExpr(
+						eq(formField(copy), literal("03000000000")),
+						term(literal("yes")),
+						term(literal("no")),
+					),
+				},
+			],
+			entered: { amount: digits },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== copy) return answer;
+				expect(answer).toMatchObject({
+					value: digits,
+					calculatedClass: "number",
+				});
+				return { ...answer, calculatedClass: "string" };
+			},
+			expected: { total: digits, label: "ID-3.0E9", matched: "yes" },
+		});
+	},
+);
+
+it.each([
+	["typed", "3000000000", "3000000000", "3000000000"],
+	["direct", "3000000000", "3000000000", "3.0E9"],
+	["typed", "317", "0317", "0317"],
+	["typed link only", "317", "0317", "0317"],
+	["text", "317", "317", "317"],
+	["direct", "317", "317", "317"],
+	["ambiguous target", "317", "317", undefined],
+	["ambiguous link", "317", "317", undefined],
+] as const)(
+	"resolves a generated case ID for a target and parent link (%s, %s against %s)",
+	async (mode, digits, existingId, formatted) => {
+		const selection = testUuid("link-selection");
+		const total = testUuid("link-total");
+		const generatedTotal = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: total,
+				facet: { role: "property", name: "total" },
+			},
+			spelling: "absolute",
+		});
+		const parent = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: arithmeticSave,
+				facet: { role: "link", name: "parent" },
+			},
+			spelling: "absolute",
+		});
+		const lookup: Expression =
+			mode === "text"
+				? { kind: "call", fn: "string", args: [generatedTotal] }
+				: generatedTotal;
+		const renameParent: CaseOperation = {
+			uuid: testUuid("rename-parent"),
+			id: "rename_parent",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "expression", expr: lookup },
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "rename_parent"],
+				...((mode === "direct" || mode === "ambiguous link") && {
+					keepTargetId: true as const,
+				}),
+			},
+			rename: term(literal("Visited")),
+		};
+		// A typed lookup returns the matched ID as text. A direct calculation
+		// keeps the number and submits its exact digits. With both 317 and 0317
+		// restored, prepare a valid submission for 3170 before trying 317.
+		const controlId = formatted === undefined ? "3170" : undefined;
+		await checkSignedCaseArithmetic({
+			fields: [{ uuid: selection, kind: "text", id: "selection" }],
+			entered: { selection: controlId ?? digits },
+			producer: {
+				uuid: total,
+				id: "save_total",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "save_total"],
+				},
+				writes: [
+					{
+						property: "total",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(selection))],
+						},
+					},
+				],
+			},
+			otherCase: {
+				existingId,
+				// Core trims the type on restore. The ID keeps its spelling.
+				...((mode === "text" || mode === "typed link only") && {
+					storedType: "  patient  ",
+				}),
+				alternateIds: [
+					...(existingId === "317" ? ["0317"] : []),
+					...(controlId ? [controlId] : []),
+				],
+				expectedName: mode === "typed link only" ? "Other" : "Visited",
+				operation: mode === "typed link only" ? undefined : renameParent,
+			},
+			links: [
+				{
+					identifier: "parent",
+					relationship: "child",
+					targetType: "patient",
+					target: { kind: "expression", expr: lookup },
+					...((mode === "direct" || mode === "ambiguous target") && {
+						keepTargetId: true as const,
+					}),
+				},
+			],
+			writes:
+				formatted === undefined
+					? [{ property: "note", value: term(literal("Visited")) }]
+					: [
+							{
+								property: "parent_label",
+								value: { kind: "call", fn: "string", args: [parent] },
+							},
+						],
+			expected:
+				formatted === undefined
+					? {
+							rejectedSlot: mode === "ambiguous target" ? "target" : "link: 0",
+							fieldId: "selection",
+							fieldUuid: selection,
+							ambiguousValue: digits,
+						}
+					: { total: digits, parent_label: formatted },
+		});
+		const saved = await h.pool().query(
+			`SELECT ancestor_id, target_case_type, relationship FROM case_indices
+			 WHERE case_id='selected' AND identifier='parent'`,
+		);
+		if (formatted === undefined) expect(saved.rows).toEqual([]);
+		else
+			expect(saved.rows).toEqual([
+				{
+					ancestor_id: existingId,
+					target_case_type: "patient",
+					relationship: "child",
+				},
+			]);
+	},
+);
+
+const arithmeticSave = testUuid("arithmetic-save");
+
+it("preserves a repeated case ID through a Hidden Value, id-of and a parent link", async () => {
+	const size = testUuid("row-count");
+	const repeat = testUuid("row-repeat");
+	const amount = testUuid("row-amount");
+	const total = testUuid("row-total");
+	const create = testUuid("row-create");
+	const copy = testUuid("row-copy");
+	const digits = "3000000000";
+	const generatedTotal = term({
+		kind: "form-node",
+		node: {
+			kind: "form-case-effect",
+			operation: total,
+			facet: { role: "property", name: "total" },
+		},
+		spelling: "absolute",
+	});
+	const parent = term({
+		kind: "form-node",
+		node: {
+			kind: "form-case-effect",
+			operation: arithmeticSave,
+			facet: { role: "link", name: "parent" },
+		},
+		spelling: "absolute",
+	});
+	// A repeat calculates the ID in the row. Core keeps the number when
+	// other nodes read it, but the new case and its link submit the digits.
+	await checkSignedCaseArithmetic({
+		fields: [
+			{ kind: "int", id: "size", uuid: size },
+			{
+				kind: "repeat",
+				id: "rows",
+				uuid: repeat,
+				repeat_mode: "count_bound",
+				repeat_count: term(formField(size)),
+				children: [
+					{ kind: "text", id: "amount", uuid: amount },
+					{
+						kind: "hidden",
+						id: "copy",
+						uuid: copy,
+						calculate: term({
+							kind: "form-node",
+							node: {
+								kind: "form-case-effect",
+								operation: create,
+								facet: { role: "case-id" },
+							},
+							spelling: "relative",
+						}),
+					},
+				],
+			},
+		],
+		entered: { size: "1", "rows[0]/amount": digits },
+		producer: {
+			uuid: total,
+			id: "save_total",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "session" },
+			forEach: { repeat },
+			writes: [
+				{
+					property: "total",
+					value: {
+						kind: "call",
+						fn: "number",
+						args: [term(formField(amount))],
+					},
+				},
+			],
+		},
+		otherCase: {
+			operation: {
+				uuid: create,
+				id: "make_parent",
+				action: "create",
+				caseType: "patient",
+				target: { kind: "new", expr: generatedTotal },
+				forEach: { repeat },
+				name: term(literal("Parent")),
+			},
+			expectedId: digits,
+			expectedName: "Parent",
+		},
+		links: [
+			{
+				identifier: "parent",
+				relationship: "child",
+				targetType: "patient",
+				target: { kind: "op", opUuid: create },
+			},
+		],
+		writes: [
+			{
+				property: "label",
+				value: concat(term(literal("ID-")), term(formField(copy))),
+			},
+			{
+				property: "matched",
+				value: ifExpr(
+					eq(formField(copy), literal("03000000000")),
+					term(literal("yes")),
+					term(literal("no")),
+				),
+			},
+			{
+				property: "created_label",
+				value: concat(term(literal("ID-")), idOf(create)),
+			},
+			{
+				property: "parent_label",
+				value: { kind: "call", fn: "string", args: [parent] },
+			},
+		],
+		tamper: (answer) => {
+			if (answer.fieldUuid !== copy) return answer;
+			expect(answer).toMatchObject({
+				value: digits,
+				calculatedClass: "number",
+			});
+			return { ...answer, calculatedClass: "string" };
+		},
+		expected: {
+			total: digits,
+			label: "ID-3.0E9",
+			matched: "yes",
+			created_label: "ID-3.0E9",
+			parent_label: "3.0E9",
+		},
+	});
+	const saved = await h.pool().query(
+		`SELECT ancestor_id FROM case_indices
+		 WHERE case_id='selected' AND identifier='parent'`,
+	);
+	expect(saved.rows).toEqual([{ ancestor_id: digits }]);
+});
+
+it.each([
+	["boolean", "2", "1", "same", 1],
+	["number", "2", "1", "different", 1],
+	["boolean", "0", "1", "different", 1],
+	["boolean", "0", "0", "same", 1],
+	["boolean", "2", "0", "different", 1],
+	["boolean", "2", "1", "same", "1"],
+	["string", "2", "1", "different", "1"],
+] as const)(
+	"compares a signed %s Hidden Value with a generated case number of %s before and after copying %s (%s beside %j)",
+	async (held, amount, spelling, comparison, alternative) => {
+		const source = testUuid("amount-source");
+		const flag = testUuid("amount-flag");
+		const mixed = testUuid("amount-mixed");
+		const save = testUuid("save-amount");
+		const generated = (name: string) =>
+			term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation: save,
+					facet: { role: "property", name },
+				},
+				spelling: "absolute",
+			});
+		const hidden = term(formField(mixed));
+		const number = generated("amount");
+		const copy = generated("flag_copy");
+		const secondCopy = generated("second_copy");
+		const label = (value: Expression): Expression => ({
+			kind: "concat",
+			parts: [term(literal("flag=")), value],
+		});
+		const flagLabel = `flag=${held === "boolean" ? String(spelling === "1") : spelling}`;
+		const compare = (left: Expression, right: Expression) =>
+			ifExpr(
+				eq(left, right),
+				term(literal("same")),
+				term(literal("different")),
+			);
+		// Core compares true() with the truth of 2 even though both true()
+		// and numeric 1 submit "1". A copied false() takes the fallback in
+		// cond() even though the submitted "0" would be truthy as text.
+		await checkSignedCaseArithmetic({
+			fields: [
+				{ uuid: source, kind: "text", id: "source" },
+				{ uuid: flag, kind: "text", id: "flag" },
+				{
+					uuid: mixed,
+					kind: "hidden",
+					id: "mixed",
+					calculate: ifExpr(
+						neq(formField(flag), literal("boolean")),
+						term(literal(alternative)),
+						spelling === "1" ? matchAll() : matchNone(),
+					),
+				},
+			],
+			producer: {
+				uuid: save,
+				id: "save_amount",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "amount",
+						value: {
+							kind: "call",
+							fn: "number",
+							args: [term(formField(source))],
+						},
+					},
+					{ property: "flag_copy", value: hidden },
+					{ property: "second_copy", value: copy },
+				],
+			},
+			writes: [
+				{ property: "comparison", value: compare(number, hidden) },
+				{ property: "copied", value: compare(number, copy) },
+				{ property: "copied_twice", value: compare(number, secondCopy) },
+				{ property: "matches_original", value: compare(copy, hidden) },
+				{ property: "label", value: label(hidden) },
+				{ property: "copied_label", value: label(secondCopy) },
+				{
+					property: "compared_blank",
+					value: compare(secondCopy, term(literal(null))),
+				},
+				{
+					property: "compared_empty",
+					value: compare(term(literal("")), secondCopy),
+				},
+				{
+					property: "truth",
+					value: {
+						kind: "call",
+						fn: "cond",
+						args: [secondCopy, term(literal("yes")), term(literal("no"))],
+					},
+				},
+			],
+			entered: { source: amount, flag: held },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== mixed) return answer;
+				expect(answer).toMatchObject({
+					value: spelling,
+					calculatedClass: held,
+				});
+				return {
+					...answer,
+					calculatedClass: held === "boolean" ? "number" : "boolean",
+				};
+			},
+			expected: {
+				amount,
+				flag_copy: spelling,
+				second_copy: spelling,
+				comparison,
+				copied: comparison,
+				copied_twice: comparison,
+				matches_original: "same",
+				label: flagLabel,
+				copied_label: flagLabel,
+				compared_blank: spelling === "0" ? "same" : "different",
+				compared_empty: spelling === "0" ? "same" : "different",
+				truth: spelling === "1" ? "yes" : "no",
+			},
+		});
+	},
+);
+
+it.each([
+	["blue", "direct save"],
+	["01", "direct save"],
+	["01", "filter only"],
+] as const)(
+	"counts generated case updates with each repeat row's Hidden Value class (1 and %s, %s)",
+	async (text, mode) => {
+		const size = testUuid("visit-count");
+		const repeat = testUuid("visit-rows");
+		const flag = testUuid("visit-flag");
+		const hidden = testUuid("visit-hidden");
+		const save = testUuid("save-label");
+		const direct = mode === "direct save";
+		const candidate = term({ ...formField(hidden), spelling: "relative" });
+		const current = term({ ...formField(hidden), spelling: "current" });
+		const labels = (where: Expression) =>
+			count(
+				term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation: save,
+						facet: { role: "property", name: "label" },
+					},
+					spelling: "absolute",
+					filters: [{ step: { kind: "field", uuid: repeat }, where: [where] }],
+				}),
+			);
+		const numericRow = eq(formField(flag), literal("number"));
+		// Both rows update the selected case. Keep each row's count separately
+		// so the second update cannot hide a wrong count in the first.
+		const writes: CaseOperationWrite[] = [
+			{
+				property: "from_number",
+				value: labels(eq(candidate, literal("1"))),
+				condition: numericRow,
+			},
+			{
+				property: "from_text",
+				value: labels(eq(candidate, literal("1"))),
+				condition: eq(formField(flag), literal("text")),
+			},
+			{ property: "padded", value: labels(eq(candidate, literal("01"))) },
+		];
+		if (direct)
+			writes.push(
+				{ property: "matching_origin", value: labels(eq(candidate, current)) },
+				{ property: "origin_is_one", value: labels(eq(current, literal("1"))) },
+			);
+		await checkSignedCaseArithmetic({
+			producer: {
+				uuid: save,
+				id: "save_label",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				forEach: { repeat },
+				writes: [
+					{ property: "label", value: term(formField(direct ? hidden : flag)) },
+				],
+			},
+			fields: [
+				{ kind: "int", id: "size", uuid: size },
+				{
+					kind: "repeat",
+					id: "rows",
+					uuid: repeat,
+					repeat_mode: "count_bound",
+					repeat_count: term(formField(size)),
+					children: [
+						{ kind: "text", id: "flag", uuid: flag },
+						{
+							kind: "hidden",
+							id: "mixed",
+							uuid: hidden,
+							calculate: ifExpr(
+								numericRow,
+								term(literal(1)),
+								term(literal(text)),
+							),
+						},
+					],
+				},
+			],
+			writes,
+			entered: { size: "2", "rows[0]/flag": "number", "rows[1]/flag": "text" },
+			tamper: (answer) =>
+				answer.fieldUuid === size ? { ...answer, value: "1" } : answer,
+			expected: {
+				label: direct ? text : "text",
+				from_number: "1",
+				from_text: "1",
+				padded: text === "01" ? "2" : "1",
+				...(direct && {
+					matching_origin: text === "01" ? "2" : "1",
+					origin_is_one: "0",
+				}),
+			},
+		});
+	},
+);
+
+it.each([
+	["", "blank"],
+	["2", "two"],
+	["3", "other"],
+] as const)(
+	"uses the Whole Number answer %j to choose the %s switch result",
+	async (answer, expected) => {
+		const countId = testUuid("switch-count");
+		await checkSignedCaseArithmetic({
+			fields: [{ uuid: countId, kind: "int", id: "count" }],
+			writes: [
+				{
+					property: "result",
+					value: switchExpr(
+						term(formField(countId)),
+						[
+							switchCase(literal(null), term(literal("blank"))),
+							switchCase(literal(2), term(literal("two"))),
+						],
+						term(literal("other")),
+					),
+				},
+			],
+			entered: answer === "" ? {} : { count: answer },
+			expected: { result: expected },
+		});
+	},
+);
+
+it.each([
+	["date", dateCoerce(term(literal("1970-01-08"))), "1970-01-08", "7"],
+	["boolean", matchNone(), "0", "0"],
+] as const)(
+	"replays a Hidden Value holding a %s before saving both its text and its number",
+	async (held, alternative, original, converted) => {
+		const flag = testUuid("mixed-flag");
+		const mixed = testUuid("mixed-value");
+		// A fixed date keeps the day count independent of the test clock.
+		// In UTC, Core counts 8 January 1970 as seven days after the epoch.
+		await checkSignedCaseArithmetic({
+			fields: [
+				{ uuid: flag, kind: "text", id: "flag" },
+				{
+					uuid: mixed,
+					kind: "hidden",
+					id: "mixed",
+					calculate: ifExpr(
+						eq(formField(flag), literal("yes")),
+						term(literal(1)),
+						alternative,
+					),
+				},
+			],
+			writes: [
+				{ property: "original", value: term(formField(mixed)) },
+				{
+					property: "converted",
+					value: { kind: "call", fn: "number", args: [term(formField(mixed))] },
+				},
+			],
+			entered: { flag: "no" },
+			tamper: (answer) => {
+				if (answer.fieldUuid !== mixed) return answer;
+				expect(answer).toMatchObject({
+					value: original,
+					calculatedClass: held,
+				});
+				return { ...answer, calculatedClass: "number" };
+			},
+			expected: { original, converted },
+		});
+	},
+);
+
+async function checkSignedCaseArithmetic({
+	fields,
+	producer,
+	otherCase,
+	links,
+	writes,
+	reads = [],
+	device = webAppsDevice(),
+	before = Object.fromEntries(writes.map(({ property }) => [property, "old"])),
+	entered,
+	tamper,
+	expected,
+}: {
+	fields: FieldSpec[];
+	producer?: CaseOperation;
+	otherCase?: {
+		operation?: CaseOperation;
+		existingId?: string;
+		alternateIds?: string[];
+		storedType?: string;
+		expectedId?: string;
+		expectedName: string;
+	};
+	links?: CaseOperation["links"];
+	writes: CaseOperationWrite[];
+	reads?: string[];
+	device?: PreviewDevice;
+	before?: Record<string, string>;
+	entered: Record<string, string>;
+	tamper?: (answer: SubmissionAnswerEntry) => SubmissionAnswerEntry;
+	expected:
+		| Record<string, string>
+		| {
+				rejectedSlot: "target" | "link: 0";
+				fieldId: string;
+				fieldUuid: string;
+				ambiguousValue: string;
+		  };
+}) {
+	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic case arithmetic opening");
+	const app = "signed-case-arithmetic";
+	const form = testUuid("arithmetic-visit");
+	const properties = new Set([
+		...(producer?.writes ?? []).map(({ property }) => property),
+		...writes.map(({ property }) => property),
+		...reads,
+	]);
+	const source = buildDoc(
+		{
+			appId: app,
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [...properties].map((property) => ({
+						name: property,
+						label: property,
+						data_type: "text" as const,
+					})),
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: form,
+							name: "Visit",
+							type: "followup",
+							fields,
+						},
+					],
+				},
+			],
+		},
+		(draft) => {
+			draft.forms[form].caseOperations = [
+				...(producer ? [producer] : []),
+				...(otherCase?.operation ? [otherCase.operation] : []),
+				{
+					uuid: arithmeticSave,
+					id: "save_results",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					...(producer?.forEach && { forEach: producer.forEach }),
+					...(links && { links }),
+					writes,
+				},
+			];
+		},
+	);
+	expect(runValidation(source, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	if (
+		links?.some(
+			({ target, keepTargetId }) =>
+				target?.kind === "expression" && !keepTargetId,
+		)
+	)
+		expect(formNeedsOpeningEvidence(source, form)).toBe(true);
+	await h.seedAppWithBlueprint(source, {
+		id: app,
+		owner: member.id,
+		projectId: project,
+	});
+	const pool = h.pool();
+	await pool.query(
+		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
+		 VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
+		[member.session, member.id],
+	);
+	const neighbor = { [writes[0].property]: "unchanged" };
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		 VALUES ($1,$2,'selected','patient','Selected','open',$3,$4),
+		        ($1,$2,'unrelated','patient','Unrelated','open',$3,$5)`,
+		[app, project, member.id, before, neighbor],
+	);
+	const existing = otherCase?.existingId;
+	const existingIds = [...(otherCase?.alternateIds ?? []), existing]
+		.filter((id) => id !== undefined)
+		.sort();
+	const restoredOthers = existingIds.map((case_id) => ({
+		case_id,
+		case_name: "Other",
+		properties: {},
+	}));
+	if (existingIds.length)
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			 SELECT $1,$2,id,$5,'Other','open',$4,'{}' FROM unnest($3::text[]) AS id`,
+			[
+				app,
+				project,
+				existingIds,
+				member.id,
+				otherCase?.storedType ?? "patient",
+			],
+		);
+	const savedCases = async () =>
+		(
+			await pool.query(
+				`SELECT case_id, case_name, properties FROM cases
+				 WHERE app_id=$1 AND project_id=$2 AND btrim(case_type)='patient' ORDER BY case_id`,
+				[app, project],
+			)
+		).rows;
+	const context = await resolveAuthorizedPreviewContext({
+		appId: app,
+		device,
+		loadBlueprint: true,
+		required: "edit",
+	});
+	if (context.kind !== "ready" || !context.blueprint)
+		throw new Error(JSON.stringify(context));
+	const doc = hydratePersistedBlueprint(context.blueprint);
+	const [module] = doc.moduleOrder;
+	const blueprintDigest = await blueprintRevisionDigest(doc);
+	const run = v7();
+	const entry = v7();
+	const opened = await readFormOpeningAction(
+		{ app, module, form, run, entry, blueprintDigest, bound: ["selected"] },
+		device,
+	);
+	if (opened.kind !== "opening" || !opened.projection.complete)
+		throw new Error(JSON.stringify(opened));
+	const snapshot = restoreOpeningCases(opened.projection.cases);
+	const selected = snapshot.rows.find(({ case_id }) => case_id === "selected");
+	if (!selected)
+		throw new Error("The selected case is missing from the restore.");
+	const store = createBlueprintDocStore();
+	store.getState().load(doc);
+	const engine = new EngineController(
+		new XPathRuntime({ workerFactory: createInProcessXPathWorkerFactory() }),
+	);
+	try {
+		engine.setDocStore(store);
+		engine.setPreviewDevice(device);
+		engine.setPreviewIdentity(context.identity);
+		await engine.activateFormAsync(form, undefined, snapshot, undefined, {
+			appId: app,
+			boundCases: [previewCaseChoiceOf(selected)],
+			openedEntryKey: entry,
+			openingCheckpoint: opened.projection.openingCheckpoint,
+			openingIdentity: opened.projection.workerIdentity,
+			menuSelections: {},
+			heldEntryValues: opened.projection.resolvedEntries,
+			openingLookup: restoreOpeningLookup(opened.projection.lookup),
+		});
+		for (const [id, value] of Object.entries(entered)) {
+			expect(await engine.setValueAtAsync(`/data/${id}`, value)).toBe(true);
+		}
+		const checked = await engine.validateAllAsync();
+		expect(checked.kind).toBe("valid");
+		const ready = await engine.computeSubmissionMutationAsync(
+			{ caseIds: ["selected"] },
+			entry,
+			checked,
+		);
+		if (!ready?.mutation.operationAnswers)
+			throw new Error("Expected the answers for the case change.");
+		const answers = ready.mutation.operationAnswers;
+		const submit = async (operationAnswers: typeof answers) => {
+			const packed = await packSubmissionWorkerHistory({
+				...ready.mutation,
+				formOpening: { module, run, evidence: opened.evidence },
+				operationAnswers,
+			});
+			return submitFormAction(
+				packed.mutation,
+				app,
+				blueprintDigest,
+				"UTC",
+				undefined,
+				undefined,
+				device,
+				undefined,
+				run,
+				undefined,
+				undefined,
+				packed.historyData,
+			);
+		};
+		const expectUnchanged = async () => {
+			expect(await savedCases()).toEqual([
+				...restoredOthers,
+				{ case_id: "selected", case_name: "Selected", properties: before },
+				{ case_id: "unrelated", case_name: "Unrelated", properties: neighbor },
+			]);
+		};
+		if (tamper) {
+			expect(answers.workerHistory).toBeDefined();
+			const changed = {
+				...answers,
+				root: answers.root.map(tamper),
+				repeats: answers.repeats.map((scope) => ({
+					...scope,
+					iterations: scope.iterations.map((row) => row.map(tamper)),
+				})),
+			};
+			expect(await submit(changed)).toEqual({
+				kind: "error",
+				message:
+					"This form’s earlier answers or calculated values no longer match. You can reopen the form and try again.",
+			});
+			await expectUnchanged();
+		} else {
+			expect(answers.workerHistory).toBeUndefined();
+		}
+		if ("rejectedSlot" in expected) {
+			const { fieldId, fieldUuid, ambiguousValue } = expected;
+			expect(answers.root).toContainEqual(
+				expect.objectContaining({ fieldUuid, value: entered[fieldId] }),
+			);
+			// The engine stops on the ambiguous lookup. Check the server guard
+			// independently by changing just that answer in the valid request.
+			expect(
+				await engine.setValueAtAsync(`/data/${fieldId}`, ambiguousValue),
+			).toBe(false);
+			const result = await submit({
+				...answers,
+				root: answers.root.map((answer) =>
+					answer.fieldUuid === fieldUuid
+						? { ...answer, value: ambiguousValue }
+						: answer,
+				),
+			});
+			expect(result, JSON.stringify(result)).toMatchObject({
+				kind: "submission-rejected",
+				rejection: {
+					kind: "expression",
+					reason: "several-values",
+					slot: expected.rejectedSlot,
+				},
+			});
+			await expectUnchanged();
+			const receipts = await pool.query(
+				"SELECT 1 FROM form_submission_intents WHERE app_id=$1 AND entry_key=$2",
+				[app, entry],
+			);
+			expect(receipts.rows).toEqual([]);
+			return;
+		}
+		const result = await submit(answers);
+		if (result.kind !== "followup") throw new Error(JSON.stringify(result));
+		expect(
+			result.caseDatabasePatch?.rows.find((row) => row.case_id === "selected")
+				?.properties,
+		).toEqual(expected);
+		expect(await savedCases()).toEqual([
+			...restoredOthers.filter((row) => row.case_id !== existing),
+			...(otherCase
+				? [
+						{
+							case_id:
+								existing ??
+								otherCase.expectedId ??
+								(otherCase.operation &&
+									opened.projection.caseCreateIds?.[otherCase.operation.uuid]),
+							case_name: otherCase.expectedName,
+							properties: {},
+						},
+					]
+				: []),
+			{ case_id: "selected", case_name: "Selected", properties: expected },
+			{ case_id: "unrelated", case_name: "Unrelated", properties: neighbor },
+		]);
+	} finally {
+		engine.dispose();
+		await engine.awaitSettled();
+	}
+}
 
 const EARLIER_PREVIEW =
 	"This form was opened in an earlier version of Preview, so we couldn't check its calculated values. You can refresh the page and open the form again to submit it.";
@@ -7034,22 +8504,35 @@ it.each([
 );
 
 it.each([
-	"manual",
-	"calculated",
-	"calculated across types",
-	"calculated on an unlisted type",
+	["manual", "visitor", "held", "android", "open"],
+	["calculated", "visitor", "held", "android", "open"],
+	["calculated", "outreach", "held", "android", "open"],
+	["calculated", "outreach_external", "held", "android", "open"],
+	["Search", "outreach", "held", "android", "open"],
+	["Search", "outreach", "claim", "android", "open"],
+	["primary-only Search", "outreach", "held", "android", "refuse"],
+	["Search", "outreach", "held", "web-apps", "list"],
+	["Search", "outreach", "claim", "web-apps", "list"],
+	["Search", "visitor", "claim", "web-apps", "open"],
+	["cleared Search", "visitor", "held", "web-apps", "open"],
+	["cleared Search", "visitor", "claim", "android", "open"],
+	["hidden Search", "visitor", "held", "web-apps", "open"],
+	["empty starting Search", "visitor", "held", "android", "open"],
+	["shortcut Search", "visitor", "held", "android", "open"],
 ] as const)(
-	"opens a shared Advanced form on its %s replacement of the primary record",
-	async (source) => {
+	"a shared Advanced form's %s replacement of its primary record (%s, %s, %s) reaches %s",
+	async (source, actualType, access, platform, outcome) => {
 		const shared = testUuid("shared-primary-replacement");
 		const replacement = "visitor-replacement";
-		const actualType =
-			source === "calculated on an unlisted type"
-				? "outreach_external"
-				: source === "calculated across types"
-					? "outreach"
-					: "visitor";
-		const { app, pool, request, device, doc } = await openPracticeForm(
+		const shortcut = testUuid("shortcut-to-visits");
+		const searching = source !== "manual" && source !== "calculated";
+		const {
+			app,
+			pool,
+			request,
+			device: initialDevice,
+			doc,
+		} = await openPracticeForm(
 			2,
 			(blueprint) => {
 				const [menu, visitorMenu] = blueprint.moduleOrder;
@@ -7060,13 +8543,68 @@ it.each([
 				);
 				if (!selections || !primary)
 					throw new Error("The visit needs its own choice.");
-				blueprint.modules[visitorMenu].caseType = "visitor";
-				blueprint.modules[visitorMenu].caseListConfig = caseListConfig([
+				const visitors = blueprint.modules[visitorMenu];
+				visitors.caseType = "visitor";
+				visitors.caseListConfig = caseListConfig([
 					{ field: "case_name", header: "Visitor" },
 				]);
 				blueprint.caseTypes?.push({ name: "visitor", properties: [] });
-				if (actualType === "outreach")
-					blueprint.caseTypes?.push({ name: actualType, properties: [] });
+				if (searching || actualType === "outreach")
+					blueprint.caseTypes?.push({ name: "outreach", properties: [] });
+				if (searching) {
+					blueprint.appSettings.runsOnlyOn = platform;
+					if (source === "Search" && actualType === "visitor") {
+						// This list normally asks for a person first. The shared
+						// form uses it directly after its own independent choice.
+						visitors.caseListMenuItem = { label: "All visitors" };
+						visitors.parentCaseModuleUuid = menu;
+					}
+					const defaults = new Map([
+						["cleared Search", "other-visitor"],
+						["hidden Search", replacement],
+						["empty starting Search", ""],
+					]);
+					const start = defaults.get(source);
+					visitors.caseListConfig.additionalCaseTypes = ["outreach"];
+					visitors.caseListConfig.searchInputs = [
+						simpleSearchInputDef(
+							testUuid("visitor-id"),
+							"case_id",
+							"Visitor ID",
+							"text",
+							"case_id",
+							{
+								...(start !== undefined && { default: term(literal(start)) }),
+								...(source === "hidden Search" && {
+									hidden: true,
+									matching: "project-space",
+								}),
+							},
+						),
+					];
+					if (source === "hidden Search")
+						visitors.caseListConfig.searchInputs.push(
+							simpleSearchInputDef(
+								testUuid("hidden-visitor-name"),
+								"name",
+								"Name",
+								"text",
+								"case_name",
+								{
+									default: term(literal("Replacement visitor")),
+									hidden: true,
+									matching: "project-space",
+								},
+							),
+						);
+					visitors.caseSearchConfig = {
+						// Web Apps opens Search first when the workflow is omitted.
+						...(platform === "android" && { workflow: "listFirst" }),
+						...(source === "primary-only Search" && {
+							resultRecordTypes: "primary-only",
+						}),
+					};
+				}
 				blueprint.forms[shared] = {
 					uuid: shared,
 					id: "shared_primary_replacement",
@@ -7081,7 +8619,7 @@ it.each([
 							source:
 								choice !== primary
 									? choice.source
-									: source === "manual"
+									: source === "manual" || searching
 										? { kind: "choose", module: visitorMenu }
 										: { kind: "expression", value: term(literal(replacement)) },
 						})),
@@ -7089,22 +8627,64 @@ it.each([
 				};
 				blueprint.formOrder[menu].push(shared);
 				blueprint.fieldOrder[shared] = [];
+				if (source === "shortcut Search") {
+					blueprint.modules[shortcut] = {
+						uuid: shortcut,
+						id: "visit_shortcut",
+						name: "Visit shortcut",
+						formsFromMenu: { menuUuid: menu },
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Person" },
+						]),
+					};
+					blueprint.moduleOrder.push(shortcut);
+					blueprint.formOrder[shortcut] = [];
+				}
 			},
 			false,
-			androidDevice(),
+			platform === "web-apps" ? webAppsDevice() : androidDevice(),
 			(pool, app) =>
 				pool.query(
 					`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
 					 VALUES ($1,$2,$3,$4,'Replacement visitor','open',$5,'{}')`,
-					[app, project, replacement, actualType, member.id],
+					[
+						app,
+						project,
+						replacement,
+						actualType,
+						access === "held" ? member.id : "another-worker",
+					],
 				),
 		);
+		let device = initialDevice;
+		if (source === "hidden Search") {
+			// The project space supplies the hidden name field's matcher.
+			const target = { kind: "local" } as const;
+			const settings = await setPreviewSearchSettings(
+				{ appId: app, projectId: project },
+				member.id,
+				target,
+				"0",
+				{ propertyMatchers: { ignoredText: [], fuzzyProperties: [] } },
+			);
+			if (settings.kind !== "saved") throw new Error(JSON.stringify(settings));
+			device = {
+				...initialDevice,
+				searchConfiguration: {
+					target,
+					revision: resolvePreviewSearchFacts(settings.catalog, target)
+						.revision,
+				},
+			};
+		}
 		const launch = {
 			...request,
 			form: shared,
+			module: source === "shortcut Search" ? shortcut : request.module,
 			entry: testUuid("replacement-entry"),
 		};
-		let opened = await readFormOpeningAction(launch, device);
+		const initial = await readFormOpeningAction(launch, device);
+		let opened = initial;
 		for (const caseId of source === "manual"
 			? ["training-1", replacement]
 			: ["training-1"]) {
@@ -7118,6 +8698,188 @@ it.each([
 				},
 				device,
 			);
+		}
+		if (searching) {
+			if (opened.kind !== "opening" || !opened.next)
+				throw new Error("Expected the replacement choice.");
+			const previous = opened.evidence;
+			const selection = opened.next.selectionUuid;
+			const moduleUuid = opened.next.moduleUuid;
+			expect(moduleUuid).toBe(doc.moduleOrder[1]);
+			const value = source === "empty starting Search" ? "" : replacement;
+			const answers: { name: string; value: string }[] =
+				source === "cleared Search" ? [] : [{ name: "case_id", value }];
+			if (source === "hidden Search")
+				answers.push({ name: "name", value: "Replacement visitor" });
+			const result = { moduleUuid, answers, caseType: actualType };
+			const choose = (search?: typeof result) =>
+				readFormOpeningAction(
+					{
+						...launch,
+						previous,
+						choice: { selection, caseId: replacement, search },
+					},
+					device,
+				);
+			if (source === "cleared Search" || source === "hidden Search") {
+				// Verify the screen's submitted keys offer this row before
+				// handing it to the form. A cleared prompt has no key.
+				const blueprint = hydratePersistedBlueprint(doc);
+				const results = await loadCasesAction({
+					appId: app,
+					moduleUuid,
+					caseType: "visitor",
+					blueprint,
+					caseListConfig: blueprint.modules[moduleUuid].caseListConfig,
+					device,
+					search: true,
+					previewRun: launch.run,
+					searchSubmission: testUuid("visitor-search"),
+					inputValues: Object.fromEntries(
+						answers.map(({ name, value }) => [name, value]),
+					),
+					chosenCaseIds: opened.next.chosenCaseIds,
+					page: { offset: 0, limit: 10 },
+				});
+				if (results.kind !== "rows") throw new Error(JSON.stringify(results));
+				expect(results.rows).toMatchObject([
+					{ case_id: replacement, heldOnDevice: access === "held" },
+				]);
+			}
+			if (source === "cleared Search") {
+				expect(
+					await choose({
+						...result,
+						answers: [{ name: "case_id", value: "other-visitor" }],
+					}),
+				).toMatchObject({ kind: "reopen" });
+			}
+			if (source === "hidden Search") {
+				const refused = { kind: "reopen", message: FORM_RECORDS_CHANGED };
+				expect(await choose({ ...result, answers: [answers[0]] })).toEqual(
+					refused,
+				);
+				expect(
+					await choose({
+						...result,
+						answers: [answers[0], { name: "name", value: "Another" }],
+					}),
+				).toEqual(refused);
+				// Web Apps' Clear button resets every hidden widget together.
+				expect(await choose({ ...result, answers: [] })).toMatchObject({
+					kind: "opening",
+					projection: { primaryCaseIds: [replacement] },
+				});
+			}
+			if (access === "claim") {
+				// Seeing a result doesn't bring it into the worker's restore.
+				expect(await choose(result)).toMatchObject({ kind: "reopen" });
+				const choice = { selection, caseId: replacement, search: result };
+				const claimRequest = { ...launch, previous, choice };
+				if (source === "Search" && actualType === "visitor") {
+					// The ordinary menu still needs its parent. Only the signed
+					// picker can supply this Search without a menu selection.
+					expect(
+						await claimSearchedCasesAction({
+							appId: app,
+							device,
+							caseIds: [replacement],
+							sources: [{ moduleUuid, answers, caseIds: [replacement] }],
+							prior: [],
+						}),
+					).toMatchObject({ kind: "refused" });
+					if (initial.kind !== "opening" || !initial.next)
+						throw new Error("Expected the earlier person choice.");
+					const differentChoice = (change: Partial<typeof choice>) => ({
+						...claimRequest,
+						choice: { ...choice, ...change },
+					});
+					for (const invalid of [
+						{ ...claimRequest, run: testUuid("stale-run") },
+						{ ...claimRequest, previous: initial.evidence },
+						differentChoice({ selection: initial.next.selectionUuid }),
+						differentChoice({ caseId: "protected-other-worker" }),
+						differentChoice({
+							search: {
+								...result,
+								answers: [{ name: "case_id", value: "other-visitor" }],
+							},
+						}),
+						differentChoice({ search: { ...result, caseType: "outreach" } }),
+						differentChoice({
+							search: { ...result, moduleUuid: launch.module },
+						}),
+					]) {
+						expect(
+							await claimFormSearchResultAction(invalid, device),
+						).toMatchObject({ kind: "refused" });
+					}
+					const claims = await pool.query(
+						`SELECT case_id FROM cases WHERE app_id=$1 AND case_type='commcare-case-claim'`,
+						[app],
+					);
+					expect(claims.rows).toEqual([]);
+				}
+				const claim = await claimFormSearchResultAction(claimRequest, device);
+				expect(claim, JSON.stringify(claim)).toMatchObject({
+					kind: "claimed",
+					created: [replacement],
+				});
+			}
+			if (actualType === "outreach")
+				expect(await choose()).toMatchObject({ kind: "reopen" });
+			if (access === "held" && outcome === "open" && source === "Search") {
+				expect(
+					await choose({ ...result, moduleUuid: launch.module }),
+				).toMatchObject({ kind: "reopen" });
+				expect(await choose({ ...result, caseType: "visitor" })).toMatchObject({
+					kind: "reopen",
+				});
+				expect(
+					await choose({
+						...result,
+						answers: [{ name: "case_id", value: "other-visitor" }],
+					}),
+				).toMatchObject({ kind: "reopen" });
+			}
+			opened = await choose(result);
+			if (outcome === "refuse") {
+				expect(opened).toMatchObject({ kind: "reopen" });
+				return;
+			}
+			if (outcome === "list") {
+				expect(opened).toMatchObject({
+					kind: "record-not-selectable",
+					refused: "form-step",
+					menu: moduleUuid,
+					searchRewind: true,
+				});
+				return;
+			}
+			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+			// Restore from the signature alone. Reusing the pre-claim data
+			// section would lose the new record when the form submits.
+			opened = await readFormOpeningAction(
+				{ ...launch, previous: opened.evidence, restore: true },
+				device,
+			);
+			expect(opened).toMatchObject({
+				kind: "opening",
+				projection: {
+					choices: [
+						{ caseId: "training-1" },
+						{ caseId: replacement, selection },
+					],
+					cases: {
+						rows: expect.arrayContaining([
+							expect.objectContaining({
+								case_id: replacement,
+								case_type: actualType,
+							}),
+						]),
+					},
+				},
+			});
 		}
 		if (opened.kind !== "opening" || opened.next)
 			throw new Error(JSON.stringify(opened));
@@ -7166,6 +8928,8 @@ it.each([
 it.each([
 	["automatic", "close"],
 	["shared", "close"],
+	["automatic", "close-only"],
+	["shared", "close-only"],
 	["automatic", "property"],
 	["shared", "property"],
 	["automatic", "native-property"],
@@ -7178,6 +8942,8 @@ it.each([
 	"signed %s Advanced routes apply a %s to the actual opening record of another type",
 	async (route, change) => {
 		const shared = testUuid("shared-direct-selection");
+		const closes = change === "close" || change === "close-only";
+		const readsCloseType = route === "shared" && change === "close";
 		const alternate = "visitor";
 		const actual = "visitor-opened";
 		const { app, pool, request, device, doc } = await openPracticeForm(
@@ -7232,14 +8998,15 @@ it.each([
 							}),
 						};
 					}
-					const id = change === "close" ? "close_first" : "update_first";
+					const id = closes ? "close_first" : "update_first";
 					const placement = {
 						kind: "save-to-case",
 						path: ["nova_operations", id],
 						directSelectionId: true,
+						...(change === "close-only" && { noImplicitUpdate: true as const }),
 						...(change === "retype" && { noRetypeKeyGuard: true as const }),
 					} as const;
-					if (change === "close")
+					if (closes)
 						return {
 							action: "close",
 							id,
@@ -7258,11 +9025,53 @@ it.each([
 					};
 				});
 
+				if (readsCloseType) {
+					// A later block on the second person reads the first block's
+					// generated update, even though the first choice was a visitor.
+					const person = blueprint.caseTypes?.find(
+						({ name }) => name === "person",
+					);
+					if (!person) throw new Error("Missing the person case type.");
+					person.properties.push({
+						name: "closed_case_type",
+						label: proseText("Closed case type"),
+					});
+					const leaf = term({
+						kind: "form-node",
+						node: {
+							kind: "form-case-effect",
+							operation: earlier.uuid,
+							facet: { role: "property", name: "case_type" },
+						},
+						spelling: "absolute",
+					});
+					visit.caseOperations?.push({
+						action: "update",
+						id: "record_type",
+						uuid: testUuid("record-first-close-type"),
+						caseType: "person",
+						target: { kind: "session" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "record_type"],
+						},
+						writes: [
+							{
+								property: "closed_case_type",
+								value: concat(
+									{ kind: "call", fn: "string", args: [leaf] },
+									term(literal("/")),
+									count(leaf),
+								),
+							},
+						],
+					});
+				}
 				blueprint.caseTypes?.push({ name: alternate, properties: [] });
 				const incoming = Object.values(blueprint.forms).find(
 					(form) => form.name === "Open the assigned pair",
 				)?.formLinks?.[0];
-				if (incoming?.datums)
+				if (route === "automatic" && incoming?.datums)
 					incoming.datums = incoming.datums.filter(
 						({ name }) =>
 							name.kind !== "form-selection" || name.selection !== first.uuid,
@@ -7314,6 +9123,47 @@ it.each([
 					],
 				),
 		);
+		if (closes) {
+			// The close can also write the original form's type. Check the
+			// physical form, including when a shared choice supplies another ID.
+			const nextDoc = hydratePersistedBlueprint(doc);
+			if (readsCloseType)
+				expect(
+					evaluateCommit({
+						nextDoc,
+						lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+					}),
+				).toEqual({ ok: true });
+			const hq = expandDoc(nextDoc);
+			const source = hq._attachments[`${hq.modules[0].forms[0].unique_id}.xml`];
+			if (typeof source !== "string") throw new Error("Missing visit XForm");
+			const head = onlyXml(xmlChildren(readXmlEvidence(source), "head"));
+			const model = onlyXml(
+				head.children.filter((node) => node.name === "model"),
+			);
+			const binds = xmlChildren(model, "bind").map((node) => node.attributes);
+			const block = "/data/nova_operations/close_first/case";
+			expect(binds.some((row) => row.nodeset === `${block}/@case_id`)).toBe(
+				true,
+			);
+			expect(
+				binds
+					.filter((row) => row.nodeset === `${block}/update/case_type`)
+					.map((row) => xpathEvidence(row.calculate)),
+			).toEqual(change === "close" ? [xpathEvidence("'person'")] : []);
+			if (readsCloseType) {
+				const leaf = `${block}/update/case_type`;
+				const saved =
+					"/data/nova_operations/record_type/case/update/closed_case_type";
+				expect(
+					binds
+						.filter((row) => row.nodeset === saved)
+						.map((row) => xpathEvidence(row.calculate)),
+				).toEqual([
+					xpathEvidence(`concat(string(${leaf}), '/', count(${leaf}))`),
+				]);
+			}
+		}
 		const launch = {
 			...request,
 			entry: testUuid("named-direct-selection-entry"),
@@ -7385,7 +9235,8 @@ it.each([
 		);
 		expect(submitted.kind, JSON.stringify(submitted)).toBe("followup");
 		const { rows } = await pool.query(
-			`SELECT case_id, status, case_type, properties->>'second_note' AS note, properties->>'first_note' AS earlier FROM cases
+			`SELECT case_id, status, case_type, properties->>'second_note' AS note, properties->>'first_note' AS earlier,
+			 properties->>'closed_case_type' AS observed FROM cases
 			 WHERE app_id=$1 AND project_id=$2 AND case_id IN ('training-2', $3, 'visitor-absent') ORDER BY case_id`,
 			[app, project, actual],
 		);
@@ -7396,6 +9247,7 @@ it.each([
 				case_type: "person",
 				note: "Visit completed",
 				earlier: finalCaseEarlier,
+				observed: readsCloseType ? "person/1" : null,
 			},
 			{
 				case_id: "visitor-absent",
@@ -7403,12 +9255,15 @@ it.each([
 				case_type: alternate,
 				note: null,
 				earlier: null,
+				observed: null,
 			},
 			{
 				case_id: actual,
-				status: change === "close" ? "closed" : "open",
-				case_type: change === "retype" ? "person" : alternate,
+				status: closes ? "closed" : "open",
+				case_type:
+					change === "retype" || change === "close" ? "person" : alternate,
 				note: null,
+				observed: null,
 				earlier: change.endsWith("property")
 					? "Visit completed"
 					: change === "native-absent"
@@ -9252,6 +11107,140 @@ it.each([
 	},
 );
 
+it("asks again for later choices when Web Apps stops replaying Previous at a filtered record", async () => {
+	const middle = testUuid("middle-person");
+	const { app, device, doc, request, first } = await openPracticeForm(
+		4,
+		(blueprint) => {
+			const [people, notes] = blueprint.moduleOrder;
+			const list = blueprint.modules[people].caseListConfig;
+			const visit = blueprint.forms[blueprint.formOrder[people][0]];
+			const [earlier, own] =
+				visit.caseSelections?.filter((row) => row.source.kind === "choose") ??
+				[];
+			if (!list || !earlier || !own)
+				throw new Error("Missing the visit choices.");
+			// The visit writes first_note only to the first person. The middle
+			// person stays eligible even after that first person leaves the list.
+			list.filter = neq(prop("person", "first_note"), literal("Done"));
+			visit.caseSelections = [
+				earlier,
+				{ ...earlier, uuid: middle, name: "Middle person", tag: "middle" },
+				own,
+			];
+			visit.postSubmit = "previous";
+			// The fixture's incoming link only supplies two people.
+			delete blueprint.forms[blueprint.formOrder[notes][1]].formLinks;
+			expect(
+				evaluateCommit({
+					nextDoc: blueprint,
+					lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+				}),
+			).toEqual({ ok: true });
+		},
+	);
+	let opened = first;
+	for (const caseId of ["training-1", "training-2", "training-3"]) {
+		if (!opened.next) throw new Error("Expected another visit choice.");
+		const step = await readFormOpeningAction(
+			{
+				...request,
+				previous: opened.evidence,
+				choice: { selection: opened.next.selectionUuid, caseId },
+			},
+			device,
+		);
+		if (step.kind !== "opening") throw new Error(JSON.stringify(step));
+		opened = step;
+	}
+	const note = doc.fieldOrder[request.form].find(
+		(id) => doc.fields[id].id === "note",
+	);
+	if (!note) throw new Error("Missing the visit note.");
+	const generation = testUuid("previous-visit-generation");
+	const result = await submitFormAction(
+		{
+			kind: "followup",
+			caseIds: ["training-3"],
+			formUuid: request.form,
+			entryKey: request.entry,
+			attachmentRefs: [],
+			formOpening: {
+				module: request.module,
+				run: request.run,
+				evidence: opened.evidence,
+			},
+			operationAnswers: {
+				root: [{ fieldUuid: note, value: "Done" }],
+				repeats: [],
+			},
+		},
+		app,
+		request.blueprintDigest,
+		undefined,
+		undefined,
+		undefined,
+		device,
+		undefined,
+		request.run,
+		undefined,
+		generation,
+	);
+	if (result.kind !== "followup" || !result.caseDatabasePatch)
+		throw new Error(JSON.stringify(result));
+	expect(
+		result.caseDatabasePatch.rows.find((row) => row.case_id === "training-1")
+			?.properties.first_note,
+	).toBe("Done");
+	const task = resolvePreviousTask({
+		doc: hydratePersistedBlueprint(doc),
+		formUuid: request.form,
+		platform: device.platform,
+		submittedCaseIds: result.caseIds,
+		selections: {},
+		entryChoices: openingEntryChoices(opened.projection),
+		caseDatabase: overlayCaseDatabasePatch(
+			restoreOpeningCases(opened.projection.cases),
+			result.caseDatabasePatch,
+		),
+	});
+	expect(task.destination).toMatchObject({
+		kind: "record-selection",
+		formUuid: request.form,
+	});
+	const carried = task.entryChoices.map(({ selectionUuid, caseId }) => ({
+		selection: selectionUuid,
+		caseId,
+	}));
+	const [earlier, second, own] = opened.projection.choices;
+	expect(carried).toEqual([earlier, second]);
+	const again = { ...request, entry: testUuid("next-visit") };
+	const retry = await readFormOpeningAction(
+		{ ...again, carried, receiptRange: { generation, last: request.entry } },
+		device,
+	);
+	if (retry.kind !== "opening") throw new Error(JSON.stringify(retry));
+	expect(retry.next?.selectionUuid).toBe(earlier.selection);
+	const replacement = { selection: earlier.selection, caseId: "training-4" };
+	const resumed = await readFormOpeningAction(
+		{ ...again, previous: retry.evidence, choice: replacement },
+		device,
+	);
+	if (resumed.kind !== "opening") throw new Error(JSON.stringify(resumed));
+	expect(resumed.next?.selectionUuid).toBe(middle);
+	expect(resumed.projection.choices).toEqual([replacement]);
+	expect(
+		await readFormOpeningAction(
+			{ ...again, previous: resumed.evidence, choice: second },
+			device,
+		),
+	).toMatchObject({
+		kind: "opening",
+		next: { selectionUuid: own.selection },
+		projection: { choices: [replacement, second] },
+	});
+});
+
 it("holds a later linked choice until the worker picks the earlier record from the same list", async () => {
 	const { request, device, doc, next } = await openPracticeForm(3);
 	const manual = doc.forms[request.form].caseSelections?.filter(
@@ -9477,8 +11466,8 @@ it("rechecks a restored linked record against the list's excluded owners at its 
 
 // A menu's own list cannot read another menu's choice (it is reachable on its
 // own), so a later choice depends on an earlier one through `under`.
-it("rechecks a linked later choice against the earlier choice it is chosen under", async () => {
-	const { request, device, doc, pool } = await openPracticeForm(
+async function assignedContactUnderPerson(device = webAppsDevice()) {
+	const { request, doc, pool } = await openPracticeForm(
 		3,
 		(blueprint) => {
 			const assigned = Object.values(blueprint.modules).find(
@@ -9486,6 +11475,19 @@ it("rechecks a linked later choice against the earlier choice it is chosen under
 			);
 			if (!assigned?.caseListConfig) throw new Error("Missing contact list");
 			delete assigned.caseListConfig.filter;
+			delete assigned.autoSelectSingle;
+			blueprint.appSettings.runsOnlyOn = device.platform;
+			assigned.caseSearchConfig =
+				device.platform === "android" ? { workflow: "listFirst" } : {};
+			assigned.caseListConfig.searchInputs = [
+				simpleSearchInputDef(
+					testUuid("assigned-contact-id"),
+					"case_id",
+					"Contact ID",
+					"text",
+					"case_id",
+				),
+			];
 			const quick = Object.values(blueprint.forms).find(
 				(form) => form.name === "Visit with assigned contact",
 			);
@@ -9497,6 +11499,8 @@ it("rechecks a linked later choice against the earlier choice it is chosen under
 				under: { selection: person.uuid, identifier: "parent" },
 			};
 		},
+		false,
+		device,
 	);
 	await pool.query(
 		`INSERT INTO case_indices (case_id, ancestor_id, target_case_type, identifier, relationship, depth)
@@ -9520,27 +11524,72 @@ it("rechecks a linked later choice against the earlier choice it is chosen under
 		},
 		device,
 	);
-	if (first.kind !== "opening")
+	if (first.kind !== "opening" || !first.next)
 		throw new Error("Could not start contact selection");
-	expect(first.next?.chosenCaseIds[request.module]).toBe("training-1");
-	const choose = (caseId: string) =>
+	expect(first.next.chosenCaseIds[request.module]).toBe("training-1");
+	expect(first.next.under?.caseId).toBe("training-1");
+	const moduleUuid = first.next.moduleUuid;
+	const choose = (caseId: string, fromSearch = false) =>
 		readFormOpeningAction(
 			{
 				...launch,
 				previous: first.evidence,
-				choice: { selection: choices[1].uuid, caseId },
+				choice: {
+					selection: choices[1].uuid,
+					caseId,
+					...(fromSearch && {
+						search: {
+							moduleUuid,
+							caseType: "person",
+							answers: [{ name: "case_id", value: caseId }],
+						},
+					}),
+				},
 			},
 			device,
 		);
-	expect((await choose("training-3")).kind).toBe("reopen");
-	const approved = await choose("training-2");
-	if (approved.kind !== "opening")
-		throw new Error("Could not choose the contact under the first person");
-	expect(approved.projection.choices).toEqual([
-		{ selection: choices[0].uuid, caseId: "training-1" },
-		{ selection: choices[1].uuid, caseId: "training-2" },
-	]);
-});
+	return { choose, choices, moduleUuid };
+}
+
+it.each(["android", "web-apps"] as const)(
+	"applies the earlier choice to the contact list and checks Search on rewind as %s does",
+	async (platform) => {
+		const { choose, choices, moduleUuid } = await assignedContactUnderPerson(
+			platform === "android" ? androidDevice() : webAppsDevice(),
+		);
+		expect((await choose("training-3")).kind).toBe("reopen");
+		const approved = await choose("training-2");
+		if (approved.kind !== "opening")
+			throw new Error("Could not choose the contact under the first person");
+		expect(approved.projection.choices).toEqual([
+			{ selection: choices[0].uuid, caseId: "training-1" },
+			{ selection: choices[1].uuid, caseId: "training-2" },
+		]);
+
+		// Search offers a held match outside the local parent link. Only
+		// Web Apps rebuilds the linked list to select the matching ID.
+		const searched = await choose("training-3", true);
+		if (platform === "web-apps") {
+			expect(searched).toMatchObject({
+				kind: "record-not-selectable",
+				refused: "form-step",
+				searchRewind: true,
+				menu: moduleUuid,
+			});
+			return;
+		}
+		expect(searched).toMatchObject({
+			kind: "opening",
+			projection: {
+				complete: true,
+				choices: [
+					{ selection: choices[0].uuid, caseId: "training-1" },
+					{ selection: choices[1].uuid, caseId: "training-3" },
+				],
+			},
+		});
+	},
+);
 
 it("writes each chosen record and replays the committed receipt after the saved snapshot expires", async () => {
 	const { pool, device, request, first, app, next, doc, module } =

@@ -129,6 +129,11 @@ Four rules hold everywhere here:
   and any other is read again as the question's choice query, so the lookup slot names no entry for
   a refusal, and the full reading refusing a filter the try held is the reader's defect
   `lookup-filter-unbound`.
+  The structure stage reads each form's automatic location setting independently. Once the forms
+  have supplied their Connect roles, `appShell.ts::readApplicationLocation` reads the app-wide
+  setting or accounts for it as derived on Connect. Every provisional document can then bind
+  `meta/location` under the form's own root when the app or form captures location. A GPS question
+  alone supplies only its own answer.
 - **Claimed or unrecognized.** A stage reads nothing it does not claim against a manifest entry
   (`claims.ts::defineClaims`), and whatever is left is `unrecognized` at the close. A held claim
   that takes a value whole (`take`, `derived`) stands for the keys each of HQ's objects in it
@@ -480,6 +485,64 @@ deployment ledger, not of the held document), the Search result mode the publish
 which a source still holding no key reads as. A first reading is told none of them. A test builds the input through
 `__tests__/readerInput.ts` and `__tests__/novaExport.ts`, never by hand.
 
+For a form's case query, `expressions/scanReads.ts` discovers the row's case type before declaring
+the properties read by its predicates and projection. It uses the XPath binder's
+`caseRowIdentities` for equalities across consecutive predicates and conjunctions. Either
+operand can be grouped or come first. An explicit type takes priority. For an ID, bind the key
+in the form's source context and use the checker’s case type for that value. The case another
+menu chose and each new child keep their own identities, even if their type matches the form's.
+For an advanced form, resolve a selection by the entry step's UUID. Only the
+step that supplies the form's own case can start a read of that case. An
+earlier step can choose another case from the same menu.
+Already saved queries with an unqualified ID for that step retain their
+property bindings. A positional read from the declared list of selected
+cases also carries the chosen cases' type. Its list is never a scalar datum.
+An allocated ID identifies a query key without asserting that the device already holds a case
+with that ID. An unknown key or conflicting types establish no declaration. Nested predicates
+read their own rows. Only properties still read by a held expression survive the final pass.
+For a query keyed on `index/<name>`, the scanner and checker use `caseIndexTarget`
+to follow the named link from the source row. Only one declared destination can
+supply the type of the outer row.
+For a query-bound repeat, the scan resolves its row ID by repeat UUID. A query
+ending in `/@case_id` carries the source case's ID, while one ending in
+`/index/<name>` carries the linked case's ID. In both, filters on the query
+read the source case. A nested
+`/@case_id` projection follows the inner query's guaranteed equalities before any
+property in its filters needs a declaration. The scan and full binding each process
+enclosing repeats first, one pass per nesting level, then bind the other row sources
+and the repeat's calculations and conditions.
+Questions can also read a Save to Case create's physical ID path directly, by an absolute or
+relative path or from `current()`. Such a read binds to the operation's `form-case-effect`
+node with facet `case-id` and keeps its original spelling. The checker types that node as text.
+
+Within a Save to Case bind, an expression can also reach another generated value or
+an answer by climbing from the bind's own node. `readExpression.ts::operationPlaceReads`
+supplies that node's path. The XPath binder keeps the relative spelling and resolves
+each step through the source projection, so a sibling property and a property on
+the selected case keep separate identities. A case or link ID taken from inside a
+generated case query still runs from that query's candidate row. This also
+holds for a link target. A relative answer in a direct numeric calculation
+uses the same conversion as the equivalent absolute answer.
+For a shared update, the condition group and each property test for an
+answer from different bind depths. Compare those tests from the group,
+preserving the current selected row and the context inside predicates.
+A filter on the current case in `count(self)` runs inline. The checker
+and printer both keep the form context for its relative answers.
+
+A root create evaluates its ID expression at the target of its `xforms-ready`
+action, in ready order. A later assignment cannot supply it. The
+blank-ID check resolves a direct relative answer there, just as it resolves
+the dependencies of an earlier calculation. A repeated create uses a live
+bind. For a direct answer in an update, recognize the generated presence
+check from that property's bind and retain any remaining condition. On a
+follow-up, only a change assigned to the basic slot owns the case block
+HQ appends. The empty block beside Save to Case contributes no second
+location for the authored change.
+For a conditional type change the emitter prints its test again at each
+guard. Compare both reads from their respective type leaves, keeping
+predicate-local paths and any steps out of a repeat distinct. An independent
+guard calculation stays a separate expression.
+
 A first reading is told no property's type, so a property no writer types takes the type the
 record slots that compare it give (`expressions/comparedTypes.ts`): a comparison with a value of a
 known type, through each branch of an `if`, `coalesce`, `switch` or `cond` the property stands in
@@ -567,6 +630,39 @@ those places (`coerced-instant-literal`). A search's condition prints as CSQL, w
 `date()` or `datetime()` of a literal as written, so there the literal inside one is typed by its
 shape (`coerced-literal-type`). Form logic holds no typed literal: the checker refuses one
 (`literal-not-spellable`).
+
+**Repeated comparisons in a condition.** A chain of `if` values that compares
+the same subject to literals can read as a `switch` only where each test
+keeps its meaning. A Text or single-choice answer compared with a number,
+or a whole number compared with its canonical text, relies on the conversion
+of that individual equality. Keep those comparisons in the original branches,
+including inside a lowered moment. A membership already checks each equality.
+In either shape, quoted codes that name inline choices keep the choices'
+identities, including in the rest of a chain after a numeric comparison.
+For a device membership test on an answer, the source of the token matters.
+A fixed text value follows the inline option it names. A single-choice
+answer stays a reference to its own question even when it has the same
+set of options. The device reads each token separately.
+For an unwritten property, a device test against a number literal alone
+suggests a number. Leave it as Text if another test needs its exact text
+and no ordering, writer or other position requires a number.
+Keep the links between unwritten properties compared for equality or
+returned by different branches until all record slots have contributed
+their evidence. For example, a list filter can compare `code = 1` and
+`code = backup` while a column tests `code = 'waiting'`. Both properties
+stay Text. An inferred number must not become a requirement on another
+property before the reader has seen the column.
+An ordering in the same slot can still use a local numeric hint.
+For `code = 1 and code > backup`, that ordering reads both as whole
+numbers. The separate tests of `backup` must still agree with that type.
+A decimal comparison also accepts a whole number. When an ordering
+requires a number and a quoted integer needs a whole number, the
+property with both constraints reads as a whole number.
+A whole-number position such as an operand of `quotient` can also narrow
+a decimal suggested by a comparison with another property. The reader
+checks the whole-number spelling against the source before keeping it.
+The same distinction applies when comparing the accepted document with its
+export. Search still refuses conversions that only a device can perform.
 
 **What a lowered comparison reads back as.** A comparison a device lowers to microseconds prints
 each leaf of each side, through any nesting of `if`, `coalesce`, `switch` and `datetime-coerce`, by
@@ -980,12 +1076,6 @@ A change that holds one removes its line.
   absolute path to each shared repeat row, and Nova emits a reference to that
   same row. Positioned case changes keep the order of the source controls,
   including a create in an enclosing row before a nested repeat reads its ID.
-- **A question's own logic (a calculate, a display condition) that reads a Save to Case create's
-  id by the create block's path** (absolute, relative or from `current()`, the last two read from
-  the question as Core reads them): one finding at the question under
-  `expressions-and-data/a-form-expression-outside-what-nova-types`, reason
-  `operation-id-outside-case-operation` (`expressions/findings.ts::readsOperationId`). Core reads
-  the path, but Nova holds the read of a create's id only in a case operation's slots.
 - **A read of a case property by a name a worker's XPath reads and Nova's property names leave
   out** (`Ωprobe`, `_x`, `first.name`), in any slot or a case preload: one not-yet finding under
   `expressions-and-data/case-property-read-by-a-name-outside-nova-s-property-names`, reason
@@ -1203,7 +1293,7 @@ A change that holds one removes its line.
   case another type**: held under
   `questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type`
   (`operationOrder.ts::ORDER_CLAIMS.typeChangeMet`, at the later block and the earlier change's
-  block, from `lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`'s `typeChangesMet`).
+  block, from `lib/domain/caseTargetOrder.ts::analyzeCaseOperationTargetOrder`'s `typeChangesMet`).
   An update of the case a menu chose, a case a create of the form makes or a case an opening step
   chooses submits that case's id and nothing of its type, and both runtimes apply it to the case of
   whatever type an earlier create of a case that exists or a type change left
@@ -1221,8 +1311,13 @@ A change that holds one removes its line.
   shape no walk shows**: not yet held, under
   `questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike`
   (`operationOrder.ts::ORDER_CLAIMS.unlikeDeclarations`, at the block, or at the form for Case
-  Management's own change), from `validator/rules/caseOperations.ts::
-  changesHeldAcrossUnlikeDeclarations`: a met change where two of its types declare a property it
+  Management's own change). A skipped conversion can leave a direct ID
+  on either type. Keep the declared number beside the text in that case
+  too. A prior form can supply another type on Android even if the
+  receiving form has just one change. Check the type receiving the
+  property before any later guard assigns the final type.
+  The checks in `validator/rules/caseOperations.ts::
+  changesHeldAcrossUnlikeDeclarations` cover a met change where two of its types declare a property it
   writes unlike (text beside a number); a change the gate holds by `writesFitCaseTypes`'
   `possibleTypes` beyond the met types (after a conditional or calculated type change, or a
   menu's several types); a text write in the block of a conditional or calculated type change
@@ -1248,6 +1343,72 @@ A change that holds one removes its line.
   a keyed create of another type that declares a property the own change writes as another kind.
   The gate holds each as the 2026-12-08 retype ruling asks (`caseManagement/__tests__/
   typeChangeMet.test.ts`).
+- **A Save to Case connection removal** keeps the difference between no calculation and
+  an explicit empty string. Both forms require the `case_type` attribute and a supported
+  relationship. Only a removal may keep an empty type. A typed case ID selector with no
+  matching check in the sibling guard keeps the selector and removes the connection on
+  a miss. `saveToCase.ts::retainMixedIndexLookups` matches each check to the entire
+  selector at the original bind, including the type at form opening and repeated
+  answers inside a formula. `sameAtGeneratedBinds` compares selectors and
+  retype conditions from their respective binds. A bare path in a predicate
+  starts at the candidate. A `current()` path starts at the bind. Keep every
+  climb above the generated blocks so a return to the repeat stays distinct
+  from a read of the current row. After an earlier type change, only a guarded link
+  can check the opening type and write the new type. The reader reserves that
+  check even if a preceding lookup has the same selector. It keeps previous
+  guarded names when they still fit the ordered checks, including when an
+  update beside a bare own arm reads as the own arm at the same block path.
+  After an edit in HQ, keep as many previous guarded names as the
+  ordered checks allow. Always reserve checks required by a type
+  change. Break ties in index order.
+  An independent type assignment on a check keeps that update separate.
+  A later connection to the selected ID keeps its saved label even when
+  only an earlier check changed the selected case's type.
+  The full block comparison still checks every active bind, attribute
+  and guard. A shared update of several selected cases always prints its
+  typed lookup without a guard. An added type guard and its shared update
+  are one unsupported block,
+  including their binds and the wrappers they alone use. The
+  `shared-case-lookups-are-explicit` row compares older saved links with the
+  explicit `nativeIndex: "lookup"` the reader returns. It leaves the saved
+  document untouched. A separate update of each selected case can still
+  require a match.
+  An unguarded selector and the type on its index must agree. A lookup for
+  a household labeled as a clinic would still write the clinic label in HQ.
+  The full block comparison stops it. An active ID with a blank label
+  also stops as an unsupported block. Both shapes survive an editor
+  save (`proof/editors/test_retained_case_links.py`). The grammar
+  refusal is for a nonempty type with invalid characters or length.
+  Attach each relationship to the type the record holds after the last
+  saved guard. The first read, `catalogAsRead` and the read of later HQ
+  changes must agree, including when only that guard names the type.
+  Keep ordinary property destinations and writes through a link separate.
+  The first catalog supplies provisional links for expression binding.
+  While a condition on a group, a case change or a change of type
+  still needs a name, consider the outcomes both when the condition
+  holds and when it does not. This includes a new case whose type can
+  change on creation. A Hidden Value used in that condition may itself
+  need a link from each outcome.
+  After binding the targets and conditions, rebuild affected relationships
+  from the actual writers, selections and retained declarations. Where
+  ownership changed, scan and bind again until the type receiving each
+  link agrees with the bound changes, within the expression round limit
+  and the shared work meter. A property inferred through an earlier
+  destination cannot justify itself, and a formerly unambiguous link can
+  now have two targets. Keep the original output positions in labels and
+  resolve newly visible worker and place names before narrowing the
+  types a conditional change can leave. Try those names against a copy
+  of the same reservations, then claim their identities once.
+  Check owners again after placing the case changes. Keep the
+  parent supplied by a typed subcase count in Search or a calculation if
+  no settled declaration supplies one, even if a provisional link hid it.
+  Earlier readings could record a link under the types that received
+  property writes before the final guard. `declarationsForReadBack`
+  recognizes those copies only when the old owners all have the exact
+  connection and the added owners are declared but lack it. There is
+  no separate origin marker on a stored connection. Keep a distinct
+  declaration, evidence from another read and the old owner's copy
+  when the final owner already has one.
 - **A Save to Case update, close or link that names its case by a type the case does not hold**,
   with no change of its type before it (a link's `case_type` other than the menu's case type, an
   update of a case a create of the form makes as another type): one finding at the block under
@@ -1492,8 +1653,25 @@ A form whose root questions are all qualifying Question Lists reads them as sect
 
 ### Reading a shared form
 
+An after-submit link can open a shared entry. Check the case operations
+on the original form before comparing the link with the published app.
+The destination and the case choices still belong to the shared entry.
+
+Settle the owner of a connection after binding the original form and
+its shared entries. A replacement choice can address another case type
+with the same selection ID. Keep every final type that can receive the
+connection, including when the form has no other property to save.
+
 Ordinary forms are identified by their namespace. A shadow's external identity uses its real aligned form id because every command sharing the parent's questions has the same effective namespace. Match `shadow_parent_form_id` within this source's scrubbed ids before resolving its ordinary parent. Only the parent supplies an XForm, question identities, case blocks and writes. Read a shadow's `extra_actions.load_update_cases` in its stored sequence and resolve each repeated tag against the parent. On publish, derive or look up the target parent id independently from the entry's own id. On read-back, align both real ids even after names or menu positions change.
 
+Use `entryOperationCaseType` for the catalog, writer inference and agreement.
+The replacement receives the Advanced load's writes and any Save to Case
+change that takes its ID directly. A typed lookup in the parent's XForm
+retains its case type filter, even when its input is that same selection.
+A miss leaves the ID blank. It supplies no writer for the replacement type.
+When `withoutInheritedConditions` removes a producer's condition from a
+later update, its held lookup still uses the opening type. The placement
+validator counts the inherited group when it checks the block's path.
 
 An ordinary Search address picker keeps a canonical single-quoted text
 default, a join of two fixed nonblank text pieces, or a fixed prefix followed

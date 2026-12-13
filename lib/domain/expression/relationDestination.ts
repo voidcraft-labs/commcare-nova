@@ -81,6 +81,21 @@ function selectDestination(
 			);
 }
 
+/** The ID stored under an index belongs to its destination. A missing
+ * declaration or several destinations identify no single case type. */
+export function caseIndexTarget(
+	origin: string | undefined,
+	identifier: string,
+	caseTypes: readonly CaseType[],
+): string | undefined {
+	const destination = resolveRelationDestination(
+		{ kind: "ancestor", via: [{ identifier }] },
+		origin,
+		caseTypes,
+	);
+	return destination.ok ? destination.caseType : undefined;
+}
+
 /** The single scope a typed calculation requires. Native property columns
  * use the whole destination set and follow the saved case ID without a filter. */
 export function resolveRelationDestination(

@@ -110,6 +110,37 @@ calculations, case list filters and search filters. It keeps the questions, case
 properties and tables they name as links, so renaming one later updates every
 expression that reads it.
 
+A form can use a case property in a calculation or display condition even
+when no form saves it. If the form identifies the case type or the case the
+worker selected, Nova can bring in that property. For example, a visit form
+can ask for a follow-up reason only when the selected patient has a flag.
+
+If a patient has no flag, checking its value can leave a blank value in the
+open form. A later calculation that counts flags can then count that blank.
+Android Preview shows how the form opens the first time. On a phone that
+has opened the form before, display conditions can run sooner and change
+that count. To count patients with a flag, you can check for the value
+you need, such as `yes`.
+
+Web Apps checks a case choice by its position in the list. If reading a
+missing property changes which case appears at that position, Preview
+keeps the answer visible and asks you to check it. You can use **Clear
+selection** even if the list is now empty. A filter that checks the
+property’s value directly can keep the list consistent.
+
+When a calculation checks the same answer against several numbers, Nova
+keeps the way CommCare compares each value. For example, if a Save to Case
+calculation compares the text answer `01` with the number `1`, they match.
+If it compares that answer with the text `'1'`, they differ.
+
+For a question that lets workers choose several answers, a calculation
+can compare the whole answer or check for one choice. If a worker selects
+both Red and Blue, the answer includes Red. It differs from Red alone.
+The choice to check can also come from another question. For example,
+you can check whether a worker’s preferred language is among the languages
+available for a visit. Nova keeps those checks when you edit the choices
+and publish again.
+
 A form can read a calculated repeat count or use a wildcard to read the
 questions in a group. Nova keeps those calculations and the order they read.
 If a worker enters a smaller repeat count after opening rows, Preview and
@@ -120,6 +151,11 @@ For example, a follow-up can create one visit for each selected case and
 record the new visit IDs in a hidden value. A starting value may still be
 blank while those visits are being prepared. Preview follows the form's
 saved order, and the calculated IDs match the cases it submits.
+
+A form can also use the phone’s location in a calculation or display condition.
+Nova keeps that rule whether you requested automatic location for the whole app
+or for just that form. On Android the value stays blank until the phone gets a
+fix. Web Apps leaves it blank. A location question keeps its own answer.
 
 Nothing is created until you choose **Bring it in**.
 
@@ -272,6 +308,21 @@ accept the answer. Where the property has no declaration, Nova checks values
 already stored for that type of case before recording the answer’s type.
 If the connection has changed, the worker can reopen the form to see the
 current record. Publishing keeps the original connection and property in HQ.
+
+A Save to Case calculation can combine a number with a Text answer. For
+example, a worker can enter a quantity as text and multiply it by a price.
+Nova keeps the calculation when you publish. If CommCare can't turn the
+answer into a number, the calculation saves a blank in an ordinary case
+property. For an external ID or location ID, a calculation that converts
+the result to text first can save `NaN`. A condition that skips a property
+leaves its existing value in place. When a form updates several selected
+cases, CommCare can still record the update time on those cases even if
+every property stays the same.
+
+If a form looks up a case by its ID and case type, the kind of answer
+matters. The number `317` can find a case with ID `0317`. A Text answer
+keeps the leading zero significant. If the lookup finds two cases, Preview
+stops the submission without saving either change.
 
 A Save to Case update can set the owner of an existing case under its own
 condition. When a worker chooses several cases, the owner changes for the

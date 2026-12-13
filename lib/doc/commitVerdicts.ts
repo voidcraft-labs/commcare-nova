@@ -64,6 +64,7 @@ export { lookupTypeIndex } from "@/lib/commcare/validator/lookupTypeContext";
 
 import { hqOfferedChildCaseTypes } from "@/lib/commcare/hqOfferedChildTypes";
 import { emittedModuleKind } from "@/lib/commcare/moduleKind";
+import { implicitSharedLookupChange } from "@/lib/commcare/validator/rules/caseOperations";
 import {
 	CASE_LIST_ORDER_RULES,
 	MODULE_RULES,
@@ -502,6 +503,7 @@ export interface PreparedMutationCandidate {
 	readonly nextDoc: BlueprintDoc;
 	readonly results: MutationResult[];
 	readonly detailTabMoveIssue?: Uuid;
+	readonly sharedLookupIssue?: ValidationError;
 	readonly identityAdmissionIssue?: MutationIdentityAdmissionIssue;
 	readonly sequenceAdmissionIssue?: MutationSequenceAdmissionIssue;
 	readonly targetAdmissionIssue?: true;
@@ -655,6 +657,14 @@ export function* prepareMutationCandidateSteps(
 			results: [],
 			detailTabMoveIssue: moveIssue,
 		};
+	const sharedLookupIssue = implicitSharedLookupChange(prevDoc, nextDoc);
+	if (sharedLookupIssue)
+		return {
+			mutations,
+			nextDoc: prevDoc,
+			results: [],
+			sharedLookupIssue,
+		};
 	return {
 		mutations,
 		nextDoc,
@@ -677,6 +687,7 @@ export function preparedCandidateHasAdmissionIssue(
 ): boolean {
 	return (
 		prepared.detailTabMoveIssue !== undefined ||
+		prepared.sharedLookupIssue !== undefined ||
 		prepared.identityAdmissionIssue !== undefined ||
 		prepared.sequenceAdmissionIssue !== undefined ||
 		prepared.targetAdmissionIssue === true ||
@@ -716,6 +727,12 @@ export function evaluatePreparedMutationCandidate(
 function admissionIssueVerdict(
 	prepared: PreparedMutationCandidate,
 ): RefusedCommitVerdict | undefined {
+	if (prepared.sharedLookupIssue)
+		return {
+			ok: false,
+			nextDoc: prepared.nextDoc,
+			findings: [prepared.sharedLookupIssue],
+		};
 	if (prepared.detailTabMoveIssue)
 		return {
 			ok: false,

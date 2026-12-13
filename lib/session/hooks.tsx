@@ -300,6 +300,14 @@ export function usePreviewSessionId(): string {
 	return useBuilderSession((s) => s.previewSessionId);
 }
 
+export function usePreviewFrameChoices() {
+	return useBuilderSession((s) =>
+		s.previewFrameChoices?.session === s.previewSessionId
+			? s.previewFrameChoices
+			: undefined,
+	);
+}
+
 /** Set or clear the selected case owned by one module menu. */
 export function useSetPreviewMenuCaseSelection(): (
 	moduleUuid: string,

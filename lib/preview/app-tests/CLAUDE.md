@@ -92,6 +92,9 @@ over `engine/serverSearchRead.ts`). A form reached without that search is
 refused with the browser's refusal sentence. Submitting hands the after-submit
 links the same world the form read, its places and search results included
 (`submission.ts::submitAppTest` takes the form's evaluation context).
+An index lookup counts as a read of the opening cases even when its ID
+comes only from a Text answer. An entry that saw no cases keeps its empty
+restore through submission.
 Each form session mints its own entry key and builds its session map from the
 session's menu selections, so its proposed submission names the case ids its
 logic read. It
@@ -142,7 +145,23 @@ screen of `FormEngine.formScreens()` at a time. Every observation names its
 `platform`. Older journeys remain readable but require a fresh test to execute. Search,
 FormEngine and after-submit expression evaluation use bounded workers. Form
 checkpoints retain answers, defaults, repeat identities and captured entry data
-between calls. Form and journey observations share the question participation
+between calls. Version 23 also retains the missing case properties Android has
+read as blank nodes during this entry. These are positions in the pinned case
+snapshot and property names. Only actual worker steps contribute. The
+observation pass that reports validation on later screens runs after the
+checkpoint. A new entry or a new Web Apps request starts
+with a fresh case tree. Version 24 preserves the type of a Hidden Value
+used in a case calculation and the sign of a Decimal zero when a worker
+changes an answer. The JSON checkpoint keeps positive and negative infinity
+as numbers distinct from the same text, both for Hidden Values and generated
+case updates. Core's `Recalculate.wrapData` leaves a calculated NaN blank
+and holds a calculated negative zero as integer zero.
+Case targets and links that look up an ID use the records held when the
+form opened. `operationNeedsOpeningRecords` covers the same calculations
+in Preview and App Tests. A numeric result of 317 can match the restored
+ID `0317`. A direct ID calculation keeps its submitted spelling. The
+isolated store still checks access to the resolved record before writing.
+Form and journey observations share the question participation
 projection. A non-relevant question reports its retained
 answer separately and has no participating value; an included hidden calculation
 has a value despite not being visible. This prevents display visibility from
@@ -158,6 +177,11 @@ records, before evaluating the next task. It separately overlays the session's
 latest record catalog, preserving unrelated rows learned by Sync while the
 submitting form was open. A direct linked form keeps the entry-plus-effects
 snapshot; an ordinary new entry uses the updated session catalog.
+Each snapshot keeps the IDs changed by that session's submissions. This
+lets an Android worker save a linked form for a case the worker just closed.
+Rows a receipt repeats unchanged gain no such access. Sync replaces the
+catalog and retained selectors while a form already open keeps its entry.
+Web Apps still checks every carried choice against the destination list.
 Sync applies the production restore closure, whose owned seed reaches the
 worker's claim rows. A records screen whose module has an effective Search,
 once its search has run (`records.ts::recordsReadSearch`), reads HQ's
@@ -176,7 +200,78 @@ since Android follows every claim with a sync. Two sessions of one worker in a
 journey share that worker's claim rows, as two devices of one worker share
 HQ's, and each sees them at its next device read; the rows go with the
 namespace when the journey finishes, and a journey never reads the running
-Preview's claims. A session retained while claims were session state may still
+Preview's claims.
+
+Claims keep the Search that offered each record, including every parent
+selection on the way to a form. A menu that opens directly on Results
+omits bare prompt parameters until the worker presses Search. A separate
+filter can still read a prompt's starting value, including when the prompt
+name differs from the matched property. Rechecking the selection uses the
+same rules even after Details or a form menu.
+
+Each choice on an Advanced form can offer standalone Search. Search
+uses its own Details layout and waits for a choice even when the local
+list automatically opens a single match. When the worker selects a
+result or confirms Details, any claim runs before the form calculates
+later values. Earlier values stay fixed. When the local list is restricted
+to a parent, Search and Details can still show another parent's child.
+Web Apps checks the ID against the local list, even for a record already
+on the device. A failed check keeps the claim and restarts that step,
+including Search first, default results or automatic local selection
+when configured. Android keeps the offered result.
+
+The same platform rule applies when a form link or Previous supplies a
+choice, including a menu choice that opens its only match automatically.
+An automatic link can carry the submitted registration or a child ID
+allocated by the submitting entry. Even on an ordinary case list,
+Android keeps that choice and its saved type when Save to Case used
+the ID and changed the type. A Basic list includes its additional
+case types when Web Apps checks the ID and offers a replacement.
+Web Apps walks the target choices in order and stops at the first
+missing record. On that submission response the local list opens empty.
+Formplayer checks the full list but leaves the screen partly initialized
+when it rejects the supplied ID (`MenuSessionFactory.rebuildSessionFromFrame`).
+Core's `EntityScreen.initListSubScreen` then gets no rows. Automatic
+selection can still open the only match, and an automatic Search opens
+its own prompts or Results. A test that stays on the empty list can
+request a fresh first page with `page` at offset 0. Returning with Back
+or changing the worker's language also loads the eligible records
+(`web_form_session.js::changeLang` requests the same menu in that language).
+Choosing the current language sends no request
+(`menus/views.js::LanguageOptionView.onChangeLang`). Like `observe`, it
+keeps the list empty, and `select` cannot choose a record by ID until the
+worker loads a fresh list. This applies to the submission
+response only. A choice from Search or Details keeps its own claim and
+return behavior.
+
+Choosing a replacement resumes the task. The next link reads the
+choices and opening values that reached the form,
+including that replacement. A retained menu supplies a scalar choice by
+the physical datum each form asks for before its command. Map that
+choice to the receiving form's selection identity, including when the
+forms have different source forms. When several forms share a choice, Web
+Apps checks that choice before showing the commands. A missing ID on
+a form link or on Previous leads to the list. Choosing a replacement
+shows the menu, even when the original link named a particular form.
+This includes forms that load the menu's case implicitly. The menu
+holds the replacement even when it offers only one form. If the
+list comes after the form command, selection resumes that form.
+This includes a menu where Browse asks for a different case than the
+forms, even when all the forms share one choice in the link frame.
+The choice before a command is still shared if one command asks for a
+second record. Previous on an ordinary case-first menu checks its list
+again on Web Apps too. If the save closed the case, Android can still
+offer the other forms for it while Web Apps asks for another case.
+On Android the ID belongs to that menu even when a link supplied the
+case to a form that automatically opens a single match.
+The requesting menu determines the browse list even when no command
+has been chosen. An Advanced menu's local choice stays on the load's
+case type, including Details and the replacement list. A menu parent
+still constrains that list. A remote Search uses its own result types.
+Version 25 prevents resuming journeys that resolved these
+choices before their claim or skipped the destination list.
+
+A session retained while claims were session state may still
 store `claimedCaseIds`; `retainedState.ts` reads it and drops it. A case list
 menu entry's list (`navigation.ts::isCaseListMenuItemList`: the list the
 menu's entry opened, or a bare case list's landing) routes a chosen case by
@@ -288,8 +383,9 @@ does not add a persistent menu datum. Parent selectors and explicit link-carried
 selections keep the production menu-context lifetime. An explicit module
 destination reopens ordinary Results in a leaf case-first module. The `previous`
 destination instead uses the same native task projection as Preview: forms-first
-reopens that exact form's picker; case-first retains the ordered selection and
-returns to its module menu. It does not return to visited Details. The receipt
+reopens that exact form's picker. Case-first returns to the menu with the
+ordered selection unless Web Apps stops at a rejected choice as described
+above. It does not return to visited Details. The receipt
 world continues into the next form, including a just-closed retained record.
 An already chosen form command completes selection without rechecking its menu
 offering condition; a returned module menu evaluates its offerings normally.
@@ -301,7 +397,11 @@ The bounded 101-case close is tested in the same isolated namespace as other cas
 Form observations return only the current page’s questions, available sections,
 the canonical presentation hierarchy and whether Submit is offered. Presentation
 nodes preserve containers and repeat-instance boundaries in worker order.
-`pageNext`/`pagePrevious` follow the production available-page projection;
+`pageNext`/`pagePrevious` follow the production available-page projection.
+On Android a forward turn declines each visible repeat invitation it passes.
+The same applies on the way to the first question and from the last question
+to Submit. Each dialog reads its caption before the following page opens.
+Adding a row stops at its invitation, and Back passes dialogs without opening them.
 `routeBack`/`routeContinue` navigate screens and Details. Existing `back` and
 `continue` remain route aliases. A `section` action validates forward pages before
 entering the target; Back retains existing rows and answers. Future-page answers

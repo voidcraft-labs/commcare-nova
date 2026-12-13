@@ -25,9 +25,11 @@ import {
 import { ordinaryDeviceCaseList } from "@/lib/domain/expression/directHostTextEquality";
 import { formStructure } from "@/lib/domain/expression/formStructure";
 import type { RuleSet } from "@/lib/domain/expression/profiles";
+import { expressionRowScope } from "@/lib/domain/expression/typeChecker";
 import {
 	type Expression,
 	type FormNodeRef,
+	formNodeKey,
 	isProseSlotRef,
 	isSearchChoiceSlot,
 	type SlotContextRef,
@@ -45,9 +47,14 @@ import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { userPropertySlugsByUuid } from "@/lib/domain/users";
 import type { Uuid } from "@/lib/domain/uuid";
 import type { LookupTableDefinition } from "@/lib/lookup/types";
+import { canonicalJsonText } from "@/lib/utils/canonicalJsonText";
 import { entryValueWire } from "../../advancedEntryValues";
 import { caseOptionsNodeset } from "../../caseOptions";
-import { type RewriteControl, rewriteWithheld } from "../../emissionRewrites";
+import {
+	type ComparisonContext,
+	type RewriteControl,
+	rewriteWithheld,
+} from "../../emissionRewrites";
 import { moduleExpressionContexts } from "../../expressionContext";
 import {
 	caseListStepDatumId,
@@ -133,7 +140,7 @@ import { itextIdFor } from "../../xform/itextIds";
 import { bindFormSyntax } from "../../xpath/expressionAst";
 import {
 	type FormNodeProjection,
-	formNodeAt,
+	formBindCoordinate,
 	formNodeProjection,
 } from "../../xpath/formNodeProjection";
 import {
@@ -619,13 +626,22 @@ export function readingScope(
 	pending: PendingExpression,
 	env: ExpressionReadEnv,
 	withdrawn: ReadonlySet<string>,
+	native?: ReturnType<typeof nativeInstancePaths>,
 ): FormParseScope {
-	return scopeWith(doc, pending, env, withdrawn, {
-		used: new Set(),
-		spans: new Map(),
-		plain: new Set(),
-		lowered: new WeakSet(),
-	});
+	return scopeWith(
+		doc,
+		pending,
+		env,
+		withdrawn,
+		{
+			used: new Set(),
+			spans: new Map(),
+			plain: new Set(),
+			lowered: new WeakSet(),
+		},
+		native?.syntax,
+		native?.localIds,
+	);
 }
 
 function scopeWith(
@@ -654,10 +670,10 @@ function scopeWith(
 		form !== undefined && caseOperationSlot(pending.ref)
 			? operationPlaceReads(doc, form, pending.ref, env)
 			: undefined;
-	const sourceNode =
+	const bind =
 		place?.targetPath === undefined || sourceProjection === undefined
 			? undefined
-			: formNodeAt(sourceProjection, place.targetPath);
+			: formBindCoordinate(sourceProjection, place.targetPath);
 	const reached = reachedSlot(doc, pending);
 	const reading: FormReadingHooks = {
 		functions: READ_FUNCTIONS,
@@ -690,7 +706,7 @@ function scopeWith(
 		slot: pending.ref,
 		lookup: env.lookup,
 		...(sourceProjection === undefined ? {} : { sourceProjection }),
-		...(sourceNode === undefined ? {} : { sourceNode }),
+		...bind,
 		reading,
 	};
 }
@@ -998,8 +1014,8 @@ function operationPlaceReads(
 }
 
 /** What the emitter's print of a slot binds beside its context: where a
- *  Save to Case block's node holds the slot, the questions its place binds,
- *  each read of which prints as that binding whatever its spelling. */
+ *  Save to Case block's node holds the slot, the questions its place binds.
+ *  A relative read keeps its own path. */
 export function slotPrint(
 	doc: BlueprintDoc,
 	ref: SlotContextRef,
@@ -1017,8 +1033,8 @@ export function slotPrintUnder(
 	naming: LookupWireNaming,
 ): SlotPrint {
 	// A select's choices from a table or from cases print every question of
-	// the form through `bindLookupFilterFieldPaths` (the slot's print above),
-	// so a read of any of them prints its binding whatever its spelling.
+	// the form through `bindLookupFilterFieldPaths` (the slot's print above)
+	// unless the read supplies its own path.
 	if (ref.entity === "field" && ref.slot === "lookup_options_source") {
 		const formUuid = slotForm(doc, ref);
 		return formUuid === undefined
@@ -1237,14 +1253,51 @@ export function printSlotUnder(
 	}
 }
 
-/** The same slot print, with each comparison captured after resolving its
- * operands in context. A range, membership and switch each emit their tests
- * there too. Only an earlier adoption's review needs this extra work. */
+/** Projecting a value rebinds the current node and clears the row stack.
+ * Keep the source row and value identities without sibling predicates. */
+function projectedBinding(
+	source: Expression,
+	types: ExpressionContext,
+): unknown {
+	while (source.kind === "filtered-nodes") source = source.of;
+	if (source.kind === "project")
+		return [projectedBinding(source.of, types), source.value];
+	if (source.kind === "cases")
+		return [expressionRowScope(source, types), { ...source, where: undefined }];
+	if (source.kind === "term") return { ...source.term, filters: undefined };
+	if ("where" in source) return { ...source, where: undefined };
+	return source;
+}
+
+/** A relative path can print identically in predicates over different
+ * questions or rows. Key it by the resolved node and row bindings. */
+function comparisonKey(
+	text: string,
+	{ types, root, comparisonRelations, comparisonProjection }: ComparisonContext,
+): string {
+	return canonicalJsonText([
+		types.contextNode && formNodeKey(types.contextNode),
+		types.inFormStepTest,
+		types.rows,
+		root,
+		comparisonRelations,
+		types.projectedNode,
+		types.projectedLookupColumn,
+		comparisonProjection && projectedBinding(comparisonProjection, types),
+		text,
+	]);
+}
+
+/** The comparison trace for an earlier adoption's review. Capture each
+ * comparison after resolving its operands in context, including the tests
+ * in a range, membership or switch. Keep validation counts inline for this
+ * trace so the name of a generated calculation cannot hide its predicates. */
 export function printSlotWithComparisons(
 	doc: BlueprintDoc,
 	ref: SlotContextRef,
 	expression: Expression,
 	naming: LookupWireNaming,
+	comparisonQueries?: WeakMap<Expression, Expression>,
 ):
 	| {
 			readonly text: string;
@@ -1258,9 +1311,11 @@ export function printSlotWithComparisons(
 	try {
 		const text = printSlotWith(doc, ref, expression, naming, NO_OPERATION_IDS, {
 			rewrites: {
-				withhold: new Set(),
-				observeComparison(wire, lowered) {
-					(lowered ? instants : other).push(serializeWire(wire, mode).text);
+				withhold: new Set(["validation-counts-moved"]),
+				comparisonQueries,
+				observeComparison(wire, lowered, context) {
+					const key = comparisonKey(serializeWire(wire, mode).text, context);
+					(lowered ? instants : other).push(key);
 				},
 			},
 		});

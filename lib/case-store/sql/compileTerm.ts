@@ -52,9 +52,11 @@ import {
 	USERCASE_CASE_TYPE,
 	type Uuid,
 } from "@/lib/domain";
+import { caseChoiceValueTokens } from "@/lib/domain/caseScalarText";
 import { reachedPropertyType } from "@/lib/domain/columnRelation";
 import {
 	type RecordQueryContext,
+	recordFieldHeld,
 	recordQueryContext,
 	type SearchInputDecl,
 } from "@/lib/domain/expression/context";
@@ -71,6 +73,7 @@ import {
 import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import type {
 	Expression as DomainExpression,
+	FormFieldRef,
 	RelationPath,
 	Term,
 } from "@/lib/domain/expression/types";
@@ -140,6 +143,14 @@ export type TermBindingValue = string | number | boolean | Date | null;
  */
 export type FormFieldBindingValue = TermBindingValue | readonly string[];
 
+/** Core unpacks LongData as a Double and BooleanData as a Boolean, even
+ * when both submit the same digits. Preserve the value for later binds. */
+export interface GeneratedScalar {
+	readonly submitted: string;
+	readonly xpathString: string;
+	readonly booleanValue?: boolean;
+}
+
 type RuntimeBindingValue = TermBindingValue | FormFieldBindingValue;
 
 /**
@@ -154,7 +165,7 @@ type RuntimeBindingValue = TermBindingValue | FormFieldBindingValue;
  * must thread runtime values before calling the term compiler.
  */
 export interface TermBindings {
-	calculatedFieldClasses?: ReadonlyMap<Uuid, "string" | "number">;
+	calculatedFieldClasses?: ReadonlyMap<Uuid, ScalarHeld>;
 	/** The worker’s calculated column locale value supplied by the app. */
 	detailLanguage?: string;
 	/** Values actually reached on the server-verified form entry. */
@@ -209,7 +220,7 @@ export interface TermBindings {
 	/** The containing expression’s answer rows inside a form path bracket. */
 	originFormFields?: ReadonlyMap<string, FormFieldBindingValue>;
 	/** Physical primary-instance case leaves evaluated by this submission. */
-	formNodes?: ReadonlyMap<string, readonly string[]>;
+	formNodes?: ReadonlyMap<string, readonly (string | GeneratedScalar)[]>;
 	/** The live row positions of this submission's enclosing repeats. */
 	formRepeatPositions?: ReadonlyMap<Uuid, number>;
 	/** Start of the worker’s signed form entry. */
@@ -217,6 +228,8 @@ export interface TermBindings {
 
 	/** Case ids created earlier in the same submission, keyed by operation UUID. */
 	operationIds?: ReadonlyMap<string, TermBindingValue>;
+	/** IDs calculated live in a repeat retain their class in other calculations. */
+	calculatedOperationIds?: ReadonlyMap<string, GeneratedScalar>;
 
 	/** Resolved identity submitting this atomic form envelope. */
 	actingUserId?: TermBindingValue;
@@ -293,6 +306,7 @@ export interface TermCompileContext {
 	projectId: string;
 	/** The case displayed by a calculated column, outside any nested predicate. */
 	readonly listedCaseAlias?: string;
+	readonly listedCaseType?: string;
 	/** The outer query's alias for `cases`. Property reads emit `<anchorAlias>.<col>`. */
 	anchorAlias: string;
 	/**
@@ -336,6 +350,8 @@ export interface TermCompileContext {
 	 * held as its type says.
 	 */
 	formFieldHeld?: ReadonlyMap<Uuid, ScalarHeld>;
+	/** Classes for current() reads of originFormFields in a form bracket. */
+	originFormFieldHeld?: ReadonlyMap<Uuid, ScalarHeld>;
 	knownInputs?: readonly SearchInputDecl[];
 	/** App organization hierarchy for owner-only location terms. */
 	organizationLevels?: Readonly<Record<string, OrganizationLevel>>;
@@ -393,6 +409,37 @@ export function operandRow(ctx: TermCompileContext): readonly unknown[] {
 	];
 }
 
+/** The operation has already bound its own iteration's answers. Only
+ * current() asks for the enclosing iteration inside a path filter. */
+function canBindFormFieldPath(field: FormFieldRef, bindings: TermBindings) {
+	return (
+		field.role === undefined &&
+		field.filters === undefined &&
+		(field.spelling !== "current" || bindings.originFormFields !== undefined)
+	);
+}
+
+export function formAnswersFor(field: FormFieldRef, bindings: TermBindings) {
+	return field.spelling === "current"
+		? bindings.originFormFields
+		: bindings.formFields;
+}
+
+/** A Hidden Value may inherit a choice type from one possible answer but
+ * hold a Boolean or number from the arm that ran. Its submitted spelling
+ * alone cannot distinguish that result from an option with the same code. */
+export function holdsMultipleChoices(
+	field: FormFieldRef,
+	ctx: TermCompileContext,
+) {
+	const held = recordFieldHeld(field, ctx);
+	if (held === "number" || held === "boolean") return false;
+	return (
+		ctx.formFieldTypes?.get(field.uuid) === "multi_select" ||
+		Array.isArray(formAnswersFor(field, ctx.bindings)?.get(field.uuid))
+	);
+}
+
 /** SQL has typed runtime bindings and row schemas, without an authored slot. */
 export function recordQueryContextFor(
 	ctx: TermCompileContext,
@@ -417,6 +464,7 @@ export function recordQueryContextFor(
 		...(ctx.formFieldHeld === undefined
 			? {}
 			: { formFieldHeld: ctx.formFieldHeld }),
+		originFormFieldHeld: ctx.originFormFieldHeld,
 		knownInputs: ctx.knownInputs,
 		organizationLevels: ctx.organizationLevels,
 		userPropertySlugs: new Map(
@@ -447,6 +495,7 @@ const eb = expressionBuilder<Database, keyof Database>();
 export function compileTerm(
 	term: Term,
 	ctx: TermCompileContext,
+	choices: "array" | "comparison" = "array",
 ): AliasableExpression<unknown> {
 	switch (term.kind) {
 		case "case-type":
@@ -495,7 +544,9 @@ export function compileTerm(
 		}
 		case "form-node": {
 			const name = formNodeReadKey(term);
-			const nodes = ctx.bindings.formNodes?.get(name);
+			const nodes = ctx.bindings.formNodes
+				?.get(name)
+				?.map((leaf) => (typeof leaf === "string" ? leaf : leaf.xpathString));
 			// A scalar subquery fails at evaluation if the path reaches
 			// several leaves. An unchosen branch never unpacks them.
 			const value =
@@ -537,9 +588,7 @@ export function compileTerm(
 			);
 		case "prop": {
 			if (term.searchStoredKey) return compileStoredText(term, ctx);
-			const propertyContext = term.listedCase
-				? { ...ctx, anchorAlias: ctx.listedCaseAlias ?? ctx.anchorAlias }
-				: ctx;
+			const propertyContext = propertyRow(term, ctx);
 			return displayedCaseProperty(
 				term.property,
 				compilePropertyRef(term, propertyContext),
@@ -598,33 +647,41 @@ export function compileTerm(
 				"",
 			);
 		case "field": {
-			const bracket = ctx.bindings.originFormFields !== undefined;
-			if (
-				term.role !== undefined ||
-				(!bracket && term.spelling !== undefined) ||
-				term.filters !== undefined
-			)
+			if (!canBindFormFieldPath(term, ctx.bindings))
 				throw new Error(
 					compilerBugMessage({
 						where: "compileTerm",
 						invariant:
-							"a form path with a role, spelling or filters reached a server query",
+							"a form path outside the answer binding scope reached a server query",
 						detail:
-							"Only a plain field read, bound to its answer through `TermBindings.formFields`, reaches an operation program.",
+							"Only unfiltered question reads have answer bindings. A current() path requires a form bracket.",
 					}),
 				);
-			const answers =
-				term.spelling === "current"
-					? ctx.bindings.originFormFields
-					: ctx.bindings.formFields;
-			// Hidden calculations retain the instance's lexical text even when
-			// their inferred answer type is multi-select. Use the canonical
-			// semantic type, not the visible question kind, at the SQL boundary.
-			if (ctx.formFieldTypes?.get(term.uuid) === "multi_select") {
+			const answers = formAnswersFor(term, ctx.bindings);
+			const type = ctx.formFieldTypes?.get(term.uuid);
+			// IntegerData loses the sign of zero before XPath division reads
+			// the answer as a double. DecimalData and copied text keep it.
+			if (
+				type === "int" &&
+				!ctx.formFieldCalculations?.has(term.uuid) &&
+				(recordFieldHeld(term, ctx) ?? "number") === "number"
+			) {
+				const value = answers?.get(term.uuid);
+				if (typeof value === "string" && /^-0+$/.test(value))
+					return eb.val("0");
+			}
+			// A Hidden Value can inherit a choice type while the reached
+			// branch holds text. Compare that exact string. Tokenize only
+			// for consumers of the stored choice array.
+			if (holdsMultipleChoices(term, ctx)) {
 				const value = answers?.get(term.uuid);
 				if (typeof value === "string")
 					return eb.cast(
-						eb.val(JSON.stringify(value.split(/\s+/).filter(Boolean))),
+						eb.val(
+							JSON.stringify(
+								choices === "comparison" ? value : caseChoiceValueTokens(value),
+							),
+						),
 						"jsonb",
 					);
 			}
@@ -1694,13 +1751,28 @@ export function compileSearchIndexTexts(
 	return [physical, compileStoredText(headerTerm, ctx, true)];
 }
 
+/** A Results column can compare each candidate with the case on display.
+ * A typed read and a read of the same leaf's original text use the same row. */
+export function propertyRow<T extends TermCompileContext>(
+	term: Extract<Term, { kind: "prop" }>,
+	ctx: T,
+): T {
+	if (!term.listedCase || ctx.listedCaseAlias === undefined) return ctx;
+	return {
+		...ctx,
+		anchorAlias: ctx.listedCaseAlias,
+		currentCaseType: ctx.listedCaseType ?? ctx.currentCaseType,
+	};
+}
+
 export function compileStoredText(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
-	ctx: TermCompileContext,
+	context: TermCompileContext,
 	indexedHeader = false,
 ): AliasableExpression<unknown> {
 	if (term.kind === "case-row-type")
-		return scalarColumnRef(ctx.anchorAlias, "case_type");
+		return scalarColumnRef(context.anchorAlias, "case_type");
+	const ctx = propertyRow(term, context);
 	const { property, via } = term;
 	const read = indexedHeader
 		? "search-nested-header"
@@ -1752,9 +1824,10 @@ export function compileStoredText(
  */
 export function storedTextDataType(
 	term: Extract<Term, { kind: "prop" | "case-row-type" }>,
-	ctx: TermCompileContext,
+	context: TermCompileContext,
 ): CasePropertyDataType | undefined {
 	if (term.kind === "case-row-type") return undefined;
+	const ctx = propertyRow(term, context);
 	const { property, via } = term;
 	if (reservedColumnFor(property, ctx) !== undefined) return undefined;
 	const caseType = term.caseType ?? ctx.currentCaseType;
@@ -2133,13 +2206,8 @@ export function boundComparandValue(
 			return id === undefined ? undefined : { value: id };
 		}
 		case "field":
-			if (
-				term.role !== undefined ||
-				term.spelling !== undefined ||
-				term.filters !== undefined
-			)
-				return undefined;
-			return bound(term.uuid, ctx.bindings.formFields);
+			if (!canBindFormFieldPath(term, ctx.bindings)) return undefined;
+			return bound(term.uuid, formAnswersFor(term, ctx.bindings));
 		default:
 			return undefined;
 	}

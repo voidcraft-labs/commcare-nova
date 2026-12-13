@@ -50,7 +50,6 @@ import {
 	captureUrlNodePath,
 } from "@/lib/commcare/xform/captureUrlNode";
 import { descendFormPathIntoField } from "@/lib/commcare/xform/formPath";
-import { saveToCaseActions } from "@/lib/commcare/xform/saveToCaseActions";
 import {
 	analyzeCaseOperationTargetOrder,
 	caseOperationConditionalGuardUuids,
@@ -60,22 +59,20 @@ import {
 	AUTHORED_CASE_ID_VERSION,
 	authoredCaseIdPrefix,
 	type BlueprintDoc,
-	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
 	type CaseOperationWrite,
 	type CaseTarget,
 	caseIdScopeWithOrigin,
 	caseOperationRunsPerSelectedCase,
-	caseSelectionCardinality,
 	caseWriteValueField,
 	effectiveCaseTypes,
 	formCaseWriteViews,
+	formSelectsSeveralCases,
 	isCaseScalarTextProperty,
-	isSavedCaseMetadataWrite,
 	isViewAt,
+	linkRequiresTypeGuard,
 	MAX_AUTHORED_CASE_KEY_LENGTH,
 	MAX_CASE_SCALAR_TEXT_LENGTH,
-	moduleUuidOfForm,
 	operationTarget,
 	orderedCaseOperations,
 	orderHeldCaseChangeSiblings,
@@ -89,8 +86,10 @@ import {
 	type SaveToCaseBlockSegment,
 } from "@/lib/domain/basicCaseSlots";
 import { CASE_SCALAR_BOUNDARY_CODE_UNIT_PATTERN } from "@/lib/domain/caseScalarText";
-import { caseWriteCalendarDayRead } from "@/lib/domain/caseWriteViews";
-import { copiesRestoredCalendarDay } from "@/lib/domain/expression/chosenCase";
+import {
+	caseWriteCalendarDayRead,
+	savesFormattedInstant,
+} from "@/lib/domain/caseWriteViews";
 import type {
 	Expression,
 	FormExpressionSlotRef,
@@ -101,8 +100,10 @@ import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
 import {
 	fixedRetypeGuardType,
 	guardTypeExpressionOf,
+	omitsEmptyCaseUpdate,
 	savedSkippedGuardType,
 } from "@/lib/domain/forms";
+import { saveToCaseActions } from "@/lib/domain/saveToCaseActions";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { caseTypeHopMap } from "../caseTypeDepths";
 import { w } from "../xpath/wire/builders";
@@ -328,6 +329,14 @@ function saveToCaseBlock(
 	);
 }
 
+function emptyIndexBind(path: FormPath, context: WireElementContext): Element {
+	return xel(
+		"bind",
+		{ xpath: { nodeset: path.toWire(), calculate: w.str("") } },
+		context,
+	);
+}
+
 /** The `@date_modified` and `@user_id` binds every block carries. */
 function caseMetaBinds(
 	casePath: FormPath,
@@ -512,20 +521,6 @@ function closesUnderCondition(
 	return condition === undefined || condition.kind === "match-all"
 		? undefined
 		: condition;
-}
-
-/** Whether `formUuid` is a follow-up or close form whose menu selects
- *  several cases. */
-function formSelectsSeveralCases(doc: BlueprintDoc, formUuid: Uuid): boolean {
-	const form = doc.forms[formUuid];
-	const moduleUuid = moduleUuidOfForm(doc, formUuid);
-	const mod = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
-	return (
-		form !== undefined &&
-		CASE_LOADING_FORM_TYPES.has(form.type) &&
-		mod !== undefined &&
-		caseSelectionCardinality(mod) === "multiple"
-	);
 }
 
 /** The element names a block's path gives each of its shape's segments. */
@@ -1532,25 +1527,19 @@ export function buildCaseOperations(
 			operation.target?.kind === "op"
 				? byOperationUuid.get(operation.target.opUuid)
 				: undefined;
-		const directCaseTypeVaries =
-			(producer?.action === "create" &&
-				(producer.typeExpression !== undefined ||
-					producer.typeChoice !== undefined)) ||
-			directTargetTypes.has(operation.uuid);
-		const omitsEmptyUpdate =
-			(operation.action === "close" &&
-				operation.closeCondition !== undefined) ||
-			(operation.placement?.kind === "save-to-case" &&
-				operation.placement.noImplicitUpdate) ||
-			(directCaseTypeVaries && (closesHere || links.length > 0));
+		const omitsEmptyUpdate = omitsEmptyCaseUpdate(
+			operation,
+			producer,
+			directTargetTypes.has(operation.uuid),
+			closesHere,
+		);
 		const needsUpdate =
 			updateChildren.length > 0 || (!create && !omitsEmptyUpdate);
 		// HQ's parser treats an empty <update/> as absent when the block also has a
 		// close/index action, so an empty node alone cannot normalize its server
-		// sort key. Give an otherwise-empty non-create update an idempotent
-		// case_type assignment instead: Core loads the case before applying it,
-		// closing the index-only missing-case NPE, and both runtimes retain the
-		// declared type while classifying every non-create block as update-first.
+		// sort key. Assigning case_type makes Core load the case before the index
+		// and makes HQ process the block as an update. Both apply the declared
+		// type even when a shared form opened a case of another type.
 		const usesTypeOrderingGuard =
 			needsUpdate && !create && updateChildren.length === 0;
 		if (usesTypeOrderingGuard) updateChildren.push(el("case_type", {}));
@@ -1992,13 +1981,12 @@ export function buildCaseOperations(
 							caseTypes,
 							formCaseWriteViews(doc, formUuid).get(sourceField.uuid) ?? [],
 						);
-					const savesInstant =
-						calendarDay === undefined &&
-						!isSavedCaseMetadataWrite(write) &&
-						!copiesRestoredCalendarDay(write.value) &&
-						!write.untypedAnswer &&
-						(destination?.data_type === "datetime" ||
-							(destination?.data_type === "text" && sourceType === "datetime"));
+					const savesInstant = savesFormattedInstant(
+						write,
+						calendarDay,
+						destination?.data_type,
+						sourceType,
+					);
 					if (savesInstant) notePlace(valueSlot, operationBindings(writePath));
 					value = savesInstant
 						? datetimeCaseValue(
@@ -2077,7 +2065,12 @@ export function buildCaseOperations(
 		if (links.length > 0) {
 			const indexPath = casePath.child("index");
 			for (const [linkIndex, link] of links.entries()) {
-				if (link.target === null) continue;
+				const linkPath = indexPath.child(link.identifier);
+				if (link.target === null) {
+					if (link.nativeIndex === "empty")
+						blockBinds.push(emptyIndexBind(linkPath, context));
+					continue;
+				}
 				const linkExpression = (expression: Expression, targetPath: FormPath) =>
 					emitExpression(expression, targetPath, {
 						entity: "form",
@@ -2088,7 +2081,6 @@ export function buildCaseOperations(
 							identifier: link.identifier,
 						},
 					});
-				const linkPath = indexPath.child(link.identifier);
 				const linkSnapshotType =
 					operationSnapshotTypes?.links.get(linkIndex) ?? link.targetType;
 				blockBinds.push(
@@ -2097,26 +2089,24 @@ export function buildCaseOperations(
 						{
 							xpath: {
 								nodeset: linkPath.toWire(),
-								calculate:
-									link.keepTargetId && link.target.kind === "expression"
-										? linkExpression(link.target.expr, linkPath)
-										: emitTarget(
-												link.target,
-												linkPath,
-												repeat,
-												fields,
-												priorCreates,
-												basicCreateIds,
-												linkExpression,
-												linkSnapshotType,
-												selectedCaseRef(linkPath),
-											),
+								calculate: emitTarget(
+									link.target,
+									linkPath,
+									repeat,
+									fields,
+									priorCreates,
+									basicCreateIds,
+									linkExpression,
+									linkSnapshotType,
+									selectedCaseRef(linkPath),
+									link.keepTargetId,
+								),
 							},
 						},
 						context,
 					),
 				);
-				if (link.target.kind === "expression" && !link.keepTargetId) {
+				if (linkRequiresTypeGuard(link)) {
 					const guardIdPath = guardCaseIdPath("type");
 					const linked = emitTarget(
 						link.target,
@@ -2571,8 +2561,12 @@ export function buildCaseOperations(
 				),
 			);
 		for (const link of links) {
-			if (link.target === null) continue;
 			const linkPath = indexPath.child(link.identifier);
+			if (link.target === null) {
+				if (link.nativeIndex === "empty")
+					binds.push(emptyIndexBind(linkPath, context));
+				continue;
+			}
 			const bindings = bindingsAt(linkPath, undefined, selectedRef(linkPath));
 			binds.push(
 				xel(
@@ -2603,6 +2597,7 @@ export function buildCaseOperations(
 									),
 								link.targetType,
 								selectedRef(linkPath),
+								link.keepTargetId,
 							),
 						},
 					},
@@ -3662,6 +3657,7 @@ function emitTarget(
 	emitExpression: (expression: Expression, targetPath: FormPath) => WireExpr,
 	expectedCaseType: string,
 	selectedCaseIdRef: WireExpr,
+	keepTargetId = false,
 ): WireExpr {
 	switch (target.kind) {
 		case "new":
@@ -3673,7 +3669,7 @@ function emitTarget(
 		case "expression": {
 			const id = emitExpression(target.expr, targetPath);
 
-			return typedRuntimeCaseId(id, expectedCaseType);
+			return keepTargetId ? id : typedRuntimeCaseId(id, expectedCaseType);
 		}
 		case "worker-record":
 			// A Save to Case block reads the worker's record from the case

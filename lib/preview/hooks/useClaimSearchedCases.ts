@@ -3,8 +3,8 @@
 // The running app's claim of searched cases: the claim CommCare posts where
 // a worker chooses a case its device does not hold
 // (`lib/preview/searchClaims.ts` says where and which ids). The claim is a
-// case row the worker owns (`claimSearchedCasesAction`), so after it the
-// worker's restore holds the case, and every surface that reads the device
+// case row the worker owns, so the worker's restore holds the case after
+// the claim lands. Every surface that reads the device
 // reads again: when the claim created a row, every case type of the app is
 // invalidated, which is the device snapshot's revision
 // (`caseDataInvalidation.ts::useCaseDatabaseRevision`), as a device restores
@@ -39,6 +39,7 @@ import {
 	type PreviewPriorClaimHandle,
 	type PreviewSearchClaimHandle,
 } from "@/lib/preview/engine/caseDataBinding";
+import { viewerTimeZone } from "@/lib/preview/engine/caseDataBindingClient";
 import type { ClaimSearchedCasesResult } from "@/lib/preview/engine/caseDataBindingTypes";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import { useBuilderFormEngine } from "@/lib/preview/engine/provider";
@@ -78,7 +79,11 @@ interface ClaimInFlight {
 
 const serverSnapshot = () => null;
 
-export function useClaimSearchedCases(): {
+export function useClaimSearchedCases(
+	claimFormResult?: (
+		row: PreviewCaseChoice,
+	) => Promise<ClaimSearchedCasesResult>,
+): {
 	claim(
 		caseIds: readonly string[],
 		choices: readonly PreviewCaseChoice[],
@@ -110,7 +115,14 @@ export function useClaimSearchedCases(): {
 				return { kind: "claimed", created: [], alreadyClaimed: [] };
 			const before = session.getState();
 			const appId = before.appId;
-			if (appId === undefined)
+			if (
+				appId === undefined ||
+				(claimFormResult &&
+					(selection ||
+						caseIds.length !== 1 ||
+						choices.length !== 1 ||
+						choices[0].caseId !== caseIds[0]))
+			)
 				return { kind: "refused", message: CLAIM_TRANSPORT_MESSAGE };
 			nextToken.current += 1;
 			const token = nextToken.current;
@@ -129,8 +141,10 @@ export function useClaimSearchedCases(): {
 					...(selection && { sealedSelection: true as const }),
 				},
 			]);
-			let result: ClaimOutcome;
-			try {
+			const post = (): Promise<ClaimSearchedCasesResult> => {
+				// A form's own picker stands on its signed earlier choices. Its
+				// source menu can require an entirely different parent case.
+				if (claimFormResult) return claimFormResult(choices[0]);
 				const bySource = new Map<
 					Uuid,
 					{
@@ -230,8 +244,9 @@ export function useClaimSearchedCases(): {
 						.flatMap((source) => source.caseIds),
 				);
 				const rawIds = new Set(sources.flatMap((source) => source.caseIds));
-				result = await claimSearchedCasesAction({
+				return claimSearchedCasesAction({
 					appId,
+					viewerTimeZone: viewerTimeZone(),
 					caseIds: ids.filter((id) => rawIds.has(id) || !sealedIds.has(id)),
 					sources,
 					prior,
@@ -242,6 +257,10 @@ export function useClaimSearchedCases(): {
 						: { personaUuid: before.previewPersonaUuid }),
 					device: withNavigationWidth(device),
 				});
+			};
+			let result: ClaimOutcome;
+			try {
+				result = await post();
 			} catch {
 				result = { kind: "refused", message: CLAIM_TRANSPORT_MESSAGE };
 			}
@@ -277,7 +296,7 @@ export function useClaimSearchedCases(): {
 				return { kind: "superseded" };
 			return result;
 		},
-		[controller, device, doc, markSynced, session],
+		[claimFormResult, controller, device, doc, markSynced, session],
 	);
 
 	const waiting = useMemo(

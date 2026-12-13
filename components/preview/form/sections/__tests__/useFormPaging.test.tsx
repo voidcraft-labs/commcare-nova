@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import type { FieldSpec } from "@/lib/__tests__/docHelpers";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import { engineFixtureInput } from "@/lib/preview/engine/__tests__/fixtures/engineInput";
 import { androidDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { EngineController } from "@/lib/preview/engine/engineController";
+import type { CaseDatabaseSnapshot } from "@/lib/preview/engine/xpathInstances";
 import { createInProcessXPathWorkerFactory } from "@/lib/preview/xpath/inProcessWorkerClient";
 import { XPathRuntime } from "@/lib/preview/xpath/workerClient";
 import { BuilderSessionProvider } from "@/lib/session/provider";
@@ -31,6 +33,7 @@ async function withPaging(
 		refuse: ReturnType<typeof vi.fn>;
 		revealInvalid: ReturnType<typeof vi.fn>;
 	}) => Promise<void>,
+	cases?: CaseDatabaseSnapshot,
 ) {
 	const docStore = createBlueprintDocStore();
 	docStore.getState().load(
@@ -51,7 +54,9 @@ async function withPaging(
 	try {
 		controller.setDocStore(docStore);
 		controller.setPreviewDevice(androidDevice());
-		expect(await controller.activateFormAsync(FORM)).toBe(true);
+		expect(await controller.activateFormAsync(FORM, undefined, cases)).toBe(
+			true,
+		);
 		const rendered = renderHook(
 			() => useFormPaging({ formUuid: FORM, mode, revealInvalid, refuse }),
 			{
@@ -74,6 +79,117 @@ async function withPaging(
 		engineContext.controller = undefined;
 	}
 }
+
+it("resolves only the current Android invitation when two repeats precede the first question", async () => {
+	const first = testUuid("opening-first");
+	const second = testUuid("opening-second");
+	const after = testUuid("following-question");
+	const count = "count(instance('casedb')/casedb/case[@status = 'open'])";
+	const invite = (id: string, uuid: string): FieldSpec => ({
+		kind: "repeat",
+		uuid,
+		id,
+		repeat_mode: "user_controlled",
+		addFirstLabel: {
+			parts: [
+				{
+					kind: "value",
+					expression: count,
+				},
+			],
+		},
+		children: [{ kind: "text", id: "note" }],
+	});
+	await withPaging(
+		[
+			invite("first", first),
+			invite("second", second),
+			{
+				kind: "text",
+				id: "after",
+				uuid: after,
+				label: { parts: [{ kind: "value", expression: count }] },
+			},
+		],
+		"screens",
+		async ({ controller, result }) => {
+			await waitFor(() =>
+				expect(result.current.prompt?.point.repeatUuid).toBe(first),
+			);
+			expect(controller.store.getState()[first].resolvedAddFirstLabel).toBe(
+				"0",
+			);
+			expect(
+				controller.store.getState()[second].resolvedAddFirstLabel,
+			).toBeUndefined();
+			await act(async () => {
+				await result.current.declineRepeatEntry();
+			});
+			await waitFor(() =>
+				expect(result.current.prompt?.point.repeatUuid).toBe(second),
+			);
+			expect(controller.store.getState()[second].resolvedAddFirstLabel).toBe(
+				"0",
+			);
+			expect(controller.store.getState()[after].resolvedLabel).toBeUndefined();
+			await act(async () => {
+				await result.current.declineRepeatEntry();
+				await controller.awaitSettled();
+			});
+			expect(controller.store.getState()[after].resolvedLabel).toBe("0");
+		},
+		{ rows: [], indices: [] },
+	);
+});
+
+it("loads the first visible Android question when a repeat before it becomes relevant after opening", async () => {
+	const question = testUuid("choose-clinic");
+	const relevant = "#form/show = 'yes'";
+	await withPaging(
+		[
+			{
+				kind: "repeat",
+				id: "visits",
+				repeat_mode: "user_controlled",
+				relevant,
+				children: [{ kind: "text", id: "note" }],
+			},
+			{
+				kind: "single_select",
+				id: "clinic",
+				uuid: question,
+				relevant,
+				optionsSource: { kind: "available-cases" },
+			},
+			{ kind: "text", id: "show" },
+		],
+		"screens",
+		async ({ controller, result }) => {
+			expect(result.current.current?.path).toBe("/data/show");
+			expect(result.current.prompt).toBeNull();
+			expect(controller.store.getState()[question].choices).toBeUndefined();
+
+			await act(async () => {
+				await controller.setValueAtAsync("/data/show", "yes");
+			});
+			await act(async () => {
+				await controller.awaitSettled();
+			});
+
+			expect(result.current.current?.path).toBe("/data/clinic");
+			expect(controller.repeatPromptPoints()[0]).toMatchObject({
+				repeatPath: "/data/visits",
+				afterScreen: -1,
+				visible: true,
+			});
+			expect(result.current.prompt).toBeNull();
+			expect(controller.store.getState()[question].choices).toEqual([
+				{ key: "east", value: "east", label: "East clinic" },
+			]);
+		},
+		{ rows: [choiceRow("east", "clinic", "East clinic")], indices: [] },
+	);
+});
 
 it.each([
 	{ dependency: "shown", calculated: "a!" },

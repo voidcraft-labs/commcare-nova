@@ -2148,10 +2148,12 @@ const USER_MESSAGE_BY_CODE: Record<
 				? ""
 				: `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 		const named = listed === "" ? "several names" : `several names (${listed})`;
+		if (e.details?.selectionConflict === "true")
+			return `${formulaSubject(e)} reads ${q(det(e, "hashtag", "a case value"))}. Forms choose a ${child} case under a ${parent} case through different links (${listed}). This formula follows one link and could read a different case. You can use the same link for those choices or remove this read.`;
 		const childName = e.details?.childIdentifier;
 		if (typeof childName === "string" && childName !== "")
 			return `${formulaSubject(e)} reads ${q(det(e, "hashtag", "a case value"))}, but this app links a ${child} case to its ${parent} case as ${childName}, the one name a ${child} case is listed under its ${parent} case by, and not every ${child} case it links carries ${childName}${listed === "" ? "" : ` (it links them under ${listed})`}. A form reads through one name, so this read would be blank for the ${child} cases without ${childName}, or read a ${parent} case other than the one they are listed under. You can link every ${child} case to its ${parent} case as ${childName}, or remove this read.`;
-		return `${formulaSubject(e)} reads ${q(det(e, "hashtag", "a case value"))}, but this app links a ${child} case to its ${parent} case under ${named}, and no one name is on every ${child} case it links. A form reads through one name, so this read would be blank for the cases linked under another. You can link every ${child} case to its ${parent} case under one name, or remove this read.`;
+		return `${formulaSubject(e)} reads ${q(det(e, "hashtag", "a case value"))}, but this app links a ${child} case to its ${parent} case under ${named}, and no one name is on every ${child} case it links. A form reads through one name, so this read could be blank or return a value from a different case. You can link every ${child} case to its ${parent} case under one name, or remove this read.`;
 	},
 	CASE_PROPERTY_NAME_FORM_BUILDER_CANNOT_KEEP: (e) => {
 		const property = det(e, "property", "that property");
@@ -2294,8 +2296,10 @@ const USER_MESSAGE_BY_CODE: Record<
 	MULTI_SELECT_OPERATION_ORDER: (e) =>
 		`In ${q(formName(e))}, a Case change that runs once comes after a change that runs for each selected case. Move every once-per-form change above the selected-case changes.`,
 	CASE_OPERATION_LINK_INVALID: (e) =>
-		caseOperationNameFindingSentence(e, e.details?.linkIdentifier) ??
-		"A case link in this operation isn't valid. Review its name and target.",
+		e.details?.reason === "shared-lookup"
+			? e.message
+			: (caseOperationNameFindingSentence(e, e.details?.linkIdentifier) ??
+				"A case link in this operation isn't valid. Review its name and target."),
 	CASE_OPERATION_RETYPE_UNSAFE: () =>
 		"Changing this case's type would leave required information missing. Add those values or choose another case type.",
 	// The validator's own sentences, from the words its details carry
@@ -2564,14 +2568,14 @@ const USER_MESSAGE_BY_CODE: Record<
 		return `The question ${q(fieldName(e))}${form} gets its choices from ${table}, which has no rows, so a phone won't open it. ${next}`;
 	},
 	LOOKUP_CHOICE_FILTER_INVALID_PATH: (e) =>
-		`The choices in “${det(e, "tableName", "this table")}” read a path the device cannot use. You can review the filter and the values supplied by its rows.`,
+		`The worker’s device can’t read a choice from “${det(e, "tableName", "this table")}”. You can check the filter, label, saved value and sort order against the earlier answers and source rows they use.`,
 	LOOKUP_CHOICE_INDEX_UNOBSERVED: (e) =>
 		`The choices from “${det(e, "tableName", "this table")}” depend on how CommCare HQ indexes it. You can reconnect to its project space to read the worker’s current data.`,
 	LOOKUP_SELECT_SOURCE_FILTER_UNVERIFIED: (e) => {
 		const table = det(e, "tableName", "this table");
 		return det(e, "reason", "") === "answer-combinations"
-			? `The filter on “${table}” reads more combinations of earlier answers than Nova checks, so Nova could not verify which rows a worker can see together. You can review the question’s filter and source rows.`
-			: `Nova could not verify which rows in “${table}” a worker can see together. You can review the question’s filter and source rows.`;
+			? `The choices from “${table}” depend on more combinations of earlier answers than Nova checks. Nova couldn’t verify which rows a worker can see together. You can review the question’s display conditions, filter and source rows.`
+			: `Nova couldn’t verify which rows in “${table}” a worker can see together or whether each choice has a label and saved value. You can review the filter and the values each row supplies.`;
 	},
 	LOOKUP_WORKER_SOURCE_UNAVAILABLE: (e) =>
 		det(e, "separable", "") === "yes"

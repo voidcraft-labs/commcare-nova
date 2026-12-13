@@ -2,6 +2,8 @@
 
 import { useId } from "react";
 import { useBuilderLanguage } from "@/components/builder/localization/BuilderLocalizationProvider";
+import { WorkerText } from "@/components/preview/shared/WorkerText";
+import { Button } from "@/components/shadcn/button";
 import {
 	Combobox,
 	ComboboxContent,
@@ -12,8 +14,40 @@ import {
 } from "@/components/shadcn/combobox";
 import type { ChoiceLayout } from "@/lib/domain";
 import { choiceMatches } from "@/lib/preview/choiceMatch";
+import type { FieldState } from "@/lib/preview/engine/types";
 import { runtimeMessage } from "@/lib/preview/runtimeMessages";
 import { usePreviewPlatformRules } from "@/lib/session/hooks";
+import { ValidationError } from "./ValidationError";
+
+/** A checked radio cannot uncheck itself. Even an empty answer can still
+ * need an explicit clear after filtering removed the selected cases. */
+export function ChoiceValidation({
+	state,
+	labelledBy,
+	onClear,
+}: {
+	state: FieldState;
+	labelledBy?: string;
+	onClear?: () => void;
+}) {
+	return (
+		<>
+			{state.touched && !state.valid && state.errorMessage && (
+				<ValidationError message={state.errorMessage} />
+			)}
+			{state.webChoiceRefused && onClear && (
+				<Button
+					type="button"
+					variant="ghost"
+					aria-describedby={labelledBy}
+					onClick={onClear}
+				>
+					<WorkerText message="clearCaseSelection" />
+				</Button>
+			)}
+		</>
+	);
+}
 
 type Choice = { key: string; value: string; label: string };
 interface ChoicePresentationProps {

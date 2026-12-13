@@ -10,10 +10,13 @@ const selectedRow = {
 	case_name: "Old record",
 	properties: { stage: "retired" },
 };
+const rows = new URLSearchParams(location.search).has("position")
+	? [selectedRow, { ...selectedRow, case_id: "patient-2", case_name: "Zoe" }]
+	: [selectedRow];
 export const loadCaseDataAction: typeof Actions.loadCaseDataAction =
 	async () => ({ kind: "row", row: selectedRow, ancestors: [] });
 export const loadCaseDatabaseSnapshotAction: typeof Actions.loadCaseDatabaseSnapshotAction =
 	async () => ({
 		kind: "data",
-		snapshot: { rows: [selectedRow], indices: [] },
+		snapshot: { rows, indices: [] },
 	});

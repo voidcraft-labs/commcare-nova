@@ -2034,6 +2034,14 @@ describe("choice-literal, case-type-literal, field-spelling, selection-per-value
 		expect(printSlot(app, close, departedYes(), readEnvironment)).toBe(
 			"count(/data/rounds/departed[/data/rounds/departed = 'yes']) > 0",
 		);
+		const relative = departedYes("relative");
+		expect(
+			canonicalExpression(
+				relative,
+				contextOf(app, close),
+				slotPrint(app, close, readEnvironment),
+			),
+		).toEqual(relative);
 	});
 
 	it("keeps a relative read where the close prints from no block, which prints it apart", () => {

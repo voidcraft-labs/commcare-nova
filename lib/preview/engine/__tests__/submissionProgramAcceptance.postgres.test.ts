@@ -22,13 +22,26 @@ import { findOne } from "domutils";
 import { type Kysely, sql } from "kysely";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { parentUserWriteFixture } from "@/lib/__tests__/parentUserWriteFixture";
+import { sharedWorkerEntry } from "@/lib/__tests__/sharedWorkerEntry";
 import { sharedWorkerRepeat } from "@/lib/__tests__/sharedWorkerRepeat";
+import {
+	AuthoringScope,
+	readScopeOptions,
+} from "@/lib/agent/authoring/bindings";
+import { parseQueryPredicate } from "@/lib/agent/authoring/queryExpressions";
 import type { CaseStore, LookupTableSchemas } from "@/lib/case-store";
 import { buildCaseTypeMap } from "@/lib/case-store";
 import { readAliasLinkWitnesses } from "@/lib/case-store/aliasLinkWitness";
 import {
+	CaptureSubmissionRejectedError,
 	SchemaNotSyncedError,
 	SubmissionRejectedError,
 } from "@/lib/case-store/errors";
@@ -39,35 +52,52 @@ import type { Database } from "@/lib/case-store/sql/database";
 import {
 	advancedFixture,
 	choice,
+	chosen,
 	read,
 	U,
 	UNDER_TEST,
 } from "@/lib/commcare/__tests__/advancedPlacementFixture";
 import { arithmeticFixture } from "@/lib/commcare/__tests__/arithmeticFixture";
+import {
+	childCreate,
+	OP,
+	OPT,
+	OWN,
+	own,
+	ownCaseLink,
+	placementFixture,
+} from "@/lib/commcare/__tests__/placementFixture";
 import { planPlacements } from "@/lib/commcare/placement";
+import { placementsToHold } from "@/lib/commcare/placementHolds";
 import { serializeXml } from "@/lib/commcare/serializeXml";
 import { parseXml } from "@/lib/commcare/xmlParse";
 import type { AppDatabase } from "@/lib/db/pg";
 import { addCaseOperationMutations } from "@/lib/doc/caseOperationMutations";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
-import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
+import {
+	hydratePersistedBlueprint,
+	toPersistableDoc,
+} from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { createBlueprintDocStore } from "@/lib/doc/store";
 import {
 	type BlueprintDoc,
+	blueprintDocSchema,
 	type CaseOperation,
 	type CaseOperationWrite,
 	caseSelectionCardinality,
 	type Expression,
 	fieldSchema,
 	reachableCaseTypes,
+	type SaveToCasePlacement,
 	type Uuid,
 } from "@/lib/domain";
 import {
 	formCaseSelections,
 	formEntryRecord,
 } from "@/lib/domain/advancedEntryDatums";
+import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { authoredCaseIdPrefix } from "@/lib/domain/caseOperationIdentity";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
@@ -78,6 +108,7 @@ import {
 	ancestorPath,
 	and,
 	arith,
+	type Choice,
 	coalesce,
 	concat,
 	count,
@@ -88,13 +119,19 @@ import {
 	double,
 	eq,
 	formatDate,
+	formExpressionFacts,
 	formField,
+	gt,
 	ifExpr,
+	isIn,
 	literal,
+	match,
 	matchesPattern,
 	matchNone,
+	neq,
 	or,
 	prop,
+	qualifiedLiteral,
 	relationStep,
 	switchCase,
 	switchExpr,
@@ -108,8 +145,9 @@ import {
 } from "@/lib/domain/expression/temporalType";
 import { instantDatetimeValue } from "@/lib/domain/temporalValues";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
-import { readLookupDefinitionsInTransaction } from "@/lib/lookup/definitionSnapshot";
+import { readLookupFixtureDataInTransaction } from "@/lib/lookup/fixtureSnapshot";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { assertAdmittedPreviewDoc } from "@/lib/preview/__tests__/fixtures/admittedDoc";
 import {
 	androidDevice,
 	webAppsDevice,
@@ -137,6 +175,7 @@ import {
 	type FormOpeningProjection,
 	formNeedsOpeningEvidence,
 	openingCaseData,
+	restoreOpeningLookup,
 } from "../formOpeningSnapshot";
 import type { ResolvedPreviewIdentity } from "../identity";
 import { openingCaseAssignments } from "../openingCaseAssignments";
@@ -217,18 +256,19 @@ const OP_REPEAT = testUuid("60000000-0000-7000-8000-00000000a002");
 async function seedSessionCase(
 	store: CaseStore,
 	doc: BlueprintDoc,
+	caseType = "patient",
 	properties: Record<string, string> = {},
 ) {
 	await store.applySchemaChange({
 		appId: APP_ID,
-		caseType: "patient",
+		caseType,
 		caseTypeSchemas: buildCaseTypeMap(doc),
 	});
 	await store.insert({
 		appId: APP_ID,
 		row: {
 			case_id: SESSION_CASE,
-			case_type: "patient",
+			case_type: caseType,
 			case_name: "Ada",
 			external_id: "seed-external",
 			status: "open",
@@ -264,8 +304,29 @@ async function submit(
 		caseIds: [SESSION_CASE],
 		entryKey,
 	});
+	return submitMutation(
+		doc,
+		store,
+		mutation,
+		lookupTableSchemas,
+		viewerTimeZone,
+		opening,
+	);
+}
+
+async function submitMutation(
+	doc: BlueprintDoc,
+	store: CaseStore,
+	mutation: ReturnType<FormEngine["computeSubmissionMutation"]>,
+	lookupTableSchemas?: LookupTableSchemas,
+	viewerTimeZone?: string,
+	opening?: FormOpeningProjection,
+) {
 	const projection = validateCaptureSubmissionProjection(mutation);
-	const built = buildCaseOperationProgramFromDoc({
+	const buildProgram = mutation.operationAnswers?.workerHistory
+		? buildCaseOperationProgramWithRuntime
+		: buildCaseOperationProgramFromDoc;
+	const built = await buildProgram({
 		device: webAppsDevice(),
 		blueprint: doc,
 		mutation,
@@ -302,6 +363,7 @@ async function submit(
 /** Run one entry through the Preview controller, which records the worker
  * history submission replays, and return the submission it prepares. */
 async function recordWorkerSubmission(args: {
+	readonly history?: "required" | "absent";
 	readonly doc: BlueprintDoc;
 	readonly form: Uuid;
 	readonly entry: string;
@@ -309,9 +371,9 @@ async function recordWorkerSubmission(args: {
 	readonly caseDatabase: CaseDatabaseSnapshot;
 	readonly caseId: string;
 	readonly boundCases?: EntrySessionInput["boundCases"];
-	readonly answer?: { path: string; value: string };
 	readonly entryChoices: EntrySessionInput["entryChoices"];
 	readonly heldEntryValues: EntrySessionInput["heldEntryValues"];
+	readonly answers?: Readonly<Record<string, string>>;
 }) {
 	const record = formEntryRecord(args.doc, args.form);
 	const caseData =
@@ -348,10 +410,8 @@ async function recordWorkerSubmission(args: {
 				},
 			),
 		).toBe(true);
-		if (args.answer)
-			expect(
-				await controller.setValueAtAsync(args.answer.path, args.answer.value),
-			).toBe(true);
+		for (const [path, value] of Object.entries(args.answers ?? {}))
+			expect(await controller.setValueAtAsync(path, value)).toBe(true);
 		const checked = await controller.validateAllAsync();
 		expect(checked.kind).toBe("valid");
 		const submitted = await controller.computeSubmissionMutationAsync(
@@ -359,8 +419,13 @@ async function recordWorkerSubmission(args: {
 			args.entry,
 			checked,
 		);
-		if (!submitted?.mutation.operationAnswers?.workerHistory)
-			throw new Error("The entry did not record the worker's history.");
+		if (!submitted) throw new Error("The worker could not submit the form.");
+		if (args.history === "absent")
+			expect(
+				submitted.mutation.operationAnswers?.workerHistory,
+			).toBeUndefined();
+		else
+			expect(submitted.mutation.operationAnswers?.workerHistory).toBeDefined();
 		return submitted.mutation;
 	} finally {
 		controller.dispose();
@@ -368,25 +433,16 @@ async function recordWorkerSubmission(args: {
 	}
 }
 
-async function signedVisit(
-	store: CaseStore,
+async function openPatientForm(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
+	store: CaseStore,
 ) {
 	const snapshot = await store.readDeviceCaseDatabase({
 		appId: APP_ID,
 		restoreScope: { ownerIds: [ACTOR] },
 	});
 	const device = webAppsDevice();
-	const boundCases = [{ caseId: SESSION_CASE, caseName: "Ada" }];
-	const ready = entrySessionData(doc, formUuid, {
-		appId: APP_ID,
-		entryKey: ENTRY_KEY,
-		caseDatabase: snapshot,
-		session: IDENTITY.session,
-		boundCases,
-		menuSelections: {},
-	});
 	const audience = {
 		app: APP_ID,
 		project: PROJECT,
@@ -402,25 +458,46 @@ async function signedVisit(
 		revision: 0,
 		blueprintDigest: "0".repeat(64),
 	};
-	const secret = "synthetic signed visit";
+	const { selection } = formEntryRecord(doc, formUuid);
+	const choice =
+		selection?.source.kind === "choose" ? selection.uuid : undefined;
+	const selected = { caseId: SESSION_CASE, caseName: "Ada" };
+	const entry = entrySessionData(doc, formUuid, {
+		appId: APP_ID,
+		entryKey: ENTRY_KEY,
+		caseDatabase: snapshot,
+		session: IDENTITY.session,
+		boundCases: selection ? [] : [selected],
+		...(choice && {
+			entryChoices: [{ selectionUuid: choice, ...selected }],
+		}),
+		menuSelections: {},
+	});
+	if (selection)
+		expect(entry.reachedCaseIds.get(selection.uuid)).toBe(SESSION_CASE);
+	const secret = "synthetic worker relationship opening key";
 	const signed = await signFormOpening(secret, audience, {
 		cases: openingCaseData(snapshot),
 		lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
-		choices: [],
+		choices: choice ? [{ selection: choice, caseId: SESSION_CASE }] : [],
 		primaryCaseIds: [SESSION_CASE],
-		datums: { ...ready.datumsByRef },
-		resolvedEntries: { ...ready.resolvedEntryValues },
-		sessionData: { ...ready.data },
+		datums: { ...entry.datumsByRef },
+		resolvedEntries: { ...entry.resolvedEntryValues },
+		sessionData: { ...entry.data },
 		complete: true,
 	});
-	return {
+	const input = buildEngineInput(doc, formUuid, null);
+	if (!input) throw new Error("Expected the visit form");
+	const engine = new FormEngine(
+		input,
+		"patient",
+		undefined,
+		IDENTITY,
+		null,
 		snapshot,
-		device,
-		boundCases,
-		ready,
-		audience,
-		opening: await verifyFormOpening(secret, audience, signed),
-	};
+		{ device, sessionData: entry.data },
+	);
+	return { engine, opening: await verifyFormOpening(secret, audience, signed) };
 }
 
 async function loadCase(store: CaseStore, caseId: string) {
@@ -430,6 +507,79 @@ async function loadCase(store: CaseStore, caseId: string) {
 		caseType: "patient",
 	});
 	return rows.find((row) => row.case_id === caseId);
+}
+
+async function openSignedPatientForm(
+	store: CaseStore,
+	doc: BlueprintDoc,
+	form: Uuid,
+	lookup?: FormOpeningProjection["lookup"],
+) {
+	const snapshot = await store.readDeviceCaseDatabase({
+		appId: APP_ID,
+		restoreScope: { ownerIds: [ACTOR] },
+	});
+	const device = webAppsDevice();
+	const audience = {
+		app: APP_ID,
+		project: PROJECT,
+		actor: ACTOR,
+		worker: ACTOR,
+		session: "session",
+		persona: null,
+		device,
+		module: doc.moduleOrder[0],
+		form,
+		entry: ENTRY_KEY,
+		run: ENTRY_KEY,
+		revision: 0,
+		blueprintDigest: "0".repeat(64),
+	};
+	const registration = doc.forms[form].type === "registration";
+	const boundCases = registration
+		? []
+		: [{ caseId: SESSION_CASE, caseName: "Selected patient" }];
+	const entry = entrySessionData(doc, form, {
+		appId: APP_ID,
+		entryKey: ENTRY_KEY,
+		caseDatabase: snapshot,
+		session: IDENTITY.session,
+		boundCases,
+		menuSelections: {},
+	});
+	const input = buildEngineInput(doc, form, null);
+	if (!input) throw new Error("Expected the patient form");
+	const createEngine = (tables?: FormOpeningProjection["lookup"]) =>
+		new FormEngine(
+			input,
+			"patient",
+			undefined,
+			IDENTITY,
+			tables ? restoreOpeningLookup(tables) : null,
+			snapshot,
+			{ device, sessionData: entry.data, captureOpeningCaseIds: registration },
+		);
+	// The signed opening includes the IDs a registration allocates on entry.
+	const registrationEngine = registration ? createEngine(lookup) : undefined;
+	const secret = "synthetic patient opening key";
+	const signed = await signFormOpening(secret, audience, {
+		cases: openingCaseData(snapshot),
+		lookup: lookup ?? {
+			projectRevision: "0",
+			definitions: [],
+			rowsByTable: {},
+		},
+		choices: [],
+		primaryCaseIds: registration ? [] : [SESSION_CASE],
+		datums: { ...entry.datumsByRef },
+		resolvedEntries: { ...entry.resolvedEntryValues },
+		sessionData: { ...entry.data },
+		caseCreateIds: registrationEngine?.initialCreateIds(),
+		complete: true,
+	});
+	const opening = await verifyFormOpening(secret, audience, signed);
+	const engine = registrationEngine ?? createEngine(lookup && opening.lookup);
+	return { engine, opening, snapshot, boundCases };
 }
 
 describe("engine → builder → executor acceptance", () => {
@@ -1159,6 +1309,718 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 
+	describe("connections to a case created during the signed visit", () => {
+		const form = testUuid("direct-link-visit");
+		const note = testUuid("direct-link-note");
+		const detail = testUuid("direct-link-detail");
+		const answer = formField(note);
+		const target = { kind: "op", opUuid: OP_ROOT } as const;
+		const placement = (...path: string[]): SaveToCasePlacement => ({
+			kind: "save-to-case",
+			path: ["nova_operations", ...path],
+		});
+
+		async function submitVisit(
+			operations: CaseOperation[],
+			value: string,
+			menu: "basic" | "advanced" = "basic",
+		) {
+			const doc = buildDoc(
+				{
+					appId: APP_ID,
+					caseTypes: [
+						{ name: "photo", properties: [] },
+						...["patient", "pet", "member", "visit"].map((name) => ({
+							name,
+							properties: [{ name: "remark", label: "Remark" }],
+						})),
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [
+								{
+									uuid: form,
+									name: "Visit",
+									type: "followup",
+									fields: [
+										f({ kind: "text", id: "note", uuid: note }),
+										f({
+											kind: "text",
+											id: "detail",
+											uuid: detail,
+											relevant: neq(answer, literal("join")),
+										}),
+									],
+								},
+							],
+						},
+					],
+				},
+				(draft) => {
+					if (menu === "advanced")
+						draft.modules[draft.moduleOrder[0]].heldKind = "advanced";
+					draft.forms[form].caseOperations = operations;
+				},
+			);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const caseTypeSchemas = buildCaseTypeMap(doc);
+			for (const caseType of caseTypeSchemas.keys())
+				if (caseType !== "patient")
+					await store.applySchemaChange({
+						appId: APP_ID,
+						caseType,
+						caseTypeSchemas,
+					});
+			const { engine, opening } = await openPatientForm(doc, form, store);
+			engine.setValue("/data/note", value);
+			const saved = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				opening,
+			);
+			const created = saved.operations.find(
+				(op) => op.operationUuid === OP_ROOT,
+			);
+			if (!created?.executed) throw new Error("Expected the new case.");
+			const restored = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			return { created, saved, restored, doc };
+		}
+
+		async function checkCreatedCase(
+			operations: CaseOperation[],
+			value: string,
+			expectedType: string,
+			connections: readonly string[],
+			properties: Record<string, string> = {},
+		) {
+			const { created, saved, restored } = await submitVisit(operations, value);
+			for (const database of [saved.caseDatabasePatch, restored]) {
+				const row = database?.rows.find(
+					(one) => one.case_id === created.caseId,
+				);
+				expect(row?.case_type).toBe(expectedType);
+				expect(row?.properties).toEqual(properties);
+				expect(
+					database?.indices
+						.filter((link) => link.case_id === created.caseId)
+						.sort((a, b) => a.identifier.localeCompare(b.identifier)),
+				).toMatchObject(
+					connections.map((identifier) => ({
+						identifier,
+						ancestor_id: SESSION_CASE,
+						target_case_type: "patient",
+					})),
+				);
+			}
+			return saved.operations;
+		}
+
+		it.each([
+			"new with link",
+			"new literal on Advanced",
+			"new answer on Advanced",
+			"new answer on Basic",
+			"saved",
+			"no guard",
+		] as const)(
+			"links the selected case under the type its rename leaves behind (%s)",
+			async (state) => {
+				const advanced =
+					state === "new literal on Advanced" ||
+					state === "new answer on Advanced";
+				const guarded =
+					state !== "no guard" && state !== "new answer on Advanced";
+				const savedRename = state === "saved" || state === "no guard";
+				const linkOnRename = savedRename || state === "new with link";
+				const session = { kind: "session" } as const;
+				const rename = testUuid("connect-member");
+				const links = [
+					{
+						identifier: "member",
+						relationship: "child" as const,
+						targetType: "member",
+						target,
+					},
+				];
+				const { created, saved, restored, doc } = await submitVisit(
+					[
+						{
+							action: "create",
+							uuid: OP_ROOT,
+							id: "new_member",
+							caseType: "member",
+							placement: placement("new_member"),
+							target: { kind: "new" },
+							name: term(literal("New member")),
+						},
+						{
+							action: "update",
+							uuid: testUuid("reclassify"),
+							id: "reclassify",
+							caseType: "patient",
+							target: session,
+							retype: "pet",
+							retypeCondition: eq(answer, literal("Pip")),
+							placement: placement("reclassify"),
+						},
+						{
+							action: "update",
+							uuid: rename,
+							id: "connect_member",
+							caseType: "patient",
+							target: session,
+							rename:
+								state === "new literal on Advanced"
+									? term(literal("Pip"))
+									: term(answer),
+							...(savedRename && {
+								placement: {
+									...placement("connect_member"),
+									...(!guarded && { noRenameGuard: true }),
+								},
+							}),
+							...(linkOnRename && { links }),
+						},
+						{
+							action: "update",
+							uuid: testUuid("record-remark"),
+							id: "record_remark",
+							caseType: "patient",
+							target: session,
+							// This leaf keeps the link from adding an implicit type update.
+							writes: [{ property: "remark", value: term(answer) }],
+							...(!linkOnRename && { links }),
+							placement: placement("record_remark"),
+						},
+					],
+					"Pip",
+					advanced ? "advanced" : "basic",
+				);
+				expect(
+					planPlacements(doc, form).placements.get(rename)?.placement.kind,
+				).toBe(
+					state === "new answer on Advanced" ? "advanced" : "save-to-case",
+				);
+				const catalog = appCaseRelationCatalog(doc);
+				expect(catalog.edges("patient", "member")).toHaveLength(1);
+				expect(catalog.edges("pet", "member")).toHaveLength(guarded ? 0 : 1);
+				for (const database of [saved.caseDatabasePatch, restored]) {
+					expect(
+						database?.rows.find((row) => row.case_id === SESSION_CASE),
+					).toMatchObject({
+						case_name: "Pip",
+						case_type: guarded ? "patient" : "pet",
+						properties: { remark: "Pip" },
+					});
+					expect(database?.indices).toContainEqual(
+						expect.objectContaining({
+							case_id: SESSION_CASE,
+							identifier: "member",
+							ancestor_id: created.caseId,
+						}),
+					);
+				}
+			},
+		);
+
+		it.each([
+			"saved index only",
+			"implicit type update",
+			"earlier empty update",
+			"property write",
+			"absent answer",
+			"session retype",
+		] as const)(
+			"keeps the guardian link when the conversion needs a skipped pet (%s)",
+			async (change) => {
+				const pet = testUuid("conditional-pet");
+				const convert = testUuid("convert-member");
+				const session = change === "session retype";
+				const earlier = change === "earlier empty update";
+				const indexOnly = session || earlier || change === "saved index only";
+				const touch: CaseOperation = {
+					uuid: testUuid("touch-visit"),
+					id: "touch",
+					action: "update",
+					caseType: "visit",
+					target,
+					placement: placement("touch"),
+				};
+				const condition = neq(answer, literal("join"));
+				const saved = await checkCreatedCase(
+					[
+						{
+							action: "create",
+							uuid: OP_ROOT,
+							id: "new_member",
+							caseType: "member",
+							placement: placement("new_member"),
+							target: { kind: "new" },
+							name: term(answer),
+						},
+						session
+							? {
+									action: "update",
+									uuid: pet,
+									id: "pet",
+									caseType: "patient",
+									target: { kind: "session" },
+									condition,
+									retype: "pet",
+									placement: placement("if_pet", "pet"),
+								}
+							: {
+									action: "create",
+									uuid: pet,
+									id: "pet",
+									caseType: "pet",
+									target: { kind: "new" },
+									name: term(answer),
+									condition,
+									placement: placement("pet"),
+								},
+						{
+							action: "update",
+							uuid: convert,
+							id: "convert",
+							caseType: "member",
+							target,
+							retype: "visit",
+							links: [
+								{
+									identifier: "companion",
+									relationship: "child",
+									targetType: "pet",
+									target: session
+										? { kind: "session" }
+										: { kind: "op", opUuid: pet },
+								},
+							],
+						},
+						...(earlier ? [touch] : []),
+						{
+							action: "update",
+							uuid: testUuid("connect-guardian"),
+							id: "connect",
+							caseType: "visit",
+							target,
+							placement: {
+								...placement("connect"),
+								...(indexOnly && { noImplicitUpdate: true }),
+							},
+							...(change === "property write" && {
+								writes: [{ property: "remark", value: term(answer) }],
+							}),
+							...(change === "absent answer" && {
+								writes: [
+									{
+										property: "remark",
+										value: term(formField(detail)),
+										requiresPresentAnswer: true,
+									},
+								],
+							}),
+							links: [
+								{
+									identifier: "guardian",
+									relationship: "child",
+									targetType: "patient",
+									target: { kind: "session" },
+									...(session && { keepTargetId: true }),
+								},
+							],
+						},
+					],
+					"join",
+					earlier || change === "implicit type update" ? "visit" : "member",
+					["guardian"],
+					change === "property write" ? { remark: "join" } : {},
+				);
+				for (const id of [pet, convert])
+					expect(saved.find((op) => op.operationUuid === id)?.executed).toBe(
+						false,
+					);
+			},
+		);
+
+		it.each(["text", "type", "fixed type then text", "none"] as const)(
+			"applies the saved check before a second connection to the same ID (%s)",
+			async (guard) => {
+				const connect = (id: "contact" | "alternate"): CaseOperation => {
+					const checked = id === "contact";
+					const both = checked && guard === "fixed type then text";
+					const textGuard = both || (checked && guard === "text");
+					const typeGuard = both || (checked && guard === "type");
+					return {
+						action: "update",
+						uuid: testUuid(id),
+						id,
+						caseType: "photo",
+						target,
+						placement: {
+							...placement(id),
+							...(both && { fixedGuardTypes: { type: "patient" } }),
+						},
+						...(textGuard && { rename: term(answer) }),
+						links: [
+							{
+								identifier: id,
+								relationship: "child",
+								targetType: "patient",
+								target: { kind: "expression", expr: term(answer) },
+								...(!typeGuard && { nativeIndex: "lookup" as const }),
+							},
+						],
+					};
+				};
+				await checkCreatedCase(
+					[
+						{
+							action: "create",
+							uuid: OP_ROOT,
+							id: "photo",
+							caseType: "photo",
+							target: { kind: "new" },
+							name: term(answer),
+							typeChoice: {
+								condition: eq(answer, literal("picture")),
+								otherwise: "patient",
+							},
+						},
+						connect("contact"),
+						connect("alternate"),
+					],
+					SESSION_CASE,
+					guard === "none" ? "patient" : "photo",
+					["alternate", "contact"],
+				);
+			},
+		);
+	});
+
+	it("rejects a saved guard that would change a worker record's type", async () => {
+		const { doc, formUuid } = acceptanceDoc(({ note }) => [
+			{
+				uuid: OP_ROOT,
+				id: "assign_area",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: term(formField(note)) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "assign_area"],
+					keepTargetId: true,
+				},
+				writes: [{ property: "location_id", value: term(literal("north")) }],
+			},
+		]);
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "commcare-user",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		const workerId = "worker-record-for-guard";
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: workerId,
+				case_type: "commcare-user",
+				case_name: "Worker",
+				status: "open",
+				properties: { hq_user_id: ACTOR },
+			},
+		});
+		const { engine, opening } = await openPatientForm(doc, formUuid, store);
+		engine.setValue("/data/note", workerId);
+		await expect(
+			submit(doc, engine, store, undefined, undefined, opening),
+		).rejects.toMatchObject({
+			rejection: {
+				kind: "target",
+				operationUuid: OP_ROOT,
+				slot: "target",
+				reason: "managed-worker-record",
+			},
+		});
+	});
+
+	it("uses each saved index calculation on the signed cases and commits the other writes on a miss", async () => {
+		const source = acceptanceDoc(({ note, extra }) => [
+			{
+				action: "update",
+				uuid: OP_ROOT,
+				id: "connections",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "connections"],
+				},
+				writes: [{ property: "op_status", value: term(literal("checked")) }],
+				links: [
+					{
+						identifier: "contact",
+						relationship: "child",
+						targetType: "patient",
+						target: { kind: "expression", expr: term(formField(note)) },
+						nativeIndex: "lookup",
+					},
+					{
+						identifier: "clinic",
+						relationship: "child",
+						targetType: "clinic",
+						target: { kind: "expression", expr: term(formField(note)) },
+						nativeIndex: "lookup",
+					},
+					{
+						identifier: "alternate",
+						relationship: "child",
+						targetType: "patient",
+						target: { kind: "expression", expr: term(formField(extra)) },
+						nativeIndex: "lookup",
+					},
+					{
+						identifier: "former",
+						relationship: "extension",
+						targetType: "",
+						target: null,
+						nativeIndex: "empty",
+					},
+					{
+						identifier: "prior",
+						relationship: "child",
+						targetType: "",
+						target: null,
+					},
+				],
+			},
+			{
+				action: "update",
+				uuid: testUuid("copy-contact"),
+				id: "copy_contact",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "visit_note",
+						value: term({
+							kind: "form-node",
+							node: {
+								kind: "form-case-effect",
+								operation: OP_ROOT,
+								facet: { role: "link", name: "contact" },
+							},
+							spelling: "absolute",
+						}),
+					},
+				],
+			},
+		]);
+		const { formUuid } = source;
+		const doc = {
+			...source.doc,
+			caseTypes: [
+				...(source.doc.caseTypes ?? []),
+				{ name: "clinic", properties: [] },
+			],
+		};
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		await seedSecondSessionCase(store);
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "clinic",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		// A calculated case type can keep this spelling on the server.
+		// Both the connection and a read of its calculated ID see the
+		// type as restored on the device.
+		await db
+			.updateTable("cases")
+			.set({ case_type: " patient " })
+			.where("case_id", "=", SECOND_SESSION_CASE)
+			.execute();
+		const before = ["alternate", "clinic", "former", "prior", "untouched"];
+		await db
+			.insertInto("case_indices")
+			.values(
+				before.map((identifier) => ({
+					case_id: SESSION_CASE,
+					ancestor_id: SECOND_SESSION_CASE,
+					target_case_type: "patient",
+					identifier,
+					relationship: "child" as const,
+					depth: 1,
+				})),
+			)
+			.execute();
+		const { engine, opening } = await openPatientForm(doc, formUuid, store);
+		const late = "patient-added-while-form-open";
+		await store.insert({
+			appId: APP_ID,
+			row: {
+				case_id: late,
+				case_type: "patient",
+				case_name: "Later",
+				status: "open",
+				properties: {},
+			},
+		});
+		engine.setValue("/data/note", SECOND_SESSION_CASE);
+		engine.setValue("/data/extra", late);
+		const saved = await submit(
+			doc,
+			engine,
+			store,
+			undefined,
+			undefined,
+			opening,
+		);
+		const expected = ["contact", "untouched"].map((identifier) => ({
+			identifier,
+			ancestor_id: SECOND_SESSION_CASE,
+			target_case_type: "patient",
+		}));
+		expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
+			op_status: "checked",
+			visit_note: SECOND_SESSION_CASE,
+		});
+		expect(
+			await db
+				.selectFrom("case_indices")
+				.select(["identifier", "ancestor_id", "target_case_type"])
+				.where("case_id", "=", SESSION_CASE)
+				.orderBy("identifier")
+				.execute(),
+		).toEqual(expected);
+		expect(
+			saved.caseDatabasePatch?.indices
+				.filter((link) => link.case_id === SESSION_CASE)
+				.sort((a, b) => a.identifier.localeCompare(b.identifier)),
+		).toMatchObject(expected);
+	});
+
+	it("a shared update saved without a lookup marker still removes a missed connection", async () => {
+		const source = conditionalCloseDoc();
+		const { formUuid, conditionFieldUuid } = source;
+		const doc = structuredClone(source.doc);
+		doc.forms[formUuid].caseOperations = [
+			{
+				action: "own",
+				uuid: OP_ROOT,
+				id: "patient",
+				links: [
+					{
+						identifier: "home",
+						relationship: "child",
+						targetType: "patient",
+						target: {
+							kind: "expression",
+							expr: term(formField(conditionFieldUuid)),
+						},
+					},
+				],
+			},
+		];
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(verdict.ok ? [] : verdict.findings).toEqual([]);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		await seedSecondSessionCase(store);
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		await db
+			.insertInto("case_indices")
+			.values({
+				case_id: SESSION_CASE,
+				ancestor_id: SECOND_SESSION_CASE,
+				target_case_type: "patient",
+				identifier: "home",
+				relationship: "child",
+				depth: 1,
+			})
+			.execute();
+		const { engine, opening } = await openPatientForm(doc, formUuid, store);
+		engine.setValue("/data/close_when", "done");
+		await submit(doc, engine, store, undefined, undefined, opening);
+		expect((await loadCase(store, SESSION_CASE))?.status).toBe("closed");
+		expect(
+			await db
+				.selectFrom("case_indices")
+				.select("identifier")
+				.where("case_id", "=", SESSION_CASE)
+				.execute(),
+		).toEqual([]);
+	});
+
+	it("rejects a guarded lookup missing at opening beside a saved lookup", async () => {
+		const { doc, formUuid } = acceptanceDoc(({ note, extra }) => [
+			{
+				action: "update",
+				uuid: OP_ROOT,
+				id: "connections",
+				caseType: "patient",
+				target: { kind: "session" },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "connections"],
+				},
+				writes: [{ property: "op_status", value: term(literal("checked")) }],
+				links: [
+					{
+						identifier: "other",
+						relationship: "child",
+						targetType: "patient",
+						target: { kind: "expression", expr: term(formField(extra)) },
+						nativeIndex: "lookup",
+					},
+					{
+						identifier: "contact",
+						relationship: "child",
+						targetType: "patient",
+						target: { kind: "expression", expr: term(formField(note)) },
+					},
+				],
+			},
+		]);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		const { engine, opening } = await openPatientForm(doc, formUuid, store);
+		await seedSecondSessionCase(store);
+		engine.setValue("/data/note", SECOND_SESSION_CASE);
+		engine.setValue("/data/extra", "absent");
+		await expect(
+			submit(doc, engine, store, undefined, undefined, opening),
+		).rejects.toMatchObject({
+			rejection: {
+				kind: "target",
+				slot: "link:contact",
+				reason: "not-found-or-out-of-scope",
+			},
+		});
+		expect(
+			(await loadCase(store, SESSION_CASE))?.properties.op_status,
+		).toBeUndefined();
+	});
+
 	it.each([true, false])(
 		"links a regular case to the worker record from its signed opening (%s)",
 		async (workerAtOpening) => {
@@ -1212,57 +2074,8 @@ describe("engine → builder → executor acceptance", () => {
 				});
 			await addWorkerRecord("other-worker-record", "other-worker");
 			if (workerAtOpening) await addWorkerRecord(workerCaseId, ACTOR);
-			const snapshot = await store.readDeviceCaseDatabase({
-				appId: APP_ID,
-				restoreScope: { ownerIds: [ACTOR] },
-			});
-			const device = webAppsDevice();
-			const audience = {
-				app: APP_ID,
-				project: PROJECT,
-				actor: ACTOR,
-				worker: ACTOR,
-				session: "session",
-				persona: null,
-				device,
-				module: doc.moduleOrder[0],
-				form: formUuid,
-				entry: ENTRY_KEY,
-				run: ENTRY_KEY,
-				revision: 0,
-				blueprintDigest: "0".repeat(64),
-			};
-			const entry = entrySessionData(doc, formUuid, {
-				appId: APP_ID,
-				entryKey: ENTRY_KEY,
-				caseDatabase: snapshot,
-				session: IDENTITY.session,
-				boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
-				menuSelections: {},
-			});
-			const secret = "synthetic worker relationship opening key";
-			const signed = await signFormOpening(secret, audience, {
-				cases: openingCaseData(snapshot),
-				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
-				choices: [],
-				primaryCaseIds: [SESSION_CASE],
-				datums: { ...entry.datumsByRef },
-				resolvedEntries: { ...entry.resolvedEntryValues },
-				sessionData: { ...entry.data },
-				complete: true,
-			});
+			const { engine, opening } = await openPatientForm(doc, formUuid, store);
 			if (!workerAtOpening) await addWorkerRecord(workerCaseId, ACTOR);
-			const input = buildEngineInput(doc, formUuid, null);
-			if (!input) throw new Error("Expected the visit form");
-			const engine = new FormEngine(
-				input,
-				"patient",
-				undefined,
-				IDENTITY,
-				null,
-				snapshot,
-				{ device, sessionData: entry.data },
-			);
 			engine.setValue("/data/note", "Clinic visit");
 			const saved = await submit(
 				doc,
@@ -1270,7 +2083,7 @@ describe("engine → builder → executor acceptance", () => {
 				store,
 				undefined,
 				undefined,
-				await verifyFormOpening(secret, audience, signed),
+				opening,
 			);
 			const visit = saved.operations.find(
 				(operation) => operation.operationUuid === OP_ROOT,
@@ -1393,55 +2206,10 @@ describe("engine → builder → executor acceptance", () => {
 			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 			const store = makeStore(true);
 			await seedSessionCase(store, doc);
-			const snapshot = await store.readDeviceCaseDatabase({
-				appId: APP_ID,
-				restoreScope: { ownerIds: [ACTOR] },
-			});
-			const device = webAppsDevice();
-			const audience = {
-				app: APP_ID,
-				project: PROJECT,
-				actor: ACTOR,
-				worker: ACTOR,
-				session: "session",
-				persona: null,
-				device,
-				module: doc.moduleOrder[0],
-				form: formUuid,
-				entry: ENTRY_KEY,
-				run: ENTRY_KEY,
-				revision: 0,
-				blueprintDigest: "0".repeat(64),
-			};
-			const entry = entrySessionData(doc, formUuid, {
-				appId: APP_ID,
-				entryKey: ENTRY_KEY,
-				caseDatabase: snapshot,
-				session: IDENTITY.session,
-				boundCases: [{ caseId: SESSION_CASE, caseName: "Selected patient" }],
-				menuSelections: {},
-			});
-			const secret = "synthetic signed opening date key";
-			const signed = await signFormOpening(secret, audience, {
-				cases: openingCaseData(snapshot),
-				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
-				choices: [],
-				primaryCaseIds: [SESSION_CASE],
-				datums: { ...entry.datumsByRef },
-				resolvedEntries: { ...entry.resolvedEntryValues },
-				sessionData: { ...entry.data },
-				complete: true,
-			});
-			const input = buildEngineInput(doc, formUuid, null);
-			if (!input) throw new Error("Expected the visit form");
-			const engine = new FormEngine(
-				input,
-				"patient",
-				undefined,
-				IDENTITY,
-				null,
-				snapshot,
-				{ device, sessionData: entry.data },
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
 			);
 			engine.setValue("/data/note", answer);
 			if (number) engine.setValue("/data/extra", "2024-02-29");
@@ -1451,7 +2219,7 @@ describe("engine → builder → executor acceptance", () => {
 				store,
 				undefined,
 				"Asia/Kolkata",
-				await verifyFormOpening(secret, audience, signed),
+				opening,
 			);
 			const db = dbHandle.db as unknown as Kysely<Database>;
 			if (serverDate === null) {
@@ -1598,7 +2366,7 @@ describe("engine → builder → executor acceptance", () => {
 			);
 			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 			const store = makeStore(true);
-			await seedSessionCase(store, doc, { prior_moment: prior });
+			await seedSessionCase(store, doc, "patient", { prior_moment: prior });
 			// A fresh restore supplies the UTC calendar dates. Both instants
 			// would fall on the next day if viewed as clocks in Kolkata.
 			const db = dbHandle.db as unknown as Kysely<Database>;
@@ -1612,21 +2380,10 @@ describe("engine → builder → executor acceptance", () => {
 				.where("project_id", "=", PROJECT)
 				.where("case_id", "=", SESSION_CASE)
 				.execute();
-			const { snapshot, device, ready, opening } = await signedVisit(
+			const { engine, opening } = await openSignedPatientForm(
 				store,
 				doc,
 				formUuid,
-			);
-			const input = buildEngineInput(doc, formUuid, null);
-			if (!input) throw new Error("Expected the visit form.");
-			const engine = new FormEngine(
-				input,
-				"patient",
-				undefined,
-				IDENTITY,
-				null,
-				snapshot,
-				{ device, sessionData: ready.data },
 			);
 			engine.setValue("/data/note", answer);
 			const result = await submit(
@@ -1710,54 +2467,45 @@ describe("engine → builder → executor acceptance", () => {
 			]);
 			const store = makeStore(true);
 			await seedSessionCase(store, doc);
-			const { snapshot, device, boundCases, ready, audience, opening } =
-				await signedVisit(store, doc, form);
+			const { opening, snapshot, boundCases } = await openSignedPatientForm(
+				store,
+				doc,
+				form,
+			);
 			const mutation = await recordWorkerSubmission({
 				doc,
 				form,
 				entry: ENTRY_KEY,
-				device,
+				device: webAppsDevice(),
 				caseDatabase: snapshot,
 				caseId: SESSION_CASE,
 				boundCases,
 				entryChoices: [],
-				heldEntryValues: ready.resolvedEntryValues,
-				answer: { path: "/data/flag", value: answer },
+				heldEntryValues: opening.resolvedEntries,
+				answers: { "/data/flag": answer },
 			});
 			// All three answers reach submission with the same spelling.
 			const text = String(digit);
 			const answers = mutation.operationAnswers?.root ?? [];
 			expect(
 				Object.fromEntries(
-					answers.map(({ fieldUuid, value }) => [
+					answers.map(({ fieldUuid, value, calculatedClass }) => [
 						doc.fields[fieldUuid].id,
-						value,
+						{ value, calculatedClass },
 					]),
 				),
-			).toMatchObject({ confirmed: text, copied: text, spelling: text });
-			const projection = validateCaptureSubmissionProjection(mutation);
-			const built = await buildCaseOperationProgramWithRuntime({
-				device,
-				blueprint: doc,
-				mutation,
-				projection,
-				identity: IDENTITY,
-				opening,
+			).toMatchObject({
+				confirmed: { value: text, calculatedClass: "boolean" },
+				copied: { value: text, calculatedClass: "boolean" },
+				spelling: { value: text, calculatedClass: "string" },
 			});
-			const result = await store.applySubmission(
-				submissionEnvelopeArgs(mutation, APP_ID, {
-					...built,
-					submissionReceipt: {
-						...buildSubmissionReceiptIdentity({
-							appId: APP_ID,
-							identity: IDENTITY,
-							mutation,
-							projection,
-						}),
-						expectedAppMutationSeq: 0,
-						blueprintDigest: audience.blueprintDigest,
-					},
-				}),
+			const result = await submitMutation(
+				doc,
+				store,
+				mutation,
+				undefined,
+				undefined,
+				opening,
 			);
 			const properties = { confirmed: digit, copied: digit, spelling: text };
 			expect(
@@ -1875,9 +2623,13 @@ describe("engine → builder → executor acceptance", () => {
 			);
 			expect(verdict.ok ? [] : verdict.findings).toEqual([]);
 			const store = makeStore(true);
-			await seedSessionCase(store, doc, { prior_moment: prior });
-			const { snapshot, device, boundCases, ready, audience, opening } =
-				await signedVisit(store, doc, formUuid);
+			await seedSessionCase(store, doc, "patient", { prior_moment: prior });
+			const { opening, snapshot, boundCases } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			const device = webAppsDevice();
 			const mutation = await recordWorkerSubmission({
 				doc,
 				form: formUuid,
@@ -1887,8 +2639,8 @@ describe("engine → builder → executor acceptance", () => {
 				caseId: SESSION_CASE,
 				boundCases,
 				entryChoices: [],
-				heldEntryValues: ready.resolvedEntryValues,
-				answer: { path: "/data/note", value: answer },
+				heldEntryValues: opening.resolvedEntries,
+				answers: { "/data/note": answer },
 			});
 			const answers = mutation.operationAnswers;
 			const stamp = answers?.root.find(
@@ -1930,26 +2682,13 @@ describe("engine → builder → executor acceptance", () => {
 					projection: validateCaptureSubmissionProjection(forged),
 				}),
 			).rejects.toMatchObject({ name: "CaptureSubmissionRejectedError" });
-			const projection = validateCaptureSubmissionProjection(mutation);
-			const built = await buildCaseOperationProgramWithRuntime({
-				...options,
+			const result = await submitMutation(
+				doc,
+				store,
 				mutation,
-				projection,
-			});
-			const result = await store.applySubmission(
-				submissionEnvelopeArgs(mutation, APP_ID, {
-					...built,
-					submissionReceipt: {
-						...buildSubmissionReceiptIdentity({
-							appId: APP_ID,
-							identity: IDENTITY,
-							mutation,
-							projection,
-						}),
-						expectedAppMutationSeq: 0,
-						blueprintDigest: audience.blueprintDigest,
-					},
-				}),
+				undefined,
+				options.viewerTimeZone,
+				opening,
 			);
 			const day = stamp.value.slice(0, 10);
 			const localStamp = clock ? day : instant;
@@ -1984,6 +2723,711 @@ describe("engine → builder → executor acceptance", () => {
 					status: serverStatus,
 					last_modified: other ? "fallback" : serverStamp,
 				},
+			});
+		},
+	);
+
+	it.each([
+		// Answer, quantity, switch, = '1', != '1', in ('1','2'), selected('1'), = '1 2', quantity branch.
+		["", "", "C", "no", "yes", "no", "no", "no", "B"],
+		["1", "1", "A", "yes", "no", "yes", "yes", "no", "A"],
+		["2", "2", "B", "no", "yes", "yes", "no", "no", "C"],
+		["1 2", "3", "C", "no", "yes", "no", "yes", "yes", "D"],
+		["2 1", "0", "C", "no", "yes", "no", "yes", "no", "D"],
+		["01", "", "C", "no", "yes", "no", "no", "no", "B"],
+	] as const)(
+		"saves signed multi-select comparisons for %j and integer %j",
+		async (answer, quantity, branch, equal, different, member, hasOne, pair, amount) => {
+			const formUuid = testUuid("comparison-form");
+			const choices = read("choices");
+			const one: Choice = {
+				kind: "choice",
+				field: U("choices"),
+				options: [OPT("1")],
+			};
+			const two: Choice = { ...one, options: [OPT("2")] };
+			const text = (value: string) => term(literal(value));
+			const flag = (condition: Expression) =>
+				ifExpr(condition, text("yes"), text("no"));
+			// The first branch gives this result Text type. The other holds
+			// all choices in answer order, even beside a numeric literal.
+			const mixed = ifExpr(
+				eq(read("quantity"), literal(0)),
+				text("none"),
+				choices,
+			);
+			// The signed program resolves the choice UUIDs from the committed
+			// form. Each switch case is an equality in the emitted if chain.
+			const values = {
+				branch: switchExpr(
+					choices,
+					[switchCase(one, text("A")), switchCase(two, text("B"))],
+					text("C"),
+				),
+				equals_one: flag(eq(choices, one)),
+				reversed: flag(eq(one, choices)),
+				different: flag(neq(choices, one)),
+				member: flag(isIn(choices, one, two)),
+				has_one: flag({
+					kind: "multi-select-contains",
+					property: choices,
+					values: [one],
+					quantifier: "any",
+				}),
+				ordered_pair: flag(eq(choices, choice("choices", "1", "2"))),
+				as_number: ifExpr(
+					eq(mixed, literal(1)),
+					text("A"),
+					ifExpr(eq(mixed, literal(2)), text("B"), text("C")),
+				),
+				quantity_branch: ifExpr(
+					eq(read("quantity"), literal("1")),
+					text("A"),
+					ifExpr(
+						eq(read("quantity"), literal(null)),
+						text("B"),
+						ifExpr(eq(read("quantity"), literal(2)), text("C"), text("D")),
+					),
+				),
+			};
+			const doc = buildDoc({
+				appId: APP_ID,
+				caseTypes: [
+					{
+						name: "patient",
+						properties: Object.keys(values).map((name) => ({
+							name,
+							label: name,
+							data_type: "text" as const,
+						})),
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: formUuid,
+								name: "Follow up",
+								type: "followup",
+								fields: [
+									f({
+										uuid: U("choices"),
+										id: "choices",
+										kind: "multi_select",
+										optionsSource: {
+											kind: "inline",
+											options: ["1", "2", "01"].map((value) => ({
+												uuid: OPT(value),
+												value,
+												label: value,
+											})),
+										},
+									}),
+									f({ uuid: U("quantity"), id: "quantity", kind: "int" }),
+								],
+							},
+						],
+					},
+				],
+			});
+			doc.forms[formUuid].caseOperations?.push({
+				action: "update",
+				uuid: OP_ROOT,
+				id: "record_answers",
+				caseType: "patient",
+				target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "record_answers"],
+				},
+				writes: Object.entries(values).map(([property, value]) => ({
+					property,
+					value,
+				})),
+			});
+			assertAdmittedPreviewDoc(doc);
+			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			if (answer) expect(engine.setValue("/data/choices", answer)).toBe(true);
+			if (quantity)
+				expect(engine.setValue("/data/quantity", quantity)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, opening);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+				branch,
+				equals_one: equal,
+				reversed: equal,
+				different,
+				member,
+				has_one: hasOne,
+				ordered_pair: pair,
+				as_number: answer === "01" ? "A" : branch,
+				quantity_branch: amount,
+			});
+		},
+	);
+
+	async function submitRelativeComparisons(args: {
+		fields: FieldSpec[];
+		answers: Record<string, string>;
+		values: Record<string, Expression>;
+		history: "required" | "absent";
+	}) {
+		const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+			extraRoot: args.fields,
+		});
+		for (const name of Object.keys(args.values))
+			doc.caseTypes?.[0].properties.push({
+				name,
+				label: proseText(name),
+				data_type: "text",
+			});
+		doc.forms[formUuid].caseOperations = [
+			own(),
+			{
+				uuid: OP_ROOT,
+				id: "compare_answers",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: chosen(moduleUuid) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "compare_answers"],
+				},
+				writes: Object.entries(args.values).map(([property, value]) => ({
+					property,
+					value,
+				})),
+			},
+		];
+		assertAdmittedPreviewDoc(doc);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		const { opening, snapshot } = await openSignedPatientForm(
+			store,
+			doc,
+			formUuid,
+		);
+		const mutation = await recordWorkerSubmission({
+			history: args.history,
+			doc,
+			form: formUuid,
+			entry: ENTRY_KEY,
+			device: webAppsDevice(),
+			caseDatabase: snapshot,
+			caseId: SESSION_CASE,
+			entryChoices: formCaseSelections(doc, formUuid).map(({ uuid }) => ({
+				selectionUuid: uuid,
+				caseId: SESSION_CASE,
+				caseName: "Ada",
+			})),
+			heldEntryValues: opening.resolvedEntries,
+			answers: args.answers,
+		});
+		await submitMutation(doc, store, mutation, undefined, undefined, opening);
+		const db = dbHandle.db as unknown as Kysely<Database>;
+		const saved = await db
+			.selectFrom("cases")
+			.select("properties")
+			.where("app_id", "=", APP_ID)
+			.where("case_id", "=", SESSION_CASE)
+			.executeTakeFirstOrThrow();
+		return saved.properties;
+	}
+
+	it.each([
+		["1.0000000000005", "first", "yes"],
+		["1.000000000002", "other", "no"],
+		["2", "second", "no"],
+	] as const)(
+		"uses Core equality for a signed relative Decimal in Save to Case at %s",
+		async (answer, branch, equals_one) => {
+			// A switch prints a chain of if tests. XPathEqExpr.testEquality
+			// compares the original Decimal with each number within 1e-12.
+			const amount = term({ ...formField(U("amount")), spelling: "relative" });
+			const saved = await submitRelativeComparisons({
+				fields: [f({ kind: "decimal", id: "amount" })],
+				answers: { "/data/amount": answer },
+				history: "absent",
+				values: {
+					branch: switchExpr(
+						amount,
+						[
+							switchCase(literal(1), term(literal("first"))),
+							switchCase(literal(2), term(literal("second"))),
+						],
+						term(literal("other")),
+					),
+					equals_one: ifExpr(
+						eq(amount, literal(1)),
+						term(literal("yes")),
+						term(literal("no")),
+					),
+				},
+			});
+			expect(saved).toEqual({ branch, equals_one });
+		},
+	);
+
+	it("compares signed relative Text with numeric and quoted literals in Save to Case", async () => {
+		const code = term({ ...formField(U("code")), spelling: "relative" });
+		// The type annotation leaves the number unquoted on the wire.
+		const numeric = qualifiedLiteral(1, "text");
+		const quoted = literal("1");
+		const flag = (condition: Expression) =>
+			ifExpr(condition, term(literal("yes")), term(literal("no")));
+		const saved = await submitRelativeComparisons({
+			fields: [f({ kind: "text", id: "code" })],
+			answers: { "/data/code": "01" },
+			history: "absent",
+			values: {
+				equals_number: flag(eq(code, numeric)),
+				equals_text: flag(eq(code, quoted)),
+				in_numbers: flag(isIn(code, literal("2"), numeric)),
+				in_text: flag(isIn(code, literal("2"), quoted)),
+				branch: switchExpr(
+					code,
+					[
+						switchCase(quoted, term(literal("quoted"))),
+						switchCase(numeric, term(literal("numeric"))),
+					],
+					term(literal("other")),
+				),
+			},
+		});
+		expect(saved).toEqual({
+			equals_number: "yes",
+			equals_text: "no",
+			in_numbers: "yes",
+			in_text: "no",
+			branch: "numeric",
+		});
+	});
+
+	it("compares signed relative Hidden Values from wildcard children in Save to Case", async () => {
+		// Recalculate.wrapData handles a number before the choice-list cast.
+		// Both children submit "1", but only the number equals the text "01".
+		const matches = (id: string) =>
+			ifExpr(
+				eq(term({ ...formField(U(id)), spelling: "relative" }), literal("01")),
+				term(literal("yes")),
+				term(literal("no")),
+			);
+		const saved = await submitRelativeComparisons({
+			fields: [
+				f({
+					kind: "group",
+					id: "amounts",
+					// FormDef.initialize runs the wildcard after starting values.
+					// Editing one named child does not trigger the wildcard path.
+					children: [
+						f({ kind: "int", id: "amount", default_value: "1" }),
+						f({ kind: "text", id: "label", default_value: "'1'" }),
+					],
+				}),
+				f({
+					kind: "hidden",
+					id: "codes",
+					answerType: "multi_select",
+					calculate: "/data/amounts/*[1]",
+				}),
+				f({
+					kind: "hidden",
+					id: "copy",
+					answerType: "multi_select",
+					calculate: "#form/codes",
+				}),
+				f({
+					kind: "hidden",
+					id: "text_codes",
+					answerType: "multi_select",
+					calculate: "/data/amounts/*[2]",
+				}),
+			],
+			answers: {},
+			history: "required",
+			values: {
+				direct: matches("codes"),
+				copied: matches("copy"),
+				as_text: matches("text_codes"),
+			},
+		});
+		expect(saved).toEqual({ direct: "yes", copied: "yes", as_text: "no" });
+	});
+
+	// A record literal keeps its spelling on the wire (wireLiteral writes
+	// the Boolean primitive as 'true'). Neither operand names a choice UUID.
+	const conditionalChoice = (value: Expression) =>
+		ifExpr(
+			eq(read("choices"), literal("true 1")),
+			term(literal("none")),
+			value,
+		);
+	it.each([
+		["Boolean", "true", term(literal(true)), "match"],
+		["Boolean", "true 1", term(literal(true)), "other"],
+		["typed", "1", term(qualifiedLiteral("1", "multi_select")), "match"],
+		["typed", "true 1", term(qualifiedLiteral("1", "multi_select")), "other"],
+		["typed code", "", term(qualifiedLiteral("01", "multi_select")), "other"],
+		[
+			"conditional Boolean",
+			"",
+			conditionalChoice(term(literal(true))),
+			"other",
+		],
+		[
+			"conditional Boolean",
+			"true",
+			conditionalChoice(term(literal(true))),
+			"match",
+		],
+		[
+			"conditional choice",
+			"1",
+			conditionalChoice(term(qualifiedLiteral("1", "multi_select"))),
+			"match",
+		],
+	] as const)(
+		"compares a signed multi-select with a %s record literal for %j",
+		async (_kind, answer, operand, expected) => {
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				extraRoot: [
+					f({
+						id: "choices",
+						kind: "multi_select",
+						optionsSource: {
+							kind: "inline",
+							options: ["true", "1"].map((value) => ({
+								uuid: OPT(value),
+								value,
+								label: value,
+							})),
+						},
+					}),
+				],
+			});
+			doc.forms[formUuid].caseOperations = [
+				own(),
+				{
+					action: "update",
+					uuid: OP_ROOT,
+					id: "record_match",
+					caseType: "patient",
+					target: { kind: "expression", expr: chosen(moduleUuid) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_match"],
+					},
+					writes: [
+						{
+							property: "outcome",
+							value: ifExpr(
+								eq(read("choices"), operand),
+								term(literal("match")),
+								term(literal("other")),
+							),
+						},
+					],
+				},
+			];
+			assertAdmittedPreviewDoc(doc);
+			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			if (answer) expect(engine.setValue("/data/choices", answer)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, opening);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+				outcome: expected,
+			});
+		},
+	);
+
+	it.each([
+		// The choice and Boolean true both submit "1". Only the Boolean
+		// makes Core compare the other operand as a Boolean too.
+		["x", "1", "string", "no"],
+		["y", "1", "boolean", "yes"],
+		["", "0", "boolean", "no"],
+		["whole", "red  blue", "string", "no"],
+		["whole", "red blue", "string", "yes"],
+		["phrase", "red  blue", "string", "no"],
+		["phrase", "red blue", "string", "yes"],
+	] as const)(
+		"compares a signed mixed choice, text or Boolean for note %j and value %j",
+		async (note, value, calculatedClass, expected) => {
+			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+			addFixtureField(doc, formUuid, {
+				uuid: U("codes"),
+				id: "codes",
+				kind: "multi_select",
+				label: proseText("Codes"),
+				optionsSource: {
+					kind: "inline",
+					options: ["1", "other"].map((code) => ({
+						uuid: OPT(code),
+						value: code,
+						label: proseText(code),
+					})),
+				},
+			});
+			// The fallback has no single field type. The final calculation
+			// inherits the choice type from codes. Core still reads the
+			// exact text or Boolean the fallback returned.
+			addFixtureField(doc, formUuid, {
+				uuid: U("fallback"),
+				id: "fallback",
+				kind: "hidden",
+				calculate:
+					note === "whole" || note === "phrase"
+						? ifExpr(
+								neq(formField(uuids.note), literal("")),
+								term(literal(value)),
+								note === "phrase"
+									? read("codes")
+									: neq(formField(uuids.note), literal("")),
+							)
+						: neq(formField(uuids.note), literal("")),
+			});
+			addFixtureField(doc, formUuid, {
+				uuid: U("mixed"),
+				id: "mixed",
+				kind: "hidden",
+				calculate: ifExpr(
+					eq(formField(uuids.note), literal("x")),
+					read("codes"),
+					read("fallback"),
+				),
+			});
+			// The status leaf exists for both "yes" and "no". Its filter
+			// must compare the same exact answer as the direct calculation.
+			const counts: CaseOperationWrite[] = [];
+			if (note === "whole") {
+				const status = {
+					kind: "form-case-effect",
+					operation: OP_ROOT,
+					facet: { role: "property", name: "op_status" },
+				} as const;
+				for (const spelling of ["relative", "absolute"] as const) {
+					const property = `${spelling}_matches`;
+					doc.caseTypes?.[0].properties.push({
+						name: property,
+						label: proseText(property),
+						data_type: "int",
+					});
+					const candidate = term({ ...formField(U("mixed")), spelling });
+					counts.push({
+						property,
+						value: count(
+							term({
+								kind: "form-node",
+								node: status,
+								spelling,
+								filters: [
+									{ step: status, where: [eq(candidate, literal("red blue"))] },
+								],
+							}),
+						),
+					});
+				}
+			}
+			doc.forms[formUuid].caseOperations?.push({
+				uuid: OP_ROOT,
+				id: "compare_mixed",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "compare_mixed"],
+				},
+				writes: [
+					{
+						property: "op_status",
+						value: ifExpr(
+							note === "phrase"
+								? {
+										kind: "multi-select-contains",
+										property: read("mixed"),
+										quantifier: "any",
+										values: [literal("red blue")],
+									}
+								: eq(
+										read("mixed"),
+										literal(note === "whole" ? "red blue" : "other"),
+									),
+							term(literal("yes")),
+							term(literal("no")),
+						),
+					},
+					...counts,
+				],
+			});
+			assertAdmittedPreviewDoc(doc);
+			const fields = formExpressionFacts(doc, formUuid)?.fields;
+			expect(fields?.get(U("mixed"))?.type).toBe("multi_select");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { opening, snapshot, engine } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			// Both arms of the phrase comparison hold text, so there is no
+			// ambiguous scalar class requiring a worker-history replay.
+			if (note === "phrase") {
+				expect(engine.setValue("/data/note", note)).toBe(true);
+				expect(engine.validateAll()).toBe(true);
+				expect(engine.getState("/data/mixed").value).toBe(value);
+				await submit(doc, engine, store, undefined, undefined, opening);
+				expect(
+					(await loadCase(store, SESSION_CASE))?.properties.op_status,
+				).toBe(expected);
+				return;
+			}
+			const mutation = await recordWorkerSubmission({
+				doc,
+				form: formUuid,
+				entry: ENTRY_KEY,
+				device: webAppsDevice(),
+				caseDatabase: snapshot,
+				caseId: SESSION_CASE,
+				entryChoices: formCaseSelections(doc, formUuid).map(({ uuid }) => ({
+					selectionUuid: uuid,
+					caseId: SESSION_CASE,
+					caseName: "Ada",
+				})),
+				heldEntryValues: opening.resolvedEntries,
+				answers: { "/data/codes": "1", "/data/note": note },
+			});
+			expect(
+				mutation.operationAnswers?.root.find(
+					(answer) => answer.fieldUuid === U("mixed"),
+				),
+			).toMatchObject({ value, calculatedClass });
+			await submitMutation(doc, store, mutation, undefined, undefined, opening);
+			const saved = (await loadCase(store, SESSION_CASE))?.properties;
+			expect(saved?.op_status).toBe(expected);
+			if (note === "whole") {
+				const matches = expected === "yes" ? 1 : 0;
+				expect(saved).toMatchObject({
+					relative_matches: matches,
+					absolute_matches: matches,
+				});
+			}
+		},
+	);
+
+	const absoluteChoices = `field('${U("choices")}', 'absolute')`;
+	const selectionSources = {
+		pick: [read("pick")],
+		literal: [literal(true)],
+		"pick and literal": [read("pick"), literal(true)],
+		"absolute literal": `${absoluteChoices}, '1'`,
+		"absolute pick": `${absoluteChoices}, field('${U("pick")}', 'absolute')`,
+		"conditional pick":
+			"#form/choices, if(#form/pick = '1', #form/pick, true())",
+	} satisfies Record<
+		string,
+		string | Extract<Expression, { kind: "multi-select-contains" }>["values"]
+	>;
+	it.each([
+		// Core's selected('', '') matches. A nonempty answer has no blank token.
+		["any", "pick", "", "", "yes"],
+		["any", "pick", "1", "", "no"],
+		["any", "pick", "true 1", "1", "yes"],
+		["any", "pick", "11", "1", "no"],
+		["any", "pick and literal", "true", "1", "yes"],
+		["all", "pick and literal", "true", "1", "no"],
+		["all", "pick and literal", "true 1", "1", "yes"],
+		["any", "literal", "true 1", "", "yes"],
+		["any", "literal", "1", "", "no"],
+		["any", "absolute literal", "true 1", "", "yes"],
+		["any", "absolute pick", "11", "1", "no"],
+		["any", "absolute pick", "11", "11", "yes"],
+		["any", "conditional pick", "1", "1", "yes"],
+		["any", "conditional pick", "true", "11", "yes"],
+	] as const)(
+		"saves signed selected-%s using %s for %j with pick %j",
+		async (quantifier, source, choices, pick, expected) => {
+			const options = ["true", "1", "11"].map((value) => ({
+				value,
+				label: value,
+			}));
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				extraRoot: [
+					f({ id: "choices", kind: "multi_select", options }),
+					f({ id: "pick", kind: "single_select", options }),
+				],
+			});
+			const operands = selectionSources[source];
+			const selected: Expression =
+				typeof operands === "string"
+					? parseQueryPredicate(
+							`selected-${quantifier}(${operands})`,
+							new AuthoringScope({ doc, formUuid }),
+						)
+					: {
+							kind: "multi-select-contains",
+							property: read("choices"),
+							quantifier,
+							values: operands,
+						};
+			doc.forms[formUuid].caseOperations = [
+				own(),
+				{
+					action: "update",
+					uuid: OP_ROOT,
+					id: "record_selection",
+					caseType: "patient",
+					target: { kind: "expression", expr: chosen(moduleUuid) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "record_selection"],
+					},
+					writes: [
+						{
+							property: "outcome",
+							value: ifExpr(
+								selected,
+								term(literal("yes")),
+								term(literal("no")),
+							),
+						},
+					],
+				},
+			];
+			assertAdmittedPreviewDoc(doc);
+			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			if (choices) expect(engine.setValue("/data/choices", choices)).toBe(true);
+			if (pick) expect(engine.setValue("/data/pick", pick)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, opening);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+				outcome: expected,
 			});
 		},
 	);
@@ -2279,6 +3723,179 @@ describe("engine → builder → executor acceptance", () => {
 			const copied = await loadCase(store, SESSION_CASE);
 			expect(copied?.properties).toMatchObject({ closed: "open" });
 			expect(copied?.properties.op_status ?? "").toBe(answer.trim());
+		},
+	);
+
+	it.each([
+		{ assignment: "implicit worker", caseType: "commcare-user" },
+		{ assignment: "implicit foreign", caseType: "patient" },
+		{ assignment: "implicit blank", caseType: "" },
+		{ assignment: "authored", caseType: "patient", retype: "patient" },
+	])(
+		"allows only a same-type ordering update on the worker record ($assignment)",
+		async ({ caseType, retype }) => {
+			const worker = {
+				case_id: SECOND_SESSION_CASE,
+				case_type: "commcare-user",
+				case_name: "Worker",
+				status: "open" as const,
+				properties: { hq_user_id: ACTOR },
+			};
+			// A saved calculation can reach the same authenticated row by ID.
+			// Its own block still supplies the type it would write there.
+			const direct = caseType === worker.case_type;
+			const { doc, formUuid } = acceptanceDoc(() => [
+				{
+					uuid: OP_ROOT,
+					id: "check_worker",
+					action: "update",
+					caseType,
+					...(retype !== undefined && { retype }),
+					target: direct
+						? { kind: "worker-record" }
+						: { kind: "expression", expr: term(literal(worker.case_id)) },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "check_worker"],
+						...(!direct && { keepTargetId: true as const }),
+					},
+				},
+			]);
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/external_code", "visited");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: worker.case_type,
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			await store.insert({ appId: APP_ID, row: worker });
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const pending = submit(doc, engine, store, undefined, undefined, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			if (direct) {
+				const receipt = await pending;
+				expect(
+					receipt.operations.find((op) => op.operationUuid === OP_ROOT),
+				).toMatchObject({ executed: true, caseId: worker.case_id });
+				expect(
+					receipt.caseDatabasePatch?.rows.find(
+						(row) => row.case_id === worker.case_id,
+					),
+				).toMatchObject(worker);
+			} else {
+				await expect(pending).rejects.toMatchObject({
+					rejection: { kind: "target", reason: "managed-worker-record" },
+				});
+			}
+			expect((await loadCase(store, SESSION_CASE))?.external_id).toBe(
+				direct ? "visited" : "seed-external",
+			);
+			expect(
+				await store.query({
+					reading: SEARCH_READING,
+					appId: APP_ID,
+					caseType: worker.case_type,
+				}),
+			).toMatchObject([worker]);
+		},
+	);
+
+	it.each([
+		"implicit update",
+		"external ID guard",
+		"worker alias",
+		"ordinary answer",
+	] as const)(
+		"protects the patient selected by a shared worker form (%s)",
+		async (change) => {
+			// Exercise submission of an already committed form independently
+			// of what the current authoring gate permits on the next edit.
+			const alias = change === "worker alias";
+			const { doc, shared, selection, op } = sharedWorkerEntry(
+				APP_ID,
+				alias ? "implicit update" : change,
+			);
+			const replacement = doc.forms[shared].shadowOf?.selections[0];
+			if (alias && replacement)
+				replacement.source = {
+					kind: "expression",
+					value: term(literal(SESSION_CASE)),
+				};
+			const input = buildEngineInput(doc, shared, null);
+			if (!input) throw new Error("Expected the shared worker form.");
+			const engine = new FormEngine(input);
+			engine.setValue("/data/note", "Checked");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "commcare-user",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			// A calculated ID can still point to the device's worker record
+			// after another spelling of the ID changed the stored row.
+			const cases = openingCaseData(snapshot);
+			const pending = submit(doc, engine, store, undefined, undefined, {
+				cases: alias
+					? {
+							...cases,
+							rows: cases.rows.map((row) => ({
+								...row,
+								deviceReceivedCaseId: row.case_id,
+								case_type: "commcare-user",
+								properties: { hq_user_id: ACTOR },
+							})),
+						}
+					: cases,
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: alias ? [] : [{ selection, caseId: SESSION_CASE }],
+				primaryCaseIds: [SESSION_CASE],
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			if (change === "ordinary answer") {
+				const receipt = await pending;
+				expect(receipt.caseDatabasePatch?.rows).toMatchObject([
+					{
+						case_id: SESSION_CASE,
+						case_type: "patient",
+						properties: { visit_note: "Checked" },
+					},
+				]);
+			} else {
+				await expect(pending).rejects.toMatchObject({
+					rejection: {
+						kind: "target",
+						operationUuid: op,
+						reason: "managed-worker-record",
+					},
+				});
+			}
+			const patient = await loadCase(store, SESSION_CASE);
+			expect(patient?.case_type).toBe("patient");
+			expect(patient?.external_id).toBe("seed-external");
+			expect(patient?.properties).toEqual(
+				change === "ordinary answer" ? { visit_note: "Checked" } : {},
+			);
 		},
 	);
 
@@ -5286,6 +6903,239 @@ describe("engine → builder → executor acceptance", () => {
 		);
 	});
 
+	it.each([
+		["own", "guard", "hit", "patient", "doctor"],
+		["session", "guard", "hit", "patient", "doctor"],
+		["session", "guard", "hit", "doctor", "doctor"],
+		["session", "guard", "hit", "nurse", "doctor"],
+		["session", "guard", "lost access", "nurse", "nurse"],
+		["session", "lookup", "hit", "nurse", "nurse"],
+		["session", "fixed guard", "hit", "patient", "patient"],
+		["session", "skipped guard", "hit", "patient", "patient"],
+		["own", "guard", "miss", "patient", "patient"],
+		["own", "lookup", "hit", "patient", "patient"],
+		["own", "lookup", "miss", "patient", "patient"],
+		["own", "implicit update", "hit", "patient", "doctor"],
+	] as const)(
+		"applies a shared form's %s connection (%s, %s) to a selected %s leaving a %s",
+		async (target, mode, match, actualType, expectedType) => {
+			const parent = testUuid("shared-contact-form");
+			const shared = testUuid("patient-contact-entry");
+			const selection = testUuid("contact-selection");
+			const answer = testUuid("contact-id");
+			const lists = () =>
+				caseListConfig([{ field: "case_name", header: "Name" }]);
+			const doc = buildDoc(
+				{
+					appId: APP_ID,
+					caseTypes: ["doctor", "patient", "nurse"].map((name) => ({
+						name,
+						properties: [{ name: "contact_code", label: "Contact code" }],
+					})),
+					modules: [
+						{
+							name: "Doctors",
+							caseType: "doctor",
+							caseListConfig: lists(),
+							forms: [
+								{
+									uuid: parent,
+									name: "Doctor contact",
+									type: "followup",
+									fields: [f({ uuid: answer, kind: "text", id: "contact_id" })],
+								},
+								{
+									uuid: shared,
+									name: "Patient contact",
+									type: "followup",
+									fields: [],
+								},
+							],
+						},
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: lists(),
+							forms: [
+								{
+									name: "Review",
+									type: "followup",
+									fields: [f({ kind: "text", id: "note" })],
+								},
+							],
+						},
+					],
+				},
+				(draft) => {
+					const [doctors, patients] = draft.moduleOrder;
+					draft.forms[parent].caseSelections = [
+						{
+							uuid: selection,
+							name: "Doctor",
+							tag: "provider",
+							caseType: "doctor",
+							source: { kind: "choose", module: doctors },
+						},
+					];
+					draft.forms[shared].shadowOf = {
+						form: parent,
+						selections: [
+							{
+								kind: "replace",
+								selection,
+								caseType: "patient",
+								source:
+									actualType === "patient"
+										? { kind: "choose", module: patients }
+										: {
+												kind: "expression",
+												value: term(literal(SESSION_CASE)),
+											},
+							},
+						],
+					};
+					const value = term(formField(answer));
+					draft.forms[parent].caseOperations = [
+						{
+							uuid: OP_ROOT,
+							id: "connect",
+							...(target === "own"
+								? { action: "own" as const }
+								: {
+										action: "update" as const,
+										caseType: "doctor",
+										target: { kind: "session" as const },
+										// The lookup has no guard. Only the physical doctor's
+										// conditional change to patient supplies one.
+										...((mode === "fixed guard" ||
+											mode === "skipped guard") && {
+											retype: "patient",
+											retypeCondition: eq(formField(answer), literal("change")),
+											placement: {
+												kind: "save-to-case" as const,
+												path: ["nova_operations", "connect"],
+												...(mode === "fixed guard"
+													? { fixedRetypeGuardType: "patient" }
+													: { skippedRetypeGuardType: "patient" }),
+											},
+										}),
+									}),
+							// A property in the main block isolates the sibling guard.
+							// With no property the block itself writes the doctor's type.
+							...(mode !== "implicit update" && {
+								writes: [{ property: "contact_code", value }],
+							}),
+							links: [
+								{
+									identifier: "contact",
+									relationship: "child",
+									targetType: "patient",
+									target: { kind: "expression", expr: value },
+									...(mode !== "guard" && { nativeIndex: "lookup" as const }),
+								},
+							],
+						},
+					];
+				},
+			);
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc, actualType);
+			if (actualType !== "patient")
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType: "patient",
+					caseTypeSchemas: buildCaseTypeMap(doc),
+				});
+			await seedSecondSessionCase(store);
+			const contact = {
+				case_id: SESSION_CASE,
+				identifier: "contact",
+				ancestor_id: SECOND_SESSION_CASE,
+				target_case_type: "patient",
+			};
+			if (match === "miss") {
+				const db = dbHandle.db as unknown as Kysely<Database>;
+				await db
+					.insertInto("case_indices")
+					.values({ ...contact, relationship: "child", depth: 1 })
+					.execute();
+			}
+			const { engine, opening } = await openPatientForm(doc, shared, store);
+			const id = match === "miss" ? "missing-contact" : SECOND_SESSION_CASE;
+			engine.setValue("/data/contact_id", id);
+			const save = () =>
+				submit(doc, engine, store, undefined, undefined, opening);
+			// A plain lookup can proceed without the doctor schema. An
+			// assignment to doctor needs that schema locked as well.
+			if (mode !== "lookup" && actualType !== "doctor") {
+				if (match === "hit" && target === "own")
+					await expect(save()).rejects.toMatchObject({
+						name: "SchemaNotSyncedError",
+						caseType: "doctor",
+					});
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType: "doctor",
+					caseTypeSchemas: buildCaseTypeMap(doc),
+				});
+			}
+			if (match === "lost access") {
+				const db = dbHandle.db as unknown as Kysely<Database>;
+				await db
+					.updateTable("cases")
+					.set({ owner_id: "another-worker" })
+					.where("app_id", "=", APP_ID)
+					.where("project_id", "=", PROJECT)
+					.where("case_id", "=", SESSION_CASE)
+					.execute();
+				await expect(save()).rejects.toMatchObject({
+					rejection: {
+						kind: "selection",
+						caseId: SESSION_CASE,
+						reason: "not-found-or-out-of-scope",
+					},
+				});
+				const after = await store.readDeviceCaseDatabase({
+					appId: APP_ID,
+					restoreScope: { ownerIds: ["another-worker"] },
+				});
+				expect(after.rows).toMatchObject([
+					{ case_id: SESSION_CASE, case_type: expectedType, properties: {} },
+				]);
+				expect(after.indices).toEqual([]);
+				return;
+			}
+			const applied = save();
+			const refused = mode === "guard" && match === "miss";
+			if (refused)
+				await expect(applied).rejects.toMatchObject({
+					rejection: {
+						kind: "target",
+						slot: "link:contact",
+						reason: "not-found-or-out-of-scope",
+					},
+				});
+			const snapshots = refused ? [] : [(await applied).caseDatabasePatch];
+			snapshots.push(
+				await store.readDeviceCaseDatabase({
+					appId: APP_ID,
+					restoreScope: { ownerIds: [ACTOR] },
+				}),
+			);
+			for (const snapshot of snapshots) {
+				const row = snapshot?.rows.find((one) => one.case_id === SESSION_CASE);
+				expect(row?.case_type).toBe(expectedType);
+				expect(row?.properties).toEqual(
+					refused || mode === "implicit update" ? {} : { contact_code: id },
+				);
+				expect(
+					snapshot?.indices.filter((link) => link.case_id === SESSION_CASE),
+				).toMatchObject(match === "hit" || refused ? [contact] : []);
+			}
+		},
+	);
+
 	it("submits a shared entry’s parent answers to the case selected by that entry", async () => {
 		const doc = hydratePersistedBlueprint(sharedVisitEntries().doc);
 		const entry = Object.values(doc.forms).find(
@@ -5501,12 +7351,15 @@ describe("engine → builder → executor acceptance", () => {
 		},
 	);
 	it.each([
-		["7", "19"],
-		["3.5", "15.5"],
-		["Alice", ""],
+		["12", "7", "19", "19"],
+		["12", "3.5", "15.5", "15.5"],
+		["12", "Alice", "", "NaN"],
+		["12", "", "", "NaN"],
+		["", "7", "", "NaN"],
+		["12x", "7", null, null],
 	] as const)(
-		"saves the case field using explicit number conversion from %s",
-		async (answer, expected) => {
+		"checks the whole-number answer %s independently of number() on Text %s",
+		async (whole, answer, expected, expectedId) => {
 			const formUuid = testUuid("case-write-number-form");
 			const age = testUuid("case-write-number-age");
 			const name = testUuid("case-write-number-name");
@@ -5538,6 +7391,12 @@ describe("engine → builder → executor acceptance", () => {
 					},
 				],
 			});
+			const implicit = arith("+", term(formField(age)), term(formField(name)));
+			const explicit = arith("+", term(formField(age)), {
+				kind: "call",
+				fn: "number",
+				args: [term(formField(name))],
+			});
 			doc.forms[formUuid].caseOperations = [
 				...(doc.forms[formUuid].caseOperations ?? []),
 				{
@@ -5547,28 +7406,1476 @@ describe("engine → builder → executor acceptance", () => {
 					caseType: "patient",
 					target: { kind: "session" },
 					writes: [
-						{
-							property: "head",
-							value: arith("+", term(formField(age)), {
-								kind: "call",
-								fn: "number",
-								args: [term(formField(name))],
+						{ property: "head", value: explicit },
+						{ property: "external_id", value: implicit },
+						{ property: "location_id", value: explicit },
+					],
+				},
+			];
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const store = makeStore();
+			await seedSessionCase(store, doc);
+			const engine = engineFor(doc, formUuid);
+			engine.setValue("/data/age", whole);
+			engine.setValue("/data/full_name", answer);
+			if (expected === null) {
+				// Bypass client validation. An invalid whole-number operand must
+				// reject even on a form with no Hidden Value to trigger replay.
+				await expect(submit(doc, engine, store)).rejects.toThrow(
+					CaptureSubmissionRejectedError,
+				);
+				expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+					external_id: "seed-external",
+					location_id: null,
+					properties: {},
+				});
+				return;
+			}
+			// Core's replace() converts the two IDs to text before wrapData
+			// can turn a numeric NaN into a blank untyped update.
+			const result = await submit(doc, engine, store);
+			const saved = {
+				external_id: expectedId,
+				location_id: expectedId,
+				properties: { head: expected },
+			};
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject(saved);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject(saved);
+		},
+	);
+	it.each([
+		["basic", "always", "  Ada  ", "Ada", 1],
+		["basic", "edit", "  Ada  ", "", 0],
+		["advanced", "edit", "  Ada  ", "", 0],
+		["advanced", "edit", "  Grace  ", "Grace", 1],
+	] as const)(
+		"reads the generated %s rename and child name in Save to Case (%s, %j)",
+		async (carrier, mode, answer, copied, present) => {
+			// A rename is an update property. A new case has a create leaf.
+			const nameOf = (operation: Uuid) =>
+				term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation,
+						facet:
+							operation === OWN
+								? { role: "property", name: "case_name" }
+								: { role: "case-name" },
+					},
+					spelling: "absolute",
+				});
+			const asString = (value: Expression): Expression => ({
+				kind: "call",
+				fn: "string",
+				args: [value],
+			});
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				extraRoot: [f({ kind: "text", id: "child_name" })],
+				operations: (type) => [
+					own({
+						name: read("name"),
+						...(mode === "edit" && { nameOnlyIfChanged: true }),
+					}),
+					childCreate("child", type, { name: read("child_name") }),
+					{
+						uuid: OP_ROOT,
+						id: "copy_names",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{ property: "outcome", value: asString(nameOf(OWN)) },
+							{ property: "name_count", value: count(nameOf(OWN)) },
+							{ property: "child_name", value: asString(nameOf(OP("child"))) },
+							{ property: "raw_name", value: read("name") },
+						],
+					},
+				],
+			});
+			if (carrier === "advanced") doc.modules[moduleUuid].heldKind = carrier;
+			doc.caseTypes?.[0].properties.push(
+				{ name: "name_count", label: proseText("Renames"), data_type: "int" },
+				{ name: "child_name", label: proseText("Child"), data_type: "text" },
+				{ name: "raw_name", label: proseText("Answer"), data_type: "text" },
+			);
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(OWN)?.placement.kind).toBe(carrier);
+			expect(placements.get(OP("child"))?.placement.kind).toBe(carrier);
+			expect(placements.get(OP_ROOT)?.placement.kind).toBe("save-to-case");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "kid",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const entry = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Ada" }],
+				menuSelections: {},
+			});
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the follow-up form.");
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device: webAppsDevice(), sessionData: entry.data },
+			);
+			engine.setValue("/data/name", answer);
+			engine.setValue("/data/child_name", "  Sam  ");
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: [SESSION_CASE],
+				datums: { ...entry.datumsByRef },
+				resolvedEntries: { ...entry.resolvedEntryValues },
+				sessionData: entry.data,
+				complete: true,
+			});
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+				case_name: copied || "Ada",
+				properties: {
+					outcome: copied,
+					name_count: present,
+					child_name: "Sam",
+					raw_name: answer,
+				},
+			});
+		},
+	);
+	it.each([
+		// XPathEqExpr sees a change above 1e-12 before Recalculate.wrapData
+		// narrows the generated update to an integer within 1e-9.
+		["basic", "amount", "1.0000000001", "decimal", 1, "1"],
+		["basic", "amount", "1", "decimal", 0, ""],
+		["advanced", "amount", "1.0000000001", "decimal", 1, "1"],
+		// The external ID compares the guarded text sibling of the numeric
+		// Hidden Value. "007" and "7" differ even though both name seven.
+		["basic", "external_id", "007", "number", 1, "7"],
+		["basic", "external_id", "7", "number", 0, ""],
+		// An ordinary property compares the Hidden Value itself. The number
+		// 7 equals "007", true equals any nonempty string, and "7" differs.
+		["basic", "code", "007", "number", 0, ""],
+		["advanced", "code", "007", "number", 0, ""],
+		["basic", "code", "2", "boolean", 0, ""],
+		["advanced", "code", "2", "boolean", 0, ""],
+		["basic", "code", "007", "string", 1, "7"],
+		["advanced", "code", "007", "string", 1, "7"],
+	] as const)(
+		"counts the generated %s %s update with Save only if changed (%s, %s)",
+		async (carrier, property, sample, source, present, seen) => {
+			const external = property === "external_id";
+			const blankName = eq(formField(U("name")), literal(""));
+			const calculations = {
+				number: ifExpr(blankName, term(literal(7)), term(literal("other"))),
+				boolean: blankName,
+				string: ifExpr(blankName, term(literal("7")), term(literal(8))),
+			};
+			const leaf = term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation: OWN,
+					facet: { role: "property", name: property },
+				},
+				spelling: "absolute",
+			});
+			const { doc, formUuid, moduleUuid } = placementFixture("followup", {
+				extraRoot: [
+					source === "decimal"
+						? f({ kind: "decimal", id: "answer" })
+						: f({
+								kind: "hidden",
+								id: "answer",
+								calculate: calculations[source],
 							}),
+				],
+				operations: () => [
+					own({
+						writes: [{ property, value: read("answer"), onlyIfChanged: true }],
+					}),
+					{
+						uuid: OP_ROOT,
+						id: "read_update",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{ property: "updates", value: count(leaf) },
+							{
+								property: "outcome",
+								value: { kind: "call", fn: "string", args: [leaf] },
+							},
+						],
+					},
+				],
+			});
+			if (carrier === "advanced") doc.modules[moduleUuid].heldKind = carrier;
+			doc.caseTypes?.[0].properties.push(
+				{ name: "amount", label: proseText("Amount"), data_type: "decimal" },
+				{ name: "code", label: proseText("Code"), data_type: "text" },
+				{ name: "updates", label: proseText("Updates"), data_type: "int" },
+			);
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(OWN)?.placement.kind).toBe(carrier);
+			expect(placements.get(OP_ROOT)?.placement.kind).toBe("save-to-case");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.update({
+				appId: APP_ID,
+				caseId: SESSION_CASE,
+				patch: external
+					? { external_id: sample }
+					: { properties: { [property]: property === "amount" ? 1 : sample } },
+			});
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const entry = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Ada" }],
+				menuSelections: {},
+			});
+			const device = webAppsDevice();
+			let mutation: ReturnType<FormEngine["computeSubmissionMutation"]>;
+			if (source !== "decimal") {
+				mutation = await recordWorkerSubmission({
+					doc,
+					form: formUuid,
+					entry: ENTRY_KEY,
+					device,
+					caseDatabase: snapshot,
+					caseId: SESSION_CASE,
+					entryChoices: formCaseSelections(doc, formUuid).map(({ uuid }) => ({
+						selectionUuid: uuid,
+						caseId: SESSION_CASE,
+						caseName: "Ada",
+					})),
+					heldEntryValues: entry.resolvedEntryValues,
+				});
+				expect(
+					mutation.operationAnswers?.root.find(
+						(answer) => answer.fieldUuid === U("answer"),
+					)?.calculatedClass,
+				).toBe(source);
+			} else {
+				const input = buildEngineInput(doc, formUuid, null);
+				if (!input) throw new Error("Expected the follow-up form.");
+				const engine = new FormEngine(
+					input,
+					"patient",
+					undefined,
+					IDENTITY,
+					null,
+					snapshot,
+					{ device, sessionData: entry.data },
+				);
+				engine.setValue("/data/answer", sample);
+				expect(engine.validateAll()).toBe(true);
+				mutation = engine.computeSubmissionMutation({
+					caseIds: [SESSION_CASE],
+					entryKey: ENTRY_KEY,
+				});
+			}
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = await buildCaseOperationProgramWithRuntime({
+				device,
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening: {
+					cases: openingCaseData(snapshot),
+					lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+					choices: [],
+					primaryCaseIds: [SESSION_CASE],
+					datums: { ...entry.datumsByRef },
+					resolvedEntries: { ...entry.resolvedEntryValues },
+					sessionData: entry.data,
+					complete: true,
+				},
+			});
+			const result = await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: 0,
+						blueprintDigest: "0".repeat(64),
+					},
+				}),
+			);
+			const expected = {
+				external_id: external ? "7" : "seed-external",
+				properties: {
+					...(property === "amount" && { amount: present ? "1" : 1 }),
+					...(property === "code" && { code: present ? seen : sample }),
+					updates: present,
+					outcome: seen,
+				},
+			};
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject(expected);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
+		},
+	);
+	it.each([
+		"if",
+		"switch",
+		"date",
+		"string",
+		"choices",
+		"skipped",
+		"reached",
+		"date-selected",
+		"prefix",
+		"selected-text",
+		"always-text",
+		"single",
+		"guard",
+	])(
+		"checks a signed Hidden Value in a multi-select property (%s)",
+		async (branch) => {
+			const form = testUuid("calculated-choice");
+			const useFallback = eq(formField(U("note")), literal("y"));
+			const day = "2026-06-15";
+			const multiple = [
+				"string",
+				"choices",
+				"selected-text",
+				"always-text",
+			].includes(branch);
+			const asDate = branch.startsWith("date");
+			const verifiedText = multiple || branch === "single";
+			const expected = multiple ? "1 other" : asDate ? day : "1";
+			const stored = multiple ? ["1", "other"] : [expected];
+			const mixedType = branch === "single" ? "single_select" : "multi_select";
+			const rejects = branch === "reached" || branch === "date-selected";
+			// Compare what Core reads before storage converts the choice
+			// answer to tokens or an annotation supplies a SQL cast.
+			const code = {
+				kind: "form-case-effect",
+				operation: OP_ROOT,
+				facet: { role: "property", name: "visit_code" },
+			} as const;
+			const reference = {
+				kind: "form-node",
+				node: code,
+				spelling: "absolute",
+			} as const;
+			const sibling = term(reference);
+			const exact = eq(
+				read("padded_mixed"),
+				qualifiedLiteral("1", "multi_select"),
+			);
+			const filtered = term({
+				...reference,
+				filters: [{ step: code, where: [exact] }],
+			});
+			const check = (value: Expression) =>
+				ifExpr(value, term(literal("yes")), term(literal("no")));
+			const checks: CaseOperationWrite[] =
+				branch === "choices"
+					? [
+							{ property: "visit_code", value: term(literal("01")) },
+							{
+								property: "by_number",
+								value: check(eq(sibling, qualifiedLiteral(1, "text"))),
+							},
+							{
+								property: "by_code",
+								value: check(eq(sibling, qualifiedLiteral("1", "int"))),
+							},
+							{
+								property: "by_filter",
+								value: check(gt(count(filtered), literal(0))),
+							},
+						]
+					: [];
+			const selected = ifExpr(
+				{
+					kind: "multi-select-contains",
+					property:
+						branch === "guard"
+							? ifExpr(
+									eq(
+										formField(U("mixed")),
+										qualifiedLiteral("other", "multi_select"),
+									),
+									read("mixed"),
+									read("codes"),
+								)
+							: read("mixed"),
+					values: [literal(branch === "guard" ? "other" : "1")],
+					quantifier: "any",
+				},
+				term(literal("yes")),
+				term(literal("no")),
+			);
+			const compared = () => {
+				if (
+					rejects ||
+					branch === "selected-text" ||
+					branch === "always-text" ||
+					branch === "guard"
+				)
+					return selected;
+				if (branch === "skipped")
+					return ifExpr(useFallback, term(literal("same")), selected);
+				if (branch === "prefix")
+					return ifExpr(
+						match(
+							coalesce(
+								ifExpr(useFallback, read("codes"), read("mixed")),
+								read("codes"),
+							),
+							"oth",
+							"starts-with",
+						),
+						term(literal("same")),
+						term(literal("different")),
+					);
+				return ifExpr(
+					eq(formField(U("mixed")), formField(U("codes"))),
+					term(literal("same")),
+					term(literal("different")),
+				);
+			};
+			const options = [
+				{ value: day, label: "Visit day" },
+				{ value: "1", label: "One" },
+				{ value: "other", label: "Other" },
+			];
+			// The fallback has no single type. The next calculation takes its
+			// type from codes but can hold a number or date at submission.
+			const doc = buildDoc(
+				{
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [
+								{
+									name: "codes",
+									label: "Codes",
+									data_type: "multi_select",
+									options,
+								},
+								{ name: "compared", label: "Comparison", data_type: "text" },
+								...checks.map(({ property }) => ({
+									name: property,
+									label: property,
+									data_type: "text" as const,
+								})),
+								{
+									name: "padded",
+									label: "Padded code",
+									data_type: "multi_select",
+									options,
+								},
+							],
+						},
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [
+								{
+									uuid: form,
+									name: "Visit",
+									type: "followup",
+									fields: [
+										{ uuid: U("note"), id: "note", kind: "text" },
+										{ uuid: U("visit_day"), id: "visit_day", kind: "date" },
+										{
+											uuid: U("codes"),
+											id: "codes",
+											kind: mixedType,
+											options,
+										},
+										{
+											uuid: U("padded"),
+											id: "padded",
+											kind: "hidden",
+											calculate: ifExpr(
+												useFallback,
+												term(literal(" 1 ")),
+												read("codes"),
+											),
+										},
+										{
+											uuid: U("padded_mixed"),
+											id: "padded_mixed",
+											kind: "hidden",
+											calculate: ifExpr(
+												eq(formField(U("note")), literal("x")),
+												read("codes"),
+												read("padded"),
+											),
+										},
+										{
+											uuid: U("fallback"),
+											id: "fallback",
+											kind: "hidden",
+											calculate: ifExpr(
+												useFallback,
+												asDate
+													? read("visit_day")
+													: verifiedText
+														? term(literal(expected))
+														: term(literal(1)),
+												asDate || verifiedText
+													? term(literal(1))
+													: term(literal("other")),
+											),
+										},
+										{
+											uuid: U("mixed"),
+											id: "mixed",
+											kind: "hidden",
+											calculate: ifExpr(
+												branch === "choices" || branch === "always-text"
+													? useFallback
+													: eq(formField(U("note")), literal("x")),
+												read("codes"),
+												branch === "always-text"
+													? read("padded_mixed")
+													: read("fallback"),
+											),
+										},
+									],
+								},
+							],
+						},
+					],
+				},
+				(draft) => {
+					draft.forms[form].caseOperations = [
+						{
+							uuid: OP_ROOT,
+							id: "save_codes",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "save_codes"],
+							},
+							writes: [
+								{
+									property: "codes",
+									value:
+										branch !== "switch"
+											? ifExpr(useFallback, read("mixed"), read("codes"))
+											: switchExpr(
+													read("mixed"),
+													[switchCase(literal("other"), read("codes"))],
+													read("mixed"),
+												),
+								},
+								{
+									property: "padded",
+									value: ifExpr(
+										useFallback,
+										read("padded_mixed"),
+										read("codes"),
+									),
+								},
+								{
+									property: "compared",
+									value: compared(),
+								},
+								...checks,
+							],
+						},
+					];
+				},
+			);
+			if (
+				rejects ||
+				branch === "skipped" ||
+				branch === "guard" ||
+				branch === "selected-text"
+			) {
+				// These previously accepted forms include a numeric branch in
+				// selected(). Refuse it on a new commit even when today's answer
+				// skips it. Replay the same signed submissions below so existing
+				// case updates still distinguish a skipped check from a failure.
+				blueprintDocSchema.parse(toPersistableDoc(doc));
+				expect(
+					mutationCommitVerdict(
+						structuredClone(doc),
+						[{ kind: "setAppName", name: doc.appName }],
+						LOOKUP_CONTEXT_UNAVAILABLE,
+					),
+				).toMatchObject({
+					ok: false,
+					findings: [
+						{
+							code: "CASE_OPERATION_EXPRESSION_TYPE",
+							details: {
+								operationUuid: OP_ROOT,
+								checkCode: "incompatible-values",
+								path:
+									branch === "guard"
+										? "if.cond.property.if.then"
+										: branch === "skipped"
+											? "if.else.if.cond.property"
+											: "if.cond.property",
+							},
+						},
+					],
+				});
+			} else assertAdmittedPreviewDoc(doc);
+			const fields = formExpressionFacts(doc, form)?.fields;
+			expect(fields?.get(U("mixed"))?.type).toBe(mixedType);
+			expect(fields?.get(U("padded_mixed"))?.type).toBe(mixedType);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const device = webAppsDevice();
+			const entryChoices = formCaseSelections(doc, form).map(({ uuid }) => ({
+				selectionUuid: uuid,
+				caseId: SESSION_CASE,
+				caseName: "Ada",
+			}));
+			const entry = entrySessionData(doc, form, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [],
+				menuSelections: {},
+				entryChoices,
+			});
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic calculated choice";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: entryChoices.map(({ selectionUuid, caseId }) => ({
+					selection: selectionUuid,
+					caseId,
+				})),
+				primaryCaseIds: [SESSION_CASE],
+				datums: { ...entry.datumsByRef },
+				resolvedEntries: { ...entry.resolvedEntryValues },
+				sessionData: entry.data,
+				complete: true,
+			});
+			const mutation = await recordWorkerSubmission({
+				// Only a calculation that can return a number or boolean
+				// needs replay. Both arms of the text control are choices.
+				history: branch === "always-text" ? "absent" : "required",
+				doc,
+				form,
+				entry: ENTRY_KEY,
+				device,
+				caseDatabase: snapshot,
+				caseId: SESSION_CASE,
+				entryChoices,
+				heldEntryValues: entry.resolvedEntryValues,
+				answers: {
+					"/data/codes":
+						branch === "choices" || branch === "always-text"
+							? "1 other"
+							: branch === "switch"
+								? "1"
+								: "other",
+					"/data/visit_day": day,
+					"/data/note": "y",
+				},
+			});
+			expect(
+				mutation.operationAnswers?.root.find(
+					({ fieldUuid }) => fieldUuid === U("mixed"),
+				),
+			).toMatchObject({
+				value: expected,
+				calculatedClass: verifiedText ? "string" : asDate ? "date" : "number",
+			});
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = await buildCaseOperationProgramWithRuntime({
+				device,
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening: await verifyFormOpening(secret, audience, signed),
+			});
+			const submission = store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: audience.revision,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			if (rejects) {
+				await expect(submission).rejects.toMatchObject({
+					rejection: {
+						kind: "expression",
+						reason: "invalid-value",
+						operationUuid: OP_ROOT,
+					},
+				});
+				return;
+			}
+			const result = await submission;
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				)?.properties.codes,
+			).toEqual(stored);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
+				codes: stored,
+				padded: ["1"],
+				...(branch === "choices" && {
+					visit_code: "01",
+					by_number: "yes",
+					by_code: "no",
+					by_filter: "no",
+				}),
+				compared:
+					branch === "selected-text" ||
+					branch === "always-text" ||
+					branch === "guard"
+						? "yes"
+						: ["switch", "skipped", "choices", "prefix"].includes(branch)
+							? "same"
+							: "different",
+			});
+		},
+	);
+	it.each([
+		["absolute", qualifiedLiteral(1, "text"), "same"],
+		["relative", qualifiedLiteral(1, "text"), "same"],
+		["relative", literal(1), "same"],
+		["relative", qualifiedLiteral("1", "int"), "different"],
+		["relative", literal("1"), "different"],
+	] as const)(
+		"compares the %s sibling update with the literal printed in the form (%j)",
+		async (spelling, value, expected) => {
+			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+			const note = term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation: OP_ROOT,
+					facet: { role: "property", name: "visit_note" },
+				},
+				spelling,
+			});
+			doc.forms[formUuid].caseOperations?.push({
+				uuid: OP_ROOT,
+				id: "review",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "review"],
+				},
+				writes: [
+					{ property: "visit_note", value: term(formField(uuids.note)) },
+					{
+						property: "op_status",
+						value: ifExpr(
+							eq(note, value),
+							term(literal("same")),
+							term(literal("different")),
+						),
+					},
+				],
+			});
+			assertAdmittedPreviewDoc(doc);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { opening, engine } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			expect(engine.setValue("/data/note", "01")).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			await submit(doc, engine, store, undefined, undefined, opening);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
+				visit_note: "01",
+				op_status: expected,
+			});
+		},
+	);
+	it.each([
+		["yes", "3.0E9"],
+		["no", "3000000000"],
+	] as const)(
+		"reads a generated numeric case property as a wrapped number in a later Save to Case block (note = %s)",
+		async (answer, seenChosen) => {
+			const formUuid = testUuid("read-numeric-case-property");
+			const divisor = testUuid("guard-divisor");
+			const n = term(formField(divisor));
+			const quantity = testUuid("quantity");
+			const calculated = testUuid("calculated-quantity");
+			const tiny = testUuid("tiny");
+			const note = testUuid("note");
+			const asNumber = (field: Uuid): Expression => ({
+				kind: "call",
+				fn: "number",
+				args: [term(formField(field))],
+			});
+			const writes = [
+				{ property: "total", value: asNumber(quantity) },
+				{ property: "calculated", value: term(formField(calculated)) },
+				{ property: "original", value: term(formField(quantity)) },
+				{ property: "rounded", value: asNumber(tiny) },
+				{ property: "invalid", value: asNumber(note) },
+			];
+			// /data/nova_operations/make_case/case/update/<name> by default.
+			const leaf = (name: string, operation: Uuid = OP_ROOT) =>
+				term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation,
+						facet: { role: "property", name },
+					},
+					spelling: "absolute",
+				});
+			const readCase = testUuid("read-case-properties");
+			const asString = (value: Expression): Expression => ({
+				kind: "call",
+				fn: "string",
+				args: [value],
+			});
+			const product = arith("*", leaf("total"), term(literal(1)));
+			const scale = term(literal(10_000_000_000));
+			const reads: CaseOperationWrite[] = [
+				...writes.map(({ property }) => ({
+					property: `seen_${property}`,
+					value: asString(leaf(property)),
+				})),
+				{ property: "copy_total", value: leaf("total") },
+				{
+					property: "seen_copy",
+					value: asString(leaf("copy_total", readCase)),
+				},
+				{ property: "repeated", value: product },
+				{
+					property: "seen_repeated",
+					value: asString(leaf("repeated", readCase)),
+				},
+				{ property: "copy_product", value: leaf("repeated", readCase) },
+				{
+					property: "seen_product_copy",
+					value: asString(leaf("copy_product", readCase)),
+				},
+				{
+					property: "unit",
+					value: arith("div", leaf("total"), leaf("total")),
+				},
+				{
+					property: "fraction",
+					value: arith("div", leaf("unit", readCase), scale),
+				},
+				{
+					property: "seen_fraction",
+					value: asString(leaf("fraction", readCase)),
+				},
+				{
+					property: "zero",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						leaf("fraction", readCase),
+						term(literal("0")),
+					),
+				},
+				{
+					property: "zero_test",
+					value: {
+						kind: "call",
+						fn: "cond",
+						args: [
+							leaf("zero", readCase),
+							term(literal("Yes")),
+							term(literal("No")),
+						],
+					},
+				},
+				{
+					property: "scaled",
+					value: arith("*", leaf("fraction", readCase), scale),
+				},
+				{
+					property: "mixed",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						product,
+						leaf("original"),
+					),
+				},
+				{ property: "seen_mixed", value: asString(leaf("mixed", readCase)) },
+				{
+					property: "code",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						term(literal("01")),
+						term(literal("")),
+					),
+				},
+				{
+					property: "matched",
+					value: switchExpr(
+						leaf("code", readCase),
+						[
+							switchCase(literal(0), term(literal("zero"))),
+							switchCase(literal(1), term(literal("one"))),
+						],
+						term(literal("other")),
+					),
+				},
+				{
+					property: "chosen",
+					value: ifExpr(
+						eq(formField(note), literal("yes")),
+						leaf("total"),
+						leaf("original"),
+					),
+				},
+				{ property: "seen_chosen", value: asString(leaf("chosen", readCase)) },
+				{
+					property: "label",
+					value: concat(term(literal("ID-")), leaf("total")),
+				},
+				{
+					property: "total_match",
+					condition: eq(leaf("total"), literal("3000000000")),
+					value: term(literal("yes")),
+				},
+				{
+					property: "chosen_match",
+					condition: eq(leaf("chosen", readCase), literal("03000000000")),
+					value: term(literal("yes")),
+				},
+			];
+			const doc = buildDoc({
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							...[...writes, ...reads].map(({ property }) => ({
+								name: property,
+								label: property,
+								data_type: "text" as const,
+							})),
+							{
+								name: "invalid_count",
+								label: "Invalid count",
+								data_type: "int",
+							},
+							{ name: "ratio", label: "Ratio", data_type: "decimal" },
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: formUuid,
+								type: "followup",
+								name: "Visit",
+								fields: [
+									f({ uuid: quantity, id: "quantity", kind: "text" }),
+									f({ uuid: divisor, id: "divisor", kind: "int" }),
+									f({
+										uuid: calculated,
+										id: "computed_quantity",
+										kind: "hidden",
+										calculate: asNumber(quantity),
+									}),
+									f({ uuid: tiny, id: "tiny", kind: "text" }),
+									f({ uuid: note, id: "note", kind: "text" }),
+								],
+							},
+						],
+					},
+				],
+			});
+			doc.forms[formUuid].caseOperations = [
+				...(doc.forms[formUuid].caseOperations ?? []),
+				{
+					uuid: OP_ROOT,
+					id: "make_case",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "make_case"],
+					},
+					writes,
+				},
+				{
+					uuid: readCase,
+					id: "read_case",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "read_case"],
+					},
+					writes: [
+						...reads,
+						{ property: "external_id", value: leaf("total") },
+						{
+							property: "location_id",
+							value: ifExpr(
+								gt(arith("div", n, n), literal(0)),
+								product,
+								arith("*", leaf("total"), leaf("code", readCase)),
+							),
+						},
+						{ property: "invalid_count", value: count(leaf("invalid")) },
+						{
+							property: "ratio",
+							value: arith("div", leaf("total"), term(literal(1_000_000_000))),
 						},
 					],
 				},
 			];
+			assertAdmittedPreviewDoc(doc);
 			const store = makeStore();
 			await seedSessionCase(store, doc);
-			const engine = engineFor(doc, formUuid);
-			engine.setValue("/data/age", "12");
-			engine.setValue("/data/full_name", answer);
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const entry = entrySessionData(doc, formUuid, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [{ caseId: SESSION_CASE, caseName: "Ada" }],
+				menuSelections: {},
+			});
+			const input = buildEngineInput(doc, formUuid, null);
+			if (!input) throw new Error("Expected the visit form.");
+			const engine = new FormEngine(
+				input,
+				"patient",
+				undefined,
+				IDENTITY,
+				null,
+				snapshot,
+				{ device: webAppsDevice(), sessionData: entry.data },
+			);
+			engine.setValue("/data/quantity", "3000000000");
+			engine.setValue("/data/divisor", answer === "yes" ? "2" : "0");
+			engine.setValue("/data/tiny", "0.0000000001");
+			engine.setValue("/data/note", answer);
 			await submit(doc, engine, store);
-			expect((await loadCase(store, SESSION_CASE))?.properties.head).toBe(
-				expected,
+			const saved = await loadCase(store, SESSION_CASE);
+			expect(saved?.external_id).toBe("3.0E9");
+			// Zero divided by zero is unordered, so it selects the last arm.
+			// Only replace() reads that arm's NaN as text before wrapping.
+			expect(saved?.location_id).toBe(answer === "yes" ? "3.0E9" : "NaN");
+			// Both branches submit the same digits. Only the numeric branch
+			// unpacks LongData to Double when a later calculation reads it.
+			expect(saved?.properties).toEqual({
+				total: "3000000000",
+				calculated: "3000000000",
+				seen_calculated: "3.0E9",
+				copy_total: "3000000000",
+				seen_copy: "3.0E9",
+				repeated: "3000000000",
+				seen_repeated: "3.0E9",
+				copy_product: "3000000000",
+				seen_product_copy: "3.0E9",
+				// Each leaf wraps independently. Multiplying after the
+				// division cannot recover the discarded fraction.
+				unit: "1",
+				fraction: "0",
+				seen_fraction: "0",
+				zero: "0",
+				zero_test: answer === "yes" ? "No" : "Yes",
+				scaled: "0",
+				mixed: "3000000000",
+				seen_mixed: seenChosen,
+				code: answer === "yes" ? "01" : "",
+				matched: answer === "yes" ? "one" : "other",
+				chosen: "3000000000",
+				seen_chosen: seenChosen,
+				total_match: "yes",
+				// Only a numeric comparison ignores the extra leading zero.
+				...(answer === "yes" && { chosen_match: "yes" }),
+				ratio: "3",
+				label: "ID-3.0E9",
+				seen_total: "3.0E9",
+				original: "3000000000",
+				seen_original: "3000000000",
+				rounded: "0",
+				seen_rounded: "0",
+				invalid: "",
+				seen_invalid: "",
+				invalid_count: 1,
+			});
+		},
+	);
+
+	it.each([
+		["basic", "always", "red", "red", "Updated"],
+		["advanced", "edit", "red", "red", "Updated"],
+		["basic", "always", "blue", "blue", undefined],
+		["basic", "always", "", "", "Updated"],
+		["basic", "edit", "", "-", "Omitted"],
+		["advanced", "always", undefined, "-", "Omitted"],
+		["save-to-case", "derived", "red", "red", "Assigned"],
+		["save-to-case", "held", "red", "red", "Assigned"],
+	] as const)(
+		"reads the signed %s create's owner in selected-any (%s, %j)",
+		async (carrier, mode, answer, owner, referral) => {
+			const direct = carrier === "save-to-case";
+			const formUuid = testUuid("register-patient");
+			const options = ["red", "blue"].map((value) => ({ value, label: value }));
+			const initial = buildDoc({
+				appId: APP_ID,
+				caseTypes: [
+					{ name: "patient", properties: [] },
+					{ name: "referral", properties: [] },
+					...(direct ? [{ name: "assignment", properties: [] }] : []),
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: formUuid,
+								name: "Register",
+								type: "registration",
+								fields: [
+									f({ uuid: U("name"), kind: "text", id: "name" }),
+									f({
+										uuid: U("next_owner"),
+										kind: "text",
+										id: "next_owner",
+										...(answer === undefined && { relevant: matchNone() }),
+									}),
+									f({ kind: "text", id: "note" }),
+									f({ kind: "single_select", id: "choice", options }),
+									f({ kind: "multi_select", id: "codes", options }),
+								],
+							},
+						],
+					},
+				],
+			});
+			if (carrier === "advanced")
+				initial.modules[initial.moduleOrder[0]].heldKind = "advanced";
+			const operations: CaseOperation[] = [
+				own({
+					name: read("name"),
+					...(!direct && { owner: read("next_owner") }),
+					...(mode === "edit" && { ownerOnlyIfChanged: true as const }),
+				}),
+			];
+			if (direct)
+				operations.push({
+					uuid: OP("assignment"),
+					id: "assignment",
+					action: "create",
+					caseType: "assignment",
+					target: { kind: "new" },
+					name: term(literal("Assignment")),
+					owner: read("next_owner"),
+				});
+			initial.forms[formUuid].caseOperations = operations;
+			const scope = new AuthoringScope(
+				readScopeOptions(initial, undefined, formUuid),
+			);
+			const source = direct
+				? "case-change-owner('assignment', 'absolute')"
+				: "case-change-property('patient', 'owner_id', 'absolute')";
+			// Case Management puts '-' in create. The question supplies an
+			// update whose presence distinguishes a blank from a skipped edit.
+			const name = direct
+				? term(literal("Assigned"))
+				: ifExpr(
+						parseQueryPredicate(
+							"case-change-owner('patient', 'absolute') = '-'",
+							scope,
+						),
+						ifExpr(
+							parseQueryPredicate(`count(${source}) = 1`, scope),
+							term(literal("Updated")),
+							term(literal("Omitted")),
+						),
+						term(literal("Unexpected create owner")),
+					);
+			const reader = OP("referral");
+			const verdict = mutationCommitVerdict(
+				initial,
+				addCaseOperationMutations(initial, formUuid, {
+					uuid: reader,
+					id: "referral",
+					action: "create",
+					caseType: "referral",
+					target: { kind: "new" },
+					name,
+					condition: parseQueryPredicate(
+						`selected-any(#form/codes, if(#form/note = 'yes', #form/choice, ${source}))`,
+						scope,
+					),
+				}),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			let doc = verdict.nextDoc;
+			if (mode === "held") {
+				const held = mutationCommitVerdict(
+					doc,
+					[{ kind: "holdPlacements", holds: [...placementsToHold(doc)] }],
+					LOOKUP_CONTEXT_UNAVAILABLE,
+				);
+				if (!held.ok) throw new Error(JSON.stringify(held.findings));
+				doc = held.nextDoc;
+			}
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(OWN)?.placement.kind).toBe(
+				carrier === "advanced" ? "advanced" : "basic",
+			);
+			if (direct)
+				expect(placements.get(OP("assignment"))).toMatchObject({
+					placement: { kind: "save-to-case" },
+					held: mode === "held",
+				});
+			expect(placements.get(reader)?.placement.kind).toBe("save-to-case");
+			expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+			const store = makeStore(true);
+			const caseTypeSchemas = buildCaseTypeMap(doc);
+			for (const { name: caseType } of doc.caseTypes ?? [])
+				await store.applySchemaChange({
+					appId: APP_ID,
+					caseType,
+					caseTypeSchemas,
+				});
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			expect(engine.setValue("/data/name", "Ada")).toBe(true);
+			expect(engine.getState("/data/next_owner").visible).toBe(
+				answer !== undefined,
+			);
+			if (answer)
+				expect(engine.setValue("/data/next_owner", answer)).toBe(true);
+			// Route blank and irrelevant answers through the other branch so
+			// the referral still reports whether the owner update was present.
+			expect(engine.setValue("/data/note", answer ? "no" : "yes")).toBe(true);
+			expect(
+				engine.setValue("/data/choice", answer === "red" ? "blue" : "red"),
+			).toBe(true);
+			expect(engine.setValue("/data/codes", "red")).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			const receipt = await submitMutation(
+				doc,
+				store,
+				engine.computeSubmissionMutation({ entryKey: ENTRY_KEY }),
+				undefined,
+				undefined,
+				opening,
+			);
+			const rows = (caseType: string) =>
+				store.query({ reading: SEARCH_READING, appId: APP_ID, caseType });
+			const [created] = await rows(direct ? "assignment" : "patient");
+			expect(created.owner_id).toBe(owner || ACTOR);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === created.case_id,
+				)?.owner_id,
+			).toBe(owner);
+			expect(
+				receipt.operations.find((op) => op.operationUuid === reader)?.executed,
+			).toBe(referral !== undefined);
+			expect((await rows("referral")).map((row) => row.case_name)).toEqual(
+				referral ? [referral] : [],
 			);
 		},
 	);
+
+	it.each(["yes", "no"])(
+		"reads the signed Advanced extension's generated worker update (open %s)",
+		async (answer) => {
+			const {
+				doc: initial,
+				formUuid,
+				moduleUuid,
+			} = placementFixture("followup", {
+				operations: (type) => [
+					own(),
+					childCreate("ext", type, {
+						condition: eq(read("status"), choice("status", "yes")),
+						links: [ownCaseLink(type, "extension")],
+					}),
+				],
+			});
+			initial.modules[moduleUuid].heldKind = "advanced";
+			const scope = new AuthoringScope(
+				readScopeOptions(initial, undefined, formUuid),
+			);
+			// With only extension links, HQ leaves the create unowned. Nova
+			// supplies the worker through the Advanced open action's update.
+			const create = "case-change-owner('ext', 'absolute')";
+			const update = "case-change-property('ext', 'owner_id', 'absolute')";
+			const assigned = parseQueryPredicate(
+				`${create} = '-' and count(${update}) = 1 and ${update} = '${ACTOR}'`,
+				scope,
+			);
+			const omitted = parseQueryPredicate(
+				`count(${create}) = 0 and count(${update}) = 0`,
+				scope,
+			);
+			const reader: CaseOperation = {
+				uuid: OP_ROOT,
+				id: "read_extension",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "outcome",
+						value: ifExpr(
+							assigned,
+							term(literal("assigned")),
+							ifExpr(omitted, term(literal("omitted")), term(literal("other"))),
+						),
+					},
+				],
+			};
+			const verdict = mutationCommitVerdict(
+				initial,
+				addCaseOperationMutations(initial, formUuid, reader),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			const doc = verdict.nextDoc;
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(OP("ext"))?.placement.kind).toBe("advanced");
+			expect(placements.get(OP_ROOT)?.placement.kind).toBe("save-to-case");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "kid",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			expect(engine.setValue("/data/name", "Sam")).toBe(true);
+			expect(engine.setValue("/data/status", answer)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			const receipt = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				opening,
+			);
+			const opened = answer === "yes";
+			const expected = { outcome: opened ? "assigned" : "omitted" };
+			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual(
+				expected,
+			);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				)?.properties,
+			).toEqual(expected);
+			const kids = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "kid",
+			});
+			expect(kids.map((row) => [row.case_name, row.owner_id])).toEqual(
+				opened ? [["Sam", ACTOR]] : [],
+			);
+		},
+	);
+
 	it("creates a registration's case and its children from the committed form, each named case under the id its entry minted", async () => {
 		const { doc, formUuid } = ordinaryAuthorityDoc();
 		const store = makeStore();
@@ -6475,6 +9782,474 @@ describe("engine → builder → executor acceptance", () => {
 		).toEqual(["open", "open"]);
 	});
 
+	const sharedOwn = testUuid("shared-calculation-own");
+	const sharedText = testUuid("shared-calculation-text");
+	const sharedAge = testUuid("shared-calculation-age");
+	const sharedWeight = testUuid("shared-calculation-weight");
+	function sharedCalculationDoc(
+		writes: CaseOperationWrite[],
+		...later: CaseOperation[]
+	) {
+		const form = testUuid("shared-calculation-form");
+		const doc = buildDoc(
+			{
+				caseTypes: [
+					{
+						name: "patient",
+						properties: [
+							{ name: "outcome", label: "Outcome", data_type: "text" },
+							{ name: "ratio", label: "Ratio", data_type: "decimal" },
+							{ name: "seen", label: "Seen", data_type: "text" },
+							{ name: "updates", label: "Updates", data_type: "int" },
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: {
+							...caseListConfig([{ field: "case_name", header: "Name" }]),
+							selection: { kind: "multiple", maximum: 4 },
+						},
+						forms: [
+							{
+								uuid: form,
+								name: "Review",
+								type: "followup",
+								fields: [
+									{ uuid: sharedText, kind: "text", id: "text" },
+									{ uuid: sharedAge, kind: "int", id: "age" },
+									{ uuid: sharedWeight, kind: "decimal", id: "weight" },
+								],
+							},
+						],
+					},
+				],
+			},
+			(draft) => {
+				draft.appSettings.runsOnlyOn = "web-apps";
+				draft.forms[form].caseOperations = [
+					{ uuid: sharedOwn, action: "own", id: "patient", writes },
+					...later,
+				];
+			},
+		);
+		return { doc, form };
+	}
+
+	// Both blocks run inside one selected row. Filter that row's update
+	// leaf, as in .../update/ratio[1].
+	function sharedUpdateLeaf(
+		property: string,
+		predicate: Expression = term(literal(1)),
+	) {
+		const leaf = {
+			kind: "form-case-effect",
+			operation: sharedOwn,
+			facet: { role: "property", name: property },
+		} as const;
+		return term({
+			kind: "form-node",
+			spelling: "absolute",
+			node: leaf,
+			filters: [{ step: leaf, where: [predicate] }],
+		});
+	}
+
+	it("reads the trimmed shared external ID in a later Save to Case update", async () => {
+		const externalId = sharedUpdateLeaf("external_id");
+		const { doc, form } = sharedCalculationDoc(
+			[{ property: "external_id", value: term(formField(sharedText)) }],
+			{
+				uuid: testUuid("copy-shared-id"),
+				id: "copy_id",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "outcome",
+						value: { kind: "call", fn: "string", args: [externalId] },
+					},
+				],
+			},
+		);
+		const engine = engineFor(doc, form);
+		const store = makeStore();
+		await seedSessionCase(store, doc);
+		await seedSecondSessionCase(store);
+		const caseIds = [SESSION_CASE, SECOND_SESSION_CASE];
+		expect(engine.setValue("/data/text", "  A-007  ")).toBe(true);
+		await submitMutation(
+			doc,
+			store,
+			engine.computeSubmissionMutation({ caseIds, entryKey: ENTRY_KEY }),
+		);
+		for (const caseId of caseIds)
+			expect(await loadCase(store, caseId)).toMatchObject({
+				external_id: "A-007",
+				properties: { outcome: "A-007" },
+			});
+	});
+
+	async function seedSharedSelection(
+		store: CaseStore,
+		doc: BlueprintDoc,
+		properties: Record<string, string | number> = { outcome: "old" },
+	) {
+		await store.applySchemaChange({
+			appId: APP_ID,
+			caseType: "patient",
+			caseTypeSchemas: buildCaseTypeMap(doc),
+		});
+		const selected = [SESSION_CASE, SECOND_SESSION_CASE];
+		const neighbor = "unselected";
+		for (const caseId of [...selected, neighbor]) {
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: caseId,
+					case_type: "patient",
+					case_name: caseId,
+					status: "open",
+					external_id: caseId,
+					properties,
+				},
+			});
+		}
+		return { selected, neighbor };
+	}
+
+	const sharedAnswer = term(formField(sharedText));
+	const sharedWrites = {
+		number: {
+			property: "outcome",
+			value: { kind: "call", fn: "number", args: [sharedAnswer] },
+			condition: neq(sharedAnswer, literal("")),
+		},
+		text: {
+			property: "outcome",
+			value: sharedAnswer,
+			condition: eq(sharedAnswer, literal("approved")),
+		},
+		division: {
+			property: "ratio",
+			value: arith(
+				"div",
+				term(formField(sharedAge)),
+				term(formField(sharedWeight)),
+			),
+			condition: eq(sharedAnswer, literal("approved")),
+		},
+	} satisfies Record<string, CaseOperationWrite>;
+	const priorValues = { outcome: "old", ratio: 3.5 };
+	const clearedRatio = { outcome: "old", ratio: "" };
+	it.each([
+		["number", {}, true, priorValues],
+		["text", { text: "pending" }, true, priorValues],
+		["text", {}, false, priorValues],
+		["division", { text: "pending", age: "12", weight: "" }, true, priorValues],
+		["division", { text: "pending", age: "0", weight: "0" }, true, priorValues],
+		[
+			"division",
+			{ text: "approved", age: "12", weight: "" },
+			true,
+			clearedRatio,
+		],
+		[
+			"division",
+			{ text: "approved", age: "0", weight: "0" },
+			true,
+			clearedRatio,
+		],
+	] as const)(
+		"stamps a signed shared update only for a present source and applies the leaf condition separately (%s, %j)",
+		async (source, answers, present, properties) => {
+			const { doc, form } = sharedCalculationDoc([sharedWrites[source]]);
+			const store = makeStore(true);
+			const { selected, neighbor } = await seedSharedSelection(
+				store,
+				doc,
+				priorValues,
+			);
+			const before = new Date("2024-01-01T00:00:00Z");
+			await sql`
+				UPDATE cases SET opened_on = ${before}, modified_on = ${before}
+				WHERE app_id = ${APP_ID} AND project_id = ${PROJECT}
+			`.execute(dbHandle.db);
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device: webAppsDevice(),
+				module: doc.moduleOrder[0],
+				form,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic shared update opening";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: [],
+				primaryCaseIds: selected,
+				datums: {},
+				resolvedEntries: {},
+				sessionData: {},
+				complete: true,
+			});
+			const engine = engineFor(doc, form);
+			for (const [id, answer] of Object.entries<string>(answers))
+				if (answer) expect(engine.setValue(`/data/${id}`, answer)).toBe(true);
+			const result = await submitMutation(
+				doc,
+				store,
+				engine.computeSubmissionMutation({
+					caseIds: selected,
+					entryKey: ENTRY_KEY,
+				}),
+				undefined,
+				undefined,
+				await verifyFormOpening(secret, audience, signed),
+			);
+
+			// Blank Text omits the group. number(blank), 12 div blank and
+			// 0 div 0 give NaN. Its nonempty string keeps the update, and
+			// only an approved division sends a blank ratio leaf.
+			const patch = result.caseDatabasePatch;
+			expect(patch?.unchangedCaseIds).toBe(present ? undefined : "all");
+			expect(patch?.rows).toHaveLength(selected.length);
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			for (const caseId of selected) {
+				const saved = rows.find((row) => row.case_id === caseId);
+				expect(saved?.properties).toEqual(properties);
+				if (present)
+					expect(saved?.modified_on?.getTime()).toBeGreaterThan(
+						before.getTime(),
+					);
+				else expect(saved?.modified_on).toEqual(before);
+				const local = patch?.rows.find((row) => row.case_id === caseId);
+				expect(local).toMatchObject({
+					modified_on: saved?.modified_on,
+					properties,
+				});
+			}
+			expect(rows.find((row) => row.case_id === neighbor)).toMatchObject({
+				modified_on: before,
+				properties: priorValues,
+			});
+		},
+	);
+
+	// The end is still negative after counting back from the end of "x".
+	// Core and the submission calculator both fail if this test runs.
+	const invalidSubstringTest = eq(
+		{
+			kind: "call",
+			fn: "substr",
+			args: [term(literal("x")), term(literal(0)), term(literal(-2))],
+		},
+		literal("x"),
+	);
+	it.each([
+		["ratio", { text: "approved", age: "12", weight: "" }, 1, ""],
+		["ratio", { text: "approved", age: "0", weight: "0" }, 1, ""],
+		["ratio", { text: "pending", age: "0", weight: "0" }, 0, ""],
+		["outcome", { text: "" }, 0, ""],
+		["outcome", { text: "ready" }, 1, "ready"],
+	] as const)(
+		"counts a blank shared update separately from an omitted leaf in a later Save to Case update (%s, %j)",
+		async (property, answers, updates, seen) => {
+			const leaf = sharedUpdateLeaf(property);
+			const reader = testUuid("read-shared-update");
+			const { doc, form } = sharedCalculationDoc(
+				[
+					property === "ratio"
+						? sharedWrites.division
+						: {
+								property,
+								value: sharedAnswer,
+								// A blank shared answer omits this row without
+								// evaluating its condition, even for a later read.
+								condition: or(
+									eq(sharedAnswer, literal("ready")),
+									invalidSubstringTest,
+								),
+							},
+				],
+				{
+					uuid: reader,
+					id: "read_update",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{ property: "updates", value: count(leaf) },
+						{
+							property: "seen",
+							value: { kind: "call", fn: "string", args: [leaf] },
+						},
+					],
+				},
+			);
+			const engine = engineFor(doc, form);
+			const { placements } = planPlacements(doc, form);
+			expect(placements.get(reader)?.placement.kind).toBe("save-to-case");
+			const store = makeStore();
+			const { selected, neighbor } = await seedSharedSelection(
+				store,
+				doc,
+				priorValues,
+			);
+			for (const [id, answer] of Object.entries<string>(answers))
+				if (answer) expect(engine.setValue(`/data/${id}`, answer)).toBe(true);
+			const result = await submitMutation(
+				doc,
+				store,
+				engine.computeSubmissionMutation({
+					caseIds: selected,
+					entryKey: ENTRY_KEY,
+				}),
+			);
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			for (const caseId of selected) {
+				const stored = rows.find((row) => row.case_id === caseId);
+				const local = result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === caseId,
+				);
+				expect(stored?.properties).toMatchObject({ updates, seen });
+				expect(local?.properties).toMatchObject({ updates, seen });
+			}
+			expect(rows.find((row) => row.case_id === neighbor)?.properties).toEqual(
+				priorValues,
+			);
+		},
+	);
+
+	it.each(["", "pending"])(
+		"runs a shared condition's generated leaf filter only for a present answer, even on a later read (%j)",
+		async (answer) => {
+			// The sibling is always present. Filtering it would fail, so only
+			// the absence of the outcome answer can skip that condition.
+			const sibling = sharedUpdateLeaf("seen", invalidSubstringTest);
+			const { doc, form } = sharedCalculationDoc(
+				[
+					{ property: "seen", value: term(literal("marker")) },
+					{
+						property: "outcome",
+						value: sharedAnswer,
+						condition: gt(count(sibling), literal(0)),
+					},
+				],
+				{
+					uuid: testUuid("read-filtered-shared-update"),
+					id: "read_update",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{ property: "updates", value: count(sharedUpdateLeaf("outcome")) },
+					],
+				},
+			);
+			const engine = engineFor(doc, form);
+			if (answer) expect(engine.setValue("/data/text", answer)).toBe(true);
+			const store = makeStore();
+			const { selected } = await seedSharedSelection(store, doc);
+			const submission = submitMutation(
+				doc,
+				store,
+				engine.computeSubmissionMutation({
+					caseIds: selected,
+					entryKey: ENTRY_KEY,
+				}),
+			);
+			if (answer) {
+				await expect(submission).rejects.toMatchObject({
+					name: "SubmissionRejectedError",
+					cause: { code: "22011" },
+					rejection: { kind: "expression", reason: "invalid-value" },
+				});
+			} else {
+				await submission;
+			}
+			const rows = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "patient",
+			});
+			for (const caseId of selected)
+				expect(rows.find((row) => row.case_id === caseId)?.properties).toEqual(
+					answer
+						? { outcome: "old" }
+						: { outcome: "old", seen: "marker", updates: 0 },
+				);
+		},
+	);
+
+	it("clears a shared calculated property and external ID on just the selected cases when number() returns NaN", async () => {
+		const number: Expression = {
+			kind: "call",
+			fn: "number",
+			args: [term(formField(sharedText))],
+		};
+		const { doc, form } = sharedCalculationDoc([
+			{ property: "outcome", value: number },
+			{ property: "external_id", value: number },
+		]);
+		const store = makeStore();
+		const { selected, neighbor } = await seedSharedSelection(store, doc);
+		const engine = engineFor(doc, form);
+		expect(engine.setValue("/data/text", "Alice")).toBe(true);
+		const result = await submitMutation(
+			doc,
+			store,
+			engine.computeSubmissionMutation({
+				caseIds: selected,
+				entryKey: ENTRY_KEY,
+			}),
+		);
+		// string(NaN) makes the shared group and both rows present. Core
+		// wraps each untyped result as blank, including the external ID.
+		const cleared = { external_id: "", properties: { outcome: "" } };
+		for (const caseId of selected) {
+			expect(
+				result.caseDatabasePatch?.rows.find((row) => row.case_id === caseId),
+			).toMatchObject(cleared);
+		}
+		const { rows } =
+			await sql`SELECT case_id, external_id, properties FROM cases
+			WHERE app_id=${APP_ID} AND project_id=${PROJECT} AND case_type='patient'
+			ORDER BY case_id`.execute(dbHandle.db);
+		expect(rows).toEqual([
+			{ case_id: SESSION_CASE, ...cleared },
+			{ case_id: SECOND_SESSION_CASE, ...cleared },
+			{
+				case_id: neighbor,
+				external_id: neighbor,
+				properties: { outcome: "old" },
+			},
+		]);
+	});
+
 	// The own change of a form whose menu chooses several cases is a Save to
 	// Case block of its own, and so is a follow-up's own write under a
 	// condition Case Management cannot state. A later block of the same case
@@ -6593,29 +10368,7 @@ describe("engine → builder → executor acceptance", () => {
 				caseIds: selected,
 				entryKey: ENTRY_KEY,
 			});
-			const projection = validateCaptureSubmissionProjection(mutation);
-			const built = buildCaseOperationProgramFromDoc({
-				device: webAppsDevice(),
-				blueprint: doc,
-				mutation,
-				projection,
-				identity: IDENTITY,
-			});
-			await store.applySubmission(
-				submissionEnvelopeArgs(mutation, APP_ID, {
-					...built,
-					submissionReceipt: {
-						...buildSubmissionReceiptIdentity({
-							appId: APP_ID,
-							identity: IDENTITY,
-							mutation,
-							projection,
-						}),
-						expectedAppMutationSeq: 0,
-						blueprintDigest: "0".repeat(64),
-					},
-				}),
-			);
+			await submitMutation(doc, store, mutation);
 			const rows = await store.query({
 				reading: SEARCH_READING,
 				appId: APP_ID,
@@ -6840,6 +10593,542 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.external_id).toBe("from-own-case");
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});
+
+	it.each([
+		["direct", undefined, "always", 0],
+		["direct", "before", "edit", 0],
+		["direct", "after", "edit", 1],
+		["parent", "after", "always", 1],
+	] as const)(
+		"uses only the last source of a shared Advanced update in both the case and a later read (%s, %j, %s)",
+		async (path, answer, mode, present) => {
+			const last = OP("last_note");
+			const { doc, formUuid, uuids } = acceptanceDoc(({ note, extra }) => [
+				{
+					uuid: OP_ROOT,
+					id: "first_note",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [{ property: "visit_note", value: term(formField(note)) }],
+				},
+				{
+					uuid: last,
+					id: "last_note",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{
+							property: "visit_note",
+							value: term(formField(extra)),
+							...(mode === "edit" && { onlyIfChanged: true as const }),
+						},
+					],
+				},
+			]);
+			doc.modules[doc.moduleOrder[0]].heldKind = "advanced";
+			const extra = doc.fields[uuids.extra];
+			if (extra.kind !== "text") throw new Error("Missing extra question");
+			if (answer === undefined) extra.relevant = matchNone();
+			const changes = doc.forms[formUuid].caseOperations;
+			const primary = changes?.[0];
+			if (!changes || primary?.action !== "own")
+				throw new Error("Missing the own change");
+			const linked = path === "parent";
+			if (linked) {
+				// Both changes contribute to the parent's transaction while
+				// the direct visit_note on the selected case stays independent.
+				const patient = doc.caseTypes?.[0];
+				const final = changes[2];
+				if (!patient || final.action !== "update")
+					throw new Error("Missing the patient update");
+				patient.parent_type = "patient";
+				primary.writes?.push({
+					property: "visit_note",
+					value: term(formField(uuids.note)),
+					via: [{ identifier: "parent" }],
+				});
+				final.target = { kind: "expression", expr: chosen(doc.moduleOrder[0]) };
+				final.writes = [
+					{
+						property: "visit_note",
+						value: term(formField(uuids.extra)),
+						via: [{ identifier: "parent" }],
+					},
+				];
+			}
+			const via = linked ? ", 'parent'" : "";
+			const leaf = `case-change-property('${primary.id}', 'visit_note', 'absolute'${via})`;
+			const comparison = parseQueryPredicate(
+				present ? `${leaf} = '${answer}'` : `count(${leaf}) = 0`,
+				new AuthoringScope(readScopeOptions(doc, undefined, formUuid)),
+			);
+			const reader = OP("read_note");
+			changes.push({
+				uuid: reader,
+				id: "read_note",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [
+					{
+						property: "op_status",
+						value: ifExpr(
+							comparison,
+							term(literal("match")),
+							term(literal("other")),
+						),
+					},
+				],
+			});
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(primary.uuid)?.placement.kind).toBe("advanced");
+			expect(placements.get(OP_ROOT)?.sharesWith).toBe(primary.uuid);
+			expect(placements.get(last)?.sharesWith).toBe(primary.uuid);
+			expect(placements.get(reader)?.placement.kind).toBe("save-to-case");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			if (linked) {
+				await seedSecondSessionCase(store);
+				await store.update({
+					appId: APP_ID,
+					caseId: SESSION_CASE,
+					patch: { parent_case_id: SECOND_SESSION_CASE },
+					parentRelationship: "child",
+				});
+			} else {
+				await store.update({
+					appId: APP_ID,
+					caseId: SESSION_CASE,
+					patch: { properties: { visit_note: "before" } },
+				});
+			}
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			expect(engine.setValue("/data/external_code", "new-code")).toBe(true);
+			expect(engine.setValue("/data/note", "first")).toBe(true);
+			expect(engine.getState("/data/extra").visible).toBe(answer !== undefined);
+			if (answer) expect(engine.setValue("/data/extra", answer)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			const receipt = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				opening,
+			);
+			if (linked)
+				expect(
+					(await loadCase(store, SECOND_SESSION_CASE))?.properties,
+				).toEqual({
+					visit_note: answer,
+				});
+			const expected = {
+				external_id: "new-code",
+				properties: {
+					visit_note: linked ? "first" : (answer ?? "before"),
+					op_status: "match",
+				},
+			};
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject(expected);
+		},
+	);
+
+	it.each([
+		["owner_id", "always", "question", "worker-2", 1],
+		["owner_id", "always", "question", "  worker-2  ", 1],
+		// HQ compares the missing owner_id child, even for the current owner.
+		["owner_id", "edit", "question", ACTOR, 1],
+		["owner_id", "edit", "question", "", 0],
+		["owner_id", "always", "question", "", 1],
+		["owner_id", "always", "question", undefined, 0],
+		["case_name", "always", "question", undefined, 0],
+		["case_name", "always", "question", "  Pat  ", 1],
+		["case_name", "edit", "question", "  Ada  ", 1],
+		["case_name", "edit", "question", "Ada", 0],
+		// Only Boolean false equals the missing child. Both branches submit "0".
+		["owner_id", "edit", "boolean", "0", 0],
+		["owner_id", "edit", "string", "0", 1],
+	] as const)(
+		"reads a signed shared load's %s through the primary case change (%s, %s, %j)",
+		async (property, mode, source, answer, present) => {
+			const calculated = source !== "question";
+			const {
+				doc: initial,
+				formUuid,
+				uuids,
+			} = acceptanceDoc(({ note }) => [
+				{
+					uuid: OP_ROOT,
+					id: property === "owner_id" ? "assign_owner" : "rename_patient",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					...(property === "case_name"
+						? { rename: term(formField(note)) }
+						: {
+								owner: calculated ? read("next_owner") : term(formField(note)),
+							}),
+					...(mode === "edit" &&
+						(property === "case_name"
+							? { renameOnlyIfChanged: true as const }
+							: { ownerOnlyIfChanged: true as const })),
+				},
+			]);
+			if (answer === undefined) {
+				const note = initial.fields[uuids.note];
+				if (note.kind !== "text") throw new Error("Missing note question");
+				note.relevant = matchNone();
+			}
+			if (calculated)
+				addFixtureField(initial, formUuid, {
+					uuid: U("next_owner"),
+					id: "next_owner",
+					kind: "hidden",
+					calculate: ifExpr(
+						eq(formField(uuids.note), literal("string")),
+						term(literal("0")),
+						matchNone(),
+					),
+				});
+			initial.modules[initial.moduleOrder[0]].heldKind = "advanced";
+			const primary = initial.forms[formUuid].caseOperations?.[0];
+			if (primary?.action !== "own") throw new Error("Missing the own change");
+			// An omitted final name or owner must not uncover an earlier
+			// assignment in the same Advanced load.
+			if (!calculated && !present) {
+				if (property === "case_name")
+					primary.name = term(formField(uuids.extra));
+				else primary.owner = term(formField(uuids.extra));
+			}
+			const leaf = `case-change-property('${primary.id}', '${property}', 'absolute')`;
+			const comparison = parseQueryPredicate(
+				present && answer && !calculated
+					? `${leaf} = '${answer}'`
+					: `count(${leaf}) = ${present}`,
+				new AuthoringScope(readScopeOptions(initial, undefined, formUuid)),
+			);
+			const reader = OP("read_change");
+			const verdict = mutationCommitVerdict(
+				initial,
+				addCaseOperationMutations(initial, formUuid, {
+					uuid: reader,
+					id: "read_change",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{
+							property: "op_status",
+							value: ifExpr(
+								comparison,
+								term(literal("match")),
+								term(literal("other")),
+							),
+						},
+					],
+				}),
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			const doc = verdict.nextDoc;
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(primary.uuid)?.placement.kind).toBe("advanced");
+			expect(placements.get(OP_ROOT)?.sharesWith).toBe(primary.uuid);
+			expect(placements.get(reader)?.placement.kind).toBe("save-to-case");
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const { engine, opening, snapshot } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			let mutation: ReturnType<FormEngine["computeSubmissionMutation"]>;
+			if (calculated) {
+				mutation = await recordWorkerSubmission({
+					doc,
+					form: formUuid,
+					entry: ENTRY_KEY,
+					device: webAppsDevice(),
+					caseDatabase: snapshot,
+					caseId: SESSION_CASE,
+					entryChoices: formCaseSelections(doc, formUuid).map(({ uuid }) => ({
+						selectionUuid: uuid,
+						caseId: SESSION_CASE,
+						caseName: "Ada",
+					})),
+					heldEntryValues: opening.resolvedEntries,
+					answers: { "/data/external_code": "new-code", "/data/note": source },
+				});
+				expect(
+					mutation.operationAnswers?.root.find(
+						(entry) => entry.fieldUuid === U("next_owner"),
+					),
+				).toMatchObject({ value: answer, calculatedClass: source });
+			} else {
+				expect(engine.setValue("/data/external_code", "new-code")).toBe(true);
+				expect(engine.getState("/data/note").visible).toBe(
+					answer !== undefined,
+				);
+				if (!present)
+					expect(engine.setValue("/data/extra", "shadowed")).toBe(true);
+				if (answer) expect(engine.setValue("/data/note", answer)).toBe(true);
+				expect(engine.validateAll()).toBe(true);
+				mutation = engine.computeSubmissionMutation({
+					caseIds: [SESSION_CASE],
+					entryKey: ENTRY_KEY,
+				});
+			}
+			const receipt = await submitMutation(
+				doc,
+				store,
+				mutation,
+				undefined,
+				undefined,
+				opening,
+			);
+			const owner = property === "owner_id" && present ? answer : ACTOR;
+			const name = property === "case_name" && present ? answer : "Ada";
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject({ owner_id: owner?.trim(), case_name: name?.trim() });
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+				external_id: "new-code",
+				owner_id: owner || ACTOR,
+				case_name: name,
+				properties: { op_status: "match" },
+			});
+		},
+	);
+
+	it.each([
+		["basic", "answer", "  Pat  "],
+		["basic", "trimmed", "Pat"],
+		["advanced", "answer", "  Pat  "],
+		["advanced", "trimmed", "Pat"],
+	] as const)(
+		"reads the signed %s worker rename from the planned %s source",
+		async (carrier, source, expected) => {
+			// The patient's external ID supplies a trimmed sibling. Extra
+			// has the same answer but no other action generates one for it.
+			const bracketed = (name: "case_name" | "owner_id") =>
+				concat(
+					term(literal("[")),
+					term({
+						kind: "form-node",
+						node: {
+							kind: "form-case-effect",
+							operation: OP_ROOT,
+							facet: { role: "property", name },
+						},
+						spelling: "absolute",
+					}),
+					term(literal("]")),
+				);
+			const { doc, formUuid } = acceptanceDoc(
+				({ externalCode, extra, note }) => [
+					{
+						uuid: OP_ROOT,
+						id: "rename_worker",
+						action: "update",
+						caseType: "commcare-user",
+						target: { kind: "worker-record" },
+						rename: term(
+							formField(source === "trimmed" ? externalCode : extra),
+						),
+						owner: term(formField(note)),
+					},
+					{
+						uuid: OP("copy_worker_name"),
+						id: "copy_worker_name",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						writes: [
+							{ property: "op_status", value: bracketed("case_name") },
+							{ property: "visit_note", value: bracketed("owner_id") },
+						],
+					},
+				],
+			);
+			if (carrier === "advanced")
+				doc.modules[doc.moduleOrder[0]].heldKind = carrier;
+			assertAdmittedPreviewDoc(doc);
+			const { placements } = planPlacements(doc, formUuid);
+			expect(placements.get(OP_ROOT)?.placement.kind).toBe(carrier);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await store.applySchemaChange({
+				appId: APP_ID,
+				caseType: "commcare-user",
+				caseTypeSchemas: buildCaseTypeMap(doc),
+			});
+			await store.insert({
+				appId: APP_ID,
+				row: {
+					case_id: SECOND_SESSION_CASE,
+					case_type: "commcare-user",
+					case_name: "Worker",
+					status: "open",
+					properties: { hq_user_id: ACTOR },
+				},
+			});
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			expect(engine.setValue("/data/external_code", "  Pat  ")).toBe(true);
+			expect(engine.setValue("/data/extra", "  Pat  ")).toBe(true);
+			expect(engine.setValue("/data/note", "  worker-2  ")).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			const receipt = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				opening,
+			);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject({
+				external_id: "Pat",
+				properties: {
+					op_status: `[${expected}]`,
+					visit_note: "[  worker-2  ]",
+				},
+			});
+			const [worker] = await store.query({
+				reading: SEARCH_READING,
+				appId: APP_ID,
+				caseType: "commcare-user",
+			});
+			expect(worker).toMatchObject({
+				case_name: expected,
+				owner_id: "  worker-2  ",
+			});
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SECOND_SESSION_CASE,
+				),
+			).toMatchObject({ case_name: "Pat", owner_id: "worker-2" });
+		},
+	);
+
+	it.each(["  worker-2  ", ""])(
+		"keeps the signed parent owner answer %j intact for a later case update",
+		async (submitted) => {
+			const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+			const patient = doc.caseTypes?.[0];
+			if (!patient) throw new Error("Expected the patient case type");
+			patient.parent_type = "patient";
+			const text = (value: string) => term(literal(value));
+			addFixtureField(doc, formUuid, {
+				uuid: U("next_owner"),
+				id: "next_owner",
+				kind: "hidden",
+				calculate:
+					submitted === ""
+						? text("")
+						: concat(text("  "), term(formField(uuids.note)), text("  ")),
+			});
+			const owner = term({
+				kind: "form-node",
+				node: {
+					kind: "form-case-effect",
+					operation: OWN,
+					via: ["parent"],
+					facet: { role: "property", name: "owner_id" },
+				},
+				spelling: "absolute",
+			});
+			doc.forms[formUuid].caseOperations = [
+				own({
+					writes: [
+						{
+							property: "owner_id",
+							via: [{ identifier: "parent" }],
+							value: read("next_owner"),
+						},
+					],
+				}),
+				{
+					uuid: OP_ROOT,
+					id: "read_owner",
+					action: "update",
+					caseType: "patient",
+					target: { kind: "session" },
+					writes: [
+						{
+							property: "op_status",
+							value: ifExpr(
+								eq(owner, literal("  worker-2  ")),
+								text("original"),
+								ifExpr(
+									eq(owner, literal("worker-2")),
+									text("trimmed"),
+									text("other"),
+								),
+							),
+						},
+						{
+							property: "visit_note",
+							value: concat(text("["), owner, text("]")),
+						},
+					],
+				},
+			];
+			assertAdmittedPreviewDoc(doc);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			await seedSecondSessionCase(store);
+			await store.update({
+				appId: APP_ID,
+				caseId: SESSION_CASE,
+				patch: { parent_case_id: SECOND_SESSION_CASE },
+				parentRelationship: "child",
+			});
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+			);
+			expect(engine.setValue("/data/note", "worker-2")).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			const receipt = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				opening,
+			);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+				op_status: submitted ? "original" : "other",
+				visit_note: `[${submitted}]`,
+			});
+			expect((await loadCase(store, SECOND_SESSION_CASE))?.owner_id).toBe(
+				submitted || ACTOR,
+			);
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SECOND_SESSION_CASE,
+				)?.owner_id,
+			).toBe(submitted.trim());
+		},
+	);
 
 	// The own change's write through the selected case's `parent` link is a
 	// block of its own under `/data/parents`, which HQ's build appends after
@@ -8382,6 +12671,73 @@ describe("engine → builder → executor acceptance", () => {
 		]);
 	});
 
+	it("saves only the matching visit's note for a signed relative selected-any condition", async () => {
+		const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+		addFixtureField(doc, uuids.visits, {
+			kind: "multi_select",
+			uuid: U("codes"),
+			id: "codes",
+			label: proseText("Codes"),
+			optionsSource: {
+				kind: "inline",
+				options: ["red", "blue"].map((value) => ({
+					uuid: OPT(value),
+					value,
+					label: proseText(value),
+				})),
+			},
+		});
+		doc.forms[formUuid].caseOperations?.push({
+			uuid: OP_REPEAT,
+			id: "record_visit",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+			forEach: { repeat: uuids.visits },
+			condition: parseQueryPredicate(
+				"selected-any(field('visits/codes', 'relative'), 'red')",
+				new AuthoringScope({ doc, formUuid }),
+			),
+			writes: [
+				{ property: "visit_note", value: term(formField(uuids.visitNote)) },
+			],
+		});
+		assertAdmittedPreviewDoc(doc);
+		expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		const { engine, opening } = await openSignedPatientForm(
+			store,
+			doc,
+			formUuid,
+		);
+		for (const [index, color] of ["red", "blue"].entries()) {
+			engine.addRepeat("/data/visits");
+			const row = `/data/visits[${index}]`;
+			expect(engine.setValue(`${row}/codes`, color)).toBe(true);
+			const note = `Visit ${index + 1}`;
+			expect(engine.setValue(`${row}/visit_note`, note)).toBe(true);
+		}
+		expect(engine.validateAll()).toBe(true);
+		const result = await submit(
+			doc,
+			engine,
+			store,
+			undefined,
+			undefined,
+			opening,
+		);
+		expect(
+			result.operations.filter((op) => op.operationUuid === OP_REPEAT),
+		).toMatchObject([
+			{ iteration: 0, executed: true },
+			{ iteration: 1, executed: false },
+		]);
+		expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+			visit_note: "Visit 1",
+		});
+	});
+
 	it("a blank authored key rejects before the own case's write can commit", async () => {
 		const { doc, formUuid } = acceptanceDoc((ids) => [
 			{
@@ -8705,7 +13061,7 @@ describe("engine → builder → executor acceptance", () => {
 		expect(row?.properties).not.toHaveProperty("external_id");
 	});
 
-	it("a lookup-backed false condition skips its operation while the own case's write commits", async () => {
+	async function seedLookupCodes(codes: readonly string[]) {
 		const appDb = dbHandle.db as Kysely<AppDatabase>;
 		/* A lookup writer reads its member's role on its own transaction, so the
 		 * table below is written by a member of the Project. */
@@ -8744,7 +13100,10 @@ describe("engine → builder → executor acceptance", () => {
 									dataType: "text",
 								},
 							],
-							rows: [],
+							rows: codes.map((value, index) => ({
+								key: `code_${index}`,
+								cells: [{ columnKey: "status", value }],
+							})),
 						},
 					],
 				},
@@ -8753,6 +13112,93 @@ describe("engine → builder → executor acceptance", () => {
 		const table = seeded.tables[0];
 		const columnId = table?.columnIds[0]?.id;
 		if (!table || !columnId) throw new Error("Lookup seed is incomplete.");
+		const lookupSnapshot = await appDb
+			.transaction()
+			.execute((tx) =>
+				readLookupFixtureDataInTransaction(tx, PROJECT, [table.tableId]),
+			);
+		return { table, columnId, lookupSnapshot };
+	}
+
+	it("keeps a nonbreaking space inside one signed lookup choice when saving and testing selected-any", async () => {
+		const code = "a\u00a0b";
+		const codes = [code, "a", "b"];
+		const { table, columnId, lookupSnapshot } = await seedLookupCodes(codes);
+		const { doc, formUuid, uuids } = acceptanceDoc(() => []);
+		doc.fields[uuids.extra] = {
+			uuid: uuids.extra,
+			id: "codes",
+			label: proseText("Codes"),
+			kind: "multi_select",
+			optionsSource: {
+				kind: "lookup",
+				tableId: table.tableId,
+				valueColumnId: columnId,
+				labelColumnId: columnId,
+			},
+		};
+		doc.caseTypes?.[0].properties.push(
+			{ name: "codes", label: proseText("Codes"), data_type: "multi_select" },
+			{ name: "has_code", label: proseText("Whole code"), data_type: "text" },
+			{ name: "has_part", label: proseText("Either part"), data_type: "text" },
+		);
+		const answer = term(formField(uuids.extra));
+		const selectedAny = (first: string, ...rest: string[]) =>
+			ifExpr(
+				{
+					kind: "multi-select-contains",
+					property: answer,
+					values: [literal(first), ...rest.map(literal)],
+					quantifier: "any",
+				},
+				term(literal("yes")),
+				term(literal("no")),
+			);
+		doc.forms[formUuid].caseOperations?.push({
+			uuid: OP_ROOT,
+			id: "record_codes",
+			action: "update",
+			caseType: "patient",
+			target: { kind: "expression", expr: chosen(doc.moduleOrder[0]) },
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "record_codes"],
+			},
+			writes: [
+				{ property: "codes", value: answer },
+				{ property: "has_code", value: selectedAny(code) },
+				{ property: "has_part", value: selectedAny("a", "b") },
+			],
+		});
+		assertAdmittedPreviewDoc(doc, { kind: "available", ...lookupSnapshot });
+		expect(formNeedsOpeningEvidence(doc, formUuid)).toBe(true);
+		const store = makeStore(true);
+		await seedSessionCase(store, doc);
+		const { engine, opening } = await openSignedPatientForm(
+			store,
+			doc,
+			formUuid,
+			{
+				projectRevision: lookupSnapshot.projectRevision,
+				definitions: lookupSnapshot.definitions,
+				rowsByTable: Object.fromEntries(lookupSnapshot.rowsByTable),
+			},
+		);
+		expect(engine.getState("/data/codes").choices?.map((c) => c.value)).toEqual(
+			codes,
+		);
+		expect(engine.setValue("/data/codes", code)).toBe(true);
+		expect(engine.validateAll()).toBe(true);
+		await submit(doc, engine, store, undefined, undefined, opening);
+		expect((await loadCase(store, SESSION_CASE))?.properties).toEqual({
+			codes: [code],
+			has_code: "yes",
+			has_part: "no",
+		});
+	});
+
+	it("a lookup-backed false condition skips its operation while the own case's write commits", async () => {
+		const { table, columnId, lookupSnapshot } = await seedLookupCodes([]);
 		const { doc, formUuid } = acceptanceDoc((ids) => [
 			{
 				uuid: OP_ROOT,
@@ -8774,11 +13220,6 @@ describe("engine → builder → executor acceptance", () => {
 		const store = makeStore();
 		await seedSessionCase(store, doc);
 
-		const lookupSnapshot = await appDb
-			.transaction()
-			.execute((tx) =>
-				readLookupDefinitionsInTransaction(tx, PROJECT, [table.tableId]),
-			);
 		const engine = engineFor(doc, formUuid, {
 			kind: "available",
 			...lookupSnapshot,

@@ -2,12 +2,24 @@ import { z } from "zod";
 import {
 	type BlueprintDoc,
 	caseWriteValueField,
+	type Expression,
 	type Form,
 	isSavedCaseMetadataWrite,
 	type Uuid,
 } from "@/lib/domain";
-import { formExpressionFacts } from "@/lib/domain/expression/context";
-import { visitAssignmentOutputs } from "@/lib/domain/expression/typeChecker";
+import { rawCaseFacetSlot } from "@/lib/domain/caseWriteViews";
+import { caseWriteNumberText } from "@/lib/domain/expression/caseWriteNumberText";
+import {
+	type ExpressionContext,
+	formExpressionFacts,
+	slotContext,
+} from "@/lib/domain/expression/context";
+import {
+	typeOf,
+	visitAssignmentOutputs,
+} from "@/lib/domain/expression/typeChecker";
+import { isFormCaseEffectRead } from "@/lib/domain/expression/types";
+import { FUNCTION_REGISTRY } from "@/lib/domain/expressionFunctions";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { operationFormFieldRefs } from "./caseOperationInputs";
 
@@ -19,6 +31,9 @@ const answer = z.strictObject({
 	keepSuffix: z.int().positive().optional(),
 	androidApp: path.optional(),
 	widgetTime: z.int().min(0).optional(),
+	// Zero-based Web Apps case rows in answer order, captured on selection
+	// before an earlier request can change which rows are displayed.
+	choicePositions: z.array(z.int().nonnegative()).min(1).optional(),
 });
 
 const action = z.discriminatedUnion("kind", [
@@ -30,6 +45,7 @@ const action = z.discriminatedUnion("kind", [
 		index: z.int().nonnegative(),
 	}),
 	z.strictObject({ kind: z.literal("screen-opened"), path }),
+	z.strictObject({ kind: z.literal("repeat-prompt-opened"), path }),
 	z.strictObject({ kind: z.literal("section-opened"), section: z.uuid() }),
 	z.strictObject({ kind: z.literal("screen-answers-saved") }),
 	z.strictObject({ kind: z.literal("screen-validated"), path }),
@@ -71,6 +87,116 @@ export type FormWorkerHistory = z.infer<typeof formWorkerHistorySchema>;
 export type FormWorkerAction = FormWorkerHistory["actions"][number];
 export type FormWorkerAnswer = z.infer<typeof answer>;
 
+/** A case change can compare, format or copy a Hidden Value before any
+ * numeric conversion. Even a text destination can hold a Boolean, number or string
+ * depending on the branch that ran. The submitted spelling cannot tell us
+ * which. Follow returned values, including copies through other calculations,
+ * without enrolling a text result just because its condition uses numbers. */
+export function caseCalculationRoots(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	consumedFields: ReadonlySet<Uuid>,
+): ReadonlySet<Uuid> {
+	const form = formExpressionFacts(doc, formUuid);
+	const roots = new Set<Uuid>();
+	if (!form) return roots;
+	const { fields } = form;
+	const saved = savedCalculationSources(doc, doc.forms[formUuid]);
+	const requiresReplay = new Map<Uuid, boolean>();
+	const canHoldNumberOrBoolean = (uuid: Uuid): boolean => {
+		const field = fields.get(uuid);
+		if (field?.held === "number" || field?.held === "boolean") return true;
+		if (field?.hiddenValueSource !== "calculate") return false;
+		const cached = requiresReplay.get(uuid);
+		if (cached !== undefined) return cached;
+		requiresReplay.set(uuid, false);
+		const ref = { entity: "field", uuid, slot: "calculate" } as const;
+		const calculation = form.expressionAt(ref);
+		if (!calculation) return false;
+		let context: ExpressionContext | undefined;
+		let found = false;
+		const inspect = (value: Expression) => {
+			visitAssignmentOutputs(value, [], (output) => {
+				if (found) return;
+				if (output.kind === "term" && output.term.kind === "field") {
+					found = canHoldNumberOrBoolean(output.term.uuid);
+					return;
+				}
+				if (output.kind === "term" && output.term.kind === "form-node") {
+					// Copying an untyped case leaf preserves the class Core
+					// wrapped for the write. That includes an unformatted
+					// name, owner or reference to another case.
+					const { node } = output.term;
+					if (node.kind === "form-case-effect") {
+						const facet = node.facet;
+						if (facet.role === "property") {
+							found = true;
+							return;
+						}
+						const source = doc.forms[formUuid]?.caseOperations?.find(
+							(operation) => operation.uuid === node.operation,
+						);
+						if (source && rawCaseFacetSlot(doc, formUuid, source, facet)) {
+							found = true;
+							return;
+						}
+					} else if (
+						node.kind === "form-child-path" ||
+						isFormCaseEffectRead(node)
+					) {
+						// A wildcard can select a typed child at runtime. Its
+						// declared result cannot tell us which answer was copied.
+						found = true;
+						return;
+					}
+				}
+				if (output.kind === "call") {
+					const pass = FUNCTION_REGISTRY.get(output.fn)?.passThrough;
+					if (pass) {
+						for (const index of pass(output.args.length))
+							inspect(output.args[index]);
+						return;
+					}
+				}
+				// The whole calculation already has its class in the form
+				// facts. Only its alternatives need typing individually.
+				if (output === calculation) return;
+				context ??= slotContext(doc, ref, new Map());
+				const held = context && typeOf(output, context)?.held;
+				const scalar = typeof held === "object" ? held.nodes : held;
+				found = scalar === "number" || scalar === "boolean";
+			});
+		};
+		inspect(calculation);
+		requiresReplay.set(uuid, found);
+		return found;
+	};
+	for (const uuid of consumedFields) {
+		const field = fields.get(uuid);
+		if (
+			field?.kind === "hidden" &&
+			(saved.has(uuid) ||
+				field.type === "decimal" ||
+				field.type === "int" ||
+				canHoldNumberOrBoolean(uuid))
+		)
+			roots.add(uuid);
+	}
+	for (const operation of doc.forms[formUuid].caseOperations ?? []) {
+		for (const write of operation.writes ?? []) {
+			const calculation = caseWriteNumberText(
+				write.value,
+				(uuid) => fields.get(uuid)?.type,
+			);
+			if (!calculation) continue;
+			for (const uuid of calculation.answers)
+				if (consumedFields.has(uuid) && fields.get(uuid)?.kind === "hidden")
+					roots.add(uuid);
+		}
+	}
+	return roots;
+}
+
 /** A calculated Hidden Value on a marked update leaf can produce a
  * date on one visit and text on another, even under a date and time
  * bind. Only its actual answer class determines what the leaf sends. */
@@ -94,25 +220,7 @@ export function savedCalculationSources(
 	return sources;
 }
 
-/** Recording and replay agree on which answers need a worker history. */
-export function caseCalculationRoots(
-	doc: BlueprintDoc,
-	form: Form,
-	consumedFields: ReadonlySet<Uuid>,
-): Uuid[] {
-	const fields = formExpressionFacts(doc, form.uuid)?.fields;
-	const saved = savedCalculationSources(doc, form);
-	return [...consumedFields].filter((uuid) => {
-		const field = fields?.get(uuid);
-		return (
-			saved.has(uuid) ||
-			(field?.kind === "hidden" &&
-				(field.type === "decimal" || field.type === "int"))
-		);
-	});
-}
-
-/** Other forms keep the existing submission payload. */
+/** Record exactly the forms whose Hidden Values need submission replay. */
 export function formNeedsWorkerHistory(
 	doc: BlueprintDoc,
 	entry: Uuid,
@@ -127,7 +235,7 @@ export function formNeedsWorkerHistory(
 		"all",
 		ownConditions,
 	);
-	return caseCalculationRoots(doc, form, references).length > 0;
+	return caseCalculationRoots(doc, form.uuid, references).size > 0;
 }
 
 /** Keep raw input history linear in what the worker typed. The same paths

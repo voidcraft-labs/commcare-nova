@@ -5,6 +5,7 @@ import {
 	invalidPathError,
 	isXPathNodeSet,
 	isXPathSequence,
+	XPathFunctionArgumentError,
 	type XPathRuntimeValue,
 	XPathSequence,
 } from "./runtimeValues";
@@ -17,7 +18,9 @@ export type NodeSetJavaRosaFunction = (
 
 function requireNodeSetValues(value: XPathRuntimeValue): readonly XPathValue[] {
 	if (!isXPathNodeSet(value)) {
-		throw new Error("XPath function requires a nodeset argument.");
+		throw new XPathFunctionArgumentError(
+			"XPath function requires a nodeset argument.",
+		);
 	}
 	if (!value.validPath) throw invalidPathError(value);
 	return value.nodes.map((node) => node.value());
@@ -27,7 +30,9 @@ function sequenceValues(value: XPathRuntimeValue): readonly XPathValue[] {
 	if (isXPathNodeSet(value)) return requireNodeSetValues(value);
 	if (isXPathSequence(value)) return value.values;
 	if (typeof value !== "string") {
-		throw new Error("XPath sequence function requires a string or sequence.");
+		throw new XPathFunctionArgumentError(
+			"XPath sequence function requires a string or sequence.",
+		);
 	}
 	return javaRosaSplitOnSpaces(value);
 }
@@ -61,7 +66,9 @@ function joinChunkedValues(
 	for (let index = 0; index < input.length; index += 1) {
 		if (index !== 0) {
 			if (chunkSize === 0) {
-				throw new Error("join-chunked() cannot use a zero chunk size.");
+				throw new XPathFunctionArgumentError(
+					"join-chunked() cannot use a zero chunk size.",
+				);
 			}
 			if (index % chunkSize === 0) output += delimiter;
 		}
@@ -143,7 +150,7 @@ function weightedChecklist(
 		flags = requireNodeSetValues(args[2]);
 		weights = requireNodeSetValues(args[3]);
 		if (flags.length !== weights.length) {
-			throw new Error(
+			throw new XPathFunctionArgumentError(
 				"weighted-checklist() nodesets must have the same length.",
 			);
 		}
@@ -166,7 +173,9 @@ function weightedChecklist(
 function count(args: readonly XPathRuntimeValue[]): number {
 	const value = args[0];
 	if (!isXPathNodeSet(value)) {
-		throw new Error("count() requires a nodeset argument.");
+		throw new XPathFunctionArgumentError(
+			"count() requires a nodeset argument.",
+		);
 	}
 	// Core's invalid-path nodeset has a null backing collection and size() = 0;
 	// count() is the one nodeset consumer that does not dereference it.

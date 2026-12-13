@@ -32,6 +32,9 @@ import {
 } from "./searchRangeOpening";
 
 type Authorized = Extract<AuthorizedPreviewContext, { kind: "ready" }>;
+type RangeContext = Pick<Authorized, "identity" | "device" | "blueprint"> & {
+	readonly scope: Pick<Authorized["scope"], "projectId">;
+};
 interface RangeScope {
 	readonly appId: string;
 	readonly moduleUuid?: string;
@@ -45,9 +48,24 @@ function answerParts(name: string, values: ReadonlyMap<string, string>) {
 	);
 }
 
+/** A reversed pair keeps both bounds alongside its original starting text.
+ * The opening and its replay carry the same parts the signature covers. */
+export function savedRangeAnswers(
+	name: string,
+	values: ReadonlyMap<string, string>,
+): Record<string, string> {
+	const answers: Record<string, string> = {};
+	for (const part of RANGE_DRAFT_PARTS) {
+		const key = searchDraftKey(name, part);
+		const value = values.get(key);
+		if (value !== undefined) answers[key] = value;
+	}
+	return answers;
+}
+
 function signature(
 	args: RangeScope,
-	context: Authorized,
+	context: RangeContext,
 	fieldName: string,
 	fieldDigest: string,
 	opening: string,
@@ -108,12 +126,7 @@ export async function openSavedSearchRanges(
 	);
 	const opening = randomBytes(16).toString("hex");
 	return fields.map((field) => {
-		const answers: Record<string, string> = {};
-		for (const part of RANGE_DRAFT_PARTS) {
-			const key = searchDraftKey(field.name, part);
-			const value = values.get(key);
-			if (value !== undefined) answers[key] = value;
-		}
+		const answers = savedRangeAnswers(field.name, values);
 		if (values.has(searchDraftKey(field.name, "starting"))) {
 			const fieldDigest = canonicalJsonDigest(field);
 			const signatures = [
@@ -163,7 +176,7 @@ export async function openSavedSearchRanges(
  * literal's held answer is reproducible without a read of the clock or rows. */
 export function matchesSavedSearchRanges(
 	args: RangeScope,
-	context: Authorized,
+	context: RangeContext,
 	fields: readonly SearchInputDef[],
 	values?: ReadonlyMap<string, string>,
 ): boolean {

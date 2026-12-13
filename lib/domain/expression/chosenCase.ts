@@ -122,7 +122,13 @@ function formSuppliesCaseKey(expression: Expression): boolean {
 	let supplied = true;
 	walkExpression(expression, {
 		visitTerm(term) {
-			if (term.kind === "field" && !term.filters && !term.role) return;
+			if (
+				term.kind === "field" &&
+				!term.filters &&
+				!term.role &&
+				term.spelling !== "relative"
+			)
+				return;
 			if (term.kind === "literal" || term.kind === "choice") return;
 			if (term.kind === "session-datum" && term.datum.kind === "selected-case")
 				return;

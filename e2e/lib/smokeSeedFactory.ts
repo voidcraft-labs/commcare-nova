@@ -91,6 +91,7 @@ import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransactio
 import { amrNb } from "@/lib/media/__tests__/builtFixtures";
 import { applyOrganizationCommitIntegrity } from "@/lib/organization/commitIntegrity";
 import { writeManagedPlacesInTransaction } from "@/lib/organization/managed";
+import { allocatedChildDoc } from "@/lib/preview/app-tests/__tests__/allocatedChild";
 import { continueAppTest, startAppTest } from "@/lib/preview/app-tests/service";
 import { buildUrl } from "@/lib/routing/location";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
@@ -195,6 +196,7 @@ import {
 	searchValueListRoute,
 } from "./previewRuntimeSeeds";
 import {
+	buildPreviousSharedCaseBlueprint,
 	buildPreviousTaskBlueprint,
 	PREVIOUS_TASK_SEED,
 	previousTaskRoutes,
@@ -873,6 +875,37 @@ export async function createSmokeBuilders(
 		return appId;
 	}
 
+	async function seedPreviousSharedCase(
+		extraChoice: Parameters<typeof buildPreviousSharedCaseBlueprint>[1],
+		completionList?: Parameters<typeof buildPreviousSharedCaseBlueprint>[2],
+	) {
+		const appId = await seedRuntimeApp("Shared visits", (id) =>
+			buildPreviousSharedCaseBlueprint(id, extraChoice, completionList),
+		);
+		await caseStore.insert({
+			appId,
+			row: {
+				case_type: "clinic",
+				case_name: "Clinic",
+				status: "open",
+				properties: completionList === "mixed" ? { note: "Clinic note" } : {},
+			},
+		});
+		if (completionList === "mixed") return { appId };
+		for (const name of ["First visit", "Second visit"]) {
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: "visit",
+					case_name: name,
+					status: "open",
+					properties: { note: "Open" },
+				},
+			});
+		}
+		return { appId };
+	}
+
 	async function seedBatchDeepLink(
 		search: Parameters<typeof buildBatchDeepLinkBlueprint>[1],
 	) {
@@ -1478,6 +1511,10 @@ export async function createSmokeBuilders(
 			for (const task of [
 				PREVIOUS_TASK_SEED.formsFirst,
 				PREVIOUS_TASK_SEED.caseFirst,
+				{
+					caseType: PREVIOUS_TASK_SEED.caseFirst.caseType,
+					caseName: PREVIOUS_TASK_SEED.caseFirst.otherCaseName,
+				},
 			])
 				await caseStore.insert({
 					appId,
@@ -1489,6 +1526,35 @@ export async function createSmokeBuilders(
 					},
 				});
 			return { previousTask: { appId, routes: previousTaskRoutes(appId) } };
+		},
+		"previous-shared-case": () => seedPreviousSharedCase("Another note"),
+		"previous-extra-visit": () => seedPreviousSharedCase("Visit note"),
+		"mixed-visit-registration": () =>
+			seedPreviousSharedCase("Another note", "mixed"),
+		"allocated-child": async () => {
+			const appId = await seedRuntimeApp(
+				"Episode review",
+				(id) => allocatedChildDoc(id).doc,
+			);
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: "household",
+					case_name: "Cedar",
+					status: "open",
+					properties: {},
+				},
+			});
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: "episode",
+					case_name: "Open episode",
+					status: "open",
+					properties: { note: "Awaiting review" },
+				},
+			});
+			return { appId };
 		},
 		"list-icon-action": async () => {
 			const bytes = Buffer.from(
@@ -2076,13 +2142,30 @@ export async function createSmokeBuilders(
 					properties: {},
 				},
 			});
-			await caseStore.insert({
+			const bea = await caseStore.insert({
 				appId,
 				row: {
 					case_type: seed.caseType,
 					case_name: seed.opens.caseName,
 					status: "open",
 					properties: { [seed.property]: seed.opens.value },
+				},
+			});
+			// The other patient's pregnancy can only enter this worker's
+			// restore through the Search result's claim.
+			const otherWorker = await withProjectContext(
+				seedProjectId,
+				SEED.userId,
+				SEED.viewerUserId,
+			);
+			await otherWorker.insert({
+				appId,
+				row: {
+					case_type: seed.pregnancies.caseType,
+					case_name: seed.pregnancySearch.otherCaseName,
+					status: "open",
+					parent_case_id: bea.caseId,
+					properties: {},
 				},
 			});
 			return { menuHeldCase: { appId, route: menuHeldCaseRoute(appId) } };

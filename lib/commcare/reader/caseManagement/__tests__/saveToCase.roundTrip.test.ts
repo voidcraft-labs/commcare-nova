@@ -22,10 +22,13 @@
  * app Nova published before refused, or brought in with no word of what its
  * first publish changes.
  */
+import { findOne } from "domutils";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	authoredCaseIdPrefix,
 	type BlueprintDoc,
@@ -38,9 +41,13 @@ import {
 import {
 	actingUser,
 	concat,
+	count,
+	dateCoerce,
 	datetimeLiteral,
 	eq,
 	formField,
+	gt,
+	isIn,
 	literal,
 	now,
 	or,
@@ -495,7 +502,8 @@ const WHEN = testUuid("stc-when");
 
 /** A follow-up whose blocks create patients, with a text and a date-and-time
  *  question, and `operations` after its own arm. */
-function stampsApp(operations: CaseOperation[]): BlueprintDoc {
+function stampsApp(operations: CaseOperation[], repeat?: Uuid): BlueprintDoc {
+	const when = f({ kind: "datetime", id: "when", uuid: WHEN });
 	return buildDoc(
 		{
 			caseTypes: [
@@ -521,7 +529,15 @@ function stampsApp(operations: CaseOperation[]): BlueprintDoc {
 							type: "followup",
 							fields: [
 								f({ kind: "text", id: "seen", uuid: SEEN }),
-								f({ kind: "datetime", id: "when", uuid: WHEN }),
+								repeat === undefined
+									? when
+									: f({
+											kind: "repeat",
+											id: "visits",
+											uuid: repeat,
+											repeat_mode: "user_controlled",
+											children: [when],
+										}),
 							],
 						},
 					],
@@ -543,7 +559,7 @@ function stampsApp(operations: CaseOperation[]): BlueprintDoc {
 function stampedCreate(
 	id: string,
 	writes: CaseOperation["writes"],
-): CaseOperation {
+): CaseOperation & { action: "create" } {
 	return {
 		uuid: testUuid(`stc-${id}`),
 		id,
@@ -552,7 +568,7 @@ function stampedCreate(
 		target: { kind: "new" },
 		name: term(formField(SEEN)),
 		writes,
-	} as CaseOperation;
+	};
 }
 
 describe("a value read through its wrapper", () => {
@@ -826,6 +842,180 @@ describe("a value read through its wrapper", () => {
 });
 
 describe("the worker's record and the own arm in a block", () => {
+	async function readExport(doc: BlueprintDoc, body = exportedBody(doc)) {
+		const outcome = readHqApp(
+			await inputFor(body, {
+				resolver: matchingResolver(
+					doc.appId,
+					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+				),
+				held: heldAppOf(doc),
+			}),
+		);
+		expect(outcome.defects).toEqual([]);
+		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+		if (outcome.kind !== "read") throw new Error("The export did not read.");
+		return outcome.draft.doc;
+	}
+
+	it("keeps one presence check and the authored condition after renaming a relative answer", async () => {
+		const value = term({ kind: "field", uuid: SEEN, spelling: "relative" });
+		const condition = isIn(value, literal("a"), literal("b"));
+		const writes = [
+			{ property: "note", value },
+			{ property: "seen_by", value, condition },
+		];
+		async function readVisit(doc: BlueprintDoc, question: string) {
+			const body = exportedBody(doc);
+			const [xml] = Object.values(body._attachments as Record<string, string>);
+			const nodes = parseXml(xml).children;
+			// HQ also appends /data/case. The answer starts five steps below
+			// the root in the form's own Save to Case block.
+			const answer = `../../../../../${question}`;
+			for (const { property, condition } of writes) {
+				const path = `/data/nova_operations/patient/case/update/${property}`;
+				const bind = findOne(
+					(node) => node.name === "bind" && node.attribs.nodeset === path,
+					nodes,
+					true,
+				);
+				expect(bind?.attribs.calculate).toBe(answer);
+				const present = `count(${answer}) > 0`;
+				expect(bind?.attribs.relevant).toBe(
+					condition === undefined
+						? present
+						: `${present} and (${answer} = 'a' or ${answer} = 'b')`,
+				);
+			}
+			const read = await readExport(doc, body);
+			const own = read.forms[PATIENT_FORM].caseOperations?.[0];
+			expect(own?.action).toBe("own");
+			expect(own?.writes).toEqual(writes);
+			return read;
+		}
+		const first = await readVisit(
+			visitApp([{ ...ownVisited, writes }]),
+			"seen",
+		);
+		const edit = mutationCommitVerdict(
+			first,
+			[
+				{
+					kind: "updateField",
+					targetKind: "text",
+					uuid: SEEN,
+					patch: { id: "observed" },
+				},
+			],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(edit.ok ? [] : edit.findings).toEqual([]);
+		await readVisit(edit.nextDoc, "observed");
+	});
+
+	it("keeps the worker's name and owner presence checks separate from authored conditions", async () => {
+		const value = term({ kind: "field", uuid: SEEN, spelling: "relative" });
+		const ownerCondition = eq(value, literal("yes"));
+		const worker: CaseOperation = {
+			uuid: testUuid("stc-worker"),
+			id: "worker",
+			action: "update",
+			caseType: "commcare-user",
+			target: { kind: "worker-record" },
+			rename: value,
+			owner: value,
+			ownerCondition,
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "worker"],
+				rawRename: true,
+				noRenameGuard: true,
+				renameRequiresPresentAnswer: true,
+				nativeOwnerUpdate: {
+					position: 1,
+					raw: true,
+					requiresPresentAnswer: true,
+				},
+			},
+		};
+		const doc = await readExport(visitApp([worker]));
+		const update = doc.forms[PATIENT_FORM].caseOperations?.find(
+			(operation) => operation.action === "update",
+		);
+		expect(update).toMatchObject({
+			rename: value,
+			owner: value,
+			ownerCondition,
+			placement: worker.placement,
+		});
+		expect(update?.renameCondition).toBeUndefined();
+	});
+
+	it("keeps an authored count of a sibling write on the worker's record", async () => {
+		const uuid = testUuid("stc-worker");
+		const value = term({
+			kind: "form-node",
+			node: {
+				kind: "form-case-effect",
+				operation: uuid,
+				facet: { role: "property", name: "last_seen" },
+			},
+			spelling: "relative",
+		});
+		const condition = gt(count(value), literal(0));
+		const writes = [
+			{ property: "last_seen", value: term(literal("today")) },
+			{ property: "previous", value, condition },
+		];
+		const doc = await readExport(
+			visitApp([
+				{
+					uuid,
+					id: "worker",
+					action: "update",
+					caseType: "commcare-user",
+					target: { kind: "worker-record" },
+					writes,
+				},
+			]),
+		);
+		const update = doc.forms[PATIENT_FORM].caseOperations?.find(
+			(operation) => operation.action === "update",
+		);
+		expect(update?.writes).toEqual(writes);
+	});
+
+	it("keeps a relative date and time read when the case saves only its day", async () => {
+		const value = dateCoerce(
+			term({ kind: "field", uuid: WHEN, spelling: "relative" }),
+		);
+		const writes = [{ property: "seen_on", value }];
+		const doc = await readExport(stampsApp([stampedCreate("visit", writes)]));
+		const create = doc.forms[testUuid("stc-stamps")].caseOperations?.find(
+			(operation) => operation.action === "create",
+		);
+		expect(create?.writes).toEqual(writes);
+	});
+
+	it("keeps the default answer spelling when a repeat supplies current() for the visit day", async () => {
+		const repeat = testUuid("stc-visits");
+		const writes = [
+			{ property: "seen_on", value: dateCoerce(term(formField(WHEN))) },
+		];
+		const doc = stampsApp(
+			[{ ...stampedCreate("visit", writes), forEach: { repeat } }],
+			repeat,
+		);
+		const body = exportedBody(doc);
+		const [xml] = Object.values(body._attachments as Record<string, string>);
+		expect(xml).toContain('calculate="current()/../../../../../when"');
+		const read = await readExport(doc, body);
+		const create = read.forms[testUuid("stc-stamps")].caseOperations?.find(
+			(operation) => operation.action === "create",
+		);
+		expect(create?.writes).toEqual(writes);
+	});
+
 	it("reads an update of the worker's record that takes a block as that update, never the reserved type's finding", async () => {
 		const worker: CaseOperation = {
 			uuid: testUuid("stc-worker"),
@@ -914,7 +1104,7 @@ const CONFIRM = testUuid("stc-confirm");
  *  shared update of every chosen patient: a new name from a question (read
  *  through its trimmed value), an answer saved as it is only when confirmed,
  *  a computed value and the acting user as owner. */
-function sharedUpdateApp(): BlueprintDoc {
+function sharedUpdateApp(relative = false): BlueprintDoc {
 	const own: CaseOperation = {
 		uuid: testUuid("stc-shared-own"),
 		id: "patient",
@@ -930,6 +1120,20 @@ function sharedUpdateApp(): BlueprintDoc {
 			{
 				property: "label",
 				value: concat(term(formField(VILLAGE)), term(literal("!"))),
+			},
+			{
+				property: "external_id",
+				value: {
+					kind: "call",
+					fn: "number",
+					args: [
+						term(
+							relative
+								? { kind: "field", uuid: VILLAGE, spelling: "relative" }
+								: formField(VILLAGE),
+						),
+					],
+				},
 			},
 		],
 	};
@@ -978,46 +1182,66 @@ function sharedUpdateApp(): BlueprintDoc {
 }
 
 describe("a several-case form's shared update of every chosen case", () => {
-	it("reads back as the form's own arm, each row's presence taken off and the trimmed name read as its question", async () => {
-		const doc = sharedUpdateApp();
-		const outcome = readHqApp(
-			await inputFor(exportedBody(doc), {
-				resolver: matchingResolver(
-					"app-1",
-					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+	it.each(["absolute", "relative"])(
+		"recognizes the shared update and its %s answer from both presence tests",
+		async (spelling) => {
+			const relative = spelling === "relative";
+			const doc = sharedUpdateApp(relative);
+			const body = exportedBody(doc);
+			const [xml] = Object.values(body._attachments as Record<string, string>);
+			const external = findOne(
+				(node) =>
+					node.name === "bind" &&
+					node.attribs.nodeset?.endsWith("/case/update/external_id") === true,
+				parseXml(xml).children,
+				true,
+			);
+			// The shared row tests the string of its source. The untyped leaf
+			// calculates the number itself, with no fixed-column trim wrapper.
+			const answer = relative ? `${"../".repeat(8)}village` : "/data/village";
+			expect(external?.attribs.calculate).toBe(`number(${answer})`);
+			expect(external?.attribs.relevant).toBe(
+				`string(number(${answer})) != ''`,
+			);
+			const outcome = readHqApp(
+				await inputFor(body, {
+					resolver: matchingResolver(
+						"app-1",
+						externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+					),
+					held: heldAppOf(doc),
+				}),
+			);
+			expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
+			if (outcome.kind !== "read") throw new Error("The export did not read.");
+			const want = READER_CANONICAL_CHOICES.reduce(
+				(current, choice) => choice.apply(current),
+				doc,
+			);
+			expect(caseChanges(outcome.draft.doc)).toEqual(caseChanges(want));
+			// The trimmed value the name reads is generated, not a question of the form.
+			expect(
+				(outcome.draft.doc.fieldOrder[SHARED_FORM] ?? []).map(
+					(uuid) => outcome.draft.doc.fields[uuid]?.id,
 				),
-				held: heldAppOf(doc),
-			}),
-		);
-		expect(outcome.kind === "account" ? outcome.findings : []).toEqual([]);
-		if (outcome.kind !== "read") throw new Error("The export did not read.");
-		const want = READER_CANONICAL_CHOICES.reduce(
-			(current, choice) => choice.apply(current),
-			doc,
-		);
-		expect(caseChanges(outcome.draft.doc)).toEqual(caseChanges(want));
-		// The trimmed value the name reads is generated, not a question of the form.
-		expect(
-			(outcome.draft.doc.fieldOrder[SHARED_FORM] ?? []).map(
-				(uuid) => outcome.draft.doc.fields[uuid]?.id,
-			),
-		).toEqual(["new_name", "village", "confirm"]);
-		// Only the confirmation is a condition the expression stage reads: each
-		// row's presence and the group's are the emitter's own.
-		const reading = await readCases(doc);
-		const conditions = registered(reading).filter(
-			(one) => one.slot === "case_operation_write_condition",
-		);
-		expect(conditions).toHaveLength(1);
-		expect(
-			sameXPathText(conditions[0]?.text ?? "", "/data/confirm = 'yes'", {
-				ruleSet: "form",
-			}),
-		).toBe(true);
-		expect(
-			registered(reading).filter(
-				(one) => one.slot === "case_operation_condition",
-			),
-		).toEqual([]);
-	});
+			).toEqual(["new_name", "village", "confirm"]);
+			// Only the confirmation is a condition the expression stage reads: each
+			// row's presence and the group's are the emitter's own.
+			const reading = await readCases(doc);
+			const conditions = registered(reading).filter(
+				(one) => one.slot === "case_operation_write_condition",
+			);
+			expect(conditions).toHaveLength(1);
+			expect(
+				sameXPathText(conditions[0]?.text ?? "", "/data/confirm = 'yes'", {
+					ruleSet: "form",
+				}),
+			).toBe(true);
+			expect(
+				registered(reading).filter(
+					(one) => one.slot === "case_operation_condition",
+				),
+			).toEqual([]);
+		},
+	);
 });

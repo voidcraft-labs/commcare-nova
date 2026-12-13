@@ -875,6 +875,20 @@ raise a multiple-node error on a later read of the same path. An aggregate
 such as a count of answers matching a predicate gives the form a defined
 condition across several rows.
 
+A Save to Case calculation that converts Text or uses `number()` can write
+the result to an ordinary case property as untyped text. The calculation
+can use numeric literals, whole-number, decimal and Text answers, negation,
+addition, subtraction, multiplication, division and remainder. Core converts
+the operands to numbers and rounds only when serializing the final value.
+Preview keeps the same operation order, including nested calculations, and
+checks typed numeric answers separately from text conversion. A nonnumeric
+result writes a blank to an untyped leaf. A guarded external or location ID
+converts the result to text before submission, so it keeps `NaN`. A shared
+update uses the sources' text to decide whether to submit the group, then
+writes each unconverted result only when its condition holds. When every
+condition fails, a relevant group still submits an empty update and advances
+the selected case's timestamp. An irrelevant group submits no update.
+
 A type change retains stored properties, including ones missing from the
 destination's declarations. A later write validates its submitted leaves
 against the destination that actually receives them. Copies of restored values
@@ -885,6 +899,14 @@ the exact ID and label. Core trims the link element's value when it reads the
 case database and keeps the case's own ID attribute as written. Preview keeps
 the exact edge in Postgres and applies Core's rule when it projects the worker's
 case instance.
+
+For form queries, the reader discovers properties in the result and in row
+conditions before binding expressions. The scanner and binder share the same
+test for a case type or a typed case ID. Either side of an equality can name
+the attribute. Grouping, conjunctions and successive predicates keep the same
+row. A test in an alternative or in a nested query cannot establish the outer
+row's type. A session value for a different menu or a new child keeps its
+own identity even when the selected case has the same type.
 
 A signed opening can carry a sealed selection across a linked form. Its
 authorization holds the source menu, case order, worker, Project and app.
@@ -922,10 +944,12 @@ and a create of a case that exists gives it the create's type on a device
 directly (the selected case, a case a create of the form makes, a case an
 opening step chooses) submits only that case's ID, and both runtimes write its
 properties to the case whatever type it then holds. The order analysis
-(`lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`) therefore
+(`lib/domain/caseTargetOrder.ts::analyzeCaseOperationTargetOrder`) therefore
 adds every type an earlier create or type change of a case it cannot prove is
 another one may leave to that change's `directTargetTypes`, and names the
-earlier changes in `typeChangesMet`, rather than refusing the alias. The gate
+earlier changes in `typeChangesMet`. The link catalog uses those same
+changes to identify the types on which a later connection can be made
+or cleared. The gate
 requires each written property to mean the same on every such type, a type
 that declares it nowhere taking the write's own declaration, except that text
 on one type and a number on another is admitted: a text answer is saved as
@@ -1153,7 +1177,8 @@ shape:
   dereferences unguarded. Pairing every non-create block with an `<update/>` (its
   writes, or an idempotent `case_type`) routes through
   `loadCase(errorIfMissing=true)` and yields a clean readable error instead. An
-  empty `<update/>` is a no-op on both runtimes. Attachment-carrying blocks share
+  empty `<update/>` leaves properties alone and records the update time.
+  Attachment-carrying blocks share
   the same null-deref shape and the same guard.
 - `<create>` accepts only `case_type`, `case_name`, and `owner_id` children and
   rejects extras, so any additional create-time property write emits in the
@@ -1509,6 +1534,21 @@ answer changes — a value no longer offered is cleared (token-wise for
 multi-select) — and the XForm emitter prints the same rule in the itemset
 nodeset with `current()` contextualized to the active repeat.
 
+Two rows can share a saved code when no worker can see them together.
+Bring-in, review, export and publish use the same rule for the Project's
+rows and a worker's restored rows. For filters and row expressions with
+finite inputs, `lib/commcare/lookup/choiceDisplay.ts` evaluates the
+question and its groups under the same answers, including calculations
+that supply later conditions. Core propagates a group's relevance to its
+children (`TreeElement.setRelevant`) and reads an irrelevant answer as
+blank (`XPathPathExpr.getRefValue`). A hidden answer can therefore match
+rows with blank cells. Core omits irrelevant nodes from a sum
+(`XPathLazyNodeset.performEvaluation`, `XPathSumFunc`), while a visible
+unanswered question still supplies a node. A hidden question has no
+position (`XPathPositionFunc`). When the check cannot establish which rows
+are possible together, including when that depends on a worker's locale
+or time zone, a potential filter conflict stays unverified.
+
 The Solutions Architect and MCP share the canonical identity-bearing domain
 schemas: `getLookupTables` / `get_lookup_tables` returns table and column
 UUIDs alongside readable names, tags, labels, wire names, data types, counts,
@@ -1605,6 +1645,12 @@ blocks, and keeps physical order within each rank. The database saves the HQ
 result. A signed receipt keeps the device’s values until the next restore,
 including when the physical case ID stays the same and its type changes.
 Save to Case guards and writes through a link keep their own block ranks.
+A Save to Case link can submit an empty ID with an explicit empty calculation
+or without one. Each removes the named index. A saved selector without a
+matching guard removes that index on a lookup miss. A guarded selector stops
+the submission on a miss. The reader accounts for each selector and its
+guard and compares the entire block, including the distinction between an
+empty type on a removal and a missing type attribute.
 A saved guard can calculate a type independently of the case change it checks.
 Its expression retains the identities of the questions it reads and runs at
 the guard’s position. The guard changes the final type used by later case
@@ -3737,12 +3783,12 @@ localized app name differs from `appName`, and it writes every current
 language's name; `android.package.name.*`, every runtime UI-catalog key and
 any other key keep HQ's value verbatim, and a generated key is never carried
 (`appStringKeys.ts::translationKeyOwner`): Nova holds no UI string overrides.
-`add_ons` sets needed slugs `true` and keeps the rest; `auto_gps_capture` is
-`true` for a Connect app and otherwise omitted. If someone turns off
-Connect in Nova, the next update leaves capture at HQ's stored value. A
-project-space archive uses that observed value even if Nova set it while
-Connect was on. Android records a location when it has permission and a
-GPS fix. Web Apps submits an empty location element.
+`add_ons` sets needed slugs `true` and keeps the rest. Nova writes
+`auto_gps_capture` on the app and separately on each form. Connect requires
+the app switch to be on. Otherwise the app switch follows the document’s
+setting, including when a builder turns Connect off. The reader resolves
+the app setting and the form’s own request before binding expressions that
+read the generated location.
 A publish reads the current HQ app source before it imports: in preflight for
 an app that is already there, after the create for one it makes, and once more
 where it pushed a lookup table or a place in between.
@@ -4925,6 +4971,30 @@ A source form can choose case creations whose IDs an external link supplies. Eac
 A person can add another entry to an advanced menu and select the form whose questions it opens. Editing those questions or their record changes affects every entry. Each entry chooses how to find records at launch, what it is called, when it is visible and where a worker goes next. The Builder opens the parent when a person wants to edit its questions and shows the opening choices on the entry that owns them.
 
 The wire distinguishes a command from a resource. HQ's `ShadowForm._merge_actions` walks just the extra load rows. A repeated parent tag keeps its writes and replaces the selection, and a new tag supplies an additional read-only record. Open actions come from the parent. HQ's form picker restricts the parent to an ordinary advanced form. A shared entry whose parent questions or case changes require an absent load cannot submit safely. Nova identifies the dependent entry and lets the person restore that opening choice.
+
+On Android, a standalone Search result or an automatic form link can
+supply the case ID directly. Web Apps rebuilds the original list and
+checks the supplied ID against its rows. A local list still respects
+the parent selected for that choice. Preview and App Test bind the
+form’s answers to that entry’s primary IDs. A later selection or a
+supporting row returned by Search cannot replace them.
+
+The original form supplies the type printed in its Save to Case blocks.
+Even a close can carry an update of the declared type, and a check on
+an external ID can write that type in a second block. A shared entry
+changes the selected ID. Its list type cannot replace the type in
+either update. A saved close with no update leaves the type alone.
+An update that writes only a connection can also assign a case type.
+Preview follows the selected ID and applies these changes in submission
+order. The resulting type determines which case can hold the connection.
+
+HQ's `ShadowForm.source` keeps the parent's XForm. A Save to Case update or
+close that takes a selection ID directly follows the replacement. A lookup
+by case ID and type keeps the parent's filter on the opening case database
+(`xform/caseOps.ts::emitTarget`). A miss cannot widen a property on the
+replacement type. If the block runs with an empty ID, Core rejects the case
+block (`CaseXmlParserUtil.validateMandatoryProperty`) and HQ rejects the
+submission (`casedb_base.py::get`). A condition can omit the block entirely.
 
 ### Automatic location on submitted forms
 

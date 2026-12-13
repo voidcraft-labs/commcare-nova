@@ -1,4 +1,5 @@
 import type { BlueprintDoc } from "@/lib/domain";
+import type { FormChild } from "@/lib/domain/expression/context";
 import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import {
 	type FormCaseEffectRef,
@@ -80,6 +81,7 @@ interface CaseEffectCoordinate {
 export interface CaseEffectNodes {
 	lookup(node: FormCaseEffectRef): CaseEffectCoordinate | undefined;
 	children(parent: FormPath): readonly FormCaseEffectRef[];
+	orderedChildren(parent: FormPath): readonly (readonly FormChild[])[];
 	multiplicity(path: FormPath): number | undefined;
 	selectedCaseRow(node: FormCaseEffectRef): FormNodeRef | undefined;
 }
@@ -96,17 +98,25 @@ export function caseEffectNodes(
 	const byParent = new Map<string, Map<string, FormCaseEffectRef>>();
 	const physicalOccurrences = new Map<string, number>();
 	const selectedRows = new Set<string>();
-	if (form.caseOperationRepeats?.size) {
-		const device = devicePrimaryInstance(
-			doc,
-			form.formUuid,
-			inertLookupWireNaming(),
-			{ previewAttachmentPrefix: "/preview-attachments/" },
-			{ ...base, discoveringCaseEffects: true },
-		);
+	const known = new Map<string, FormNodeRef>();
+	const parents = new Map<string, DevicePrimaryNode[]>();
+	const held = new Map<string, FormChild["held"]>();
+	function indexLayout(device: ReturnType<typeof devicePrimaryInstance>) {
+		for (const [path, { type }] of device.binds) {
+			if (type === "xsd:int" || type === "xsd:double") held.set(path, "number");
+			if (type === "xsd:date" || type === "xsd:dateTime")
+				held.set(path, "date");
+			if (type === "xsd:boolean") held.set(path, "boolean");
+		}
 		function countPhysicalNodes(node: DevicePrimaryNode, path: string): void {
 			physicalOccurrences.set(path, (physicalOccurrences.get(path) ?? 0) + 1);
-			for (const name of Object.keys(node.attributes)) {
+			const attributes = Object.keys(node.attributes);
+			if (node.children.length || attributes.length) {
+				const rows = parents.get(path);
+				if (rows) rows.push(node);
+				else parents.set(path, [node]);
+			}
+			for (const name of attributes) {
 				const attribute = `${path}/@${name}`;
 				physicalOccurrences.set(
 					attribute,
@@ -119,7 +129,6 @@ export function caseEffectNodes(
 		countPhysicalNodes(device.root, `/${device.root.name}`);
 		for (const scope of device.selectedCaseScopes)
 			selectedRows.add(scope.row.toXPath());
-		const known = new Map<string, FormNodeRef>();
 		const visited = new Set<string>();
 		function indexAuthored(node: FormNodeRef): void {
 			const key = formNodeKey(node);
@@ -234,7 +243,38 @@ export function caseEffectNodes(
 				addFacets(transaction, { role: "transaction" }, path, coordinates);
 		}
 	}
+	indexLayout(
+		devicePrimaryInstance(
+			doc,
+			form.formUuid,
+			inertLookupWireNaming(),
+			{ previewAttachmentPrefix: "/preview-attachments/" },
+			{ ...base, discoveringCaseEffects: true },
+		),
+	);
 	return {
+		orderedChildren(parent) {
+			// The authored graph and the changes share one sibling order.
+			// Preserve it even across a shared prefix and repeated names.
+			const key = parent.toXPath();
+			const identity = (name: string) => {
+				const path = `${key}/${name}`;
+				const node = known.get(path) ?? byParent.get(key)?.get(path);
+				return node ? { node } : { held: held.get(path) };
+			};
+			return (parents.get(key) ?? []).map((row) => [
+				...row.children.map(({ name, repeat }) => ({
+					name,
+					...identity(name),
+					repeated: repeat,
+				})),
+				...Object.keys(row.attributes).map((name) => ({
+					name,
+					...identity(`@${name}`),
+					attribute: true,
+				})),
+			]);
+		},
 		lookup: (node) => byKey.get(formNodeKey(node)),
 		multiplicity: (path) => physicalOccurrences.get(path.toXPath()),
 		selectedCaseRow: (node) =>

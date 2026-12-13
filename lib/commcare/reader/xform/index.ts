@@ -32,7 +32,7 @@ import { behaviorWireIds } from "../../xform/itextIds";
 import { splitName } from "../../xmlNamespaces";
 import { heldXmlParse } from "../../xmlParse";
 import type { ClaimSite } from "../accounting";
-import { applicationReading } from "../appShell";
+import { applicationReading, readApplicationLocation } from "../appShell";
 import { numericSortColumns } from "../caseList/details";
 import type { DraftForm, DraftModule, ReadContext } from "../context";
 import { readerDefect } from "../defects";
@@ -975,6 +975,7 @@ export function* readFormsSteps(ctx: ReadContext): Generator<void, void, void> {
 			});
 		}
 	readConnectRoles(ctx);
+	readApplicationLocation(ctx);
 }
 
 /** A field's ids from the form's root, a query repeat's row left out: its identity key's path. */

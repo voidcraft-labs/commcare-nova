@@ -32,6 +32,7 @@ import type {
 	CasePropertyDataType,
 	CaseType,
 	OrganizationLevel,
+	TargetedCaseOperation,
 	Uuid,
 } from "@/lib/domain";
 import { activityFactsSchema } from "@/lib/domain/connectSubmissionFacts";
@@ -93,6 +94,8 @@ export interface SubmissionReceiptIdentity {
  */
 export interface SubmissionReceiptClaim extends SubmissionReceiptIdentity {
 	readonly expectedAppMutationSeq: number;
+	/** Signed opening choices retained by Previous on this device. */
+	readonly previousChoicesDigest?: string;
 	readonly openingCarryScope?: string;
 	readonly openingModuleUuid?: Uuid;
 	/** Digest of the exact committed Blueprint whose after-submit topology the
@@ -113,8 +116,8 @@ export interface OperationIterationBindings {
 	readonly formFields: ReadonlyMap<Uuid, string | readonly string[]>;
 	/** Answer classes supplied for direct untyped Case Management leaves. */
 	readonly untypedAnswerClasses?: ReadonlyMap<Uuid, ScalarHeld>;
-	/** Runtime class of a verified numeric Hidden Value in this row. */
-	readonly calculatedClasses?: ReadonlyMap<Uuid, "string" | "number">;
+	/** Runtime class of a verified Hidden Value in this row. */
+	readonly calculatedClasses?: ReadonlyMap<Uuid, ScalarHeld>;
 	/** Core's zero-based position within each enclosing repeat. */
 	readonly repeatPositions?: ReadonlyMap<Uuid, number>;
 	/** Stable identity of a concrete repeat row, when it previews a fresh case. */
@@ -151,6 +154,9 @@ export interface SubmittedCaptureLinkWrite {
  */
 export interface EnvelopeCaseOperation {
 	readonly operation: CaseOperation;
+	/** When binding a targeted operation changes its type or removes answers,
+	 * the committed Save to Case block still determines which guards run. */
+	readonly savedOperation?: TargetedCaseOperation;
 	/** Where the exporter puts the operation, including a native block
 	 * shared by several logical operations or created by the own arm. */
 	readonly physicalPlacement?: CaseOperation["placement"];
@@ -177,6 +183,9 @@ export interface EnvelopeCaseOperation {
 	};
 	/** Admitted storage types for the selected or created case this block references. */
 	readonly directTargetTypes?: ReadonlySet<string>;
+	/** A Save to Case update with no authored leaves can write the block's
+	 * declared type before closing the case or saving its links. */
+	readonly implicitType?: string;
 	/**
 	 * For each write with a `via`, keyed by the write's array index, the case
 	 * type the catalog says its index chain reaches. The executor takes that
@@ -197,8 +206,9 @@ export interface EnvelopeCaseOperation {
 	readonly advancedLoadBlock?: "omitted" | "childless" | "update";
 	/** The native load takes the current worker record from its authenticated opening. */
 	readonly advancedWorkerLoad?: true;
-	/** Save to Case emits a sibling that writes the effective case type. */
-	readonly assignsTypeInGuard?: true;
+	/** The default type in a Save to Case guard comes from the physical
+	 * form, even when a shared entry selects a different type. */
+	readonly guardCaseType?: string;
 	/** An untyped basic external-ID leaf serializes the datetime's calendar day. */
 	readonly basicExternalIdDay?: true;
 	/** A present, blank calendar-day source clears this Basic follow-up's case name. */
@@ -209,6 +219,11 @@ export interface EnvelopeCaseOperation {
 	readonly allowBlankRename?: true;
 	/** Case Management emits direct update leaves only when the question is present. */
 	readonly nativeUpdateAnswerLeaves?: true;
+	/** Case Management names the owner in update, beside a separate
+	 * create owner. A hidden or unchanged answer omits just the update. */
+	readonly ownerInUpdate?: true;
+	/** The question or the generated trimmed value named by this rename. */
+	readonly nativeRenameSource?: "answer" | "trimmed";
 	/** Individual indexed case-name writes that use their saved question validation. */
 	readonly allowBlankNameWrites?: ReadonlySet<number>;
 	/** Direct writes whose own block's type change may leave the case under a
@@ -285,13 +300,11 @@ export interface CaseOperationProgram {
 	readonly formStartedAt?: string;
 	/** The authored-key identity scope half the operations share. */
 	readonly formUuid: Uuid;
-	/**
-	 * The form's operations in array order, the own arm first. The array is
-	 * the wire's meaning: the validator keeps every other operation from
-	 * writing, retyping or closing what the own arm writes, so running them in
-	 * this order matches every placement HQ holds them in.
-	 */
+	/** The form's operations in array order, the own arm first. */
 	readonly operations: ReadonlyArray<EnvelopeCaseOperation>;
+	/** For each operation on an Advanced load, the change supplying each
+	 * update on that load before answer relevance removes any leaves. */
+	readonly advancedUpdateSources?: ReadonlyMap<Uuid, ReadonlyMap<string, Uuid>>;
 	/** The own arm's case type, form type and conditions. */
 	readonly ownCase?: OwnCaseProgram;
 	/**

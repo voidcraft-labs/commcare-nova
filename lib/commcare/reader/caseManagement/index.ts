@@ -120,6 +120,7 @@ import {
 import {
 	everyWriterGivesADay,
 	readCaseCatalog,
+	settleLinkOwners,
 	settleWriterDeclarations,
 	settleWriterTypes,
 } from "./catalog";
@@ -1463,6 +1464,16 @@ function* settleCaseManagementForms(
 			ctx.doc = settleHeldOpeningDays(ctx, ctx.doc ?? doc, form.uuid);
 			settleSaveToCase(ctx, form);
 			settlePreloads(ctx, form);
+		}
+	}
+	// A case read in one menu can depend on a link written by any later
+	// form. Check the changes against the final owners of all these links.
+	ctx.doc = settleLinkOwners(ctx, ctx.doc ?? doc);
+	for (const module of app.modules) {
+		for (const form of module.forms) {
+			if (form.docType === "ShadowForm" || !doc.forms[form.uuid]) continue;
+			if (settled > 0 && settled % FORMS_SETTLED_PER_STEP === 0) yield;
+			settled += 1;
 			settleCaseChanges(ctx, ctx.doc ?? doc, form);
 		}
 	}
@@ -1501,6 +1512,7 @@ function claimUnlikeDeclarations(
 				doc,
 				form.uuid,
 				moduleUuid,
+				ctx.input.held?.caseTypes.declaredTypeOf,
 			)) {
 				const place = saveToCaseBlockPlace(form, uuid) ?? form.place;
 				if (!ctx.accounting.hasFindingAt(place))

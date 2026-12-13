@@ -61,7 +61,7 @@ export const ORDER_CLAIMS = defineClaims("caseManagement.operationOrder", {
 	 *  that an earlier create or type change of the form, of a case Nova
 	 *  cannot prove is another one, may give another type, and a block of
 	 *  that earlier change: held with every type the case may hold there
-	 *  (`lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`,
+	 *  (`lib/domain/caseTargetOrder.ts::analyzeCaseOperationTargetOrder`,
 	 *  `typeChangesMet`; `index.ts::settleCaseChanges`). */
 	typeChangeMet: take(
 		"questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type",

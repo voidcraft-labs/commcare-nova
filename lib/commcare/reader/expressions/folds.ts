@@ -7,6 +7,10 @@
  * proposer never looks at a name to decide.
  */
 
+import {
+	formCaseSelections,
+	ownFormSelectionIndex,
+} from "@/lib/domain/advancedEntryDatums";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
 import { companionResultSequenceInScope } from "@/lib/domain/expression/companionResult";
 import {
@@ -36,7 +40,11 @@ import {
 import { canonicalizeRelationPath } from "@/lib/domain/expression/normalizeRelationEvaluationScopes";
 import type { RuleSet } from "@/lib/domain/expression/profiles";
 import { isSearchPromptDeviceExpression } from "@/lib/domain/expression/profiles";
-import { literalShape } from "@/lib/domain/expression/ruleSets";
+import {
+	coercedEquality,
+	literalShape,
+	literalType,
+} from "@/lib/domain/expression/ruleSets";
 import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
 import {
 	type ComparisonKind,
@@ -72,10 +80,12 @@ import {
 	literalInstanceId,
 	visitSyntax,
 } from "../../xpath/formSyntax";
-import { formUserProperty } from "../../xpath/referenceBindings";
+import { formChoice, formUserProperty } from "../../xpath/referenceBindings";
 import { mayHoldInstantText } from "../../xpath/wire/instant";
+import { literalArguments } from "../../xpath/wire/serialize";
 import { sameJson } from "../jsonCursor";
 import { nestedIf } from "../syntaxCompare";
+import { literalMode } from "./literalMode";
 
 /** One member per fold of the three tables, in table order. */
 export type FoldId =
@@ -384,7 +394,7 @@ export function siblingCaseRow(
 }
 
 /** Whether a node reads a session datum, `instance('commcaresession')/session/data/<id>`. */
-function sessionDatumRead(node: FormSyntax): boolean {
+export function sessionDatumRead(node: FormSyntax): boolean {
 	const path = flat(node);
 	return (
 		instanceId(path) === "commcaresession" &&
@@ -713,7 +723,7 @@ function typedBranchLiterals(
 		if (type === "date" || type === "datetime") typed.add(type);
 	}
 	return branches.map((branch) =>
-		retypedBranch(branch.syntax, branch.bound, typed, api),
+		retypedBranch(branch.syntax, branch.bound, typed, api, context),
 	);
 }
 
@@ -743,7 +753,7 @@ function typedBranchesCompared(
 	}
 	if (type !== "date" && type !== "datetime") return undefined;
 	const bound = api.bind(branchSide, context);
-	const typed = retypedBranch(branchSide, bound, new Set([type]), api);
+	const typed = retypedBranch(branchSide, bound, new Set([type]), api, context);
 	if (typed === bound) return undefined;
 	const kind = COMPARISONS.get(test.op) as ComparisonKind;
 	return api.remember(
@@ -765,6 +775,7 @@ function retypedBranch(
 	bound: Expression,
 	typed: ReadonlySet<string>,
 	api: FoldApi,
+	context: ExpressionContext,
 ): Expression {
 	const shape = branchLiteralShape({ syntax, bound });
 	if (shape !== undefined)
@@ -775,7 +786,7 @@ function retypedBranch(
 				)
 			: bound;
 	const inner = (at: FormSyntax | undefined, value: Expression) =>
-		at === undefined ? value : retypedBranch(at, value, typed, api);
+		at === undefined ? value : retypedBranch(at, value, typed, api, context);
 	if (bound.kind === "if") {
 		const branchIf = call(syntax, "if", 3);
 		if (branchIf === undefined) return bound;
@@ -806,7 +817,7 @@ function retypedBranch(
 			: api.remember({ kind: "coalesce", values: [first, ...rest] }, syntax);
 	}
 	if (bound.kind === "switch") {
-		const chain = switchChain(syntax);
+		const chain = switchChain(syntax, context);
 		if (chain === undefined || chain.tests.length !== bound.cases.length)
 			return bound;
 		const cases = bound.cases.map((entry, index) => {
@@ -868,7 +879,7 @@ function branchLiteralShape(branch: {
 const typedBranchLiteral: Fold = {
 	id: "typed-branch-literal",
 	ruleSets: ["record"],
-	propose(node, context, api) {
+	propose(node, context, api, env) {
 		const branchIf = call(node, "if", 3);
 		const values = call(node, "coalesce");
 		const positions =
@@ -879,6 +890,11 @@ const typedBranchLiteral: Fold = {
 					: undefined;
 		const args = (branchIf ?? values)?.args;
 		if (positions === undefined || args === undefined) return undefined;
+		// A blank gives the other arm of an if no date type. Let blankBranch
+		// bind that arm once, even if it contains date-shaped labels of its own.
+		// A coalesce can have other siblings that do give a date type.
+		if (branchIf && positions.some((index) => stringValue(args[index]) === ""))
+			return undefined;
 		if (!positions.some((index) => givesDateShapedLiteral(args[index])))
 			return undefined;
 		const bound = args.map((arg) => api.bind(arg as FormSyntax, context));
@@ -890,8 +906,12 @@ const typedBranchLiteral: Fold = {
 			context,
 			api,
 		);
-		if (branches.every((branch, at) => branch === bound[positions[at] ?? 0]))
-			return undefined;
+		if (branches.every((branch, at) => branch === bound[positions[at] ?? 0])) {
+			if (branchIf === undefined) return undefined;
+			// This is already the plain if. Declining would bind the nested
+			// results again at every level of a chain that cannot be a switch.
+			env.ownReading();
+		}
 		if (branchIf !== undefined)
 			return api.remember(
 				{
@@ -930,7 +950,7 @@ export function untextualType(type: string | undefined): boolean {
 const blankBranch: Fold = {
 	id: "blank-branch",
 	ruleSets: ["record"],
-	propose(node, context, api) {
+	propose(node, context, api, env) {
 		const branchIf = call(node, "if", 3);
 		const values = call(node, "coalesce");
 		const args = (branchIf ?? values)?.args;
@@ -949,9 +969,12 @@ const blankBranch: Fold = {
 				return false;
 			}
 		});
-		if (!typed) return undefined;
+		if (!typed) {
+			if (branchIf === undefined) return undefined;
+			env.ownReading();
+		}
 		const branches = bound.map((one, at) =>
-			positions.includes(at) && stringValue(args[at]) === ""
+			typed && positions.includes(at) && stringValue(args[at]) === ""
 				? api.term({ kind: "literal", value: null }, args[at] as FormSyntax)
 				: one,
 		);
@@ -1038,6 +1061,22 @@ const formRead: Fold = {
 	},
 };
 
+/** The unfiltered `index/<identifier>` projection from a case row. */
+export function projectedIndex(rest: readonly PathStep[]): string | undefined {
+	const [index, identifier, ...more] = rest;
+	if (
+		more.length > 0 ||
+		index?.name !== "index" ||
+		index.attribute ||
+		index.where.length > 0 ||
+		identifier === undefined ||
+		identifier.attribute ||
+		identifier.where.length > 0
+	)
+		return undefined;
+	return identifier.name;
+}
+
 /** The indices an own-case walk keyed at `key` follows, from the own case
  *  up: none where the key reads a session datum, one more for each
  *  `…/index/<identifier>` hop around it. A `form-case` read walks the indices
@@ -1049,24 +1088,50 @@ export function ownCaseWalk(
 	if (sessionDatumRead(key)) return [];
 	const hop = casedbRow(key);
 	if (hop === undefined || hop.row.where.length !== 1) return undefined;
-	const [index, identifier, ...more] = hop.rest;
-	if (
-		more.length > 0 ||
-		index?.name !== "index" ||
-		index.attribute ||
-		index.where.length > 0 ||
-		identifier === undefined ||
-		identifier.attribute ||
-		identifier.where.length > 0
-	)
-		return undefined;
+	const identifier = projectedIndex(hop.rest);
+	if (identifier === undefined) return undefined;
 	const inner = ownCaseWalk(caseIdKey(hop.row.where[0]));
-	return inner === undefined ? undefined : [...inner, identifier.name];
+	return inner === undefined ? undefined : [...inner, identifier];
 }
 
-/** Whether `datum`, a session value, binds to the case a menu other than the
- *  form's own chose. A value the form's entry does not supply binds to no
- *  case, which the slot's own reading refuses. */
+/** In an advanced form the binder can name a selection by its step,
+ * even where the same session ID also names the menu's selected case. */
+function isOwnSelection(
+	selection: Uuid,
+	context: ExpressionContext,
+	doc: BlueprintDoc,
+): boolean {
+	const form = context.form?.formUuid;
+	if (form === undefined) return false;
+	const index = ownFormSelectionIndex(doc, form);
+	return (
+		index !== undefined &&
+		formCaseSelections(doc, form)[index]?.uuid === selection
+	);
+}
+
+/** An explicit opening record keeps its identity when read alone, even
+ * where a link prints it like the form's own ID. It can still start an
+ * own-case walk. Binding first rejects missing and non-scalar datums. */
+function ownCaseDatum(
+	datum: FormSyntax,
+	context: ExpressionContext,
+	env: FoldEnv,
+	use: "id" | "walk",
+): boolean {
+	const term = termOf(env.bindPlain(datum, context));
+	return (
+		term?.kind === "session-datum" &&
+		((term.datum.kind === "selected-case" &&
+			term.datum.module === context.form?.moduleUuid) ||
+			(use === "walk" &&
+				term.datum.kind === "form-selection" &&
+				isOwnSelection(term.datum.selection, context, env.doc)) ||
+			term.datum.kind === "new-case")
+	);
+}
+
+/** A record slot's walk can start at the case another menu chose. */
 function choseElsewhere(
 	datum: FormSyntax,
 	context: ExpressionContext,
@@ -1081,8 +1146,10 @@ function choseElsewhere(
 	}
 	return (
 		start?.kind === "session-datum" &&
-		start.datum.kind === "selected-case" &&
-		start.datum.module !== context.form?.moduleUuid
+		((start.datum.kind === "selected-case" &&
+			start.datum.module !== context.form?.moduleUuid) ||
+			(start.datum.kind === "form-selection" &&
+				!isOwnSelection(start.datum.selection, context, env.doc)))
 	);
 }
 
@@ -1116,17 +1183,9 @@ const ownCaseRead: Fold = {
 			const form = context.form;
 			const own =
 				form === undefined ? undefined : env.doc.modules[form.moduleUuid];
-			const read = env.bindPlain(node, context);
-			const term = termOf(read);
 			if (
-				form === undefined ||
 				own?.caseType === undefined ||
-				term?.kind !== "session-datum" ||
-				!(
-					(term.datum.kind === "selected-case" &&
-						term.datum.module === form.moduleUuid) ||
-					term.datum.kind === "new-case"
-				)
+				!ownCaseDatum(node, context, env, "id")
 			)
 				return undefined;
 			return api.term(
@@ -1141,14 +1200,15 @@ const ownCaseRead: Fold = {
 		if (property === undefined || more.length > 0) return undefined;
 		const walk = ownCaseWalk(caseIdKey(read.row.where[0]));
 		if (walk === undefined) return undefined;
-		// In a record slot of a form (its display condition, its case
-		// changes) the walk starts from the form's own case, but where its
-		// session value is the case another menu chose, which is that menu's.
-		const datum =
-			context.ruleSet === "record"
-				? walkDatum(caseIdKey(read.row.where[0]))
-				: undefined;
-		if (datum !== undefined && choseElsewhere(datum, context, env))
+		// Another selection or a child the form creates can have the same
+		// type as the form's case. Its session value still names that case.
+		const datum = walkDatum(caseIdKey(read.row.where[0]));
+		if (
+			datum === undefined ||
+			(context.ruleSet === "form"
+				? !ownCaseDatum(datum, context, env, "walk")
+				: choseElsewhere(datum, context, env))
+		)
 			return undefined;
 		const moduleUuid = context.form?.moduleUuid;
 		const moduleCaseType =
@@ -2007,17 +2067,17 @@ function instantOperandProposal(
 				api,
 				opposite,
 			);
-		const chain = record ? switchChain(text) : undefined;
+		const chain = record ? switchChain(text, context) : undefined;
 		if (chain !== undefined) {
 			// A record `switch` prints its cases' tests as written and each
 			// result as an operand text, as `if` does. As in switchFold,
-			// bare date equalities need their own comparison nodes.
+			// bare dates and numeric conversions need their own comparisons.
 			const on = api.bind(chain.subject, context);
 			const tests = chain.tests.map((test) => ({
 				when: caseLiteral(test.value, on, context),
 				result: test.then,
 			}));
-			if (!tests.some((test) => holdsBareEquality(on, test.when, context))) {
+			if (!tests.some((test) => needsSeparateTest(on, test.when, context))) {
 				const [head, ...rest] = tests.map(
 					(test): SwitchCase => ({
 						when: test.when,
@@ -2464,25 +2524,43 @@ const whenInputPresent: Fold = {
 	},
 };
 
-/** A literal the source writes as one side of an equality: a string or a
- *  number, as the binder binds either. */
+/** A literal the source writes as one side of an equality. A printed choice
+ * containing both delimiters uses the same constant pieces as protectedLiteral.
+ * A calculation with any nonliteral argument stays a calculation. */
 function literalValue(
 	node: FormSyntax | undefined,
+	context: ExpressionContext,
 ): string | number | undefined {
+	const concat = call(node, "concat");
+	if (concat !== undefined && concat.args.length >= 2) {
+		const pieces = concat.args.map(literalPiece);
+		if (pieces.includes(undefined)) return undefined;
+		// Only accept the printer's own split. An authored concat has its
+		// own withdrawal site and must not also claim a switch at each level.
+		const text = pieces.join("");
+		const printed = literalArguments(text, literalMode(context), false);
+		return printed.length === pieces.length &&
+			printed.every((arg, index) => arg.text === pieces[index])
+			? text
+			: undefined;
+	}
 	return stringValue(node) ?? numberValue(node);
 }
 
-/** A value of an `in` or a case of a `switch`: a string typed by its own
- *  shape where it stands against a date or a date and time, a number as it
- *  is. */
+/** Bind a quoted choice by identity as the individual comparison would.
+ * Keep numeric literals numeric even when a choice uses that spelling. */
 function caseLiteral(
 	value: string | number,
 	on: Expression,
 	context: ExpressionContext,
-): Literal {
-	return typeof value === "string"
-		? shapedLiteral(value, on, context, false)
-		: { kind: "literal", value };
+): SwitchCase["when"] {
+	if (typeof value === "number") return { kind: "literal", value };
+	const subject = termOf(on);
+	if (subject?.kind === "field" && subject.role === undefined) {
+		const choice = formChoice(value, subject.uuid, context);
+		if (choice !== undefined) return choice;
+	}
+	return shapedLiteral(value, on, context, false);
 }
 
 /** A membership or switch has no individual operator on which to keep a
@@ -2495,6 +2573,28 @@ function holdsBareEquality(
 	return readingHoldsCoreComparison(
 		{ kind: "eq", left, right: { kind: "term", term: value } },
 		context,
+	);
+}
+
+/** A record equality can compare a Text answer with a number or a whole
+ * number with its canonical text. A switch requires matching types. Keep
+ * the original tests so each comparison keeps its own conversion. A
+ * membership already checks each of its values as an equality. */
+function needsSeparateTest(
+	on: Expression,
+	when: SwitchCase["when"],
+	context: ExpressionContext,
+): boolean {
+	if (holdsBareEquality(on, when, context)) return true;
+	if (when.kind !== "literal") return false;
+	const type = scalarDataType(typeOf(on, context)?.data);
+	if (type === undefined) return false;
+	const subject = termOf(on);
+	return (
+		coercedEquality(
+			subject?.kind === "literal" ? { type, literal: subject } : { type },
+			{ type: literalType(when), literal: when },
+		) !== undefined
 	);
 }
 
@@ -2536,7 +2636,7 @@ const inFold: Fold = {
 		}
 		const values: (string | number)[] = [];
 		for (const test of tests) {
-			const value = literalValue(test?.right);
+			const value = literalValue(test?.right, context);
 			if (
 				test === undefined ||
 				value === undefined ||
@@ -2860,7 +2960,10 @@ function withinRadius(
 /** A record `switch` as it prints: a chain of at least two `if`s, each
  *  testing one subject's equality with a literal, the last one's else the
  *  fallback. */
-function switchChain(node: FormSyntax):
+function switchChain(
+	node: FormSyntax,
+	context: ExpressionContext,
+):
 	| {
 			readonly subject: FormSyntax;
 			readonly tests: readonly {
@@ -2881,7 +2984,7 @@ function switchChain(node: FormSyntax):
 	for (;;) {
 		const branch = call(at, "if", 3);
 		const test = binary(branch?.args[0], "=");
-		const value = literalValue(test?.right);
+		const value = literalValue(test?.right, context);
 		if (branch === undefined || test === undefined || value === undefined)
 			break;
 		if (subject === undefined) subject = test.left;
@@ -2903,7 +3006,7 @@ const switchFold: Fold = {
 	id: "switch",
 	ruleSets: ["record"],
 	propose(node, context, api) {
-		const chain = switchChain(node);
+		const chain = switchChain(node, context);
 		if (chain === undefined) return undefined;
 		const { subject, tests, fallback: at } = chain;
 		// Over moments each case's test prints lowered to microseconds, which
@@ -2927,6 +3030,18 @@ const switchFold: Fold = {
 			)
 		)
 			return undefined;
+		// Decline before binding the results. The ordinary if binder will
+		// visit each of them, and a result may itself contain another chain.
+		const values = tests.map((test, index) =>
+			lowered?.[index]?.kind === "eq"
+				? (termOf(lowered[index].right) as Literal)
+				: caseLiteral(test.value, on, context),
+		);
+		if (
+			lowered === undefined &&
+			values.some((value) => needsSeparateTest(on, value, context))
+		)
+			return undefined;
 		const results = typedBranchLiterals(
 			[...tests.map((test) => test.then), at].map((syntax) => ({
 				syntax,
@@ -2935,23 +3050,15 @@ const switchFold: Fold = {
 			context,
 			api,
 		);
-		const cases = tests.map(
-			(test, index): SwitchCase => ({
-				when:
-					lowered?.[index]?.kind === "eq"
-						? (termOf(lowered[index].right) as Literal)
-						: caseLiteral(test.value, on, context),
+		const cases = values.map(
+			(when, index): SwitchCase => ({
+				when,
 				// biome-ignore lint/suspicious/noThenProperty: The persisted branch is data, not a callable thenable.
 				then: results[index] as Expression,
 			}),
 		);
 		const [head, ...rest] = cases;
 		if (head === undefined) return undefined;
-		if (
-			lowered === undefined &&
-			cases.some((test) => holdsBareEquality(on, test.when, context))
-		)
-			return undefined;
 		return api.remember(
 			{
 				kind: "switch",

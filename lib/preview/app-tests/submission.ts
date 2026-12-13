@@ -1,11 +1,8 @@
 import { hasReceivedCaseTypeSpelling } from "@/lib/case-store/receivedDatetime";
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import type { AppTestScope } from "@/lib/db/appTests";
-import {
-	formContentUuid,
-	operationSavesOnlyChanged,
-	type Uuid,
-} from "@/lib/domain";
+import { formContentUuid, type Uuid } from "@/lib/domain";
+import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
 import { isParentUserWritePath } from "@/lib/domain/caseWriteViews";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
@@ -25,6 +22,7 @@ import {
 	registeredCaseOnDevice,
 	selectionsAfterRegistrationReturn,
 } from "../caseListRegistration";
+import { carriesSubmittedChild } from "../engine/automaticCaseCarry";
 import { validateCaptureSubmissionProjection } from "../engine/captureSubmissionValidation";
 import {
 	buildSubmissionOperationProgram,
@@ -35,10 +33,14 @@ import {
 	overlayCaseDatabasePatch,
 	submissionWorkerValues,
 } from "../engine/caseDatabasePatch";
+import { entryWalksChoices } from "../engine/entrySessionData";
 import { evaluateForm, evaluatePostSubmission } from "../engine/evaluateForm";
 import type { FormEvaluationContext } from "../engine/formEvaluationTypes";
 import { submittedEntryPath } from "../engine/formLinkEvaluation";
-import { formReadsStartingTime } from "../engine/formOpeningSnapshot";
+import {
+	formReadsStartingTime,
+	operationNeedsOpeningRecords,
+} from "../engine/formOpeningSnapshot";
 import {
 	firstMenuSelections,
 	linkedFirstMenuCases,
@@ -48,11 +50,9 @@ import { registrationReturnSearchesFromStart } from "../registrationReturnSearch
 import { type AppTestContext, appTestFlatSelection } from "./context";
 import { appTestDataRefusal } from "./dataRefusal";
 import { AppTestActionError, expectedAppTestRefusal } from "./errors";
-import {
-	appTestFormOpening,
-	appTestHistoryEntry,
-	enterAppTestMenu,
-} from "./navigation";
+import { appTestHistoryEntry, enterAppTestMenu } from "./navigation";
+import { recheckAppTestEntryChoice, resumeAppTestEntry } from "./records";
+import { retainSubmittedCases } from "./retainedState";
 import type {
 	AppTestAfterSubmitRoute,
 	AppTestScreen,
@@ -110,36 +110,28 @@ export async function submitAppTest(
 			"Media capture needs a check in the running app. This test cannot submit attachment bytes.",
 		);
 	const form = context.doc.forms[formContentUuid(context.doc, screen.formUuid)];
-	// These effects choose their physical target at entry, so the
-	// submission reads the journey server's held opening, not its live data.
 	const boundedFlatClose = !!appTestFlatSelection(
 		context.doc,
 		screen.moduleUuid,
 		screen.formUuid,
 	);
-	const receivedRows = formContext.cases.rows.filter(
-		(row) => row.deviceReceivedCaseId !== undefined,
-	);
 	const firstMenuSupplier =
 		state.selections[screen.moduleUuid]?.firstMenuSupplier;
+	// A calculated target or link can change with an answer. Its lookup
+	// still runs over the records the worker had when the form opened.
 	const retainsOpening =
 		firstMenuSupplier !== undefined ||
+		!!screen.entryChoices?.length ||
 		boundedFlatClose ||
 		formReadsStartingTime(context.doc, screen.formUuid) ||
-		receivedRows.length > 0 ||
-		formContext.cases.rows.some(hasReceivedCaseTypeSpelling) ||
+		formContext.cases.rows.some(
+			(row) =>
+				row.deviceReceivedCaseId !== undefined ||
+				hasReceivedCaseTypeSpelling(row),
+		) ||
 		form?.caseOperations?.some(
 			(operation) =>
-				operation.ownerAfterCreate !== undefined ||
-				operationSavesOnlyChanged(operation) ||
-				operation.links?.some(
-					(link) => link.target?.kind === "worker-record",
-				) ||
-				(operation.action === "create" &&
-					operation.target.kind === "new" &&
-					operation.target.expr !== undefined) ||
-				(operation.action === "update" &&
-					operation.target.kind === "worker-record") ||
+				operationNeedsOpeningRecords(operation) ||
 				operation.writes?.some(
 					(write) => write.fromLinkedRecord || isParentUserWritePath(write.via),
 				),
@@ -163,6 +155,7 @@ export async function submitAppTest(
 			testOpening: {
 				startedAt: screen.entry.checkpoint.startedAt,
 				firstMenuSupplier,
+				primaryCaseIds: screen.caseIds,
 				datums: evaluated.entryDatums,
 				createIds: screen.entry.checkpoint.caseCreateIds,
 				reads: {
@@ -173,11 +166,7 @@ export async function submitAppTest(
 					...(context.restoreScope.withoutWorkerProfileRecords && {
 						withoutWorkerProfileRecords: true,
 					}),
-					submittedCaseIds: receivedRows.flatMap((row) =>
-						row.case_id !== row.deviceReceivedCaseId || row.deviceLocalOpenedOn
-							? [row.case_id]
-							: [],
-					),
+					submittedCaseIds: screen.entryCases.submittedCaseIds,
 				},
 			},
 		}),
@@ -200,17 +189,31 @@ export async function submitAppTest(
 	});
 	if (!result.caseDatabasePatch)
 		throw new Error("The submission did not return its saved record state.");
-	const cases = overlayCaseDatabasePatch(
+	// Like Preview's device journal, count only rows with a case action.
+	// A receipt may repeat an unchanged selected case from the opening.
+	const patch = result.caseDatabasePatch;
+	const unchanged = new Set(
+		patch.unchangedCaseIds === "all"
+			? patch.rows.map((row) => row.case_id)
+			: patch.unchangedCaseIds,
+	);
+	const changed = patch.rows.flatMap(({ case_id }) =>
+		unchanged.has(case_id) ? [] : [case_id],
+	);
+	const cases = retainSubmittedCases(
+		overlayCaseDatabasePatch(screen.entryCases, patch),
 		screen.entryCases,
-		result.caseDatabasePatch,
+		changed,
 	);
 	// A linked task sees the submitting entry plus its own committed effects.
 	// The session catalog also retains unrelated records learned by later Sync.
-	const retainedPatch = boundedFlatClose
-		? localDeviceCasePatch(result.caseDatabasePatch)
-		: result.caseDatabasePatch;
+	const retainedPatch = boundedFlatClose ? localDeviceCasePatch(patch) : patch;
 	const deviceCases = retainedPatch
-		? overlayCaseDatabasePatch(state.deviceCases, retainedPatch)
+		? retainSubmittedCases(
+				overlayCaseDatabasePatch(state.deviceCases, retainedPatch),
+				state.deviceCases,
+				changed,
+			)
 		: state.deviceCases;
 	const identity = {
 		...context.identity,
@@ -435,11 +438,7 @@ export async function submitAppTest(
 					? { ...cases, locations: formContext.cases.locations }
 					: cases,
 				lookup: context.lookup,
-				session: {
-					appId: scope.appId,
-					routeModuleUuid: screen.moduleUuid,
-					menuSelections: launch?.selections ?? state.selections,
-				},
+				session: formContext.session,
 				searches: formContext.searches,
 				...(formContext.searchResults === undefined
 					? {}
@@ -521,7 +520,44 @@ export async function submitAppTest(
 		};
 		switch (next.route.kind) {
 			case "previous-task": {
-				const destination = next.route.task.destination;
+				const { destination, entryChoices, sourceFormUuid, recheckMenuChoice } =
+					next.route.task;
+				if (destination.kind === "menu" && recheckMenuChoice === "implicit") {
+					// Replay the menu choice on its own browse screen. Its
+					// route determines which record types the list offers.
+					const { moduleUuid } = destination;
+					const selections = { ...nextState.selections };
+					const [held] = selections[moduleUuid].cases;
+					delete selections[moduleUuid];
+					const retry = await recheckAppTestEntryChoice(
+						{ ...context, identity },
+						scope,
+						{ ...nextState, selections },
+						{ kind: "records", moduleUuid, taskCases: cases },
+						held.caseId,
+					);
+					if (retry) {
+						nextState = { ...nextState, selections, screen: retry };
+						break;
+					}
+				}
+				const entry =
+					destination.kind === "record-selection"
+						? destination
+						: destination.kind === "menu" && sourceFormUuid
+							? { ...destination, formUuid: sourceFormUuid }
+							: undefined;
+				if (entry && entryChoices.length) {
+					nextState = await resumeAppTestEntry(
+						{ ...context, identity },
+						scope,
+						nextState,
+						entry,
+						entryChoices,
+						cases,
+					);
+					break;
+				}
 				nextState = {
 					...nextState,
 					screen:
@@ -531,6 +567,7 @@ export async function submitAppTest(
 								? {
 										kind: "menu",
 										moduleUuid: destination.moduleUuid,
+										sharedFormUuid: sourceFormUuid,
 										taskCases: cases,
 									}
 								: {
@@ -617,31 +654,63 @@ export async function submitAppTest(
 				};
 				break;
 			case "form": {
+				const target = next.route;
+				// The server evaluated this frame from the submitting entry.
+				// Even a plain menu needs the platform's choice behavior when
+				// the link supplies a registration or child ID from that entry.
+				const walks = entryWalksChoices(context.doc, target.formUuid);
+				const registeredId =
+					mutation.kind === "registration" && result.primaryCaseIds.length === 1
+						? result.primaryCaseIds[0]
+						: undefined;
+				const created =
+					!walks &&
+					!next.collection &&
+					target.carried.kind === "carried" &&
+					(registeredId === target.carried.caseId ||
+						(built.program?.entryCaseKeys?.size &&
+							carriesSubmittedChild(
+								context.doc,
+								{
+									app: scope.appId,
+									form: screen.formUuid,
+									module: screen.moduleUuid,
+									key: enteredKey,
+									operations: result.operations,
+								},
+								target.carried.caseId,
+							)));
+				if (walks || created) {
+					// An implicit menu choice has no named selection on the
+					// frame. Bind its single carried ID to the form's own datum.
+					const own = ownFormChoice(context.doc, target.formUuid);
+					const carried =
+						carriedFormChoices(target.caseSelections).entryChoices ??
+						(own?.source.kind === "choose" && target.carried.kind === "carried"
+							? [{ selectionUuid: own.uuid, caseId: target.carried.caseId }]
+							: []);
+					nextState = await resumeAppTestEntry(
+						{ ...context, identity },
+						scope,
+						{ ...nextState, history: linkedHistory },
+						target,
+						carried,
+						cases,
+					);
+					break;
+				}
 				const ids =
 					next.collection?.cases.map((row) => row.caseId) ??
-					(next.route.carried.kind === "carried"
-						? [next.route.carried.caseId]
-						: []);
+					(target.carried.kind === "carried" ? [target.carried.caseId] : []);
 				nextState = {
 					...nextState,
-					screen:
-						context.doc.forms[next.route.formUuid].caseSelections !== undefined
-							? appTestFormOpening(
-									{ ...context, identity },
-									nextState,
-									next.route.moduleUuid,
-									next.route.formUuid,
-									carriedFormChoices(next.route.caseSelections).entryChoices ??
-										[],
-									cases,
-								)
-							: {
-									kind: "form",
-									moduleUuid: next.route.moduleUuid,
-									formUuid: next.route.formUuid,
-									caseIds: ids,
-									entryCases: cases,
-								},
+					screen: {
+						kind: "form",
+						moduleUuid: target.moduleUuid,
+						formUuid: target.formUuid,
+						caseIds: ids,
+						entryCases: cases,
+					},
 					history: linkedHistory,
 				};
 				break;

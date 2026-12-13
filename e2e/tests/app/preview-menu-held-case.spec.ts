@@ -6,8 +6,138 @@ import {
 import {
 	MENU_HELD_CASE_SEED,
 	menuHeldCaseClinicRoute,
+	pregnancySearchRoute,
 } from "../../lib/menuHeldCaseSeed";
 import { openBuilder } from "../../lib/pageLoads";
+
+for (const [platform, resultsFirst] of [
+	["Web Apps", false],
+	["Web Apps", true],
+	["Android", false],
+] as const) {
+	const opening = resultsFirst ? " with Results first" : "";
+	test(`${platform}${opening} claims a standalone Search result outside the selected patient's pregnancies`, {
+		tag: "@seed:menu-held-case",
+	}, async ({ scenario, page }) => {
+		const { appId } = seedFor(scenario, "menu-held-case").menuHeldCase;
+		const { pregnancySearch, pregnancies, refused } = MENU_HELD_CASE_SEED;
+		const { otherCaseName } = pregnancySearch;
+		const main = page.locator("main");
+		if (resultsFirst) {
+			await openBuilder(page, pregnancySearchRoute(appId));
+			await page.locator("[data-case-search-panel]").click();
+			const workflow = '"workflow":"skipToResults"';
+			const [saved] = await Promise.all([
+				page.waitForResponse(
+					(response) =>
+						response.request().method() === "PUT" &&
+						new URL(response.url()).pathname === `/api/apps/${appId}` &&
+						response.request().postData()?.includes(workflow) === true,
+				),
+				page.locator('[data-search-workflow-choice="skipToResults"]').click(),
+			]);
+			expect(saved.ok()).toBe(true);
+			await expect(
+				page.getByText("Saved just now", { exact: true }),
+			).toBeVisible();
+		}
+		await openBuilder(page, `/build/${appId}`);
+		await page.getByRole("button", { name: "Preview", exact: true }).click();
+		if (platform === "Android") {
+			await page.getByRole("button", { name: /^Running as / }).click();
+			await page.getByRole("menuitemradio", { name: /^Android/ }).click();
+			await main.getByRole("button", { name: "Start", exact: true }).click();
+		}
+		await main
+			.getByRole("button", { name: new RegExp(`^${pregnancySearch.name}`) })
+			.click();
+		await main
+			.getByRole("button", { name: pregnancySearch.formName, exact: true })
+			.click();
+		const patient = main
+			.getByRole("region", { name: "Patient", exact: true })
+			.getByRole("button", {
+				name: new RegExp(`^Continue with ${refused.caseName}`),
+			});
+		await patient.click();
+
+		const list = main.getByRole("region", { name: "Pregnancy", exact: true });
+		const details = (name: string) =>
+			list.getByRole("button", {
+				name: new RegExp(`^View details for ${name}`),
+			});
+		const again = list.getByRole("button", { name: "Search again" });
+		const expectDefaultResults = async () => {
+			await expect(again).toBeVisible();
+			await expect(details(pregnancies.caseName)).toBeVisible();
+			await expect(details(otherCaseName)).toBeVisible();
+			await expect(list.getByRole("search")).toBeHidden();
+		};
+		if (platform === "Android") {
+			// Before Search, Android shows only the chosen patient's records.
+			await expect(details(pregnancies.caseName)).toBeVisible();
+			await expect(details(otherCaseName)).toHaveCount(0);
+		} else if (resultsFirst) {
+			await expectDefaultResults();
+			await again.click();
+		}
+		const find = async (name: string) => {
+			const search = list.getByRole("search");
+			await search.getByRole("textbox", { name: "Pregnancy name" }).fill(name);
+			await search
+				.getByRole("button", { name: "Search All Cases", exact: true })
+				.click();
+		};
+		const choose = async (name: string) => {
+			await details(name).click();
+			await list.getByRole("button", { name: "Continue", exact: true }).click();
+		};
+		await find(otherCaseName);
+		if (resultsFirst) {
+			await expect(details(otherCaseName)).toBeVisible();
+			await expect(details(pregnancies.caseName)).toHaveCount(0);
+		}
+		await choose(otherCaseName);
+		if (platform === "Web Apps") {
+			const refusal = main.getByText(/Search found this record/);
+			const retry = main.getByRole("button", {
+				name: "Choose another record",
+				exact: true,
+			});
+			await expect(refusal).toBeVisible();
+			if (!resultsFirst) {
+				await test.step("Back restores Patient and Forward restores the filtered pregnancy results", async () => {
+					await page.goBack();
+					await expect(patient).toBeVisible();
+					await expect(retry).toHaveCount(0);
+					await page.goForward();
+					await expect(details(otherCaseName)).toBeVisible();
+					await expect(details(pregnancies.caseName)).toHaveCount(0);
+					await choose(otherCaseName);
+					await expect(refusal).toBeVisible();
+				});
+			}
+			await retry.click();
+			if (resultsFirst) await expectDefaultResults();
+			else await find(pregnancies.caseName);
+			await choose(pregnancies.caseName);
+		}
+		await expect(
+			main.getByRole("textbox", { name: "Selected pregnancy" }),
+		).toHaveValue(
+			platform === "Android" ? otherCaseName : pregnancies.caseName,
+		);
+		// Search claimed the other worker's pregnancy on the form's step,
+		// even where Web Apps refused it on the original list afterwards.
+		await page.getByRole("button", { name: /^Running as / }).click();
+		await expect(
+			page.getByRole("menuitem", {
+				name: "Release 1 claimed case",
+				exact: true,
+			}),
+		).toBeVisible();
+	});
+}
 
 /**
  * A menu screen holding a case, and a submenu that goes on with it

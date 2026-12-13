@@ -17,7 +17,7 @@
  * `form_type` HQ's build dispatches on read past as held.
  */
 import { describe, expect, it } from "vitest";
-import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
 import {
 	type AppJson,
@@ -32,7 +32,7 @@ const M = "menus-and-case-lists";
 const F = "forms-and-case-writes";
 
 /** A registration-only menu, a menu of follow-ups, and a survey menu. */
-function app(): BlueprintDoc {
+function app(noteProperty = "notes"): BlueprintDoc {
 	return buildDoc({
 		modules: [
 			{
@@ -68,7 +68,7 @@ function app(): BlueprintDoc {
 							f({
 								kind: "text",
 								id: "notes",
-								caseWrite: { caseType: "patient", property: "notes" },
+								caseWrite: { caseType: "patient", property: noteProperty },
 							}),
 						],
 					},
@@ -86,6 +86,48 @@ function app(): BlueprintDoc {
 			},
 		],
 	});
+}
+
+/** A shared answer that opens without a starting value from any one case. */
+function severalCases(): BlueprintDoc {
+	return buildDoc({
+		modules: [
+			{
+				name: "Patients",
+				caseType: "patient",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					selection: { kind: "multiple", maximum: 10 },
+				},
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ kind: "text", id: "notes" })],
+					},
+				],
+			},
+		],
+	});
+}
+
+const unreadChild = `${F}/subcases-on-such-a-form-in-an-app-that-does-not-share-cases-or`;
+
+function addChildCase(form: JsonObject) {
+	const actions = form.actions as JsonObject;
+	actions.subcases = [
+		{
+			doc_type: "OpenSubCaseAction",
+			case_type: "patient",
+			name_update: { question_path: "/data/notes" },
+			case_properties: {},
+			reference_id: "parent",
+			relationship: "child",
+			repeat_context: "",
+			condition: { type: "always", doc_type: "FormActionCondition" },
+			close_condition: { type: "never", doc_type: "FormActionCondition" },
+		},
+	];
 }
 
 const menu = (
@@ -147,34 +189,35 @@ describe("a value CommCare HQ's build never reads", () => {
 	});
 
 	it("drops a child case of a multi-select menu's form, whose datum nothing reads, with no entry fact left over", async () => {
-		const reading = await readMenusOf(app(), (json) => {
-			const details = menu(json, 1).case_details as JsonObject;
-			(details.short as JsonObject).multi_select = true;
-			// The screen before is not offered beside a list of several cases.
-			(menu(json, 1).forms[0] as JsonObject).post_form_workflow = "module";
-			const actions = menu(json, 1).forms[0]?.actions as JsonObject;
-			actions.subcases = [
-				{
-					doc_type: "OpenSubCaseAction",
-					case_type: "patient",
-					name_update: { question_path: "/data/notes" },
-					case_properties: {},
-					reference_id: "parent",
-					relationship: "child",
-					repeat_context: "",
-					condition: { type: "always", doc_type: "FormActionCondition" },
-					close_condition: { type: "never", doc_type: "FormActionCondition" },
-				},
-			];
+		const reading = await readMenusOf(severalCases(), (json) => {
+			addChildCase(menu(json, 0).forms[0] as JsonObject);
 		});
 		expect(codesOf(reading)).toEqual([]);
-		expect(
-			counted(
-				reading,
-				`${F}/subcases-on-such-a-form-in-an-app-that-does-not-share-cases-or`,
-			),
-		).toBe(1);
+		expect(counted(reading, unreadChild)).toBe(1);
 	});
+
+	// Changing the menu in HQ leaves the question's old scalar starting
+	// value in the XForm. Only village still has a writer in another form.
+	it.each(["notes", "village"])(
+		"reports the missing case ID for a starting value from %s after switching to several cases",
+		async (property) => {
+			const reading = await readMenusOf(app(property), (json) => {
+				const details = menu(json, 1).case_details as JsonObject;
+				(details.short as JsonObject).multi_select = true;
+				const visit = menu(json, 1).forms[0] as JsonObject;
+				visit.post_form_workflow = "module";
+				addChildCase(visit);
+			});
+			expect(reading.findings).toMatchObject([
+				{
+					code: "expressions-and-data/session-data-datum-the-entry-does-not-supply",
+					place: { kind: "question", menu: 1, form: 0, path: "notes" },
+					detail: { reason: "parse:unknown-datum" },
+				},
+			]);
+			expect(counted(reading, unreadChild)).toBe(1);
+		},
+	);
 
 	it("claims a fallback under a workflow other than form by whether the menu offers it", async () => {
 		const outside = await readMenusOf(app(), (json) => {

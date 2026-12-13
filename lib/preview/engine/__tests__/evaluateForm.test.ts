@@ -17,6 +17,7 @@ import {
 import { previewAsMe } from "../identity";
 import { previewLookupData } from "../lookupEvaluation";
 import { createEvaluationApp } from "./evaluationFixture";
+import { engineFixtureInput } from "./fixtures/engineInput";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
 /** The root answer a proposed submission carries for the question `id`. */
@@ -693,6 +694,57 @@ it("uses the running Search's date-range values in a no-matches registration", a
 			value: "__range__2025-01-02__2025-03-04",
 		}),
 	);
+});
+
+it("keeps calculated numbers through an App Test JSON checkpoint", async () => {
+	const hidden = (id: string, calculate: string) =>
+		f({ kind: "hidden", id, calculate });
+	const { doc, formUuid } = engineFixtureInput(
+		[
+			{ kind: "int", id: "factor" },
+			hidden("positive", "1 div 0"),
+			hidden("negative", "-1 div 0"),
+			hidden("fraction", "0.0001"),
+			hidden("spelling", "'Infinity'"),
+			hidden("indeterminate", "0 div 0"),
+			hidden("zero", "-1 * 0"),
+			hidden("above", "#form/factor * #form/positive"),
+			hidden("below", "#form/factor * #form/negative"),
+			hidden("scaled", "#form/factor * #form/fraction"),
+			hidden("from_text", "#form/factor * #form/spelling"),
+			hidden("by_zero", "#form/factor div #form/zero"),
+		],
+		{ formUuid: testUuid("numeric-checkpoint"), formType: "survey" },
+	);
+	const identity = previewAsMe({ id: "member" }, doc);
+	if (!identity) throw new Error("Missing worker identity");
+	const context = {
+		identity,
+		device: androidDevice(),
+		cases: { rows: [], indices: [] },
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+		captureEntry: true,
+	};
+	const opened = await evaluateForm(doc, { formUuid, answers: [] }, context);
+	if (!opened.entry) throw new Error("Missing App Test entry.");
+	// Android recalculates only the dependents of the new answer. They must
+	// read the held numbers, even when their text would parse as NaN.
+	const resumed = await evaluateForm(
+		doc,
+		{ formUuid, answers: [{ path: "factor", value: "2" }] },
+		{ ...context, entry: JSON.parse(JSON.stringify(opened.entry)) },
+	);
+	expect(
+		Object.fromEntries(resumed.fields.map(({ path, value }) => [path, value])),
+	).toMatchObject({
+		above: "Infinity",
+		below: "-Infinity",
+		scaled: "2.0E-4",
+		from_text: "",
+		indeterminate: "",
+		zero: "0",
+		by_zero: "Infinity",
+	});
 });
 
 it("continues an entry without rerunning defaults, its query rows following the answer they read", async () => {

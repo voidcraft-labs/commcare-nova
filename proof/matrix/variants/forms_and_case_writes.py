@@ -14,6 +14,7 @@ import json
 from proof.matrix import ops
 from proof.matrix.bases import _pages
 from proof.matrix.bases.lookups import changes_lookup_data
+from proof.matrix.variants.menus_and_case_lists import _multi_select_households
 
 # The ends of a form HQ's form builder saves, which a question added last goes before.
 _DATA_END = "\t\t\t\t</data>"
@@ -475,7 +476,7 @@ def preload_read_later(authoring, app_id):
 def preload_in_a_multi_select_menu(authoring, app_id):
     """``hq-plain``'s households list choosing several cases, and its follow-up form's ``remark`` loaded from the
     case's ``remark``."""
-    ops.set_json(authoring, app_id, "/modules/0/case_details/short/multi_select", True)
+    _multi_select_households(authoring, app_id)
     ops.set_json(
         authoring,
         app_id,
@@ -484,11 +485,17 @@ def preload_in_a_multi_select_menu(authoring, app_id):
     )
 
 
+def return_to_the_screen_before_in_a_multi_select_menu(authoring, app_id):
+    """The household follow-up keeps previous_screen, which HQ no longer offers after multi-select is enabled."""
+    _multi_select_households(authoring, app_id)
+    ops.set_json(authoring, app_id, "/modules/0/forms/1/post_form_workflow", "previous_screen")
+
+
 def child_case_in_a_shared_multi_select_menu(authoring, app_id):
     """``hq-plain``'s households list choosing several cases, and its follow-up form opening a child case that writes
     no owner."""
+    _multi_select_households(authoring, app_id)
     ops.set_json(authoring, app_id, "/case_sharing", True)
-    ops.set_json(authoring, app_id, "/modules/0/case_details/short/multi_select", True)
     ops.set_json(
         authoring,
         app_id,

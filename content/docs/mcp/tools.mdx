@@ -367,6 +367,11 @@ number required by the next action. Omit `testId` from `read_app_test` to find r
 tests by purpose and source revision. Supply a returned identity to read retained steps and
 their app revision. Builder's **Test journeys** presents those same observations.
 
+After submission in Web Apps, a form can return to a list that no longer
+includes the selected case. The list can open empty even when other cases
+are available. If the app test offers `page` without `select`, the action
+`{kind: "page", offset: 0}` requests the first page again.
+
 Before the app's first save, journey tools explain that a saved workflow is
 needed. Existing test history remains readable while private app edits are
 pending.

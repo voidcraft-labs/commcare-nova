@@ -46,6 +46,13 @@ const shared = testUuid("shared-visit");
 const selection = testUuid("selected");
 const answer = testUuid("visit-answer");
 
+function firstSelection() {
+	return term({
+		kind: "session-datum",
+		datum: { kind: "form-selection", selection },
+	});
+}
+
 function visits(
 	parent: Exclude<Answer, "single_select">,
 	ordinary: Answer,
@@ -195,13 +202,7 @@ function visits(
 				target:
 					block === "close"
 						? { kind: "session" }
-						: {
-								kind: "expression",
-								expr: term({
-									kind: "session-datum",
-									datum: { kind: "form-selection", selection },
-								}),
-							},
+						: { kind: "expression", expr: firstSelection() },
 				placement: {
 					kind: "save-to-case",
 					path: ["nova_operations", "again"],
@@ -480,7 +481,7 @@ it("keeps a patient lookup when the earlier type change supplies its condition",
 			id: "promote",
 			action: "update",
 			caseType: "patient",
-			target: again.target,
+			target: { kind: "expression", expr: firstSelection() },
 			condition: eq(formField(answer), literal(1)),
 			retype: "admitted",
 		});
