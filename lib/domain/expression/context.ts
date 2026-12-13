@@ -137,11 +137,10 @@ import {
 	type FormFieldRef,
 	type FormNodeRef,
 	formReadNode,
+	isExpression,
 	isQueriedChoiceSlot,
 	isSearchChoiceSlot,
-	isSubmissionCaseLeaf,
 	type SlotContextRef,
-	type Term,
 } from "./types";
 
 export type LookupTypeIndex = ReadonlyMap<
@@ -357,7 +356,7 @@ export interface FormExpressionFacts extends FormStructure {
 	/** The expression that supplies the node's value before it is read by
 	 * another calculation, checked with the producer's own slot rules. */
 	calculatedSource?(
-		term: Term,
+		node: FormNodeRef,
 		lookupTables: LookupTypeIndex,
 	):
 		| {
@@ -1080,6 +1079,32 @@ function caseCalculationSlot(
 	};
 }
 
+/** The untyped Connect nodes whose values come from authored calculations. */
+export function connectCalculationSlot(
+	node: FormNodeRef,
+): FieldExpressionSlotRef | undefined {
+	if (node.kind === "connect-assessment" && node.role === "score")
+		return {
+			entity: "field",
+			uuid: node.activity,
+			slot: "assessment_user_score",
+		};
+	if (node.kind === "connect-delivery") {
+		const slot = {
+			"entity-id": "deliver_entity_id",
+			"entity-name": "deliver_entity_name",
+			"work-area-id": "deliver_work_area_id",
+		} as const;
+		const role = node.role;
+		if (
+			role === "entity-id" ||
+			role === "entity-name" ||
+			role === "work-area-id"
+		)
+			return { entity: "field", uuid: node.activity, slot: slot[role] };
+	}
+}
+
 function buildFormFacts(
 	doc: BlueprintDoc,
 	structure: FormStructure,
@@ -1162,36 +1187,36 @@ function buildFormFacts(
 	const result: FormExpressionFacts = {
 		...structure,
 		fields,
-		calculatedSource(term, lookupTables) {
+		calculatedSource(node, lookupTables) {
 			let slot: FieldExpressionSlotRef | FormExpressionSlotRef | undefined;
 			let answer: Expression | undefined;
 			let formatsInstant: boolean | undefined;
 			let choiceAnswer: boolean | undefined;
 			if (
-				term.kind === "field" &&
-				fields.get(term.uuid)?.hiddenValueSource === "calculate"
+				node.kind === "field" &&
+				fields.get(node.uuid)?.hiddenValueSource === "calculate"
 			) {
-				const field = doc.fields[term.uuid];
+				const field = doc.fields[node.uuid];
 				choiceAnswer =
 					field?.kind === "hidden" &&
 					(field.answerType === "single_select" ||
 						field.answerType === "multi_select");
-				slot = { entity: "field", uuid: term.uuid, slot: "calculate" };
-			} else if (isSubmissionCaseLeaf(term)) {
+				slot = { entity: "field", uuid: node.uuid, slot: "calculate" };
+			} else if (node.kind === "form-case-effect") {
 				const calculated = caseCalculationSlot(
 					doc,
 					structure,
 					facts,
-					term.node,
+					node,
 					hasTrimmedSibling,
 				);
 				slot = calculated?.slot;
 				answer = calculated?.answer;
 				formatsInstant = calculated?.formatsInstant;
-			}
+			} else slot = connectCalculationSlot(node);
 			if (!slot) return;
 			const value = answer ?? structure.expressionAt(slot);
-			if (!value) return;
+			if (!isExpression(value)) return;
 			let contexts = producers.get(lookupTables);
 			if (!contexts) {
 				contexts = new Map();

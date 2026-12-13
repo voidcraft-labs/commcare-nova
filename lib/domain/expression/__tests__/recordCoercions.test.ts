@@ -505,10 +505,24 @@ function afterSave(operation: CaseOperation) {
 	return selectionCondition(doc);
 }
 
-it("checks what a generated Save to Case property holds even when copied", () => {
+it("checks selection through copies of a generated property with a named or wildcard root", () => {
 	const withTotal = (value: Expression) => {
 		const doc = selectionDoc(
 			f({ kind: "hidden", id: "copied_total", calculate: total }),
+			f({
+				kind: "hidden",
+				id: "wildcard_total",
+				calculate: term({
+					kind: "form-node",
+					node: {
+						kind: "form-case-effect",
+						operation: saveAmount.uuid,
+						facet: { role: "property", name: "total" },
+					},
+					spelling: "absolute",
+					rootWildcard: true,
+				}),
+			}),
 		);
 		doc.forms[FORM].caseOperations?.splice(-1, 0, {
 			...saveAmount,
@@ -529,6 +543,7 @@ it("checks what a generated Save to Case property holds even when copied", () =>
 		generatedChoice("note"),
 		generatedChoice("observed_at"),
 		withFallback("#form/copied_total"),
+		withFallback("#form/wildcard_total"),
 	]) {
 		expect(text(source), source).toEqual([]);
 		for (const check of [number, mixedCodes])
@@ -536,6 +551,124 @@ it("checks what a generated Save to Case property holds even when copied", () =>
 				{ code: "incompatible-values" },
 			]);
 	}
+});
+
+it("checks both selection operands copied from a raw case ID and admits a lookup result", () => {
+	const operation = testUuid("edit-site");
+	const id = term({
+		kind: "form-node",
+		node: { kind: "form-case-effect", operation, facet: { role: "case-id" } },
+		spelling: "absolute",
+	});
+	const check = (raw: boolean) => {
+		const doc = selectionDoc(
+			f({ kind: "hidden", id: "id_copy", calculate: id }),
+			f({
+				kind: "hidden",
+				id: "id_codes",
+				answerType: "multi_select",
+				calculate: id,
+			}),
+		);
+		doc.forms[FORM].caseOperations?.splice(-1, 0, numericSave, {
+			uuid: operation,
+			id: "edit_site",
+			action: "update",
+			caseType: "site",
+			target: { kind: "expression", expr: total },
+			placement: {
+				kind: "save-to-case",
+				path: ["edit_site"],
+				...(raw && { keepTargetId: true as const }),
+			},
+			rename: term(literal("Visited")),
+		});
+		const context = slotContext(doc, CONDITION_SLOT, new Map());
+		if (!context) throw new Error("Missing condition.");
+		expect(checkExpression(eq(id, literal("1")), context).errors).toMatchObject(
+			[{ code: "arm-unavailable", reason: "form-node" }],
+		);
+		return selectionCondition(doc);
+	};
+	const lookup = check(false);
+	const raw = check(true);
+	for (const source of [
+		"selected-any(#form/id_codes, '1')",
+		withFallback("#form/id_copy"),
+	]) {
+		expect(lookup(source), source).toEqual([]);
+		expect(raw(source), source).toMatchObject([
+			{ code: "incompatible-values" },
+		]);
+	}
+});
+
+it("checks selection by id-of for a calculated case ID in a repeat and at opening", () => {
+	const repeat = testUuid("selection-rows");
+	const check = (repeated: boolean) => {
+		const doc = selectionDoc(
+			f({
+				uuid: repeat,
+				kind: "repeat",
+				id: "rows",
+				children: [f({ kind: "text", id: "item" })],
+			}),
+		);
+		const operations = doc.forms[FORM].caseOperations;
+		const referral = operations?.find((op) => op.uuid === OPERATION);
+		if (!operations || !referral) throw new Error("Missing referral.");
+		referral.forEach = { repeat };
+		operations.splice(-1, 0, numericSave, {
+			uuid: testUuid("make-site"),
+			id: "make_site",
+			action: "create",
+			caseType: "site",
+			target: { kind: "new", expr: total },
+			...(repeated && { forEach: { repeat } }),
+			name: term(literal("Site")),
+		});
+		return selectionCondition(doc)(withFallback("id-of('make_site')"));
+	};
+	expect(check(false)).toEqual([]);
+	expect(check(true)).toMatchObject([
+		{ code: "incompatible-values", path: ["values", 0, "if", "else"] },
+	]);
+});
+
+it("checks selection through the result branches of a Connect delivery calculation", () => {
+	const activity = testUuid("selection-visit");
+	const check = (fallback: Expression) => {
+		const doc = selectionDoc(
+			f({
+				uuid: activity,
+				kind: "connect_activity",
+				id: "visit",
+				activity: {
+					kind: "delivery",
+					name: "Visit",
+					entityName: ifExpr(
+						eq(read(NOTE), literal("x")),
+						read(NOTE),
+						fallback,
+					),
+				},
+			}),
+			f({
+				kind: "hidden",
+				id: "recipient",
+				calculate: term({
+					kind: "form-node",
+					node: { kind: "connect-delivery", activity, role: "entity-name" },
+					spelling: "absolute",
+				}),
+			}),
+		);
+		doc.connectRoles = ["deliver"];
+		doc.appSettings = { ...doc.appSettings, runsOnlyOn: "android" };
+		return selectionCondition(doc)(withFallback("#form/recipient"));
+	};
+	expect(check(term(literal("1")))).toEqual([]);
+	expect(check(numericNote)).toMatchObject([{ code: "incompatible-values" }]);
 });
 
 it("distinguishes a generated Save to Case link lookup from a raw target ID", () => {

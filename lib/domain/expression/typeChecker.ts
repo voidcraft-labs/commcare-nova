@@ -64,6 +64,7 @@ import {
 import {
 	activeRowScope,
 	choiceRowsAlwaysEmpty,
+	connectCalculationSlot,
 	type ExpressionContext,
 	type FormExpressionFacts,
 	isOpeningValueRead,
@@ -5235,34 +5236,8 @@ function inferTerm(
 				term.node.role === "time-estimate"
 			)
 				return nodes("int", "string");
-			if (term.node.kind === "connect-assessment" && term.node.role === "score")
-				return generatedCalculation(
-					{
-						entity: "field",
-						uuid: term.node.activity,
-						slot: "assessment_user_score",
-					},
-					ctx,
-					several,
-				);
-			if (term.node.kind === "connect-delivery") {
-				const slot = {
-					"entity-id": "deliver_entity_id",
-					"entity-name": "deliver_entity_name",
-					"work-area-id": "deliver_work_area_id",
-				} as const;
-				const role = term.node.role;
-				if (
-					role === "entity-id" ||
-					role === "entity-name" ||
-					role === "work-area-id"
-				)
-					return generatedCalculation(
-						{ entity: "field", uuid: term.node.activity, slot: slot[role] },
-						ctx,
-						several,
-					);
-			}
+			const slot = connectCalculationSlot(term.node);
+			if (slot) return generatedCalculation(slot, ctx, several);
 			return nodes("text", "string");
 		}
 		case "table-column": {
@@ -7615,6 +7590,21 @@ function checkMultiSelectContains(
 	}
 }
 
+/** A Hidden Value can copy a node that a submission rule cannot read
+ * directly. Follow its identity in any spelling. id-of reads the same
+ * attribute as a form path to the earlier create's case ID. */
+function selectionSourceNode(output: Expression): FormNodeRef | undefined {
+	if (output.kind === "id-of")
+		return {
+			kind: "form-case-effect",
+			operation: output.opUuid,
+			facet: { role: "case-id" },
+		};
+	if (output.kind !== "term") return;
+	if (output.term.kind === "form-node") return output.term.node;
+	if (output.term.kind === "field") return output.term;
+}
+
 /** XPathSelectedFunc.multiSelected needs two strings. A Hidden Value can
  * return a Boolean in one branch even when another gives it a choice type.
  * Keep the diagnostic on the operand that reads it in this expression. */
@@ -7635,11 +7625,9 @@ function checkSelectionOperand(
 		// wireLiteral quotes Booleans but never numbers, even annotated ones.
 		if (literal) return typeof literal.value === "number";
 		if (isConditionArm(output)) return true;
-		if (output.kind === "term" && "form" in scope) {
-			const source = scope.form?.calculatedSource?.(
-				output.term,
-				scope.lookupTables,
-			);
+		const node = selectionSourceNode(output);
+		if (node && "form" in scope) {
+			const source = scope.form?.calculatedSource?.(node, scope.lookupTables);
 			// Recalculate.wrapData casts a Date to choice text, but handles
 			// numbers and Booleans first. A shared calculation can also reach
 			// this selection along a path with no choice answer.
