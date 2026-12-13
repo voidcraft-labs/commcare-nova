@@ -216,20 +216,14 @@ export function reorderDetailTabFields(
 	return planDetailTabGroups(moduleUuid, config, groups);
 }
 
-export function storedWalk(column: Column): boolean {
+/** The saved Details position still supplies the wording and the row a
+ * reveal will read, even when Results reads the same link from the menu. */
+export function hiddenDetailWalk(column: Column): boolean {
 	return (
 		column.kind !== "calculated" &&
 		column.via !== undefined &&
-		column.notOnList === true &&
 		column.visibleInDetail === false
 	);
-}
-
-// A Results-only field reads the selected case, regardless of where its
-// unused Details position happens to be.
-function walkSource(column: Column, tabs: ReadonlyMap<Uuid, DetailTab>) {
-	if (column.visibleInDetail === false && !column.notOnList) return;
-	return tabs.get(column.uuid);
 }
 
 /** A saved link must keep its source even if an edit changes only its
@@ -250,9 +244,9 @@ export function changedStoredWalk(
 ) {
 	if (!before.detailTabs && !after.detailTabs) return;
 	if (
-		!(replacement && storedWalk(replacement)) &&
-		!before.columns.some(storedWalk) &&
-		!after.columns.some(storedWalk)
+		!(replacement && hiddenDetailWalk(replacement)) &&
+		!before.columns.some(hiddenDetailWalk) &&
+		!after.columns.some(hiddenDetailWalk)
 	)
 		return;
 	const previous = new Map(
@@ -275,11 +269,22 @@ export function changedStoredWalk(
 			old.kind === "calculated" ||
 			!sameColumnVia(old.via, column.via) ||
 			old.field !== column.field ||
-			(!storedWalk(old) && !storedWalk(column))
+			(!hiddenDetailWalk(old) && !hiddenDetailWalk(column))
 		)
 			continue;
-		const from = walkSource(old, oldTabs);
-		const to = walkSource(column, nextTabs);
+		// Taking a Results-only field off the list (or undoing that edit)
+		// transfers its menu origin to the saved position. Otherwise compare
+		// the Details rows independently of the field's use on Results.
+		const transfersMenuOrigin =
+			old.visibleInDetail === false &&
+			column.visibleInDetail === false &&
+			old.notOnList !== column.notOnList;
+		const from =
+			transfersMenuOrigin && !old.notOnList ? undefined : oldTabs.get(old.uuid);
+		const to =
+			transfersMenuOrigin && !column.notOnList
+				? undefined
+				: nextTabs.get(column.uuid);
 		if (from && from.uuid === to?.uuid && checkedTabs.has(from.uuid)) continue;
 		if (deepEqual(from?.rowSource, to?.rowSource)) continue;
 		// A changed filter can keep the same kind of record. Tab identity
@@ -294,7 +299,7 @@ export function changedStoredWalk(
 			checkedTabs.add(from.uuid);
 			continue;
 		}
-		return { column, from, wasHidden: storedWalk(old) };
+		return { column, from, wasHidden: hiddenDetailWalk(old) };
 	}
 }
 

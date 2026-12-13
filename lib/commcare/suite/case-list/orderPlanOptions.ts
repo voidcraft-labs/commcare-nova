@@ -50,9 +50,9 @@ import { classifyRelatedCaseSearchExpression } from "../case-search/relatedCaseP
 import { columnPropertyPath, hqColumnFieldText } from "../wire";
 import { bindCaseTextVariables, caseTextKeyVariants } from "./calculationText";
 import {
+	hqOptionLabelField,
 	intervalColumnDisplayXpath,
 	linkColumnDisplayXpath,
-	plainSelectDisplayXpath,
 } from "./columns";
 import { detailBindings } from "./detailBindings";
 import {
@@ -243,9 +243,7 @@ export function hqExpressionField(
 			) {
 				return path;
 			}
-			return plainSelectDisplayXpath(path, property, doc, (_option, index) =>
-				w.hqEnumVar(index),
-			);
+			return hqOptionLabelField(path, property, doc);
 		}
 		case "interval":
 			return intervalColumnDisplayXpath(column, w.hqEnumVar(0));

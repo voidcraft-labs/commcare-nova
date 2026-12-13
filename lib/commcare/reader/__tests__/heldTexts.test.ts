@@ -39,6 +39,7 @@ import { formWireName } from "@/lib/domain/formWireName";
 import {
 	idMappingColumn,
 	idMappingEntry,
+	intervalColumn,
 	NO_SEARCH_SCREEN_TITLE,
 	plainColumn,
 } from "@/lib/domain/modules";
@@ -48,7 +49,7 @@ import type { Uuid } from "@/lib/domain/uuid";
 import { localAppStringTable } from "../../appStrings";
 import { compileCcz } from "../../compiler";
 import { expandDoc } from "../../expander";
-import { localeFileIssue } from "../../localeFile";
+import { localeFileIssue, readLocaleFileAsCore } from "../../localeFile";
 import { runValidation } from "../../validator/runner";
 import { patients, uuid } from "../caseList/__tests__/fixtures";
 import { holdText, unheldText } from "../heldText";
@@ -1736,6 +1737,50 @@ describe("a Search text compared with what CommCare HQ shows", () => {
 	});
 });
 
+it("keeps mapping and interval overrides on their individual list and Search screens", async () => {
+	const original = inSpanish(
+		patients(
+			[
+				plainColumn(uuid(1), "case_name", "Name"),
+				idMappingColumn(uuid(2), "notes", "Notes", [
+					idMappingEntry("a", "Alpha"),
+					idMappingEntry("b", "Beta"),
+				]),
+				intervalColumn(uuid(3), "dob", "Due", 7, "days", "flag", "Late"),
+			],
+			{ search: { workflow: "skipToResults" } },
+		),
+		new Map(),
+	);
+	const interval =
+		"case_if(dob  '', $nova_text_0000000000, if(today() - date(dob) > 7, $nova_text_0000000000, ''))_3.enum.knova_text_0000000000";
+	const overrides = {
+		"m0.case_short.case_notes_2.enum.kb": "Segunda",
+		"m0.search_long.case_notes_2.enum.kb": "Segunda visita",
+		[`m0.case_long.${interval}`]: "Retraso",
+		[`m0.search_short.${interval}`]: "Fuera de plazo",
+	};
+	const { draft } = await read(original, (body) => {
+		const translations = body.translations as Record<string, JsonObject>;
+		Object.assign(translations.es, overrides);
+	});
+	const app = expandDoc(draft.doc);
+	expect(app.translations?.es).toMatchObject(overrides);
+	const archive = new AdmZip(
+		compileCcz(app, draft.doc.appName, draft.doc, {
+			runtimeTarget: TEST_RUNTIME_TARGET,
+		}),
+	);
+	const spanish = readLocaleFileAsCore(
+		archive.readAsText("es/app_strings.txt"),
+	);
+	for (const [id, text] of Object.entries(overrides))
+		expect(spanish.get(id)).toBe(text);
+	expect(spanish.get("m0.case_short.case_notes_2.enum.ka")).toBe("Alpha");
+	expect(spanish.get("m0.case_long.case_notes_2.enum.kb")).toBe("Beta");
+	expect(spanish.get(`m0.case_short.${interval}`)).toBe("Late");
+});
+
 /**
  * An app translation over a choice's label is that output's own wording, held as a device shows
  * it: the two characters `\n` a line break, the text before a carriage return whose rest defines
@@ -1743,8 +1788,9 @@ describe("a Search text compared with what CommCare HQ shows", () => {
  * cannot hold, or held raw into a document the gate refuses; and the label itself changed.
  */
 describe("an app translation over a choice's label", () => {
-	/** The key Nova's build writes the choice's label under on the case list's row. */
-	const KEY = "m0.case_short.case_stage_2.enum.knova_text_0";
+	/** HQ removes the equals sign and keeps the spaces on either side. */
+	const KEY =
+		"m0.case_short.case_if(stage  'a', $nova_text_0000000000, stage)_2.enum.knova_text_0000000000";
 	const UNIT = casePropertyOptionTranslationUnitId("patient", "stage", "a");
 	const fra = "fra" as LanguageTag;
 	const optionDoc = (): BlueprintDoc => {
@@ -1829,6 +1875,7 @@ describe("an app translation over a choice's label", () => {
 		// The choice's own label keeps its text: no app translation folds into it.
 		expect(draft.doc.localization?.translations[fra]?.[UNIT]).toBeUndefined();
 		expect(held).toHaveLength(1);
+		expect(expandDoc(draft.doc).translations?.fr[KEY]).toBe(held[0]?.[1].value);
 		return {
 			value: held[0]?.[1].value,
 			workerRecords: draft.facts.sameStateRewrites.filter(
