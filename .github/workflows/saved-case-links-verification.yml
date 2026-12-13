@@ -26,20 +26,52 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Verify the saved menu, deep link and exact cases in the previous task
-        run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formOpeningAction.postgres,formLinkEvaluation}.test.ts -t 'closed episode|episode list|closed child ID|skipped child create|first Web Apps choice that rejects|opened through another menu|second menu lists|closed household|resumes Previous before|form-link worker|evaluateAfterSubmit|formLinkEvalContext|carriedCaseFor|projectTargetCaseSelections'
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
-      - name: Check the submitted choices against the earlier reader
+      - name: Check calculated targets and names for the same selection
+        run: npm test -- --maxWorkers=2 lib/commcare/__tests__/sharedEntryNavigation.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts
+      - name: Confirm differences on earlier targets
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=fb391159 --worktree -- lib/case-store/{postgres/store,submission}.ts lib/preview/{app-tests/submission,engine/{automaticCaseCarry,formLinkEvaluation,caseDataBinding,formOpeningAction}}.ts
+          git restore --source=0e0e8c0a --worktree -- lib/domain/caseLinkOwners.ts lib/commcare/validator/rules/caseOperations.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formOpeningAction.postgres,formLinkEvaluation}.test.ts -t 'closed episode|episode list|closed child ID|skipped child create|first Web Apps choice that rejects|opened through another menu|second menu lists|closed household|resumes Previous before' > "$RUNNER_TEMP/previous" 2>&1; then
-            tail -20 "$RUNNER_TEMP/previous"
+          if npm test -- --maxWorkers=2 lib/commcare/__tests__/sharedEntryNavigation.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts -t 'assigns the link only to the selected household|worker type|retained removal on the calculated worker' > "$RUNNER_TEMP/old" 2>&1; then
+            tail -20 "$RUNNER_TEMP/old"
             exit 1
           fi
-          grep -E 'FAIL +|Tests +|^AssertionError|^Error:|Test Files' "$RUNNER_TEMP/previous" | head -80
-          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/previous"
+          git restore --worktree -- lib/domain/caseLinkOwners.ts lib/commcare/validator/rules/caseOperations.ts
+          tail -100 "$RUNNER_TEMP/old"
+          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/old"
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - uses: actions/cache/restore@v6
+        if: ${{ !cancelled() }}
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+        if: ${{ !cancelled() }}
+      - name: Check the Advanced list with its own Browse command
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 1
+        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts --grep 'Browse has its own menu item'
+      - name: Compare the earlier command-first opening in the same browser
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 1
+        run: |
+          git restore --source=8c2de608 --worktree -- lib/preview components/preview
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts --grep 'Browse has its own menu item' > "$RUNNER_TEMP/previous" 2>&1; then
+            tail -18 "$RUNNER_TEMP/previous"
+            exit 1
+          fi
+          tail -52 "$RUNNER_TEMP/previous"
+          grep -q '1 failed' "$RUNNER_TEMP/previous"
+      - name: Inspect failed browser screens
+        if: failure()
+        run: find e2e -name error-context.md -exec head -120 {} \;

@@ -32,11 +32,13 @@ import {
 	servedExport,
 } from "@/lib/deployment/reading/__tests__/novaReading";
 import { analyzeCaseOperationTargetOrder } from "@/lib/doc/caseOperationOrder";
+import { toPersistableDoc } from "@/lib/doc/fieldParent";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
 import {
 	advancedSearchInputDef,
 	type BlueprintDoc,
+	blueprintDocSchema,
 	calculatedColumn,
 	type FormCaseSelection,
 	implicitFormSelectionId,
@@ -1176,6 +1178,75 @@ describe("a saved case ID beside another connection", () => {
 			expect(codes(doc)).toEqual(
 				sameTag ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
 			);
+		},
+	);
+
+	it.each([
+		["nested", MEMBERS],
+		["containing", HOUSEHOLDS],
+	] as const)(
+		"assigns the link only to the selected household when the update names the %s menu",
+		(_, menu) => {
+			const link = {
+				identifier: "companion",
+				targetType: "pet",
+				relationship: "child",
+			} as const;
+			const { doc } = advancedFixture({
+				formType: "followup",
+				menu: "members",
+				heldKind: false,
+				nested: true,
+				operations: () => [
+					{ uuid: OP("own"), id: "household", action: "own" },
+					{
+						uuid: OP("connect"),
+						id: "connect",
+						action: "update",
+						// This saved label never assigns a type. The block writes
+						// an answer and saves the link ID without a type guard.
+						caseType: "visit",
+						target: { kind: "expression", expr: chosen(menu) },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "connect"],
+							keepTargetId: true,
+						},
+						writes: [{ property: "remark", value: read("name") }],
+						links: [
+							{
+								...link,
+								target: { kind: "expression", expr: term(literal("pet-42")) },
+								keepTargetId: true,
+							},
+						],
+					},
+				],
+			});
+			// Both menus use the same household. There is no second choice.
+			delete doc.modules[MEMBERS].parentCaseModuleUuid;
+			doc.modules[MEMBERS].caseType = "household";
+			blueprintDocSchema.parse(toPersistableDoc(doc));
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+			const target = findOne(
+				(element) =>
+					element.name === "bind" &&
+					element.attribs.nodeset ===
+						"/data/nova_operations/connect/case/@case_id",
+				memberForm(doc).xml.children,
+			);
+			expect(target?.attribs.calculate).toBe(
+				"instance('commcaresession')/session/data/case_id",
+			);
+			for (const catalog of [
+				appCaseRelationCatalog(doc),
+				new CaseRelationCatalog(catalogAsRead(doc)),
+			]) {
+				for (const { name } of doc.caseTypes ?? [])
+					expect(catalog.edges(name, link.identifier)).toEqual(
+						name === "household" ? [link] : [],
+					);
+			}
 		},
 	);
 

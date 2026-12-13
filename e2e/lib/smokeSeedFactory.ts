@@ -928,8 +928,12 @@ export async function createSmokeBuilders(
 	async function seedAllocatedChild(menu: "shared list" | "separate Browse") {
 		const appId = await seedRuntimeApp("Episode review", (id) => {
 			const { doc, episodes } = allocatedChildDoc(id);
-			if (menu === "separate Browse")
-				doc.modules[episodes].caseListMenuItem = {};
+			if (menu === "separate Browse") {
+				// In a Basic menu, Browse and the forms share their first
+				// case. Here the form command precedes its own case list.
+				doc.modules[episodes].heldKind = "advanced";
+				doc.modules[episodes].caseListMenuItem = { label: "Browse" };
+			}
 			return doc;
 		});
 		await caseStore.insert({

@@ -118,6 +118,7 @@ import {
 import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
 import {
 	automaticCarriedTypes,
+	caseEntryTypes,
 	caseLinkEntriesOf,
 	directLinkEffects,
 	savedWriteTypesDependOnLayout,
@@ -309,12 +310,18 @@ export function sharedEntryWriteFindings(
 	const shared = entry.shadowOf;
 	const parent = shared && doc.forms[shared.form];
 	if (!parent || parent.shadowOf) return [];
+	const choices = caseEntryTypes(doc, parent.uuid, entry.uuid);
 	const changed = orderedCaseOperations(parent).flatMap((op) => {
-		const actual = entryOperationCaseType(doc, entry.uuid, op);
-		return actual !== undefined &&
-			actual !== operationCaseType(doc, parent.uuid, op)
-			? [{ op, actual }]
-			: [];
+		const declared = operationCaseType(doc, parent.uuid, op);
+		const label = entryOperationCaseType(doc, entry.uuid, op);
+		const types = new Set<string>();
+		if (label !== undefined && label !== declared) types.add(label);
+		// A calculated choice checks that the ID exists. Its label can't
+		// protect a worker record or prevent another case from becoming one.
+		for (const type of choices.get(op.uuid) ?? [])
+			if ((type === USERCASE_CASE_TYPE) !== (declared === USERCASE_CASE_TYPE))
+				types.add(type);
+		return types.size ? [{ op, declared, types }] : [];
 	});
 	if (!changed.length) return [];
 	const ctx = operationRuleContext(
@@ -326,9 +333,8 @@ export function sharedEntryWriteFindings(
 		lookupTables,
 	);
 	const errors: ValidationError[] = [];
-	for (const { op, actual } of changed) {
-		const worker = actual === USERCASE_CASE_TYPE;
-		const declared = operationCaseType(doc, parent.uuid, op);
+	for (const { op, declared, types } of changed) {
+		const worker = types.has(USERCASE_CASE_TYPE);
 		if (worker || declared === USERCASE_CASE_TYPE) {
 			const placements = planPlacements(doc, parent.uuid).placements;
 			const block = placements.get(op.uuid);
@@ -381,11 +387,22 @@ export function sharedEntryWriteFindings(
 		} else if (worker && op.action !== "own") {
 			errors.push(
 				...workerRecordFindings(ctx, [
-					{ ...op, caseType: actual, target: { kind: "worker-record" } },
+					{
+						...op,
+						caseType: USERCASE_CASE_TYPE,
+						target: { kind: "worker-record" },
+					},
 				]),
 			);
 		}
-		validateWrites(ctx, op, op.retype ?? actual, worker, errors);
+		for (const actual of types)
+			validateWrites(
+				ctx,
+				op,
+				op.retype ?? actual,
+				actual === USERCASE_CASE_TYPE,
+				errors,
+			);
 	}
 	return errors.map((finding) => ({
 		...finding,

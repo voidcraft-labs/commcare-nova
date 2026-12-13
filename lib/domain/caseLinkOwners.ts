@@ -669,6 +669,33 @@ function substringBounds(value: Expression) {
 	return { text, prefix: start.term.value, suffix: -end.term.value };
 }
 
+// Nested entries can read one choice through their own menu or the
+// containing menu. Match the entry's references before following any
+// calculated choice. A shared form body uses its original menu aliases.
+function menuAliases(doc: PersistableDoc, form: Uuid) {
+	const module = firstModuleListingForm(doc.formOrder, form);
+	if (!module || !doc.modules[module]?.parentModuleUuid) return;
+	const aliases = new Map<Uuid, Uuid[]>();
+	for (const row of entrySelections(frameDoc(doc), {
+		kind: "form",
+		module,
+		form,
+	})) {
+		const choice = row.refs.find((ref) => ref.kind === "form-selection");
+		const names = row.refs.flatMap((ref) =>
+			ref.kind === "selected-case" && ref.module !== row.module
+				? [ref.module]
+				: [],
+		);
+		if (names.length)
+			aliases.set(
+				choice?.selection ?? implicitFormSelectionId(form, row.module),
+				names,
+			);
+	}
+	return aliases;
+}
+
 function openingChoices(
 	doc: PersistableDoc,
 	formUuid: Uuid,
@@ -838,11 +865,13 @@ function openingChoices(
 		}
 		return id;
 	};
+	const aliases = menuAliases(doc, entry);
 	for (const row of orderCaseSelections(doc, entry)) {
 		const source = row.source;
 		let id: SelectionId = `selection:${row.uuid}`;
 		if (source.kind === "choose") {
 			menus.set(source.module, id);
+			for (const alias of aliases?.get(row.uuid) ?? []) menus.set(alias, id);
 			types.set(
 				id,
 				new Set([
@@ -874,10 +903,15 @@ function openingChoices(
 	// A menu reference in the shared questions names the parent's choice,
 	// even when the entry used another list to supply it.
 	const original = orderCaseSelections(doc, formUuid);
+	const originalAliases =
+		entry === formUuid ? aliases : menuAliases(doc, formUuid);
 	menus.clear();
 	for (const row of original) {
 		const id = selected.get(row.uuid);
-		if (id && row.source.kind === "choose") menus.set(row.source.module, id);
+		if (!id || row.source.kind !== "choose") continue;
+		menus.set(row.source.module, id);
+		for (const alias of originalAliases?.get(row.uuid) ?? [])
+			menus.set(alias, id);
 	}
 	const own = orderSelectionIndex(doc, formUuid, { kind: "session" });
 	if (own !== undefined) session = selected.get(original[own].uuid);
@@ -1007,18 +1041,22 @@ function openingChoices(
 	};
 }
 
-/** All opening choices for a directly addressed case, before any change
- * executes. Even a single calculated choice can differ from its label. */
+/** Opening choices for a directly addressed case, before any change
+ * executes. Even a single calculated choice can differ from its label.
+ * Check one entry for a finding, or all entries for the app's links. */
 export function caseEntryTypes(
 	doc: PersistableDoc,
 	formUuid: Uuid,
+	entryUuid?: Uuid,
 ): ReadonlyMap<Uuid, ReadonlySet<string>> {
 	const menu = firstModuleListingForm(doc.formOrder, formUuid);
 	const moduleType =
 		menu === undefined ? undefined : doc.modules[menu]?.caseType;
 	const operations = orderedCaseOperations(doc.forms[formUuid]);
 	const result = new Map<Uuid, Set<string>>();
-	for (const entry of caseLinkEntriesOf(doc, formUuid)) {
+	const entries =
+		entryUuid === undefined ? caseLinkEntriesOf(doc, formUuid) : [entryUuid];
+	for (const entry of entries) {
 		const { targets, types } = openingChoices(
 			doc,
 			formUuid,
