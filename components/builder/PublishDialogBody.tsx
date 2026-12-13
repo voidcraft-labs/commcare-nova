@@ -1697,7 +1697,7 @@ export function PublishDialogBody({
 	/* Only an explicit publish-over button sends consent. A plain Upload,
 	 * including a retry after a network error, never sends a hidden tick. */
 	const uploadDiscards =
-		status.type === "refused"
+		remoteChangesToConfirm.length > 0
 			? discardRemoteChanges
 			: publishOverChosen
 				? [requestedDiscard]

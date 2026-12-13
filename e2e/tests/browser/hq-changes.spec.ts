@@ -193,25 +193,28 @@ const APP_CHANGE: DeploymentRemoteChange = {
 	canBringIn: true,
 };
 
-/** A publish that stopped on a change made in CommCare HQ to the app. */
-const CHANGED_IN_HQ = {
-	success: false,
-	refusal: {
-		phase: "preflight",
-		failure: {
-			code: "hq_changed",
-			message:
-				"Something in this app changed in CommCare HQ since Nova last published it, so Nova stopped before sending anything. Here's what changed.",
-			details: ["Clinic visits"],
+/** A publish stopped on these changes in CommCare HQ. */
+function changedInHq(remoteChanges: readonly DeploymentRemoteChange[]) {
+	return {
+		success: false,
+		refusal: {
+			phase: "preflight",
+			failure: {
+				code: "hq_changed",
+				message: hqChangedMessage(remoteChanges),
+				details: remoteChanges.map((change) => change.name),
+			},
+			resourceConflicts: [],
+			remoteChanges,
+			confirmationsNeeded: [],
+			webAppsChange: null,
+			placementMoves: null,
 		},
-		resourceConflicts: [],
-		remoteChanges: [APP_CHANGE],
-		confirmationsNeeded: [],
-		webAppsChange: null,
-		placementMoves: null,
-	},
-	preview_project_space: null,
-} satisfies PublishResponseBody;
+		preview_project_space: null,
+	} satisfies PublishResponseBody;
+}
+
+const CHANGED_IN_HQ = changedInHq([APP_CHANGE]);
 
 /** A publish that landed. */
 const LANDED = {
@@ -711,6 +714,22 @@ const unchangedSave = {
 	reviewDigest: REVIEW_DIGEST,
 } satisfies HqChangesReview;
 
+async function recordUnchangedSave(
+	routes: RemovableRoutes,
+	finish?: Promise<void>,
+) {
+	await recorded(routes, "/api/commcare/changes/review", (route) =>
+		fulfillStream(route, stream(unchangedSave)),
+	);
+	return recorded(routes, "/api/commcare/changes/bring-in", async (route) => {
+		if (finish !== undefined) await finish;
+		await fulfillStream(
+			route,
+			stream({ kind: "recorded", deployment: recordView() }),
+		);
+	});
+}
+
 test("a save in CommCare HQ that changed nothing is recorded and the publish goes ahead by itself", async ({
 	page,
 }) => {
@@ -723,18 +742,7 @@ test("a save in CommCare HQ that changed nothing is recorded and the publish goe
 			(route, index) =>
 				route.fulfill({ json: index === 0 ? CHANGED_IN_HQ : LANDED }),
 		);
-		await recorded(routes, "/api/commcare/changes/review", (route) =>
-			fulfillStream(route, stream(unchangedSave)),
-		);
-		const bringIns = await recorded(
-			routes,
-			"/api/commcare/changes/bring-in",
-			(route) =>
-				fulfillStream(
-					route,
-					stream({ kind: "recorded", deployment: recordView() }),
-				),
-		);
+		const bringIns = await recordUnchangedSave(routes);
 		await publish(page);
 
 		await expect(
@@ -773,20 +781,7 @@ test("a save in CommCare HQ that changed nothing leaves Upload available after a
 			(route, index) =>
 				route.fulfill({ json: index === 0 ? CHANGED_IN_HQ : LANDED }),
 		);
-		await recorded(routes, "/api/commcare/changes/review", (route) =>
-			fulfillStream(route, stream(unchangedSave)),
-		);
-		const bringIns = await recorded(
-			routes,
-			"/api/commcare/changes/bring-in",
-			async (route) => {
-				await finishRecording.promise;
-				await fulfillStream(
-					route,
-					stream({ kind: "recorded", deployment: recordView() }),
-				);
-			},
-		);
+		const bringIns = await recordUnchangedSave(routes, finishRecording.promise);
 		await publish(page);
 		await expect.poll(() => bringIns.length).toBe(1);
 		await expect.poll(() => streams.openedBy("own")).toBe(1);
@@ -837,61 +832,77 @@ test("a save in CommCare HQ that changed nothing leaves Upload available after a
 	}
 });
 
+const table = {
+	kind: "lookup-table",
+	novaResourceId: "table-clinics",
+	observedDigest: "digest-clinics",
+} as const;
+const tableChange: DeploymentRemoteChange = {
+	...table,
+	name: "Clinics",
+	identity: "clinics",
+	parts: ["A row changed"],
+	note: null,
+	baselineKnown: true,
+	since: PUBLISHED,
+	canBringIn: false,
+};
+
+test("a plain Upload after a lost reply never carries a hidden table overwrite", async ({
+	page,
+}) => {
+	const routes = removableRoutes(page);
+	try {
+		await answerNova(page, () => [recordView()]);
+		const uploads = await recorded(
+			routes,
+			"/api/commcare/upload",
+			(route, index) =>
+				index === 1
+					? route.abort("failed")
+					: route.fulfill({ json: changedInHq([tableChange]) }),
+		);
+		await publish(page);
+		const clinics = page.getByRole("checkbox", {
+			name: "Publish over this Clinics",
+		});
+		await clinics.check();
+		await page
+			.getByRole("button", { name: "Publish over these changes" })
+			.click();
+		await page.getByRole("button", { name: "Upload", exact: true }).click();
+		await expect(clinics).toBeVisible();
+		await expect(clinics).not.toBeChecked();
+		expect(uploads[1]).toMatchObject({ discard_remote_changes: [table] });
+		expect(uploads[2]).toMatchObject({ discard_remote_changes: [] });
+	} finally {
+		await routes.removeAll();
+		await closePageWithUnload(page);
+	}
+});
+
 test("recording an unchanged HQ app keeps table and place choices visible after a peer edit", async ({
 	page,
 }) => {
-	const table = {
-		kind: "lookup-table",
-		novaResourceId: "table-clinics",
-		observedDigest: "digest-clinics",
-	} as const;
 	const place = {
 		kind: "location",
 		novaResourceId: "place-north",
 		observedDigest: "digest-north",
 	} as const;
-	const resources: DeploymentRemoteChange[] = [
-		{
-			...table,
-			name: "Clinics",
-			identity: "clinics",
-			parts: ["A row changed"],
-			note: null,
-			baselineKnown: true,
-			since: PUBLISHED,
-			canBringIn: false,
-		},
-		{
-			...place,
-			name: "North",
-			identity: "north",
-			parts: ["The name changed"],
-			note: null,
-			baselineKnown: true,
-			since: PUBLISHED,
-			canBringIn: false,
-		},
-	];
-	function refused(
-		remoteChanges: DeploymentRemoteChange[],
-	): PublishResponseBody {
-		return {
-			...CHANGED_IN_HQ,
-			refusal: {
-				...CHANGED_IN_HQ.refusal,
-				remoteChanges,
-				failure: {
-					code: "hq_changed",
-					message: hqChangedMessage(remoteChanges),
-					details: remoteChanges.map((change) => change.name),
-				},
-			},
-		};
-	}
+	const placeChange: DeploymentRemoteChange = {
+		...place,
+		name: "North",
+		identity: "north",
+		parts: ["The name changed"],
+		note: null,
+		baselineKnown: true,
+		since: PUBLISHED,
+		canBringIn: false,
+	};
 	const nextTable = { ...table, observedDigest: "digest-new-rows" };
 	const answers = [
-		refused([APP_CHANGE, ...resources]),
-		refused([{ ...resources[0], ...nextTable }, resources[1]]),
+		changedInHq([APP_CHANGE, tableChange, placeChange]),
+		changedInHq([{ ...tableChange, ...nextTable }, placeChange]),
 		LANDED,
 	];
 	const streams = await appStreams();
@@ -905,20 +916,7 @@ test("recording an unchanged HQ app keeps table and place choices visible after 
 			"/api/commcare/upload",
 			(route, index) => route.fulfill({ json: answers[index] }),
 		);
-		await recorded(routes, "/api/commcare/changes/review", (route) =>
-			fulfillStream(route, stream(unchangedSave)),
-		);
-		const bringIns = await recorded(
-			routes,
-			"/api/commcare/changes/bring-in",
-			async (route) => {
-				await finishRecording.promise;
-				await fulfillStream(
-					route,
-					stream({ kind: "recorded", deployment: recordView() }),
-				);
-			},
-		);
+		const bringIns = await recordUnchangedSave(routes, finishRecording.promise);
 		await publish(page);
 		await expect.poll(() => bringIns.length).toBe(1);
 		const clinics = page.getByRole("checkbox", {

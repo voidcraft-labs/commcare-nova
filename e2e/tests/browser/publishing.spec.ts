@@ -2657,7 +2657,10 @@ test("an unanswered Stop updates the Publishing card after the dialog moves to a
 		);
 		await expect.poll(() => Boolean(recovery)).toBe(true);
 		await confirm.getByRole("button", { name: STOP_PUBLISHING_CANCEL }).click();
-		await choose(page, "Project space", "Beta");
+		await expect(confirm).toHaveCount(0);
+		await dialog.getByRole("button", { name: "Back", exact: true }).click();
+		await choose(page, "Project space", "Beta", false);
+		await reviewDestination(page);
 		await expect(upload).toBeDisabled();
 
 		view = stoppedView();
@@ -2670,19 +2673,17 @@ test("an unanswered Stop updates the Publishing card after the dialog moves to a
 		await expect(dialog).toHaveCount(0);
 		const stopped = await cardDate(page, STOPPED_AT);
 		await expect(
-			page
-				.getByRole("article")
-				.getByText(
-					endedLine(
-						{
-							byName: "Ada Lovelace",
-							reason: "stopped",
-							heldByAnotherApp: false,
-						},
-						stopped,
-					),
-					{ exact: true },
+			page.getByRole("article").getByText(
+				endedLine(
+					{
+						byName: "Ada Lovelace",
+						reason: "stopped",
+						heldByAnotherApp: false,
+					},
+					stopped,
 				),
+				{ exact: true },
+			),
 		).toBeVisible();
 		await expect(stop).toHaveCount(0);
 	} finally {
