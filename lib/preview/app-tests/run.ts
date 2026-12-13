@@ -1067,8 +1067,9 @@ async function postAppTestClaims(
 					selections: next.selections,
 				})
 			: [];
-	const posted = claimableCaseIds([...atResult, ...atForm]);
-	if (posted.length === 0) return { context, state: next };
+	const selected = [...atResult, ...atForm];
+	if (!selected.length) return { context, state: next };
+	const posted = claimableCaseIds(selected);
 	if (
 		context.rules.inlineSearchCaseNotHeld === "refresh-required" &&
 		claimableCaseIds(atForm).length > 0
@@ -1094,7 +1095,7 @@ async function postAppTestClaims(
 						frame.searchAnswers !== undefined,
 				);
 	const bySource = new Map<Uuid, SearchClaimSource>();
-	for (const choice of [...atResult, ...atForm]) {
+	for (const choice of selected) {
 		if (!choice.claimable) continue;
 		// A choice posted at Results still has its source screen. A later
 		// form claim uses the Search retained with each selected record.
@@ -1167,17 +1168,21 @@ async function postAppTestClaims(
 			throw error;
 		}
 	}
-	const { created } = await context.store.claimCases({
-		appId: scope.appId,
-		caseIds: posted,
-		fromSearches: memberships,
-	});
-	// Android follows every claim with a sync. On Web Apps a sibling
-	// session may have claimed a case after this session's last restore.
+	const claim = posted.length
+		? await context.store.claimCases({
+				appId: scope.appId,
+				caseIds: posted,
+				fromSearches: memberships,
+			})
+		: undefined;
+	// A sibling session may have claimed a result since this device's
+	// last restore. After Back the device can also hold a result that
+	// the earlier task doesn't yet have, with no second claim to post.
 	const needsRestore = () => {
-		if (created.length || context.rules.claimThenSync) return true;
+		if (claim && (claim.created.length || context.rules.claimThenSync))
+			return true;
 		const known = new Set(next.deviceCases.rows.map((row) => row.case_id));
-		return posted.some((id) => !known.has(id));
+		return selected.some(({ caseId }) => !known.has(caseId));
 	};
 	const deviceCases = needsRestore()
 		? await context.store.readDeviceCaseDatabase({
@@ -1229,16 +1234,8 @@ async function selectAppTestEntryRecord(
 			[previewCaseChoiceOf(row)],
 			source,
 		);
-		// A sibling session may already have claimed the result. Its claim
-		// need not be in this session's last restore. Retain the earlier
-		// choices' data while adding the newly restored cases.
 		const priorCases = source.taskCases ?? state.deviceCases;
-		let deviceCases = claimed.state.deviceCases;
-		if (
-			deviceCases === state.deviceCases &&
-			!deviceCases.rows.some(({ case_id }) => case_id === row.case_id)
-		)
-			deviceCases = await readAppTestDeviceCaseDatabase(context, scope.appId);
+		const deviceCases = claimed.state.deviceCases;
 		const taskCases = afterSearchClaim(priorCases, deviceCases);
 		const held = taskCases.rows.find(({ case_id }) => case_id === row.case_id);
 		if (!held || normalizeCaseScalarTextValue(held.case_type) !== row.case_type)

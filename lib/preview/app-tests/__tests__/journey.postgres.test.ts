@@ -6650,109 +6650,139 @@ it.each([
 	},
 );
 
-it("opens another worker's ticket in Web Apps with a Search claim after Previous", async () => {
-	const doc = buildPreviousTaskBlueprint(scope.appId);
-	const { moduleUuid, closeFormUuid, inspectFormUuid } =
-		PREVIOUS_TASK_SEED.caseFirst;
-	const menu = doc.modules[moduleUuid];
-	if (!menu.caseListConfig) throw new Error("Missing ticket list");
-	menu.caseListConfig.searchInputs = [
-		simpleSearchInputDef(
-			testUuid("ticket-id"),
-			"case_id",
-			"Ticket ID",
-			"text",
-			"case_id",
-		),
-	];
-	const author = makeAuthoringHarness({}, doc);
-	expect(
-		await author.call("addPersonas", { personas: [{ name: "Other worker" }] }),
-	).not.toHaveProperty("error");
-	const saved = author.currentDoc();
-	const [other] = Object.values(saved.personas ?? {});
-	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
-	await h.seedAppWithBlueprint(saved, {
-		id: scope.appId,
-		owner: scope.actorUserId,
-		projectId: scope.projectId,
-	});
-	let current = await startAppTest(scope, {
-		requestId: "tickets",
-		expectedBlueprintSeq: 0,
-		input: {
-			platform: "web-apps",
-			purpose: "Close my ticket and inspect another worker's ticket",
-			scenario: {
-				records: [
-					{ id: "a", caseType: "ticket", name: "Ticket A" },
+it.each(["direct", "Back to Details"])(
+	"opens another worker's ticket in Web Apps with a Search claim after Previous (%s)",
+	async (route) => {
+		const doc = buildPreviousTaskBlueprint(scope.appId);
+		const { moduleUuid, closeFormUuid, inspectFormUuid } =
+			PREVIOUS_TASK_SEED.caseFirst;
+		const menu = doc.modules[moduleUuid];
+		if (!menu.caseListConfig) throw new Error("Missing ticket list");
+		menu.caseListConfig.searchInputs = [
+			simpleSearchInputDef(
+				testUuid("ticket-id"),
+				"case_id",
+				"Ticket ID",
+				"text",
+				"case_id",
+			),
+		];
+		const author = makeAuthoringHarness({}, doc);
+		expect(
+			await author.call("addPersonas", {
+				personas: [{ name: "Other worker" }],
+			}),
+		).not.toHaveProperty("error");
+		const saved = author.currentDoc();
+		const [other] = Object.values(saved.personas ?? {});
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(saved, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "tickets",
+			expectedBlueprintSeq: 0,
+			input: {
+				platform: "web-apps",
+				purpose: "Close my ticket and inspect another worker's ticket",
+				scenario: {
+					records: [
+						{ id: "a", caseType: "ticket", name: "Ticket A" },
+						{
+							id: "b",
+							caseType: "ticket",
+							name: "Ticket B",
+							properties: { condition: "Pending inspection" },
+						},
+					],
+				},
+				owners: [
 					{
-						id: "b",
-						caseType: "ticket",
-						name: "Ticket B",
-						properties: { condition: "Pending inspection" },
+						recordId: "b",
+						owner: { kind: "persona", personaUuid: other.uuid },
 					},
 				],
 			},
-			owners: [
-				{ recordId: "b", owner: { kind: "persona", personaUuid: other.uuid } },
-			],
-		},
-	});
-	const step = async (action: AppTestAction) => {
-		current = await continueAppTest(scope, {
-			testId: current.testId,
-			requestId: `tickets-${current.step}`,
-			expectedStep: current.step,
-			action,
 		});
-		expect(current.observation.error).toBeUndefined();
-		return current.observation;
-	};
-	expect(await step({ kind: "menu", moduleUuid })).toMatchObject({
-		screen: "search",
-	});
-	expect(
-		await step({ kind: "search", answers: [{ name: "case_id", value: "a" }] }),
-	).toMatchObject({
-		screen: "results",
-		results: { rows: [{ case_id: "a" }] },
-	});
-	await step({ kind: "select", caseIds: ["a"] });
-	await step({ kind: "continue" });
-	await step({ kind: "form", formUuid: closeFormUuid });
-	await step({ kind: "answer", answers: [{ path: "state", value: "Closed" }] });
-	expect(await step({ kind: "submit" })).toMatchObject({
-		savedInTest: true,
-		screen: "search",
-		actions: expect.arrayContaining(["search"]),
-	});
-	expect(
-		await step({ kind: "search", answers: [{ name: "case_id", value: "b" }] }),
-	).toMatchObject({
-		screen: "results",
-		results: { rows: [{ case_id: "b", heldOnDevice: false }] },
-	});
-	await step({ kind: "select", caseIds: ["b"] });
-	expect(await appTestClaimRows(current.testId)).toEqual([]);
-	// Standalone Search claims on Continue. Inspect must open with the
-	// newly claimed ticket even though Previous kept the earlier cases.
-	expect(await step({ kind: "continue" })).toMatchObject({
-		screen: "menu",
-		selected: [{ caseId: "b" }],
-	});
-	expect(await appTestClaimRows(current.testId)).toEqual([
-		{ owner_id: scope.actorUserId, host: "b" },
-	]);
-	expect(await step({ kind: "form", formUuid: inspectFormUuid })).toMatchObject(
-		{
+		const step = async (action: AppTestAction) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				requestId: `tickets-${current.step}`,
+				expectedStep: current.step,
+				action,
+			});
+			expect(current.observation.error).toBeUndefined();
+			return current.observation;
+		};
+		expect(await step({ kind: "menu", moduleUuid })).toMatchObject({
+			screen: "search",
+		});
+		expect(
+			await step({
+				kind: "search",
+				answers: [{ name: "case_id", value: "a" }],
+			}),
+		).toMatchObject({
+			screen: "results",
+			results: { rows: [{ case_id: "a" }] },
+		});
+		await step({ kind: "select", caseIds: ["a"] });
+		await step({ kind: "continue" });
+		await step({ kind: "form", formUuid: closeFormUuid });
+		await step({
+			kind: "answer",
+			answers: [{ path: "state", value: "Closed" }],
+		});
+		expect(await step({ kind: "submit" })).toMatchObject({
+			savedInTest: true,
+			screen: "search",
+			actions: expect.arrayContaining(["search"]),
+		});
+		expect(
+			await step({
+				kind: "search",
+				answers: [{ name: "case_id", value: "b" }],
+			}),
+		).toMatchObject({
+			screen: "results",
+			results: { rows: [{ case_id: "b", heldOnDevice: false }] },
+		});
+		await step({ kind: "select", caseIds: ["b"] });
+		expect(await appTestClaimRows(current.testId)).toEqual([]);
+		// Standalone Search claims on Continue. Inspect must open with the
+		// newly claimed ticket even though Previous kept the earlier cases.
+		expect(await step({ kind: "continue" })).toMatchObject({
+			screen: "menu",
+			selected: [{ caseId: "b" }],
+		});
+		expect(await appTestClaimRows(current.testId)).toEqual([
+			{ owner_id: scope.actorUserId, host: "b" },
+		]);
+		if (route === "Back to Details") {
+			expect(await step({ kind: "back" })).toMatchObject({
+				screen: "details",
+				record: { case_id: "b" },
+			});
+			expect(await step({ kind: "continue" })).toMatchObject({
+				screen: "menu",
+				selected: [{ caseId: "b" }],
+			});
+			expect(await appTestClaimRows(current.testId)).toEqual([
+				{ owner_id: scope.actorUserId, host: "b" },
+			]);
+		}
+		expect(
+			await step({ kind: "form", formUuid: inspectFormUuid }),
+		).toMatchObject({
 			screen: "form",
 			route: { selectedRecordIds: ["b"] },
 			questions: [{ path: "state", value: "Pending inspection" }],
-		},
-	);
-	await step({ kind: "finish" });
-});
+		});
+		await step({ kind: "finish" });
+	},
+);
 
 it.each([
 	["web-apps", "implicit", "closed registration", "both forms"],
