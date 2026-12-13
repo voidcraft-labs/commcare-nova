@@ -55,6 +55,7 @@ import {
 	entryDatumIds,
 	formLinkProjectionContext,
 } from "../formLinkProjection";
+import { planPlacements } from "../placement";
 import { namingFromHqPages } from "../reader/__tests__/hqPageNames";
 import { inputFor } from "../reader/__tests__/novaExport";
 import { readCases } from "../reader/caseManagement/__tests__/caseReading";
@@ -62,7 +63,7 @@ import { readHqApp } from "../reader/caseManagement/__tests__/heldReading";
 import { catalogAsRead } from "../reader/caseManagement/catalog";
 import { knownCaseTypesOf } from "../reader/caseManagement/knownCaseTypes";
 import type { ReaderInput } from "../reader/types";
-import type { HqAnyForm } from "../types";
+import type { AdvancedFormActions, HqAnyForm, HqApplication } from "../types";
 import { fieldKindMatchesPropertyType } from "../validator/rules/fieldKindMatchesPropertyType";
 import { sharedFormDependencies } from "../validator/rules/sharedForm";
 import {
@@ -73,6 +74,7 @@ import {
 import {
 	advancedFixture,
 	HOUSEHOLDS,
+	read as readQuestion,
 	VISITS,
 } from "./advancedPlacementFixture";
 import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
@@ -552,16 +554,23 @@ describe("two entries opening the same questions", () => {
 	});
 
 	function readSharedLink(input: ReaderInput, guarded: boolean) {
-		const [, parent, morning] = input.source.modules[0].forms;
-		expect(morning).toMatchObject({
-			docType: "ShadowForm",
-			shadowParentReadId: parent.readUniqueId,
-			attachment: null,
-		});
-		if (!parent.attachment) throw new Error("Expected the shared XForm.");
-		const head = onlyXml(
-			xmlChildren(readXmlEvidence(parent.attachment), "head"),
-		);
+		const [menu] = input.source.raw.modules as HqApplication["modules"];
+		if (menu.doc_type !== "AdvancedModule")
+			throw new Error("Expected the household menu.");
+		const [, parent, morning] = menu.forms;
+		if (parent.doc_type !== "AdvancedForm" || morning.doc_type !== "ShadowForm")
+			throw new Error("Expected an advanced form and its shared entry.");
+		expect(morning.shadow_parent_form_id).toBe(parent.unique_id);
+		const destination = (actions: AdvancedFormActions) =>
+			actions.load_update_cases
+				.filter((row) => row.case_tag === "destination")
+				.map((row) => row.case_type);
+		expect(destination(parent.actions)).toEqual(["household"]);
+		expect(destination(morning.extra_actions)).toEqual(["visit"]);
+		const xml = input.source.modules[0].forms[1].attachment;
+		if (!xml) throw new Error("Expected the shared XForm.");
+		const html = readXmlEvidence(xml);
+		const head = onlyXml(xmlChildren(html, "head"));
 		const model = onlyXml(
 			head.children.filter(
 				(node) =>
@@ -577,31 +586,33 @@ describe("two entries opening the same questions", () => {
 			guarded ? ["save", "nova_guard_save_type"] : ["save"],
 		);
 		const saved = onlyXml(group.children[0].children);
-		expect(saved.name).toBe("case");
-		expect(saved.uri).toBe("http://commcarehq.org/case/transaction/v2");
+		expect(saved).toMatchObject({
+			name: "case",
+			uri: "http://commcarehq.org/case/transaction/v2",
+		});
 		// A real answer update leaves no implicit case_type in the main block.
-		expect(onlyXml(onlyXml(xmlChildren(saved, "update")).children).name).toBe(
-			"age_at_visit",
-		);
-		expect(
-			onlyXml(onlyXml(xmlChildren(saved, "index")).children),
-		).toMatchObject({
+		const update = onlyXml(xmlChildren(saved, "update"));
+		expect(onlyXml(update.children).name).toBe("age_at_visit");
+		const index = onlyXml(xmlChildren(saved, "index"));
+		expect(onlyXml(index.children)).toMatchObject({
 			name: "companion",
 			attributes: { case_type: "pet", relationship: "child" },
 		});
-		const calculation = (path: string) =>
-			xpathEvidence(
-				onlyXml(
-					xmlChildren(model, "bind").filter(
-						(node) =>
-							node.attributes.nodeset === `/data/nova_operations/${path}`,
-					),
-				).attributes.calculate,
+		const binds = xmlChildren(model, "bind");
+		const calculation = (path: string) => {
+			const nodeset = `/data/nova_operations/${path}`;
+			const bind = onlyXml(
+				binds.filter((row) => row.attributes.nodeset === nodeset),
 			);
+			return xpathEvidence(bind.attributes.calculate);
+		};
 		expect(calculation("save/case/@case_id")).toEqual(
 			xpathEvidence(
 				"instance('commcaresession')/session/data/case_id_destination",
 			),
+		);
+		expect(calculation("save/case/update/age_at_visit")).toEqual(
+			xpathEvidence("/data/age"),
 		);
 		const pet =
 			"instance('casedb')/casedb/case[@case_id='pet-1' and @case_type='pet']/@case_id";
@@ -609,6 +620,12 @@ describe("two entries opening the same questions", () => {
 			xpathEvidence(pet),
 		);
 		if (guarded) {
+			const check = onlyXml(group.children[1].children);
+			expect(check).toMatchObject({
+				name: "case",
+				uri: saved.uri,
+				children: [{ name: "update", children: [{ name: "case_type" }] }],
+			});
 			const id = "current()/../../../save/case/@case_id";
 			expect(calculation("nova_guard_save_type/case/@case_id")).toEqual(
 				xpathEvidence(
@@ -625,7 +642,7 @@ describe("two entries opening the same questions", () => {
 		return read.draft.doc;
 	}
 
-	it.each(["guarded", "unguarded"] as const)(
+	it.each(["guarded", "unguarded", "list only"] as const)(
 		"keeps the shared entry’s companion link on the final case type (%s)",
 		async (mode) => {
 			const guarded = mode === "guarded";
@@ -639,7 +656,17 @@ describe("two entries opening the same questions", () => {
 				target: { kind: "expression", expr: term(literal("pet-1")) },
 				...(!guarded && { nativeIndex: "lookup" as const }),
 			};
-			const { configured } = sharedAgeWrite(link);
+			const { configured: original } = sharedAgeWrite(link);
+			const configured =
+				mode !== "list only"
+					? original
+					: produce(original, (draft) => {
+							const list = draft.modules[VISITS].caseListConfig;
+							if (!list || !draft.caseTypes)
+								throw new Error("Expected a case list and catalog.");
+							list.additionalCaseTypes = ["clinic"];
+							draft.caseTypes.push({ name: "clinic", properties: [] });
+						});
 			const verdict = mutationCommitVerdict(
 				configured,
 				[],
@@ -668,11 +695,11 @@ describe("two entries opening the same questions", () => {
 				);
 				expect(own?.links).toEqual([link]);
 				const held = knownCaseTypesOf(doc);
-				for (const type of ["household", "visit"])
+				for (const type of ["household", "visit", "clinic"])
 					expect(held.targetOf(type, "companion")).toBeUndefined();
 			}
 			// The successful guard writes household to the same ID. Without it,
-			// the morning command leaves a visit and the other commands leave a household.
+			// only the morning entry leaves a visit.
 			for (const graph of [
 				appCaseRelationCatalog(configured),
 				new CaseRelationCatalog(catalogAsRead(configured)),
@@ -684,6 +711,80 @@ describe("two entries opening the same questions", () => {
 				expect(graph.edges("household", "companion")).toEqual([companion]);
 				expect(graph.edges("visit", "companion")).toEqual(
 					guarded ? [] : [companion],
+				);
+				expect(graph.edges("clinic", "companion")).toEqual(
+					mode === "list only" ? [companion] : [],
+				);
+			}
+		},
+	);
+
+	it.each(["literal", "answer"] as const)(
+		"follows the earlier external ID write for a shared entry’s later link before publish (%s)",
+		(source) => {
+			const { configured, parent, morning } = sharedAgeWrite();
+			const own = testUuid("save-code");
+			const later = testUuid("link-pet");
+			const companion = {
+				identifier: "companion",
+				relationship: "child",
+				targetType: "pet",
+			} as const;
+			const value =
+				source === "literal" ? term(literal("EXT-1")) : readQuestion("name");
+			const doc = produce(configured, (draft) => {
+				draft.forms[parent].caseOperations = [
+					{
+						uuid: own,
+						id: "save_code",
+						action: "own",
+						writes: [{ property: "external_id", value }],
+					},
+					{
+						uuid: later,
+						id: "link_pet",
+						action: "update",
+						caseType: "household",
+						target: { kind: "session" },
+						writes: [{ property: "age_at_visit", value: readQuestion("age") }],
+						links: [
+							{
+								...companion,
+								target: { kind: "expression", expr: term(literal("pet-1")) },
+								nativeIndex: "lookup",
+							},
+						],
+					},
+				];
+			});
+			const verdict = mutationCommitVerdict(
+				doc,
+				[],
+				LOOKUP_CONTEXT_UNAVAILABLE,
+			);
+			if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+			expect(formEntryRecord(doc, morning).caseType).toBe("visit");
+			const { placements } = planPlacements(doc, parent);
+			expect(placements.get(own)).toMatchObject({
+				held: false,
+				placement:
+					source === "literal"
+						? { kind: "save-to-case" }
+						: { kind: "advanced", tag: "destination" },
+			});
+			expect(placements.get(later)).toMatchObject({
+				held: false,
+				placement: { kind: "save-to-case" },
+			});
+			// Only the literal needs a text guard that writes household. The
+			// later lookup has an ordinary update and no type guard of its own.
+			for (const graph of [
+				appCaseRelationCatalog(doc),
+				new CaseRelationCatalog(catalogAsRead(doc)),
+			]) {
+				expect(graph.edges("household", "companion")).toEqual([companion]);
+				expect(graph.edges("visit", "companion")).toEqual(
+					source === "literal" ? [] : [companion],
 				);
 			}
 		},

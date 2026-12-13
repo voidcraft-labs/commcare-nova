@@ -1881,7 +1881,7 @@ export function catalogAsRead(
 	const unplaced = Object.values(source.forms).filter((form) =>
 		form.caseOperations?.some(
 			(op) =>
-				op.action === "update" &&
+				(op.action === "update" || op.action === "own") &&
 				op.placement === undefined &&
 				operationGuardKinds(op).length > 0,
 		),
@@ -1893,7 +1893,10 @@ export function catalogAsRead(
 					for (const form of unplaced) {
 						const { placements } = planPlacements(source, form.uuid);
 						for (const op of draft.forms[form.uuid].caseOperations ?? []) {
-							if (op.placement !== undefined || op.action !== "update")
+							if (
+								op.placement !== undefined ||
+								(op.action !== "update" && op.action !== "own")
+							)
 								continue;
 							const placed = placements.get(op.uuid)?.placement;
 							if (placed?.kind === "save-to-case") op.placement = placed;
@@ -1914,6 +1917,12 @@ export function catalogAsRead(
 	const reads: { caseType: string; property: string }[] = [];
 	for (const uuid of doc.moduleOrder)
 		noteType(caseTypes, doc.modules[uuid]?.caseType);
+	// Match collectCatalogFacts. A type offered by another entry's list
+	// may receive a connection even when it has no menu of its own.
+	for (const uuid of doc.moduleOrder)
+		for (const type of doc.modules[uuid]?.caseListConfig?.additionalCaseTypes ??
+			[])
+			noteType(caseTypes, type);
 	for (const moduleUuid of doc.moduleOrder) {
 		const module = doc.modules[moduleUuid];
 		const menuType = module?.caseType;
@@ -2068,8 +2077,6 @@ export function catalogAsRead(
 				if (owner !== undefined) noteProperty(draft, owner, lookup);
 			}
 			if (module?.caseType === undefined) continue;
-			for (const type of module.caseListConfig?.additionalCaseTypes ?? [])
-				noteType(draft, type);
 			for (const one of listProperties(
 				doc,
 				module,

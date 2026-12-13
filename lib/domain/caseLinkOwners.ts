@@ -334,6 +334,7 @@ function linkedCaseTypes(
 				ownUpdate &&
 				!several &&
 				(operation.placement?.kind === "save-to-case" ||
+					sessionGuardBlocks.has(operation.uuid) ||
 					!!operation.links?.length);
 			const declared = ownUpdate ? moduleType : operation.caseType;
 			const ownGroup = representative.get(operation.uuid);

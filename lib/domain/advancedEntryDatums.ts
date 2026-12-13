@@ -41,6 +41,7 @@ import {
 	caseSlotFacts,
 	heldOwnOrCreateBlockExpresses,
 	isWorkerRecordUpdate,
+	ownSlotReasons,
 	sharingCloses,
 	stateCondition,
 } from "./basicCaseSlots";
@@ -631,8 +632,8 @@ export function loadClause(
  * An index on the update already establishes its block in finalGuardLiteral. */
 export function isUnplacedSessionGuard(op: CaseOperation): boolean {
 	return (
-		op.action === "update" &&
-		op.target.kind === "session" &&
+		(op.action === "own" ||
+			(op.action === "update" && op.target.kind === "session")) &&
 		op.placement === undefined &&
 		!op.links?.length &&
 		op.retype === undefined &&
@@ -668,17 +669,22 @@ export function unplacedSessionGuardBlocks(
 			"fieldParent" in doc ? doc : asWalkableDoc(doc),
 			formUuid,
 		);
+		// A registration creates the case. An update of several selected
+		// cases uses one shared row without a separate text guard.
+		if (op.action === "own" && (facts.registration || facts.severalCases))
+			continue;
 		advanced ??=
 			facts.moduleUuid !== undefined &&
 			advancedKindTriggers(facts.doc, facts.moduleUuid).length > 0;
 		const load = advanced ? advancedLoadOf(facts, op) : undefined;
 		if (
-			load === undefined ||
 			facts.positionedOperations.has(op.uuid) ||
 			op.closeAfter ||
 			op.closeCondition !== undefined ||
 			op.ownerCondition !== undefined ||
-			loadClause(facts, op, load) !== undefined
+			(op.action === "own" && !advanced
+				? ownSlotReasons(facts, op).length > 0
+				: load === undefined || loadClause(facts, op, load) !== undefined)
 		)
 			blocks.add(op.uuid);
 	}

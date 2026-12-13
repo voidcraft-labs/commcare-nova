@@ -1422,14 +1422,14 @@ describe("incremental maintenance", () => {
 		]);
 	});
 
-	function guardianColumn() {
+	function linkedVillageColumn(identifier = "guardian") {
 		const doc = chosenCaseDoc();
 		delete doc.modules[chosen.members].parentCaseModuleUuid;
 		delete doc.modules[chosen.households].parentCaseModuleUuid;
 		doc.modules[chosen.villages].caseListConfig = resolveCaseListConfig({
 			columns: [
-				plainColumn(testUuid("guardian-village"), "village_name", "Village", {
-					via: [{ identifier: "guardian" }],
+				plainColumn(testUuid("linked-village"), "village_name", "Village", {
+					via: [{ identifier }],
 				}),
 			],
 			searchInputs: [],
@@ -1458,7 +1458,7 @@ describe("incremental maintenance", () => {
 	}
 
 	function sharedVisit(conditions?: "text" | "choice" | "constant") {
-		const { doc, parent, household, member, check } = guardianColumn();
+		const { doc, parent, household, member, check } = linkedVillageColumn();
 		parent.caseSelections = [household, member];
 		const fieldUuid = uuidByFieldId(doc, "member_note");
 		const answer = formField(fieldUuid);
@@ -1562,35 +1562,30 @@ describe("incremental maintenance", () => {
 		return { doc, shared, uuid, parent, fieldUuid, option, other, check };
 	}
 
-	it("follows the extra case types offered by a shared entry’s list", () => {
-		const { doc, parent, household, member, check } = guardianColumn();
+	function sharedUpdate(mode: "link" | "linked write") {
+		const identifier = mode === "link" ? "guardian" : "host";
+		const { doc, parent, household, member, check } =
+			linkedVillageColumn(identifier);
 		parent.caseSelections = [member];
-		parent.caseOperations = [
+		const own = parent.caseOperations?.find((op) => op.action === "own");
+		if (!own) throw new Error("Expected the member update.");
+		own.writes = [
 			{
-				uuid: testUuid("save-observation"),
-				id: "observation",
-				action: "own",
-				writes: [
-					{
-						property: "observation",
-						value: term(formField(uuidByFieldId(doc, "member_note"))),
-					},
-				],
-				links: [
-					{
-						identifier: "guardian",
-						relationship: "child",
-						targetType: "household",
-						target: { kind: "expression", expr: term(literal("household-id")) },
-						nativeIndex: "lookup",
-					},
-				],
-				placement: {
-					kind: "save-to-case",
-					path: ["nova_operations", "observation"],
-				},
+				property: "observation",
+				value: term(formField(uuidByFieldId(doc, "member_note"))),
 			},
 		];
+		if (mode === "link")
+			own.links = [
+				{
+					identifier,
+					relationship: "child",
+					targetType: "household",
+					target: { kind: "expression", expr: term(literal("household-id")) },
+					nativeIndex: "lookup",
+				},
+			];
+		else own.writes[0].via = [{ identifier, throughCaseType: "household" }];
 		doc.refIndex = buildReferenceIndex(doc);
 		const uuid = testUuid("other-entry");
 		const shared = edit(doc, {
@@ -1613,42 +1608,56 @@ describe("incremental maintenance", () => {
 				},
 			},
 		});
-		check(shared, true);
-		// Only this entry uses the Households list. Offering villages
-		// there lets the parent's link identify the village's guardian.
-		const offer = (current: BlueprintDoc, include: boolean) =>
-			edit(current, {
-				kind: "setCaseListMeta",
-				uuid: chosen.households,
-				patch: { additionalCaseTypes: include ? ["village"] : null },
+		return { shared, uuid, member, check };
+	}
+
+	it.each(["link", "linked write"] as const)(
+		"follows the extra case types offered by a shared entry’s list (%s)",
+		(mode) => {
+			const { shared, uuid, member, check } = sharedUpdate(mode);
+			check(shared, true);
+			// Only this entry uses the Households list. Once it offers
+			// villages, the parent's update tells us the column reaches a household.
+			const offer = (current: BlueprintDoc, include: boolean) =>
+				edit(current, {
+					kind: "setCaseListMeta",
+					uuid: chosen.households,
+					patch: { additionalCaseTypes: include ? ["village"] : null },
+				});
+			const mixed = offer(shared, true);
+			check(mixed, false);
+			check(offer(mixed, false), true);
+			const switched = edit(mixed, {
+				kind: "updateForm",
+				uuid,
+				patch: {},
+				entryChange: {
+					operation: "edit-choice",
+					uuid: member.uuid,
+					patch: { caseType: member.caseType, source: member.source },
+				},
 			});
-		const mixed = offer(shared, true);
-		check(mixed, false);
-		check(offer(mixed, false), true);
-		const switched = edit(mixed, {
-			kind: "updateForm",
-			uuid,
-			patch: {},
-			entryChange: {
-				operation: "edit-choice",
-				uuid: member.uuid,
-				patch: { caseType: member.caseType, source: member.source },
-			},
-		});
-		check(switched, true);
-		const removed = edit(mixed, {
-			kind: "removeModule",
-			uuid: chosen.households,
-		});
-		check(removed, true);
-		check(
-			edit(removed, {
-				kind: "addModule",
-				module: mixed.modules[chosen.households],
-			}),
-			false,
-		);
-	});
+			check(switched, true);
+			const cleared = edit(mixed, {
+				kind: "updateModule",
+				uuid: chosen.households,
+				patch: { caseListConfig: null },
+			});
+			check(cleared, true);
+			const removed = edit(mixed, {
+				kind: "removeModule",
+				uuid: chosen.households,
+			});
+			check(removed, true);
+			check(
+				edit(removed, {
+					kind: "addModule",
+					module: mixed.modules[chosen.households],
+				}),
+				false,
+			);
+		},
+	);
 
 	it("updates a linked column when a shared entry can supply one ID for two choices", () => {
 		const { doc, shared, uuid, parent, check } = sharedVisit();

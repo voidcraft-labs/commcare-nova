@@ -2269,15 +2269,22 @@ export function planReferenceIndexMaintenance(
 	// A group can hide an intervening type change, or submitted order can
 	// move it past a link to the new case. The form supplies that evidence
 	// even though only the edited field needs its own edges re-extracted.
-	const watchLayout = (entry: Uuid | undefined) => {
-		if (entry === undefined) return;
-		// A shared entry chooses the list and the types it offers. Its
-		// parent holds the changes that can write a link on those types.
-		const uuid = formContentUuid(doc, entry);
-		if (before.has(uuid)) return;
+	const watchLayout = (uuid: Uuid | undefined) => {
+		if (uuid === undefined || before.has(uuid)) return;
 		const operations = ownRecordValue(doc.forms, uuid)?.caseOperations;
 		if (operations && linkTypesDependOnLayout(operations))
 			before.set(uuid, relationEvidence(doc, uuid, batch));
+	};
+	// A shared entry chooses the list and the types it offers. Its
+	// parent can write a link on those types or follow one to save a
+	// property. A typed step in that path also supplies a relation.
+	const watchEntry = (entry: Uuid | undefined) => {
+		if (entry === undefined) return;
+		const uuid = formContentUuid(doc, entry);
+		if (before.has(uuid)) return;
+		if (ownRecordValue(dependents, uuid)?.case_operation_write_via)
+			before.set(uuid, relationEvidence(doc, uuid, batch));
+		else watchLayout(uuid);
 	};
 	// A condition comparing an answer with a choice uses that choice's
 	// current value. A reorder keeps it, as does editing another choice.
@@ -2293,7 +2300,7 @@ export function planReferenceIndexMaintenance(
 		const pending = new Set([menu]);
 		for (const source of pending) {
 			for (const uuid of ownRecordValue(doc.formOrder, source) ?? [])
-				watchLayout(uuid);
+				watchEntry(uuid);
 			const inbound = ownRecordValue(index.in, entityTargetKey(source));
 			for (const [uuid, slots] of Object.entries(inbound ?? {})) {
 				if (slots.module_case_parent) {
@@ -2301,7 +2308,7 @@ export function planReferenceIndexMaintenance(
 					if (child) pending.add(child.uuid);
 				}
 				if (slots.form_selection_source)
-					watchLayout(ownRecordValue(doc.forms, uuid)?.uuid);
+					watchEntry(ownRecordValue(doc.forms, uuid)?.uuid);
 			}
 		}
 	};
@@ -2310,11 +2317,11 @@ export function planReferenceIndexMaintenance(
 		// distinct on the original form. The old parent is already a carrier.
 		// Compare the incoming parent's links before the new route exists.
 		case "addForm":
-			watchLayout(mut.form.shadowOf?.form);
+			watchEntry(mut.form.shadowOf?.form);
 			break;
 		case "updateForm":
 			if (mut.entryChange?.operation === "change-shared-form")
-				watchLayout(mut.entryChange.parentFormUuid);
+				watchEntry(mut.entryChange.parentFormUuid);
 			break;
 		case "addField":
 			watchLayout(addedTo);
