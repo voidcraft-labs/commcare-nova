@@ -911,10 +911,12 @@ and a create of a case that exists gives it the create's type on a device
 directly (the selected case, a case a create of the form makes, a case an
 opening step chooses) submits only that case's ID, and both runtimes write its
 properties to the case whatever type it then holds. The order analysis
-(`lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`) therefore
+(`lib/domain/caseTargetOrder.ts::analyzeCaseOperationTargetOrder`) therefore
 adds every type an earlier create or type change of a case it cannot prove is
 another one may leave to that change's `directTargetTypes`, and names the
-earlier changes in `typeChangesMet`, rather than refusing the alias. The gate
+earlier changes in `typeChangesMet`. The link catalog uses those same
+changes to identify the types on which a later connection can be made
+or cleared. The gate
 requires each written property to mean the same on every such type, a type
 that declares it nowhere taking the write's own declaration, except that text
 on one type and a number on another is admitted: a text answer is saved as

@@ -99,6 +99,7 @@ import { fieldValueType, writesMoment } from "@/lib/domain/fieldValueType";
 import {
 	fixedRetypeGuardType,
 	guardTypeExpressionOf,
+	omitsEmptyCaseUpdate,
 	savedSkippedGuardType,
 } from "@/lib/domain/forms";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
@@ -1524,17 +1525,12 @@ export function buildCaseOperations(
 			operation.target?.kind === "op"
 				? byOperationUuid.get(operation.target.opUuid)
 				: undefined;
-		const directCaseTypeVaries =
-			(producer?.action === "create" &&
-				(producer.typeExpression !== undefined ||
-					producer.typeChoice !== undefined)) ||
-			directTargetTypes.has(operation.uuid);
-		const omitsEmptyUpdate =
-			(operation.action === "close" &&
-				operation.closeCondition !== undefined) ||
-			(operation.placement?.kind === "save-to-case" &&
-				operation.placement.noImplicitUpdate) ||
-			(directCaseTypeVaries && (closesHere || links.length > 0));
+		const omitsEmptyUpdate = omitsEmptyCaseUpdate(
+			operation,
+			producer,
+			directTargetTypes.has(operation.uuid),
+			closesHere,
+		);
 		const needsUpdate =
 			updateChildren.length > 0 || (!create && !omitsEmptyUpdate);
 		// HQ's parser treats an empty <update/> as absent when the block also has a

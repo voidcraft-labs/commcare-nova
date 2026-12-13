@@ -1182,7 +1182,7 @@ A change that holds one removes its line.
   case another type**: held under
   `questions/a-savetocase-change-of-a-case-an-earlier-change-of-the-form-may-give-another-type`
   (`operationOrder.ts::ORDER_CLAIMS.typeChangeMet`, at the later block and the earlier change's
-  block, from `lib/doc/caseOperationOrder.ts::analyzeCaseOperationTargetOrder`'s `typeChangesMet`).
+  block, from `lib/domain/caseTargetOrder.ts::analyzeCaseOperationTargetOrder`'s `typeChangesMet`).
   An update of the case a menu chose, a case a create of the form makes or a case an opening step
   chooses submits that case's id and nothing of its type, and both runtimes apply it to the case of
   whatever type an earlier create of a case that exists or a type change left
@@ -1242,6 +1242,26 @@ A change that holds one removes its line.
   explicit `nativeIndex: "lookup"` the reader returns. It leaves the saved
   document untouched. A separate update of each selected case can still
   require a match.
+  A saved selector and the type on its index must agree. A lookup for a
+  household labeled as a clinic would still write the clinic label in HQ.
+  The full block comparison stops it. An active ID with a blank label stops
+  at the type check (`proof/editors/test_retained_case_links.py`).
+  Attach each relationship to the type the record holds after the last
+  saved guard. The first read, `catalogAsRead` and the read of later HQ
+  changes must agree, including when only that guard names the type.
+  Keep ordinary property destinations and writes through a link separate.
+  The first catalog supplies provisional links for expression binding.
+  After binding the targets and conditions, rebuild affected relationships
+  from the actual writers, selections and retained declarations. Keep the
+  parent supplied by a typed subcase count in Search or a calculation if
+  no settled declaration supplies one, even if a provisional link hid it.
+  Earlier readings could record a link under the types that received
+  property writes before the final guard. `declarationsForReadBack`
+  recognizes those copies only when the old owners all have the exact
+  connection and the added owners are declared but lack it. There is
+  no separate origin marker on a stored connection. Keep a distinct
+  declaration, evidence from another read and the old owner's copy
+  when the final owner already has one.
 - **A Save to Case update, close or link that names its case by a type the case does not hold**,
   with no change of its type before it (a link's `case_type` other than the menu's case type, an
   update of a case a create of the form makes as another type): one finding at the block under

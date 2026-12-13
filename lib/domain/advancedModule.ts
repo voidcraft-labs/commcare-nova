@@ -11,16 +11,12 @@
 // domain terms; `lib/commcare` reads them, never the reverse.
 
 import type { BlueprintDoc } from "./blueprint";
+import { caseOperationsWithLinkTypes } from "./caseLinkOwners";
 import { caseLinkCanClear } from "./caseOperationLinks";
-import { caseOperationLinkTypes } from "./caseTypeFormula";
 import { rootSelectionAlignment } from "./entryDatumSupplies";
 import { effectiveFilterForEmission } from "./expression/simplify";
 import { substituteUnansweredSearchInputs } from "./expression/walk";
-import {
-	type CaseOperation,
-	operationCaseType,
-	usesFormEntryActions,
-} from "./forms";
+import { type CaseOperation, usesFormEntryActions } from "./forms";
 import { menuWithInheritedCaseSettings } from "./listedForms";
 import {
 	caseSelectionCardinality,
@@ -200,15 +196,12 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 				!form.caseOperations?.some((operation) => operation.action === "own")
 			)
 				creates.set(moduleType, (creates.get(moduleType) ?? 0) + 1);
-			for (const operation of form.caseOperations ?? []) {
-				const source = operationCaseType(doc, formUuid, operation);
-				if (source === undefined) continue;
-				// A later read sees the type left by the full change,
-				// including a saved guard that assigns a type again.
-				for (const childType of caseOperationLinkTypes(operation, source)) {
-					const creating =
-						operation.action === "create" ||
-						(operation.action === "own" && registration);
+			for (const { operation, creating, types } of caseOperationsWithLinkTypes(
+				doc,
+				formUuid,
+				moduleType,
+			)) {
+				for (const childType of types) {
 					if (creating)
 						creates.set(childType, (creates.get(childType) ?? 0) + 1);
 					if (operation.links?.length) {

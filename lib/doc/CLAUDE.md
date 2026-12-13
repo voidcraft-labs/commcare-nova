@@ -49,6 +49,13 @@ another form relies on. If the read loses its one usable link, the Builder
 checks the whole app and names the affected form. A label edit leaves this
 part of the fingerprint unchanged.
 
+A form can change a new case's type inside a group and connect the
+same ID in a later action. When a move or a display condition changes
+which types can receive that connection, `referenceIndex.ts` compares
+the form's relationships before and after the edit. Refresh dependent
+reads across menus, including after a batch adjusts saved positions or
+removes a type calculation whose check no longer runs.
+
 Form and field births/moves preflight destination membership and named anchors before writing entities, catalog entries, or source membership. A stale replay with a deleted anchor leaves the document unchanged instead of materializing an orphan. A field's destination must be a form or container. Converting a non-select field to a select requires an authored option source at target admission; the reducer's schema fallback cannot acknowledge a successful no-op. A conversion is representable when either kind lists the other (`isRepresentableConversion`), so every offered conversion's undo replays, and one whose destination declares a label the source lacks carries a `label` seed. `diffDocsToMutations` writes a change between two kinds that are not representable (a section and a group, a text question and a number) as the field's removal by name and its re-add under its own UUID, with every surviving field of its subtree on either side, deepest removed first (`rebornFields`). Identity admission lets a field the batch removed by name come back once, by an `addField` into the same form, with the inline choices it owned; a choice the re-add leaves out, and a field an ancestor's removal took, stay reserved, as every other removed identity does. Each arrival of a field in another parent is anchored on a field already in its destination when it applies, so the batch replays to the target whatever order the `fields` record lists its keys in. Admission reads no expression, so a reader of the field stays admitted while it is gone and names it again once it is back; the gate judges the candidate the whole batch makes. Operation write/link insertion distinguishes an omitted anchor (append) from a missing named anchor, including the first member of an empty collection.
 
 A repeat's row id and index are generated coordinates owned by that repeat's UUID. Converting it to a group removes those coordinates, so the commit gate refuses the conversion while a saved expression still reads either one, naming the expression's owner and slot. A nested query's calculated source is subject to the same gate.
@@ -259,9 +266,10 @@ direct-name authoring, or second starter reconstruction.
   anchors, preserve unnamed peer insertions, and evaluate dependency,
   target-type, and wire-order verdicts at the actual landing. Remove and move
   refusals carry their exact `dependencyKind`; surfaces never rederive one from
-  a narrower walk. `caseOperationOrder.ts` owns the shared dependency,
-  conditional-guard, representable physical-order, target-alias, and repeated
-  execution analysis consumed by wire and runtime. No planner may promise an
+  a narrower walk. `lib/domain/caseTargetOrder.ts` tracks target identities,
+  type changes and the conditions a change inherits. `caseOperationOrder.ts`
+  exposes that analysis and checks the physical order a form can represent
+  and the order in which HQ and a device apply it. No planner may promise an
   order, branch, or target type the submitted XML cannot preserve.
 - Case-operation updates decompose into independent merge units: scalar operation slots, writes keyed by their write key (the property and its `via`, `caseWriteKeys.ts::caseWriteKeyId`), links keyed by identifier, and the order slot. The semantic patch schemas omit immutable operation UUIDs and reject empty operation/write/link patches, so an accepted granular event always has work and can never replace identity. Every existing-operation edit emits only `caseOperationPatch`; add/remove emit only `caseOperationChange`. A move names the operation it now follows, and an anchor cannot be shifted by a peer's insert — so there is no rank to fence, and `mutationTargetsInvalid` has nothing to check on a move beyond the mover existing. It still simulates operation UUIDs and write-property/link-identifier sets over the whole authoritative batch: a peer-deleted target, or an add whose logical key a peer already created, rejects instead of falling through a total reducer's silent no-op; same-batch births, removals, and moves advance those sets.
 - The reference index registers every operation's case types, repeat, form-field leaves, operation-id leaves, targets, links, and property declarations. Operation writes therefore participate in `declarersOf`; property renames rewrite both write keys and structural AST leaves, and case-type retirement reports operation references rather than orphaning their catalog entries.

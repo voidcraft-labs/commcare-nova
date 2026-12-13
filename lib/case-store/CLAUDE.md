@@ -265,6 +265,19 @@ the parent, the guard checks the parent's type before that change. A match
 still passes the live access and self-link checks. An explicit empty
 formula and a removal without a formula both clear the connection.
 
+When a connection targets the ID of an earlier create, a skipped change
+can leave that case with its original type. The executor checks the
+incoming type against the form's admitted types for that ID. If the
+connection's own block includes an implicit type assignment, it runs in
+that block.
+
+A saved guard on an update writes the declared type unless the form
+supplies a different result. This holds for selected cases and cases the
+form created, even when a previous change assigned another type to that
+ID. A create's own guard follows the type the create chose. The next
+change sees the last executed assignment. A guard cannot change a
+worker record's type.
+
 A nested case change can use the ID allocated by an earlier create in an
 enclosing repeat. The submitted operation schedule preserves the form's
 positioned effects. The executor compares the positions of all enclosing

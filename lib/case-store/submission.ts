@@ -177,6 +177,9 @@ export interface EnvelopeCaseOperation {
 	};
 	/** Admitted storage types for the selected or created case this block references. */
 	readonly directTargetTypes?: ReadonlySet<string>;
+	/** A Save to Case link with no other update leaves can write its
+	 * declared type to the case an earlier operation created. */
+	readonly implicitType?: string;
 	/**
 	 * For each write with a `via`, keyed by the write's array index, the case
 	 * type the catalog says its index chain reaches. The executor takes that

@@ -4,6 +4,7 @@ import {
 	ownFormSelectionIndex,
 } from "./advancedEntryDatums";
 import type { BlueprintDoc } from "./blueprint";
+import { formSelectsSeveralCases } from "./caseEffectLayout";
 import { normalizeCaseScalarTextValue } from "./caseScalarText";
 import { caseWriteValueField } from "./caseWriteViews";
 import { entrySelections, rootSelectionAlignment } from "./entryDatumSupplies";
@@ -13,7 +14,6 @@ import type { Expression } from "./expression/types";
 import { isDeviceCaseOptionsSource } from "./fields";
 import { entrySelectionSettings, formContentUuid } from "./formEntryCases";
 import {
-	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
 	type CaseOperationLink,
 	linkRequiresTypeGuard,
@@ -21,26 +21,11 @@ import {
 import { formRouteUuids, menuFormUuidsOf } from "./listedForms";
 import { moduleIsCaseFirst } from "./menuForms";
 import { menuScreenOf } from "./menuScreens";
-import { caseSelectionCardinality } from "./modules";
 import { declaresAndroid, declaresWebApps } from "./platforms";
 import { moduleUuidOfForm } from "./postSubmit";
 import type { Uuid } from "./uuid";
 
-/** A follow-up or close form whose menu selects several cases. */
-export function formSelectsSeveralCases(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-): boolean {
-	const form = doc.forms[formUuid];
-	const moduleUuid = moduleUuidOfForm(doc, formUuid);
-	const menu = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
-	return (
-		form !== undefined &&
-		CASE_LOADING_FORM_TYPES.has(form.type) &&
-		menu !== undefined &&
-		caseSelectionCardinality(menu) === "multiple"
-	);
-}
+export { formSelectsSeveralCases };
 
 /** A miss clears this connection. The shared update has always used a
  * typed lookup without a guard, including in documents saved before an
@@ -306,7 +291,10 @@ export function caseLinkCanClear(
 					: restoredIdSupply(doc, formUuid);
 			}
 			case "field":
-				if (term.role || term.filters) return "unchecked";
+				// A concrete answer change does not trigger an absolute
+				// wildcard read. Even a required answer can leave the index
+				// holding the blank value calculated when the form opened.
+				if (term.role || term.filters || term.rootWildcard) return "unchecked";
 				return answerSupply(
 					doc,
 					formUuid,

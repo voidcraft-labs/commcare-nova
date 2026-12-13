@@ -44,8 +44,13 @@ import {
 	sharingCloses,
 	stateCondition,
 } from "./basicCaseSlots";
-import type { BlueprintDoc } from "./blueprint";
+import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import { hasSeveralCaseMapLocations } from "./caseMap";
+import {
+	orderSelectionIndex as chainLoadOfTarget,
+	implicitSelectionChain,
+	ownFormSelectionIndex,
+} from "./caseSelectionIdentity";
 import {
 	caseNameCalendarDayRead,
 	caseWriteCalendarDayRead,
@@ -74,13 +79,15 @@ import {
 	formLinkEntries,
 	opensWithWorkerValue,
 	operationCaseType,
+	operationGuardKinds,
 	operationSavesOnlyChanged,
 	orderedCaseOperations,
 	usesFormEntryActions,
 } from "./forms";
 import { uniqueSlug } from "./idSlug";
+import { asWalkableDoc } from "./mediaRefs";
 import { moduleParent, projectedModulePreorder } from "./moduleHierarchy";
-import type { AdvancedIneligibility } from "./placements";
+import type { AdvancedIneligibility, CasePlacement } from "./placements";
 import { isDeeplySettled } from "./settled";
 import {
 	isHeldOnlyCaseWriteName,
@@ -89,6 +96,8 @@ import {
 } from "./standardCaseProperties";
 import { USERCASE_CASE_TYPE } from "./usercase";
 import type { Uuid } from "./uuid";
+
+export { chainLoadOfTarget, ownFormSelectionIndex };
 
 function owningModule(doc: BlueprintDoc, formUuid: Uuid): Uuid | undefined {
 	for (const moduleUuid of doc.moduleOrder)
@@ -132,28 +141,7 @@ export function advancedLoadChain(
 }
 
 function computeChain(doc: BlueprintDoc, formUuid: Uuid): readonly ChainLoad[] {
-	const form = doc.forms[formUuid];
-	const moduleUuid = owningModule(doc, formUuid);
-	if (
-		form === undefined ||
-		moduleUuid === undefined ||
-		!CASE_LOADING_FORM_TYPES.has(form.type)
-	)
-		return [];
-	const modules: Uuid[] = [moduleUuid];
-	const seen = new Set<Uuid>([moduleUuid]);
-	let current = doc.modules[moduleUuid]?.parentCaseModuleUuid;
-	while (current !== undefined && !seen.has(current)) {
-		seen.add(current);
-		modules.unshift(current);
-		current = doc.modules[current]?.parentCaseModuleUuid;
-	}
-	const typed = modules.flatMap((uuid) => {
-		const caseType = doc.modules[uuid]?.caseType;
-		return caseType ? [{ moduleUuid: uuid, caseType }] : [];
-	});
-	if (typed.at(-1)?.moduleUuid !== moduleUuid) return [];
-	if (typed.some((load) => !CASE_TYPE_PATTERN.test(load.caseType))) return [];
+	const typed = implicitSelectionChain(doc, formUuid);
 	return typed.map((load, index) => {
 		const parent = typed[index - 1];
 		if (parent === undefined) return load;
@@ -185,37 +173,6 @@ export function shareableForms(doc: BlueprintDoc, menu: Uuid) {
 				: [];
 		});
 	});
-}
-
-/** The manual load of the owning menu's type that supplies its own case. */
-export function ownFormSelectionIndex(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-): number | undefined {
-	const shared = doc.forms[formUuid]?.shadowOf;
-	if (shared) {
-		const parent = doc.forms[shared.form];
-		if (!parent || parent.shadowOf) return undefined;
-		const own = ownFormSelectionIndex(doc, parent.uuid);
-		if (own === undefined) return undefined;
-		const id = formCaseSelections(doc, parent.uuid)[own]?.uuid;
-		const index = shared.selections.findIndex(
-			(row) => row.kind === "replace" && row.selection === id,
-		);
-		return index === -1 ? undefined : index;
-	}
-	if (doc.forms[formUuid]?.type === "registration") return undefined;
-	const explicit = explicitFormCaseSelections(doc, formUuid);
-	if (explicit !== undefined) {
-		const menu = owningModule(doc, formUuid);
-		const type = menu === undefined ? undefined : doc.modules[menu]?.caseType;
-		const index = explicit.findLastIndex(
-			(row) => row.source.kind === "choose" && row.caseType === type,
-		);
-		return index < 0 ? undefined : index;
-	}
-	const count = advancedLoadChain(doc, formUuid).length;
-	return count === 0 ? undefined : count - 1;
 }
 
 /** Which record the shared questions execute against. An omitted parent choice
@@ -356,43 +313,6 @@ export function heldImplicitSelectionTag(
 	return doc.forms[form]?.heldSelectionTags?.[
 		implicitFormSelectionId(form, menu)
 	];
-}
-
-/** A placement target names a form selection by UUID. Legacy menu references can
- * identify a selection only when exactly one choice uses that list. */
-export function chainLoadOfTarget(
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-	target: CaseOperation["target"] | null | undefined,
-): number | undefined {
-	if (target?.kind === "session") return ownFormSelectionIndex(doc, formUuid);
-	if (
-		target?.kind !== "expression" ||
-		target.expr.kind !== "term" ||
-		target.expr.term.kind !== "session-datum"
-	)
-		return undefined;
-	const ref = target.expr.term.datum;
-	const explicit = explicitFormCaseSelections(doc, formUuid);
-	if (explicit) {
-		const positions = explicit.flatMap((row, index) =>
-			(ref.kind === "form-selection" && row.uuid === ref.selection) ||
-			(ref.kind === "selected-case" &&
-				row.source.kind === "choose" &&
-				row.source.module === ref.module)
-				? [index]
-				: [],
-		);
-		return positions.length === 1 ? positions[0] : undefined;
-	}
-	const chain = advancedLoadChain(doc, formUuid);
-	const index = chain.findIndex((row) =>
-		ref.kind === "selected-case"
-			? row.moduleUuid === ref.module
-			: ref.kind === "form-selection" &&
-				implicitFormSelectionId(formUuid, row.moduleUuid) === ref.selection,
-	);
-	return index < 0 ? undefined : index;
 }
 
 /** A shared entry can load another type into a parent selection. The parent
@@ -705,6 +625,64 @@ export function loadClause(
 	if (operation.action !== "close" && (operation.links ?? []).length > 0)
 		return "link-target";
 	return undefined;
+}
+
+/** The updates whose guard depends on which action will carry them.
+ * An index on the update already establishes its block in finalGuardLiteral. */
+export function isUnplacedSessionGuard(op: CaseOperation): boolean {
+	return (
+		op.action === "update" &&
+		op.target.kind === "session" &&
+		op.placement === undefined &&
+		!op.links?.length &&
+		op.retype === undefined &&
+		op.retypeExpression === undefined &&
+		operationGuardKinds(op).length > 0
+	);
+}
+
+/** A guarded update of the selected case needs Save to Case unless an
+ * Advanced load can carry it. The link catalog needs this answer before
+ * checking the chain's index names. Every trigger requires Advanced on a
+ * valid menu, so the decision can precede that check. */
+export function unplacedSessionGuardBlocks(
+	doc: BlueprintDoc | PersistableDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+	placements?: ReadonlyMap<
+		Uuid | "own-close",
+		{ readonly placement: CasePlacement }
+	>,
+): ReadonlySet<Uuid> {
+	const blocks = new Set<Uuid>();
+	let facts: CaseSlotFacts | undefined;
+	let advanced: boolean | undefined;
+	for (const op of operations) {
+		if (!isUnplacedSessionGuard(op)) continue;
+		const planned = placements?.get(op.uuid);
+		if (planned) {
+			if (planned.placement.kind === "save-to-case") blocks.add(op.uuid);
+			continue;
+		}
+		facts ??= caseSlotFacts(
+			"fieldParent" in doc ? doc : asWalkableDoc(doc),
+			formUuid,
+		);
+		advanced ??=
+			facts.moduleUuid !== undefined &&
+			advancedKindTriggers(facts.doc, facts.moduleUuid).length > 0;
+		const load = advanced ? advancedLoadOf(facts, op) : undefined;
+		if (
+			load === undefined ||
+			facts.positionedOperations.has(op.uuid) ||
+			op.closeAfter ||
+			op.closeCondition !== undefined ||
+			op.ownerCondition !== undefined ||
+			loadClause(facts, op, load) !== undefined
+		)
+			blocks.add(op.uuid);
+	}
+	return blocks;
 }
 
 /** Each earlier change placed on an open action: the repeat it runs in and
@@ -1255,10 +1233,9 @@ export interface AdvancedEntryActions {
 
 /** Whether a held Save to Case block of a `worker-record` update still
  *  expresses it (`placement.ts::saveToCaseReasons`). The update's block
- *  takes a condition group for its own condition; one it inherits from a
- *  conditional create it reads (`lib/doc/caseOperationOrder.ts::
- *  caseOperationConditionalGuardUuids`, which the domain cannot read) is not
- *  counted. */
+ *  counts a condition group for its own condition. It excludes conditions
+ *  inherited from a create it reads (`caseTargetOrder.ts::
+ *  caseOperationConditionalGuardUuids`). */
 function heldWorkerBlockExpresses(
 	f: CaseSlotFacts,
 	operation: CaseOperation,

@@ -74,6 +74,7 @@ import {
 	type FormLinkTarget,
 	fieldReferenceSlotsFor,
 	formLinkEntries,
+	isContainer,
 	isOwnRecord,
 	type LocationProperty,
 	locationPropertiesOf,
@@ -98,9 +99,15 @@ import {
 	workerFieldNameTargetKey,
 } from "@/lib/domain";
 import {
+	advancedKindTriggers,
+	isUnplacedSessionGuard,
+} from "@/lib/domain/advancedEntryDatums";
+import {
 	carrierCaseRelations,
 	caseTypesWithRelations,
 } from "@/lib/domain/appCaseRelations";
+import { subcaseBlockName } from "@/lib/domain/basicCaseSlots";
+import { linkTypesDependOnLayout } from "@/lib/domain/caseLinkOwners";
 import {
 	followsRestoredWritePath,
 	linkedWritePropertyScope,
@@ -123,6 +130,7 @@ import {
 	expressionSlotValues,
 	translatedFieldProse,
 } from "@/lib/domain/referenceSlots";
+import { submitsWithoutQuestion } from "@/lib/domain/submissionLayout";
 import { translationUnitsById } from "@/lib/domain/translationUnits";
 import { findContainingForm, walkFormFieldUuids } from "./mutations/helpers";
 
@@ -273,16 +281,36 @@ function documentPlacement(doc: BlueprintDoc): CarrierPlacement {
  */
 export class ReferenceIndexBatch {
 	private modules: Map<string, Uuid> | undefined;
+	private settlement?: ReferenceIndexMaintenance;
 	readonly emptied = {
 		in: new Set<string>(),
 		decl: new Set<string>(),
 		ctx: new Set<string>(),
 	};
 
-	/** Drops every inner record the batch left empty; called once, at its end. */
+	/** A batch can drop saved guard calculations or rebase a case group's
+	 * position after its last mutation. Compare the affected forms once. */
+	beforeFormSettlement(doc: BlueprintDoc, uuid: Uuid): void {
+		if (!this.settlement) {
+			this.settlement = { carriers: new Set() };
+			if (
+				doc.refIndex &&
+				ownRecordValue(doc.refIndex.in, RELATION_CATALOG_TARGET)
+			)
+				this.settlement.previousRelationEvidence = previousRelations(doc, this);
+		}
+		const { carriers, previousRelationEvidence } = this.settlement;
+		if (carriers.has(uuid)) return;
+		carriers.add(uuid);
+		previousRelationEvidence?.set(uuid, relationEvidence(doc, uuid, this));
+	}
+
+	/** Re-index settled forms and drop every inner record the batch left empty. */
 	finish(doc: BlueprintDoc): void {
 		const index = doc.refIndex;
 		if (index === undefined) return;
+		if (this.settlement)
+			applyReferenceIndexMaintenance(doc, this.settlement, this);
 		dropEmpty(index.in, this.emptied.in);
 		dropEmpty(index.decl, this.emptied.decl);
 		dropEmpty(index.ctx, this.emptied.ctx);
@@ -507,6 +535,14 @@ function makeSink(
 // Relation-dependent carriers are re-extracted when a writer or typed load
 // elsewhere changes the destinations, or an open read gains a declaration.
 const RELATION_CATALOG_TARGET = "case-relation-catalog";
+
+// An unplaced change to the selected case can move between Save to Case
+// and an Advanced load when a sibling form changes. Index just the forms
+// where this can alter a later link, grouped by the menu they read.
+function sessionGuardTarget(moduleUuid: Uuid): string {
+	return `case-link-guard:${moduleUuid}`;
+}
+
 type RelationTypes = () => readonly CaseType[];
 
 function relationTypesForPass(doc: BlueprintDoc): RelationTypes {
@@ -879,6 +915,17 @@ function extractFormEdges(
 	ctx: CarrierContext,
 	relationTypes: RelationTypes,
 ): void {
+	const operations = form.caseOperations;
+	if (
+		ctx.moduleUuid &&
+		operations &&
+		linkTypesDependOnLayout(operations) &&
+		operations.some(isUnplacedSessionGuard)
+	)
+		sink.edge(
+			sessionGuardTarget(ctx.moduleUuid),
+			"case_operation_link_target_type",
+		);
 	for (const assignment of form.openingAssignments ?? []) {
 		const slot = "opening_assignment";
 		sink.edge(entityTargetKey(assignment.field), slot);
@@ -1643,16 +1690,149 @@ function relationEvidence(
 		module === undefined
 			? undefined
 			: ownRecordValue(doc.modules, module)?.caseType;
-	return JSON.stringify(carrierCaseRelations(doc, uuid.data, origin));
+	const relations = carrierCaseRelations(doc, uuid.data, origin);
+	// Compare the same decision unplacedSessionGuardBlocks uses, once per
+	// menu. This avoids deriving the layout of every sibling for every edit.
+	if (
+		ownRecordValue(doc.modules, carrier) &&
+		doc.refIndex &&
+		ownRecordValue(doc.refIndex.in, sessionGuardTarget(uuid.data))
+	)
+		return JSON.stringify([
+			relations,
+			advancedKindTriggers(doc, uuid.data).length > 0,
+		]);
+	return JSON.stringify(relations);
 }
 
-/** The menus that select their case under a parent menu's. The index such a
- *  menu's edge names derives from the whole app (an advanced menu's from the
- *  links the app's forms write, `appCaseRelations.ts::parentSelectionIndex`),
- *  so any mutation can change it. */
-function parentSelectingMenus(doc: BlueprintDoc): string[] {
+/** A parent selection can follow a link written anywhere in the app
+ * (`appCaseRelations.ts::parentSelectionIndex`). An after-submit link
+ * can also make its source menu Advanced when its destination changes. */
+function relationMenus(doc: BlueprintDoc): Uuid[] {
 	return doc.moduleOrder.filter(
-		(uuid) => ownRecordValue(doc.modules, uuid)?.parentCaseModuleUuid,
+		(uuid) =>
+			ownRecordValue(doc.modules, uuid)?.parentCaseModuleUuid ||
+			(doc.refIndex &&
+				ownRecordValue(doc.refIndex.in, sessionGuardTarget(uuid))),
+	);
+}
+
+function previousRelations(
+	doc: BlueprintDoc,
+	batch: ReferenceIndexBatch,
+	carriers: Iterable<string> = [],
+	related: readonly Uuid[] = relationMenus(doc),
+): Map<string, string> {
+	return new Map(
+		[...new Set([...carriers, ...related])].map((uuid) => [
+			uuid,
+			relationEvidence(doc, uuid, batch),
+		]),
+	);
+}
+
+/** Case conditions belong to the form. A display condition controlling
+ * a submitted change belongs to its group, even when another group
+ * tests the same answer. Follow just the indexed readers of that answer
+ * or choice, including when the question has not arrived yet. */
+function readsCaseCondition(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	readers: ReferenceIndex["in"][string],
+): boolean {
+	if (ownRecordValue(readers, formUuid)?.case_operation_condition) return true;
+	for (const [uuid, slots] of Object.entries(readers)) {
+		if (!slots.relevant) continue;
+		const group = ownRecordValue(doc.fields, uuid);
+		if (
+			group?.kind === "group" &&
+			findContainingForm(doc, group.uuid) === formUuid
+		)
+			return true;
+	}
+	return false;
+}
+
+/** Even with case order unchanged, an answer can make two changes
+ * mutually exclusive, or move a guarded change onto an Advanced load.
+ * A sibling can also affect it:
+ * an after-submit link can carry a new case whose basic slot depends on
+ * a question the form names or a free subcase block name
+ * (`advancedEntryDatums.ts::givesBasicDatum`). */
+function relationsAffectedByNewQuestion(
+	doc: BlueprintDoc,
+	index: ReferenceIndex,
+	batch: ReferenceIndexBatch,
+	formUuid: Uuid,
+	field: Field,
+): Uuid[] {
+	const menuUuid = batch.moduleOf(doc, formUuid);
+	if (menuUuid === undefined) return [];
+	const writers = ownRecordValue(index.in, sessionGuardTarget(menuUuid));
+	const readers = ownRecordValue(index.in, entityTargetKey(field.uuid));
+	const reads = readers && ownRecordValue(readers, formUuid);
+	const form = doc.forms[formUuid];
+	const affected: Uuid[] = [];
+	// Text and Single choice answers can show whether two changes run
+	// together or rule out a shared ID.
+	const condition =
+		readers &&
+		(field.kind === "text" || field.kind === "single_select") &&
+		form?.caseOperations &&
+		readsCaseCondition(doc, formUuid, readers) &&
+		linkTypesDependOnLayout(form.caseOperations);
+	if (
+		condition ||
+		(writers &&
+			ownRecordValue(writers, formUuid) &&
+			(reads?.case_operation_rename ||
+				reads?.case_operation_owner ||
+				reads?.case_operation_write_value))
+	)
+		affected.push(formUuid);
+	const menu = doc.modules[menuUuid];
+	if (
+		form &&
+		!form.shadowOf &&
+		(menu?.parentCaseModuleUuid || writers) &&
+		menu?.heldKind !== "advanced" &&
+		formLinkEntries(form).length &&
+		(reads ||
+			form.caseOperations?.some((_, i) => field.id === subcaseBlockName(i)))
+	)
+		affected.push(menuUuid);
+	return affected;
+}
+
+/** A form arrives before its fields. A case change positions an operation,
+ * a container can restore a missing placement parent or repeat, and even
+ * an ordinary question can be a saved group's anchor. For other questions
+ * avoid walking the growing form once for every field added. */
+function additionCanChangeCaseOrder(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	{ field, parentUuid, after }: Extract<Mutation, { kind: "addField" }>,
+): boolean {
+	if (
+		field.kind === "case_change" ||
+		isContainer(field) ||
+		field.submissionPlacement ||
+		ownRecordValue(doc.fields, field.uuid) ||
+		doc.forms[formUuid]?.caseChangeGroups?.some(
+			(group) => group.beforeDataField === field.uuid,
+		)
+	)
+		return true;
+	if (after === null || submitsWithoutQuestion(field.kind)) return false;
+	// submissionLayout moves data-only items behind the questions when an
+	// answer placed elsewhere precedes one that stays. If the last question
+	// already stays, adding another cannot turn that rule on or off.
+	const last = doc.fieldOrder[parentUuid]?.findLast((uuid) => {
+		const sibling = doc.fields[uuid];
+		return sibling && !submitsWithoutQuestion(sibling.kind);
+	});
+	return (
+		last !== undefined && doc.fields[last].submissionPlacement !== undefined
 	);
 }
 
@@ -2022,8 +2202,16 @@ export function planReferenceIndexMaintenance(
 		case "addLocationProperty":
 			carriers.add(mut.property.uuid);
 			break;
-		// A held placement is no reference: no consumer asks who holds one.
 		case "holdPlacements":
+			// Saved guards and placement parents are form references. Held
+			// group positions can also reorder changes to a newly created case.
+			for (const hold of mut.holds)
+				if (
+					hold.target === "case-operation" ||
+					hold.target === "case-change-groups" ||
+					hold.target === "own-close"
+				)
+					carriers.add(hold.formUuid);
 			break;
 		default: {
 			const _exhaustive: never = mut;
@@ -2048,15 +2236,130 @@ export function planReferenceIndexMaintenance(
 			for (const uuid of Object.keys(dependents)) carriers.add(uuid);
 			return { carriers };
 	}
-	return {
-		carriers,
-		previousRelationEvidence: new Map(
-			[...carriers, ...parentSelectingMenus(doc)].map((uuid) => [
-				uuid,
-				relationEvidence(doc, uuid, batch),
-			]),
-		),
+	let addedTo: Uuid | undefined;
+	if (mut.kind === "addField") {
+		addedTo = ownRecordValue(doc.forms, mut.parentUuid)
+			? mut.parentUuid
+			: findContainingForm(doc, mut.parentUuid);
+		if (addedTo && !additionCanChangeCaseOrder(doc, addedTo, mut)) {
+			// Keep the new question's own relation hints without walking
+			// every form through each parent selection for each addition.
+			const affected = relationsAffectedByNewQuestion(
+				doc,
+				index,
+				batch,
+				addedTo,
+				mut.field,
+			);
+			return {
+				carriers,
+				previousRelationEvidence: previousRelations(
+					doc,
+					batch,
+					carriers,
+					affected,
+				),
+			};
+		}
+	}
+	const before = previousRelations(doc, batch, carriers);
+	// A group can hide an intervening type change, or submitted order can
+	// move it past a link to the new case. The form supplies that evidence
+	// even though only the edited field needs its own edges re-extracted.
+	const watchLayout = (uuid: Uuid | undefined) => {
+		if (uuid === undefined || before.has(uuid)) return;
+		const operations = ownRecordValue(doc.forms, uuid)?.caseOperations;
+		if (operations && linkTypesDependOnLayout(operations))
+			before.set(uuid, relationEvidence(doc, uuid, batch));
 	};
+	// A condition comparing an answer with a choice uses that choice's
+	// current value. A reorder keeps it, as does editing another choice.
+	const watchChoice = (fieldUuid: Uuid, target = fieldUuid) => {
+		const readers = ownRecordValue(index.in, entityTargetKey(target));
+		if (!readers || doc.fields[fieldUuid]?.kind !== "single_select") return;
+		const form = findContainingForm(doc, fieldUuid);
+		if (form && readsCaseCondition(doc, form, readers)) watchLayout(form);
+	};
+	// A form can use this list directly, choose it explicitly from a
+	// different menu, or inherit it through the parent selection chain.
+	const watchSelections = (menu: Uuid) => {
+		const pending = new Set([menu]);
+		for (const source of pending) {
+			for (const uuid of ownRecordValue(doc.formOrder, source) ?? [])
+				watchLayout(uuid);
+			const inbound = ownRecordValue(index.in, entityTargetKey(source));
+			for (const [uuid, slots] of Object.entries(inbound ?? {})) {
+				if (slots.module_case_parent) {
+					const child = ownRecordValue(doc.modules, uuid);
+					if (child) pending.add(child.uuid);
+				}
+				if (slots.form_selection_source)
+					watchLayout(ownRecordValue(doc.forms, uuid)?.uuid);
+			}
+		}
+	};
+	switch (mut.kind) {
+		// A shared entry can supply the same ID for two choices that are
+		// distinct on the original form. The old parent is already a carrier.
+		// Compare the incoming parent's links before the new route exists.
+		case "addForm":
+			watchLayout(mut.form.shadowOf?.form);
+			break;
+		case "updateForm":
+			if (mut.entryChange?.operation === "change-shared-form")
+				watchLayout(mut.entryChange.parentFormUuid);
+			break;
+		case "addField":
+			watchLayout(addedTo);
+			break;
+		case "addOption":
+			watchChoice(mut.fieldUuid, mut.option.uuid);
+			break;
+		case "removeOption":
+		case "updateOption":
+			watchChoice(mut.fieldUuid, mut.uuid);
+			break;
+		case "updateField":
+			if ("optionsSource" in mut.patch) watchChoice(mut.uuid);
+			if (
+				"submissionPlacement" in mut.patch ||
+				"operationUuid" in mut.patch ||
+				"answerType" in mut.patch ||
+				"calculate" in mut.patch ||
+				"default_value" in mut.patch ||
+				"askForConfirmation" in mut.patch ||
+				"banner" in mut.patch ||
+				(mut.targetKind === "group" && "relevant" in mut.patch)
+			)
+				watchLayout(findContainingForm(doc, mut.uuid));
+			break;
+		case "removeField":
+		case "moveField":
+		case "convertField":
+			watchLayout(findContainingForm(doc, mut.uuid));
+			break;
+		case "addModule":
+			watchSelections(mut.module.uuid);
+			break;
+		case "removeModule":
+			watchSelections(mut.uuid);
+			break;
+		case "updateModule":
+			if (
+				"caseType" in mut.patch ||
+				"parentCaseModuleUuid" in mut.patch ||
+				"caseListConfig" in mut.patch
+			)
+				watchSelections(mut.uuid);
+			break;
+		case "setCaseListMeta":
+			if ("additionalCaseTypes" in mut.patch) watchSelections(mut.uuid);
+			else if ("selection" in mut.patch)
+				for (const uuid of ownRecordValue(doc.formOrder, mut.uuid) ?? [])
+					watchLayout(uuid);
+			break;
+	}
+	return { carriers, previousRelationEvidence: before };
 }
 
 /** The parent (form or container) whose order lists `uuid`. */

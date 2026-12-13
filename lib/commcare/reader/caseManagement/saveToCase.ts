@@ -857,14 +857,24 @@ function readFixedCaseType(
 export function finiteCaseTypeResults(
 	node: FormSyntax | undefined,
 ): readonly string[] | undefined {
-	if (node?.kind === "group") return finiteCaseTypeResults(node.value);
-	if (node?.kind === "string") return [node.value];
-	if (node?.kind !== "call") return undefined;
+	const { names, open } = caseTypeResults(node);
+	return open ? undefined : names;
+}
+
+/** Before question identities are bound, keep literal branches even where
+ * another branch reads an answer. Only a closed result proves a type set. */
+function caseTypeResults(node: FormSyntax | undefined): {
+	readonly names: readonly string[];
+	readonly open: boolean;
+} {
+	if (node?.kind === "group") return caseTypeResults(node.value);
+	if (node?.kind === "string") return { names: [node.value], open: false };
+	if (node?.kind !== "call") return { names: [], open: true };
 	if (node.name === "concat") {
 		const parts = node.args.map(finiteCaseTypeResults);
 		return parts.every((part) => part?.length === 1)
-			? [parts.map((part) => part?.[0]).join("")]
-			: undefined;
+			? { names: [parts.map((part) => part?.[0]).join("")], open: false }
+			: { names: [], open: true };
 	}
 	const branches =
 		node.name === "if" && node.args.length === 3
@@ -878,11 +888,12 @@ export function finiteCaseTypeResults(
 							(_, i) => i === node.args.length - 1 || i % 2 === 1,
 						)
 					: undefined;
-	if (!branches?.length) return undefined;
-	const results = branches.map(finiteCaseTypeResults);
-	return results.some((result) => result === undefined)
-		? undefined
-		: [...new Set(results.flatMap((result) => result ?? []))];
+	if (!branches?.length) return { names: [], open: true };
+	const results = branches.map(caseTypeResults);
+	return {
+		names: [...new Set(results.flatMap((result) => result.names))],
+		open: results.some((result) => result.open),
+	};
 }
 
 function isCall(text: string | undefined, name: string): boolean {
@@ -1031,6 +1042,8 @@ export interface ProposedBlock {
 	readonly caseType: string;
 	readonly editorCaseType?: string;
 	readonly directTargetTypes?: readonly string[];
+	/** The final check actually paired with this block, before binding formulas. */
+	readonly lastGuard?: GuardKind;
 	readonly noImplicitUpdate?: true;
 	readonly emptyIndex?: true;
 	readonly rawRename?: true;
@@ -4370,26 +4383,29 @@ function createdTargetTypes(
 		.filter(
 			(change) => change.target.kind === "op" && change.target.path === path,
 		);
-	const types =
-		made.typeExpression !== undefined
-			? namedCaseTypesOf(made.typeExpression.text)
-			: made.typeChoice !== undefined && !made.typeChoice.reapplyPrimaryAtEnd
-				? [made.caseType, made.typeChoice.otherwise]
-				: made.caseType === ""
-					? []
-					: [made.caseType];
-	return caseTypesAfterChanges(xform, types, block, [made, ...changes]);
+	return caseTypesAfterChanges(xform, undefined, block, [made, ...changes]);
 }
 
 export function namedCaseTypesOf(text: string): readonly string[] {
 	const result = finiteCaseTypeResults(parse(text));
-	return result?.every(
-		(name) =>
-			caseOperationCaseTypeNameProblem(name) === undefined &&
-			!RESERVED_CASE_OPERATION_TYPES.has(name),
-	)
-		? result
-		: [];
+	return result?.every(isCatalogTypeName) ? result : [];
+}
+
+export function isCatalogTypeName(name: string): boolean {
+	return (
+		caseOperationCaseTypeNameProblem(name) === undefined &&
+		!RESERVED_CASE_OPERATION_TYPES.has(name)
+	);
+}
+
+/** A known branch is evidence of a possible link, even if the whole
+ * calculation does not constrain the type on every submission. */
+export function linkFormulaTypes(
+	text: string,
+	initial: readonly string[],
+): readonly string[] {
+	const { names, open } = caseTypeResults(parse(text));
+	return open ? [...new Set([...initial, ...names])] : names;
 }
 
 /** Data ancestors shared by two placed blocks are evaluated together. */
@@ -4421,17 +4437,87 @@ function joinCaseTypes(left: readonly string[], right: readonly string[]) {
 		: [];
 }
 
+/** Only the last sibling can supply the type seen by a later read. Earlier
+ * checks can have their own independent assignments to this same record. */
+function lastGuardAssignment(
+	change: ProposedBlock | NonNullable<BlockRead["proposal"]>,
+) {
+	const kind = change.lastGuard;
+	if (kind === undefined) return undefined;
+	const action = "action" in change ? change.action : change.kind;
+	const formula = change.guardTypeExpressions?.find(
+		({ guard }) => guard === kind,
+	);
+	// The ordinary text or link check itself assigns the declared type.
+	// Only a different result needs an explicit override in the document.
+	const defaultType =
+		action === "update" &&
+		formula === undefined &&
+		change.retype === undefined &&
+		change.retypeExpression === undefined
+			? change.caseType
+			: undefined;
+	return {
+		formula,
+		fixed:
+			change.fixedGuardTypes?.[kind] ??
+			change.fixedRetypeGuardType ??
+			defaultType,
+		skipped: change.skippedGuardTypes?.[kind] ?? change.skippedRetypeGuardType,
+	};
+}
+
+/** The link belongs to the record after its block and guard, as in
+ * caseOperationLinkTypes. At this stage formula slots still hold placeholders. */
+export function proposedLinkTypes(
+	change: ProposedBlock,
+	caseType: string,
+): readonly string[] {
+	const starting = change.directTargetTypes ?? [caseType];
+	const guard = lastGuardAssignment(change);
+	if (guard?.formula) return linkFormulaTypes(guard.formula.text, starting);
+	if (guard?.fixed) return [guard.fixed];
+	const initial =
+		change.typeExpression !== undefined
+			? linkFormulaTypes(change.typeExpression.text, starting)
+			: change.typeChoice && !change.typeChoice.reapplyPrimaryAtEnd
+				? [caseType, change.typeChoice.otherwise]
+				: starting;
+	const changed =
+		change.retypeExpression !== undefined
+			? linkFormulaTypes(change.retypeExpression.text, starting)
+			: change.retype === undefined
+				? undefined
+				: [change.retype];
+	if (changed === undefined) return initial;
+	const condition = change.retypeCondition?.text;
+	if (condition === undefined || isCall(condition, "true")) return changed;
+	const skipped =
+		guard?.skipped ??
+		(guard && change.action === "update" ? caseType : undefined);
+	const retained = skipped === undefined ? initial : [skipped];
+	return isCall(condition, "false")
+		? retained
+		: [...new Set([...retained, ...changed])];
+}
+
 /** Keep every type a direct ID can hold when a prior block or its type
- * leaf may be absent. An empty set means the possible types are open. */
+ * leaf may be absent. An empty set means the possible types are open.
+ * Undefined means the ID does not exist on that branch. As in
+ * walkCaseTypeFlow, only an ID available before a group can keep its
+ * earlier type when the group is skipped. */
 function caseTypesAfterChanges(
 	xform: ReadXForm,
-	initial: readonly string[],
+	initial: readonly string[] | undefined,
 	block: ReadSaveToCaseBlock,
 	changes: readonly NonNullable<BlockRead["proposal"]>[],
 ): readonly string[] {
 	let actual = initial;
-	const entered: { path: string; never: boolean; before: readonly string[] }[] =
-		[];
+	const entered: {
+		path: string;
+		never: boolean;
+		before: readonly string[] | undefined;
+	}[] = [];
 	const moveTo = (groups: ReturnType<typeof sourceGroupConditions>) => {
 		let shared = 0;
 		while (
@@ -4441,16 +4527,25 @@ function caseTypesAfterChanges(
 			shared++;
 		while (entered.length > shared) {
 			const exited = entered.pop();
-			if (exited !== undefined)
-				actual = exited.never
-					? exited.before
-					: joinCaseTypes(exited.before, actual);
+			if (exited === undefined) break;
+			if (exited.never || actual === undefined) actual = exited.before;
+			else if (exited.before !== undefined)
+				actual = joinCaseTypes(exited.before, actual);
 		}
 		for (const group of groups.slice(shared))
 			entered.push({ ...group, before: actual });
 	};
 	for (const change of changes) {
 		moveTo(sourceGroupConditions(xform, change.block));
+		if (isCall(change.condition?.text, "false")) continue;
+		if (change.kind === "create") {
+			const { caseType, typeChoice, typeExpression } = change;
+			if (typeExpression) actual = namedCaseTypesOf(typeExpression.text);
+			else if (typeChoice && !typeChoice.reapplyPrimaryAtEnd)
+				actual = [caseType, typeChoice.otherwise];
+			else actual = caseType === "" ? [] : [caseType];
+		}
+		if (actual === undefined) continue;
 		const active =
 			change.retypeExpression !== undefined
 				? namedCaseTypesOf(change.retypeExpression.text)
@@ -4460,24 +4555,10 @@ function caseTypesAfterChanges(
 		const typeCondition = change.retypeCondition?.text;
 		const alwaysChanges =
 			typeCondition === undefined || isCall(typeCondition, "true");
-		const lastGuard = GUARD_KINDS.findLast(
-			(kind) =>
-				guardBeside(xform, change.block, xform.saveToCaseBlocks, kind) !==
-				undefined,
-		);
-		const independent = change.guardTypeExpressions?.find(
-			({ guard }) => guard === lastGuard,
-		);
-		const fixed =
-			change.fixedRetypeGuardType ??
-			change.fixedGuardTypes?.[lastGuard ?? "text"];
-		const fallback =
-			fixed ??
-			(alwaysChanges
-				? undefined
-				: (change.skippedGuardTypes?.[lastGuard ?? "text"] ??
-					change.skippedRetypeGuardType));
-		if (isCall(change.condition?.text, "false")) continue;
+		const guard = lastGuardAssignment(change);
+		const independent = guard?.formula;
+		const fixed = guard?.fixed;
+		const fallback = fixed ?? (alwaysChanges ? undefined : guard?.skipped);
 		if (
 			active === undefined &&
 			fixed === undefined &&
@@ -4511,7 +4592,7 @@ function caseTypesAfterChanges(
 		actual = alwaysRetypes ? result : joinCaseTypes(actual, result);
 	}
 	moveTo(sourceGroupConditions(xform, block));
-	return actual;
+	return actual ?? [];
 }
 
 function selectedRowTarget(
@@ -4880,6 +4961,8 @@ export function readSaveToCaseBlocks(
 					};
 				}),
 			);
+			const lastGuard = typeByGuard.at(-1)?.kind;
+			if (lastGuard !== undefined) proposal = { ...proposal, lastGuard };
 			const guardTypeExpressions = typeByGuard.flatMap(({ kind, formula }) =>
 				formula === undefined ? [] : [{ guard: kind, ...formula }],
 			);

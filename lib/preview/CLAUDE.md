@@ -758,6 +758,13 @@ key-absent in the envelope (`lib/case-store`, `storageValueFromEvaluation`),
 so a property whose value is empty does not appear as a key in the JSONB
 document.
 
+For a connection to a case created in this form, Preview determines the
+shape of the Save to Case update from the committed form before omitting
+absent answers. An otherwise empty update can assign the declared case
+type. A saved index alone or a property write whose answer is hidden adds
+no such assignment. The types that can reach the connection also depend
+on which earlier changes must run for it to run.
+
 AJV's strict-mode constraints rule out the alternatives: `null`
 fails `integer` / `number` types; `""` fails `format: date` /
 `format: time` / `format: date-time` / the geopoint pattern.

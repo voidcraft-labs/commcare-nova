@@ -203,6 +203,7 @@ import {
 	captureContentType,
 	committedCapturePath,
 } from "@/lib/domain/captureFormats";
+import { directLinkEffects } from "@/lib/domain/caseLinkOwners";
 import {
 	captureLinkSavedBy,
 	caseWriteCalendarDayRead,
@@ -3451,6 +3452,7 @@ function* deriveCaseOperationProgram(
 		guards,
 		expressionSnapshotTypes: snapshotTypes,
 		directTargetTypes,
+		typeChangesMet,
 	} = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
@@ -3493,6 +3495,13 @@ function* deriveCaseOperationProgram(
 			subject.kind === "operation" ? [subject.operationUuid] : [],
 		),
 	);
+	// The submitted block is determined before individual answer leaves
+	// can be hidden. An empty submitted write is not an implicit type change.
+	const linkEffects = directLinkEffects(doc, formUuid, record.contentCaseType, {
+		directTargetTypes,
+		typeChangesMet,
+		guards,
+	});
 	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
 	const ownCase =
 		own === undefined || record.caseType === undefined || form.type === "survey"
@@ -3768,7 +3777,13 @@ function* deriveCaseOperationProgram(
 					: loadKeys.length > 0 || load.close_condition.type !== "never"
 						? "childless"
 						: "omitted";
-		const targetTypes = directTargetTypes.get(operation.uuid);
+		const directTypes = directTargetTypes.get(operation.uuid);
+		const linkEffect = authoredCaseChanges.has(operation.uuid)
+			? linkEffects.get(operation.uuid)
+			: undefined;
+		const targetTypes = linkEffect
+			? new Set([...(directTypes ?? []), ...linkEffect.incoming])
+			: directTypes;
 		const usesSavedNameRules = (value: Expression | undefined) => {
 			if (value === undefined || authoredCaseChanges.has(operation.uuid))
 				return false;
@@ -3839,6 +3854,9 @@ function* deriveCaseOperationProgram(
 					declaresOwnUpdate: true as const,
 				}),
 			...(targetTypes !== undefined && { directTargetTypes: targetTypes }),
+			...(linkEffect?.implicitType !== undefined && {
+				implicitType: linkEffect.implicitType,
+			}),
 			expressionSnapshotTypes: {
 				...(snapshot?.target !== undefined && { target: snapshot.target }),
 				links: snapshot?.links ?? new Map<number, string>(),
