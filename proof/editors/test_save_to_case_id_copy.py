@@ -93,6 +93,7 @@ def test_hidden_value_copies_the_numeric_update_id(hq, core_runner, editor_drive
             author, replace(BASE, configuration=config, declaration=None), app_id, 0, 0,
             "/data/target_id", "numeric-id-copy",
         )
+        observe("nova-published")
         doc = review()
         [form_doc] = doc["forms"].values()
         [update] = form_doc["caseOperations"]
