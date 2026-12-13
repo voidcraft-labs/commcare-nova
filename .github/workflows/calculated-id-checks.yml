@@ -25,12 +25,7 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Check two properties inferred from three slots
-        run: npm test -- --maxWorkers=1 lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts -t 'whole number required by quotient'
+      - name: Check compared properties and integer-only positions
+        run: npm test -- --maxWorkers=1 lib/commcare/reader/expressions
       - if: ${{ !cancelled() }}
-        name: Compare the same round trip on the parent
-        run: |
-          cp lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts "$RUNNER_TEMP/peer.ts"
-          git restore --source=6e142913 --worktree -- lib
-          cp "$RUNNER_TEMP/peer.ts" lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts
-          npm test -- --maxWorkers=1 lib/commcare/reader/expressions/__tests__/recordSlotReadBack.test.ts -t 'whole number required by quotient'
+        run: npm run typecheck
