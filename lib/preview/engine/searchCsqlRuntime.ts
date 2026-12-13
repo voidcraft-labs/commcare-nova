@@ -48,8 +48,9 @@ import {
 } from "@/lib/commcare/suite/case-search/nativeFilters";
 import { getAdvancedArmPredicates } from "@/lib/commcare/suite/case-search/searchPrompts";
 import {
+	type ComposedXPathQuery,
 	composeXPathQueryClauses,
-	composeXPathQueryEmission,
+	emitXPathQueryClauses,
 	type XPathQueryClause,
 } from "@/lib/commcare/suite/case-search/xpathQuery";
 import type { SearchInputInstanceId } from "@/lib/commcare/xpath/wire/fromExpression";
@@ -65,6 +66,7 @@ import {
 	isOrdinaryCaseSearchConfig,
 	type Module,
 	materializableCaseTypes,
+	type SearchInputDef,
 	type SearchRuntimeValidationKind,
 	searchRuntimeValidationKinds,
 	type Uuid,
@@ -76,9 +78,14 @@ import {
 	isValidWrittenHqGeopoint,
 	parseWrittenHqSearchRadius,
 } from "@/lib/domain/expression/geopoint";
-import type { Expression, Term } from "@/lib/domain/expression/types";
+import {
+	type Expression,
+	isExpression,
+	type Term,
+} from "@/lib/domain/expression/types";
 import {
 	expressionReferencesAnySearchInput,
+	expressionReferencesSearchInput,
 	walkExpressionNodes,
 } from "@/lib/domain/expression/walk";
 import { searchConditionOf } from "@/lib/domain/searchConditions";
@@ -95,7 +102,10 @@ import {
 import { previewDataRefusalOf } from "./dataRefusal";
 import { expressionReadsCaseDatabase } from "./expressionCaseReads";
 import type { PreviewSearchSessionValues } from "./identity";
-import type { PreviewLookupData } from "./lookupEvaluation";
+import {
+	expressionLookupsCovered,
+	type PreviewLookupData,
+} from "./lookupEvaluation";
 import {
 	type SearchInputValues,
 	searchInputInstanceValues,
@@ -305,6 +315,52 @@ export function moduleSearchReadsCaseDatabase(
 	return hasSearch && searchCsqlReadsCaseDatabase(config);
 }
 
+/** The same guards at opening and validation. A table's identity suffices
+ * to print a count before its rows arrive. A date calculation can need
+ * the actual column type. Keep that clause separate until the definitions
+ * arrive so it cannot disable a check on an independent field. */
+export function previewSearchChecks(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	config: CaseListConfig,
+	caseType: string | undefined,
+	lookup: PreviewLookupData | undefined,
+	datumId = caseListStepDatumId(doc, moduleUuid),
+	needsDefinition?: (expression: Expression) => void,
+): ComposedXPathQuery | undefined | null {
+	try {
+		const naming = lookup?.naming ?? identityLookupWireNaming();
+		const clauses = composeXPathQueryClauses(
+			config,
+			caseType,
+			moduleExpressionContexts(doc, moduleUuid, naming),
+		);
+		if (!clauses) return;
+		const emit = (rows: readonly XPathQueryClause[]) =>
+			emitXPathQueryClauses(config, rows, naming, undefined, datumId);
+		try {
+			return emit(clauses);
+		} catch (error) {
+			if (lookup !== undefined) throw error;
+			const ready = clauses.filter((clause) => {
+				if (expressionLookupsCovered(clause.expression, undefined)) return true;
+				try {
+					emit([clause]);
+					return true;
+				} catch {
+					needsDefinition?.(clause.expression);
+					return false;
+				}
+			});
+			if (ready.length === clauses.length) throw error;
+			return emit(ready);
+		}
+	} catch {
+		// A temporarily invalid config supplies no secondary check.
+		return null;
+	}
+}
+
 /** A manual press checks the prompts before the request's runtime values
  * are worked out. Only a guard attached to a prompt can need that data
  * early. A separate clause that reads the same fixture waits at submission.
@@ -313,41 +369,50 @@ export function pendingSearchPromptData(
 	doc: BlueprintDoc,
 	module: Module | undefined,
 	missing: { readonly cases: boolean; readonly lookup: boolean },
+	data?: PreviewLookupData,
+	drawnInputs: readonly SearchInputDef[] = module?.caseListConfig
+		?.searchInputs ?? [],
 ): "cases" | "lookup" | undefined {
 	const config = module?.caseListConfig;
-	if (!module || !config?.searchInputs.length) return;
+	if (!module || !config?.searchInputs.length || !drawnInputs.length) return;
 	const cases = missing.cases && moduleSearchReadsCaseDatabase(module);
 	if (!cases && !missing.lookup) return;
 
-	// The identities suffice before the lookup definitions arrive. Simple
-	// prompts derive a comparison of the answer alone, so omit those rows.
-	const naming = identityLookupWireNaming();
+	// Simple prompts derive a comparison of the answer alone, so omit them.
 	const datumId = caseListStepDatumId(doc, module.uuid);
 	const caseDatums = new Set<string>();
-	let emission: ReturnType<typeof composeXPathQueryEmission>;
-	try {
-		emission = composeXPathQueryEmission(
-			config,
-			undefined,
-			moduleExpressionContexts(doc, module.uuid, naming),
-			naming,
-			undefined,
-			(ref) => {
-				const id = datumId(ref);
-				if (
-					id &&
-					(ref.kind === "worker-record" || ref.kind === "tile-group-parents")
-				)
-					caseDatums.add(id);
-				return id;
-			},
-		);
-	} catch {
-		// As in searchInputValidation.ts, a config that cannot be emitted
-		// during an edit supplies no secondary check.
-		return;
-	}
+	const prompts = new Set(drawnInputs.map((input) => input.name));
 	let lookup = false;
+	const emission = previewSearchChecks(
+		doc,
+		module.uuid,
+		config,
+		undefined,
+		data,
+		(ref) => {
+			const id = datumId(ref);
+			if (
+				id &&
+				(ref.kind === "worker-record" || ref.kind === "tile-group-parents")
+			)
+				caseDatums.add(id);
+			return id;
+		},
+		(expression) => {
+			// Only a value the worker supplies could acquire a guard
+			// once this clause's types resolve. A presence gate or a
+			// choice between query clauses contributes no answer bytes.
+			lookup ||= csqlRuntimeRoots(expression).some(
+				({ within, node }) =>
+					within !== "query" &&
+					drawnInputs.some((field) =>
+						isExpression(node)
+							? expressionReferencesSearchInput(node, field.uuid)
+							: node.kind === "input" && node.searchInputUuid === field.uuid,
+					),
+			);
+		},
+	);
 	const waitsForCases = (node: WireExpr): boolean => {
 		if (node.k === "path" && node.root.k === "instance") {
 			const id = node.root.decl.id;
@@ -366,7 +431,7 @@ export function pendingSearchPromptData(
 	};
 	for (const rejection of emission?.runtimeRejections ?? []) {
 		if (
-			!rejection.inputNames?.length ||
+			!rejection.inputNames?.some((name) => prompts.has(name)) ||
 			isSilentRuntimeCsqlRejection(rejection.kind)
 		)
 			continue;

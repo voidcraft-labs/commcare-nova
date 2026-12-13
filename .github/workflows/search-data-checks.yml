@@ -26,15 +26,16 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - name: Check opening data and worker branches
-        run: npm test -- --maxWorkers=1 lib/preview/hooks/__tests__/useSearchInputRunState.test.tsx lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/engine/__tests__/searchCsqlRuntime.test.ts lib/preview/engine/__tests__/searchRunState.test.ts lib/preview/engine/__tests__/useCaseDatabaseSnapshot.test.ts lib/preview/engine/__tests__/searchInputConstraints.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts
+        run: npm test -- --maxWorkers=1 components/preview/shared/__tests__/SearchCheckboxRows.test.tsx lib/commcare/suite/__tests__/ lib/preview/hooks/__tests__/useSearchInputRunState.test.tsx lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/engine/__tests__/searchCsqlRuntime.test.ts lib/preview/engine/__tests__/searchRunState.test.ts lib/preview/engine/__tests__/useCaseDatabaseSnapshot.test.ts lib/preview/engine/__tests__/searchInputConstraints.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Verify a search could open before the worker data arrived
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=9d7fb5406e1fa126985100929934cf5b51c600da --worktree -- components/preview/screens/CaseListScreen.tsx lib/preview/engine/searchCsqlRuntime.ts lib/preview/engine/searchInputValidation.ts lib/preview/hooks/useSearchInputRunState.ts lib/preview/runtimeMessages.ts
+          git restore --source=0070277a --worktree -- components/preview/screens/CaseListScreen.tsx components/preview/shared/SearchInputForm.tsx lib/commcare/suite/case-search/xpathQuery.ts lib/preview/engine/searchCsqlRuntime.ts lib/preview/engine/searchInputValidation.ts lib/preview/hooks/useSearchInputRunState.ts lib/preview/runtimeMessages.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/hooks/__tests__/useSearchInputRunState.test.tsx -t 'keeps a guarded default pending' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 components/preview/shared/__tests__/SearchCheckboxRows.test.tsx lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/hooks/__tests__/useSearchInputRunState.test.tsx -t 'keeps a local edit|prompt check independent|keeps a guarded default pending|waits for a hidden field' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |expected|actual' "$RUNNER_TEMP/old"|cut -c1-300|head -20
-          grep -Eq ' FAIL .*keeps a guarded default pending' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*keeps a local edit' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*prompt check independent' "$RUNNER_TEMP/old"

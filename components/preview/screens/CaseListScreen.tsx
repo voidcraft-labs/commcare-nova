@@ -137,7 +137,6 @@ import {
 	reachableCaseTypes,
 	SEARCH_RUNTIME_VALIDATION_MESSAGES,
 	searchScreenTitleText,
-	visibleSearchInputs,
 } from "@/lib/domain";
 import {
 	menuEmittedAdvanced,
@@ -1042,7 +1041,7 @@ export function CaseListScreen({
 	 * to fill in: Web Apps draws no field marked hidden, Android draws it
 	 * (`drawnSearchInputs`). */
 	const hasSearchInputs =
-		visibleSearchInputs(searchRun.drawnInputs).length > 0 ||
+		searchRun.drawnInputs.length > 0 ||
 		(platformRules.searchFieldGroups &&
 			(config?.searchInputGroups?.length ?? 0) > 0 &&
 			(config?.searchInputs.length ?? 0) > 0);
@@ -1181,7 +1180,7 @@ export function CaseListScreen({
 	 * (`automatic`) uses the original answers of Core’s query manager. */
 	const submitSearch = useCallback(
 		(next: ReadonlyMap<string, string>, automatic = false) => {
-			if (!currentSearchScreen.current) return;
+			if (!currentSearchScreen.current || !searchRun.acceptsAnswers()) return;
 			searchRun.submit(next, automatic);
 			if (moduleUuid === undefined) return;
 			const answers = searchRun.requestAnswers(next, automatic);
@@ -1212,6 +1211,7 @@ export function CaseListScreen({
 	 * `getAnswers`), Search pressed or not. */
 	const changeSearchDraft = useCallback(
 		(next: ReadonlyMap<string, string>) => {
+			if (!searchRun.acceptsAnswers()) return;
 			searchRun.changeDraft(next);
 			if (moduleUuid !== undefined)
 				setPreviewSearchInputs(moduleUuid, searchRun.requestAnswers(next));
@@ -2747,11 +2747,13 @@ export function CaseListScreen({
 	/* Clear lives with the search, where you would reach to start over, and
 	 * shows only where the platform's Search screen has one and there is
 	 * something to clear (`searchStanding.ts::previewSearchClearOffered`). */
-	const clearOffered = previewSearchClearOffered({
-		platformClears: platformRules.searchClear,
-		searched: searchRun.queryActive,
-		typed: searchRun.draftActive,
-	});
+	const clearOffered =
+		searchRun.pending !== true &&
+		previewSearchClearOffered({
+			platformClears: platformRules.searchClear,
+			searched: searchRun.queryActive,
+			typed: searchRun.draftActive,
+		});
 	const loadedRows = state.kind === "rows" ? state.rows : [];
 	const totalMatchingCases =
 		state.kind === "rows" ? (state.totalCount ?? loadedRows.length) : 0;
@@ -3373,8 +3375,8 @@ export function CaseListScreen({
 	 * rule (`searchStanding.ts::previewSearchRunFollows`). */
 	useEffect(() => {
 		if (moduleUuid === undefined || !current) return;
-		/* A screen with no field (waiting for its worker, or refused) holds no
-		 * answer to follow the context with: it follows once it opens. */
+		/* Follow the standing context only after any refreshed data has
+		 * been reconciled with the answers this screen holds. */
 		if (searchRun.pending === true || searchRun.refusal !== undefined) return;
 		const follows = previewSearchRunFollows({
 			standing: searchState,
@@ -3405,7 +3407,7 @@ export function CaseListScreen({
 		current &&
 		step === "search" &&
 		submittedSearchOf(searchState) === undefined &&
-		searchRun.pending !== true &&
+		(searchRun.pending !== true || searchRun.refreshing) &&
 		searchRun.refusal === undefined;
 	useEffect(() => {
 		if (searchScreenShown && moduleUuid !== undefined)
@@ -4604,6 +4606,7 @@ export function CaseListScreen({
 							value={searchRun.draft}
 							widgetAnswers={searchRun.widgetAnswers}
 							onChange={changeSearchDraft}
+							onInterruptedDraft={searchRun.holdDraft}
 							onSubmit={submitSearch}
 							submitLabel={searchButton}
 							localizeValidationMessage={localizeSearchValidationMessage}
@@ -5175,7 +5178,8 @@ export function CaseListScreen({
 			 * builds the screen's query manager before the automatic search runs
 			 * (`QueryScreen.init`), so no search runs before its choice lists are
 			 * judged. */}
-			{step === "results" &&
+			{searchPane === null &&
+				(step === "results" || (step === "browse" && searchActionIsRelevant)) &&
 				accessPhase === "authorized" &&
 				searchRun.pending === true &&
 				(searchDataFailure ?? (

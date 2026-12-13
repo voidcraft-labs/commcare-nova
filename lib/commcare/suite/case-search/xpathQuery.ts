@@ -266,6 +266,25 @@ export function composeXPathQueryEmission(
 ): ComposedXPathQuery | undefined {
 	const clauses = composeXPathQueryClauses(caseListConfig, caseType, contexts);
 	if (clauses === undefined) return undefined;
+	return emitXPathQueryClauses(
+		caseListConfig,
+		clauses,
+		lookupNaming,
+		searchInputInstanceId,
+		datumId,
+	);
+}
+
+/** Emit already composed clauses in their original slots. Export always
+ * emits the whole query. Preview can inspect independent prompt checks
+ * while another clause still lacks a lookup column's type. */
+export function emitXPathQueryClauses(
+	caseListConfig: CaseListConfig,
+	clauses: readonly XPathQueryClause[],
+	lookupNaming?: LookupWireNaming,
+	searchInputInstanceId?: `search-input:${string}`,
+	datumId?: (ref: DatumRef) => string | undefined,
+): ComposedXPathQuery {
 	const bindings = {
 		searchInputInstanceId,
 		...(datumId === undefined ? {} : { datumId }),

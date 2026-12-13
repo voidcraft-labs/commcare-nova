@@ -32,6 +32,8 @@ import {
 	sessionContext,
 	sessionUser,
 	subcasePath,
+	tableColumn,
+	tableLookup,
 	term,
 	today,
 	whenInput,
@@ -334,6 +336,104 @@ describe("searchInputRuntimeQuoteErrors", () => {
 			{ ...environment, caseDatabase: null },
 		);
 		expect(errors.get("query")).toContain("quotation mark");
+	});
+
+	it("keeps a group's prompt check independent of a typed lookup date in the same search", async () => {
+		const [regions] = tables;
+		const [code, label] = regions.columns;
+		const rows = promptLookupRows.get(regions.id);
+		if (!rows) throw new Error("The prompt fixture needs regions.");
+		const dates = previewLookupData({
+			projectRevision: "1",
+			definitions: [
+				{
+					...regions,
+					columns: [code, { ...label, dataType: "date" }],
+				},
+			],
+			rowsByTable: new Map([
+				[
+					regions.id,
+					rows.map((row) => ({
+						...row,
+						values: {
+							[code.id]: row.values[code.id],
+							[label.id]: "2026-01-01",
+						},
+					})),
+				],
+			]),
+		});
+		const date = tableLookup(
+			regions.id,
+			label.id,
+			eq(tableColumn(regions.id, code.id), literal("north")),
+		);
+		const config = resolveCaseListConfig({
+			columns: [],
+			searchInputs: [
+				advancedSearchInputDef(FIRST, "query", "Query", "text", matchAll()),
+			],
+			searchCondition: and(
+				eq(
+					prop("patient", "due_date"),
+					dateAdd(date, "days", term(literal(1))),
+				),
+				ifExpr(
+					matchesPattern(count({ kind: "worker-groups", where: [] }), "^1$"),
+					whenInput(
+						input(FIRST),
+						eq(prop("patient", "case_name"), input(FIRST)),
+					),
+					matchAll(),
+				),
+			),
+		});
+		const environment = validationEnvironment(config);
+		const { doc, moduleUuid } = environment;
+		const menu = doc.modules[moduleUuid];
+		for (const lookup of [undefined, dates]) {
+			expect(
+				pendingSearchPromptData(
+					doc,
+					menu,
+					{
+						cases: true,
+						lookup: !lookup,
+					},
+					lookup,
+				),
+			).toBe("cases");
+			expect(
+				pendingSearchPromptData(
+					doc,
+					menu,
+					{
+						cases: false,
+						lookup: !lookup,
+					},
+					lookup,
+				),
+			).toBeUndefined();
+			const errors = await searchInputSubmissionErrorsOnDevice(
+				WEB_APPS_RULES,
+				config,
+				"patient",
+				new Map([["query", `O'Brien said "hello"`]]),
+				undefined,
+				{
+					...environment,
+					lookup,
+					caseDatabase: {
+						rows: [],
+						indices: [],
+						workerGroups: [{ id: "north", name: "North", details: [] }],
+					},
+				},
+				{ evaluateOnDevice: evaluateOnWorker },
+			);
+			expect(errors.get("query")).toContain("quotation mark");
+		}
 	});
 
 	it("rejects only the direct prompt value CSQL cannot quote faithfully", () => {

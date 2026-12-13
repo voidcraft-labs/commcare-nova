@@ -1,14 +1,10 @@
 /** Running-preview validation that mirrors exported CommCare search prompts. */
 
 import { isSilentRuntimeCsqlRejection } from "@/lib/commcare/csql/segment";
-import { moduleExpressionContexts } from "@/lib/commcare/expressionContext";
-import { caseListStepDatumId } from "@/lib/commcare/formLinkProjection";
 import { workerPromptCheck } from "@/lib/commcare/generatedSearchWording";
-import { identityLookupWireNaming } from "@/lib/commcare/lookup/naming";
 import {
 	buildRuntimeCsqlPromptValidations,
 	type ComposedXPathQuery,
-	composeXPathQueryEmission,
 } from "@/lib/commcare/suite/case-search/xpathQuery";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
 import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
@@ -29,6 +25,7 @@ import {
 	type SearchInputValues,
 	withSearchInputExpressionValues,
 } from "./runtimeBindings";
+import { previewSearchChecks } from "./searchCsqlRuntime";
 import type {
 	PreviewSearchEnvironment,
 	SearchScreenXPath,
@@ -259,22 +256,13 @@ function composedSearch(
 	caseType: string | undefined,
 	environment: PreviewSearchEnvironment,
 ): ComposedXPathQuery | undefined | null {
-	try {
-		// A lookup in a separate clause must not suppress this prompt's
-		// check while definitions load. An unbound fixture still leaves
-		// its own guard to the device that holds it.
-		const naming = environment.lookup?.naming ?? identityLookupWireNaming();
-		return composeXPathQueryEmission(
-			caseListConfig,
-			caseType,
-			moduleExpressionContexts(environment.doc, environment.moduleUuid, naming),
-			naming,
-			undefined,
-			caseListStepDatumId(environment.doc, environment.moduleUuid),
-		);
-	} catch {
-		return null;
-	}
+	return previewSearchChecks(
+		environment.doc,
+		environment.moduleUuid,
+		caseListConfig,
+		caseType,
+		environment.lookup,
+	);
 }
 
 /**

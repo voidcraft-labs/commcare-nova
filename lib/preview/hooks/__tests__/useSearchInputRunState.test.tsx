@@ -29,7 +29,12 @@ import {
 	term,
 	whenInput,
 } from "@/lib/domain/expression";
-import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import {
+	ANDROID_RULES,
+	androidDevice,
+	WEB_APPS_RULES,
+	webAppsDevice,
+} from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import {
 	previewAsMe,
 	previewSessionValues,
@@ -258,13 +263,17 @@ it("keeps a guarded default pending through a missing restore and a failed table
 		({
 			restored,
 			table,
+			scope,
+			inputs = fields,
 		}: {
 			restored: boolean;
 			table: "loading" | "error" | "ready";
+			scope?: string;
+			inputs?: readonly SearchInputDef[];
 		}) =>
 			useSearchInputRunState({
-				scopeKey: "people",
-				searchInputs: fields,
+				scopeKey: scope ?? "people",
+				searchInputs: inputs,
 				session,
 				environment: {
 					...environment,
@@ -293,6 +302,123 @@ it("keeps a guarded default pending through a missing restore and a failed table
 		rerender({ restored: true, table: "ready" });
 		expect(result.current.pending).toBeUndefined();
 		expect(result.current.draft.get("query")).toBe(initial);
+
+		const draft = new Map([["query", "Ben"]]);
+		act(() => result.current.changeDraft(draft));
+		const previous = result.current;
+		rerender({ restored: true, table: "loading" });
+		expect(result.current.pending).toBe(true);
+		expect(result.current.draft).toBe(draft);
+		act(() => previous.submit(draft));
+		rerender({ restored: true, table: "error" });
+		act(() => result.current.submit(draft));
+		expect(result.current.draft).toBe(draft);
+		expect(result.current.hasSubmitted).toBe(false);
+		rerender({ restored: true, table: "ready" });
+		act(() => previous.submit(draft));
+		expect(result.current.hasSubmitted).toBe(false);
+		expect(result.current.draft).toBe(draft);
+
+		act(() => result.current.submit(draft));
+		const submitted = result.current.submitted;
+		const edited = new Map([["query", "Ada"]]);
+		act(() => result.current.changeDraft(edited));
+		for (const table of ["loading", "error", "loading", "ready"] as const) {
+			rerender({ restored: true, table });
+			expect(result.current.submitted).toBe(submitted);
+			expect(result.current.hasSubmitted).toBe(true);
+			expect(result.current.draft).toBe(edited);
+		}
+		rerender({ restored: false, table: "ready" });
+		expect(result.current.submitted).toBe(submitted);
+		const updated = [
+			...fields,
+			simpleSearchInputDef(
+				testUuid("new-name"),
+				"name",
+				"Name",
+				"text",
+				"case_name",
+				{
+					default: term(literal("New")),
+				},
+			),
+		];
+		rerender({ restored: true, table: "ready", inputs: updated });
+		expect(result.current.draft.get("name")).toBe("New");
+		expect(result.current.draft.get("query")).toBe("Ada");
+		expect(result.current.submitted).toEqual(draft);
+
+		rerender({ restored: true, table: "loading", scope: "other" });
+		expect(result.current.draft.size).toBe(0);
+		expect(result.current.submitted.size).toBe(0);
+		rerender({ restored: true, table: "ready", scope: "other" });
+		expect(result.current.hasSubmitted).toBe(false);
+		expect(result.current.draft.get("query")).toBe(initial);
+	} finally {
+		unmount();
+	}
+});
+
+it("waits for a hidden field's guard only where the worker can answer it", () => {
+	const uuid = testUuid("hidden-name");
+	const fields = [
+		hiddenSearchInputDef(uuid, "query", "Query", term(literal("North"))),
+	];
+	const doc = buildDoc({
+		caseTypes: [{ name: "person", properties: [] }],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseSearchConfig: { workflow: "listFirst" },
+				caseListConfig: {
+					...caseListConfig([]),
+					searchInputs: fields,
+					searchCondition: ifExpr(
+						matchesPattern(count({ kind: "worker-groups", where: [] }), "^1$"),
+						whenInput(
+							input(uuid),
+							eq(prop("person", "case_name"), input(uuid)),
+						),
+						matchAll(),
+					),
+				},
+			},
+		],
+	});
+	const moduleUuid = doc.moduleOrder[0];
+	const { result, rerender, unmount } = renderHook(
+		({ android, projected }: { android: boolean; projected?: boolean }) =>
+			useSearchInputRunState({
+				scopeKey: android ? "android" : "web",
+				searchInputs: projected ? [] : fields,
+				session: android
+					? previewSessionValues(
+							previewAsMe({
+								id: "worker",
+								name: "Worker",
+								email: "worker@example.org",
+							}),
+							androidDevice(),
+						)
+					: session,
+				environment: { doc, moduleUuid, caseDatabase: null },
+				rules: android ? ANDROID_RULES : WEB_APPS_RULES,
+			}),
+		{ initialProps: { android: false } },
+	);
+	try {
+		expect(result.current.pending).toBeUndefined();
+		expect(result.current.drawnInputs).toHaveLength(0);
+		expect(result.current.requestAnswers(result.current.draft)).toEqual({
+			query: "North",
+		});
+		rerender({ android: true });
+		expect(result.current.drawnInputs).toHaveLength(1);
+		expect(result.current.pendingPromptData).toBe("cases");
+		rerender({ android: true, projected: true });
+		expect(result.current.pending).toBeUndefined();
 	} finally {
 		unmount();
 	}

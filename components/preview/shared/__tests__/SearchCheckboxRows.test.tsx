@@ -20,6 +20,7 @@ import {
 	previewSessionValues,
 } from "@/lib/preview/engine/identity";
 import { previewLookupData } from "@/lib/preview/engine/lookupEvaluation";
+import { useSearchInputRunState } from "@/lib/preview/hooks/useSearchInputRunState";
 import { SearchInputForm } from "../SearchInputForm";
 
 vi.mock(
@@ -28,6 +29,72 @@ vi.mock(
 		useBuilderLanguage: () => ({ language: "en" }),
 	}),
 );
+
+vi.mock("@/lib/preview/engine/openSearchRangesAction", () => ({
+	openSearchRangesAction: vi.fn(),
+}));
+
+it("keeps a local edit when a data refresh interrupts the typing delay", () => {
+	const inputs = [
+		simpleSearchInputDef(testUuid("name"), "name", "Name", "text", "case_name"),
+	];
+	const doc = buildDoc({
+		caseTypes: [{ name: "person", properties: [] }],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: { ...caseListConfig([]), searchInputs: inputs },
+			},
+		],
+	});
+	const session = previewSessionValues(
+		previewAsMe({
+			id: "worker",
+			name: "Worker",
+			email: "worker@example.org",
+		}),
+		androidDevice(),
+	);
+	const environment = { doc, moduleUuid: doc.moduleOrder[0] };
+	const onChange = vi.fn();
+	function Pane({ waiting }: { waiting: boolean }) {
+		const run = useSearchInputRunState({
+			scopeKey: "people",
+			searchInputs: inputs,
+			session,
+			environment,
+			rules: ANDROID_RULES,
+			waitsForConstraintCases: waiting,
+		});
+		return run.pending ? null : (
+			<SearchInputForm
+				searchInputs={inputs}
+				caseType={undefined}
+				session={session}
+				environment={environment}
+				platformRules={ANDROID_RULES}
+				value={run.draft}
+				onInterruptedDraft={run.holdDraft}
+				onChange={onChange}
+			/>
+		);
+	}
+	const pane = render(<Pane waiting={false} />);
+	const name = () =>
+		screen.getByRole<HTMLInputElement>("textbox", { name: "Name" });
+	try {
+		fireEvent.input(name(), { target: { value: "Ada" } });
+		expect(name().value).toBe("Ada");
+		pane.rerender(<Pane waiting />);
+		expect(screen.queryByRole("textbox")).toBeNull();
+		pane.rerender(<Pane waiting={false} />);
+		expect(name().value).toBe("Ada");
+		expect(onChange).not.toHaveBeenCalled();
+	} finally {
+		pane.unmount();
+	}
+});
 
 it("keeps duplicate-code checkboxes independent during entry and restores them by submitted value", async () => {
 	if (promptLookupContext.kind !== "available")
