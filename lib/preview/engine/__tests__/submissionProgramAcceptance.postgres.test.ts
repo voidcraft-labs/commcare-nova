@@ -5373,6 +5373,7 @@ describe("engine → builder → executor acceptance", () => {
 									data_type: "multi_select",
 									options,
 								},
+								{ name: "compared", label: "Comparison", data_type: "text" },
 							],
 						},
 					],
@@ -5446,6 +5447,14 @@ describe("engine → builder → executor acceptance", () => {
 													read("mixed"),
 												),
 								},
+								{
+									property: "compared",
+									value: ifExpr(
+										eq(formField(U("mixed")), formField(U("codes"))),
+										term(literal("same")),
+										term(literal("different")),
+									),
+								},
 							],
 						},
 					];
@@ -5511,7 +5520,10 @@ describe("engine → builder → executor acceptance", () => {
 				caseId: SESSION_CASE,
 				entryChoices,
 				heldEntryValues: entry.resolvedEntryValues,
-				answers: { "/data/codes": "other", "/data/note": "y" },
+				answers: {
+					"/data/codes": branch === "if" ? "other" : "1",
+					"/data/note": "y",
+				},
 			});
 			expect(
 				mutation.operationAnswers?.root.find(
@@ -5547,9 +5559,10 @@ describe("engine → builder → executor acceptance", () => {
 					(row) => row.case_id === SESSION_CASE,
 				)?.properties.codes,
 			).toEqual(["1"]);
-			expect((await loadCase(store, SESSION_CASE))?.properties.codes).toEqual([
-				"1",
-			]);
+			expect((await loadCase(store, SESSION_CASE))?.properties).toMatchObject({
+				codes: ["1"],
+				compared: branch === "if" ? "different" : "same",
+			});
 		},
 	);
 	it.each([

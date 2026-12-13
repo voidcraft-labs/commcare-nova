@@ -153,6 +153,7 @@ import {
 	compileTerm,
 	formAnswersFor,
 	type GeneratedScalar,
+	holdsMultipleChoices,
 	operandRow,
 	recordQueryContextFor,
 	storedTextDataType,
@@ -170,6 +171,7 @@ import {
 	javaOffsetMinutes,
 	javaWallInstant,
 } from "./javaZone";
+import { caseLeafJsonText } from "./restoredCaseText";
 import { SLEEP_NEGATIVE } from "./sleepWait";
 import { UUID_TOO_LONG } from "./uuidLength";
 import { sqlViewerTimeZone } from "./viewerTimeZone";
@@ -856,6 +858,28 @@ function blankAnswer(expr: DomainExpression, ctx: ExpressionCompileContext) {
 	return value === "" || value === null;
 }
 
+/** A choice list can share a branch with ordinary text. Follow the possible
+ * results, since the first branch alone can give the expression its type. */
+function canReturnMultiSelect(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): boolean {
+	if (expr.kind === "call" && expr.fn === "sleep" && expr.args[1])
+		return canReturnMultiSelect(expr.args[1], ctx);
+	if (expr.kind === "term" && expr.term.kind === "literal")
+		return expr.term.data_type === "multi_select";
+	if (expr.kind === "term" && expr.term.kind === "field")
+		return holdsMultipleChoices(expr.term, ctx);
+	if (expr.kind === "term" && expr.term.kind === "prop")
+		return storedTextDataType(expr.term, ctx) === "multi_select";
+	if (expr.kind === "project")
+		return (
+			scalarDataType(typeOf(expr, recordQueryContextFor(ctx))?.data) ===
+			"multi_select"
+		);
+	return selectedValues(expr).some((value) => canReturnMultiSelect(value, ctx));
+}
+
 /** A Hidden Value can submit 1 or 0 while its node holds BooleanData.
  * An unanswered question has no Boolean to cast. */
 function booleanScalar(expr: DomainExpression, ctx: ExpressionCompileContext) {
@@ -903,10 +927,41 @@ export function compileCaseScalar(
 		return sql`null::jsonb`;
 	if (expr.kind === "term" && expr.term.kind === "prop")
 		return sql`to_jsonb((${compileStoredText(expr.term, ctx)})::text)`;
+	// A typed selection literal is quoted in the XForm. It can contain
+	// several codes and need not be valid JSON.
+	if (
+		ctx.reading !== "search" &&
+		expr.kind === "term" &&
+		expr.term.kind === "literal" &&
+		(expr.term.data_type === "multi_select" ||
+			expr.term.data_type === "single_select") &&
+		typeof expr.term.value !== "number"
+	)
+		return sql`to_jsonb(${String(expr.term.value)}::text)`;
 	if (expr.kind === "project") {
+		if (
+			ctx.reading === "results" &&
+			singleSearchResultProperty(expr) &&
+			canReturnMultiSelect(expr, ctx)
+		)
+			return sql`to_jsonb((${compileReadingText(expr, ctx)})::text)`;
 		const chosen = readChosenCaseProperty(expr);
 		if (chosen)
 			return sql`to_jsonb((${compileChosenCaseProperty(chosen, ctx, "stored-text")})::text)`;
+	}
+	if (
+		ctx.reading !== "search" &&
+		expr.kind === "term" &&
+		expr.term.kind === "field" &&
+		canReturnMultiSelect(expr, ctx)
+	) {
+		// A JSON array here tags a number. Keep the choices as one string.
+		const text = readOnce(
+			"choice_answer",
+			compileTerm(expr.term, ctx, "comparison"),
+			caseLeafJsonText,
+		);
+		return sql`to_jsonb(${text})`;
 	}
 	const held =
 		expr.kind === "term" && expr.term.kind === "field"
