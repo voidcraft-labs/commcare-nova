@@ -32,16 +32,27 @@ def test_search_rewinds_to_the_case_chosen_for_the_shared_visit_form(hq, editor_
         app_id = shared._author(author, "search-all")
         saved = ops.builder_save(author, app_id, 0, 0)
         assert saved.loaded and saved.saved and not saved.page_errors and not saved.question_errors(), saved
-        with formplayer.serve(state, None, app_id, database=shared._database(True), platforms={"android"}) as served:
-            blobs, stored = Blobs(), []
-            # Start at home so the list's own Search action marks the pending selection.
-            record = observe.app(
-                served, blobs, label="shared-entry-search", archive=observe.release_archive(served),
-                search_answers={"results": {"case_name": "Visit"}}, questions={"/data/age": "42"}, stored=stored,
-            )
-            worker = blobs.get_json(record["answer"])
-            exchanges = blobs.get_json(record["hq"])
-    android_walk_evidence({"worker": worker, "hq": exchanges, "stored": stored})
+        _walk(state, app_id, "original", shared.LABEL, android_walk_evidence)
+
+
+def test_shared_entry_search_survives_both_android_publishes(hq, editor_driver, android_evidence):
+    def worker(state, app_id, stage, label, _record, _xmlns):
+        return _walk(state, app_id, stage, label, lambda evidence: android_evidence(stage, evidence))
+
+    shared._round_trip(editor_driver, "search-all", "android-shared-search", worker, web_apps=False)
+
+
+def _walk(state, app_id, stage, label, evidence):
+    with formplayer.serve(state, None, app_id, database=shared._database(True), platforms={"android"}) as served:
+        blobs, stored = Blobs(), []
+        # Start at home so the list's own Search action marks the pending selection.
+        record = observe.app(
+            served, blobs, label=f"shared-entry-search-{stage}", archive=observe.release_archive(served),
+            search_answers={"results": {"case_name": "Visit"}}, questions={"/data/age": "42"}, stored=stored,
+        )
+        worker = blobs.get_json(record["answer"])
+        exchanges = blobs.get_json(record["hq"])
+    evidence({"worker": worker, "hq": exchanges, "stored": stored})
     assert worker["install"] == "Installed" and worker["signIn"].startswith("Success("), worker
     walks = worker["walks"]
     local = walks["m1"]["steps"][-1]
@@ -71,6 +82,9 @@ def test_search_rewinds_to_the_case_chosen_for_the_shared_visit_form(hq, editor_
         assert chosen["chose"] == selected, walk
         [opened] = [step for step in steps if step["screen"] == "FormEntryActivity"]
         assert opened["session"]["command"] == "m1-f0" and opened["form"]["loaded"], opened
+        [age] = [question for screen in opened["form"]["screens"] for question in screen["questions"]
+                 if question["reference"] == "/data/age[1]"]
+        assert age["text"] == label, age
         save = opened["form"]["saved"]
         assert save["finishing"] and save["resultCode"] == -1, save
         cases = {case["id"]: case for case in save["cases"]}
@@ -93,3 +107,5 @@ def test_search_rewinds_to_the_case_chosen_for_the_shared_visit_form(hq, editor_
         assert receipt["instanceID"] in row["forms"] and row["properties"]["age_at_visit"] == "42", receipt
         received[(key, row["type"])] += 1
     assert received == {(VISIT, "visit"): 2, (CLINIC, "clinic"): 1, ("selected-household", "household"): 1}
+    return {"label": label, "received": [{"id": key, "type": kind, "count": count}
+                                         for (key, kind), count in received.items()]}

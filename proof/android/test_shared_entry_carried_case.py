@@ -10,23 +10,32 @@ import pytest
 
 from proof.android import observe
 from proof.formplayer import hq as formplayer, test_shared_entry_carried_case as carried
-from proof.hq.check import hq_check
 from proof.observe.record import Blobs
 
 pytestmark = pytest.mark.reader("android")
 
 
 def test_android_uses_the_automatic_links_id_without_another_case_choice(hq, editor_driver, android_walk_evidence):
-    with hq_check(carried.CONFIG) as (state, _):
-        app_id = carried._author(state, editor_driver)
-        with formplayer.serve(state, None, app_id, database=carried._database(), platforms={"android"}) as served:
+    observed = {}
+
+    def walk(state, app_id, stage, label):
+        with formplayer.serve(
+            state, None, app_id, database=carried._database(), platforms={"android"}, label=stage,
+        ) as served:
             blobs, stored = Blobs(), []
             record = observe.app(
-                served, blobs, label="shared-entry-carried-case", archive=observe.release_archive(served),
+                served, blobs, label=f"shared-entry-carried-case-{stage}", archive=observe.release_archive(served),
                 questions={"/data/note": "Ready", "/data/age": "42"}, stored=stored,
             )
             worker = blobs.get_json(record["answer"])
-    android_walk_evidence({"worker": worker, "stored": stored})
+        observed[stage] = {"worker": worker, "stored": stored}
+        android_walk_evidence(observed)
+        _check(worker, stored, label)
+
+    carried._journey(editor_driver, "android", walk)
+
+
+def _check(worker, stored, label):
     assert worker["install"] == "Installed" and worker["signIn"].startswith("Success("), worker
     walks = worker["walks"]
     visits = {carried.VISIT, carried.OTHER}
@@ -51,6 +60,10 @@ def test_android_uses_the_automatic_links_id_without_another_case_choice(hq, edi
                 save = opened["form"]["saved"]
                 assert save["finishing"] and save["resultCode"] == -1, save
                 finished = opened["session"]["command"] == "m1-f0"
+                if finished:
+                    [age] = [question for screen in opened["form"]["screens"] for question in screen["questions"]
+                             if question["reference"] in ("/data/age", "/data/age[1]")]
+                    assert age["text"] == label, age
                 cases = {case["id"]: case for case in save["cases"]}
                 for key, kind in carried.TYPES.items():
                     case = cases[key]

@@ -210,23 +210,82 @@ def _walk(state, app_id, core_runner, app, xmlns, mode, hit):
     return evidence
 
 
-@pytest.mark.parametrize("mode", ["guarded", "unguarded", "list-only", *SEARCH])
-def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, mode):
+def _identities(state, app_id):
+    return [(menu.unique_id, menu.get_form(0).unique_id, menu.get_form(0).xmlns)
+            for menu in operations.held_app(state, app_id).get_modules()]
+
+
+def _publish_twice(author, app_id, journey, observe, check_doc, *, web_apps=True):
+    """Keep each menu and its one form on the original app, including entries sharing another form's source."""
+    state = author.state
+    original = _identities(state, app_id)
+    observe("original", LABEL)
+    read_source = links._source_reader(author, app_id)
+
+    def capture():
+        source = read_source()
+        if not web_apps:
+            source["declaration"] = Declaration("android").as_json()
+        return source
+
+    def publish(stage, source, label, edit=None):
+        target = {"appId": app_id, "domain": state.domain}
+        if edit:
+            target["mutations"] = [edit]
+        [reading] = retain.run_bundle([{
+            "id": f"{journey}-{stage}", "mode": "first-read", "input": source, "emitApplication": target,
+            "holds": [{"key": "app", "pointer": "", "value": None}],
+        }])
+        assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
+        links._assert_link_claims(source, reading, "nova_operations/save", "companion")
+        doc = {k: v for k, v in reading["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
+        if not web_apps:
+            assert doc["appSettings"]["runsOnlyOn"] == "android"
+        check_doc(doc)
+        changes = set(reading["firstPublish"])
+        assert "forms-and-settings-rewritten" in changes
+        assert changes == {row["id"] for row in reading["firstPublishPlaces"]}
+        assert changes <= {"forms-and-settings-rewritten", "incomplete-forms-tile-hidden",
+                           "case-settings-respelled", "list-settings-respelled", "form-titles-written"}, changes
+        write_evidence(f"{journey}-{stage}-reading", {"changes": reading["firstPublishPlaces"], "doc": doc})
+        application = reading["application"]
+        with author.step(f"publish-{journey}-{stage}"):
+            reply = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
+        assert reply.status == 200 and reply.response["success"] and reply.response["app_id"] == app_id, reply
+        observe(stage, label)
+        if edit:
+            doc["fields"][edit["uuid"]].update(edit["patch"])
+        wire = []
+        for menu, (menu_id, form_id, namespace) in zip(doc["moduleOrder"], original, strict=True):
+            [form] = doc["formOrder"][menu]
+            wire.append({"entityKind": "module", "novaEntityUuid": menu, "uniqueId": menu_id, "xmlns": None})
+            wire.append({"entityKind": "form", "novaEntityUuid": form, "uniqueId": form_id,
+                         "xmlns": None if doc["forms"][form].get("shadowOf") else namespace})
+        fresh = capture()
+        [read] = retain.run_bundle([{
+            "id": f"{journey}-{stage}-read-back", "mode": "read-back", "canon": True, "expected": doc,
+            "input": {**fresh, "identity": "match", "appId": doc["appId"],
+                      "document": {"doc": doc, "identity": wire}},
+        }])
+        assert read["kind"] == "read" and read["differences"] == [], read
+        links._assert_link_claims(fresh, read, "nova_operations/save", "companion")
+        return doc, fresh
+
+    adopted, refreshed = publish("adopted", capture(), LABEL)
+    [age] = [key for key, field in adopted["fields"].items() if field["id"] == "age"]
+    publish("edited", refreshed, EDITED, {
+        "kind": "updateField", "uuid": age, "targetKind": adopted["fields"][age]["kind"],
+        "patch": {"label": {"parts": [{"kind": "text", "text": EDITED}]}},
+    })
+
+
+def _round_trip(editor_driver, mode, journey, worker, *, web_apps):
     guarded = mode == "guarded"
     additional = ["clinic"] if mode == "list-only" or mode in SEARCH else []
-    journey = "shared-companion-" + mode
     with hq_check(_configuration(mode)) as (state, record):
         author = Authoring(state, {}, links.BASE.id, editor_driver, state.operation)
-        # The Case List editor keeps list-first on Android. With Web Apps on it saves Search First,
-        # so Core would immediately leave the local list before a worker could choose a visit.
-        web_apps = mode not in SEARCH
         app_id = _author(author, mode, web_apps=web_apps)
-
-        def identities():
-            return [(menu.unique_id, menu.get_form(0).unique_id, menu.get_form(0).xmlns)
-                    for menu in operations.held_app(state, app_id).get_modules()]
-
-        original = identities()
+        original = _identities(state, app_id)
         (_, parent, xmlns), (_, entry, shared) = original
         assert shared == xmlns
 
@@ -243,12 +302,12 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, m
             assert label in source.xpath("//*[local-name()='value']/text()")
             names = [etree.QName(node).localname for node in source.iter() if node.get(f"{VELLUM}role") == "SaveToCase"]
             assert names == (["save", GUARD] if guarded else ["save"])
-            assert identities() == original
+            assert _identities(state, app_id) == original
             held = operations.held_app(state, app_id)
             assert held.cloudcare_enabled == web_apps
             if mode in SEARCH:
                 workflow = held.get_module(1).search_config
-                assert not workflow.auto_launch and not workflow.inline_search
+                assert workflow.auto_launch == web_apps and not workflow.inline_search and not workflow.default_search
             assert held.get_form(entry).shadow_parent_form_id == parent
             [primary] = held.get_form(parent).actions.load_update_cases
             [replacement] = held.get_form(entry).extra_actions.load_update_cases
@@ -256,49 +315,10 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, m
             assert (primary.case_type, primary.details_module) == ("household", original[0][0])
             assert (replacement.case_type, replacement.details_module) == ("visit", original[1][0])
             assert held.get_module(1).additional_case_types == additional
-            built = compare.build(state, app_id, record)
-            assert not built.errors, built.errors
-            suite = etree.fromstring(built.files["suite.xml"])
-            [datum] = suite.xpath("./entry[command[@id='m1-f0']]/session/datum[@id='case_id_destination']")
-            assert datum.get("nodeset") == "instance('casedb')/casedb/case[@case_type='visit'][@status='open']"
-            requests = suite.findall("remote-request")
-            if mode in SEARCH:
-                [request] = requests
-                assert request.xpath("./session/query/data[@key='case_type']/@ref") == ["'visit'", "'clinic'"]
-                types = "@case_type='visit'" + (" or @case_type='clinic'" if mode == "search-all" else "")
-                assert request.find("session/datum").get("nodeset") == (
-                    f"instance('results')/results/case[{types}][not(commcare_is_related_case=true())]"
-                )
-            else:
-                assert not requests
-            with admitted(core_runner, arrange(built.files, tmp_path / stage)) as native:
-                assert native["admitted"], native["problems"]
-                results = {name: _walk(state, app_id, core_runner, native["app"], xmlns, mode, hit)
-                           for name, hit in (("hit", True), ("miss", False))}
+            results = worker(state, app_id, stage, label, record, xmlns)
             write_evidence(f"{journey}-{stage}", {"source": saved.stored_source, "results": results})
 
-        observe("original", LABEL)
-        read_source = links._source_reader(author, app_id)
-
-        def capture():
-            source = read_source()
-            if not web_apps:
-                source["declaration"] = Declaration("android").as_json()
-            return source
-
-        def publish(stage, source, label, edit=None):
-            target = {"appId": app_id, "domain": state.domain}
-            if edit:
-                target["mutations"] = [edit]
-            [reading] = retain.run_bundle([{
-                "id": f"{journey}-{stage}", "mode": "first-read", "input": source, "emitApplication": target,
-                "holds": [{"key": "app", "pointer": "", "value": None}],
-            }])
-            assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
-            links._assert_link_claims(source, reading, "nova_operations/save", "companion")
-            doc = {k: v for k, v in reading["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
-            if not web_apps:
-                assert doc["appSettings"]["runsOnlyOn"] == "android"
+        def check_doc(doc):
             catalog = {row["name"]: row.get("relations", []) for row in doc["caseTypes"]}
             assert catalog["household"] == [COMPANION] and catalog["visit"] == ([] if guarded else [COMPANION])
             if additional:
@@ -308,6 +328,8 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, m
                 assert bool(listing.get("searchInputs")) == (mode in SEARCH)
                 expected = "primary-only" if mode == "search-primary" else None
                 assert menu.get("caseSearchConfig", {}).get("resultRecordTypes") == expected
+                if mode in SEARCH:
+                    assert menu.get("caseSearchConfig", {}).get("workflow") == (None if web_apps else "listFirst")
                 assert catalog["clinic"] == ([COMPANION] if mode == "search-all" else []), catalog
             [shadow] = [form["shadowOf"] for form in doc["forms"].values() if form.get("shadowOf")]
             [choice] = shadow["selections"]
@@ -319,41 +341,38 @@ def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, m
             assert link["target"] == {"kind": "expression", "expr": {
                 "kind": "term", "term": {"kind": "literal", "value": "pet-1"},
             }}
-            changes = set(reading["firstPublish"])
-            assert "forms-and-settings-rewritten" in changes
-            assert changes == {row["id"] for row in reading["firstPublishPlaces"]}
-            assert changes <= {"forms-and-settings-rewritten", "incomplete-forms-tile-hidden",
-                               "case-settings-respelled", "list-settings-respelled", "form-titles-written"}, changes
-            write_evidence(f"{journey}-{stage}-reading", {"changes": reading["firstPublishPlaces"], "doc": doc})
-            application = reading["application"]
-            with author.step(f"publish-{journey}-{stage}"):
-                reply = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
-            assert reply.status == 200 and reply.response["success"] and reply.response["app_id"] == app_id, reply
-            observe(stage, label)
-            if edit:
-                doc["fields"][edit["uuid"]].update(edit["patch"])
-            wire = []
-            for menu, (menu_id, form_id, namespace) in zip(doc["moduleOrder"], original, strict=True):
-                [form] = doc["formOrder"][menu]
-                wire.append({"entityKind": "module", "novaEntityUuid": menu, "uniqueId": menu_id, "xmlns": None})
-                wire.append({"entityKind": "form", "novaEntityUuid": form, "uniqueId": form_id,
-                             "xmlns": namespace if form_id == parent else None})
-            fresh = capture()
-            [read] = retain.run_bundle([{
-                "id": f"{journey}-{stage}-read-back", "mode": "read-back", "canon": True, "expected": doc,
-                "input": {**fresh, "identity": "match", "appId": doc["appId"],
-                          "document": {"doc": doc, "identity": wire}},
-            }])
-            assert read["kind"] == "read" and read["differences"] == [], read
-            links._assert_link_claims(fresh, read, "nova_operations/save", "companion")
-            return doc, fresh
 
-        adopted, refreshed = publish("adopted", capture(), LABEL)
-        [age] = [key for key, field in adopted["fields"].items() if field["id"] == "age"]
-        publish("edited", refreshed, EDITED, {
-            "kind": "updateField", "uuid": age, "targetKind": adopted["fields"][age]["kind"],
-            "patch": {"label": {"parts": [{"kind": "text", "text": EDITED}]}},
-        })
+        _publish_twice(author, app_id, journey, observe, check_doc, web_apps=web_apps)
+
+
+@pytest.mark.parametrize("mode", ["guarded", "unguarded", "list-only", *SEARCH])
+def test_shared_entry_companion_link(hq, core_runner, editor_driver, tmp_path, mode):
+    journey = "shared-companion-" + mode
+
+    def worker(state, app_id, stage, _label, record, xmlns):
+        built = compare.build(state, app_id, record)
+        assert not built.errors, built.errors
+        suite = etree.fromstring(built.files["suite.xml"])
+        [datum] = suite.xpath("./entry[command[@id='m1-f0']]/session/datum[@id='case_id_destination']")
+        assert datum.get("nodeset") == "instance('casedb')/casedb/case[@case_type='visit'][@status='open']"
+        requests = suite.findall("remote-request")
+        if mode in SEARCH:
+            [request] = requests
+            assert request.xpath("./session/query/data[@key='case_type']/@ref") == ["'visit'", "'clinic'"]
+            types = "@case_type='visit'" + (" or @case_type='clinic'" if mode == "search-all" else "")
+            assert request.find("session/datum").get("nodeset") == (
+                f"instance('results')/results/case[{types}][not(commcare_is_related_case=true())]"
+            )
+        else:
+            assert not requests
+        with admitted(core_runner, arrange(built.files, tmp_path / stage)) as native:
+            assert native["admitted"], native["problems"]
+            return {name: _walk(state, app_id, core_runner, native["app"], xmlns, mode, hit)
+                    for name, hit in (("hit", True), ("miss", False))}
+
+    # HQ's Case List editor keeps list-first on Android. With Web Apps on it saves Search First,
+    # so Core would immediately leave the local list before a worker could choose a visit.
+    _round_trip(editor_driver, mode, journey, worker, web_apps=mode not in SEARCH)
 
 
 def test_shared_entry_search_rebuild(hq, editor_driver, formplayer_runner):

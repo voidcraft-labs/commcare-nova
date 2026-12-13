@@ -564,7 +564,7 @@ export function formLinkTargetSupplies(
 				form: target.formUuid,
 			},
 			new Set(
-				doc.forms[target.formUuid]?.caseSelections
+				entrySelectionSettings(doc.forms[target.formUuid])
 					?.filter((row) => row.source.kind === "choose")
 					.map((row) => row.uuid),
 			),
@@ -594,6 +594,9 @@ export interface EntrySelection {
 export function entrySelections(
 	doc: EntrySelectionSource,
 	entry: DatumEntry,
+	// Automatic links compare allocated tags. Projections that help decide
+	// whether a menu needs Advanced loads still use the ordinary list keys.
+	implicitTags?: (form: Uuid, module: Uuid) => readonly string[] | undefined,
 	visiting: ReadonlySet<Uuid> = new Set(),
 ): readonly EntrySelection[] {
 	if (visiting.has(entry.module)) return [];
@@ -608,6 +611,7 @@ export function entrySelections(
 			: entrySelections(
 					doc,
 					alignment.parentEntry,
+					implicitTags,
 					new Set([...visiting, entry.module]),
 				);
 	const parentKeys = new Set(parent.map((row) => row.key));
@@ -638,16 +642,32 @@ export function entrySelections(
 	const inheritedKeys = new Map<Uuid, string>();
 	if (content && !content.shadowOf && !content.caseSelections && contentOwner) {
 		const original = [...parentSelectionChain(doc, contentOwner), contentOwner];
+		const tags = implicitTags?.(content.uuid, contentOwner);
 		for (const [index, module] of original.entries()) {
-			const key = JSON.stringify([
-				"chain",
-				original.length - index - 1,
-				caseSelectionCardinality(doc.modules[module]) === "single",
-			]);
+			const tag = tags?.[index];
+			const key = JSON.stringify(
+				tag !== undefined
+					? ["tag", tag]
+					: [
+							"chain",
+							original.length - index - 1,
+							caseSelectionCardinality(doc.modules[module]) === "single",
+						],
+			);
 			inheritedKeys.set(implicitFormSelectionId(content.uuid, module), key);
 		}
+		const worker = tags?.[original.length];
+		if (worker !== undefined)
+			inheritedKeys.set(
+				implicitFormSelectionId(content.uuid, "worker-record"),
+				JSON.stringify(["tag", worker]),
+			);
 	}
 
+	const tags =
+		form && !authored && selections.length
+			? implicitTags?.(form.uuid, entry.module)
+			: undefined;
 	return selections.map((module, index) => {
 		const choice = authored?.[index];
 		const source = path.find((row) => row.detail === module)?.source ?? module;
@@ -681,9 +701,10 @@ export function entrySelections(
 								)),
 					);
 		const place = chain.length - 1 - chain.indexOf(module);
+		const tag = choice?.tag ?? tags?.[index];
 		const own =
-			choice?.tag !== undefined
-				? JSON.stringify(["tag", choice.tag])
+			tag !== undefined
+				? JSON.stringify(["tag", tag])
 				: choice
 					? (inheritedKeys.get(choice.uuid) ??
 						JSON.stringify(["selection", choice.uuid]))

@@ -2040,14 +2040,15 @@ export function formLinkTargetDatumIds(
 	const selections = targetSelectionDatums(doc, ctx, target).filter(
 		(datum) => datum.query === undefined,
 	);
+	// A shared entry keeps the parent's choice ID but supplies its own list.
+	const targetChoices =
+		target.type === "form"
+			? explicitFormCaseSelections(doc, target.formUuid)
+			: undefined;
 	const rows: EntryDatumId[] = [];
 	for (const selection of selections) {
 		const refs = new Map<string, DatumRef>();
 		const source = selection.selectionSourceModuleUuid;
-		const targetChoices =
-			target.type === "form"
-				? doc.forms[target.formUuid]?.caseSelections
-				: undefined;
 		if (
 			source !== undefined &&
 			(targetChoices?.filter(
@@ -2073,7 +2074,7 @@ export function formLinkTargetDatumIds(
 					if (row.id !== selection.id) continue;
 					const targetForm = target.type === "form" && form === target.formUuid;
 					const named =
-						targetForm && doc.forms[form]?.caseSelections !== undefined
+						targetForm && targetChoices !== undefined
 							? row.refs.find((ref) => ref.kind === "form-selection")
 							: undefined;
 					if (named) refs.set(datumRefKey(named), named);
