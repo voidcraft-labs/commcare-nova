@@ -164,6 +164,15 @@ def _stages(project, author, label, comparison=None):
     with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
         credential = operations.seed_api_user(unit, "moments@example.invalid", edit_locations=True)
     for stage in ("first", "later"):
+        if stage == "later" and label == "members":
+            # Reopen the published Details and save the fields and tabs
+            # HQ now holds before taking the next source for Nova.
+            details = operations.held_app(unit, app_id).get_module(0).case_details.long
+            _details(
+                author, app_id, 0,
+                long=[column.to_json() for column in details.columns],
+                tabs=[tab.to_json() for tab in details.tabs],
+            )
         with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
             answers = retain.app_reads(author, app_id, credential)
             data, media = retain.project_data_reads(author, app_id, credential)
@@ -229,7 +238,7 @@ def _check_patients(stage, comparison, modules, *, badges, order, cells, filtere
 
 
 def _members(project, author):
-    """Two children of one household. Only Juniper passes by name. A rewritten instant would include Cedar too."""
+    """Juniper passes by name and Willow by a property. A rewritten instant would include Cedar too."""
     from proof.matrix.bases.case_lists import _column, save_list
 
     save_list(author, project.app_id, 0, columns=[_column("name", "Name")], sort_elements=[])
@@ -238,16 +247,18 @@ def _members(project, author):
         tabs=[
             {"header": {"en": "Household"}, "isTab": True, "starting_index": 0, "has_nodeset": False},
             {"header": {"en": "Members"}, "isTab": True, "starting_index": 1, "has_nodeset": True,
-             "nodeset_case_type": "member", "nodeset_filter": f"case_name = 'Juniper' or {COMPARISONS['2020'].text}"},
+             "nodeset_case_type": "member",
+             "nodeset_filter": f"case_name = 'Juniper' or part.1 = concat('#', 'user') or {COMPARISONS['2020'].text}"},
         ],
     )
     database = casedata.document_case_database(project.document)
     sample = next(case for case in database.cases if case.case_type == "household")
     family = replace(sample, case_id="moment-family", name="Family")
     children = tuple(
-        replace(sample, case_id=f"moment-member-{i}", case_type="member", name=name, properties=(),
+        replace(sample, case_id=f"moment-member-{i}", case_type="member", name=name,
+                properties=(("part.1", value),) if value else (),
                 indices=(("parent", "household", family.case_id, "child"),))
-        for i, name in enumerate(("Juniper", "Cedar"))
+        for i, (name, value) in enumerate((("Juniper", ""), ("Cedar", "other"), ("Willow", "#user")))
     )
     return replace(database, cases=(family, *children))
 
@@ -332,4 +343,5 @@ def test_web_apps_keeps_a_child_row_filter_on_the_selected_household(
                 evidence(stage, details)
                 [family, members] = details["details"]
                 assert family["title"] == "Household" and members["title"] == "Members", details
-                assert members["useNodeset"] and [row["data"] for row in members["entities"]] == [["Juniper"]], members
+                assert members["useNodeset"], members
+                assert [row["data"] for row in members["entities"]] == [["Juniper"], ["Willow"]], members

@@ -116,5 +116,6 @@ def test_android_keeps_a_child_row_filter_on_the_selected_household(android_docu
                 [family, members] = households["detail"]["tabs"]
                 assert family["title"] == "Household" and members["title"] == "Members", households
                 assert members["nodeset"], members
-                [row] = members["rows"]["rows"]
-                assert "Juniper" in row["texts"], row
+                [by_name, by_property] = members["rows"]["rows"]
+                assert "Juniper" in by_name["texts"], by_name
+                assert "Willow" in by_property["texts"], by_property
