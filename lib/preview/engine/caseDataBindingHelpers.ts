@@ -77,7 +77,7 @@ import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTes
 import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
 import { textHeldBesideNumberWriteIndexes } from "@/lib/domain/expression/textHeldBesideNumber";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
-import { operationGuardKinds } from "@/lib/domain/forms";
+import { omitsEmptyCaseUpdate, operationGuardKinds } from "@/lib/domain/forms";
 import { locationPropertiesOf } from "@/lib/domain/organization";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { needsDevicePrimaryTree } from "./deviceInstanceTemplate";
@@ -139,6 +139,7 @@ import { planPlacements } from "@/lib/commcare/placement";
 import { advancedLoadDatumId } from "@/lib/commcare/session";
 import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
+import { saveToCaseActions } from "@/lib/commcare/xform/saveToCaseActions";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
@@ -3502,6 +3503,7 @@ function* deriveCaseOperationProgram(
 		),
 	);
 	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
+	const severalOwn = ownSaveToCase && caseSlotFacts(doc, formUuid).severalCases;
 	const ownCase =
 		own === undefined || record.caseType === undefined || form.type === "survey"
 			? undefined
@@ -3736,8 +3738,8 @@ function* deriveCaseOperationProgram(
 		}
 		const snapshot = snapshotTypes.get(operation.uuid);
 		const producer =
-			operation.action === "update" && operation.target.kind === "op"
-				? operationsByUuid.get(operation.target.opUuid)
+			committedOperation.target?.kind === "op"
+				? operationsByUuid.get(committedOperation.target.opUuid)
 				: undefined;
 		const dateOverwrite = dateRetypeOverwrite(
 			doc,
@@ -3777,9 +3779,45 @@ function* deriveCaseOperationProgram(
 						? "childless"
 						: "omitted";
 		const targetTypes = directTargetTypes.get(operation.uuid);
+		// Only a physical Save to Case block makes these assignments. Its
+		// declared type and leaves are fixed before a shared entry supplies
+		// another case or an answer becomes irrelevant.
+		const savedBlock = authoredCaseChanges.has(operation.uuid);
+		const sharedRow = committedOperation.action === "own" && severalOwn;
+		const declaredType = committedOperation.caseType ?? record.contentCaseType;
+		const guardCaseType =
+			savedBlock && !sharedRow && operationGuardKinds(committedOperation).length
+				? declaredType
+				: undefined;
+		const { create: creates, close: closesHere } = saveToCaseActions(
+			committedOperation,
+			form.type,
+			plannedPlacements.get("own-close")?.sharesWith === operation.uuid &&
+				savedBlock,
+		);
+		// A several-case own row without answers is emitted only for links.
+		// The form's separate close-only block never assigns a type.
+		const implicitType =
+			savedBlock &&
+			!creates &&
+			committedOperation.name === undefined &&
+			committedOperation.rename === undefined &&
+			committedOperation.owner === undefined &&
+			committedOperation.retype === undefined &&
+			committedOperation.retypeExpression === undefined &&
+			!committedOperation.writes?.length &&
+			(sharedRow
+				? committedOperation.links?.length
+				: !omitsEmptyCaseUpdate(
+						committedOperation,
+						producer,
+						targetTypes !== undefined,
+						closesHere,
+					))
+				? declaredType
+				: undefined;
 		const usesSavedNameRules = (value: Expression | undefined) => {
-			if (value === undefined || authoredCaseChanges.has(operation.uuid))
-				return false;
+			if (value === undefined || savedBlock) return false;
 			const fieldUuid = bareRead(value);
 			const field = fieldUuid === undefined ? undefined : doc.fields[fieldUuid];
 			return (
@@ -3787,9 +3825,6 @@ function* deriveCaseOperationProgram(
 				(caseNameUsesSavedValidation(field) || caseNameUsesSavedRequired(field))
 			);
 		};
-		const creates =
-			operation.action === "create" ||
-			(operation.action === "own" && form.type === "registration");
 		const rename =
 			operation.action === "own" && form.type !== "registration"
 				? operation.name
@@ -3833,10 +3868,12 @@ function* deriveCaseOperationProgram(
 			...(nativeUpdateAnswerLeaves && {
 				nativeUpdateAnswerLeaves: true as const,
 			}),
-			...(authoredCaseChanges.has(operation.uuid) &&
-				boundOperation.action !== "own" &&
-				operationGuardKinds(boundOperation).length > 0 && {
-					assignsTypeInGuard: true as const,
+			...(guardCaseType !== undefined && { guardCaseType }),
+			...(implicitType !== undefined && { implicitType }),
+			...(savedBlock &&
+				committedOperation.action !== "own" &&
+				operation !== committedOperation && {
+					savedOperation: committedOperation,
 				}),
 			...(operation.action === "own" && sharedLeaves),
 			...(boundOperation.action === "own" &&
@@ -3865,7 +3902,7 @@ function* deriveCaseOperationProgram(
 										answer: answer.field,
 										direct: answer.link,
 										...(answer.link &&
-											!authoredCaseChanges.has(operation.uuid) && {
+											!savedBlock && {
 												omitIfHidden: true as const,
 											}),
 										repeats: formFacts?.fields.get(capture)?.repeats ?? [],

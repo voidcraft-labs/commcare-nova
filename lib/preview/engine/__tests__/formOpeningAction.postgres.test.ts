@@ -19,6 +19,13 @@ import {
 } from "@/lib/commcare/__tests__/endpointWireFixture";
 import { mediaIds } from "@/lib/commcare/__tests__/mediaWireFixtures";
 import {
+	onlyXml,
+	readXmlEvidence,
+	xmlChildren,
+} from "@/lib/commcare/__tests__/xmlEvidence";
+import { xpathEvidence } from "@/lib/commcare/__tests__/xpathEvidence";
+import { expandDoc } from "@/lib/commcare/expander";
+import {
 	formFrameChildren,
 	formLinkProjectionContext,
 } from "@/lib/commcare/formLinkProjection";
@@ -7413,6 +7420,8 @@ it.each([
 it.each([
 	["automatic", "close"],
 	["shared", "close"],
+	["automatic", "close-only"],
+	["shared", "close-only"],
 	["automatic", "property"],
 	["shared", "property"],
 	["automatic", "native-property"],
@@ -7425,6 +7434,7 @@ it.each([
 	"signed %s Advanced routes apply a %s to the actual opening record of another type",
 	async (route, change) => {
 		const shared = testUuid("shared-direct-selection");
+		const closes = change === "close" || change === "close-only";
 		const alternate = "visitor";
 		const actual = "visitor-opened";
 		const { app, pool, request, device, doc } = await openPracticeForm(
@@ -7479,14 +7489,15 @@ it.each([
 							}),
 						};
 					}
-					const id = change === "close" ? "close_first" : "update_first";
+					const id = closes ? "close_first" : "update_first";
 					const placement = {
 						kind: "save-to-case",
 						path: ["nova_operations", id],
 						directSelectionId: true,
+						...(change === "close-only" && { noImplicitUpdate: true as const }),
 						...(change === "retype" && { noRetypeKeyGuard: true as const }),
 					} as const;
-					if (change === "close")
+					if (closes)
 						return {
 							action: "close",
 							id,
@@ -7561,6 +7572,27 @@ it.each([
 					],
 				),
 		);
+		if (closes) {
+			// The close can also write the original form's type. Check the
+			// physical form, including when a shared choice supplies another ID.
+			const hq = expandDoc(doc);
+			const source = hq._attachments[`${hq.modules[0].forms[0].unique_id}.xml`];
+			if (typeof source !== "string") throw new Error("Missing visit XForm");
+			const head = onlyXml(xmlChildren(readXmlEvidence(source), "head"));
+			const model = onlyXml(
+				head.children.filter((node) => node.name === "model"),
+			);
+			const binds = xmlChildren(model, "bind").map((node) => node.attributes);
+			const block = "/data/nova_operations/close_first/case";
+			expect(binds.some((row) => row.nodeset === `${block}/@case_id`)).toBe(
+				true,
+			);
+			expect(
+				binds
+					.filter((row) => row.nodeset === `${block}/update/case_type`)
+					.map((row) => xpathEvidence(row.calculate)),
+			).toEqual(change === "close" ? [xpathEvidence("'person'")] : []);
+		}
 		const launch = {
 			...request,
 			entry: testUuid("named-direct-selection-entry"),
@@ -7653,8 +7685,9 @@ it.each([
 			},
 			{
 				case_id: actual,
-				status: change === "close" ? "closed" : "open",
-				case_type: change === "retype" ? "person" : alternate,
+				status: closes ? "closed" : "open",
+				case_type:
+					change === "retype" || change === "close" ? "person" : alternate,
 				note: null,
 				earlier: change.endsWith("property")
 					? "Visit completed"

@@ -32,6 +32,7 @@ import type {
 	CasePropertyDataType,
 	CaseType,
 	OrganizationLevel,
+	TargetedCaseOperation,
 	Uuid,
 } from "@/lib/domain";
 import { activityFactsSchema } from "@/lib/domain/connectSubmissionFacts";
@@ -153,6 +154,9 @@ export interface SubmittedCaptureLinkWrite {
  */
 export interface EnvelopeCaseOperation {
 	readonly operation: CaseOperation;
+	/** When binding a targeted operation changes its type or removes answers,
+	 * the committed Save to Case block still determines which guards run. */
+	readonly savedOperation?: TargetedCaseOperation;
 	/** Where the exporter puts the operation, including a native block
 	 * shared by several logical operations or created by the own arm. */
 	readonly physicalPlacement?: CaseOperation["placement"];
@@ -179,6 +183,9 @@ export interface EnvelopeCaseOperation {
 	};
 	/** Admitted storage types for the selected or created case this block references. */
 	readonly directTargetTypes?: ReadonlySet<string>;
+	/** A Save to Case update with no authored leaves can write the block's
+	 * declared type before closing the case or saving its links. */
+	readonly implicitType?: string;
 	/**
 	 * For each write with a `via`, keyed by the write's array index, the case
 	 * type the catalog says its index chain reaches. The executor takes that
@@ -199,8 +206,9 @@ export interface EnvelopeCaseOperation {
 	readonly advancedLoadBlock?: "omitted" | "childless" | "update";
 	/** The native load takes the current worker record from its authenticated opening. */
 	readonly advancedWorkerLoad?: true;
-	/** Save to Case emits a sibling that writes the effective case type. */
-	readonly assignsTypeInGuard?: true;
+	/** The default type in a Save to Case guard comes from the physical
+	 * form, even when a shared entry selects a different type. */
+	readonly guardCaseType?: string;
 	/** An untyped basic external-ID leaf serializes the datetime's calendar day. */
 	readonly basicExternalIdDay?: true;
 	/** A present, blank calendar-day source clears this Basic follow-up's case name. */

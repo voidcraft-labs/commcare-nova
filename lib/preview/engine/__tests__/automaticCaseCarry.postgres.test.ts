@@ -1,6 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	onlyXml,
+	readXmlEvidence,
+	xmlChildren,
+} from "@/lib/commcare/__tests__/xmlEvidence";
+import { xpathEvidence } from "@/lib/commcare/__tests__/xpathEvidence";
+import { expandDoc } from "@/lib/commcare/expander";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
@@ -81,7 +88,8 @@ const start = testUuid("start-visit");
 const startMenu = testUuid("start-menu");
 const openingNote = testUuid("opening-note");
 
-type Route = "linked" | "filtered" | "previous" | "prefix";
+type SavedRoute = "external ID guard" | "close with update" | "close only";
+type Route = "linked" | "filtered" | "previous" | "prefix" | SavedRoute;
 
 function linkedVisits(route: Route) {
 	const filtered = route === "filtered";
@@ -327,7 +335,8 @@ function linkedVisits(route: Route) {
 					source: { kind: "choose", module: doc.moduleOrder[0] },
 				},
 			];
-			doc.forms[parent].caseOperations = [
+			const household = doc.forms[parent];
+			household.caseOperations = [
 				{
 					uuid: testUuid("save-visit"),
 					id: "save",
@@ -335,6 +344,38 @@ function linkedVisits(route: Route) {
 					writes: [{ property: "visit_note", value: term(formField(note)) }],
 				},
 			];
+			if (
+				route === "external ID guard" ||
+				route === "close with update" ||
+				route === "close only"
+			) {
+				const [save] = household.caseOperations;
+				save.placement = {
+					kind: "save-to-case",
+					path: ["nova_operations", "save"],
+				};
+				if (route === "external ID guard") {
+					save.writes?.push({
+						property: "external_id",
+						value: term(formField(note)),
+					});
+				} else {
+					household.caseOperations.push({
+						uuid: testUuid("shut-visit"),
+						id: "shut",
+						action: "close",
+						caseType: "household",
+						target: { kind: "session" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "shut"],
+							...(route === "close only" && {
+								noImplicitUpdate: true as const,
+							}),
+						},
+					});
+				}
+			}
 			for (const entry of [shared, unrelated]) {
 				const form = doc.forms[entry];
 				form.shadowOf = {
@@ -559,7 +600,7 @@ const devices = [
 async function recordVisit(
 	device: PreviewDevice,
 	saved: string,
-	route: "linked" | "previous",
+	route: "linked" | "previous" | SavedRoute,
 ) {
 	const fixture = await beginVisit(device, route);
 	const { request, linked, submit, last, run } = fixture;
@@ -706,6 +747,98 @@ it.each(devices)(
 		expect(await readFormOpeningAction(linked, device)).toMatchObject({
 			kind: "reopen",
 		});
+	},
+);
+
+it.each([
+	{
+		route: "external ID guard",
+		typeBlock: "nova_guard_save_text",
+		caseType: "household",
+		status: "open",
+		externalId: "Finished",
+	},
+	{
+		route: "close with update",
+		typeBlock: "shut",
+		caseType: "household",
+		status: "closed",
+		externalId: null,
+	},
+	{
+		route: "close only",
+		typeBlock: null,
+		caseType: "clinic",
+		status: "closed",
+		externalId: null,
+	},
+] as const)(
+	"applies the household form's $route to the clinic carried by Android",
+	async ({ route, typeBlock, caseType, status, externalId }) => {
+		const { doc, pool, result } = await recordVisit(
+			androidDevice(),
+			"clinic-1",
+			route,
+		);
+		// The Visits command uses the Household XForm. Check which block, if
+		// any, actually writes the type to the selected ID in that form.
+		const hq = expandDoc(doc);
+		const physical = hq.modules[0].forms[0].unique_id;
+		expect(hq.modules[1].forms[0]).toMatchObject({
+			shadow_parent_form_id: physical,
+		});
+		const source = hq._attachments[`${physical}.xml`];
+		if (typeof source !== "string") throw new Error("Missing Household XForm");
+		const head = onlyXml(xmlChildren(readXmlEvidence(source), "head"));
+		const model = onlyXml(
+			head.children.filter((node) => node.name === "model"),
+		);
+		const binds = xmlChildren(model, "bind").map((node) => node.attributes);
+		expect(binds.map((bind) => bind.nodeset)).toContain(
+			route === "external ID guard"
+				? "/data/nova_operations/save/case/update/external_id"
+				: "/data/nova_operations/shut/case/@case_id",
+		);
+		const types = binds.filter((bind) =>
+			bind.nodeset?.endsWith("/case/update/case_type"),
+		);
+		expect(
+			types.map((bind) => [bind.nodeset, xpathEvidence(bind.calculate)]),
+		).toEqual(
+			typeBlock === null
+				? []
+				: [
+						[
+							`/data/nova_operations/${typeBlock}/case/update/case_type`,
+							xpathEvidence("'household'"),
+						],
+					],
+		);
+		const selected = {
+			case_id: "clinic-1",
+			case_type: caseType,
+			status,
+			external_id: externalId,
+			properties: { opening_note: "Ready", visit_note: "Finished" },
+		};
+		expect(
+			result.caseDatabasePatch?.rows.find((row) => row.case_id === "clinic-1"),
+		).toMatchObject(selected);
+		const rows = await pool.query(
+			`SELECT case_id, case_type, status, external_id, properties FROM cases
+		WHERE app_id=$1 AND project_id=$2 ORDER BY case_id`,
+			[app, project],
+		);
+		expect(rows.rows).toEqual([
+			selected,
+			...["clinic-2", "visit-1", "visit-2"].map((id) => ({
+				case_id: id,
+				case_type: id.startsWith("visit") ? "visit" : "clinic",
+				status: "open",
+				external_id: null,
+				properties: {},
+			})),
+		]);
 	},
 );
 

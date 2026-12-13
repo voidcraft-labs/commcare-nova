@@ -3638,9 +3638,8 @@ async function resolveOperationProgram(
 		}
 	}
 	const instances = Array.from(plannedInstances, (instance) => {
-		// HQ's own follow-up block writes the ID chosen by the datum. It
-		// does not assert or retype the selected record to the menu's primary type.
-		// Resolve writes under the case type Core exposes when it restores the case.
+		// Start with the type Core restored for the selected ID. A Save to Case
+		// type assignment runs later, in its own update or guard.
 		const row = instance.sessionCaseId && sessions.get(instance.sessionCaseId);
 		const restoredType = row
 			? normalizeCaseScalarTextValue(row.caseType)
@@ -4439,6 +4438,7 @@ async function resolveOperationProgram(
 		if (openedInstance.absent) continue;
 		let instance = openedInstance;
 		let operation = instance.envelope.operation;
+		const authored = instance.envelope.savedOperation ?? operation;
 		const omittedLoad =
 			instance.envelope.advancedLoadBlock === "omitted" &&
 			instance.sessionCaseId !== undefined &&
@@ -4573,6 +4573,10 @@ async function resolveOperationProgram(
 				retype: undefined,
 				retypeExpression: undefined,
 			};
+		// The ordering update belongs to the main block, before any close
+		// or index and separate from the guards below.
+		if (instance.envelope.implicitType !== undefined)
+			operation = { ...operation, retype: instance.envelope.implicitType };
 		if (operation.retypeExpression !== undefined)
 			operation = {
 				...operation,
@@ -4922,9 +4926,12 @@ async function resolveOperationProgram(
 				closes ||
 				operation.retype ||
 				operation.retypeExpression ||
-				operation.guardTypeExpressions?.length ||
-				operationGuardKinds(operation).some(
-					(kind) => fixedRetypeGuardType(operation, kind) !== undefined,
+				(instance.envelope.guardCaseType !== undefined &&
+					(operation.caseType !== USERCASE_CASE_TYPE ||
+						instance.envelope.guardCaseType !== USERCASE_CASE_TYPE)) ||
+				authored.guardTypeExpressions?.length ||
+				operationGuardKinds(authored).some(
+					(kind) => fixedRetypeGuardType(authored, kind) !== undefined,
 				) ||
 				((operation.owner || operation.rename) &&
 					operation.target.kind !== "worker-record" &&
@@ -6027,7 +6034,14 @@ async function resolveOperationProgram(
 					links.length > 0 ||
 					ownUpdate
 				: advancedLoadBlock === "update" || closes;
-		const authored = openedInstance.envelope.operation;
+		// A saved guard uses the physical block's type even when the selected
+		// record has another type. A create follows its own type calculation.
+		const guardCaseType = openedInstance.envelope.guardCaseType;
+		const defaultGuardType =
+			operation.retype ??
+			(authored.action === "create"
+				? operation.caseType
+				: (guardCaseType ?? authored.caseType));
 		const guardEffects =
 			authored.placement?.kind === "save-to-case" &&
 			(authored.placement.fixedGuardTypes !== undefined ||
@@ -6042,8 +6056,7 @@ async function resolveOperationProgram(
 							(skippedRetypes.has(index)
 								? skippedRetypeGuardType(authored, kind)
 								: undefined) ??
-							operation.retype ??
-							operation.caseType;
+							defaultGuardType;
 						return {
 							caseType,
 							deviceType: caseTypeOnDevice(operation, deviceCaseType, caseType),
@@ -6060,9 +6073,7 @@ async function resolveOperationProgram(
 			(skippedRetypes.has(index)
 				? skippedRetypeGuardType(authored)
 				: undefined) ??
-			(instance.envelope.assignsTypeInGuard
-				? (operation.retype ?? operation.caseType)
-				: undefined);
+			(guardCaseType !== undefined ? defaultGuardType : undefined);
 		if (operation.action === "create") deviceCreates.add(target.caseId);
 		if (
 			operation.action === "create" ||
@@ -6146,7 +6157,8 @@ async function resolveOperationProgram(
 	for (const entry of resolvedInstances) {
 		if (!entry.executed) continue;
 		const operation = entry.instance.envelope.operation;
-		const authored = instances[entry.index].envelope.operation;
+		const opened = instances[entry.index].envelope;
+		const authored = opened.savedOperation ?? opened.operation;
 		typeSteps.push({
 			operationUuid: operation.uuid,
 			action: operation.action,
