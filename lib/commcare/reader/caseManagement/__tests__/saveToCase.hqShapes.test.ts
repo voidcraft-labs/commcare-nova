@@ -32,19 +32,24 @@
  * stands as `unrecognized` at the form, and a bind that does nothing read as
  * a difference from Nova's block, which keeps every block out.
  */
-import { Element, isTag } from "domhandler";
-import { appendChild } from "domutils";
+import { cloneNode, Element, isTag } from "domhandler";
+import { appendChild, removeElement } from "domutils";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, f } from "@/lib/__tests__/docHelpers";
+import { runValidation } from "@/lib/commcare/validator/runner";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc, CaseOperationLink, Uuid } from "@/lib/domain";
 import { concat, formField, literal, term } from "@/lib/domain/expression";
 import { saveToCaseShapesApp } from "@/proof/targeted/documents/saveToCaseShapes";
 import { serializeXml } from "../../../serializeXml";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
+import { caseSaveReferences } from "../../../xform/caseSaveReferences";
 import { parseXml } from "../../../xmlParse";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
+import { legacySharedLookup } from "../../__tests__/sharedLookup";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { withCandidate } from "../../candidate";
 import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
@@ -252,6 +257,168 @@ it.each([
 		);
 	},
 );
+
+it("checks the link to the new type on first import and after HQ swaps the link names", async () => {
+	const key = term(formField(id("key")));
+	const target = { kind: "expression", expr: key } as const;
+	const doc = buildDoc({
+		appId: "app-1",
+		caseTypes: ["household", "clinic", "visit"].map((name) => ({
+			name,
+			properties: [],
+		})),
+		modules: [
+			{
+				name: "Visits",
+				forms: [
+					{
+						uuid: FORM,
+						name: "Visit",
+						type: "survey",
+						fields: [f({ kind: "text", uuid: id("key"), id: "key" })],
+					},
+				],
+			},
+		],
+	});
+	doc.forms[FORM].caseOperations = [
+		{
+			uuid: id("convert"),
+			id: "convert",
+			action: "update",
+			target,
+			caseType: "household",
+			retype: "clinic",
+		},
+		{
+			uuid: MAKE,
+			id: "record_visit",
+			action: "create",
+			target: { kind: "new" },
+			caseType: "visit",
+			name: key,
+			links: [
+				{
+					identifier: "home",
+					relationship: "child",
+					target,
+					targetType: "household",
+					nativeIndex: "lookup",
+				},
+				{
+					identifier: "site",
+					relationship: "child",
+					target,
+					targetType: "clinic",
+				},
+			],
+		},
+	];
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const body = exportedBody(doc);
+	const selector = valueBind(body, "/case/index/home").calculate;
+	expect(selector).toContain("@case_type = 'household'");
+	expect(valueBind(body, "/case/index/site").calculate).toBe(selector);
+	// The old guarded name now belongs to the unguarded link. The selector
+	// and the number of checks alone still match the old choice.
+	const swapped = withCandidate(doc, (draft) => {
+		const links = draft.forms[FORM].caseOperations?.[1]?.links;
+		if (!links) throw new Error("Missing the visit's links.");
+		links[0].identifier = "site";
+		links[1].identifier = "home";
+	});
+	for (const [result, lookup, checked] of [
+		[readHqApp(await inputFor(body)), "home", "site"],
+		[await readBody(doc, exportedBody(swapped)), "site", "home"],
+	] as const) {
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(result.defects).toEqual([]);
+		const [form] = Object.values(result.draft.doc.forms);
+		expect(
+			form.caseOperations?.[1]?.links?.map((link) => [
+				link.identifier,
+				link.targetType,
+				link.nativeIndex,
+			]),
+		).toEqual([
+			[lookup, "household", "lookup"],
+			[checked, "clinic", undefined],
+		]);
+		const printed = exportedBody(result.draft.doc);
+		for (const name of [lookup, checked])
+			expect(valueBind(printed, `/case/index/${name}`).calculate).toBe(
+				selector,
+			);
+	}
+});
+
+it("refuses a shared update and its added lookup guard together", async () => {
+	const body = exportedBody(legacySharedLookup());
+	const accepted = readHqApp(await inputFor(body));
+	if (accepted.kind !== "read")
+		throw new Error(JSON.stringify(accepted.findings));
+	const [form] = Object.values(accepted.draft.doc.forms);
+	expect(form.caseOperations?.[0]?.links?.[0].nativeIndex).toBe("lookup");
+
+	const attachments = body._attachments as Record<string, string>;
+	const [file] = Object.keys(attachments);
+	const parsed = parseXml(attachments[file]);
+	const all = elementsOf(parsed);
+	const root = parsed.children.find(isTag);
+	const block = all.find((one) => one.attribs["vellum:role"] === "SaveToCase");
+	const model = all.find((one) => one.name === "model");
+	if (!root || !block?.parent || !model)
+		throw new Error("Missing the shared update.");
+	const path = dataPathOf(block);
+	const guard = cloneNode(block, true);
+	guard.name = `nova_guard_${block.name}_type`;
+	const index = elementsOf(guard).find((node) => node.name === "index");
+	if (!index) throw new Error("Missing the shared connection.");
+	removeElement(index);
+	appendChild(block.parent, guard);
+	const selector = valueBind(body, "/case/index/home").calculate;
+	const owner = `current()/../../../${block.name}/case/@case_id`;
+	for (const bind of all) {
+		const nodeset = bind.attribs.nodeset;
+		if (bind.name !== "bind" || !nodeset?.startsWith(`${path}/case/`)) continue;
+		if (nodeset.includes("/index/")) continue;
+		const copy = cloneNode(bind, true);
+		copy.attribs.nodeset = dataPathOf(guard) + nodeset.slice(path.length);
+		if (nodeset.endsWith("/@case_id"))
+			copy.attribs.calculate = `if(count(${selector}) > 0 and string(${selector}) != ${owner}, ${owner}, '')`;
+		appendChild(model, copy);
+	}
+	attachments[file] = serializeXml(parsed);
+	const modules = body.modules as {
+		forms: { case_references_data: { save: unknown } }[];
+	}[];
+	modules[0].forms[0].case_references_data.save = caseSaveReferences(root);
+
+	const result = readHqApp(await inputFor(body), { claims: "full" });
+	if (result.kind !== "account")
+		throw new Error("Expected the guard to be refused.");
+	expect(result.defects).toEqual([]);
+	const outside = "questions/savetocase-block-outside-nova-s-own-block-shape";
+	expect(result.findings).toMatchObject([
+		{ code: outside, place: { path: path.slice("/data/".length) } },
+	]);
+	const claims = [...result.claims.records()];
+	expect(claims).toContainEqual(
+		expect.objectContaining({
+			entry: outside,
+			where: expect.stringContaining(guard.name),
+		}),
+	);
+	expect(
+		claims.filter(
+			(one) =>
+				one.standing === "held" &&
+				(one.entry === "questions/savetocase-update-case-id-xpath" ||
+					one.where.includes("nova_selected_cases[")),
+		),
+	).toEqual([]);
+});
 
 describe("a Save to Case block the form builder wrote inside a repeat", () => {
 	const removals: CaseOperationLink[] = [

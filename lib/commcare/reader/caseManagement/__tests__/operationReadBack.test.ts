@@ -372,6 +372,20 @@ function updateBesideBareOwn(update: Partial<CaseOperation>): BlueprintDoc {
 const UPDATES_BESIDE_A_BARE_OWN: Record<string, () => BlueprintDoc> = {
 	"writing a computed value": () =>
 		updateBesideBareOwn({ writes: [computedScore] }),
+	"checking only the second of two identical lookups": () => {
+		const link = {
+			relationship: "child",
+			targetType: "patient",
+			target: { kind: "expression", expr: answer("note") },
+		} as const;
+		return updateBesideBareOwn({
+			writes: [computedScore],
+			links: [
+				{ ...link, identifier: "home", nativeIndex: "lookup" },
+				{ ...link, identifier: "alternate" },
+			],
+		});
+	},
 	"writing a computed value under a condition of its own row": () =>
 		updateBesideBareOwn({
 			writes: [{ ...computedScore, condition: conditionalNote.condition }],

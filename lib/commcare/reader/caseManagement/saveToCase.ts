@@ -1030,6 +1030,8 @@ interface ProposedLink {
 		| { readonly kind: "worker-record" }
 		| {
 				readonly kind: "expression";
+				/** The case type tested by the saved selector at form opening. */
+				readonly caseType?: string;
 				readonly text: string;
 				readonly site: ClaimSite;
 		  };
@@ -4693,22 +4695,47 @@ function retainMixedIndexLookups(
 	}
 	if (checks.length === 0 || checks.length >= lookups.length) return proposal;
 	const binds = bindsUnder(xform, proposal.block.path);
-	const candidates = lookups.map(({ identifier }) => ({
+	const candidates = lookups.map(({ identifier, target, targetType }) => ({
 		identifier,
+		// An unguarded lookup prints its label as the selector type. Only
+		// a checked link can name the type an earlier change gave the case.
+		needsGuard: target?.kind === "expression" && target.caseType !== targetType,
 		selector: selectorAtBind(
 			binds.get(`case/index/${identifier}`)?.attribs.calculate,
 			[...proposal.block.path, "case", "index", identifier],
 			root,
 		),
 	}));
+	const required = candidates.filter((one) => one.needsGuard);
 	const match = (preferred?: ReadonlySet<string>) => {
 		const guarded = new Set<string>();
-		for (const { identifier, selector } of candidates) {
-			if (preferred && !preferred.has(identifier)) continue;
+		let next = 0;
+		for (const { identifier, selector, needsGuard } of candidates) {
+			if (preferred && !preferred.has(identifier)) {
+				if (needsGuard) return undefined;
+				continue;
+			}
 			const check = checks[guarded.size];
-			if (check && selector && sameSyntax(selector, check, { ruleSet: "form" }))
-				guarded.add(identifier);
-			else if (preferred) return undefined;
+			if (
+				!check ||
+				!selector ||
+				!sameSyntax(selector, check, { ruleSet: "form" })
+			) {
+				if (preferred || needsGuard) return undefined;
+				continue;
+			}
+			// Checks are in index order. Reserve the next required check
+			// when an identical selector still carries the opening label.
+			const reserved = required[next]?.selector;
+			if (
+				!preferred &&
+				!needsGuard &&
+				reserved &&
+				sameSyntax(reserved, check, { ruleSet: "form" })
+			)
+				continue;
+			if (needsGuard) next++;
+			guarded.add(identifier);
 		}
 		return guarded.size === checks.length ? guarded : undefined;
 	};
@@ -5224,38 +5251,6 @@ export function readSaveToCaseBlocks(
 		proposed.splice(proposed.indexOf(proposal), 1);
 	}
 
-	const acceptedBlocks = new Set(proposed.map(({ read }) => read.block));
-	const failedBlocks = [...reading.failed];
-	for (const guard of guards) {
-		const block = guardOwners.get(guard);
-		const owner = failedBlocks.find((one) => one.block === block);
-		// A sibling refused whole by the form stage need not be in the
-		// proposal list. Its guard belongs to the same finding.
-		const refusedOwner =
-			owner === undefined ? refusedGuardOwner(xform, guard) : undefined;
-		if (owner !== undefined) reading.failed.push({ ...owner, block: guard });
-		else if (refusedOwner !== undefined)
-			reading.failed.push({
-				block: guard,
-				place: refusedOwner.place,
-				claim: refusedOwner.claim,
-				...(refusedOwner.detail === undefined
-					? {}
-					: { detail: refusedOwner.detail }),
-				...(refusedOwner.at === undefined ? {} : { at: refusedOwner.at }),
-			});
-		else if (
-			!scopeOk(xform, guard) ||
-			block === undefined ||
-			!acceptedBlocks.has(block)
-		)
-			reading.failed.push({
-				block: guard,
-				place: placeOf(guard),
-				claim: SAVE_TO_CASE_CLAIMS.outsideShape,
-			});
-	}
-
 	// The own arm in a block, where the form's own arm stands in no slot: the
 	// Basic own arm, or an Advanced form's load of its own case, that writes.
 	const ownTaken = [
@@ -5429,7 +5424,7 @@ export function readSaveToCaseBlocks(
 			reading.failed.push({
 				block: read.block,
 				place: read.place,
-				claim: OUTSIDE_VOCABULARY,
+				claim: SAVE_TO_CASE_CLAIMS.outsideShape,
 			});
 			continue;
 		}
@@ -5444,16 +5439,15 @@ export function readSaveToCaseBlocks(
 		const key = JSON.stringify([repeatPath, path, action]);
 		const n = counts.get(key) ?? 0;
 		counts.set(key, n + 1);
+		const place = ["save-to-case", repeatPath, path] as const;
+		const operationKey = externalKey.caseOperation(
+			form.xmlns,
+			place,
+			action,
+			n,
+		);
 		const uuid = ctx.accounting.identity(
-			ctx.identities.claim(
-				externalKey.caseOperation(
-					form.xmlns,
-					["save-to-case", repeatPath, path],
-					action,
-					n,
-				),
-				whereText(read.place),
-			),
+			ctx.identities.claim(operationKey, whereText(read.place)),
 			read.place,
 			MUG,
 		);
@@ -5506,11 +5500,23 @@ export function readSaveToCaseBlocks(
 			});
 			continue;
 		}
+		// An update beside a bare own arm can read as the own arm itself
+		// (updateBesideBareOwnAsOwnArm). The action changes the external key,
+		// but the saved checks still belong to this exact block.
+		const priorUpdate =
+			read === ownCandidate?.read &&
+			read.kind === "update" &&
+			path.at(-1) === bareOwnId &&
+			ctx.input.resolver.knownUuidOf?.(operationKey) === undefined
+				? ctx.input.resolver.knownUuidOf?.(
+						externalKey.caseOperation(form.xmlns, place, "update", n),
+					)
+				: undefined;
 		const guarded = retainMixedIndexLookups(
 			xform,
 			read,
 			guards,
-			ctx.input.held?.guardedIndexLinks.get(uuid),
+			ctx.input.held?.guardedIndexLinks.get(priorUpdate ?? uuid),
 		);
 		reading.proposals.push({ ...guarded, writes, uuid, id, action });
 		if (read.block.authoredScopeLength !== undefined) {
@@ -5518,6 +5524,40 @@ export function readSaveToCaseBlocks(
 			if (node !== undefined) xform.attachCaseChange(node, uuid);
 		}
 	}
+	// A guard is held only with its final proposal. Identifying a shared
+	// update can refuse the block after its individual links have been read.
+	const acceptedBlocks = new Set(reading.proposals.map((one) => one.block));
+	const failedBlocks = [...reading.failed];
+	for (const guard of guards) {
+		const block = guardOwners.get(guard);
+		const owner = failedBlocks.find((one) => one.block === block);
+		// A sibling refused whole by the form stage need not be in the
+		// proposal list. Its guard belongs to the same finding.
+		const refusedOwner =
+			owner === undefined ? refusedGuardOwner(xform, guard) : undefined;
+		if (owner !== undefined) reading.failed.push({ ...owner, block: guard });
+		else if (refusedOwner !== undefined)
+			reading.failed.push({
+				block: guard,
+				place: refusedOwner.place,
+				claim: refusedOwner.claim,
+				...(refusedOwner.detail === undefined
+					? {}
+					: { detail: refusedOwner.detail }),
+				...(refusedOwner.at === undefined ? {} : { at: refusedOwner.at }),
+			});
+		else if (
+			!scopeOk(xform, guard) ||
+			block === undefined ||
+			!acceptedBlocks.has(block)
+		)
+			reading.failed.push({
+				block: guard,
+				place: placeOf(guard),
+				claim: SAVE_TO_CASE_CLAIMS.outsideShape,
+			});
+	}
+
 	// The own close in a block of its own: a close-only block of the own case
 	// in a condition group, its condition the group's, under the root
 	// operations container, or, in a form whose menu selects several cases,
