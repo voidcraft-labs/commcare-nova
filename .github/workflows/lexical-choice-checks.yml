@@ -30,13 +30,13 @@ jobs:
         run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/case-store/postgres/__tests__/storageValueFromEvaluation.test.ts lib/case-store/postgres/__tests__/submissionEnvelope.postgres.test.ts lib/case-store/sql/__tests__/compileExpression
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check the same answer against the previous writer
+      - name: Check the earlier switch conversion
         if: ${{ !cancelled() }}
         run: |
-          git fetch --depth=1 origin ea24619b5bc32363790ad1ead5989466641ff59a
-          git restore --source=ea24619b5bc32363790ad1ead5989466641ff59a --worktree -- lib/case-store/sql/compileExpression.ts lib/case-store/postgres/submissionEnvelope.ts
+          git restore --source=7107eaca --worktree -- lib/case-store/sql/compileExpression.ts lib/case-store/postgres/submissionEnvelope.ts lib/case-store/sql/compileTerm.ts
           unset FORCE_COLOR
           export NO_COLOR=1
           if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'saves a signed numeric Hidden Value' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |cannot cast jsonb array' "$RUNNER_TEMP/old"|head -20
+          grep -Eq ' FAIL .*saves a signed numeric Hidden Value.*switch' "$RUNNER_TEMP/old"
           grep -q 'cannot cast jsonb array' "$RUNNER_TEMP/old"

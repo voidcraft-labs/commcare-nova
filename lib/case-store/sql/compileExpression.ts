@@ -2347,17 +2347,7 @@ function compileSubmittedBranch(
 		ctx.bindings.calculatedFieldClasses?.get(expr.term.uuid) === "number"
 	) {
 		if (blankAnswer(expr, ctx)) return sql`null::jsonb`;
-		// A different branch can give the calculation a multi-select
-		// type. The signed answer still holds a number, before the term
-		// compiler would split its spelling into a list of choices.
-		return submittedNumberBranch(
-			compileBoundRef(
-				expr.term.uuid,
-				formAnswersFor(expr.term, ctx.bindings),
-				`form field '${expr.term.uuid}'`,
-			),
-			ctx,
-		);
+		return submittedNumberBranch(compileTerm(expr.term, ctx), ctx);
 	}
 	const compiled = compileBranchValue(expr, ctx, false);
 	if (type === "datetime" && submittedDateIsTyped(expr, ctx))

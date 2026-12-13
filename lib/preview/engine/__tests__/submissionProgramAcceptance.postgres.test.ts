@@ -5350,197 +5350,208 @@ describe("engine → builder → executor acceptance", () => {
 			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
 		},
 	);
-	it("saves a signed numeric Hidden Value as one choice in a multi-select property", async () => {
-		const form = testUuid("calculated-choice");
-		const useFallback = eq(formField(U("note")), literal("y"));
-		const options = [
-			{ value: "1", label: "One" },
-			{ value: "other", label: "Other" },
-		];
-		// The fallback has no single type. The next calculation takes its
-		// type from codes, but can still hold the number 1 at submission.
-		const doc = buildDoc(
-			{
-				caseTypes: [
-					{
-						name: "patient",
-						properties: [
-							{
-								name: "codes",
-								label: "Codes",
-								data_type: "multi_select",
-								options,
-							},
-						],
-					},
-				],
-				modules: [
-					{
-						name: "Patients",
-						caseType: "patient",
-						caseListConfig: caseListConfig([
-							{ field: "case_name", header: "Name" },
-						]),
-						forms: [
-							{
-								uuid: form,
-								name: "Visit",
-								type: "followup",
-								fields: [
-									{ uuid: U("note"), id: "note", kind: "text" },
-									{
-										uuid: U("codes"),
-										id: "codes",
-										kind: "multi_select",
-										options,
-									},
-									{
-										uuid: U("fallback"),
-										id: "fallback",
-										kind: "hidden",
-										calculate: ifExpr(
-											useFallback,
-											term(literal(1)),
-											term(literal("other")),
-										),
-									},
-									{
-										uuid: U("mixed"),
-										id: "mixed",
-										kind: "hidden",
-										calculate: ifExpr(
-											eq(formField(U("note")), literal("x")),
-											read("codes"),
-											read("fallback"),
-										),
-									},
-								],
-							},
-						],
-					},
-				],
-			},
-			(draft) => {
-				draft.forms[form].caseOperations = [
-					{
-						uuid: OP_ROOT,
-						id: "save_codes",
-						action: "update",
-						caseType: "patient",
-						target: { kind: "session" },
-						placement: {
-							kind: "save-to-case",
-							path: ["nova_operations", "save_codes"],
+	it.each(["if", "switch"])(
+		"saves a signed numeric Hidden Value as one choice in a multi-select property (%s)",
+		async (branch) => {
+			const form = testUuid("calculated-choice");
+			const useFallback = eq(formField(U("note")), literal("y"));
+			const options = [
+				{ value: "1", label: "One" },
+				{ value: "other", label: "Other" },
+			];
+			// The fallback has no single type. The next calculation takes its
+			// type from codes, but can still hold the number 1 at submission.
+			const doc = buildDoc(
+				{
+					caseTypes: [
+						{
+							name: "patient",
+							properties: [
+								{
+									name: "codes",
+									label: "Codes",
+									data_type: "multi_select",
+									options,
+								},
+							],
 						},
-						writes: [
-							{
-								property: "codes",
-								value: ifExpr(useFallback, read("mixed"), read("codes")),
-							},
-						],
-					},
-				];
-			},
-		);
-		assertAdmittedPreviewDoc(doc);
-		const store = makeStore(true);
-		await seedSessionCase(store, doc);
-		const snapshot = await store.readDeviceCaseDatabase({
-			appId: APP_ID,
-			restoreScope: { ownerIds: [ACTOR] },
-		});
-		const device = webAppsDevice();
-		const entryChoices = formCaseSelections(doc, form).map(({ uuid }) => ({
-			selectionUuid: uuid,
-			caseId: SESSION_CASE,
-			caseName: "Ada",
-		}));
-		const entry = entrySessionData(doc, form, {
-			appId: APP_ID,
-			entryKey: ENTRY_KEY,
-			caseDatabase: snapshot,
-			session: IDENTITY.session,
-			boundCases: [],
-			menuSelections: {},
-			entryChoices,
-		});
-		const audience = {
-			app: APP_ID,
-			project: PROJECT,
-			actor: ACTOR,
-			worker: ACTOR,
-			session: "session",
-			persona: null,
-			device,
-			module: doc.moduleOrder[0],
-			form,
-			entry: ENTRY_KEY,
-			run: ENTRY_KEY,
-			revision: 0,
-			blueprintDigest: "0".repeat(64),
-		};
-		const secret = "synthetic calculated choice";
-		const signed = await signFormOpening(secret, audience, {
-			cases: openingCaseData(snapshot),
-			lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
-			choices: entryChoices.map(({ selectionUuid, caseId }) => ({
-				selection: selectionUuid,
-				caseId,
-			})),
-			primaryCaseIds: [SESSION_CASE],
-			datums: { ...entry.datumsByRef },
-			resolvedEntries: { ...entry.resolvedEntryValues },
-			sessionData: entry.data,
-			complete: true,
-		});
-		const mutation = await recordWorkerSubmission({
-			doc,
-			form,
-			entry: ENTRY_KEY,
-			device,
-			caseDatabase: snapshot,
-			caseId: SESSION_CASE,
-			entryChoices,
-			heldEntryValues: entry.resolvedEntryValues,
-			answers: { "/data/codes": "other", "/data/note": "y" },
-		});
-		expect(
-			mutation.operationAnswers?.root.find(
-				({ fieldUuid }) => fieldUuid === U("mixed"),
-			),
-		).toMatchObject({ value: "1", calculatedClass: "number" });
-		const projection = validateCaptureSubmissionProjection(mutation);
-		const built = await buildCaseOperationProgramWithRuntime({
-			device,
-			blueprint: doc,
-			mutation,
-			projection,
-			identity: IDENTITY,
-			opening: await verifyFormOpening(secret, audience, signed),
-		});
-		const result = await store.applySubmission(
-			submissionEnvelopeArgs(mutation, APP_ID, {
-				...built,
-				submissionReceipt: {
-					...buildSubmissionReceiptIdentity({
-						appId: APP_ID,
-						identity: IDENTITY,
-						mutation,
-						projection,
-					}),
-					expectedAppMutationSeq: audience.revision,
-					blueprintDigest: audience.blueprintDigest,
+					],
+					modules: [
+						{
+							name: "Patients",
+							caseType: "patient",
+							caseListConfig: caseListConfig([
+								{ field: "case_name", header: "Name" },
+							]),
+							forms: [
+								{
+									uuid: form,
+									name: "Visit",
+									type: "followup",
+									fields: [
+										{ uuid: U("note"), id: "note", kind: "text" },
+										{
+											uuid: U("codes"),
+											id: "codes",
+											kind: "multi_select",
+											options,
+										},
+										{
+											uuid: U("fallback"),
+											id: "fallback",
+											kind: "hidden",
+											calculate: ifExpr(
+												useFallback,
+												term(literal(1)),
+												term(literal("other")),
+											),
+										},
+										{
+											uuid: U("mixed"),
+											id: "mixed",
+											kind: "hidden",
+											calculate: ifExpr(
+												eq(formField(U("note")), literal("x")),
+												read("codes"),
+												read("fallback"),
+											),
+										},
+									],
+								},
+							],
+						},
+					],
 				},
-			}),
-		);
-		expect(
-			result.caseDatabasePatch?.rows.find((row) => row.case_id === SESSION_CASE)
-				?.properties.codes,
-		).toEqual(["1"]);
-		expect((await loadCase(store, SESSION_CASE))?.properties.codes).toEqual([
-			"1",
-		]);
-	});
+				(draft) => {
+					draft.forms[form].caseOperations = [
+						{
+							uuid: OP_ROOT,
+							id: "save_codes",
+							action: "update",
+							caseType: "patient",
+							target: { kind: "session" },
+							placement: {
+								kind: "save-to-case",
+								path: ["nova_operations", "save_codes"],
+							},
+							writes: [
+								{
+									property: "codes",
+									value:
+										branch === "if"
+											? ifExpr(useFallback, read("mixed"), read("codes"))
+											: switchExpr(
+													read("mixed"),
+													[switchCase(literal("other"), read("codes"))],
+													read("mixed"),
+												),
+								},
+							],
+						},
+					];
+				},
+			);
+			assertAdmittedPreviewDoc(doc);
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			const snapshot = await store.readDeviceCaseDatabase({
+				appId: APP_ID,
+				restoreScope: { ownerIds: [ACTOR] },
+			});
+			const device = webAppsDevice();
+			const entryChoices = formCaseSelections(doc, form).map(({ uuid }) => ({
+				selectionUuid: uuid,
+				caseId: SESSION_CASE,
+				caseName: "Ada",
+			}));
+			const entry = entrySessionData(doc, form, {
+				appId: APP_ID,
+				entryKey: ENTRY_KEY,
+				caseDatabase: snapshot,
+				session: IDENTITY.session,
+				boundCases: [],
+				menuSelections: {},
+				entryChoices,
+			});
+			const audience = {
+				app: APP_ID,
+				project: PROJECT,
+				actor: ACTOR,
+				worker: ACTOR,
+				session: "session",
+				persona: null,
+				device,
+				module: doc.moduleOrder[0],
+				form,
+				entry: ENTRY_KEY,
+				run: ENTRY_KEY,
+				revision: 0,
+				blueprintDigest: "0".repeat(64),
+			};
+			const secret = "synthetic calculated choice";
+			const signed = await signFormOpening(secret, audience, {
+				cases: openingCaseData(snapshot),
+				lookup: { projectRevision: "0", definitions: [], rowsByTable: {} },
+				choices: entryChoices.map(({ selectionUuid, caseId }) => ({
+					selection: selectionUuid,
+					caseId,
+				})),
+				primaryCaseIds: [SESSION_CASE],
+				datums: { ...entry.datumsByRef },
+				resolvedEntries: { ...entry.resolvedEntryValues },
+				sessionData: entry.data,
+				complete: true,
+			});
+			const mutation = await recordWorkerSubmission({
+				doc,
+				form,
+				entry: ENTRY_KEY,
+				device,
+				caseDatabase: snapshot,
+				caseId: SESSION_CASE,
+				entryChoices,
+				heldEntryValues: entry.resolvedEntryValues,
+				answers: { "/data/codes": "other", "/data/note": "y" },
+			});
+			expect(
+				mutation.operationAnswers?.root.find(
+					({ fieldUuid }) => fieldUuid === U("mixed"),
+				),
+			).toMatchObject({ value: "1", calculatedClass: "number" });
+			const projection = validateCaptureSubmissionProjection(mutation);
+			const built = await buildCaseOperationProgramWithRuntime({
+				device,
+				blueprint: doc,
+				mutation,
+				projection,
+				identity: IDENTITY,
+				opening: await verifyFormOpening(secret, audience, signed),
+			});
+			const result = await store.applySubmission(
+				submissionEnvelopeArgs(mutation, APP_ID, {
+					...built,
+					submissionReceipt: {
+						...buildSubmissionReceiptIdentity({
+							appId: APP_ID,
+							identity: IDENTITY,
+							mutation,
+							projection,
+						}),
+						expectedAppMutationSeq: audience.revision,
+						blueprintDigest: audience.blueprintDigest,
+					},
+				}),
+			);
+			expect(
+				result.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				)?.properties.codes,
+			).toEqual(["1"]);
+			expect((await loadCase(store, SESSION_CASE))?.properties.codes).toEqual([
+				"1",
+			]);
+		},
+	);
 	it.each([
 		["yes", "3.0E9"],
 		["no", "3000000000"],
