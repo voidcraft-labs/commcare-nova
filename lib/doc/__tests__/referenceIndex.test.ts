@@ -1341,11 +1341,8 @@ describe("incremental maintenance", () => {
 	it("refreshes a linked column when the ID supplying two changes arrives", () => {
 		const { doc, visit, name, check } = visitWithMemberLink();
 		const form = doc.forms[visit];
-		const operations = form.caseOperations;
-		if (!operations) throw new Error("Expected the member change and link.");
-		const [create, convert, , connect] = operations;
-		if (convert.action !== "update" || connect.action !== "update")
-			throw new Error("Expected the two updates.");
+		const create = form.caseOperations?.find((op) => op.action === "create");
+		if (!create) throw new Error("Expected the member creation.");
 		const target = { kind: "expression" as const, expr: term(formField(name)) };
 		const placement = (id: string): SaveToCasePlacement => ({
 			kind: "save-to-case",
@@ -1355,19 +1352,30 @@ describe("incremental maintenance", () => {
 		form.caseOperations = [
 			create,
 			{
-				...convert,
+				uuid: testUuid("reclassify"),
+				id: "reclassify",
+				action: "update",
 				caseType: "pet",
 				target,
 				retype: "patient",
-				retypeCondition: undefined,
-				placement: placement(convert.id),
+				placement: placement("reclassify"),
 			},
 			{
-				...connect,
+				uuid: testUuid("record-remark"),
+				id: "record_remark",
+				action: "update",
 				caseType: "pet",
 				target,
 				writes: [{ property: "remark", value: term(literal("Seen")) }],
-				placement: placement(connect.id),
+				links: [
+					{
+						identifier: "member",
+						targetType: "member",
+						relationship: "child",
+						target: { kind: "op", opUuid: create.uuid },
+					},
+				],
+				placement: placement("record_remark"),
 			},
 		];
 		// An incoming form diff installs both changes before the question.

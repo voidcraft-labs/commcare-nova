@@ -744,6 +744,29 @@ it("keeps one opening ID across creates that read the same Text answer", () => {
 	});
 	overwrite.target = { kind: "new", expr: term(formField(other)) };
 	expect(owners()).toEqual(["visit", "clinic", "reviewed"]);
+
+	// A Hidden Value can change between the two captures. The first
+	// starting answer triggers visit-1 and the second triggers visit-2.
+	const computed = testUuid("computed-id");
+	addFixtureField(doc, form.uuid, {
+		uuid: computed,
+		id: "computed_id",
+		kind: "hidden",
+		calculate: ifExpr(
+			eq(formField(other), literal("visit-2")),
+			term(formField(other)),
+			answer,
+		),
+	});
+	create.target = { kind: "new", expr: term(formField(computed)) };
+	overwrite.target = { kind: "new", expr: term(formField(computed)) };
+	create.placement = { kind: "save-to-case", path: ["early", "create"] };
+	form.caseChangeGroups?.unshift({
+		group: "early",
+		defaultPosition: "first",
+		beforeDataField: other,
+	});
+	expect(owners()).toEqual(["visit", "clinic", "reviewed"]);
 });
 
 it("carries a change through the captured ID even after an answer edit", () => {
