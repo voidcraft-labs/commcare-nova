@@ -1357,7 +1357,11 @@ A change that holds one removes its line.
   Keep ordinary property destinations and writes through a link separate.
   The first catalog supplies provisional links for expression binding.
   After binding the targets and conditions, rebuild affected relationships
-  from the actual writers, selections and retained declarations. Keep the
+  from the actual writers, selections and retained declarations. Where
+  ownership changed, scan and bind again before committing any claims.
+  A property inferred through an earlier destination cannot justify
+  itself, and a formerly unambiguous link can now have two targets.
+  Check owners again after placing the case changes. Keep the
   parent supplied by a typed subcase count in Search or a calculation if
   no settled declaration supplies one, even if a provisional link hid it.
   Earlier readings could record a link under the types that received

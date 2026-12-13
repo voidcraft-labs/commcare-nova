@@ -25,17 +25,17 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Check conditional link owners and placement after restoring a form
+      - name: Verify each form link target before committing reads and refusals
         run: |
-          npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{operationReadBack,saveToCase.freshIdGroups}.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/doc/__tests__/referenceIndex.test.ts
+          npm test -- --maxWorkers=2 lib/commcare/__tests__/sharedFormEntries.test.ts lib/commcare/reader/caseManagement/__tests__/{saveToCase.freshIdGroups,saveToCase.priorGuardLinks,operationReadBack,saveToCase.boundary}.test.ts lib/commcare/reader/__tests__/{provisional,assemble,canon,readWorkMeter}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check previous outcomes for implicit case changes
+      - name: Require the unresolved and ambiguous link controls on the prior read
         if: ${{ !cancelled() }}
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=31c15d30 --worktree -- lib/commcare/reader/caseManagement/saveToCase.ts lib/doc/referenceIndex.ts lib/domain/{caseLinkOwners,advancedEntryDatums}.ts
-          if npm test -- --maxWorkers=1 lib/commcare/reader/caseManagement/__tests__/operationReadBack.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts -t 'type change in the check on a connection|rechecks the guardian column when|keeps the chosen type after an Advanced close' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          git restore --source=5471384b --worktree -- lib/commcare/reader/{caseManagement/catalog,provisional}.ts
+          if npm test -- --maxWorkers=1 lib/commcare/__tests__/sharedFormEntries.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts -t 'companion’s properties|reads the clinic village' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-320|head -36
-          grep -Eq ' FAIL .*rechecks the guardian column when' "$RUNNER_TEMP/controls"
+          grep -q '3 failed' "$RUNNER_TEMP/controls"

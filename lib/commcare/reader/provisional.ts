@@ -42,7 +42,10 @@ import { inventoryIndex } from "../surface/inventory";
 import { rootInstance } from "../xpath/formSyntax";
 import type { ClaimSite } from "./accounting";
 import { withCandidate } from "./candidate";
-import { rememberReadParents } from "./caseManagement/catalog";
+import {
+	rememberReadParents,
+	settleLinkOwners,
+} from "./caseManagement/catalog";
 import type { ReadContext } from "./context";
 import { type ReaderDefectWhy, readerDefect } from "./defects";
 import {
@@ -1420,10 +1423,24 @@ export function* bindExpressionsSteps(
 	 * entities wrote nothing, the drafts give the same document, and its
 	 * reading is the first. */
 	const doc = provisionalDocument(ctx);
-	const reading =
+	let reading =
 		doc === firstDoc
 			? first
 			: yield* readExpressionsSteps(doc, pending, env, searchRows);
 	yield;
+	// An entry can calculate its selected ID. Two writes can share a condition.
+	// The first scan cannot know which case types receive their links until
+	// those expressions bind. Re-scan both successful and refused reads when
+	// ownership changes. Start from the original property declarations so a
+	// property inferred through a provisional link cannot justify itself.
+	const catalog = settleLinkOwners(ctx, doc, reading.doc);
+	if (catalog !== doc) {
+		const bound = freeze(
+			{ ...reading.doc, caseTypes: catalog.caseTypes },
+			true,
+		);
+		reading = yield* readExpressionsSteps(bound, pending, env, searchRows);
+		yield;
+	}
 	applyExpressionReading(ctx, reading, searchRows);
 }

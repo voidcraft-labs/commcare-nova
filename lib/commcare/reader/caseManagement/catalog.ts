@@ -1442,22 +1442,23 @@ export function rememberReadParents(
 export function settleLinkOwners(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
+	bound: BlueprintDoc = doc,
 ): BlueprintDoc {
 	const first = PROVISIONAL_LINKS.get(ctx);
 	if (!first || !doc.caseTypes) return doc;
 	const sources = new Set(first.links.map((link) => link.source?.form));
 	const owners = new Map<Uuid, ReadonlySet<string>>();
-	for (const menu of doc.moduleOrder) {
-		for (const uuid of doc.formOrder[menu] ?? []) {
+	for (const menu of bound.moduleOrder) {
+		for (const uuid of bound.formOrder[menu] ?? []) {
 			if (
 				!sources.has(uuid) ||
-				!linkTypesDependOnLayout(doc.forms[uuid]?.caseOperations ?? [])
+				!linkTypesDependOnLayout(bound.forms[uuid]?.caseOperations ?? [])
 			)
 				continue;
 			for (const { operation, types } of caseOperationsWithLinkTypes(
-				doc,
+				bound,
 				uuid,
-				doc.modules[menu]?.caseType,
+				bound.modules[menu]?.caseType,
 			))
 				if (operation.links?.length) owners.set(operation.uuid, types);
 		}
