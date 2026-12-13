@@ -45,9 +45,15 @@ export type CaseEffectLayoutNode =
 	  }
 	| {
 			readonly kind: "relevant-group";
+			readonly fieldUuid: Uuid;
 			readonly condition: Expression;
 			readonly children: readonly CaseEffectLayoutNode[];
 	  };
+
+export type RelevantCaseGroup = Extract<
+	CaseEffectLayoutNode,
+	{ kind: "relevant-group" }
+>;
 
 /** The case blocks' order in the authored submission template. The root's
  * generated ordinary group leads; a repeat's group comes after its children.
@@ -210,6 +216,7 @@ export function caseEffectLayout(
 				)
 					nodes.push({
 						kind: "relevant-group",
+						fieldUuid: uuid,
 						condition: field.relevant,
 						children: nested,
 					});
@@ -256,9 +263,9 @@ export function walkCaseTypeFlow(
 		current: DirectCaseTypes,
 		operation: CaseOperation,
 		position: "positioned" | "generated",
-		ancestors: readonly Expression[],
+		ancestors: readonly RelevantCaseGroup[],
 	) => void,
-	requiresGroup?: (key: FlowKey, condition: Expression) => boolean,
+	requiresGroup?: (key: FlowKey, group: RelevantCaseGroup) => boolean,
 ): void {
 	const equal = (left: CaseTypeFlow | undefined, right: CaseTypeFlow) =>
 		left === right ||
@@ -269,7 +276,7 @@ export function walkCaseTypeFlow(
 	const walk = (
 		nodes: readonly CaseEffectLayoutNode[],
 		current: DirectCaseTypes,
-		ancestors: readonly Expression[],
+		ancestors: readonly RelevantCaseGroup[],
 	) => {
 		for (const node of nodes) {
 			if (node.kind === "positioned") {
@@ -280,7 +287,7 @@ export function walkCaseTypeFlow(
 			} else if (node.kind === "relevant-group") {
 				if (node.condition.kind === "match-none") continue;
 				const entered = new Map(current);
-				walk(node.children, entered, [...ancestors, node.condition]);
+				walk(node.children, entered, [...ancestors, node]);
 				// A new ID exists only on the executed branch. Later children
 				// of this row see the last type the group assigned to it.
 				for (const [key, after] of entered) {
@@ -288,9 +295,7 @@ export function walkCaseTypeFlow(
 					if (before === after) continue;
 					current.set(
 						key,
-						requiresGroup?.(key, node.condition)
-							? after
-							: joinCaseTypes(before, after),
+						requiresGroup?.(key, node) ? after : joinCaseTypes(before, after),
 					);
 				}
 			} else {

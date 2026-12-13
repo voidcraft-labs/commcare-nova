@@ -46,6 +46,7 @@ import {
 	targetsCaseIdWithoutTypeAssertion,
 } from "./forms";
 import type { CasePlacement } from "./placements";
+import { submissionLayout } from "./submissionLayout";
 import type { Uuid } from "./uuid";
 
 export type KnownTarget = Exclude<CaseTarget, { kind: "new" }>;
@@ -266,8 +267,8 @@ function fixedComparisonText(
 	return field.optionsSource.options.find((one) => one.uuid === option)?.value;
 }
 
-/** One scalar Text or Single choice answer is shared across every repeat row.
- * Compute an upper bound on the codes that can make a condition true. */
+/** Bound the codes of a Text or Single choice answer that can make a
+ * condition true. The caller establishes which reads share that answer. */
 function conditionTextValues(
 	condition: Expression | undefined,
 	field: ScalarTextField | undefined,
@@ -345,34 +346,58 @@ export function disjointCaseOperationConditions(
 }
 
 /** Two groups can rely on the same answer even when one compares a
- * static choice and the other compares its code. Only an exact set of
- * values on a single root answer proves that both conditions agree.
- * In particular, a shared bound with an unknown clause is insufficient. */
-export function caseConditionByAnswer(
-	doc: PersistableDoc,
-	formUuid: Uuid,
-): (condition: Expression) => string | undefined {
-	const roots = fieldsOutsideRepeats(doc, formUuid);
-	const keys = new Map<Expression, string | undefined>();
-	return (condition) => {
-		if (keys.has(condition)) return keys.get(condition);
+ * static choice and the other compares its code. A shared bound with
+ * an unknown clause is insufficient. A repeated answer must be in a
+ * row that encloses both the condition and the fresh ID's creation.
+ * That row stays fixed for this ID, including inside nested repeats. */
+export function caseConditionByAnswer(doc: PersistableDoc, formUuid: Uuid) {
+	let parents: ReadonlyMap<Uuid, Uuid> | undefined;
+	type Comparison = { key: string; scope: Uuid };
+	const comparisons = new Map<Expression, Comparison | undefined>();
+	const comparison = (condition: Expression): Comparison | undefined => {
 		let answer: Uuid | undefined;
 		walkExpressionTerms(condition, (term) => {
 			if (term.kind === "field") answer ??= term.uuid;
 		});
-		const field = answer && roots.has(answer) ? doc.fields[answer] : undefined;
-		let key: string | undefined;
-		if (field?.kind === "text" || field?.kind === "single_select") {
-			const bound = conditionTextValues(condition, field);
-			if (bound.exact)
-				key = JSON.stringify([
-					field.uuid,
-					bound.excluded,
-					[...bound.values].sort(),
-				]);
-		}
-		keys.set(condition, key);
-		return key;
+		if (answer === undefined) return;
+		const field = doc.fields[answer];
+		if (field?.kind !== "text" && field?.kind !== "single_select") return;
+		const bound = conditionTextValues(condition, field);
+		if (!bound.exact) return;
+		parents ??= submissionLayout(formUuid, doc.fields, doc.fieldOrder).parents;
+		let scope = parents.get(answer);
+		while (scope && scope !== formUuid && doc.fields[scope]?.kind !== "repeat")
+			scope = parents.get(scope);
+		if (scope === undefined) return;
+		return {
+			key: JSON.stringify([
+				field.uuid,
+				bound.excluded,
+				[...bound.values].sort(),
+			]),
+			scope,
+		};
+	};
+	const within = (scope: Uuid, at: Uuid | undefined) => {
+		for (let uuid = at; uuid !== undefined; uuid = parents?.get(uuid))
+			if (uuid === scope) return true;
+		return false;
+	};
+	return (
+		condition: Expression,
+		at: Uuid | undefined,
+		freshRow: Uuid | undefined,
+	) => {
+		if (!comparisons.has(condition))
+			comparisons.set(condition, comparison(condition));
+		const found = comparisons.get(condition);
+		if (
+			found &&
+			(found.scope === formUuid ||
+				(within(found.scope, at) && within(found.scope, freshRow)))
+		)
+			return found.key;
+		return undefined;
 	};
 }
 

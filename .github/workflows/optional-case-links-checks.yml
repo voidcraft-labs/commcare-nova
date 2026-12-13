@@ -33,12 +33,11 @@ jobs:
       - name: Check the previous saved link behavior
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=484aff89 --worktree -- lib/domain/caseEffectLayout.ts lib/domain/caseLinkOwners.ts lib/domain/caseTargetOrder.ts lib/doc/referenceIndex.ts
+          git restore --source=1b570e34 --worktree -- lib/domain/caseEffectLayout.ts lib/domain/caseLinkOwners.ts lib/domain/caseTargetOrder.ts lib/doc/referenceIndex.ts
           git restore --source=HEAD --worktree -- lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts
           export NO_COLOR=1
           unset FORCE_COLOR
-          if npm test -- --maxWorkers=1 lib/doc/__tests__/referenceIndex.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts -t 'keeps the registration link|registration link in sibling|rechecks links in separate groups' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 lib/doc/__tests__/referenceIndex.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts -t 'fresh case.*link on visit|same household answer|a later row can connect' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |expected|actual|Error:|mismatch' "$RUNNER_TEMP/old" |cut -c1-260|head -42
-          grep -Eq ' FAIL .*keeps the registration link' "$RUNNER_TEMP/old"
-          grep -Eq ' FAIL .*registration link in sibling' "$RUNNER_TEMP/old"
-          grep -Eq ' FAIL .*rechecks links in separate groups' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*fresh case.*link on visit' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*same household answer' "$RUNNER_TEMP/old"

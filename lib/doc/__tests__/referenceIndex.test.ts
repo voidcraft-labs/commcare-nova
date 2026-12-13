@@ -2015,14 +2015,23 @@ describe("incremental maintenance", () => {
 			});
 			check(missing, false);
 			check(edit(missing, { kind: "addOption", fieldUuid, option }), true);
+			const changed = edit(supplied, {
+				kind: "updateOption",
+				fieldUuid,
+				uuid: option.uuid,
+				option: { ...option, value: "call" },
+			});
+			check(changed, false);
 			check(
-				edit(supplied, {
-					kind: "updateOption",
-					fieldUuid,
-					uuid: option.uuid,
-					option: { ...option, value: "call" },
+				edit(changed, {
+					kind: "updateField",
+					targetKind: "single_select",
+					uuid: fieldUuid,
+					patch: {
+						optionsSource: { kind: "inline", options: [option, other] },
+					},
 				}),
-				false,
+				true,
 			);
 		},
 	);

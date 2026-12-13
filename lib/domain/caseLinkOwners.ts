@@ -5,6 +5,7 @@ import {
 	caseEffectLayout,
 	type DirectCaseTypes,
 	joinCaseTypes,
+	type RelevantCaseGroup,
 	walkCaseTypeFlow,
 } from "./caseEffectLayout";
 import {
@@ -14,9 +15,11 @@ import {
 import {
 	analyzeCaseOperationTargetOrder,
 	caseConditionByAnswer,
+	generatedCreate,
 	targetsOpeningChoice,
 } from "./caseTargetOrder";
 import { caseOperationLinkTypes } from "./caseTypeFormula";
+import type { Expression } from "./expression/types";
 import { firstModuleListingForm } from "./formMembership";
 import {
 	type CaseOperation,
@@ -90,35 +93,53 @@ function linkedCaseTypes(
 			? operations.find((op) => op.action === "own")?.uuid
 			: undefined;
 	type Id = Uuid | "session" | `selection:${Uuid}`;
+	const producers = new Map<Id, CaseOperation>();
+	const conditional = new Map<Uuid, Expression>();
+	for (const op of operations) {
+		producers.set(op.uuid, op);
+		if (op.condition && op.condition.kind !== "match-all")
+			conditional.set(op.uuid, op.condition);
+	}
+	// Selected cases and authored IDs can recur in other rows. Only a
+	// generated ID is confined to the row in which it was allocated.
+	const freshRow = (operation: CaseOperation | undefined) => {
+		if (!operation?.forEach || operation.target?.kind !== "op") return;
+		const create = producers.get(operation.target.opUuid);
+		if (generatedCreate(create)) return create?.forEach?.repeat;
+	};
 	// Only generated blocks can inherit a wrapper. Both kinds of block
 	// can sit inside groups. Test a group's skipped path at its exit,
 	// never between siblings that ran together in that group.
 	const wrappers = new Map<Uuid, ReadonlySet<string>>();
 	const prerequisites = new Map<Id, ReadonlySet<string>>();
 	const byAnswer = caseConditionByAnswer(doc, formUuid);
-	const conditional = new Map<Uuid, string>();
-	for (const op of operations)
-		if (op.condition && op.condition.kind !== "match-all")
-			conditional.set(op.uuid, byAnswer(op.condition) ?? op.uuid);
 	walkCaseTypeFlow(layout, new Map(), (_, operation, position, ancestors) => {
+		if (!ancestors.length && !conditional.size) return;
 		const required = new Set<string>();
+		const row = freshRow(operation);
 		if (position === "generated" && conditional.size > 0) {
-			for (const id of order.guards.get(operation.uuid) ?? []) {
-				const guard = conditional.get(id);
-				if (guard !== undefined) required.add(guard);
+			const inherited = order.guards.get(operation.uuid) ?? [];
+			for (const id of [...inherited, operation.uuid]) {
+				const condition = conditional.get(id);
+				if (condition)
+					required.add(
+						byAnswer(condition, operation.forEach?.repeat, row) ?? id,
+					);
 			}
-			const own = conditional.get(operation.uuid);
-			if (own !== undefined) required.add(own);
 			if (required.size) wrappers.set(operation.uuid, new Set(required));
 		}
 		for (const ancestor of ancestors) {
-			const key = byAnswer(ancestor);
+			const key = byAnswer(ancestor.condition, ancestor.fieldUuid, row);
 			if (key !== undefined) required.add(key);
 		}
 		if (required.size) prerequisites.set(operation.uuid, required);
 	});
-	const requiresGroup = (id: Id, condition: Parameters<typeof byAnswer>[0]) => {
-		const key = byAnswer(condition);
+	const requiresGroup = (id: Id, group: RelevantCaseGroup) => {
+		const key = byAnswer(
+			group.condition,
+			group.fieldUuid,
+			freshRow(producers.get(id)),
+		);
 		return key !== undefined && prerequisites.get(id)?.has(key) === true;
 	};
 	const selections = orderCaseSelections(doc, formUuid);
@@ -132,13 +153,11 @@ function linkedCaseTypes(
 	};
 	const consumers = new Map<Id, Map<string, Uuid>>();
 	const representative = new Map<Uuid, Uuid>();
-	const producers = new Map<Id, CaseOperation>();
 	const linkedIds = new Set(
 		operations.filter((op) => op.links?.length).map(address),
 	);
 	const opening = new Map<Id, ReadonlySet<string>>();
 	for (const op of operations) {
-		producers.set(op.uuid, op);
 		const target = address(op);
 		if (target === undefined || !linkedIds.has(target) || op.action === "own")
 			continue;
