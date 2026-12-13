@@ -372,8 +372,11 @@ def test_shared_entry_search_rebuild(hq, editor_driver, formplayer_runner):
                     })
                     if selected == "selected-clinic":
                         # MenuSessionFactory.rebuildSessionFromFrame only replays an ID in the local list.
+                        # The unmatched step leaves a partially initialized list. A fresh visit shows its row.
                         assert screen_kind(rebuilt) == "entities", rebuilt
-                        assert [row["id"] for row in rebuilt["entities"]] == ["selected-visit"]
+                        assert rebuilt["selections"] == local["selections"] and rebuilt["entities"] == [], rebuilt
+                        reopened = web.navigate(list(map(str, rebuilt["selections"])))
+                        assert [row["id"] for row in reopened["entities"]] == ["selected-visit"], reopened
                         assert not served.hq.submissions
                         clinic = CommCareCase.objects.get_case(selected, state.domain)
                         assert clinic.type == "clinic" and "age_at_visit" not in clinic.case_json
