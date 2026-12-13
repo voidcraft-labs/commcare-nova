@@ -43,6 +43,7 @@ import {
 	appCaseRelationCatalog,
 	carrierCaseRelations,
 } from "@/lib/domain/appCaseRelations";
+import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
 import { possibleCaseOperationResultTypes } from "@/lib/domain/caseTypeFormula";
 import {
 	coalesce,
@@ -76,6 +77,7 @@ import {
 	formLinkProjectionContext,
 	selectedCaseDatumId,
 } from "../../formLinkProjection";
+import { catalogAsRead } from "../../reader/caseManagement/catalog";
 import { parseXml } from "../../xmlParse";
 import { runValidation } from "../runner";
 
@@ -239,12 +241,13 @@ function memberForm(doc: BlueprintDoc) {
 		`${form.unique_id}.xml`
 	];
 	if (source === undefined) throw new Error("The form has its source.");
+	const xml = parseXml(source);
 	const relevant = findOne(
 		(element) =>
 			element.name === "bind" && element.attribs.nodeset === "/data/note",
-		parseXml(source).children,
+		xml.children,
 	)?.attribs.relevant;
-	return { load: form.case_references_data?.load, relevant };
+	return { load: form.case_references_data?.load, relevant, xml };
 }
 
 /** The note's condition over the member chosen as `datum`, walking `index`. */
@@ -754,6 +757,121 @@ describe("a read no one name walks for every member", () => {
 		});
 		expect(codes(changed)).toContain("FORM_CASE_READ_ACROSS_SEVERAL_LINKS");
 	});
+
+	it.each(["conditional", "always"] as const)(
+		"checks a home lookup on the selected case after a type change (%s)",
+		(change) => {
+			const changed = members(
+				[[{ identifier: "home" }], [{ identifier: "guardian" }]],
+				{ update: 1 },
+			);
+			const operations = changed.forms[UNDER_TEST].caseOperations ?? [];
+			const [own] = operations;
+			if (own?.action !== "own") throw new Error("Missing the member load.");
+			delete own.writes;
+			const conditional = change === "conditional";
+			// A miss clears home by name regardless of its relationship. A hit
+			// writes an extension so the catalogs can distinguish this writer
+			// from the child link every member receives at creation.
+			const home = {
+				identifier: "home",
+				targetType: "household",
+				relationship: "extension",
+			} as const;
+			operations.push(
+				{
+					uuid: OP("convert"),
+					id: "convert",
+					action: "update",
+					caseType: "member",
+					target: { kind: "session" },
+					retype: "visit",
+					...(conditional && {
+						retypeCondition: neq(formField(U("name")), literal("stay")),
+					}),
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "convert"],
+					},
+				},
+				{
+					uuid: OP("connect"),
+					id: "connect",
+					action: "update",
+					caseType: "visit",
+					target: { kind: "session" },
+					links: [
+						{
+							...home,
+							target: {
+								kind: "expression",
+								expr: term(literal("absent-case")),
+							},
+							nativeIndex: "lookup",
+						},
+					],
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "connect"],
+					},
+				},
+			);
+			const order = analyzeCaseOperationTargetOrder(
+				changed,
+				UNDER_TEST,
+				operations,
+			);
+			expect(order.directTargetTypes.get(OP("connect"))).toEqual(
+				conditional ? new Set(["member", "visit"]) : undefined,
+			);
+
+			// Omit just the read so the exported writer can be inspected on
+			// both branches, including where the gate must reject the read.
+			const note = changed.fields[U("note")];
+			if (note.kind !== "label" || !note.relevant)
+				throw new Error("Missing the household read.");
+			const { relevant: _read, ...plain } = note;
+			const writer = {
+				...changed,
+				fields: { ...changed.fields, [note.uuid]: plain },
+			};
+			expect(codes(writer)).toEqual([]);
+			const { xml } = memberForm(writer);
+			const bind = (path: string) =>
+				findOne(
+					(element) =>
+						element.name === "bind" &&
+						element.attribs.nodeset ===
+							`/data/nova_operations/connect/case/${path}`,
+					xml.children,
+				)?.attribs;
+			expect(bind("index/home")?.calculate).toBeDefined();
+			expect(bind("update/case_type")?.calculate).toBe(
+				conditional ? undefined : "'visit'",
+			);
+			for (const catalog of [
+				appCaseRelationCatalog(writer),
+				new CaseRelationCatalog(catalogAsRead(writer)),
+			]) {
+				expect(catalog.edges("member", "home")).toEqual([
+					{ ...home, relationship: "child" },
+					...(conditional ? [home] : []),
+				]);
+				expect(catalog.edges("visit", "home")).toEqual([home]);
+			}
+			if (conditional) {
+				expect(ancestorWalk(changed, "member", "household")).toEqual({
+					kind: "several",
+					identifiers: ["home", "guardian"],
+					why: { kind: "no-name" },
+				});
+				expect(codes(changed)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+			} else {
+				expect(codes(changed)).toEqual([]);
+				expect(memberForm(changed).relevant).toBe(printed("home"));
+			}
+		},
+	);
 
 	it.each(["create", "guard", "conditional update", "fixed update"] as const)(
 		"checks a later link change on the types left by a %s",

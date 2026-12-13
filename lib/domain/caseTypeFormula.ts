@@ -12,10 +12,16 @@ import { fixedChoiceText } from "./expression/choiceValue";
 import { visitAssignmentOutputs } from "./expression/typeChecker";
 import type { Expression } from "./expression/types";
 import {
+	entrySelectionSettings,
+	implicitFormSelectionId,
+} from "./formEntryCases";
+import { firstModuleListingForm } from "./formMembership";
+import {
 	type CaseOperation,
 	caseOperationProtectsAuthoredKey,
 	fixedRetypeGuardType,
 	guardTypeExpressionOf,
+	isSelectedEntryCaseTarget,
 	omitsEmptyCaseUpdate,
 	operationGuardKinds,
 	orderedCaseOperations,
@@ -100,12 +106,26 @@ export function caseOperationLinkTypes(
 	);
 }
 
-/** Only a link that changes a newly created case needs the positions
- * and group conditions of other changes to that same ID. */
+function targetsOpeningChoice(op: CaseOperation) {
+	return (
+		isSelectedEntryCaseTarget(op.target) &&
+		(op.placement?.kind === "advanced" ||
+			(op.placement?.kind === "save-to-case" && op.placement.directSelectionId))
+	);
+}
+
+/** A link can address a case created here or one the worker selected.
+ * Earlier changes to the same ID determine which type receives the link. */
 export function linkTypesDependOnLayout(
 	operations: readonly CaseOperation[],
 ): boolean {
-	return operations.some((op) => op.target?.kind === "op" && op.links?.length);
+	return operations.some(
+		(op) =>
+			op.links?.length &&
+			(op.target?.kind === "op" ||
+				op.target?.kind === "session" ||
+				targetsOpeningChoice(op)),
+	);
 }
 
 /** The assignment that can supply a type assertion on a later change.
@@ -197,23 +217,57 @@ function linkedCaseTypes(
 	)
 		? generatedCaseIdConditions(layout, own, assignedCaseType)
 		: undefined;
-	const consumers = new Map<Uuid, Map<string, Uuid>>();
+	type Id = Uuid | "session" | `selection:${Uuid}`;
+	const selections = entrySelectionSettings(doc.forms[formUuid]);
+	const address = (op: CaseOperation): Id | undefined => {
+		const target = op.target;
+		if (target?.kind === "op") return target.opUuid;
+		if (target?.kind === "session") return "session";
+		if (
+			target?.kind !== "expression" ||
+			!targetsOpeningChoice(op) ||
+			target.expr.kind !== "term" ||
+			target.expr.term.kind !== "session-datum"
+		)
+			return;
+		const ref = target.expr.term.datum;
+		if (ref.kind === "form-selection") return `selection:${ref.selection}`;
+		if (ref.kind !== "selected-case") return;
+		const chosen = selections?.find(
+			(row) => row.source.kind === "choose" && row.source.module === ref.module,
+		);
+		return `selection:${chosen?.uuid ?? implicitFormSelectionId(formUuid, ref.module)}`;
+	};
+	const consumers = new Map<Id, Map<string, Uuid>>();
 	const representative = new Map<Uuid, Uuid>();
-	const producers = new Map<Uuid, CaseOperation>();
+	const producers = new Map<Id, CaseOperation>();
 	const linkedIds = new Set(
-		operations.flatMap((op) =>
-			op.target?.kind === "op" && op.links?.length ? [op.target.opUuid] : [],
-		),
+		operations.filter((op) => op.links?.length).map(address),
 	);
+	const opening = new Map<Id, ReadonlySet<string>>();
 	for (const op of operations) {
 		if (op.action === "create") producers.set(op.uuid, op);
-		if (
-			op.target?.kind !== "op" ||
-			!linkedIds.has(op.target.opUuid) ||
-			(!effects && !op.links?.length)
-		)
+		const target = address(op);
+		if (target === undefined || !linkedIds.has(target) || op.action === "own")
 			continue;
-		const target = op.target.opUuid;
+		if (op.target.kind !== "op" && !opening.has(target)) {
+			const selection = selections?.find(
+				(row) => `selection:${row.uuid}` === target,
+			);
+			const menu =
+				target === "session"
+					? firstModuleListingForm(doc.formOrder, formUuid)
+					: selection?.source.kind === "choose"
+						? selection.source.module
+						: undefined;
+			const primary = target === "session" ? moduleType : selection?.caseType;
+			const also =
+				menu === undefined
+					? undefined
+					: doc.modules[menu]?.caseListConfig?.additionalCaseTypes;
+			opening.set(target, new Set([primary ?? op.caseType, ...(also ?? [])]));
+		}
+		if (!effects && !op.links?.length) continue;
 		const groups = consumers.get(target) ?? new Map<string, Uuid>();
 		const key = [...(conditions?.get(op.uuid) ?? [])].sort().join(",");
 		const first = groups.get(key) ?? op.uuid;
@@ -221,11 +275,7 @@ function linkedCaseTypes(
 		consumers.set(target, groups);
 		representative.set(op.uuid, first);
 	}
-	const start = (
-		flow: DirectCaseTypes,
-		id: Uuid,
-		types: ReadonlySet<string>,
-	) => {
+	const start = (flow: DirectCaseTypes, id: Id, types: ReadonlySet<string>) => {
 		// The ID itself records the inputs the emitter uses to decide
 		// whether to assign a type. The consumers below also account for
 		// the conditions under which their changes can run.
@@ -234,6 +284,7 @@ function linkedCaseTypes(
 			flow.set(first, types);
 	};
 	const flow: DirectCaseTypes = new Map();
+	for (const [id, initial] of opening) start(flow, id, initial);
 	if (own && moduleType !== undefined) start(flow, own, new Set([moduleType]));
 	walkCaseTypeFlow(layout, flow, (current, operation) => {
 		if (operation.action === "create" && consumers.has(operation.uuid)) {
@@ -242,11 +293,11 @@ function linkedCaseTypes(
 			observed.set(operation.uuid, types);
 			return;
 		}
-		if (operation.target?.kind !== "op") return;
-		const groups = consumers.get(operation.target.opUuid);
+		const id = address(operation);
+		if (id === undefined || operation.action === "own") return;
+		const groups = consumers.get(id);
 		if (!groups) return;
 		const ownGroup = representative.get(operation.uuid);
-		const id = operation.target.opUuid;
 		const physical = current.get(id);
 		const implicitType =
 			operation.action !== "create" &&
@@ -321,10 +372,8 @@ function linkedCaseTypes(
 	return observed;
 }
 
-/** A later change can identify a new case by its create's UUID even when
- * the create or one of its guards can leave several types on that ID.
- * The reader's physical inputs cover other targets, but a generated link
- * can inherit conditions that narrow those inputs to its executing branch. */
+/** A direct link can inherit conditions that narrow the types reaching it.
+ * The live catalog and the reader follow the same submission order. */
 export function* caseOperationsWithLinkTypes(
 	doc: PersistableDoc,
 	formUuid: Uuid,

@@ -25,7 +25,10 @@ import {
 	parseFixtureExpression,
 	resolveCaseListConfig,
 } from "@/lib/__tests__/docHelpers";
-import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
+import {
+	mutationCommitVerdict,
+	mutationCommitVerdictWithPrevalidation,
+} from "@/lib/doc/commitVerdicts";
 import { projectFormExpression } from "@/lib/doc/expressionText";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { planModuleChildDependentsOnRemove } from "@/lib/doc/moduleDependents";
@@ -64,6 +67,7 @@ import {
 	ancestorPath,
 	and,
 	eq,
+	exists,
 	fixedLocation,
 	formField,
 	input,
@@ -72,10 +76,15 @@ import {
 	neq,
 	ownerLocationAtLevel,
 	prop,
+	relationStep,
 	sessionUserProperty,
 	tableColumn,
 	term,
 } from "@/lib/domain/expression";
+import {
+	inferenceFingerprint,
+	shareInferenceAcrossMove,
+} from "@/lib/domain/expression/inference";
 import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
@@ -1301,7 +1310,7 @@ describe("incremental maintenance", () => {
 		expect(withHint.refIndex).toEqual(buildReferenceIndex(withHint));
 	});
 
-	it("rebinds another menu's column when a group can skip changing a new case's type", () => {
+	function memberConversion(reader: "column" | "filter") {
 		const form = testUuid("household-visit");
 		const members = testUuid("all-members");
 		const answer = testUuid("name-answer");
@@ -1367,6 +1376,15 @@ describe("incremental maintenance", () => {
 				],
 			},
 			(current) => {
+				if (reader === "filter") {
+					const visits = current.fields[group];
+					if (visits.kind !== "group") throw new Error("Missing visits group.");
+					visits.relevant = neq(formField(answer), literal("join"));
+					current.modules[members].caseListConfig = {
+						...caseListConfig([{ field: "case_name", header: "Name" }]),
+						filter: exists(ancestorPath(relationStep("guardian"))),
+					};
+				}
 				current.forms[form].caseOperations = [
 					{
 						uuid: target.opUuid,
@@ -1407,6 +1425,54 @@ describe("incremental maintenance", () => {
 			},
 		);
 		doc.refIndex = buildReferenceIndex(doc);
+		return { doc, form, members, group, answer, link, convert };
+	}
+
+	it("rechecks another menu's filter when only visits can receive the guardian link", () => {
+		const { doc, group, members } = memberConversion("filter");
+		assertAdmittedDoc(doc);
+		const edit: Mutation[] = [
+			{
+				kind: "updateField",
+				targetKind: "group",
+				uuid: group,
+				patch: { relevant: null },
+			},
+		];
+		const full = mutationCommitVerdict(doc, edit, LOOKUP_CONTEXT_UNAVAILABLE);
+		expect(full.ok ? [] : full.findings).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_LIST_FILTER_TYPE_ERROR",
+				location: expect.objectContaining({ moduleUuid: members }),
+			}),
+		);
+		const incremental = mutationCommitVerdictWithPrevalidation(
+			doc,
+			edit,
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(incremental).toEqual(full);
+	});
+
+	it("derives the destination again when the link moves into the conversion group", () => {
+		const { doc, group, link, convert } = memberConversion("filter");
+		const moved = produce(doc, (draft) => {
+			applyMutations(draft, [
+				{
+					kind: "moveField",
+					uuid: link.uuid,
+					toParentUuid: group,
+					after: convert.uuid,
+				},
+			]);
+		});
+		shareInferenceAcrossMove(doc, moved, new Set([link.uuid]));
+		expect(inferenceFingerprint(moved)).not.toBe(inferenceFingerprint(doc));
+	});
+
+	it("rebinds another menu's column when a group can skip changing a new case's type", () => {
+		const { doc, form, members, group, answer, link, convert } =
+			memberConversion("column");
 		const owners = (current: BlueprintDoc) =>
 			["clinic", "household"].filter((type) =>
 				referencingCarrierUuids(

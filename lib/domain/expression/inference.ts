@@ -58,7 +58,11 @@ import {
 	CASTING_PROPERTY_TYPES,
 	type CasePropertyDataType,
 } from "../casePropertyTypes";
-import { possibleCaseOperationWriteTypes } from "../caseTypeFormula";
+import { declaredCaseRelations } from "../caseRelations";
+import {
+	linkTypesDependOnLayout,
+	possibleCaseOperationWriteTypes,
+} from "../caseTypeFormula";
 import { caseDataTypeForFieldKind } from "../caseTypes";
 import {
 	caseWriteCalendarDayRead,
@@ -322,20 +326,26 @@ function namedByInference(doc: PersistableDoc): ReadonlySet<string> {
 /**
  * Lets `moved`'s inference stand for `candidate`'s, when `candidate` is
  * `moved` with `subtree` moved to another parent in its own form and the move
- * provably decides no inferred fact. Inference reads a field's position only
- * through a Hidden Value (its slot's context), a case writer (the form's case
- * write inventory, which session supplies read), or a field a Hidden Value or
- * case operation names (its repeats); every other read is the field's kind,
- * its case write and its form, which a move within the form keeps. So a
- * subtree that holds no Hidden Value and no case writer, and no field of
- * which any Hidden Value or case operation names, leaves every fact as it
- * was. Returns whether the inference was shared.
+ * provably decides no inferred fact. A move can change a Hidden Value's
+ * context, a writer's repeat, or which case type receives a later link
+ * through a new case's ID. Even moving an unrelated question can reorder
+ * submitted changes in that last case. Returns whether inference was shared.
  */
 export function shareInferenceAcrossMove(
 	moved: PersistableDoc,
 	candidate: PersistableDoc,
 	subtree: ReadonlySet<Uuid>,
 ): boolean {
+	if (INFERENCE_CACHE.has(candidate)) return false;
+	const [first] = subtree;
+	if (first !== undefined) {
+		const form = formOfField(withFieldParent(moved), first);
+		if (
+			form !== undefined &&
+			linkTypesDependOnLayout(moved.forms[form].caseOperations ?? [])
+		)
+			return false;
+	}
 	const named = namedByInference(moved);
 	for (const uuid of subtree) {
 		const field = moved.fields[uuid];
@@ -347,7 +357,6 @@ export function shareInferenceAcrossMove(
 		)
 			return false;
 	}
-	if (INFERENCE_CACHE.has(candidate)) return false;
 	INFERENCE_CACHE.set(candidate, inferExpressionTypes(moved));
 	return true;
 }
@@ -356,9 +365,10 @@ const FINGERPRINT_CACHE = new WeakMap<PersistableDoc, string>();
 
 /**
  * The expression facts that can reach another form or module include each
- * catalog property's existence and type, the parent link each case read
- * follows, each writing Hidden Value's data type, held class and clock, and
- * every writer opinion. A change to any of them needs a whole-app check.
+ * catalog property's existence and type, the destinations of every named
+ * link, the parent link each form read follows, each writing Hidden Value's
+ * data type, held class and clock, and every writer opinion. A change to any
+ * of them needs a whole-app check.
  */
 export function inferenceFingerprint(doc: PersistableDoc): string {
 	const cached = FINGERPRINT_CACHE.get(doc);
@@ -374,7 +384,8 @@ export function inferenceFingerprint(doc: PersistableDoc): string {
 		// Catalog order is authoring metadata, not an inferred fact: declaring a
 		// writer-only property moves it without changing any type.
 		sorted(
-			inference.caseTypes.map(({ name, parent_type, properties }) => {
+			inference.caseTypes.map((type) => {
+				const { name, parent_type, properties } = type;
 				const walk =
 					parent_type === undefined
 						? undefined
@@ -384,6 +395,15 @@ export function inferenceFingerprint(doc: PersistableDoc): string {
 					[
 						parent_type ?? null,
 						walk?.kind === "one" ? walk.identifier : null,
+						// The effective catalog already sorts and deduplicates named
+						// links. Expand its compact parent with the default child kind.
+						declaredCaseRelations(type).map(
+							({ identifier, targetType, relationship }) => [
+								identifier,
+								targetType,
+								relationship ?? null,
+							],
+						),
 						sorted(
 							properties.map((property) => [
 								property.name,
