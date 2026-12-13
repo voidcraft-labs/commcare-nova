@@ -1,10 +1,11 @@
 """A link to Finish carries a clinic into a menu that only takes visits.
 
-HQ's WorkflowHelper.get_frame_children puts the common visit before Finish.
-Formplayer's MenuSessionFactory.rebuildSessionFromFrame stops at the rejected
-case. With two eligible visits Core cannot auto-select one. Check what Web
-Apps shows there, after Search and after choosing a replacement, including
-whether the worker can submit Inspect instead of Finish.
+HQ's WorkflowHelper.get_frame_children puts the common visit before Finish
+even with Browse, which _get_entries_datums excludes. Core's CommCareSession
+checks every command in getDataNeededByAllEntries. Browse needs a different
+datum, so MenuSessionFactory.rebuildSessionFromFrame can select Finish before
+it rejects the clinic. Two eligible visits keep auto-selection from masking
+what Web Apps shows before Search, after Search and after the worker chooses.
 """
 
 from lxml import etree
@@ -27,7 +28,7 @@ INSPECT = "Inspect visit"
 VISIT_LIST = ["1"]
 
 
-def _author(state):
+def _author(state, *, browse):
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, LoadUpdateAction
 
     author = Authoring(state, {}, "implicit-case-retry", operation=state.operation)
@@ -57,7 +58,11 @@ def _author(state):
         [load] = visits.get_form(0).actions.load_update_cases
         load.case_properties = {"final_note": ConditionalCaseUpdate(question_path="/data/final_note")}
 
-    _pages.change_app_model(author, app_id, "choose one visit before either form", configure)
+    _pages.change_app_model(author, app_id, "give both forms the same visit selection", configure)
+    if browse:
+        _pages.save_module_attributes(author, app_id, 1, [
+            ("case_list-show", "true"), ("case_list-label", "Browse"),
+        ], "offer Browse beside Finish and Inspect")
     target = operations.held_app(state, app_id).get_module(1)
     _pages.save_form_attributes(author, app_id, 0, 0, [
         ("name", carried.START), ("post_form_workflow", "form"),
@@ -69,23 +74,28 @@ def _author(state):
 
 
 def test_replacing_a_clinic_offers_both_visit_forms(hq, formplayer_runner, editor_driver, evidence):
+    _check_retry(formplayer_runner, editor_driver, evidence, browse=False)
+
+
+def test_browse_keeps_finish_selected_when_replacing_a_clinic(hq, formplayer_runner, editor_driver, evidence):
+    _check_retry(formplayer_runner, editor_driver, evidence, browse=True)
+
+
+def _check_retry(formplayer_runner, editor_driver, evidence, *, browse):
+    visit_list = [*VISIT_LIST, "0"] if browse else VISIT_LIST
+    choose_inspect = [] if browse else steps.click(
+        steps.MENU_ROW, INSPECT, within=steps.WITHIN_MS, or_skip_to="end",
+    )
+    # Keep the observed screen if a menu appears where the link should open a form.
+    form, settle = steps.arrive(form=True)
     with hq_check(carried.BASE.configuration) as (state, _):
-        app_id = _author(state)
+        app_id = _author(state, browse=browse)
         app = operations.held_app(state, app_id)
         mixed, completion = app.get_modules()
         opening_xmlns = mixed.get_form(0).xmlns
+        finish_xmlns = completion.get_form(0).xmlns
         inspect_xmlns = completion.get_form(1).xmlns
         suite = etree.fromstring(app.create_suite())
-        [frame] = suite.xpath("./entry[command/@id='m0-f0']/stack/create")
-        assert [(node.tag, node.get("id"), node.get("value")) for node in frame] == [
-            ("command", None, "'m1'"),
-            ("datum", "case_id_load_visit0", SESSION + "case_id"),
-            ("command", None, "'m1-f0'"),
-        ], etree.tostring(frame)
-        for command in ("m1-f0", "m1-f1"):
-            [choice] = suite.xpath(f"./entry[command/@id='{command}']/session/datum[@nodeset]")
-            assert choice.get("id") == "case_id_load_visit0" and choice.get("autoselect") == "true"
-            assert choice.get("detail-select") and not choice.get("detail-confirm"), etree.tostring(choice)
         with (
             serve(state, None, app_id, runner=formplayer_runner, database=carried._database()) as release,
             release.run("implicit-case-retry"),
@@ -103,42 +113,66 @@ def test_replacing_a_clinic_offers_both_visit_forms(hq, formplayer_runner, edito
                 *steps.click(f"#menu-region [id='row-{carried.OTHER}']", within=steps.WITHIN_MS, or_skip_to="end"),
                 {"awaitRequest": {"method": "POST", "pathname": steps.NAVIGATE}, "sinceMark": True},
                 *steps.arrive(any_screen=True), steps.SCREEN,
-                *steps.click(steps.MENU_ROW, INSPECT, within=steps.WITHIN_MS, or_skip_to="end"),
-                *steps.arrive(form=True), *steps.answer("0", "Reviewed"), *steps.submit_and_land(),
+                *choose_inspect, {**form, "within": steps.WITHIN_MS, "orSkipTo": "end"}, settle,
+                *steps.answer("0", "Reviewed"), *steps.submit_and_land(),
                 {"label": "end"},
             ], release.acting, deadline=180)
             answers = [exchange.json() for exchange in run.answered("submit-all")]
             navigation = []
             for exchange in run.answered("navigate_menu"):
                 request = exchange.request_json()
-                if request.get("selections") in (VISIT_LIST, [*VISIT_LIST, carried.OTHER]):
+                if (request.get("selections") or [])[:1] == VISIT_LIST:
                     navigation.append({
                         "selections": request["selections"], "search": request.get("search_text"),
                         "screen": exchange.json(),
                     })
             sent = [receipt.instance for receipt in release.hq.submissions]
             evidence("implicit-case-retry", {
-                "frame": etree.tostring(frame, encoding="unicode"), "screens": run.screens,
+                "suite": etree.tostring(suite, encoding="unicode"), "screens": run.screens,
                 "answers": answers, "navigation": navigation, "sent": [xml.decode() for xml in sent],
             })
 
+    [frame] = suite.xpath("./entry[command/@id='m0-f0']/stack/create")
+    assert [(node.tag, node.get("id"), node.get("value")) for node in frame] == [
+        ("command", None, "'m1'"),
+        ("datum", "case_id_load_visit0", SESSION + "case_id"),
+        ("command", None, "'m1-f0'"),
+    ], etree.tostring(frame)
+    forms = ["m1-f0", "m1-f1"]
+    assert suite.xpath("./menu[@id='m1']/command/@id") == (forms + ["m1-case-list"] if browse else forms)
+    for command in forms:
+        [choice] = suite.xpath(f"./entry[command/@id='{command}']/session/datum[@nodeset]")
+        assert choice.get("id") == "case_id_load_visit0" and choice.get("autoselect") == "true"
+        assert choice.get("detail-select") and not choice.get("detail-confirm"), etree.tostring(choice)
+    browse_ids = suite.xpath("./entry[command/@id='m1-case-list']/session/datum/@id")
+    assert browse_ids == (["case_id_case_visit"] if browse else [])
+
     assert not run.page_errors and not run.dialogs, (run.page_errors, run.dialogs)
-    assert [answer["status"] for answer in answers] == ["success", "success"], answers
-    before, linked, listed, menu = run.screens
+    assert len(run.screens) == 4, (run.screens, answers)
+    before, linked, listed, replaced = run.screens
     assert {row["id"] for row in before["list"]["rows"]} == {f"row-{key}" for key in carried.MIXED}
     landing = answers[0]["nextScreen"]
     assert screen_kind(landing) == "entities" and landing["entities"] == [], landing
-    assert landing["selections"] == linked["route"]["selections"] == VISIT_LIST, linked
+    assert landing["selections"] == linked["route"]["selections"] == visit_list, linked
     assert linked["list"]["rows"] == [] and linked["list"]["empty"]["visible"], linked
-    search, selection = navigation
+    search, selection, *_ = navigation
+    assert search["selections"] == listed["route"]["selections"] == visit_list, search
     ids = [row["id"] for row in search["screen"]["entities"]]
     assert search["search"] == "" and sorted(ids) == sorted(carried.VISITS), search
     assert [row["id"] for row in listed["list"]["rows"]] == [f"row-{key}" for key in ids], listed
-    assert menu["route"]["selections"] == selection["selections"] == [*VISIT_LIST, carried.OTHER], menu
-    assert [row["displayText"] for row in selection["screen"]["commands"]] == [FINISH, INSPECT], selection
-    assert [item["text"] for item in menu["commands"]] == [FINISH, INSPECT], menu
-    opening, inspected = sent
+    assert replaced["route"]["selections"] == selection["selections"] == [*visit_list, carried.OTHER], replaced
+    if browse:
+        assert screen_kind(selection["screen"]) == "form", selection
+        assert replaced["form"]["title"] == FINISH, replaced
+    else:
+        assert [row["displayText"] for row in selection["screen"]["commands"]] == [FINISH, INSPECT], selection
+        assert [item["text"] for item in replaced["commands"]] == [FINISH, INSPECT], replaced
+    assert [answer["status"] for answer in answers] == ["success", "success"], answers
+    opening, followup = sent
     assert carried._submission(opening, opening_xmlns, "opening_note", "Ready")[0] == carried.CLINIC
-    root = etree.fromstring(inspected)
-    assert etree.QName(root).namespace == inspect_xmlns
-    assert root.findtext("{*}comment") == "Reviewed", inspected
+    if browse:
+        assert carried._submission(followup, finish_xmlns, "final_note", "Reviewed")[0] == carried.OTHER
+    else:
+        root = etree.fromstring(followup)
+        assert etree.QName(root).namespace == inspect_xmlns
+        assert root.findtext("{*}comment") == "Reviewed", followup
