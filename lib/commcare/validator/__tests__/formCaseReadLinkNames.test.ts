@@ -26,10 +26,17 @@
  */
 import { findOne } from "domutils";
 import { describe, expect, it } from "vitest";
-import { addFixtureField } from "@/lib/__tests__/docHelpers";
+import { addFixtureField, caseListConfig } from "@/lib/__tests__/docHelpers";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { userFacingError } from "@/lib/doc/userFacingErrors";
-import { type BlueprintDoc, proseText, type Uuid } from "@/lib/domain";
+import {
+	type BlueprintDoc,
+	implicitFormSelectionId,
+	proseText,
+	replacementFormSelection,
+	type Uuid,
+} from "@/lib/domain";
+import { formCaseSelections } from "@/lib/domain/advancedEntryDatums";
 import { ancestorWalk } from "@/lib/domain/advancedModule";
 import { possibleCaseOperationResultTypes } from "@/lib/domain/caseTypeFormula";
 import {
@@ -56,7 +63,9 @@ import {
 	read,
 	U,
 	UNDER_TEST,
+	VISITS,
 } from "../../__tests__/advancedPlacementFixture";
+import { projectEntryPoint } from "../../entryPointProjection";
 import { expandDoc } from "../../expander";
 import { parseXml } from "../../xmlParse";
 import { runValidation } from "../runner";
@@ -441,23 +450,136 @@ describe("a saved case ID beside another connection", () => {
 		},
 	);
 
+	function homeFromRestoredCase() {
+		const doc = updateHome(term(prop("household", "case_id")));
+		doc.appSettings.runsOnlyOn = "android";
+		const [own, create, update] =
+			doc.forms[HOUSEHOLD_VISIT].caseOperations ?? [];
+		if (!own || !create?.links || !update?.links)
+			throw new Error("Missing the household visit changes.");
+		// Neither change needs the linked household to be present. The
+		// member and guardian can both be other cases the worker holds.
+		delete own.writes;
+		create.links[0].target = { kind: "expression", expr: fixed };
+		update.links[1].target = { kind: "expression", expr: fixed };
+		return doc;
+	}
+
 	it.each(["web-apps", "android"] as const)(
 		"reads a deep-linked case ID from the restored cases on %s",
 		(platform) => {
-			const doc = updateHome(term(prop("household", "case_id")));
+			const doc = homeFromRestoredCase();
 			doc.appSettings.runsOnlyOn = platform;
 			const form = doc.forms[HOUSEHOLD_VISIT];
 			form.entryPoint = { uuid: U("visit_link"), id: "visit_link" };
-			const [own, create, update] = form.caseOperations ?? [];
-			if (!own || !create?.links || !update?.links)
-				throw new Error("Missing the household visit changes.");
-			// Neither change needs the linked household to be present. The
-			// member and guardian can both be other cases the worker holds.
-			delete own.writes;
-			create.links[0].target = { kind: "expression", expr: fixed };
-			update.links[1].target = { kind: "expression", expr: fixed };
 			expect(codes(doc)).toEqual(
 				platform === "web-apps" ? [] : ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"],
+			);
+		},
+	);
+
+	it.each([false, true])(
+		"checks a deep link on a second entry of the same form (%s)",
+		(linked) => {
+			const doc = homeFromRestoredCase();
+			doc.modules[HOUSEHOLDS].heldKind = "advanced";
+			const entry = U("another_visit");
+			doc.forms[entry] = {
+				uuid: entry,
+				name: "Another visit",
+				id: "another_visit",
+				type: "followup",
+				shadowOf: {
+					form: HOUSEHOLD_VISIT,
+					selections: formCaseSelections(doc, HOUSEHOLD_VISIT).map(
+						replacementFormSelection,
+					),
+				},
+			};
+			if (linked)
+				doc.forms[entry].entryPoint = { uuid: U("visit_link"), id: "visit" };
+			doc.formOrder[HOUSEHOLDS].push(entry);
+			doc.fieldOrder[entry] = [];
+			expect(codes(doc)).toEqual(
+				linked ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
+			);
+		},
+	);
+
+	it.each([
+		[false, false, []],
+		[true, false, ["visit"]],
+		[true, true, ["visit", "household"]],
+	] as const)(
+		"checks the menu link's household selection (parent %s, shared tag %s)",
+		(parent, sameTag, selections) => {
+			const doc = homeFromRestoredCase();
+			// A shared first choice alone does not bind the household.
+			doc.modules[HOUSEHOLDS] = {
+				...doc.modules[HOUSEHOLDS],
+				heldKind: "advanced",
+				...(parent && { parentCaseModuleUuid: VISITS }),
+				entryPoint: { uuid: U("households_link"), id: "households" },
+			};
+			const other = U("other_visit");
+			doc.forms[other] = {
+				uuid: other,
+				name: "Other visit",
+				id: "other_visit",
+				type: "followup",
+			};
+			doc.formOrder[HOUSEHOLDS].push(other);
+			addFixtureField(doc, other, {
+				uuid: U("memo"),
+				id: "memo",
+				kind: "text",
+				label: proseText("Memo"),
+			});
+			for (const form of [HOUSEHOLD_VISIT, other])
+				doc.forms[form].heldSelectionTags = {
+					[implicitFormSelectionId(form, HOUSEHOLDS)]:
+						form === other && !sameTag ? "other_household" : "household",
+				};
+			const link = projectEntryPoint(doc, {
+				kind: "module",
+				moduleUuid: HOUSEHOLDS,
+			});
+			expect(link.requiredSelections.map((row) => row.caseType)).toEqual(
+				selections,
+			);
+			expect(codes(doc)).toEqual(
+				sameTag ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
+			);
+		},
+	);
+
+	it.each([false, true])(
+		"counts a listed form link only while its menu link is active (%s)",
+		(active) => {
+			const doc = homeFromRestoredCase();
+			const route = U("clinic");
+			doc.modules[route] = {
+				uuid: route,
+				id: "clinic",
+				name: "Clinic",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Household" },
+				]),
+				...(active && { entryPoint: { uuid: U("clinic_link"), id: "clinic" } }),
+				formsFromMenu: {
+					menuUuid: HOUSEHOLDS,
+					entryPoints: [
+						{
+							formUuid: HOUSEHOLD_VISIT,
+							entryPoint: { uuid: U("clinic_visit"), id: "clinic_visit" },
+						},
+					],
+				},
+			};
+			doc.moduleOrder.push(route);
+			doc.formOrder[route] = [];
+			expect(codes(doc)).toEqual(
+				active ? ["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"] : [],
 			);
 		},
 	);

@@ -1,18 +1,25 @@
+import {
+	advancedLoadTags,
+	menuEmittedAdvanced,
+	ownFormSelectionIndex,
+} from "./advancedEntryDatums";
 import type { BlueprintDoc } from "./blueprint";
 import { normalizeCaseScalarTextValue } from "./caseScalarText";
 import { caseWriteValueField } from "./caseWriteViews";
-import { entryPointAt } from "./entryPoints";
+import { rootSelectionAlignment } from "./entryDatumSupplies";
+import { entryPointAt, listedFormLinkPause } from "./entryPoints";
 import { fixedChoiceText } from "./expression/choiceValue";
 import type { Expression } from "./expression/types";
 import { isDeviceCaseOptionsSource } from "./fields";
+import { formContentUuid } from "./formEntryCases";
 import {
 	CASE_LOADING_FORM_TYPES,
 	type CaseOperation,
 	type CaseOperationLink,
-	isCaseFirstModule,
 	linkRequiresTypeGuard,
 } from "./forms";
-import { formRouteUuids } from "./listedForms";
+import { formRouteUuids, menuFormUuidsOf } from "./listedForms";
+import { moduleIsCaseFirst } from "./menuForms";
 import { caseSelectionCardinality } from "./modules";
 import { declaresAndroid, declaresWebApps } from "./platforms";
 import { moduleUuidOfForm } from "./postSubmit";
@@ -109,23 +116,59 @@ function answerSupply(
 	return "id";
 }
 
+/** A menu link takes the common prefix of all the source menu's entries,
+ * even on a route that lists only some of them. Advanced loads use their
+ * own tags unless aligned with a parent form's selections. */
+function menuSuppliesOwnCase(doc: BlueprintDoc, module: Uuid, entry: Uuid) {
+	if (!menuEmittedAdvanced(doc, module)) return moduleIsCaseFirst(doc, module);
+	const own = ownFormSelectionIndex(doc, entry);
+	if (own === undefined) return false;
+	const prefix = (form: Uuid) => {
+		const alignment = rootSelectionAlignment(doc, {
+			kind: "form",
+			module,
+			form,
+		});
+		const matches =
+			alignment.parentEntry?.kind === "form" ? alignment.matches : [];
+		return advancedLoadTags(doc, form)
+			.slice(0, own + 1)
+			.map((tag, index) => {
+				const match = matches[index];
+				return match ? (match.sourceChoice ?? match.sourceModuleUuid) : tag;
+			});
+	};
+	const ids = prefix(entry);
+	return menuFormUuidsOf(doc, module).every((form) => {
+		const other = prefix(form);
+		return ids.every((id, index) => id === other[index]);
+	});
+}
+
 /** An Android deep link can supply a session ID without restoring its
- * record. Reading that ID from the case database can then return empty. */
+ * record. Every shared entry runs the same form's case changes. */
 function restoredIdSupply(doc: BlueprintDoc, form: Uuid): IdSupply {
-	const owner = moduleUuidOfForm(doc, form);
-	if (!owner) return "id-or-empty";
 	if (!declaresAndroid(doc)) return "id";
-	const caseFirst = isCaseFirstModule(
-		(doc.formOrder[owner] ?? []).map((id) => doc.forms[id]?.type),
-		doc.modules[owner]?.caseType !== undefined,
-	);
-	return formRouteUuids(doc, owner, form).some(
-		(moduleUuid) =>
-			(caseFirst && doc.modules[moduleUuid]?.entryPoint) ||
-			entryPointAt(doc, { kind: "form", moduleUuid, formUuid: form }),
-	)
-		? "id-or-empty"
-		: "id";
+	for (const entry of Object.values(doc.forms)) {
+		if (formContentUuid(doc, entry.uuid) !== form) continue;
+		const owner = moduleUuidOfForm(doc, entry.uuid);
+		if (!owner) return "id-or-empty";
+		for (const moduleUuid of formRouteUuids(doc, owner, entry.uuid)) {
+			const target = {
+				kind: "form" as const,
+				moduleUuid,
+				formUuid: entry.uuid,
+			};
+			if (entryPointAt(doc, target) && !listedFormLinkPause(doc, target))
+				return "id-or-empty";
+			if (
+				doc.modules[moduleUuid]?.entryPoint &&
+				menuSuppliesOwnCase(doc, owner, entry.uuid)
+			)
+				return "id-or-empty";
+		}
+	}
+	return "id";
 }
 
 /** In the equality branch the same unfiltered answer has the tested
