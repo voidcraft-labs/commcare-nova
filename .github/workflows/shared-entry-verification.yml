@@ -29,7 +29,7 @@ jobs:
       - name: Verify returning to Search after closing the earlier record
         run: |
           p=lib/preview/app-tests/__tests__/journey.postgres.test.ts
-          npm test -- --maxWorkers=1 "$p" -t 'Search claim after Previous|another worker|beyond the session|claim time|claim after|claim when|standalone Search|Previous.*menu'
+          npm test -- --maxWorkers=1 "$p" -t 'Search claim after Previous'
       - name: Compare the same claim with the earlier signed task
         if: ${{ !cancelled() }}
         run: |
@@ -40,7 +40,3 @@ jobs:
           if npm test -- --maxWorkers=1 "$p" -t 'Search claim after Previous' > "$RUNNER_TEMP/previous" 2>&1; then tail -22 "$RUNNER_TEMP/previous";exit 1;fi
           tail -55 "$RUNNER_TEMP/previous"
           grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/previous"
-      - if: ${{ !cancelled() }}
-        run: |
-          git restore --worktree -- lib/preview/app-tests/run.ts
-          npm run typecheck

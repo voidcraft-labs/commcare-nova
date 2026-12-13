@@ -6656,7 +6656,6 @@ it("opens another worker's ticket in Web Apps with a Search claim after Previous
 		PREVIOUS_TASK_SEED.caseFirst;
 	const menu = doc.modules[moduleUuid];
 	if (!menu.caseListConfig) throw new Error("Missing ticket list");
-	menu.caseSearchConfig = { workflow: "listFirst" };
 	menu.caseListConfig.searchInputs = [
 		simpleSearchInputDef(
 			testUuid("ticket-id"),
@@ -6711,7 +6710,12 @@ it("opens another worker's ticket in Web Apps with a Search claim after Previous
 		return current.observation;
 	};
 	expect(await step({ kind: "menu", moduleUuid })).toMatchObject({
-		screen: "browse",
+		screen: "search",
+	});
+	expect(
+		await step({ kind: "search", answers: [{ name: "case_id", value: "a" }] }),
+	).toMatchObject({
+		screen: "results",
 		results: { rows: [{ case_id: "a" }] },
 	});
 	await step({ kind: "select", caseIds: ["a"] });
@@ -6720,7 +6724,7 @@ it("opens another worker's ticket in Web Apps with a Search claim after Previous
 	await step({ kind: "answer", answers: [{ path: "state", value: "Closed" }] });
 	expect(await step({ kind: "submit" })).toMatchObject({
 		savedInTest: true,
-		screen: "browse",
+		screen: "search",
 		actions: expect.arrayContaining(["search"]),
 	});
 	expect(
