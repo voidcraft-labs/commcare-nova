@@ -32,11 +32,12 @@ import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
 import { previewPlatformRules } from "../platform";
 import type { DeviceReceiptRange } from "./deviceJournal";
-import { evaluateAfterSubmit, frameChoiceEntry } from "./formLinkEvaluation";
+import { frameChoiceEntry, replayAfterSubmit } from "./formLinkEvaluation";
 import type {
 	FormOpeningAudience,
 	FormOpeningProjection,
 } from "./formOpeningSnapshot";
+import { canQueueLinks, pendingFormLink } from "./pendingLinks";
 import {
 	mayReturnToPrevious,
 	type PreviousTaskMenuData,
@@ -130,8 +131,8 @@ export async function verifiedAutomaticCaseCarry(
 ): Promise<
 	| {
 			readonly bound?: string;
-			/** Can restart only this list, never supply a selection. */
-			readonly recheck?: FormOpeningProjection["choices"][number];
+			/** Can restart only the matched lists, never supply a selection. */
+			readonly rechecks?: ReadonlyMap<Uuid, ReadonlySet<string>>;
 			readonly choices: ReadonlyMap<Uuid, string>;
 	  }
 	| undefined
@@ -142,16 +143,19 @@ export async function verifiedAutomaticCaseCarry(
 		journalGeneration: range.generation,
 	});
 	const db = await getCaseStoreDatabase();
-	const receipt = await db
+	const journal = db
 		.selectFrom("form_submission_intents")
 		.select([
 			"entry_key",
+			"device_journal_order",
 			"form_uuid",
 			"app_mutation_seq",
 			sql<string | null>`result->>'previousChoicesDigest'`.as(
 				"previousChoicesDigest",
 			),
 			sql<string | null>`result->>'blueprintDigest'`.as("blueprintDigest"),
+			sql<string | null>`result->>'openingPathDigest'`.as("openingPathDigest"),
+			sql<Uuid | null>`result->>'openingModuleUuid'`.as("openingMenu"),
 			sql<boolean>`result->'recordSelection' is null`.as("scalar"),
 			sql<
 				string | null
@@ -163,26 +167,84 @@ export async function verifiedAutomaticCaseCarry(
 		.where("created_by", "=", audience.actor)
 		.where(sql<string>`result->>'openingCarryScope'`, "=", scope)
 		.where("device_journal_order", "is not", null)
-		.orderBy("device_journal_order", "desc")
-		.limit(1)
-		.executeTakeFirst();
-	if (
-		!receipt?.scalar ||
-		receipt.blueprintDigest !== audience.blueprintDigest ||
-		receipt.entry_key !== range.last ||
-		safePersistedSequence(receipt.app_mutation_seq, "app mutation sequence") !==
-			audience.revision
-	)
-		return;
-
-	const source = doc.forms[receipt.form_uuid];
-	if (!source) return;
+		.orderBy("device_journal_order", "desc");
 	const keepsResult =
 		previewPlatformRules(audience.device.platform).automaticChoiceRewind ===
 		"keep-result";
+	const tip = await journal.limit(1).executeTakeFirst();
+	type Receipt = NonNullable<typeof tip>;
+	const current = (row: Receipt) =>
+		row.scalar &&
+		row.blueprintDigest === audience.blueprintDigest &&
+		safePersistedSequence(row.app_mutation_seq, "app mutation sequence") ===
+			audience.revision;
+	if (!tip || tip.entry_key !== range.last || !current(tip)) return;
+	const ownerOf = (row: Receipt) => {
+		const owner = moduleUuidOfForm(doc, row.form_uuid);
+		if (!owner) return;
+		const routes = formRouteUuids(doc, owner, row.form_uuid);
+		const menu = row.openingMenu ?? (routes.length === 1 ? owner : undefined);
+		return menu && routes.includes(menu) ? menu : undefined;
+	};
+	// A direct link needs only the tip. Read earlier receipts in small
+	// batches only while matching an actual intervening submission.
+	async function* backwards(latest: Receipt) {
+		yield latest;
+		if (latest.entry_key === range.first) return;
+		let before = latest.device_journal_order;
+		while (before !== null) {
+			const earlier: Receipt[] = await journal
+				.where("device_journal_order", "<", before)
+				.limit(16)
+				.execute();
+			if (!earlier.length) return;
+			for (const row of earlier) {
+				yield row;
+				if (row.entry_key === range.first) return;
+			}
+			if (earlier.length < 16) return;
+			before = earlier[earlier.length - 1].device_journal_order;
+		}
+	}
+	const pending =
+		keepsResult &&
+		previousMenu &&
+		canQueueLinks(doc) &&
+		range.first !== range.last
+			? await pendingFormLink(doc, backwards(tip), (row) => {
+					if (!current(row) || row.entry_key === audience.entry) return;
+					const source = doc.forms[row.form_uuid];
+					const routeMenuUuid = ownerOf(row);
+					if (!source || !routeMenuUuid) return;
+					const ctx = formLinkProjectionContext(doc, {
+						entryMetadataOnly: true,
+					});
+					const primary = primaryDatum(doc, routeMenuUuid, source.uuid, ctx);
+					const sessionDatums = new Map<string, { value: string }>();
+					if (primary && row.primaryId)
+						sessionDatums.set(primary.id, { value: row.primaryId });
+					const input = {
+						doc,
+						formUuid: source.uuid,
+						routeMenuUuid,
+						session: previousMenu.session,
+						usercase: {},
+						sessionDatums,
+					};
+					const frames = replayAfterSubmit({
+						input,
+						canReplay: (predicate) =>
+							readsOnlySubmittedIds(predicate, sessionDatums),
+					});
+					return frames && { input, frames };
+				})
+			: undefined;
+	const receipt = pending?.receipt ?? tip;
+	const source = doc.forms[receipt.form_uuid];
+	if (!source) return;
 	const replay = (routeMenuUuid: Uuid, sessionDatums: SubmittedIds) =>
 		previousMenu &&
-		evaluateAfterSubmit({
+		replayAfterSubmit({
 			input: {
 				doc,
 				formUuid: source.uuid,
@@ -192,8 +254,9 @@ export async function verifiedAutomaticCaseCarry(
 				sessionDatums,
 			},
 			canReplay: (predicate) => readsOnlySubmittedIds(predicate, sessionDatums),
-		}).at(-1);
+		})?.at(-1);
 	if (
+		!pending &&
 		receipt.previousChoicesDigest &&
 		keepsResult &&
 		source.uuid === audience.form &&
@@ -237,34 +300,35 @@ export async function verifiedAutomaticCaseCarry(
 
 	// Only an independent picker can take the submitted primary ID. A
 	// registration supplies its new case through a link, never Previous.
-	const menu = moduleUuidOfForm(doc, receipt.form_uuid);
+	const menu = ownerOf(receipt);
 	const registration =
 		source.type === "registration" && Boolean(source.formLinks?.length);
 	if (
 		!receipt.primaryId ||
 		!menu ||
-		(!registration && !CASE_LOADING_FORM_TYPES.has(source.type)) ||
-		!CASE_LOADING_FORM_TYPES.has(doc.forms[audience.form].type)
+		(!registration && !CASE_LOADING_FORM_TYPES.has(source.type))
 	)
 		return;
 	const own = ownFormChoice(doc, audience.form);
-	if (own?.source.kind !== "choose" || own.source.under) return;
-	// A scalar receipt omits the source menu. A second possible route
-	// leaves even the list to restart uncertain.
-	if (formRouteUuids(doc, menu, source.uuid).length !== 1) return;
 	const implicit =
 		entrySelectionSettings(doc.forms[audience.form]) === undefined;
+	// A survey or registration has no own picker, but its named choices
+	// can still receive an automatic datum.
+	const independent = own?.source.kind === "choose" && !own.source.under;
+	if (implicit && !independent) return;
 	// A link can supply this choice by name or as the implicit menu case.
-	const restart = keepsResult
-		? undefined
-		: {
-				choices: new Map<Uuid, string>(),
-				recheck: { selection: own.uuid, caseId: receipt.primaryId },
-			};
+	const restart =
+		keepsResult || !independent
+			? undefined
+			: {
+					choices: new Map<Uuid, string>(),
+					rechecks: new Map([[own.uuid, new Set([receipt.primaryId])]]),
+				};
 	// Previous may keep the command and pop a later picker. Web Apps
 	// rechecks the retained primary wherever it appears in that walk.
 	if (
 		restart &&
+		own &&
 		!implicit &&
 		source.uuid === audience.form &&
 		menu === audience.module &&
@@ -299,37 +363,28 @@ export async function verifiedAutomaticCaseCarry(
 	// HQ matches declared case types in physical datum order. Only the
 	// submitted selection or a registration's own creation names the primary.
 	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
-	const submitted = ownFormChoice(doc, source.uuid);
-	const primary =
-		!registration && submitted?.source.kind !== "choose"
-			? undefined
-			: entryDatumIds(doc, ctx, menu, source.uuid).find(
-					(row) =>
-						row.scalar &&
-						row.refs.some((ref) =>
-							registration
-								? ref.kind === "new-case"
-								: ref.kind === "form-selection" &&
-									ref.selection === submitted?.uuid,
-						),
-				);
+	const primary = primaryDatum(doc, menu, source.uuid, ctx);
 
-	let possible = formLinkEntries(source).filter(
-		(entry) =>
-			entry.role === "otherwise" || entry.link.condition?.kind !== "match-none",
-	);
+	let possible = pending
+		? [pending.entry]
+		: formLinkEntries(source).filter(
+				(entry) =>
+					entry.role === "otherwise" ||
+					entry.link.condition?.kind !== "match-none",
+			);
 	const [entry] = possible;
 	// Built-in Otherwise is not a link. HQ negates only the links with
 	// predicates, so a false link beside an unguarded one can still put
 	// Previous above that unguarded link. Replay the complete dispatch.
 	let certain =
-		possible.length === 1 &&
-		source.otherwise?.kind !== "destination" &&
-		entry.link.datums === undefined &&
-		(entry.role === "otherwise" ||
-			!entry.link.condition ||
-			entry.link.condition.kind === "match-all");
-	if (!certain && !restart) {
+		!!pending ||
+		(possible.length === 1 &&
+			source.otherwise?.kind !== "destination" &&
+			entry.link.datums === undefined &&
+			(entry.role === "otherwise" ||
+				!entry.link.condition ||
+				entry.link.condition.kind === "match-all"));
+	if (!certain && keepsResult) {
 		// The device journal holds the exact selected ID. When that is
 		// everything the dispatch reads, replay the same projected stack
 		// and authorize only the command on top, including Otherwise.
@@ -370,7 +425,7 @@ export async function verifiedAutomaticCaseCarry(
 		if (
 			shared &&
 			shared.menu === route.moduleUuid &&
-			shared.selection === own.uuid
+			shared.selection === own?.uuid
 		)
 			return restart;
 		if (route.formUuid !== audience.form) continue;
@@ -381,7 +436,8 @@ export async function verifiedAutomaticCaseCarry(
 		// A manual assignment can copy the submitted ID directly. Its
 		// held-case guard checks type and ID, so even a closed case can
 		// reach this list. Never infer a copy from equal string values.
-		if (!restart || !implicit || !primary || link.datums.length !== 1) continue;
+		if (!restart || !implicit || !primary || !own || link.datums.length !== 1)
+			continue;
 		const [{ name, xpath }] = link.datums;
 		if (
 			xpath.kind !== "term" ||
@@ -434,19 +490,42 @@ export async function verifiedAutomaticCaseCarry(
 			.map((row) => row.uuid),
 	);
 	const choices = new Map<Uuid, string>();
+	const rechecks = new Map<Uuid, Set<string>>();
 	for (const row of destinations) {
 		if (!row.scalar || !ids.has(row.id)) continue;
 		const ref = row.refs.find((ref) => ref.kind === "form-selection");
 		if (!ref || !allowed.has(ref.selection)) continue;
-		// Web Apps rebuilds even a certain link to the menu's own list.
-		// Only the matched datum can restart it. Android keeps the ID.
+		// Each named list can ask for a replacement, even on a survey
+		// without a primary case. Only its own matched ID can restart it.
 		if (!certain || (!keepsResult && (registration || implicit))) {
-			if (ref.selection === own.uuid) return restart;
+			rechecks.set(ref.selection, new Set([receipt.primaryId]));
 			continue;
 		}
 		if (!implicit) choices.set(ref.selection, receipt.primaryId);
-		else if (ref.selection === own.uuid)
+		else if (ref.selection === own?.uuid)
 			return { bound: receipt.primaryId, choices };
 	}
-	return { choices };
+	return { choices, rechecks };
+}
+
+function primaryDatum(
+	doc: BlueprintDoc,
+	menu: Uuid,
+	form: Uuid,
+	ctx: ReturnType<typeof formLinkProjectionContext>,
+) {
+	const registration = doc.forms[form].type === "registration";
+	if (!registration && !CASE_LOADING_FORM_TYPES.has(doc.forms[form].type))
+		return;
+	const submitted = ownFormChoice(doc, form);
+	if (!registration && submitted?.source.kind !== "choose") return;
+	return entryDatumIds(doc, ctx, menu, form).find(
+		(row) =>
+			row.scalar &&
+			row.refs.some((ref) =>
+				registration
+					? ref.kind === "new-case"
+					: ref.kind === "form-selection" && ref.selection === submitted?.uuid,
+			),
+	);
 }

@@ -947,6 +947,7 @@ function visitLinks(doc: BlueprintDoc, device: PreviewDevice) {
 		expectedForm: Uuid,
 		opening: FormOpeningProjection,
 		patch?: CaseDatabaseSnapshot,
+		fromTop = 0,
 	) => {
 		const cases = restoreOpeningCases(opening.cases);
 		const entry = entrySessionData(doc, formUuid, {
@@ -970,7 +971,7 @@ function visitLinks(doc: BlueprintDoc, device: PreviewDevice) {
 			sessionDatums: entry.values,
 			caseDatabase: patch ? overlayCaseDatabasePatch(cases, patch) : cases,
 		};
-		const frame = evaluateAfterSubmit({ input }).at(-1);
+		const frame = evaluateAfterSubmit({ input }).at(-1 - fromTop);
 		const link = frame && frameChoiceEntry(frame);
 		if (!link) throw new Error("Expected a link after submitting the visit");
 		expect(link.link.target).toMatchObject({
@@ -991,6 +992,396 @@ const devices = [
 	{ device: androidDevice(), saved: "clinic-1" },
 	{ device: webAppsDevice(), saved: "visit-1" },
 ];
+
+async function closeVisitForReview(
+	device: PreviewDevice,
+	target: "survey" | "registration" | "followup" | "compare visits",
+	{ register = false, pendingFinish = false } = {},
+) {
+	const twice = target === "compare visits";
+	const type = twice ? "followup" : target;
+	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+	const visitNote = (uuid: Uuid) =>
+		f({
+			uuid,
+			kind: "text",
+			id: "note",
+			caseWrite: { caseType: "visit", property: "note" },
+		});
+	const caseName = (uuid: Uuid, caseType: string) =>
+		f({
+			uuid,
+			kind: "text",
+			id: "name",
+			caseWrite: { caseType, property: "case_name" },
+		});
+	const reviewField =
+		type === "followup"
+			? visitNote(reviewNote)
+			: type === "registration"
+				? caseName(reviewNote, "household")
+				: f({ kind: "text", id: "name" });
+	const links = [
+		{
+			target: { type: "form" as const, moduleUuid: reviews, formUuid: review },
+		},
+	];
+	if (pendingFinish)
+		links.push({
+			target: { type: "form", moduleUuid: visits, formUuid: finish },
+		});
+	const doc = buildDoc(
+		{
+			appId: app,
+			caseTypes: [
+				{
+					name: "visit",
+					properties: [{ name: "note", label: "Note" }],
+				},
+				{ name: "household", properties: [] },
+			],
+			modules: [
+				{
+					uuid: visits,
+					name: "Visits",
+					caseType: "visit",
+					caseListConfig: list(),
+					forms: [
+						{
+							uuid: start,
+							name: register ? "Record completed visit" : "Close visit",
+							type: register ? "registration" : "close",
+							...(register && { closeCondition: matchAll() }),
+							fields: [
+								register
+									? caseName(openingNote, "visit")
+									: visitNote(openingNote),
+							],
+							formLinks: links,
+						},
+						{
+							uuid: finish,
+							name: "Finish visit",
+							type: "followup",
+							postSubmit: "app_home",
+							fields: [visitNote(finalNote)],
+						},
+					],
+				},
+				{
+					uuid: reviews,
+					name: "Reviews",
+					caseType: type === "followup" ? "visit" : "household",
+					caseListConfig: list(),
+					forms: [
+						{
+							uuid: review,
+							name: "Review visit",
+							type,
+							postSubmit: "app_home",
+							fields: [reviewField],
+						},
+						{
+							name: "Other review",
+							type: "followup",
+							fields: [f({ kind: "text", id: "other" })],
+						},
+					],
+				},
+			],
+		},
+		(doc) => {
+			doc.forms[review].caseSelections = [
+				{
+					uuid: reviewChoice,
+					name: twice ? "First visit" : "Visit to review",
+					tag: twice ? "first" : "review",
+					caseType: "visit",
+					source: { kind: "choose", module: visits },
+				},
+			];
+			if (twice)
+				doc.forms[review].caseSelections.push({
+					uuid: second,
+					name: "Second visit",
+					tag: "second",
+					caseType: "visit",
+					source: { kind: "choose", module: visits },
+				});
+		},
+	);
+	const { pool, blueprintDigest, run, generation, submit } = await seedOpening(
+		device,
+		`review with ${target}`,
+		doc,
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'visit-1','visit','First visit','open',$3,'{}'),
+		       ($1,$2,'visit-2','visit','Second visit','open',$3,'{}')`,
+		[app, project, member.id],
+	);
+	const request = { app, blueprintDigest, run };
+	const submitUnbound = (mutation: Parameters<typeof submitFormAction>[0]) =>
+		submitFormAction(
+			mutation,
+			app,
+			blueprintDigest,
+			undefined,
+			undefined,
+			undefined,
+			device,
+			undefined,
+			run,
+			undefined,
+			generation,
+		);
+	const last = testUuid("close-visit");
+	const opened = await readFormOpeningAction(
+		{
+			...request,
+			module: visits,
+			form: start,
+			entry: last,
+			...(!register && { bound: ["visit-1"] }),
+		},
+		device,
+	);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	const formOpening = { module: visits, run, evidence: opened.evidence };
+	const closed = register
+		? await submitUnbound({
+				kind: "registration",
+				entryKey: last,
+				formUuid: start,
+				formOpening,
+				attachmentRefs: [],
+				operationAnswers: {
+					root: [{ fieldUuid: openingNote, value: "Completed visit" }],
+					repeats: [],
+				},
+			})
+		: await submit(start, last, "visit-1", openingNote, "Closed", formOpening);
+	if (closed.kind !== "registration" && closed.kind !== "close")
+		throw new Error(JSON.stringify(closed));
+	expect(closed.kind).toBe(register ? "registration" : "close");
+	const closedId = closed.kind === "registration" ? closed.caseId : "visit-1";
+	expect(closed.caseDatabasePatch?.rows).toMatchObject([
+		{ case_id: closedId, status: "closed" },
+	]);
+	const projectLink = visitLinks(doc, device);
+	const frame = (form: Uuid, fromTop: number) =>
+		projectLink(
+			start,
+			last,
+			closed.kind === "registration" ? [] : closed.caseIds,
+			form,
+			opened.projection,
+			closed.caseDatabasePatch,
+			fromTop,
+		);
+	const linked = {
+		...request,
+		module: reviews,
+		form: review,
+		entry: testUuid("review-closed-visit"),
+		receiptRange: { generation, last },
+		...frame(review, 0),
+	};
+	// Neither named choice consumes Close's differently named datum.
+	// The same visit reaches both pickers in this frame.
+	expect(linked.carried).toEqual([
+		{ selection: reviewChoice, caseId: closedId },
+		...(twice ? [{ selection: second, caseId: closedId }] : []),
+	]);
+	return { linked, frame, submit, submitUnbound, closedId };
+}
+
+it.each([
+	{ target: "followup", caseId: "visit-1" },
+	{ target: "followup", caseId: "visit-2" },
+	{ target: "compare visits", caseId: "visit-1" },
+	{ target: "compare visits", caseId: "visit-2" },
+	{ target: "survey", caseId: "visit-1" },
+] as const)(
+	"signed automatic links keep a pending Android visit only on the same path ($target, reviewing $caseId)",
+	async ({ target, caseId }) => {
+		const device = androidDevice();
+		const { linked, frame, submit, submitUnbound } = await closeVisitForReview(
+			device,
+			target,
+			{ pendingFinish: true },
+		);
+		const { run, blueprintDigest, receiptRange } = linked;
+		// Both frames get their IDs at Close. Review pushes no new frame.
+		const pending = {
+			app,
+			run,
+			blueprintDigest,
+			module: visits,
+			form: finish,
+			entry: testUuid("finish-closed-visit"),
+			receiptRange,
+			...frame(finish, 1),
+		};
+		expect(pending.bound).toEqual(["visit-1"]);
+		expect(await readFormOpeningAction(pending, device)).toMatchObject({
+			kind: "record-unavailable",
+		});
+		// Replacing only the second choice leaves the same visit in the
+		// first picker on the very same list. Both are part of the path.
+		const twice = target === "compare visits";
+		const changed = caseId === "visit-2";
+		const request = changed
+			? { ...linked, carried: twice ? linked.carried?.slice(0, 1) : undefined }
+			: linked;
+		let opened = await readFormOpeningAction(request, device);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		const picker = twice ? second : reviewChoice;
+		if (changed) {
+			expect(opened.next?.selectionUuid).toBe(picker);
+			expect(opened.projection.choices).toEqual(request.carried ?? []);
+			opened = await readFormOpeningAction(
+				{
+					app,
+					run,
+					blueprintDigest,
+					form: review,
+					module: reviews,
+					entry: linked.entry,
+					previous: opened.evidence,
+					choice: { selection: picker, caseId },
+				},
+				device,
+			);
+			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		}
+		expect(opened.projection).toMatchObject({
+			primaryCaseIds: target === "survey" ? [] : [caseId],
+			choices: [
+				...(twice ? [{ selection: reviewChoice, caseId: "visit-1" }] : []),
+				{ selection: picker, caseId },
+			],
+			complete: true,
+		});
+		const last = linked.entry;
+		const formOpening = { run, module: reviews, evidence: opened.evidence };
+		if (target === "survey") {
+			const saved = await submitUnbound({
+				kind: "survey",
+				entryKey: last,
+				formUuid: review,
+				formOpening,
+				attachmentRefs: [],
+			});
+			expect(saved).toMatchObject({
+				kind: "survey",
+				deviceJournal: { order: "2" },
+			});
+		} else {
+			const saved = await submit(
+				review,
+				last,
+				caseId,
+				reviewNote,
+				"Reviewed",
+				formOpening,
+			);
+			expect(saved.caseDatabasePatch?.rows).toMatchObject([
+				{ case_id: caseId, properties: { note: "Reviewed" } },
+			]);
+		}
+		const next = { ...pending, receiptRange: { ...receiptRange, last } };
+		const resumed = await readFormOpeningAction(next, device);
+		if (changed) {
+			expect(resumed.kind).toBe("record-unavailable");
+			return;
+		}
+		if (resumed.kind !== "opening") throw new Error(JSON.stringify(resumed));
+		expect(resumed.projection).toMatchObject({
+			primaryCaseIds: ["visit-1"],
+			complete: true,
+		});
+		const done = await submit(finish, next.entry, caseId, finalNote, "Done", {
+			run,
+			module: visits,
+			evidence: resumed.evidence,
+		});
+		expect(done.caseDatabasePatch?.rows).toMatchObject([
+			{ case_id: caseId, status: "closed", properties: { note: "Done" } },
+		]);
+		// Finishing consumes the last frame. Neither that receipt nor an
+		// earlier journal ending with Review can start it again.
+		for (const tip of [next.entry, last])
+			expect(
+				await readFormOpeningAction(
+					{
+						...next,
+						entry: testUuid("repeat-finish"),
+						receiptRange: { ...receiptRange, last: tip },
+					},
+					device,
+				),
+			).toMatchObject({ kind: "record-unavailable" });
+	},
+);
+
+it.each(
+	devices.flatMap(({ device }) => [
+		{ device, type: "survey" as const, source: "existing" },
+		{ device, type: "survey" as const, source: "newly registered" },
+		{ device, type: "registration" as const, source: "existing" },
+	]),
+)(
+	"signed automatic links resolve a visit in a $type with no primary selection on $device.platform ($source)",
+	async ({ device, type, source }) => {
+		const { linked, closedId } = await closeVisitForReview(device, type, {
+			register: source === "newly registered",
+		});
+		const opened = await readFormOpeningAction(linked, device);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		expect(opened.projection.primaryCaseIds).toEqual([]);
+		if (device.platform === "android") {
+			expect(opened.projection).toMatchObject({
+				choices: [{ selection: reviewChoice, caseId: closedId }],
+				complete: true,
+			});
+			expect(
+				await readFormOpeningAction(
+					{ ...linked, receiptRange: undefined },
+					device,
+				),
+			).toMatchObject({ kind: "reopen" });
+			return;
+		}
+		expect(opened.next?.selectionUuid).toBe(reviewChoice);
+		expect(opened.projection).toMatchObject({
+			choices: [],
+			carried: [],
+			complete: false,
+		});
+		const choose = (caseId: string) =>
+			readFormOpeningAction(
+				{
+					...linked,
+					carried: undefined,
+					receiptRange: undefined,
+					previous: opened.evidence,
+					choice: { selection: reviewChoice, caseId },
+				},
+				device,
+			);
+		expect(await choose(closedId)).toMatchObject({ kind: "reopen" });
+		expect(await choose("visit-2")).toMatchObject({
+			kind: "opening",
+			projection: {
+				choices: [{ selection: reviewChoice, caseId: "visit-2" }],
+				primaryCaseIds: [],
+				complete: true,
+			},
+		});
+	},
+);
 
 async function recordVisit(
 	device: PreviewDevice,

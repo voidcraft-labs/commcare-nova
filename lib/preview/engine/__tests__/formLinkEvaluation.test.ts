@@ -77,6 +77,7 @@ import {
 	formLinkWorkerInstances,
 	projectTargetCaseSelectionsAsync,
 	projectTargetCaseSelections as projectTargetCaseSelectionsProduction,
+	replayAfterSubmit,
 } from "../formLinkEvaluation";
 import type { PreviewSearchSessionValues } from "../identity";
 import { previewLookupData } from "../lookupEvaluation";
@@ -477,11 +478,11 @@ describe("form-link worker instances", () => {
 			evaluateAfterSubmit({ input: { ...input, doc } }).at(-1),
 		).toMatchObject({ kind: "destination", link: { uuid: LINK_VISIT } });
 		expect(
-			evaluateAfterSubmit({
+			replayAfterSubmit({
 				input: { ...input, doc, lookupData: undefined },
 				canReplay: () => false,
 			}),
-		).toEqual([]);
+		).toBeUndefined();
 		const runtime = ownedRuntime();
 		for (const instanceId of [naming.xformInstanceId, naming.fixtureId]) {
 			const source = `instance('${instanceId}')/${naming.listElementName}/${naming.rowElementName}/${naming.columns[0]?.wireName}`;

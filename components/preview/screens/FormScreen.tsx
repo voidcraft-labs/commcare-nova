@@ -2327,6 +2327,7 @@ function ReadyFormScreen({
 					doc: submitted.doc,
 					moduleUuid: submitted.moduleUuid,
 					formUuid: submitted.formUuid,
+					reachedCaseIds: submitted.entrySession?.reachedCaseIds,
 					caseIdsOf: (moduleUuid) =>
 						current[moduleUuid]?.cases.map((choice) => choice.caseId) ?? [],
 				}),
@@ -2678,6 +2679,7 @@ function ReadyFormScreen({
 					doc,
 					moduleUuid: sourceModuleUuid,
 					formUuid: sourceFormUuid,
+					reachedCaseIds: submitted.entrySession?.reachedCaseIds,
 					caseIdsOf: (moduleUuid) =>
 						moduleUuid === sourceModuleUuid
 							? (submitted.caseIds ?? [])

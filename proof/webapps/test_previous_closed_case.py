@@ -71,3 +71,51 @@ def test_previous_shows_an_empty_list_until_the_worker_searches(hq, formplayer_r
     assert tickets.written_note(closed, tickets.FIRST, closed=True) == "Resolved"
     assert tickets.written_note(inspected, tickets.OTHER, closed=False) == "Checked"
     assert saved == {tickets.FIRST: (True, "Resolved"), tickets.OTHER: (False, "Checked")}
+
+
+def test_pending_link_ends_after_the_intervening_survey(hq, formplayer_runner, editor_driver, evidence):
+    """MenuSessionFactory.rebuildSessionFromFrame resets the session using only the top frame.
+
+    A retained review would ask for a replacement ticket after the report. A direct link to the same
+    review must still open it with the chosen open ticket.
+    """
+    from corehq.form_processor.models import CommCareCase
+
+    with tickets.tickets(formplayer_runner, link_reports=True) as release:
+        for ticket, source, destination in (
+            (tickets.FIRST, tickets.CLOSE, tickets.REPORT),
+            (tickets.OTHER, tickets.INSPECT, tickets.REVIEW),
+        ):
+            closed = source == tickets.CLOSE
+            label = "pending-ticket-link" if closed else "direct-ticket-link"
+            with release.run(label):
+                start = len(release.hq.submissions)
+                run = Session(release, editor_driver)._run([
+                    *steps.open_app(tickets.APP), *steps.choose(tickets.MENU), *steps.select_case(ticket),
+                    *steps.choose(source), *steps.arrive(form=True),
+                    *steps.answer("0", "Checked"), *steps.submit_and_land(), steps.SCREEN,
+                    *steps.answer("0", "Recorded"), *steps.submit_and_land(), steps.SCREEN,
+                ], release.acting, deadline=180)
+                answers = [exchange.json() for exchange in run.answered("submit-all")]
+                sent = [receipt.instance for receipt in release.hq.submissions[start:]]
+                saved = {}
+                for key in (tickets.FIRST, tickets.OTHER):
+                    case = CommCareCase.objects.get_case(key, release.domain)
+                    saved[key] = (case.closed, case.case_json.get("note"), case.case_json.get("review"))
+                evidence(label, {
+                    "screens": run.screens, "answers": answers, "sent": [xml.decode() for xml in sent], "saved": saved,
+                })
+            assert not run.page_errors and not run.dialogs, (run.page_errors, run.dialogs)
+            assert [answer["status"] for answer in answers] == ["success", "success"], answers
+            linked, returned = run.screens
+            assert linked["form"]["title"] == destination, linked
+            assert answers[1]["nextScreen"] is None, answers
+            assert [item["text"] for item in returned["commands"]] == [tickets.MENU, tickets.REPORTS], returned
+            first, second = sent
+            assert tickets.written_note(first, ticket, closed=closed) == "Checked"
+            if closed:
+                assert tickets.written_report(second) == "Recorded"
+            else:
+                assert tickets.written_note(second, ticket, closed=False, field="review") == "Recorded"
+            assert saved[ticket] == (closed, "Checked", None if closed else "Recorded")
+            assert saved[tickets.OTHER if closed else tickets.FIRST] == (False, None, None)
