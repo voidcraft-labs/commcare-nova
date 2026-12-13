@@ -47,6 +47,7 @@ import {
 	eq,
 	formField,
 	gt,
+	isIn,
 	literal,
 	now,
 	or,
@@ -859,47 +860,43 @@ describe("the worker's record and the own arm in a block", () => {
 
 	it("keeps one presence check and the authored condition after renaming a relative answer", async () => {
 		const value = term({ kind: "field", uuid: SEEN, spelling: "relative" });
-		const condition = or(eq(value, literal("a")), eq(value, literal("b")));
+		const condition = isIn(value, literal("a"), literal("b"));
 		const writes = [
 			{ property: "note", value },
 			{ property: "seen_by", value, condition },
 		];
-		const original = visitApp([{ ...ownVisited, writes }]);
-		const reading = await readCases(original, {
-			input: (input) => ({
-				...input,
-				resolver: matchingResolver(
-					original.appId,
-					externalIdentityMap(original, DERIVED_WIRE_IDENTITY),
-				),
-			}),
-		});
-		const [proposal] = saveToCaseReading(reading.forms[0])?.proposals ?? [];
-		const path = "../../../../../seen";
-		expect({
-			action: proposal?.action,
-			rows: proposal?.writes.map(({ property, value, condition }) => ({
-				property,
-				value: value.kind === "text" ? value.text : value.kind,
-				field: value.kind === "text" && value.readsField?.id,
-				condition: condition?.text,
-			})),
-		}).toEqual({
-			action: "own",
-			rows: [
-				{ property: "note", value: path, field: "seen" },
-				{
-					property: "seen_by",
-					value: path,
-					field: "seen",
-					condition: `(${path} = 'a' or ${path} = 'b')`,
-				},
-			],
-		});
-		const outcome = reading.whole;
-		expect(outcome?.kind === "account" ? outcome.findings : []).toEqual([]);
-		if (outcome?.kind !== "read") throw new Error("The export did not read.");
-		const first = outcome.draft.doc;
+		async function readVisit(doc: BlueprintDoc, question: string) {
+			const body = exportedBody(doc);
+			const [xml] = Object.values(body._attachments as Record<string, string>);
+			const nodes = parseXml(xml).children;
+			// HQ also appends /data/case. The answer starts five steps below
+			// the root in the form's own Save to Case block.
+			const answer = `../../../../../${question}`;
+			for (const { property, condition } of writes) {
+				const path = `/data/nova_operations/patient/case/update/${property}`;
+				const bind = findOne(
+					(node) => node.name === "bind" && node.attribs.nodeset === path,
+					nodes,
+					true,
+				);
+				expect(bind?.attribs.calculate).toBe(answer);
+				const present = `count(${answer}) > 0`;
+				expect(bind?.attribs.relevant).toBe(
+					condition === undefined
+						? present
+						: `${present} and (${answer} = 'a' or ${answer} = 'b')`,
+				);
+			}
+			const read = await readExport(doc, body);
+			const own = read.forms[PATIENT_FORM].caseOperations?.[0];
+			expect(own?.action).toBe("own");
+			expect(own?.writes).toEqual(writes);
+			return read;
+		}
+		const first = await readVisit(
+			visitApp([{ ...ownVisited, writes }]),
+			"seen",
+		);
 		const edit = mutationCommitVerdict(
 			first,
 			[
@@ -913,31 +910,7 @@ describe("the worker's record and the own arm in a block", () => {
 			LOOKUP_CONTEXT_UNAVAILABLE,
 		);
 		expect(edit.ok ? [] : edit.findings).toEqual([]);
-		const body = exportedBody(edit.nextDoc);
-		const [xml] = Object.values(body._attachments as Record<string, string>);
-		const nodes = parseXml(xml).children;
-		const answer = "../../../../../observed";
-		for (const { property, condition } of writes) {
-			const bind = findOne(
-				(node) =>
-					node.name === "bind" &&
-					node.attribs.nodeset?.endsWith(`/case/update/${property}`) === true,
-				nodes,
-				true,
-			);
-			expect(bind?.attribs.calculate).toBe(answer);
-			const present = `count(${answer}) > 0`;
-			expect(bind?.attribs.relevant).toBe(
-				condition === undefined
-					? present
-					: `${present} and (${answer} = 'a' or ${answer} = 'b')`,
-			);
-		}
-		for (const doc of [first, await readExport(edit.nextDoc, body)]) {
-			const own = doc.forms[PATIENT_FORM].caseOperations?.[0];
-			expect(own?.action).toBe("own");
-			expect(own?.writes).toEqual(writes);
-		}
+		await readVisit(edit.nextDoc, "observed");
 	});
 
 	it("keeps the worker's name and owner presence checks separate from authored conditions", async () => {

@@ -152,6 +152,20 @@ export interface AppendedBlockName {
 	readonly placement: CasePlacement;
 }
 
+// HQ appends an empty case block even on a follow-up whose own changes
+// live in Save to Case. Only a change placed here owns that block.
+function basicOwnOperation(
+	operations: readonly CaseOperation[],
+	placements: ReadonlyMap<PlacementSubjectKey, PlannedPlacement>,
+): CaseOperation | undefined {
+	const own = operations.find(({ action }) => action === "own");
+	if (own === undefined) return undefined;
+	const assigned = placements.get(own.uuid)?.placement;
+	return assigned?.kind === "basic" && assigned.slot === "own"
+		? own
+		: undefined;
+}
+
 /** Operations for the case blocks HQ appends to the primary instance root,
  * in the same order as the compiled actions. A subcase already carried by
  * source uses its source position, even when HQ also manages its settings. */
@@ -194,12 +208,8 @@ export function appendedRootCaseOperations(
 			];
 		}
 		if (placement.slot === "own") {
-			const own = operations.find(({ action }) => action === "own");
-			if (own === undefined) return [];
-			const assigned = placements.get(own.uuid)?.placement;
-			return assigned?.kind === "basic" && assigned.slot === "own"
-				? [own.uuid]
-				: [];
+			const own = basicOwnOperation(operations, placements);
+			return own === undefined ? [] : [own.uuid];
 		}
 		if (placement.slot !== "usercase") return [];
 		const worker = operations.find(({ uuid }) => {
@@ -248,7 +258,7 @@ export function managedCaseOperationSites(
 					({ uuid }) => uuid === subcase.operationUuid,
 				);
 			} else if (placement.slot === "own") {
-				operation = operations.find(({ action }) => action === "own");
+				operation = basicOwnOperation(operations, placements);
 			} else if (placement.slot === "usercase") {
 				operation = operations.find(({ uuid }) => {
 					const assigned = placements.get(uuid)?.placement;
