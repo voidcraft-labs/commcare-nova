@@ -40,6 +40,7 @@ import {
 import {
 	formCaseSelections,
 	menuEmittedAdvanced,
+	menuEntriesAreAdvanced,
 	ownFormSelectionIndex,
 } from "@/lib/domain/advancedEntryDatums";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
@@ -1041,9 +1042,15 @@ async function readOpening(
 				})
 			)
 				return false;
-			const carried = boundAfterSubmit
-				? ids.filter((id) => submittedCaseIds.has(id))
-				: [];
+			// An older receipt range can retain an unfiltered local record
+			// after it leaves the restore. A changed row alone never proves
+			// that a link supplied this datum or that a filter accepts it.
+			const carried =
+				boundAfterSubmit &&
+				!receiptRange?.generation &&
+				listedWithFilter.modules[module]?.caseListConfig?.filter === undefined
+					? ids.filter((id) => submittedCaseIds.has(id))
+					: [];
 			if (
 				carried.length &&
 				parentCase &&
@@ -1152,7 +1159,7 @@ async function readOpening(
 			};
 		}
 		const owner = doc.forms[args.form];
-		const bound =
+		let bound =
 			sealedRecords?.map(({ caseId }) => caseId) ??
 			args.bound ??
 			prior.primaryCaseIds;
@@ -1207,6 +1214,24 @@ async function readOpening(
 			)
 		)
 			return reopen;
+		const implicit = entrySelectionSettings(owner) === undefined;
+		const automatic =
+			receiptRange &&
+			!args.androidEntryPoint &&
+			!prior.androidEndpointBlankCases &&
+			!entrySupplies &&
+			!sealedRecords &&
+			!args.firstMenuSupplier &&
+			!args.androidLookup?.length &&
+			(implicit
+				? !previous &&
+					!chain.length &&
+					!args.carried?.length &&
+					bound.length === 1
+				: (args.carried ?? prior.carried)?.length && !args.bound?.length)
+				? await verifiedAutomaticCaseCarry(doc, audience, receiptRange)
+				: undefined;
+		const keepsResult = platformRules.automaticChoiceRewind === "keep-result";
 		if (!args.previous && owner.caseSelections === undefined) {
 			const isCaseForm = owner.type === "followup" || owner.type === "close";
 			if (
@@ -1256,18 +1281,32 @@ async function readOpening(
 			)
 				return unavailable;
 			if (!sealedRecords) {
+				const automaticCarry =
+					automatic?.bound !== undefined &&
+					automatic.bound === bound[0] &&
+					rows.has(bound[0]);
 				// A case the list's filter alone refuses on Web Apps says so; any
 				// other the list no longer holds is unavailable.
-				const kept = await chosenAvailable(
-					selectingMenu,
-					bound,
-					under,
-					advancedEntry,
-					undefined,
-					true,
-				);
-				if (kept === false) return unavailable;
-				if (kept !== true) return notSelectable(kept, "own", selectingMenu);
+				const kept =
+					(automaticCarry && keepsResult) ||
+					(await chosenAvailable(
+						selectingMenu,
+						bound,
+						under,
+						advancedEntry,
+						undefined,
+						!automaticCarry,
+					));
+				if (kept !== true) {
+					if (
+						!keepsResult &&
+						(automaticCarry || (receiptRange && kept !== false)) &&
+						entryWalksChoices(doc, args.form)
+					)
+						bound = [];
+					else if (kept === false) return unavailable;
+					else return notSelectable(kept, "own", selectingMenu);
+				}
 			}
 		} else if (args.bound) return reopen;
 		const lookupCounts = [...(prior.caseListLookupCounts ?? [])];
@@ -1421,7 +1460,7 @@ async function readOpening(
 				// The Search action returns to this marked datum. Only the
 				// worker's current choice can do that, never a carried value.
 				if (
-					!advancedEntry ||
+					!menuEntriesAreAdvanced(doc, args.module) ||
 					search.moduleUuid !== next.moduleUuid ||
 					androidEndpointBlankCases?.includes(choice.caseId)
 				)
@@ -1507,28 +1546,22 @@ async function readOpening(
 					};
 					prior = { ...prior, cases: openingCaseData(snapshot) };
 				}
-				if (rows.get(choice.caseId)?.case_type !== offered.case_type)
-					return reopen;
+				if (restoredTypeOf(choice.caseId) !== offered.case_type) return reopen;
 			}
 			const opensBlank =
 				manual === undefined &&
 				androidEndpointBlankCases?.includes(choice.caseId);
-			const automaticCarry =
-				manual === undefined &&
-				!previous &&
-				!args.androidEntryPoint &&
-				!entrySupplies &&
-				bound.length === 0 &&
-				args.carried?.length === 1 &&
-				receiptRange !== undefined &&
-				rows.has(choice.caseId) &&
-				(await verifiedAutomaticCaseCarry(doc, audience, receiptRange, choice));
+			const expected =
+				manual === undefined
+					? automatic?.choices.get(choice.selection)
+					: undefined;
+			if (expected !== undefined && expected !== choice.caseId) return reopen;
+			const automaticCarry = expected !== undefined && rows.has(choice.caseId);
 			// Android keeps the rewound ID. Formplayer rebuilds the original
 			// datum and looks up the ID in that list, even after a claim.
 			const kept =
 				opensBlank ||
-				(automaticCarry &&
-					platformRules.automaticChoiceRewind === "keep-result") ||
+				(automaticCarry && keepsResult) ||
 				(search !== undefined &&
 					platformRules.searchChoiceRewind === "keep-result") ||
 				(await chosenAvailable(
@@ -1539,16 +1572,27 @@ async function readOpening(
 					next.chosenCaseIds,
 					manual === undefined && !automaticCarry,
 				));
-			if (automaticCarry && kept !== true) {
+			if (
+				manual === undefined &&
+				!keepsResult &&
+				kept !== true &&
+				(automaticCarry || (receiptRange && kept !== false))
+			) {
 				// Formplayer stops at the unanswered list when the frame's ID
 				// is missing. Sign that step so the worker can choose again.
 				carried.delete(choice.selection);
 				break;
 			}
-			if (kept === false)
-				return search
-					? notSelectable({ filterDraws: false }, "form-step", next.moduleUuid)
-					: reopen;
+			if (search && kept !== true)
+				return {
+					...notSelectable(
+						kept || { filterDraws: false },
+						"form-step",
+						next.moduleUuid,
+					),
+					searchRewind: true,
+				} as const;
+			if (kept === false) return reopen;
 			if (kept !== true)
 				return notSelectable(kept, "form-step", next.moduleUuid);
 			if (choice.androidLookup) {
@@ -1762,6 +1806,8 @@ async function readOpening(
 			secret,
 			audience,
 			projection,
+			// A claim can add rows. Only reuse the immutable data section
+			// while it still describes this opening's device.
 			previous?.cases === projection.cases ? args.previous : undefined,
 		);
 		const activityNotice = activity

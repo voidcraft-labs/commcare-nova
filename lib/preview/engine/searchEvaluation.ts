@@ -51,6 +51,7 @@ import { isRangeWithDefault } from "./searchRangeOpening";
 import {
 	buildSearchRunState,
 	changeSearchRunDraft,
+	drawnSearchInputs,
 	openSearchRunState,
 	refreshSearchChoices,
 	restoreSearchRun,
@@ -85,6 +86,8 @@ export interface SearchEvaluationInput {
 	};
 	/** Omitted observes the screen; an empty array presses Search with defaults. */
 	answers?: readonly { name: string; value: string }[];
+	/** Verify a result's complete submission instead of editing the screen. */
+	readonly submittedForChoice?: boolean;
 }
 
 /** Runs the authored Search screen in the same bounded worker as FormEngine.
@@ -270,11 +273,56 @@ async function searchSnapshot(
 				kind: "unreadable-starting-range",
 				...projected.unavailable,
 			});
-		let values = run.widgetAnswers(projected.draft);
-		const answerKeys = searchInputAnswerKeys(inputs, rules);
+		const submitted = input.submittedForChoice
+			? fromCaller(answers)
+			: undefined;
+		const answerKeys = searchInputAnswerKeys(
+			submitted ? drawnSearchInputs(inputs, rules) : inputs,
+			rules,
+		);
+		// A completed Search has no edit order. Start with the screen's
+		// generated answers and replace the editable values together before
+		// refreshing dependent choices. A missing key means the worker cleared
+		// that prompt. An empty starting node can still be present.
+		const undrawn = submitted && undrawnSearchAnswerKeys(inputs, rules);
+		const cleared =
+			submitted &&
+			undrawn?.size &&
+			![...undrawn].some((key) => submitted.has(key));
+		let values = cleared
+			? run.widgetAnswers(new Map(), true)
+			: run.widgetAnswers(projected.draft);
+		const completed = submitted && new Map(values);
+		if (submitted && completed) {
+			for (const key of answerKeys) {
+				const part = searchDraftPart(key);
+				if (part?.part === "from" || part?.part === "to") {
+					const start = searchDraftKey(part.name, "starting");
+					if (submitted.has(start)) {
+						// Only the server can supply an untouched starting range.
+						answerKeys.delete(key);
+						continue;
+					}
+					completed.delete(start);
+					completed.delete(searchDraftKey(part.name, "opening"));
+				}
+				completed.delete(key);
+			}
+		}
+		const refresh = (draft: typeof values) =>
+			refreshSearchChoices(
+				inputs,
+				draft,
+				session,
+				environment,
+				rules.searchChoiceOrder,
+			).answers;
 		const seen = new Set<string>();
 		for (const { name: suppliedName, value } of answers) {
 			const name = readSearchAnswerKey(suppliedName, fieldNames);
+			// Generated values are compared with the full submission by the
+			// caller. They can never replace the server's own values here.
+			if (completed && !answerKeys.has(name)) continue;
 			const blankRefusal = searchForBlankAnswerRefusal(
 				inputs,
 				rules,
@@ -290,14 +338,14 @@ async function searchSnapshot(
 					`Search answer ${suppliedName} is unavailable or repeated.`,
 				);
 			seen.add(name);
-			const changed = new Map(values);
+			const changed = completed ?? new Map(values);
 			const draft = searchDraftPart(name);
 			const rangeEnd = draft?.part === "from" || draft?.part === "to";
 			if (rangeEnd) {
 				changed.delete(searchDraftKey(draft.name, "starting"));
 				changed.delete(searchDraftKey(draft.name, "opening"));
 			}
-			if (value === "") changed.delete(name);
+			if (value === "" && !completed) changed.delete(name);
 			else
 				changed.set(
 					name,
@@ -305,14 +353,9 @@ async function searchSnapshot(
 						? androidSelectedRangeDay(value)
 						: value,
 				);
-			values = refreshSearchChoices(
-				inputs,
-				changed,
-				session,
-				environment,
-				rules.searchChoiceOrder,
-			).answers;
+			if (!completed) values = refresh(changed);
 		}
+		if (completed) values = refresh(completed);
 		const runtime = new XPathRuntime({
 			workerFactory: createInProcessXPathWorkerFactory(),
 		});

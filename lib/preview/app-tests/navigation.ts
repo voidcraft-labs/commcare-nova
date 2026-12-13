@@ -52,7 +52,10 @@ import {
 	previewParentCaseBeforeMenu,
 	previewParentCaseListHasDetails,
 } from "../engine/parentCaseSelection";
-import { previousTaskFormSelectors } from "../engine/previousTask";
+import {
+	previousTaskFormChoices,
+	previousTaskFormSelectors,
+} from "../engine/previousTask";
 import {
 	combineNavigationVisibility,
 	dependentMenuSelectionUuids,
@@ -642,6 +645,14 @@ export function enterAppTestForm(
 			"This form is not available on the current menu.",
 		);
 	const selection = appTestMenuSelection(context, state, moduleUuid);
+	const task =
+		state.screen.kind === "menu" && state.screen.taskCases
+			? state.screen
+			: undefined;
+	const selections =
+		task && selection
+			? { ...state.selections, [moduleUuid]: selection }
+			: state.selections;
 	/* A form that keeps its own choices, or whose entry opens a single match
 	 * automatically, is walked choice by choice, as Preview walks it
 	 * (`entryWalksChoices`); a case this menu already chose is its own. */
@@ -650,14 +661,25 @@ export function enterAppTestForm(
 		entry.form.shadowOf !== undefined ||
 		(selection === undefined && entryWalksChoices(context.doc, formUuid))
 	)
-		return appTestFormOpening(context, state, moduleUuid, formUuid, []);
-	if (state.screen.kind === "menu" && state.screen.taskCases) {
+		return appTestFormOpening(
+			context,
+			state,
+			moduleUuid,
+			formUuid,
+			task && entry.form.shadowOf
+				? previousTaskFormChoices(
+						context.doc,
+						formUuid,
+						selections,
+						task.previousFormUuid,
+					)
+				: [],
+		);
+	if (task) {
 		const [first, ...remaining] = previousTaskFormSelectors(
 			context.doc,
 			formUuid,
-			selection
-				? { ...state.selections, [moduleUuid]: selection }
-				: state.selections,
+			selections,
 		);
 		if (first !== undefined)
 			return {
@@ -666,7 +688,7 @@ export function enterAppTestForm(
 				...(first === moduleUuid && { formUuid }),
 				returnModules: remaining,
 				retainedFormTarget: { moduleUuid, formUuid },
-				taskCases: state.screen.taskCases,
+				taskCases: task.taskCases,
 			};
 	}
 	/* A form whose entry chooses the module's parent case asks for it after

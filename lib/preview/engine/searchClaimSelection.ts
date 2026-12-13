@@ -1,4 +1,3 @@
-import { readSearchAnswerKey } from "./searchDraftKeys";
 import "server-only";
 
 import { z } from "zod";
@@ -14,6 +13,7 @@ import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { previewMenuCaseContext } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import { runningCaseSelectionQuery } from "./caseDataBindingHelpers";
+import { readSearchAnswerKey } from "./searchDraftKeys";
 import { searchInputAnswerKeys } from "./searchRunState";
 import {
 	type ServerSearchRequest,
@@ -73,25 +73,27 @@ async function selectionMembership(
 	if (!mod?.caseType || source.caseIds.length > caseSelectionMaximum(mod))
 		throw new SearchChoiceUnavailable();
 	const searching = source.answers !== undefined;
-	if (searching) {
-		const search = effectiveCaseSearchConfig(mod);
-		if (!search || (formEntry && search.formsReadSearch))
-			throw new SearchChoiceUnavailable();
-	}
+	const search = searching ? effectiveCaseSearchConfig(mod) : undefined;
+	if (searching && (!search || (formEntry && search.formsReadSearch)))
+		throw new SearchChoiceUnavailable();
 	const fields = mod.caseListConfig?.searchInputs ?? [];
 	const names = new Set(fields.map(({ name }) => name));
 	const keys = searchInputAnswerKeys(
 		fields,
 		previewPlatformRules(world.device.platform),
 	);
+	const submittedForChoice =
+		search && !search.formsReadSearch && !prior && !source.defaultSearch;
 	const answers = source.defaultSearch
 		? undefined
-		: source.answers?.filter((input) =>
-				keys.has(readSearchAnswerKey(input.name, names)),
-			);
+		: submittedForChoice
+			? source.answers
+			: source.answers?.filter((input) =>
+					keys.has(readSearchAnswerKey(input.name, names)),
+				);
 	const prepared = await serverRecordsRead(
 		world,
-		{ moduleUuid: source.moduleUuid, answers, formEntry },
+		{ moduleUuid: source.moduleUuid, answers, formEntry, submittedForChoice },
 		() => new SearchChoiceUnavailable(),
 	);
 	if (
@@ -108,10 +110,13 @@ async function selectionMembership(
 	// A standalone Search gives its result to the pending form datum.
 	// Check the submitted inputs, including hidden and starting values,
 	// against that step. A different run cannot supply this choice.
-	if (formEntry && source.answers) {
+	if ((formEntry || submittedForChoice) && source.answers) {
 		const values = prepared.search.inputValues;
 		const submitted = new Map(
-			source.answers.map(({ name, value }) => [name, value]),
+			source.answers.map(({ name, value }) => [
+				readSearchAnswerKey(name, names),
+				value,
+			]),
 		);
 		if (
 			submitted.size !== source.answers.length ||

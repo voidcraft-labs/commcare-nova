@@ -443,11 +443,7 @@ export async function submitAppTest(
 					? { ...cases, locations: formContext.cases.locations }
 					: cases,
 				lookup: context.lookup,
-				session: {
-					appId: scope.appId,
-					routeModuleUuid: screen.moduleUuid,
-					menuSelections: launch?.selections ?? state.selections,
-				},
+				session: formContext.session,
 				searches: formContext.searches,
 				...(formContext.searchResults === undefined
 					? {}
@@ -529,7 +525,21 @@ export async function submitAppTest(
 		};
 		switch (next.route.kind) {
 			case "previous-task": {
-				const destination = next.route.task.destination;
+				const { destination, entryChoices } = next.route.task;
+				if (destination.kind === "record-selection" && entryChoices.length) {
+					nextState = {
+						...nextState,
+						screen: appTestFormOpening(
+							{ ...context, identity },
+							nextState,
+							destination.moduleUuid,
+							destination.formUuid,
+							entryChoices,
+							cases,
+						),
+					};
+					break;
+				}
 				nextState = {
 					...nextState,
 					screen:
@@ -539,6 +549,7 @@ export async function submitAppTest(
 								? {
 										kind: "menu",
 										moduleUuid: destination.moduleUuid,
+										previousFormUuid: next.route.task.sourceFormUuid,
 										taskCases: cases,
 									}
 								: {

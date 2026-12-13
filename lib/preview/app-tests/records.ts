@@ -100,7 +100,10 @@ export function appTestSearchWorld(
 		projectId: scope.projectId,
 		identity: context.identity,
 		device: context.device,
-		deviceCases: state.deviceCases,
+		deviceCases:
+			state.screen.kind === "records" && state.screen.formEntry
+				? (state.screen.taskCases ?? state.deviceCases)
+				: state.deviceCases,
 		lookup: context.lookup,
 		caseTypeSchemas: context.caseTypeSchemas,
 		timeZone: context.clock.timeZone,

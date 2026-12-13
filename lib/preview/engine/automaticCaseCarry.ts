@@ -5,22 +5,27 @@ import {
 	entryDatumIds,
 	entryFrameDatums,
 	formLinkProjectionContext,
+	formLinkTargetDatumIds,
 	matchFrameToSource,
-	selectedCaseSessionDatum,
 	targetFrameChildren,
 } from "@/lib/commcare/formLinkProjection";
 import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
+	formLinkEntries,
 	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
-import { formEntryRecord } from "@/lib/domain/advancedEntryDatums";
+import {
+	formCaseSelections,
+	ownFormChoice,
+} from "@/lib/domain/advancedEntryDatums";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { formRouteUuids } from "@/lib/domain/listedForms";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import type { DeviceReceiptRange } from "./deviceJournal";
 import type { FormOpeningAudience } from "./formOpeningSnapshot";
+import { previousTaskCaseCarry } from "./previousTask";
 import { openingCarryScope } from "./signedFormOpening";
 
 /** A device patch can include many records. Only the primary case of the
@@ -30,17 +35,22 @@ export async function verifiedAutomaticCaseCarry(
 	doc: BlueprintDoc,
 	audience: FormOpeningAudience,
 	range: DeviceReceiptRange,
-	choice: { readonly selection: Uuid; readonly caseId: string },
-): Promise<boolean> {
-	const own = formEntryRecord(doc, audience.form).selection;
+): Promise<
+	| {
+			readonly bound?: string;
+			readonly choices: ReadonlyMap<Uuid, string>;
+	  }
+	| undefined
+> {
+	const own = ownFormChoice(doc, audience.form);
 	if (
 		!range.generation ||
 		range.last === audience.entry ||
-		own?.uuid !== choice.selection ||
-		own.source.kind !== "choose" ||
+		!CASE_LOADING_FORM_TYPES.has(doc.forms[audience.form].type) ||
+		own?.source.kind !== "choose" ||
 		own.source.under
 	)
-		return false;
+		return;
 	const scope = openingCarryScope({
 		...audience,
 		journalGeneration: range.generation,
@@ -52,9 +62,12 @@ export async function verifiedAutomaticCaseCarry(
 			"entry_key",
 			"form_uuid",
 			"app_mutation_seq",
-			sql<boolean>`result->>'blueprintDigest' = ${audience.blueprintDigest}
-				and result->'primaryCaseIds' = jsonb_build_array(${choice.caseId}::text)
-				and result->'recordSelection' is null`.as("matches"),
+			sql<
+				string | null
+			>`case when result->>'blueprintDigest' = ${audience.blueprintDigest}
+				and result->'primaryCaseIds' = jsonb_build_array(result->'primaryCaseIds'->>0)
+				and result->'recordSelection' is null
+				then result->'primaryCaseIds'->>0 end`.as("primaryId"),
 		])
 		.where("app_id", "=", audience.app)
 		.where("project_id", "=", audience.project)
@@ -65,11 +78,11 @@ export async function verifiedAutomaticCaseCarry(
 		.limit(1)
 		.executeTakeFirst();
 	if (
-		!receipt?.matches ||
+		!receipt?.primaryId ||
 		receipt.entry_key !== range.last ||
 		Number(receipt.app_mutation_seq) !== audience.revision
 	)
-		return false;
+		return;
 
 	// A scalar receipt omits the source menu and the results of link
 	// conditions. They must follow unambiguously from the submitted form.
@@ -79,49 +92,84 @@ export async function verifiedAutomaticCaseCarry(
 		!source ||
 		!menu ||
 		formRouteUuids(doc, menu, source.uuid).length !== 1 ||
-		!CASE_LOADING_FORM_TYPES.has(source.type) ||
-		entrySelectionSettings(source) !== undefined ||
-		source.formLinks?.length !== 1
+		!CASE_LOADING_FORM_TYPES.has(source.type)
 	)
-		return false;
-	const [link] = source.formLinks;
+		return;
+	if (!source.formLinks?.length)
+		return previousTaskCaseCarry(
+			doc,
+			source.uuid,
+			audience.module,
+			audience.form,
+			receipt.primaryId,
+		);
+	const possible = formLinkEntries(source).filter(
+		(entry) =>
+			entry.role === "otherwise" || entry.link.condition?.kind !== "match-none",
+	);
+	const [entry] = possible;
 	if (
-		link.datums !== undefined ||
-		(link.condition && link.condition.kind !== "match-all")
+		possible.length !== 1 ||
+		entry.link.datums !== undefined ||
+		(entry.role === "destination" &&
+			entry.link.condition &&
+			entry.link.condition.kind !== "match-all")
 	)
-		return false;
-	const target = resolveFormLinkTarget(doc, source.uuid, link.target, menu);
+		return;
+	const target = resolveFormLinkTarget(
+		doc,
+		source.uuid,
+		entry.link.target,
+		menu,
+	);
 	if (
 		target?.type !== "form" ||
 		target.moduleUuid !== audience.module ||
 		target.formUuid !== audience.form
 	)
-		return false;
+		return;
 
 	// HQ matches declared case types in physical datum order. A different
 	// selection or a new case of that type is not the source primary case.
 	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
-	const primary = selectedCaseSessionDatum(doc, ctx, menu, source.uuid);
-	if (!primary || primary.maxSelectValue !== undefined) return false;
-	const destination = entryDatumIds(
-		doc,
-		ctx,
-		audience.module,
-		audience.form,
-	).find(
+	const submitted = ownFormChoice(doc, source.uuid);
+	if (submitted?.source.kind !== "choose") return;
+	const primary = entryDatumIds(doc, ctx, menu, source.uuid).find(
 		(row) =>
 			row.scalar &&
 			row.refs.some(
 				(ref) =>
-					ref.kind === "form-selection" && ref.selection === choice.selection,
+					ref.kind === "form-selection" && ref.selection === submitted.uuid,
 			),
 	);
-	if (!destination) return false;
+	if (!primary) return;
 	const { matched } = matchFrameToSource(
 		targetFrameChildren(doc, ctx, target),
 		entryFrameDatums(doc, ctx, menu, source.uuid),
 	);
-	return matched.some(
-		(row) => row.id === destination.id && row.sourceId === primary.id,
+	const ids = new Set(
+		matched.filter((row) => row.sourceId === primary.id).map((row) => row.id),
 	);
+	// The implicit menu case is bound directly. Named choices can each
+	// receive the same primary ID, but only where their exact datum matched.
+	const implicit =
+		entrySelectionSettings(doc.forms[audience.form]) === undefined;
+	const destinations = implicit
+		? entryDatumIds(doc, ctx, audience.module, audience.form)
+		: formLinkTargetDatumIds(doc, ctx, target);
+	const allowed = new Set(
+		formCaseSelections(doc, audience.form)
+			.filter((row) => row.source.kind === "choose" && !row.source.under)
+			.map((row) => row.uuid),
+	);
+	const choices = new Map<Uuid, string>();
+	for (const row of destinations) {
+		if (!row.scalar || !ids.has(row.id)) continue;
+		const ref = row.refs.find((ref) => ref.kind === "form-selection");
+		if (!ref || !allowed.has(ref.selection)) continue;
+		if (!implicit) choices.set(ref.selection, receipt.primaryId);
+		else if (ref.selection === own.uuid)
+			return { bound: receipt.primaryId, choices };
+	}
+	return { choices };
 }

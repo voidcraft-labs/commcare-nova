@@ -57,6 +57,8 @@ import { expandDoc } from "../expander";
 import {
 	entryDatumIds,
 	formLinkProjectionContext,
+	projectAfterSubmit,
+	sessionDataRef,
 } from "../formLinkProjection";
 import { planPlacements } from "../placement";
 import { namingFromHqPages } from "../reader/__tests__/hqPageNames";
@@ -77,7 +79,9 @@ import {
 import {
 	advancedFixture,
 	HOUSEHOLDS,
+	MEMBERS,
 	read as readQuestion,
+	VISIT_REVIEW,
 	VISITS,
 } from "./advancedPlacementFixture";
 import { TEST_RUNTIME_TARGET } from "./runtimeTargetFixture";
@@ -644,6 +648,140 @@ describe("two entries opening the same questions", () => {
 		expect(read.defects).toEqual([]);
 		return read.draft.doc;
 	}
+
+	function linkedVisitEntries() {
+		const { doc, morning, helper, destination, parent } = sharedEntries();
+		const [refer] = doc.formOrder[MEMBERS];
+		const companion = {
+			identifier: "companion",
+			relationship: "child",
+			targetType: "pet",
+		} as const;
+		const configured = produce(doc, (d) => {
+			const visits = d.modules[VISITS].caseListConfig;
+			if (!visits) throw new Error("Expected the visit list.");
+			visits.additionalCaseTypes = ["clinic"];
+			d.caseTypes?.push({ name: "clinic", properties: [] });
+			d.forms[VISIT_REVIEW].formLinks = [
+				{
+					uuid: testUuid("to-morning"),
+					target: { type: "form", moduleUuid: HOUSEHOLDS, formUuid: morning },
+				},
+			];
+			d.forms[morning].shadowOf = {
+				form: parent,
+				selections: [
+					{
+						...helper,
+						kind: "add",
+						caseType: "visit",
+						source: { kind: "expression", value: term(literal("visit-1")) },
+					},
+					{
+						kind: "replace",
+						selection: destination.uuid,
+						caseType: "visit",
+						source: { kind: "choose", module: VISITS },
+					},
+				],
+			};
+			d.forms[morning].formLinks = [
+				{
+					uuid: testUuid("to-refer"),
+					target: { type: "form", moduleUuid: MEMBERS, formUuid: refer },
+				},
+			];
+			// Give Refer a separate Advanced visit list that never offers clinics.
+			delete d.modules[MEMBERS].parentCaseModuleUuid;
+			d.modules[MEMBERS].caseType = "visit";
+			d.modules[MEMBERS].autoSelectSingle = true;
+			d.forms[refer].caseOperations = [
+				{
+					uuid: testUuid("save-companion"),
+					id: "save",
+					action: "own",
+					writes: [{ property: "remark", value: term(literal("referred")) }],
+					links: [
+						{
+							...companion,
+							nativeIndex: "lookup",
+							target: { kind: "expression", expr: term(literal("pet-1")) },
+						},
+					],
+				},
+			];
+		});
+		return { configured, morning, companion };
+	}
+
+	it("carries a shared entry’s selected visit past a calculated visit on the next form link", () => {
+		const { configured, morning, companion } = linkedVisitEntries();
+		const ctx = formLinkProjectionContext(configured);
+		const frame = (uuid: Uuid) =>
+			projectAfterSubmit(configured, ctx, uuid)?.links[0].children;
+		expect(frame(VISIT_REVIEW)).toContainEqual({
+			type: "datum",
+			id: "case_id_destination",
+			value: sessionDataRef("case_id"),
+		});
+		expect(frame(morning)).toContainEqual({
+			type: "datum",
+			id: "case_id_load_visit0",
+			value: sessionDataRef("case_id_destination"),
+		});
+		expect(
+			appCaseRelationCatalog(configured).edges("clinic", "companion"),
+		).toEqual([companion]);
+	});
+
+	it.each(["load_visit0", "other"])(
+		"matches repeated visits by the receiving form’s implicit tags when the first choice is %s",
+		(tag) => {
+			const { configured, morning, companion } = linkedVisitEntries();
+			const doc = produce(configured, (d) => {
+				delete d.forms[VISIT_REVIEW].formLinks;
+				d.modules[MEMBERS].parentCaseModuleUuid = VISITS;
+				const list = d.modules[VISITS].caseListConfig;
+				if (!list) throw new Error("Expected the visit list.");
+				list.searchInputs = [
+					simpleSearchInputDef(
+						testUuid("visit-name"),
+						"case_name",
+						"Name",
+						"text",
+						"case_name",
+					),
+				];
+				// Only the second choice can return a clinic. If the first
+				// choice keeps its ID at the destination, it is consumed there.
+				const first = d.forms[morning].shadowOf?.selections[0];
+				if (first?.kind !== "add") throw new Error("Expected an extra choice.");
+				first.tag = tag;
+				first.source = { kind: "choose", module: MEMBERS };
+			});
+			const link = projectAfterSubmit(
+				doc,
+				formLinkProjectionContext(doc),
+				morning,
+			)?.links[0];
+			const consumed = tag === "load_visit0";
+			expect(link?.children).toContainEqual({
+				type: "datum",
+				id: "case_id_load_visit0",
+				value: sessionDataRef(`case_id_${tag}`),
+			});
+			expect(link?.children).toContainEqual({
+				type: "datum",
+				id: "case_id_load_visit1",
+				value: sessionDataRef(
+					consumed ? "case_id_destination" : "case_id_other",
+				),
+			});
+			expect(appCaseRelationCatalog(doc).edges("clinic", "companion")).toEqual(
+				consumed ? [companion] : [],
+			);
+		},
+	);
 
 	function expectVisitSearch(
 		doc: BlueprintDoc,

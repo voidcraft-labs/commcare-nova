@@ -3,6 +3,10 @@ import { testUuid } from "@/__tests__/helpers/uuid";
 import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import {
+	promptLookupContext,
+	promptLookupRows,
+} from "@/lib/commcare/__tests__/searchPromptFixture";
+import {
 	advancedSearchInputDef,
 	hiddenSearchInputDef,
 	lookupTableIdSchema,
@@ -15,11 +19,14 @@ import {
 	gt,
 	ifExpr,
 	input,
+	isBlank,
 	literal,
 	matchAll,
 	matchesPattern,
+	or,
 	prop,
 	sessionContext,
+	tableColumn,
 	term,
 } from "@/lib/domain/expression";
 import { slotContext } from "@/lib/domain/expression/context";
@@ -408,6 +415,81 @@ it("takes an answer for a field marked hidden on Android alone, and shows it onl
 	expect(changed.displayedAnswers).toEqual([
 		{ name: "region", value: "south" },
 	]);
+});
+
+it("checks completed Search choices after clearing the region and both date bounds", async () => {
+	if (promptLookupContext.kind !== "available")
+		throw new Error("The region choices need their lookup table.");
+	const table = promptLookupContext.definitions[0];
+	const [code, label] = table.columns;
+	const region = testUuid("default-region");
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "Visits",
+				caseType: "person",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [
+						simpleSearchInputDef(region, "region", "Region", "text", "region", {
+							default: term(literal("north")),
+						}),
+						simpleSearchInputDef(
+							testUuid("offered-region"),
+							"destination",
+							"Destination",
+							"select",
+							"destination",
+							{
+								options: {
+									kind: "lookup",
+									tableId: table.id,
+									valueColumnId: code.id,
+									labelColumnId: label.id,
+									filter: or(
+										isBlank(input(region)),
+										eq(tableColumn(table.id, code.id), input(region)),
+									),
+								},
+							},
+						),
+						simpleSearchInputDef(
+							testUuid("visit-date-range"),
+							"visits",
+							"Dates",
+							"date-range",
+							"visits",
+							{ default: term(literal("__range__2026-01-01__2026-01-31")) },
+						),
+					],
+				},
+				forms: [],
+			},
+		],
+	});
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing worker.");
+	const context = {
+		identity,
+		device: webAppsDevice(),
+		cases: { rows: [], indices: [] },
+		lookup: {
+			projectRevision: "1",
+			definitions: promptLookupContext.definitions,
+			rowsByTable: promptLookupRows,
+		},
+	};
+	const moduleUuid = doc.moduleOrder[0];
+	const south = { name: "destination", value: "south" };
+	const check = (answers: { name: string; value: string }[]) =>
+		evaluateSearch(
+			doc,
+			{ moduleUuid, answers, submittedForChoice: true },
+			context,
+		);
+	expect((await check([south])).submitted).toEqual([south]);
+	const north = { name: "region", value: "north" };
+	expect((await check([south, north])).submitted).toEqual([north]);
 });
 
 it("lists only names of the requested status and type from the worker's restore", () => {

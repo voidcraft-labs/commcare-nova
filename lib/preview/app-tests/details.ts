@@ -54,7 +54,11 @@ import {
 	submittedSearchResultDetailAnswers,
 } from "../engine/searchResultDetailProjection";
 import { detailSearchSnapshot } from "../engine/searchResultsSnapshot";
-import { recordsReadSearch, searchedReading } from "../engine/serverSearchRead";
+import {
+	formEntryParentCase,
+	recordsReadSearch,
+	searchedReading,
+} from "../engine/serverSearchRead";
 import {
 	columnOutputWording,
 	projectLocalizedCaseProperties,
@@ -69,7 +73,9 @@ import { previewPlatformRules } from "../platform";
 import {
 	projectWorkerColumn,
 	projectWorkerModule,
+	type WorkerListPurpose,
 	workerDetailTabTitle,
+	workerListReadConfig,
 } from "../workerModule";
 import { type AppTestContext, appTestSearchResultWorld } from "./context";
 import { readingSurface } from "./dataRefusal";
@@ -109,19 +115,21 @@ export async function appTestDetails(
 		mod.uuid,
 		screen.caseId,
 		searched,
-		state.deviceCases,
+		screen.source.taskCases ?? state.deviceCases,
 		screen.source.searchAnswers,
 		entry
-			? entry.next.under && {
-					caseType: entry.next.under.caseType,
-					caseIds: [entry.next.under.caseId],
-					index: entry.next.under.identifier,
-				}
+			? formEntryParentCase(
+					entry.next.under,
+					searched &&
+						!moduleFormsReadSearch(mod) &&
+						screen.source.registeredCaseId === undefined,
+				)
 			: parentCaseConstraint(
 					context.doc,
 					screen.moduleUuid,
 					selected.parentCase,
 				),
+		entry ? "form-selection" : undefined,
 	);
 	const prior = state.history.findLast(
 		(frame) =>
@@ -363,9 +371,10 @@ function displayRowArgs(
 	deviceCases: AppTestSessionState["deviceCases"],
 	answers?: readonly { name: string; value: string }[],
 	parentCase?: ReturnType<typeof parentCaseConstraint>,
+	purpose?: WorkerListPurpose,
 ) {
 	const menu = menuWithInheritedCaseSettings(context.doc, moduleUuid);
-	const config = menu?.caseListConfig;
+	const config = workerListReadConfig(menu?.caseListConfig, purpose, searched);
 	if (!menu?.caseType || !config)
 		throw new AppTestActionError("This case layout is unavailable.");
 	const caseType = menu.caseType;

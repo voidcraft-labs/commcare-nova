@@ -98,11 +98,28 @@ export interface ServerSearchRequest {
 	readonly entry?: SearchEvaluationInput["entry"];
 	/** Omitted observes the screen; an empty array presses Search with defaults. */
 	readonly answers?: readonly { name: string; value: string }[];
+	/** A result carries the completed answers for a membership check. */
+	readonly submittedForChoice?: boolean;
 	/** The case a no-matches form registered, which Results then show alone. */
 	readonly registeredCaseId?: string;
 	/** The return frame ended on this search: Results show no row
 	 *  (`PreviewSearchState`'s `listsNoRow`). */
 	readonly listsNoRow?: true;
+}
+
+/** A form step's "under" link belongs to its local list. A standalone
+ * Search offers its own results before Web Apps rebuilds that list. */
+export function formEntryParentCase(
+	under: NonNullable<ServerSearchRequest["formEntry"]>["under"],
+	standaloneSearch: boolean,
+) {
+	return under && !standaloneSearch
+		? {
+				caseType: under.caseType,
+				caseIds: [under.caseId],
+				index: under.identifier,
+			}
+		: undefined;
 }
 
 /**
@@ -181,6 +198,7 @@ export async function serverRecordsRead(
 			submitted: request.submitted,
 			entry: request.entry,
 			answers: request.answers,
+			submittedForChoice: request.submittedForChoice,
 			completeForForm: request.completeForForm,
 		},
 		{
@@ -330,13 +348,10 @@ export async function serverRecordsRead(
 						),
 					}),
 					parentCase: request.formEntry
-						? request.formEntry.under
-							? {
-									caseType: request.formEntry.under.caseType,
-									caseIds: [request.formEntry.under.caseId],
-									index: request.formEntry.under.identifier,
-								}
-							: undefined
+						? formEntryParentCase(
+								request.formEntry.under,
+								searched && !search.formsReadSearch && !registeredCaseId,
+							)
 						: request.advancedListItem
 							? undefined
 							: parentCaseConstraint(

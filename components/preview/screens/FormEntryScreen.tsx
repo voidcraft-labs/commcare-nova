@@ -32,6 +32,7 @@ import {
 	formNeedsOpeningEvidence,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
+import { openingEntryChoices } from "@/lib/preview/engine/previousTask";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
 import { documentDigest } from "@/lib/preview/hooks/useDocumentDigest";
@@ -746,7 +747,7 @@ function ConfiguredFormEntry({
 			setTarget({
 				...target,
 				formUuid: screen.formUuid,
-				entryChoices: target?.entryChoices ?? [],
+				entryChoices: openingEntryChoices(opening.projection),
 				opening,
 			});
 		}
@@ -772,6 +773,7 @@ function ConfiguredFormEntry({
 		const refused =
 			failure.kind === "record-not-selectable" ? failure : undefined;
 		const earlier = refused?.refused === "parent";
+		const searchRewind = refused && "searchRewind" in refused;
 		/* Back to the list the refused record was chosen on: a form step's
 		 * list where the worker chose it inside the form, the earlier list
 		 * with that choice and every choice made under it dropped where a
@@ -780,6 +782,7 @@ function ConfiguredFormEntry({
 		 * form's own list otherwise. */
 		const chooseAnother = () => {
 			if (refused?.refused === "form-step") {
+				if (searchRewind) setSearchState(refused.menu, undefined);
 				if (choiceFailure) setChoiceFailure(undefined);
 				else restart();
 				return;
@@ -837,7 +840,9 @@ function ConfiguredFormEntry({
 							<p className="text-sm text-nova-text-muted">
 								{refused.filterDraws
 									? "Web Apps checks a chosen record against the list's filter again, and this record didn't pass this time. This filter uses random() or uuid(), which draw a new value on every check. Another record can be selected to continue."
-									: "Web Apps checks a chosen record against the list's filter again, and this record no longer passes it. The record may have changed since the list loaded. Another record can be selected to continue."}
+									: searchRewind
+										? "Search found this record, but Web Apps couldn't find it on the list for this step. You can choose another record from that list."
+										: "Web Apps checks a chosen record against the list's filter again, and this record no longer passes it. The record may have changed since the list loaded. Another record can be selected to continue."}
 							</p>
 						</>
 					) : (
@@ -988,19 +993,11 @@ function ConfiguredFormEntry({
 					return;
 				}
 				issuedHere.current = result.evidence.signature;
-				const entryChoices = [
-					...(target?.entryChoices ?? []),
-					{
-						...row,
-						selectionUuid: next.selectionUuid,
-						earlierValues: projection.resolvedEntries,
-					},
-				];
 				if (!automatic) pushBuilderHistory(window.location.href, false);
 				setTarget({
 					...target,
 					formUuid: screen.formUuid,
-					entryChoices,
+					entryChoices: openingEntryChoices(result.projection),
 					opening: {
 						...opening,
 						projection: result.projection,

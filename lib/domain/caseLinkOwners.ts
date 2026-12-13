@@ -1,5 +1,6 @@
 import {
 	advancedKindTriggers,
+	advancedLoadTags,
 	unplacedSessionGuardBlocks,
 } from "./advancedEntryDatums";
 import type { BlueprintDoc, PersistableDoc } from "./blueprint";
@@ -196,28 +197,46 @@ function selectionTargets(
  * survive to the next form, independently of which form supplied it. */
 const incomingType = "\0";
 
-function frameChoices(doc: PersistableDoc, entry: Uuid) {
+function frameChoices(doc: BlueprintDoc | PersistableDoc, entry: Uuid) {
 	const owner = firstModuleListingForm(doc.formOrder, entry);
 	const menu = owner === undefined ? undefined : doc.modules[owner];
 	if (!menu) return [];
 	// Root alignment caches by object identity. A mutable document can be
 	// read twice across an edit, so give each reading a fresh container.
-	const { modules, moduleOrder, forms, formOrder } = doc;
-	const source = isDeeplySettled(doc)
-		? doc
-		: { modules, moduleOrder, forms, formOrder };
-	const keys = entrySelections(source, {
-		kind: "form",
-		module: menu.uuid,
-		form: entry,
-	});
+	const source =
+		"fieldParent" in doc
+			? isDeeplySettled(doc)
+				? doc
+				: { ...doc }
+			: asWalkableDoc(doc);
+	const keys = entrySelections(
+		source,
+		{
+			kind: "form",
+			module: menu.uuid,
+			form: entry,
+		},
+		(form, owner) =>
+			advancedKindTriggers(source, owner).length > 0
+				? advancedLoadTags(source, form)
+				: undefined,
+	);
 	let index = 0;
-	return orderCaseSelections(doc, entry).map((choice) => ({
-		uuid: choice.uuid,
-		caseType: choice.caseType,
-		key: choice.source.kind === "choose" ? keys[index++]?.key : undefined,
-		list: choice.source.kind === "choose" ? choice.source.module : undefined,
-	}));
+	return orderCaseSelections(doc, entry).flatMap((choice) => {
+		// A calculated load has a declared type in the form but supplies
+		// no type to the link matcher, on either side of a link.
+		if (choice.source.kind !== "choose") return [];
+		const key = keys[index++]?.key;
+		if (key === undefined) return [];
+		return [
+			{
+				uuid: choice.uuid,
+				caseType: choice.caseType,
+				key,
+				list: choice.source.module,
+			},
+		];
+	});
 }
 
 /** The source's contribution to automatic form links, without walking
@@ -269,8 +288,7 @@ export function automaticCarryInputs(doc: PersistableDoc, entry: Uuid) {
 			types.delete(incomingType);
 			if (keepsType) {
 				types.add(choice.caseType);
-				if (choice.list)
-					for (const type of additional(choice.list)) types.add(type);
+				for (const type of additional(choice.list)) types.add(type);
 			}
 			return { ...choice, entry, keepsType, types: [...types] };
 		}),
@@ -303,7 +321,6 @@ function carriedTypes(doc: PersistableDoc, entry: Uuid, routes: Routes) {
 			sources.set(source, carry);
 			let unused = carry.choices;
 			for (const choice of choices) {
-				if (!choice.key) continue;
 				const match = unused.find(
 					(other) => other.caseType === choice.caseType,
 				);

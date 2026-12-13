@@ -11,6 +11,7 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { caseMapSources } from "@/lib/domain/caseMap";
+import { normalizeCaseScalarTextValue } from "@/lib/domain/caseScalarText";
 import { APP_TEST_RECORD_LIMIT } from "@/lib/domain/caseSelectionLimits";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
 import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
@@ -51,7 +52,10 @@ import { caseSelectionRowAction } from "../caseSelectionNavigation";
 import { deviceHomeButtons } from "../deviceHome";
 import { caseRowToFormPreload } from "../engine/caseDataBindingClient";
 import type { CaseRowWithCalculated } from "../engine/caseDataBindingTypes";
-import { localDeviceCasePatch } from "../engine/caseDatabasePatch";
+import {
+	localDeviceCasePatch,
+	overlayCaseDatabasePatch,
+} from "../engine/caseDatabasePatch";
 import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
 import { previewNavigationMedia } from "../engine/navigationMedia";
@@ -1192,11 +1196,26 @@ async function selectAppTestEntryRecord(
 			[previewCaseChoiceOf(row)],
 			source,
 		);
+		// A sibling session may already have claimed the result. Its claim
+		// need not be in this session's last restore. Retain the earlier
+		// choices' data while adding the newly restored cases.
+		const priorCases = source.taskCases ?? state.deviceCases;
+		let deviceCases = claimed.state.deviceCases;
+		if (
+			deviceCases === state.deviceCases &&
+			!deviceCases.rows.some(({ case_id }) => case_id === row.case_id)
+		)
+			deviceCases = await readAppTestDeviceCaseDatabase(context, scope.appId);
+		const taskCases =
+			priorCases === deviceCases
+				? priorCases
+				: overlayCaseDatabasePatch(deviceCases, priorCases);
+		const held = taskCases.rows.find(({ case_id }) => case_id === row.case_id);
+		if (!held || normalizeCaseScalarTextValue(held.case_type) !== row.case_type)
+			throw new AppTestActionError(new SearchChoiceUnavailable().message);
 		const screen =
-			source.taskCases && claimed.state.deviceCases !== atList.deviceCases
-				? { ...source, taskCases: claimed.state.deviceCases }
-				: source;
-		current = { ...claimed.state, screen };
+			taskCases === deviceCases ? source : { ...source, taskCases };
+		current = { ...claimed.state, deviceCases, screen };
 		const retry =
 			context.rules.searchChoiceRewind === "recheck-list"
 				? await recheckAppTestEntryChoice(

@@ -153,6 +153,7 @@ import {
 } from "@/lib/preview/engine/identity";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import {
+	openingEntryChoices,
 	resolvePreviousTask,
 	selectionsForModuleTask,
 	selectionsForStaticModuleTask,
@@ -1412,10 +1413,17 @@ function ReadyFormScreen({
 		(previewCaseTarget?.formUuid === formUuid
 			? previewCaseTarget.entrySupplies
 			: undefined);
+	// The opening can finish before its history entry has been replaced.
+	// Use the choices it reached even on that first render and on resume.
+	const openedChoices = useMemo(
+		() => projection && openingEntryChoices(projection),
+		[projection],
+	);
 	const entryChoices =
-		previewCaseTarget?.formUuid === formUuid
+		openedChoices ??
+		(previewCaseTarget?.formUuid === formUuid
 			? previewCaseTarget.entryChoices
-			: undefined;
+			: undefined);
 	const entrySession = useMemo(
 		() =>
 			appId === undefined || mode !== "preview"

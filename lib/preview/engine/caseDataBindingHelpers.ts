@@ -51,6 +51,7 @@ import {
 	entryOperationCaseType,
 	formEntryRecord,
 	menuEmittedAdvanced,
+	ownFormChoice,
 	sharedWorkerTarget,
 } from "@/lib/domain/advancedEntryDatums";
 import {
@@ -3337,22 +3338,28 @@ function* deriveCaseOperationProgram(
 	const record = formEntryRecord(doc, entryUuid);
 	// A calculated ID or a choice already accepted by a signed entry can
 	// replace the primary record. Only its own IDs carry that authority.
-	const actualTypes =
-		record.calculatedId === true || record.selection?.source.kind === "choose";
 	const opening = args.opening;
+	const primaryIds =
+		opening?.primaryCaseIds ?? args.testOpening?.primaryCaseIds;
+	const cases = opening?.cases ?? args.testOpening?.reads.cases;
 	let openingRows:
 		| readonly { case_id: string; case_type: string }[]
 		| undefined;
-	if (actualTypes && (opening || args.testOpening)) {
-		const ids = new Set(
-			opening?.primaryCaseIds ?? args.testOpening?.primaryCaseIds,
-		);
-		const cases = opening?.cases ?? args.testOpening?.reads.cases;
-		openingRows = cases?.rows.filter(({ case_id }) => ids.has(case_id));
-	} else if (opening?.firstMenuSupplier || opening?.recordSelection) {
-		openingRows = opening.cases.rows;
-	} else if (args.testOpening?.firstMenuSupplier) {
-		openingRows = args.testOpening.reads.cases.rows;
+	if (
+		primaryIds &&
+		cases &&
+		record.requiresCase &&
+		(record.calculatedId ||
+			ownFormChoice(doc, entryUuid)?.source.kind === "choose")
+	) {
+		const ids = new Set(primaryIds);
+		openingRows = cases.rows.filter(({ case_id }) => ids.has(case_id));
+	} else if (
+		opening?.firstMenuSupplier ||
+		opening?.recordSelection ||
+		args.testOpening?.firstMenuSupplier
+	) {
+		openingRows = cases?.rows;
 	}
 	const ordinaryAction = committedSelection(
 		form,
