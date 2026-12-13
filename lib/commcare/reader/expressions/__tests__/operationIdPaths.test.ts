@@ -406,10 +406,11 @@ describe("relative reads from a Save to Case bind", () => {
 		},
 	);
 
-	it.each([
+	const answers = [
 		{ question: "note", uuid: NOTE, repeat: undefined, parent: "/data" },
 		{ question: "kid", uuid: KID, repeat: KIDS, parent: "/data/kids" },
-	])(
+	];
+	it.each(answers)(
 		"reads $question from both the create and the separate group guarding it",
 		async ({ question, uuid, repeat, parent }) => {
 			const condition = eq(
@@ -453,25 +454,24 @@ describe("relative reads from a Save to Case bind", () => {
 		},
 	);
 
-	it.each([
-		{ question: "note", uuid: NOTE, repeat: undefined, parent: "/data" },
-		{ question: "kid", uuid: KID, repeat: KIDS, parent: "/data/kids" },
-	])(
+	const savedGuard = (value: Expression, repeat?: Uuid) =>
+		app([
+			own,
+			create({
+				...(repeat && { forEach: { repeat } }),
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "mk"],
+					...(repeat && { repeat }),
+				},
+				guardTypeExpressions: [{ guard: "text", value }],
+			}),
+		]);
+	it.each(answers)(
 		"keeps a saved type calculation that reads $question from the guard itself",
 		async ({ question, uuid, repeat, parent }) => {
 			const value = term({ kind: "field", uuid, spelling: "relative" });
-			const doc = app([
-				own,
-				create({
-					...(repeat && { forEach: { repeat } }),
-					placement: {
-						kind: "save-to-case",
-						path: ["nova_operations", "mk"],
-						...(repeat && { repeat }),
-					},
-					guardTypeExpressions: [{ guard: "text", value }],
-				}),
-			]);
+			const doc = savedGuard(value, repeat);
 			expect(gateCodes(doc)).toEqual([]);
 			const result = await readBack(doc, {
 				xml(source) {
@@ -486,6 +486,27 @@ describe("relative reads from a Save to Case bind", () => {
 			expect(visit?.guardTypeExpressions).toEqual([{ guard: "text", value }]);
 		},
 	);
+
+	it("refuses a guard calculation whose climb stops inside the check", async () => {
+		const doc = savedGuard(
+			term({ kind: "field", uuid: NOTE, spelling: "relative" }),
+		);
+		// From the nearest named ancestor (nova_operations), ../note would
+		// reach the answer. From the actual check it names a missing property.
+		const result = await readBack(doc, {
+			xml: (source) =>
+				replaceOnce(
+					source,
+					'calculate="../../../../../note"',
+					'calculate="../note"',
+				),
+		});
+		expect(result.defects).toEqual([]);
+		expect(result).toMatchObject({
+			kind: "account",
+			findings: [{ detail: { reason: "parse:relative-unknown" } }],
+		});
+	});
 
 	it("rebases an inherited condition and the text check on a guard's case ID", () => {
 		const kid = term({ kind: "field", uuid: KID, spelling: "current" });

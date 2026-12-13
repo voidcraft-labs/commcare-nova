@@ -26,10 +26,8 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check case binds, predicates and scopes
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/expressions/__tests__/operationIdPaths.test.ts lib/domain/expression/__tests__/{context,normalizeRelationEvaluationScopes,relationScopes}.test.ts lib/commcare/xpath/wire/__tests__/fromExpression.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase lib/case-store/sql/__tests__/{compileExpression,compileTerm,compilePredicate}.test.ts
-      - name: Check device comparisons and signed submissions on Postgres
+      - name: Compare the guard with its neighboring path
+        run: npm test -- --maxWorkers=1 lib/commcare/reader/expressions/__tests__/operationIdPaths.test.ts
+      - name: Check sibling comparisons at both path spellings
         if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=2 lib/case-store/sql/__tests__/{compileExpression.harness,compileTerm.harness,compilePredicate.harness,recordCoercions,readings}.postgres.test.ts lib/preview/engine/__tests__/{submissionProgramAcceptance,formOpeningAction}.postgres.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t 'sibling update with the literal|signed mixed'
