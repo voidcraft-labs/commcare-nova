@@ -165,14 +165,11 @@ def _stages(project, author, label, comparison=None):
         credential = operations.seed_api_user(unit, "moments@example.invalid", edit_locations=True)
     for stage in ("first", "later"):
         if stage == "later" and label == "members":
-            # Reopen the published Details and save the fields and tabs
-            # HQ now holds before taking the next source for Nova.
-            details = operations.held_app(unit, app_id).get_module(0).case_details.long
-            _details(
-                author, app_id, 0,
-                long=[column.to_json() for column in details.columns],
-                tabs=[tab.to_json() for tab in details.tabs],
-            )
+            # Open a fresh editor on the published Details. The next read
+            # must see what the browser and the save view kept together.
+            saved = pages.fresh_section_save(author.driver, unit, pages.CASE_DETAIL, app_id, menu_ids[0])
+            assert saved.save and saved.save.status == 200 and not saved.refused, (saved.alerts, saved.unsent)
+            assert not saved.run["pageErrors"], saved.run["pageErrors"]
         with hq_redis.shared(None), unit.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(unit):
             answers = retain.app_reads(author, app_id, credential)
             data, media = retain.project_data_reads(author, app_id, credential)
@@ -263,6 +260,14 @@ def _members(project, author):
     return replace(database, cases=(family, *children))
 
 
+def _check_member_filter(project):
+    tabs = operations.held_app(project.unit, project.app_id).get_module(0).case_details.long.tabs
+    condition = tabs[1].nodeset_filter
+    # Cedar must stay out because of this comparison, even after a save.
+    assert COMPARISONS["2020"].text in condition, condition
+    assert "part.1" in condition and "#user" not in condition, condition
+
+
 def _list(web, home, title, form=0):
     titles = [command["displayText"] for command in home["commands"]]
     selected = web.navigate([str(titles.index(title))])
@@ -328,13 +333,14 @@ def test_web_apps_keeps_hq_comparisons_beside_a_new_instant_filter(
 
 
 def test_web_apps_keeps_a_child_row_filter_on_the_selected_household(
-    hq, formplayer_runner, formplayer_documents, evidence,
+    hq, editor_driver, formplayer_runner, formplayer_documents, evidence,
 ):
     document = formplayer_documents["hq-case-management"]
     with webapps_hq.authored_project(document, "A") as project:
-        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        author = Authoring(project.unit, {}, document.id, editor_driver, project.unit.operation)
         database = _members(project, author)
         for stage in _stages(project, author, "members"):
+            _check_member_filter(project)
             with project.released(formplayer_runner, database=database) as release, release.run(f"members:{stage}"):
                 web = apps.web(formplayer_runner, release)
                 households = _list(web, web.navigate(), "Reviewed" if stage == "later" else "Households", form=1)

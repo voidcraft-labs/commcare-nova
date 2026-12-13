@@ -10,7 +10,7 @@ import pytest
 from proof.android import observe
 from proof.android.navigation import nav
 from proof.formplayer.test_case_list_moments import (
-    COMPARISONS, LOOKUP, PATIENTS, TAB, _check_patients, _features, _members, _patients, _stages,
+    COMPARISONS, LOOKUP, PATIENTS, TAB, _check_member_filter, _check_patients, _features, _members, _patients, _stages,
 )
 from proof.matrix.authoring import Authoring
 from proof.observe import services
@@ -94,12 +94,13 @@ def test_android_keeps_hq_comparisons_beside_a_new_instant_filter(android_docume
                 )
 
 
-def test_android_keeps_a_child_row_filter_on_the_selected_household(android_documents, hq, android_evidence):
+def test_android_keeps_a_child_row_filter_on_the_selected_household(android_documents, hq, editor_driver, android_evidence):
     document = android_documents["hq-case-management"]
     with webapps_hq.authored_project(document, "A") as project:
-        author = Authoring(project.unit, {}, document.id, operation=project.unit.operation)
+        author = Authoring(project.unit, {}, document.id, editor_driver, project.unit.operation)
         database = _members(project, author)
         for stage in _stages(project, author, "members"):
+            _check_member_filter(project)
             with project.released(services.formplayer(), database=database, label=f"members-{stage}") as release:
                 blobs = Blobs()
                 record = observe.app(
