@@ -120,7 +120,7 @@ import {
 	automaticCarriedTypes,
 	caseLinkEntriesOf,
 	directLinkEffects,
-	linkTypesDependOnLayout,
+	savedWriteTypesDependOnLayout,
 } from "@/lib/domain/caseLinkOwners";
 import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
 import {
@@ -2836,14 +2836,16 @@ function validateCreateTypeChoice(
 /** The generated block keeps the types that fixed its wire shape. A required
  * link can make an earlier conversion conditional, though, so a later saved
  * property must also fit the case left behind when the conversion skips.
- * Check each way of entering the same form that Preview can play. */
+ * Android can also supply a different type from the previous form,
+ * including to a change that only saves an answer. */
 function savedWriteTargets(
 	ctx: OperationRuleContext,
 	operations: readonly CaseOperation[],
 	placements: ReturnType<typeof planPlacements>["placements"],
 	order: ReturnType<typeof analyzeCaseOperationTargetOrder>,
 ): ReadonlyMap<Uuid, ReadonlySet<string>> {
-	if (!linkTypesDependOnLayout(operations)) return order.directTargetTypes;
+	if (!savedWriteTypesDependOnLayout(ctx.doc, ctx.formUuid, operations))
+		return order.directTargetTypes;
 	const saved = operations.filter(
 		(op) =>
 			op.writes?.length &&
@@ -2982,7 +2984,10 @@ export function changesHeldAcrossUnlikeDeclarations(
 	}
 	// Even the first change can receive a case that the preceding form
 	// converted before handing its ID to this one.
-	if (operations.length < 2 && !linkTypesDependOnLayout(operations))
+	if (
+		operations.length < 2 &&
+		!savedWriteTypesDependOnLayout(doc, formUuid, operations)
+	)
 		return found;
 	const placements = planPlacements(doc, formUuid).placements;
 	const order = analyzeCaseOperationTargetOrder(

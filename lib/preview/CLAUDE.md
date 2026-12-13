@@ -2377,9 +2377,13 @@ Where the rejected choice precedes the form command, its replacement
 opens the menu. Web Apps also rechecks a linked registration or child
 on an ordinary case-first list, whether or not it opens a sole match
 automatically. A Basic list offers all its configured case types.
-A link can supply that list with a bound
-case ID. Each form uses its own selection identity for the same physical
-datum, even when two named choices have different source forms. A second
+A replacement can come from the list's standalone Search. Verify the
+signed pending choice and the Search result before a claim, then
+check the claimed case against the original list.
+
+A link can supply that list with a bound case ID. Each form uses its
+own selection identity for the same physical datum, even when two
+named choices have different source forms. A second
 picker after the command still needs a separate answer. Android can keep
 the exact new case a registration just closed when its link supplies that
 ID, or the submitted primary that Previous kept on this menu.

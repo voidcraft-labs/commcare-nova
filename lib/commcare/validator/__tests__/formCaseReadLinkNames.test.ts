@@ -55,6 +55,7 @@ import {
 	coalesce,
 	concat,
 	count,
+	dateLiteral,
 	double,
 	eq,
 	formField,
@@ -65,7 +66,10 @@ import {
 	neq,
 	prop,
 	subcasePath,
+	switchCase,
+	switchExpr,
 	term,
+	today,
 	whenInput,
 } from "@/lib/domain/expression/builders";
 import { slotContext } from "@/lib/domain/expression/context";
@@ -455,6 +459,122 @@ describe("a saved case ID beside another connection", () => {
 		if (!options.guarded) home.keepTargetId = true;
 		return doc;
 	}
+
+	function householdLookups(expr: Expression) {
+		const doc = updateHome(expr, { guarded: true });
+		const update = doc.forms[HOUSEHOLD_VISIT].caseOperations?.[2];
+		const [home, guardian] = update?.links ?? [];
+		if (update?.action !== "update" || !home || !guardian)
+			throw new Error("Missing the member's two household links.");
+		guardian.target = { kind: "expression", expr: structuredClone(expr) };
+		home.nativeIndex = "lookup";
+		update.links = [guardian, home];
+		return { doc, update, home, guardian };
+	}
+
+	it.each(["guardian", "home"])(
+		"keeps home when one check covers both household lookups (%s first)",
+		async (first) => {
+			const { doc, update, home, guardian } = householdLookups(optional);
+			if (first === "home") update.links = [home, guardian];
+			expect(codes(doc)).toEqual([]);
+			expect(memberForm(doc).relevant).toBe(printed("home"));
+
+			// On first import either name can receive the identical check.
+			// Every create wrote only home, so the read still needs that name.
+			const reading = readHqApp(await inputFor(exportedBody(doc)));
+			if (reading.kind !== "read")
+				throw new Error(JSON.stringify(reading.findings));
+			expect(reading.defects).toEqual([]);
+			const adopted = reading.draft.doc;
+			expect(ancestorWalk(adopted, "member", "household")).toMatchObject({
+				kind: "one",
+				identifier: "home",
+			});
+		},
+	);
+
+	it("keeps home when only the later check uses its household ID", () => {
+		const id = concat(term(literal("id-")), optional);
+		const { doc, update, guardian } = householdLookups(id);
+		update.links?.unshift({
+			...guardian,
+			identifier: "contact",
+			target: { kind: "expression", expr: fixed },
+		});
+		expect(codes(doc)).toEqual([]);
+		expect(memberForm(doc).relevant).toBe(printed("home"));
+	});
+
+	it.each([
+		["a conditional ID", ifExpr(condition, fixed, optional)],
+		[
+			"a choice with a calculated fallback",
+			switchExpr(optional, [switchCase(literal("default"), fixed)], {
+				kind: "call",
+				fn: "substr",
+				args: [optional, term(literal(1))],
+			}),
+		],
+	] as const)("keeps home when both lookups use %s", (_, id) => {
+		const { doc } = householdLookups(id);
+		expect(codes(doc)).toEqual([]);
+		expect(memberForm(doc).relevant).toBe(printed("home"));
+	});
+
+	it.each([
+		["the clock", gt(today(), dateLiteral("2030-01-01"))],
+		[
+			"a fresh draw",
+			eq({ kind: "call", fn: "uuid", args: [term(literal(1))] }, literal("A")),
+		],
+		[
+			"a wildcard",
+			eq(
+				{ ...formField(answer), spelling: "absolute", rootWildcard: true },
+				literal("default"),
+			),
+		],
+	] as const)("cannot rely on both lookups testing %s", (_, test) => {
+		const { doc } = householdLookups(ifExpr(test, fixed, selected));
+		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+	});
+
+	it.each(["other ID", "other type", "no check", "fresh draw"])(
+		"still counts a possible miss on home with %s",
+		(change) => {
+			const { doc, guardian, home } = householdLookups(
+				change === "fresh draw"
+					? concat(term(literal("id-")), {
+							kind: "call",
+							fn: "uuid",
+							args: [term(literal(1))],
+						})
+					: optional,
+			);
+			if (change === "other ID")
+				guardian.target = { kind: "expression", expr: fixed };
+			if (change === "other type") home.targetType = "pet";
+			if (change === "no check") guardian.nativeIndex = "lookup";
+			expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+		},
+	);
+
+	it("compares the opening types even when both links say household", () => {
+		const { doc, update } = householdLookups(fixed);
+		update.target = { kind: "expression", expr: term(literal("member-42")) };
+		// The guard checks for a pet at opening. The independent household
+		// lookup misses on that same ID, clearing home on a successful update.
+		doc.forms[HOUSEHOLD_VISIT].caseOperations?.splice(2, 0, {
+			uuid: OP("convert"),
+			id: "convert",
+			action: "update",
+			caseType: "pet",
+			target: { kind: "expression", expr: fixed },
+			retype: "household",
+		});
+		expect(codes(doc)).toEqual(["FORM_CASE_READ_ACROSS_SEVERAL_LINKS"]);
+	});
 
 	it.each([
 		["an optional answer", optional],

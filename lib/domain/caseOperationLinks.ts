@@ -5,12 +5,16 @@ import {
 } from "./advancedEntryDatums";
 import type { BlueprintDoc } from "./blueprint";
 import { formSelectsSeveralCases } from "./caseEffectLayout";
+import { sameCaseOperationTargetIdentity } from "./caseOperationDependencies";
 import { normalizeCaseScalarTextValue } from "./caseScalarText";
+import { caseOperationExpressionSnapshotTypes } from "./caseTargetOrder";
 import { caseWriteValueField } from "./caseWriteViews";
 import { entrySelections, rootSelectionAlignment } from "./entryDatumSupplies";
 import { entryPointAt, listedFormLinkPause } from "./entryPoints";
+import { type ExpressionNode, expressionChildren } from "./expression/children";
 import { fixedChoiceText } from "./expression/choiceValue";
-import type { Expression } from "./expression/types";
+import { type Expression, isInstanceArm, isTerm } from "./expression/types";
+import { functionRow } from "./expression/vocabulary/functions";
 import { isDeviceCaseOptionsSource } from "./fields";
 import { entrySelectionSettings, formContentUuid } from "./formEntryCases";
 import {
@@ -209,6 +213,74 @@ function testedAnswer(value: Expression, test: Expression): boolean {
 	return matches(test.left, test.right) || matches(test.right, test.left);
 }
 
+/** The index and the guard evaluate separate copies of the formula.
+ * Every branch and test must use only inputs shared by both binds in
+ * this row. A relative path can start on a candidate case and a wildcard
+ * can miss a concrete answer change. */
+function sharedLookupInput(value: ExpressionNode): boolean {
+	if (isTerm(value))
+		return (
+			value.kind === "literal" ||
+			value.kind === "choice" ||
+			value.kind === "session-datum" ||
+			value.kind === "selected-case-row-id" ||
+			(value.kind === "field" &&
+				value.spelling !== "relative" &&
+				!value.role &&
+				!value.filters &&
+				!value.rootWildcard)
+		);
+	if (
+		isInstanceArm(value) ||
+		value.kind === "table-lookup" ||
+		value.kind === "choice-name"
+	)
+		return false;
+	if (value.kind === "call")
+		return (
+			value.fn !== "position" &&
+			functionRow(value.fn)?.effect === "pure" &&
+			value.args.every(sharedLookupInput)
+		);
+	const children = expressionChildren(value);
+	// Other leaves, including now() and today(), supply their own input.
+	if (!children.length)
+		return value.kind === "match-all" || value.kind === "match-none";
+	return children.every(
+		(child) => child.kind !== "relation" && sharedLookupInput(child.value),
+	);
+}
+
+/** One required match protects every copy of that selector in the block,
+ * whichever name the reader assigned the check to. A saved lookup always
+ * tests its label. A guarded link can test an earlier type after a retype. */
+function lookupHasGuard(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	operation: CaseOperation,
+	link: CaseOperationLink,
+): boolean {
+	const { target } = link;
+	if (target?.kind !== "expression" || !sharedLookupInput(target.expr))
+		return false;
+	let opening: ReadonlyMap<number, string> | undefined;
+	for (const [index, other] of (operation.links ?? []).entries()) {
+		if (
+			!linkRequiresTypeGuard(other) ||
+			caseLinkUsesLookup(doc, formUuid, operation, other) ||
+			other.target?.kind !== "expression" ||
+			!sameCaseOperationTargetIdentity(target, other.target)
+		)
+			continue;
+		opening ??= caseOperationExpressionSnapshotTypes(doc, formUuid).get(
+			operation.uuid,
+		)?.links;
+		if ((opening?.get(index) ?? other.targetType) === link.targetType)
+			return true;
+	}
+	return false;
+}
+
 /** A guarded ID must resolve or the whole submission fails. A direct
  * formula or a worker lookup without a restored row can submit an empty ID. */
 export function caseLinkCanClear(
@@ -217,12 +289,9 @@ export function caseLinkCanClear(
 	operation: CaseOperation,
 	link: CaseOperationLink,
 ): boolean {
-	if (
-		link.target === null ||
-		link.target.kind === "worker-record" ||
-		caseLinkUsesLookup(doc, formUuid, operation, link)
-	)
-		return true;
+	if (link.target === null || link.target.kind === "worker-record") return true;
+	if (caseLinkUsesLookup(doc, formUuid, operation, link))
+		return !lookupHasGuard(doc, formUuid, operation, link);
 	if (link.target.kind !== "expression" || !link.keepTargetId) return false;
 
 	function supply(output: Expression): IdSupply {

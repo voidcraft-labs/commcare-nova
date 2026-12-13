@@ -59,7 +59,11 @@ import {
 	caseWriteValueField,
 } from "./caseWriteViews";
 import { detailTileSharesRowAcrossTabs } from "./detailTabs";
-import { entrySelections, rootSelectionAlignment } from "./entryDatumSupplies";
+import {
+	allocatedCaseKey,
+	entrySelections,
+	rootSelectionAlignment,
+} from "./entryDatumSupplies";
 import { CASE_TYPE_PATTERN, type Expression } from "./expression/types";
 import { walkExpressionTerms } from "./expression/walk";
 import { isCaptureField, isContainer } from "./fields";
@@ -897,6 +901,31 @@ function candidateNewCases(
 	return candidates;
 }
 
+/** The entries before an automatic link asks for any further creates.
+ * A repeated open takes a position, and an ID minted inside a saved
+ * block takes none. A named choice can consume only an actual tag. */
+function openingPositions(doc: BlueprintDoc, formUuid: Uuid, moduleUuid: Uuid) {
+	const positions = new Map<Uuid, number>();
+	if (computeKindTriggers(doc, moduleUuid, false).length) {
+		buildEntryActionPlan(doc, formUuid, new Set()).actions.opens.forEach(
+			(open, index) => {
+				if (!open.repeat) positions.set(open.operationUuid, index);
+			},
+		);
+	} else {
+		const slots = basicCaseSlots(doc, formUuid);
+		const form = doc.forms[formUuid];
+		const own =
+			form.type === "registration" && slots.own?.kind === "basic"
+				? form.caseOperations?.find((op) => op.action === "own")
+				: undefined;
+		if (own) positions.set(own.uuid, 0);
+		for (const subcase of slots.subcases)
+			positions.set(subcase.operationUuid, subcase.index + (own ? 1 : 0));
+	}
+	return positions;
+}
+
 /** One selection datum of a frame: the key that stands for its id
  *  (`entrySelections`) and its case type. */
 interface FrameSelection {
@@ -1031,15 +1060,15 @@ function computeCarriedCreates(
 	if (moduleUuid === undefined) return new Map();
 	const candidates = candidateNewCases(doc, formUuid, moduleUuid);
 	if (candidates.length === 0) return new Map();
-	// A candidate's key is one no selection's key takes, as its id
-	// (`case_id_new_<type>_<n>`) is one no selection datum takes.
+	// Consuming an opening tag can only affect a later choice.
+	let positions: ReadonlyMap<Uuid, number> | undefined;
 	const source = [
 		...frameSelections(doc, moduleUuid, formUuid).map((row) => ({
 			...row,
 			candidate: undefined,
 		})),
-		...candidates.map((candidate, index) => ({
-			key: JSON.stringify(["new", index]),
+		...candidates.map((candidate) => ({
+			key: undefined,
 			caseType: candidate.caseType as string | undefined,
 			candidate: candidate.operationUuid,
 		})),
@@ -1057,15 +1086,26 @@ function computeCarriedCreates(
 			linkTargetResolves(doc, target)
 		) {
 			let unused = [...source];
-			for (const datum of targetSelections(doc, target)) {
+			const selections = targetSelections(doc, target);
+			for (const [at, datum] of selections.entries()) {
 				const match = unused.find(
 					(candidate) =>
 						candidate.caseType !== undefined &&
 						candidate.caseType === datum.caseType,
 				);
 				if (match === undefined) continue;
-				unused = unused.filter((candidate) => candidate.key !== datum.key);
 				if (match.candidate !== undefined) carry(match.candidate, link.uuid);
+				if (at === selections.length - 1) break;
+				unused = unused.filter((row) => {
+					if (row.candidate === undefined) return row.key !== datum.key;
+					positions ??= openingPositions(doc, formUuid, moduleUuid);
+					const index = positions.get(row.candidate);
+					return (
+						index === undefined ||
+						!row.caseType ||
+						allocatedCaseKey(row.caseType, index) !== datum.key
+					);
+				});
 			}
 		}
 		const read = [
@@ -1176,6 +1216,7 @@ export function advancedKindTriggers(
 function computeKindTriggers(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
+	includeLinks = true,
 ): readonly AdvancedKindReason[] {
 	const module = doc.modules[moduleUuid];
 	if (module === undefined) return [];
@@ -1194,6 +1235,7 @@ function computeKindTriggers(
 		if (!form || form.shadowOf) continue;
 		if (usesFormEntryActions(form))
 			found.push({ kind: "form-entry", formUuid });
+		if (!includeLinks) continue;
 		const links = carriedCreates(doc, formUuid);
 		if (links.size === 0) continue;
 		const carriedSet = new Set(links.keys());
@@ -1348,8 +1390,21 @@ function entryActionPlan(doc: BlueprintDoc, formUuid: Uuid): EntryActionPlan {
 	}
 	const known = forms.get(formUuid);
 	if (known !== undefined) return known;
+	const result = buildEntryActionPlan(
+		doc,
+		formUuid,
+		new Set(carriedCreates(doc, formUuid).keys()),
+	);
+	forms.set(formUuid, result);
+	return result;
+}
+
+function buildEntryActionPlan(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	carriedSet: ReadonlySet<Uuid>,
+): EntryActionPlan {
 	const f = caseSlotFacts(doc, formUuid);
-	const carriedSet = new Set(carriedCreates(doc, formUuid).keys());
 	const sharedBy = new Map<Uuid, Uuid>();
 	for (const [createUuid, close] of sharingCloses(f))
 		sharedBy.set(close.uuid, createUuid);
@@ -1419,15 +1474,13 @@ function entryActionPlan(doc: BlueprintDoc, formUuid: Uuid): EntryActionPlan {
 			opened.add(op.uuid);
 		}
 	}
-	const result: EntryActionPlan = {
+	return {
 		actions: { opens, workerLoad },
 		updateSources: updateSourcesByLoad(loadUpdates),
 		chainHeld,
 		workerHeld,
 		openHeld,
 	};
-	forms.set(formUuid, result);
-	return result;
 }
 
 /** Every element name the form's data root holds that a load's

@@ -35,7 +35,7 @@ import {
 	targetsOpeningChoice,
 } from "./caseTargetOrder";
 import { caseOperationLinkTypes } from "./caseTypeFormula";
-import { entrySelections } from "./entryDatumSupplies";
+import { allocatedCaseKey, entrySelections } from "./entryDatumSupplies";
 import { visitAssignmentOutputs } from "./expression/typeChecker";
 import type { Expression } from "./expression/types";
 import { walkExpressionNodes } from "./expression/walk";
@@ -242,10 +242,15 @@ function observedTypes(
 	return result;
 }
 
+function frameDoc(doc: BlueprintDoc | PersistableDoc): BlueprintDoc {
+	return "fieldParent" in doc ? doc : asWalkableDoc(doc);
+}
+
 interface Allocation {
 	readonly operationUuid: Uuid;
 	readonly caseType: string;
 	readonly own: boolean;
+	readonly index: number;
 }
 
 /** Only root opens get an ID in the entry. A Basic child gets one even
@@ -268,20 +273,30 @@ function frameAllocations(
 	const owner = firstModuleListingForm(doc.formOrder, entry);
 	const menu = owner === undefined ? undefined : doc.modules[owner];
 	if (!menu) return [];
-	const source = "fieldParent" in doc ? doc : asWalkableDoc(doc);
+	const source = frameDoc(doc);
 	// A parent selector's final eligibility itself depends on these
 	// connections. Read only the triggers, as for the entry's choices.
 	if (advancedKindTriggers(source, menu.uuid).length)
-		return advancedEntryActions(source, entry).opens.filter(
-			(open) => !open.repeat,
+		return advancedEntryActions(source, entry).opens.flatMap((open, index) =>
+			open.repeat ? [] : [{ ...open, index }],
 		);
 	const own = operations.find((op) => op.action === "own");
+	const registration =
+		own && menu.caseType && registrationMintsOwnCaseId(source, entry)
+			? [
+					{
+						operationUuid: own.uuid,
+						caseType: menu.caseType,
+						own: true,
+						index: 0,
+					},
+				]
+			: [];
 	return [
-		...(own && menu.caseType && registrationMintsOwnCaseId(source, entry)
-			? [{ operationUuid: own.uuid, caseType: menu.caseType, own: true }]
-			: []),
+		...registration,
 		...rootBasicSubcaseCreates(source, entry).map((child) => ({
 			...child,
+			index: child.index + registration.length,
 			own: false,
 		})),
 	];
@@ -302,7 +317,7 @@ function frameChoices(doc: PersistableDoc, entry: Uuid): FrameChoice[] {
 	const owner = firstModuleListingForm(doc.formOrder, entry);
 	const menu = owner === undefined ? undefined : doc.modules[owner];
 	if (!menu) return [];
-	const source = "fieldParent" in doc ? doc : asWalkableDoc(doc);
+	const source = frameDoc(doc);
 	const selections = entrySelections(
 		source,
 		{
@@ -375,11 +390,11 @@ function automaticSource(
 	// Automatic matching consumes selections before newly allocated IDs,
 	// in entry order and under their original declared types.
 	const choices = frameChoices(doc, entry);
-	for (const { operationUuid, caseType } of allocations)
+	for (const { operationUuid, caseType, index } of allocations)
 		choices.push({
 			uuid: operationUuid,
 			caseType,
-			key: `created:${operationUuid}`,
+			key: allocatedCaseKey(caseType, index),
 		});
 	if (!choices.length) return;
 	const owner = firstModuleListingForm(doc.formOrder, content);
@@ -1164,6 +1179,33 @@ type DirectLinkEffect = {
 	readonly incoming: ReadonlySet<string>;
 };
 
+/** A direct write can use the case Android passed in. An unplaced
+ * change still needs its placement plan to decide if it uses Save to Case. */
+function canWriteOpeningCase(op: CaseOperation): boolean {
+	return (
+		!!op.writes?.length &&
+		(!op.placement || op.placement.kind === "save-to-case") &&
+		(op.action === "own" || op.target?.kind === "session" || directChoice(op))
+	);
+}
+
+/** A form link can supply another type even if the receiving form
+ * writes no index. Avoid tracing a form that has no incoming route. */
+export function savedWriteTypesDependOnLayout(
+	doc: PersistableDoc,
+	formUuid: Uuid,
+	operations: readonly CaseOperation[],
+): boolean {
+	if (linkTypesDependOnLayout(operations)) return true;
+	if (!declaresAndroid(doc) || !operations.some(canWriteOpeningCase))
+		return false;
+	const { incoming, shared } = entryRoutes(doc);
+	return (
+		incoming.has(formUuid) ||
+		(shared.get(formUuid)?.some((entry) => incoming.has(entry)) ?? false)
+	);
+}
+
 /** A direct link can still run after a conditional change was skipped.
  * Keep the types that can actually reach the change separate from the
  * types that determined the shape of its generated update. */
@@ -1176,9 +1218,23 @@ export function directLinkEffects(
 ): ReadonlyMap<Uuid, DirectLinkEffect> {
 	const effects = new Map<Uuid, DirectLinkEffect>();
 	const operations = orderedCaseOperations(doc.forms[formUuid]);
-	if (linkTypesDependOnLayout(operations))
+	const incoming = operations.some(canWriteOpeningCase)
+		? automaticCarriedTypes(doc, entryUuid)
+		: undefined;
+	// An ordinary handoff of the declared type adds no destination.
+	const carriedChoices = incoming?.size
+		? orderCaseSelections(doc, entryUuid).flatMap((row) => {
+				const types = incoming.get(row.uuid);
+				return types && (types.size > 1 || !types.has(row.caseType))
+					? [row.uuid]
+					: [];
+			})
+		: [];
+	if (carriedChoices.length || linkTypesDependOnLayout(operations))
 		linkedCaseTypes(doc, formUuid, operations, moduleType, order, {
 			effects,
+			incoming,
+			carriedChoices,
 			entryUuid,
 		});
 	return effects;
@@ -1218,6 +1274,8 @@ function linkedCaseTypes(
 	submission:
 		| {
 				effects?: Map<Uuid, DirectLinkEffect>;
+				incoming?: Carried;
+				carriedChoices?: readonly Uuid[];
 				entryUuid: Uuid;
 		  }
 		| {
@@ -1352,7 +1410,7 @@ function linkedCaseTypes(
 		moduleType,
 		operations,
 		submission.entryUuid,
-		carry?.incoming,
+		submission.incoming,
 		unbound,
 		allocations,
 	);
@@ -1388,12 +1446,19 @@ function linkedCaseTypes(
 		for (const id of carry.final.keys())
 			consumers.set(id, new Map([["[]", id]]));
 	const representative = new Map<Uuid, Id>();
-	const linkedIds = new Set(
+	const observedIds = new Set(
 		operations.filter((op) => op.links?.length).map(address),
 	);
+	// Trace the receiving choice through the same earlier changes as an
+	// indexed case. Other choices keep their ordinary write checks.
+	if ("carriedChoices" in submission && submission.carriedChoices)
+		for (const uuid of submission.carriedChoices) {
+			const id = opening.selected.get(uuid);
+			if (id !== undefined) observedIds.add(id);
+		}
 	for (const op of operations) {
 		const target = address(op);
-		if (carry || target === undefined || !linkedIds.has(target)) continue;
+		if (carry || target === undefined || !observedIds.has(target)) continue;
 		if (!effects && !op.links?.length) continue;
 		const groups = consumers.get(target) ?? new Map<string, Id>();
 		const key = JSON.stringify([...(prerequisites.get(op.uuid) ?? [])].sort());

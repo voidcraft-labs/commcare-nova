@@ -153,7 +153,7 @@ def _journey(editor_driver, evidence, walk):
             source = held.get_form(review)
             [child] = source.actions.subcases
             assert (child.case_type, child.condition.type, child.name_update.question_path) == (
-                "episode", "never", "/data/episode_name",
+                "episode", "never", "/data/episode_name" if stage == "original" else "/data/nova_trimmed_episode_name",
             )
             [link] = source.form_links
             assert source.post_form_workflow == "form" and not link.datums

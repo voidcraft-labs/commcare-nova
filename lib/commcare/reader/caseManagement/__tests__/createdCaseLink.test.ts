@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	caseListConfig,
+} from "@/lib/__tests__/docHelpers";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import {
 	formLinkProjectionContext,
@@ -18,6 +22,7 @@ import {
 import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
 import { concat, formField, literal, term } from "@/lib/domain/expression";
+import { proseText } from "@/lib/domain/prose";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { readHqApp } from "./heldReading";
 
@@ -34,10 +39,11 @@ const referral = {
 	relationship: "child",
 } as const;
 
-/** The inactive Basic action allocates an episode ID. Save to Case creates
- * that episode and changes its type. HQ matches the first episode ID in the
- * entry, even when another action allocated the ID that Save to Case uses. */
-function linkedEpisodes(slot: 0 | 1, separate = false) {
+/** A numbered slot supplies its ID to Save to Case. In the repeat and
+ * block examples, Basic and Save to Case each create their own episode. */
+function episodeDoc(scenario: 0 | 1 | "repeat" | "block", separate = false) {
+	const copyId = typeof scenario === "number";
+	const slot = scenario === 1 || scenario === "repeat" ? 1 : 0;
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
 	const doc = buildDoc({
 		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
@@ -107,7 +113,20 @@ function linkedEpisodes(slot: 0 | 1, separate = false) {
 	};
 	const source = doc.forms[SOURCE].caseOperations;
 	if (!source) throw new Error("Expected a household follow-up.");
-	if (slot === 1)
+	if (scenario === "block")
+		source.push({
+			uuid: testUuid("another-household"),
+			id: "another_household",
+			action: "create",
+			caseType: "household",
+			target: { kind: "new" },
+			name: term(formField(NAME)),
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "another_household"],
+			},
+		});
+	if (scenario === 1)
 		source.push({
 			...child,
 			uuid: testUuid("first-episode"),
@@ -119,21 +138,45 @@ function linkedEpisodes(slot: 0 | 1, separate = false) {
 		datum: { kind: "new-child-case", caseType: "episode", operation: CHILD },
 	});
 	source.push(
-		{ ...child, condition: { kind: "match-none" as const } },
+		copyId ? { ...child, condition: { kind: "match-none" as const } } : child,
 		{
 			uuid: testUuid("review-episode"),
 			id: "review",
 			action: "create",
 			caseType: "episode",
-			target: {
-				kind: "new",
-				expr: allocated,
-			},
+			target: copyId ? { kind: "new", expr: allocated } : { kind: "new" },
 			name: term(formField(NAME)),
 			...(!separate && { retype: "reviewed" }),
 			placement: { kind: "save-to-case", path: ["nova_operations", "review"] },
 		},
 	);
+	if (scenario === "repeat") {
+		const repeat = testUuid("past-episodes");
+		const name = testUuid("past-episode-name");
+		addFixtureField(doc, SOURCE, {
+			uuid: repeat,
+			id: "past_episodes",
+			kind: "repeat",
+			repeat_mode: "user_controlled",
+			label: proseText("Past episodes"),
+		});
+		addFixtureField(doc, repeat, {
+			uuid: name,
+			id: "past_name",
+			kind: "text",
+			label: proseText("Past episode name"),
+		});
+		// The root child holds index 1. This row takes index 0 even though
+		// the repeat's operations follow the root operations in the form.
+		source.push({
+			...child,
+			uuid: testUuid("past-episode"),
+			id: "past_episode",
+			forEach: { repeat },
+			name: term(formField(name)),
+			placement: { kind: "basic", slot: "subcase-row" },
+		});
+	}
 	if (separate)
 		source.push({
 			action: "update",
@@ -168,11 +211,20 @@ function linkedEpisodes(slot: 0 | 1, separate = false) {
 			placement: { kind: "save-to-case", path: ["nova_operations", "episode"] },
 		},
 	];
+	return doc;
+}
+
+function projectedDatums(doc: ReturnType<typeof episodeDoc>) {
 	blueprintDocSchema.parse(toPersistableDoc(doc));
 	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 	const link = projectAfterSubmit(doc, formLinkProjectionContext(doc), SOURCE);
-	expect(link?.links[0]?.children).toContainEqual({
+	return link?.links[0]?.children.filter((child) => child.type === "datum");
+}
+
+function linkedEpisodes(slot: 0 | 1, separate = false) {
+	const doc = episodeDoc(slot, separate);
+	expect(projectedDatums(doc)).toContainEqual({
 		type: "datum",
 		id: "case_id",
 		value: sessionDataRef("case_id_new_episode_0"),
@@ -180,12 +232,7 @@ function linkedEpisodes(slot: 0 | 1, separate = false) {
 	return doc;
 }
 
-it("keeps the referral on both the listed episode and the reviewed case Android carries into the form", async () => {
-	const doc = linkedEpisodes(0);
-	const graph = appCaseRelationCatalog(doc);
-	expect(graph.edges("episode", "referral")).toEqual([referral]);
-	expect(graph.edges("reviewed", "referral")).toEqual([referral]);
-
+async function readEpisodes(doc: ReturnType<typeof episodeDoc>) {
 	const outcome = readHqApp(
 		await inputFor(exportedBody(doc), {
 			recordDialect: recordDialectRoundTrip,
@@ -194,7 +241,16 @@ it("keeps the referral on both the listed episode and the reviewed case Android 
 	if (outcome.kind !== "read")
 		throw new Error(JSON.stringify(outcome.findings));
 	expect(outcome.defects).toEqual([]);
-	const read = outcome.draft.doc;
+	return outcome.draft.doc;
+}
+
+it("keeps the referral on both the listed episode and the reviewed case Android carries into the form", async () => {
+	const doc = linkedEpisodes(0);
+	const graph = appCaseRelationCatalog(doc);
+	expect(graph.edges("episode", "referral")).toEqual([referral]);
+	expect(graph.edges("reviewed", "referral")).toEqual([referral]);
+
+	const read = await readEpisodes(doc);
 	const source = read.forms[read.formOrder[read.moduleOrder[0]][0]];
 	const creates = source.caseOperations?.filter((op) => op.action === "create");
 	expect(creates).toMatchObject([
@@ -226,14 +282,8 @@ it("follows a raw update of the child ID before passing it to the next form", as
 	const doc = linkedEpisodes(0, true);
 	const graph = appCaseRelationCatalog(doc);
 	expect(graph.edges("reviewed", "referral")).toEqual([referral]);
-	const read = readHqApp(
-		await inputFor(exportedBody(doc), {
-			recordDialect: recordDialectRoundTrip,
-		}),
-	);
-	if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
-	expect(read.defects).toEqual([]);
-	const stored = new CaseRelationCatalog(read.draft.doc.caseTypes ?? []);
+	const read = await readEpisodes(doc);
+	const stored = new CaseRelationCatalog(read.caseTypes ?? []);
 	expect(stored.edges("reviewed", "referral")).toEqual([referral]);
 });
 
@@ -242,3 +292,108 @@ it("leaves the referral off the reviewed case when the link carries its earlier 
 	expect(graph.edges("episode", "referral")).toEqual([referral]);
 	expect(graph.edges("reviewed", "referral")).toEqual([]);
 });
+
+function chooseTwoEpisodes(
+	doc: ReturnType<typeof episodeDoc>,
+	firstTag: string,
+) {
+	doc.forms[FOLLOWUP].caseSelections = [firstTag, "current"].map(
+		(tag, index) => ({
+			uuid: testUuid(`episode-choice-${index}`),
+			name: index === 0 ? "Earlier episode" : "Current episode",
+			tag,
+			caseType: "episode",
+			source: { kind: "choose", module: EPISODES },
+		}),
+	);
+}
+
+// HQ removes the first generated ID only when the first choice has that
+// same tag. The second choice supplies the record that saves the referral.
+it.each([
+	{ firstTag: "new_episode_0", current: 1, reviewed: [referral] },
+	{ firstTag: "earlier", current: 0, reviewed: [] },
+])(
+	"carries episode $current into the second choice when the first tag is $firstTag",
+	async ({ firstTag, current, reviewed }) => {
+		const doc = episodeDoc(1);
+		chooseTwoEpisodes(doc, firstTag);
+		expect(projectedDatums(doc)).toEqual([
+			{
+				type: "datum",
+				id: `case_id_${firstTag}`,
+				value: sessionDataRef("case_id_new_episode_0"),
+			},
+			{
+				type: "datum",
+				id: "case_id_current",
+				value: sessionDataRef(`case_id_new_episode_${current}`),
+			},
+		]);
+		const graph = appCaseRelationCatalog(doc);
+		expect(graph.edges("episode", "referral")).toEqual([referral]);
+		expect(graph.edges("reviewed", "referral")).toEqual(reviewed);
+
+		const read = await readEpisodes(doc);
+		const stored = new CaseRelationCatalog(read.caseTypes ?? []);
+		expect(stored.edges("episode", "referral")).toEqual([referral]);
+		expect(stored.edges("reviewed", "referral")).toEqual(reviewed);
+	},
+);
+
+// A repeated Basic child occupies a slot without supplying a session ID.
+// A create held in Save to Case takes no slot at all.
+it.each([
+	{ before: "repeat", firstTag: "new_episode_0", slot: 1 },
+	{ before: "block", firstTag: "new_episode_1", slot: 0 },
+] as const)(
+	"carries the same root episode into both choices with a preceding $before",
+	async ({ before, firstTag, slot }) => {
+		const doc = episodeDoc(before);
+		chooseTwoEpisodes(doc, firstTag);
+		expect(projectedDatums(doc)).toEqual([
+			{
+				type: "datum",
+				id: `case_id_${firstTag}`,
+				value: sessionDataRef(`case_id_new_episode_${slot}`),
+			},
+			{
+				type: "datum",
+				id: "case_id_current",
+				value: sessionDataRef(`case_id_new_episode_${slot}`),
+			},
+		]);
+		const graph = appCaseRelationCatalog(doc);
+		expect(graph.edges("episode", "referral")).toEqual([referral]);
+		expect(graph.edges("reviewed", "referral")).toEqual([]);
+
+		const read = await readEpisodes(doc);
+		const source = read.forms[read.formOrder[read.moduleOrder[0]][0]];
+		const creates = source.caseOperations?.filter(
+			(op) => op.action === "create",
+		);
+		expect(creates).toHaveLength(3);
+		expect(creates).toContainEqual(
+			expect.objectContaining({
+				caseType: "episode",
+				placement: { kind: "basic", slot: "subcase", index: slot },
+			}),
+		);
+		expect(creates).toContainEqual(
+			expect.objectContaining(
+				before === "repeat"
+					? { placement: { kind: "basic", slot: "subcase-row" } }
+					: {
+							caseType: "household",
+							placement: expect.objectContaining({ kind: "save-to-case" }),
+						},
+			),
+		);
+		const review = creates?.find((op) => op.retype === "reviewed");
+		expect(review?.placement?.kind).toBe("save-to-case");
+		expect(review?.target).toEqual({ kind: "new" });
+		const stored = new CaseRelationCatalog(read.caseTypes ?? []);
+		expect(stored.edges("episode", "referral")).toEqual([referral]);
+		expect(stored.edges("reviewed", "referral")).toEqual([]);
+	},
+);

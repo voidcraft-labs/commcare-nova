@@ -110,6 +110,7 @@ import {
 import type { SaveToCasePlacement } from "@/lib/domain/placements";
 import { proseText } from "@/lib/domain/prose";
 import { parseLookupRevision } from "@/lib/lookup/schema";
+import { allocatedChildDoc } from "@/lib/preview/app-tests/__tests__/allocatedChild";
 import { assertAdmittedDoc } from "./admittedDoc";
 
 function uuidByFieldId(doc: BlueprintDoc, id: string): Uuid {
@@ -2224,10 +2225,18 @@ describe("incremental maintenance", () => {
 		return { doc, source, own, change };
 	}
 
-	it.each(["column", "write only", "undeclared"] as const)(
+	it.each([
+		"column",
+		"write only",
+		"without index",
+		"undeclared",
+		"changed writer",
+	] as const)(
 		"checks the incoming property for a lone write after an Android form link (%s)",
 		async (declaration) => {
 			const { doc, own, change } = guardedObservation("int");
+			if (declaration === "without index" || declaration === "changed writer")
+				delete own.links;
 			if (declaration === "column")
 				doc.modules[chosen.villages].caseListConfig = caseListConfig([
 					{ field: "observation", header: "Observation" },
@@ -2254,9 +2263,33 @@ describe("incremental maintenance", () => {
 			expect(held(after)).toEqual(
 				declaration === "undeclared" ? [] : [own.uuid],
 			);
-			const result = readHqApp(await readBackInput(after, servedExport(after)));
+			// A new writer in HQ supplies a current type. Only a property
+			// absent from the reading can need the previous declaration.
+			const published =
+				declaration === "changed writer"
+					? produce(after, (draft) => {
+							const property = draft.caseTypes
+								?.find((type) => type.name === "village")
+								?.properties.find((item) => item.name === "observation");
+							const writer = draft.forms[
+								chosen.villageForm
+							].caseOperations?.find((op) => op.action === "own");
+							if (!property || !writer)
+								throw new Error("Expected the village property and form.");
+							property.data_type = "text";
+							writer.writes = [
+								{
+									property: "observation",
+									value: term(formField(uuidByFieldId(after, "village_note"))),
+								},
+							];
+						})
+					: after;
+			const result = readHqApp(
+				await readBackInput(after, servedExport(published)),
+			);
 			expect(result.defects).toEqual([]);
-			if (declaration === "undeclared") {
+			if (declaration === "undeclared" || declaration === "changed writer") {
 				if (result.kind !== "read")
 					throw new Error(JSON.stringify(result.findings));
 				return;
@@ -2269,8 +2302,46 @@ describe("incremental maintenance", () => {
 		},
 	);
 
-	it("rechecks the receiving form when Android can pass a village to a saved answer before its guard", () => {
-		const { doc, source, change } = guardedObservation("date");
+	it("checks the saved answer on a retyped child even when Finish writes no index", () => {
+		const { doc, finish } = allocatedChildDoc(testUuid("reviewed-child"));
+		const own = doc.forms[finish].caseOperations?.find(
+			(op) => op.action === "own",
+		);
+		if (!own?.writes?.length || own.links?.length)
+			throw new Error("Expected a saved note without a connection.");
+		own.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", "finish_episode"],
+		};
+		for (const type of doc.caseTypes ?? []) {
+			const note = type.properties.find((item) => item.name === "note");
+			if (note) note.data_type = type.name === "reviewed" ? "date" : "text";
+		}
+		// Web Apps rechecks the episode choice. Android carries the ID of
+		// the reviewed case allocated by the preceding form.
+		doc.appSettings.runsOnlyOn = "web-apps";
+		doc.refIndex = buildReferenceIndex(doc);
+		assertAdmittedDoc(doc);
+		const result = mutationCommitVerdict(
+			doc,
+			[{ kind: "setAppSettings", settings: { runsOnlyOn: "android" } }],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(result.ok ? [] : result.findings).toContainEqual(
+			expect.objectContaining({
+				code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
+				location: expect.objectContaining({ formUuid: finish }),
+				details: expect.objectContaining({ reason: "type-change" }),
+			}),
+		);
+	});
+
+	function checkReceivingForm(guarded: boolean) {
+		const { doc, source, own, change } = guardedObservation("date");
+		if (!guarded) {
+			delete own.links;
+			doc.refIndex = buildReferenceIndex(doc);
+		}
 		assertAdmittedDoc(doc);
 		const full = mutationCommitVerdict(
 			doc,
@@ -2304,7 +2375,12 @@ describe("incremental maintenance", () => {
 				patch: { label: proseText("New note") },
 			})?.formUuids,
 		).toEqual(new Set([source.uuid]));
-	});
+	}
+
+	it.each([true, false])(
+		"rechecks the receiving form when Android can pass a village to a saved answer (guarded %s)",
+		checkReceivingForm,
+	);
 
 	it.each(["ordinary", "shared"] as const)(
 		"rechecks a village picker when moving a type change in the %s entry passing a case on Android",

@@ -91,7 +91,7 @@ export interface ServerSearchRequest {
 	 * commands on an Advanced menu, without a pending form entry. */
 	readonly listPurpose?: WorkerListPurpose;
 	readonly formEntry?: {
-		/** An App Test can also be walking a Basic menu's own choice. */
+		/** The form's route can also be walking a Basic menu's own choice. */
 		readonly routeModuleUuid?: Uuid;
 		readonly chosenCaseIds: Readonly<Record<string, string>>;
 		readonly sessionData: Readonly<Record<string, string>>;

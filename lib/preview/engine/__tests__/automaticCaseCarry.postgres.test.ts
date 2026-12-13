@@ -37,7 +37,7 @@ import {
 } from "@/lib/domain/expression";
 import { carriedFormChoices } from "../../afterSubmitRouting";
 import { allocatedChildDoc } from "../../app-tests/__tests__/allocatedChild";
-import { submitFormAction } from "../caseDataBinding";
+import { loadCasesAction, submitFormAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
 import { entrySessionData } from "../entrySessionData";
@@ -46,7 +46,10 @@ import {
 	frameChoiceEntry,
 	projectTargetCaseSelections,
 } from "../formLinkEvaluation";
-import { readFormOpeningAction } from "../formOpeningAction";
+import {
+	claimFormSearchResultAction,
+	readFormOpeningAction,
+} from "../formOpeningAction";
 import {
 	type FormOpeningBinding,
 	type FormOpeningProjection,
@@ -59,7 +62,9 @@ import {
 	previousTaskFormChoices,
 	previousTaskMenuChoice,
 	resolvePreviousTask,
+	sharedMenuChoice,
 } from "../previousTask";
+import { readSharedMenuCase } from "../sharedMenuCase";
 import type { CaseDatabaseSnapshot } from "../xpathInstances";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
@@ -133,6 +138,7 @@ type RegistrationRoute =
 	| "closed registration"
 	| "conditional registration"
 	| "basic registration"
+	| "basic registration with Search"
 	| "automatic registration";
 type Route =
 	| VisitRoute
@@ -145,6 +151,22 @@ type Route =
 
 function closesVisit(route: Route): route is keyof typeof closedVisitLinks {
 	return Object.hasOwn(closedVisitLinks, route);
+}
+
+function basicRegistration(route: Route) {
+	return (
+		route === "basic registration" || route === "basic registration with Search"
+	);
+}
+
+function visitIdInput() {
+	return simpleSearchInputDef(
+		testUuid("visit-id"),
+		"case_id",
+		"Visit ID",
+		"text",
+		"case_id",
+	);
 }
 
 function twoVisits(route: Route) {
@@ -203,10 +225,10 @@ function linkedVisits(route: Route) {
 	const registration =
 		route === "closed registration" ||
 		route === "conditional registration" ||
-		route === "basic registration" ||
+		basicRegistration(route) ||
 		route === "automatic registration";
 	const toCompletion =
-		route === "basic registration" ||
+		basicRegistration(route) ||
 		route === "automatic registration" ||
 		route === "automatic clinic";
 	const survey = route === "survey" || route === "survey on its own list";
@@ -224,6 +246,8 @@ function linkedVisits(route: Route) {
 	// list has no details screen to confirm. Use the same entry on Android.
 	const completion = list();
 	completion.columns[0].visibleInDetail = false;
+	if (route === "basic registration with Search")
+		completion.searchInputs = [visitIdInput()];
 	const finishTarget = {
 		type: "form" as const,
 		moduleUuid: automatic,
@@ -340,6 +364,9 @@ function linkedVisits(route: Route) {
 					name: "Completion",
 					caseType: "visit",
 					caseListConfig: completion,
+					...(route === "basic registration with Search" && {
+						caseSearchConfig: {},
+					}),
 					forms: [
 						{
 							uuid: finish,
@@ -479,7 +506,7 @@ function linkedVisits(route: Route) {
 				delete doc.forms[shared].otherwise;
 				doc.forms[shared].postSubmit = "previous";
 			}
-			if (route !== "basic registration")
+			if (!basicRegistration(route))
 				doc.modules[automatic].autoSelectSingle = true;
 			doc.forms[review].caseSelections = [
 				{
@@ -509,15 +536,7 @@ function linkedVisits(route: Route) {
 				records.caseListConfig = {
 					...list(),
 					additionalCaseTypes: ["clinic"],
-					searchInputs: [
-						simpleSearchInputDef(
-							testUuid("visit-id"),
-							"case_id",
-							"Visit ID",
-							"text",
-							"case_id",
-						),
-					],
+					searchInputs: [visitIdInput()],
 				};
 				const form = doc.forms[review];
 				delete form.formLinks;
@@ -766,8 +785,13 @@ async function seedVisits(
 		VALUES ($1,$2,'clinic-1','clinic','Clinic','open',$3,'{}'),
 		       ($1,$2,'clinic-2','clinic','Other clinic','open',$3,'{}'),
 		       ($1,$2,'visit-1','visit','Visit','open',$3,'{}'),
-		       ($1,$2,'visit-2','visit','Second visit','open',$3,'{}')`,
-		[app, project, member.id],
+		       ($1,$2,'visit-2','visit','Second visit','open',$4,'{}')`,
+		[
+			app,
+			project,
+			member.id,
+			route === "basic registration with Search" ? "other-worker" : member.id,
+		],
 	);
 	if (route === "linked")
 		await fixture.pool.query(
@@ -2184,8 +2208,7 @@ async function closeRegisteredVisit(
 	expect(
 		result.caseDatabasePatch?.rows.find((row) => row.case_id === result.caseId),
 	).toMatchObject({ status: "closed" });
-	const bound =
-		route === "automatic registration" || route === "basic registration";
+	const bound = route === "automatic registration" || basicRegistration(route);
 	const ordinary = route === "conditional registration";
 	const form = bound ? finish : ordinary ? review : shared;
 	const projected = visitLinks(doc, device)(
@@ -2211,13 +2234,13 @@ async function closeRegisteredVisit(
 		entry: testUuid("after-registration"),
 		receiptRange: { generation, last },
 	};
-	return { linked, caseId, submit };
+	return { doc, linked, caseId, submit };
 }
 
 async function verifyClosedRegistrationLink(route: RegistrationRoute) {
 	const device = webAppsDevice();
 	const { linked, caseId } = await closeRegisteredVisit(device, route);
-	if (route === "automatic registration" || route === "basic registration")
+	if (route === "automatic registration" || basicRegistration(route))
 		return verifyAutomaticRetry(device, linked, caseId, {
 			autoSelectSingle: route === "automatic registration",
 		});
@@ -2239,6 +2262,111 @@ async function verifyClosedRegistrationLink(route: RegistrationRoute) {
 		),
 	).toMatchObject({ kind: "reopen" });
 }
+
+it("claims a Search result on the Basic Web Apps list after a closed registration", async () => {
+	const device = webAppsDevice();
+	const { doc, linked } = await closeRegisteredVisit(
+		device,
+		"basic registration with Search",
+	);
+	const opened = await readFormOpeningAction(linked, device);
+	if (opened.kind !== "opening" || !opened.next)
+		throw new Error(JSON.stringify(opened));
+	const { selectionUuid: selection, moduleUuid, chosenCaseIds } = opened.next;
+	expect(opened.next).toMatchObject({
+		moduleUuid: automatic,
+		autoSelectSingle: false,
+	});
+	expect(sharedMenuChoice(doc, finish)).toMatchObject({
+		menu: moduleUuid,
+		selection,
+		implicit: true,
+	});
+
+	// The choice precedes both form commands. Web Apps opens standalone
+	// Search first, then checks the chosen ID on the worker's own list.
+	const { run, entry, blueprintDigest, receiptRange } = linked;
+	const journal = { run, ...receiptRange };
+	const caseId = "visit-2";
+	const results = await loadCasesAction({
+		appId: app,
+		blueprint: doc,
+		moduleUuid,
+		caseType: "visit",
+		caseListConfig: doc.modules[moduleUuid].caseListConfig,
+		chosenCaseIds,
+		device,
+		deviceJournal: journal,
+		previewRun: run,
+		search: true,
+		searchSubmission: testUuid("visit-search"),
+		inputValues: { case_id: caseId },
+		page: { offset: 0, limit: 10 },
+	});
+	if (results.kind !== "rows") throw new Error(JSON.stringify(results));
+	expect(results.rows).toMatchObject([
+		{ case_id: caseId, case_type: "visit", heldOnDevice: false },
+	]);
+	const recheck = () =>
+		readSharedMenuCase({
+			appId: app,
+			doc,
+			moduleUuid,
+			implicit: true,
+			caseId,
+			chosenCaseIds,
+			device,
+			journal,
+		});
+	const request = {
+		app,
+		module: moduleUuid,
+		form: finish,
+		run,
+		blueprintDigest,
+	};
+	const claim = (value: string) =>
+		claimFormSearchResultAction(
+			{
+				...request,
+				entry,
+				previous: opened.evidence,
+				choice: {
+					selection,
+					caseId,
+					search: {
+						moduleUuid,
+						caseType: "visit",
+						answers: [{ name: "case_id", value }],
+					},
+				},
+			},
+			device,
+		);
+	expect(await claim("visit-1")).toMatchObject({ kind: "refused" });
+	expect(await recheck()).toMatchObject({ kind: "missing" });
+	expect(await claim(caseId)).toMatchObject({
+		kind: "claimed",
+		created: [caseId],
+	});
+	const checked = await recheck();
+	if (checked.kind !== "selected") throw new Error(JSON.stringify(checked));
+	expect(checked.selection.cases).toMatchObject([{ caseId }]);
+	expect(
+		await readFormOpeningAction(
+			{
+				...request,
+				entry: testUuid("finish-claimed-visit"),
+				receiptRange,
+				bound: checked.selection.cases.map((row) => row.caseId),
+			},
+			device,
+		),
+	).toMatchObject({
+		kind: "opening",
+		projection: { primaryCaseIds: [caseId], complete: true },
+	});
+});
 
 it("opens Finish on the case the Android registration just closed", async () => {
 	const device = androidDevice();

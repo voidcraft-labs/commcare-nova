@@ -88,6 +88,12 @@ export interface EntryDatumSupplies {
 	}[];
 }
 
+/** A destination can use the same tag as an ID allocated in another
+ * form. An automatic match consumes the destination's tag. */
+export function allocatedCaseKey(caseType: string, index: number): string {
+	return JSON.stringify(["tag", `new_${caseType}_${index}`]);
+}
+
 /** The slice of a document the selection projections read: the menus,
  * their order, and the forms each menu holds. */
 export type EntrySelectionSource = Pick<

@@ -1409,7 +1409,11 @@ export function registrationMintsOwnCaseId(
 export function rootBasicSubcaseCreates(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
-): readonly { readonly operationUuid: Uuid; readonly caseType: string }[] {
+): readonly {
+	readonly operationUuid: Uuid;
+	readonly caseType: string;
+	readonly index: number;
+}[] {
 	const f = caseSlotFacts(doc, formUuid);
 	const byUuid = new Map(f.operations.map((op) => [op.uuid, op]));
 	return basicCaseSlots(doc, formUuid).subcases.flatMap((subcase) => {
@@ -1418,7 +1422,13 @@ export function rootBasicSubcaseCreates(
 			op.action !== "create" ||
 			op.forEach !== undefined
 			? []
-			: [{ operationUuid: op.uuid, caseType: op.caseType }];
+			: [
+					{
+						operationUuid: op.uuid,
+						caseType: op.caseType,
+						index: subcase.index,
+					},
+				];
 	});
 }
 

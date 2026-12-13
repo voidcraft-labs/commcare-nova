@@ -631,6 +631,9 @@ identifier on the child, regardless of the parent type or relationship.
 When several connections could lead to a parent, an ancestor read needs
 one name that every relevant case keeps. An optional answer can clear
 its connection even if the form always writes the index.
+When another connection in the same change requires that very lookup
+to succeed, the change cannot save a missing result. The ID calculation
+must be stable and both connections must look in the same case type.
 The possible types after the change and its last saved guard determine
 which child cases can receive the connection or lose it. A conditional
 retype can do either under its original and its new type. When an answer
@@ -693,7 +696,10 @@ A calculated choice has no type for this match. A choice from a list
 can still supply the next form's selected case after a calculation.
 Matching removes the source with the destination's key. Repeated choices
 of one type therefore compare the allocated tags, including implicit
-Advanced tags. Their allocation needs the menu chain before any index
+Advanced tags. A choice may have the tag of a new case in another
+form. The registration occupies the first position when it opens a
+case, and a repeated child still occupies its position even though
+it supplies no single ID. Tag allocation needs the menu chain before any index
 name can be inferred from the very links under consideration.
 Android carries the actual selected ID even when the destination's own
 list would omit that case. Follow each matched choice’s types through
@@ -703,6 +709,8 @@ new opening type. An incoming link to one choice leaves the other choices’
 lists intact. A manual assignment has a separate type check on the case
 it carries. The link catalog and reference index use the same evidence
 (`automaticCarryInputs`), including a source with no case writes.
+Every saved property write must fit the types the receiving choice can
+supply, even when the write changes no connections.
 Match selections first, then IDs allocated for a registration or a
 child outside a repeat. Each ID keeps its place even if its own
 creation is disabled. A saved block can write under that ID before

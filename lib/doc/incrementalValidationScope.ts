@@ -63,7 +63,7 @@ import {
 import {
 	automaticCarriedTypes,
 	caseLinkEntriesOf,
-	linkTypesDependOnLayout,
+	savedWriteTypesDependOnLayout,
 } from "@/lib/domain/caseLinkOwners";
 import { caseListLookupCountSource } from "@/lib/domain/caseListLookupCount";
 import { modulesSelectingThrough } from "@/lib/domain/entryDatumSupplies";
@@ -302,12 +302,12 @@ export function incrementalValidationScope(
 				scope.formUuids.add(form.uuid);
 				continue;
 			}
-			// The write and the link can be separate changes on the same case.
+			// A carried case can receive an answer even without an index.
 			const operations = form.caseOperations;
 			if (
 				checkCarry &&
 				operations?.some((op) => op.writes?.length) &&
-				linkTypesDependOnLayout(operations) &&
+				savedWriteTypesDependOnLayout(nextDoc, form.uuid, operations) &&
 				caseLinkEntriesOf(nextDoc, form.uuid).some((entry) =>
 					carriedTypesChanged(doc, nextDoc, entry),
 				)
