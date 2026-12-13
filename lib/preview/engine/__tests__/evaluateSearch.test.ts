@@ -123,6 +123,30 @@ it("drops a choice supplied by a saved address on the first Search press", async
 		context,
 	);
 	expect(pressed.submitted).toEqual([{ name: "case_name", value: "Ada" }]);
+
+	doc.modules[moduleUuid].caseSearchConfig = { workflow: "skipToResults" };
+	const automatic = await evaluateSearch(doc, { moduleUuid }, context);
+	expect(automatic.submitted).toContainEqual({
+		name: "district",
+		value: "south",
+	});
+	const manual = await evaluateSearch(
+		doc,
+		{
+			moduleUuid,
+			submitted: automatic.submitted,
+			entry: {
+				draft: automatic.draft,
+				errors: {},
+				defaultSearch: true,
+				responseReplaced: true,
+			},
+			answers: [],
+		},
+		context,
+	);
+	expect(manual.defaultSearch).toBe(false);
+	expect(manual.submitted).toEqual(pressed.submitted);
 });
 
 it("counts a saved address at opening and checks the posted values after the worker edits", async () => {

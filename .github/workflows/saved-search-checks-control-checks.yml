@@ -30,16 +30,17 @@ jobs:
         run: npm test -- --maxWorkers=2 components/preview/shared/__tests__/SearchOpeningChecks.test.tsx lib/preview/engine/__tests__/{evaluateSearch.test.ts,searchResultsSnapshot.postgres.test.ts} lib/preview/engine/__tests__/{completedSearchRequest,searchInputConstraints,searchInputValidation}.test.ts lib/preview/app-tests/__tests__/registrationReturnSearch.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Compare the previous press and registration replay
+      - name: Compare the first manual press after automatic Results and the earlier pending check
         if: ${{ !cancelled() }}
         run: |
-          base=41179aed712e4b41ad223fa080c202ba43a7377f
-          git fetch --no-tags --depth=1 origin "$base"
-          git restore -s "$base" -- lib components ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 components/preview/shared/__tests__/SearchOpeningChecks.test.tsx lib/preview/engine/__tests__/{evaluateSearch.test.ts,searchResultsSnapshot.postgres.test.ts} -t 'starting address choice|first Search press|filters a registration return' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |AssertionError|Tests  |Expected:|Received:|Error:' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
-          grep -Eq ' FAIL .*SearchOpeningChecks.test.tsx' "$RUNNER_TEMP/controls"
-          grep -Eq ' FAIL .*evaluateSearch.test.ts' "$RUNNER_TEMP/controls"
-          grep -Eq ' FAIL .*searchResultsSnapshot.postgres.test.ts' "$RUNNER_TEMP/controls"
+          compare() {
+            git fetch --no-tags --depth=1 origin "$1"
+            git restore -s "$1" -- lib components ':!**/__tests__/**'
+            if npm test -- --maxWorkers=2 "$2" -t "$3" > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+            grep -E ' FAIL |AssertionError|Tests  |Expected:|Received:|Error:' "$RUNNER_TEMP/controls" | cut -c1-220 | sed -n '1,80p'
+            grep -F ' FAIL ' "$RUNNER_TEMP/controls" | grep -F "$3"
+          }
+          compare 76fd427a4ba956f99684d52da93ca5fdbf8a9ce6 lib/preview/engine/__tests__/evaluateSearch.test.ts 'first Search press'
+          compare ad24537ee3c9a6a0cbd11c8fec1eef1bc281f595 components/preview/shared/__tests__/SearchOpeningChecks.test.tsx 'keeps the newer Search'

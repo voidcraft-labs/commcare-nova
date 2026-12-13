@@ -148,7 +148,12 @@ describe("completedSearchRequest", () => {
 				values: ["", "Kibera", "West"],
 			},
 		]);
-		expect(sent([parent], { parent_village: "#,#" })).toEqual([]);
+		const unsent = completedSearchRequest(
+			moduleWith([parent]),
+			new Map([["parent_village", "#,#"]]),
+		);
+		expect(unsent.parameters).toEqual([]);
+		expect(unsent.unsentPrompts).toEqual(["parent_village"]);
 	});
 
 	it.each([1, 2])(

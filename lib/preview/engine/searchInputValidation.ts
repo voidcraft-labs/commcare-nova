@@ -547,18 +547,21 @@ export async function manualSearchSubmission(
 			if (answers.get(name)) errors.set(name, message);
 		}
 		if (errors.size > 0) return { errors, openingBlocked: true, values };
-		// Even an untouched Search posts the widgets. QueryScreen.answerPrompts
-		// refreshes dependent choices against the posted values before checking
-		// the answers. A choice the saved address supplied can disappear here.
-		if (config.searchInputs.some((field) => "options" in field))
-			values = refreshSearchChoices(
-				config.searchInputs,
-				posted,
-				session,
-				environment,
-				rules.searchChoiceOrder,
-			).answers;
 	}
+	// QueryScreen.answerPrompts refreshes dependent choices on the posted
+	// widgets. A choice supplied by a saved address can disappear even on
+	// the first manual Search from Results, with no opening checks left.
+	if (
+		rules.searchFieldChecks &&
+		config.searchInputs.some((field) => "options" in field)
+	)
+		values = refreshSearchChoices(
+			config.searchInputs,
+			posted,
+			session,
+			environment,
+			rules.searchChoiceOrder,
+		).answers;
 	const settings = { ...runtime, widgetAnswers: values };
 	const errors = evaluateOnDevice
 		? await searchInputSubmissionErrorsOnDevice(

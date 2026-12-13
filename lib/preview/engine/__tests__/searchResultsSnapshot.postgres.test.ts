@@ -647,6 +647,7 @@ describe("a completed search's snapshot", () => {
 		const identity = previewAsMe({ id: WORKER, name: "Worker" }, doc);
 		if (!identity) throw new Error("Missing worker");
 		for (const [id, properties] of [
+			["registered", {}],
 			["match", { village: "Market street" }],
 			["other", { village: "Lake road" }],
 			["filled", { village: "Market street", district: "north" }],
@@ -686,7 +687,12 @@ describe("a completed search's snapshot", () => {
 			return snapshot?.rows.map((row) => row.case_id).sort();
 		};
 		expect(await ids(true)).toEqual(["match"]);
-		expect(await ids(false)).toEqual(["filled", "match", "other"]);
+		expect(await ids(false)).toEqual([
+			"filled",
+			"match",
+			"other",
+			"registered",
+		]);
 	});
 
 	it("matches a typed parent Search prompt using the destination rule for its exact request key", async () => {

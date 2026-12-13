@@ -11,7 +11,11 @@ import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig } from "@/lib/__tests__/docHelpers";
 import { addressChoiceSearch } from "@/lib/commcare/__tests__/searchPromptFixture";
-import { simpleSearchInputDef } from "@/lib/domain";
+import {
+	lookupTableIdSchema,
+	type SearchInputDef,
+	simpleSearchInputDef,
+} from "@/lib/domain";
 import {
 	count,
 	eq,
@@ -69,7 +73,7 @@ function openingSearch(
 		: eq(total, literal(0));
 	const message =
 		kind === "requirement" ? "Please add a name." : "Please check the name.";
-	const fields = [
+	const fields: SearchInputDef[] = [
 		simpleSearchInputDef(phone, "phone", "Phone", "text", "phone", {
 			default: term(literal("")),
 			allowBlank: true,
@@ -88,6 +92,27 @@ function openingSearch(
 					},
 		),
 	];
+	const caseDatabase = { rows: [], indices: [] };
+	if (evaluateOnDevice) {
+		fields.push(
+			simpleSearchInputDef(
+				testUuid("opening-clinic"),
+				"clinic",
+				"Clinic",
+				"select",
+				"clinic",
+				{
+					options: {
+						kind: "restored-case-names",
+						tableId: lookupTableIdSchema.parse(
+							"0199abcd-deaf-7000-a000-000000000001",
+						),
+						caseType: "clinic",
+					},
+				},
+			),
+		);
+	}
 	const doc = buildDoc({
 		modules: [
 			{
@@ -116,7 +141,7 @@ function openingSearch(
 		const answers = useCompletedStandingSearchAnswers(doc);
 		const setStanding = useSetPreviewStandingSearchState();
 		const environment = useMemo(
-			() => ({ doc, moduleUuid, earlierSearchAnswers: answers }),
+			() => ({ doc, moduleUuid, caseDatabase, earlierSearchAnswers: answers }),
 			[answers],
 		);
 		const current = useSearchInputRunState({

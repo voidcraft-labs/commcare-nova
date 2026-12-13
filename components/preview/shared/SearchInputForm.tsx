@@ -565,13 +565,14 @@ export function SearchInputForm({
 		[platformRules.searchRangeStartingValue, searchInputs, sourceDraft],
 	);
 	const draft = displayed.draft;
-	// The first press can refresh choices that read earlier Search answers.
-	const submissionEnvironment =
-		opening && searchInputs.some((field) => "options" in field)
-			? environment
-			: checkEnvironment;
+	// Capture earlier answers when the worker presses Search. Resolving an
+	// older request can rebuild them without changing this draft or its choices.
 	const judgeSubmission = useCallback(
-		async (candidate: SearchInputValues, quiet = false) => {
+		async (
+			candidate: SearchInputValues,
+			submissionEnvironment: PreviewSearchEnvironment,
+			quiet = false,
+		) => {
 			const request = ++validationRequestRef.current;
 			const superseded = () => request !== validationRequestRef.current;
 			const caseListConfig = {
@@ -646,7 +647,6 @@ export function SearchInputForm({
 			opening,
 			evaluateOnDevice,
 			filter,
-			submissionEnvironment,
 			judgedWorld,
 			platformRules,
 			scopeKey,
@@ -669,6 +669,7 @@ export function SearchInputForm({
 	// Once feedback is visible, keep it in step with the corrected draft. This
 	// path runs only after the worker has attempted Search; ordinary typing pays
 	// no CSQL compilation cost.
+	const correctionEnvironment = useEffectEvent(() => environment);
 	useEffect(() => {
 		if (
 			awaitingWorker ||
@@ -678,7 +679,7 @@ export function SearchInputForm({
 		) {
 			return;
 		}
-		void judgeSubmission(draft);
+		void judgeSubmission(draft, correctionEnvironment());
 	}, [
 		awaitingWorker,
 		draft,
@@ -911,7 +912,7 @@ export function SearchInputForm({
 		const posted = widgetAnswers(draft);
 		setValidating(true);
 		// Only the newest validation can retire the busy state.
-		const judged = judgeSubmission(posted, quiet);
+		const judged = judgeSubmission(posted, environment, quiet);
 		const request = validationRequestRef.current;
 		try {
 			const result = await judged;

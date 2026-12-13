@@ -253,7 +253,12 @@ export function completedSearchRequest(
 		const existing = parameters.get(key);
 		if (existing?.values.includes(answer)) continue;
 		const values = nativePromptValues(answer);
-		if (values.length === 0) continue;
+		if (values.length === 0) {
+			// Core split a delimiter-only answer into zero parameters. Keep
+			// the local fallback from matching the original delimiter as text.
+			unsentPrompts.push(input.name);
+			continue;
+		}
 		const target =
 			readSearchFilterTarget(key) ??
 			(type === "date-range" && answer.startsWith("__range__")
