@@ -57,7 +57,11 @@ async function expectEmptyReturn(page: Page) {
 	await expect(
 		main.getByRole("heading", { name: "No cases to show", exact: true }),
 	).toBeVisible();
-	await expect(main.getByText(/press Enter in the empty box/)).toBeVisible();
+	// A link back to the same menu can leave its earlier list mounted
+	// behind the active picker. Only the visible one can guide the worker.
+	await expect(
+		main.getByText(/press Enter in the empty box/).filter({ visible: true }),
+	).toBeVisible();
 	await expect(
 		main.getByRole("button", { name: /^(View details for|Continue with) / }),
 	).toHaveCount(0);
@@ -95,7 +99,10 @@ async function replaceClosedJob(
 	// Valve just closed. The list waits for a new choice even though
 	// only Pipe remains. The linked command comes after that choice.
 	const filter = await expectEmptyReturn(page);
-	await expect(trail).toContainText(menu);
+	const current = trail.locator(
+		'[data-breadcrumb-trail] [aria-current="location"]',
+	);
+	await expect(current).toHaveText(menu);
 	await expect(trail).not.toContainText(form);
 	await expect(linked).toHaveCount(0);
 	await filter.press("Enter");
@@ -105,7 +112,7 @@ async function replaceClosedJob(
 	await next.click();
 
 	await expect(linked).toBeVisible();
-	await expect(trail).toContainText("Pipe");
+	await expect(current).toHaveText("Pipe");
 	return linked;
 }
 
