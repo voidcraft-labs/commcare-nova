@@ -13,6 +13,7 @@ import {
 import { previewLookupData } from "./lookupEvaluation";
 import { evaluatePostSubmissionSnapshot } from "./postSubmissionEvaluation";
 import {
+	evaluateFormSearchDefaultsSnapshot,
 	evaluateOpeningSearchSnapshot,
 	evaluateSearchSnapshot,
 } from "./searchEvaluation";
@@ -46,9 +47,11 @@ try {
 	const evaluate =
 		workerData.kind === "search"
 			? evaluateSearchSnapshot
-			: workerData.kind === "after-submit"
-				? evaluatePostSubmissionSnapshot
-				: evaluateFormSnapshot;
+			: workerData.kind === "form-search-defaults"
+				? evaluateFormSearchDefaultsSnapshot
+				: workerData.kind === "after-submit"
+					? evaluatePostSubmissionSnapshot
+					: evaluateFormSnapshot;
 	const result =
 		workerData.kind === "verify-submission"
 			? await verifiedCalculationIndexes(workerData.input, workerData.allowance)

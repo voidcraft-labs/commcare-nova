@@ -4,8 +4,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
 	type Module,
 	type SearchInputDef,
+	searchChoiceExpressions,
 	searchPromptStartingExpression,
 } from "@/lib/domain";
+import { walkExpressionTerms } from "@/lib/domain/expression/walk";
 import { PLATFORMS } from "@/lib/domain/platforms";
 import { PreviewDataRefusal, readPreviewScreen } from "../engine/dataRefusal";
 import {
@@ -112,6 +114,62 @@ const DEFAULT_RULES = previewPlatformRules(
 	effectivePreviewPlatform(PLATFORMS, undefined),
 );
 
+/** A Search press, Clear and the arrival of Results all rebuild the route's
+ * answer map and form command. Only a queried choice reads earlier answers.
+ * A named field reads its own value, while a collection reads the entire
+ * record in order, including explicitly blank answers. */
+function useOpeningEnvironment(
+	environment: PreviewSearchEnvironment,
+	inputs: readonly SearchInputDef[],
+	keepsAnswers: boolean,
+) {
+	const { doc, earlierSearchAnswers, searchFormCommand } = environment;
+	const choiceAnswers = useMemo(() => {
+		if (!keepsAnswers) return;
+		const reads: unknown[] = [];
+		for (const field of inputs) {
+			if (!("options" in field) || field.options.kind !== "query") continue;
+			for (const expression of searchChoiceExpressions(field.options)) {
+				walkExpressionTerms(expression, (ref) => {
+					if (
+						(ref.kind !== "input" && ref.kind !== "search-field-nodes") ||
+						ref.supplier === undefined
+					)
+						return;
+					const answers = earlierSearchAnswers?.get(ref.supplier);
+					if (ref.kind === "search-field-nodes") {
+						reads.push(answers);
+						return;
+					}
+					const source = doc.modules[ref.supplier]?.caseListConfig;
+					const input = source?.searchInputs.find(
+						(candidate) => candidate.uuid === ref.searchInputUuid,
+					);
+					reads.push(input && answers?.[input.name]);
+				});
+			}
+		}
+		return JSON.stringify(reads);
+	}, [doc, earlierSearchAnswers, inputs, keepsAnswers]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the route contributes the values above and the form's two identities.
+	return useMemo(
+		() => environment,
+		[
+			doc,
+			inputs,
+			environment.moduleUuid,
+			environment.openingSearch,
+			environment.lookup,
+			environment.sessionData,
+			environment.caseDatabase,
+			environment.installationProfileUuid,
+			searchFormCommand?.module,
+			searchFormCommand?.form,
+			choiceAnswers,
+		],
+	);
+}
+
 /** React owns subscription timing; searchRunState owns the search commands. */
 export function useSearchInputRunState(args: {
 	readonly scopeKey: string;
@@ -140,15 +198,20 @@ export function useSearchInputRunState(args: {
 	 * session still waiting for its worker, or for the lookup data those
 	 * reads read, is read not at all. */
 	const waitingForWorker = awaitsPreviewIdentity(args.session);
-	const { doc, moduleUuid } = args.environment;
+	const environment = useOpeningEnvironment(
+		args.environment,
+		args.searchInputs,
+		args.session.keepsSearchAnswersAfterQuery !== false,
+	);
+	const { doc, moduleUuid } = environment;
 	const menu = args.projectedModule ?? doc.modules[moduleUuid];
 	const rules = args.rules ?? DEFAULT_RULES;
 	const drawnInputs = useMemo(
 		() => drawnSearchInputs(args.searchInputs, rules),
 		[args.searchInputs, rules],
 	);
-	const casesMissing = args.environment.caseDatabase === null;
-	const lookup = args.environment.lookup;
+	const casesMissing = environment.caseDatabase === null;
+	const lookup = environment.lookup;
 	const lookupMissing =
 		args.lookupLoading === true || args.lookupLoadFailed === true;
 	const pendingPromptData = useMemo(() => {
@@ -181,9 +244,8 @@ export function useSearchInputRunState(args: {
 	]);
 	const ranges = useSearchRangeOpening(
 		args.scopeKey,
-		args.environment.moduleUuid,
-		args.environment.doc.modules[args.environment.moduleUuid]?.caseListConfig
-			?.searchInputs ?? args.searchInputs,
+		moduleUuid,
+		doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? args.searchInputs,
 		args.rangeTarget,
 		!waitingForWorker,
 	);
@@ -196,7 +258,7 @@ export function useSearchInputRunState(args: {
 		(args.lookupLoadFailed !== true &&
 			!searchScreenOpeningCovered(
 				args.searchInputs,
-				args.environment,
+				environment,
 				ranges.opened,
 				args.session.searchAddressPicker,
 			));
@@ -215,7 +277,7 @@ export function useSearchInputRunState(args: {
 								args.scopeKey,
 								args.searchInputs,
 								args.session,
-								args.environment,
+								environment,
 								ranges.opened,
 								undefined,
 								menu,
@@ -229,7 +291,7 @@ export function useSearchInputRunState(args: {
 			args.scopeKey,
 			args.searchInputs,
 			args.session,
-			args.environment,
+			environment,
 		],
 	);
 	const read = useSearchOpeningCheck(
@@ -246,19 +308,14 @@ export function useSearchInputRunState(args: {
 			return webWidgets
 				? webSearchOpeningState(args.searchInputs, read.value)
 				: read.value;
-		return buildSearchRunState(
-			args.scopeKey,
-			[],
-			args.session,
-			args.environment,
-		);
+		return buildSearchRunState(args.scopeKey, [], args.session, environment);
 	}, [
 		read,
 		webWidgets,
 		args.searchInputs,
 		args.scopeKey,
 		args.session,
-		args.environment,
+		environment,
 	]);
 	const [stored, setStored] = useState(desired);
 	const refreshing =

@@ -2,7 +2,7 @@ import "server-only";
 import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
 import type {
 	AuthorizedOpening,
@@ -27,6 +27,7 @@ import type {
 	PostSubmissionEvaluationInput,
 } from "./postSubmissionEvaluation";
 import type {
+	evaluateFormSearchDefaultsSnapshot,
 	evaluateSearchSnapshot,
 	SearchEvaluationInput,
 } from "./searchEvaluation";
@@ -102,6 +103,26 @@ export async function evaluateSearch(
 	);
 }
 
+export async function evaluateFormSearchDefaults(
+	doc: BlueprintDoc,
+	moduleUuid: Uuid,
+	{
+		identity,
+		device,
+		cases,
+		lookup,
+	}: Pick<FormEvaluationContext, "identity" | "device" | "cases" | "lookup">,
+) {
+	return evaluateInWorker<
+		Awaited<ReturnType<typeof evaluateFormSearchDefaultsSnapshot>>
+	>(
+		"form-search-defaults",
+		doc,
+		{ moduleUuid },
+		{ identity, device, cases, lookup },
+	);
+}
+
 export async function evaluateOpeningSearchAnswers(
 	input: Parameters<typeof openingSearchAnswers>[0],
 ) {
@@ -141,7 +162,12 @@ export async function verifySubmissionCaseCalculations(
 }
 
 function evaluateInWorker<T>(
-	kind: "form" | "search" | "after-submit" | "authorized-opening",
+	kind:
+		| "form"
+		| "search"
+		| "form-search-defaults"
+		| "after-submit"
+		| "authorized-opening",
 	doc: BlueprintDoc,
 	input:
 		| FormEvaluationInput

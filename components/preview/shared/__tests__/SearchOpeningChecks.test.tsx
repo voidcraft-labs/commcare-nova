@@ -3,6 +3,7 @@ import {
 	act,
 	fireEvent,
 	render,
+	renderHook,
 	screen,
 	waitFor,
 } from "@testing-library/react";
@@ -51,7 +52,12 @@ import {
 	type SearchInputRunState,
 	useSearchInputRunState,
 } from "@/lib/preview/hooks/useSearchInputRunState";
-import { beginSearch, settleSearch } from "@/lib/session/previewSearchState";
+import { searchAfterClear } from "@/lib/preview/searchStanding";
+import {
+	beginSearch,
+	manualSearch,
+	settleSearch,
+} from "@/lib/session/previewSearchState";
 import { BuilderSessionProvider } from "@/lib/session/provider";
 import { type SearchFormClear, SearchInputForm } from "../SearchInputForm";
 
@@ -164,6 +170,7 @@ function openingSearch(
 		webAppsDevice(),
 	);
 	const moduleUuid = doc.moduleOrder[0];
+	const form = testUuid("search-form");
 	const onSubmit = vi.fn();
 	const onChange = vi.fn();
 	const runRef = createRef<
@@ -188,6 +195,7 @@ function openingSearch(
 				moduleUuid,
 				caseDatabase,
 				earlierSearchAnswers: answers,
+				searchFormCommand: { kind: "form" as const, module: moduleUuid, form },
 				lookup: snapshot ?? undefined,
 			}),
 			[answers, snapshot],
@@ -197,6 +205,7 @@ function openingSearch(
 			searchInputs: fields,
 			session,
 			environment,
+			evaluateOnDevice,
 			rules: WEB_APPS_RULES,
 			lookupLoading: snapshot === null,
 		});
@@ -257,7 +266,8 @@ function openingSearch(
 		reopen: () => rerender(<ControlledSearch scope="revised" />),
 		clear: () => {
 			runRef.current?.clear();
-			clearRef.current?.clear(true);
+			runRef.current?.setStanding(moduleUuid, manualSearch());
+			clearRef.current?.clear(searchAfterClear(true, WEB_APPS_RULES, 992));
 		},
 	};
 }
@@ -426,17 +436,24 @@ it.each(["requirement", "validation"] as const)(
 
 // Hold the device reply, leaving the opening and posted checks, the draft
 // acknowledgement and the submit decision to the running Search screen.
-function pendingCheck(kind: "validation" | "post" = "validation") {
+async function pendingCheck(kind: "validation" | "post" = "validation") {
 	const started = Promise.withResolvers<void>();
 	const reply = Promise.withResolvers<boolean>();
 	const worker = vi.fn(async () => true);
 	const search = openingSearch(kind, worker);
-	const name = screen.getByRole<HTMLInputElement>("textbox", { name: /Name/ });
+	const name = await screen.findByRole<HTMLInputElement>("textbox", {
+		name: /Name/,
+	});
+	const run = search.current();
+	if (!run) throw new Error("Search did not open");
+	expect(worker).toHaveBeenCalledOnce();
+	worker.mockClear();
 	const submit = screen.getByRole<HTMLButtonElement>("button", {
 		name: "Search",
 	});
 	return {
 		...search,
+		run,
 		name,
 		submit,
 		worker,
@@ -462,7 +479,7 @@ function pendingCheck(kind: "validation" | "post" = "validation") {
 }
 
 it("ignores a failed post that finishes after a table refresh", async () => {
-	const search = pendingCheck("post");
+	const search = await pendingCheck("post");
 	try {
 		search.worker.mockResolvedValueOnce(true); // Pass the opening check.
 		search.hold();
@@ -473,6 +490,7 @@ it("ignores a failed post that finishes after a table refresh", async () => {
 		} finally {
 			await search.release(false);
 		}
+		await screen.findByRole("textbox", { name: /Name/ });
 		expect(search.current()?.openingAnswers).toBe(search.run.defaults);
 		expect(screen.queryByText("Required.")).toBeNull();
 		expect(screen.queryByText(search.message)).toBeNull();
@@ -482,8 +500,27 @@ it("ignores a failed post that finishes after a table refresh", async () => {
 	}
 });
 
+it("runs Search on Clear before the first desktop Search with an opening pattern", async () => {
+	const previous = window.history.state;
+	const search = await pendingCheck();
+	try {
+		const before = search.standingAnswers();
+		expect(search.name.value).toBe("Ada");
+		await act(async () => search.clear());
+		await waitFor(() => expect(search.onSubmit).toHaveBeenCalledOnce());
+		expect(search.standingAnswers()).not.toBe(before);
+		expect(search.onSubmit).toHaveBeenCalledWith(new Map());
+		expect(search.name.isConnected).toBe(true);
+		expect(search.name.value).toBe("");
+		expect(search.worker).not.toHaveBeenCalled();
+	} finally {
+		search.unmount();
+		window.history.replaceState(previous, "");
+	}
+});
+
 it("keeps a pending press when the parent acknowledges the same edit", async () => {
-	const search = pendingCheck();
+	const search = await pendingCheck();
 	vi.useFakeTimers();
 	try {
 		try {
@@ -515,7 +552,7 @@ it.each([
 	"keeps the newer Search when older Results are $kind",
 	async (outcome) => {
 		const previous = window.history.state;
-		const search = pendingCheck();
+		const search = await pendingCheck();
 		const { moduleUuid, run, name, submit, onSubmit } = search;
 		try {
 			// On desktop Web Apps the pane stays open beside inline Results.
@@ -524,6 +561,7 @@ it.each([
 				run.submit(run.draft);
 				run.setStanding(moduleUuid, first);
 			});
+			expect(name.isConnected).toBe(true);
 			const before = search.standingAnswers();
 			search.hold();
 			try {
@@ -538,7 +576,9 @@ it.each([
 				expect(after?.get(moduleUuid)?.case_name).toBe(
 					outcome.kind === "completed" ? "Ada" : undefined,
 				);
+				expect(submit.isConnected).toBe(true);
 				expect(submit.disabled).toBe(true);
+				expect(search.worker).toHaveBeenCalledOnce();
 			} finally {
 				await search.release(true);
 			}
@@ -553,10 +593,128 @@ it.each([
 	},
 );
 
+it.each(["field", "collection"] as const)(
+	"rechecks the opening when an earlier Search changes a choice drawn from its %s",
+	async (source) => {
+		const parent = testUuid("households");
+		const cohort = testUuid("cohort");
+		const name = testUuid("member-name");
+		const fields = [
+			simpleSearchInputDef(name, "name", "Name", "text", "case_name", {
+				default: term(literal("Ada")),
+				validation: {
+					rule: matchesPattern(input(name), "^A"),
+					message: "Check the name.",
+				},
+			}),
+			simpleSearchInputDef(
+				testUuid("selected-cohort"),
+				"selected",
+				"Selected cohort",
+				"select",
+				"case_name",
+				{
+					default: term(literal("Pilot")),
+					options: {
+						kind: "query",
+						tableId: lookupTableIdSchema.parse(
+							"0199abcd-deaf-7000-a000-000000000001",
+						),
+						rows:
+							source === "field"
+								? term({
+										kind: "input",
+										searchInputUuid: cohort,
+										supplier: parent,
+									})
+								: term({ kind: "search-field-nodes", supplier: parent }),
+						rowLabel: term({ kind: "choice-row-node" }),
+						rowValue: term({ kind: "choice-row-node" }),
+					},
+				},
+			),
+		];
+		const doc = buildDoc({
+			caseTypes: [
+				{ name: "household", properties: [] },
+				{ name: "member", parent_type: "household", properties: [] },
+			],
+			modules: [
+				{
+					uuid: parent,
+					name: "Households",
+					caseType: "household",
+					caseSearchConfig: { formsReadSearch: true },
+					caseListConfig: {
+						...caseListConfig([]),
+						searchInputs: [
+							simpleSearchInputDef(
+								cohort,
+								"cohort",
+								"Cohort",
+								"text",
+								"case_name",
+							),
+						],
+					},
+					forms: [{ name: "Review household", type: "followup" }],
+				},
+				{
+					name: "Members",
+					caseType: "member",
+					parentCaseModuleUuid: parent,
+					caseSearchConfig: { formsReadSearch: true },
+					caseListConfig: { ...caseListConfig([]), searchInputs: fields },
+					forms: [{ name: "Review member", type: "followup" }],
+				},
+			],
+		});
+		doc.modules[parent].searchResultsName = "households";
+		const moduleUuid = doc.moduleOrder[1];
+		const session = previewSessionValues(
+			previewAsMe({ id: "worker", name: "Worker" }, doc),
+			webAppsDevice(),
+		);
+		const evaluateOnDevice = vi.fn(async () => true);
+		const screenFor = (cohort: string) => ({
+			doc,
+			moduleUuid,
+			earlierSearchAnswers: new Map([[parent, { cohort }]]),
+		});
+		const { result, rerender, unmount } = renderHook(
+			(environment) =>
+				useSearchInputRunState({
+					scopeKey: "members",
+					searchInputs: fields,
+					session,
+					environment,
+					rules: WEB_APPS_RULES,
+					evaluateOnDevice,
+				}),
+			{ initialProps: screenFor("Pilot") },
+		);
+		try {
+			await waitFor(() => expect(result.current.acceptsAnswers()).toBe(true));
+			expect(result.current.draft.get("selected")).toBe("Pilot");
+			rerender(screenFor("Pilot"));
+			expect(result.current.acceptsAnswers()).toBe(true);
+			expect(evaluateOnDevice).toHaveBeenCalledOnce();
+			rerender(screenFor("Control"));
+			expect(result.current.pending).toBe(true);
+			await waitFor(() => expect(result.current.acceptsAnswers()).toBe(true));
+			expect(result.current.draft.has("selected")).toBe(false);
+			expect(evaluateOnDevice).toHaveBeenCalledTimes(2);
+		} finally {
+			unmount();
+		}
+	},
+);
+
 it.each(["edit", "reopen", "clear"] as const)(
 	"retires a pending opening check on %s",
 	async (action) => {
-		const search = pendingCheck();
+		const previous = window.history.state;
+		const search = await pendingCheck();
 		const { name, submit, worker, onSubmit } = search;
 		search.hold();
 		try {
@@ -571,12 +729,17 @@ it.each(["edit", "reopen", "clear"] as const)(
 				expect(name.value).toBe("");
 			} else if (action === "reopen") {
 				search.reopen();
+				expect(submit.isConnected).toBe(false);
 			} else {
 				fireEvent.input(name, { target: { value: "Maya" } });
 			}
-			expect(submit.disabled).toBe(false);
+			const active = await screen.findByRole<HTMLButtonElement>("button", {
+				name: "Search",
+			});
+			expect(active.disabled).toBe(false);
 		} finally {
 			await search.release(action === "reopen" ? new Error("Retired") : true);
+			if (action === "clear") window.history.replaceState(previous, "");
 		}
 		expect(onSubmit).toHaveBeenCalledTimes(action === "clear" ? 1 : 0);
 		expect(screen.queryByRole("alert")).toBeNull();
@@ -592,7 +755,7 @@ it.each(["edit", "reopen", "clear"] as const)(
 );
 
 it("keeps Search available when an edit corrects an outstanding retry", async () => {
-	const search = pendingCheck();
+	const search = await pendingCheck();
 	const { name, submit, worker, message, onSubmit } = search;
 	worker.mockResolvedValueOnce(false);
 	fireEvent.input(name, { target: { value: "ada" } });

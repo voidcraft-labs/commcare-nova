@@ -877,6 +877,7 @@ export function stagedLookupXPathInstance(
 export function lookupXPathInstances(
 	data: PreviewLookupData | null,
 	options: {
+		readonly requiredInstances?: ReadonlySet<string>;
 		readonly includeFixtureAliases?: boolean;
 		readonly suiteScope?: ReadonlyMap<string, string>;
 		readonly fixtureIteration?: PreviewSearchSessionValues["fixtureIteration"];
@@ -885,6 +886,15 @@ export function lookupXPathInstances(
 	if (data === null) return new Map();
 	return new Map(
 		data.naming.tables.flatMap((table) => {
+			const ids = [table.xformInstanceId];
+			if (
+				options.includeFixtureAliases &&
+				table.fixtureId !== table.xformInstanceId
+			)
+				ids.push(table.fixtureId);
+			const requested = options.requiredInstances;
+			const names = requested ? ids.filter((id) => requested.has(id)) : ids;
+			if (!names.length) return [];
 			const suiteScope = options.suiteScope;
 			if (
 				suiteScope &&
@@ -923,13 +933,7 @@ export function lookupXPathInstances(
 						: undefined,
 					children: deviceOrder,
 				});
-			return [
-				[table.xformInstanceId, create(table.xformInstanceId)] as const,
-				...(options.includeFixtureAliases &&
-				table.fixtureId !== table.xformInstanceId
-					? ([[table.fixtureId, create(table.fixtureId)] as const] as const)
-					: []),
-			];
+			return names.map((id) => [id, create(id)] as const);
 		}),
 	);
 }
@@ -1555,6 +1559,9 @@ export function searchInputXPathInstance(
  * lookup table under its suite fixture id.
  */
 export function searchScreenXPathInstances(args: {
+	/** When the query has already been printed, avoid constructing
+	 * restored data trees the expression cannot read. */
+	readonly requiredInstances?: ReadonlySet<string>;
 	readonly session: PreviewSearchSessionValues;
 	readonly answers: ReadonlyMap<string, string>;
 	readonly lookupData?: PreviewLookupData;
@@ -1563,8 +1570,13 @@ export function searchScreenXPathInstances(args: {
 	readonly caseTypes?: readonly CaseType[];
 	readonly organization?: OrganizationCollections;
 }): ReadonlyMap<string, XPathInstance> {
-	const locations = args.caseDatabase?.locations;
-	const groups = args.caseDatabase?.workerGroups;
+	const needs = (id: string) => args.requiredInstances?.has(id) ?? true;
+	const locations = needs("locations")
+		? args.caseDatabase?.locations
+		: undefined;
+	const groups = needs(GROUPS_INSTANCE.id)
+		? args.caseDatabase?.workerGroups
+		: undefined;
 	const searchAnswers = searchInputXPathInstance(
 		args.answers,
 		SEARCH_INPUT_INSTANCE_ID,
@@ -1576,7 +1588,7 @@ export function searchScreenXPathInstances(args: {
 		],
 		[SEARCH_INPUT_INSTANCE_ID, searchAnswers],
 		["search-input", searchAnswers],
-		...(args.caseDatabase === undefined
+		...(args.caseDatabase === undefined || !needs("casedb")
 			? []
 			: [
 					[
@@ -1596,6 +1608,7 @@ export function searchScreenXPathInstances(args: {
 					] as const,
 				]),
 		...lookupXPathInstances(args.lookupData ?? null, {
+			requiredInstances: args.requiredInstances,
 			fixtureIteration: args.session.fixtureIteration,
 			includeFixtureAliases: true,
 		}),

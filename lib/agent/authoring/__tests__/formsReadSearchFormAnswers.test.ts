@@ -15,12 +15,27 @@ import {
 	WORKER_PLACE_SEARCH_MENUS,
 } from "@/lib/commcare/__tests__/searchPromptFixture";
 import {
+	advancedSearchInputDef,
 	hiddenSearchInputDef,
 	plainColumn,
 	type SearchInputDef,
 	simpleSearchInputDef,
+	type Uuid,
 } from "@/lib/domain";
-import { eq, literal, sessionUser, term } from "@/lib/domain/expression";
+import {
+	type Expression,
+	eq,
+	ifExpr,
+	input,
+	literal,
+	matchAll,
+	matchesPattern,
+	prop,
+	sessionContext,
+	sessionUser,
+	term,
+	whenInput,
+} from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { readFormSearchAnswers } from "@/lib/preview/caseListRegistration";
 import {
@@ -34,7 +49,10 @@ import {
 	previewSessionValues,
 } from "@/lib/preview/engine/identity";
 import { previewLookupData } from "@/lib/preview/engine/lookupEvaluation";
-import { formsReadSearchFormAnswers } from "../evaluationContext";
+import {
+	formSearchContext,
+	formsReadSearchFormAnswers,
+} from "../evaluationContext";
 
 const MODULE = testUuid("forms-read-search-answers-module");
 const FORM = testUuid("forms-read-search-answers-form");
@@ -52,7 +70,10 @@ function searchStartingOn(key: "commcare_first_name" | "commcare_location_id") {
 	]);
 }
 
-function searchApp(searchInputs: SearchInputDef[]) {
+function searchApp(
+	searchInputs: SearchInputDef[],
+	answer?: { uuid: Uuid; condition?: Expression },
+) {
 	return buildDoc({
 		caseTypes: [
 			{
@@ -76,6 +97,7 @@ function searchApp(searchInputs: SearchInputDef[]) {
 						),
 					],
 					searchInputs,
+					...(answer?.condition && { searchCondition: answer.condition }),
 				},
 				caseSearchConfig: { formsReadSearch: true },
 				forms: [
@@ -83,7 +105,15 @@ function searchApp(searchInputs: SearchInputDef[]) {
 						uuid: FORM,
 						name: "Check in",
 						type: "followup",
-						fields: [f({ kind: "text", id: "note", label: "Note" })],
+						fields: [
+							answer
+								? f({
+										id: "searched_name",
+										kind: "hidden",
+										calculate: term(input(answer.uuid)),
+									})
+								: f({ kind: "text", id: "note", label: "Note" }),
+						],
 					},
 				],
 			},
@@ -118,13 +148,13 @@ function answers(
 	);
 }
 
-it("reads each Search field's starting value from the worker's session", () => {
-	expect(answers(searchStartingOn("commcare_first_name"))).toEqual([
+it("reads each Search field's starting value from the worker's session", async () => {
+	expect(await answers(searchStartingOn("commcare_first_name"))).toEqual([
 		{ name: "patient_name", value: "Amina" },
 	]);
 });
 
-it("carries raw endpoints to the form’s single instance projection", () => {
+it("carries raw endpoints to the form’s single instance projection", async () => {
 	const doc = searchApp([
 		simpleSearchInputDef(
 			testUuid("form-search-period"),
@@ -140,16 +170,16 @@ it("carries raw endpoints to the form’s single instance projection", () => {
 			},
 		),
 	]);
-	expect(answers(doc)).toEqual([
+	expect(await answers(doc)).toEqual([
 		{ name: "=from:period", value: "2024-01-01" },
 		{ name: "=to:period", value: "2024-12-31" },
 	]);
 });
 
-it("reports a starting value over a key the worker's device lacks as the refusal a phone shows", () => {
-	const read = () => answers(searchStartingOn("commcare_location_id"));
-	expect(read).toThrow(FormEvaluationInputError);
-	expect(read).toThrow(/worker information you don't have/);
+it("reports a starting value over a key the worker's device lacks as the refusal a phone shows", async () => {
+	const read = answers(searchStartingOn("commcare_location_id"));
+	await expect(read).rejects.toBeInstanceOf(FormEvaluationInputError);
+	await expect(read).rejects.toThrow(/worker information you don't have/);
 });
 
 // The Search screen opens before the form whatever answers the check
@@ -157,7 +187,7 @@ it("reports a starting value over a key the worker's device lacks as the refusal
 // (`searchRunState.ts::openSearchRunState`, Core's query manager), so a hidden
 // value over a key the worker's device lacks stops the search there, as it
 // stops Preview's Search screen.
-it("reports a hidden value over a key the worker's device lacks, with answers supplied or not", () => {
+it("reports a hidden value over a key the worker's device lacks, with answers supplied or not", async () => {
 	const doc = searchApp([
 		simpleSearchInputDef(
 			testUuid("forms-read-search-answers-input"),
@@ -177,9 +207,9 @@ it("reports a hidden value over a key the worker's device lacks, with answers su
 		undefined,
 		[{ name: "patient_name", value: "Ada" }],
 	]) {
-		const read = () => answers(doc, supplied);
-		expect(read).toThrow(FormEvaluationInputError);
-		expect(read).toThrow(
+		const read = answers(doc, supplied);
+		await expect(read).rejects.toBeInstanceOf(FormEvaluationInputError);
+		await expect(read).rejects.toThrow(
 			/This search doesn't open on a phone\. This search reads worker information you don't have/,
 		);
 	}
@@ -211,13 +241,15 @@ function previewFormRead(doc: ReturnType<typeof searchStartingOn>) {
 	});
 }
 
-it("reads the starting values Preview's form screen reads", () => {
+it("reads the starting values Preview's form screen reads", async () => {
 	const doc = searchStartingOn("commcare_first_name");
 	expect(previewFormRead(doc)).toEqual({
 		kind: "read",
 		value: new Map([["patient_name", "Amina"]]),
 	});
-	expect(answers(doc)).toEqual([{ name: "patient_name", value: "Amina" }]);
+	expect(await answers(doc)).toEqual([
+		{ name: "patient_name", value: "Amina" },
+	]);
 });
 
 it.each([
@@ -262,17 +294,97 @@ it.each([
 	],
 ] as const)(
 	"refuses %s over a key the worker's device lacks in Preview's form screen and in the form check alike",
-	(_label, inputs) => {
+	async (_label, inputs) => {
 		const doc = searchApp([...inputs]);
 		const read = previewFormRead(doc);
 		expect(read.kind).toBe("refused");
 		if (read.kind === "refused")
 			expect(read.refusal.reason).toEqual(WORKER_INFORMATION_REFUSAL);
-		expect(() => answers(doc)).toThrow(
+		await expect(answers(doc)).rejects.toThrow(
 			/This search doesn't open on a phone\. This search reads worker information you don't have/,
 		);
 	},
 );
+
+function checkAnswerOnlyForm(
+	doc: ReturnType<typeof searchApp>,
+	searchAnswers?: { name: string; value: string }[],
+) {
+	return formSearchContext(
+		doc,
+		{ formUuid: FORM, searchAnswers },
+		{
+			appId: undefined,
+			projectId: "test-project",
+			identity: workerOf(doc),
+			device: webAppsDevice(),
+			cases: { rows: [], indices: [] },
+			lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+			store: undefined,
+			restoreScope: undefined,
+			scenario: false,
+		},
+	);
+}
+
+it("checks a later requirement after a valid Search pattern when the form reads answers alone", async () => {
+	const uuid = testUuid("checked-name");
+	const doc = searchApp(
+		[
+			simpleSearchInputDef(uuid, "query", "Name", "text", "case_name", {
+				default: term(literal("Amina")),
+				validation: { rule: matchesPattern(input(uuid), "^A.*") },
+			}),
+			simpleSearchInputDef(
+				testUuid("checked-period"),
+				"period",
+				"Period",
+				"date",
+				"period",
+				{
+					required: {
+						when: eq(
+							term(sessionUser("commcare_location_id")),
+							literal("north"),
+						),
+					},
+				},
+			),
+		],
+		{ uuid },
+	);
+	const check = checkAnswerOnlyForm(doc);
+	await expect(check).rejects.toBeInstanceOf(FormEvaluationInputError);
+	await expect(check).rejects.toThrow(/worker information you don't have/);
+});
+
+it("checks a generated Search pattern before accepting supplied answers without Results", async () => {
+	const uuid = testUuid("generated-name");
+	const name = input(uuid);
+	const condition = ifExpr(
+		matchesPattern(sessionContext("username"), term(name)),
+		whenInput(name, eq(prop("patient", "case_name"), name)),
+		matchAll(),
+	);
+	const startingOn = (start: string) =>
+		searchApp(
+			[
+				advancedSearchInputDef(uuid, "query", "Name", "text", matchAll(), {
+					default: term(literal(start)),
+				}),
+			],
+			{ uuid, condition },
+		);
+	const supplied = [{ name: "query", value: "Ada" }];
+	const check = checkAnswerOnlyForm(startingOn("[a"), supplied);
+	await expect(check).rejects.toBeInstanceOf(FormEvaluationInputError);
+	await expect(check).rejects.toThrow(/couldn’t run a check for “Name”/);
+	await expect(
+		checkAnswerOnlyForm(startingOn("Amina"), supplied),
+	).resolves.toEqual({
+		searchAnswers: supplied,
+	});
+});
 
 it("reads a completed search's answers on Preview's form screen, opening no Search screen", () => {
 	const doc = searchStartingOn("commcare_location_id");
@@ -306,7 +418,7 @@ it("reads a completed search's answers on Preview's form screen, opening no Sear
  * state"), so the form check and Preview's form screen, which both open the
  * Search screen through `openSearchRunState`, refuse there alike.
  * `SearchPromptRuntimeTest` holds Core to the same menu. */
-it("refuses a one-field Search screen whose starting choice its list doesn't offer, in Preview's form screen and in the form check alike", () => {
+it("refuses a one-field Search screen whose starting choice its list doesn't offer, in Preview's form screen and in the form check alike", async () => {
 	if (promptLookupContext.kind !== "available")
 		throw new Error("The prompt fixture holds its lookup tables.");
 	const base = searchPromptWorkerPlaceFixture();
@@ -356,7 +468,7 @@ it("refuses a one-field Search screen whose starting choice its list doesn't off
 			kind: "unoffered-starting-choice",
 			input: "Region",
 		});
-	expect(() =>
+	await expect(
 		formsReadSearchFormAnswers(
 			doc,
 			{ formUuid },
@@ -367,7 +479,7 @@ it("refuses a one-field Search screen whose starting choice its list doesn't off
 				lookup: snapshot,
 			},
 		),
-	).toThrow(
+	).rejects.toThrow(
 		/This search doesn't open on a phone\. Search field “Region” starts on a choice its list doesn't offer\./,
 	);
 });
@@ -395,25 +507,25 @@ function searchWithHiddenRegion() {
 	]);
 }
 
-it("reads a hidden value beside the starting values, in the form check and Preview's form screen alike", () => {
+it("reads a hidden value beside the starting values, in the form check and Preview's form screen alike", async () => {
 	const doc = searchWithHiddenRegion();
-	expect(answers(doc)).toEqual([{ name: "region", value: "Amina" }]);
+	expect(await answers(doc)).toEqual([{ name: "region", value: "Amina" }]);
 	expect(previewFormRead(doc)).toEqual({
 		kind: "read",
 		value: new Map([["region", "Amina"]]),
 	});
 });
 
-it("reads a hidden value beside the answers the check supplies", () => {
-	expect(
+it("reads a hidden value beside the answers the check supplies", async () => {
+	await expect(
 		answers(searchWithHiddenRegion(), [{ name: "patient_name", value: "Ada" }]),
-	).toEqual([
+	).resolves.toEqual([
 		{ name: "patient_name", value: "Ada" },
 		{ name: "region", value: "Amina" },
 	]);
 });
 
-it("reads the initial, replaced, and cleared Android hidden prompt when a form follows Search", () => {
+it("reads the initial, replaced, and cleared Android hidden prompt when a form follows Search", async () => {
 	const doc = searchWithHiddenRegion();
 	const read = (value?: string) =>
 		answers(
@@ -421,31 +533,31 @@ it("reads the initial, replaced, and cleared Android hidden prompt when a form f
 			value === undefined ? [] : [{ name: "region", value }],
 			androidDevice(),
 		);
-	expect(read()).toEqual([{ name: "region", value: "Amina" }]);
-	expect(read("south")).toEqual([{ name: "region", value: "south" }]);
-	expect(read("")).toEqual([{ name: "region", value: "" }]);
+	expect(await read()).toEqual([{ name: "region", value: "Amina" }]);
+	expect(await read("south")).toEqual([{ name: "region", value: "south" }]);
+	expect(await read("")).toEqual([{ name: "region", value: "" }]);
 });
 
-it("refuses an answer for a hidden value, which the search works out itself", () => {
-	expect(() =>
+it("refuses an answer for a hidden value, which the search works out itself", async () => {
+	await expect(
 		answers(searchWithHiddenRegion(), [{ name: "region", value: "north" }]),
-	).toThrow(
+	).rejects.toThrow(
 		"Web Apps doesn't show region on the Search screen. You can leave region out to use the value the screen supplies",
 	);
 });
 
-it("names a Search answer supplied twice as that, not as a date range", () => {
-	expect(() =>
+it("names a Search answer supplied twice as that, not as a date range", async () => {
+	await expect(
 		answers(searchWithHiddenRegion(), [
 			{ name: "patient_name", value: "Ada" },
 			{ name: "patient_name", value: "Bea" },
 		]),
-	).toThrow(
+	).rejects.toThrow(
 		"Supply each Search answer once. patient_name appears more than once.",
 	);
 });
 
-it("refuses a search for blank in an Android form check, whose Search screen draws no box", () => {
+it("refuses a search for blank in an Android form check, whose Search screen draws no box", async () => {
 	const doc = searchApp([
 		simpleSearchInputDef(
 			testUuid("forms-read-search-answers-input"),
@@ -474,15 +586,15 @@ it("refuses a search for blank in an Android form check, whose Search screen dra
 				},
 			},
 		);
-	expect(read(webAppsDevice())).toEqual([
+	expect(await read(webAppsDevice())).toEqual([
 		{ name: "=blank:patient_name", value: "true" },
 	]);
-	expect(() => read(androidDevice())).toThrow(
+	await expect(read(androidDevice())).rejects.toThrow(
 		"Android's Search screen shows patient_name without the box to also find blank",
 	);
 });
 
-it("refuses an answer for a field Web Apps doesn't draw, and takes it on Android", () => {
+it("refuses an answer for a field Web Apps doesn't draw, and takes it on Android", async () => {
 	const doc = searchApp([
 		simpleSearchInputDef(
 			testUuid("forms-read-search-answers-region"),
@@ -511,8 +623,10 @@ it("refuses an answer for a field Web Apps doesn't draw, and takes it on Android
 				},
 			},
 		);
-	expect(() => read(webAppsDevice())).toThrow(
+	await expect(read(webAppsDevice())).rejects.toThrow(
 		"Web Apps doesn't show region on the Search screen. You can leave region out",
 	);
-	expect(read(androidDevice())).toEqual([{ name: "region", value: "south" }]);
+	expect(await read(androidDevice())).toEqual([
+		{ name: "region", value: "south" },
+	]);
 });

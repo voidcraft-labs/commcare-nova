@@ -25,13 +25,12 @@ import {
 	androidDevice,
 	webAppsDevice,
 } from "../../engine/__tests__/fixtures/previewDevices";
+import { evaluateOpeningSearchAnswers } from "../../engine/evaluateForm";
 import { previewAsMe, previewSessionValues } from "../../engine/identity";
 import { previewLookupData } from "../../engine/lookupEvaluation";
-import {
-	evaluateOpeningSearchSnapshot,
-	evaluateSearchSnapshot,
-} from "../../engine/searchEvaluation";
+import { evaluateSearchSnapshot } from "../../engine/searchEvaluation";
 import type { SearchScreenXPath } from "../../engine/searchExpressionEvaluation";
+import { readSearchScreenConditionsAtOpen } from "../../engine/searchInputConstraints";
 import { openSearchRunState } from "../../engine/searchRunState";
 import { previewPlatformRules } from "../../platform";
 import { evaluateAsync } from "../../xpath/asyncEvaluator";
@@ -181,6 +180,36 @@ it.each([webAppsDevice(), androidDevice()])(
 	},
 );
 
+it("checks an answer pattern without reading or transferring unrelated restored cases", async () => {
+	const args = opening("Worker");
+	let reads = 0;
+	const check = readSearchScreenConditionsAtOpen(
+		args.searchInputs,
+		new Map([["query", "Worker"]]),
+		args.session,
+		{
+			...args.environment,
+			caseDatabase: {
+				get rows() {
+					reads++;
+					return [];
+				},
+				indices: [],
+				workerGroups: [],
+			},
+		},
+	);
+	if (!check) throw new Error("Expected a worker pattern check.");
+	const sent = new Set<string>();
+	await check((xpath) => {
+		for (const id of xpath.instances.keys()) sent.add(id);
+		return evaluateOnDevice(xpath);
+	});
+	expect(reads).toBe(0);
+	expect(sent.has("commcaresession")).toBe(true);
+	expect(sent.has("casedb")).toBe(false);
+});
+
 it("stops an automatic Search but keeps the ordinary list when Search is optional", async () => {
 	const {
 		environment: { doc, moduleUuid },
@@ -223,7 +252,7 @@ it("refuses a linked form's fresh query before it can keep the starting answers"
 	} = opening("[a");
 	doc.modules[moduleUuid].caseSearchConfig = { formsReadSearch: true };
 	await expect(
-		evaluateOpeningSearchSnapshot({
+		evaluateOpeningSearchAnswers({
 			...context,
 			doc,
 			form: doc.formOrder[moduleUuid][0],

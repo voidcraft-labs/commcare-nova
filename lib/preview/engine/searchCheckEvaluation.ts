@@ -62,13 +62,21 @@ export function evaluateCheck(
 	const printed = serializeWire(test, {
 		target: rejection ? "suite" : "preview",
 	});
+	// Each question can have several checks. Build and transfer only the
+	// restored records each check actually reads, even for a worker check.
+	const requiredInstances = new Set(
+		Array.from(printed.instances, ({ id }) => id),
+	);
 	const instances = searchScreenXPathInstances({
+		requiredInstances,
 		session,
 		answers,
 		sessionData: environment.sessionData,
 		lookupData: environment.lookup,
 		caseDatabase: environment.caseDatabase ?? undefined,
-		caseTypes: materializableCaseTypes(environment.doc),
+		caseTypes: requiredInstances.has("casedb")
+			? materializableCaseTypes(environment.doc)
+			: undefined,
 		organization: environment.doc,
 	});
 	// A supplied, empty groups instance is available. A missing instance

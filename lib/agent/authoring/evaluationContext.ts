@@ -37,7 +37,10 @@ import { readCases } from "@/lib/preview/engine/caseDataBindingHelpers";
 import { previewDataRefusalSubject } from "@/lib/preview/engine/dataRefusal";
 import { dateRangeInputErrors } from "@/lib/preview/engine/dateRangeInputValidation";
 import { entrySessionData } from "@/lib/preview/engine/entrySessionData";
-import { FormEvaluationInputError } from "@/lib/preview/engine/evaluateForm";
+import {
+	evaluateFormSearchDefaults,
+	FormEvaluationInputError,
+} from "@/lib/preview/engine/evaluateForm";
 import {
 	type EvaluationScenario,
 	evaluationScenarioCases,
@@ -63,7 +66,6 @@ import {
 } from "@/lib/preview/engine/previewDevice";
 import { searchInputInstanceValues } from "@/lib/preview/engine/runtimeBindings";
 import {
-	openSearchRunState,
 	searchForBlankAnswerRefusal,
 	searchInputAnswerKeys,
 	undrawnSearchAnswerRefusal,
@@ -467,14 +469,14 @@ function checkSuppliedSearchAnswers(
  * Android permits a worker to replace or clear them. A
  * form of any other module reads none.
  */
-export function formsReadSearchFormAnswers(
+export async function formsReadSearchFormAnswers(
 	doc: BlueprintDoc,
 	form: EvaluatedForm,
 	world: Pick<
 		FormEvaluationContext,
 		"identity" | "device" | "cases" | "lookup"
 	>,
-): readonly { name: string; value: string }[] | undefined {
+): Promise<readonly { name: string; value: string }[] | undefined> {
 	const moduleUuid = moduleUuidOfForm(doc, form.formUuid);
 	const module = moduleUuid === undefined ? undefined : doc.modules[moduleUuid];
 	const supplied = checkSuppliedSearchAnswers(
@@ -488,34 +490,12 @@ export function formsReadSearchFormAnswers(
 		!moduleFormsReadSearch(module)
 	)
 		return undefined;
-	/* The form is reached only through its menu's Search screen, which opens
-	 * as Preview opens it (`openSearchRunState`, which Preview's form screen
-	 * reaches through `caseListRegistration.ts::readFormSearchAnswers`): a
-	 * starting value, hidden value, required condition or check that reads
-	 * data the worker's device lacks stops the search before the form, with
-	 * answers supplied or not. None of those slots can read a session datum
-	 * (`lib/domain/expression/context.ts::slotContext` gives datum supplies
-	 * only to the case list filter and an advanced field's condition), so
-	 * the screen opens over no case list step's datums. */
-	let defaults: ReturnType<typeof openSearchRunState>["defaults"];
-	let hidden: ReturnType<typeof openSearchRunState>["defaults"];
+	/* Core builds the query manager before accepting any supplied answers.
+	 * Finish its checks, including any that follow a worker pattern, before
+	 * the form can use those answers. */
+	let opening: Awaited<ReturnType<typeof evaluateFormSearchDefaults>>;
 	try {
-		const opened = openSearchRunState(
-			moduleUuid,
-			module.caseListConfig?.searchInputs ?? [],
-			previewSessionValues(world.identity, world.device),
-			{
-				doc,
-				moduleUuid,
-				lookup: previewLookupData(world.lookup),
-				caseDatabase: world.cases,
-			},
-		);
-		defaults = opened.defaults;
-		/* The device seeds each hidden prompt's value as it builds the Search
-		 * screen (`RemoteQuerySessionManager.initUserAnswers`), so the form
-		 * reads it whatever the worker answered. */
-		hidden = opened.resolveHidden();
+		opening = await evaluateFormSearchDefaults(doc, moduleUuid, world);
 	} catch (error) {
 		throw searchRefusalInputError(
 			error,
@@ -526,6 +506,7 @@ export function formsReadSearchFormAnswers(
 			world.lookup,
 		);
 	}
+	const { defaults, hidden } = opening;
 	const answered = supplied ?? defaults;
 	const unedited = new Map(hidden);
 	if (
@@ -614,7 +595,7 @@ export async function formSearchContext(
 		!formSearchReads(doc, form.formUuid, moduleUuid).get(moduleUuid)
 			?.readsResults
 	) {
-		const answers = formsReadSearchFormAnswers(doc, form, world);
+		const answers = await formsReadSearchFormAnswers(doc, form, world);
 		if (answers === undefined) return {};
 		return {
 			searchAnswers: projected(

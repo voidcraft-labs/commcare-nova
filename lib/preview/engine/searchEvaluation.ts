@@ -144,6 +144,51 @@ export async function evaluateOpeningSearchSnapshot(
 	return opening?.value;
 }
 
+/** A form check that reads answers alone needs the raw prompts, including
+ * range endpoints, before it applies supplied answers and builds the instance.
+ * Finish the manager's checks without posting widgets or fetching Results. */
+export async function evaluateFormSearchDefaultsSnapshot(
+	doc: BlueprintDoc,
+	input: SearchEvaluationInput,
+	context: FormEvaluationContext,
+) {
+	const { moduleUuid } = input;
+	const { session, environment } = searchEnvironment(doc, input, context);
+	const opened = openSearchRunState(
+		moduleUuid,
+		doc.modules[moduleUuid]?.caseListConfig?.searchInputs ?? [],
+		session,
+		environment,
+	);
+	if (opened.checkOpening)
+		await withSearchWorker(moduleUuid, context.device, opened.checkOpening);
+	return { defaults: opened.defaults, hidden: opened.resolveHidden() };
+}
+
+function searchEnvironment(
+	doc: BlueprintDoc,
+	input: SearchEvaluationInput,
+	context: FormEvaluationContext,
+) {
+	const session = previewSessionValues(context.identity, context.device);
+	const lookup = previewLookupData(context.lookup);
+	const environment = {
+		doc,
+		moduleUuid: input.moduleUuid,
+		sessionData:
+			input.sessionData ??
+			caseListStepSession(doc, input.moduleUuid, {
+				menuSelections: context.session?.menuSelections ?? {},
+				caseDatabase: context.cases,
+				session,
+			}).data,
+		lookup,
+		caseDatabase: context.cases,
+		earlierSearchAnswers: context.earlierSearchAnswers,
+	};
+	return { session, environment };
+}
+
 async function withSearchWorker<T>(
 	moduleUuid: Uuid,
 	device: FormEvaluationContext["device"],
@@ -208,23 +253,9 @@ async function searchSnapshot(
 			value,
 		}));
 	const search = effectiveCaseSearchConfig(mod);
-	const session = previewSessionValues(context.identity, context.device);
 	const rules = previewPlatformRules(context.device.platform);
-	const lookup = previewLookupData(context.lookup);
-	const environment = {
-		doc,
-		moduleUuid: input.moduleUuid,
-		sessionData:
-			input.sessionData ??
-			caseListStepSession(doc, input.moduleUuid, {
-				menuSelections: context.session?.menuSelections ?? {},
-				caseDatabase: context.cases,
-				session,
-			}).data,
-		lookup,
-		caseDatabase: context.cases,
-		earlierSearchAnswers: context.earlierSearchAnswers,
-	};
+	const { session, environment } = searchEnvironment(doc, input, context);
+	const { lookup } = environment;
 	const expressions = moduleExpressionContexts(
 		doc,
 		input.moduleUuid,
