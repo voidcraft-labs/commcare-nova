@@ -172,6 +172,36 @@ it("counts a saved address at opening and checks the posted values after the wor
 	);
 	expect(android.hasSubmitted).toBe(true);
 	expect(android.errors).toEqual({});
+	expect(android.submitted).toEqual([]);
+
+	// A registration return has no widget post. A Search-first menu still
+	// checks its initialized answers, so the saved address requires a name.
+	const replay = await evaluateSearch(
+		doc,
+		{ moduleUuid, registrationReturn: true },
+		context,
+	);
+	expect(replay.errors).toEqual({ case_name: "Please add a name." });
+	expect(replay.hasSubmitted).toBe(false);
+
+	doc.modules[moduleUuid].caseSearchConfig = { workflow: "skipToResults" };
+	const automatic = await evaluateSearch(doc, { moduleUuid }, context);
+	expect(automatic.defaultSearch).toBe(true);
+	expect(automatic.errors).toEqual({});
+	expect(automatic.submitted).toEqual([
+		{ name: "village", value: "Old address" },
+	]);
+	expect(automatic.expressionValues.get("village")).toBe("Old address");
+	const restored = await evaluateSearch(
+		doc,
+		{
+			moduleUuid,
+			submitted: automatic.submitted,
+			entry: { draft: automatic.draft, errors: {}, defaultSearch: true },
+		},
+		context,
+	);
+	expect(restored.expressionValues.get("village")).toBe("Old address");
 });
 
 it("keeps the search draft and validation between bounded calls, and submits hidden values only after correction", async () => {

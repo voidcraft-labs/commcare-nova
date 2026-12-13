@@ -685,7 +685,11 @@ type PreparedRunningCaseRead =
  * reads exactly the cases Results showed for the same search. */
 async function prepareRunningCaseRead(
 	args: RunningCaseReadArgs,
+	fromStart = false,
 ): Promise<PreparedRunningCaseRead> {
+	// A replay after registration has no widget post. Only a menu's default
+	// search also skips prompt errors and leaves prompts out of its request.
+	const openingSearch = fromStart || args.defaultSearch;
 	const fieldNames = new Set(
 		args.caseListConfig?.searchInputs.map(({ name }) => name),
 	);
@@ -738,7 +742,7 @@ async function prepareRunningCaseRead(
 				message: candidate.message,
 				repair: "settings",
 			};
-		environment = args.defaultSearch
+		environment = openingSearch
 			? { ...candidate.environment, openingSearch: true }
 			: candidate.environment;
 	}
@@ -936,7 +940,7 @@ async function prepareRunningCaseRead(
 			: withSearchInputExpressionValues(
 					args.caseListConfig.searchInputs,
 					inputValues,
-					{ opening: args.defaultSearch },
+					{ opening: openingSearch },
 				);
 	const bindings = {
 		...previewCaseStoreBindings(
@@ -2220,7 +2224,10 @@ export async function loadSearchResultsSnapshotAction(
 				rerunMenu !== moduleUuid)
 		)
 			return rerunRefused;
-		const prepared = await prepareRunningCaseRead({ ...args, search: true });
+		const prepared = await prepareRunningCaseRead(
+			{ ...args, search: true },
+			starting !== undefined,
+		);
 		if (prepared.kind === "invalid-search")
 			return { kind: "invalid-search", message: prepared.message };
 		if (prepared.kind !== "read" && prepared.kind !== "matched-none")
@@ -2315,7 +2322,7 @@ export async function loadSearchResultsSnapshotAction(
 				prepared.kind === "read"
 					? prepared.read.inputValues
 					: prepared.inputValues,
-				starting !== undefined || args.defaultSearch,
+				environment.openingSearch,
 			),
 		};
 		const fresh = uuidv4();

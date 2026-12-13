@@ -21,14 +21,19 @@ import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import type { BlueprintDoc } from "@/lib/domain";
-import { count, input, literal, term } from "@/lib/domain/expression";
-import { simpleSearchInputDef } from "@/lib/domain/modules";
+import { count, eq, input, literal, term } from "@/lib/domain/expression";
+import {
+	hiddenSearchInputDef,
+	simpleSearchInputDef,
+} from "@/lib/domain/modules";
 import { proseText } from "@/lib/domain/prose";
 import { REGISTERED_CASE_NOT_FOUND } from "../../registrationReturnSearch";
 import { continueAppTest, startAppTest } from "../service";
 import type { AppTestAction } from "../types";
 
 const OPENED_INPUT = testUuid("registration-return-opened");
+const ADDRESS_INPUT = testUuid("registration-return-address");
+const HIDDEN_INPUT = testUuid("registration-return-hidden");
 const h = setupAppStateTestDb("app_test_registration_return_", {
 	authSchema: "migrated",
 });
@@ -45,6 +50,7 @@ function visitReadsSearch(options: {
 	readonly workflow?: "skipToResults";
 	readonly startingName?: string;
 	readonly required?: true;
+	readonly countStartingAnswers?: true;
 	/** A date range over the day a record opened, starting as `openedWithin`. */
 	readonly openedWithin?: string;
 }): BlueprintDoc {
@@ -52,6 +58,35 @@ function visitReadsSearch(options: {
 	const host = doc.modules[HOST_MODULE];
 	const config = host.caseListConfig;
 	if (!config) throw new Error("The fixture's search is missing.");
+	if (options.countStartingAnswers) {
+		config.searchInputs.push(
+			{
+				uuid: ADDRESS_INPUT,
+				kind: "address",
+				type: "address",
+				name: "village",
+				label: "Village",
+				savedDefault: "Market street",
+			},
+			hiddenSearchInputDef(HIDDEN_INPUT, "region", "Region", term(literal(""))),
+		);
+		for (const [id, uuid] of [
+			["address_count", ADDRESS_INPUT],
+			["region_count", HIDDEN_INPUT],
+		] as const)
+			addFixtureField(doc, FOLLOWUP_FORM, {
+				uuid: testUuid(`visit-${id}`),
+				kind: "int",
+				id,
+				label: proseText(id),
+				default_value: count(term(input(uuid))),
+			});
+	}
+	const required = options.required
+		? {}
+		: options.countStartingAnswers
+			? { when: eq(count(term(input(HIDDEN_INPUT))), literal(0)) }
+			: undefined;
 	doc.modules[HOST_MODULE] = {
 		...host,
 		caseSearchConfig: {
@@ -86,7 +121,7 @@ function visitReadsSearch(options: {
 								...(options.startingName !== undefined && {
 									default: term(literal(options.startingName)),
 								}),
-								...(options.required && { required: {} }),
+								...(required && { required }),
 							},
 						)
 					: field,
@@ -253,7 +288,7 @@ it("reads the menu's search run again from its starting values, not what the wor
 	timeout: 15_000,
 }, async () => {
 	const step = await journey(
-		visitReadsSearch({}),
+		visitReadsSearch({ countStartingAnswers: true }),
 		["Amina", "Beatriz", "Chen"],
 		"from-start",
 	);
@@ -263,6 +298,10 @@ it("reads the menu's search run again from its starting values, not what the wor
 	// name field has no starting value, so the form reads none.
 	expect(shown(visit, "found")).toBe("4");
 	expect(shown(visit, "searched")).toBe("");
+	// The worker cleared the original query by registering. The new query
+	// retains both initialized fields, so it does not require a name.
+	expect(shown(visit, "address_count")).toBe("1");
+	expect(shown(visit, "region_count")).toBe("1");
 });
 
 it("opens no form where the starting values find other patients", {
@@ -283,7 +322,11 @@ it("runs a skip-to-results menu's search again as its default search", {
 	timeout: 15_000,
 }, async () => {
 	const step = await journey(
-		visitReadsSearch({ workflow: "skipToResults", required: true }),
+		visitReadsSearch({
+			workflow: "skipToResults",
+			required: true,
+			countStartingAnswers: true,
+		}),
 		[],
 		"default",
 	);
@@ -295,6 +338,8 @@ it("runs a skip-to-results menu's search again as its default search", {
 	expect(visit).toMatchObject({ screen: "form" });
 	expect(shown(visit, "found")).toBe("1");
 	expect(shown(visit, "searched")).toBe("");
+	expect(shown(visit, "address_count")).toBe("1");
+	expect(shown(visit, "region_count")).toBe("1");
 });
 
 it("reads a date range's starting answer in the search it runs again", {

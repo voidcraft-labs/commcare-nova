@@ -261,7 +261,7 @@ async function appTestCompletedSearch(
 					...searchInputInstanceValues(
 						context.doc.modules[supplier].caseListConfig?.searchInputs ?? [],
 						started.search.inputValues,
-						{ opening: true },
+						{ opening: started.search.openingSearch },
 					),
 				],
 				...(needsResults && { results }),

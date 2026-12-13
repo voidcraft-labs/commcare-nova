@@ -126,17 +126,35 @@ it.each([
 	},
 );
 
-it("restores empty manager defaults and drops the same empty widgets on a manual Search", () => {
-	const fields = [
+it("keeps a saved address and empty defaults until Web Apps posts the widgets", () => {
+	const fields: SearchInputDef[] = [
 		input(""),
 		hiddenSearchInputDef(HIDDEN, "region", "Region", term(literal(""))),
+		{
+			uuid: testUuid("saved-address"),
+			kind: "address",
+			type: "address",
+			name: "village",
+			label: "Village",
+			savedDefault: "Market street",
+		},
 	];
-	const widgets = webSearchOpeningState(
+	const manager = openSearchRunState(
+		"search",
 		fields,
-		openSearchRunState("search", fields, SESSION, runEnvironment(fields)),
+		SESSION,
+		runEnvironment(fields),
 	);
+	const widgets = webSearchOpeningState(fields, manager);
 	const raw = (state: typeof widgets) =>
 		withHiddenValues(state.submitted, state.submittedHidden);
+	const direct = changeSearchRunDraft(
+		manager,
+		manager,
+		manager.defaults,
+		true,
+		true,
+	);
 	const automatic = changeSearchRunDraft(
 		widgets,
 		widgets,
@@ -145,12 +163,14 @@ it("restores empty manager defaults and drops the same empty widgets on a manual
 		true,
 	);
 	const restored = restoreSearchRun(widgets, widgets, raw(automatic));
+	expect(raw(direct)).toEqual(raw(automatic));
 	expect(
 		searchInputInstanceValues(fields, raw(restored), { opening: true }),
 	).toEqual(
 		new Map([
 			["name", ""],
 			["region", ""],
+			["village", "Market street"],
 		]),
 	);
 	const posted = changeSearchRunDraft(widgets, widgets, restored.draft, true);
