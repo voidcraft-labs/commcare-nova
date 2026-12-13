@@ -33,9 +33,11 @@ import {
 import {
 	type FormOpeningState,
 	formNeedsOpeningEvidence,
+	restoreOpeningCases,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
 import { openingEntryChoices } from "@/lib/preview/engine/previousTask";
+import { readSharedMenuCase } from "@/lib/preview/engine/sharedMenuCase";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
 import { documentDigest } from "@/lib/preview/hooks/useDocumentDigest";
@@ -129,6 +131,7 @@ export function FormEntryScreen({
 	const access = useAccessPhase();
 	const documentState = useBlueprintDocApi().getState();
 	const target = usePreviewCaseTarget();
+	const continuation = usePreviewTaskContinuation();
 	const menus = usePreviewMenuCaseSelections();
 	const carried = previewMenuCaseContext(
 		{ ...doc, caseTypes: doc.caseTypes ?? [] },
@@ -242,11 +245,18 @@ export function FormEntryScreen({
 				onSubmittedActivities={onSubmittedActivities}
 			/>
 		);
+	// A retained screen can start the same form again after a save.
+	const continuedEntry =
+		continuation?.formUuid === screen.formUuid &&
+		continuation.moduleUuid === screen.moduleUuid
+			? continuation.formEntryKey
+			: undefined;
 	return (
 		<ConfiguredFormEntry
-			key={`${screen.moduleUuid}/${screen.formUuid}/${run}`}
+			key={`${screen.moduleUuid}/${screen.formUuid}/${run}/${continuedEntry ?? ""}`}
 			screen={screen}
 			run={run}
+			continuedEntry={continuedEntry}
 			onSubmittedActivities={onSubmittedActivities}
 		/>
 	);
@@ -255,9 +265,11 @@ export function FormEntryScreen({
 function ConfiguredFormEntry({
 	screen,
 	run,
+	continuedEntry,
 	onSubmittedActivities,
-}: FormEntryScreenProps & { run: string }) {
+}: FormEntryScreenProps & { run: string; continuedEntry?: string }) {
 	const menuSource = usePreviewMenuSource();
+	const docApi = useBlueprintDocApi();
 	const { doc } = menuSource;
 	const collab = useReconcilerContext();
 	const app = useAppId();
@@ -331,7 +343,7 @@ function ConfiguredFormEntry({
 		target.opening.binding.module === screen.moduleUuid
 			? target.opening
 			: undefined;
-	const [entry, setEntry] = useState(() => uuidv4());
+	const [entry, setEntry] = useState(() => continuedEntry ?? uuidv4());
 	const [choiceFailure, setChoiceFailure] = useState<RequestResult>();
 	const pending = useRef(false);
 	const issuedHere = useRef<string | undefined>(undefined);
@@ -751,14 +763,29 @@ function ConfiguredFormEntry({
 			session.getState().previewSessionId === run
 		) {
 			savedOpening.current = opening.binding.evidence.signature;
+			const rewound =
+				opening.next &&
+				opening.next.selectionUuid === target?.menuChoiceOnRewind;
+			if (rewound) setMenuSelection(screen.moduleUuid, undefined);
 			setTarget({
 				...target,
+				...(rewound && { cases: undefined, caseData: undefined }),
 				formUuid: screen.formUuid,
 				entryChoices: openingEntryChoices(opening.projection),
 				opening,
 			});
 		}
-	}, [opening, stored, session, run, setTarget, target, screen.formUuid]);
+	}, [
+		opening,
+		stored,
+		session,
+		run,
+		setTarget,
+		setMenuSelection,
+		target,
+		screen.formUuid,
+		screen.moduleUuid,
+	]);
 	const restart = useCallback(() => {
 		setChoiceFailure(undefined);
 		setEntry(uuidv4());
@@ -991,6 +1018,61 @@ function ConfiguredFormEntry({
 				session.getState().previewCaseTarget?.opening?.binding.evidence
 					.signature === opening.binding.evidence.signature;
 			try {
+				if (next.selectionUuid === target?.menuChoiceOnRewind) {
+					// The command is still ahead of this choice. Search may have
+					// claimed the case, but it still has to be on the browse list.
+					const journal = session.getState().previewUnsyncedEntries;
+					const documentState = docApi.getState();
+					const checked = await readSharedMenuCase({
+						appId: app,
+						doc,
+						moduleUuid: next.moduleUuid,
+						caseId: row.caseId,
+						chosenCaseIds: next.chosenCaseIds,
+						device,
+						personaUuid: persona,
+						journal: journal?.run === run ? journal : undefined,
+					});
+					if (
+						!isCurrent() ||
+						docApi.getState() !== documentState ||
+						session.getState().accessPhase !== "authorized" ||
+						session.getState().previewUnsyncedEntries !== journal
+					)
+						return;
+					if (checked.kind === "missing") {
+						setChoiceFailure({
+							kind: "record-not-selectable",
+							refused: "form-step",
+							menu: next.moduleUuid,
+							filterDraws: checked.filterDraws,
+							laterLists: [],
+							...(row.searchSource && { searchRewind: true as const }),
+						});
+						return;
+					}
+					if (checked.kind !== "selected") {
+						setChoiceFailure(
+							checked.kind === "invalid-search"
+								? { kind: "error", message: checked.message }
+								: checked,
+						);
+						return;
+					}
+					setSelectedCase(undefined);
+					setTarget(undefined);
+					setMenuSelection(screen.moduleUuid, checked.selection);
+					session.getState().setPreviewTaskContinuation({
+						moduleUuid: screen.moduleUuid,
+						previousFormUuid: screen.formUuid,
+						selectingModuleUuids: [],
+						caseDatabase: restoreOpeningCases(projection.cases),
+					});
+					if (automatic)
+						navigate.replace({ kind: "module", moduleUuid: screen.moduleUuid });
+					else navigate.openModule(screen.moduleUuid);
+					return;
+				}
 				const result = await readFormOpeningAction(choiceRequest(row), device);
 				if (!isCurrent()) return;
 				if (result.kind !== "opening") {

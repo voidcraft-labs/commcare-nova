@@ -195,6 +195,7 @@ import {
 	searchValueListRoute,
 } from "./previewRuntimeSeeds";
 import {
+	buildPreviousSharedCaseBlueprint,
 	buildPreviousTaskBlueprint,
 	PREVIOUS_TASK_SEED,
 	previousTaskRoutes,
@@ -1489,6 +1490,33 @@ export async function createSmokeBuilders(
 					},
 				});
 			return { previousTask: { appId, routes: previousTaskRoutes(appId) } };
+		},
+		"previous-shared-case": async () => {
+			const appId = await seedRuntimeApp(
+				"Shared visits",
+				buildPreviousSharedCaseBlueprint,
+			);
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: "clinic",
+					case_name: "Clinic",
+					status: "open",
+					properties: {},
+				},
+			});
+			for (const name of ["First visit", "Second visit"]) {
+				await caseStore.insert({
+					appId,
+					row: {
+						case_type: "visit",
+						case_name: name,
+						status: "open",
+						properties: { note: "Open" },
+					},
+				});
+			}
+			return { appId };
 		},
 		"list-icon-action": async () => {
 			const bytes = Buffer.from(

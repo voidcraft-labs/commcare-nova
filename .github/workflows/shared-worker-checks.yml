@@ -7,7 +7,7 @@ permissions:
 jobs:
   targeted:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,37 +33,26 @@ jobs:
           key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
           restore-keys: playwright-shell-webkit-${{ runner.os }}-
       - uses: ./.github/actions/install-playwright
-      - name: Observe saved menus, signed choices and entry claims
-        run: |
-          npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{automaticCaseCarry.postgres.test.ts,previousTask.test.ts,caseDataBindingActions.test.ts} e2e/lib/menuHeldCaseSeed.test.ts
-          npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'replacement of its primary record|for an Advanced visit choice'
+      - name: Recheck saved cases, picker choices and Web history
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/{automaticCaseCarry.postgres.test.ts,previousTask.test.ts} lib/routing/__tests__/previewSelectionsHistory.test.ts e2e/lib/formLinkSeeds.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Claim through a form picker whose source menu has a different parent
+      - name: Open both commands for a replacement visit
         if: ${{ !cancelled() }}
         env:
           SMOKE_LANE: app
           SMOKE_WORKERS: 1
-        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/preview-menu-held-case.spec.ts --grep "standalone Search result"
-      - name: Check the failing step in the synthetic scenario
+        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts --grep "Web Apps rechecks a shared visit"
+      - name: Read the first stop
         if: failure()
-        run: find e2e/test-results -name 'error-context.md' -exec head -100 {} \;
-      - name: Compare Previous with earlier menu handling
+        run: find e2e/test-results -name 'error-context.md' -exec head -105 {} \;
+      - name: Confirm the original signed opening stopped
         if: ${{ !cancelled() }}
         run: |
           export NO_COLOR=1
           unset FORCE_COLOR
-          git restore --source=42944595 --worktree -- lib/preview/app-tests/{navigation,records,run,submission,types}.ts lib/preview/engine/previousTask.ts
-          if npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'form link then Previous' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
+          git restore --source=9e4989a1 --worktree -- lib/preview/engine/{formOpeningAction,previousTask}.ts
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'survey on its own list|shared sibling through Previous on web-apps' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|error:|Expected|Received' "$RUNNER_TEMP/earlier"|cut -c1-335|head -18
-          grep -Eq ' FAIL .*web-apps .*form link then Previous' "$RUNNER_TEMP/earlier"
-      - name: Compare the earlier menu claim for an unheld form choice
-        if: ${{ !cancelled() }}
-        env:
-          SMOKE_LANE: app
-          SMOKE_WORKERS: 1
-        run: |
-          git restore --source=42944595 --worktree -- lib components
-          if npm run test:smoke -- --project=authed --retries=0 --grep "Android claims a standalone Search result" e2e/tests/app/preview-menu-held-case.spec.ts > "$RUNNER_TEMP/oldscreen" 2>&1; then exit 1; fi
-          tail -48 "$RUNNER_TEMP/oldscreen" | cut -c1-260
-          grep -Eq 'expect\(|Locator|assert|TimeoutError' "$RUNNER_TEMP/oldscreen"
+          grep -Eq ' FAIL .*survey on its own list' "$RUNNER_TEMP/earlier"
+          grep -Eq ' FAIL .*shared sibling through Previous' "$RUNNER_TEMP/earlier"

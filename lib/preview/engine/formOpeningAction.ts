@@ -131,6 +131,7 @@ import {
 } from "./openingSearchAnswers";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import { atNavigationWidth, type PreviewDevice } from "./previewDevice";
+import { sharedMenuChoice } from "./previousTask";
 import {
 	SearchChoiceUnavailable,
 	searchClaimFailure,
@@ -1626,8 +1627,18 @@ async function readOpening(
 				manual === undefined
 					? automatic?.choices.get(choice.selection)
 					: undefined;
-			if (expected !== undefined && expected !== choice.caseId) return reopen;
-			const automaticCarry = expected !== undefined && rows.has(choice.caseId);
+			// Web Apps may already have asked for a replacement on a list
+			// shared by all the menu's forms. It must pass the normal list
+			// check. Only the original ID can use an automatic carry.
+			if (
+				expected !== undefined &&
+				expected !== choice.caseId &&
+				(keepsResult ||
+					sharedMenuChoice(doc, args.form)?.selection !== choice.selection)
+			)
+				return reopen;
+			const automaticCarry =
+				expected === choice.caseId && rows.has(choice.caseId);
 			// Android keeps the rewound ID. Formplayer rebuilds the original
 			// datum and looks up the ID in that list, even after a claim.
 			const kept =

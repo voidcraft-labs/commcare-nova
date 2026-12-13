@@ -6,7 +6,7 @@ import {
 	projectTaskFormSelections,
 } from "@/lib/commcare";
 import type { BlueprintDoc, Uuid } from "@/lib/domain";
-import { moduleUuidOfForm } from "@/lib/domain";
+import { CASE_LOADING_FORM_TYPES, moduleUuidOfForm } from "@/lib/domain";
 import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
 import {
 	menuOffersRecordType,
@@ -328,11 +328,14 @@ export function resolvePreviousTask(args: {
 					choice.selection === walked.selectionUuid &&
 					choice.caseId === walked.caseId,
 			);
+			// Surveys may ask for a case of the menu's own type, but they
+			// never submit a primary case ID.
 			const primary =
-				common ||
-				(retainedChoice &&
-					ownFormChoice(args.doc, args.formUuid)?.uuid ===
-						walked.selectionUuid);
+				CASE_LOADING_FORM_TYPES.has(args.doc.forms[args.formUuid].type) &&
+				(common ||
+					(retainedChoice &&
+						ownFormChoice(args.doc, args.formUuid)?.uuid ===
+							walked.selectionUuid));
 			const priorSearch =
 				row &&
 				row.case_type !== retained.caseType &&

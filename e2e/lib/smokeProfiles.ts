@@ -19,6 +19,7 @@ export const SMOKE_PROFILES = [
 	"bounded-flat-close",
 	"form-links",
 	"previous-task",
+	"previous-shared-case",
 	"deep-links",
 	"batch-deep-link",
 	"batch-inline-deep-link",

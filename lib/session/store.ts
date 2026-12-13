@@ -1614,6 +1614,7 @@ export function createBuilderSessionStore(init?: SessionStoreInit) {
 						current?.searchLaunch?.attempt === target?.searchLaunch?.attempt &&
 						current?.caseListSearchText === target?.caseListSearchText &&
 						current?.openedByLink === target?.openedByLink &&
+						current?.menuChoiceOnRewind === target?.menuChoiceOnRewind &&
 						current?.searchRefusal === target?.searchRefusal &&
 						current?.formChosenAfterCase?.caseListModuleUuid ===
 							target?.formChosenAfterCase?.caseListModuleUuid &&

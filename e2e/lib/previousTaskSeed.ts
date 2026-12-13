@@ -1,7 +1,8 @@
-/** The two native Previous task shapes over saved real records. */
+/** Previous tasks over saved real records. */
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
+import { eq, literal, prop } from "@/lib/domain/expression/builders";
 import { buildUrl } from "@/lib/routing/location";
 
 export const PREVIOUS_TASK_SEED = {
@@ -165,4 +166,113 @@ export function previousTaskRoutes(appId: string) {
 			moduleUuid: PREVIOUS_TASK_SEED.caseFirst.moduleUuid,
 		}),
 	};
+}
+
+/** The mixed list can supply a clinic to the link. Neither shared entry
+ * accepts that ID on its list of open visits. Both use the same choice
+ * before the worker picks a form, as in test_previous_shared_case.py. */
+export function buildPreviousSharedCaseBlueprint(appId: string): BlueprintDoc {
+	const visits = testUuid("previous-visits");
+	const first = testUuid("previous-visit-note");
+	const list = () => {
+		const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+		config.columns[0].visibleInDetail = false;
+		return config;
+	};
+	return buildDoc(
+		{
+			appId,
+			appName: "Shared visits",
+			caseTypes: ["household", "visit", "clinic"].map((name) => ({
+				name,
+				properties: [{ name: "note", label: "Note" }],
+			})),
+			modules: [
+				{
+					name: "Households",
+					caseType: "household",
+					caseListConfig: list(),
+					forms: [
+						{
+							name: "Record note",
+							type: "followup",
+							fields: [
+								f({
+									kind: "text",
+									id: "note",
+									label: "Note",
+									caseWrite: { caseType: "household", property: "note" },
+								}),
+							],
+						},
+					],
+				},
+				{
+					uuid: visits,
+					name: "Visits",
+					caseType: "visit",
+					caseListConfig: {
+						...list(),
+						filter: eq(prop("visit", "note"), literal("Open")),
+					},
+					forms: [
+						{
+							uuid: first,
+							name: "Visit note",
+							type: "followup",
+							postSubmit: "previous",
+						},
+						{ name: "Another note", type: "followup", postSubmit: "app_home" },
+					],
+				},
+				{
+					name: "Visits and clinics",
+					caseType: "visit",
+					caseListConfig: { ...list(), additionalCaseTypes: ["clinic"] },
+					forms: [
+						{
+							name: "Begin visit",
+							type: "followup",
+							fields: [
+								f({ kind: "text", id: "opening", label: "Opening note" }),
+							],
+							formLinks: [
+								{
+									target: { type: "form", moduleUuid: visits, formUuid: first },
+								},
+							],
+						},
+					],
+				},
+			],
+		},
+		(doc) => {
+			const [households] = doc.moduleOrder;
+			const [parent] = doc.formOrder[households];
+			const selection = testUuid("previous-destination");
+			doc.forms[parent].caseSelections = [
+				{
+					uuid: selection,
+					tag: "destination",
+					name: "Household",
+					caseType: "household",
+					source: { kind: "choose", module: households },
+				},
+			];
+			doc.modules[visits].heldKind = "advanced";
+			for (const entry of doc.formOrder[visits]) {
+				doc.forms[entry].shadowOf = {
+					form: parent,
+					selections: [
+						{
+							kind: "replace",
+							selection,
+							caseType: "visit",
+							source: { kind: "choose", module: visits },
+						},
+					],
+				};
+			}
+		},
+	);
 }

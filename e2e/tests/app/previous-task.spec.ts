@@ -1,3 +1,4 @@
+import { Pool } from "pg";
 import { expect, seedFor, test } from "../../lib/appFixtures";
 import { openBuilder } from "../../lib/pageLoads";
 import { PREVIOUS_TASK_SEED } from "../../lib/previousTaskSeed";
@@ -103,4 +104,93 @@ test("Previous resumes the source task and retains its saved record world", {
 			name: new RegExp(`^View details for ${caseFirst.caseName}`),
 		}),
 	).toHaveCount(0);
+});
+
+test("Web Apps rechecks a shared visit before Previous offers either form", {
+	tag: "@seed:previous-shared-case",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "previous-shared-case");
+	const main = page.locator("main");
+	const start = main.getByRole("button", { name: /^Visits and clinics\b/ });
+	const clinic = main.getByRole("button", { name: /^Continue with Clinic\b/ });
+	const first = main.getByRole("button", {
+		name: /^Continue with First visit\b/,
+	});
+	const second = main.getByRole("button", {
+		name: /^Continue with Second visit\b/,
+	});
+	const visit = main.getByRole("button", { name: "Visit note", exact: true });
+	const sibling = main.getByRole("button", {
+		name: "Another note",
+		exact: true,
+	});
+	const submit = main.getByRole("button", { name: "Submit", exact: true });
+	const expectMenu = async () => {
+		await expect(visit).toBeVisible();
+		await expect(sibling).toBeVisible();
+		await expect(first).toHaveCount(0);
+		await expect(second).toHaveCount(0);
+	};
+	const saveNote = async (value: string) => {
+		await main.getByRole("textbox", { name: "Note" }).fill(value);
+		await submit.click();
+	};
+
+	await openBuilder(page, `/build/${appId}`);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await start.click();
+	await clinic.click();
+	await main.getByRole("button", { name: "Begin visit", exact: true }).click();
+	await main.getByRole("textbox", { name: "Opening note" }).fill("Ready");
+	await submit.click();
+
+	// The clinic ID is absent from Visits. Choosing a replacement still
+	// leaves both commands available, even though the link named Visit note.
+	await expect(first).toBeVisible();
+	await expect(second).toBeVisible();
+	await expect(clinic).toHaveCount(0);
+	await second.click();
+	await expectMenu();
+	await visit.click();
+	await saveNote("Open");
+
+	// The same record still qualifies. Previous goes straight to its menu.
+	await expectMenu();
+	await expect(
+		page.getByRole("navigation", { name: "Page navigation" }),
+	).toContainText("Second visit");
+	await visit.click();
+	await saveNote("Seen");
+
+	// This time the saved visit left the list. Ask for a visit before
+	// showing either command, then save through the other one.
+	await expect(first).toBeVisible();
+	await expect(second).toHaveCount(0);
+	await expect(visit).toHaveCount(0);
+	await expect(sibling).toHaveCount(0);
+	await first.click();
+	await expectMenu();
+	await sibling.click();
+	await saveNote("Reviewed");
+	await expect(start).toBeVisible();
+
+	const connectionString = process.env.NOVA_DB_LOCAL_URL;
+	if (!connectionString)
+		throw new Error("This journey needs the local smoke database.");
+	const pool = new Pool({ connectionString });
+	try {
+		const result = await pool.query(
+			`SELECT case_name, properties->>'note' AS note
+			 FROM cases WHERE app_id = $1 AND case_type IN ('visit', 'clinic')
+			 ORDER BY case_name`,
+			[appId],
+		);
+		expect(result.rows).toEqual([
+			{ case_name: "Clinic", note: null },
+			{ case_name: "First visit", note: "Reviewed" },
+			{ case_name: "Second visit", note: "Seen" },
+		]);
+	} finally {
+		await pool.end();
+	}
 });

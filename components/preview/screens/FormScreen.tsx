@@ -123,6 +123,7 @@ import type { EngineValidationCompletion } from "@/lib/preview/engine/engineCont
 import {
 	afterSubmitSessionDatums,
 	type EntrySessionData,
+	entrySessionData,
 } from "@/lib/preview/engine/entrySessionData";
 import type { InvalidFieldTarget } from "@/lib/preview/engine/formEngine";
 import {
@@ -157,9 +158,11 @@ import {
 	resolvePreviousTask,
 	selectionsForModuleTask,
 	selectionsForStaticModuleTask,
+	sharedMenuChoice,
 } from "@/lib/preview/engine/previousTask";
 import { searchInputInstanceValues } from "@/lib/preview/engine/runtimeBindings";
 import { moduleSearchReadsCaseDatabase } from "@/lib/preview/engine/searchCsqlRuntime";
+import { readSharedMenuCase } from "@/lib/preview/engine/sharedMenuCase";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import {
 	type PreviewLookupStatus,
@@ -2686,6 +2689,127 @@ function ReadyFormScreen({
 			const linkedCaseCollection = next.collection;
 			const linkedCaseCollections =
 				linkedCaseCollection === undefined ? [] : [linkedCaseCollection];
+			/* Web Apps replays the common choice before either command. A link's
+			 * signed opening checks its choice. Previous ends on the menu, so it
+			 * has to check the list here without opening a form. */
+			const rechecks = platformRules.automaticChoiceRewind === "recheck-list";
+			let linkChoice: Uuid | undefined;
+			let retryMenu:
+				| { moduleUuid: Uuid; formUuid: Uuid; selectionUuid: Uuid }
+				| undefined;
+			if (rechecks && route.kind === "form") {
+				const shared = sharedMenuChoice(doc, route.formUuid);
+				const carried =
+					shared?.menu === route.moduleUuid
+						? route.caseSelections.find(
+								(choice) => choice.selectionUuid === shared.selection,
+							)
+						: undefined;
+				if (carried?.selectionUuid) {
+					linkChoice = carried.selectionUuid;
+					// A missing ID cannot be hydrated or sent as a signed choice.
+					if (
+						!refreshedCaseDatabase.rows.some(
+							(row) => row.case_id === carried.caseId,
+						)
+					)
+						retryMenu = {
+							moduleUuid: route.moduleUuid,
+							formUuid: route.formUuid,
+							selectionUuid: linkChoice,
+						};
+				}
+			}
+			if (
+				rechecks &&
+				route.kind === "previous-task" &&
+				route.task.destination.kind === "menu" &&
+				route.task.sourceFormUuid
+			) {
+				const { moduleUuid } = route.task.destination;
+				const [held] = route.task.entryChoices;
+				const step = entrySessionData(doc, route.task.sourceFormUuid, {
+					appId: undefined,
+					routeModuleUuid: moduleUuid,
+					entryKey: "",
+					boundCases: [],
+					menuSelections: {},
+					entryChoices: [],
+					caseDatabase: route.task.caseDatabase,
+					session: input.session,
+					lookupData: input.lookupData,
+				}).nextSelection;
+				if (
+					!step ||
+					step.moduleUuid !== moduleUuid ||
+					step.selectionUuid !== held?.selectionUuid
+				)
+					throw new Error("The preceding record selector is unavailable.");
+				const journal = session.getState().previewUnsyncedEntries;
+				const checked = await readSharedMenuCase({
+					appId: submitted.appId,
+					doc,
+					moduleUuid,
+					caseId: held.caseId,
+					chosenCaseIds: step.chosenCaseIds,
+					device: previewDevice,
+					personaUuid: submitted.personaUuid,
+					journal: journal?.run === submitted.run ? journal : undefined,
+				});
+				if (
+					!isCurrent() ||
+					session.getState().previewUnsyncedEntries !== journal
+				) {
+					announceWrite();
+					settleAttempt({ kind: "idle" });
+					return;
+				}
+				if (checked.kind !== "selected" && checked.kind !== "missing") {
+					announceWrite();
+					settleAttempt({
+						kind: "error",
+						message:
+							"Your answers were saved, but the record list didn't load. You can reopen the menu to try again.",
+					});
+					return;
+				}
+				if (checked.kind === "missing")
+					retryMenu = {
+						moduleUuid,
+						formUuid: route.task.sourceFormUuid,
+						selectionUuid: step.selectionUuid,
+					};
+			}
+			if (retryMenu) {
+				// The command following the refused choice was never reached.
+				// Use its signed picker, then let the worker choose any command.
+				const { moduleUuid, formUuid, selectionUuid } = retryMenu;
+				retireCompletedTask();
+				announceWrite();
+				setPreviewSelectedCase(undefined);
+				if (route.kind === "previous-task") {
+					for (const uuid of routeMenuSource.moduleOrder)
+						setPreviewMenuCaseSelection(uuid, undefined);
+				} else setPreviewMenuCaseSelection(moduleUuid, undefined);
+				session.getState().setPreviewTaskContinuation({
+					moduleUuid,
+					formUuid,
+					formEntryKey: uuidv4(),
+					selectingModuleUuids: [],
+					caseDatabase: refreshedCaseDatabase,
+				});
+				setPreviewCaseTarget({
+					formUuid,
+					entryChoices: [],
+					openedByLink: true,
+					menuChoiceOnRewind: selectionUuid,
+					caseDatabase: refreshedCaseDatabase,
+				});
+				settleAttempt({ kind: "idle" });
+				forgetCompletedPages(formUuid);
+				navigate.openForm(moduleUuid, formUuid);
+				return;
+			}
 			let targetCaseData = caseData;
 			let targetFormCaseData: ReturnType<typeof caseDatabaseToFormPreloads>;
 			if (route.kind === "module" || route.kind === "form") {
@@ -2907,6 +3031,7 @@ function ReadyFormScreen({
 					setPreviewCaseTarget({
 						formUuid: route.formUuid,
 						...carriedFormChoices(route.caseSelections),
+						menuChoiceOnRewind: linkChoice,
 						...(recordSelection && { recordSelection }),
 						openedByLink: true,
 						...(linkedCaseCollection !== undefined
