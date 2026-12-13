@@ -60,15 +60,15 @@ export function possibleCaseOperationResultTypes(
  * never a proof that the set of possible types is finite. */
 export function caseOperationLinkTypes(
 	operation: CaseOperation,
-	startingType: string,
+	startingType: string | ReadonlySet<string>,
 ): ReadonlySet<string> {
+	const initial =
+		typeof startingType === "string" ? [startingType] : startingType;
 	return (
 		resultTypes(operation, startingType, (expression) => {
 			const { names, open } = caseTypeFormulaOutputs(expression);
-			return open || names.size === 0
-				? new Set([startingType, ...names])
-				: names;
-		}) ?? new Set([startingType])
+			return open || names.size === 0 ? new Set([...initial, ...names]) : names;
+		}) ?? new Set(initial)
 	);
 }
 

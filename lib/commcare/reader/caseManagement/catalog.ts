@@ -10,10 +10,7 @@
  */
 
 import { type Draft, produce } from "immer";
-import {
-	analyzeCaseOperationTargetOrder,
-	caseTypeSourcesAtCaseChanges,
-} from "@/lib/doc/caseOperationOrder";
+import { caseTypeSourcesAtCaseChanges } from "@/lib/doc/caseOperationOrder";
 import {
 	type CasePropertyDataType,
 	caseDataTypeForFieldKind,
@@ -32,6 +29,7 @@ import {
 	relationMetadata,
 } from "@/lib/domain/caseRelations";
 import {
+	caseOperationLinkTypes,
 	caseTypeFormulaOutputs,
 	possibleCaseOperationResultTypes,
 	possibleCaseOperationWriteTypes,
@@ -72,6 +70,7 @@ import { openingAssignmentPropertyType } from "@/lib/domain/formOpeningAssignmen
 import {
 	guardTypeExpressionOf,
 	operationGuardKinds,
+	savedSkippedGuardType,
 	skippedRetypeGuardType,
 } from "@/lib/domain/forms";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
@@ -100,10 +99,13 @@ import type { ReaderKnownCaseTypes } from "../types";
 import type { DraftField } from "../xform";
 import { advancedCaseReading } from "./advancedActions";
 import { basicCaseReading, boundDateTime } from "./basicActions";
-import { knownCaseTypesOf } from "./knownCaseTypes";
+import { directTargetTypesOf, knownCaseTypesOf } from "./knownCaseTypes";
 import {
+	isCatalogTypeName,
+	linkFormulaTypes,
 	namedCaseTypesOf,
 	type ProposedBlock,
+	proposedLinkTypes,
 	saveToCaseReading,
 } from "./saveToCase";
 
@@ -1129,7 +1131,8 @@ function collectCatalogFacts(
 				for (const type of Object.values(block.skippedGuardTypes ?? {}))
 					noteType(caseTypes, type);
 				for (const { text } of block.guardTypeExpressions ?? [])
-					for (const type of namedCaseTypesOf(text)) noteType(caseTypes, type);
+					for (const type of linkFormulaTypes(text, []))
+						if (isCatalogTypeName(type)) noteType(caseTypes, type);
 				// The types a calculation of the block names that the catalog
 				// holds (`heldNamed`): what Nova writes, Nova reads, so a type
 				// only such a calculation names in the document a reading is
@@ -1138,12 +1141,13 @@ function collectCatalogFacts(
 				// writes, as the catalog Nova derives gives both
 				// (`catalogAsRead`). A reading of an app made in CommCare HQ
 				// declares no type a calculation alone names.
+				const heldType = (type: string) => {
+					if (heldNamed(type)) return true;
+					unheldNamed.add(type);
+					return false;
+				};
 				const heldNamedOf = (text: string) =>
-					namedCaseTypesOf(text).filter((type) => {
-						if (heldNamed(type)) return true;
-						unheldNamed.add(type);
-						return false;
-					});
+					namedCaseTypesOf(text).filter(heldType);
 				const initial =
 					block.directTargetTypes ??
 					(block.typeExpression !== undefined
@@ -1206,10 +1210,19 @@ function collectCatalogFacts(
 								write.value.calendarDay && { day: true, explicitDay: true }),
 						});
 				}
+				// A guard's later type assignment moves the case and its
+				// connections together. The property's writer above stays put.
+				const owners =
+					caseType !== undefined && block.links.some((link) => link.target)
+						? proposedLinkTypes(block, caseType)
+						: [];
+				if (block.typeExpression || block.retypeExpression)
+					for (const type of owners)
+						if (heldType(type)) noteType(caseTypes, type);
 				for (const link of block.links) {
 					noteType(caseTypes, link.targetType);
 					if (link.target === null) continue;
-					for (const child of destinations)
+					for (const child of owners)
 						links.push({
 							child,
 							identifier: link.identifier,
@@ -1737,6 +1750,7 @@ export function catalogAsRead(
 	doc: BlueprintDoc,
 ): NonNullable<BlueprintDoc["caseTypes"]> {
 	const caseTypes: Catalog = [];
+	const directTargetTypes = directTargetTypesOf(doc);
 	const links: ReadLink[] = [];
 	const writes: {
 		caseType: string;
@@ -1770,23 +1784,30 @@ export function catalogAsRead(
 				if (caseType !== undefined)
 					reads.push({ caseType, property: opening.property });
 			}
-			const operations = orderedCaseOperations(form);
-			const { directTargetTypes } = analyzeCaseOperationTargetOrder(
-				doc,
-				formUuid,
-				operations,
-			);
-			for (const op of operations) {
+			for (const op of orderedCaseOperations(form)) {
 				const caseType = op.action === "own" ? menuType : op.caseType;
 				noteType(caseTypes, caseType);
+				// The draft declares each saved check in wire order, even if
+				// another check later overwrites its type on the same case.
+				if (op.placement?.kind === "save-to-case") {
+					const guards = operationGuardKinds(op);
+					for (const kind of guards)
+						noteType(caseTypes, fixedRetypeGuardType(op, kind));
+					for (const kind of guards)
+						noteType(caseTypes, savedSkippedGuardType(op, kind));
+					for (const kind of guards) {
+						const formula = guardTypeExpressionOf(op, kind);
+						if (formula === undefined) continue;
+						for (const type of caseTypeFormulaOutputs(formula).names)
+							if (isCatalogTypeName(type)) noteType(caseTypes, type);
+					}
+				}
+				const initial = directTargetTypes.get(op.uuid) ?? caseType;
 				const calculatesType =
 					(op.action === "create" && op.typeExpression !== undefined) ||
 					op.retypeExpression !== undefined;
 				const destinations = [
-					...(possibleCaseOperationWriteTypes(
-						op,
-						directTargetTypes.get(op.uuid) ?? caseType,
-					) ?? []),
+					...(possibleCaseOperationWriteTypes(op, initial) ?? []),
 				].filter(
 					(type) =>
 						!calculatesType || doc.caseTypes?.some(({ name }) => name === type),
@@ -1814,6 +1835,14 @@ export function catalogAsRead(
 								}),
 						});
 				}
+				const owners =
+					initial !== undefined && op.links?.some((link) => link.target)
+						? caseOperationLinkTypes(op, initial)
+						: [];
+				if (calculatesType)
+					for (const type of owners)
+						if (doc.caseTypes?.some(({ name }) => name === type))
+							noteType(caseTypes, type);
 				for (const link of op.links ?? []) {
 					noteType(caseTypes, link.targetType);
 					if (link.target === null) continue;
@@ -1821,7 +1850,7 @@ export function catalogAsRead(
 						link.relationshipQuestion === undefined
 							? [link.relationship]
 							: (["child", "extension"] as const);
-					for (const child of destinations)
+					for (const child of owners)
 						for (const relationship of relationships)
 							links.push({
 								child,
@@ -1844,7 +1873,12 @@ export function catalogAsRead(
 			}
 		}
 	}
-	noteParents(caseTypes, links, selections, knownCaseTypesOf(doc));
+	noteParents(
+		caseTypes,
+		links,
+		selections,
+		knownCaseTypesOf(doc, directTargetTypes),
+	);
 	const effectiveTypes = effectiveCaseTypes(doc);
 	const subcases = subcaseLinks(doc, effectiveTypes);
 	expressionReads(doc.fields, reads, effectiveTypes);

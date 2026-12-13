@@ -6,6 +6,7 @@ import {
 	CaseRelationCatalog,
 	relationMetadata,
 } from "./caseRelations";
+import { caseOperationLinkTypes } from "./caseTypeFormula";
 import type { RelationPath, RelationStep } from "./expression/types";
 import { walkExpression } from "./expression/walk";
 import { entrySelectionSettings } from "./formEntryCases";
@@ -73,6 +74,7 @@ export function carrierCaseRelations(
 	doc: PersistableDoc,
 	uuid: Uuid,
 	moduleCaseType?: string,
+	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
 ): OwnedRelation[] {
 	const edges: OwnedRelation[] = [];
 	const steps = (origin: string | undefined, via: readonly RelationStep[]) => {
@@ -136,23 +138,32 @@ export function carrierCaseRelations(
 		entity = "form";
 		edges.push(...caseChoiceRelations(entrySelectionSettings(form)));
 		for (const operation of form.caseOperations ?? []) {
-			const origin =
-				operation.action === "own"
-					? moduleCaseType
-					: (operation.retype ?? operation.caseType);
-			for (const link of operation.links ?? [])
-				if (origin !== undefined && link.target !== null)
-					edges.push({
-						origin,
-						written: true,
-						edge: {
-							identifier: link.identifier,
-							targetType: link.targetType,
-							relationship: link.relationship,
-						},
-					});
+			const initial =
+				operation.action === "own" ? moduleCaseType : operation.caseType;
+			// A later read sees the type left by the last guard. A write
+			// through an index still runs at the main block's own position.
+			if (initial !== undefined && operation.links?.length) {
+				const origins = caseOperationLinkTypes(
+					operation,
+					directTargetTypes?.get(operation.uuid) ?? initial,
+				);
+				for (const link of operation.links) {
+					if (link.target === null) continue;
+					for (const origin of origins)
+						edges.push({
+							origin,
+							written: true,
+							edge: {
+								identifier: link.identifier,
+								targetType: link.targetType,
+								relationship: link.relationship,
+							},
+						});
+				}
+			}
 			for (const write of operation.writes ?? [])
-				if (write.via !== undefined) steps(origin, write.via);
+				if (write.via !== undefined)
+					steps(operation.retype ?? initial, write.via);
 		}
 	} else if (ownRecordValue(doc.fields, uuid) !== undefined) {
 		entity = "field";
@@ -169,6 +180,7 @@ export function carrierCaseRelations(
 function visitAppRelations(
 	doc: PersistableDoc,
 	visit: (one: OwnedRelation) => void,
+	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
 ): void {
 	const formTypes = new Map<string, string | undefined>();
 	for (const [module, forms] of Object.entries(doc.formOrder))
@@ -181,6 +193,7 @@ function visitAppRelations(
 				doc,
 				uuid as Uuid,
 				formTypes.get(uuid),
+				directTargetTypes,
 			))
 				visit(one);
 }
@@ -198,13 +211,18 @@ export function appCaseRelationCatalog(
  * also removes a prior catalog copy of a writer that has since disappeared. */
 export function caseRelationsForReadBack(
 	doc: PersistableDoc,
+	directTargetTypes?: ReadonlyMap<Uuid, ReadonlySet<string>>,
 ): CaseRelationCatalog {
 	const incoming = new CaseRelationCatalog([]);
 	const retained = new CaseRelationCatalog(doc.caseTypes ?? []);
-	visitAppRelations(doc, ({ origin, edge, written }) => {
-		if (written) incoming.note(origin, edge);
-		else retained.note(origin, edge);
-	});
+	visitAppRelations(
+		doc,
+		({ origin, edge, written }) => {
+			if (written) incoming.note(origin, edge);
+			else retained.note(origin, edge);
+		},
+		directTargetTypes,
+	);
 	const result = new CaseRelationCatalog([]);
 	for (const type of doc.caseTypes ?? []) {
 		for (const edge of retained.edges(type.name)) {
