@@ -334,6 +334,10 @@ function columnRelationSentence(e: ValidationError): string {
 			return `An item in ${module} reads ${item} through a link called user, which CommCare reads as the worker's own information. You can choose another link.`;
 		case "index-name":
 			return `An item in ${module} reads ${item} through a link CommCare HQ can't keep in a case list, where a link name starts with a letter and holds only letters, numbers, underscores and hyphens. You can read it through a link named that way.`;
+		case "property-name":
+			return `CommCare HQ can't save ${item} as a property column in ${module}. You can show it as a calculated value or choose another property.`;
+		case "sort-name":
+			return `CommCare HQ can't sort ${module} directly by ${item}. You can sort by a calculation that reads this value or choose another property.`;
 		case "search":
 			return `An item in ${module} shows ${item} from a related case as a link, a time since or an option label, and this case list offers Search, where CommCare HQ would show it blank for the cases Search finds. You can show the related value's saved text instead.`;
 		case "unresolved":
