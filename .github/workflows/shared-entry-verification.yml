@@ -1,0 +1,36 @@
+name: Targeted shared-entry-verification tests
+on:
+  push:
+    branches: [step7/shared-entry-verification]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Type-check integrated behavior
+        run: npm run typecheck
+      - name: Compare signed worker choices with the submitted and generated values
+        if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry,submissionProgramAcceptance,formOpeningAction}.postgres.test.ts
+      - name: Recheck implicit selections on both platforms after the calculation changes
+        if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'implicit visit link|receives a clinic|Previous|previous task'
