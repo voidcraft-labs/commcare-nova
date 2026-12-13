@@ -638,6 +638,7 @@ async function memberSearch(
 		choice = LIST_ORDER,
 		page = { offset: 0, limit: 10 },
 		drawLoad?: string,
+		filterBeforeSort?: true,
 	) => {
 		const list = { ...config, columns: [name, { ...code, loadBehavior }] };
 		const order = previewCaseStoreOrder(
@@ -657,6 +658,7 @@ async function memberSearch(
 			caseTypeSchemas: buildCaseTypeMap(doc),
 			caseListConfig: list,
 			order: { ...order, drawLoad },
+			filterBeforeSort,
 			searchPopulation: {
 				heldBy: { ownerIds: ["owner-a"] },
 				request: { maximum: 500 },
@@ -820,6 +822,116 @@ it("skips a deferred Web Apps Search calculation when names already decide the o
 	await expect(read("web-apps", "cache")).rejects.toMatchObject(
 		negativeWaitError,
 	);
+});
+
+it("compares deferred keys only within surviving numeric ties on a complete Web Apps Search", async () => {
+	const name = term(prop(CASE_TYPE, "case_name"));
+	const { read, doc, config } = await memberSearch(
+		{ a: "001", b: "1", c: "012", d: "011" },
+		{
+			...negativeWait,
+			priority: 1,
+			label: "Next visit",
+			expression: concat(
+				term(literal("Visit ")),
+				ifExpr(
+					eq(prop(CASE_TYPE, "case_id"), literal("a")),
+					negativeWait.expression,
+					name,
+				),
+			),
+		},
+		columnSort("asc", 0, undefined, undefined, "integer"),
+	);
+	const filtered = async (choice: CaseListSortChoice, limit = 4) => {
+		const { rows, list, plan } = await read(
+			"web-apps",
+			"defer",
+			choice,
+			{ offset: 0, limit },
+			undefined,
+			true,
+		);
+		return (text: string) =>
+			readFilteredPage(list.columns, rows, text, searchDisplay(doc), plan, {
+				optimizations: true,
+				fuzzy: false,
+				rules: previewPlatformRules("web-apps").listFilter,
+				edited: true,
+				imageReference: () => undefined,
+				sortChoice: choice,
+			});
+	};
+	const failed = {
+		rows: [],
+		refusal: { reason: { kind: "negative-sort-wait" } },
+	};
+	const own = await filtered(LIST_ORDER);
+	// Name matches before the wait. Filtering out 1 breaks the numeric
+	// tie with 001, even when two other rows are still present.
+	expect(own("0").rows.map((row) => row.case_id)).toEqual(["a", "d", "c"]);
+	expect(own("1")).toMatchObject(failed);
+	expect(own("")).toMatchObject(failed);
+	expect(own("missing")).toMatchObject(failed);
+	const pick = picks(doc, config, "web-apps", [negativeWait.uuid]);
+	const picked = await filtered(pick);
+	expect(picked("00").rows.map((row) => row.case_id)).toEqual(["a"]);
+	expect(picked("0")).toMatchObject(failed);
+	// The same choice fails unfiltered and on a partial page, whose
+	// comparisons have to run before the local filter.
+	await expect(read("web-apps", "defer", pick)).rejects.toMatchObject(
+		negativeWaitError,
+	);
+	await expect(filtered(pick, 1)).rejects.toMatchObject(negativeWaitError);
+});
+
+it("shares a deferred draw with Quick Filter when a whole Search tile group fits", async () => {
+	const { read, doc, config } = await memberSearch(
+		{ a: "Ana", b: "Cal", c: "Ben" },
+		{
+			...negativeWait,
+			label: "Next visit",
+			priority: 1,
+			comparator: "text",
+			expression: ifExpr(
+				eq(prop(CASE_TYPE, "case_id"), literal("a")),
+				negativeWait.expression,
+				{ kind: "call", fn: "uuid", args: [] },
+			),
+		},
+		columnSort("asc", 0),
+		{ grouped: true },
+	);
+	const choice = picks(doc, config, "web-apps", [negativeWait.uuid]);
+	const { rows, list, plan, grouped } = await read(
+		"web-apps",
+		"defer",
+		choice,
+		{ offset: 0, limit: 1 },
+		undefined,
+		true,
+	);
+	expect(grouped?.totalGroupCount).toBe(1);
+	const keys = rows.map((row) => row.calculated[negativeWait.uuid]);
+	expect(keys).toEqual([expect.any(String), expect.any(String), null]);
+	expect(keys[0]).not.toBe(keys[1]);
+	expect(keys.slice(0, 2)).toEqual(keys.slice(0, 2).sort().reverse());
+	const matches = readFilteredPage(
+		list.columns,
+		rows,
+		"Ana",
+		searchDisplay(doc),
+		plan,
+		{
+			optimizations: true,
+			fuzzy: false,
+			rules: previewPlatformRules("web-apps").listFilter,
+			edited: true,
+			imageReference: () => undefined,
+			sortChoice: choice,
+		},
+	);
+	expect(matches.rows.map((row) => row.case_id)).toEqual(["a"]);
 });
 
 it("keeps valid quick filter values beside failed waits on the same deferred Search page", async () => {

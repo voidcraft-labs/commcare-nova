@@ -272,6 +272,10 @@ export function useCases(args: {
 	 *  (`lib/preview/caseListSortMenu.ts`). A new choice reads the list again
 	 *  with the settled rows kept on screen, as any other query edit does. */
 	sortChoice?: CaseListSortChoice;
+	/** The filter is local. Sample its presence only on an actual read.
+	 * Editing it requests a new read only for a full-list redraw. */
+	filterBeforeSort?: boolean;
+	filterRedraw?: number;
 	orderDrawLoad?: string;
 }): {
 	state: LoadingState<LoadCasesResult>;
@@ -318,6 +322,8 @@ export function useCases(args: {
 		csqlRuntime,
 		chosenCaseIds,
 		sortChoice,
+		filterBeforeSort,
+		filterRedraw,
 		orderDrawLoad,
 	} = args;
 	const journal = useDeviceJournal();
@@ -381,6 +387,7 @@ export function useCases(args: {
 			chosenCaseIds,
 			androidPriorLookupReceipts,
 			sortChoice,
+			filterRedraw,
 			orderDrawLoad,
 		],
 		[
@@ -400,6 +407,7 @@ export function useCases(args: {
 			chosenCaseIds,
 			androidPriorLookupReceipts,
 			sortChoice,
+			filterRedraw,
 			orderDrawLoad,
 		],
 	);
@@ -474,6 +482,7 @@ export function useCases(args: {
 								...(chosenCaseIds !== undefined && { chosenCaseIds }),
 								...(sortChoice !== undefined &&
 									sortChoice.picks.length > 0 && { sortChoice }),
+								...(filterBeforeSort && { filterBeforeSort: true as const }),
 								...(orderDrawLoad && { orderDrawLoad }),
 								viewerLocation: readsHere
 									? viewerPositionStore.getState().takeForListRead()

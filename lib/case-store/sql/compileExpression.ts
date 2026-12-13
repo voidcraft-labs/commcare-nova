@@ -200,7 +200,7 @@ export interface ExpressionCompileContext extends TermCompileContext {
 	/** Android's per-list independent sort. Each evaluation site receives
 	 * a new salt before Postgres evaluates it for the listed case. */
 	nextSortDraw?: () => string;
-	/** Only when filling a quick filter field skipped by the sort. Both
+	/** A sort field whose failure depends on the quick filter. Both
 	 * expressions refer to the outer page row, even in a nested predicate. */
 	readonly deferredWait?: {
 		readonly mark: Expression<string>;

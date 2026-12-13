@@ -1,10 +1,12 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, type ModuleSpec } from "@/lib/__tests__/docHelpers";
 import {
 	type BlueprintDoc,
+	calculatedColumn,
 	columnSort,
 	plainColumn,
 	simpleSearchInputDef,
+	tileCell,
 } from "@/lib/domain";
 import {
 	concat,
@@ -29,6 +31,70 @@ export const SEARCH_ORDER_SEED = {
 		})),
 	),
 };
+
+// A deferred Code makes Quick Filter read sort text. The first case
+// exposes a failed comparison on one list and an empty field on the other.
+function deferredVisits(platform: "web" | "android"): ModuleSpec {
+	const { caseType } = SEARCH_ORDER_SEED;
+	const web = platform === "web";
+	const name = prop(caseType, "case_name");
+	const first = eq(name, literal("East 01"));
+	return {
+		name: web ? "Clinic visits" : "Clinic codes",
+		caseType,
+		caseListMenuItem: {},
+		caseSearchConfig: {},
+		caseListConfig: {
+			optimizations: true,
+			tile: {},
+			columns: [
+				plainColumn(testUuid(`${platform}-visit-name`), "case_name", "Name", {
+					tile: tileCell(0, 0, 12, 1),
+					...(web && { sort: columnSort("asc", 0) }),
+				}),
+				{
+					...calculatedColumn(
+						testUuid(`${platform}-visit-code`),
+						"Code",
+						term(prop(caseType, "clinic")),
+						{ tile: tileCell(0, 1, 12, 1) },
+					),
+					loadBehavior: "defer",
+				},
+			],
+			calculatedSorts: [
+				{
+					uuid: testUuid(`${platform}-visit-sort`),
+					label: "Next visit",
+					priority: web ? 1 : 0,
+					direction: "asc",
+					comparator: "text",
+					expression: {
+						kind: "call",
+						fn: "sleep",
+						args: [
+							web
+								? ifExpr(first, term(literal(-1)), term(literal(0)))
+								: term(literal(0)),
+							web ? term(name) : ifExpr(first, term(literal("")), term(name)),
+						],
+					},
+				},
+			],
+			searchInputs: web
+				? [
+						simpleSearchInputDef(
+							testUuid("visit-clinic"),
+							"clinic",
+							"Clinic",
+							"text",
+							"clinic",
+						),
+					]
+				: [],
+		},
+	};
+}
 
 export function buildSearchOrderBlueprint(appId: string): BlueprintDoc {
 	const { appName, moduleName, caseType } = SEARCH_ORDER_SEED;
@@ -89,6 +155,8 @@ export function buildSearchOrderBlueprint(appId: string): BlueprintDoc {
 				},
 				caseSearchConfig: {},
 			},
+			deferredVisits("web"),
+			deferredVisits("android"),
 		],
 	});
 }

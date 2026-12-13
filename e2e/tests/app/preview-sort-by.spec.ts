@@ -245,6 +245,77 @@ test("Web Apps filters the current page of a calculated order and redraws when a
 	}
 });
 
+test("Sort by compares Web Apps matches only after filtering deferred Search results", {
+	tag: "@seed:search-order",
+}, async ({ scenario, page }) => {
+	const { searchOrder } = seedFor(scenario, "search-order");
+	const main = page.locator("main");
+	const submit = main.getByRole("button", {
+		name: "Search All Cases",
+		exact: true,
+	});
+	const cases = main.getByRole("list", { name: "Cases", exact: true });
+	const rows = cases.getByRole("listitem");
+	const nextVisit = async () => {
+		const [response] = await Promise.all([
+			page.waitForResponse((r) => searchPageRead(r.request())?.picked === true),
+			pick(page, main, /^Next visit\b/),
+		]);
+		expect(response.ok()).toBe(true);
+		await response.finished();
+	};
+	await openBuilder(page, searchOrder.route);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await main.getByRole("button", { name: /^Clinic visits\b/ }).click();
+	await main.getByRole("textbox", { name: "Clinic" }).fill("East");
+	await submit.click();
+	await expect(rows).toHaveCount(32, { timeout: 20_000 });
+	const filter = main.getByRole("textbox", { name: "Filter results" });
+	const clear = main.getByRole("button", { name: "Clear the filter" });
+	await filter.fill("East 01");
+	await expect(rows).toHaveCount(1);
+	await nextVisit();
+	await expect(main.locator('[data-case-results="tile"]')).toHaveAttribute(
+		"aria-busy",
+		"false",
+	);
+	await expect(rows).toHaveCount(1);
+	await expect(rows.first()).toContainText("East 01");
+	await clear.click();
+	await expect(rows).toHaveCount(32);
+	await filter.fill("East 0");
+	await expect(rows).toHaveCount(9);
+	await nextVisit();
+	await expect(main.getByText(/negative wait time/)).toBeVisible();
+	await expect(cases).toHaveCount(0);
+	await clear.click();
+	await expect(rows).toHaveCount(32);
+});
+
+test("Sort by reapplies Android’s untouched filter to deferred Search results", {
+	tag: "@seed:search-order",
+}, async ({ scenario, page }) => {
+	const { searchOrder } = seedFor(scenario, "search-order");
+	const main = page.locator("main");
+	const cases = main.getByRole("list", { name: "Cases", exact: true });
+	const rows = cases.getByRole("listitem");
+	await openBuilder(page, searchOrder.route);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await page.getByRole("button", { name: /^Running as / }).click();
+	await page.getByRole("menuitemradio", { name: /^Android/ }).click();
+	await main.getByRole("button", { name: "Start", exact: true }).click();
+	await main.getByRole("button", { name: /^Clinic codes\b/ }).click();
+	await main
+		.getByRole("button", { name: "Search All Cases", exact: true })
+		.click();
+	await expect(rows).toHaveCount(50, { timeout: 20_000 });
+	await expect(rows.first()).toContainText("East 01");
+	await pick(page, main, /^Name\b/);
+	await expect(rows).toHaveCount(49);
+	await expect(rows.first()).toContainText("East 02");
+	await expect(cases).not.toContainText("East 01");
+});
+
 test("Android keeps each patient's calculated order while the worker explores a Search", {
 	tag: "@seed:search-order",
 }, async ({ scenario, page }) => {

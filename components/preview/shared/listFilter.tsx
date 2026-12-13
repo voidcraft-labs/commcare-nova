@@ -29,7 +29,10 @@ import {
 	type ImageReference,
 	orderTermsTie,
 } from "@/lib/preview/engine/caseListFilterFields";
-import { readPreviewScreen } from "@/lib/preview/engine/dataRefusal";
+import {
+	PreviewDataRefusal,
+	readPreviewScreen,
+} from "@/lib/preview/engine/dataRefusal";
 import { filterTerms, rowFilterScore } from "@/lib/preview/listFilterMatch";
 import type { PreviewPlatformRules } from "@/lib/preview/platform";
 import { useDeferredFocus } from "@/lib/ui/hooks/useDeferredFocus";
@@ -65,8 +68,9 @@ export interface ListFilterOptions {
  * sort by the order it shows: the worker's pick alone where there is one,
  * else the list's own (`EntityScreenHelper.initEntities`: `filterEntities`,
  * then `sortEntities` by `sortIndex` or the detail's sort fields). An empty text returns every row under `skipped`
- * and before the worker has edited the box; once edited, `runs-once-edited`
- * runs it as the one empty term it splits into. Text of separators alone
+ * and before the worker has edited the box or picked a sort. Android's
+ * EntitySelectActivity calls filterByString after every pick, including
+ * the one empty term an untouched box splits into. Text of separators alone
  * gives no terms, which every row passes.
  */
 export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
@@ -79,7 +83,8 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 ): readonly Row[] {
 	if (
 		filterText === "" &&
-		(options.rules.emptyText === "skipped" || !options.edited)
+		(options.rules.emptyText === "skipped" ||
+			(!options.edited && !options.sortChoice?.picks.length))
 	)
 		return rows;
 	const terms = filterTerms(filterText, options.rules.terms);
@@ -131,12 +136,42 @@ export function rowsMatchingFilterText<Row extends CaseRowWithCalculated>(
 	return ordered;
 }
 
+/** EntityScreenHelper sorts after filtering. A negative wait in a sort
+ * key matters only when two matches tie on every preceding key. Use the
+ * store's exact prefix groups, including for a picked key with no prefix. */
+function checkComparisons(rows: readonly CaseRowWithCalculated[]) {
+	const failed = new Map<string, Set<string>>();
+	for (const row of rows) {
+		for (const uuid of row.invalidWaits ?? []) {
+			const peer = row.sortPeers?.[uuid];
+			if (peer === undefined) continue;
+			const peers = failed.get(uuid) ?? new Set<string>();
+			peers.add(peer);
+			failed.set(uuid, peers);
+		}
+	}
+	for (const [uuid, peers] of failed) {
+		const seen = new Set<string>();
+		for (const row of rows) {
+			const peer = row.sortPeers?.[uuid];
+			if (peer === undefined || !peers.has(peer)) continue;
+			if (seen.has(peer))
+				throw new PreviewDataRefusal({ kind: "negative-sort-wait" });
+			seen.add(peer);
+		}
+	}
+}
+
 /** Keep the original page for edits and Clear. A stopped filter has no
  * rows to count, group, map or choose, even on a partial match. */
 export function readFilteredPage(
 	...args: Parameters<typeof rowsMatchingFilterText>
 ) {
-	const read = readPreviewScreen(() => rowsMatchingFilterText(...args));
+	const read = readPreviewScreen(() => {
+		const rows = rowsMatchingFilterText(...args);
+		checkComparisons(rows);
+		return rows;
+	});
 	return read.kind === "read"
 		? { rows: read.value, refusal: undefined }
 		: { rows: [], refusal: read.refusal };

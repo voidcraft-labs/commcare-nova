@@ -11,9 +11,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [current]
+        version: [current, earlier]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 5
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -29,7 +31,17 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - if: matrix.version == 'current'
-        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts -t 'keeps deferred waits with their cases|compares only folded name ties'
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts lib/preview/engine/__tests__/caseListOrder.postgres.test.ts components/preview/shared/__tests__/listFilter.test.ts lib/preview/__tests__/caseListPhase.test.ts lib/preview/__tests__/caseListSortMenu.test.ts
+      - if: matrix.version == 'earlier'
+        name: Run new checks against the prior list and store
+        run: |
+          git restore --source=be72a14f --worktree -- lib components
+          git restore --source=HEAD --worktree -- lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/caseListSortPick.postgres.test.ts -t 'compares deferred keys only|shares a deferred draw' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Error:|expected|Tests  ' "$RUNNER_TEMP/old"|cut -c1-280|head -35
+          grep -Eq ' FAIL .*compares deferred keys only' "$RUNNER_TEMP/old"
       - uses: actions/cache/restore@v6
         if: ${{ !cancelled() }}
         with:
@@ -41,9 +53,17 @@ jobs:
       - name: Check the calculated Search order in Preview
         if: ${{ !cancelled() && matrix.version == 'current' }}
         run: |
-          npm run test:smoke -- --project=authed preview-sort-by.spec.ts -g 'Web Apps filters the current page' --workers=1 --fail-on-flaky-tests
+          npm run test:smoke -- --project=authed preview-sort-by.spec.ts --workers=1 --fail-on-flaky-tests
+      - name: Check both prior sort outcomes
+        if: ${{ !cancelled() && matrix.version == 'earlier' }}
+        run: |
+          if npm run test:smoke -- --project=authed preview-sort-by.spec.ts -g 'Sort by compares Web Apps|Sort by reapplies Android' --workers=1 --retries=0 --max-failures=0 > "$RUNNER_TEMP/browser" 2>&1; then exit 1; fi
+          tail -120 "$RUNNER_TEMP/browser" |cut -c1-300
+          grep -E 'Sort by compares Web Apps' "$RUNNER_TEMP/browser"
+          grep -E 'Sort by reapplies Android' "$RUNNER_TEMP/browser"
+          grep -Eq '2 failed' "$RUNNER_TEMP/browser"
       - name: Capture the visible controls on failure
         if: failure()
         run: find e2e -name error-context.md -exec head -200 {} \;
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && matrix.version == 'current' }}
         run: npm run typecheck

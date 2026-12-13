@@ -619,6 +619,8 @@ export interface QueryArgs {
 	/** This read is a device's list of selectable, open cases. */
 	openCaseDatum?: true;
 	sort?: SortKey[];
+	/** A complete page will be narrowed by Quick Filter before comparison. */
+	filterBeforeSort?: true;
 	/** A session datum's case instance order before a list's display sort. */
 	datumOrder?: true;
 	calculated?: ReadonlyArray<
@@ -996,9 +998,12 @@ export const ANDROID_CALLOUT_STRENGTH = "android-callout-strength";
 
 export type CaseRowWithCalculated = CaseRow & {
 	readonly calculated: Readonly<Record<string, CalculatedValue>>;
-	/** Independent sorts whose negative wait would fail a quick filter that
-	 * reaches them. A wait required by the order fails the read itself. */
+	/** Independent sorts whose negative wait would fail a filter or comparison
+	 * that reaches them. */
 	readonly invalidWaits?: readonly string[];
+	/** For each deferred comparison, cases tied on all earlier keys share
+	 * one ID. Present only for a whole list filtered before ordering. */
+	readonly sortPeers?: Readonly<Record<string, string>>;
 	/** Whether the searching worker's restore holds this row; present only
 	 *  on a read with a `searchPopulation`. */
 	readonly heldOnDevice?: boolean;

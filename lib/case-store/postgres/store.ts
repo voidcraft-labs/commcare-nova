@@ -240,6 +240,7 @@ import {
 import {
 	displayedRows,
 	SORTED_ROWS,
+	type SortProjection,
 	type SortTerm,
 	sortedBy,
 	sortedPage,
@@ -2574,6 +2575,10 @@ export class PostgresCaseStore implements CaseStore {
 			!positioned && args.sort?.length
 				? sortedBy(args.sort, exprCtx, args.caseType, {
 						leading: leadingOrder && [leadingOrder],
+						...(args.filterBeforeSort &&
+							args.limit !== undefined && {
+								filterWholeList: sql<boolean>`count(*) over () <= ${args.limit}`,
+							}),
 						// Creation time and then the case ID end the order, so it
 						// is total and every page of one list is a window of one
 						// order: no row shows on two pages or on none.
@@ -3372,13 +3377,15 @@ export class PostgresCaseStore implements CaseStore {
 	 */
 	private shapeCaseRow(
 		row: Record<string, unknown>,
-		calcAliases: ReadonlyArray<{ alias: string; uuid: string }>,
+		calcAliases: readonly SortProjection[],
 		extraAliases: readonly string[] = [],
 		searchResult = false,
 		schemas?: ReadonlyMap<string, CaseType>,
 	): CaseRowWithCalculated {
 		const calculatedMap: Record<string, CalculatedValue> = {};
-		for (const { alias, uuid } of calcAliases) {
+		const sortPeers: Record<string, string> = {};
+		const invalidWaits: string[] = [];
+		for (const { alias, uuid, peerAlias } of calcAliases) {
 			// `Object.hasOwn` guards against the rare case where Postgres
 			// elides the alias from the row; the explicit guard keeps the
 			// map clean of `undefined`-typed slots. A missing alias is
@@ -3387,6 +3394,10 @@ export class PostgresCaseStore implements CaseStore {
 			calculatedMap[uuid] = Object.hasOwn(row, alias)
 				? (row[alias] as CalculatedValue)
 				: null;
+			if (peerAlias && typeof row[peerAlias] === "string") {
+				sortPeers[uuid] = row[peerAlias];
+				if (calculatedMap[uuid] === null) invalidWaits.push(uuid);
+			}
 		}
 		const cleaned = publicCaseRow(row) as Record<string, unknown>;
 		if (searchResult) {
@@ -3408,6 +3419,8 @@ export class PostgresCaseStore implements CaseStore {
 				schemaDecimalFields(schemas?.get(String(cleaned.case_type))),
 			),
 			calculated: calculatedMap,
+			...(Object.keys(sortPeers).length > 0 && { sortPeers }),
+			...(invalidWaits.length > 0 && { invalidWaits }),
 			...(held !== undefined && { heldOnDevice: held }),
 		};
 	}
@@ -3477,6 +3490,12 @@ export class PostgresCaseStore implements CaseStore {
 			.select(selectedKeys.as(GROUP_CONNECTIONS_ALIAS));
 		const sorted = args.sort?.length
 			? sortedBy(args.sort, exprCtx, args.caseType, {
+					// Ascending and descending dense ranks add to the number
+					// of groups plus one, whatever the number of cases in each.
+					...(args.filterBeforeSort && {
+						filterWholeList: sql<boolean>`dense_rank() over (order by ${groupKey})
+							+ dense_rank() over (order by ${groupKey} desc) <= ${args.groupLimit + 1}`,
+					}),
 					// Creation time and the case ID end the order, as the
 					// ungrouped default does, so the ordinal is total.
 					trailing: [sql.ref("c.opened_on"), sql.ref("c.case_id")],

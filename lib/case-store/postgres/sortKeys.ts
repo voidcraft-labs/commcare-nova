@@ -26,7 +26,46 @@ import { bindOnce } from "../sql/bindOnce";
 import { compileCaseDistance } from "../sql/compileCaseDistance";
 import { coreSortNumber } from "../sql/coreSortNumber";
 import type { Database } from "../sql/database";
+import { SLEEP_NEGATIVE } from "../sql/sleepWait";
 import type { SortKey } from "../store";
+
+/**
+ * Web Apps compares only the rows Quick Filter leaves. Project each value
+ * once in SQL, keeping a reached negative wait separate from a valid blank.
+ * The outer binding resets one transaction-local bit per comparison, even
+ * for a literal wait. Referencing that binding inside mark and failed keeps
+ * nested expressions correlated to this row. The inner binding finishes
+ * the expression before reading the bit, including a wait inside concat.
+ */
+function filteredComparison(
+	key: Extract<SortKey, { kind: "expression" }>,
+	ctx: ExpressionCompileContext,
+	whole: RawBuilder<unknown>,
+) {
+	const flag = "nova.sort_wait";
+	const row = sql.ref(`${ctx.anchorAlias}.case_id`);
+	return bindOnce(
+		"wait_start",
+		sql`set_config(${flag}, '0' || left(${row}, 0), true)`,
+		(start) => {
+			const failed = sql<boolean>`current_setting(${flag}, true) <> ${start}`;
+			const value = compileDeviceTextExpression(key.expression, {
+				...ctx,
+				deferredWait: {
+					mark: sql<string>`set_config(${flag}, '1' || left(${start}, 0), true)`,
+					failed,
+				},
+			});
+			return bindOnce(
+				"wait_value",
+				value,
+				(result) => sql`case when ${failed} then
+					case when not ${whole} then (${SLEEP_NEGATIVE}::text || left(${row}, 0))::int::text end
+					else coalesce(${result}::text, '') end`,
+			);
+		},
+	);
+}
 
 /**
  * The index of the first of `values` that `deviceText` holds as a token, as
@@ -124,6 +163,7 @@ function compileSortKey(
 	exprCtx: ExpressionCompileContext,
 	caseType: string,
 	alias: string,
+	whole?: RawBuilder<unknown>,
 ): {
 	/** The value, as a column of the filtered read. */
 	readonly column: AliasedRawBuilder<unknown, string>;
@@ -158,7 +198,9 @@ function compileSortKey(
 						},
 						context,
 					)
-				: compileDeviceTextExpression(key.expression, context);
+				: key.kind === "expression" && whole
+					? filteredComparison(key, context, whole)
+					: compileDeviceTextExpression(key.expression, context);
 	const computed =
 		key.kind === "distance"
 			? compileCaseDistance(rawValue, exprCtx.bindings.viewerLocation, key.mode)
@@ -234,6 +276,8 @@ export function sortedBy(
 	order: {
 		readonly leading?: readonly AliasableExpression<unknown>[];
 		readonly trailing?: readonly AliasableExpression<unknown>[];
+		/** A window over the complete read, before sorting or paging. */
+		readonly filterWholeList?: RawBuilder<boolean>;
 	} = {},
 ): {
 	readonly columns: AliasedRawBuilder<unknown, string>[];
@@ -244,13 +288,14 @@ export function sortedBy(
 	readonly terms: SortTerm[];
 	readonly termsOver: (rows: string) => SortTerm[];
 	readonly aliases: string[];
-	readonly projectedAliases: { uuid: string; alias: string }[];
+	readonly projectedAliases: SortProjection[];
 } {
 	const columns: AliasedRawBuilder<unknown, string>[] = [];
-	const comparisons: AliasedRawBuilder<unknown, string>[] = [];
+	const comparisons: RawBuilder<unknown>[] = [];
 	const keys: ((rows: string) => SortTerm[])[] = [];
 	const aliases: string[] = [];
-	const projectedAliases: { uuid: string; alias: string }[] = [];
+	const projectedAliases: SortProjection[] = [];
+	const complete = "__nova_filter_whole_list";
 	const ascending = (
 		values: readonly AliasableExpression<unknown>[] | undefined,
 		position: string,
@@ -266,15 +311,22 @@ export function sortedBy(
 	ascending(order.leading, "leading");
 	sort.forEach((key, index) => {
 		const alias = `${SORT_VALUE_ALIAS}_${index}`;
+		const deferred =
+			key.kind === "expression" && key.orderCalculation?.deferredWait;
+		const whole =
+			deferred && order.filterWholeList
+				? sql.ref(`${exprCtx.anchorAlias}.${complete}`)
+				: undefined;
+		const peerAlias = `${alias}_peer`;
 		if (key.kind === "expression" && key.orderCalculation) {
 			const { uuid } = key.orderCalculation;
 			// Android can pick the same key as an earlier tie-break. Once
 			// that key ties it cannot break a later tie with itself.
 			if (projectedAliases.some((entry) => entry.uuid === uuid)) return;
-			projectedAliases.push({ uuid, alias });
+			projectedAliases.push({ uuid, alias, ...(whole && { peerAlias }) });
 		}
-		const compiled = compileSortKey(key, exprCtx, caseType, alias);
-		if (key.kind === "expression" && key.orderCalculation?.deferredWait) {
+		const compiled = compileSortKey(key, exprCtx, caseType, alias, whole);
+		if (deferred) {
 			// EntitySorter.compare stops at the first difference. On Web Apps
 			// AsyncNodeEntityFactory has no cache to prime, so even the first
 			// calculation is unused for a singleton. Count peers of this row
@@ -287,16 +339,31 @@ export function sortedBy(
 			const peers = prefix.length
 				? sql`partition by row(${sql.join(prefix)})`
 				: sql``;
-			// An evaluated blank is distinct from an unused value (SQL NULL).
-			comparisons.push(
-				sql`case when count(*) over (${peers}) > 1
-					then coalesce(${compiled.column.rawBuilder}::text, '') end`.as(alias),
-			);
+			const tied = sql`count(*) over (${peers}) > 1`;
+			const value = compiled.column.rawBuilder;
+			if (whole) {
+				const row = sql.ref(`${exprCtx.anchorAlias}.case_id`);
+				// A complete page needs even a singleton's value for the
+				// filter. Its prefix identifier lets the client tell whether
+				// two surviving rows require this comparison, without
+				// reproducing any of the sort's comparators in JavaScript.
+				comparisons.push(
+					sql`case when ${whole} or ${tied} then ${value} end as ${sql.id(alias)},
+						case when ${whole} then min(${row}) over (${peers}) end as ${sql.id(peerAlias)}`,
+				);
+				aliases.push(peerAlias);
+			} else {
+				// An evaluated blank is distinct from an unused value (SQL NULL).
+				comparisons.push(
+					sql`case when ${tied} then coalesce(${value}::text, '') end as ${sql.id(alias)}`,
+				);
+			}
 		} else columns.push(compiled.column);
 		aliases.push(alias);
 		keys.push(compiled.termsOver);
 	});
 	ascending(order.trailing, "trailing");
+	if (comparisons.length && order.filterWholeList) aliases.push(complete);
 	const termsOver = (rows: string) => keys.flatMap((terms) => terms(rows));
 	return {
 		columns,
@@ -305,6 +372,11 @@ export function sortedBy(
 			// Each dependent comparison reads the previous key's projected
 			// value, never another evaluation of its expression or draws.
 			let rows = withoutCtes(filtered);
+			if (comparisons.length && order.filterWholeList)
+				rows = sql<
+					Record<string, unknown>
+				>`(select *, ${order.filterWholeList.as(complete)}
+					from ${rows.as(exprCtx.anchorAlias)} offset 0)`;
 			for (const comparison of comparisons)
 				rows = sql<Record<string, unknown>>`(select *, ${comparison}
 					from ${rows.as(exprCtx.anchorAlias)} offset 0)`;
@@ -315,6 +387,12 @@ export function sortedBy(
 		aliases,
 		projectedAliases,
 	};
+}
+
+export interface SortProjection {
+	readonly uuid: string;
+	readonly alias: string;
+	readonly peerAlias?: string;
 }
 
 /** The filtered read, as the query that orders it selects from it. */

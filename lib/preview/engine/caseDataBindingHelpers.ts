@@ -503,6 +503,7 @@ function caseReadCore(
 		readonly deviceCasePatch?: DeviceCaseDatabase;
 		readonly searchPopulation?: SearchPopulation;
 		readonly caseListConfig?: CaseListConfig;
+		readonly filterBeforeSort?: true;
 	},
 	predicate: Expression | undefined,
 	datumNodeTest?: Expression,
@@ -530,6 +531,7 @@ function caseReadCore(
 		restoreScope: args.restoreScope,
 		deviceCasePatch: args.deviceCasePatch,
 		searchPopulation: args.searchPopulation,
+		...(args.filterBeforeSort && { filterBeforeSort: true as const }),
 	};
 }
 
@@ -691,6 +693,8 @@ async function readCaseListPopulation(
 		 *  where the read has no list to order (the selection check by
 		 *  `caseIds`), which then sorts by case id alone. */
 		order?: CaseStoreOrder;
+		/** The worker's quick filter precedes Web Apps comparisons. */
+		filterBeforeSort?: true;
 		parentCase?: ParentCaseSelection;
 		inputValues?: SearchInputValues;
 		resultSearchAnswers?: ReadonlyMap<Uuid, string | null>;

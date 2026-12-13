@@ -1317,6 +1317,7 @@ export function CaseListScreen({
 		readonly edited: boolean;
 	}>(UNEDITED_FILTER_BOX);
 	const filterText = filterBox.text;
+	const [filterRedraw, setFilterRedraw] = useState(0);
 	/* Paging belongs to the effective module query. A newly submitted Search or
 	 * authored config changes that query identity and synchronously derives page
 	 * zero; no effect-frame can briefly request a stale far-away page. */
@@ -2402,6 +2403,8 @@ export function CaseListScreen({
 		...(csqlRuntime !== undefined && { csqlRuntime }),
 		chosenCaseIds: stepSession.chosenCaseIds,
 		sortChoice,
+		filterBeforeSort: filterText !== "",
+		filterRedraw,
 		orderDrawLoad: orderLoad?.key,
 	});
 	const launchListEntry = useEntryPointLaunch();
@@ -5334,7 +5337,8 @@ export function CaseListScreen({
 							// Resetting the sort already requests fresh values.
 							if (sortAfter !== sortChoice) chooseSort(sortAfter);
 							else if (draws && platformRules.orderDraws === "per-request")
-								void reloadCases();
+								// Read after the new filter state commits, including on Clear.
+								setFilterRedraw((revision) => revision + 1);
 						}}
 						resultCount={
 							filterActive && !filterRefusal ? matchingFilterCount : undefined

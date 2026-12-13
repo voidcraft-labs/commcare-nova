@@ -36,10 +36,12 @@ export async function withDeferredFilterValues(
 ): Promise<CaseRowWithCalculated[]> {
 	const waits = calculated?.filter(isDeferredWait);
 	if (!waits?.length || !rows.length) return rows;
-	// The sort returns an empty string for a blank. Only a skipped comparison
-	// returns NULL, or no column at all when Sort by replaced the list order.
+	// An evaluated blank returns empty text and a captured failure is final.
+	// Only a skipped or replaced comparison still needs its value.
+	const needsValue = (row: CaseRowWithCalculated, uuid: string) =>
+		row.calculated[uuid] == null && !row.invalidWaits?.includes(uuid);
 	const missing = waits.filter(({ uuid }) =>
-		rows.some((row) => row.calculated[uuid] == null),
+		rows.some((row) => needsValue(row, uuid)),
 	);
 	if (!missing.length) return rows;
 	const page = rows.map((row) => ({
@@ -58,7 +60,7 @@ export async function withDeferredFilterValues(
 				failed: sql<boolean>`get_bit(current_setting(${WAIT_FLAGS})::varbit, wait_page.slot) = 1`,
 			},
 		});
-		const needed = page.filter((row) => row.calculated[uuid] == null);
+		const needed = page.filter((row) => needsValue(row, uuid));
 		// A single tile group can contain more cases than a whole flat page.
 		for (let start = 0; start < needed.length; start += BATCH_SIZE) {
 			const batch = needed.slice(start, start + BATCH_SIZE);

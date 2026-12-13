@@ -653,6 +653,8 @@ type RunningCaseReadArgs = {
 	/** The worker's picks in the list's Sort by
 	 *  (`lib/preview/caseListSortMenu.ts`), plain JSON. */
 	sortChoice?: CaseListSortChoice;
+	/** Formplayer compares matches only. The filter text stays in Preview. */
+	filterBeforeSort?: true;
 	/** Identifies an Android list load for ordering alone. */
 	orderDrawLoad?: string;
 };
@@ -1073,6 +1075,8 @@ async function prepareRunningCaseRead(
 			...(order !== undefined && {
 				order: drawLoad ? { ...order, drawLoad } : order,
 			}),
+			...(args.filterBeforeSort === true &&
+				order?.deferSortWaits && { filterBeforeSort: true as const }),
 			parentCase: args.parentCase,
 			inputValues,
 			...(searchCsql !== undefined && { searchCsql }),
