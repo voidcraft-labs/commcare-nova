@@ -17,7 +17,7 @@ import {
 } from "@/lib/domain";
 import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
-import { formField, term } from "@/lib/domain/expression";
+import { concat, formField, literal, term } from "@/lib/domain/expression";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { readHqApp } from "./heldReading";
 
@@ -37,7 +37,7 @@ const referral = {
 /** The inactive Basic action allocates an episode ID. Save to Case creates
  * that episode and changes its type. HQ matches the first episode ID in the
  * entry, even when another action allocated the ID that Save to Case uses. */
-function linkedEpisodes(slot: 0 | 1) {
+function linkedEpisodes(slot: 0 | 1, separate = false) {
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
 	const doc = buildDoc({
 		appSettings: { ...NEW_APP_SETTINGS, runsOnlyOn: "android" },
@@ -114,8 +114,12 @@ function linkedEpisodes(slot: 0 | 1) {
 			id: "first_episode",
 			placement: { kind: "basic", slot: "subcase", index: 0 },
 		});
+	const allocated = term({
+		kind: "session-datum",
+		datum: { kind: "new-child-case", caseType: "episode", operation: CHILD },
+	});
 	source.push(
-		{ ...child, condition: { kind: "match-none" } },
+		{ ...child, condition: { kind: "match-none" as const } },
 		{
 			uuid: testUuid("review-episode"),
 			id: "review",
@@ -123,20 +127,30 @@ function linkedEpisodes(slot: 0 | 1) {
 			caseType: "episode",
 			target: {
 				kind: "new",
-				expr: term({
-					kind: "session-datum",
-					datum: {
-						kind: "new-child-case",
-						caseType: "episode",
-						operation: CHILD,
-					},
-				}),
+				expr: allocated,
 			},
 			name: term(formField(NAME)),
-			retype: "reviewed",
+			...(!separate && { retype: "reviewed" }),
 			placement: { kind: "save-to-case", path: ["nova_operations", "review"] },
 		},
 	);
+	if (separate)
+		source.push({
+			action: "update",
+			uuid: testUuid("retype-episode"),
+			id: "convert",
+			caseType: "episode",
+			target: {
+				kind: "expression",
+				expr: concat(allocated, term(literal(""))),
+			},
+			retype: "reviewed",
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "convert"],
+				keepTargetId: true,
+			},
+		});
 	// A populated update and an unguarded lookup leave the incoming type alone.
 	doc.forms[FOLLOWUP].caseOperations = [
 		{
@@ -206,6 +220,11 @@ it("keeps the referral on both the listed episode and the reviewed case Android 
 	const stored = new CaseRelationCatalog(read.caseTypes ?? []);
 	expect(stored.edges("episode", "referral")).toEqual([referral]);
 	expect(stored.edges("reviewed", "referral")).toEqual([referral]);
+});
+
+it("follows a raw update of the child ID before passing it to the next form", () => {
+	const graph = appCaseRelationCatalog(linkedEpisodes(0, true));
+	expect(graph.edges("reviewed", "referral")).toEqual([referral]);
 });
 
 it("leaves the referral off the reviewed case when the link carries its earlier sibling", () => {

@@ -191,7 +191,7 @@ def _wire_identity(doc, original):
     return wire
 
 
-def _check_changes(source, reading):
+def _check_changes(source, reading, source_menu):
     changes = set(reading["firstPublish"])
     assert "forms-and-settings-rewritten" in changes
     assert changes == {row["id"] for row in reading["firstPublishPlaces"]}
@@ -199,14 +199,15 @@ def _check_changes(source, reading):
                        "list-settings-respelled", "form-titles-written", "media-maps-respelled"}, changes
     # Saving the Basic form's settings changes the spelling of its two empty icon maps.
     [media] = [row for row in reading["firstPublishPlaces"] if row["id"] == "media-maps-respelled"]
-    assert sorted(media["places"]) == ["/form/2.0/media_audio", "/form/2.0/media_image"], media
+    assert sorted(media["places"]) == [f"/form/{source_menu}.0/media_{kind}" for kind in ("audio", "image")], media
     for app in (json.loads(source["source"]["body"]), reading["application"]):
-        form = app["modules"][2]["forms"][0]
+        form = app["modules"][source_menu]["forms"][0]
         for key in ("media_image", "media_audio"):
             assert not any((form.get(key) or {}).values()), (key, form.get(key))
 
 
-def _publish_twice(author, app_id, original, observe, evidence, variant):
+def _publish_twice(author, app_id, original, observe, evidence, *, check_doc, question, label, edited, link=None):
+    """A Basic follow-up in the last menu leads to another form. Edit the destination after HQ saves both."""
     from corehq import privileges
 
     state = author.state
@@ -218,7 +219,7 @@ def _publish_twice(author, app_id, original, observe, evidence, variant):
         with hq_redis.shared(None), state.committing(), also_granted(privileges.API_ACCESS), api_rate_limits(state):
             responses = retain.app_reads(author, app_id, credential)
             data, media = retain.project_data_reads(author, app_id, credential)
-        return retain.reading_input(responses, data, media, BASE, claims="full" if variant == "companion" else "counts")
+        return retain.reading_input(responses, data, media, BASE, claims="full" if link else "counts")
 
     def publish(stage, source, label, edit=None):
         target = {"appId": app_id, "domain": state.domain}
@@ -230,10 +231,10 @@ def _publish_twice(author, app_id, original, observe, evidence, variant):
         }])
         assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
         doc = {k: v for k, v in reading["held"][0]["found"].items() if k not in {"fieldParent", "refIndex"}}
-        _check_doc(doc, variant)
-        if variant == "companion":
-            links._assert_link_claims(source, reading, "nova_operations/save", "companion")
-        _check_changes(source, reading)
+        check_doc(doc)
+        if link:
+            links._assert_link_claims(source, reading, *link)
+        _check_changes(source, reading, len(original) - 1)
         application = reading["application"]
         with author.step(f"publish-carried-{stage}"):
             reply = operations.apply_upload(state, nova_shaped_upload(application, application["name"], app_id=app_id))
@@ -251,15 +252,15 @@ def _publish_twice(author, app_id, original, observe, evidence, variant):
         evidence(f"{stage}-reading", {"changes": reading["firstPublishPlaces"], "doc": doc, "identity": wire,
                                       "readBack": read})
         assert read["kind"] == "read" and read["differences"] == [], read
-        if variant == "companion":
-            links._assert_link_claims(fresh, read, "nova_operations/save", "companion")
+        if link:
+            links._assert_link_claims(fresh, read, *link)
         return doc, fresh
 
-    adopted, refreshed = publish("adopted", capture(), LABEL)
-    [age] = [key for key, field in adopted["fields"].items() if field["id"] == "age"]
-    publish("edited", refreshed, EDITED, {
-        "kind": "updateField", "uuid": age, "targetKind": adopted["fields"][age]["kind"],
-        "patch": {"label": {"parts": [{"kind": "text", "text": EDITED}]}},
+    adopted, refreshed = publish("adopted", capture(), label)
+    [key] = [uuid for uuid, field in adopted["fields"].items() if field["id"] == question]
+    publish("edited", refreshed, edited, {
+        "kind": "updateField", "uuid": key, "targetKind": adopted["fields"][key]["kind"],
+        "patch": {"label": {"parts": [{"kind": "text", "text": edited}]}},
     })
 
 
@@ -309,7 +310,11 @@ def _journey(editor_driver, evidence, walk, variant):
             walk(state, app_id, stage, label, note_xmlns, age_xmlns)
 
         observe("original", LABEL)
-        _publish_twice(author, app_id, original, observe, evidence, variant)
+        _publish_twice(
+            author, app_id, original, observe, evidence, check_doc=lambda doc: _check_doc(doc, variant),
+            question="age", label=LABEL, edited=EDITED,
+            link=("nova_operations/save", "companion") if variant == "companion" else None,
+        )
 
 
 def _submission(xml, namespace, prop, value, *, variant="properties"):

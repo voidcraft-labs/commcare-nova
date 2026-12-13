@@ -1326,9 +1326,12 @@ async function readOpening(
 			const under = parent
 				? parentCaseConstraint(doc, selectingMenu, menuSelections[parent])
 				: undefined;
-			// A form whose datum opens its single match automatically walks its
-			// menu's choices here instead; each one is checked as it is reached.
-			const walks = bound.length === 0 && entryWalksChoices(doc, args.form);
+			// A menu can also be waiting for a replacement after Web Apps
+			// rejected a linked child. Only the signed step can resume it.
+			const walks =
+				bound.length === 0 &&
+				(entryWalksChoices(doc, args.form) ||
+					(!keepsResult && previous?.pendingSelectionModule === selectingMenu));
 			if (
 				sealedRecords &&
 				!args.recordSelection?.endpoint &&
@@ -1376,7 +1379,9 @@ async function readOpening(
 				if (kept !== true) {
 					if (
 						restartRefusedChoice(kept, automaticCarry, own?.uuid, bound[0]) &&
-						entryWalksChoices(doc, args.form)
+						(entryWalksChoices(doc, args.form) ||
+							(automatic?.recheck?.child &&
+								automatic.recheck.caseId === bound[0]))
 					)
 						bound = [];
 					else if (kept === false) return unavailable;

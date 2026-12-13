@@ -12,6 +12,7 @@ import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
+import { menuOffersRecordType } from "@/lib/domain/modules";
 import {
 	parentCaseConstraint,
 	previewCaseSelectionPath,
@@ -144,15 +145,29 @@ export function FormEntryScreen({
 		screen.moduleUuid,
 		menus,
 	).selectedCase;
+	// A child may already have changed type when its ID reaches the
+	// next form. Even if the local and restored rows agree, the signed
+	// opening must check the link before accepting an unlisted type.
+	const linkedType =
+		target?.formUuid === screen.formUuid &&
+		(target.openedByLink || target.opening) &&
+		target.cases?.length === 1
+			? target.cases[0].caseType
+			: undefined;
 	const hasCarriedSelection =
 		carried?.firstMenuSupplier !== undefined ||
-		carried?.recordSelection !== undefined;
+		carried?.recordSelection !== undefined ||
+		(linkedType !== undefined &&
+			!menuOffersRecordType(
+				menuWithInheritedCaseSettings(doc, screen.moduleUuid),
+				linkedType,
+			));
 	const hasLocalCases = usePreviewHasLocalCases();
 	const walks =
 		target?.formUuid === screen.formUuid &&
-		(target.entryChoices !== undefined ||
-			target.menuChoiceOnRewind !== undefined) &&
-		entryWalksChoices(doc, screen.formUuid);
+		(target.menuChoiceOnRewind !== undefined ||
+			(target.entryChoices !== undefined &&
+				entryWalksChoices(doc, screen.formUuid)));
 	const noMatchesAdmission = useCaseListRegistrationAdmission(
 		screen.moduleUuid,
 		screen.formUuid,
@@ -380,9 +395,11 @@ function ConfiguredFormEntry({
 		: (screen.cases ?? menuCaseContext.selectedCase?.cases ?? target?.cases);
 	/* Opened with no case in hand (from the structure tree rather than its
 	 * case list), a form that loads a case binds the first one its list
-	 * holds, as `FormScreen` does for a form that needs no opening. */
+	 * holds, as `FormScreen` does for a form that needs no opening. A
+	 * rewound menu is waiting for the worker to choose a replacement. */
 	const autoSelect =
 		held === undefined &&
+		target?.menuChoiceOnRewind === undefined &&
 		!ownChoices &&
 		form !== undefined &&
 		CASE_LOADING_FORM_TYPES.has(form.type) &&

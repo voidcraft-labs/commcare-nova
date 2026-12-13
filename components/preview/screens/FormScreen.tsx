@@ -2707,6 +2707,15 @@ function ReadyFormScreen({
 			const linkedCaseCollection = next.collection;
 			const linkedCaseCollections =
 				linkedCaseCollection === undefined ? [] : [linkedCaseCollection];
+			const linkedCase =
+				!linkedCaseCollection &&
+				route.kind === "form" &&
+				route.carried.kind === "carried"
+					? route.carried
+					: undefined;
+			const linkedChild =
+				linkedCase &&
+				submission.childCases.find((row) => row.caseId === linkedCase.caseId);
 			/* Web Apps replays the common choice before either command. A link's
 			 * signed opening checks its choice. Previous ends on the menu, so it
 			 * has to check the list here without opening a form. */
@@ -2737,16 +2746,15 @@ function ReadyFormScreen({
 				const shared = sharedMenuChoice(doc, route.formUuid);
 				if (shared?.menu === route.moduleUuid) {
 					// A menu's implicit picker receives its case as the form's
-					// bound ID. It still comes before the form command.
+					// bound ID. A submitted child can need this picker again
+					// even on a list that never selects a match automatically.
 					let caseId: string | undefined;
 					if (shared.implicit) {
 						if (
-							!linkedCaseCollection &&
-							route.carried.kind === "carried" &&
-							route.carried.caseId !== "" &&
-							entryWalksChoices(doc, route.formUuid)
+							linkedCase?.caseId &&
+							(linkedChild || entryWalksChoices(doc, route.formUuid))
 						)
-							caseId = route.carried.caseId;
+							caseId = linkedCase.caseId;
 					} else
 						caseId = route.caseSelections.find(
 							(choice) => choice.selectionUuid === shared.selection,
@@ -3108,16 +3116,19 @@ function ReadyFormScreen({
 						openedByLink: true,
 						...(linkedCaseCollection !== undefined
 							? { cases: linkedCaseCollection.cases }
-							: route.carried.kind === "carried"
+							: linkedCase
 								? {
 										cases:
-											route.carried.caseId === ""
+											linkedCase.caseId === ""
 												? []
 												: [
 														{
-															caseId: route.carried.caseId,
-															...(route.carried.caseName !== undefined && {
-																caseName: route.carried.caseName,
+															caseId: linkedCase.caseId,
+															...(linkedChild && {
+																caseType: linkedChild.caseType,
+															}),
+															...(linkedCase.caseName !== undefined && {
+																caseName: linkedCase.caseName,
 															}),
 														},
 													],

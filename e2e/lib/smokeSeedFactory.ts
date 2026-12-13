@@ -91,6 +91,7 @@ import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransactio
 import { amrNb } from "@/lib/media/__tests__/builtFixtures";
 import { applyOrganizationCommitIntegrity } from "@/lib/organization/commitIntegrity";
 import { writeManagedPlacesInTransaction } from "@/lib/organization/managed";
+import { allocatedChildDoc } from "@/lib/preview/app-tests/__tests__/allocatedChild";
 import { continueAppTest, startAppTest } from "@/lib/preview/app-tests/service";
 import { buildUrl } from "@/lib/routing/location";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
@@ -1526,6 +1527,31 @@ export async function createSmokeBuilders(
 		},
 		"previous-shared-case": () => seedPreviousSharedCase("Another note"),
 		"previous-extra-visit": () => seedPreviousSharedCase("Visit note"),
+		"allocated-child": async () => {
+			const appId = await seedRuntimeApp(
+				"Episode review",
+				(id) => allocatedChildDoc(id).doc,
+			);
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: "household",
+					case_name: "Cedar",
+					status: "open",
+					properties: {},
+				},
+			});
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: "episode",
+					case_name: "Open episode",
+					status: "open",
+					properties: { note: "Awaiting review" },
+				},
+			});
+			return { appId };
+		},
 		"list-icon-action": async () => {
 			const bytes = Buffer.from(
 				"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWNQDmz5DwADiwH4gz7gMgAAAABJRU5ErkJggg==",

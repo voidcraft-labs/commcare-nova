@@ -101,6 +101,78 @@ function linkedVisits() {
 	return { doc, first, next, last, check };
 }
 
+it("resolves a saved link beside a root create under a parent case list", () => {
+	const doc = chosenCaseDoc();
+	const form = doc.forms[chosen.memberForm];
+	form.caseOperations = [
+		{
+			uuid: testUuid("refer"),
+			id: "refer",
+			action: "own",
+			links: [
+				{
+					...referral,
+					target: { kind: "expression", expr: term(literal("village-1")) },
+					nativeIndex: "lookup",
+				},
+			],
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "refer"],
+				noImplicitUpdate: true,
+			},
+		},
+		{
+			uuid: testUuid("visit"),
+			id: "visit",
+			action: "create",
+			caseType: "visit",
+			name: term(literal("Visit")),
+			target: { kind: "new" },
+		},
+	];
+	expect(appCaseRelationCatalog(doc).edges("member", "referral")).toEqual([
+		referral,
+	]);
+});
+
+it("applies the registration open after a block that uses its new case ID", () => {
+	const { doc, first, last } = linkedVisits();
+	const form = doc.forms[first.formUuid];
+	form.type = "registration";
+	form.formLinks = [last.link];
+	const answer = formField(doc.fieldOrder[form.uuid][0]);
+	form.caseOperations = [
+		{
+			uuid: testUuid("register"),
+			id: "register",
+			action: "own",
+			name: term(answer),
+		},
+		{
+			uuid: testUuid("open-first"),
+			id: "open_first",
+			action: "create",
+			caseType: "visit",
+			name: term(answer),
+			target: {
+				kind: "new",
+				expr: term({ kind: "session-datum", datum: { kind: "new-case" } }),
+			},
+			retype: "reviewed",
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "open_first"],
+			},
+		},
+	];
+	const reviewed = () =>
+		appCaseRelationCatalog(doc).edges("reviewed", "referral");
+	expect(reviewed()).toEqual([]);
+	form.openCondition = eq(answer, literal("register"));
+	expect(reviewed()).toEqual([referral]);
+});
+
 function repeatReviews(
 	doc: ReturnType<typeof linkedVisits>["doc"],
 	form: Uuid,

@@ -267,6 +267,99 @@ test("Web Apps offers both forms after a link carries a closed visit to their sh
 	).toContainText("Second visit");
 });
 
+async function reviewEpisode(
+	page: Page,
+	appId: string,
+	platform: "Web Apps" | "Android",
+) {
+	const main = page.locator("main");
+	await openBuilder(page, `/build/${appId}`);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	if (platform === "Android") {
+		await page.getByRole("button", { name: /^Running as / }).click();
+		await page.getByRole("menuitemradio", { name: /^Android/ }).click();
+		await main.getByRole("button", { name: "Start", exact: true }).click();
+	}
+	await main.getByRole("button", { name: /^Households\b/ }).click();
+	await main.getByRole("button", { name: /^Continue with Cedar\b/ }).click();
+	await main
+		.getByRole("button", { name: "Review episode", exact: true })
+		.click();
+	await main.getByRole("textbox", { name: "Episode name" }).fill("Reviewed");
+	const submit = main.getByRole("button", {
+		name: platform === "Android" ? "Finish" : "Submit",
+		exact: true,
+	});
+	await submit.click();
+	return { main, submit };
+}
+
+test("Web Apps reopens the episode list when a link carries a child whose type changed", {
+	tag: "@seed:allocated-child",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "allocated-child");
+	const { main } = await reviewEpisode(page, appId, "Web Apps");
+	// The link names Finish episode, but the new case is now a reviewed
+	// case. This list waits for a worker even though one episode remains.
+	const filter = await expectEmptyReturn(page);
+	await filter.press("Enter");
+	const open = main.getByRole("button", {
+		name: /^Continue with Open episode\b/,
+	});
+	await expect(open).toBeVisible();
+	await expect(
+		main.getByRole("button", { name: /^Continue with Reviewed\b/ }),
+	).toHaveCount(0);
+	await open.click();
+	await expect(
+		main.getByRole("button", { name: "Inspect episode", exact: true }),
+	).toBeVisible();
+	await main
+		.getByRole("button", { name: "Finish episode", exact: true })
+		.click();
+	await expect(main.getByRole("textbox", { name: "Episode note" })).toHaveValue(
+		"Awaiting review",
+	);
+	await expect(
+		page.getByRole("navigation", { name: "Page navigation" }),
+	).toContainText("Open episode");
+});
+
+test("Android updates the same case when a link carries a child whose type changed", {
+	tag: "@seed:allocated-child",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "allocated-child");
+	const { main, submit } = await reviewEpisode(page, appId, "Android");
+	await main.getByRole("textbox", { name: "Episode note" }).fill("Done");
+	await expect(
+		page.getByRole("navigation", { name: "Page navigation" }),
+	).toContainText("Reviewed");
+	await submit.click();
+	await expect(
+		main.getByRole("button", { name: "Inspect episode", exact: true }),
+	).toBeVisible();
+
+	const pool = smokeDatabase();
+	try {
+		const cases = await pool.query(
+			`SELECT case_type, case_name, properties->>'note' AS note
+			 FROM cases WHERE app_id = $1 AND case_type IN ('episode', 'reviewed')
+			 ORDER BY case_type`,
+			[appId],
+		);
+		expect(cases.rows).toEqual([
+			{
+				case_type: "episode",
+				case_name: "Open episode",
+				note: "Awaiting review",
+			},
+			{ case_type: "reviewed", case_name: "Reviewed", note: "Done" },
+		]);
+	} finally {
+		await pool.end();
+	}
+});
+
 test("Web Apps rechecks a shared visit before Previous offers either form", {
 	tag: "@seed:previous-shared-case",
 }, async ({ scenario, page }) => {

@@ -654,7 +654,20 @@ export async function submitAppTest(
 				break;
 			case "form": {
 				const target = next.route;
-				if (entryWalksChoices(context.doc, target.formUuid)) {
+				// The server evaluated this frame from the submitting entry.
+				// Even a plain menu needs the platform's choice behavior when
+				// the link supplies one of that entry's child IDs.
+				const carriedId =
+					target.carried.kind === "carried" ? target.carried.caseId : undefined;
+				const child =
+					!next.collection &&
+					carriedId &&
+					form.caseOperations?.some(
+						(operation) =>
+							operation.action === "create" &&
+							caseIdFor(operation.uuid) === carriedId,
+					);
+				if (child || entryWalksChoices(context.doc, target.formUuid)) {
 					// An implicit menu choice has no named selection on the
 					// frame. Bind its single carried ID to the form's own datum.
 					const own = ownFormChoice(context.doc, target.formUuid);

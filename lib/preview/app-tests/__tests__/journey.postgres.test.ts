@@ -71,6 +71,7 @@ import * as evaluation from "../../engine/evaluateForm";
 import { formNeedsOpeningEvidence } from "../../engine/formOpeningSnapshot";
 import { continueAppTest, startAppTest } from "../service";
 import type { AppTestAction } from "../types";
+import { allocatedChildDoc } from "./allocatedChild";
 
 /* Every journey here evaluates the app several times, and each evaluation
  * starts its own worker thread (about a third of a second on a CI runner), so
@@ -6653,6 +6654,101 @@ it.each([
 			route: { selectedRecordIds: [retained ? "a" : "b"] },
 			questions: [{ path: "state", value: retained ? "Closed" : "Open" }],
 		});
+	},
+);
+
+it.each(PLATFORMS)(
+	"%s follows an allocated child ID after Save to Case changes its type",
+	async (platform) => {
+		const { doc, households, episodes, start, finish } = allocatedChildDoc(
+			scope.appId,
+		);
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(verdict.nextDoc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "episode",
+			expectedBlueprintSeq: 0,
+			input: {
+				platform,
+				purpose: "Check which episode receives the note after review",
+				scenario: {
+					records: [
+						{ id: "home", caseType: "household", name: "Home" },
+						{ id: "eligible", caseType: "episode", name: "Eligible" },
+					],
+				},
+			},
+		});
+		const step = async (...actions: AppTestAction[]) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				requestId: `episode-${current.step}`,
+				expectedStep: current.step,
+				actions: actions.map((action) => ({ action })),
+			});
+			expect(current.observation.error).toBeUndefined();
+			return current.observation;
+		};
+		if (platform === "android") await step({ kind: "continue" });
+		const linked = await step(
+			{ kind: "menu", moduleUuid: households },
+			{ kind: "select", caseIds: ["home"] },
+			{ kind: "form", formUuid: start },
+			{ kind: "answer", answers: [{ path: "episode_name", value: "New" }] },
+			{ kind: "submit" },
+		);
+		expect(linked.savedInTest).toBe(true);
+		const cases = sql.id(appTestNamespace(current.testId), "cases");
+		const reviewed = await sql<{ case_id: string }>`
+			SELECT case_id FROM ${cases} WHERE case_type = 'reviewed'
+		`.execute(h.db());
+		expect(reviewed.rows).toHaveLength(1);
+		if (platform === "web-apps") {
+			expect(linked).toMatchObject({
+				screen: "browse",
+				route: { moduleUuid: episodes },
+				results: { kind: "empty" },
+			});
+			expect(await step({ kind: "page", offset: 0 })).toMatchObject({
+				results: { totalCount: 1, rows: [{ case_id: "eligible" }] },
+			});
+			expect(
+				await step({ kind: "select", caseIds: ["eligible"] }),
+			).toMatchObject({ screen: "menu", route: { moduleUuid: episodes } });
+			await step({ kind: "form", formUuid: finish });
+		}
+		const caseId =
+			platform === "android" ? reviewed.rows[0].case_id : "eligible";
+		expect(current.observation).toMatchObject({
+			screen: "form",
+			route: { formUuid: finish, selectedRecordIds: [caseId] },
+		});
+		expect(
+			await step(
+				{ kind: "answer", answers: [{ path: "note", value: "Done" }] },
+				{ kind: "submit" },
+			),
+		).toMatchObject({
+			savedInTest: true,
+			effects: {
+				caseDatabasePatch: {
+					rows: [
+						{
+							case_id: caseId,
+							case_type: platform === "android" ? "reviewed" : "episode",
+							properties: { note: "Done" },
+						},
+					],
+				},
+			},
+		});
+		await step({ kind: "finish" });
 	},
 );
 

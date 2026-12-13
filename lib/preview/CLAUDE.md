@@ -878,8 +878,14 @@ the original list again. A Search choice has to match the signed step,
 the submitted Search, the returned rows and the worker's restore. Keep
 earlier rows and answers intact when a claim adds a newly restored case.
 An automatic link can bypass the Android list only when the last receipt
-in this device journal proves which selected ID supplied the choice.
-When every link condition depends only on that ID and stable operations,
+in this device journal proves which ID supplied the choice. Match the
+entry's original declared types in order, even when the case changed type.
+For a child, derive its ID from the entry key and the exact session datum.
+The receipt must show that its create ran, or that a Save to Case block
+created the case by reading that same datum. A skipped child action can
+still supply the ID. A matching value from a question or another case in
+the saved patch cannot prove which action supplied it.
+When every link condition depends only on those IDs and stable operations,
 replay the projected conditions, including Otherwise. Only the first
 command reached can use this receipt. When Otherwise returns to Previous,
 verify that the fallback ran before reusing the menu choice or earlier
@@ -2366,8 +2372,9 @@ restart for an unavailable primary case never licenses using it as a
 replacement.
 
 Where the rejected choice precedes the form command, its replacement
-opens the menu. This includes an ordinary case-first list that can open
-its sole match automatically. A link can supply that list with a bound
+opens the menu. Web Apps also rechecks a linked child on an ordinary
+case-first list, whether or not it opens a sole match automatically.
+A link can supply that list with a bound
 case ID. Each form uses its own selection identity for the same physical
 datum, even when two named choices have different source forms. A second
 picker after the command still needs a separate answer. Android can keep

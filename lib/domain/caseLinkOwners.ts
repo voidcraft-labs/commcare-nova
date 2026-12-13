@@ -3,7 +3,6 @@ import {
 	advancedKindTriggers,
 	advancedLoadTags,
 	isUnplacedSessionGuard,
-	menuEmittedAdvanced,
 	unplacedSessionGuardBlocks,
 } from "./advancedEntryDatums";
 import {
@@ -280,7 +279,9 @@ function frameAllocations(
 	const menu = owner === undefined ? undefined : doc.modules[owner];
 	if (!menu) return [];
 	const source = frameDoc(doc);
-	if (menuEmittedAdvanced(source, menu.uuid))
+	// A parent selector's final eligibility itself depends on these
+	// connections. Read only the triggers, as for the entry's choices.
+	if (advancedKindTriggers(source, menu.uuid).length)
 		return advancedEntryActions(source, entry).opens.filter(
 			(open) => !open.repeat,
 		);
@@ -603,13 +604,20 @@ function allocatedId(
 	)?.operationUuid;
 }
 
+/** Strip only concatenated empty text. Two nonempty parts or a formula
+ * that could change the value cannot prove which datum supplied the ID. */
+export function copiedIdExpression(value: Expression): Expression | undefined {
+	if (value.kind !== "concat") return value;
+	const parts = idParts(value);
+	return parts.length === 1 ? parts[0] : undefined;
+}
+
 function copiedCreateId(
 	value: Expression,
 	allocations: readonly Allocation[],
 ): Uuid | undefined {
-	if (value.kind !== "concat") return allocatedId(value, allocations);
-	const parts = idParts(value);
-	if (parts.length === 1) return allocatedId(parts[0], allocations);
+	const copy = copiedIdExpression(value);
+	return copy && allocatedId(copy, allocations);
 }
 
 function openingChoices(
@@ -830,6 +838,12 @@ function openingChoices(
 		} else if (op.target?.kind === "expression") {
 			const from = calculate(op.target.expr, true);
 			if (directChoice(op)) {
+				const copied = copiedCreateId(op.target.expr, allocations);
+				if (copied) {
+					const captured = supplied.get(copied);
+					if (captured) targets.set(op.uuid, captured);
+					continue;
+				}
 				targets.set(
 					op.uuid,
 					bind(`selection:${op.uuid}`, from, op.target, op.forEach?.repeat),
@@ -990,7 +1004,7 @@ function calculatedIdText(
 	return { sources, matches, fragments, nonempty, containsWhole };
 }
 
-/** A create can choose an earlier generated ID on just one branch.
+/** A create or another raw ID can choose an earlier generated ID on just one branch.
  * Only a returned ID can identify that fresh case. A test of the ID
  * in a condition, for example, gives no other create access to it. */
 function generatedIdAlternatives(
@@ -1018,7 +1032,12 @@ function generatedIdAlternatives(
 		alternatives.set(id, ids);
 	};
 	for (const op of operations) {
-		if (op.target?.kind !== "new" || !op.target.expr) continue;
+		if (
+			(op.target?.kind !== "new" &&
+				!(op.target?.kind === "expression" && directChoice(op))) ||
+			!op.target.expr
+		)
+			continue;
 		const id = choice(op);
 		if (id === undefined) continue;
 		const text = calculatedIdText(op.target.expr, created, allocations);
@@ -1275,13 +1294,19 @@ function linkedCaseTypes(
 		producers.set(op.uuid, op);
 		if (op.uuid === own || (op.action === "create" && generatedCreate(op)))
 			freshIds.set(op.uuid, op.uuid);
-		else if (op.target?.kind === "new" && op.target.expr) {
+		else if (
+			(op.target?.kind === "new" ||
+				(op.target?.kind === "expression" && directChoice(op))) &&
+			op.target.expr
+		) {
 			const copied = copiedCreateId(op.target.expr, allocations);
 			const source = copied && freshIds.get(copied);
 			if (source) freshIds.set(op.uuid, source);
 		}
-		if (op.condition && op.condition.kind !== "match-all")
-			conditional.set(op.uuid, op.condition);
+		const condition =
+			op.uuid === own && opens.has(op.uuid) ? form.openCondition : op.condition;
+		if (condition && condition.kind !== "match-all")
+			conditional.set(op.uuid, condition);
 	}
 	const freshId = (op: CaseOperation) =>
 		freshIds.get(op.target?.kind === "op" ? op.target.opUuid : op.uuid);
@@ -1402,7 +1427,7 @@ function linkedCaseTypes(
 	// change between one use of the selected ID and the next.
 	let answers: ReturnType<typeof scalarTextFields> | undefined;
 	const canReach = (operation: CaseOperation, first: Id) => {
-		const when = operation.condition;
+		const when = conditional.get(operation.uuid);
 		if (!when || when.kind === "match-all") return true;
 		if (when.kind === "match-none") return false;
 		answers ??= scalarTextFields(doc, fieldsOutsideRepeats(doc, formUuid));
@@ -1425,7 +1450,8 @@ function linkedCaseTypes(
 	};
 	for (const [id, initial] of carry?.final ?? types) start(flow, id, initial);
 	if (!carry) for (const id of opens) start(flow, id, new Set());
-	if (own && moduleType !== undefined) start(flow, own, new Set([moduleType]));
+	if (own && !opens.has(own) && moduleType !== undefined)
+		start(flow, own, new Set([moduleType]));
 	walkCaseTypeFlow(
 		layout,
 		flow,
@@ -1510,7 +1536,9 @@ function linkedCaseTypes(
 			const created =
 				operation.action === "create"
 					? linkOutcomes(operation, operation.caseType, pendingRetypes)
-					: undefined;
+					: operation.uuid === own && opens.has(operation.uuid) && moduleType
+						? new Set([moduleType])
+						: undefined;
 			if (
 				!created &&
 				operation.retype === undefined &&

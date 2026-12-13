@@ -25,17 +25,31 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Check connections after a case changes and after moving a group
+      - uses: ./.github/actions/pull-test-image
+      - name: Restore browser cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-shell-webkit-${{ runner.os }}-
+      - uses: ./.github/actions/install-playwright
+      - name: Check created IDs and automatic destinations
         run: |
-          npm test -- --maxWorkers=2 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts lib/commcare/__tests__/sharedFormEntries.test.ts lib/doc/__tests__/incrementalValidationScope.test.ts lib/domain/__tests__/advancedModule.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts
+          npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/commcare/__tests__/formLinkProjection.test.ts lib/preview/engine/__tests__/{automaticCaseCarry,formOpeningAction}.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Inspect each failure on the earlier revision
+      - name: Check the worker's list
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_LANE: app
+          SMOKE_WORKERS: 2
+        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/previous-task.spec.ts -g 'link carries a child whose type changed'
+      - name: Inspect the prior behavior
         if: ${{ !cancelled() }}
         run: |
           unset FORCE_COLOR
           export NO_COLOR=1
-          git restore --source=201e3c22 --worktree -- lib/domain/caseLinkOwners.ts
-          if npm test -- --maxWorkers=1 lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.freshIdGroups.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.hqShapes.test.ts -t 'keeps the referral on both|leaves the referral off' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-440|head -50
+          git restore --source=c0dc6dce --worktree -- lib/domain/caseLinkOwners.ts lib/preview/engine/{automaticCaseCarry,formOpeningAction}.ts lib/preview/app-tests/submission.ts
+          if npm test -- --maxWorkers=1 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'resolves a saved link beside|applies the registration open|allocated child ID|raw update of' > "$RUNNER_TEMP/controls" 2>&1; then exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|defects' "$RUNNER_TEMP/controls" |cut -c1-480 |head -70
           grep -q 'failed' "$RUNNER_TEMP/controls"

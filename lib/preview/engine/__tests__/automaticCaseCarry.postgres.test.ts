@@ -23,6 +23,7 @@ import {
 	simpleSearchInputDef,
 	type Uuid,
 } from "@/lib/domain";
+import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import {
 	eq,
 	formField,
@@ -35,6 +36,7 @@ import {
 	term,
 } from "@/lib/domain/expression";
 import { carriedFormChoices } from "../../afterSubmitRouting";
+import { allocatedChildDoc } from "../../app-tests/__tests__/allocatedChild";
 import { submitFormAction } from "../caseDataBinding";
 import { blueprintRevisionDigest } from "../caseDataBindingClient";
 import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
@@ -1834,6 +1836,12 @@ async function verifyAutomaticRetry(
 	device: PreviewDevice,
 	linked: Awaited<ReturnType<typeof beginVisit>>["linked"],
 	refused: string,
+	{
+		sibling = inspectVisit,
+		unrelatedId = "clinic-2",
+		replacement = "visit-2",
+		autoSelectSingle = true,
+	} = {},
 ) {
 	expect(linked.bound).toEqual([refused]);
 	const opened = await readFormOpeningAction(linked, device);
@@ -1841,8 +1849,8 @@ async function verifyAutomaticRetry(
 		throw new Error(JSON.stringify(opened));
 	const { selectionUuid } = opened.next;
 	expect(opened.next).toMatchObject({
-		moduleUuid: automatic,
-		autoSelectSingle: true,
+		moduleUuid: linked.module,
+		autoSelectSingle,
 	});
 	expect(opened.projection).toMatchObject({
 		primaryCaseIds: [],
@@ -1850,8 +1858,8 @@ async function verifyAutomaticRetry(
 		complete: false,
 	});
 	for (const change of [
-		{ bound: ["clinic-2"] },
-		{ form: inspectVisit },
+		{ bound: [unrelatedId] },
+		{ form: sibling },
 		{ receiptRange: undefined },
 	])
 		expect(
@@ -1864,19 +1872,149 @@ async function verifyAutomaticRetry(
 				blueprintDigest: linked.blueprintDigest,
 				run: linked.run,
 				entry: linked.entry,
-				form: finish,
-				module: automatic,
+				form: linked.form,
+				module: linked.module,
 				previous: opened.evidence,
 				choice: { selection: selectionUuid, caseId },
 			},
 			device,
 		);
 	expect(await choose(refused)).toMatchObject({ kind: "reopen" });
-	expect(await choose("visit-2")).toMatchObject({
+	expect(await choose(replacement)).toMatchObject({
 		kind: "opening",
-		projection: { primaryCaseIds: ["visit-2"], complete: true },
+		projection: { primaryCaseIds: [replacement], complete: true },
 	});
 }
+
+async function linkAllocatedChild(
+	device: PreviewDevice,
+	autoSelectSingle = false,
+	source: "child ID" | "skipped create" | "literal ID" = "child ID",
+) {
+	const last = testUuid("review-episode-entry");
+	const caseId = entryDatumCaseId(app, last, "new-child-case:episode");
+	const { doc, households, episodes, start, name, finish, inspect, note } =
+		allocatedChildDoc(app, {
+			autoSelectSingle,
+			skipCreate: source === "skipped create",
+			literalId: source === "literal ID" ? caseId : undefined,
+		});
+	const { pool, blueprintDigest, run, generation, submit } = await seedOpening(
+		device,
+		source,
+		doc,
+	);
+	await pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'home','household','Home','open',$3,'{}'),
+		       ($1,$2,'other','reviewed','Other','open',$3,'{}'),
+		       ($1,$2,'eligible','episode','Eligible','open',$3,'{}')`,
+		[app, project, member.id],
+	);
+	if (source === "skipped create")
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+			VALUES ($1,$2,$4,'reviewed','Existing','open',$3,'{}')`,
+			[app, project, member.id, caseId],
+		);
+	const request = { app, blueprintDigest, run };
+	const opening = await readFormOpeningAction(
+		{
+			...request,
+			module: households,
+			form: start,
+			entry: last,
+			bound: ["home"],
+		},
+		device,
+	);
+	if (opening.kind !== "opening") throw new Error(JSON.stringify(opening));
+	const result = await submit(start, last, "home", name, "New episode", {
+		module: households,
+		run,
+		evidence: opening.evidence,
+	});
+	const patch = result.caseDatabasePatch;
+	if (!patch) throw new Error("Expected the household submission");
+	const saved = patch.rows.find((row) => row.case_id === caseId);
+	if (source === "skipped create") expect(saved).toBeUndefined();
+	else expect(saved).toMatchObject({ case_type: "reviewed" });
+	const projected = visitLinks(doc, device)(
+		start,
+		last,
+		result.caseIds,
+		finish,
+		opening.projection,
+		patch,
+	);
+	expect(projected.bound).toEqual([caseId]);
+	const linked = {
+		...request,
+		...projected,
+		module: episodes,
+		form: finish,
+		entry: testUuid("finish-episode-entry"),
+		receiptRange: { generation, last },
+	};
+	return { caseId, linked, submit, inspect, note };
+}
+
+it("keeps the allocated child ID on Android after Save to Case changes its type", async () => {
+	const device = androidDevice();
+	const { caseId, linked, submit, inspect, note } =
+		await linkAllocatedChild(device);
+	for (const change of [
+		{ bound: ["other"] },
+		{ bound: ["home"] },
+		{ form: inspect },
+		{ receiptRange: undefined },
+	])
+		expect(
+			await readFormOpeningAction({ ...linked, ...change }, device),
+		).toMatchObject({ kind: "record-unavailable" });
+	const opened = await readFormOpeningAction(linked, device);
+	if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+	expect(opened.projection).toMatchObject({
+		primaryCaseIds: [caseId],
+		complete: true,
+	});
+	const saved = await submit(linked.form, linked.entry, caseId, note, "Done", {
+		run: linked.run,
+		module: linked.module,
+		evidence: opened.evidence,
+	});
+	expect(
+		saved.caseDatabasePatch?.rows.find((row) => row.case_id === caseId),
+	).toMatchObject({ case_type: "reviewed", properties: { note: "Done" } });
+});
+
+it.each([false, true])(
+	"rechecks the allocated child ID on Web Apps after a type change (auto-select %s)",
+	async (autoSelectSingle) => {
+		const device = webAppsDevice();
+		const { caseId, linked, inspect } = await linkAllocatedChild(
+			device,
+			autoSelectSingle,
+		);
+		await verifyAutomaticRetry(device, linked, caseId, {
+			sibling: inspect,
+			unrelatedId: "other",
+			replacement: "eligible",
+			autoSelectSingle,
+		});
+	},
+);
+
+it.each(["skipped create", "literal ID"] as const)(
+	"refuses an unrelated record matching the allocated child ID on Android (%s)",
+	async (source) => {
+		const device = androidDevice();
+		const { linked } = await linkAllocatedChild(device, false, source);
+		expect(await readFormOpeningAction(linked, device)).toMatchObject({
+			kind: "record-unavailable",
+		});
+	},
+);
 
 it.each([
 	"closed registration",
