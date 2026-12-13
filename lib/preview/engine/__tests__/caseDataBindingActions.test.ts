@@ -61,7 +61,10 @@ import {
 } from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { parseLookupRevision } from "@/lib/lookup/schema";
-import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import {
+	androidDevice,
+	webAppsDevice,
+} from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { canonicalJsonDigest } from "@/lib/utils/canonicalJson";
 import { buildDoc, caseListConfig, f } from "../../../__tests__/docHelpers";
 import { assertAdmittedPreviewDoc } from "../../__tests__/fixtures/admittedDoc";
@@ -3809,6 +3812,116 @@ describe("claimSearchedCasesAction", () => {
 			// No device was supplied, so the store keeps no device case order.
 			undefined,
 		);
+	});
+
+	it("replays a signed Android range from the original Search while claiming a name match", async () => {
+		const { getSession } = await import("@/lib/auth-utils");
+		const { withProjectContext } = await import("@/lib/case-store");
+		const { claimSearchedCasesAction } = await import("../caseDataBinding");
+		vi.mocked(getSession).mockResolvedValue({
+			user: { id: OWNER_A },
+			session: { id: "preview-session" },
+		} as Awaited<ReturnType<typeof getSession>>);
+		const claimCases = vi.fn<CaseStore["claimCases"]>().mockResolvedValue({
+			created: ["chosen"],
+			alreadyClaimed: [],
+		});
+		vi.mocked(withProjectContext).mockResolvedValue(
+			actionStore({ claimCases }),
+		);
+		const { blueprint, moduleUuid } = caseListCandidate(
+			{
+				...caseListConfig([{ field: "case_name", header: "Name" }]),
+				searchInputs: [
+					simpleSearchInputDef(
+						testUuid("claim-name"),
+						"case_name",
+						"Name",
+						"text",
+						"case_name",
+					),
+					simpleSearchInputDef(
+						testUuid("claim-date"),
+						"dob",
+						"Birth dates",
+						"date-range",
+						"dob",
+						{
+							default: ifExpr(
+								eq(today(), dateLiteral("2024-05-03")),
+								term(literal("")),
+								term(literal("later")),
+							),
+						},
+					),
+				],
+			},
+			buildBlueprint([FORMATTED_PROPS_CASE_TYPE]),
+		);
+		loadAppMock.mockResolvedValue({ blueprint, mutation_seq: 1 });
+		const target = {
+			appId: APP_ID,
+			moduleUuid,
+			device: androidDevice(),
+			viewerTimeZone: "Pacific/Kiritimati",
+		};
+		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic-range-claim");
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			vi.setSystemTime(new Date("2024-05-02T12:00:00Z"));
+			const opened = await openSearchRangesAction(target);
+			if (opened.kind !== "opened") throw new Error("Search did not open");
+			const held = opened.fields[0].answers;
+			expect(held).toMatchObject({
+				"=starting:dob": "",
+				"=opening:dob": expect.any(String),
+			});
+			vi.setSystemTime(new Date("2024-05-03T12:00:00Z"));
+			const claim = (
+				values: Readonly<Record<string, string>>,
+				viewerTimeZone = target.viewerTimeZone,
+				device = target.device,
+			) =>
+				claimSearchedCasesAction({
+					appId: APP_ID,
+					caseIds: ["chosen"],
+					viewerTimeZone,
+					device,
+					sources: [
+						{
+							moduleUuid,
+							caseIds: ["chosen"],
+							answers: Object.entries({ ...values, case_name: "Ada" }).map(
+								([name, value]) => ({ name, value }),
+							),
+						},
+					],
+					prior: [],
+				});
+			const refused = { kind: "refused" };
+			expect(await claim({ ...held, "=starting:dob": "later" })).toMatchObject(
+				refused,
+			);
+			expect(
+				await claim({ "=opening:dob": held["=opening:dob"] }),
+			).toMatchObject(refused);
+			expect(await claim(held, "UTC")).toMatchObject(refused);
+			expect(
+				await claim(held, target.viewerTimeZone, {
+					...target.device,
+					androidDeviceId: testUuid("other-claim-device"),
+				}),
+			).toMatchObject(refused);
+			expect(claimCases).not.toHaveBeenCalled();
+			expect(await claim(held)).toMatchObject({ kind: "claimed" });
+			expect(
+				claimCases.mock.calls[0][0].fromSearches?.[0].query.searchPopulation
+					?.request?.parameters,
+			).toMatchObject([{ key: "case_name", values: ["Ada"] }]);
+		} finally {
+			vi.useRealTimers();
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("replays the menu’s automatic search with the prompt omitted", async () => {

@@ -12,7 +12,12 @@ import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { previewMenuCaseContext } from "../menuProjection";
 import { runningCaseSelectionQuery } from "./caseDataBindingHelpers";
-import { readSearchAnswerKey } from "./searchDraftKeys";
+import { matchesSavedSearchRanges } from "./savedSearchRanges";
+import {
+	readSearchAnswerKey,
+	searchDraftKey,
+	searchDraftPart,
+} from "./searchDraftKeys";
 import {
 	type ServerSearchRequest,
 	type ServerSearchWorld,
@@ -76,9 +81,58 @@ async function selectionMembership(
 		throw new SearchChoiceUnavailable();
 	const submittedForChoice = searching && !source.defaultSearch;
 	const answers = submittedForChoice ? source.answers : undefined;
+	const fields = mod.caseListConfig?.searchInputs ?? [];
+	const names = new Set(fields.map(({ name }) => name));
+	const submitted = new Map(
+		source.answers?.map(({ name, value }) => [
+			readSearchAnswerKey(name, names),
+			value,
+		]),
+	);
+	if (source.answers && submitted.size !== source.answers.length)
+		throw new SearchChoiceUnavailable();
+	// A browser opening captures the answer at the time Search was opened.
+	// Keep just those signed fields, so a later clock or lookup change cannot
+	// change the query or authorize other caller-supplied defaults.
+	const openedRanges = new Map<Uuid, Record<string, string>>();
+	for (const [key, receipt] of submitted) {
+		const part = searchDraftPart(key);
+		if (part?.part !== "opening") continue;
+		const field = fields.find(({ name }) => name === part.name);
+		const start = searchDraftKey(part.name, "starting");
+		const value = submitted.get(start);
+		if (!field || value === undefined) throw new SearchChoiceUnavailable();
+		openedRanges.set(field.uuid, { [start]: value, [key]: receipt });
+	}
+	if (
+		openedRanges.size &&
+		!matchesSavedSearchRanges(
+			{
+				appId: world.appId,
+				moduleUuid: source.moduleUuid,
+				caseType: mod.caseType,
+				viewerTimeZone: world.timeZone,
+			},
+			{
+				scope: { projectId: world.projectId },
+				identity: world.identity,
+				device: world.device,
+				blueprint: world.doc,
+			},
+			fields,
+			submitted,
+		)
+	)
+		throw new SearchChoiceUnavailable();
 	const prepared = await serverRecordsRead(
 		world,
-		{ moduleUuid: source.moduleUuid, answers, formEntry, submittedForChoice },
+		{
+			moduleUuid: source.moduleUuid,
+			answers,
+			formEntry,
+			submittedForChoice,
+			openedRanges,
+		},
 		() => new SearchChoiceUnavailable(),
 	);
 	if (
@@ -96,17 +150,8 @@ async function selectionMembership(
 	// parent choice or an inline Search. A pending form datum also keeps
 	// the opening answers of a default Search.
 	if ((formEntry || submittedForChoice) && source.answers) {
-		const fields = mod.caseListConfig?.searchInputs ?? [];
-		const names = new Set(fields.map(({ name }) => name));
 		const values = prepared.search.inputValues;
-		const submitted = new Map(
-			source.answers.map(({ name, value }) => [
-				readSearchAnswerKey(name, names),
-				value,
-			]),
-		);
 		if (
-			submitted.size !== source.answers.length ||
 			submitted.size !== values.size ||
 			[...values].some(([key, value]) => submitted.get(key) !== value)
 		)

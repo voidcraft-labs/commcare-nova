@@ -103,6 +103,7 @@ export interface ServerSearchRequest {
 	readonly answers?: readonly { name: string; value: string }[];
 	/** A result carries the completed answers for a membership check. */
 	readonly submittedForChoice?: boolean;
+	readonly openedRanges?: SearchEvaluationInput["openedRanges"];
 	/** The case a no-matches form registered, which Results then show alone. */
 	readonly registeredCaseId?: string;
 	/** The return frame ended on this search: Results show no row
@@ -189,6 +190,7 @@ export async function serverRecordsRead(
 			entry: request.entry,
 			answers: request.answers,
 			submittedForChoice: request.submittedForChoice,
+			openedRanges: request.openedRanges,
 			completeForForm: request.completeForForm,
 		},
 		{

@@ -2781,6 +2781,7 @@ const claimSearchedCasesArgs = z
 		selections: z.array(searchClaimHandle).max(100).optional(),
 		prior: claimPriorSelectionsSchema.max(100),
 		priorSelections: z.array(priorClaimHandle).max(100).optional(),
+		viewerTimeZone: z.string().max(128).optional(),
 		personaUuid: z.string().optional(),
 		device: z.unknown().optional(),
 	})
@@ -2812,6 +2813,7 @@ export async function claimSearchedCasesAction(args: {
 	selection?: PreviewSearchClaimHandle;
 	selections?: readonly PreviewSearchClaimHandle[];
 	priorSelections?: readonly PreviewPriorClaimHandle[];
+	viewerTimeZone?: string;
 	personaUuid?: string;
 	device?: PreviewDevice;
 }): Promise<ClaimSearchedCasesResult> {
@@ -2895,7 +2897,10 @@ export async function claimSearchedCasesAction(args: {
 				? await readPreviewLookup(context.scope, [...tableIds])
 				: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
 			caseTypeSchemas: buildCaseTypeMap(doc),
-			timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+			timeZone:
+				parsed.viewerTimeZone === undefined
+					? Intl.DateTimeFormat().resolvedOptions().timeZone
+					: resolveViewerTimeZone(parsed.viewerTimeZone),
 			restoreScope: context.restoreScope,
 			selections: {},
 		};
@@ -3008,6 +3013,11 @@ export async function claimSearchedCasesAction(args: {
 			return { kind: "case-gone", message: CLAIM_CASE_GONE_MESSAGE };
 		if (err instanceof AppAccessError)
 			return claimAccessRefusal(err, CLAIM_VIEWER_MESSAGE);
+		if (err instanceof ViewerTimeZoneUnreadableError)
+			return {
+				kind: "refused",
+				message: unreadableViewerTimeZoneMessage(err.reported),
+			};
 		reportUnexpectedActionError("claimSearchedCases", err, {
 			appId: args.appId,
 		});

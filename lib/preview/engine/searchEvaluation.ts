@@ -95,6 +95,8 @@ export interface SearchEvaluationInput {
 	answers?: readonly { name: string; value: string }[];
 	/** Verify a result's complete submission instead of editing the screen. */
 	readonly submittedForChoice?: boolean;
+	/** The server verified these signed range answers for this worker. */
+	readonly openedRanges?: ReadonlyMap<Uuid, Readonly<Record<string, string>>>;
 }
 
 /** A Web Apps address picker sends no answer of its own. Its pick or clear
@@ -256,18 +258,17 @@ async function searchSnapshot(
 			inputs,
 			session,
 			environment,
-			heldRanges,
+			heldRanges ?? input.openedRanges,
 			relevant && (initialStep !== "results" || answers !== undefined)
 				? rules.searchChoiceOrder
 				: undefined,
 		);
-		if (
-			!relevant ||
-			rules.searchRangeStartingValue !== "date-picker" ||
-			(initialStep === "results" && answers === undefined)
-		)
+		if (!relevant || rules.searchRangeStartingValue !== "date-picker")
 			return initial;
 		const widgets = webSearchOpeningState(inputs, initial);
+		// Automatic Results use the manager's defaults, including its address,
+		// without attempting to display the manual date picker.
+		if (initialStep === "results" && answers === undefined) return widgets;
 		const shown = webSearchRangeDraft(inputs, widgets.draft);
 		if (shown.unavailable)
 			throw new PreviewDataRefusal({

@@ -32,6 +32,9 @@ import {
 } from "./searchRangeOpening";
 
 type Authorized = Extract<AuthorizedPreviewContext, { kind: "ready" }>;
+type RangeContext = Pick<Authorized, "identity" | "device" | "blueprint"> & {
+	readonly scope: Pick<Authorized["scope"], "projectId">;
+};
 interface RangeScope {
 	readonly appId: string;
 	readonly moduleUuid?: string;
@@ -47,7 +50,7 @@ function answerParts(name: string, values: ReadonlyMap<string, string>) {
 
 function signature(
 	args: RangeScope,
-	context: Authorized,
+	context: RangeContext,
 	fieldName: string,
 	fieldDigest: string,
 	opening: string,
@@ -163,7 +166,7 @@ export async function openSavedSearchRanges(
  * literal's held answer is reproducible without a read of the clock or rows. */
 export function matchesSavedSearchRanges(
 	args: RangeScope,
-	context: Authorized,
+	context: RangeContext,
 	fields: readonly SearchInputDef[],
 	values?: ReadonlyMap<string, string>,
 ): boolean {

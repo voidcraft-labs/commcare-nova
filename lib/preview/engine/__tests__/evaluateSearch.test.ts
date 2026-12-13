@@ -426,6 +426,7 @@ it("takes an answer for a field marked hidden on Android alone, and shows it onl
 function choiceScreen(
 	device: ReturnType<typeof webAppsDevice>,
 	searchInputs: SearchInputDef[],
+	workflow: "searchFirst" | "skipToResults" = "searchFirst",
 ) {
 	const doc = buildDoc({
 		caseTypes: [
@@ -441,6 +442,7 @@ function choiceScreen(
 			{
 				name: "Visits",
 				caseType: "person",
+				caseSearchConfig: workflow === "searchFirst" ? {} : { workflow },
 				caseListConfig: {
 					...caseListConfig([{ field: "case_name", header: "Name" }]),
 					searchInputs,
@@ -469,6 +471,40 @@ function choiceScreen(
 			},
 		);
 }
+
+it("keeps the saved Web Apps address only on automatic Results", async () => {
+	const search = choiceScreen(
+		webAppsDevice(),
+		[
+			{
+				kind: "address",
+				type: "address",
+				uuid: testUuid("automatic-home"),
+				name: "home",
+				label: "Home",
+				savedDefault: "Old address",
+			},
+			simpleSearchInputDef(
+				testUuid("automatic-town"),
+				"city",
+				"City",
+				"text",
+				"city",
+				{ default: term(literal("North#,#South")) },
+			),
+		],
+		"skipToResults",
+	);
+	const automatic = await search(undefined);
+	expect(automatic.defaultSearch).toBe(true);
+	expect(Object.fromEntries(automatic.inputValues)).toEqual({
+		home: "Old address",
+		city: "North#,#South",
+	});
+	const manual = await search([]);
+	expect(manual.defaultSearch).toBe(false);
+	expect(manual.submitted).toEqual([]);
+});
 
 it("converts Android picker dates once and keeps both posted days when checking a Search choice", async () => {
 	const search = choiceScreen(androidDevice(), [
