@@ -66,9 +66,13 @@ parent removal and child removals before their parent.
 An older save may have kept a mark on a date column before Nova checked
 Project column types. When undo restores that write, `openingDayHistory.ts`
 records the original value and mark on the keyed `update-write` and the
-value and mark left by the edit in `restoreOpeningDayAgainst` (null after
-removal). The gate checks both ends before it preserves this one historical
-mark. An ordinary edit, even one carrying `reservedName: true`, still drops
+value and mark left by the edit in `restoreOpeningDayAgainst.previous` (null
+after removal). Keep the types of the restored expression's inputs too.
+Changing an answer type can change the need for a mark without changing
+the formula. If a peer changed those types before undo, settle the mark
+using the current inputs. If placement recovery joins several edits to the
+same write, settle their combined result. An ordinary edit, even one
+carrying `reservedName: true`, still drops
 an unnecessary mark. This check covers a table read in the write's own value.
 The inverse stays one command batch through autosave, replay and redo.
 
