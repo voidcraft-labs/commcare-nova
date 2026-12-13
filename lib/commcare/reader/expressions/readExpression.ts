@@ -140,7 +140,7 @@ import { itextIdFor } from "../../xform/itextIds";
 import { bindFormSyntax } from "../../xpath/expressionAst";
 import {
 	type FormNodeProjection,
-	formNodeAt,
+	formBindCoordinate,
 	formNodeProjection,
 } from "../../xpath/formNodeProjection";
 import {
@@ -670,10 +670,10 @@ function scopeWith(
 		form !== undefined && caseOperationSlot(pending.ref)
 			? operationPlaceReads(doc, form, pending.ref, env)
 			: undefined;
-	const sourceNode =
+	const bind =
 		place?.targetPath === undefined || sourceProjection === undefined
 			? undefined
-			: formNodeAt(sourceProjection, place.targetPath);
+			: formBindCoordinate(sourceProjection, place.targetPath);
 	const reached = reachedSlot(doc, pending);
 	const reading: FormReadingHooks = {
 		functions: READ_FUNCTIONS,
@@ -706,7 +706,7 @@ function scopeWith(
 		slot: pending.ref,
 		lookup: env.lookup,
 		...(sourceProjection === undefined ? {} : { sourceProjection }),
-		...(sourceNode === undefined ? {} : { sourceNode }),
+		...bind,
 		reading,
 	};
 }

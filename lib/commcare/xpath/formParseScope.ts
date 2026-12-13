@@ -6,12 +6,14 @@ import type {
 import type { FormStructure } from "@/lib/domain/expression/formStructure";
 import type {
 	Expression,
-	FormNodeRef,
 	ItextUnit,
 	SlotContextRef,
 	Term,
 } from "@/lib/domain/expression/types";
-import type { FormNodeProjection } from "./formNodeProjection";
+import type {
+	FormBindCoordinate,
+	FormNodeProjection,
+} from "./formNodeProjection";
 import type { FormSyntax } from "./formSyntax";
 import type { InstanceSource } from "./instanceSources";
 
@@ -56,7 +58,7 @@ export interface FoldApi {
 
 /** One evaluating slot and its complete, rows-free identity scope. A prose
  *  slot is the slot of each calculated value its text holds. */
-export interface FormParseScope {
+export interface FormParseScope extends Partial<FormBindCoordinate> {
 	readonly doc: BlueprintDoc;
 	readonly slot: SlotContextRef;
 	readonly lookup: LookupDefinitionIndex | "unavailable";
@@ -65,7 +67,6 @@ export interface FormParseScope {
 	/** The raw-snapshot lift and a reading of CommCare HQ's form supply the
 	 *  physical names a source gave its nodes. */
 	readonly sourceProjection?: FormNodeProjection;
-	readonly sourceNode?: FormNodeRef;
 	readonly authoring?: {
 		readonly resolveFormExactName?: ResolveFieldPath;
 		readonly resolveFormShortName: ResolveFieldPath;

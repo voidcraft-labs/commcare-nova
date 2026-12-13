@@ -971,10 +971,38 @@ export function compileCaseScalar(
 	);
 }
 
+/** Core evaluates the printed literal and the submitted answer before
+ * storage coerces either of them. Direct tests and path filters must see
+ * the same class and spelling, even when the field or literal has a type. */
+function deviceAnswerOrLiteral(
+	expr: DomainExpression,
+	ctx: ExpressionCompileContext,
+): AliasableExpression<unknown> | undefined {
+	if (ctx.reading === "search" || expr.kind !== "term") return;
+	const term = expr.term;
+	if (term.kind === "literal") {
+		if (term.value === null) return sql`null::jsonb`;
+		return typeof term.value === "number"
+			? sql`jsonb_build_array(${term.value}::float8)`
+			: sql`to_jsonb(${String(term.value)}::text)`;
+	}
+	if (term.kind === "field" && holdsMultipleChoices(term, ctx)) {
+		// Join an actual choice array once. Keep the spaces in a calculated string.
+		const text = readOnce(
+			"choice_answer",
+			compileTerm(term, ctx, "comparison"),
+			caseLeafJsonText,
+		);
+		return sql`to_jsonb(${text})`;
+	}
+}
+
 function compileScalarLeaf(
 	expr: DomainExpression,
 	ctx: ExpressionCompileContext,
 ): AliasableExpression<unknown> {
+	const answer = deviceAnswerOrLiteral(expr, ctx);
+	if (answer) return answer;
 	const generated = generatedScalar(expr, ctx);
 	if (generated) return unpackGeneratedScalar(generated);
 	if (
@@ -985,17 +1013,6 @@ function compileScalarLeaf(
 		return sql`null::jsonb`;
 	if (expr.kind === "term" && expr.term.kind === "prop")
 		return sql`to_jsonb((${compileStoredText(expr.term, ctx)})::text)`;
-	// A typed selection literal is quoted in the XForm. It can contain
-	// several codes and need not be valid JSON.
-	if (
-		ctx.reading !== "search" &&
-		expr.kind === "term" &&
-		expr.term.kind === "literal" &&
-		(expr.term.data_type === "multi_select" ||
-			expr.term.data_type === "single_select") &&
-		typeof expr.term.value !== "number"
-	)
-		return sql`to_jsonb(${String(expr.term.value)}::text)`;
 	if (expr.kind === "project") {
 		if (
 			ctx.reading === "results" &&
@@ -1006,20 +1023,6 @@ function compileScalarLeaf(
 		const chosen = readChosenCaseProperty(expr);
 		if (chosen)
 			return sql`to_jsonb((${compileChosenCaseProperty(chosen, ctx, "stored-text")})::text)`;
-	}
-	if (
-		ctx.reading !== "search" &&
-		expr.kind === "term" &&
-		expr.term.kind === "field" &&
-		canReturnMultiSelect(expr, ctx)
-	) {
-		// A JSON array here tags a number. Keep the choices as one string.
-		const text = readOnce(
-			"choice_answer",
-			compileTerm(expr.term, ctx, "comparison"),
-			caseLeafJsonText,
-		);
-		return sql`to_jsonb(${text})`;
 	}
 	const held =
 		expr.kind === "term" && expr.term.kind === "field"
@@ -1236,6 +1239,8 @@ function compileCaseNodeTestValue(
 		return compileCaseIndexOf(expr.args, ctx);
 	if (reading === "coerced")
 		return sql`to_jsonb((${heldCoercedText(expr, ctx)})::text)`;
+	const answer = deviceAnswerOrLiteral(expr, ctx);
+	if (answer) return answer;
 	const generated = generatedScalar(expr, ctx);
 	if (generated) return unpackGeneratedScalar(generated);
 	const held = heldTypeOf(expr, recordQueryContextFor(ctx));

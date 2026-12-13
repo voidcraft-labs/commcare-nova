@@ -24,6 +24,11 @@ def _calculations(sibling):
         sibling: "concat('Visit ', /data/selection)",
         "copied": f"../{sibling}",
         "chosen": f"if(/data/selection = 'north', ../{sibling}, ../../../../fallback)",
+        "visit_code": "'01'",
+        # Keep a visible value even when the filter removes the only leaf.
+        "choice_match": f"concat('match:', ../{sibling}[../../../../colors = ../../../../phrase])",
+        "number_match": f"concat('match:', ../{sibling}[../visit_code = 1])",
+        "text_match": f"concat('match:', ../{sibling}[../visit_code = '1'])",
     }
 
 
@@ -31,11 +36,21 @@ def _visit_source(xmlns):
     root = etree.fromstring(_source(xmlns, "'visit'").encode())
     model = root.find(f".//{{{XFORMS}}}model")
     data = model.find(f"{{{XFORMS}}}instance")[0]
-    data.insert(1, etree.Element(f"{{{xmlns}}}fallback"))
-    etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset="/data/fallback", type="xsd:string")
-    question = etree.SubElement(root.find("{*}body"), f"{{{XFORMS}}}input", ref="/data/fallback")
-    etree.SubElement(question, f"{{{XFORMS}}}label").text = "Other visit"
-    update = etree.SubElement(data.find(f"{{*}}make_case/{{{CASE}}}case"), f"{{{CASE}}}update")
+    body = root.find("{*}body")
+    make_case = data.find("{*}make_case")
+    for name, label in (("fallback", "Other visit"), ("phrase", "Color codes")):
+        make_case.addprevious(etree.Element(f"{{{xmlns}}}{name}"))
+        etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"/data/{name}", type="xsd:string")
+        question = etree.SubElement(body, f"{{{XFORMS}}}input", ref=f"/data/{name}")
+        etree.SubElement(question, f"{{{XFORMS}}}label").text = label
+    make_case.addprevious(etree.Element(f"{{{xmlns}}}colors"))
+    colors = etree.SubElement(body, f"{{{XFORMS}}}select", ref="/data/colors")
+    etree.SubElement(colors, f"{{{XFORMS}}}label").text = "Colors"
+    for code in ("red", "blue"):
+        item = etree.SubElement(colors, f"{{{XFORMS}}}item")
+        etree.SubElement(item, f"{{{XFORMS}}}label").text = code.title()
+        etree.SubElement(item, f"{{{XFORMS}}}value").text = code
+    update = etree.SubElement(make_case.find(f"{{{CASE}}}case"), f"{{{CASE}}}update")
     for key, calculation in _calculations("converted").items():
         etree.SubElement(update, f"{{{CASE}}}{key}")
         etree.SubElement(model, f"{{{XFORMS}}}bind", nodeset=f"{UPDATE}/{key}", calculate=calculation)
@@ -47,15 +62,27 @@ def _check_submissions(author, app_id, core_runner, app, form, sibling):
     from corehq.form_processor.models import CommCareCase
 
     state = author.state
-    for selection, chosen in (("north", "Visit north"), ("south", "Unscheduled")):
-        answers = {"/data/selection": selection, "/data/fallback": "Unscheduled"}
+    for selection, chosen, phrase, choice_match in (
+        ("north", "Visit north", "red  blue", "match:"),
+        ("south", "Unscheduled", "red blue", "match:Visit south"),
+    ):
+        answers = {
+            "/data/selection": selection, "/data/fallback": "Unscheduled",
+            "/data/phrase": phrase, "/data/colors": "1 2",
+        }
         run = _survey_run(core_runner, app, form, answers)
         assert run["end"] == "submitted", run
         step = form_step(run)
-        [case] = etree.fromstring(step["submission"].encode()).findall(f"{{*}}make_case/{{{CASE}}}case")
+        root = etree.fromstring(step["submission"].encode())
+        assert (root.findtext("{*}colors"), root.findtext("{*}phrase")) == ("red blue", phrase)
+        [case] = root.findall(f"{{*}}make_case/{{{CASE}}}case")
         case_id = case.attrib["case_id"]
         [update] = case.findall(f"{{{CASE}}}update")
-        expected = {sibling: f"Visit {selection}", "copied": f"Visit {selection}", "chosen": chosen}
+        expected = {
+            sibling: f"Visit {selection}", "copied": f"Visit {selection}", "chosen": chosen,
+            "visit_code": "01", "choice_match": choice_match,
+            "number_match": f"match:Visit {selection}", "text_match": "match:",
+        }
         assert sorted((leaf.tag, leaf.text) for leaf in update) == sorted(
             (f"{{{CASE}}}{key}", value) for key, value in expected.items()
         )
@@ -74,7 +101,7 @@ def _check_submissions(author, app_id, core_runner, app, form, sibling):
 
 
 def test_relative_case_reads_follow_the_property_through_rename(hq, core_runner, editor_driver, tmp_path):
-    """Both uses of ../converted must follow the write, even when the conditional selects the other answer."""
+    """Direct, conditional and filtered reads of ../converted must all follow the write."""
     from corehq import privileges
 
     base = registry.base("hq-case-management")
@@ -130,6 +157,10 @@ def test_relative_case_reads_follow_the_property_through_rename(hq, core_runner,
         writes = {row["property"]: row for row in operation["writes"]}
         answers = {field["id"]: {"kind": "term", "term": {"kind": "field", "uuid": field["uuid"]}}
                    for field in doc["fields"].values()}
+
+        def relative_answer(name):
+            return {"kind": "term", "term": {**answers[name]["term"], "spelling": "relative"}}
+
         relative = {"kind": "term", "term": {
             "kind": "form-node", "spelling": "relative",
             "node": {"kind": "form-case-effect", "operation": operation["uuid"],
@@ -142,8 +173,23 @@ def test_relative_case_reads_follow_the_property_through_rename(hq, core_runner,
             "cond": {"kind": "eq", "left": answers["selection"],
                      "right": {"kind": "term", "term": {"kind": "literal", "value": "north"}}},
             "then": relative,
-            "else": {"kind": "term", "term": {**answers["fallback"]["term"], "spelling": "relative"}},
+            "else": relative_answer("fallback"),
         }
+        filtered = {
+            name: writes[name]["value"]["parts"][1]["term"]
+            for name in ("choice_match", "number_match", "text_match")
+        }
+        for read in filtered.values():
+            [test] = read["filters"]
+            assert read["spelling"] == "relative" and read["node"] == test["step"] == relative["term"]["node"]
+        [choice] = filtered["choice_match"]["filters"][0]["where"]
+        assert choice == {"kind": "eq", "left": relative_answer("colors"), "right": relative_answer("phrase")}
+        for key, operand in (("number_match", 1), ("text_match", "1")):
+            [comparison] = filtered[key]["filters"][0]["where"]
+            assert comparison["kind"] == "eq"
+            assert comparison["left"]["term"]["spelling"] == "relative"
+            assert comparison["left"]["term"]["node"]["facet"] == {"role": "property", "name": "visit_code"}
+            assert comparison["right"] == {"kind": "term", "term": {"kind": "literal", "value": operand}}
         identity = [
             {"entityKind": "module", "novaEntityUuid": module_uuid, "uniqueId": menu.unique_id, "xmlns": None},
             {"entityKind": "form", "novaEntityUuid": form_uuid, "uniqueId": form.unique_id, "xmlns": form.xmlns},
@@ -164,8 +210,7 @@ def test_relative_case_reads_follow_the_property_through_rename(hq, core_runner,
             }])
             assert matched["kind"] == "read" and matched["differences"] == [], matched
             reread = {row["property"]: row["value"] for row in matched["held"][0]["found"]}
-            assert reread["copied"] == writes["copied"]["value"]
-            assert reread["chosen"] == chosen
+            assert reread == {row["property"]: row["value"] for row in operation["writes"]}
             return fresh
 
         published = publish_and_read(first, "relative-case-unchanged", "converted")
@@ -179,8 +224,10 @@ def test_relative_case_reads_follow_the_property_through_rename(hq, core_runner,
         assert edited["kind"] == "read", edited.get("findings")
         [visit] = [case for case in doc["caseTypes"] if case["name"] == "visit"]
         [prop] = [prop for prop in visit["properties"] if prop["name"] == "converted"]
-        # The expected document changes only at the renamed property, its write and its two reads.
+        # Each filter names the renamed leaf twice, as its result and as its predicate's context.
         prop["name"] = writes["converted"]["property"] = "visit_note"
         for read in (chosen["then"], writes["copied"]["value"]):
             read["term"]["node"]["facet"]["name"] = "visit_note"
+        for read in filtered.values():
+            read["node"]["facet"]["name"] = read["filters"][0]["step"]["facet"]["name"] = "visit_note"
         publish_and_read(edited, "relative-case-edited", "visit_note")

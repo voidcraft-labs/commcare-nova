@@ -326,13 +326,13 @@ function prepareWire(
 	if (target !== undefined && bind === undefined)
 		throw new Error("The case bind is outside the supplied form projection.");
 	const sourceNode =
-		bind?.node ??
+		bind?.sourceNode ??
 		(ctx.types.profile.scope === "submission"
 			? (ctx.types.sourceNode ?? ctx.form?.graph.root)
 			: undefined);
 	const context: Context = {
 		...ctx,
-		sourceSuffix: bind?.suffix,
+		sourceSuffix: bind?.sourceSuffix,
 		types:
 			sourceNode === undefined
 				? ctx.types

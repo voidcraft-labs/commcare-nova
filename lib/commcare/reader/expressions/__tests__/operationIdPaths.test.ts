@@ -24,6 +24,7 @@
  * over, so the block's case wire fails to print and its other slots are
  * unrecognized beside reader defects.
  */
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
@@ -452,14 +453,56 @@ describe("relative reads from a Save to Case bind", () => {
 		},
 	);
 
+	it.each([
+		{ question: "note", uuid: NOTE, repeat: undefined, parent: "/data" },
+		{ question: "kid", uuid: KID, repeat: KIDS, parent: "/data/kids" },
+	])(
+		"keeps a saved type calculation that reads $question from the guard itself",
+		async ({ question, uuid, repeat, parent }) => {
+			const value = term({ kind: "field", uuid, spelling: "relative" });
+			const doc = app([
+				own,
+				create({
+					...(repeat && { forEach: { repeat } }),
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "mk"],
+						...(repeat && { repeat }),
+					},
+					guardTypeExpressions: [{ guard: "text", value }],
+				}),
+			]);
+			expect(gateCodes(doc)).toEqual([]);
+			const result = await readBack(doc, {
+				xml(source) {
+					const guard = `${parent}/nova_operations/nova_guard_mk_text`;
+					const bind = bindsOf(source)(`${guard}/case/update/case_type`);
+					expect(bind.calculate).toBe(`../../../../../${question}`);
+					return source;
+				},
+			});
+			expect(result.defects).toEqual([]);
+			const visit = operationsOf(result).find((op) => op.uuid === VISIT);
+			expect(visit?.guardTypeExpressions).toEqual([{ guard: "text", value }]);
+		},
+	);
+
 	it("rebases an inherited condition and the text check on a guard's case ID", () => {
-		const kid = term({ kind: "field", uuid: KID, spelling: "relative" });
+		const kid = term({ kind: "field", uuid: KID, spelling: "current" });
 		const note = term({ kind: "field", uuid: NOTE, spelling: "relative" });
+		const outcome = property("outcome");
+		const filtered = term({
+			kind: "form-node",
+			node: outcome,
+			spelling: "relative",
+			filters: [{ step: outcome, where: [eq(note, kid)] }],
+		});
 		const doc = app([
 			own,
 			create({
 				forEach: { repeat: KIDS },
-				condition: eq(kid, literal("yes")),
+				condition: eq(note, literal("yes")),
+				writes: [{ property: "outcome", value: answer }],
 			}),
 			{
 				uuid: testUuid("op-path-upd"),
@@ -469,19 +512,22 @@ describe("relative reads from a Save to Case bind", () => {
 				forEach: { repeat: KIDS },
 				target: { kind: "op", opUuid: VISIT },
 				rename: answer,
-				renameCondition: eq(note, literal("rename")),
+				renameCondition: eq(filtered, literal("rename")),
 			} as CaseOperation,
 		]);
 		expect(gateCodes(doc)).toEqual([]);
 		const bind = bindsOf(buildXForm(doc, FORM, { xmlns: "urn:guard" }));
 		const group = "/data/kids/nova_operations/nova_condition_again";
-		expect(bind(group).relevant).toBe("../../kid = 'yes'");
+		expect(bind(group).relevant).toBe("../../../note = 'yes'");
+		// Both filters see the same outcome. Only current() follows the
+		// bind from case_name to the guard's case ID one level higher.
 		expect(bind(`${group}/again/case/update/case_name`).relevant).toBe(
-			"../../../../../../../note = 'rename'",
+			"../../../../../mk/case/update/outcome[../../../../../../note = current()/../../../../../../kid] = 'rename'",
 		);
-		expect(
-			bind(`${group}/nova_guard_again_text/case/@case_id`).calculate,
-		).toContain("not(../../../../../../note = 'rename')");
+		const guard = bind(`${group}/nova_guard_again_text/case/@case_id`);
+		expect(guard.calculate).toContain(
+			"not(../../../../mk/case/update/outcome[../../../../../../note = current()/../../../../../kid] = 'rename')",
+		);
 	});
 
 	it("resolves equivalent parent steps and keeps the original anchor inside a query", () => {
@@ -581,31 +627,16 @@ describe("relative reads from a Save to Case bind", () => {
 					scope === "explicit"
 						? exists(parent, eq(prop("household", "case_name"), read))
 						: eq(prop("patient", "case_name", parent), read);
-				const draft = makeDoc();
-				return {
-					...draft,
-					caseTypes: [
-						...(draft.caseTypes ?? []).map((type) =>
-							type.name === "patient"
-								? { ...type, parent_type: "household" }
-								: type,
-						),
-						{ name: "household", properties: [] },
-					],
-					forms: {
-						...draft.forms,
-						[FORM]: {
-							...draft.forms[FORM],
-							caseOperations: [
-								{
-									...own,
-									writes: [{ property: "outcome", value: answer, condition }],
-								},
-								...(draft.forms[FORM].caseOperations ?? []).slice(1),
-							],
-						},
-					},
-				};
+				return produce(makeDoc(), (draft) => {
+					const types = draft.caseTypes;
+					const operations = draft.forms[FORM].caseOperations;
+					if (!types || !operations) throw new Error("Missing patient case.");
+					types[0].parent_type = "household";
+					types.push({ name: "household", properties: [] });
+					operations[0].writes = [
+						{ property: "outcome", value: answer, condition },
+					];
+				});
 			};
 			expect(gateCodes(doc(answer))).toEqual([]);
 			expect(

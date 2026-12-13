@@ -5,6 +5,7 @@ import {
 	ancestorPath,
 	and,
 	between,
+	concat,
 	count,
 	eq,
 	exists,
@@ -178,7 +179,7 @@ describe("an actual expression slot", () => {
 		expect(inside.rows).toHaveLength(ctx.rows.length + 1);
 		expect(inside.inRecordPredicate).toBe(true);
 	});
-	it("checks relative answers in a related case comparison at the same scope as an explicit filter", () => {
+	it("checks a related case comparison in the same scope as an explicit filter", () => {
 		const ctx = relatedWriteContext();
 		const parent = ancestorPath(relationStep("parent"));
 		const name = prop("patient", "case_name", parent);
@@ -192,6 +193,7 @@ describe("an actual expression slot", () => {
 		for (const [condition, path] of [
 			[implicit, ["right"]],
 			[explicit, ["exists", "where", "right"]],
+			[eq(concat(answer, term(name)), literal("yes")), ["left", "parts", 0]],
 		] as const) {
 			expect(checkExpression(condition, ctx).errors).toEqual([
 				expect.objectContaining({
@@ -200,9 +202,8 @@ describe("an actual expression slot", () => {
 					path,
 				}),
 			]);
-			expect(
-				expressionContextAtPath(condition, ctx, path).inRecordPredicate,
-			).toBe(true);
+			const at = expressionContextAtPath(condition, ctx, path);
+			expect(at.inRecordPredicate).toBe(true);
 		}
 
 		const fullPath = term({
@@ -213,6 +214,8 @@ describe("an actual expression slot", () => {
 		const related = eq(name, fullPath);
 		const local = eq(answer, literal("yes"));
 		expect(checkExpression(and(related, local), ctx).errors).toEqual([]);
+		const reached = eq({ ...name, readReached: true }, answer);
+		expect(checkExpression(reached, ctx).errors).toEqual([]);
 		const branch = eq(ifExpr(related, answer, term(literal("no"))), answer);
 		expect(checkExpression(branch, ctx).errors).toEqual([]);
 	});

@@ -214,12 +214,13 @@ function normalizeEvaluationScopes(
 		};
 	}
 	const normalized = normalizeChildren(expression, context, onReplacement);
-	if (!isConditionArm(normalized) || !scopesLeaf(normalized)) return normalized;
+	if (!isConditionArm(normalized) || !isScalarTest(normalized))
+		return normalized;
 	return normalized.kind === "between"
 		? normalizeBetween(normalized, context, onReplacement)
 		: normalizeLeaf(normalized, context, onReplacement);
 }
-function scopesLeaf(condition: ConditionArm): boolean {
+function isScalarTest(condition: ConditionArm): boolean {
 	switch (condition.kind) {
 		case "and":
 		case "or":
@@ -336,7 +337,12 @@ function inspect(
 		// that will get their own predicate. Each range bound is a separate
 		// comparison with the same left operand.
 		if (authored) {
-			if (child.kind === "expression" && isConditionArm(child.value)) continue;
+			if (
+				child.kind === "expression" &&
+				isConditionArm(child.value) &&
+				isScalarTest(child.value)
+			)
+				continue;
 			if (
 				node.kind === "between" &&
 				child.role.kind === "operand" &&
@@ -356,7 +362,7 @@ export function operandInRelationPredicate(
 	condition: ConditionArm,
 	slot?: string,
 ): boolean {
-	if (!scopesLeaf(condition)) return false;
+	if (!isScalarTest(condition)) return false;
 	if (condition.kind === "between" && slot === undefined) return false;
 	let related = false;
 	inspect(

@@ -1613,7 +1613,7 @@ function climbsFromCaseBind(
 	if (
 		slot.entity !== "form" ||
 		context.profile.scope !== "submission" ||
-		scope.sourceNode?.kind !== "form-case-effect" ||
+		(scope.sourceNode?.kind !== "form-case-effect" && !scope.sourceSuffix) ||
 		context.contextNode !== scope.sourceNode ||
 		context.inFormStepTest ||
 		context.inRecordPredicate ||
@@ -1624,6 +1624,28 @@ function climbsFromCaseBind(
 		return false;
 	const first = steps.find(({ node }) => contextStep(node) !== "self");
 	return first !== undefined && contextStep(first.node) === "parent";
+}
+
+/** A guard calculation starts below the named form graph. Reach the
+ * graph before resolving any child, or a short climb could silently
+ * select a question beside the guard's ancestor. */
+function climbToNamedNode(
+	steps: Step[],
+	suffix: readonly string[],
+	whole: FormSyntax,
+): Step[] {
+	let climbed = 0;
+	for (const [index, step] of steps.entries()) {
+		const move = contextStep(step.node);
+		if (move === undefined || step.where.length) break;
+		if (move === "parent") climbed++;
+		if (climbed === suffix.length) return steps.slice(index + 1);
+	}
+	return refuse(
+		"relative-unknown",
+		whole,
+		"This path stays inside the generated case check. You can use the full path to an answer in the form.",
+	);
 }
 
 function bindFormNodePath(
@@ -1981,6 +2003,12 @@ function bindFormNodePath(
 			whole,
 			"This expression has no current question. You can read a record property or a session value instead.",
 		);
+	if (
+		binder.scope.sourceSuffix &&
+		(spelling === "current" ||
+			(spelling === "relative" && !context.inFormStepTest))
+	)
+		steps = climbToNamedNode(steps, binder.scope.sourceSuffix, whole);
 	for (const step of steps) {
 		let node = step.node;
 		if (
