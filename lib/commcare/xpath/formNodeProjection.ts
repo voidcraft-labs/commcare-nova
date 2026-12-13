@@ -337,25 +337,7 @@ function projectFormNodes(
 				parent.kind === "form-case-effect"
 					? caseCoordinate(parent)?.path
 					: base.path(parent);
-			const rows = path && effects(true)?.orderedChildren(path);
-			if (rows) return rows;
-			return [
-				authoredGraph.children(parent).flatMap((node) => {
-					const child = step(node);
-					return child
-						? [
-								{
-									...child,
-									node,
-									repeated:
-										node.kind === "field" &&
-										!node.role &&
-										form.fields.get(node.uuid)?.kind === "repeat",
-								},
-							]
-						: [];
-				}),
-			];
+			return path ? (effects(true)?.orderedChildren(path) ?? []) : [];
 		},
 		step(node) {
 			if (node.kind !== "form-case-effect") return step(node);
