@@ -196,6 +196,7 @@ import {
 	searchValueListRoute,
 } from "./previewRuntimeSeeds";
 import {
+	buildJobNoteBlueprint,
 	buildPreviousSharedCaseBlueprint,
 	buildPreviousTaskBlueprint,
 	PREVIOUS_TASK_SEED,
@@ -875,6 +876,24 @@ export async function createSmokeBuilders(
 		return appId;
 	}
 
+	async function seedJobLink(link: "implicit" | "this-form") {
+		const appId = await seedRuntimeApp("Job notes", (id) =>
+			buildJobNoteBlueprint(id, link),
+		);
+		for (const name of ["Valve", "Pipe"]) {
+			await caseStore.insert({
+				appId,
+				row: {
+					case_type: "job",
+					case_name: name,
+					status: "open",
+					properties: { note: `${name} inspection` },
+				},
+			});
+		}
+		return { appId };
+	}
+
 	async function seedPreviousSharedCase(
 		extraChoice: Parameters<typeof buildPreviousSharedCaseBlueprint>[1],
 		completionList?: Parameters<typeof buildPreviousSharedCaseBlueprint>[2],
@@ -903,6 +922,34 @@ export async function createSmokeBuilders(
 				},
 			});
 		}
+		return { appId };
+	}
+
+	async function seedAllocatedChild(menu: "shared list" | "separate Browse") {
+		const appId = await seedRuntimeApp("Episode review", (id) => {
+			const { doc, episodes } = allocatedChildDoc(id);
+			if (menu === "separate Browse")
+				doc.modules[episodes].caseListMenuItem = {};
+			return doc;
+		});
+		await caseStore.insert({
+			appId,
+			row: {
+				case_type: "household",
+				case_name: "Cedar",
+				status: "open",
+				properties: {},
+			},
+		});
+		await caseStore.insert({
+			appId,
+			row: {
+				case_type: "episode",
+				case_name: "Open episode",
+				status: "open",
+				properties: { note: "Awaiting review" },
+			},
+		});
 		return { appId };
 	}
 
@@ -1489,6 +1536,8 @@ export async function createSmokeBuilders(
 			};
 		},
 
+		"job-note-link": () => seedJobLink("implicit"),
+		"job-self-link": () => seedJobLink("this-form"),
 		"previous-task": async () => {
 			const { appId, baseSeq } = await createExplicitBlankApp(
 				SEED.userId,
@@ -1531,31 +1580,8 @@ export async function createSmokeBuilders(
 		"previous-extra-visit": () => seedPreviousSharedCase("Visit note"),
 		"mixed-visit-registration": () =>
 			seedPreviousSharedCase("Another note", "mixed"),
-		"allocated-child": async () => {
-			const appId = await seedRuntimeApp(
-				"Episode review",
-				(id) => allocatedChildDoc(id).doc,
-			);
-			await caseStore.insert({
-				appId,
-				row: {
-					case_type: "household",
-					case_name: "Cedar",
-					status: "open",
-					properties: {},
-				},
-			});
-			await caseStore.insert({
-				appId,
-				row: {
-					case_type: "episode",
-					case_name: "Open episode",
-					status: "open",
-					properties: { note: "Awaiting review" },
-				},
-			});
-			return { appId };
-		},
+		"allocated-child": () => seedAllocatedChild("shared list"),
+		"allocated-child-browse": () => seedAllocatedChild("separate Browse"),
 		"list-icon-action": async () => {
 			const bytes = Buffer.from(
 				"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADUlEQVQImWNQDmz5DwADiwH4gz7gMgAAAABJRU5ErkJggg==",

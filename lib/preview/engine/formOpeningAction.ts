@@ -33,6 +33,7 @@ import {
 	formLinkEntries,
 	menuOffersRecordType,
 	moduleFormsReadSearch,
+	moduleOwnFormsReadSearch,
 	resolveFormLinkTarget,
 	suppliedCreationIssue,
 	type Uuid,
@@ -1257,6 +1258,9 @@ async function readOpening(
 			return reopen;
 		const implicit = entrySelectionSettings(owner) === undefined;
 		const keepsResult = platformRules.automaticChoiceRewind === "keep-result";
+		// An inline query still checks its bound ID, but never offers a
+		// local picker just because the form needs a signed opening.
+		const inline = moduleOwnFormsReadSearch(doc.modules[args.module]);
 		const automatic =
 			receiptRange &&
 			!args.androidEntryPoint &&
@@ -1268,6 +1272,7 @@ async function readOpening(
 			(implicit
 				? !previous &&
 					!chain.length &&
+					(keepsResult || !inline) &&
 					!args.carried?.length &&
 					bound.length === 1
 				: (args.carried ?? prior.carried)?.length && !args.bound?.length)
@@ -1295,14 +1300,18 @@ async function readOpening(
 			automaticCarry: boolean,
 			selection: Uuid | undefined,
 			caseId: string,
+			walks = true,
 		): boolean {
 			if (keepsResult || kept === true) return false;
-			if (automaticCarry || (receiptRange && kept !== false)) return true;
-			const retry =
-				selection === undefined
-					? undefined
-					: automatic?.rechecks?.get(selection);
-			return retry?.caseId === caseId && rows.has(caseId);
+			if (walks && (automaticCarry || (receiptRange && kept !== false)))
+				return true;
+			// Only a matched primary or child can restart an ordinary
+			// list, and only for that choice and the exact submitted ID.
+			return (
+				selection !== undefined &&
+				automatic?.rechecks?.get(selection) === caseId &&
+				rows.has(caseId)
+			);
 		}
 		if (!args.previous && owner.caseSelections === undefined) {
 			const isCaseForm = owner.type === "followup" || owner.type === "close";
@@ -1370,11 +1379,14 @@ async function readOpening(
 						!automaticCarry,
 					));
 				if (kept !== true) {
-					const retry = own && automatic?.rechecks?.get(own.uuid);
 					if (
-						restartRefusedChoice(kept, automaticCarry, own?.uuid, bound[0]) &&
-						(entryWalksChoices(doc, args.form) ||
-							(retry?.created && retry.caseId === bound[0]))
+						restartRefusedChoice(
+							kept,
+							automaticCarry,
+							own?.uuid,
+							bound[0],
+							entryWalksChoices(doc, args.form),
+						)
 					)
 						bound = [];
 					else if (kept === false) return unavailable;

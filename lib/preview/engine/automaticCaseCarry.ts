@@ -11,6 +11,7 @@ import {
 	formLinkProjectionContext,
 	formLinkTargetDatumIds,
 	matchFrameToSource,
+	projectFormLinkSessionExpression,
 	targetFrameChildren,
 } from "@/lib/commcare/formLinkProjection";
 import { wireChildren } from "@/lib/commcare/xpath/wire/serialize";
@@ -80,32 +81,34 @@ const receiptFunctions: ReadonlySet<string> = new Set([
 
 type SubmittedIds = ReadonlyMap<string, { readonly value: string }>;
 
+// HQ's own case_id can read back as a case property. Only the exact
+// session path needs no case database and proves a direct copy.
+function sessionDatumId(node: WireExpr): string | undefined {
+	const path = node.k === "expansion" && node.of === "case" ? node.expr : node;
+	if (
+		path.k === "path" &&
+		path.root.k === "instance" &&
+		path.root.decl.id === "commcaresession" &&
+		path.steps.length === 3 &&
+		path.steps.every(
+			(step) => step.axis === "child" && step.predicates.length === 0,
+		) &&
+		path.steps[0].name === "session" &&
+		path.steps[1].name === "data"
+	)
+		return path.steps[2].name;
+}
+
 function readsOnlySubmittedIds(node: WireExpr, ids: SubmittedIds): boolean {
 	switch (node.k) {
 		case "str":
 		case "num":
 			return true;
 		case "expansion":
-			// HQ's own case_id can read back as a case property. Only
-			// the exact same session path needs no case database.
-			return (
-				node.of === "case" &&
-				node.expr.k === "path" &&
-				readsOnlySubmittedIds(node.expr, ids)
-			);
-		case "path":
-			return (
-				node.root.k === "instance" &&
-				node.root.decl.id === "commcaresession" &&
-				node.steps.length === 3 &&
-				node.steps.every(
-					(step) => step.axis === "child" && step.predicates.length === 0,
-				) &&
-				node.steps[0].name === "session" &&
-				node.steps[1].name === "data" &&
-				node.steps[2].name !== undefined &&
-				ids.has(node.steps[2].name)
-			);
+		case "path": {
+			const id = sessionDatumId(node);
+			return id !== undefined && ids.has(id);
+		}
 		case "call":
 			return (
 				receiptFunctions.has(node.fn) &&
@@ -201,11 +204,6 @@ export function carriesSubmittedChild(
 	return false;
 }
 
-interface ChoiceRecheck {
-	readonly caseId: string;
-	readonly created: boolean;
-}
-
 /** A device patch can include many records. Check the tip of this worker's
  * journal before interpreting its submitted IDs through the committed link. */
 export async function verifiedAutomaticCaseCarry(
@@ -218,7 +216,7 @@ export async function verifiedAutomaticCaseCarry(
 	| {
 			readonly bound?: string;
 			/** Can restart only the matched lists, never supply a selection. */
-			readonly rechecks?: ReadonlyMap<Uuid, ChoiceRecheck>;
+			readonly rechecks?: ReadonlyMap<Uuid, string>;
 			readonly choices: ReadonlyMap<Uuid, string>;
 	  }
 	| undefined
@@ -358,9 +356,7 @@ export async function verifiedAutomaticCaseCarry(
 			? undefined
 			: {
 					choices: new Map<Uuid, string>(),
-					rechecks: new Map<Uuid, ChoiceRecheck>([
-						[own.uuid, { caseId: primaryId, created: false }],
-					]),
+					rechecks: new Map([[own.uuid, primaryId]]),
 				};
 	// Previous may keep the command and pop a later picker. Web Apps
 	// rechecks the retained primary wherever it appears in that walk.
@@ -426,8 +422,12 @@ export async function verifiedAutomaticCaseCarry(
 			entry.role === "otherwise" || entry.link.condition?.kind !== "match-none",
 	);
 	const [entry] = possible;
+	// Built-in Otherwise is not a link. HQ negates only the links with
+	// predicates, so a false link beside an unguarded one can still put
+	// Previous above that unguarded link. Replay the complete dispatch.
 	let certain =
 		possible.length === 1 &&
+		source.otherwise?.kind !== "destination" &&
 		entry.link.datums === undefined &&
 		(entry.role === "otherwise" ||
 			!entry.link.condition ||
@@ -474,10 +474,45 @@ export async function verifiedAutomaticCaseCarry(
 			shared.selection === own.uuid
 		)
 			sharedRestart = restart;
-		if (route.formUuid === audience.form && link.datums === undefined) {
+		if (route.formUuid !== audience.form) continue;
+		if (link.datums === undefined) {
 			target = route;
-			break;
+			continue;
 		}
+		// A manual assignment can copy the submitted ID directly. Its
+		// held-case guard checks type and ID, so even a closed case can
+		// reach this list. Never infer a copy from equal string values.
+		if (!restart || !implicit || !primary || link.datums.length !== 1) continue;
+		const [{ name, xpath }] = link.datums;
+		if (
+			xpath.kind !== "term" ||
+			(xpath.term.kind !== "session-datum" && xpath.term.kind !== "form-case")
+		)
+			continue;
+		const value = projectFormLinkSessionExpression(
+			doc,
+			ctx,
+			source.uuid,
+			xpath,
+			{
+				entity: "form",
+				uuid: source.uuid,
+				slot: "form_link_datum_xpath",
+				member: { linkUuid: link.uuid, datum: name },
+			},
+		);
+		if (sessionDatumId(value) !== primary.id) continue;
+		const destinations = formLinkTargetDatumIds(doc, ctx, route);
+		const id = entryDatumIdResolver(destinations)(name);
+		if (
+			destinations.length === 1 &&
+			destinations[0].scalar &&
+			id &&
+			entryDatumIdResolver(
+				entryDatumIds(doc, ctx, audience.module, audience.form),
+			)({ kind: "form-selection", selection: own.uuid }) === id
+		)
+			return restart;
 	}
 	if (!target || !ids.size) return sharedRestart;
 
@@ -497,7 +532,7 @@ export async function verifiedAutomaticCaseCarry(
 			.map((row) => row.uuid),
 	);
 	const choices = new Map<Uuid, string>();
-	const rechecks = sharedRestart?.rechecks ?? new Map<Uuid, ChoiceRecheck>();
+	const rechecks = sharedRestart?.rechecks ?? new Map<Uuid, string>();
 	for (const row of destinations) {
 		const sourceId = sources.get(row.id);
 		if (!row.scalar || !sourceId) continue;
@@ -505,14 +540,14 @@ export async function verifiedAutomaticCaseCarry(
 		if (!caseId) continue;
 		const ref = row.refs.find((ref) => ref.kind === "form-selection");
 		if (!ref || !allowed.has(ref.selection)) continue;
-		// Web Apps must recheck even a certain creation link. Android
-		// keeps the matched new-case ID even if the form just closed it.
+		// Web Apps rechecks the menu case and each new case, even on
+		// a certain link. Android keeps the matched ID after closure.
 		const created = registration || sourceId !== primary?.id;
-		if (!certain || (!keepsResult && created)) {
-			// Several independent pickers can match the same new case. Web
-			// Apps stops at the first one whose list rejects that ID.
+		if (!certain || (!keepsResult && (created || implicit))) {
+			// Several independent pickers can match the same new case.
+			// Stop at the first one whose list rejects that exact ID.
 			if (created || ref.selection === own.uuid)
-				rechecks.set(ref.selection, { caseId, created });
+				rechecks.set(ref.selection, caseId);
 			continue;
 		}
 		if (!implicit) choices.set(ref.selection, caseId);

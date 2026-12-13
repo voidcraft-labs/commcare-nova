@@ -179,8 +179,12 @@ submitting form was open. A direct linked form keeps the entry-plus-effects
 snapshot; an ordinary new entry uses the updated session catalog.
 Each snapshot keeps the IDs changed by that session's submissions. This
 lets an Android worker save a linked form for a case the worker just closed.
-Rows a receipt repeats unchanged gain no such access. Sync replaces the
-catalog and retained selectors while a form already open keeps its entry.
+Rows a receipt repeats unchanged gain no such access. Every form with a
+selected case sends its opening records and submitted IDs to the write
+even if the list has no named choice and this device has no changes.
+Selection checks alone do not change a write condition that reads the
+current store. Sync replaces the catalog and retained selectors while a
+form already open keeps its entry.
 Web Apps still checks every carried choice against the destination list.
 Sync applies the production restore closure, whose owned seed reaches the
 worker's claim rows. A records screen whose module has an effective Search,
@@ -256,6 +260,10 @@ shows the menu, even when the original link named a particular form.
 This includes forms that load the menu's case implicitly. The menu
 holds the replacement even when it offers only one form. If the
 list comes after the form command, selection resumes that form.
+An existing case that the linked form just closed needs the same list
+check even when the menu does not automatically select a single match.
+For a Basic list keep its additional types and its own Search settings
+when asking for a replacement.
 This includes a menu where Browse asks for a different case than the
 forms, even when all the forms share one choice in the link frame.
 The choice before a command is still shared if one command asks for a

@@ -2968,6 +2968,9 @@ function sameEnclosingOperationAnswers(
  */
 interface AppTestCaseOpening {
 	readonly primaryCaseIds: readonly string[];
+	/** Check the held IDs, record types and worker's restore without
+	 * replacing the current records a write condition reads under lock. */
+	readonly selectionOnly?: true;
 	readonly startedAt?: string;
 	readonly firstMenuSupplier?: Uuid;
 	readonly datums?: Readonly<Record<string, string>>;
@@ -3390,12 +3393,17 @@ function* deriveCaseOperationProgram(
 				cases: restoreOpeningCases(args.opening.cases),
 				locations: args.opening.cases.locations,
 			}
-		: args.testOpening?.reads;
+		: args.testOpening?.selectionOnly
+			? undefined
+			: args.testOpening?.reads;
 	const selectionOnly =
 		openingReads && ordinaryAction.kind === "followup"
 			? { selectionOpening: openingReads }
 			: {};
 	const ordinaryStructure = {
+		...(args.testOpening?.selectionOnly && {
+			selectionOpening: args.testOpening.reads,
+		}),
 		...(sites.length || mutation.activities !== undefined
 			? { connect: { sites, occurrences: mutation.activities } }
 			: {}),

@@ -69,6 +69,7 @@ import {
 	loadedSearchModules,
 } from "@/lib/domain/entryDatumSupplies";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
+import { datumRefKey } from "@/lib/domain/expression/types";
 import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
 import {
 	formSubmitWordingId,
@@ -89,6 +90,7 @@ import {
 	type PreviewRegistrationReturnFrame,
 	previewMenuSelectionsAfterTargetCases,
 	previewTargetHasSelectedCase,
+	rechecksLinkedCase,
 	settleAfterSubmitRoute,
 } from "@/lib/preview/afterSubmitRouting";
 import {
@@ -2713,19 +2715,46 @@ function ReadyFormScreen({
 				route.carried.kind === "carried"
 					? route.carried
 					: undefined;
-			const linkedType =
+			const linkedChange =
 				linkedCase &&
-				(result.kind === "registration" && linkedCase.caseId === result.caseId
+				submission.childCases.find((row) => row.caseId === linkedCase.caseId);
+			const linkedType =
+				result.kind === "registration" && linkedCase?.caseId === result.caseId
 					? caseDatabasePatch.rows.find(
 							(row) => row.case_id === linkedCase.caseId,
 						)?.case_type
-					: submission.childCases.find(
-							(row) => row.caseId === linkedCase.caseId,
-						)?.caseType);
+					: linkedChange?.caseType;
+			// The patch includes updates to other cases too. Ask to recheck
+			// a child only when the entry allocated its ID. The signed opening
+			// verifies that a create actually used that allocation.
+			const linkedChild =
+				linkedChange &&
+				entryDatumSupplies(doc, {
+					kind: "form",
+					module: sourceModuleUuid,
+					form: sourceFormUuid,
+				}).refs.some(
+					({ ref, scalar }) =>
+						scalar &&
+						ref.kind === "new-child-case" &&
+						submitted.entrySession?.datumsByRef?.[datumRefKey(ref)] ===
+							linkedChange.caseId,
+				);
 			/* Web Apps replays the common choice before either command. A link's
 			 * signed opening checks its choice. Previous ends on the menu, so it
 			 * has to check the list here without opening a form. */
 			const rechecks = platformRules.automaticChoiceRewind === "recheck-list";
+			const recheckLinked =
+				linkedCase !== undefined &&
+				route.kind === "form" &&
+				// A registration can mint an ID and then skip the create.
+				(result.kind !== "registration" || linkedType !== undefined) &&
+				rechecksLinkedCase(
+					doc,
+					route,
+					linkedChild ? [linkedCase.caseId] : resultCaseIds,
+					platformRules,
+				);
 			// Only the first arrival replays the frame. A signed opening keeps
 			// just its accepted prefix, so remember which pickers the frame
 			// tried to answer, independently of the answers it kept.
@@ -2758,8 +2787,7 @@ function ReadyFormScreen({
 					if (shared.implicit) {
 						if (
 							linkedCase?.caseId &&
-							(linkedType !== undefined ||
-								entryWalksChoices(doc, route.formUuid))
+							(recheckLinked || entryWalksChoices(doc, route.formUuid))
 						)
 							caseId = linkedCase.caseId;
 					} else
@@ -3117,6 +3145,12 @@ function ReadyFormScreen({
 					const carried = carriedFormChoices(route.caseSelections);
 					setPreviewCaseTarget({
 						formUuid: route.formUuid,
+						// A link to this same form can leave the screen mounted.
+						// The entry named on its receipt has already submitted.
+						formEntryKey: uuidv4(),
+						// Start a signed walk even if this submission changed
+						// no local rows. The bound ID is checked on opening.
+						...(recheckLinked && { entryChoices: [] }),
 						...carried,
 						menuChoiceOnRewind: linkChoice,
 						...(recordSelection && { recordSelection }),

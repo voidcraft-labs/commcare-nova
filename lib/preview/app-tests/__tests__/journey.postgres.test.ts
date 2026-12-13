@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
+	buildJobNoteBlueprint,
 	buildPreviousTaskBlueprint,
 	PREVIOUS_TASK_SEED,
 } from "@/e2e/lib/previousTaskSeed";
@@ -5181,12 +5182,26 @@ it("projects translated choice labels in Results and Details while preserving st
 	await step({ kind: "finish" });
 });
 
-it.each([false, true])(
-	"retains two open worker forms across a competing submission and explicit sync (current-store guard: %s)",
+it.each([
+	[false, "direct"],
+	[true, "direct"],
+	[true, "linked"],
+] as const)(
+	"retains two open worker forms across a competing submission and explicit sync (current-store guard: %s, %s Cancel)",
 	{
 		timeout: 20_000,
 	},
-	async (guarded) => {
+	async (guarded, entry) => {
+		const linked = entry === "linked";
+		const target = { type: "form", moduleUuid: "Jobs", formUuid: "Cancel" };
+		const linkToCancel = {
+			toolName: "addFormLinks",
+			input: {
+				moduleUuid: "Jobs",
+				formUuid: "Start",
+				links: [{ link: { target } }],
+			},
+		};
 		const doc = await createEvaluationApp(
 			[
 				{
@@ -5195,6 +5210,7 @@ it.each([false, true])(
 					forms: [
 						{ name: "Complete", type: "followup" },
 						{ name: "Cancel", type: "followup" },
+						...(linked ? [{ name: "Start", type: "followup" as const }] : []),
 					],
 				},
 			],
@@ -5295,6 +5311,7 @@ it.each([false, true])(
 						input: { moduleUuid: "Jobs", formUuid, post_submit: "app_home" },
 					},
 				]),
+				...(linked ? [linkToCancel] : []),
 			],
 		);
 		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
@@ -5307,7 +5324,7 @@ it.each([false, true])(
 		const startInput = {
 			purpose:
 				"Hold a cancellation open while another worker completes the same job",
-			sessions: [{ id: "coordinator" }, { id: "worker" }],
+			sessions: [{ id: "coordinator", platform: "web-apps" }, { id: "worker" }],
 			scenario: {
 				records: [
 					{
@@ -5363,8 +5380,22 @@ it.each([false, true])(
 				error: "This form is not offered by the current record list.",
 			},
 		});
+		const enter = open("coordinator", linked ? "Start" : "Cancel").slice(1);
+		if (linked) {
+			// Start makes no change. Its link supplies the same job to Cancel
+			// through the menu's ordinary single-case choice.
+			const opened = await advance([...enter, { action: { kind: "submit" } }]);
+			expect(opened).toMatchObject({
+				observation: {
+					savedInTest: true,
+					screen: "form",
+					name: "Cancel",
+					route: { selectedRecordIds: ["job-1"] },
+				},
+			});
+		}
 		const held = await advance([
-			...open("coordinator", "Cancel").slice(1),
+			...(linked ? [] : enter),
 			{
 				action: {
 					kind: "answer",
@@ -6344,75 +6375,111 @@ it.each(["web-apps", "android"] as const)(
 	},
 );
 
-it("saves a linked follow-up only on the Android device that closed the restored case", {
-	timeout: 30_000,
-}, async () => {
-	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
-	const doc = buildDoc(
-		{
-			appId: scope.appId,
-			caseTypes: [
-				{ name: "job", properties: [{ name: "note", label: "Note" }] },
-			],
-			modules: [
-				{
-					name: "Jobs",
-					caseType: "job",
-					caseListConfig: list(),
-					forms: [
-						{
-							name: "Check job",
-							type: "close",
-							closeCondition: "#form/done = 'yes'",
-							fields: [f({ kind: "text", id: "done" })],
-						},
-						{
-							name: "Inspect",
-							type: "followup",
-							fields: [f({ kind: "text", id: "inspection" })],
-						},
+it.each(["Basic", "Advanced"] as const)(
+	"follows an existing job across menus with inline Search saved on the %s destination",
+	async (kind) => {
+		const doc = buildJobNoteBlueprint(scope.appId);
+		doc.appSettings = { ...NEW_APP_SETTINGS, runsOnlyOn: "web-apps" };
+		const [jobs, notes] = doc.moduleOrder;
+		const [check] = doc.formOrder[jobs];
+		const [note] = doc.formOrder[notes];
+		doc.forms[check].type = "followup";
+		delete doc.forms[check].closeCondition;
+		const menu = doc.modules[notes];
+		if (!menu.caseListConfig) throw new Error("Expected a Notes list");
+		menu.caseSearchConfig = { formsReadSearch: true };
+		menu.caseListConfig.searchInputs = [
+			simpleSearchInputDef(
+				NAME_INPUT,
+				"job_name",
+				"Job name",
+				"text",
+				"case_name",
+			),
+		];
+		if (kind === "Advanced") {
+			// The stored inline flag is dormant. The local list still
+			// has to reject the valve and offer the pipe on refresh.
+			menu.heldKind = "advanced";
+			menu.caseListConfig.filter = eq(
+				prop("job", "case_name"),
+				literal("Pipe"),
+			);
+		}
+		const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+		await h.seedAppWithBlueprint(verdict.nextDoc, {
+			id: scope.appId,
+			owner: scope.actorUserId,
+			projectId: scope.projectId,
+		});
+		let current = await startAppTest(scope, {
+			requestId: "start",
+			expectedBlueprintSeq: 0,
+			input: {
+				platform: "web-apps",
+				purpose: "Follow the checked job into Notes",
+				scenario: {
+					records: [
+						{ id: "valve", caseType: "job", name: "Valve" },
+						{ id: "pipe", caseType: "job", name: "Pipe" },
 					],
 				},
-				{
-					name: "Notes",
-					caseType: "job",
-					caseListConfig: list(),
-					forms: [
-						{
-							name: "Add note",
-							type: "followup",
-							fields: [
-								f({
-									kind: "text",
-									id: "note",
-									caseWrite: { caseType: "job", property: "note" },
-								}),
-							],
-						},
-					],
+			},
+		});
+		const step = async (...actions: AppTestAction[]) => {
+			current = await continueAppTest(scope, {
+				testId: current.testId,
+				requestId: `notes-${current.step}`,
+				expectedStep: current.step,
+				actions: actions.map((action) => ({ action })),
+			});
+			expect(current.observation.error).toBeUndefined();
+			return current.observation;
+		};
+		const linked = await step(
+			{ kind: "menu", moduleUuid: jobs },
+			{ kind: "select", caseIds: ["valve"] },
+			{ kind: "continue" },
+			{ kind: "form", formUuid: check },
+			{ kind: "answer", answers: [{ path: "done", value: "no" }] },
+			{ kind: "submit" },
+		);
+		expect(linked.savedInTest).toBe(true);
+		if (kind === "Basic") {
+			// The link supplies the ID to the inline query. The worker
+			// never submitted a Search on the destination menu.
+			expect(linked).toMatchObject({
+				screen: "form",
+				route: {
+					moduleUuid: notes,
+					formUuid: note,
+					selectedRecordIds: ["valve"],
 				},
-			],
-		},
-		(candidate) => {
-			const [jobs, notes] = candidate.moduleOrder;
-			const [note] = candidate.formOrder[notes];
-			candidate.forms[note].caseSelections = [
-				{
-					uuid: testUuid("job-choice"),
-					tag: "job",
-					name: "Job",
-					caseType: "job",
-					source: { kind: "choose", module: notes },
-				},
-			];
-			candidate.forms[candidate.formOrder[jobs][0]].formLinks = [
-				{
-					uuid: testUuid("add-job-note"),
-					target: { type: "form", moduleUuid: notes, formUuid: note },
-				},
-			];
-		},
-	);
+			});
+		} else {
+			expect(linked).toMatchObject({
+				screen: "browse",
+				route: { moduleUuid: notes },
+				results: { kind: "empty" },
+			});
+			expect(await step({ kind: "page", offset: 0 })).toMatchObject({
+				results: { rows: [{ case_id: "pipe" }] },
+			});
+		}
+		await step({ kind: "finish" });
+	},
+);
+
+it.each(["implicit", "explicit"] as const)(
+	"saves a linked follow-up only on the Android device that closed the restored case (%s choice)",
+	{ timeout: 30_000 },
+	verifyLinkedJobNote,
+);
+
+async function verifyLinkedJobNote(choice: "implicit" | "explicit") {
+	const doc = buildJobNoteBlueprint(scope.appId, choice);
 	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
 	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
 	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
@@ -6504,13 +6571,35 @@ it("saves a linked follow-up only on the Android device that closed the restored
 	expect(await checkJob("browser", "valve", "yes")).toMatchObject({
 		savedInTest: true,
 		screen: "browse",
+		route: { moduleUuid: notes },
 		results: { kind: "empty" },
 	});
 	expect(await advance("browser", { kind: "page", offset: 0 })).toMatchObject({
 		results: { rows: [{ case_id: "pipe" }] },
 	});
+	expect(
+		await advance("browser", { kind: "select", caseIds: ["pipe"] }),
+	).toMatchObject({ screen: "details", record: { case_id: "pipe" } });
+	expect(await advance("browser", { kind: "continue" })).toMatchObject({
+		screen: "menu",
+		forms: [{ uuid: note }],
+	});
+	expect(
+		await advance("browser", { kind: "form", formUuid: note }),
+	).toMatchObject({
+		screen: "form",
+		route: { formUuid: note, selectedRecordIds: ["pipe"] },
+	});
+	expect(await saveNote("browser")).toMatchObject({
+		savedInTest: true,
+		effects: {
+			caseDatabasePatch: {
+				rows: [{ case_id: "pipe", properties: { note: "browser" } }],
+			},
+		},
+	});
 	await advance("second", { kind: "finish" });
-});
+}
 
 it.each([
 	["web-apps", "basic"],

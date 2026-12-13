@@ -11,6 +11,7 @@ import {
 	afterSubmitFrameLanding,
 	appHomeLanding,
 	carriedFormChoices,
+	rechecksLinkedCase,
 } from "../afterSubmitRouting";
 import {
 	afterSubmitPath,
@@ -121,7 +122,10 @@ export async function submitAppTest(
 	// still runs over the records the worker had when the form opened.
 	const retainsOpening =
 		firstMenuSupplier !== undefined ||
-		!!screen.entryChoices?.length ||
+		// Web Apps can recheck an ordinary menu's case using a temporary
+		// choice. That alone doesn't give write conditions a frozen view.
+		(!!screen.entryChoices?.length &&
+			entryWalksChoices(context.doc, screen.formUuid)) ||
 		boundedFlatClose ||
 		formReadsStartingTime(context.doc, screen.formUuid) ||
 		formContext.cases.rows.some(
@@ -137,6 +141,16 @@ export async function submitAppTest(
 				),
 		);
 
+	const reads = {
+		cases: formContext.cases,
+		aliasLinks: formContext.aliasLinks,
+		locations: formContext.cases.locations,
+		currentOwnerIds: context.restoreScope.ownerIds,
+		...(context.restoreScope.withoutWorkerProfileRecords && {
+			withoutWorkerProfileRecords: true as const,
+		}),
+		submittedCaseIds: screen.entryCases.submittedCaseIds,
+	};
 	const built = await buildSubmissionOperationProgram({
 		appId: scope.appId,
 		committedApp: { blueprint: context.doc, mutation_seq: scope.blueprintSeq },
@@ -151,23 +165,18 @@ export async function submitAppTest(
 		},
 		testWorkerGroups: context.workerGroups,
 		serverEvaluatedAnswers: true,
-		...(retainsOpening && {
+		...((retainsOpening || screen.caseIds.length > 0) && {
 			testOpening: {
-				startedAt: screen.entry.checkpoint.startedAt,
-				firstMenuSupplier,
 				primaryCaseIds: screen.caseIds,
-				datums: evaluated.entryDatums,
-				createIds: screen.entry.checkpoint.caseCreateIds,
-				reads: {
-					cases: formContext.cases,
-					aliasLinks: formContext.aliasLinks,
-					locations: formContext.cases.locations,
-					currentOwnerIds: context.restoreScope.ownerIds,
-					...(context.restoreScope.withoutWorkerProfileRecords && {
-						withoutWorkerProfileRecords: true,
-					}),
-					submittedCaseIds: screen.entryCases.submittedCaseIds,
-				},
+				reads,
+				...(retainsOpening
+					? {
+							startedAt: screen.entry.checkpoint.startedAt,
+							firstMenuSupplier,
+							datums: evaluated.entryDatums,
+							createIds: screen.entry.checkpoint.caseCreateIds,
+						}
+					: { selectionOnly: true as const }),
 			},
 		}),
 		lookupTableSchemas: workerLookupSchemas(
@@ -655,19 +664,19 @@ export async function submitAppTest(
 				break;
 			case "form": {
 				const target = next.route;
-				// The server evaluated this frame from the submitting entry.
-				// Even a plain menu needs the platform's choice behavior when
-				// the link supplies a registration or child ID from that entry.
 				const walks = entryWalksChoices(context.doc, target.formUuid);
-				const registeredId =
-					mutation.kind === "registration" && result.primaryCaseIds.length === 1
-						? result.primaryCaseIds[0]
+				const linkedId =
+					!walks && !next.collection && target.carried.kind === "carried"
+						? target.carried.caseId
 						: undefined;
+				// A registration or child datum can allocate an ID even when
+				// the create never runs. Only a saved case can supply the list.
 				const created =
-					!walks &&
-					!next.collection &&
-					target.carried.kind === "carried" &&
-					(registeredId === target.carried.caseId ||
+					linkedId &&
+					((mutation.kind === "registration" &&
+						result.primaryCaseIds.length === 1 &&
+						result.primaryCaseIds[0] === linkedId &&
+						patch.rows.some((row) => row.case_id === linkedId)) ||
 						(built.program?.entryCaseKeys?.size &&
 							carriesSubmittedChild(
 								context.doc,
@@ -678,9 +687,22 @@ export async function submitAppTest(
 									key: enteredKey,
 									operations: result.operations,
 								},
-								target.carried.caseId,
+								linkedId,
 							)));
-				if (walks || created) {
+				// Android keeps the new ID. Web Apps checks an implicit
+				// choice on the local list, except when inline Search supplies it.
+				const replay =
+					linkedId &&
+					(context.rules.automaticChoiceRewind === "keep-result"
+						? created
+						: (mutation.kind !== "registration" || created) &&
+							rechecksLinkedCase(
+								context.doc,
+								target,
+								created ? [linkedId] : result.primaryCaseIds,
+								context.rules,
+							));
+				if (walks || replay) {
 					// An implicit menu choice has no named selection on the
 					// frame. Bind its single carried ID to the form's own datum.
 					const own = ownFormChoice(context.doc, target.formUuid);

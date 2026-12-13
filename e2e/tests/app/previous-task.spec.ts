@@ -1,7 +1,10 @@
 import type { Page } from "@playwright/test";
 import { Pool } from "pg";
 import { expect, seedFor, test } from "../../lib/appFixtures";
-import { pressTrailCrumb } from "../../lib/breadcrumbTrail";
+import {
+	expectTrailCrumbOffered,
+	pressTrailCrumb,
+} from "../../lib/breadcrumbTrail";
 import { openBuilder } from "../../lib/pageLoads";
 import { PREVIOUS_TASK_SEED } from "../../lib/previousTaskSeed";
 
@@ -54,7 +57,11 @@ async function expectEmptyReturn(page: Page) {
 	await expect(
 		main.getByRole("heading", { name: "No cases to show", exact: true }),
 	).toBeVisible();
-	await expect(main.getByText(/press Enter in the empty box/)).toBeVisible();
+	// A link back to the same menu can leave its earlier list mounted
+	// behind the active picker. Only the visible one can guide the worker.
+	await expect(
+		main.getByText(/press Enter in the empty box/).filter({ visible: true }),
+	).toBeVisible();
 	await expect(
 		main.getByRole("button", { name: /^(View details for|Continue with) / }),
 	).toHaveCount(0);
@@ -62,6 +69,103 @@ async function expectEmptyReturn(page: Page) {
 	await expect(filter).toHaveValue("");
 	return filter;
 }
+
+async function openJobs(page: Page, appId: string) {
+	await openBuilder(page, `/build/${appId}`);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await page
+		.locator("main")
+		.getByRole("button", { name: /^Jobs\b/ })
+		.click();
+}
+
+async function replaceClosedJob(
+	page: Page,
+	menu: "Jobs" | "Notes",
+	form: "Check job" | "Add note",
+) {
+	const main = page.locator("main");
+	const trail = page.getByRole("navigation", { name: "Page navigation" });
+	const valve = main.getByRole("button", { name: /^View details for Valve\b/ });
+	const pipe = main.getByRole("button", { name: /^View details for Pipe\b/ });
+	const next = main.getByRole("button", { name: "Continue", exact: true });
+	const linked = main.getByRole("button", { name: form, exact: true });
+	await valve.click();
+	await next.click();
+	await main.getByRole("button", { name: "Check job", exact: true }).click();
+	await main.getByRole("textbox", { name: "Done" }).fill("yes");
+	await main.getByRole("button", { name: "Submit", exact: true }).click();
+
+	// Valve just closed. The list waits for a new choice even though
+	// only Pipe remains. The linked command comes after that choice.
+	const filter = await expectEmptyReturn(page);
+	const current = trail.locator(
+		'[data-breadcrumb-trail] [aria-current="location"]',
+	);
+	await expect(current).toHaveText(menu);
+	await expect(trail).not.toContainText(form);
+	await expect(linked).toHaveCount(0);
+	await filter.press("Enter");
+	await expect(pipe).toBeVisible();
+	await expect(valve).toHaveCount(0);
+	await pipe.click();
+	await next.click();
+
+	await expect(linked).toBeVisible();
+	await expect(current).toHaveText("Pipe");
+	return linked;
+}
+
+test("Web Apps offers Add note after replacing a closed job on a Basic list", {
+	tag: "@seed:job-note-link",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "job-note-link");
+	const main = page.locator("main");
+	const trail = page.getByRole("navigation", { name: "Page navigation" });
+	await openJobs(page, appId);
+	const addNote = await replaceClosedJob(page, "Notes", "Add note");
+	await addNote.click();
+	await expect(main.getByRole("textbox", { name: "Note" })).toHaveValue(
+		"Pipe inspection",
+	);
+	await expect(
+		trail.locator('[data-breadcrumb-trail] [aria-current="location"]'),
+	).toHaveText("Add note");
+	await pressTrailCrumb(page, "Pipe");
+	await expect(addNote).toBeVisible();
+	await expect(
+		trail.locator('[data-breadcrumb-trail] [aria-current="location"]'),
+	).toHaveText("Pipe");
+});
+
+test("Web Apps offers both forms when a Basic self-link carries a closed job", {
+	tag: "@seed:job-self-link",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "job-self-link");
+	const main = page.locator("main");
+	const inspect = main.getByRole("button", { name: "Inspect", exact: true });
+	const inspection = main.getByRole("textbox", { name: "Inspection" });
+	await openJobs(page, appId);
+
+	// Saving Pipe makes the next opening signed. Choose Check job from
+	// its ordinary menu so no earlier link supplies its entry.
+	await main.getByRole("button", { name: /^View details for Pipe\b/ }).click();
+	await main.getByRole("button", { name: "Continue", exact: true }).click();
+	await inspect.click();
+	await expect(inspection).toHaveValue("Pipe inspection");
+	await inspection.fill("Pipe checked");
+	await main.getByRole("button", { name: "Submit", exact: true }).click();
+
+	await replaceClosedJob(page, "Jobs", "Check job");
+	await inspect.click();
+	await expect(inspection).toHaveValue("Pipe checked");
+	await expectTrailCrumbOffered(page, "Pipe");
+	await expect(
+		page
+			.getByRole("navigation", { name: "Page navigation" })
+			.locator('[data-breadcrumb-trail] [aria-current="location"]'),
+	).toHaveText("Inspect");
+});
 
 test("Previous resumes the source task and retains its saved record world", {
 	tag: "@seed:previous-task",
@@ -352,6 +456,59 @@ test("Web Apps reopens the episode list when a link carries a child whose type c
 	).toContainText("Open episode");
 });
 
+async function readEpisodeCases(appId: string) {
+	const pool = smokeDatabase();
+	try {
+		return await pool.query(
+			`SELECT case_type, case_name, properties->>'note' AS note
+			 FROM cases WHERE app_id = $1 AND case_type IN ('episode', 'reviewed')
+			 ORDER BY case_type`,
+			[appId],
+		);
+	} finally {
+		await pool.end();
+	}
+}
+
+test("Web Apps keeps Finish episode open for a replacement when Browse has its own menu item", {
+	tag: "@seed:allocated-child-browse",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "allocated-child-browse");
+	const { main, submit } = await reviewEpisode(page, appId, "Web Apps");
+	const trail = page.getByRole("navigation", { name: "Page navigation" });
+	const current = trail.locator(
+		'[data-breadcrumb-trail] [aria-current="location"]',
+	);
+	// Browse has its own case choice, so the link has already chosen the
+	// form when Web Apps rejects the child and asks for another episode.
+	const filter = await expectEmptyReturn(page);
+	await expect(current).toHaveText("Finish episode");
+	await expect(trail).not.toContainText("Reviewed");
+	await filter.press("Enter");
+	const open = main.getByRole("button", {
+		name: /^Continue with Open episode\b/,
+	});
+	await expect(open).toBeVisible();
+	await expect(
+		main.getByRole("button", { name: /^Continue with Reviewed\b/ }),
+	).toHaveCount(0);
+	await open.click();
+
+	const note = main.getByRole("textbox", { name: "Episode note" });
+	await expect(note).toHaveValue("Awaiting review");
+	await expect(current).toHaveText("Open episode");
+	await expectTrailCrumbOffered(page, "Finish episode");
+	await expect(trail).not.toContainText("Reviewed");
+	await note.fill("Done");
+	await submit.click();
+	await expect(note).toBeHidden();
+	const cases = await readEpisodeCases(appId);
+	expect(cases.rows).toEqual([
+		{ case_type: "episode", case_name: "Open episode", note: "Done" },
+		{ case_type: "reviewed", case_name: "Reviewed", note: null },
+	]);
+});
+
 test("Android updates the same case when a link carries a child whose type changed", {
 	tag: "@seed:allocated-child",
 }, async ({ scenario, page }) => {
@@ -366,25 +523,15 @@ test("Android updates the same case when a link carries a child whose type chang
 		main.getByRole("button", { name: "Inspect episode", exact: true }),
 	).toBeVisible();
 
-	const pool = smokeDatabase();
-	try {
-		const cases = await pool.query(
-			`SELECT case_type, case_name, properties->>'note' AS note
-			 FROM cases WHERE app_id = $1 AND case_type IN ('episode', 'reviewed')
-			 ORDER BY case_type`,
-			[appId],
-		);
-		expect(cases.rows).toEqual([
-			{
-				case_type: "episode",
-				case_name: "Open episode",
-				note: "Awaiting review",
-			},
-			{ case_type: "reviewed", case_name: "Reviewed", note: "Done" },
-		]);
-	} finally {
-		await pool.end();
-	}
+	const cases = await readEpisodeCases(appId);
+	expect(cases.rows).toEqual([
+		{
+			case_type: "episode",
+			case_name: "Open episode",
+			note: "Awaiting review",
+		},
+		{ case_type: "reviewed", case_name: "Reviewed", note: "Done" },
+	]);
 });
 
 test("Web Apps rechecks a shared visit before Previous offers either form", {

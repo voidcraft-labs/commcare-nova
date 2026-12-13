@@ -8,11 +8,16 @@ import {
 	menuScreenOf,
 	menuTileScreenOf,
 } from "@/lib/domain";
+import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
+import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import {
 	menuWithInheritedCaseSettings,
 	routeContainsForm,
 } from "@/lib/domain/listedForms";
-import { menuOffersRecordType } from "@/lib/domain/modules";
+import {
+	menuOffersRecordType,
+	moduleOwnFormsReadSearch,
+} from "@/lib/domain/modules";
 import type {
 	PreviewCaseChoice,
 	PreviewEntryChoice,
@@ -605,6 +610,39 @@ export function afterSubmitFrameLanding(args: {
 		case "pending":
 			return [];
 	}
+}
+
+/** A normal list supplies its case as a bound ID. When a link carries the
+ * submitted primary or a child the form created, Web Apps checks that list.
+ * Named choices, a parent's list and a case supplied by the first menu
+ * have their own paths.
+ * A browser opening has to prove the match again from the signed receipt. */
+export function rechecksLinkedCase(
+	doc: BlueprintDoc,
+	target: Extract<AfterSubmitRoute, { kind: "form" }>,
+	verifiedIds: readonly string[],
+	rules: Pick<PreviewPlatformRules, "automaticChoiceRewind">,
+): boolean {
+	if (
+		rules.automaticChoiceRewind !== "recheck-list" ||
+		verifiedIds.length !== 1 ||
+		target.carried.kind !== "carried" ||
+		target.carried.caseId === "" ||
+		target.carried.caseId !== verifiedIds[0] ||
+		entrySelectionSettings(doc.forms[target.formUuid]) !== undefined ||
+		target.caseSelections.some((row) => row.firstMenuConsumers)
+	)
+		return false;
+	const own = ownFormChoice(doc, target.formUuid);
+	// HQ's WorkflowQueryMeta.to_stack_datum supplies an inline Search
+	// with this case ID. Only a local list needs a browse check. An
+	// Advanced menu can retain the inline setting without using it.
+	return (
+		own?.source.kind === "choose" &&
+		own.source.module === target.moduleUuid &&
+		!own.source.under &&
+		!moduleOwnFormsReadSearch(doc.modules[target.moduleUuid])
+	);
 }
 
 /** Keep the destination form's supplied choices in physical datum order, even

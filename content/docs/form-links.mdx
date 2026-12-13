@@ -68,6 +68,8 @@ with no destinations goes:
   form closed the record or it no longer matches the list, Web Apps
   can show an empty list even when other records are available. The worker
   can search the list or reopen it, then choose a record and a form.
+  If a form asks for two records and changes the first record’s type,
+  Web Apps can ask for a replacement before showing the second list.
 - **Another form or module**: open a form, or a module's form list. For a
   form with no destinations it opens the destinations screen, where you add
   one; for the Otherwise it is a link of its own.
@@ -204,9 +206,9 @@ Android can open the form on the clinic. Web Apps checks the visit list
 again. If the list opens empty, a search with no text shows the available
 visits. In Preview, press Enter in the empty filter to see them.
 
-The same difference applies if a registration form opens and closes a
-case in one submission. Android can carry the new case into the next
-form. Web Apps checks whether the case still appears on the list.
+The same difference applies when a form closes an existing case or
+opens and closes a case in one submission. Android can carry the case
+into the next form. Web Apps checks whether it still appears on the list.
 
 A form can also create a child case and change its type. For example,
 a household form opens an episode and immediately marks it as reviewed.

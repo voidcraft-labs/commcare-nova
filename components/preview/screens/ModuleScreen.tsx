@@ -752,7 +752,14 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 										menuChoiceOnRewind: shared && entryChoices[0].selectionUuid,
 									}),
 									...(launch.kind === "select-case-first"
-										? formMenuCase && { cases: formMenuCase.cases }
+										? formMenuCase && {
+												cases: formMenuCase.cases,
+												formChosenAfterCase: previewMenuScreenChoice(
+													menuSource,
+													formModuleUuid,
+													menuCaseSelections,
+												),
+											}
 										: { cases: [] }),
 									caseDatabase: continuedWorld,
 									caseData:
