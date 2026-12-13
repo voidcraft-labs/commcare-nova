@@ -63,6 +63,7 @@ def test_saved_phone_search_separates_validation_from_the_query_for_mixed_quotes
             write_evidence(f"phone-{stage}-{key}-{suffix}", {"request": response, "trace": run})
             check_phone(stage, key, value, response)
             [search] = [step for step in run["trace"] if step["screen"] == "search"]
+            assert {p["text"] for p in search["prompts"]} == {label, "Phone"}, search
             guarded = stage != "source" and key == "lookup" and value == MIXED
             assert search["promptErrors"] == ({"lookup": MESSAGE} if guarded else {}), search
 

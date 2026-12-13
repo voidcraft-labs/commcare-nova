@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 
-from proof.matrix.bases.search import field, save_list_filter, save_search
 from proof.matrix.search_worker_pattern import exercise_saved_search
 from proof.observe import casedata
 from proof.observe.sessions import answered_cases
@@ -25,6 +24,8 @@ def exercise_phone_search(document, driver, observe):
     ))
 
     def configure(author, app_id):
+        from proof.matrix.bases.search import field, save_list_filter, save_search
+
         save_list_filter(author, app_id, 1, "")
         save_search(
             author, app_id, 1, auto_launch=True, rows=[ROW],
@@ -68,7 +69,9 @@ def exercise_phone_search(document, driver, observe):
 
 
 def phone_response(params, status, body):
-    return {"params": params, "status": status, "ids": answered_cases(body) if status == 200 else None}
+    if status != 200:
+        return {"params": params, "status": status, "refusal": body[:300].decode("utf-8", "replace")}
+    return {"params": params, "status": status, "ids": answered_cases(body)}
 
 
 def check_phone(stage, key, value, response):
