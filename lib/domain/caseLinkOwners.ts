@@ -673,12 +673,13 @@ function substringBounds(value: Expression) {
 // containing menu. Match the entry's references before following any
 // calculated choice. A shared form body uses its original menu aliases.
 function menuAliases(doc: PersistableDoc, form: Uuid) {
-	const module = firstModuleListingForm(doc.formOrder, form);
-	if (!module || !doc.modules[module]?.parentModuleUuid) return;
+	const owner = firstModuleListingForm(doc.formOrder, form);
+	const menu = owner === undefined ? undefined : doc.modules[owner];
+	if (!menu?.parentModuleUuid) return;
 	const aliases = new Map<Uuid, Uuid[]>();
 	for (const row of entrySelections(frameDoc(doc), {
 		kind: "form",
-		module,
+		module: menu.uuid,
 		form,
 	})) {
 		const choice = row.refs.find((ref) => ref.kind === "form-selection");
@@ -826,7 +827,7 @@ function openingChoices(
 				const origin = choiceId(node, inForm);
 				return origin && (carriedText.get(origin) ?? independentChoice);
 			});
-		return { from: open ? null : ids, text };
+		return { ids, open, text };
 	};
 	const bind = (
 		id: SelectionId,
@@ -834,8 +835,9 @@ function openingChoices(
 		identity?: KnownTarget,
 		repeat?: Uuid,
 	) => {
-		const from = calculation?.from;
-		if (from?.size === 1) return [...from][0];
+		const ids = calculation?.ids;
+		const open = calculation?.open ?? true;
+		if (!open && ids?.size === 1) return [...ids][0];
 		if (identity?.kind === "expression") {
 			const key = address(identity.expr, repeat);
 			if (key) {
@@ -849,20 +851,24 @@ function openingChoices(
 			if (calculation.text.matches.size) carriedIds?.add(id);
 		}
 		if (identity) identities.set(id, identity);
-		if (from) {
-			const possible = new Set<string>();
-			for (const source of from)
-				for (const type of types.get(source) ?? []) possible.add(type);
-			types.set(id, possible);
-		} else {
+		if (open) {
 			anyType ??= new Set([
 				...(doc.caseTypes ?? []).map((type) => type.name),
 				...Object.values(doc.modules).flatMap((menu) =>
 					menu.caseType ? [menu.caseType] : [],
 				),
 			]);
-			types.set(id, anyType);
+			if (!ids?.size) {
+				types.set(id, anyType);
+				return id;
+			}
 		}
+		// A fallback ID can reach the catalog, while another branch can
+		// supply a worker record even when no menu lists workers.
+		const possible = new Set(open ? anyType : undefined);
+		for (const source of ids ?? [])
+			for (const type of types.get(source) ?? []) possible.add(type);
+		types.set(id, possible);
 		return id;
 	};
 	const aliases = menuAliases(doc, entry);
@@ -1001,7 +1007,7 @@ function openingChoices(
 					),
 				);
 			} else {
-				const { from } = calculation;
+				const from = calculation.open ? null : calculation.ids;
 				lookups.set(op.uuid, from);
 				if (from?.size === 1) lookupIds.set(op.uuid, [...from][0]);
 				else {

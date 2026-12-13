@@ -1359,6 +1359,11 @@ describe("a saved case ID beside another connection", () => {
 		],
 		["the visited case ID", term(prop("household", "case_id")), {}],
 		["a selection or a fixed ID", ifExpr(condition, selected, fixed), {}],
+		[
+			"a selection or a new UUID",
+			ifExpr(condition, selected, { kind: "call", fn: "uuid", args: [] }),
+			{},
+		],
 		["an ID with a fixed prefix", concat(term(literal("id-")), optional), {}],
 	] as const)("keeps home supplied by %s", (_, expression, options) => {
 		const doc = updateHome(expression, options);

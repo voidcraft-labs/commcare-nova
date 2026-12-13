@@ -1671,7 +1671,12 @@ async function readOpening(
 				return reopen;
 			let automaticCarry =
 				expected === choice.caseId && rows.has(choice.caseId);
-			if (automaticCarry && keepsResult && next.under) {
+			if (
+				automaticCarry &&
+				keepsResult &&
+				!automatic?.previousPrefix &&
+				next.under
+			) {
 				// A linked child stays under the matched parent. Supplying
 				// another household cannot change where the child belongs.
 				const parent = next.under;

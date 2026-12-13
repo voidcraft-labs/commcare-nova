@@ -58,6 +58,8 @@ export interface PostSubmissionFrame {
 
 export interface PostSubmissionEvaluationInput {
 	formUuid: Uuid;
+	/** Pre-save types of the choices the entry walked. */
+	openingRows?: Parameters<typeof resolvePreviousTask>[0]["openingRows"];
 	mutation: SubmissionMutation;
 	result: SubmissionEnvelopeResult;
 	selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
@@ -240,6 +242,7 @@ export async function evaluatePostSubmissionSnapshot(
 						formUuid: args.formUuid,
 						submittedCaseIds: ids,
 						submittedRows: args.result.caseDatabasePatch?.rows,
+						openingRows: args.openingRows,
 						selections: args.selections,
 						entryChoices: context.session?.entryChoices,
 						caseDatabase: context.cases,

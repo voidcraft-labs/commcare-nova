@@ -2592,6 +2592,7 @@ function ReadyFormScreen({
 								formUuid: sourceFormUuid,
 								submittedCaseIds: resultCaseIds,
 								submittedRows: caseDatabasePatch.rows,
+								openingRows: submitted.caseDatabase.rows,
 								selections: menuCaseSelections,
 								...(entryChoices !== undefined && { entryChoices }),
 								caseDatabase: refreshedCaseDatabase,

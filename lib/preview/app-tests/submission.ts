@@ -435,6 +435,11 @@ export async function submitAppTest(
 			context.doc,
 			{
 				formUuid: screen.formUuid,
+				openingRows: formContext.cases.rows.filter((row) =>
+					formContext.session?.entryChoices?.some(
+						(choice) => choice.caseId === row.case_id,
+					),
+				),
 				mutation,
 				result,
 				selections: state.selections,

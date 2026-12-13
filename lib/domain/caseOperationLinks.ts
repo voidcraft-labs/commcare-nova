@@ -5,6 +5,7 @@ import {
 } from "./advancedEntryDatums";
 import type { BlueprintDoc } from "./blueprint";
 import { formSelectsSeveralCases } from "./caseEffectLayout";
+import { createsFreshCaseId } from "./caseIdentityCalculation";
 import { sameCaseOperationTargetIdentity } from "./caseOperationDependencies";
 import { normalizeCaseScalarTextValue } from "./caseScalarText";
 import { caseOperationExpressionSnapshotTypes } from "./caseTargetOrder";
@@ -333,6 +334,7 @@ export function caseLinkCanClear(
 			}
 			return alternatives(possible);
 		}
+		if (output.kind === "call" && createsFreshCaseId(output)) return "id";
 		if (output.kind !== "term") return "unchecked";
 		const term = output.term;
 		switch (term.kind) {

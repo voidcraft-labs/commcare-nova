@@ -206,6 +206,9 @@ export async function verifiedAutomaticCaseCarry(
 ): Promise<
 	| {
 			readonly bound?: string;
+			/** The receipt proves the whole ordered prefix, even if the
+			 * worker chose a child through Search outside the parent list. */
+			readonly previousPrefix?: true;
 			/** Can restart only the matched lists, never supply a selection. */
 			readonly rechecks?: ReadonlyMap<Uuid, ReadonlySet<string>>;
 			readonly choices: ReadonlyMap<Uuid, string>;
@@ -321,7 +324,7 @@ export async function verifiedAutomaticCaseCarry(
 				),
 			};
 		if (effectivePostSubmit(doc, source.uuid) === "previous")
-			return { choices };
+			return { choices, previousPrefix: true };
 		// A dependent chooser or a survey can reach Previous through
 		// Otherwise too. A condition can read a child ID even when
 		// Previous keeps only the earlier choices on this route.
@@ -352,7 +355,7 @@ export async function verifiedAutomaticCaseCarry(
 		}
 		const top = replay(audience.module, ids, created);
 		if (top?.kind === "otherwise" && top.destination === "previous")
-			return { choices };
+			return { choices, previousPrefix: true };
 	}
 	if (receipt.previousChoicesDigest && !source.formLinks) return;
 

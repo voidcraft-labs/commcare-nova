@@ -784,6 +784,7 @@ async function seedOpening(
 		fieldUuid: Uuid,
 		value: string,
 		formOpening: FormOpeningBinding,
+		extraAnswers: { fieldUuid: Uuid; value: string }[] = [],
 	) => {
 		const change =
 			doc.forms[formUuid].type === "close"
@@ -798,7 +799,7 @@ async function seedOpening(
 				formOpening,
 				attachmentRefs: [],
 				operationAnswers: {
-					root: [{ fieldUuid, value }],
+					root: [{ fieldUuid, value }, ...extraAnswers],
 					repeats: [],
 				},
 			},
@@ -2933,11 +2934,13 @@ it.each([
 	{ device: androidDevice(), route: "allocated child ID otherwise" },
 	{ device: androidDevice(), route: "allocated child ID active link" },
 	{ device: androidDevice(), route: "skipped child create otherwise" },
+	{ device: androidDevice(), route: "standalone Search in another household" },
 	{ device: webAppsDevice(), route: "closed household" },
 	...devices.map(({ device }) => ({ device, route: "retyped household" })),
 ])(
-	"resumes Previous before a dependent member choice on $device.platform ($route)",
+	"resumes Previous with a dependent member choice on $device.platform ($route)",
 	async ({ device, route }) => {
+		const searched = route === "standalone Search in another household";
 		const skipped = route === "skipped child create otherwise";
 		const closed = route === "closed household";
 		const retyped = route === "retyped household";
@@ -2962,9 +2965,21 @@ it.each([
 		);
 		const home = testUuid("household-choice");
 		const person = testUuid("member-choice");
+		const otherPerson = testUuid("other-member-choice");
 		const visit = testUuid("member-visit");
 		const members = testUuid("members");
 		const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+		const memberList = list();
+		if (searched)
+			memberList.searchInputs = [
+				simpleSearchInputDef(
+					testUuid("member-id"),
+					"case_id",
+					"Member ID",
+					"text",
+					"case_id",
+				),
+			];
 		const doc = buildDoc(
 			{
 				appId: app,
@@ -3006,7 +3021,7 @@ it.each([
 						uuid: members,
 						name: "Members",
 						caseType: "member",
-						caseListConfig: list(),
+						caseListConfig: memberList,
 						forms: [
 							{
 								uuid: visit,
@@ -3015,13 +3030,15 @@ it.each([
 								postSubmit: "previous",
 								fields: [
 									f({ uuid: note, kind: "text", id: "note" }),
-									...(skipped
+									...(skipped || retyped
 										? [
 												f({
 													uuid: createFlag,
 													kind: "hidden",
 													id: "create_flag",
-													calculate: term(literal("Skip")),
+													calculate: term(
+														skipped ? literal("Skip") : formField(note),
+													),
 												}),
 											]
 										: []),
@@ -3058,13 +3075,25 @@ it.each([
 						},
 					},
 				];
+				// Previous drops this last picker and keeps the Search result.
+				if (searched)
+					form.caseSelections.push({
+						uuid: otherPerson,
+						name: "Other member",
+						tag: "other_person",
+						caseType: "member",
+						source: { kind: "choose", module: members },
+					});
 				form.caseOperations = [
 					{
 						...(closed
 							? { action: "close" as const }
 							: {
 									action: "update" as const,
-									...(retyped && { retype: "reviewed" }),
+									...(retyped && {
+										retype: "reviewed",
+										condition: eq(formField(createFlag), literal("Done")),
+									}),
 								}),
 						id: "finish_household",
 						uuid: testUuid("finish-household"),
@@ -3091,7 +3120,7 @@ it.each([
 						target: { kind: "new" },
 						name: term(formField(note)),
 					});
-				if (route !== "direct" && !closed && !retyped) {
+				if (route !== "direct" && !closed && !retyped && !searched) {
 					delete form.postSubmit;
 					// Even when the create is skipped, only the exact allocated ID
 					// reaches Otherwise. An empty session value takes the link.
@@ -3143,11 +3172,38 @@ it.each([
 			entry,
 		};
 		const household = { selection: home, caseId: "a" };
-		const child = { selection: person, caseId: "child-a" };
+		const found = { selection: person, caseId: "child-b" };
+		const child = {
+			selection: searched ? otherPerson : person,
+			caseId: "child-a",
+		};
 		let opened = await readFormOpeningAction(request, device);
 		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
-		for (const choice of [household, child]) {
+		const searchChoice = {
+			...found,
+			search: {
+				moduleUuid: members,
+				caseType: "member",
+				answers: [{ name: "case_id", value: found.caseId }],
+			},
+		};
+		const choices = searched
+			? [household, searchChoice, child]
+			: [household, child];
+		for (const choice of choices) {
 			expect(opened.next?.selectionUuid).toBe(choice.selection);
+			if (choice === searchChoice) {
+				expect(opened.next?.under).toMatchObject({
+					caseId: "a",
+					identifier: "parent",
+				});
+				expect(
+					await readFormOpeningAction(
+						{ ...request, previous: opened.evidence, choice: found },
+						device,
+					),
+				).toMatchObject({ kind: "reopen" });
+			}
 			opened = await readFormOpeningAction(
 				{ ...request, previous: opened.evidence, choice },
 				device,
@@ -3159,11 +3215,21 @@ it.each([
 			expect(opened.projection.datums[datumRefKey(allocation)]).toBe(
 				allocatedId,
 			);
-		const result = await submit(visit, request.entry, "child-a", note, "Done", {
-			run,
-			module: members,
-			evidence: opened.evidence,
-		});
+		const result = await submit(
+			visit,
+			request.entry,
+			"child-a",
+			note,
+			"Done",
+			{
+				run,
+				module: members,
+				evidence: opened.evidence,
+			},
+			skipped || retyped
+				? [{ fieldUuid: createFlag, value: skipped ? "Skip" : "Done" }]
+				: [],
+		);
 		if (!result.caseDatabasePatch)
 			throw new Error("Expected a household update");
 		if (retyped)
@@ -3212,7 +3278,7 @@ it.each([
 			selection: selectionUuid,
 			caseId,
 		}));
-		expect(carried).toEqual([household]);
+		expect(carried).toEqual(searched ? [household, found] : [household]);
 		const again = {
 			...request,
 			entry: testUuid("next-member"),
@@ -3257,7 +3323,11 @@ it.each([
 			}
 			return;
 		}
-		expect(resumed.projection.choices).toEqual([household]);
+		expect(resumed.projection.choices).toEqual(carried);
+		if (searched) {
+			expect(resumed.next?.selectionUuid).toBe(otherPerson);
+			return;
+		}
 		expect(resumed.next).toMatchObject({
 			selectionUuid: person,
 			under: { caseId: "a", identifier: "parent" },
@@ -3284,14 +3354,67 @@ it.each([
 				device,
 			),
 		).toMatchObject({ kind: "reopen" });
-		expect(
-			await readFormOpeningAction({ ...continueVisit, choice: child }, device),
-		).toMatchObject({
+		const openedAgain = await readFormOpeningAction(
+			{ ...continueVisit, choice: child },
+			device,
+		);
+		expect(openedAgain).toMatchObject({
 			kind: "opening",
 			projection: {
 				choices: [household, child],
 				primaryCaseIds: ["child-a"],
 				complete: true,
+			},
+		});
+		if (!retyped || openedAgain.kind !== "opening") return;
+		// This time the household is already retyped at entry and the
+		// conditional update is skipped. Previous keeps the same selection.
+		const second = await submit(
+			visit,
+			again.entry,
+			"child-a",
+			note,
+			"Next",
+			{
+				run,
+				module: members,
+				evidence: openedAgain.evidence,
+			},
+			[{ fieldUuid: createFlag, value: "Next" }],
+		);
+		const patch = second.caseDatabasePatch;
+		if (!patch) throw new Error("Missing second submission");
+		expect(patch.rows.some((row) => row.case_id === household.caseId)).toBe(
+			false,
+		);
+		const before = restoreOpeningCases(openedAgain.projection.cases);
+		const previous = resolvePreviousTask({
+			doc,
+			formUuid: visit,
+			platform: device.platform,
+			submittedCaseIds: second.caseIds,
+			openingRows: before.rows,
+			submittedRows: patch.rows,
+			selections: {},
+			entryChoices: openingEntryChoices(openedAgain.projection),
+			caseDatabase: overlayCaseDatabasePatch(before, patch),
+		});
+		expect(previous.entryChoices).toEqual(task.entryChoices);
+		expect(
+			await readFormOpeningAction(
+				{
+					...again,
+					entry: testUuid("third-member"),
+					receiptRange: { generation, last: again.entry },
+				},
+				device,
+			),
+		).toMatchObject({
+			kind: "opening",
+			projection: { choices: [household] },
+			next: {
+				selectionUuid: person,
+				under: { caseId: "a", identifier: "parent" },
 			},
 		});
 	},

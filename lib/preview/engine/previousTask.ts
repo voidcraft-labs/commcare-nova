@@ -484,7 +484,9 @@ export function resolvePreviousTask(args: {
 	readonly doc: BlueprintDoc;
 	readonly formUuid: Uuid;
 	readonly submittedCaseIds: readonly string[];
-	/** Only this submission can explain a type change to an earlier choice. */
+	/** Android can keep an earlier choice through successive submissions.
+	 * Its type may have changed either on this save or before this entry. */
+	readonly openingRows?: CaseDatabaseSnapshot["rows"];
 	readonly submittedRows?: readonly {
 		readonly case_id: string;
 		readonly case_type: string;
@@ -566,11 +568,17 @@ export function resolvePreviousTask(args: {
 			const changedChoice =
 				retainedChoice &&
 				row &&
-				args.submittedRows?.some(
+				(args.submittedRows?.some(
 					(saved) =>
 						saved.case_id === walked.caseId &&
 						saved.case_type === row.case_type,
-				);
+				) ||
+					(keepsSession &&
+						args.openingRows?.some(
+							(opened) =>
+								opened.case_id === walked.caseId &&
+								opened.case_type === row.case_type,
+						)));
 			// Surveys may ask for a case of the menu's own type, but they
 			// never submit a primary case ID.
 			const own = ownFormChoice(args.doc, args.formUuid);

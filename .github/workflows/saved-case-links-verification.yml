@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 20
+          fetch-depth: 42
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -28,16 +28,17 @@ jobs:
       - uses: ./.github/actions/pull-test-image
       - name: Verify the saved menu, deep link and exact cases in the previous task
         run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formOpeningAction.postgres,formLinkEvaluation}.test.ts lib/preview/engine/__tests__/previousTask.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'closed episode|episode list|closed child ID|skipped child create|first Web Apps choice that rejects|opened through another menu|second menu lists|closed household|resumes Previous before|follows an allocated child ID|keeps the Android child ID only|form-link worker|evaluateAfterSubmit|formLinkEvalContext|carriedCaseFor|projectTargetCaseSelections|Previous|preceding task'
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formOpeningAction.postgres,formLinkEvaluation}.test.ts lib/preview/engine/__tests__/previousTask.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/__tests__/sharedEntryNavigation.test.ts -t 'new UUID|checks a worker ID with a fallback|closed episode|episode list|closed child ID|skipped child create|first Web Apps choice that rejects|opened through another menu|second menu lists|closed household|resumes Previous (before|with)|follows an allocated child ID|keeps the Android child ID only|form-link worker|evaluateAfterSubmit|formLinkEvalContext|carriedCaseFor|projectTargetCaseSelections|Previous|preceding task'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the submitted choices against the earlier reader
         if: ${{ !cancelled() }}
         run: |
+          git restore --source=e291ae13 --worktree -- lib/domain/{caseOperationLinks,caseLinkOwners}.ts
           git restore --source=fb391159 --worktree -- lib/case-store/{postgres/store,submission}.ts lib/preview/{app-tests/submission,engine/{automaticCaseCarry,formLinkEvaluation,caseDataBinding,formOpeningAction,previousTask,postSubmissionEvaluation}}.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formOpeningAction.postgres,formLinkEvaluation}.test.ts lib/preview/engine/__tests__/previousTask.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'closed episode|episode list|closed child ID|skipped child create|first Web Apps choice that rejects|opened through another menu|second menu lists|closed household|resumes Previous before|follows an allocated child ID|keeps the Android child ID only' > "$RUNNER_TEMP/previous" 2>&1; then
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{automaticCaseCarry.postgres,formOpeningAction.postgres,formLinkEvaluation}.test.ts lib/preview/engine/__tests__/previousTask.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/__tests__/sharedEntryNavigation.test.ts -t 'new UUID|checks a worker ID with a fallback|closed episode|episode list|closed child ID|skipped child create|first Web Apps choice that rejects|opened through another menu|second menu lists|closed household|resumes Previous (before|with)|follows an allocated child ID|keeps the Android child ID only' > "$RUNNER_TEMP/previous" 2>&1; then
             tail -20 "$RUNNER_TEMP/previous"
             exit 1
           fi
