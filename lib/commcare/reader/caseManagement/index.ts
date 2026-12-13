@@ -1513,6 +1513,7 @@ function claimUnlikeDeclarations(
 				doc,
 				form.uuid,
 				moduleUuid,
+				ctx.input.held?.caseTypes.declaredTypeOf,
 			)) {
 				const place = saveToCaseBlockPlace(form, uuid) ?? form.place;
 				if (!ctx.accounting.hasFindingAt(place))

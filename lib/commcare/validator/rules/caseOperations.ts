@@ -44,6 +44,7 @@ import {
 	type CaseOperation,
 	type CaseOperationWrite,
 	type CasePlacement,
+	type CasePropertyDataType,
 	type CaseTarget,
 	type CaseWriteVia,
 	caseCreateHasNoManagedIdentity,
@@ -116,6 +117,7 @@ import {
 } from "@/lib/domain/basicCaseSlots";
 import { CASE_CLAIM_CASE_TYPE } from "@/lib/domain/caseClaim";
 import {
+	automaticCarriedTypes,
 	caseLinkEntriesOf,
 	directLinkEffects,
 	linkTypesDependOnLayout,
@@ -124,6 +126,8 @@ import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
 import {
 	possibleCaseOperationWriteTypes,
 	preservesAuthoredCreateType,
+	textHeldBesideNumber,
+	textHoldDeclaration,
 } from "@/lib/domain/caseTypeFormula";
 import { slotTypeErrors } from "@/lib/domain/caseWriteMark";
 import {
@@ -2949,6 +2953,10 @@ export function changesHeldAcrossUnlikeDeclarations(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	moduleUuid: Uuid,
+	previousType?: (
+		caseType: string,
+		property: string,
+	) => CasePropertyDataType | undefined,
 ): ReadonlySet<Uuid> {
 	const form = doc.forms[formUuid];
 	const module = doc.modules[moduleUuid];
@@ -2984,10 +2992,27 @@ export function changesHeldAcrossUnlikeDeclarations(
 		placements,
 	);
 	const writeTargets = savedWriteTargets(ctx, operations, placements, order);
-	const declaration = (caseType: string, property: string) => {
-		const declared = ctx.caseTypesByName
+	// Android can pass a case whose type no block in this form names.
+	// If only this write uses the property there, the export gives the
+	// reader no declaration. Consult the previous one only for that type.
+	let carried: Set<string> | undefined;
+	const carriedDeclaration = (caseType: string, property: string) => {
+		const previous = previousType?.(caseType, property);
+		if (previous === undefined) return;
+		if (!carried) {
+			carried = new Set();
+			for (const entry of caseLinkEntriesOf(doc, formUuid))
+				for (const types of automaticCarriedTypes(doc, entry)?.values() ?? [])
+					for (const type of types) carried.add(type);
+		}
+		return carried.has(caseType) ? previous : undefined;
+	};
+	const propertyOf = (caseType: string, property: string) =>
+		ctx.caseTypesByName
 			.get(caseType)
 			?.properties.find(({ name }) => name === property);
+	const declaration = (caseType: string, property: string) => {
+		const declared = propertyOf(caseType, property);
 		return declared === undefined
 			? undefined
 			: JSON.stringify([
@@ -3009,14 +3034,27 @@ export function changesHeldAcrossUnlikeDeclarations(
 			)
 				return false;
 			const declarations = new Set<string>();
+			const carriedTypes: string[] = [];
 			let added = false;
 			for (const type of types) {
 				const one = declaration(type, write.property);
-				if (one === undefined) continue;
+				if (one === undefined) {
+					if (prior && !prior.has(type)) {
+						const held = carriedDeclaration(type, write.property);
+						if (held !== undefined) carriedTypes.push(held);
+					}
+					continue;
+				}
 				declarations.add(one);
 				if (!prior?.has(type)) added = true;
 			}
-			return added && declarations.size > 1;
+			if (added && declarations.size > 1) return true;
+			if (!carriedTypes.length) return false;
+			for (const type of types) {
+				const current = textHoldDeclaration(propertyOf(type, write.property));
+				if (current !== undefined) carriedTypes.push(current);
+			}
+			return textHeldBesideNumber(carriedTypes);
 		});
 	for (const operation of operations) {
 		const direct = order.directTargetTypes.get(operation.uuid);

@@ -674,6 +674,8 @@ key throughout the form. A generated ID stays local to its own row.
 Another create can reuse that ID exactly or choose it on one branch
 of a calculation. A blank answer appended to it can leave the ID
 unchanged. A fixed nonempty prefix or suffix always changes it.
+Keep the original ID among the sources of the longer text. A later
+calculation can strip the prefix and address the original case again.
 An unfiltered ID read from a literal or the same answer stays the same
 through consecutive changes. A typed lookup of that ID still checks
 the opening type. Keep an ID captured when the form opens separate
@@ -701,6 +703,10 @@ new opening type. An incoming link to one choice leaves the other choices’
 lists intact. A manual assignment has a separate type check on the case
 it carries. The link catalog and reference index use the same evidence
 (`automaticCarryInputs`), including a source with no case writes.
+Check a saved property's type against the case the form receives,
+even when the guard after the write restores the declared type.
+An incoming choice can change the write without changing the final
+connections (`automaticCarriedTypes`).
 Before a first publish, a rename of the selected case can use a Save to
 Case guard that writes its declared type again. An Advanced load that
 reads the answer directly omits that guard. A later connection belongs

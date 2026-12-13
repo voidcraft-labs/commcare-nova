@@ -2224,32 +2224,50 @@ describe("incremental maintenance", () => {
 		return { doc, source, own, change };
 	}
 
-	it("retains the unlike declarations finding for a lone write after an Android form link", async () => {
-		const { doc, own, change } = guardedObservation("int");
-		doc.modules[chosen.villages].caseListConfig = caseListConfig([
-			{ field: "observation", header: "Observation" },
-		]);
-		doc.refIndex = buildReferenceIndex(doc);
-		assertAdmittedDoc(doc);
-		const after = edit(doc, change);
-		const held = (app: BlueprintDoc) => [
-			...changesHeldAcrossUnlikeDeclarations(
-				app,
-				chosen.memberForm,
-				chosen.members,
-			),
-		];
-		expect(held(doc)).toEqual([]);
-		expect(after.forms[chosen.memberForm].caseOperations).toHaveLength(1);
-		expect(held(after)).toEqual([own.uuid]);
-		const result = readHqApp(await readBackInput(after, servedExport(after)));
-		expect(result.defects).toEqual([]);
-		expect(
-			result.kind === "read" ? [] : result.findings.map(({ code }) => code),
-		).toEqual([
-			"questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike",
-		]);
-	});
+	it.each(["column", "write only", "undeclared"] as const)(
+		"checks the incoming property for a lone write after an Android form link (%s)",
+		async (declaration) => {
+			const { doc, own, change } = guardedObservation("int");
+			if (declaration === "column")
+				doc.modules[chosen.villages].caseListConfig = caseListConfig([
+					{ field: "observation", header: "Observation" },
+				]);
+			if (declaration === "undeclared") {
+				const village = doc.caseTypes?.find((type) => type.name === "village");
+				if (!village) throw new Error("Expected a village case.");
+				village.properties = village.properties.filter(
+					(property) => property.name !== "observation",
+				);
+			}
+			doc.refIndex = buildReferenceIndex(doc);
+			assertAdmittedDoc(doc);
+			const after = edit(doc, change);
+			const held = (app: BlueprintDoc) => [
+				...changesHeldAcrossUnlikeDeclarations(
+					app,
+					chosen.memberForm,
+					chosen.members,
+				),
+			];
+			expect(held(doc)).toEqual([]);
+			expect(after.forms[chosen.memberForm].caseOperations).toHaveLength(1);
+			expect(held(after)).toEqual(
+				declaration === "undeclared" ? [] : [own.uuid],
+			);
+			const result = readHqApp(await readBackInput(after, servedExport(after)));
+			expect(result.defects).toEqual([]);
+			if (declaration === "undeclared") {
+				if (result.kind !== "read")
+					throw new Error(JSON.stringify(result.findings));
+				return;
+			}
+			expect(
+				result.kind === "read" ? [] : result.findings.map(({ code }) => code),
+			).toEqual([
+				"questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike",
+			]);
+		},
+	);
 
 	it("rechecks the receiving form when Android can pass a village to a saved answer before its guard", () => {
 		const { doc, source, change } = guardedObservation("date");

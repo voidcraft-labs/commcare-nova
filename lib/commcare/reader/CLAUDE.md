@@ -1290,8 +1290,13 @@ A change that holds one removes its line.
   shape no walk shows**: not yet held, under
   `questions/a-change-of-a-case-that-may-hold-several-types-writing-a-property-they-declare-unlike`
   (`operationOrder.ts::ORDER_CLAIMS.unlikeDeclarations`, at the block, or at the form for Case
-  Management's own change), from `validator/rules/caseOperations.ts::
-  changesHeldAcrossUnlikeDeclarations`: a met change where two of its types declare a property it
+  Management's own change). A skipped conversion can leave a direct ID
+  on either type. Keep the declared number beside the text in that case
+  too. A prior form can supply another type on Android even if the
+  receiving form has just one change. Check the type receiving the
+  property before any later guard assigns the final type.
+  The checks in `validator/rules/caseOperations.ts::
+  changesHeldAcrossUnlikeDeclarations` cover a met change where two of its types declare a property it
   writes unlike (text beside a number); a change the gate holds by `writesFitCaseTypes`'
   `possibleTypes` beyond the met types (after a conditional or calculated type change, or a
   menu's several types); a text write in the block of a conditional or calculated type change
