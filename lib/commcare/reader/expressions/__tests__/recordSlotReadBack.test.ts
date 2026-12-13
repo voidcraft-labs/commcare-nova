@@ -699,12 +699,17 @@ it("keeps unwritten case codes as Text across numeric and exact comparisons", as
 });
 
 it.each([
-	["rate", "visits"],
-	["visits", "rate"],
-])(
-	"keeps the whole number required by quotient when the form tests %s = %s",
-	async (left, right) => {
-		const filter = eq(prop("visit", "rate"), literal(1.5));
+	["rate", "visits", false],
+	["visits", "rate", false],
+	["rate", "visits", true],
+	["visits", "rate", true],
+] as const)(
+	"keeps the whole number required by quotient when the form tests %s = %s (quoted count %s)",
+	async (left, right, quoted) => {
+		const decimal = eq(prop("visit", "rate"), literal(1.5));
+		const filter = quoted
+			? and(decimal, eq(prop("visit", "visits"), literal("1")))
+			: decimal;
 		const displayCondition = eq(prop("visit", left), prop("visit", right));
 		const pairs = arith(
 			"quotient",

@@ -600,7 +600,19 @@ function suggestedType(entries: readonly ComparedType[]) {
  *  directly, so keep each property's own type where known. */
 export function agreedComparedTypes(
 	found: readonly ComparedEvidence[],
+	positions: readonly RequiredType[] = [],
 ): ComparedType[] {
+	// A required numeric operand rules out leaving the entire group as
+	// Text. Don't choose a type from its signature alone: the caller still
+	// has to try that type against the slots that read it.
+	const numeric = new Set<string>();
+	const whole = new Set<string>();
+	for (const one of positions) {
+		if (!one.candidates.every((type) => type === "int" || type === "decimal"))
+			continue;
+		numeric.add(keyOf(one));
+		if (!one.candidates.includes("decimal")) whole.add(keyOf(one));
+	}
 	const byProperty = new Map<string, ComparedType[]>();
 	const neighbors = new Map<string, Set<string>>();
 	const connect = (key: string, peer: string) => {
@@ -634,7 +646,9 @@ export function agreedComparedTypes(
 		}
 		const entries = [...group].flatMap((key) => byProperty.get(key) ?? []);
 		const shared = suggestedType(entries);
-		const required = entries.some((one) => one.equality === undefined);
+		const required =
+			entries.some((one) => one.equality === undefined) ||
+			[...group].some((key) => numeric.has(key));
 		const types = new Map<string, CasePropertyDataType>();
 		for (const key of group) {
 			const evidence = byProperty.get(key) ?? [];
@@ -663,6 +677,9 @@ export function agreedComparedTypes(
 		)
 			continue;
 		for (const [key, dataType] of types) {
+			// A decimal comparison accepts a whole number too. Leave an
+			// integer-only operand to the signature pass in that case.
+			if (dataType === "decimal" && whole.has(key)) continue;
 			const [caseType, property] = JSON.parse(key) as [string, string];
 			out.push({ caseType, property, dataType });
 		}

@@ -2068,22 +2068,14 @@ function withComparedTypes(
 		if (!equal(doc) && equal(withTypes(doc, asMoments)))
 			found.push(...asMoments);
 	});
-	const agreed = agreedComparedTypes(found);
-	const compared = withTypes(doc, agreed);
-	const typedByComparison = new Map(
-		agreed.map((one) => [
-			JSON.stringify([one.caseType, one.property]),
-			one.dataType,
-		]),
+	const agreed = agreedComparedTypes(
+		found,
+		required.map(({ one }) => one),
 	);
-	// A comparison with a decimal also accepts a whole number. Let an
-	// integer-only position try that narrower type against the source,
-	// even when another property supplied the decimal hint.
-	for (const { one } of required) {
-		if (one.candidates.length !== 1 || one.candidates[0] !== "int") continue;
-		const key = JSON.stringify([one.caseType, one.property]);
-		if (typedByComparison.get(key) === "decimal") typedByComparison.delete(key);
-	}
+	const compared = withTypes(doc, agreed);
+	const typedByComparison = new Set(
+		agreed.map((one) => JSON.stringify([one.caseType, one.property])),
+	);
 	return withRequiredTypes(
 		compared,
 		pending,
