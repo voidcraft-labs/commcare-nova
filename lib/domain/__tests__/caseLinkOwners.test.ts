@@ -10,7 +10,14 @@ import {
 	appCaseRelationCatalog,
 	caseRelationsForReadBack,
 } from "../appCaseRelations";
-import { eq, ifExpr, literal, prop, term } from "../expression/builders";
+import {
+	eq,
+	formField,
+	ifExpr,
+	literal,
+	prop,
+	term,
+} from "../expression/builders";
 import {
 	type FormCaseSelection,
 	type FormSelectionSource,
@@ -274,6 +281,31 @@ it("keeps both outcomes when independent choices can name the same case", () => 
 	changed.caseType = "clinic";
 	convert.caseType = "clinic";
 	check(false, false);
+
+	// Check supplies only the clinic choice. Even a cycle cannot turn
+	// that clinic into the independently selected visit by itself.
+	const checkForm = doc.forms[first.formUuid];
+	checkForm.formLinks = [next.link];
+	check(false, false);
+	doc.forms[last.formUuid].formLinks = [
+		{ ...next.link, uuid: testUuid("review-again") },
+	];
+	check(false, false);
+	// Android can now carry a visit into the clinic choice. The two
+	// selections can once again address the same physical case.
+	checkForm.caseOperations = [
+		{
+			uuid: testUuid("clinic-to-visit"),
+			id: "change",
+			action: "update",
+			caseType: "clinic",
+			target: { kind: "session" },
+			retype: "visit",
+		},
+	];
+	check(true, true);
+	doc.appSettings.runsOnlyOn = "web-apps";
+	check(false, false);
 });
 
 it("follows a supplied create ID from the selected case to the next form", () => {
@@ -298,6 +330,66 @@ it("follows a supplied create ID from the selected case to the next form", () =>
 	create.target = { kind: "new", expr: term(prop("visit", "case_id")) };
 	expect(edges()).toEqual([referral]);
 });
+
+it.each(["literal", "authored key"] as const)(
+	"keeps a supplied create ID through later changes to that case (%s)",
+	(kind) => {
+		const { doc, next, last } = linkedVisits();
+		const source = doc.forms[next.formUuid];
+		source.formLinks = [last.link];
+		const create: CaseOperation = {
+			uuid: testUuid("retry"),
+			id: "retry",
+			action: "create",
+			caseType: "clinic",
+			target:
+				kind === "literal"
+					? { kind: "new", expr: term(literal("visit-1")) }
+					: { kind: "new", idFrom: doc.fieldOrder[next.formUuid][0] },
+			name: term(literal("Clinic")),
+		};
+		const review: CaseOperation = {
+			uuid: testUuid("review-retry"),
+			id: "review",
+			action: "update",
+			caseType: "clinic",
+			target: { kind: "op", opUuid: create.uuid },
+			...(kind === "literal"
+				? { retype: "reviewed" }
+				: {
+						retypeExpression: term(literal("reviewed")),
+						placement: {
+							kind: "save-to-case" as const,
+							path: ["nova_operations", "review"],
+							noRetypeKeyGuard: true as const,
+						},
+					}),
+		};
+		const owners = () => {
+			const graph = appCaseRelationCatalog(doc);
+			return ["visit", "clinic", "reviewed"].filter(
+				(type) => graph.edges(type, "referral").length,
+			);
+		};
+		// A previously retyped visit can already have the supplied ID.
+		source.caseOperations = [create];
+		expect(owners()).toEqual(["visit", "clinic"]);
+		source.caseOperations = [create, review];
+		expect(owners()).toEqual(["visit", "reviewed"]);
+		if (review.placement?.kind === "save-to-case") {
+			// The usual key guard admits only the skipped condition here.
+			review.retypeCondition = eq(
+				formField(doc.fieldOrder[next.formUuid][0]),
+				literal("convert"),
+			);
+			expect(owners()).toEqual(["visit", "clinic", "reviewed"]);
+			delete review.placement.noRetypeKeyGuard;
+			expect(owners()).toEqual(["visit", "clinic"]);
+		}
+		create.target = { kind: "new" };
+		expect(owners()).toEqual(["visit"]);
+	},
+);
 
 it("filters typed changes by their opening type through a chain of updates", () => {
 	const { doc, last } = linkedVisits();
