@@ -873,6 +873,7 @@ export async function launchEntryPointAction(input: {
 						...searchInputInstanceValues(
 							supplier.caseListConfig?.searchInputs ?? [],
 							worker.search.inputValues,
+							{ opening: worker.search.defaultSearch },
 						),
 					],
 					results: snapshot,

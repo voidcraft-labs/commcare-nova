@@ -62,6 +62,8 @@ import {
 	inSubjectConstraint,
 	type SlotConstraint,
 } from "@/lib/domain/expression";
+import { isSearchPromptConstraint } from "@/lib/domain/expression/profiles";
+import { countedSearchAnswer } from "@/lib/domain/expression/ruleSets";
 import { isAnsweredCall, isAnsweredDefault } from "./answeredCondition";
 import { BetweenCard, betweenDefault } from "./cards/BetweenCard";
 import { ComparisonCard, comparisonDefault } from "./cards/ComparisonCard";
@@ -280,6 +282,18 @@ export function isPredicateCardValue(
 	return (
 		Object.hasOwn(predicateCardSchemas, value.kind) &&
 		(value.kind !== "call" || isAnsweredCall(value))
+	);
+}
+
+/** A logical Search check may use a value directly as one of its tests. */
+export function isSearchCheckValue(
+	value: Expression,
+	context: ExpressionContext,
+) {
+	return (
+		isSearchPromptConstraint(context.slot.slot) &&
+		(countedSearchAnswer(value) !== undefined ||
+			(value.kind === "call" && value.fn === "contains"))
 	);
 }
 

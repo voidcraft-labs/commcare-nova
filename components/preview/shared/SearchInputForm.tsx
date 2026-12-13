@@ -45,8 +45,10 @@ import {
 	type Ref,
 	useCallback,
 	useEffect,
+	useEffectEvent,
 	useId,
 	useImperativeHandle,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -272,6 +274,8 @@ interface SearchInputFormProps {
 	 *  for range bounds; bare `<name>` otherwise. Mirrors the
 	 *  runtime-bindings layer's input-value contract verbatim. */
 	readonly value: SearchInputValues;
+	/** The manager's raw defaults until the worker edits or submits. */
+	readonly openingAnswers?: SearchInputValues;
 	readonly widgetAnswers?: (
 		draft: SearchInputValues,
 		cleared?: boolean,
@@ -337,6 +341,7 @@ export function SearchInputForm({
 	evaluateOnDevice,
 	environment,
 	value,
+	openingAnswers,
 	onChange,
 	onInterruptedDraft,
 	onSubmit,
@@ -350,6 +355,7 @@ export function SearchInputForm({
 	const [validationState, setValidationState] = useState({
 		scopeKey,
 		attempted: false,
+		openingBlocked: false,
 		errors: new Map<string, string>() as ReadonlyMap<string, string>,
 	});
 	const validationAttempted =
@@ -393,12 +399,32 @@ export function SearchInputForm({
 	const awaitingWorker =
 		session !== undefined && awaitsPreviewIdentity(session);
 	const readSession = awaitingWorker ? undefined : session;
-	/* What a check is judged against. A refusal judged against one of them
-	 * stands only while every one is still the same. */
+	// Settling older Results rebuilds the route's completed answers and
+	// form command. Only choice lists read those. A change that withdraws
+	// a choice changes the draft below. Checks read these instances alone.
+	const { doc, moduleUuid, lookup, sessionData, caseDatabase, openingSearch } =
+		environment;
+	const checkEnvironment = useMemo<PreviewSearchEnvironment>(
+		() => ({
+			doc,
+			moduleUuid,
+			lookup,
+			sessionData,
+			caseDatabase,
+			openingSearch,
+		}),
+		[doc, moduleUuid, lookup, sessionData, caseDatabase, openingSearch],
+	);
 	const condition = searchConditionOf({ filter, searchCondition });
 	const judgedWorld = useMemo<SearchCheckWorld>(
-		() => ({ scopeKey, searchInputs, filter: condition, environment, session }),
-		[scopeKey, searchInputs, condition, environment, session],
+		() => ({
+			scopeKey,
+			searchInputs,
+			filter: condition,
+			environment: checkEnvironment,
+			session,
+		}),
+		[scopeKey, searchInputs, condition, checkEnvironment, session],
 	);
 	/* A check that reads data the worker's device lacks (a place key of a
 	 * worker assigned nowhere) is Core's refusal of the Search screen, which
@@ -411,6 +437,14 @@ export function SearchInputForm({
 	// handlers update it synchronously so the rendered inputs stay
 	// responsive; one debounced effect emits upward.
 	const [sourceDraft, setDraft] = useState<SearchInputValues>(value);
+	// A local edit replaces the opening response before the debounce fires.
+	// When the parent acknowledges it, the run retires openingAnswers even
+	// if the worker has already returned every widget to its initial value.
+	const opening =
+		sourceDraft === value &&
+		(!validationAttempted || validationState.openingBlocked)
+			? openingAnswers
+			: undefined;
 	const choicesRead = useMemo(
 		() =>
 			readPreviewScreen(() =>
@@ -421,9 +455,9 @@ export function SearchInputForm({
 						}
 					: refreshSearchChoices(
 							searchInputs,
-							sourceDraft,
+							opening ?? sourceDraft,
 							readSession,
-							environment,
+							opening ? { ...environment, openingSearch: true } : environment,
 							platformRules.searchChoiceOrder,
 						),
 			),
@@ -432,10 +466,18 @@ export function SearchInputForm({
 			sourceDraft,
 			readSession,
 			environment,
+			opening,
 			platformRules.searchChoiceOrder,
 		],
 	);
-	if (choicesRead.kind === "read" && choicesRead.value.answers !== sourceDraft)
+	// The manager already checked the starting selection when it opened.
+	// Copying its answers into the widgets would restore saved addresses
+	// that Web Apps leaves out of a manual submission.
+	if (
+		!opening &&
+		choicesRead.kind === "read" &&
+		choicesRead.value.answers !== sourceDraft
+	)
 		setDraft(choicesRead.value.answers);
 	const [addressScope, setAddressScope] = useState<{
 		readonly key: string;
@@ -530,8 +572,14 @@ export function SearchInputForm({
 		[platformRules.searchRangeStartingValue, searchInputs, sourceDraft],
 	);
 	const draft = displayed.draft;
-	const validateSubmission = useCallback(
-		async (candidate: SearchInputValues, quiet = false) => {
+	// Capture earlier answers when the worker presses Search. Resolving an
+	// older request can rebuild them without changing this draft or its choices.
+	const judgeSubmission = useCallback(
+		async (
+			candidate: SearchInputValues,
+			submissionEnvironment: PreviewSearchEnvironment,
+			quiet = false,
+		) => {
 			const request = ++validationRequestRef.current;
 			const superseded = () => request !== validationRequestRef.current;
 			const caseListConfig = {
@@ -542,88 +590,32 @@ export function SearchInputForm({
 				...(filter !== undefined ? { filter } : {}),
 				...(searchCondition !== undefined ? { searchCondition } : {}),
 			};
-			let errors: ReturnType<
-				SearchInputValidationModule["searchInputSubmissionErrors"]
+			let result: Awaited<
+				ReturnType<SearchInputValidationModule["manualSearchSubmission"]>
 			>;
 			try {
 				const validation = await loadSearchInputValidation();
-				errors =
-					evaluateOnDevice === undefined
-						? validation.searchInputSubmissionErrors(
-								platformRules,
-								caseListConfig,
-								caseType?.name,
-								candidate,
-								session,
-								environment,
-								{ language },
-							)
-						: await validation.searchInputSubmissionErrorsOnDevice(
-								platformRules,
-								caseListConfig,
-								caseType?.name,
-								candidate,
-								session,
-								environment,
-								{ evaluateOnDevice, language },
-							);
+				if (superseded()) return undefined;
+				result = await validation.manualSearchSubmission(
+					platformRules,
+					caseListConfig,
+					caseType?.name,
+					candidate,
+					session,
+					submissionEnvironment,
+					{
+						evaluateOnDevice,
+						language,
+						openingAnswers: quiet ? undefined : opening,
+					},
+				);
 			} catch (error) {
 				// A rejection from a request a later draft has already superseded
 				// says nothing about the draft on screen: a retired worker runtime
 				// or a slow pattern evaluation must not paint a failure over a
 				// newer draft that judged clean.
 				if (superseded()) return undefined;
-				throw error;
-			}
-			if (superseded()) return undefined;
-			lastValidatedDraftRef.current = candidate;
-			setValidationFailure(undefined);
-			setCheckRefusal(undefined);
-			/* A quiet judgment (the search Web Apps runs after Clear) paints
-			 * nothing: Web Apps' `query.js::updateSearchResults` skips the
-			 * request while a required field is blank and shows no error, and
-			 * Clear has already removed every earlier one. */
-			setValidationState(
-				quiet
-					? { scopeKey, attempted: false, errors: new Map() }
-					: { scopeKey, attempted: errors.size > 0, errors },
-			);
-			return errors;
-		},
-		[
-			caseType?.name,
-			language,
-			evaluateOnDevice,
-			filter,
-			searchCondition,
-			environment,
-			platformRules,
-			scopeKey,
-			searchInputs,
-			session,
-		],
-	);
-
-	useEffect(
-		() => () => {
-			validationRequestRef.current += 1;
-		},
-		[],
-	);
-
-	// Once feedback is visible, keep it in step with the corrected draft. This
-	// path runs only after the worker has attempted Search; ordinary typing pays
-	// no CSQL compilation cost.
-	/* The judged validation, with the one failure that is not a prompt
-	 * error caught here: the worker's Pattern engine refusing a pattern, or
-	 * the Search runtime being unavailable. Reported once per attempt and
-	 * cleared by the next judged pass. */
-	const judgeSubmission = useCallback(
-		async (candidate: SearchInputValues, quiet = false) => {
-			try {
-				return await validateSubmission(candidate, quiet);
-			} catch (error) {
-				lastValidatedDraftRef.current = candidate;
+				lastValidatedDraftRef.current = draft;
 				const refused = previewDataRefusalOf(error);
 				if (refused !== undefined) {
 					setCheckRefusal({ world: judgedWorld, reason: refused.reason });
@@ -635,10 +627,58 @@ export function SearchInputForm({
 				});
 				return undefined;
 			}
+			if (superseded()) return undefined;
+			const { errors, openingBlocked } = result;
+			lastValidatedDraftRef.current = draft;
+			setValidationFailure(undefined);
+			setCheckRefusal(undefined);
+			/* A quiet judgment (the search Web Apps runs after Clear) paints
+			 * nothing: Web Apps' `query.js::updateSearchResults` skips the
+			 * request while a required field is blank and shows no error, and
+			 * Clear has already removed every earlier one. */
+			setValidationState(
+				quiet
+					? {
+							scopeKey,
+							attempted: false,
+							openingBlocked: false,
+							errors: new Map(),
+						}
+					: { scopeKey, attempted: errors.size > 0, openingBlocked, errors },
+			);
+			return result;
 		},
-		[judgedWorld, scopeKey, validateSubmission],
+		[
+			caseType?.name,
+			draft,
+			language,
+			opening,
+			evaluateOnDevice,
+			filter,
+			searchCondition,
+			judgedWorld,
+			platformRules,
+			scopeKey,
+			searchInputs,
+			session,
+		],
 	);
 
+	// Only Search is disabled during a check. An edit or a replacement
+	// opening retires the pending press as soon as the new inputs commit,
+	// even before the first error, when no correction check will follow.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a request belongs to the draft, opening and device inputs captured by judgeSubmission.
+	useLayoutEffect(() => {
+		setValidating(false);
+		return () => {
+			validationRequestRef.current += 1;
+		};
+	}, [judgeSubmission, choicesRead.kind]);
+
+	// Once feedback is visible, keep it in step with the corrected draft. This
+	// path runs only after the worker has attempted Search; ordinary typing pays
+	// no CSQL compilation cost.
+	const correctionEnvironment = useEffectEvent(() => environment);
 	useEffect(() => {
 		if (
 			awaitingWorker ||
@@ -648,7 +688,7 @@ export function SearchInputForm({
 		) {
 			return;
 		}
-		void judgeSubmission(draft);
+		void judgeSubmission(draft, correctionEnvironment());
 	}, [
 		awaitingWorker,
 		draft,
@@ -661,6 +701,14 @@ export function SearchInputForm({
 	 * condition it can; a pattern-bearing one is judged in the Search
 	 * worker against the same draft, and shows no mark until that verdict
 	 * lands (never a guess). */
+	const markAnswers = opening ?? draft;
+	const markEnvironment = useMemo(
+		() =>
+			opening
+				? { ...checkEnvironment, openingSearch: true as const }
+				: checkEnvironment,
+		[checkEnvironment, opening],
+	);
 	const requiredRead = useMemo(
 		() =>
 			readPreviewScreen(() =>
@@ -669,18 +717,19 @@ export function SearchInputForm({
 					: searchInputRequiredMarks(
 							platformRules,
 							searchInputs,
-							draft,
+							markAnswers,
 							readSession,
-							environment,
+							markEnvironment,
 						),
 			),
-		[draft, environment, platformRules, searchInputs, readSession],
+		[markAnswers, markEnvironment, platformRules, searchInputs, readSession],
 	);
 	const requiredMarks =
 		requiredRead.kind === "read" ? requiredRead.value : undefined;
 	const [deviceMarks, setDeviceMarks] = useState<
 		| {
 				readonly draft: SearchInputValues;
+				readonly environment: typeof markEnvironment;
 				readonly marks: ReadonlyMap<string, boolean>;
 		  }
 		| undefined
@@ -700,13 +749,18 @@ export function SearchInputForm({
 		void searchInputRequiredMarksOnDevice(
 			platformRules,
 			searchInputs,
-			draft,
+			markAnswers,
 			readSession,
-			environment,
+			markEnvironment,
 			{ evaluateOnDevice },
 		).then(
 			(marks) => {
-				if (!cancelled) setDeviceMarks({ draft, marks });
+				if (!cancelled)
+					setDeviceMarks({
+						draft: markAnswers,
+						environment: markEnvironment,
+						marks,
+					});
 			},
 			() => {
 				/* Left unmarked; the submit path reports the failure. */
@@ -716,9 +770,9 @@ export function SearchInputForm({
 			cancelled = true;
 		};
 	}, [
-		draft,
 		evaluateOnDevice,
-		environment,
+		markAnswers,
+		markEnvironment,
 		needsDeviceMarks,
 		platformRules,
 		readSession,
@@ -726,7 +780,8 @@ export function SearchInputForm({
 	]);
 	const requiredNow = (input: VisibleSearchInputDef): boolean =>
 		requiredMarks?.get(input.name) ??
-		(deviceMarks?.draft === draft
+		(deviceMarks?.draft === markAnswers &&
+		deviceMarks.environment === markEnvironment
 			? deviceMarks.marks.get(input.name)
 			: undefined) ??
 		false;
@@ -762,7 +817,7 @@ export function SearchInputForm({
 	// scheduling. Without the stamp the parent's own `setValues(...)`
 	// call would loop back through this form as a synthetic emission
 	// 300 ms later.
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (value !== lastEmittedRef.current) {
 			lastEmittedRef.current = value;
 			setDraft(value);
@@ -867,24 +922,36 @@ export function SearchInputForm({
 				: applied.answers;
 		});
 	};
-	const submit = async (candidate: SearchInputValues, quiet = false) => {
+	const submit = async (quiet = false) => {
 		if (onSubmit === undefined || awaitingWorker) return;
+		const posted = widgetAnswers(draft);
 		setValidating(true);
 		// Only the newest validation can retire the busy state.
-		const posted = widgetAnswers(candidate);
-		const judged = judgeSubmission(posted, quiet);
+		const judged = judgeSubmission(posted, environment, quiet);
 		const request = validationRequestRef.current;
 		try {
-			const errors = await judged;
-			if (request === validationRequestRef.current && errors?.size === 0)
-				onSubmit(posted);
+			const result = await judged;
+			if (request === validationRequestRef.current && result?.errors.size === 0)
+				onSubmit(result.values);
 		} finally {
 			if (request === validationRequestRef.current) setValidating(false);
 		}
 	};
+	// Clear also resets the parent's run. Wait for that controlled draft
+	// to reach the widgets before judging it, so its own acknowledgement
+	// cannot retire the quiet search.
+	const searchOnClear = useRef(false);
+	const submitCleared = useEffectEvent(() => submit(true));
+	useLayoutEffect(() => {
+		if (!searchOnClear.current || sourceDraft !== lastEmittedRef.current)
+			return;
+		searchOnClear.current = false;
+		void submitCleared();
+	}, [sourceDraft]);
 	useImperativeHandle(clearRef, () => ({
 		clear(alsoSearch) {
 			validationRequestRef.current += 1;
+			searchOnClear.current = alsoSearch;
 			const cleared = widgetAnswers(new Map(), true);
 			lastEmittedRef.current = cleared;
 			setDraft(cleared);
@@ -893,11 +960,15 @@ export function SearchInputForm({
 			addressBlanks().typed.clear();
 			setAddressReset((previous) => previous + 1);
 			lastValidatedDraftRef.current = undefined;
-			setValidationState({ scopeKey, attempted: false, errors: new Map() });
+			setValidationState({
+				scopeKey,
+				attempted: false,
+				openingBlocked: false,
+				errors: new Map(),
+			});
 			setCheckRefusal(undefined);
 			setValidationFailure(undefined);
 			setValidating(false);
-			if (alsoSearch) void submit(cleared, true);
 		},
 	}));
 	const submitAvailable = onSubmit !== undefined;
@@ -1020,7 +1091,7 @@ export function SearchInputForm({
 				onSubmit={async (event) => {
 					event.preventDefault();
 					if (!submitAvailable || validating || awaitingWorker) return;
-					await submit(draft);
+					await submit();
 				}}
 			>
 				<div

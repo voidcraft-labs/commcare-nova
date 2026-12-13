@@ -22,6 +22,7 @@ import {
 	restoreSearchRun,
 	type SearchRunState,
 	searchScreenOpeningCovered,
+	untouchedSearchAnswers,
 	webSearchOpeningState,
 	withHiddenValues,
 } from "../engine/searchRunState";
@@ -37,6 +38,7 @@ import {
 } from "./useSearchRangeOpening";
 export interface SearchInputRunState {
 	readonly defaults: SearchInputValues;
+	readonly openingAnswers?: SearchInputValues;
 	readonly openingMessage?: string;
 	readonly retryOpening?: () => void;
 	/** The starting values cannot open, and trying again finds the same
@@ -281,6 +283,7 @@ export function useSearchInputRunState(args: {
 		openingMessage: ranges.message,
 		openingStopped: ranges.stopped,
 		defaults: current.defaults,
+		openingAnswers: untouchedSearchAnswers(current),
 		draft: current.draft,
 		submitted,
 		draftActive: hasNonEmptyValue(current.draft),

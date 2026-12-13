@@ -694,6 +694,23 @@ def _filter_row(value):
     return {"property": "_xpath_query", "defaultValue": value, "doc_type": "DefaultCaseSearchProperty"}
 
 
+def checks_of_search_answers(authoring, app_id):
+    """Both fields match ordinary properties. Neither supplies a quoted filter."""
+    from proof.matrix.bases.search import RECUT_ROW, field, save_search
+
+    code = _answer("client_code")
+    save_search(
+        authoring, app_id, 1, auto_launch=True, rows=[RECUT_ROW], step="search:checks-of-answers",
+        fields=[
+            field("village", "Village", validation_test=f"count({code}) > 0",
+                  validation_text="Enter a code or include blank codes"),
+            field("client_code", "Client code", allow_blank_value=True,
+                  validation_test=f"not(count({code}) and contains({code}, \"'\") and contains({code}, '\"'))",
+                  validation_text="Use one kind of quotation mark"),
+        ],
+    )
+
+
 def field_matching_the_owner(authoring, app_id):
     """Clients given an excluded Search field named ``owner_id``, and the filter row that searches for the cases that
     owner holds once the field is answered."""

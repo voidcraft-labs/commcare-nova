@@ -15,7 +15,6 @@ import {
 	unknownDeviceTimeZoneMessage,
 } from "@/lib/domain/deviceTimeZone";
 import type { ScalarHeld } from "@/lib/domain/expression/typeChecker";
-import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import type { DeviceLocation } from "@/lib/domain/locationCapture";
 import {
 	evaluateChoiceProjection,
@@ -49,7 +48,6 @@ import type { ResolvedPreviewIdentity } from "./identity";
 import { openingCaseAssignments } from "./openingCaseAssignments";
 import { openingSearchAnswers } from "./openingSearchAnswers";
 import type { PreviewDevice } from "./previewDevice";
-import { searchInputInstanceValues } from "./runtimeBindings";
 import {
 	replayAllowedMs,
 	SubmissionCheckTooLongError,
@@ -126,18 +124,9 @@ function buildCaseCalculationEngine(
 	const search = module && knownSearches.get(module);
 	const lookup = restoreOpeningLookup(opening.lookup);
 	const caseDatabase = restoreOpeningCases(opening.cases);
-	const menu = module && menuWithInheritedCaseSettings(doc, module);
 	let searchAnswers: ReadonlyMap<string, string> | undefined;
 	if (search) {
-		const supplied = new Map(search.answers);
-		searchAnswers = opening.endpointSearches?.some(
-			(frame) => frame.menu === module,
-		)
-			? searchInputInstanceValues(
-					menu ? (menu.caseListConfig?.searchInputs ?? []) : [],
-					supplied,
-				)
-			: supplied;
+		searchAnswers = new Map(search.answers);
 	} else if (opening.startingSearchAnswers) {
 		searchAnswers = new Map(opening.startingSearchAnswers);
 	} else if (module) {

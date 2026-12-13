@@ -647,6 +647,7 @@ function SearchBeforeForm({
 										source.doc.modules[menu]?.caseListConfig?.searchInputs ??
 											[],
 										new Map(Object.entries(search.answers)),
+										{ opening: search.automatic },
 									),
 								([name, answer]): [string, string] => [name, answer],
 							),

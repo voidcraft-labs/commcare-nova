@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { addressChoiceSearch } from "@/lib/commcare/__tests__/searchPromptFixture";
 import {
 	advancedSearchInputDef,
 	hiddenSearchInputDef,
@@ -10,6 +11,7 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	count,
 	type Expression,
 	eq,
 	gt,
@@ -101,6 +103,152 @@ it.each([
 		expect(opened.draft).toContainEqual({ name: "name", value: expected });
 	},
 );
+
+it("drops a choice supplied by a saved address on the first Search press", async () => {
+	const { doc, lookup } = addressChoiceSearch();
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing worker");
+	const context = {
+		identity,
+		device: webAppsDevice(),
+		cases: { rows: [], indices: [] },
+		lookup,
+	};
+	const moduleUuid = doc.moduleOrder[0];
+	const opening = await evaluateSearch(doc, { moduleUuid }, context);
+	expect(opening.draft).toContainEqual({ name: "district", value: "south" });
+	const pressed = await evaluateSearch(
+		doc,
+		{ moduleUuid, answers: [] },
+		context,
+	);
+	expect(pressed.submitted).toEqual([{ name: "case_name", value: "Ada" }]);
+
+	doc.modules[moduleUuid].caseSearchConfig = { workflow: "skipToResults" };
+	const automatic = await evaluateSearch(doc, { moduleUuid }, context);
+	expect(automatic.submitted).toContainEqual({
+		name: "district",
+		value: "south",
+	});
+	const manual = await evaluateSearch(
+		doc,
+		{
+			moduleUuid,
+			submitted: automatic.submitted,
+			entry: {
+				draft: automatic.draft,
+				errors: {},
+				defaultSearch: true,
+				responseReplaced: true,
+			},
+			answers: [],
+		},
+		context,
+	);
+	expect(manual.defaultSearch).toBe(false);
+	expect(manual.submitted).toEqual(pressed.submitted);
+});
+
+it("counts a saved address at opening and checks the posted values after the worker edits", async () => {
+	const village = testUuid("opening-address");
+	const doc = buildDoc({
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseSearchConfig: {},
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs: [
+						{
+							uuid: village,
+							kind: "address",
+							type: "address",
+							name: "village",
+							label: "Village",
+							savedDefault: "Old address",
+						},
+						simpleSearchInputDef(
+							testUuid("address-name"),
+							"case_name",
+							"Name",
+							"text",
+							"case_name",
+							{
+								required: {
+									when: gt(count(term(input(village))), literal(0)),
+									message: "Please add a name.",
+								},
+							},
+						),
+					],
+				},
+			},
+		],
+	});
+	const moduleUuid = doc.moduleOrder[0];
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing identity");
+	const context = {
+		identity,
+		device: webAppsDevice(),
+		cases: { rows: [], indices: [] },
+		lookup: { projectRevision: "0", definitions: [], rowsByTable: new Map() },
+	};
+	const initial = await evaluateSearch(
+		doc,
+		{ moduleUuid, answers: [] },
+		context,
+	);
+	expect(initial.errors).toEqual({ case_name: "Please add a name." });
+	expect(initial.hasSubmitted).toBe(false);
+	expect(initial.draft).toEqual([]);
+	const entry = { draft: initial.draft, errors: initial.errors };
+	const revised = await evaluateSearch(
+		doc,
+		{ moduleUuid, entry, answers: [{ name: "case_name", value: "Ada" }] },
+		context,
+	);
+	expect(revised.errors).toEqual({});
+	expect(revised.submitted).toEqual([{ name: "case_name", value: "Ada" }]);
+	const android = await evaluateSearch(
+		doc,
+		{ moduleUuid, answers: [] },
+		{ ...context, device: androidDevice() },
+	);
+	expect(android.hasSubmitted).toBe(true);
+	expect(android.errors).toEqual({});
+	expect(android.submitted).toEqual([]);
+
+	// A registration return has no widget post. A Search-first menu still
+	// checks its initialized answers, so the saved address requires a name.
+	const replay = await evaluateSearch(
+		doc,
+		{ moduleUuid, registrationReturn: true },
+		context,
+	);
+	expect(replay.errors).toEqual({ case_name: "Please add a name." });
+	expect(replay.hasSubmitted).toBe(false);
+
+	doc.modules[moduleUuid].caseSearchConfig = { workflow: "skipToResults" };
+	const automatic = await evaluateSearch(doc, { moduleUuid }, context);
+	expect(automatic.defaultSearch).toBe(true);
+	expect(automatic.errors).toEqual({});
+	expect(automatic.submitted).toEqual([
+		{ name: "village", value: "Old address" },
+	]);
+	expect(automatic.expressionValues.get("village")).toBe("Old address");
+	const restored = await evaluateSearch(
+		doc,
+		{
+			moduleUuid,
+			submitted: automatic.submitted,
+			entry: { draft: automatic.draft, errors: {}, defaultSearch: true },
+		},
+		context,
+	);
+	expect(restored.expressionValues.get("village")).toBe("Old address");
+});
 
 it("keeps the search draft and validation between bounded calls, and submits hidden values only after correction", async () => {
 	const name = testUuid("11111111-1111-4111-8111-111111111111");
@@ -758,18 +906,24 @@ it("evaluates a child Search choice against its completed named parent query", (
 	expect(
 		slotContext(doc, slot, new Map())?.searchChoiceSuppliers?.get(parent),
 	).toBe("parent_results");
-	expect(
+	const options = (earlier: Record<string, string>) =>
 		resolveSearchInputChoices(
 			prompt,
 			{ context: {}, user: {}, userPropertySlugs: {} },
 			{
 				doc,
 				moduleUuid: child,
-				earlierSearchAnswers: new Map([[parent, { cohort: "Pilot" }]]),
+				earlierSearchAnswers: new Map([[parent, earlier]]),
 			},
 			new Map([["cohort", "Different child answer"]]),
-		),
-	).toMatchObject([{ label: "cohort", value: "Pilot" }]);
+		);
+	expect(options({ cohort: "Pilot" })).toMatchObject([
+		{ label: "cohort", value: "Pilot" },
+	]);
+	expect(options({ cohort: "" })).toMatchObject([
+		{ label: "cohort", value: "" },
+	]);
+	expect(options({ other: "Answer" })).toEqual([]);
 	const withoutInline: typeof doc = {
 		...doc,
 		modules: {

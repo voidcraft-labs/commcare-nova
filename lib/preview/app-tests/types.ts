@@ -473,6 +473,8 @@ export type AppTestScreen =
 			aliasLinks?: import("@/lib/case-store/aliasLinkWitness").AliasLinkWitnesses;
 			entryChoices?: readonly PreviewEntryChoice[];
 			heldEntryValues?: Readonly<Record<string, string>>;
+			/** The registration's projected answer fields. A retained empty
+			 * value is an answer the query manager actually kept. */
 			searchAnswers?: readonly { name: string; value: string }[];
 			/** What the module's search returned to this entry, taken once
 			 * when the entry opens and read by every step and the submission

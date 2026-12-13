@@ -82,6 +82,8 @@ export interface ServerSearchWorld {
 /** What the worker did on the records screen. */
 export interface ServerSearchRequest {
 	readonly completeForForm?: boolean;
+	/** Reopen the menu's query for a form after registering a case. */
+	readonly registrationReturn?: true;
 	readonly selectingForModuleUuid?: Uuid;
 	readonly advancedListItem?: boolean;
 	readonly formEntry?: {
@@ -196,6 +198,7 @@ export async function serverRecordsRead(
 			entry: request.entry,
 			answers: request.answers,
 			completeForForm: request.completeForForm,
+			registrationReturn: request.registrationReturn,
 		},
 		{
 			identity: world.identity,
@@ -263,6 +266,7 @@ export async function serverRecordsRead(
 					moduleUuid: request.moduleUuid,
 					caseListConfig: searchConfig,
 					answers: search.inputValues,
+					openingSearch: search.openingSearch,
 					session,
 					sessionData: step.data,
 					caseDatabase: world.deviceCases,
@@ -400,7 +404,10 @@ export async function serverRecordsRead(
 													caseType,
 													moduleUuid: request.moduleUuid,
 												},
-												search.defaultSearch,
+												{
+													defaultSearch: search.defaultSearch,
+													openingSearch: search.openingSearch,
+												},
 												request.endpointCaseIds,
 												inheritedOwnerRule
 													? search.authoredExcludedOwnerIds

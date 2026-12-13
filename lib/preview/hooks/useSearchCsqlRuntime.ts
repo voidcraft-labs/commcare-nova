@@ -120,6 +120,7 @@ export type SubmissionValuesState =
 export interface SearchSubmission {
 	readonly key: string;
 	readonly answers: SearchInputValues;
+	readonly openingSearch?: boolean;
 }
 
 /** A failed restore and a failed table load have different retries. */
@@ -342,6 +343,7 @@ export function useSubmittedSearchDeviceValues(args: {
 				moduleUuid,
 				caseListConfig,
 				answers: submission.answers,
+				openingSearch: submission.openingSearch,
 				session: input.session,
 				sessionData: input.args.sessionData,
 				caseDatabase: input.deviceCases.snapshot,

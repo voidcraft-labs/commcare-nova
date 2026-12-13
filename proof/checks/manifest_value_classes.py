@@ -9003,54 +9003,48 @@ def standalone_result_detail_without_prompt(use, manifest):
     return not any(isinstance(prompt, dict) and prompt.get("name") == name for prompt in search.get("properties", ()))
 
 
-def standalone_result_calculation(use, manifest):
+def search_result_calculation(use, manifest):
     """Check the worker scope and the actual answer paths of a result calculation."""
     at, detail, kind, module = _detail_of(use)
-    if at is None or at.key != "field" or not isinstance(at.value, str):
+    if kind is None or at.key != "field" or not isinstance(at.value, str):
         return False
     if (standalone_result_detail_text(use, manifest) or standalone_result_list_text(use, manifest)
             or standalone_result_detail_fixed_text(use, manifest)
             or standalone_result_detail_without_prompt(use, manifest)):
         return False
     search = module.get("search_config")
-    if (not isinstance(search, dict) or search.get("inline_search") is True or search.get("case_search_endpoint_id")
+    # HQ validates the entire case detail before any roster branch can run (validate_detail_columns).
+    if (not isinstance(search, dict) or search.get("auto_launch") is not True or search.get("case_search_endpoint_id")
             or (at.nearest("Application") or {}).get("cloudcare_enabled") is not True
             or at.owner.get("format", "plain") not in {"plain", "markdown"} or not at.owner.get("useXpathExpression")):
         return False
     tree = expression_tree(at.value)
-    outer = _call_of(tree, "if", 3) or _call_of(tree, "cond", 3)
-    roster = expression_tree("count(current()/../../results) > 0")
-
-    def answer_reads(node):
-        if not isinstance(node, list):
-            return
-        if node[:2] == ["path", "instance:search-input:results"]:
-            yield node
-        else:
-            for item in node:
-                yield from answer_reads(item)
-
-    guarded = outer is not None and outer[0] == roster
-    if guarded:
-        if list(answer_reads(outer[2])):
-            return False
-        result = outer[1]
-    elif (kind == "short" and search.get("auto_launch") is True
-          and not (module.get("case_list") or {}).get("show") and not detail.get("case_tile_template")):
-        result = tree
-    else:
+    if tree is None:
         return False
+    instance = "search-input:results"
+    inline = search.get("inline_search") is True
+    if inline:
+        # CaseSearch.get_instance_name supplies the query datum for both physical details.
+        name = search.get("instance_name") or "inline"
+        if (not _inline_search(module) or detail.get("case_tile_template")
+                or any(tab.get("has_nodeset") for tab in detail.get("tabs", ()))
+                or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z]\w*", name)):
+            return False
+        instance += f":{name}"
+    rows = f"instance('{instance}')/input/field"
+    rows_present = expression_tree(f"count({rows}) > 0")
     offered = {}
     for prompt in search.get("properties", ()):
         name = prompt.get("name") if isinstance(prompt, dict) else None
-        if not isinstance(name, str) or not _search_input_name(name) or "'" in name:
+        if not isinstance(name, str) or not _search_input_name(name):
             continue
         offered.setdefault(name, []).append(prompt)
-    paths = [expression_tree(f"instance('search-input:results')/input/field[@name = '{name}']")
-             for name, prompts in offered.items() if len(prompts) == 1 and (
+    paths = [expression_tree(f"{rows}[@name = '{name}']")
+             for name, prompts in offered.items() if len(prompts) == 1 and not prompts[0].get("is_group") and (
                  _result_prompt_exports_answer(prompts[0]) or
                  (prompts[0].get("hidden") and not prompts[0].get("appearance")
                   and prompts[0].get("input_") in (None, "")))]
+
     def admissible(node, *, submitted=False):
         if not isinstance(node, list) or not node:
             return False
@@ -9065,16 +9059,24 @@ def standalone_result_calculation(use, manifest):
                     and admissible(left, submitted=submitted) and admissible(right, submitted=submitted))
         if kind == "call":
             name, args = parts
+            # A guard still reads the submitted query. It cannot supply an answer on the ordinary case route.
+            if name == "if" and len(args) == 3 and args[0] == rows_present:
+                return submitted and args[1] in paths and args[2] == ["text", ""]
+            # Core's XPathCountFunc requires a nodeset. Only a path supplies one here, and
+            # the inline presence check counts the named answer itself.
+            if name == "count":
+                return (len(args) == 1 and args[0][0] == "path" and (not inline or args[0] in paths)
+                        and admissible(args[0], submitted=submitted))
             accepted = {
                 "concat": len(args) >= 2, "if": len(args) == 3, "cond": len(args) == 3,
-                "count": len(args) == 1, "string": len(args) == 1, "not": len(args) == 1,
+                "string": len(args) == 1, "not": len(args) == 1,
                 "true": not args, "false": not args,
             }
             return accepted.get(name, False) and all(admissible(arg, submitted=submitted) for arg in args)
         if kind != "path":
             return False
         root, _, predicates, steps = parts
-        if root == "instance:search-input:results":
+        if root == f"instance:{instance}":
             return submitted and node in paths
         if root not in {"relative", "instance:casedb"}:
             return False
@@ -9084,9 +9086,13 @@ def standalone_result_calculation(use, manifest):
             admissible(predicate, submitted=submitted) for predicate in predicates
         )
 
-    return ((guarded or bool(list(answer_reads(result))))
-            and admissible(result, submitted=True)
-            and (not guarded or admissible(outer[2])))
+    if not inline:
+        outer = _call_of(tree, "if", 3) or _call_of(tree, "cond", 3)
+        if outer and outer[0] == expression_tree("count(current()/../../results) > 0"):
+            return admissible(outer[1], submitted=True) and admissible(outer[2])
+        if kind != "short" or (module.get("case_list") or {}).get("show") or detail.get("case_tile_template"):
+            return False
+    return any(path in paths for path in _paths(tree)) and admissible(tree, submitted=True)
 
 
 def _short_lookup(use):

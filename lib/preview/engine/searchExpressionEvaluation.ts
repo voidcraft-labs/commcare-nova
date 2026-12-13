@@ -82,8 +82,10 @@ import {
 	lookupOptionsSourceCovered,
 	type PreviewLookupData,
 } from "./lookupEvaluation";
-import type { SearchInputValues } from "./runtimeBindings";
-import { searchInputInstanceValues } from "./runtimeBindings";
+import {
+	type SearchInputValues,
+	searchInputInstanceValues,
+} from "./runtimeBindings";
 import { setStartingRangeValues } from "./searchRangeAnswer";
 import {
 	type CaseDatabaseSnapshot,
@@ -98,6 +100,8 @@ import {
 export interface PreviewSearchEnvironment {
 	readonly doc: BlueprintDoc;
 	readonly moduleUuid: Uuid;
+	/** Core checks initialized answers before Web Apps posts widget values. */
+	readonly openingSearch?: true;
 	readonly lookup?: PreviewLookupData;
 	/** The session datums chosen before this Search screen, `session/data`:
 	 * the map `entrySessionData.ts::caseListStepSession` builds for the
@@ -317,11 +321,16 @@ export function evaluatePreviewSearchExpression(
 	searchInputs: readonly SearchInputDef[] = [],
 	lookupData?: PreviewLookupData,
 	sessionData?: Readonly<Record<string, string>>,
-	environment?: Pick<PreviewSearchEnvironment, "doc" | "caseDatabase">,
+	environment?: Pick<
+		PreviewSearchEnvironment,
+		"doc" | "caseDatabase" | "openingSearch"
+	>,
 ): string {
 	const instances = searchScreenXPathInstances({
 		session,
-		answers: searchInputInstanceValues(searchInputs, inputValues),
+		answers: searchInputInstanceValues(searchInputs, inputValues, {
+			opening: environment?.openingSearch,
+		}),
 		...searchRestoredInstances(environment),
 		...(lookupData === undefined ? {} : { lookupData }),
 		...(sessionData === undefined ? {} : { sessionData }),
@@ -460,6 +469,7 @@ export function emitPreviewSearchPredicate(
 								session,
 								environment,
 							),
+							{ opening: environment.openingSearch },
 						),
 						...(lookupData === undefined ? {} : { lookupData }),
 						...(constraintCases !== undefined && {
@@ -766,7 +776,10 @@ export function resolveSearchInputChoices(
 			}),
 		);
 		for (const [supplier, name] of slot.searchChoiceSuppliers ?? []) {
-			const answers = environment.earlierSearchAnswers?.get(supplier);
+			const answers =
+				session.keepsSearchAnswersAfterQuery === false
+					? undefined
+					: environment.earlierSearchAnswers?.get(supplier);
 			if (answers) {
 				const id = `search-input:results:${name}` as const;
 				available.set(

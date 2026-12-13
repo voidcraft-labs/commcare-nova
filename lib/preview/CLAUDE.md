@@ -407,6 +407,17 @@ submission and its identity until recovery reconciles the actual fields.
 Checks from before the refresh can no longer post answers. A new worker,
 platform or Preview session starts a new run even during the wait.
 
+Each field change replaces Web Apps' opening response
+(`query.js::notifyFieldChange`). `SearchRunState.responseReplaced` tracks
+this separately from which answers changed. Ticking and unticking **Search
+for blank** before the debounce fires sends Preview one unchanged draft,
+but its next check uses the widget values. A fresh scope opens a new response.
+A pending Search belongs to the answers, opening and worker data that it
+checked. An edit or a new opening retires that check and makes Search
+available again. A debounced acknowledgement of the same answers keeps
+the check. When Clear runs a search, it checks the cleared widgets after
+the parent resets its response.
+
 The Search screen has its OWN worker runtime beside the form's. A runtime
 admits one active worker scope `(entryKey, profile)` and retires the active
 scope when a different one arrives, so routing a Search prompt's `required` /
@@ -2217,8 +2228,22 @@ refuses every read below it, and a choice list over a table with no rows
 refuses its question (`lookupEvaluation.ts::lookupChoicesFromNodeset`, as
 `ItemSetUtils` does). `casedb` and `results:inline` are checked against
 Core's static casedb spec, whatever the data holds, so they carry that spec
-(`xpathInstances.ts::caseTemplate`). The search answers hold only non-blank
-answers and no template, so with no prompt answered they refuse as Core does.
+(`xpathInstances.ts::caseTemplate`). Search answers have no template.
+On the Search screen, a skipped or cleared widget supplies no node. A
+present empty default at opening and Web Apps' explicit **Search for blank**
+each supply one empty node. Required marks use the manager's initialized
+answers until a field changes or Web Apps posts a request. On a manual
+Search, `searchInputValidation.ts::manualSearchSubmission` checks the
+opening errors first, including generated checks on the original answers.
+Web Apps then applies each required flag to its decoded widget
+(`query.js::getError` and `hasRequiredError`). A text default with several
+nonempty tokens gives an empty widget. Whitespace alone also fails a
+required field. A blocked press keeps the opening errors and required marks.
+If the opening check passes,
+Formplayer checks the posted widget values separately. Preview and App Test
+share both checks. A saved address default supplies a node only in the
+opening check. Web Apps skips the address picker when posting answers.
+With no answers, bare value reads refuse as Core does.
 Nova prints every value read of these data-built instances guarded by its
 rows' count (`lib/commcare/xpath/wire/CLAUDE.md`, "Reads of rows that may be
 empty"), so the Search screen's required marks, a case list registration form's search
@@ -2688,9 +2713,13 @@ to `useFormEngine → engineController → FormEngine.runtimeOptions.searchAnswe
 `xpathInstances.ts::searchInputXPathInstance` synthesizes the
 `search-input:results:inline` instance beside `commcaresession`, and
 `#search/<name>` prints as the wire's
-`instance('search-input:results:inline')/input/field[@name='<name>']`, so
-`count()` sees a prompt the search left blank as no node, on the synchronous
-and the worker path alike.
+`instance('search-input:results:inline')/input/field[@name='<name>']`.
+Web Apps sends an empty string for **Search for blank** and omits a skipped
+prompt. Core's `QueryScreen.getUserInputInstance` and
+`VirtualInstances.buildSearchInputInstance` produce one field per supplied
+answer. In both engines `count()` sees one node for the explicit blank and
+zero for the skipped prompt, including in a later Search reading an earlier
+one. Android keeps only the results after Search.
 
 A form of a menu whose forms read the search receives its completed search's answers, or
 each Search field's starting value when a form link (`PreviewCaseTarget.openedByLink`,
@@ -2765,8 +2794,14 @@ from its starting and hidden values
 (`MenuSessionRunnerService.answerQueryPrompts`,
 `RemoteQuerySessionManager.initUserAnswers`) and looks the case up in what
 that run finds, the submission's commit having cleared its confirmed
-selections (`RestoreFactory.commit`). On a menu whose query is its default
-search (skip to results), the replay runs it as one (`doQuery` with
+selections (`RestoreFactory.commit`). On a menu that opens on Search,
+`completedSearchRequest` sends each initialized answer whose prompt is
+included in the request. Core's `getRawQueryParams(false)` includes an
+empty value and a saved address unless the prompt excludes it. HQ matches
+an empty property parameter to a missing value
+(`corehq/apps/es/case_search.py::case_property_query`). A widget post
+omits a cleared field and the address picker. On a menu whose query is its
+default search (skip to results), the replay runs it as one (`doQuery` with
 `isDefaultSearch`): no prompt's answer is sent and a prompt's error stops
 nothing, so the server reads the run with `defaultSearch` and refuses a
 `startingSearch` whose `defaultSearch` differs from the menu's. The search
@@ -3249,7 +3284,7 @@ Preview compares project calendars by the named Zone and Link identities from HQ
 
 The same authorized Project/destination catalog carries `caseListMap`, the team’s confirmation of Web Apps record map availability. The pinned HQ toggle is domain-scoped (`corehq/toggles/__init__.py::CASE_LIST_MAP`). Its worker list also needs an address and a populated result (`cloudcare/js/formplayer/menus/views.js`). A missing or null confirmation is unobserved, including on Local Preview. It leaves ordinary search and Android’s address-driven map independent.
 
-A form's completed search holds its answers and Results together. A separately opened form reads the original answers from its own query manager. Both pass raw answer keys to a single search-instance projection at form entry. A signed range opening belongs to the admitted worker, app language and resolved time zone. A resize keeps the opening and its already evaluated dates.
+A form's completed search holds its answers and Results together. A separately opened form reads the original answers from its own query manager. `runtimeBindings.ts::searchInputInstanceValues` converts each draft once. An automatic search or a separate opening keeps empty starting values. A press of Search drops cleared fields unless the worker chose **Search for blank**. Form and earlier Search frames hold the resulting field names and values, so an empty string in a frame always represents a present field. A signed range opening belongs to the admitted worker, app language and resolved time zone. A resize keeps the opening and its already evaluated dates.
 
 A completed search's server order (`completedSearchRequest.ts`: the filters' orders, then `requestOrder`) reaches the store as HQ's index keys, and `case-store/postgres/searchPopulation.ts` compares each as HQ's index does before the cap: exact text by binary keyword order, numbers as doubles, dates by the index's date reading, missing values first ascending and last descending. An index fallback replaces every earlier order rule, uses the property’s number, date and text keys in the chosen direction with missing values last, then applies the remaining rules. A value whose reading is uncertain stops the search only where it could change which records arrive or an order the app observes. A list's own sort reorders only what arrived. A search's own owner exclusion is evaluated with the Search answers and leaves those owners out of the server population before the cap; it replaces the shared assigned-case rule for the search only (`caseDataBinding.ts`, `serverSearchRead.ts`), and a browse keeps the worker's restore and the shared rule.
 
@@ -3289,6 +3324,6 @@ arrives. Chosen files use the normal staged capture owner and cleanup.
 Signed openings for a case write with `fromLinkedRecord` include the case the owning load selected and every record its ordered connections reach. Submission follows the signed index names from that case. It locks the signed route and checks actual types and current worker access. Repointing the index after entry leaves the submitted destination ID intact. Losing access to that destination rejects the whole submission. The committed form supplies the answer type.
 
 
-An address prompt has two distinct opening values. Core evaluates its expression into the Web Apps Search instance, which supplies calculated query data during automatic Search. The browser's address picker opens blank and manual Search supplies no address answer. Android skips the address prompt and its expression.
+An address prompt has two distinct opening values. Core evaluates its expression into the Web Apps Search instance, which supplies calculated query data during automatic Search. A Search-first replay after registration also sends that value under the prompt's name unless `excludeFromRequest` is set. The browser's address picker opens blank and manual Search supplies no address answer. Android skips the address prompt and its expression.
 
 Web Apps opens a Search picker from Core’s original prompt instance. After a field changes, the browser posts the values of all its widgets, including hidden text fields. Thus a hidden starting value of `#,#d2` can offer no district on opening and offer district `d2` after a worker types. `webSearchOpeningState` prepares these widget values for both the running screen and App Test. A cleared hidden widget stays unanswered through validation and submission. An address subscription fills a hidden text field just as it fills a drawn one. Android opens the hidden field as editable text and receives no address broadcast.

@@ -31,7 +31,7 @@ import type { FormEvaluationContext } from "./formEvaluationTypes";
 import { FormEvaluationInputError } from "./formEvaluationTypes";
 import { previewSessionValues } from "./identity";
 import { previewLookupData } from "./lookupEvaluation";
-import { withSearchInputExpressionValues } from "./runtimeBindings";
+import { searchInputInstanceValues } from "./runtimeBindings";
 import {
 	RANGE_DRAFT_PARTS,
 	readSearchAnswerKey,
@@ -43,9 +43,13 @@ import {
 	evaluatePreviewSearchExpression,
 	evaluatePreviewSearchPredicate,
 	parseExcludedOwnerIds,
+	type SearchScreenXPath,
 	searchScreenWorkerInstances,
 } from "./searchExpressionEvaluation";
-import { searchInputSubmissionErrorsOnDevice } from "./searchInputValidation";
+import {
+	manualSearchSubmission,
+	searchInputSubmissionErrorsOnDevice,
+} from "./searchInputValidation";
 import {
 	androidSelectedRangeDay,
 	androidStartingRangeLabel,
@@ -62,14 +66,18 @@ import {
 	searchInputAnswerKeys,
 	undrawnSearchAnswerKeys,
 	undrawnSearchAnswerRefusal,
+	untouchedSearchAnswers,
 	webSearchOpeningState,
 	withHiddenValues,
+	withSearchRunDraft,
 } from "./searchRunState";
 import { readingSurfaceNow, surfacedRefusal } from "./surfacedDataRefusal";
 
 export interface SearchEvaluationInput {
 	/** Complete the preceding Search when a form reads its Results. */
 	completeForForm?: boolean;
+	/** A fresh query after registration, with no posted widget values. */
+	readonly registrationReturn?: true;
 	readonly listPurpose?: WorkerListPurpose;
 	/** A registration return runs a remote query keyed to the new case. */
 	readonly registeredResult?: boolean;
@@ -82,6 +90,9 @@ export interface SearchEvaluationInput {
 	submitted?: readonly { name: string; value: string }[];
 	/** The current screen's draft and validation survive separate tool calls. */
 	entry?: {
+		/** A field edit or a posted validation replaced the opening response,
+		 * even if the resulting widget values equal their starting values. */
+		responseReplaced?: true;
 		/** The worker cleared Search and remains on its manual screen until a successful submission. */
 		cleared?: true;
 		/** The search held is the menu's default search, which the list ran
@@ -200,6 +211,19 @@ async function searchSnapshot(
 		if (!relevant) answers = undefined;
 		else if (initialStep !== "results") answers ??= [];
 	}
+	// Formplayer's answerQueryPrompts leaves the manager untouched if a
+	// registration replay supplies no query dictionary. A Search-first
+	// menu still checks the manager's answers before running the query.
+	const replayFromStart =
+		input.registrationReturn === true &&
+		rules.formSearchRerun &&
+		relevant &&
+		answers === undefined &&
+		initialStep !== "results";
+	const opensWidgets =
+		relevant &&
+		!replayFromStart &&
+		(initialStep !== "results" || answers !== undefined);
 	// App Test resumes this manager across tool calls. Its held answer can be
 	// blank or a partial replacement, even when today's default cannot open.
 	const continuation = input.entry?.draft ?? input.submitted;
@@ -224,15 +248,9 @@ async function searchSnapshot(
 			session,
 			environment,
 			heldRanges,
-			relevant && (initialStep !== "results" || answers !== undefined)
-				? rules.searchChoiceOrder
-				: undefined,
+			opensWidgets ? rules.searchChoiceOrder : undefined,
 		);
-		if (
-			!relevant ||
-			rules.searchRangeStartingValue !== "date-picker" ||
-			(initialStep === "results" && answers === undefined)
-		)
+		if (!opensWidgets || rules.searchRangeStartingValue !== "date-picker")
 			return initial;
 		const widgets = webSearchOpeningState(inputs, initial);
 		const shown = webSearchRangeDraft(inputs, widgets.draft);
@@ -245,7 +263,9 @@ async function searchSnapshot(
 	});
 	if (
 		opened.kind === "refused" &&
-		(initialStep !== "browse" || (relevant && answers !== undefined))
+		(initialStep !== "browse" ||
+			replayFromStart ||
+			(relevant && answers !== undefined))
 	)
 		throw opened.refusal;
 
@@ -258,25 +278,27 @@ async function searchSnapshot(
 	if (opened.kind === "read" && input.submitted !== undefined)
 		run = restoreSearchRun(run, run, fromCaller(input.submitted));
 	if (opened.kind === "read" && input.entry)
-		run = changeSearchRunDraft(
-			run,
+		run = withSearchRunDraft(
 			run,
 			input.entry.cleared
 				? run.widgetAnswers(fromCaller(input.entry.draft), true)
 				: fromCaller(input.entry.draft),
-			false,
+			input.entry.responseReplaced === true || input.entry.cleared === true,
 		);
 	const errors = new Map<string, string>(
 		Object.entries(input.entry?.errors ?? {}),
 	);
-	if (answers !== undefined) {
+	if (answers !== undefined || replayFromStart) {
 		errors.clear();
 		if (!relevant || !config)
 			throw new FormEvaluationInputError(
 				"Search is not available on this screen.",
 			);
+		const initialized = replayFromStart
+			? changeSearchRunDraft(run, run, run.defaults, true, true)
+			: undefined;
 		const projected =
-			rules.searchRangeStartingValue === "date-picker"
+			!initialized && rules.searchRangeStartingValue === "date-picker"
 				? webSearchRangeDraft(inputs, run.draft)
 				: { draft: run.draft };
 		if (projected.unavailable)
@@ -284,10 +306,12 @@ async function searchSnapshot(
 				kind: "unreadable-starting-range",
 				...projected.unavailable,
 			});
-		let values = run.widgetAnswers(projected.draft);
+		let values = initialized
+			? withHiddenValues(initialized.submitted, initialized.submittedHidden)
+			: run.widgetAnswers(projected.draft);
 		const answerKeys = searchInputAnswerKeys(inputs, rules);
 		const seen = new Set<string>();
-		for (const { name: suppliedName, value } of answers) {
+		for (const { name: suppliedName, value } of answers ?? []) {
 			const name = readSearchAnswerKey(suppliedName, fieldNames);
 			const blankRefusal = searchForBlankAnswerRefusal(
 				inputs,
@@ -331,43 +355,60 @@ async function searchSnapshot(
 			workerFactory: createInProcessXPathWorkerFactory(),
 		});
 		try {
-			const found = await searchInputSubmissionErrorsOnDevice(
-				rules,
-				config,
-				mod.caseType,
-				values,
-				session,
-				environment,
-				{
-					language,
-					evaluateOnDevice: async (xpath) => {
-						const result = await runtime.request(
-							{
-								entryKey: `search:${input.moduleUuid}`,
-								revision: 0,
-								profile: "search",
-								source: xpath.source,
-								instances: searchScreenWorkerInstances(xpath),
-								dayNumberEpoch: rules.dayNumberEpoch,
-							},
-							{ signal: AbortSignal.timeout(30_000) },
-						);
-						if (!result.ok) {
-							if (result.refusal !== undefined)
-								throw workerFailureError(result);
-							throw new FormEvaluationInputError(
-								`The search check could not be evaluated (${result.error.code}).`,
-							);
-						}
-						return toBoolean(deserializeXPathWorkerValue(result.value));
+			const evaluateOnDevice = async (xpath: SearchScreenXPath) => {
+				const result = await runtime.request(
+					{
+						entryKey: `search:${input.moduleUuid}`,
+						revision: 0,
+						profile: "search",
+						source: xpath.source,
+						instances: searchScreenWorkerInstances(xpath),
+						dayNumberEpoch: rules.dayNumberEpoch,
 					},
-				},
-			);
-			for (const [key, value] of found) errors.set(key, value);
+					{ signal: AbortSignal.timeout(30_000) },
+				);
+				if (!result.ok) {
+					if (result.refusal !== undefined) throw workerFailureError(result);
+					throw new FormEvaluationInputError(
+						`The search check could not be evaluated (${result.error.code}).`,
+					);
+				}
+				return toBoolean(deserializeXPathWorkerValue(result.value));
+			};
+			if (initialized) {
+				const found = await searchInputSubmissionErrorsOnDevice(
+					rules,
+					config,
+					mod.caseType,
+					values,
+					session,
+					{ ...environment, openingSearch: true },
+					{ language, evaluateOnDevice },
+				);
+				for (const [key, value] of found) errors.set(key, value);
+				if (errors.size === 0) run = initialized;
+			} else {
+				const found = await manualSearchSubmission(
+					rules,
+					config,
+					mod.caseType,
+					values,
+					session,
+					environment,
+					{
+						language,
+						openingAnswers:
+							answers?.length === 0 ? untouchedSearchAnswers(run) : undefined,
+						evaluateOnDevice,
+					},
+				);
+				for (const [key, value] of found.errors) errors.set(key, value);
+				if (!found.openingBlocked)
+					run = changeSearchRunDraft(run, run, found.values, errors.size === 0);
+			}
 		} finally {
 			runtime.dispose();
 		}
-		run = changeSearchRunDraft(run, run, values, errors.size === 0);
 	}
 	/* The case list's step decides what the worker sees, as on the running
 	 * app: where it is Results with nothing submitted, the default search
@@ -386,6 +427,7 @@ async function searchSnapshot(
 		(answers === undefined &&
 			run.hasSubmitted &&
 			input.entry?.defaultSearch === true);
+	const openingSearch = defaultSearch || replayFromStart;
 
 	const listVisible =
 		caseListStep({
@@ -410,7 +452,9 @@ async function searchSnapshot(
 	const values = relevant
 		? withHiddenValues(run.submitted, run.submittedHidden)
 		: new Map<string, string>();
-	const expressionValues = withSearchInputExpressionValues(inputs, values);
+	const expressionValues = searchInputInstanceValues(inputs, values, {
+		opening: openingSearch,
+	});
 	const excludedOwners = workerListExcludedOwners(
 		mod,
 		input.listPurpose,
@@ -427,6 +471,8 @@ async function searchSnapshot(
 						answers,
 						inputs,
 						lookup,
+						undefined,
+						{ doc, ...(openingSearch && { openingSearch: true as const }) },
 					),
 				);
 	/* The assigned-case exclusion is a rule of the Results read, which
@@ -437,10 +483,8 @@ async function searchSnapshot(
 	 * (`serverSearchRead.ts::serverRecordsRead`): a menu on its Search
 	 * screen reads no Results and refuses nothing for it. */
 	const exclusion = readPreviewScreen(() => ({
-		excludedOwnerIds: excluded(expressionValues),
-		authoredExcludedOwnerIds: excluded(
-			withSearchInputExpressionValues(inputs, new Map()),
-		),
+		excludedOwnerIds: excluded(values),
+		authoredExcludedOwnerIds: excluded(new Map()),
 	}));
 	// The journey's private continuation keeps the original answer keys. Its
 	// public observation shows the same field text as the worker's screen.
@@ -483,6 +527,7 @@ async function searchSnapshot(
 		hasSubmitted: run.hasSubmitted,
 		displayedAnswers: toCaller(visible),
 		draft: toCaller(run.draft),
+		responseReplaced: run.responseReplaced,
 		submitted: run.hasSubmitted
 			? toCaller(withHiddenValues(run.submitted, run.submittedHidden))
 			: undefined,
@@ -491,6 +536,8 @@ async function searchSnapshot(
 		/** The menu's default search ran as the list opened, which sends no
 		 *  prompt's answer (`CaseSearchRequest.unsentPrompts`). */
 		defaultSearch,
+		/** No widget values were posted, including a Search-first replay. */
+		openingSearch,
 		expressionValues,
 		excludedOwnerIds:
 			exclusion.kind === "read" ? exclusion.value.excludedOwnerIds : undefined,

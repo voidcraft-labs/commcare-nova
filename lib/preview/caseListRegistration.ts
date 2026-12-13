@@ -225,14 +225,16 @@ export function formSearchAnswers(args: {
 		return searchInputInstanceValues(
 			searchInputs,
 			new Map(Object.entries(admission.answers)),
+			{ opening: searchState?.kind === "completed" && searchState.automatic },
 		);
 	if (admission.kind !== "not-applicable" || !formsReadSearch) return undefined;
 	return formReadsCompletedSearch(searchState, args.openedByLink)
 		? searchInputInstanceValues(
 				searchInputs,
 				new Map(Object.entries(searchState.answers)),
+				{ opening: searchState.automatic },
 			)
-		: searchInputInstanceValues(searchInputs, defaults);
+		: searchInputInstanceValues(searchInputs, defaults, { opening: true });
 }
 
 /**

@@ -42,10 +42,12 @@ import {
 } from "./searchExpressionEvaluation";
 import {
 	judgeable,
+	type SearchInputConstraintOptions as RuntimeValidationOptions,
 	type SearchInputConstraintDeviceOptions,
 	searchInputConstraintErrors,
 	searchInputConstraintErrorsOnDevice,
 } from "./searchInputConstraints";
+import { refreshSearchChoices } from "./searchRunState";
 import { searchScreenXPathInstances } from "./xpathInstances";
 
 const EMPTY_SEARCH_SESSION: PreviewSearchSessionValues = {
@@ -53,16 +55,6 @@ const EMPTY_SEARCH_SESSION: PreviewSearchSessionValues = {
 	user: {},
 	userPropertySlugs: {},
 };
-
-interface RuntimeValidationOptions {
-	language?: import("@/lib/domain/localization").LanguageTag;
-	/**
-	 * Validate only rejection conditions that do not read authenticated
-	 * session data. Server actions use this pass before opening an authorized
-	 * case store, then run the full pass with the resolved worker.
-	 */
-	sessionIndependentOnly?: boolean;
-}
 
 function skipSessionBackedRejection(
 	rejection: RuntimeRejection,
@@ -139,7 +131,9 @@ function* guardedPromptErrors(
 	const guards = buildRuntimeCsqlPromptValidations(emission, rejections);
 	if (!guards.size) return errors;
 	const { searchInputs } = caseListConfig;
-	const answers = withSearchInputExpressionValues(searchInputs, values);
+	const answers = withSearchInputExpressionValues(searchInputs, values, {
+		opening: environment.openingSearch,
+	});
 	const contexts = moduleExpressionContexts(
 		environment.doc,
 		environment.moduleUuid,
@@ -331,6 +325,7 @@ function evaluateCheck(
 					session,
 					environment,
 				),
+		{ opening: environment.openingSearch },
 	);
 	const test = rejection ? numericCheck(check, rejection, answers) : check;
 	const printed = serializeWire(test, {
@@ -464,26 +459,22 @@ export function searchInputSubmissionErrors(
 			guardedPrompts,
 		),
 	);
-	// A malformed/incomplete range prevents the query from being represented at
-	// all, so its actionable range message takes precedence over any secondary
-	// CSQL value error attached to the same prompt.
-	for (const [name, message] of dateRangeInputErrors(
-		caseListConfig.searchInputs,
-		values,
-	)) {
-		errors.set(name, message);
-	}
-	for (const [name, message] of searchInputConstraintErrors(
+	const constraints = searchInputConstraintErrors(
 		rules,
 		caseListConfig.searchInputs,
 		values,
 		session,
 		environment,
 		{ ...options, guardedPrompts },
-	)) {
-		errors.set(name, message);
-	}
-	return errors;
+	);
+	return mergePromptErrors(
+		errors,
+		constraints,
+		caseListConfig,
+		values,
+		environment,
+		options,
+	);
 }
 
 /**
@@ -518,22 +509,120 @@ export async function searchInputSubmissionErrorsOnDevice(
 	let step = checks.next();
 	while (!step.done)
 		step = checks.next(await options.evaluateOnDevice(step.value));
-	const errors = step.value;
-	for (const [name, message] of dateRangeInputErrors(
-		caseListConfig.searchInputs,
-		values,
-	)) {
-		errors.set(name, message);
-	}
-	for (const [name, message] of await searchInputConstraintErrorsOnDevice(
+	const constraints = await searchInputConstraintErrorsOnDevice(
 		rules,
 		caseListConfig.searchInputs,
 		values,
 		session,
 		environment,
 		{ ...options, guardedPrompts },
-	)) {
-		errors.set(name, message);
+	);
+	return mergePromptErrors(
+		step.value,
+		constraints,
+		caseListConfig,
+		values,
+		environment,
+		options,
+	);
+}
+
+function mergePromptErrors(
+	errors: Map<string, string>,
+	constraints: ReadonlyMap<string, string>,
+	config: CaseListConfig,
+	values: SearchInputValues,
+	environment: PreviewSearchEnvironment,
+	options: RuntimeValidationOptions | undefined,
+) {
+	// A pair of dates must be representable when sent. The manager's raw
+	// opening answer can still be replaced by the visible date pickers.
+	if (!environment.openingSearch || !options?.widgetAnswers) {
+		for (const [name, message] of dateRangeInputErrors(
+			config.searchInputs,
+			values,
+		))
+			errors.set(name, constraints.get(name) ?? message);
+	}
+	// query.js::getError shows an existing validation error before a
+	// required message for a blank or whitespace-only widget.
+	for (const [name, message] of constraints) {
+		if (!errors.has(name)) errors.set(name, message);
 	}
 	return errors;
+}
+
+/**
+ * Web Apps checks the errors from the opening QueryResponseBean before
+ * sending anything (query.js::performSubmit). A field change refreshes that
+ * response. Once the screen allows a request, Formplayer judges the posted
+ * widget values, which can omit a blank default or an address.
+ */
+export async function manualSearchSubmission(
+	rules: Pick<PreviewPlatformRules, "searchFieldChecks" | "searchChoiceOrder">,
+	config: CaseListConfig,
+	caseType: string | undefined,
+	posted: SearchInputValues,
+	session: PreviewSearchSessionValues = EMPTY_SEARCH_SESSION,
+	environment: PreviewSearchEnvironment,
+	options: RuntimeValidationOptions & {
+		readonly openingAnswers?: SearchInputValues;
+		readonly evaluateOnDevice?: SearchInputConstraintDeviceOptions["evaluateOnDevice"];
+	},
+) {
+	const { openingAnswers, evaluateOnDevice, ...runtime } = options;
+	const check = (
+		answers: SearchInputValues,
+		world: PreviewSearchEnvironment,
+		widgetAnswers: SearchInputValues,
+	) => {
+		const settings = { ...runtime, widgetAnswers };
+		return evaluateOnDevice
+			? searchInputSubmissionErrorsOnDevice(
+					rules,
+					config,
+					caseType,
+					answers,
+					session,
+					world,
+					{ ...settings, evaluateOnDevice },
+				)
+			: searchInputSubmissionErrors(
+					rules,
+					config,
+					caseType,
+					answers,
+					session,
+					world,
+					settings,
+				);
+	};
+	let values = posted;
+	if (openingAnswers && rules.searchFieldChecks) {
+		const opening = { ...environment, openingSearch: true as const };
+		const initialized = withSeededHiddenValues(
+			config.searchInputs,
+			openingAnswers,
+			session,
+			opening,
+		);
+		const errors = await check(initialized, opening, posted);
+		if (errors.size > 0) return { errors, openingBlocked: true, values };
+	}
+	// QueryScreen.answerPrompts refreshes dependent choices on the posted
+	// widgets. A choice supplied by a saved address can disappear even on
+	// the first manual Search from Results, with no opening checks left.
+	if (
+		rules.searchFieldChecks &&
+		config.searchInputs.some((field) => "options" in field)
+	)
+		values = refreshSearchChoices(
+			config.searchInputs,
+			posted,
+			session,
+			environment,
+			rules.searchChoiceOrder,
+		).answers;
+	const errors = await check(values, environment, values);
+	return { errors, openingBlocked: false, values };
 }

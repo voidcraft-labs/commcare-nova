@@ -62,6 +62,7 @@ import {
 	previewSessionValues,
 } from "../identity";
 import { previewLookupData } from "../lookupEvaluation";
+import { searchForBlankKey } from "../runtimeBindings";
 import {
 	evaluateSearchCsqlRuntime,
 	moduleSearchReadsCaseDatabase,
@@ -71,12 +72,18 @@ import {
 } from "../searchCsqlRuntime";
 import type { SearchScreenXPath } from "../searchExpressionEvaluation";
 import {
+	manualSearchSubmission,
 	searchFindsNothing,
 	searchInputRuntimeGlobalError,
 	searchInputRuntimeQuoteErrors,
 	searchInputSubmissionErrors,
 	searchInputSubmissionErrorsOnDevice,
 } from "../searchInputValidation";
+import {
+	openSearchRunState,
+	untouchedSearchAnswers,
+	webSearchOpeningState,
+} from "../searchRunState";
 
 /** The worker's side of the device path: the printed text over the
  * instances it was sent with, through the real async evaluator. */
@@ -299,6 +306,71 @@ describe("searchInputRuntimeQuoteErrors", () => {
 			if (username === "x \u2028")
 				expect(checked.get("query")).toContain("quotation mark");
 			else expect(checked.size).toBe(0);
+		}
+	});
+
+	it("checks a worker's active filter before the opening answers become widget values", async () => {
+		const prompts = [
+			simpleSearchInputDef(SECOND, "phone", "Phone", "text", "phone", {
+				allowBlank: true,
+				default: term(literal("")),
+			}),
+			advancedSearchInputDef(FIRST, "query", "Name", "text", matchAll(), {
+				default: term(literal(`A'da#,#"Maya"`)),
+				validation: {
+					rule: gt(count(term(input(SECOND))), literal(0)),
+					message: "Please include a phone number.",
+				},
+			}),
+		];
+		const config: CaseListConfig = {
+			...resolveCaseListConfig({ columns: [], searchInputs: prompts }),
+			searchCondition: ifExpr(
+				matchesPattern(sessionContext("username"), "^asha$"),
+				whenInput(input(FIRST), eq(prop("patient", "case_name"), input(FIRST))),
+				matchAll(),
+			),
+		};
+		const world = validationEnvironment(config);
+		for (const username of ["asha", "ben"]) {
+			const session = {
+				context: { username },
+				user: {},
+				userPropertySlugs: {},
+			};
+			const opening = webSearchOpeningState(
+				prompts,
+				openSearchRunState("patients", prompts, session, world),
+			);
+			expect(opening.draft.has("query")).toBe(false);
+			const submit = (posted: Map<string, string>, fresh = false) =>
+				manualSearchSubmission(
+					WEB_APPS_RULES,
+					config,
+					"patient",
+					posted,
+					session,
+					world,
+					{
+						openingAnswers: fresh ? untouchedSearchAnswers(opening) : undefined,
+						evaluateOnDevice: evaluateOnWorker,
+					},
+				);
+			const first = await submit(
+				new Map(opening.widgetAnswers(opening.draft)),
+				true,
+			);
+			expect(first.openingBlocked).toBe(username === "asha");
+			if (username === "asha")
+				expect(first.errors.get("query")).toContain("quotation mark");
+			else expect(first.errors.size).toBe(0);
+
+			const edited = new Map([["query", "Ada"]]);
+			expect((await submit(edited)).errors.get("query")).toBe(
+				"Please include a phone number.",
+			);
+			edited.set(searchForBlankKey("phone"), "true");
+			expect((await submit(edited)).errors.size).toBe(0);
 		}
 	});
 

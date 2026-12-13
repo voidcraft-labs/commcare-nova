@@ -31,6 +31,7 @@ import {
 	previewSessionValues,
 } from "../identity";
 import { previewLookupData } from "../lookupEvaluation";
+import { searchInputInstanceValues } from "../runtimeBindings";
 import { resolveSearchHiddenValues } from "../searchExpressionEvaluation";
 import {
 	applySearchAddressMessage,
@@ -42,6 +43,7 @@ import {
 	refreshSearchChoices,
 	restoreSearchRun,
 	searchScreenOpeningCovered,
+	untouchedSearchAnswers,
 	webSearchOpeningState,
 	withHiddenValues,
 } from "../searchRunState";
@@ -123,6 +125,57 @@ it.each([
 		expect(typed.submitted.get("name")).toBe("typed#,#literally");
 	},
 );
+
+it("keeps a saved address and empty defaults until Web Apps posts the widgets", () => {
+	const fields: SearchInputDef[] = [
+		input(""),
+		hiddenSearchInputDef(HIDDEN, "region", "Region", term(literal(""))),
+		{
+			uuid: testUuid("saved-address"),
+			kind: "address",
+			type: "address",
+			name: "village",
+			label: "Village",
+			savedDefault: "Market street",
+		},
+	];
+	const manager = openSearchRunState(
+		"search",
+		fields,
+		SESSION,
+		runEnvironment(fields),
+	);
+	const widgets = webSearchOpeningState(fields, manager);
+	const raw = (state: typeof widgets) =>
+		withHiddenValues(state.submitted, state.submittedHidden);
+	const direct = changeSearchRunDraft(
+		manager,
+		manager,
+		manager.defaults,
+		true,
+		true,
+	);
+	const automatic = changeSearchRunDraft(
+		widgets,
+		widgets,
+		widgets.defaults,
+		true,
+		true,
+	);
+	const restored = restoreSearchRun(widgets, widgets, raw(automatic));
+	expect(raw(direct)).toEqual(raw(automatic));
+	expect(
+		searchInputInstanceValues(fields, raw(restored), { opening: true }),
+	).toEqual(
+		new Map([
+			["name", ""],
+			["region", ""],
+			["village", "Market street"],
+		]),
+	);
+	const posted = changeSearchRunDraft(widgets, widgets, restored.draft, true);
+	expect(searchInputInstanceValues(fields, raw(posted))).toEqual(new Map());
+});
 
 it("carries the hidden address receiver through a pick, an address clear and submission", () => {
 	const source = testUuid("home-address");
@@ -310,6 +363,21 @@ it("applies a Web Apps address to the options the worker sees and submits them i
 });
 
 describe("search run commands", () => {
+	it("refreshes unchanged defaults without reviving the old opening response", () => {
+		const opened = initial("");
+		const edited = changeSearchRunDraft(
+			opened,
+			opened,
+			new Map(opened.draft),
+			false,
+		);
+		const refreshed = reconcileSearchRunState(edited, initial("Ada"));
+		expect(refreshed.draft).toEqual(answers("Ada"));
+		expect(untouchedSearchAnswers(refreshed)).toBeUndefined();
+		const switched = reconcileSearchRunState(refreshed, initial("", "other"));
+		expect(untouchedSearchAnswers(switched)).toEqual(answers(""));
+	});
+
 	it("acknowledges an admitted draft by identity while filtering foreign keys", () => {
 		const first = initial();
 		const submitted = answers("Manual code");

@@ -15,6 +15,7 @@ import {
 	MATCH_MODES,
 	type MatchMode,
 	restoredCasePosition,
+	type SearchInputRef,
 } from "./types";
 import { type ExpressionSlotName, siteFacts } from "./vocabulary/sites";
 import { walkExpression } from "./walk";
@@ -497,6 +498,19 @@ export function readsSearchConstraintCaseQuery(
 		},
 	});
 	return reads;
+}
+
+/** The query manager keeps one node per submitted field. An explicit
+ * blank still supplies that node, even though its text reads as empty. */
+export function countedSearchAnswer(
+	expression: Expression,
+): SearchInputRef | undefined {
+	return expression.kind === "count" &&
+		expression.where === undefined &&
+		expression.via.kind === "term" &&
+		expression.via.term.kind === "input"
+		? expression.via.term
+		: undefined;
 }
 
 /** Count the ordinary device list’s unfiltered restored cases of its own type. */

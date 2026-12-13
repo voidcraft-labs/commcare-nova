@@ -149,6 +149,8 @@ export interface SearchCsqlWorld {
 	readonly caseListConfig: CaseListConfig;
 	/** Every value the search carries, hidden inputs' included. */
 	readonly answers: SearchInputValues;
+	/** A query run with Core's initialized values, without a widget post. */
+	readonly openingSearch?: boolean;
 	/** The endpoint's first case fixture sends only its own query keys. */
 	readonly queryFilterKeys?: ReadonlySet<Uuid>;
 	readonly session: PreviewSearchSessionValues;
@@ -770,6 +772,7 @@ function searchCsqlInstances(
 			answers: searchInputInstanceValues(
 				world.caseListConfig.searchInputs,
 				world.answers,
+				{ opening: world.openingSearch },
 			),
 			...(world.lookup === undefined ? {} : { lookupData: world.lookup }),
 			...(world.sessionData === undefined

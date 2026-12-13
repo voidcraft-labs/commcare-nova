@@ -92,7 +92,12 @@ function appTestRouteSearchAnswers(
 		);
 		answers.set(
 			frame.moduleUuid,
-			Object.fromEntries(searchInputInstanceValues(inputs, values, "tool")),
+			Object.fromEntries(
+				searchInputInstanceValues(inputs, values, {
+					tool: true,
+					opening: frame.searchEntry?.defaultSearch,
+				}),
+			),
 		);
 	}
 	return answers;
@@ -165,6 +170,7 @@ export async function prepareAppTestRecords(
 			searchEntry: {
 				draft: search.draft,
 				errors: search.errors,
+				...(search.responseReplaced && { responseReplaced: true as const }),
 				...(search.defaultSearch && { defaultSearch: true as const }),
 				...(screen.searchEntry?.cleared &&
 					!search.hasSubmitted && { cleared: true as const }),
@@ -183,9 +189,8 @@ export async function prepareAppTestRecords(
  * chose the case it registered (`searchesFromStart`): the menu's Search
  * screen built afresh and run as the replay runs it, from every field's
  * starting value and every hidden value, as the menu's default search where
- * its query is one (`registrationReturnSearch.ts`). The Search screen
- * completes for the form (`completeForForm`) with no answer given, which is
- * exactly that run.
+ * its query is one (`registrationReturnSearch.ts`). Formplayer has no
+ * posted widget dictionary on this replay, even on a Search-first menu.
  */
 export async function appTestStartingSearch(
 	context: AppTestContext,
@@ -196,7 +201,7 @@ export async function appTestStartingSearch(
 	return readingSurface("search", () =>
 		serverRecordsRead(
 			appTestSearchWorld(context, scope, state),
-			{ moduleUuid, completeForForm: true },
+			{ moduleUuid, registrationReturn: true },
 			(reason) =>
 				new AppTestActionError(
 					reason === "parent-required"

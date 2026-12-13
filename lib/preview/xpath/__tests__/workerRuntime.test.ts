@@ -275,7 +275,7 @@ describe("XPath worker runtime", () => {
 		const canonical = "search-input:results";
 		const answers = searchInputXPathInstance(
 			new Map([
-				["b", "B"],
+				["b", ""],
 				["a", "A"],
 			]),
 			canonical,

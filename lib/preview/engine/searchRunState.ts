@@ -46,8 +46,8 @@ export interface SearchRunState {
 	/** The hidden inputs' identity (name, uuid, value), so an edit to one
 	 *  moves the revision even though nobody answers it. */
 	readonly hiddenRevision: string;
-	/** Resolve the hidden inputs against the current session and lookup
-	 *  data; what a fresh search would carry. */
+	/** Resolve hidden values against the current session and lookup data.
+	 * A query without a widget post also keeps the original address. */
 	readonly resolveHidden: (
 		automatic?: boolean,
 		draft?: SearchInputValues,
@@ -64,10 +64,18 @@ export interface SearchRunState {
 	readonly draft: SearchInputValues;
 	/** The worker's answers as of the last Search. */
 	readonly submitted: SearchInputValues;
-	/** Hidden inputs' system-generated values, resolved when the worker searched. */
+	/** Answers carried outside the editable keys, including saved addresses. */
 	readonly submittedHidden: SearchInputValues;
 	readonly hasSubmitted: boolean;
+	/** The worker has edited, cleared or submitted this screen. Several
+	 * changes can coalesce into a draft identical to the opening widgets. */
+	readonly responseReplaced: boolean;
 	readonly touched: ReadonlySet<string>;
+}
+
+/** A field change or a completed Search replaces the opening response. */
+export function untouchedSearchAnswers(run: SearchRunState) {
+	return run.responseReplaced ? undefined : run.defaults;
 }
 
 /** Web Apps query.js decodes the manager's opening value when it creates a
@@ -120,14 +128,14 @@ export function webSearchOpeningState(
 	const hiddenWidgetKeys = new Set(hiddenWidgets.map((input) => input.name));
 	const keyShapes = new Map(opened.keyShapes);
 	for (const input of hiddenWidgets)
-		keyShapes.set(input.name, input.uuid + ":hidden");
+		keyShapes.set(input.name, `${input.uuid}:hidden`);
 	const widgetAnswers = (draft: SearchInputValues, cleared = false) => {
 		if (hiddenWidgets.every((input) => draft.has(input.name))) return draft;
 		const seeded = cleared
 			? new Map<string, string>()
 			: webSearchOpeningValues(hiddenWidgets, opened.resolveHidden());
 		const answers = new Map(draft);
-		// An explicit blank prevents a later query refresh from reseeding the
+		// A cleared widget prevents a later query refresh from reseeding the
 		// manager's raw default. The input instance omits unanswered fields.
 		for (const input of hiddenWidgets)
 			if (!answers.has(input.name))
@@ -142,15 +150,7 @@ export function webSearchOpeningState(
 		widgetAnswers,
 		draft: webSearchOpeningValues(inputs, opened.draft),
 		resolveHidden: (automatic, draft = new Map()) => {
-			if (automatic) {
-				const manager = new Map(opened.resolveHidden());
-				for (const input of inputs) {
-					if (input.kind !== "address") continue;
-					const start = opened.defaults.get(input.name);
-					if (start !== undefined) manager.set(input.name, start);
-				}
-				return manager;
-			}
+			if (automatic) return opened.resolveHidden(true);
 			return new Map(
 				[...widgetAnswers(draft)].filter(
 					([key, value]) => hiddenWidgetKeys.has(key) && value !== "",
@@ -313,15 +313,13 @@ export function applySearchAddressMessage(
 	return { answers: next, changedField };
 }
 
-/** Draft commands own search answers independently of their React adapter. */
-export function changeSearchRunDraft(
-	previous: SearchRunState,
-	desired: SearchRunState,
+/** Admit the widget values and retain whether they replaced the opening
+ * response. App Test restores both facts when resuming the same screen. */
+export function withSearchRunDraft(
+	base: SearchRunState,
 	next: SearchInputValues,
-	submit: boolean,
-	automatic = false,
+	responseReplaced: boolean,
 ): SearchRunState {
-	const base = reconcileSearchRunState(previous, desired);
 	const admitted = retainAllowed(next, base.allowedKeys);
 	// SearchInputForm recognizes its controlled acknowledgement by identity.
 	// Copy only when admission actually removes a key, or an earlier echo can
@@ -330,12 +328,31 @@ export function changeSearchRunDraft(
 	return {
 		...base,
 		draft,
-		submitted: submit ? visibleSubmittedAnswers(base, draft) : base.submitted,
-		submittedHidden: submit
-			? desired.resolveHidden(automatic, draft)
-			: base.submittedHidden,
-		hasSubmitted: submit ? true : base.hasSubmitted,
+		responseReplaced: base.responseReplaced || responseReplaced,
 		touched: changedKeys(base.draft, draft, base.touched, base.keyShapes),
+	};
+}
+
+/** Every field change refreshes Web Apps' checks (query.js::notifyFieldChange).
+ * An edit followed by its reversal within the debounce is still an edit. */
+export function changeSearchRunDraft(
+	previous: SearchRunState,
+	desired: SearchRunState,
+	next: SearchInputValues,
+	submit: boolean,
+	automatic = false,
+): SearchRunState {
+	const changed = withSearchRunDraft(
+		reconcileSearchRunState(previous, desired),
+		next,
+		true,
+	);
+	if (!submit) return changed;
+	return {
+		...changed,
+		submitted: visibleSubmittedAnswers(changed, changed.draft),
+		submittedHidden: desired.resolveHidden(automatic, changed.draft),
+		hasSubmitted: true,
 	};
 }
 
@@ -367,11 +384,11 @@ export function restoreSearchRun(
 		submittedHidden: new Map(
 			[...values].filter(
 				([key]) =>
-					!base.allowedKeys.has(key) ||
-					(base.hiddenWidgetKeys?.has(key) && values.get(key) !== ""),
+					!base.allowedKeys.has(key) || base.hiddenWidgetKeys?.has(key),
 			),
 		),
 		hasSubmitted: true,
+		responseReplaced: true,
 		touched: changedKeys(base.draft, draft, base.touched, base.keyShapes),
 	};
 }
@@ -387,6 +404,7 @@ export function clearSearchRun(
 		submitted: new Map(),
 		submittedHidden: new Map(),
 		hasSubmitted: false,
+		responseReplaced: true,
 		// An intentional clear must survive later default refreshes.
 		touched: new Set(base.allowedKeys),
 	};
@@ -405,7 +423,7 @@ export function buildSearchRunState(
 		if (input.kind === "address") continue;
 		if (input.kind === "hidden") {
 			if (session.hiddenSearchField === "editable")
-				keyShapes.set(input.name, input.uuid + ":hidden");
+				keyShapes.set(input.name, `${input.uuid}:hidden`);
 			continue;
 		}
 		const shape = `${input.uuid}:${input.type}`;
@@ -446,10 +464,24 @@ export function buildSearchRunState(
 		revision,
 		hiddenRevision,
 		widgetAnswers: (draft) => draft,
-		resolveHidden: () =>
-			session.hiddenSearchField === "editable"
-				? new Map()
-				: resolveSearchHiddenValues(searchInputs, session, environment),
+		resolveHidden: (automatic) => {
+			if (session.hiddenSearchField === "editable") return new Map();
+			const hidden = resolveSearchHiddenValues(
+				searchInputs,
+				session,
+				environment,
+			);
+			if (!automatic) return hidden;
+			// A manager can run before Web Apps draws any widgets. An address
+			// belongs to the manager even though no editable key can carry it.
+			const manager = new Map(hidden);
+			for (const input of searchInputs) {
+				if (input.kind !== "address") continue;
+				const value = defaults.get(input.name);
+				if (value !== undefined) manager.set(input.name, value);
+			}
+			return manager;
+		},
 		allowedKeys,
 		keyShapes,
 		defaults,
@@ -457,6 +489,7 @@ export function buildSearchRunState(
 		submitted: new Map(),
 		submittedHidden: new Map(),
 		hasSubmitted: false,
+		responseReplaced: false,
 		touched: new Set(),
 	};
 }
@@ -632,7 +665,7 @@ export function openSearchRunState(
 		searchInputs,
 		read,
 		session,
-		environment,
+		{ ...environment, openingSearch: true },
 		shownChoiceOrder,
 	);
 	const opened = buildSearchRunState(
@@ -674,6 +707,7 @@ export function refreshSearchChoices(
 			const instance = searchInputInstanceValues(
 				searchInputs,
 				withHiddenValues(hidden, answers ?? draft),
+				{ opening: environment.openingSearch },
 			);
 			const rows = resolveSearchInputChoices(
 				input,
@@ -843,6 +877,7 @@ export function reconcileSearchRunState(
 				? desired.resolveHidden()
 				: previous.submittedHidden,
 		hasSubmitted: previous.hasSubmitted,
+		responseReplaced: previous.responseReplaced,
 		touched,
 	};
 }

@@ -81,6 +81,13 @@ export { ISO_DATE_PATTERN };
  */
 export type SearchInputValues = ReadonlyMap<string, string>;
 
+interface SearchAnswerProjection {
+	/** The tool can spell range ends and the blank checkbox with suffixes. */
+	readonly tool?: boolean;
+	/** Core's initialized answers, before Web Apps posts its widgets. */
+	readonly opening?: boolean;
+}
+
 type SearchInputRuntimeValueType = CasePropertyDataType;
 
 interface RuntimeInputBinding {
@@ -133,10 +140,10 @@ export function searchInputValuesFromWire(
 export function withSearchInputExpressionValues(
 	searchInputs: readonly SearchInputDef[],
 	inputValues: SearchInputValues,
-	encoding?: "tool",
+	projection: SearchAnswerProjection = {},
 ): SearchInputValues {
 	let draft = inputValues;
-	if (encoding === "tool") {
+	if (projection.tool) {
 		const names = new Set(searchInputs.map((input) => input.name));
 		const converted = new Map(inputValues);
 		for (const [key, value] of inputValues) {
@@ -150,7 +157,9 @@ export function withSearchInputExpressionValues(
 	const expressionValues = new Map(draft);
 	for (const input of searchInputs) {
 		if (input.kind !== "address") continue;
-		expressionValues.delete(input.name);
+		// Core initializes a saved address before Web Apps draws its
+		// picker. Only the posted widget map omits the address.
+		if (!projection.opening) expressionValues.delete(input.name);
 		expressionValues.delete(searchForBlankKey(input.name));
 	}
 	for (const input of searchInputs) {
@@ -189,7 +198,7 @@ export function withSearchInputExpressionValues(
 	return expressionValues;
 }
 
-/** The key Preview holds a ticked "search for blank" under: `<name>:blank`. */
+/** The draft key for a ticked "Search for blank" checkbox. */
 export function searchForBlankKey(name: string): string {
 	return searchDraftKey(name, "blank");
 }
@@ -210,20 +219,27 @@ export function searchesForBlank(
  * The values CommCare's search-input instance holds for a completed search:
  * {@link withSearchInputExpressionValues} plus the split bounds dropped, so
  * a date range is one `<name>` field, never `<name>:from` / `<name>:to`.
- * What a no-matches registration form's `#search/<name>` reads.
+ * Decide presence while the checkbox is still available. A cleared widget
+ * sends nothing. Both a checked blank and an initialized empty default send
+ * a field with empty text. Once projected, map membership alone answers
+ * `count(#search/<name>)`, including after the query passes to another screen.
  */
 export function searchInputInstanceValues(
 	searchInputs: readonly SearchInputDef[],
 	inputValues: SearchInputValues,
-	encoding?: "tool",
+	projection: SearchAnswerProjection = {},
 ): SearchInputValues {
 	const values = new Map(
-		withSearchInputExpressionValues(searchInputs, inputValues, encoding),
+		withSearchInputExpressionValues(searchInputs, inputValues, projection),
 	);
 	const ordered = new Map<string, string>();
 	for (const input of searchInputs) {
 		const value = values.get(input.name);
-		if (value !== undefined) ordered.set(input.name, value);
+		if (
+			value !== undefined &&
+			(value !== "" || projection.opening || searchesForBlank(input, values))
+		)
+			ordered.set(input.name, value);
 		values.delete(input.name);
 		if (input.kind === "hidden") continue;
 		values.delete(searchForBlankKey(input.name));
@@ -233,7 +249,9 @@ export function searchInputInstanceValues(
 		values.delete(searchDraftKey(input.name, "starting"));
 		values.delete(searchDraftKey(input.name, "opening"));
 	}
-	return new Map([...ordered, ...values]);
+	for (const [name, value] of values)
+		if (value !== "" || projection.opening) ordered.set(name, value);
+	return ordered;
 }
 
 /**
@@ -672,8 +690,9 @@ function substituteInputInPredicate(
 
 /**
  * Project the authenticated Preview session into the case-store compiler's
- * runtime binding vocabulary. Search-input expressions read the submitted
- * value (or CommCare's blank value for an unanswered known prompt); closed
+ * runtime binding vocabulary. The completed search-input instance supplies
+ * both the present nodes and their text. A known prompt without a node
+ * still reads as empty text in a scalar expression. Closed
  * session-context fields read the authenticated worker; a worker-data key the
  * worker's device lacks is Core's refusal (`AbsentWorkerFieldError`, which
  * `dataRefusal.ts::previewDataRefusalOf` reads), and a key every device holds
@@ -689,8 +708,10 @@ export function previewCaseStoreBindings(
 	doc?: BlueprintDoc,
 ): TermBindings {
 	const boundInputs = new Map<Uuid, string>();
+	const presentSearchInputs = new Set<Uuid>();
 	for (const input of searchInputs) {
 		boundInputs.set(input.uuid, inputValues.get(input.name) ?? "");
+		if (inputValues.has(input.name)) presentSearchInputs.add(input.uuid);
 	}
 
 	const sessionContext = new Map<string, string>();
@@ -700,6 +721,7 @@ export function previewCaseStoreBindings(
 
 	return {
 		searchInputs: boundInputs,
+		presentSearchInputs,
 		sessionContext,
 		detailLanguage:
 			doc === undefined

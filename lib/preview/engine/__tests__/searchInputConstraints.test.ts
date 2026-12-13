@@ -11,6 +11,7 @@ import {
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import {
+	and,
 	count,
 	eq,
 	gt,
@@ -19,6 +20,7 @@ import {
 	literal,
 	lte,
 	matchesPattern,
+	not,
 	prop,
 	sessionContext,
 	term,
@@ -30,6 +32,7 @@ import {
 import { evaluateAsync } from "../../xpath/asyncEvaluator";
 import { toBoolean } from "../../xpath/coerce";
 import type { PreviewSearchSessionValues } from "../identity";
+import { searchForBlankKey } from "../runtimeBindings";
 import {
 	type SearchScreenXPath,
 	searchConstraintsReadRestoredCases,
@@ -41,6 +44,15 @@ import {
 	searchInputRequiredMarks,
 	searchInputRequiredMarksOnDevice,
 } from "../searchInputConstraints";
+import {
+	manualSearchSubmission,
+	searchInputSubmissionErrorsOnDevice,
+} from "../searchInputValidation";
+import {
+	openSearchRunState,
+	untouchedSearchAnswers,
+	webSearchOpeningState,
+} from "../searchRunState";
 
 /** The worker's side of the device path: the printed text over the
  * instances it was sent with, through the real async Java Pattern evaluator. */
@@ -81,6 +93,159 @@ const ssn = simpleSearchInputDef(SSN, "ssn", "SSN", "text", "ssn", {
 	},
 });
 const INPUTS = [name, phone, ssn];
+
+describe("a Search check that counts answers", () => {
+	const answer = term(input(PHONE));
+	const hasPhone = gt(count(answer), literal(0));
+	const source = simpleSearchInputDef(
+		PHONE,
+		"phone",
+		"Phone",
+		"text",
+		"phone",
+		{
+			allowBlank: true,
+		},
+	);
+	const fields = [
+		source,
+		{
+			...name,
+			required: { when: hasPhone, message: "Please include a name." },
+			validation: { rule: hasPhone, message: "Please include a phone number." },
+		},
+	];
+	const environment = constraintEnvironment(fields);
+
+	it("counts an initialized or explicitly submitted blank and omits a cleared widget", () => {
+		const mark = (values: Map<string, string>, opening = false) =>
+			searchInputRequiredMarks(
+				WEB_APPS_RULES,
+				fields,
+				values,
+				SESSION,
+				opening ? { ...environment, openingSearch: true } : environment,
+			).get("name");
+		const cleared = new Map([["phone", ""]]);
+		const blank = new Map([[searchForBlankKey("phone"), "true"]]);
+		expect(mark(new Map())).toBe(false);
+		expect(mark(cleared, true)).toBe(true);
+		expect(mark(cleared)).toBe(false);
+		expect(mark(blank)).toBe(true);
+		expect(mark(new Map([["phone", "123"]]))).toBe(true);
+		for (const [answers, expected] of [
+			[blank, "Please include a name."],
+			[new Map([["name", "Ada"]]), "Please include a phone number."],
+			[new Map([...blank, ["name", "Ada"]]), undefined],
+		] as const) {
+			for (const rules of [WEB_APPS_RULES, ANDROID_RULES]) {
+				expect(
+					searchInputConstraintErrors(
+						rules,
+						fields,
+						answers,
+						SESSION,
+						environment,
+					).get("name"),
+				).toBe(rules === WEB_APPS_RULES ? expected : undefined);
+			}
+		}
+	});
+
+	it.each([
+		{ start: "Ada#,#Maya", shown: undefined, error: "Please add a name." },
+		{ start: "   ", shown: "   ", error: "Please add a name." },
+		{ start: `A'da#,#"Maya"`, shown: undefined, error: "quotation mark" },
+		{ start: " Ada ", shown: " Ada ", error: undefined },
+	])(
+		"checks the Web Apps widget and the original answer for '$start'",
+		async ({ start, shown, error }) => {
+			const prompts = [
+				{ ...source, default: term(literal("")) },
+				{
+					...name,
+					default: term(literal(start)),
+					required: { when: hasPhone, message: "Please add a name." },
+				},
+			];
+			const world = constraintEnvironment(prompts);
+			const config = world.doc.modules[world.moduleUuid].caseListConfig;
+			if (!config) throw new Error("Expected a Search screen");
+			const run = webSearchOpeningState(
+				prompts,
+				openSearchRunState("people", prompts, SESSION, world),
+			);
+			expect(run.draft.get("name")).toBe(shown);
+			for (const evaluateOnDevice of [undefined, evaluatePatternSource]) {
+				const result = await manualSearchSubmission(
+					WEB_APPS_RULES,
+					config,
+					"person",
+					run.widgetAnswers(run.draft),
+					SESSION,
+					world,
+					{ openingAnswers: untouchedSearchAnswers(run), evaluateOnDevice },
+				);
+				expect(result.openingBlocked).toBe(error !== undefined);
+				if (error) expect(result.errors.get("name")).toContain(error);
+				else expect(result.errors.size).toBe(0);
+			}
+		},
+	);
+
+	it("checks the posted answers after the opening check passes", async () => {
+		const config =
+			environment.doc.modules[environment.moduleUuid].caseListConfig;
+		if (!config) throw new Error("Expected a Search screen");
+		const posted = new Map([["name", "Ada"]]);
+		const result = await manualSearchSubmission(
+			WEB_APPS_RULES,
+			config,
+			"person",
+			posted,
+			SESSION,
+			environment,
+			{
+				openingAnswers: new Map([...posted, ["phone", ""]]),
+				evaluateOnDevice: evaluatePatternSource,
+			},
+		);
+		expect(result.openingBlocked).toBe(false);
+		expect(result.errors.get("name")).toBe("Please include a phone number.");
+	});
+
+	it("enforces an authored mixed-quote check on Web Apps only", async () => {
+		const message = "Please use one kind of quotation mark.";
+		const rule = not(
+			and(
+				count(answer),
+				{ kind: "call", fn: "contains", args: [answer, term(literal("'"))] },
+				{ kind: "call", fn: "contains", args: [answer, term(literal('"'))] },
+			),
+		);
+		const prompts = [{ ...source, validation: { rule, message } }];
+		const world = constraintEnvironment(prompts);
+		const config = world.doc.modules[world.moduleUuid].caseListConfig;
+		if (!config) throw new Error("Expected a Search screen");
+		for (const text of ["", "123", "a'b", 'a"b', `a'b"c`]) {
+			const values = new Map([["phone", text]]);
+			for (const rules of [WEB_APPS_RULES, ANDROID_RULES]) {
+				const errors = await searchInputSubmissionErrorsOnDevice(
+					rules,
+					config,
+					"person",
+					values,
+					SESSION,
+					world,
+					{ evaluateOnDevice: evaluatePatternSource },
+				);
+				expect(errors.get("phone")).toBe(
+					rules === WEB_APPS_RULES && text === `a'b"c` ? message : undefined,
+				);
+			}
+		}
+	});
+});
 
 it.each(["any type", "one type", "matching text"] as const)(
 	"checks required against restored cases (%s)",
