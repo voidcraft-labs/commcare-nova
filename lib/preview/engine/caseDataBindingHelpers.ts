@@ -77,7 +77,6 @@ import { needsCaseDatumNodeTest } from "@/lib/domain/expression/caseDatumNodeTes
 import { detailColumnRowScope } from "@/lib/domain/expression/detailRowScope";
 import { textHeldBesideNumberWriteIndexes } from "@/lib/domain/expression/textHeldBesideNumber";
 import { formContentUuid } from "@/lib/domain/formEntryCases";
-import { omitsEmptyCaseUpdate, operationGuardKinds } from "@/lib/domain/forms";
 import { locationPropertiesOf } from "@/lib/domain/organization";
 import { moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import { needsDevicePrimaryTree } from "./deviceInstanceTemplate";
@@ -139,7 +138,7 @@ import { planPlacements } from "@/lib/commcare/placement";
 import { advancedLoadDatumId } from "@/lib/commcare/session";
 import { sharedCaseUpdateLeaves } from "@/lib/commcare/xform/caseOps";
 import { planGeneratedNodes } from "@/lib/commcare/xform/generatedNodes";
-import { saveToCaseActions } from "@/lib/commcare/xform/saveToCaseActions";
+import { generatedCaseTypes } from "@/lib/commcare/xform/saveToCaseActions";
 import { formNodeProjection } from "@/lib/commcare/xpath/formNodeProjection";
 import { resolveAppScope } from "@/lib/db/appAccess";
 import { loadApp } from "@/lib/db/apps";
@@ -3783,41 +3782,20 @@ function* deriveCaseOperationProgram(
 		// declared type and leaves are fixed before a shared entry supplies
 		// another case or an answer becomes irrelevant.
 		const savedBlock = authoredCaseChanges.has(operation.uuid);
-		const sharedRow = committedOperation.action === "own" && severalOwn;
-		const declaredType = committedOperation.caseType ?? record.contentCaseType;
-		const guardCaseType =
-			savedBlock &&
-			!sharedRow &&
-			operationGuardKinds(committedOperation).length > 0
-				? declaredType
-				: undefined;
-		const { create: creates, close: closesHere } = saveToCaseActions(
+		const { implicitType, guardCaseType } = generatedCaseTypes(
 			committedOperation,
 			form.type,
-			plannedPlacements.get("own-close")?.sharesWith === operation.uuid &&
-				savedBlock,
+			savedBlock
+				? (committedOperation.caseType ?? record.contentCaseType)
+				: undefined,
+			{
+				producer,
+				severalTypes: targetTypes !== undefined,
+				severalOwn,
+				sharesClose:
+					plannedPlacements.get("own-close")?.sharesWith === operation.uuid,
+			},
 		);
-		// A several-case own row without answers is emitted only for links.
-		// The form's separate close-only block never assigns a type.
-		const implicitType =
-			savedBlock &&
-			!creates &&
-			committedOperation.name === undefined &&
-			committedOperation.rename === undefined &&
-			committedOperation.owner === undefined &&
-			committedOperation.retype === undefined &&
-			committedOperation.retypeExpression === undefined &&
-			!committedOperation.writes?.length &&
-			(sharedRow
-				? (committedOperation.links?.length ?? 0) > 0
-				: !omitsEmptyCaseUpdate(
-						committedOperation,
-						producer,
-						targetTypes !== undefined,
-						closesHere,
-					))
-				? declaredType
-				: undefined;
 		const usesSavedNameRules = (value: Expression | undefined) => {
 			if (value === undefined || savedBlock) return false;
 			const fieldUuid = bareRead(value);

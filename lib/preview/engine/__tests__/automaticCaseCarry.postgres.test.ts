@@ -12,6 +12,7 @@ import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
+	type BlueprintDoc,
 	contentRunsOn,
 	declaredPlatforms,
 	PLATFORMS,
@@ -403,9 +404,12 @@ function linkedVisits(route: Route) {
 	);
 }
 
-async function seedVisits(device: PreviewDevice, route: Route) {
+async function seedOpening(
+	device: PreviewDevice,
+	route: string,
+	doc: BlueprintDoc,
+) {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic automatic case carry");
-	const doc = linkedVisits(route);
 	if (route !== "prefix") {
 		expect(contentRunsOn(doc)).toEqual(PLATFORMS);
 		expect(declaredPlatforms(doc)).toEqual(PLATFORMS);
@@ -437,14 +441,6 @@ async function seedVisits(device: PreviewDevice, route: Route) {
 		`INSERT INTO auth_session (id,"userId",token,"createdAt","updatedAt","expiresAt")
 		VALUES ($1,$2,$1,now(),now(),now()+interval '1 day')`,
 		[member.session, member.id],
-	);
-	await pool.query(
-		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
-		VALUES ($1,$2,'clinic-1','clinic','Clinic','open',$3,'{}'),
-		       ($1,$2,'clinic-2','clinic','Other clinic','open',$3,'{}'),
-		       ($1,$2,'visit-1','visit','Visit','open',$3,'{}'),
-		       ($1,$2,'visit-2','visit','Second visit','open',$3,'{}')`,
-		[app, project, member.id],
 	);
 	const blueprintDigest = await blueprintRevisionDigest(doc);
 	const run = testUuid("visit-run");
@@ -489,6 +485,19 @@ async function seedVisits(device: PreviewDevice, route: Route) {
 		return result;
 	};
 	return { doc, pool, blueprintDigest, run, generation, submit };
+}
+
+async function seedVisits(device: PreviewDevice, route: Route) {
+	const fixture = await seedOpening(device, route, linkedVisits(route));
+	await fixture.pool.query(
+		`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'clinic-1','clinic','Clinic','open',$3,'{}'),
+		       ($1,$2,'clinic-2','clinic','Other clinic','open',$3,'{}'),
+		       ($1,$2,'visit-1','visit','Visit','open',$3,'{}'),
+		       ($1,$2,'visit-2','visit','Second visit','open',$3,'{}')`,
+		[app, project, member.id],
+	);
+	return fixture;
 }
 
 async function beginVisit(
@@ -942,6 +951,224 @@ it.each(devices)(
 					await readFormOpeningAction({ ...sibling, ...change }, device),
 				).toMatchObject({ kind: "reopen" });
 		}
+	},
+);
+
+it.each(devices)(
+	"resumes Previous before a dependent member choice on $device.platform",
+	async ({ device }) => {
+		const home = testUuid("household-choice");
+		const person = testUuid("member-choice");
+		const visit = testUuid("member-visit");
+		const members = testUuid("members");
+		const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+		const doc = buildDoc(
+			{
+				appId: app,
+				caseTypes: [
+					{
+						name: "household",
+						properties: [{ name: "first_note", label: "First note" }],
+					},
+					{ name: "member", parent_type: "household", properties: [] },
+				],
+				modules: [
+					{
+						name: "Households",
+						caseType: "household",
+						caseListConfig: {
+							...list(),
+							filter: eq(prop("household", "first_note"), literal("Open")),
+						},
+						forms: [
+							{
+								name: "Review",
+								type: "followup",
+								fields: [f({ kind: "text", id: "review" })],
+							},
+						],
+					},
+					{
+						uuid: members,
+						name: "Members",
+						caseType: "member",
+						caseListConfig: list(),
+						forms: [
+							{
+								uuid: visit,
+								name: "Visit",
+								type: "followup",
+								postSubmit: "previous",
+								fields: [f({ uuid: note, kind: "text", id: "note" })],
+							},
+							{
+								name: "Other work",
+								type: "survey",
+								fields: [f({ kind: "text", id: "other" })],
+							},
+						],
+					},
+				],
+			},
+			(doc) => {
+				doc.forms[visit].caseSelections = [
+					{
+						uuid: home,
+						name: "Household",
+						tag: "home",
+						caseType: "household",
+						source: { kind: "choose", module: doc.moduleOrder[0] },
+					},
+					{
+						uuid: person,
+						name: "Member",
+						tag: "person",
+						caseType: "member",
+						source: {
+							kind: "choose",
+							module: members,
+							under: { selection: home, identifier: "parent" },
+						},
+					},
+				];
+				doc.forms[visit].caseOperations = [
+					{
+						action: "update",
+						id: "finish_household",
+						uuid: testUuid("finish-household"),
+						caseType: "household",
+						target: {
+							kind: "expression",
+							expr: term({
+								kind: "session-datum",
+								datum: { kind: "form-selection", selection: home },
+							}),
+						},
+						writes: [{ property: "first_note", value: term(formField(note)) }],
+					},
+				];
+			},
+		);
+		const { pool, blueprintDigest, run, generation, submit } =
+			await seedOpening(device, "dependent", doc);
+		await pool.query(
+			`INSERT INTO cases (app_id,project_id,case_id,case_type,case_name,status,owner_id,properties)
+		VALUES ($1,$2,'a','household','A','open',$3,'{"first_note":"Open"}'),
+		       ($1,$2,'b','household','B','open',$3,'{"first_note":"Open"}'),
+		       ($1,$2,'c','household','C','open',$3,'{"first_note":"Done"}'),
+		       ($1,$2,'child-a','member','Amy','open',$3,'{}'),
+		       ($1,$2,'child-b','member','Bea','open',$3,'{}')`,
+			[app, project, member.id],
+		);
+		await pool.query(
+			`INSERT INTO case_indices (case_id,ancestor_id,target_case_type,identifier,relationship,depth)
+		VALUES ('child-a','a','household','parent','child',1),
+		       ('child-b','b','household','parent','child',1)`,
+		);
+		const request = {
+			app,
+			blueprintDigest,
+			run,
+			module: members,
+			form: visit,
+			entry: testUuid("visit-member"),
+		};
+		const household = { selection: home, caseId: "a" };
+		const child = { selection: person, caseId: "child-a" };
+		let opened = await readFormOpeningAction(request, device);
+		if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		for (const choice of [household, child]) {
+			expect(opened.next?.selectionUuid).toBe(choice.selection);
+			opened = await readFormOpeningAction(
+				{ ...request, previous: opened.evidence, choice },
+				device,
+			);
+			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
+		}
+		expect(opened.projection.primaryCaseIds).toEqual(["child-a"]);
+		const result = await submit(visit, request.entry, "child-a", note, "Done", {
+			run,
+			module: members,
+			evidence: opened.evidence,
+		});
+		if (!result.caseDatabasePatch)
+			throw new Error("Expected a household update");
+		expect(
+			result.caseDatabasePatch.rows.find((row) => row.case_id === "a")
+				?.properties.first_note,
+		).toBe("Done");
+		const task = resolvePreviousTask({
+			doc,
+			formUuid: visit,
+			platform: device.platform,
+			submittedCaseIds: result.caseIds,
+			selections: {},
+			entryChoices: openingEntryChoices(opened.projection),
+			caseDatabase: overlayCaseDatabasePatch(
+				restoreOpeningCases(opened.projection.cases),
+				result.caseDatabasePatch,
+			),
+		});
+		expect(task.destination).toMatchObject({
+			kind: "record-selection",
+			formUuid: visit,
+		});
+		const carried = task.entryChoices.map(({ selectionUuid, caseId }) => ({
+			selection: selectionUuid,
+			caseId,
+		}));
+		expect(carried).toEqual([household]);
+		const again = {
+			...request,
+			entry: testUuid("next-member"),
+			carried,
+			receiptRange: { generation, last: request.entry },
+		};
+		const resumed = await readFormOpeningAction(again, device);
+		if (resumed.kind !== "opening") throw new Error(JSON.stringify(resumed));
+		expect(resumed.projection.primaryCaseIds).toEqual([]);
+		if (device.platform === "web-apps") {
+			expect(resumed.projection.choices).toEqual([]);
+			expect(resumed.next?.selectionUuid).toBe(home);
+			return;
+		}
+		expect(resumed.projection.choices).toEqual([household]);
+		expect(resumed.next).toMatchObject({
+			selectionUuid: person,
+			under: { caseId: "a", identifier: "parent" },
+		});
+		for (const change of [
+			{ carried: [{ selection: home, caseId: "c" }] },
+			{ receiptRange: undefined },
+		]) {
+			expect(
+				await readFormOpeningAction({ ...again, ...change }, device),
+			).toMatchObject({ kind: "reopen" });
+		}
+		const continueVisit = {
+			...request,
+			entry: again.entry,
+			previous: resumed.evidence,
+		};
+		expect(
+			await readFormOpeningAction(
+				{
+					...continueVisit,
+					choice: { selection: person, caseId: "child-b" },
+				},
+				device,
+			),
+		).toMatchObject({ kind: "reopen" });
+		expect(
+			await readFormOpeningAction({ ...continueVisit, choice: child }, device),
+		).toMatchObject({
+			kind: "opening",
+			projection: {
+				choices: [household, child],
+				primaryCaseIds: ["child-a"],
+				complete: true,
+			},
+		});
 	},
 );
 

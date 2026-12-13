@@ -1588,9 +1588,9 @@ async function readOpening(
 				kept !== true &&
 				(automaticCarry || (receiptRange && kept !== false))
 			) {
-				// Formplayer stops at the unanswered list when the frame's ID
-				// is missing. Sign that step so the worker can choose again.
-				carried.delete(choice.selection);
+				// Formplayer rebuilds only up to the first unmatched choice.
+				// Later answers never enter the session the worker resumes.
+				carried.clear();
 				break;
 			}
 			if (search && kept !== true)

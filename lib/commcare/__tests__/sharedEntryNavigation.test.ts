@@ -1,6 +1,7 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
+import { sharedWorkerEntry } from "@/lib/__tests__/sharedWorkerEntry";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import { sharedFormMutations } from "@/lib/doc/scaffolds";
@@ -48,6 +49,36 @@ function sharedRegistration() {
 }
 
 describe("navigation through shared form entries", () => {
+	it.each([false, true])(
+		"allows an ordinary answer but prevents a shared entry changing the worker type (reverse %s)",
+		(reverse) => {
+			const accepted = sharedWorkerEntry(
+				"worker-visit",
+				"ordinary answer",
+				reverse,
+			);
+			expect(runValidation(accepted.doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual(
+				[],
+			);
+			for (const change of ["implicit update", "external ID guard"] as const) {
+				const { doc, shared, op } = sharedWorkerEntry(
+					"worker-visit",
+					change,
+					reverse,
+				);
+				expect(
+					runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE),
+					change,
+				).toMatchObject([
+					{
+						code: "CASE_OPERATION_TARGET_INVALID",
+						location: { formUuid: shared, field: op },
+					},
+				]);
+			}
+		},
+	);
+
 	it("reopens the shared follow-up's last picker with its own earlier choices", () => {
 		const doc = sharedVisitsBlueprint("shared-navigation");
 		const [people] = doc.moduleOrder;

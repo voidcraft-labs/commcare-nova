@@ -46,13 +46,10 @@ export async function verifiedAutomaticCaseCarry(
 	  }
 	| undefined
 > {
-	const own = ownFormChoice(doc, audience.form);
 	if (
 		!range.generation ||
 		range.last === audience.entry ||
-		!CASE_LOADING_FORM_TYPES.has(doc.forms[audience.form].type) ||
-		own?.source.kind !== "choose" ||
-		own.source.under
+		!CASE_LOADING_FORM_TYPES.has(doc.forms[audience.form].type)
 	)
 		return;
 	const scope = openingCarryScope({
@@ -114,6 +111,11 @@ export async function verifiedAutomaticCaseCarry(
 		return choices.size === initialChoices.length ? { choices } : undefined;
 	}
 
+	// Only an independent picker can take the submitted primary ID. A
+	// signed Previous prefix above may precede a dependent or calculated
+	// primary, which the resumed walk must resolve for itself.
+	const own = ownFormChoice(doc, audience.form);
+	if (own?.source.kind !== "choose" || own.source.under) return;
 	// An ordinary scalar receipt omits the source menu and the results of
 	// link conditions. They must follow unambiguously from the submitted form.
 	if (formRouteUuids(doc, menu, source.uuid).length !== 1) return;

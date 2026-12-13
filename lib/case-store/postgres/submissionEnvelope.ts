@@ -4924,13 +4924,19 @@ async function resolveOperationProgram(
 				reason: "case-type-mismatch",
 			});
 		}
+		// A shared entry can replace the worker selection with an ordinary
+		// record or the other way around. A generated assignment may repeat
+		// the worker type only on the eligible worker record itself.
+		const workerTarget = target.snapshotCaseType === USERCASE_CASE_TYPE;
+		const assignsWorkerType =
+			implicitType === USERCASE_CASE_TYPE ||
+			guardCaseType === USERCASE_CASE_TYPE;
 		if (
-			target.snapshotCaseType === USERCASE_CASE_TYPE &&
-			(operation.action !== "update" ||
+			(workerTarget || assignsWorkerType) &&
+			(!workerTarget ||
+				operation.action !== "update" ||
 				closes ||
 				explicitlyRetypes ||
-				// An otherwise empty update and its guards may write the worker
-				// type back to the same worker record. Authored retypes stay forbidden.
 				[implicitType, guardCaseType].some(
 					(type) =>
 						type !== undefined &&
@@ -7377,6 +7383,21 @@ async function applyRetypeEffect(
 		.forUpdate()
 		.executeTakeFirst();
 	if (row === undefined) throw new CaseNotFoundError(entry.caseId);
+
+	// Two device IDs can address one stored row. The row locked for this
+	// update can therefore have a different type from the device snapshot.
+	if (
+		entry.instance.envelope.operation.action !== "create" &&
+		(block === "guard" || entry.instance.envelope.implicitType !== undefined) &&
+		(row.case_type === USERCASE_CASE_TYPE) !==
+			(toCaseType === USERCASE_CASE_TYPE)
+	)
+		throw new SubmissionRejectedError({
+			kind: "target",
+			operationUuid,
+			slot: "target",
+			reason: "managed-worker-record",
+		});
 
 	const part = partitionWrites(block === "main" ? entry.writes : []);
 	const { patch, scalars } = part;

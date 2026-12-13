@@ -117,6 +117,7 @@ import {
 	blueprintRevisionDigest,
 	caseDatabaseToFormPreloads,
 } from "../caseDataBindingClient";
+import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
 import { EngineController } from "../engineController";
 import { caseListStepSession } from "../entrySessionData";
 import {
@@ -133,6 +134,7 @@ import { formNeedsWorkerHistory } from "../formWorkerHistory";
 import { firstMenuCases, firstMenuSelections } from "../frameLanding";
 import { previewAsPersona } from "../identity";
 import { resolveAuthorizedPreviewContext } from "../previewAuthorization";
+import { openingEntryChoices, resolvePreviousTask } from "../previousTask";
 import { openingCarryScope, signFormOpening } from "../signedFormOpening";
 import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
 import { caseDatabaseXPathInstance } from "../xpathInstances";
@@ -9531,6 +9533,140 @@ it.each([
 		);
 	},
 );
+
+it("asks again for later choices when Web Apps stops replaying Previous at a filtered record", async () => {
+	const middle = testUuid("middle-person");
+	const { app, device, doc, request, first } = await openPracticeForm(
+		4,
+		(blueprint) => {
+			const [people, notes] = blueprint.moduleOrder;
+			const list = blueprint.modules[people].caseListConfig;
+			const visit = blueprint.forms[blueprint.formOrder[people][0]];
+			const [earlier, own] =
+				visit.caseSelections?.filter((row) => row.source.kind === "choose") ??
+				[];
+			if (!list || !earlier || !own)
+				throw new Error("Missing the visit choices.");
+			// The visit writes first_note only to the first person. The middle
+			// person stays eligible even after that first person leaves the list.
+			list.filter = neq(prop("person", "first_note"), literal("Done"));
+			visit.caseSelections = [
+				earlier,
+				{ ...earlier, uuid: middle, name: "Middle person", tag: "middle" },
+				own,
+			];
+			visit.postSubmit = "previous";
+			// The fixture's incoming link only supplies two people.
+			delete blueprint.forms[blueprint.formOrder[notes][1]].formLinks;
+			expect(
+				evaluateCommit({
+					nextDoc: blueprint,
+					lookupContext: LOOKUP_CONTEXT_UNAVAILABLE,
+				}),
+			).toEqual({ ok: true });
+		},
+	);
+	let opened = first;
+	for (const caseId of ["training-1", "training-2", "training-3"]) {
+		if (!opened.next) throw new Error("Expected another visit choice.");
+		const step = await readFormOpeningAction(
+			{
+				...request,
+				previous: opened.evidence,
+				choice: { selection: opened.next.selectionUuid, caseId },
+			},
+			device,
+		);
+		if (step.kind !== "opening") throw new Error(JSON.stringify(step));
+		opened = step;
+	}
+	const note = doc.fieldOrder[request.form].find(
+		(id) => doc.fields[id].id === "note",
+	);
+	if (!note) throw new Error("Missing the visit note.");
+	const generation = testUuid("previous-visit-generation");
+	const result = await submitFormAction(
+		{
+			kind: "followup",
+			caseIds: ["training-3"],
+			formUuid: request.form,
+			entryKey: request.entry,
+			attachmentRefs: [],
+			formOpening: {
+				module: request.module,
+				run: request.run,
+				evidence: opened.evidence,
+			},
+			operationAnswers: {
+				root: [{ fieldUuid: note, value: "Done" }],
+				repeats: [],
+			},
+		},
+		app,
+		request.blueprintDigest,
+		undefined,
+		undefined,
+		undefined,
+		device,
+		undefined,
+		request.run,
+		undefined,
+		generation,
+	);
+	if (result.kind !== "followup" || !result.caseDatabasePatch)
+		throw new Error(JSON.stringify(result));
+	expect(
+		result.caseDatabasePatch.rows.find((row) => row.case_id === "training-1")
+			?.properties.first_note,
+	).toBe("Done");
+	const task = resolvePreviousTask({
+		doc: hydratePersistedBlueprint(doc),
+		formUuid: request.form,
+		platform: device.platform,
+		submittedCaseIds: result.caseIds,
+		selections: {},
+		entryChoices: openingEntryChoices(opened.projection),
+		caseDatabase: overlayCaseDatabasePatch(
+			restoreOpeningCases(opened.projection.cases),
+			result.caseDatabasePatch,
+		),
+	});
+	expect(task.destination).toMatchObject({
+		kind: "record-selection",
+		formUuid: request.form,
+	});
+	const carried = task.entryChoices.map(({ selectionUuid, caseId }) => ({
+		selection: selectionUuid,
+		caseId,
+	}));
+	const [earlier, second, own] = opened.projection.choices;
+	expect(carried).toEqual([earlier, second]);
+	const again = { ...request, entry: testUuid("next-visit") };
+	const retry = await readFormOpeningAction(
+		{ ...again, carried, receiptRange: { generation, last: request.entry } },
+		device,
+	);
+	if (retry.kind !== "opening") throw new Error(JSON.stringify(retry));
+	expect(retry.next?.selectionUuid).toBe(earlier.selection);
+	const replacement = { selection: earlier.selection, caseId: "training-4" };
+	const resumed = await readFormOpeningAction(
+		{ ...again, previous: retry.evidence, choice: replacement },
+		device,
+	);
+	if (resumed.kind !== "opening") throw new Error(JSON.stringify(resumed));
+	expect(resumed.next?.selectionUuid).toBe(middle);
+	expect(resumed.projection.choices).toEqual([replacement]);
+	expect(
+		await readFormOpeningAction(
+			{ ...again, previous: resumed.evidence, choice: second },
+			device,
+		),
+	).toMatchObject({
+		kind: "opening",
+		next: { selectionUuid: own.selection },
+		projection: { choices: [replacement, second] },
+	});
+});
 
 it("holds a later linked choice until the worker picks the earlier record from the same list", async () => {
 	const { request, device, doc, next } = await openPracticeForm(3);
