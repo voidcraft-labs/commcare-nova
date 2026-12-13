@@ -627,10 +627,24 @@ export function loadClause(
 	return undefined;
 }
 
-/** An unplaced update of the selected case gets its own Save to Case
- * guard unless an Advanced load can carry it. The link catalog needs this
- * answer before it can check the chain's index names. Use the reasons the
- * menu needs Advanced here. A blocker against that kind fails validation. */
+/** The updates whose guard depends on which action will carry them.
+ * An index on the update already establishes its block in finalGuardLiteral. */
+export function isUnplacedSessionGuard(op: CaseOperation): boolean {
+	return (
+		op.action === "update" &&
+		op.target.kind === "session" &&
+		op.placement === undefined &&
+		!op.links?.length &&
+		op.retype === undefined &&
+		op.retypeExpression === undefined &&
+		operationGuardKinds(op).length > 0
+	);
+}
+
+/** A guarded update of the selected case needs Save to Case unless an
+ * Advanced load can carry it. The link catalog needs this answer before
+ * checking the chain's index names. Every trigger requires Advanced on a
+ * valid menu, so the decision can precede that check. */
 export function unplacedSessionGuardBlocks(
 	doc: BlueprintDoc | PersistableDoc,
 	formUuid: Uuid,
@@ -644,15 +658,7 @@ export function unplacedSessionGuardBlocks(
 	let facts: CaseSlotFacts | undefined;
 	let advanced: boolean | undefined;
 	for (const op of operations) {
-		if (
-			op.action !== "update" ||
-			op.target.kind !== "session" ||
-			op.placement !== undefined ||
-			op.retype !== undefined ||
-			op.retypeExpression !== undefined ||
-			operationGuardKinds(op).length === 0
-		)
-			continue;
+		if (!isUnplacedSessionGuard(op)) continue;
 		const planned = placements?.get(op.uuid);
 		if (planned) {
 			if (planned.placement.kind === "save-to-case") blocks.add(op.uuid);

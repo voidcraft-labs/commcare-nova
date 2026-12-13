@@ -99,6 +99,10 @@ import {
 	workerFieldNameTargetKey,
 } from "@/lib/domain";
 import {
+	advancedKindTriggers,
+	isUnplacedSessionGuard,
+} from "@/lib/domain/advancedEntryDatums";
+import {
 	carrierCaseRelations,
 	caseTypesWithRelations,
 } from "@/lib/domain/appCaseRelations";
@@ -531,6 +535,14 @@ function makeSink(
 // Relation-dependent carriers are re-extracted when a writer or typed load
 // elsewhere changes the destinations, or an open read gains a declaration.
 const RELATION_CATALOG_TARGET = "case-relation-catalog";
+
+// An unplaced change to the selected case can move between Save to Case
+// and an Advanced load when a sibling form changes. Index just the forms
+// where this can alter a later link, grouped by the menu they read.
+function sessionGuardTarget(moduleUuid: Uuid): string {
+	return `case-link-guard:${moduleUuid}`;
+}
+
 type RelationTypes = () => readonly CaseType[];
 
 function relationTypesForPass(doc: BlueprintDoc): RelationTypes {
@@ -903,6 +915,17 @@ function extractFormEdges(
 	ctx: CarrierContext,
 	relationTypes: RelationTypes,
 ): void {
+	const operations = form.caseOperations;
+	if (
+		ctx.moduleUuid &&
+		operations &&
+		linkTypesDependOnLayout(operations) &&
+		operations.some(isUnplacedSessionGuard)
+	)
+		sink.edge(
+			sessionGuardTarget(ctx.moduleUuid),
+			"case_operation_link_target_type",
+		);
 	for (const assignment of form.openingAssignments ?? []) {
 		const slot = "opening_assignment";
 		sink.edge(entityTargetKey(assignment.field), slot);
@@ -1667,14 +1690,30 @@ function relationEvidence(
 		module === undefined
 			? undefined
 			: ownRecordValue(doc.modules, module)?.caseType;
-	return JSON.stringify(carrierCaseRelations(doc, uuid.data, origin));
+	const relations = carrierCaseRelations(doc, uuid.data, origin);
+	// Compare the same decision unplacedSessionGuardBlocks uses, once per
+	// menu. This avoids deriving the layout of every sibling for every edit.
+	if (
+		ownRecordValue(doc.modules, carrier) &&
+		doc.refIndex &&
+		ownRecordValue(doc.refIndex.in, sessionGuardTarget(uuid.data))
+	)
+		return JSON.stringify([
+			relations,
+			advancedKindTriggers(doc, uuid.data).length > 0,
+		]);
+	return JSON.stringify(relations);
 }
 
 /** A parent selection can follow a link written anywhere in the app
- * (`appCaseRelations.ts::parentSelectionIndex`). */
-function parentSelectingMenus(doc: BlueprintDoc): Uuid[] {
+ * (`appCaseRelations.ts::parentSelectionIndex`). An after-submit link
+ * can also make its source menu Advanced when its destination changes. */
+function relationMenus(doc: BlueprintDoc): Uuid[] {
 	return doc.moduleOrder.filter(
-		(uuid) => ownRecordValue(doc.modules, uuid)?.parentCaseModuleUuid,
+		(uuid) =>
+			ownRecordValue(doc.modules, uuid)?.parentCaseModuleUuid ||
+			(doc.refIndex &&
+				ownRecordValue(doc.refIndex.in, sessionGuardTarget(uuid))),
 	);
 }
 
@@ -1682,41 +1721,55 @@ function previousRelations(
 	doc: BlueprintDoc,
 	batch: ReferenceIndexBatch,
 	carriers: Iterable<string> = [],
-	menus: readonly Uuid[] = parentSelectingMenus(doc),
+	related: readonly Uuid[] = relationMenus(doc),
 ): Map<string, string> {
 	return new Map(
-		[...carriers, ...menus].map((uuid) => [
+		[...new Set([...carriers, ...related])].map((uuid) => [
 			uuid,
 			relationEvidence(doc, uuid, batch),
 		]),
 	);
 }
 
-/** With case order unchanged the written links cannot change. Only the
- * form's own menu might switch to or from an advanced parent selection:
+/** Even with case order unchanged, a newly available answer can move
+ * a guarded change onto an Advanced load. A sibling can also affect it:
  * an after-submit link can carry a new case whose basic slot depends on
  * a question the form names or a free subcase block name
  * (`advancedEntryDatums.ts::givesBasicDatum`). */
-function menusAffectedByNewQuestion(
+function relationsAffectedByNewQuestion(
 	doc: BlueprintDoc,
 	index: ReferenceIndex,
 	batch: ReferenceIndexBatch,
 	formUuid: Uuid,
 	field: Field,
 ): Uuid[] {
-	const form = doc.forms[formUuid];
-	if (!form || form.shadowOf || !formLinkEntries(form).length) return [];
 	const menuUuid = batch.moduleOf(doc, formUuid);
 	if (menuUuid === undefined) return [];
-	const menu = doc.modules[menuUuid];
-	if (!menu?.parentCaseModuleUuid || menu.heldKind === "advanced") return [];
+	const writers = ownRecordValue(index.in, sessionGuardTarget(menuUuid));
 	const readers = ownRecordValue(index.in, entityTargetKey(field.uuid));
+	const reads = readers && ownRecordValue(readers, formUuid);
+	const affected: Uuid[] = [];
 	if (
-		(readers && ownRecordValue(readers, formUuid)) ||
-		form.caseOperations?.some((_, i) => field.id === subcaseBlockName(i))
+		writers &&
+		ownRecordValue(writers, formUuid) &&
+		(reads?.case_operation_rename ||
+			reads?.case_operation_owner ||
+			reads?.case_operation_write_value)
 	)
-		return [menuUuid];
-	return [];
+		affected.push(formUuid);
+	const menu = doc.modules[menuUuid];
+	const form = doc.forms[formUuid];
+	if (
+		form &&
+		!form.shadowOf &&
+		(menu?.parentCaseModuleUuid || writers) &&
+		menu?.heldKind !== "advanced" &&
+		formLinkEntries(form).length &&
+		(reads ||
+			form.caseOperations?.some((_, i) => field.id === subcaseBlockName(i)))
+	)
+		affected.push(menuUuid);
+	return affected;
 }
 
 /** A form arrives before its fields. A case change positions an operation,
@@ -2159,7 +2212,7 @@ export function planReferenceIndexMaintenance(
 		if (addedTo && !additionCanChangeCaseOrder(doc, addedTo, mut)) {
 			// Keep the new question's own relation hints without walking
 			// every form through each parent selection for each addition.
-			const menus = menusAffectedByNewQuestion(
+			const affected = relationsAffectedByNewQuestion(
 				doc,
 				index,
 				batch,
@@ -2172,7 +2225,7 @@ export function planReferenceIndexMaintenance(
 					doc,
 					batch,
 					carriers,
-					menus,
+					affected,
 				),
 			};
 		}
@@ -2187,6 +2240,24 @@ export function planReferenceIndexMaintenance(
 		if (operations && linkTypesDependOnLayout(operations))
 			before.set(uuid, relationEvidence(doc, uuid, batch));
 	};
+	// A form can use this list directly, choose it explicitly from a
+	// different menu, or inherit it through the parent selection chain.
+	const watchSelections = (menu: Uuid) => {
+		const pending = new Set([menu]);
+		for (const source of pending) {
+			for (const uuid of ownRecordValue(doc.formOrder, source) ?? [])
+				watchLayout(uuid);
+			const inbound = ownRecordValue(index.in, entityTargetKey(source));
+			for (const [uuid, slots] of Object.entries(inbound ?? {})) {
+				if (slots.module_case_parent) {
+					const child = ownRecordValue(doc.modules, uuid);
+					if (child) pending.add(child.uuid);
+				}
+				if (slots.form_selection_source)
+					watchLayout(ownRecordValue(doc.forms, uuid)?.uuid);
+			}
+		}
+	};
 	switch (mut.kind) {
 		case "addField":
 			watchLayout(addedTo);
@@ -2195,6 +2266,11 @@ export function planReferenceIndexMaintenance(
 			if (
 				"submissionPlacement" in mut.patch ||
 				"operationUuid" in mut.patch ||
+				"answerType" in mut.patch ||
+				"calculate" in mut.patch ||
+				"default_value" in mut.patch ||
+				"askForConfirmation" in mut.patch ||
+				"banner" in mut.patch ||
 				(mut.targetKind === "group" && "relevant" in mut.patch)
 			)
 				watchLayout(findContainingForm(doc, mut.uuid));
@@ -2204,9 +2280,23 @@ export function planReferenceIndexMaintenance(
 		case "convertField":
 			watchLayout(findContainingForm(doc, mut.uuid));
 			break;
+		case "addModule":
+			watchSelections(mut.module.uuid);
+			break;
+		case "removeModule":
+			watchSelections(mut.uuid);
+			break;
 		case "updateModule":
+			if (
+				"caseType" in mut.patch ||
+				"parentCaseModuleUuid" in mut.patch ||
+				"caseListConfig" in mut.patch
+			)
+				watchSelections(mut.uuid);
+			break;
 		case "setCaseListMeta":
-			if ("caseListConfig" in mut.patch || "selection" in mut.patch)
+			if ("additionalCaseTypes" in mut.patch) watchSelections(mut.uuid);
+			else if ("selection" in mut.patch)
 				for (const uuid of ownRecordValue(doc.formOrder, mut.uuid) ?? [])
 					watchLayout(uuid);
 			break;

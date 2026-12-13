@@ -89,6 +89,7 @@ import {
 	lookupColumnIdSchema,
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
+import type { SaveToCasePlacement } from "@/lib/domain/placements";
 import { proseText } from "@/lib/domain/prose";
 import { parseLookupRevision } from "@/lib/lookup/schema";
 import { assertAdmittedDoc } from "./admittedDoc";
@@ -1205,6 +1206,218 @@ describe("declarations index", () => {
 });
 
 describe("incremental maintenance", () => {
+	function visitWithMemberLink() {
+		const patients = testUuid("patients");
+		const pets = testUuid("pets");
+		const visit = testUuid("visit");
+		const name = testUuid("new-name");
+		const answer = formField(name);
+		const member = testUuid("new-member");
+		const target = { kind: "session" } as const;
+		const placement = (id: string): SaveToCasePlacement => ({
+			kind: "save-to-case",
+			path: ["nova_operations", id],
+		});
+		const types = ["patient", "pet", "member"];
+		const doc = buildDoc(
+			{
+				caseTypes: types.map((name) => ({
+					name,
+					properties: [{ name: "remark", label: proseText("Remark") }],
+				})),
+				modules: [
+					{
+						uuid: patients,
+						name: "Patients",
+						caseType: "patient",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{
+								uuid: visit,
+								name: "Visit",
+								type: "followup",
+								fields: [f({ kind: "text", uuid: name, id: "new_name" })],
+							},
+						],
+					},
+					{
+						uuid: pets,
+						name: "Pets",
+						caseType: "pet",
+						caseListMenuItem: {},
+						caseListConfig: {
+							columns: [
+								plainColumn(testUuid("member-remark"), "remark", "Remark", {
+									via: [{ identifier: "member" }],
+								}),
+							],
+							searchInputs: [],
+						},
+					},
+				],
+			},
+			(current) => {
+				// Android can open a single match automatically with Details.
+				current.appSettings.runsOnlyOn = "android";
+				current.forms[visit].caseOperations = [
+					{
+						action: "create",
+						uuid: member,
+						id: "new_member",
+						caseType: "member",
+						target: { kind: "new" },
+						name: term(literal("New member")),
+						placement: placement("new_member"),
+					},
+					{
+						action: "update",
+						uuid: testUuid("reclassify"),
+						id: "reclassify",
+						caseType: "patient",
+						target,
+						retype: "pet",
+						retypeCondition: eq(answer, literal("Pip")),
+						placement: placement("reclassify"),
+					},
+					{
+						action: "update",
+						uuid: testUuid("rename"),
+						id: "rename",
+						caseType: "patient",
+						target,
+						rename: term(answer),
+					},
+					{
+						action: "update",
+						uuid: testUuid("record-remark"),
+						id: "record_remark",
+						caseType: "patient",
+						target,
+						writes: [{ property: "remark", value: term(answer) }],
+						links: [
+							{
+								identifier: "member",
+								targetType: "member",
+								relationship: "child",
+								target: { kind: "op", opUuid: member },
+							},
+						],
+						placement: placement("record_remark"),
+					},
+				];
+			},
+		);
+		doc.refIndex = buildReferenceIndex(doc);
+		// Basic restores the patient type on rename. Only an Advanced load
+		// lets a pet receive the link, narrowing the open column to members.
+		const check = (current: BlueprintDoc, linked: boolean) => {
+			const owners = types.filter((type) =>
+				referencingCarrierUuids(
+					current,
+					casePropertyTargetKey(type, "remark"),
+				).includes(pets),
+			);
+			expect(owners).toEqual(linked ? ["member"] : types);
+			expect(current.refIndex).toEqual(buildReferenceIndex(current));
+		};
+		// Index maintenance runs after each reducer, including intermediate
+		// states in which a form is still waiting for its questions.
+		const edit = (current: BlueprintDoc, mutation: Mutation) =>
+			produce(current, (draft) => {
+				applyMutations(draft, [mutation]);
+			});
+		return { doc, visit, patients, pets, name, check, edit };
+	}
+
+	it("rebinds a linked column as a menu or a sibling form changes how a rename runs", () => {
+		const { doc, patients, pets, check, edit } = visitWithMemberLink();
+		check(doc, false);
+		check(
+			edit(doc, {
+				kind: "updateModule",
+				uuid: patients,
+				patch: { autoSelectSingle: true },
+			}),
+			true,
+		);
+		const uuid = testUuid("other-visit");
+		const sibling = {
+			uuid,
+			id: "other_visit",
+			name: "Other visit",
+			type: "followup" as const,
+			caseOperations: [
+				{ action: "own" as const, uuid: testUuid("other-own"), id: "patient" },
+			],
+		};
+		const basic = edit(doc, {
+			kind: "addForm",
+			moduleUuid: patients,
+			form: sibling,
+		});
+		const advanced = edit(basic, {
+			kind: "updateForm",
+			uuid,
+			patch: {},
+			entryChange: { operation: "use-form-choices" },
+		});
+		check(advanced, true);
+		const away = edit(advanced, {
+			kind: "moveForm",
+			uuid,
+			toModuleUuid: pets,
+			after: null,
+		});
+		check(away, false);
+		check(
+			edit(away, {
+				kind: "moveForm",
+				uuid,
+				toModuleUuid: patients,
+				after: null,
+			}),
+			true,
+		);
+		check(edit(advanced, { kind: "removeForm", uuid }), false);
+		check(
+			edit(doc, {
+				kind: "addForm",
+				moduleUuid: patients,
+				form: advanced.forms[uuid],
+			}),
+			true,
+		);
+	});
+
+	it("rechecks the link when an Advanced rename gains the answer it reads", () => {
+		const { doc, patients, visit, name, check, edit } = visitWithMemberLink();
+		const advanced = edit(doc, {
+			kind: "holdPlacements",
+			holds: [
+				{ target: "module-kind", moduleUuid: patients, placement: "advanced" },
+			],
+		});
+		check(advanced, true);
+		const missing = edit(advanced, { kind: "removeField", uuid: name });
+		check(missing, false);
+		const restore = {
+			kind: "addField" as const,
+			parentUuid: visit,
+			field: doc.fields[name],
+		};
+		check(edit(missing, restore), true);
+		const unrelated = {
+			...restore,
+			field: { ...restore.field, uuid: testUuid("other"), id: "other" },
+		};
+		const plan = planReferenceIndexMaintenance(missing, unrelated);
+		expect([...(plan.previousRelationEvidence?.keys() ?? [])]).toEqual([
+			unrelated.field.uuid,
+		]);
+	});
+
 	it("checks a parent selection only when a new question can change how a case is carried", () => {
 		const doc = chosenCaseDoc();
 		const household = doc.caseTypes?.find((type) => type.name === "household");
