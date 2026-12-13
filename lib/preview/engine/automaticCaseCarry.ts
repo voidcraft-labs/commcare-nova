@@ -66,7 +66,9 @@ const receiptFunctions: ReadonlySet<string> = new Set([
 	"selected-at",
 ]);
 
-function readsOnlySubmittedId(node: WireExpr, id: string): boolean {
+type SubmittedIds = ReadonlyMap<string, { readonly value: string }>;
+
+function readsOnlySubmittedIds(node: WireExpr, ids: SubmittedIds): boolean {
 	switch (node.k) {
 		case "str":
 		case "num":
@@ -77,7 +79,7 @@ function readsOnlySubmittedId(node: WireExpr, id: string): boolean {
 			return (
 				node.of === "case" &&
 				node.expr.k === "path" &&
-				readsOnlySubmittedId(node.expr, id)
+				readsOnlySubmittedIds(node.expr, ids)
 			);
 		case "path":
 			return (
@@ -85,16 +87,17 @@ function readsOnlySubmittedId(node: WireExpr, id: string): boolean {
 				node.root.decl.id === "commcaresession" &&
 				node.steps.length === 3 &&
 				node.steps.every(
-					(step, index) =>
-						step.axis === "child" &&
-						step.predicates.length === 0 &&
-						step.name === ["session", "data", id][index],
-				)
+					(step) => step.axis === "child" && step.predicates.length === 0,
+				) &&
+				node.steps[0].name === "session" &&
+				node.steps[1].name === "data" &&
+				node.steps[2].name !== undefined &&
+				ids.has(node.steps[2].name)
 			);
 		case "call":
 			return (
 				receiptFunctions.has(node.fn) &&
-				node.args.every((arg) => readsOnlySubmittedId(arg, id))
+				node.args.every((arg) => readsOnlySubmittedIds(arg, ids))
 			);
 		case "cmp":
 		case "arith":
@@ -103,7 +106,7 @@ function readsOnlySubmittedId(node: WireExpr, id: string): boolean {
 		case "neg":
 		case "paren":
 			return wireChildren(node).every((child) =>
-				readsOnlySubmittedId(child, id),
+				readsOnlySubmittedIds(child, ids),
 			);
 		default:
 			return false;
@@ -171,27 +174,60 @@ export async function verifiedAutomaticCaseCarry(
 	const keepsResult =
 		previewPlatformRules(audience.device.platform).automaticChoiceRewind ===
 		"keep-result";
-	const retainedPrefix = () => {
+	const replay = (routeMenuUuid: Uuid, sessionDatums: SubmittedIds) =>
+		previousMenu &&
+		evaluateAfterSubmit({
+			input: {
+				doc,
+				formUuid: source.uuid,
+				routeMenuUuid,
+				session: previousMenu.session,
+				usercase: {},
+				sessionDatums,
+			},
+			canReplay: (predicate) => readsOnlySubmittedIds(predicate, sessionDatums),
+		}).at(-1);
+	if (
+		receipt.previousChoicesDigest &&
+		keepsResult &&
+		source.uuid === audience.form &&
+		initialChoices?.length &&
+		previousChoicesDigest(audience.module, initialChoices) ===
+			receipt.previousChoicesDigest
+	) {
 		// Even a form without a primary case can return to a later picker.
 		// Only the exact ordered prefix from this form's signed walk on this
 		// route can reopen it past the choices already made.
-		if (
-			!keepsResult ||
-			source.uuid !== audience.form ||
-			!initialChoices?.length ||
-			previousChoicesDigest(audience.module, initialChoices) !==
-				receipt.previousChoicesDigest
-		)
-			return;
 		const choices = new Map(
 			initialChoices.map(({ selection, caseId }) => [selection, caseId]),
 		);
-		return choices.size === initialChoices.length ? { choices } : undefined;
-	};
-	if (receipt.previousChoicesDigest && !source.formLinks) {
-		if (effectivePostSubmit(doc, source.uuid) !== "previous") return;
-		return retainedPrefix();
+		if (choices.size !== initialChoices.length) return;
+		if (effectivePostSubmit(doc, source.uuid) === "previous")
+			return { choices };
+		// A dependent chooser or a survey can reach Previous through
+		// Otherwise too. Replay with the signed prefix on its actual route.
+		const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
+		const ids = new Map<string, { value: string }>();
+		const own = ownFormChoice(doc, source.uuid);
+		for (const row of entryDatumIds(doc, ctx, audience.module, source.uuid)) {
+			if (!row.scalar) continue;
+			for (const ref of row.refs) {
+				if (ref.kind !== "form-selection") continue;
+				const value =
+					choices.get(ref.selection) ??
+					(CASE_LOADING_FORM_TYPES.has(source.type) &&
+					own?.source.kind === "choose" &&
+					own.uuid === ref.selection
+						? receipt.primaryId
+						: undefined);
+				if (value) ids.set(row.id, { value });
+			}
+		}
+		const top = replay(audience.module, ids);
+		if (top?.kind === "otherwise" && top.destination === "previous")
+			return { choices };
 	}
+	if (receipt.previousChoicesDigest && !source.formLinks) return;
 
 	// Only an independent picker can take the submitted primary ID. A
 	// registration supplies its new case through a link, never Previous.
@@ -289,21 +325,15 @@ export async function verifiedAutomaticCaseCarry(
 		// everything the dispatch reads, replay the same projected stack
 		// and authorize only the command on top, including Otherwise.
 		if (!primary || !previousMenu) return;
-		const top = evaluateAfterSubmit({
-			input: {
-				doc,
-				formUuid: source.uuid,
-				routeMenuUuid: menu,
-				session: previousMenu.session,
-				usercase: {},
-				sessionDatums: new Map([[primary.id, { value: receipt.primaryId }]]),
-			},
-			canReplay: (predicate) => readsOnlySubmittedId(predicate, primary.id),
-		}).at(-1);
+		const top = replay(
+			menu,
+			new Map([[primary.id, { value: receipt.primaryId }]]),
+		);
 		if (top?.kind === "otherwise" && top.destination === "previous") {
 			// Only after proving the fallback won can we use the same
-			// saved prefix or menu choice as a direct Previous.
-			if (receipt.previousChoicesDigest) return retainedPrefix();
+			// saved menu choice as a direct Previous. Earlier pickers
+			// require the exact signed prefix above.
+			if (receipt.previousChoicesDigest) return;
 			return previousTaskCaseCarry(
 				doc,
 				source.uuid,
