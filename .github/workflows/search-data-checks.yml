@@ -27,15 +27,15 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Compare Android results and Web Apps validation
-        run: npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/records.test.ts lib/preview/engine/__tests__/searchCsqlRuntime.test.ts lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/xpath/__tests__/generatedJavaRosaFunctions.test.ts lib/preview/engine/__tests__/searchInputConstraints.test.ts lib/commcare/suite/case-search/__tests__/searchPrompts.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts
+        run: npm test -- --maxWorkers=1 lib/commcare/reader/search/__tests__/guardSplit.test.ts lib/deployment/reading/__tests__/firstPublishChanges.test.ts lib/commcare/__tests__/projectSpaceCompatibility.test.ts lib/preview/engine/__tests__/searchInputValidation.test.ts lib/commcare/suite/case-search
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check earlier prompt order and worker data refusals
+      - name: Confirm the earlier read and publish failures on a dated lookup
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=193bc53a --worktree -- lib/commcare/generatedSearchWording.ts lib/commcare/suite/case-search/moduleXPathQuery.ts lib/commcare/suite/case-search/searchPrompts.ts lib/commcare/suite/case-search/xpathQuery.ts lib/preview/engine/engineController.ts lib/preview/engine/searchCsqlRuntime.ts lib/preview/engine/searchEvaluation.ts lib/preview/engine/searchExpressionEvaluation.ts lib/preview/engine/searchInputConstraints.ts lib/preview/engine/searchInputValidation.ts lib/preview/engine/serverSearchRead.ts lib/preview/xpath/generatedJavaRosaFunctions.ts
+          git restore --source=c607992c --worktree -- lib/commcare/suite/case-search/moduleXPathQuery.ts lib/commcare/suite/case-search/xpathQuery.ts lib/commcare/reader/search/guardSplit.ts lib/deployment/reading/firstPublishChanges.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/records.test.ts lib/preview/engine/__tests__/searchCsqlRuntime.test.ts lib/preview/engine/__tests__/searchInputValidation.test.ts lib/preview/xpath/__tests__/generatedJavaRosaFunctions.test.ts > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          if npm test -- --maxWorkers=1 lib/commcare/reader/search/__tests__/guardSplit.test.ts lib/deployment/reading/__tests__/firstPublishChanges.test.ts lib/commcare/__tests__/projectSpaceCompatibility.test.ts -t 'lookup date' > "$RUNNER_TEMP/old" 2>&1; then exit 1; fi
           grep -E ' FAIL |AssertionError|Tests  |expected|actual' "$RUNNER_TEMP/old"|cut -c1-300|head -58
-          grep -Eq ' FAIL .*(checks the Search answer|generated JavaRosa|preserves a missing assignment|stops at a retained guard)' "$RUNNER_TEMP/old"
+          grep -Eq ' FAIL .*lookup date' "$RUNNER_TEMP/old"

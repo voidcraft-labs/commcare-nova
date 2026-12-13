@@ -22,14 +22,9 @@ import {
 import { effectiveCaseSearchConfig } from "@/lib/domain/modules";
 import { SEARCH_RUNTIME_VALIDATION_MESSAGES } from "@/lib/domain/searchRuntimeValidationMessages";
 import { snapshotTranslationUnits } from "@/lib/domain/translationUnits";
-import { moduleExpressionContexts } from "../../expressionContext";
 import { generatedSearchChecks } from "../../generatedSearchWording";
 import { commCareLocalization } from "../../localization";
-import { identityLookupWireNaming } from "../../lookup/naming";
-import {
-	buildRuntimeCsqlPromptValidations,
-	composeXPathQueryEmission,
-} from "../../suite/case-search/xpathQuery";
+import { moduleSearchPromptValidations } from "../../suite/case-search/moduleXPathQuery";
 import { withCandidate } from "../candidate";
 import { translationEntryFor } from "../translations";
 
@@ -100,16 +95,7 @@ function guardCarriers(
 			effectiveCaseSearchConfig(mod) === undefined
 		)
 			continue;
-		// Which field a guard joins reads no table's name, so every table is named by its id.
-		const naming = identityLookupWireNaming();
-		const guards = buildRuntimeCsqlPromptValidations(
-			composeXPathQueryEmission(
-				config,
-				mod.caseType,
-				moduleExpressionContexts(doc, moduleUuid, naming),
-				naming,
-			),
-		);
+		const guards = moduleSearchPromptValidations(doc, moduleUuid);
 		for (const input of config.searchInputs) {
 			if (
 				input.kind !== "hidden" &&

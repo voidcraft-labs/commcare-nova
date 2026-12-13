@@ -10,8 +10,14 @@
 import { describe, expect, it } from "vitest";
 import { recordDialectRoundTrip } from "@/lib/agent/authoring/recordRoundTrip";
 import { localizationWireFixture } from "@/lib/commcare/__tests__/localizationWireFixture";
+import {
+	dateLookupFilter,
+	dateNaming,
+} from "@/lib/commcare/__tests__/searchLookupDate";
+import type { LookupWireNaming } from "@/lib/commcare/lookup/naming";
 import type { BlueprintDoc, TranslationUnitId } from "@/lib/domain";
 import { makeTranslationUnitId } from "@/lib/domain/localization";
+import { proseText } from "@/lib/domain/prose";
 import { searchRuntimeValidationMessage } from "@/lib/domain/searchRuntimeValidationMessages";
 import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
@@ -55,8 +61,12 @@ function spanishOf(doc: BlueprintDoc, units: readonly TranslationUnitId[]) {
 }
 
 /** The menus' search settings Nova's export prints. */
-function printedSearch(doc: BlueprintDoc): unknown {
-	return (exportedBody(doc).modules as Record<string, unknown>[]).map(
+function printedSearch(
+	doc: BlueprintDoc,
+	lookupNaming?: LookupWireNaming,
+): unknown {
+	const body = exportedBody(doc, { expand: { lookupNaming } });
+	return (body.modules as Record<string, unknown>[]).map(
 		(module) => module.search_config,
 	);
 }
@@ -89,6 +99,27 @@ describe("a guard joined after one field's message", () => {
 		const read = await readBack(doc);
 		expect(spanishOf(read, [GUARD, MESSAGE])).toEqual(
 			spanishOf(chosen, [GUARD, MESSAGE]),
+		);
+	});
+
+	it("splits the translated message even when a separate Search row needs a lookup date", () => {
+		const doc = englishFirst("Quite las comillas.");
+		const list = doc.modules[doc.moduleOrder[0]].caseListConfig;
+		const patient = doc.caseTypes?.[0];
+		if (!list || !patient) throw new Error("The fixture needs a patient list.");
+		patient.properties.push({
+			name: "dob",
+			label: proseText("Born"),
+			data_type: "date",
+		});
+		list.searchCondition = dateLookupFilter();
+		const chosen = joinedGuardsSplitAsRead(doc);
+		expect(spanishOf(chosen, [GUARD, MESSAGE])).toEqual({
+			[GUARD]: "solo letras minúsculas. Quite las comillas.",
+			[MESSAGE]: "Use",
+		});
+		expect(printedSearch(chosen, dateNaming)).toEqual(
+			printedSearch(doc, dateNaming),
 		);
 	});
 

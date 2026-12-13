@@ -9,39 +9,14 @@
  * search-input validation.
  */
 import type { BlueprintDoc, CaseListConfig, Uuid } from "@/lib/domain";
-import {
-	csqlPositionAt,
-	csqlPositionKey,
-	csqlPositions,
-} from "@/lib/domain/expression/csqlPositions";
-import {
-	type AstMapHooks,
-	mapExpressionAst,
-} from "@/lib/domain/expression/mapAst";
-import {
-	asTemporalType,
-	type TemporalType,
-} from "@/lib/domain/expression/temporalType";
-import { scalarDataType, typeOf } from "@/lib/domain/expression/typeChecker";
-import type { Expression } from "@/lib/domain/expression/types";
-import {
-	walkExpression,
-	walkExpressionNodes,
-} from "@/lib/domain/expression/walk";
-import { dedupeRuntimeRejections } from "../../csql/segment";
 import { moduleExpressionContexts } from "../../expressionContext";
 import { caseListStepDatumId } from "../../formLinkProjection";
-import {
-	identityLookupWireNaming,
-	type LookupWireNaming,
-} from "../../lookup/naming";
+import type { LookupWireNaming } from "../../lookup/naming";
 import {
 	buildRuntimeCsqlPromptValidations,
 	type ComposedXPathQuery,
-	composeXPathQueryClauses,
 	composeXPathQueryEmission,
-	emitXPathQueryClauses,
-	type XPathQueryClause,
+	inspectXPathQueryChecks,
 } from "./xpathQuery";
 
 export function composeModuleXPathQueryEmission(
@@ -64,61 +39,7 @@ export function composeModuleXPathQueryEmission(
 	);
 }
 
-function readsTable(expression: Expression): boolean {
-	let reads = false;
-	walkExpression(expression, {
-		visitExpression(node) {
-			if (node.kind === "table-lookup" || node.kind === "table-rows")
-				reads = true;
-		},
-		visitTerm(term) {
-			if (term.kind === "table-column") reads = true;
-		},
-	});
-	return reads;
-}
-
-/** The server picks date-add or datetime-add from its operand's type.
- * Until a lookup supplies that type, inspect both possible spellings.
- * Only the function name changes: the device checks its arguments and
- * the same branch and presence conditions in either case. */
-function lookupDateChecks(clause: XPathQueryClause) {
-	const positions = csqlPositions(clause.expression);
-	const unresolved = new Set<string>();
-	walkExpressionNodes(clause.expression, (node, path) => {
-		if (
-			node.kind === "date-add" &&
-			node.searchResult === undefined &&
-			csqlPositionAt(positions, path) === "server-value" &&
-			asTemporalType(
-				scalarDataType(typeOf(node.date, clause.context)?.data),
-			) === undefined &&
-			readsTable(node.date)
-		)
-			unresolved.add(csqlPositionKey(path));
-	});
-	if (unresolved.size === 0) return;
-	return (searchResult: TemporalType): XPathQueryClause => {
-		const hooks: AstMapHooks = {
-			mapExpression(node, path) {
-				if (
-					node.kind === "date-add" &&
-					node.searchResult === undefined &&
-					unresolved.has(csqlPositionKey(path))
-				)
-					return mapExpressionAst({ ...node, searchResult }, hooks, path);
-			},
-		};
-		return {
-			...clause,
-			expression: mapExpressionAst(clause.expression, hooks),
-		};
-	};
-}
-
-/** Inspect only the checks a Search needs on the device, even where an
- * editor or Preview has no table definitions yet. Never use the alternative
- * spellings to emit a request. When definitions are available use them. */
+/** Inspect the same checks for Preview drafts and stored Search wording. */
 export function inspectSearchChecks(
 	doc: BlueprintDoc,
 	moduleUuid: Uuid,
@@ -127,39 +48,13 @@ export function inspectSearchChecks(
 	lookupNaming?: LookupWireNaming,
 	datumId = caseListStepDatumId(doc, moduleUuid),
 ): Pick<ComposedXPathQuery, "runtimeRejections"> | undefined {
-	const naming = lookupNaming ?? identityLookupWireNaming();
-	const clauses = composeXPathQueryClauses(
+	return inspectXPathQueryChecks(
 		config,
 		caseType,
-		moduleExpressionContexts(doc, moduleUuid, naming),
+		moduleExpressionContexts(doc, moduleUuid, lookupNaming),
+		lookupNaming,
+		datumId,
 	);
-	if (!clauses) return;
-	const checks = (rows: readonly XPathQueryClause[]) =>
-		emitXPathQueryClauses(config, rows, naming, undefined, datumId)
-			.runtimeRejections ?? [];
-	try {
-		return { runtimeRejections: checks(clauses) };
-	} catch (error) {
-		if (lookupNaming !== undefined) throw error;
-		const alternatives = clauses.map(lookupDateChecks);
-		if (!alternatives.some(Boolean)) throw error;
-		// Two alternatives, regardless of how many operands lack types.
-		// The mapper shares unchanged subtrees and retains every gate.
-		const inspect = (type: TemporalType) =>
-			checks(
-				clauses.map((clause, index) => alternatives[index]?.(type) ?? clause),
-			);
-		const runtimeRejections = inspect("date");
-		const withTime = inspect("datetime");
-		// Both sets are already deduplicated by condition, kind and prompt.
-		if (
-			runtimeRejections.length !== withTime.length ||
-			dedupeRuntimeRejections([...runtimeRejections, ...withTime]).length !==
-				runtimeRejections.length
-		)
-			throw error;
-		return { runtimeRejections };
-	}
 }
 
 export function moduleSearchPromptValidations(
