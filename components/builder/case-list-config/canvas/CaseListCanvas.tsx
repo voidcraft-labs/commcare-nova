@@ -330,7 +330,7 @@ export function CaseListCanvas({
 								onCreate={onAddColumn}
 								onCreateCalculated={onAddCalculated}
 								createDisabledReason={addColumnDisabledReason}
-								tiled={config.tile !== undefined}
+								tile={config.tile}
 							/>
 						</div>
 					</section>

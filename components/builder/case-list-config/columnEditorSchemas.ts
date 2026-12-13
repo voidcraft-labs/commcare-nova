@@ -68,7 +68,11 @@ import { LinkColumnCard } from "./cards/column/LinkColumnCard";
 import { MapLayerColumnCard } from "./cards/column/MapLayerColumnCard";
 import { PhoneColumnCard } from "./cards/column/PhoneColumnCard";
 import { PlainColumnCard } from "./cards/column/PlainColumnCard";
-import { type ColumnPropertyContext, columnPropertyIssue } from "./seeds";
+import {
+	type ColumnPropertyContext,
+	columnPropertyIssue,
+	savedFieldSortBlocksDisplay,
+} from "./seeds";
 import { newUuid } from "./uuid";
 
 /**
@@ -182,6 +186,7 @@ function pickFirstProperty(
 	ctx: ColumnEditContext,
 	kind: ColumnKind,
 ): string | undefined {
+	if (savedFieldSortBlocksDisplay(ctx.sort, ctx.currentKind, kind)) return;
 	const ct = ctx.caseTypes.find((c) => c.name === ctx.currentCaseType);
 	if (ct === undefined) return undefined;
 	const fits = (property: CaseProperty) =>
@@ -418,7 +423,10 @@ export const columnCardSchemas: {
 		icon: tablerMathFunction,
 		description: "Build a value from other case information",
 		component: CalculatedColumnCard,
-		defaultValue: () => calculatedColumn(newUuid(), "", term(literal(""))),
+		defaultValue: (ctx) =>
+			savedFieldSortBlocksDisplay(ctx.sort, ctx.currentKind, "calculated")
+				? undefined
+				: calculatedColumn(newUuid(), "", term(literal(""))),
 		applicableForProperty: applicableFor("calculated"),
 		applicabilityRequirement: null,
 	},
@@ -438,7 +446,9 @@ export function canSeedColumnKind(
 	ctx: ColumnEditContext,
 	kind: ColumnKind,
 ): boolean {
-	return kind === "calculated" || pickFirstProperty(ctx, kind) !== undefined;
+	return kind === "calculated"
+		? !savedFieldSortBlocksDisplay(ctx.sort, ctx.currentKind, kind)
+		: pickFirstProperty(ctx, kind) !== undefined;
 }
 
 /** A change of display keeps the property, including the case it comes from. */
@@ -451,13 +461,14 @@ export function canReuseColumnProperty(
 	return (
 		property !== undefined &&
 		columnKindAcceptsPropertyType(kind, property.data_type) &&
-		(kind === "calculated" ||
-			!columnPropertyIssue(
-				property,
-				column.kind === kind ? column : { kind },
-				ctx,
-				column.via,
-			))
+		(kind === "calculated"
+			? !savedFieldSortBlocksDisplay(ctx.sort, column.kind, kind)
+			: !columnPropertyIssue(
+					property,
+					column.kind === kind ? column : { kind },
+					ctx,
+					column.via,
+				))
 	);
 }
 

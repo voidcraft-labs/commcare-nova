@@ -43,6 +43,7 @@ type RelationReason =
 	| "index-name"
 	| "property-name"
 	| "sort-name"
+	| "saved-sort"
 	| "search";
 
 export function columnRelation(
@@ -184,14 +185,28 @@ export function nativeDetailNames(
 			!isHqDetailField(column.field) &&
 			(properties.has(column.uuid) ||
 				detailOrStoredColumnUsesProperty(mod, doc, column));
-		if (raw || badSorts.has(column.uuid))
+		// A displayed calculation can have two distinct sort keys. The
+		// direct key must still have a row when the position wins. A raw
+		// field (including a hidden expression display) can write only one.
+		const losesSort =
+			column.sort?.savedFieldSort !== undefined &&
+			plan.fields.some((field) => field.column.uuid === column.uuid) &&
+			!plan.shadowedElements?.some(
+				(item) =>
+					item.column === column.uuid && item.rule.element.kind === "property",
+			);
+		if (raw || badSorts.has(column.uuid) || losesSort)
 			errors.push(
 				relationError(
 					mod,
 					moduleUuid,
 					index,
 					column,
-					raw ? "property-name" : "sort-name",
+					raw
+						? "property-name"
+						: badSorts.has(column.uuid)
+							? "sort-name"
+							: "saved-sort",
 				),
 			);
 	}
@@ -241,6 +256,8 @@ const REASON_SENTENCE: Record<RelationReason, (column: string) => string> = {
 		`CommCare HQ can't save the property name for "${column}" in a case list column. You can show it as a calculated value or choose a property with a name that uses only English letters, digits, underscores and hyphens.`,
 	"sort-name": (column) =>
 		`CommCare HQ can't save the property name used to sort by "${column}". You can use a calculation to sort by that value or choose another property.`,
+	"saved-sort": (column) =>
+		`This display can’t keep both saved sort rules for “${column}”. You can keep the calculation or remove the field from Default order first.`,
 };
 
 function relationError(

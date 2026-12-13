@@ -78,7 +78,7 @@ import {
 } from "./columnEditorSchemas";
 import { caseViewWorkerRecord } from "./columnSources";
 import { NO_SEARCH_INPUTS } from "./searchInputResolution";
-import { SAVED_FIELD_SORT_REASON } from "./seeds";
+import { SAVED_FIELD_SORT_REASON, savedFieldSortBlocksDisplay } from "./seeds";
 
 /**
  * Module-scoped empty validity-index passed to the predicate
@@ -201,6 +201,7 @@ export function ColumnEditor({
 			searchIsEffective,
 			needsRawField,
 			detailOrderField,
+			currentKind: value.kind,
 			sort: value.sort,
 			platforms,
 			ordersByMapping,
@@ -214,6 +215,7 @@ export function ColumnEditor({
 			searchIsEffective,
 			needsRawField,
 			detailOrderField,
+			value.kind,
 			value.sort,
 			platforms,
 			ordersByMapping,
@@ -424,9 +426,11 @@ function KindPicker({
 									);
 						const isApplicable = fits(ctx);
 						const blockedBySort =
+							!isCurrent &&
 							!isApplicable &&
-							ctx.sort?.savedFieldSort &&
-							fits({ ...ctx, sort: undefined });
+							(savedFieldSortBlocksDisplay(ctx.sort, currentKind, s.kind) ||
+								(ctx.sort?.savedFieldSort &&
+									fits({ ...ctx, sort: undefined })));
 						return (
 							<DropdownMenuItem
 								key={s.kind}
@@ -455,11 +459,11 @@ function KindPicker({
 												: "text-nova-text-muted"
 										}`}
 									>
-										{refusal !== undefined && !isCurrent
-											? platformPickerLine(refusal)
-											: blockedBySort
-												? SAVED_FIELD_SORT_REASON
-												: isApplicable
+										{blockedBySort
+											? SAVED_FIELD_SORT_REASON
+											: refusal !== undefined && !isCurrent
+												? platformPickerLine(refusal)
+												: isCurrent || isApplicable
 													? s.description
 													: `Choose ${s.applicabilityRequirement ?? "different information"}`}
 									</div>

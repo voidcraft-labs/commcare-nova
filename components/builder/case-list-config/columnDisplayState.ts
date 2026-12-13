@@ -23,6 +23,7 @@ import {
 	columnCardSchemas,
 	resolveColumnProperty,
 } from "./columnEditorSchemas";
+import { savedFieldSortBlocksDisplay } from "./seeds";
 
 /** Retained drafts belong to an open inspector; active presentation slots win. */
 export function nextColumnDisplay(
@@ -31,8 +32,10 @@ export function nextColumnDisplay(
 	ctx: ColumnEditContext,
 	drafts: ReadonlyMap<ColumnKind, Column>,
 ): Column | undefined {
+	// The active column owns the sort, even when a draft predates it.
 	const draft = drafts.get(target);
 	if (draft !== undefined) {
+		if (savedFieldSortBlocksDisplay(current.sort, current.kind, target)) return;
 		const restored = restoreColumnDraft(draft, current);
 		if (columnAdmittedForContext(restored, ctx)) return restored;
 	}
@@ -63,6 +66,14 @@ export function preservedColumnSwap(
 	targetKind: ColumnKind,
 	ctx: ColumnEditContext,
 ): Column | undefined {
+	if (
+		savedFieldSortBlocksDisplay(
+			currentValue.sort,
+			currentValue.kind,
+			targetKind,
+		)
+	)
+		return;
 	const { uuid, header } = currentValue;
 	const slots = {
 		sort: currentValue.sort,

@@ -215,6 +215,7 @@ import {
 	nextFreeTilePlacement,
 	placementForJoiningTile,
 	tileMembership,
+	tileRevealDisabledReason,
 } from "./tile/tileModel";
 import {
 	planTileGrouping,
@@ -1062,9 +1063,8 @@ function useController(target: CaseListWorkspaceTarget | null) {
 	const addResultsDisabledReason =
 		addDisabledReason ?? (tileHasRoom ? undefined : TILE_FULL_REASON);
 
-	/** Give a column the place it needs to join Results, or `null` when the
-	 *  tile has no room for it. Returns the column untouched when Results is
-	 *  showing rows. */
+	/** A field joining Results needs an available place and a compatible
+	 *  saved format. Rows leave its saved cell untouched. */
 	const placedForResults = (column: Column): Column | null => {
 		if (config.tile === undefined) return column;
 		const place = placementForJoiningTile(config, column);
@@ -1375,10 +1375,10 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		).find((candidate) => candidate.uuid === column.uuid);
 		if (shown === undefined) return;
 		const target = surface === "list" ? placedForResults(shown) : shown;
-		/* A full tile is stated where the gesture happened; the only fix is
-		 * elsewhere on the grid. */
 		if (target === null) {
-			setWorkspaceAnnouncement(TILE_FULL_REASON);
+			setWorkspaceAnnouncement(
+				tileRevealDisabledReason(shown, config.tile) ?? TILE_FULL_REASON,
+			);
 			return;
 		}
 		/* The saved definition is already fully valid. The same gate still

@@ -2701,7 +2701,9 @@ named property that no displayed column shows still uses a hidden column.
 `nativeDetailNames` checks the property fields that Results and Details
 actually store, including hidden fields and each direct sort key. A formula
 can read a name outside HQ's native field alphabet and keep a positional
-sort. Even then, an additional direct sort key needs a native name.
+sort. Even then, an additional direct sort key needs a native name. When
+the positional key wins, the saved direct key must still have a distinct
+sort element. A display change cannot collapse the two.
 
 The comparator of each element is derived in the plan, not authored: integer or decimal only for a `property` or `calculated` key over an integer or decimal value (`caseListOrder.ts::comparatorForDataType`, and the plan's `calculatedType` option for a calculated column), and text for every key a field keeps on its own (a date's stored value, a mapping's position, a select's label, an interval's text).
 
