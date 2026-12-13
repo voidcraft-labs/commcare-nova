@@ -227,7 +227,7 @@ export interface TranslationUnit {
 	readonly valueKind: "text" | "prose";
 	readonly role: TranslationUnitRole;
 	readonly generated?: GeneratedWording;
-	/** The author can restore this wording by naming its calculation again. */
+	/** This wording returns when its calculation or column is shown again. */
 	readonly dormant?: true;
 	readonly source: LocalizedValue;
 	readonly sourceFingerprint: string;
@@ -660,7 +660,7 @@ function addCasePropertyOptionUnits(
 				],
 				context: {
 					moduleName: module.name,
-					caseType: module.caseType,
+					caseType,
 					caseProperty: property.name,
 					optionValue: option.value,
 				},
@@ -1261,7 +1261,15 @@ export function collectTranslationUnits(
 		);
 	}
 
-	out.push(...generatedWordingUnits(doc, [...dormantBases, ...out]).map(unit));
+	// A hidden screen can have its own option labels. Keep their translations
+	// through cleanup, once per owner, preferring any still visible use.
+	const hiddenBases: TranslationUnit[] = [];
+	for (const base of dormantBases) {
+		if (base.owner.kind !== "case-property-option") hiddenBases.push(base);
+		else if (!seenCaseOptions.has(base.id))
+			out.push({ ...base, dormant: true });
+	}
+	out.push(...generatedWordingUnits(doc, [...hiddenBases, ...out]).map(unit));
 	// A generated original lives outside the ordinary source property. Edits
 	// to it invalidate source-dependent drafts and open review forms alike.
 	const originals = doc.localization?.generatedSourceWording;

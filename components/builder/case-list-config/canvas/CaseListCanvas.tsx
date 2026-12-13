@@ -105,8 +105,8 @@ export interface CaseListCanvasProps {
 	 *  deliberately stay out of `brokenColumns` so Details is never
 	 *  badged for a problem that only exists on this screen. */
 	readonly tileIssues: ReadonlyMap<Uuid, readonly string[]>;
-	/** Present when the case list cannot be laid out as a tile right now. */
-	readonly tileDisabledReason: string | undefined;
+	readonly arrangementDisabledReason: string | undefined;
+	readonly rowsConsequence: string | undefined;
 	readonly onNamedTileChange: (
 		slots: Record<NamedTileSlot, Uuid>,
 		rawSlots: NamedTileSlot[],
@@ -156,7 +156,8 @@ export function CaseListCanvas({
 	dependencyReview,
 	onReturnToSearchField,
 	tileIssues,
-	tileDisabledReason,
+	arrangementDisabledReason,
+	rowsConsequence,
 	onNamedTileChange,
 	onArrangementChange,
 	onPlaceTileCell,
@@ -267,12 +268,8 @@ export function CaseListCanvas({
 							{canEdit && (
 								<TileLayoutToggle
 									value={tile === undefined ? "rows" : "tile"}
-									tileDisabledReason={tileDisabledReason}
-									rowsConsequence={
-										tile?.persistOnForms === true
-											? "Your tile arrangement is kept, and comes back whenever you choose Tile again. The tile will no longer stay on screen once a case is chosen."
-											: undefined
-									}
+									disabledReason={arrangementDisabledReason}
+									rowsConsequence={rowsConsequence}
 									onChange={onArrangementChange}
 								/>
 							)}
@@ -330,7 +327,7 @@ export function CaseListCanvas({
 								onCreate={onAddColumn}
 								onCreateCalculated={onAddCalculated}
 								createDisabledReason={addColumnDisabledReason}
-								tile={config.tile}
+								results={config}
 							/>
 						</div>
 					</section>

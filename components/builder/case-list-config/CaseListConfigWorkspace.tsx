@@ -62,10 +62,7 @@ import { Button } from "@/components/shadcn/button";
 import { SimpleTooltip } from "@/components/shadcn/tooltip";
 import { BlueprintAuthoringLanguageContext } from "@/lib/doc/authoringLanguageContext";
 import { calculatedSortMutations } from "@/lib/doc/calculatedSortMutations";
-import {
-	changedStoredWalk,
-	planDetailTabGroups,
-} from "@/lib/doc/caseDetailTabMutations";
+import { planDetailTabGroups } from "@/lib/doc/caseDetailTabMutations";
 import { retireCaseFormContextTile } from "@/lib/doc/caseFormContextMutations";
 import {
 	columnSnapshotBatchMutations,
@@ -233,12 +230,14 @@ import { TILE_PRESETS, type TilePresetId } from "./tile/tilePresets";
 import { newUuid } from "./uuid";
 import {
 	type CaseDisplaySurface,
+	deleteColumnDisabledReason,
 	hideColumnControl,
 	keepColumnOnList,
 	LIST_SEARCH_SWITCH_LABEL,
 	listSearchSwitch,
 	planColumnHide,
 	projectCaseWorkspaceColumns,
+	resultsLinkDisabledReasons,
 	showColumnOnDisplay,
 	takeColumnOffList,
 } from "./workspaceProjection";
@@ -1371,16 +1370,10 @@ function useController(target: CaseListWorkspaceTarget | null) {
 			surface,
 		).find((candidate) => candidate.uuid === column.uuid);
 		if (shown === undefined) return;
-		if (
-			surface === "list" &&
-			column.notOnList &&
-			column.visibleInDetail === false
-		) {
-			const change = changedStoredWalk(config, config, shown);
-			if (change?.from) {
-				setWorkspaceAnnouncement(
-					`${columnDisplayLabel(column)} starts from a record in “${change.from.title}”. You can add it back in Details.`,
-				);
+		if (surface === "list") {
+			const reason = resultsLinkDisabledReasons(config).get(column.uuid);
+			if (reason) {
+				setWorkspaceAnnouncement(reason);
 				return;
 			}
 		}
@@ -1794,25 +1787,23 @@ function useController(target: CaseListWorkspaceTarget | null) {
 	// the switch, so the grid an author arrives at already works. Turning
 	// it off keeps every cell and leaves hidden expressions out of List
 	// search where a row can't store the raw property.
-	const tileDisabledReason = useMemo(() => {
-		if (config.tile !== undefined || moduleUuid === undefined) return undefined;
-		const plan = planTileLayoutEnable({ moduleUuid, config });
-		return plan.ok ? undefined : plan.reason;
+	const arrangementPlan = useMemo(() => {
+		if (moduleUuid === undefined) return;
+		return config.tile === undefined
+			? planTileLayoutEnable({ moduleUuid, config })
+			: planTileLayoutDisable({ moduleUuid, config });
 	}, [config, moduleUuid]);
 
 	const setArrangement = useCallback(
 		(next: CaseListArrangement) => {
+			if (!arrangementPlan || (next === "tile") === (config.tile !== undefined))
+				return;
+			if (!arrangementPlan.ok) {
+				setWorkspaceAnnouncement(arrangementPlan.reason);
+				return;
+			}
 			if (next === "tile") {
-				if (config.tile !== undefined) return;
-				const plan = planTileLayoutEnable({
-					moduleUuid: requireRetainedModuleUuid(moduleUuid),
-					config,
-				});
-				if (!plan.ok) {
-					setWorkspaceAnnouncement(plan.reason);
-					return;
-				}
-				if (commitMany([...plan.mutations]).ok) {
+				if (commitMany([...arrangementPlan.mutations]).ok) {
 					setWorkspaceAnnouncement(
 						"Results now shows a tile. Every field has a place on the grid.",
 					);
@@ -1820,13 +1811,9 @@ function useController(target: CaseListWorkspaceTarget | null) {
 				return;
 			}
 			const persisted = config.tile?.persistOnForms === true;
-			if (config.tile === undefined) return;
 			if (
 				commitMany([
-					...planTileLayoutDisable(
-						requireRetainedModuleUuid(moduleUuid),
-						config.columns,
-					),
+					...arrangementPlan.mutations,
 					...retireCaseFormContextTile(
 						docApi.getState(),
 						requireRetainedModuleUuid(moduleUuid),
@@ -1843,7 +1830,7 @@ function useController(target: CaseListWorkspaceTarget | null) {
 				);
 			}
 		},
-		[commitMany, config.columns, config.tile, moduleUuid, config, docApi],
+		[arrangementPlan, commitMany, config.tile, moduleUuid, docApi],
 	);
 
 	const closeSelectionReviewForNavigation = useCallback(() => {
@@ -2448,7 +2435,13 @@ function useController(target: CaseListWorkspaceTarget | null) {
 		excludedOwnerIdsBroken,
 		searchButtonConditionBroken,
 		tileIssues,
-		tileDisabledReason,
+		arrangementDisabledReason:
+			arrangementPlan && !arrangementPlan.ok
+				? arrangementPlan.reason
+				: undefined,
+		rowsConsequence: arrangementPlan?.ok
+			? arrangementPlan.rowsConsequence
+			: undefined,
 		setArrangement,
 		setCaseSelection: (
 			next: CaseListConfig["selection"],
@@ -2688,7 +2681,8 @@ export function CaseListWorkspaceCanvas() {
 		excludedOwnerIdsBroken,
 		searchButtonConditionBroken,
 		tileIssues,
-		tileDisabledReason,
+		arrangementDisabledReason,
+		rowsConsequence,
 		setArrangement,
 		setCaseSelection,
 		pendingMapLayer,
@@ -2849,7 +2843,8 @@ export function CaseListWorkspaceCanvas() {
 							dependencyReview={resultsDependencyReview}
 							onReturnToSearchField={returnToInputRemovalReview}
 							tileIssues={tileIssues}
-							tileDisabledReason={tileDisabledReason}
+							arrangementDisabledReason={arrangementDisabledReason}
+							rowsConsequence={rowsConsequence}
 							onNamedTileChange={(namedSlots, rawSlots) => {
 								const { rawSlots: prior, ...tile } = config.tile ?? {};
 								const result = commitLayout([
@@ -3306,8 +3301,13 @@ function ColumnInspectorBody({
 		surface === "list" && visibleCount <= 1
 			? "People need at least one piece of information to choose a case. Add another before hiding this one."
 			: hide.disabledReason;
-	const deleteWouldRemoveLastResult =
-		column.visibleInList !== false && listVisibleCount <= 1;
+	const deleteDisabledReason = useMemo(
+		() =>
+			column.visibleInList !== false && listVisibleCount <= 1
+				? "People need at least one piece of information to choose a case. Add another before deleting this one."
+				: deleteColumnDisabledReason(config, column),
+		[column, config, listVisibleCount],
+	);
 	const displayedOn = [
 		...(column.visibleInList !== false ? ["Results"] : []),
 		...(column.visibleInDetail !== false ? ["Details"] : []),
@@ -3422,13 +3422,9 @@ function ColumnInspectorBody({
 			<RemoveRow
 				label="Delete information"
 				onClick={() => setConfirmingDelete(true)}
-				disabledReason={
-					deleteWouldRemoveLastResult
-						? "People need at least one piece of information to choose a case. Add another before deleting this one."
-						: undefined
-				}
+				disabledReason={deleteDisabledReason}
 			/>
-			{!deleteWouldRemoveLastResult && (
+			{!deleteDisabledReason && (
 				<p className="-mt-1 text-[12px] leading-relaxed text-nova-text-muted">
 					Deleting this information won't delete saved case data
 				</p>
@@ -3439,11 +3435,17 @@ function ColumnInspectorBody({
 						<AlertDialogTitle className="font-display tracking-tighter">
 							Delete {columnDisplayLabel(column)}?
 						</AlertDialogTitle>
-						<AlertDialogDescription>{deleteDescription}</AlertDialogDescription>
+						<AlertDialogDescription>
+							{deleteDisabledReason ?? deleteDescription}
+						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
 						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogAction variant="destructive" onClick={onDelete}>
+						<AlertDialogAction
+							variant="destructive"
+							disabled={deleteDisabledReason !== undefined}
+							onClick={onDelete}
+						>
 							Delete
 						</AlertDialogAction>
 					</AlertDialogFooter>

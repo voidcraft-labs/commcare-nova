@@ -44,6 +44,7 @@ import {
 	hiddenFromResultsLine,
 	tileRevealDisabledReason,
 } from "../tile/tileModel";
+import { resultsLinkDisabledReasons } from "../workspaceProjection";
 import { columnLabel } from "./ColumnInventory";
 import { AddGhostButton, AuthoredDragPreviewLabel } from "./canvasChrome";
 
@@ -305,7 +306,7 @@ export function AddInformationControl({
 	onCreate,
 	onCreateCalculated,
 	createDisabledReason,
-	tile,
+	results,
 }: {
 	readonly surface: DisplaySurface;
 	readonly columns: readonly Column[];
@@ -319,8 +320,8 @@ export function AddInformationControl({
 	readonly onCreate: (property: CaseProperty) => void;
 	readonly onCreateCalculated: () => void;
 	readonly createDisabledReason: string | undefined;
-	/** The Results layout governs List search and saved grid formats. */
-	readonly tile?: CaseListConfig["tile"];
+	/** The Results layout and a hidden link's saved tab govern its return. */
+	readonly results?: CaseListConfig;
 }) {
 	const canEdit = useCanEdit();
 	const projectProse = useProseProjection();
@@ -388,6 +389,7 @@ export function AddInformationControl({
 					: "More case information",
 			),
 		);
+		const blocked = results && resultsLinkDisabledReasons(results);
 		for (const column of columns) {
 			const broken = brokenColumns.has(column.uuid);
 			const property =
@@ -404,7 +406,7 @@ export function AddInformationControl({
 			 * says what that means for the list's search where that is news. */
 			const placement =
 				surface === "list"
-					? (hiddenFromResultsLine(column, tile !== undefined) ??
+					? (hiddenFromResultsLine(column, results?.tile !== undefined) ??
 						(column.visibleInDetail !== false
 							? "Also shown in Details"
 							: "Saved label and format"))
@@ -414,7 +416,9 @@ export function AddInformationControl({
 			next.push({
 				id: `column:${column.uuid}`,
 				label: columnLabel(column),
-				disabledReason: tileRevealDisabledReason(column, tile),
+				disabledReason:
+					blocked?.get(column.uuid) ??
+					tileRevealDisabledReason(column, results?.tile),
 				detail: broken
 					? "Needs attention"
 					: valueKind === undefined
@@ -467,7 +471,7 @@ export function AddInformationControl({
 		propertyByName,
 		repeatableProperties,
 		surface,
-		tile,
+		results,
 	]);
 	const hasChoices =
 		columns.length > 0 ||

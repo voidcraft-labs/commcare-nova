@@ -1,7 +1,7 @@
 import { caseTypesWithRelations } from "./appCaseRelations";
 import type { BlueprintDoc } from "./blueprint";
 import { columnPropertyCaseType } from "./columnRelation";
-import { detailColumnRowScope } from "./expression/detailRowScope";
+import { detailTabRowScope, detailWalkTabs } from "./expression/detailRowScope";
 import type { Column, Module } from "./modules";
 
 /** Resolve the property before collecting its option labels. A shared
@@ -13,8 +13,12 @@ export function columnOptionOwners(doc: BlueprintDoc) {
 		if (column.via) relations ??= caseTypesWithRelations(doc);
 		const owner = (origin: string | undefined) =>
 			columnPropertyCaseType(column, origin, relations ?? doc.caseTypes ?? []);
+		// Hiding Details changes which expressions run. Its saved wording
+		// still belongs to the row that showing the field will restore.
+		const config = mod.caseListConfig;
 		const row =
-			mod.caseListConfig?.detailTabs && detailColumnRowScope(doc, mod, column);
+			config?.detailTabs &&
+			detailTabRowScope(doc, mod, detailWalkTabs(config).get(column.uuid));
 		const results = owner(mod.caseType);
 		const details =
 			row?.kind === "case" && row.caseType ? owner(row.caseType) : results;

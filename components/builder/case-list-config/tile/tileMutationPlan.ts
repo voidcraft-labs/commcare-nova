@@ -29,7 +29,10 @@ import {
 	type TileCell,
 	tileCell,
 } from "@/lib/domain";
-import { needsVisibleProperty } from "../workspaceProjection";
+import {
+	needsVisibleProperty,
+	planStoredLinkPositions,
+} from "../workspaceProjection";
 import {
 	nextFreeTilePlacement,
 	resultsTileRows,
@@ -45,7 +48,11 @@ import {
 } from "./tilePresets";
 
 export type TilePlanOutcome =
-	| { readonly ok: true; readonly mutations: readonly Mutation[] }
+	| {
+			readonly ok: true;
+			readonly mutations: readonly Mutation[];
+			readonly rowsConsequence?: string;
+	  }
 	| { readonly ok: false; readonly reason: string };
 
 /** Write one column's placement, or clear it with `undefined`. */
@@ -153,18 +160,21 @@ export function planTileLayoutEnable(args: {
  * a tile is already absent from List search. Keep it out if adding a
  * hidden row would require a property name the list can't store.
  */
-export function planTileLayoutDisable(
-	moduleUuid: Uuid,
-	columns: readonly Column[],
-): readonly Mutation[] {
+export function planTileLayoutDisable(args: {
+	readonly moduleUuid: Uuid;
+	readonly config: CaseListConfig;
+}): TilePlanOutcome {
+	const { moduleUuid, config } = args;
 	const mutations: Mutation[] = [];
-	for (const column of columns) {
+	const leavingList: Column[] = [];
+	for (const column of config.columns) {
 		if (
 			column.visibleInList === false &&
 			!column.sort &&
 			!column.notOnList &&
 			needsVisibleProperty(column)
 		) {
+			leavingList.push(column);
 			mutations.push(
 				...columnVisibilityMutations(
 					column,
@@ -174,12 +184,24 @@ export function planTileLayoutDisable(
 			);
 		}
 	}
+	const positions = planStoredLinkPositions(moduleUuid, config, leavingList);
+	if (positions.disabledReason)
+		return { ok: false, reason: positions.disabledReason };
+	mutations.push(...positions.mutations);
 	mutations.push({
 		kind: "setCaseListMeta",
 		uuid: moduleUuid,
 		patch: { tile: null },
 	});
-	return mutations;
+	const rowsConsequence = [
+		config.tile?.persistOnForms
+			? "Your tile arrangement is kept, and comes back whenever you choose Tile again. The tile will no longer stay on screen once a case is chosen."
+			: undefined,
+		positions.description,
+	]
+		.filter(Boolean)
+		.join(" ");
+	return { ok: true, mutations, rowsConsequence: rowsConsequence || undefined };
 }
 
 /**
