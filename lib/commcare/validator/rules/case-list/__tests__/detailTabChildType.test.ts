@@ -10,12 +10,23 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { tileFixture } from "@/lib/commcare/__tests__/tileFixture";
-import { expandDoc } from "@/lib/commcare/expander";
+import {
+	closedCodes,
+	listOf,
+	readLists,
+} from "@/lib/commcare/reader/caseList/__tests__/listReading";
 import { runValidation } from "@/lib/commcare/validator/runner";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { calculatedColumn, proseText } from "@/lib/domain";
 import type { DetailTabRowSource } from "@/lib/domain/detailTabs";
-import { eq, literal, prop, term } from "@/lib/domain/expression";
+import {
+	ancestorPath,
+	eq,
+	literal,
+	prop,
+	relationStep,
+	term,
+} from "@/lib/domain/expression";
 
 function childTypeFindings(doc: ReturnType<typeof tileFixture>) {
 	return runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)
@@ -24,7 +35,7 @@ function childTypeFindings(doc: ReturnType<typeof tileFixture>) {
 }
 
 describe("a Details tab's child case type", () => {
-	it("refuses a period HQ interpolates only in the child filter, keeping custom rows and displayed calculations", () => {
+	it("refuses a period HQ interpolates only in the child filter, keeping custom rows and displayed calculations", async () => {
 		const matches = (name: string) =>
 			eq(prop("contact", name), literal("#user"));
 		const withRows = (source: DetailTabRowSource) => {
@@ -86,8 +97,43 @@ describe("a Details tab's child case type", () => {
 			},
 		]);
 		// HQ expands #user even in a quoted literal in the filter.
-		const detail = expandDoc(safe).modules[0].case_details.long;
-		expect(detail.tabs[1].nodeset_filter).toBe("part.1 = concat('#', 'user')");
+		const reading = await readLists(safe);
+		expect(reading.app.modules[0].case_details.long).toHaveProperty(
+			"tabs.1.nodeset_filter",
+			"part.1 = concat('#', 'user')",
+		);
+		expect(closedCodes(reading)).toEqual([]);
+		expect(listOf(reading).detailTabs?.[1]?.rowSource).toEqual({
+			kind: "children",
+			caseType: "contact",
+			condition: matches("part.1"),
+		});
+
+		// A saved relationship keeps its identifier. HQ still sees an
+		// unquoted dot there, so its filter cannot come back as a clean read.
+		const linked = withRows({
+			kind: "children",
+			caseType: "contact",
+			condition: eq(
+				prop(
+					"visit",
+					"case_name",
+					ancestorPath(relationStep("my.link", "visit")),
+				),
+				literal("North"),
+			),
+		});
+		expect(runValidation(linked, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const unsupported = await readLists(linked);
+		expect(unsupported.app.modules[0].case_details.long).toHaveProperty(
+			"tabs.1.nodeset_filter",
+			expect.stringContaining("index/my.link"),
+		);
+		expect(unsupported.ctx.close().findings).toContainEqual(
+			expect.objectContaining({
+				detail: expect.objectContaining({ reason: "parse:case-reference" }),
+			}),
+		);
 	});
 
 	it("is admitted where a form of a menu of the list's case type adds that child", () => {

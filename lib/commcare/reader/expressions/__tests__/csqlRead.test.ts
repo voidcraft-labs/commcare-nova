@@ -74,6 +74,7 @@ import { canonicalExpression } from "../canonical";
 import { readSearchFilterRow, searchRowLevel } from "../csqlRead";
 import { searchRowProperties, searchRowRelations } from "../scanReads";
 import {
+	BORN,
 	CSQL_READER_VECTORS,
 	csqlRow,
 	csqlVectorDoc,
@@ -215,6 +216,7 @@ it("still admits a saved Android Search that reads the first restored case when 
 	saved.appSettings.runsOnlyOn = "android";
 	const list = saved.modules[saved.moduleOrder[0]].caseListConfig;
 	if (!list) throw new Error("The Search menu is missing.");
+	list.searchInputs = list.searchInputs.filter(({ uuid }) => uuid !== BORN);
 	list.searchCondition = eq(village, {
 		kind: "project",
 		of: { kind: "cases", source: "casedb", where: [], first: true },

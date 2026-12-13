@@ -88,7 +88,6 @@ const DOT_INTERPOLATED_SLOTS: ReadonlySet<string> = new Set([
 	"case_list_filter",
 	"excluded_owner_ids",
 	"search_input_required_when",
-	"case_list_mapping_condition",
 ]);
 
 /** Conditions go through HQ's own parser or path interpolation before the
