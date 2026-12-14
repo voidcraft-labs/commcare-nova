@@ -463,6 +463,54 @@ function selectingDoctor(doc: BlueprintDoc) {
 	});
 }
 
+it.each(["doctor", "patient"])(
+	"keeps a text property for a saved day when the shared entry selects a %s",
+	async (choice) => {
+		const original = visits("datetime", "text");
+		const source = choice === "doctor" ? selectingDoctor(original) : original;
+		const doc = produce(source, (draft) => {
+			const note = draft.caseTypes
+				?.find(({ name }) => name === "patient")
+				?.properties.find(({ name }) => name === property);
+			const own = draft.forms[visit].caseOperations?.[0];
+			const write = own?.writes?.[0];
+			if (!note || !own || !write)
+				throw new Error("Expected the patient's visit note.");
+			note.data_type = "text";
+			write.value = dateCoerce(term(formField(answer)));
+			own.placement = { kind: "advanced", tag: "selected" };
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const result = readHqApp(
+			await inputFor(exportedBody(doc), {
+				appId: doc.appId,
+				held: heldAppOf(doc),
+				resolver: matchingResolver(
+					doc.appId,
+					externalIdentityMap(doc, DERIVED_WIRE_IDENTITY),
+				),
+			}),
+		);
+		if (result.kind !== "read")
+			throw new Error(JSON.stringify(result.findings));
+		expect(result.defects).toEqual([]);
+		const read = result.draft.doc;
+		expect(
+			read.caseTypes
+				?.find(({ name }) => name === "patient")
+				?.properties.find(({ name }) => name === property)?.data_type,
+		).toBe("text");
+		expect(read.forms[visit].caseOperations?.[0].writes).toEqual([
+			{ property, value: dateCoerce(term(formField(answer))) },
+		]);
+		const held = actions(exportedBody(read));
+		expect(held.parent.case_properties[property]?.question_path).toBe(
+			"/data/note",
+		);
+		expect(held.replacement.case_type).toBe(choice);
+	},
+);
+
 it("keeps a patient lookup when the earlier type change supplies its condition", async () => {
 	const source = selectingDoctor(visits("int", "single_select", "lookup"));
 	const patient = source.caseTypes?.find(({ name }) => name === "patient");

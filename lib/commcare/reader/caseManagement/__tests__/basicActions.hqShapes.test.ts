@@ -14,7 +14,7 @@ import {
 } from "@/lib/domain";
 import { caseCreateNameFields } from "@/lib/domain/caseScalarTextGuard";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
-import { formField, term } from "@/lib/domain/expression";
+import { arith, formField, literal, term } from "@/lib/domain/expression";
 import {
 	clockKeepingJoin,
 	INSTANT_TEXT_PATTERN,
@@ -210,6 +210,51 @@ function ownWrites(reading: Awaited<ReturnType<typeof readCases>>) {
 }
 
 describe("Basic follow-up answer writers", () => {
+	it("compares a Whole Number directly for changed names and IDs without accepting calculated owners", async () => {
+		const body = exportedBody(
+			app([
+				{
+					name: "Update",
+					type: "followup",
+					fields: [f({ kind: "int", id: "code" })],
+				},
+			]),
+		) as AppJson;
+		const keys = ["name", "owner_id", "external_id", "location_id"];
+		const row = { question_path: "/data/code", update_mode: "edit" };
+		actionsOf(body).update_case.update = Object.fromEntries(
+			keys.map((key) => [key, { doc_type: "ConditionalCaseUpdate", ...row }]),
+		);
+		const read = readHqApp(
+			await inputFor(body, { saveOnlyEditedApplied: true }),
+		);
+		if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
+		const doc = read.draft.doc;
+		const form = doc.formOrder[doc.moduleOrder[0]][0];
+		const plan = planFormCaseWire(doc, form);
+		if (plan.kind !== "basic") throw new Error("Expected a basic form");
+		for (const key of keys)
+			expect(plan.actions.update_case.update[key]).toMatchObject(row);
+		const changed = produce(doc, (draft) => {
+			const own = draft.forms[form].caseOperations?.find(
+				(op) => op.action === "own",
+			);
+			if (!own?.owner) throw new Error("Expected an owner update");
+			own.owner = arith("+", own.owner, term(literal(1)));
+			delete own.ownerOnlyIfChanged;
+		});
+		const verdict = mutationCommitVerdict(
+			changed,
+			[],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(verdict.ok).toBe(false);
+		if (!verdict.ok)
+			expect(verdict.findings.map((one) => one.code)).toContain(
+				"CASE_OPERATION_EXPRESSION_TYPE",
+			);
+	});
+
 	// HQ's XFormCaseBlock.add_case_updates copies the named answer into an
 	// untyped leaf. A lone number can type a custom property, while a case's
 	// identifiers and name stay text even before another form saves text.
@@ -263,6 +308,14 @@ describe("Basic follow-up answer writers", () => {
 					const form = doc.forms[forms[index]];
 					const field = doc.fields[doc.fieldOrder[form.uuid][0]];
 					expect(field).toMatchObject({ id: `code_${kind}`, kind });
+					if (kind === "int") {
+						const plan = planFormCaseWire(doc, form.uuid);
+						if (plan.kind !== "basic") throw new Error("Expected a basic form");
+						expect(plan.actions.update_case.update[key]).toMatchObject({
+							question_path: "/data/code_int",
+							update_mode: "always",
+						});
+					}
 					const value = term(formField(field.uuid));
 					const own = form.caseOperations?.find((op) => op.action === "own");
 					if (key === "name") expect(own?.name).toEqual(value);

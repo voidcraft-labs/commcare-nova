@@ -647,32 +647,29 @@ const INITIAL_DECLARATIONS = new WeakMap<
 		readonly fixed: ReadonlySet<string>;
 		readonly contradicted: ReadonlySet<string>;
 		readonly clocks: ReadonlySet<string>;
+		readonly clockHints: ReadonlySet<string>;
 	}
 >();
 
-/**
- * Declares `datetime` on each property a Hidden Value bound `xsd:dateTime` writes where no
- * question types it: every writer is a Hidden Value or an expression, whose type is known only
- * once the expressions bind. Nova binds a Hidden Value that saves to a case `xsd:dateTime` only
- * where the property is a date and time (`xform/bindType.ts::fieldBindType`), so the bind is the
- * evidence the export carries of a type the catalog declared and no writer gives. Declared before
- * the expression stage, so every slot that reads the property binds against it; the settle takes
- * back each one a writer of the bound document types (`withoutWriterTypedHints`).
- */
+/** Only properties typed provisionally by a Hidden Value's source bind. */
+export function hiddenClockHints(
+	ctx: ReadContext,
+): ReadonlySet<string> | undefined {
+	return INITIAL_DECLARATIONS.get(ctx)?.clockHints;
+}
+
+/** A Hidden Value's date-and-time bind can come from its destination or
+ * from the question itself. Where no visible question types the property,
+ * use that bind until the calculations can supply a type of their own. */
 function declareHiddenDateTimes(
 	draft: Draft<Catalog>,
 	writes: readonly CatalogWrite[],
-): void {
+): ReadonlySet<string> {
+	const hints = new Set<string>();
 	for (const one of writes) {
 		if (one.dateTime !== true || one.day === true) continue;
-		const writers = writes.filter(
-			(other) =>
-				other.read !== true &&
-				other.caseType === one.caseType &&
-				other.property === one.property,
-		);
 		if (
-			writers.some(
+			writersOf(writes, one).some(
 				(other) => other.field !== undefined && other.field.kind !== "hidden",
 			)
 		)
@@ -682,7 +679,9 @@ function declareHiddenDateTimes(
 			?.properties.find((candidate) => candidate.name === one.property);
 		if (property === undefined || property.data_type !== undefined) continue;
 		property.data_type = "datetime";
+		hints.add(JSON.stringify([one.caseType, one.property]));
 	}
+	return hints;
 }
 
 type DeclarationPredicate = (
@@ -813,17 +812,18 @@ export function settleWriterDeclarations(
 	}
 }
 
-/** A previous publish can supply a property type while binding a changed
- * calculation. Check all its results before rejecting the assignment against
- * that hint. This trial is only for judging expressions. The final catalog
- * also has to settle type changes, clock binds and temporary declarations. */
+/** A previous publish or a Hidden Value's clock bind can supply a property
+ * type before the calculations bind. Check all their results before rejecting
+ * an assignment against that hint. This trial is only for judging expressions.
+ * The final catalog also has to settle type changes and temporary declarations. */
 export function withKnownWriterTypes(
 	doc: BlueprintDoc,
 	known: ReaderKnownCaseTypes | undefined,
+	clockHints: ReadonlySet<string> | undefined,
 ): BlueprintDoc {
-	if (!known) return doc;
+	if (!known && !clockHints?.size) return doc;
 	const settlement: WriterSettlement = {
-		protectedTypes: new Set(),
+		protectedTypes: clockHints ?? new Set(),
 		withdrawn: new Set(),
 	};
 	let source = doc;
@@ -832,7 +832,9 @@ export function withKnownWriterTypes(
 			source,
 			source,
 			(caseType, property, type) =>
-				known.declaredTypeOf(caseType, property) === type,
+				known?.declaredTypeOf(caseType, property) === type ||
+				(type === "datetime" &&
+					clockHints?.has(JSON.stringify([caseType, property])) === true),
 			settlement,
 		);
 		if (next === source) return source;
@@ -1628,9 +1630,9 @@ function finishCaseCatalog(
 				.filter((one) => one.dateTime)
 				.map(({ caseType, property }) => JSON.stringify([caseType, property])),
 		);
-		INITIAL_DECLARATIONS.set(ctx, { fixed, contradicted, clocks });
 		declareToldTypes(draft, told, contradicted);
-		declareHiddenDateTimes(draft, writes);
+		const clockHints = declareHiddenDateTimes(draft, writes);
+		INITIAL_DECLARATIONS.set(ctx, { fixed, contradicted, clocks, clockHints });
 	});
 	DAY_PROPERTIES.set(
 		ctx,

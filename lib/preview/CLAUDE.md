@@ -76,6 +76,11 @@ give it a trimmed copy of the answer. When the action uses the answer itself,
 the submission and a later calculation keep its spaces. Core trims the
 name and owner in its local case.
 
+For a Basic follow-up or close action that saves a Whole Number as the
+case name or an identifier, follow the exact question path for each
+update. A direct answer compares numerically for **Save only if changed**.
+Another action may use a trimmed text copy of that same question.
+
 ## Unavailable inline choice answers
 
 Formplayer resolves each selection when it builds the visible question tree.

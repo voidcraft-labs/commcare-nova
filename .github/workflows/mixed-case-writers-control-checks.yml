@@ -26,16 +26,16 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Compare bare answers, signed writes and inferred types
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.keys,datetimeSavedStraight,typeChangeMet,saveToCase.priorGuardLinks}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
+      - name: Check numeric identifiers, case dates and shared declarations
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.keys,datetimeSavedStraight,typeChangeMet,basicActions.hqShapes,saveToCase.priorGuardLinks,catalog,sharedWriters,saveToCase.roundTrip}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "Basic follow-up answer writers|direct Basic question digits|a Hidden Value bound as a date and time|keeps a text property for a saved day|keeps text search on an untyped property|saves a Boolean Hidden Value and its copy|keeps a bare clock or literal|relative date and time read|default answer spelling"
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the old writer against the new controls
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=40659b87f0e3f6a40c506b6c5f91715145ebd505 --worktree -- lib ':!**/__tests__/**'
+          git restore --source=a81cbaa54da0d5d3917ffe47db146ee0fa40d1b8 --worktree -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.keys,datetimeSavedStraight,typeChangeMet,saveToCase.priorGuardLinks}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "keeps text search on an untyped property|keeps an unmarked opening day from|starting answer captured|automatic starting clock bind|reads the generated datetime leaf|saves a mixed datetime answer from a bounded repeat|binds a current opening day" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.keys,datetimeSavedStraight,typeChangeMet,basicActions.hqShapes,saveToCase.priorGuardLinks,catalog,sharedWriters,saveToCase.roundTrip}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "Basic follow-up answer writers|direct Basic question digits|a Hidden Value bound as a date and time|keeps a text property for a saved day|keeps text search on an untyped property|saves a Boolean Hidden Value and its copy|keeps a bare clock or literal|relative date and time read|default answer spelling" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-320 | head -85
           grep -q ' FAIL ' "$RUNNER_TEMP/controls"

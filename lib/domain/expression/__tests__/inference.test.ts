@@ -304,6 +304,7 @@ describe("Hidden Value writer opinions", () => {
 			doc({
 				properties: [
 					{ name: "confirmed", label: "Confirmed" },
+					{ name: "chosen", label: "Chosen" },
 					{ name: "numeric", label: "Numeric", data_type: "int" },
 				],
 				register: [

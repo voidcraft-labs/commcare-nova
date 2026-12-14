@@ -291,7 +291,12 @@ function deriveFormCaseScalarText(
 				continue;
 			}
 			if (!isCaseScalarTextProperty(view.property)) continue;
-			if (readingSibling?.has(view.operationUuid) ?? true)
+			// An integer has no boundary whitespace. Converting it to text
+			// would also change HQ's Save only if edited comparison.
+			if (
+				!view.integerText &&
+				(readingSibling?.has(view.operationUuid) ?? true)
+			)
 				siblings.add(fieldUuid);
 			if (view.property === "case_name") {
 				guards.set(fieldUuid, "reject");

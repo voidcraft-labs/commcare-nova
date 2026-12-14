@@ -50,7 +50,10 @@ import {
 } from "./forms";
 import { caseSelectionCardinality } from "./modules";
 import { entityTargetKey, indexedReferencingSlots } from "./referenceIndex";
-import { isSavedCaseMetadataWrite } from "./standardCaseProperties";
+import {
+	isSavedCaseMetadataWrite,
+	isWritableStandardCaseProperty,
+} from "./standardCaseProperties";
 import type { Uuid } from "./uuid";
 
 /** HQ follows this literal path on the worker's restored case. The app's
@@ -193,6 +196,8 @@ export interface FieldCaseWriteView {
 	readonly link: boolean;
 	/** An explicit projection of the question's calendar day. */
 	readonly calendarDay?: true;
+	/** A Basic update copies a Whole Number answer into a fixed text column. */
+	readonly integerText?: true;
 	readonly untypedAnswer?: true;
 	/** A marked update leaf whose name also identifies case metadata. */
 	readonly savedMetadata?: true;
@@ -498,6 +503,20 @@ export function caseNameCalendarDayRead(
 	return caseWriteCalendarDayRead(doc, value.date);
 }
 
+/** A saved Case Management update can compare a Whole Number answer
+ * numerically before saving its digits as the name or an identifier. */
+export function basicOwnUpdate(
+	form: FormType,
+	operation: CaseOperation,
+): boolean {
+	return (
+		(form === "followup" || form === "close") &&
+		operation.action === "own" &&
+		operation.placement?.kind === "basic" &&
+		operation.placement.slot === "own"
+	);
+}
+
 /** The questions and physical property types a worker saves through this
  * entry. The editor keeps one set of definitions on the parent. */
 export function entryCaseWriteViews(doc: BlueprintDoc, entryUuid: Uuid) {
@@ -535,6 +554,7 @@ function deriveFormViews(
 				: operationCaseType(doc, formUuid, operation));
 		if (operationType === undefined) continue;
 		const destination = operationDestination(operation, form.type, ownUuid);
+		const basic = basicOwnUpdate(form.type, operation);
 		const slotView = (
 			slot: "name" | "owner",
 			value: Expression | undefined,
@@ -555,6 +575,8 @@ function deriveFormViews(
 							? operation.nameOnlyIfChanged
 							: operation.ownerOnlyIfChanged) === true,
 					link: read.link,
+					...(basic &&
+						doc.fields[read.field]?.kind === "int" && { integerText: true }),
 					...(day !== undefined && { calendarDay: true }),
 					destination,
 				},
@@ -592,6 +614,10 @@ function deriveFormViews(
 					...(key.via === undefined ? {} : { via: key.via }),
 					onlyIfChanged: write.onlyIfChanged === true,
 					link: read.link,
+					...(basic &&
+						key.via === undefined &&
+						isWritableStandardCaseProperty(write.property) &&
+						doc.fields[read.field]?.kind === "int" && { integerText: true }),
 					...(day !== undefined && { calendarDay: true }),
 					...(write.untypedAnswer && { untypedAnswer: true }),
 					...(isSavedCaseMetadataWrite(write) && { savedMetadata: true }),

@@ -163,11 +163,13 @@ export function fieldKindMatchesPropertyType(
 						kind: field.kind,
 						...(view.calendarDay && { calendarDay: true }),
 						...(severalTypes !== undefined && { severalTypes }),
-						dataType: view.calendarDay
-							? isWritableStandardCaseProperty(view.property)
-								? "text"
-								: "date"
-							: expectedDataType(field.kind),
+						dataType: view.integerText
+							? "text"
+							: view.calendarDay
+								? isWritableStandardCaseProperty(view.property)
+									? "text"
+									: "date"
+								: expectedDataType(field.kind),
 					});
 					writersByTuple.set(key, bucket);
 				}

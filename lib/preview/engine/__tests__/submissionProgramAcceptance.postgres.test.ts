@@ -519,14 +519,16 @@ async function openSignedPatientForm(
 	{
 		device = webAppsDevice(),
 		viewerTimeZone,
+		ownerIds = [ACTOR],
 	}: {
 		device?: PreviewDevice;
 		viewerTimeZone?: string;
+		ownerIds?: string[];
 	} = {},
 ) {
 	const snapshot = await store.readDeviceCaseDatabase({
 		appId: APP_ID,
-		restoreScope: { ownerIds: [ACTOR] },
+		restoreScope: { ownerIds },
 	});
 	const audience = {
 		app: APP_ID,
@@ -2424,11 +2426,11 @@ describe("engine → builder → executor acceptance", () => {
 	);
 
 	it.each([
-		["yes", 1],
-		["no", 0],
+		["yes", "1"],
+		["no", "0"],
 	] as const)(
 		"saves a Boolean Hidden Value and its copy on a signed visit (%s)",
-		async (answer, digit) => {
+		async (answer, text) => {
 			const form = testUuid("visit-confirmation");
 			const saved = (id: string, calculate: string) =>
 				f({
@@ -2473,11 +2475,16 @@ describe("engine → builder → executor acceptance", () => {
 				],
 			});
 			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
-			expect(buildCaseTypeMap(doc).get("patient")?.properties).toMatchObject([
-				{ name: "confirmed", data_type: "int" },
-				{ name: "copied", data_type: "int" },
+			// A Boolean supplies a digit without assigning a storage type
+			// to an untyped property. Its transparent copy does the same.
+			const catalog = buildCaseTypeMap(doc).get("patient")?.properties;
+			expect(catalog).toMatchObject([
+				{ name: "confirmed" },
+				{ name: "copied" },
 				{ name: "spelling", data_type: "text" },
 			]);
+			expect(catalog?.[0]).not.toHaveProperty("data_type");
+			expect(catalog?.[1]).not.toHaveProperty("data_type");
 			const store = makeStore(true);
 			await seedSessionCase(store, doc);
 			const { opening, snapshot, boundCases } = await openSignedPatientForm(
@@ -2498,7 +2505,6 @@ describe("engine → builder → executor acceptance", () => {
 				answers: { "/data/flag": answer },
 			});
 			// All three answers reach submission with the same spelling.
-			const text = String(digit);
 			const answers = mutation.operationAnswers?.root ?? [];
 			expect(
 				Object.fromEntries(
@@ -2520,7 +2526,7 @@ describe("engine → builder → executor acceptance", () => {
 				undefined,
 				opening,
 			);
-			const properties = { confirmed: digit, copied: digit, spelling: text };
+			const properties = { confirmed: text, copied: text, spelling: text };
 			expect(
 				result.caseDatabasePatch?.rows.find(
 					(row) => row.case_id === SESSION_CASE,
@@ -8100,6 +8106,140 @@ describe("engine → builder → executor acceptance", () => {
 			});
 		},
 	);
+	it.each([
+		// Question, update mode, prior spelling, answer, submitted digits,
+		// and whether the name and identifier leaves should be present.
+		["text", "always", "008", "007", "007", true],
+		["int", "always", "008", "007", "7", true],
+		["text", "edit", "007", "7", "7", true],
+		["text", "edit", "007", "007", "007", false],
+		["int", "edit", "007", "7", "7", false],
+		["int", "edit", "007", "008", "8", true],
+	] as const)(
+		"saves direct Basic question digits into signed case name and identifiers (%s, %s, prior %s, answer %s)",
+		async (kind, mode, prior, answer, digits, changed) => {
+			const columns = ["case_name", "external_id", "location_id", "owner_id"];
+			const edit = mode === "edit";
+			const { doc, formUuid } = placementFixture("followup", {
+				extraRoot: [f({ kind, id: "digits" })],
+				operations: () => [
+					own({
+						placement: { kind: "basic", slot: "own" },
+						name: read("digits"),
+						owner: read("digits"),
+						...(edit && {
+							nameOnlyIfChanged: true as const,
+							ownerOnlyIfChanged: true as const,
+						}),
+						writes: ["external_id", "location_id"].map((property) => ({
+							property,
+							value: read("digits"),
+							...(edit && { onlyIfChanged: true as const }),
+						})),
+					}),
+					{
+						uuid: OP_ROOT,
+						id: "read_digits",
+						action: "update",
+						caseType: "patient",
+						target: { kind: "session" },
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "read_digits"],
+						},
+						writes: columns.map((name) => {
+							const leaf = term({
+								kind: "form-node",
+								spelling: "absolute",
+								node: {
+									kind: "form-case-effect",
+									operation: OWN,
+									facet: { role: "property", name },
+								},
+							});
+							return {
+								property: `seen_${name}`,
+								value: ifExpr(
+									eq(count(leaf), literal(0)),
+									term(literal("omitted")),
+									concat(term(literal("saved=")), leaf),
+								),
+							};
+						}),
+					},
+				],
+			});
+			for (const name of columns)
+				doc.caseTypes?.[0].properties.push({
+					name: `seen_${name}`,
+					label: proseText(`Saved ${name}`),
+					data_type: "text",
+				});
+			assertAdmittedPreviewDoc(doc);
+			expect(
+				planPlacements(doc, formUuid).placements.get(OWN)?.placement,
+			).toMatchObject({
+				kind: "basic",
+				slot: "own",
+			});
+			const store = makeStore(true);
+			await seedSessionCase(store, doc);
+			// Restore a case shared with the worker. Its owner attribute
+			// has the same spelling as the three ordinary children.
+			await (dbHandle.db as unknown as Kysely<Database>)
+				.updateTable("cases")
+				.set({
+					case_name: prior,
+					external_id: prior,
+					location_id: prior,
+					owner_id: prior,
+				})
+				.where("app_id", "=", APP_ID)
+				.where("project_id", "=", PROJECT)
+				.where("case_id", "=", SESSION_CASE)
+				.executeTakeFirstOrThrow();
+			const { engine, opening } = await openSignedPatientForm(
+				store,
+				doc,
+				formUuid,
+				undefined,
+				{ ownerIds: [ACTOR, prior] },
+			);
+			expect(engine.setValue("/data/digits", answer)).toBe(true);
+			expect(engine.validateAll()).toBe(true);
+			const receipt = await submit(
+				doc,
+				engine,
+				store,
+				undefined,
+				undefined,
+				opening,
+			);
+			const value = changed ? digits : prior;
+			const seen = changed ? `saved=${digits}` : "omitted";
+			const expected = {
+				case_name: value,
+				external_id: value,
+				location_id: value,
+				// HQ compares the missing owner_id child. The matching
+				// @owner_id attribute cannot suppress this nonblank answer.
+				owner_id: digits,
+				properties: {
+					seen_case_name: seen,
+					seen_external_id: seen,
+					seen_location_id: seen,
+					seen_owner_id: `saved=${digits}`,
+				},
+			};
+			expect(
+				receipt.caseDatabasePatch?.rows.find(
+					(row) => row.case_id === SESSION_CASE,
+				),
+			).toMatchObject(expected);
+			expect(await loadCase(store, SESSION_CASE)).toMatchObject(expected);
+		},
+	);
+
 	it.each([
 		// XPathEqExpr sees a change above 1e-12 before Recalculate.wrapData
 		// narrows the generated update to an integer within 1e-9.

@@ -204,11 +204,18 @@ type. Each property that casts a saved answer or holds several choices
 checks the individual results in `ExpressionFacts.submittedOutputs`, including
 the ISO day format and blanks. A calculated yes or no still acts as a
 condition in the form. Core submits its value as `1` or `0`, which a
-number or text can hold. Direct copies carry the results of calculations
-and starting answers through the receiving answer's cast. Each different
-result travels over a copy once, even when several branches use it or
-the calculations form a cycle. A field with no source stays blank. A
-nonblank result of unknown type cannot certify text as an ISO day.
+number or text can hold. Those digits alone leave an undeclared property
+untyped, including when a copy or operation saves them. A separate writer
+or declaration can supply a numeric type.
+Direct copies carry the results of calculations and starting answers
+through the receiving answer's cast, including an automatic date and
+time bind. A later starting answer can capture an earlier field's
+starting answer before the calculation settles. That source reaches the
+later starting answer separately from the calculation a case write reads.
+Each different result travels over a copy once, even when several
+branches use it or the calculations form a cycle. A field with no source
+stays blank. A nonblank result of unknown type cannot certify text as an
+ISO day.
 For list storage, a calculation that gets its choice type from a choice
 answer can return another Hidden Value with no single read type. The
 calculation supplies one choice answer, including through direct copies.
@@ -227,8 +234,10 @@ type open. A declared date still requires a day.
 Text and a single choice check the whole answer. A later whole number
 assignment can accept integers even when the first destination stores
 decimals. A Basic follow-up can save the day of one typed clock to
-several day properties. The opening day of a case uses
-the same branch check when deciding whether a write from HQ needs its mark.
+several day properties. A Hidden Value writing the opening day has to
+provide a day or ISO day text, including when the catalog holds only a
+label for `date_opened`. The opening instant remains a datetime on reads.
+The same branch check decides whether a write from HQ needs its mark.
 
 Form positions keep Core's coercions. An equality prints as the bare
 operator Core answers by `XPathEqExpr.testEquality`, so a date against a date

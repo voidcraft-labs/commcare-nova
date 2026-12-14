@@ -32,6 +32,7 @@ import {
 	toReachableIndex,
 } from "../caseTypes";
 import {
+	basicOwnUpdate,
 	caseNameCalendarDayRead,
 	caseWriteCalendarDayRead,
 	caseWriteValueField,
@@ -1976,6 +1977,11 @@ function resolveSlotContext(
 										...(savedMetadata && { submittedText: true as const }),
 										...(facetText && {
 											identifierText: true as const,
+											...((slot.slot === "case_operation_name" ||
+												slot.slot === "case_operation_owner") &&
+												basicOwnUpdate(saved.type, operation) && {
+													integerAnswer: true as const,
+												}),
 										}),
 										...(textBesideNumber && {
 											textBesideNumber: true as const,

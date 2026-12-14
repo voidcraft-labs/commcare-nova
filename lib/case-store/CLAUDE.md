@@ -464,6 +464,12 @@ even if both submit the same digits. A saved property and a later read
 of its update use the same comparison. A Hidden Value holding the number
 7 leaves `007` unchanged, while the text `7` replaces it. A trimmed external
 ID compares as text, so changing `007` to `7` still emits the update.
+A Basic follow-up or close action saving a Whole Number directly to the
+case name, external ID or location ID compares the question as a number.
+The answer `7` keeps an existing `007` when saving only changes. A later
+calculation sees the same omitted update. The owner update compares the
+absent `owner_id` child and submits the answer's digits independently
+of the current owner attribute. Fixed column length checks still apply.
 
 For a form that updates several selected cases, the shared update group
 tests each source independently of its write condition (`blankSavesNothing`).

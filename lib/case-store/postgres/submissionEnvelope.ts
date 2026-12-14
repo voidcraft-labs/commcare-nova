@@ -1131,6 +1131,13 @@ function sharedReadsTrimmedText(
 }
 
 function fixedTextGuard(step: ProgramStep, write: CaseOperationWrite) {
+	if (
+		!step.blankSavesNothing &&
+		!write.via &&
+		!write.fromLinkedRecord &&
+		step.basicIntegerAnswers?.has(write.property)
+	)
+		return false;
 	return (
 		writesFixedTextColumn(write) &&
 		(step.blankSavesNothing
@@ -1164,6 +1171,11 @@ function guardedFacet(
 		);
 	if (facet === "rename" && step.nativeRenameSource !== undefined)
 		return step.nativeRenameSource === "trimmed";
+	if (
+		(facet === "rename" && step.basicIntegerAnswers?.has("case_name")) ||
+		(facet === "owner" && step.basicIntegerAnswers?.has("owner_id"))
+	)
+		return false;
 	if (writesFromBasicUserProperties(step) || step.advancedWorkerLoad)
 		return false;
 	const physical = step.physicalPlacement ?? operation.placement;

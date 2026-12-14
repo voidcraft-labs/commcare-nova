@@ -191,6 +191,8 @@ export interface ExpressionReadEnv {
 	/** `ReaderInput.held.caseTypes`: the type the document Nova holds declares for each
 	 *  property step 1 declares (`noteProperty`). */
 	readonly knownCaseTypes?: ReaderKnownCaseTypes;
+	/** Properties provisionally typed by a Hidden Value's date-and-time bind. */
+	readonly hiddenClockHints?: ReadonlySet<string>;
 	/** The properties the search stage typed `date` only for a date range field over them
 	 *  (`search/dateRangeGuesses.ts`), by `guessKey`, which a record slot's comparison types
 	 *  as it compares them. */
@@ -1256,7 +1258,11 @@ export function* readExpressionsSteps(
 			// case operations also have their calculated values.
 			const doc =
 				left === refusedTrees
-					? withKnownWriterTypes(bound, env.knownCaseTypes)
+					? withKnownWriterTypes(
+							bound,
+							env.knownCaseTypes,
+							env.hiddenClockHints,
+						)
 					: bound;
 			let more = false;
 			for (const [index, tree] of trees) {
@@ -1586,6 +1592,7 @@ export function* readExpressionsSteps(
 	const checked = withKnownWriterTypes(
 		written(base, pending, sites, new Map([...boundTrees(), ...leveled])),
 		env.knownCaseTypes,
+		env.hiddenClockHints,
 	);
 
 	yield;

@@ -6077,6 +6077,9 @@ function assignmentErrors(
 						ctx,
 						identifierText,
 						isoDateText,
+						output === expression &&
+							ctx.profile.expectation.kind === "assignment" &&
+							ctx.profile.expectation.integerAnswer === true,
 					)
 				)
 					errors.push({
@@ -6110,8 +6113,8 @@ function assignmentOutputFits(
 	ctx: ExpressionContext,
 	identifierText: boolean,
 	isoDateText = isIsoDateText(output),
+	integerAnswer = false,
 ): boolean {
-	if (identifierText) return isValueStorageAssignable(type, destination);
 	// A question's answer saved as it is (`ruleSets.ts::isAnswerWriteAssignable`):
 	// a date-and-time question saved to a day.
 	const answerKind =
@@ -6121,6 +6124,14 @@ function assignmentOutputFits(
 		output.term.role === undefined
 			? ctx.form?.fields.get(output.term.uuid)?.kind
 			: undefined;
+	if (identifierText)
+		return (
+			isValueStorageAssignable(type, destination) ||
+			(integerAnswer &&
+				destination === "text" &&
+				answerKind === "int" &&
+				type === "int")
+		);
 	const answerType =
 		answerKind === undefined || answerKind === "hidden"
 			? undefined
