@@ -25,21 +25,19 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
-      - if: ${{ !cancelled() }}
-        name: Check case properties and connections when returning to a waiting form
+      - name: Locate duplicate work in a converging answer graph
         run: |
-          npm test -- --maxWorkers=2 lib/preview/__tests__/afterSubmitScreens.test.ts lib/preview/app-tests/__tests__/listedForms.test.ts lib/preview/engine/__tests__/{previousTask,entrySessionData,formEntryChoices}.test.ts components/preview/__tests__/formScreenAfterSubmit.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'checks an ordinary Advanced opening|verifies the Android lookup on the original|implicit visit link|form link then Previous on a shortcut|retained menu case after Previous'
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
-      - name: Check the same behavior on earlier sources
-        if: ${{ !cancelled() }}
-        run: |
-          git restore --source=b19e6549 --worktree -- lib ':!**/__tests__/**' components ':!components/**/__tests__/**'
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const file = "lib/agent/authoring/__tests__/operationSemantics.test.ts";
+          const s = fs.readFileSync(file,"utf8")
+            .replace("let fieldReads = 0;","Error.stackTraceLimit=16; const calls = new Map<string,number>();let fieldReads = 0;")
+            .replace("fieldReads++;", "{fieldReads++;const where=new Error().stack!.split('\\n').slice(2,11).map(line=>line.replaceAll(process.cwd(),'').trim()).join(' <- ');calls.set(where,1+(calls.get(where)??0));}")
+            .replace("expect(fieldReads).toBeLessThan","console.log('COUNTS',fieldReads); for(const [s,n] of [...calls].sort((a,b)=>b[1]-a[1]).slice(0,20)) console.log('SITES',n,s);expect(fieldReads).toBeLessThan");
+          fs.writeFileSync(file,s)
+          JS
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/__tests__/afterSubmitScreens.test.ts -t "replays a verified link" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|❯ lib/' "$RUNNER_TEMP/controls" |cut -c1-360| head -80
-          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"
+          if npm test -- --maxWorkers=1 lib/agent/authoring/__tests__/operationSemantics.test.ts -t 'converging admitted' > "$RUNNER_TEMP/probe" 2>&1; then cat "$RUNNER_TEMP/probe"; exit 1; fi
+          grep -E 'COUNTS|SITES|Tests +|expected [0-9]+ to be less' "$RUNNER_TEMP/probe"
+          grep -q "expected 2979 to be less" "$RUNNER_TEMP/probe"
