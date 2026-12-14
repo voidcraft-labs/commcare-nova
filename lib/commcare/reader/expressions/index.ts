@@ -17,6 +17,8 @@ import {
 	toPersistableDoc,
 } from "@/lib/doc/fieldParent";
 import type { BlueprintDoc } from "@/lib/domain/blueprint";
+import { slotTypeErrors } from "@/lib/domain/caseWriteMark";
+import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { readChosenCaseProperty } from "@/lib/domain/expression/chosenCase";
 import type {
@@ -982,7 +984,20 @@ function refusals(
 	context: ExpressionContext,
 ): readonly CheckError[] {
 	const isListFilter = context.slot.slot === "case_list_filter";
-	const errors = checkExpression(tree, context).errors.filter(
+	const result = checkExpression(tree, context);
+	// As in validateNameExpression, a direct Hidden Value's own field rule
+	// judges the assignment. Calculated names and owners still require text.
+	const answer =
+		context.slot.slot === "case_operation_name"
+			? caseWriteValueField(tree)
+			: undefined;
+	const checked =
+		answer &&
+		!answer.link &&
+		context.form?.fields.get(answer.field)?.kind === "hidden"
+			? slotTypeErrors(result, true)
+			: result.errors;
+	const errors = checked.filter(
 		(error) =>
 			!platformLeaf(error) &&
 			!(error.reason === "saved-name-in-search" && isListFilter),

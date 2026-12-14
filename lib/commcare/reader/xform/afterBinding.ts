@@ -1203,9 +1203,9 @@ export function settleIntermediateClocks(ctx: ReadContext): void {
 	ctx.doc = withHiddenAnswerTypes(doc, sourceClocks(ctx, doc), "intermediate");
 }
 
-/** Check calculations that read a property writer against its source bind
- * whenever its destination changes. Names and owners have no provisional
- * property type and keep their own checks before settleIntermediateClocks. */
+/** A calculation can read a clock even if the Hidden Value saves nothing
+ * itself. Check each candidate against the source binds before judging
+ * assignments, including the ones that supply a property type. */
 export function clockBindingTrial(ctx: ReadContext, doc: BlueprintDoc) {
 	const clocks = sourceClocks(ctx, doc);
 	const results = new WeakMap<BlueprintDoc, BlueprintDoc>();
@@ -1213,7 +1213,7 @@ export function clockBindingTrial(ctx: ReadContext, doc: BlueprintDoc) {
 		if (!clocks.size) return candidate;
 		const prior = results.get(candidate);
 		if (prior) return prior;
-		const typed = withHiddenAnswerTypes(candidate, clocks, "writer");
+		const typed = withHiddenAnswerTypes(candidate, clocks, "all");
 		results.set(candidate, typed);
 		return typed;
 	};
@@ -1250,22 +1250,23 @@ function hiddenBindings(xforms: readonly ReadXForm[], clocksOnly = false) {
 function withHiddenAnswerTypes(
 	doc: BlueprintDoc,
 	binds: ReadonlyMap<Uuid, "text" | "datetime">,
-	stage: "intermediate" | "writer" | "all",
+	stage: "intermediate" | "all",
 ): BlueprintDoc {
 	const chosen = new Map<Uuid, "text" | "datetime">();
 	for (const [uuid, source] of binds) {
 		const stored = doc.fields[uuid];
 		if (stored?.kind !== "hidden" || stored.answerType !== undefined) continue;
 		const writes = fieldCaseWriteViews(doc, uuid);
-		if (stage !== "all") {
-			const writesProperty = writes.some(
+		if (
+			stage === "intermediate" &&
+			writes.some(
 				(write) =>
 					write.slot === "write" &&
 					!write.fromLinkedRecord &&
 					!write.savedMetadata,
-			);
-			if (writesProperty !== (stage === "writer")) continue;
-		}
+			)
+		)
+			continue;
 		if (hiddenAnswerTypeOf(emittedHiddenBind(doc, stored, writes)) !== source)
 			chosen.set(uuid, source);
 	}

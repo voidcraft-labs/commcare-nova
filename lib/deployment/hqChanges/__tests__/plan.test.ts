@@ -2692,7 +2692,13 @@ describe("the case catalog a change reaches", () => {
 					kind: "hidden",
 					calculate: eq(flag, literal("other")),
 				});
+				const own = draft.forms[calculate].caseOperations?.find(
+					({ action }) => action === "own",
+				);
+				if (!own) throw new Error("Expected the follow-up's own case.");
+				delete own.writes;
 				draft.forms[calculate].caseOperations = [
+					own,
 					{
 						uuid: id("plan-record"),
 						id: "record_result",

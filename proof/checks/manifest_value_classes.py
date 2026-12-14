@@ -14807,6 +14807,8 @@ def _selected_case_keeps_type(form, block, selected, menu):
 def _single_opening_answer(form, question):
     """A root update crosses every row on the path to the input. Core keeps
     existing rows if a count falls, so every possible count must be zero or one."""
+    if not form.in_repeat(question):
+        return True
     # HQ appends the basic follow-up's preloads after the form's own
     # defaults. A case property can supply another count even when the
     # Hidden Value has a fixed default or a later fixed calculation.
