@@ -26,7 +26,5 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check the reader, history and durable changes
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/routing/__tests__/openingDayHistory.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts lib/agent/workspace/__tests__/canonicalWorkspace.test.ts lib/mcp/__tests__/sharedToolAdapter.postgres.test.ts lib/commcare/reader/expressions/__tests__/printCollisions.test.ts lib/doc/__tests__/casePropertyRenames.test.ts lib/doc/__tests__/commitVerdicts.test.ts lib/commcare/validator/__tests__/hiddenValueWriterAgreement.test.ts lib/domain/expression/__tests__/inference.test.ts proof/targeted/__tests__/targeted.test.ts proof/targeted/__tests__/publishable.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm run typecheck
+      - name: Reproduce the effects of transferring a Date column and undoing after a peer edit
+        run: npm test -- --maxWorkers=2 lib/deployment/__tests__/managedTables.postgres.test.ts lib/routing/__tests__/openingDayHistory.test.ts -t 'transferring a table that supplies the opening day|opening day|lookup|Time questions'

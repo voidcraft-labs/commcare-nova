@@ -61,17 +61,30 @@ const write = (doc: PersistableDoc) =>
 	doc.forms[FORM]?.caseOperations?.find(({ uuid }) => uuid === HELD)
 		?.writes?.[0];
 
-function historicalOpening(value: Expression) {
+function historicalOpening(value: Expression, mark: true | "lookup" = true) {
 	const historical = structuredClone(heldClosed());
 	const opening = write(historical);
 	if (!opening) throw new Error("Missing the held write.");
 	opening.property = "date_opened";
 	opening.value = value;
+	opening.reservedName = mark;
 	return historical;
 }
 
 const historicalLookup = (column: typeof valueColumnId) =>
 	historicalOpening(lookup(column));
+
+function hiddenOpeningLookup(answerType: "untyped" | "text") {
+	const historical = historicalOpening(term(formField(CLOSED_FIELD)), "lookup");
+	historical.fields[CLOSED_FIELD] = {
+		uuid: CLOSED_FIELD,
+		kind: "hidden",
+		id: "visit_day",
+		answerType,
+		default_value: lookup(labelColumnId),
+	};
+	return historical;
+}
 
 function withoutOpeningMark(doc: BlueprintDoc) {
 	const expected = structuredClone(toPersistableDoc(doc));
@@ -94,6 +107,13 @@ const updateOpeningDay = (
 		patch,
 	},
 });
+
+const removeOpeningChange: Mutation = {
+	kind: "updateForm",
+	uuid: FORM,
+	patch: {},
+	caseOperationChange: { operation: "remove", uuid: HELD },
+};
 
 function trackedOpeningDay(
 	historical: BlueprintDoc,
@@ -130,19 +150,51 @@ function trackedOpeningDay(
 	return { store, check, commit, applyPeer, step, lookupContext };
 }
 
+// Autosave checks the batch with Project definitions. The other tab
+// then applies the saved commands without consulting those definitions.
+function replayBatch(
+	editor: ReturnType<typeof trackedOpeningDay>,
+	peer: ReturnType<typeof trackedOpeningDay>,
+	current = editor.lookupContext,
+) {
+	const queued = editor.store.getState().takeCommandBatches();
+	expect(queued).toHaveLength(1);
+	const saved = peer.check(JSON.parse(JSON.stringify(queued[0])), current);
+	expect(saved.mutations).toEqual(queued[0]);
+	const expected = toPersistableDoc(editor.store.getState());
+	expect(toPersistableDoc(saved.nextDoc)).toEqual(expected);
+	peer.applyPeer(saved);
+	expect(toPersistableDoc(peer.store.getState())).toEqual(expected);
+}
+
 // The lookup chooses an answer, but the question kinds determine whether
 // that answer is a day. An older app could hold a mark in either case.
 function conditionalOpeningDay(
 	kind: "date" | "time" | "hidden" | "datetime" | "starting day",
 	count: 1 | 2,
+	condition: "direct" | "hidden" = "direct",
 ) {
 	const historical = structuredClone(heldClosed());
 	if (kind === "datetime") historical.appSettings.runsOnlyOn = "android";
+	let chooseFirst = isBlank(lookup(labelColumnId));
+	if (condition === "hidden") {
+		const uuid = testUuid("opening-day-table-note");
+		historical.fields[uuid] = {
+			uuid,
+			kind: "hidden",
+			id: "table_note",
+			calculate: lookup(labelColumnId),
+		};
+		historical.fieldOrder[FORM].push(uuid);
+		historical.fieldParent[uuid] = FORM;
+		chooseFirst = isBlank(formField(uuid));
+	}
 	const questions = [CLOSED_FIELD];
 	if (count === 2) {
 		const second = testUuid("opening-day-visit-b");
 		questions.push(second);
 		historical.fieldOrder[FORM].push(second);
+		historical.fieldParent[second] = FORM;
 	}
 	for (const [index, uuid] of questions.entries()) {
 		const id = index === 0 ? "visit_a" : "visit_b";
@@ -163,7 +215,7 @@ function conditionalOpeningDay(
 	if (!opening) throw new Error("Missing the held write.");
 	opening.property = "date_opened";
 	opening.value = ifExpr(
-		isBlank(lookup(labelColumnId)),
+		chooseFirst,
 		term(formField(questions[0])),
 		term(formField(questions[count - 1])),
 	);
@@ -178,6 +230,20 @@ function conditionalOpeningDay(
 	};
 	return { ...tracked, opening, convert };
 }
+
+it("clears the old Time mark on both tabs when a hidden lookup chooses between two answers converted to Date", () => {
+	const editor = conditionalOpeningDay("time", 2, "hidden");
+	const before = editor.store.getState();
+	expectAdmittedDoc(before, editor.lookupContext);
+	expect(write(before)?.reservedName).toBe(true);
+	const peer = trackedOpeningDay(before);
+	editor.commit(editor.convert("date"));
+	expect(write(editor.store.getState())).toStrictEqual({
+		property: "date_opened",
+		value: editor.opening.value,
+	});
+	replayBatch(editor, peer);
+});
 
 it.each([1, 2] as const)(
 	"undo drops a redundant Date mark and redo restores the Time mark for %i distinct answers",
@@ -255,34 +321,12 @@ it.each([
 ] as const)(
 	"undo and redo replay a Hidden Value's $answerType starting answer when its old column is now $restoredColumn",
 	({ answerType, restoredColumn }) => {
-		const value = term(formField(CLOSED_FIELD));
-		const historical = historicalOpening(value);
-		const original = write(historical);
-		if (!original) throw new Error("Missing the held write.");
-		original.reservedName = "lookup";
-		historical.fields[CLOSED_FIELD] = {
-			uuid: CLOSED_FIELD,
-			kind: "hidden",
-			id: "visit_day",
-			answerType,
-			default_value: lookup(labelColumnId),
-		};
+		const historical = hiddenOpeningLookup(answerType);
 		const base = tables("text");
 		expectAdmittedDoc(historical, base);
-		const { store, check, commit, step } = trackedOpeningDay(historical, base);
+		const editor = trackedOpeningDay(historical, base);
+		const { store, check, commit, step } = editor;
 		const peer = trackedOpeningDay(historical, base);
-		// Autosave checks the batch with Project definitions. The other tab
-		// then applies the saved commands without consulting those definitions.
-		const replay = (current: typeof base) => {
-			const queued = store.getState().takeCommandBatches();
-			expect(queued).toHaveLength(1);
-			const saved = peer.check(JSON.parse(JSON.stringify(queued[0])), current);
-			expect(saved.mutations).toEqual(queued[0]);
-			peer.applyPeer(saved);
-			expect(toPersistableDoc(peer.store.getState())).toEqual(
-				toPersistableDoc(store.getState()),
-			);
-		};
 
 		const edit = check([
 			{
@@ -297,13 +341,13 @@ it.each([
 		// A Text starting answer casts even a Date column to text.
 		expect(write(switched)).toStrictEqual({
 			property: "date_opened",
-			value,
+			value: term(formField(CLOSED_FIELD)),
 			...(answerType === "text" && { reservedName: "lookup" }),
 		});
 		expect(extractLookupReferenceTargets(switched).columnTargets).toEqual([
 			{ tableId, columnId: valueColumnId },
 		]);
-		replay(base);
+		replayBatch(editor, peer);
 
 		const current = restoredColumn === "date" ? tables("date", "2") : base;
 		const restored =
@@ -311,11 +355,50 @@ it.each([
 				? toPersistableDoc(historical)
 				: withoutOpeningMark(historical);
 		expect(toPersistableDoc(step("undo", current))).toEqual(restored);
-		replay(current);
+		replayBatch(editor, peer, current);
 		expect(toPersistableDoc(step("redo", current))).toEqual(
 			toPersistableDoc(switched),
 		);
-		replay(current);
+		replayBatch(editor, peer, current);
+	},
+);
+
+it.each([
+	{ type: "Date", answer: today(), marked: false },
+	{ type: "Text", answer: term(literal("later")), marked: true },
+])(
+	"undo restores a removed case change after a peer replaces its hidden lookup with $type",
+	({ answer, marked }) => {
+		const historical = hiddenOpeningLookup("untyped");
+		const editor = trackedOpeningDay(historical);
+		expectAdmittedDoc(historical, editor.lookupContext);
+		const peer = trackedOpeningDay(historical);
+		editor.commit(editor.check([removeOpeningChange]));
+		expect(write(editor.store.getState())).toBeUndefined();
+		replayBatch(editor, peer);
+
+		const edit = peer.check([
+			{
+				kind: "updateField",
+				uuid: CLOSED_FIELD,
+				targetKind: "hidden",
+				patch: { default_value: answer },
+			},
+		]);
+		peer.commit(edit);
+		replayBatch(peer, editor);
+
+		const undone = editor.step("undo");
+		expect(undone.fields[CLOSED_FIELD]).toMatchObject({
+			default_value: answer,
+		});
+		expect(extractLookupReferenceTargets(undone).tableIds).toEqual([]);
+		expect(write(undone)).toStrictEqual({
+			property: "date_opened",
+			value: term(formField(CLOSED_FIELD)),
+			...(marked && { reservedName: true }),
+		});
+		replayBatch(editor, peer);
 	},
 );
 
@@ -538,14 +621,7 @@ it.each([
 			({ uuid }) => uuid === HELD,
 		);
 		if (!operation) throw new Error("Missing the held change.");
-		const remove = check([
-			{
-				kind: "updateForm",
-				uuid: FORM,
-				patch: {},
-				caseOperationChange: { operation: "remove", uuid: HELD },
-			},
-		]);
+		const remove = check([removeOpeningChange]);
 		commit(remove);
 		expect(write(store.getState())).toBeUndefined();
 		const add = check([
