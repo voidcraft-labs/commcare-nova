@@ -940,6 +940,8 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 		// patches belong to this step, so reopening and saving replay exactly
 		// the same decision without borrowing a later Project snapshot.
 		prepared = settleLookupCaseWrites(prepared, lookupContext);
+		if (prepared.openingDayIssue)
+			return reject("TARGET_INVALID", prepared.openingDayIssue.message);
 		const mutations =
 			prepared.caseWriteClears === undefined
 				? args.mutations

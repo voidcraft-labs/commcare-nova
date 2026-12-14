@@ -70,6 +70,7 @@ import { DERIVED_WIRE_IDENTITY } from "../../../wireIdentity";
 import { parseXml } from "../../../xmlParse";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import type { ClaimRecord } from "../../accounting";
+import { canonDocument } from "../../canon";
 import { heldAppOf } from "../../held";
 import { matchingResolver } from "../../identity";
 import { externalIdentityMap } from "../../identityMap";
@@ -1312,7 +1313,10 @@ describe("a held opening day after an edit", () => {
 		expect(gateRefusal(back, TABLES)).toEqual([]);
 		expect(openingDays(back.draft.doc)).toEqual(openingDays(doc));
 		expect(
-			readBackDifferences(doc, { doc: back.draft.doc, choices: null }),
+			readBackDifferences(canonDocument(doc), {
+				doc: back.draft.doc,
+				choices: null,
+			}),
 		).toEqual([]);
 	}
 
@@ -1518,19 +1522,26 @@ describe("a held opening day after an edit", () => {
 	// Only the Hidden Value changes. The opening day can depend on it inside
 	// an expression, as its first destination, or after another property.
 	it.each([
-		["in coalesce", fallback, undefined],
-		["directly", answer, undefined],
-		["after another save", answer, "arrival_note"],
+		["in coalesce", fallback, undefined, false],
+		["directly", answer, undefined, false],
+		["after another save", answer, "arrival_note", false],
+		["from a filtered row", answer, undefined, true],
 	] as const)(
 		"uses the column type when a Hidden Value supplies the opening day %s",
-		async (_label, value, saveFirst) => {
+		async (_label, value, saveFirst, filtered) => {
 			const doc = await hiddenOpening(value, saveFirst);
-			const note = tableLookup(TABLE, TEXT_COLUMN, matchAll());
-			const date = tableLookup(TABLE, DAY_COLUMN, matchAll());
+			const lookup = filtered
+				? readOf
+				: (column: typeof TEXT_COLUMN) =>
+						tableLookup(TABLE, column, matchAll());
+			const note = lookup(TEXT_COLUMN);
+			const date = lookup(DAY_COLUMN);
 			const text = mutationCommitVerdict(doc, changeCalculation(note), TABLES);
 			if (!text.ok) throw new Error(JSON.stringify(text.findings));
 			expect(text.nextDoc.fields[HIDDEN]).toMatchObject({ calculate: note });
-			expect(openingDays(text.nextDoc)).toEqual(openingDays(doc));
+			expect(openingDays(text.nextDoc)).toEqual([
+				{ property: "date_opened", value, reservedName: "lookup" },
+			]);
 			await readsBackWithTables(text.nextDoc);
 
 			const day = mutationCommitVerdict(

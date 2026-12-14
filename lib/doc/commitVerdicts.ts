@@ -117,11 +117,12 @@ import {
 	applyCaseWriteMarkFlips,
 	caseWriteMarkFlips,
 	openingDayInputs,
+	openingDayWriteNeedsMark,
 } from "@/lib/domain/caseWriteMark";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression, MatchMode } from "@/lib/domain/expression/types";
-import { sameCaseWriteKey } from "@/lib/domain/forms";
+import { type CaseWriteKey, sameCaseWriteKey } from "@/lib/domain/forms";
 import type { Platform, PlatformFeatureId } from "@/lib/domain/platforms";
 import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
 
@@ -519,6 +520,7 @@ export interface PreparedMutationCandidate {
 	};
 	/** The suffix added when the gate finished the Project-dependent writes. */
 	readonly caseWriteClears?: AdmittedMutationBatch;
+	readonly openingDayIssue?: ValidationError;
 	readonly detailTabMoveIssue?: Uuid;
 	readonly sharedLookupIssue?: ValidationError;
 	readonly identityAdmissionIssue?: MutationIdentityAdmissionIssue;
@@ -701,6 +703,25 @@ export function* prepareMutationCandidateSteps(
 			results: [],
 			sharedLookupIssue,
 		};
+	// A previously unmarked Hidden Value could read Text because the
+	// document alone did not know its column type. Load and replay it,
+	// but judge any new assignment against the Project's definitions.
+	for (const form of Object.values(nextDoc.forms)) {
+		if (prevDoc.forms[form.uuid] === form && prevDoc.fields === nextDoc.fields)
+			continue;
+		for (const operation of form.caseOperations ?? []) {
+			for (const write of operation.writes ?? []) {
+				if (
+					write.property !== CASE_OPENED_DAY_PROPERTY ||
+					write.reservedName ||
+					!openingDayInputs(nextDoc, write.value).indirect
+				)
+					continue;
+				pending ??= new Set();
+				pending.add(form.uuid);
+			}
+		}
+	}
 	return {
 		mutations,
 		nextDoc,
@@ -721,6 +742,22 @@ function markedLookupOpeningDay(
 	if (!write.reservedName || write.property !== CASE_OPENED_DAY_PROPERTY)
 		return false;
 	return openingDayInputs(doc, write.value).readsTable;
+}
+
+function openingAssignment(
+	doc: BlueprintDoc,
+	form: Uuid,
+	operation: Uuid,
+	key: CaseWriteKey,
+) {
+	const write = doc.forms[form]?.caseOperations
+		?.find((op) => op.uuid === operation)
+		?.writes?.find((candidate) => sameCaseWriteKey(candidate, key));
+	if (!write) return;
+	return {
+		value: write.value,
+		sources: openingDayInputs(doc, write.value).sources,
+	};
 }
 
 /**
@@ -745,6 +782,45 @@ export function settleLookupCaseWrites(
 	const types = lookupTypeIndex(lookupContext);
 	const clears: Mutation[] = [];
 	const doc = prepared.nextDoc;
+	for (const form of pending.forms) {
+		for (const operation of doc.forms[form]?.caseOperations ?? []) {
+			for (const write of operation.writes ?? []) {
+				if (
+					write.reservedName ||
+					write.property !== CASE_OPENED_DAY_PROPERTY ||
+					!openingDayInputs(doc, write.value).indirect
+				)
+					continue;
+				const prior = pending.before.forms[form]?.caseOperations
+					?.find((op) => op.uuid === operation.uuid)
+					?.writes?.find((candidate) => sameCaseWriteKey(candidate, write));
+				if (
+					!prior?.reservedName &&
+					deepEqual(
+						openingAssignment(pending.before, form, operation.uuid, write),
+						openingAssignment(doc, form, operation.uuid, write),
+					)
+				)
+					continue;
+				if (openingDayWriteNeedsMark(doc, form, operation, write, types)) {
+					return {
+						...prepared,
+						openingDayIssue: validationError(
+							"CASE_OPERATION_EXPRESSION_TYPE",
+							"form",
+							"Date opened needs a date. You can choose a date column for the Hidden Value.",
+							{ formUuid: form },
+							{
+								operationUuid: operation.uuid,
+								property: write.property,
+								reason: "opening-day-column",
+							},
+						),
+					};
+				}
+			}
+		}
+	}
 	const nextDoc = produce(doc, (draft) => {
 		for (const form of pending.forms) {
 			const flips = caseWriteMarkFlips(doc, form, () => false, types);
@@ -758,16 +834,11 @@ export function settleLookupCaseWrites(
 			const changed = flips.filter(({ operation, key }) => {
 				// Undo restores the value like any other edit. The Project
 				// definitions decide whether it still needs the old mark.
-				const inputs = (from: BlueprintDoc) => {
-					const value = from.forms[form]?.caseOperations
-						?.find((op) => op.uuid === operation)
-						?.writes?.find((write) => sameCaseWriteKey(write, key))?.value;
-					return (
-						value && { value, sources: openingDayInputs(from, value).sources }
-					);
-				};
 				return (
-					!deepEqual(inputs(pending.before), inputs(doc)) ||
+					!deepEqual(
+						openingAssignment(pending.before, form, operation, key),
+						openingAssignment(doc, form, operation, key),
+					) ||
 					!prior.some(
 						(old) =>
 							old.operation === operation && sameCaseWriteKey(old.key, key),
@@ -776,7 +847,7 @@ export function settleLookupCaseWrites(
 			});
 			if (changed.length === 0) continue;
 			applyCaseWriteMarkFlips(draft.forms[form]?.caseOperations, changed);
-			for (const { operation, key } of changed)
+			for (const { operation, key, held } of changed)
 				clears.push({
 					kind: "updateForm",
 					uuid: form,
@@ -785,7 +856,7 @@ export function settleLookupCaseWrites(
 						operation: "update-write",
 						uuid: operation,
 						key,
-						patch: { reservedName: null },
+						patch: { reservedName: held || null },
 					},
 				});
 		}
@@ -994,6 +1065,12 @@ function candidateVerdict(
 	prepared: PreparedMutationCandidate,
 	verdict: CommitVerdict,
 ): MutationCommitVerdict {
+	if (prepared.openingDayIssue)
+		return {
+			ok: false,
+			nextDoc: prepared.nextDoc,
+			findings: [prepared.openingDayIssue],
+		};
 	return verdict.ok
 		? {
 				ok: true,
@@ -1161,6 +1238,12 @@ export function preparedCommitVerdictWithPrevalidation(
 	}
 	if (prevalidated) {
 		const settled = settleLookupCaseWrites(prepared, lookupContext);
+		if (settled.openingDayIssue)
+			return {
+				ok: false,
+				nextDoc: settled.nextDoc,
+				findings: [settled.openingDayIssue],
+			};
 		return {
 			ok: true,
 			nextDoc: settled.nextDoc,

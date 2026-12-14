@@ -133,8 +133,6 @@ import {
 	textHoldDeclaration,
 } from "@/lib/domain/caseTypeFormula";
 import {
-	openingDayInputs,
-	openingDayLookupFacts,
 	openingDayNeedsSlotCheck,
 	slotTypeErrors,
 } from "@/lib/domain/caseWriteMark";
@@ -185,10 +183,7 @@ import {
 	generatedCaseTypes,
 	saveToCaseActions,
 } from "@/lib/domain/saveToCaseActions";
-import {
-	CASE_OPENED_DAY_PROPERTY,
-	WRITABLE_STANDARD_CASE_PROPERTY_WORDS,
-} from "@/lib/domain/standardCaseProperties";
+import { WRITABLE_STANDARD_CASE_PROPERTY_WORDS } from "@/lib/domain/standardCaseProperties";
 import { submissionLayout } from "@/lib/domain/submissionLayout";
 import { workerRecordWriteNameAllowed } from "@/lib/domain/usercase";
 import { addressesWorkerRecord } from "@/lib/domain/workerRecordRequirements";
@@ -3696,22 +3691,13 @@ function validateExpressionSlot(
 	errors: ValidationError[],
 	options: { readonly fieldOwnsAssignment?: boolean } = {},
 ): void {
-	const openingFacts =
-		slot.slot === "case_operation_write_value" &&
-		slot.member.property === CASE_OPENED_DAY_PROPERTY &&
-		ctx.lookupTables &&
-		openingDayInputs(ctx.doc, expression, ctx.lookupTables).indirect
-			? openingDayLookupFacts(ctx.doc, ctx.lookupTables)
-			: undefined;
 	const typeContext = slotContext(
 		ctx.doc,
 		slot,
 		ctx.lookupTables ?? new Map(),
-		{
-			...(openingFacts && { facts: openingFacts }),
-			...(slot.slot === "case_operation_write_value" &&
-				ctx.form.shadowOf && { sharedEntryUuid: ctx.form.uuid }),
-		},
+		slot.slot === "case_operation_write_value" && ctx.form.shadowOf
+			? { sharedEntryUuid: ctx.form.uuid }
+			: undefined,
 	);
 	if (typeContext === undefined) {
 		errors.push(
@@ -3728,10 +3714,7 @@ function validateExpressionSlot(
 		expression,
 		withFormChildren(ctx.doc, typeContext),
 	);
-	const typeErrors = slotTypeErrors(
-		result,
-		!openingFacts && options.fieldOwnsAssignment,
-	);
+	const typeErrors = slotTypeErrors(result, options.fieldOwnsAssignment);
 	if (typeErrors.length > 0)
 		errors.push(
 			opError(

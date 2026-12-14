@@ -674,7 +674,10 @@ async function openingDayApp(
 						{
 							property: "date_opened",
 							value: source === "historical-date" ? day : answer,
-							...(!unmarked && { reservedName: true as const }),
+							...(!unmarked && {
+								reservedName:
+									source === "hidden" ? ("lookup" as const) : (true as const),
+							}),
 						},
 					],
 				},

@@ -128,7 +128,10 @@ function openingDay(source: "write" | "hidden") {
 							{
 								property: "date_opened",
 								value: source === "hidden" ? term(formField(hidden)) : value,
-								...(!edited && { reservedName: true as const }),
+								...(!edited && {
+									reservedName:
+										source === "hidden" ? ("lookup" as const) : (true as const),
+								}),
 							},
 						],
 					},

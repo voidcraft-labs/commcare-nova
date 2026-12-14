@@ -2203,6 +2203,7 @@ const USER_MESSAGE_BY_CODE: Record<
 		return "A case change saves a property under a name CommCare keeps for the case's own information. You can choose another name for that property.";
 	},
 	CASE_OPERATION_EXPRESSION_TYPE: (e) => {
+		if (e.details?.reason === "opening-day-column") return e.message;
 		if (e.details?.reason === "datetime-base") {
 			return "A date calculation in this case operation starts from a date and time, but the time would be lost here. Use a whole date or choose another calculation.";
 		}

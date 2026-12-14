@@ -356,6 +356,14 @@ other member into the one the reader returns and leaves every other document as 
 export at all. A print collision inside one expression slot is not a row here but a row of
 `expressions/canonical.ts::PRINT_COLLISIONS`, applied through `canonicalExpression`.
 
+In form logic, an unfiltered table lookup and a projection of the first row's
+column both print the row position `[1]` and the same column path. The reader
+binds that path as a projection (`xpath/formPathBinding.ts::instancePath`).
+After `filter-identities` simplifies the lookup's filter, `form-first-row-lookup`
+uses that projection for a `match-all` lookup. A filtered lookup still prints
+its predicate before `[1]`. A record slot keeps the lookup even without a
+filter. The rule leaves existing projections and the rows a count reads intact.
+
 `canon.ts` is the canonical form of a whole document: `CANONICALIZATIONS` wraps each row of
 `READER_CANONICAL_CHOICES`, then `expression-print-collisions`, which applies `canonicalExpression`
 to every expression slot in its own context (`slotContext` with no Project lookup types, the

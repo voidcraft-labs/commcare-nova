@@ -257,6 +257,9 @@ it.each([
 	({ answerType, restoredColumn }) => {
 		const value = term(formField(CLOSED_FIELD));
 		const historical = historicalOpening(value);
+		const original = write(historical);
+		if (!original) throw new Error("Missing the held write.");
+		original.reservedName = "lookup";
 		historical.fields[CLOSED_FIELD] = {
 			uuid: CLOSED_FIELD,
 			kind: "hidden",
@@ -295,7 +298,7 @@ it.each([
 		expect(write(switched)).toStrictEqual({
 			property: "date_opened",
 			value,
-			...(answerType === "text" && { reservedName: true }),
+			...(answerType === "text" && { reservedName: "lookup" }),
 		});
 		expect(extractLookupReferenceTargets(switched).columnTargets).toEqual([
 			{ tableId, columnId: valueColumnId },

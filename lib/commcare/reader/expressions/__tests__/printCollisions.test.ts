@@ -102,9 +102,12 @@ const prop = (property: string): Expression =>
 	term({ kind: "prop", caseType: "patient", property });
 const column = (columnId: LookupColumnId): Expression =>
 	term({ kind: "table-column", tableId: TABLE, columnId });
-const rowsOf = (columnId: LookupColumnId): Expression => ({
+const rowsOf = (
+	columnId: LookupColumnId,
+	where: Expression[] = [],
+): Expression => ({
 	kind: "project",
-	of: { kind: "table-rows", tableId: TABLE, where: [] },
+	of: { kind: "table-rows", tableId: TABLE, where },
 	value: { kind: "table-column", tableId: TABLE, columnId },
 });
 const withIdentity = (clause: Expression): Expression => ({
@@ -311,6 +314,7 @@ describe("every print collision prints one text and canonicalizes to its row's t
 		resultColumnId: NAME,
 		where,
 	});
+	const firstDistrict = districtOf({ kind: "match-all" });
 	const rows: readonly {
 		readonly id: string;
 		readonly slot: SlotContextRef;
@@ -1087,6 +1091,22 @@ describe("every print collision prints one text and canonicalizes to its row's t
 			other: () => withIdentity(usernameIsA),
 			canonical: usernameIsA,
 		},
+		{
+			id: "form-first-row-lookup",
+			slot: hCalculate,
+			other: () => firstDistrict,
+			canonical: rowsOf(NAME, [lit(1)]),
+		},
+		{
+			id: "form-first-row-lookup",
+			slot: relevant,
+			other: () => ({ kind: "eq", left: firstDistrict, right: lit("north") }),
+			canonical: {
+				kind: "eq",
+				left: rowsOf(NAME, [lit(1)]),
+				right: lit("north"),
+			},
+		},
 	];
 	/** A guard over `slot`'s production print, and the rows it withheld. */
 	const guardOf = (slot: SlotContextRef) => {
@@ -1282,6 +1302,20 @@ describe("every print collision prints one text and canonicalizes to its row's t
 			printSlot(app, filter, bare(pieces), env()),
 		);
 		expect(canonicalExpression(of(pieces), context)).toEqual(bare(pieces));
+	});
+
+	it("keeps a record lookup and the exact rows counted by a form", () => {
+		expect(
+			canonicalExpression(firstDistrict, contextOf(app, calculated)),
+		).toEqual(firstDistrict);
+		const context = contextOf(app, hCalculate);
+		const prints = new Set<string>();
+		for (const where of [[], [lit(1)], [lit(2)]]) {
+			const count: Expression = { kind: "count", via: rowsOf(NAME, where) };
+			expect(canonicalExpression(count, context)).toEqual(count);
+			prints.add(printSlot(app, hCalculate, count, env()));
+		}
+		expect(prints.size).toBe(3);
 	});
 
 	it("filter-identities in the search button's suite condition", () => {

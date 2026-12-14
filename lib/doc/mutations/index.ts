@@ -322,7 +322,9 @@ function dropUnneededCaseWriteMarks(
 	for (const [formUuid, form] of Object.entries(before.forms))
 		if (
 			(form.caseOperations ?? []).some((operation) =>
-				(operation.writes ?? []).some((write) => write.reservedName === true),
+				(operation.writes ?? []).some(
+					(write) => write.reservedName !== undefined,
+				),
 			)
 		)
 			candidates.add(formUuid as Uuid);

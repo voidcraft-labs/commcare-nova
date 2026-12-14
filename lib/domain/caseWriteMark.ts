@@ -180,10 +180,14 @@ export function openingDayWriteNeedsMark(
 			? undefined
 			: caseDataTypeForFieldKind(field.kind);
 	if (given !== undefined && !declaredTypeHolds(given, "date")) return true;
-	const inputs = openingDayInputs(doc, write.value, lookupTables);
-	if (inputs.incomplete) return undefined;
+	// Without a Project snapshot, an older batch judged the assignment
+	// with the answer facts in its document. Preserve that implicit
+	// result on replay. The commit gate defers these writes below.
+	const inputs =
+		lookupTables && openingDayInputs(doc, write.value, lookupTables);
+	if (inputs?.incomplete) return undefined;
 	const sharedFacts =
-		field?.kind === "hidden" || inputs.indirect
+		field?.kind === "hidden" || inputs?.indirect
 			? undefined
 			: (facts?.() ?? expressionFacts(doc));
 	const errors = (marked: boolean): number | undefined => {
@@ -243,7 +247,7 @@ export function openingDayWriteNeedsMark(
 			lookupTables ?? new Map(),
 			{
 				facts:
-					inputs.indirect && lookupTables
+					inputs?.indirect && lookupTables
 						? openingDayLookupFacts(judged, lookupTables)
 						: (sharedFacts ?? expressionFacts(judged)),
 			},
@@ -259,7 +263,7 @@ export function openingDayWriteNeedsMark(
 		const fieldOwnsAssignment =
 			given !== undefined ||
 			(field?.kind === "hidden" &&
-				!inputs.indirect &&
+				!inputs?.indirect &&
 				!openingDayNeedsSlotCheck(judged, write.property, field.uuid));
 		return slotTypeErrors(outcome, fieldOwnsAssignment).length;
 	};
@@ -300,7 +304,7 @@ export function caseWriteNeedsMark(
 export interface CaseWriteMarkFlip {
 	readonly operation: Uuid;
 	readonly key: CaseWriteKey;
-	readonly held: boolean;
+	readonly held: boolean | "lookup";
 }
 
 /**
@@ -327,7 +331,7 @@ export function caseWriteMarkFlips(
 	return (doc.forms[formUuid]?.caseOperations ?? []).flatMap((operation) => {
 		const marks = mayMark(operation);
 		return (operation.writes ?? []).flatMap((write) => {
-			const marked = write.reservedName === true;
+			const marked = write.reservedName ?? false;
 			if (!marked && !marks) return [];
 			if (
 				!marked &&
@@ -335,7 +339,17 @@ export function caseWriteMarkFlips(
 				write.property !== CASE_OPENED_DAY_PROPERTY
 			)
 				return [];
-			const held = caseWriteNeedsMark(
+			const indirect =
+				write.property === CASE_OPENED_DAY_PROPERTY &&
+				openingDayInputs(doc, write.value).indirect;
+			// Prepare against today's Project, but replay an old true mark
+			// by the original table-free rule. A recorded lookup hold already
+			// carries the typed decision and must survive table-free replay.
+			if (indirect && !lookupTables && (onUntyped || marked === "lookup")) {
+				onUntyped?.(formUuid);
+				return [];
+			}
+			const needed = caseWriteNeedsMark(
 				doc,
 				formUuid,
 				operation,
@@ -343,6 +357,8 @@ export function caseWriteMarkFlips(
 				documentFacts,
 				lookupTables,
 			);
+			const held =
+				needed && indirect && lookupTables ? ("lookup" as const) : needed;
 			if (held === undefined) onUntyped?.(formUuid);
 			return held === undefined || held === marked
 				? []
@@ -362,7 +378,7 @@ export function applyCaseWriteMarkFlips(
 			?.find((operation) => operation.uuid === flip.operation)
 			?.writes?.find((one) => sameCaseWriteKey(caseWriteKeyOf(one), flip.key));
 		if (write === undefined) continue;
-		if (flip.held) write.reservedName = true;
+		if (flip.held) write.reservedName = flip.held;
 		else delete write.reservedName;
 	}
 }

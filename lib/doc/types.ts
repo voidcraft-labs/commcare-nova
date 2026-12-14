@@ -1588,6 +1588,7 @@ function createMutationSchema({
 						formUuid: uuidSchema,
 						operationUuid: uuidSchema,
 						key: caseWriteKeySchema,
+						lookup: z.literal(true).optional(),
 					}),
 				)
 				.min(1)
