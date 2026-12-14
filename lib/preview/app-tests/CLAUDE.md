@@ -416,6 +416,13 @@ reopens that exact form's picker. Case-first returns to the menu with the
 ordered selection unless Web Apps stops at a rejected choice as described
 above. It does not return to visited Details. The receipt
 world continues into the next form, including a just-closed retained record.
+Resolve form names and IDs in actions and expectations on the menu
+that lists the form. A shortcut cannot address a form it excludes.
+On a shortcut, Previous returns to the menu that listed the command.
+An implicit Basic selection uses the shortcut's list. An Advanced
+selection uses the owner's list. Web Apps checks the original list
+again and drops a refused choice from the shortcut. A replacement
+reopens that shortcut and can supply a sibling's matching picker.
 An already chosen form command completes selection without rechecking its menu
 offering condition; a returned module menu evaluates its offerings normally.
 Back from the form

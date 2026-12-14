@@ -26,6 +26,7 @@ import type { CaseRowWithCalculated } from "../../engine/caseDataBindingTypes";
 import { previewAsMe } from "../../engine/identity";
 import { previewLookupData } from "../../engine/lookupEvaluation";
 import { previewCaseFirstModuleUuids } from "../../menuProjection";
+import { appTestExpectationMismatch, bindAppTestAction } from "../addresses";
 import type { AppTestContext } from "../context";
 import {
 	appTestForms,
@@ -88,6 +89,32 @@ it("lists only the forms the route shows, and refuses the one it hides", () => {
 	expect(() => enterAppTestForm(context, menu, ROUTE, REGISTER)).toThrow(
 		"This form is not available on the current menu.",
 	);
+});
+
+it("binds a listed form and its expected destination only on routes that show it", () => {
+	const doc = listedDoc();
+	const menu = stateOn({ kind: "menu", moduleUuid: ROUTE });
+	const context = contextOf(doc);
+	const list = stateOn({ kind: "records", moduleUuid: ROUTE });
+	const chosen = selectAppTestRecords(context, list, [patient]);
+	const opened = stateOn(enterAppTestForm(context, chosen, ROUTE, VISIT));
+	for (const formUuid of ["Visit", VISIT]) {
+		expect(
+			bindAppTestAction(doc, menu, { kind: "form", formUuid }),
+		).toMatchObject({ formUuid: VISIT });
+		expect(
+			appTestExpectationMismatch(
+				doc,
+				opened,
+				{},
+				{ moduleUuid: ROUTE, formUuid },
+			),
+		).toBeUndefined();
+	}
+	for (const formUuid of ["Register", REGISTER])
+		expect(() =>
+			bindAppTestAction(doc, menu, { kind: "form", formUuid }),
+		).toThrow("not available in this scope");
 });
 
 it("chooses one record on the route's own list with the source's case type, and opens the route's follow-up with it", () => {

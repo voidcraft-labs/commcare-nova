@@ -1025,7 +1025,7 @@ describe("the case Android keeps on Previous", () => {
 					)
 						type.parent_type = "district";
 					if (type.name === "district")
-						type.properties.push({ name: "note", label: "Note" });
+						type.properties.push({ name: "note", label: proseText("Note") });
 				}
 				own.writes = [
 					{
