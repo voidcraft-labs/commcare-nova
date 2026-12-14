@@ -205,6 +205,72 @@ test("Android saves a note on an unchanged repair carried into a job-only form",
 	}
 });
 
+test("Android opens the queued survey after registering a report through its link", {
+	tag: "@seed:queued-report",
+}, async ({ scenario, page }) => {
+	const { appId } = seedFor(scenario, "queued-report");
+	const main = page.locator("main");
+	const start = main.getByRole("button", { name: "Start", exact: true });
+	const finish = main.getByRole("button", { name: "Finish", exact: true });
+	const home = main.getByRole("button", { name: "Sync with server" });
+	const name = main.getByRole("textbox", { name: "Report name" });
+	const note = main.getByRole("textbox", { name: "Review note" });
+	const current = page
+		.getByRole("navigation", { name: "Page navigation" })
+		.locator('[data-breadcrumb-trail] [aria-current="location"]');
+	await openBuilder(page, `/build/${appId}`);
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
+	await page.getByRole("button", { name: /^Running as / }).click();
+	await page.getByRole("menuitemradio", { name: /^Android/ }).click();
+
+	const openRegistration = async (site: string) => {
+		await expect(home).toBeVisible();
+		await start.click();
+		await main.getByRole("button", { name: /^Reports\b/ }).click();
+		await start.click();
+		await main.getByRole("textbox", { name: "Site" }).fill(site);
+		await finish.click();
+		await expect(current).toHaveText("Register report");
+		await expect(name).toBeEditable();
+	};
+
+	// The first survey wrote no cases. Register report allocates the first
+	// case ID, then its return to app home lets the waiting survey open.
+	await openRegistration("Cedar");
+	await name.fill("Cedar report");
+	await finish.click();
+	await expect(current).toHaveText("Review report");
+	await note.fill("Reviewed");
+	await finish.click();
+
+	// Choosing the same form from its menu starts a fresh registration.
+	// The survey queued for the abandoned entry must stay behind.
+	await openRegistration("Pine");
+	await pressTrailCrumb(page, "Reports");
+	await main
+		.getByRole("button", { name: "Register report", exact: true })
+		.click();
+	await name.fill("Pine report");
+	await finish.click();
+	await expect(home).toBeVisible();
+	await expect(note).toBeHidden();
+
+	const pool = smokeDatabase();
+	try {
+		const reports = await pool.query(
+			`SELECT case_name FROM cases
+			 WHERE app_id = $1 AND case_type = 'report' ORDER BY case_name`,
+			[appId],
+		);
+		expect(reports.rows).toEqual([
+			{ case_name: "Cedar report" },
+			{ case_name: "Pine report" },
+		]);
+	} finally {
+		await pool.end();
+	}
+});
+
 async function openLinkedPipeNote(page: Page, appId: string) {
 	const trail = page.getByRole("navigation", { name: "Page navigation" });
 	const main = page.locator("main");

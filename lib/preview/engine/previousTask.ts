@@ -13,7 +13,6 @@ import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import {
 	CASE_LOADING_FORM_TYPES,
 	type Form,
-	guardedLinkDatums,
 	moduleUuidOfForm,
 	screenChoosesCaseFirst,
 } from "@/lib/domain";
@@ -21,6 +20,7 @@ import {
 	formCaseSelections,
 	ownFormChoice,
 } from "@/lib/domain/advancedEntryDatums";
+import { otherwiseMayRun } from "@/lib/domain/afterSubmit";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { formRouteUuids, routeContainsForm } from "@/lib/domain/listedForms";
 import {
@@ -135,11 +135,7 @@ export function mayReturnToPrevious(doc: BlueprintDoc, source: Form): boolean {
 	return (
 		source.otherwise?.kind === "destination" &&
 		source.otherwise.destination === "previous" &&
-		!source.formLinks.some(
-			(link) =>
-				link.condition?.kind === "match-all" &&
-				guardedLinkDatums(doc, source.uuid, link).length === 0,
-		)
+		otherwiseMayRun(doc, source)
 	);
 }
 

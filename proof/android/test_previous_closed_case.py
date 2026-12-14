@@ -16,12 +16,14 @@ from proof.observe.record import Blobs
 pytestmark = pytest.mark.reader("android")
 
 
-def _walk_tickets(paths, evidence, *, link_reports=False, on_home=False):
+def _walk_tickets(paths, evidence, *, link_reports=False, on_home=False, register_report=False):
     blobs, sent = Blobs(), []
     label = "pending-ticket-link" if link_reports else "previous-closed-ticket"
     if on_home:
         label = "previous-closed-ticket-on-home"
-    with tickets.tickets(link_reports=link_reports, on_home=on_home) as release:
+    if register_report:
+        label = "pending-ticket-after-registration"
+    with tickets.tickets(link_reports=link_reports, on_home=on_home, register_report=register_report) as release:
         record = nav(release, blobs, label=label, archive=observe.release_archive(release), paths=paths, sent=sent)
     worker = blobs.get_json(record["answer"])
     evidence({
@@ -74,6 +76,34 @@ def _check_inspection(steps, sent, *, menu, inspect):
         # CaseXmlParser.java::updateCase trims the spaces in the reader's text answer.
         assert selected["closed"] and selected["properties"]["note"] == note.strip(), selected
         assert not other["closed"] and "note" not in other["properties"], other
+
+
+def test_pending_link_survives_registration(hq, android_walk_evidence):
+    """The report allocates its own ID after receiving the closed ticket.
+
+    Completing it leaves the review on the stack with that same ticket.
+    """
+    path = ["m0", f"@case:{tickets.FIRST}", "m0-f0"]
+    [steps], sent = _walk_tickets([path], android_walk_evidence, link_reports=True, register_report=True)
+    close, report, review = sent
+    forms = [step for step in steps if "form" in step]
+    assert [step["session"]["command"] for step in forms] == ["m0-f0", "m1-f0", "m1-f1"], steps
+    assert [step["list"]["chose"] for step in steps if "list" in step] == [tickets.FIRST], steps
+    tickets.written_note(close, tickets.FIRST, closed=True)
+    created, name = tickets.registered_report(report)
+    assert created and created not in (tickets.FIRST, tickets.OTHER), report
+    after_report = {row["id"]: row for row in forms[1]["form"]["saved"]["cases"]}
+    # Cases.java names each newly created case in the device snapshot.
+    # The submission above has its actual ID. Exactly one report was made.
+    assert set(after_report) == {tickets.FIRST, tickets.OTHER, "@device-case:1"}, after_report
+    saved = after_report["@device-case:1"]
+    assert saved["type"] == "report" and saved["name"] == name.strip() and not saved["closed"], saved
+    note = tickets.written_note(review, tickets.FIRST, closed=False, field="review")
+    after_review = {row["id"]: row for row in forms[2]["form"]["saved"]["cases"]}
+    assert after_review["@device-case:1"] == saved, after_review
+    assert after_review[tickets.FIRST]["closed"], after_review
+    assert after_review[tickets.FIRST]["properties"]["review"] == note.strip(), after_review
+    assert "review" not in after_review[tickets.OTHER]["properties"], after_review
 
 
 def test_pending_link_keeps_the_closed_ticket(hq, android_walk_evidence):

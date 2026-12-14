@@ -61,6 +61,7 @@ import {
 } from "../engine/caseDatabasePatch";
 import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
+import { allocatesEntryCases } from "../engine/formLinkEvaluation";
 import { previewNavigationMedia } from "../engine/navigationMedia";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import {
@@ -69,7 +70,7 @@ import {
 	searchClaimMemberships,
 	searchClaimSelection,
 } from "../engine/searchClaimSelection";
-import { drawnSearchInputs } from "../engine/searchRunState";
+import { drawnSearchInputs, hasNonEmptyValue } from "../engine/searchRunState";
 import { availablePages } from "../engine/sectionPaging";
 import {
 	recordsReadSearch,
@@ -554,8 +555,13 @@ async function observeScreen(
 					recordsAvailable:
 						menuWithInheritedCaseSettings(context.doc, screen.moduleUuid)
 							?.caseType !== undefined,
-					selected: appTestMenuSelection(context, state, screen.moduleUuid)
-						?.cases,
+					// Search answers and replay inputs belong to the private
+					// choice, not to the case a worker sees on the menu.
+					selected: appTestMenuSelection(
+						context,
+						state,
+						screen.moduleUuid,
+					)?.cases.map(({ searchSource: _searchSource, ...row }) => row),
 				},
 			};
 		case "after-submit":
@@ -1568,6 +1574,19 @@ async function advanceAppTestOnScreen(
 		case "routeBack":
 		case "back": {
 			next = appTestStepBack(state);
+			// Back leaves the frame's allocated IDs behind. Even the same
+			// registration opened a second time has a different ID.
+			if (
+				screen.kind === "form" &&
+				state.afterSubmitStack.snapshot?.some(
+					(step) =>
+						step.kind === "form" &&
+						step.formUuid === screen.formUuid &&
+						step.moduleUuid === screen.moduleUuid,
+				) &&
+				allocatesEntryCases(context.doc, screen.formUuid)
+			)
+				next = { ...next, afterSubmitStack: EMPTY_AFTER_SUBMIT_STACK };
 			break;
 		}
 		case "routeContinue":
@@ -2185,7 +2204,12 @@ async function advanceAppTestOnScreen(
 			const current = await prepareAppTestRecords(context, scope, state);
 			if (
 				!current.search.relevant ||
-				(!current.search.hasSubmitted && current.search.draft.length === 0)
+				(!current.search.hasSubmitted &&
+					!hasNonEmptyValue(
+						new Map(
+							current.search.draft.map(({ name, value }) => [name, value]),
+						),
+					))
 			)
 				throw new AppTestActionError("This screen has no search to clear.");
 			const module = menuWithInheritedCaseSettings(

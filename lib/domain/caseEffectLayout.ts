@@ -243,7 +243,7 @@ export function caseEffectLayout(
 
 /** Null denotes an open type calculation. */
 export type CaseTypeFlow = ReadonlySet<string> | null;
-type FlowKey = Uuid | "session" | `selection:${Uuid}`;
+type FlowKey = Uuid | "session" | "waiting" | `selection:${Uuid}`;
 export type DirectCaseTypes = Map<FlowKey, CaseTypeFlow>;
 
 export function joinCaseTypes(

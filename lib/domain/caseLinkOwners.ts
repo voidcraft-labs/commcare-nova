@@ -4,7 +4,7 @@ import {
 	isUnplacedSessionGuard,
 	unplacedSessionGuardBlocks,
 } from "./advancedEntryDatums";
-import { formLinkMayNotRun } from "./afterSubmit";
+import { formLinkMayNotRun, otherwiseMayRun } from "./afterSubmit";
 import {
 	registrationMintsOwnCaseId,
 	rootBasicSubcaseCreates,
@@ -43,6 +43,7 @@ import {
 	wrappedId,
 } from "./copiedIdExpression";
 import { allocatedCaseKey, entrySelections } from "./entryDatumSupplies";
+import { literal as literalValue, term } from "./expression/builders";
 import { visitAssignmentOutputs } from "./expression/typeChecker";
 import { type Expression, isConditionArm } from "./expression/types";
 import { expressionChildren } from "./expression/walk";
@@ -187,9 +188,10 @@ function entryRoutes(doc: PersistableDoc): Routes {
 		if (!entry.formLinks && entry.otherwise?.kind !== "link") continue;
 		const links = destinations(entry);
 		const submitted: Uuid[] = [];
-		for (const [index, { target, datums }] of links.entries()) {
+		for (const { target, otherwise } of links) {
+			if (otherwise && !otherwiseMayRun(frameDoc(doc), entry)) continue;
 			const id = target.type === "form" ? target.formUuid : entry.uuid;
-			if (!datums || index > 0) add(routes.incoming, id, entry.uuid);
+			add(routes.incoming, id, entry.uuid);
 			for (const earlier of submitted) waitFor(earlier, id);
 			submitted.push(id);
 			add(successors, entry.uuid, id);
@@ -198,6 +200,7 @@ function entryRoutes(doc: PersistableDoc): Routes {
 	if (android)
 		routes.frames.indexReturns(
 			canChange || routes.incoming.size > 0,
+			new Set(routes.incoming.keys()),
 			(target, source) => {
 				add(routes.incoming, target, source);
 				add(successors, source, target);
@@ -277,7 +280,7 @@ function additionalTypes(doc: BlueprintDoc | PersistableDoc, entry: Uuid) {
 	};
 }
 
-type SelectionId = "session" | `selection:${Uuid}`;
+type SelectionId = "session" | "waiting" | `selection:${Uuid}`;
 type FrameId = SelectionId | Uuid;
 
 /** The original form and each entry that shares its case changes. */
@@ -423,14 +426,23 @@ export interface UnboundCaseConditions {
 	readonly retypes?: ReadonlyMap<Uuid, ReadonlySet<Uuid>>;
 }
 
-interface Handoff {
-	opening?: boolean;
+interface Binding {
 	from?: FrameId;
 	literal?: string;
 	guard?: string;
-	target: Uuid;
 	choice: Uuid;
-	earlier?: Handoff[];
+}
+
+// Even a form with no supplied choices can write a case by its ID.
+interface QueuedForm {
+	target: Uuid;
+	bindings: Binding[];
+}
+
+interface Handoff extends Binding {
+	opening?: boolean;
+	target: Uuid;
+	earlier?: QueuedForm[];
 }
 
 function namesChoice(name: FormLinkDatumName, choice: FrameChoice) {
@@ -450,8 +462,11 @@ function handoffs(
 	frames: Routes["frames"],
 ) {
 	const links: Handoff[] = [];
-	const earlier: { binding: Handoff; otherwise: boolean }[] = [];
+	const queued: QueuedForm[] = [];
+	let fallback: QueuedForm | undefined;
 	for (const link of destinations(doc.forms[entry])) {
+		if (link.otherwise && !otherwiseMayRun(frameDoc(doc), doc.forms[entry]))
+			continue;
 		const dest = link.target;
 		if (
 			dest.type === "form" &&
@@ -460,7 +475,11 @@ function handoffs(
 			continue;
 		const target = dest.type === "form" ? dest.formUuid : entry;
 		let unused = choices;
-		const supplied: Handoff[] = [];
+		const supplied: Binding[] = [];
+		const earlier =
+			fallback && formLinkMayNotRun(frameDoc(doc), entry, link.link)
+				? queued.filter((frame) => frame !== fallback)
+				: queued.slice();
 		for (const choice of frames.choices(target)) {
 			let from: FrameId | undefined;
 			let literal: string | undefined;
@@ -489,45 +508,23 @@ function handoffs(
 				unused = unused.filter((other) => other.key !== choice.key);
 				from = frameId(match);
 			}
-			const via = earlier.flatMap(({ binding, otherwise }) => {
-				if (otherwise && formLinkMayNotRun(frameDoc(doc), entry, link.link))
-					return [];
-				if (
-					literal !== undefined &&
-					binding.literal !== undefined &&
-					literal !== binding.literal
-				)
-					return [];
-				if (
-					from !== undefined &&
-					binding.from !== undefined &&
-					from !== binding.from &&
-					(!from.startsWith("selection:") ||
-						!binding.from.startsWith("selection:"))
-				)
-					return [];
-				if (binding.guard && link.datums && binding.guard !== choice.caseType)
-					return [];
-				return [{ ...binding, earlier: undefined }];
-			});
 			const binding = {
 				from,
 				literal,
-				target,
 				choice: choice.uuid,
 				guard: link.datums ? choice.caseType : undefined,
-				earlier: via,
 			};
 			supplied.push(binding);
-			links.push(binding);
+			links.push({ ...binding, target, earlier });
 		}
-		for (const binding of supplied)
-			earlier.push({ binding, otherwise: link.otherwise });
+		const frame = { target, bindings: supplied };
+		queued.push(frame);
+		if (link.otherwise) fallback = frame;
 	}
 
 	for (const { source, target, choice, opening } of frames.kept(entry))
 		links.push({ from: frameId(source), target, choice, opening });
-	return links;
+	return { targets: links, queued };
 }
 
 /** Apply this entry's changes to all possible opening types, or just
@@ -554,12 +551,15 @@ function automaticSource(
 			caseType,
 			key: allocatedCaseKey(caseType, index),
 		});
-	if (!choices.length && !form.formLinks?.length) return;
+	if (!choices.length && !form.formLinks?.length && !routes.waiting.has(entry))
+		return;
 	const owner = firstModuleListingForm(doc.formOrder, content);
 	const additional = additionalTypes(doc, entry);
 	let order: Order | undefined;
 	const after = (incoming: Carried, queued?: QueuedChoice) => {
 		const final = new Map<FrameId, ReadonlySet<string>>();
+		if (queued && queued.choice === undefined)
+			final.set("waiting", queued.types);
 		for (const choice of choices)
 			final.set(
 				frameId(choice),
@@ -587,14 +587,17 @@ function automaticSource(
 		return final;
 	};
 	return {
-		targets: handoffs(doc, entry, choices, allocations, routes.frames),
+		...handoffs(doc, entry, choices, allocations, routes.frames),
 		choices,
 		after,
 	};
 }
 
 interface QueuedChoice {
-	choice: Uuid;
+	choice?: Uuid;
+	literal?: string;
+	separate: ReadonlySet<SelectionId>;
+	fresh: boolean;
 	types: ReadonlySet<string>;
 }
 
@@ -645,58 +648,129 @@ export function automaticCarriedTypes(
 	return joined ?? carried;
 }
 
+function queuedId(queued: QueuedChoice): SelectionId {
+	return queued.choice === undefined ? "waiting" : `selection:${queued.choice}`;
+}
+
+function isAllocation(id?: FrameId): id is Uuid {
+	return (
+		id !== undefined &&
+		id !== "waiting" &&
+		id !== "session" &&
+		!id.startsWith("selection:")
+	);
+}
+
 /** A submission can put more forms above an already waiting frame.
- * Follow the same ID through those forms. Each choice and incoming type
- * is evaluated once, including when a link leads back to the same form.
- * A queued guard has already run, so it does not run again on return. */
+ * A queued guard ran at dispatch, so it does not run again on return.
+ * The next form can write the waiting case through a supplied choice
+ * or independently, even if it never asked the worker to pick a case. */
 function interveningTypes(
-	steps: readonly Handoff[],
+	steps: readonly QueuedForm[],
+	waiting: Pick<Binding, "literal" | "from">,
 	initial: ReadonlySet<string>,
 	final: ReadonlyMap<FrameId, ReadonlySet<string>>,
 	source: (entry: Uuid) => Carry | undefined,
 ) {
 	const result = new Set(initial);
-	const pending: { step: Handoff; types: ReadonlySet<string> }[] = [];
-	const seen = new Map<Uuid, Map<Uuid, Set<string>>>();
-	const enqueue = (step: Handoff, possible: ReadonlySet<string>) => {
-		if (!possible.size) return;
-		const choices = seen.get(step.target) ?? new Map<Uuid, Set<string>>();
-		const types = choices.get(step.choice) ?? new Set<string>();
-		const fresh = new Set<string>();
-		for (const type of possible) {
+	const pending: { target: Uuid; record: QueuedChoice }[] = [];
+	const seen = new Map<string, Set<string>>();
+	const enqueue = (target: Uuid, record: QueuedChoice) => {
+		const key = JSON.stringify([
+			target,
+			record.choice,
+			record.literal,
+			record.fresh,
+			[...record.separate],
+		]);
+		const types = seen.get(key) ?? new Set<string>();
+		const added = new Set<string>();
+		for (const type of record.types) {
 			if (types.has(type)) continue;
 			types.add(type);
-			fresh.add(type);
+			added.add(type);
 		}
-		if (!fresh.size) return;
-		choices.set(step.choice, types);
-		seen.set(step.target, choices);
-		pending.push({ step, types: fresh });
+		if (!added.size) return;
+		seen.set(key, types);
+		pending.push({ target, record: { ...record, types: added } });
+	};
+	// Compare assignments at the time these forms are queued together,
+	// before the first of them can change the waiting case's type.
+	const visit = (
+		frame: QueuedForm,
+		current: Pick<Binding, "literal" | "from">,
+		opening: ReadonlySet<string>,
+		submitted: ReadonlyMap<FrameId, ReadonlySet<string>>,
+		possible: ReadonlySet<string>,
+		fresh: boolean,
+		distinct?: ReadonlySet<SelectionId>,
+	) => {
+		const separate = new Set<SelectionId>();
+		const matches: Binding[] = [];
+		let assigned = false;
+		for (const binding of frame.bindings) {
+			const { from, literal, guard, choice } = binding;
+			const same =
+				(from !== undefined && from === current.from) ||
+				(literal !== undefined && literal === current.literal);
+			if (same && guard && !opening.has(guard)) return;
+			const offered = guard ? new Set([guard]) : from && submitted.get(from);
+			if (
+				!same &&
+				((literal !== undefined &&
+					(fresh ||
+						(current.literal !== undefined && current.literal !== literal))) ||
+					(from !== undefined &&
+						(isAllocation(from) || fresh || distinct?.has(from))) ||
+					offered?.isDisjointFrom(opening))
+			) {
+				separate.add(`selection:${choice}`);
+				continue;
+			}
+			matches.push(binding);
+			if (same) assigned = true;
+		}
+		for (const binding of matches)
+			enqueue(frame.target, {
+				choice: binding.choice,
+				literal: current.literal ?? binding.literal,
+				types: possible,
+				separate,
+				fresh,
+			});
+		if (!assigned) {
+			// In this path the supplied choices name other cases. A saved
+			// update by expression can still name the waiting case.
+			const others = new Set(separate);
+			for (const { choice } of matches) others.add(`selection:${choice}`);
+			enqueue(frame.target, {
+				literal: current.literal,
+				types: possible,
+				separate: others,
+				fresh,
+			});
+		}
 	};
 	for (const earlier of steps) {
-		// Different pickers can select the same visit. Their possible
-		// types must overlap at dispatch, before the first conversion.
-		const original = earlier.guard
-			? [earlier.guard]
-			: earlier.from && final.get(earlier.from);
-		if (original && ![...original].some((type) => initial.has(type))) continue;
-		enqueue(earlier, result);
-		for (const { step, types } of pending) {
-			const via = source(step.target);
+		visit(earlier, waiting, initial, final, result, isAllocation(waiting.from));
+		for (const { target, record } of pending) {
+			const via = source(target);
 			if (!via) continue;
-			const submitted = via.after(new Map(), { choice: step.choice, types });
-			const id: FrameId = `selection:${step.choice}`;
+			const submitted = via.after(new Map(), record);
+			const id = queuedId(record);
 			const changed = submitted.get(id);
 			if (!changed) continue;
 			for (const type of changed) result.add(type);
-			for (const next of via.targets) {
-				if (next.opening || (next.from !== undefined && next.from !== id))
-					continue;
-				if (step.literal && next.literal && step.literal !== next.literal)
-					continue;
-				if (next.guard && !changed.has(next.guard)) continue;
-				enqueue(next, next.guard ? new Set([next.guard]) : changed);
-			}
+			for (const next of via.queued)
+				visit(
+					next,
+					{ from: id, literal: record.literal },
+					changed,
+					submitted,
+					changed,
+					record.fresh,
+					record.separate,
+				);
 		}
 		pending.length = 0;
 	}
@@ -745,6 +819,7 @@ function carriedTypes(
 			choice,
 			guard,
 			earlier,
+			literal,
 			opening,
 		} of outgoing.get(source) ?? []) {
 			const root = opening
@@ -753,8 +828,9 @@ function carriedTypes(
 			const delivered = new Set(
 				root?.list
 					? [
-							root.caseType,
-							...additionalTypes(doc, source)(root.list),
+							...(source === routes.frames.firstSupplier()
+								? [root.caseType, ...additionalTypes(doc, source)(root.list)]
+								: []),
 							...(incoming.get(source)?.get(root.uuid) ?? []),
 						]
 					: guard
@@ -764,13 +840,19 @@ function carriedTypes(
 							: final.get(from),
 			);
 			const reached = earlier?.length
-				? interveningTypes(earlier, delivered, final, (entry) => {
-						const via =
-							sources.get(entry) ??
-							automaticSource(doc, entry, unbound, routes);
-						if (via) sources.set(entry, via);
-						return via;
-					})
+				? interveningTypes(
+						earlier,
+						{ literal, from },
+						delivered,
+						final,
+						(entry) => {
+							const via =
+								sources.get(entry) ??
+								automaticSource(doc, entry, unbound, routes);
+							if (via) sources.set(entry, via);
+							return via;
+						},
+					)
 				: delivered;
 			const inputs = incoming.get(target) ?? new Map<Uuid, Set<string>>();
 			const types = inputs.get(choice) ?? new Set<string>();
@@ -973,6 +1055,15 @@ function openingChoices(
 	const targets = new Map<Uuid, SelectionId>();
 	const types = new Map<SelectionId, ReadonlySet<string>>();
 	const identities = new Map<SelectionId, KnownTarget>();
+	if (queued) {
+		const id = queuedId(queued);
+		if (id === "waiting") types.set(id, queued.types);
+		if (queued.literal !== undefined)
+			identities.set(id, {
+				kind: "expression",
+				expr: term(literalValue(queued.literal)),
+			});
+	}
 	const keyed = new Map<Uuid, CaseOperation>();
 	const selected = new Map<Uuid, SelectionId>();
 	const menus = new Map<Uuid, SelectionId>();
@@ -1301,6 +1392,7 @@ function openingChoices(
 		lookupIds,
 		selected,
 		identities,
+		queued,
 		keyed,
 		created,
 		allocated,
@@ -1642,6 +1734,17 @@ function openingAliases(
 		const aliases = id === undefined ? [] : related(id);
 		for (const [other, initial] of types) {
 			if (other === id || !consumers.has(other)) continue;
+			const queued = opening.queued;
+			if (queued && other === queuedId(queued)) {
+				if (id && queued.separate.has(id)) continue;
+				if (
+					queued.fresh &&
+					identity?.kind === "expression" &&
+					identity.expr.kind === "term" &&
+					identity.expr.term.kind === "literal"
+				)
+					continue;
+			}
 			if (snapshot && !initial.has(snapshot)) continue;
 			const candidate = identities.get(other);
 			if (

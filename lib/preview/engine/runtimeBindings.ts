@@ -2,6 +2,7 @@ import type { TermBindings } from "@/lib/case-store";
 import { takesMultipleSearchChoices } from "@/lib/domain/modules";
 import type { PreviewSearchSessionValues } from "./identity";
 import { readSearchAnswerKey, searchDraftKey } from "./searchDraftKeys";
+import { isPromptObservation } from "./searchPromptObservations";
 // lib/preview/engine/runtimeBindings.ts
 //
 // Runtime-bindings layer for the running-app case list. Translates
@@ -148,6 +149,8 @@ export function withSearchInputExpressionValues(
 		draft = converted;
 	}
 	const expressionValues = new Map(draft);
+	for (const key of draft.keys())
+		if (isPromptObservation(key)) expressionValues.delete(key);
 	for (const input of searchInputs) {
 		if (input.kind !== "address") continue;
 		expressionValues.delete(input.name);

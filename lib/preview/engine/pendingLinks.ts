@@ -1,5 +1,6 @@
 import "server-only";
 import {
+	entryDatumIds,
 	type FormLinkProjectionContext,
 	type FrameChild,
 	type FrameDatum,
@@ -18,6 +19,7 @@ import {
 	builtInFrame,
 	type FormLinkEvaluationInput,
 	frameChoiceEntry,
+	linkedAllocationEntryKey,
 	projectTargetCaseSelections,
 } from "./formLinkEvaluation";
 
@@ -30,14 +32,28 @@ export function canQueueLinks(doc: BlueprintDoc): boolean {
 }
 
 interface Dispatch {
-	readonly input: FormLinkEvaluationInput & { readonly routeMenuUuid: Uuid };
+	readonly input: FormLinkEvaluationInput & {
+		readonly routeMenuUuid: Uuid;
+		readonly entryKey: string;
+	};
 	readonly frames: readonly AfterSubmitFrameChoice[];
 }
 
-// A receipt proves scalar selections. It cannot reconstruct a query
-// or a fresh calculation made while pushing this frame.
+// The receipt can prove scalar selections and the IDs allocated by
+// this entry. It cannot reconstruct a query or an arbitrary calculation.
 function scalarSelection(datum: FrameDatum): boolean {
 	return datum.requiresSelection && !datum.query && datum.maximum === undefined;
+}
+
+function allocatesCaseId(datum: FrameDatum): boolean {
+	return (
+		!datum.requiresSelection &&
+		!datum.query &&
+		datum.maximum === undefined &&
+		datum.function?.k === "call" &&
+		datum.function.fn === "uuid" &&
+		!datum.function.args.length
+	);
 }
 
 /** Core's SessionFrame.isSnapshotIncompatible compares the popped steps
@@ -49,6 +65,7 @@ function beginsWithFrame(
 	following: Dispatch["input"],
 	frame: readonly FrameChild[],
 	value: (id: string) => string | undefined,
+	allocatedEntry?: string,
 ): boolean {
 	if (!frame.length) return true;
 	const path = formFrameChildren(
@@ -62,13 +79,29 @@ function beginsWithFrame(
 		if (child.type === "command")
 			return step?.type === "command" && step.id === child.id;
 		const { datum } = child;
-		if (
-			step?.type !== "datum" ||
-			step.datum.id !== datum.id ||
-			!scalarSelection(datum) ||
-			!scalarSelection(step.datum)
-		)
-			return false;
+		if (step?.type !== "datum" || step.datum.id !== datum.id) return false;
+		// A registration or a child create allocates its own ID on the
+		// receiving frame. The previous form cannot supply this value.
+		// Require the exact allocation in the intervening form's receipt.
+		if (allocatesCaseId(datum) && allocatesCaseId(step.datum)) {
+			const rows = entryDatumIds(
+				following.doc,
+				ctx,
+				following.routeMenuUuid,
+				following.formUuid,
+			);
+			return (
+				following.entryKey === allocatedEntry &&
+				!!following.sessionDatums.get(datum.id)?.value &&
+				rows.some(
+					(row) =>
+						row.id === datum.id &&
+						row.scalar &&
+						row.caseCreationOperationUuid !== undefined,
+				)
+			);
+		}
+		if (!scalarSelection(datum) || !scalarSelection(step.datum)) return false;
 		const expected = value(datum.id);
 		return (
 			!!expected && following.sessionDatums.get(datum.id)?.value === expected
@@ -134,7 +167,22 @@ export async function pendingFormLink<T>(
 				),
 			);
 			const frame = targetFrameChildren(doc, ctx, target);
-			if (!beginsWithFrame(ctx, following, frame, (id) => cases.get(id)))
+			if (
+				!beginsWithFrame(
+					ctx,
+					following,
+					frame,
+					(id) => cases.get(id),
+					target.type === "form"
+						? linkedAllocationEntryKey(
+								doc,
+								input.entryKey,
+								entry.link.uuid,
+								target.formUuid,
+							)
+						: undefined,
+				)
+			)
 				return;
 		}
 		later.push(input);

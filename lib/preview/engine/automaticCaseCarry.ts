@@ -560,6 +560,7 @@ export async function verifiedAutomaticCaseCarry(
 					if (cases && cases.length !== types?.size) return;
 					const input = {
 						doc,
+						entryKey: row.entry_key,
 						formUuid: source.uuid,
 						routeMenuUuid,
 						session: previousMenu.session,

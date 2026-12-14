@@ -172,6 +172,7 @@ import {
 import { openingCarryScope, signFormOpening } from "../signedFormOpening";
 import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
 import { caseDatabaseXPathInstance } from "../xpathInstances";
+import { endpointWorkerCalendar } from "./fixtures/endpointWorkerCalendar";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
 const member = vi.hoisted(() => ({
@@ -16471,6 +16472,10 @@ it.each([
 	{ caseIds: [...Array<string>(100).fill("outside"), "held"] },
 	{ caseIds: ["outside", "held", "outside"], filter: "request" },
 	{ caseIds: ["outside", "held", "outside"], filter: "results" },
+	{ caseIds: ["control"], calendar: "id", initialStop: true },
+	{ caseIds: ["outside"], calendar: "id" },
+	{ caseIds: ["held"], calendar: "owner", initialStop: true },
+	{ caseIds: ["outside"], calendar: "menu" },
 ])(
 	"signs the rebuilt Search before opening a form from its link (%#)",
 	async ({
@@ -16480,12 +16485,15 @@ it.each([
 		startingCasePrompt,
 		defaultResults,
 		savedCaseId,
+		calendar,
+		initialStop,
 	}) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic inline endpoint");
 		const app = `signed-case-fixture-${filter ?? caseIds.length}-${caseIds[0]}-${hiddenButton ? "hidden" : startingCasePrompt ? "prompt" : (savedCaseId ?? "ordinary")}-${defaultResults ? "default" : "ask"}`;
 		const several = caseIds.length > 1;
 		const seesHeld = several || startingCasePrompt;
 		const endpoint = testUuid("inline-case-fixture-entry-point");
+		const worker = calendar ? endpointWorkerCalendar() : undefined;
 		const doc = buildDoc(
 			{
 				appId: app,
@@ -16507,8 +16515,16 @@ it.each([
 					{
 						name: "Visit",
 						caseType: "person",
+						...(worker &&
+							calendar === "menu" && {
+								displayCondition: worker.onWorkerDay(),
+							}),
 						caseSearchConfig: {
 							formsReadSearch: true,
+							...(worker &&
+								calendar === "owner" && {
+									excludedOwnerIds: worker.value(member.id, "unrelated"),
+								}),
 							...(defaultResults && { workflow: "skipToResults" }),
 							...(hiddenButton && {
 								searchButtonDisplayCondition: { kind: "match-none" },
@@ -16517,6 +16533,23 @@ it.each([
 						caseListConfig: {
 							...caseListConfig([{ field: "case_name", header: "Name" }]),
 							...(several && { selection: { kind: "multiple", maximum: 2 } }),
+							// Both northern cases would match a replay that adds the
+							// supplied ID. Only "outside" passes the worker's first lookup.
+							...(worker &&
+								calendar === "id" && {
+									searchFilters: [
+										{
+											uuid: testUuid("inline-case-fixture-day-id"),
+											target: { kind: "record-id" },
+											value: worker.value("outside", "control"),
+										},
+										{
+											uuid: testUuid("inline-case-fixture-day-region"),
+											target: { kind: "property", property: "region" },
+											value: worker.value("north", "south"),
+										},
+									],
+								}),
 							...(filter === "request" && {
 								searchFilters: [
 									{
@@ -16591,6 +16624,8 @@ it.each([
 				};
 			},
 		);
+		if (worker)
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		await h.seedAppWithBlueprint(doc, {
 			id: app,
 			owner: member.id,
@@ -16620,7 +16655,7 @@ it.each([
 		const device = webAppsDevice();
 		const searchTarget = { kind: "local" } as const;
 		const configuration =
-			filter === "request"
+			filter === "request" || calendar === "id"
 				? await setPreviewSearchSettings(
 						{ appId: app, projectId: project },
 						member.id,
@@ -16657,11 +16692,14 @@ it.each([
 			entryPointUuid: endpoint,
 			expectedSeq,
 			device: linkDevice,
+			viewerTimeZone: worker?.viewerTimeZone,
 			selections: [{ moduleUuid, caseIds }],
 		});
-		if (filter !== undefined || savedCaseId !== undefined) {
-			const droppedBeforeReplay =
-				savedCaseId !== undefined || (!several && filter === "results");
+		const droppedBeforeReplay =
+			initialStop ||
+			savedCaseId !== undefined ||
+			(!several && filter === "results");
+		if (filter !== undefined || droppedBeforeReplay) {
 			if (launched.kind !== "ready")
 				throw new Error(JSON.stringify(launched), {
 					cause: vi.mocked(log.error).mock.lastCall?.[1],
@@ -16719,6 +16757,20 @@ it.each([
 			entry: testUuid("inline-snapshot-preview-form"),
 			blueprintDigest: await blueprintRevisionDigest(doc),
 		};
+		if (worker) {
+			const opened = await readFormOpeningAction(
+				{ ...request, recordSelection, viewerTimeZone: worker.viewerTimeZone },
+				linkDevice,
+			);
+			expect(opened).toMatchObject({
+				kind: "opening",
+				projection: {
+					primaryCaseIds: ["outside"],
+					endpointSearches: [{ results: { rows: [{ case_id: "outside" }] } }],
+				},
+			});
+			return;
+		}
 		expect(
 			await readFormOpeningAction(
 				{

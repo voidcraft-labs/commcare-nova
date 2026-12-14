@@ -17,8 +17,8 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
-	formCaseSelections,
-	ownFormSelectionIndex,
+	formEntryRecord,
+	ownFormChoice,
 } from "@/lib/domain/advancedEntryDatums";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
@@ -618,11 +618,11 @@ export function appTestFormOpening(
 			},
 			...(scoped && { taskCases: scoped }),
 		};
-	const own = ownFormSelectionIndex(context.doc, formUuid);
-	const ownChoice =
-		own === undefined
-			? undefined
-			: formCaseSelections(context.doc, formUuid)[own];
+	// A survey can choose a case of its own menu's type for a link
+	// without loading it as the form's primary record.
+	const ownChoice = formEntryRecord(context.doc, formUuid).requiresCase
+		? ownFormChoice(context.doc, formUuid)
+		: undefined;
 	const caseId = ownChoice && entry.reachedCaseIds.get(ownChoice.uuid);
 	return {
 		kind: "form",

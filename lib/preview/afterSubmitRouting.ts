@@ -319,6 +319,7 @@ export interface PreviewRegistrationReturnFrame {
 
 export interface PreviewAfterSubmitFrame {
 	readonly route: AfterSubmitRoute | PreviewRegistrationReturnFrame;
+	readonly entryKey?: string;
 	readonly collection?: PreviewTargetCaseCollection;
 }
 
@@ -558,6 +559,7 @@ function routeSelectionCases(
  * menu's chain and the selections its static frame keeps.
  */
 export function afterSubmitFrameLanding(args: {
+	readonly entryKey?: string;
 	readonly doc: Pick<BlueprintDoc, "modules" | "moduleOrder">;
 	readonly route: AfterSubmitRoute;
 	readonly collection?: PreviewTargetCaseCollection;
@@ -571,7 +573,11 @@ export function afterSubmitFrameLanding(args: {
 		case "form":
 			return afterSubmitPath(
 				doc,
-				{ moduleUuid: route.moduleUuid, formUuid: route.formUuid },
+				{
+					moduleUuid: route.moduleUuid,
+					formUuid: route.formUuid,
+					entryKey: args.entryKey,
+				},
 				routeSelectionCases(route.caseSelections, args.collection),
 			);
 		case "module":

@@ -39,6 +39,10 @@ import {
 	searchDraftPart,
 	writeSearchAnswerKey,
 } from "./searchDraftKeys";
+import {
+	isPromptObservation,
+	promptObservationKey,
+} from "./searchPromptObservations";
 
 export interface SearchRunState {
 	readonly scopeKey: string;
@@ -117,21 +121,35 @@ export function webSearchOpeningState(
 	opened: SearchRunState,
 ): SearchRunState {
 	const hiddenWidgets = inputs.filter((input) => input.kind === "hidden");
-	const hiddenWidgetKeys = new Set(hiddenWidgets.map((input) => input.name));
+	const hiddenWidgetKeys = new Set(
+		hiddenWidgets.flatMap((input) => [
+			input.name,
+			promptObservationKey(input.name),
+		]),
+	);
 	const keyShapes = new Map(opened.keyShapes);
-	for (const input of hiddenWidgets)
+	for (const input of hiddenWidgets) {
 		keyShapes.set(input.name, input.uuid + ":hidden");
+		keyShapes.set(promptObservationKey(input.name), input.uuid + ":hidden");
+	}
+	// The same opening supplies both the request and the values held for
+	// Results. A render or a second read cannot draw a different time.
+	const initialHidden = opened.resolveHidden();
 	const widgetAnswers = (draft: SearchInputValues, cleared = false) => {
 		if (hiddenWidgets.every((input) => draft.has(input.name))) return draft;
 		const seeded = cleared
 			? new Map<string, string>()
-			: webSearchOpeningValues(hiddenWidgets, opened.resolveHidden());
+			: webSearchOpeningValues(hiddenWidgets, initialHidden);
 		const answers = new Map(draft);
 		// An explicit blank prevents a later query refresh from reseeding the
 		// manager's raw default. The input instance omits unanswered fields.
 		for (const input of hiddenWidgets)
-			if (!answers.has(input.name))
+			if (!answers.has(input.name)) {
 				answers.set(input.name, seeded.get(input.name) ?? "");
+				const key = promptObservationKey(input.name);
+				const observation = seeded.get(key);
+				if (observation !== undefined) answers.set(key, observation);
+			}
 		return answers;
 	};
 	return {
@@ -143,7 +161,7 @@ export function webSearchOpeningState(
 		draft: webSearchOpeningValues(inputs, opened.draft),
 		resolveHidden: (automatic, draft = new Map()) => {
 			if (automatic) {
-				const manager = new Map(opened.resolveHidden());
+				const manager = new Map(initialHidden);
 				for (const input of inputs) {
 					if (input.kind !== "address") continue;
 					const start = opened.defaults.get(input.name);
@@ -418,10 +436,15 @@ export function buildSearchRunState(
 		if (input.allowBlank === true)
 			keyShapes.set(searchForBlankKey(input.name), shape);
 	}
-	const allowedKeys = new Set(keyShapes.keys());
 	const defaults =
 		startingValues ??
 		resolveSearchInputDefaults(searchInputs, session, environment);
+	for (const input of searchInputs) {
+		const key = promptObservationKey(input.name);
+		if (defaults.has(key))
+			keyShapes.set(key, keyShapes.get(input.name) ?? input.uuid + ":observed");
+	}
+	const allowedKeys = new Set(keyShapes.keys());
 	const hiddenRevision = JSON.stringify(
 		searchInputs
 			.filter((input) => input.kind === "hidden")
@@ -580,6 +603,7 @@ export function searchPromptKeys(
 ): Set<string> {
 	const keys = searchInputAnswerKeys(searchInputs);
 	for (const input of searchInputs) {
+		keys.add(promptObservationKey(input.name));
 		if (input.kind === "hidden") keys.add(input.name);
 		else if (input.type === "date-range") {
 			keys.add(searchDraftKey(input.name, "starting"));
@@ -879,6 +903,9 @@ function changedKeys(
 
 export function hasNonEmptyValue(values: SearchInputValues): boolean {
 	return [...values].some(
-		([key, value]) => searchDraftPart(key)?.part !== "opening" && value !== "",
+		([key, value]) =>
+			!isPromptObservation(key) &&
+			searchDraftPart(key)?.part !== "opening" &&
+			value !== "",
 	);
 }

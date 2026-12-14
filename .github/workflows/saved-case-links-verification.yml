@@ -28,15 +28,15 @@ jobs:
       - uses: ./.github/actions/pull-test-image
       - name: Check case properties and connections when returning to a waiting form
         run: |
-          npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/validator/__tests__/sharedSearchWrites.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/domain/expression/__tests__/inference.test.ts lib/commcare/validator/__tests__/nestedMenus.test.ts lib/doc/__tests__/caseOperationWriteTypes.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/domain/__tests__/afterSubmit.test.ts
+          npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/validator/__tests__/sharedSearchWrites.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/domain/expression/__tests__/inference.test.ts lib/commcare/validator/__tests__/nestedMenus.test.ts lib/doc/__tests__/caseOperationWriteTypes.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/domain/__tests__/afterSubmit.test.ts lib/commcare/reader/caseManagement/__tests__/{blockGateRefusals,saveToCase.priorGuardLinks,saveToCase.boundary,executionOrderGuard}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the same behavior on earlier sources
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=5ad5ba71 --worktree -- lib/domain/caseLinkOwners.ts lib/doc/referenceIndex.ts
+          git restore --source=69764d65 --worktree -- lib/domain/{caseLinkOwners,caseEffectLayout,retainedCaseChoices,afterSubmit}.ts lib/preview/engine/previousTask.ts lib/commcare/reader/caseManagement/saveToCase.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/validator/__tests__/sharedSearchWrites.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts -t "the case Android keeps on Previous|checks Finish against|tracks the IDs a survey|Android Search can supply a clinic|Hidden Value|episode ID|case retained|queued|retained on Home|on Back from|another answer when Previous|saved type guard on|calculated ID suffix|opens Otherwise|guarded Review|carries Review" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360| head -60
+          if npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts -t "keeps a conversion on Back|while Finish waits|keeps the waiting ID|checks whether Otherwise|follows the last guard|keeps a fixed guard beside a calculated case type" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360| head -80
           grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"

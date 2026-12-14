@@ -318,40 +318,162 @@ function queuedVisit(
 	return { doc, start, review, finish, change };
 }
 
+function checkWaitingVisit(
+	{ doc, finish }: ReturnType<typeof queuedVisit>,
+	reviewed: boolean,
+) {
+	assertAdmittedDoc(doc);
+	const graph = appCaseRelationCatalog(doc);
+	expect(graph.edges("visit", "referral")).toEqual([referral]);
+	expect(graph.edges("reviewed", "referral")).toEqual(
+		reviewed ? [referral] : [],
+	);
+	if (!reviewed) return;
+	const result = mutationCommitVerdict(
+		doc,
+		[
+			{
+				kind: "setCaseProperty",
+				caseType: "reviewed",
+				property: {
+					name: "note",
+					label: proseText("Note"),
+					data_type: "date",
+				},
+			},
+		],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	expect(result).toMatchObject({
+		ok: false,
+		findings: [
+			{
+				code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
+				location: { formUuid: finish.formUuid },
+				details: { reason: "type-change" },
+			},
+		],
+	});
+}
+
 it.each(["automatic", "explicit"] as const)(
 	"checks Finish against the type Review leaves on the visit queued by an %s Android link",
 	(link) => {
 		// Start checks both destinations before Review changes the selected case.
-		const { doc, finish } = queuedVisit(link, "text");
-		assertAdmittedDoc(doc);
-		const graph = appCaseRelationCatalog(doc);
-		expect(graph.edges("visit", "referral")).toEqual([referral]);
-		expect(graph.edges("reviewed", "referral")).toEqual([referral]);
-		const result = mutationCommitVerdict(
-			doc,
-			[
-				{
-					kind: "setCaseProperty",
-					caseType: "reviewed",
-					property: {
-						name: "note",
-						label: proseText("Note"),
-						data_type: "date",
-					},
-				},
-			],
-			LOOKUP_CONTEXT_UNAVAILABLE,
+		checkWaitingVisit(queuedVisit(link, "text"), true);
+	},
+);
+
+function chooseVisit(destination: ReturnType<typeof visitMenu>, id: string) {
+	destination.link.datums = [
+		{
+			name: { kind: "selected-case", module: destination.moduleUuid },
+			xpath: term(literal(id)),
+		},
+	];
+}
+
+function reviewById(id: string, caseType = "visit"): CaseOperation {
+	return {
+		uuid: testUuid("review-by-id"),
+		id: "review_by_id",
+		action: "update",
+		caseType,
+		target: { kind: "expression", expr: term(literal(id)) },
+		retype: "reviewed",
+		placement: {
+			kind: "save-to-case",
+			path: ["nova_operations", "review_by_id"],
+		},
+	};
+}
+
+it.each([
+	["same ID", true],
+	["automatic choice", true],
+	["registration alone", false],
+	["different ID", false],
+	["lookup requires a village", false],
+	["disabled registration", false],
+	["Web Apps opens only Register", false],
+] as const)(
+	"checks a separate visit update during registration while Finish waits (%s)",
+	(route, reviewed) => {
+		const queue = queuedVisit(
+			route === "automatic choice" ? "automatic" : "explicit",
+			reviewed ? "text" : "date",
 		);
-		expect(result).toMatchObject({
-			ok: false,
-			findings: [
-				{
-					code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
-					location: { formUuid: finish.formUuid },
-					details: { reason: "type-change" },
-				},
-			],
-		});
+		const { doc, review, finish } = queue;
+		if (route !== "automatic choice") chooseVisit(finish, "visit-1");
+		if (route === "Web Apps opens only Register")
+			doc.appSettings.runsOnlyOn = "web-apps";
+		if (route === "disabled registration")
+			review.link.condition = { kind: "match-none" };
+
+		// Register does not choose a visit. Its only allocated ID belongs
+		// to the new household. A different block can still change the visit.
+		doc.caseTypes?.push({ name: "household", properties: [] });
+		doc.modules[review.moduleUuid].caseType = "household";
+		const register = doc.forms[review.formUuid];
+		register.type = "registration";
+		const name = doc.fieldOrder[register.uuid][0];
+		const field = doc.fields[name];
+		if (field.kind !== "text") throw new Error("Expected a household name");
+		field.required = matchAll();
+		register.caseOperations = [
+			{
+				uuid: testUuid("register-household"),
+				id: "register",
+				action: "own",
+				name: term(formField(name)),
+			},
+		];
+		if (route !== "registration alone")
+			register.caseOperations.push(
+				reviewById(
+					route === "different ID" ? "visit-2" : "visit-1",
+					route === "lookup requires a village" ? "village" : "visit",
+				),
+			);
+		checkWaitingVisit(queue, reviewed);
+	},
+);
+
+it.each(["visit-1", "visit-2"])(
+	"checks Review's separate update of %s while Finish waits for visit-1 and Review opens visit-2",
+	(id) => {
+		const reviewed = id === "visit-1";
+		const queue = queuedVisit("explicit", reviewed ? "text" : "date");
+		const { doc, review, finish } = queue;
+		chooseVisit(finish, "visit-1");
+		chooseVisit(review, "visit-2");
+		doc.forms[review.formUuid].caseOperations?.push(reviewById(id));
+		checkWaitingVisit(queue, reviewed);
+	},
+);
+
+it.each(["visit-1", "visit-2"])(
+	"follows a survey to Review of %s while Finish waits for visit-1",
+	(id) => {
+		const survey = visitMenu("Survey");
+		const reviewed = id === "visit-1";
+		const queue = queuedVisit(
+			"explicit",
+			reviewed ? "text" : "date",
+			survey.menu,
+		);
+		const { doc, start, review, finish } = queue;
+		chooseVisit(finish, "visit-1");
+		chooseVisit(review, id);
+		start.formLinks = [survey.link, finish.link];
+		const menu = doc.modules[survey.moduleUuid];
+		delete menu.caseType;
+		delete menu.caseListConfig;
+		const form = doc.forms[survey.formUuid];
+		form.type = "survey";
+		delete form.caseOperations;
+		form.formLinks = [review.link];
+		checkWaitingVisit(queue, reviewed);
 	},
 );
 
@@ -367,17 +489,8 @@ it.each([
 		delete menu.caseListConfig;
 		start.type = "survey";
 		delete start.caseOperations;
-		for (const [destination, id] of [
-			[review, "visit-1"],
-			[finish, finishId],
-		] as const) {
-			destination.link.datums = [
-				{
-					name: { kind: "selected-case", module: destination.moduleUuid },
-					xpath: term(literal(id)),
-				},
-			];
-		}
+		chooseVisit(review, "visit-1");
+		chooseVisit(finish, finishId);
 		assertAdmittedDoc(doc);
 		const graph = appCaseRelationCatalog(doc);
 		expect(graph.edges("visit", "referral")).toEqual([referral]);
@@ -450,23 +563,53 @@ it("carries Review's type change through a link from Plain while Finish waits", 
 	expect(graph.edges("reviewed", "referral")).toEqual([referral]);
 });
 
-it("opens Otherwise Review before an unconditional Finish on Android", () => {
-	const { doc, start, review, finish } = queuedVisit("automatic", "text");
-	// Only the menu has a condition. Its failure leaves both forms on the stack.
-	start.formLinks = [
-		finish.link,
-		{
-			uuid: testUuid("disabled-menu"),
-			target: { type: "module", moduleUuid: review.moduleUuid },
-			condition: { kind: "match-none" },
-		},
-	];
-	start.otherwise = { kind: "link", ...review.link };
-	assertAdmittedDoc(doc);
-	const graph = appCaseRelationCatalog(doc);
-	expect(graph.edges("visit", "referral")).toEqual([referral]);
-	expect(graph.edges("reviewed", "referral")).toEqual([referral]);
-});
+it.each(["visit-1", "visit-2"])(
+	"keeps the waiting ID through Plain when Review explicitly receives %s",
+	(reviewId) => {
+		const plain = visitMenu("Plain");
+		const same = reviewId === "visit-1";
+		const { doc, start, review, finish } = queuedVisit(
+			"explicit",
+			same ? "text" : "date",
+			plain.menu,
+		);
+		start.formLinks = [plain.link, finish.link];
+		doc.forms[plain.formUuid].formLinks = [review.link];
+		chooseVisit(finish, "visit-1");
+		chooseVisit(review, reviewId);
+		assertAdmittedDoc(doc);
+		const graph = appCaseRelationCatalog(doc);
+		expect(graph.edges("visit", "referral")).toEqual([referral]);
+		expect(graph.edges("reviewed", "referral")).toEqual(same ? [referral] : []);
+	},
+);
+
+it.each(["match-none", "match-all"] as const)(
+	"checks whether Otherwise Review can precede Finish when a menu link uses %s",
+	(condition) => {
+		const enabled = condition === "match-none";
+		const { doc, start, review, finish } = queuedVisit(
+			"automatic",
+			enabled ? "text" : "date",
+		);
+		// Only the menu has a condition. Its failure leaves both forms on the stack.
+		start.formLinks = [
+			finish.link,
+			{
+				uuid: testUuid("disabled-menu"),
+				target: { type: "module", moduleUuid: review.moduleUuid },
+				condition: { kind: condition },
+			},
+		];
+		start.otherwise = { kind: "link", ...review.link };
+		assertAdmittedDoc(doc);
+		const graph = appCaseRelationCatalog(doc);
+		expect(graph.edges("visit", "referral")).toEqual([referral]);
+		expect(graph.edges("reviewed", "referral")).toEqual(
+			enabled ? [referral] : [],
+		);
+	},
+);
 
 it("keeps a guarded Review separate from its Otherwise Finish", () => {
 	const { doc, start, review, finish } = queuedVisit("automatic", "date");

@@ -13,6 +13,10 @@ versions, and commits state, observations and idempotency receipts together.
 Only the creating actor can continue a test. Current app members can read a journey over shared data. A private journey binds each observed worker to its creator, Project, source and the rows or worker groups that identity received. Start receipts, continuation receipts and observation windows check current authority and all captured worker footprints again. A successful identity change adds its own scoped snapshot to the journey. The shared SQL namespace contains only global rows. Case lists, operations, Search and form choices receive the active worker’s projection. Simulated worker identity never grants Project authority.
 
 A journey may retain one to four worker sessions in the same isolated namespace.
+Leaving a linked form that allocated a case ID with Back drops the
+remaining Android frames. A fresh entry allocates its own IDs even when
+the worker selects the same cases again.
+
 Android session inputs hold the apps installed on the Preview phone. Before any
 worker screen or action, Android compares that selection with the app's ordered
 requirements. A missing app is an observable startup refusal. A test can start
@@ -240,6 +244,10 @@ case types when Web Apps checks the ID and offers a replacement.
 The same check applies to a case selected on another list, including
 a survey's named case and a patient form's earlier household selection.
 Match the choice against the session datum that actually supplied it.
+A survey can choose a case of its own menu's type. Keep the choice under
+its selection identity for links and Previous. Pass a primary case ID to
+the evaluator only when `formEntryRecord` requires one.
+
 Web Apps walks the target choices in order and stops at the first
 missing record. On that submission response the local list opens empty.
 Formplayer checks the full list but leaves the screen partly initialized
@@ -515,5 +523,7 @@ descriptions. Platform-specific actions retain their own labels.
 
 
 The records screen's `clearSearch` action clears every visible search answer and retires the previous result. A desktop Web Apps journey with `caseSearchConfig.searchOnClear` submits the cleared values through prompt validation. Android has no Clear action.
+
+Keep the device clock and random readings for calculated Search prompts in the private continuation for a later claim. A blank answer can still depend on a reading. Omit these readings from displayed answers and from the Search instance a form reads.
 
 A date range on a visible Web Apps Search screen displays the dates its client can read. Pressing Search submits the encoded field text, while an automatic search uses Core’s opening answers. On Android the worker sees the native raw fallback. A journey supplies the two editable date ends by name. A continued journey holds its system-generated open answer privately.

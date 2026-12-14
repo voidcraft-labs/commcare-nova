@@ -1074,27 +1074,67 @@ describe("the case Android keeps on Previous", () => {
 		},
 	);
 
-	it("keeps a conversion on Back from a linked form, before submitting that form", () => {
-		const doc = firstMenuVisits("Back", "text");
-		doc.forms[begin].caseOperations?.push({
-			uuid: OP("convert"),
-			id: "convert",
-			action: "update",
-			caseType: "clinic",
-			target: { kind: "session" },
-			retype: "reviewed",
-		});
-		expect(codes(doc)).toEqual([]);
-		expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual([
-			district,
-		]);
-		delete doc.forms[begin].formLinks;
-		doc.forms[begin].postSubmit = "app_home";
-		expect(codes(doc)).toEqual([]);
-		expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual(
-			[],
-		);
-	});
+	it.each(["first", "second"] as const)(
+		"keeps a conversion on Back from a linked form before submitting it when Begin is %s on Home",
+		(position) => {
+			const doc = firstMenuVisits("Back", "text");
+			if (position === "second") {
+				// The ordinary picker belongs to the first command. A link
+				// can put the converted ID before a different command.
+				const plain = testUuid("plain-clinic");
+				doc.forms[plain] = {
+					uuid: plain,
+					id: "plain_clinic",
+					name: "Check clinic",
+					type: "followup",
+					postSubmit: "app_home",
+					caseOperations: [{ uuid: OP("plain"), id: "clinic", action: "own" }],
+				};
+				doc.formOrder[doc.moduleOrder[0]].unshift(plain);
+				addFixtureField(doc, plain, {
+					uuid: U("memo"),
+					id: "memo",
+					kind: "text",
+					label: proseText("Memo"),
+				});
+			}
+			doc.forms[begin].caseOperations?.push({
+				uuid: OP("convert"),
+				id: "convert",
+				action: "update",
+				caseType: "clinic",
+				target: { kind: "session" },
+				retype: "reviewed",
+			});
+			expect(codes(doc)).toEqual([]);
+			const ctx = formLinkProjectionContext(doc);
+			expect(projectAfterSubmit(doc, ctx, begin)?.links[0].children).toEqual([
+				{ type: "datum", id: "case_id", value: sessionDataRef("case_id") },
+				{ type: "command", id: position === "first" ? "m0-f0" : "m0-f1" },
+			]);
+			for (const catalog of [
+				appCaseRelationCatalog(doc),
+				new CaseRelationCatalog(catalogAsRead(doc)),
+			]) {
+				for (const type of ["visit", "clinic", "reviewed"])
+					expect(catalog.edges(type, "district")).toEqual([district]);
+			}
+			const note = doc.caseTypes
+				?.find((type) => type.name === "reviewed")
+				?.properties.find((property) => property.name === "note");
+			if (!note) throw new Error("Expected the reviewed case's note.");
+			note.data_type = "date";
+			expectDateConflict(doc, inspect, "inspect");
+
+			// Opening the menu afresh cannot give Inspect the converted ID.
+			delete doc.forms[begin].formLinks;
+			doc.forms[begin].postSubmit = "app_home";
+			expect(codes(doc)).toEqual([]);
+			expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual(
+				[],
+			);
+		},
+	);
 
 	it("checks a saved type guard on a plain menu with Previous and no form links", () => {
 		const doc = visits("home");

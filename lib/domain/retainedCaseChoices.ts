@@ -1,6 +1,7 @@
 // The cases an Android frame can keep when the worker goes back. Match
 // choices by the physical keys the entries share, never by form-local UUID.
 import { advancedKindTriggers, advancedLoadTags } from "./advancedEntryDatums";
+import { otherwiseMayRun } from "./afterSubmit";
 import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import { orderCaseSelections } from "./caseSelectionIdentity";
 import { entrySelections } from "./entryDatumSupplies";
@@ -110,8 +111,10 @@ export function caseFrames(doc: PersistableDoc) {
 		prefixes.set(route, keys);
 		return keys;
 	};
+	const homeSuppliers = new Set<Uuid>();
 	function indexReturns(
 		considerAll: boolean,
+		linked: ReadonlySet<Uuid>,
 		add: (target: Uuid, source: Uuid) => void,
 	) {
 		const menus = projectedModulePreorder(doc);
@@ -135,7 +138,13 @@ export function caseFrames(doc: PersistableDoc) {
 				destinations: [...new Set([...screens.values()].flat())],
 				home: true,
 			};
-			for (const target of root.destinations) add(target, roots[0]);
+			// The first form supplies the ordinary picker. A link can
+			// supply its own ID before any of the other commands as well.
+			homeSuppliers.add(roots[0]);
+			for (const entry of roots)
+				if (linked.has(entry)) homeSuppliers.add(entry);
+			for (const supplier of homeSuppliers)
+				for (const target of root.destinations) add(target, supplier);
 		}
 		for (const [menu, forms] of lists) {
 			const screen = menuScreenOf(doc, menu);
@@ -170,7 +179,8 @@ export function caseFrames(doc: PersistableDoc) {
 				if (
 					!(
 						form.otherwise?.kind === "destination" &&
-						form.otherwise.destination === "previous"
+						form.otherwise.destination === "previous" &&
+						otherwiseMayRun(asWalkableDoc(doc), form)
 					) &&
 					effectivePostSubmit(doc, id) !== "previous"
 				)
@@ -205,7 +215,7 @@ export function caseFrames(doc: PersistableDoc) {
 				}
 			}
 		};
-		if (root && root.common[0] === entry) supply(root, true);
+		if (root && homeSuppliers.has(entry)) supply(root, true);
 		for (const route of previous.get(entry) ?? []) supply(route, false);
 		return links;
 	}
@@ -215,7 +225,6 @@ export function caseFrames(doc: PersistableDoc) {
 		kept,
 		firstSupplier,
 		choices: (entry: Uuid) => frame(entry).choices,
-		canReturn: (entry: Uuid) =>
-			previous.has(entry) || firstSupplier() === entry,
+		canReturn: (entry: Uuid) => previous.has(entry) || homeSuppliers.has(entry),
 	};
 }

@@ -4184,6 +4184,21 @@ function sameAtGeneratedBinds(
 	return !invalid && sameSyntax(atGuard, atOperation, { ruleSet: "form" });
 }
 
+/** The case_type leaf a generated guard reads instead of a literal
+ * (xform/caseOps.ts::computedGuardTypePath). */
+function guardTypeSource(
+	operation: NonNullable<BlockRead["proposal"]>,
+): "update" | "create" | undefined {
+	if (operation.retypeExpression !== undefined) return "update";
+	if (
+		operation.retype === undefined &&
+		(operation.typeExpression !== undefined ||
+			(operation.typeChoice !== undefined &&
+				!operation.typeChoice.reapplyPrimaryAtEnd))
+	)
+		return "create";
+}
+
 /** A guard can keep a calculation of its own, including a choice unrelated
  * to the condition on the preceding type write. Generated copies and the
  * older literal fallback stay in their existing representation. */
@@ -4216,15 +4231,8 @@ function independentGuardType(
 		);
 	const generatedValue = (node: FormSyntax | undefined) => {
 		const value = ungroup(node);
-		if (operation.retypeExpression !== undefined)
-			return readsType(value, "update");
-		if (
-			operation.retype === undefined &&
-			(operation.typeExpression !== undefined ||
-				(operation.typeChoice !== undefined &&
-					!operation.typeChoice.reapplyPrimaryAtEnd))
-		)
-			return readsType(value, "create");
+		const source = guardTypeSource(operation);
+		if (source !== undefined) return readsType(value, source);
 		return (
 			value?.kind === "string" &&
 			value.value === (operation.retype ?? operation.caseType)
@@ -5096,71 +5104,6 @@ export function readSaveToCaseBlocks(
 			!guardBeside(xform, proposal.block, guards, "type")
 		)
 			proposal = markIndexLookups(proposal, new Set());
-		if (proposal.kind === "update" || proposal.kind === "create") {
-			const typeByGuard = GUARD_KINDS.flatMap((kind) =>
-				guardsBeside(xform, proposal.block, guards, kind).map((guard) => {
-					const formula = independentGuardType(xform, guard, proposal);
-					return {
-						kind,
-						type:
-							formula === undefined
-								? heldRetypeGuardType(xform, guard)
-								: undefined,
-						formula,
-					};
-				}),
-			);
-			const lastGuard = typeByGuard.at(-1)?.kind;
-			if (lastGuard !== undefined) proposal = { ...proposal, lastGuard };
-			const guardTypeExpressions = typeByGuard.flatMap(({ kind, formula }) =>
-				formula === undefined ? [] : [{ guard: kind, ...formula }],
-			);
-			if (guardTypeExpressions.length > 0)
-				proposal = { ...proposal, guardTypeExpressions };
-			const firstType = typeByGuard[0]?.type;
-			if (
-				firstType !== undefined &&
-				typeByGuard.every(
-					({ type }) =>
-						type?.kind === firstType.kind &&
-						type.caseType === firstType.caseType,
-				)
-			) {
-				if (
-					firstType.kind === "fixed" &&
-					(proposal.retypeCondition !== undefined ||
-						firstType.caseType !== (proposal.retype ?? proposal.caseType))
-				)
-					proposal = { ...proposal, fixedRetypeGuardType: firstType.caseType };
-				else if (
-					firstType.kind === "skipped" &&
-					proposal.retypeCondition !== undefined
-				)
-					proposal = {
-						...proposal,
-						skippedRetypeGuardType: firstType.caseType,
-					};
-			} else if (typeByGuard.length > 1) {
-				const fixedGuardTypes: Partial<Record<GuardKind, string>> = {};
-				const skippedGuardTypes: Partial<Record<GuardKind, string>> = {};
-				for (const { kind, type } of typeByGuard) {
-					if (type?.kind === "skipped") skippedGuardTypes[kind] = type.caseType;
-					if (
-						type?.kind === "fixed" &&
-						(proposal.typeExpression !== undefined ||
-							proposal.typeChoice !== undefined ||
-							proposal.retypeExpression !== undefined ||
-							proposal.retypeCondition !== undefined ||
-							type.caseType !== (proposal.retype ?? proposal.caseType))
-					)
-						fixedGuardTypes[kind] = type.caseType;
-				}
-				if (Object.keys(fixedGuardTypes).length > 0)
-					proposal = { ...proposal, fixedGuardTypes };
-				if (Object.keys(skippedGuardTypes).length > 0)
-					proposal = { ...proposal, skippedGuardTypes };
-			}
-		}
 		if (proposal.kind === "create")
 			earlierCreates.set(
 				`/${root}/${[...block.path, "case", "@case_id"].join("/")}`,
@@ -5277,7 +5220,7 @@ export function readSaveToCaseBlocks(
 											),
 									)
 								: [];
-		const typed = withTargetTypes(
+		proposal = withTargetTypes(
 			retainUntypedSelectedLinks(
 				xform,
 				proposal,
@@ -5286,11 +5229,73 @@ export function readSaveToCaseBlocks(
 			),
 			reachableTypes,
 		);
+		// Compare a fixed assignment with the guard this operation would
+		// generate after resolving the ID. A literal matching the editor
+		// label can override an earlier change or a calculated type.
+		if (proposal.kind === "update" || proposal.kind === "create") {
+			const defaultLiteral =
+				proposal.retypeCondition === undefined &&
+				guardTypeSource(proposal) === undefined
+					? (proposal.retype ?? proposal.caseType)
+					: undefined;
+			const typeByGuard = GUARD_KINDS.flatMap((kind) =>
+				guardsBeside(xform, proposal.block, guards, kind).map((guard) => {
+					const formula = independentGuardType(xform, guard, proposal);
+					return {
+						kind,
+						type:
+							formula === undefined
+								? heldRetypeGuardType(xform, guard)
+								: undefined,
+						formula,
+					};
+				}),
+			);
+			const lastGuard = typeByGuard.at(-1)?.kind;
+			if (lastGuard !== undefined) proposal = { ...proposal, lastGuard };
+			const guardTypeExpressions = typeByGuard.flatMap(({ kind, formula }) =>
+				formula === undefined ? [] : [{ guard: kind, ...formula }],
+			);
+			if (guardTypeExpressions.length > 0)
+				proposal = { ...proposal, guardTypeExpressions };
+			const firstType = typeByGuard[0]?.type;
+			if (
+				firstType !== undefined &&
+				typeByGuard.every(
+					({ type }) =>
+						type?.kind === firstType.kind &&
+						type.caseType === firstType.caseType,
+				)
+			) {
+				if (firstType.kind === "fixed" && firstType.caseType !== defaultLiteral)
+					proposal = { ...proposal, fixedRetypeGuardType: firstType.caseType };
+				else if (
+					firstType.kind === "skipped" &&
+					proposal.retypeCondition !== undefined
+				)
+					proposal = {
+						...proposal,
+						skippedRetypeGuardType: firstType.caseType,
+					};
+			} else if (typeByGuard.length > 1) {
+				const fixedGuardTypes: Partial<Record<GuardKind, string>> = {};
+				const skippedGuardTypes: Partial<Record<GuardKind, string>> = {};
+				for (const { kind, type } of typeByGuard) {
+					if (type?.kind === "skipped") skippedGuardTypes[kind] = type.caseType;
+					if (type?.kind === "fixed" && type.caseType !== defaultLiteral)
+						fixedGuardTypes[kind] = type.caseType;
+				}
+				if (Object.keys(fixedGuardTypes).length > 0)
+					proposal = { ...proposal, fixedGuardTypes };
+				if (Object.keys(skippedGuardTypes).length > 0)
+					proposal = { ...proposal, skippedGuardTypes };
+			}
+		}
 		proposed.push({
 			read:
 				reachableTypes.length === 1 && advancedTarget === undefined
-					? withoutOrderingTypeWrite(xform, typed, guards)
-					: typed,
+					? withoutOrderingTypeWrite(xform, proposal, guards)
+					: proposal,
 		});
 	}
 	for (const candidate of proposed) {

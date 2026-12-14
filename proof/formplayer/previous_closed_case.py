@@ -36,9 +36,11 @@ FIRST = "ticket-a"
 OTHER = "ticket-b"
 
 
-def _link_reports(author, app_id):
+def _link_reports(author, app_id, *, register_report=False):
     """Both closes link to Report then Review. Inspect links straight to Review on an open ticket."""
-    from corehq.apps.app_manager.models import ConditionalCaseUpdate, LoadUpdateAction
+    from corehq.apps.app_manager.models import (
+        AdvancedOpenCaseAction, ConditionalCaseUpdate, FormActionCondition, LoadUpdateAction,
+    )
 
     new_advanced_module(author, app_id, REPORTS)
     _pages.new_form(author, app_id, 1)
@@ -51,6 +53,15 @@ def _link_reports(author, app_id):
     def configure(app):
         tasks, reports = app.get_modules()
         reports.case_type = "report"
+        if register_report:
+            actions = reports.get_form(0).actions
+            actions.load_update_cases = [LoadUpdateAction(
+                case_tag="visit", case_type="ticket", details_module=tasks.unique_id,
+            )]
+            actions.open_cases = [AdvancedOpenCaseAction(
+                case_tag="new_report", case_type="report", open_condition=FormActionCondition(type="always"),
+                name_update=ConditionalCaseUpdate(question_path="/data/report", update_mode="always"),
+            )]
         reports.get_form(1).actions.load_update_cases = [LoadUpdateAction(
             case_tag="subject", case_type="ticket", details_module=tasks.unique_id,
             case_properties={"review": ConditionalCaseUpdate(question_path="/data/review")},
@@ -86,12 +97,15 @@ def _link_reports(author, app_id):
             ("command", None, "'m1'"), ("command", None, "'m1-f1'"), ("datum", "case_id_subject", value),
         ], etree.tostring(frame)
     for frame in (report, intervening):
-        assert [item.get("value") for item in frame] == ["'m1'", "'m1-f0'"]
+        expected = ["'m1'", "'m1-f0'"]
+        if register_report:
+            expected.extend([SESSION + "case_id", "uuid()"])
+        assert [item.get("value") for item in frame] == expected, etree.tostring(frame)
     assert not suite.xpath("./entry[command/@id='m1-f0']/stack/*")
 
 
 @contextmanager
-def tickets(runner=None, *, link_reports=False, on_home=False):
+def tickets(runner=None, *, link_reports=False, on_home=False, register_report=False):
     database = _worker_database(
         _worker_case(FIRST, "ticket", "Ticket A"), _worker_case(OTHER, "ticket", "Ticket B"),
     )
@@ -129,7 +143,7 @@ def tickets(runner=None, *, link_reports=False, on_home=False):
         _pages.save_case_management(author, app_id, 0, 0, change=close, what="always close the ticket")
         if link_reports:
             _pages.save_case_management(author, app_id, 0, 2, change=close, what="close before assigning review")
-            _link_reports(author, app_id)
+            _link_reports(author, app_id, register_report=register_report)
         elif on_home:
             # WorkflowHelper.get_frame_children puts the shared choice before the form command.
             suite = etree.fromstring(operations.held_app(state, app_id).create_suite())
@@ -159,3 +173,13 @@ def written_report(xml):
     root = etree.fromstring(xml)
     assert not list(root.iter(f"{CASE_NS}case")), xml
     return root.findtext("{*}report")
+
+
+def registered_report(xml):
+    root = etree.fromstring(xml)
+    [case] = [row for row in root.iter(f"{CASE_NS}case") if row.find(f"{CASE_NS}create") is not None]
+    create = case.find(f"{CASE_NS}create")
+    assert create.findtext(f"{CASE_NS}case_type") == "report", xml
+    name = root.findtext("{*}report")
+    assert name and create.findtext(f"{CASE_NS}case_name") == name, xml
+    return case.get("case_id"), name
