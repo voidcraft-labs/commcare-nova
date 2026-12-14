@@ -26,19 +26,17 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check pending and explicitly supplied records against the exact selected IDs
+      - name: Resume queued visits only after the original selection
         run: |
-          npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'checks a linked .*choice on'
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check Android additional case types without preserving a named choice
+      - name: Check the same behavior on earlier sources
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=1f57f13e --worktree -- lib/preview/engine/{formLinkEvaluation,caseDataBinding,previousTask,automaticCaseCarry,formOpeningAction,formOpeningSnapshot}.ts lib/preview/{afterSubmitRouting,app-tests/submission}.ts lib/case-store/{postgres/store,submission}.ts
+          git restore --source=47e91f15 --worktree -- lib/preview/engine/pendingLinks.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t 'android checks a linked .*choice on .*automatic link' > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
-          tail -20 "$RUNNER_TEMP/controls" |cut -c1-220
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t "signed automatic links keep a pending Android visit" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360| head -60
           grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"
-          git restore --worktree -- lib/preview/engine/{formLinkEvaluation,caseDataBinding,previousTask,automaticCaseCarry,formOpeningAction,formOpeningSnapshot}.ts lib/preview/{afterSubmitRouting,app-tests/submission}.ts lib/case-store/{postgres/store,submission}.ts

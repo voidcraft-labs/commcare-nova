@@ -1393,6 +1393,8 @@ it.each([
 	{ target: "followup", caseId: "visit-2", link: "automatic" },
 	{ target: "compare visits", caseId: "visit-1", link: "automatic" },
 	{ target: "compare visits", caseId: "visit-2", link: "automatic" },
+	{ target: "registration", caseId: "visit-1", link: "automatic" },
+	{ target: "registration", caseId: "visit-2", link: "automatic" },
 	{ target: "survey", caseId: "visit-1", link: "automatic" },
 	{ target: "survey", caseId: "visit-1", link: "queued explicit ID" },
 	{ target: "survey", caseId: "visit-2", link: "queued explicit ID" },
@@ -1460,7 +1462,7 @@ it.each([
 			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
 		}
 		expect(opened.projection).toMatchObject({
-			primaryCaseIds: target === "survey" ? [] : [caseId],
+			primaryCaseIds: target === "followup" || twice ? [caseId] : [],
 			choices: [
 				...(twice ? [{ selection: reviewChoice, caseId: "visit-1" }] : []),
 				{ selection: picker, caseId },
@@ -1469,7 +1471,37 @@ it.each([
 		});
 		const last = linked.entry;
 		const formOpening = { run, module: reviews, evidence: opened.evidence };
-		if (target === "survey") {
+		if (target === "registration") {
+			// Review's frame generates a household ID after the visit choice.
+			// Both paths register the household. Only the original visit can resume.
+			const householdId = entryDatumCaseId(app, last, "new-case");
+			const saved = await submitUnbound({
+				kind: "registration",
+				entryKey: last,
+				formUuid: review,
+				formOpening,
+				attachmentRefs: [],
+				operationAnswers: {
+					root: [{ fieldUuid: reviewNote, value: "Hill household" }],
+					repeats: [],
+				},
+			});
+			expect(saved).toMatchObject({
+				kind: "registration",
+				caseId: householdId,
+				deviceJournal: { order: "2" },
+				caseDatabasePatch: {
+					rows: [
+						{
+							case_id: householdId,
+							case_type: "household",
+							case_name: "Hill household",
+							status: "open",
+						},
+					],
+				},
+			});
+		} else if (target === "survey") {
 			const saved = await submitUnbound({
 				kind: "survey",
 				entryKey: last,
