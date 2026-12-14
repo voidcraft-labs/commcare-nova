@@ -699,7 +699,10 @@ async function bringChangesIn(
 
 	/* The commit, at the head the person reviewed. */
 	const mutations = admitMutationBatch([...batch, ...ownerAnswer]);
-	const writeProjectData = async (tx: Transaction<AppDatabase>) => {
+	const writeProjectData = async (
+		tx: Transaction<AppDatabase>,
+		replacement?: BlueprintDoc,
+	) => {
 		const projectId = scope.projectId;
 		await writeBroughtInLookupTablesInTransaction(
 			tx,
@@ -712,6 +715,7 @@ async function bringChangesIn(
 				origin: answeredData.gathered.origin,
 				tables,
 				readAt: answeredData.gathered.tablesReadAt,
+				replacement,
 			},
 		);
 	};
@@ -768,7 +772,8 @@ async function bringChangesIn(
 				 * back (a moved head, a refused gate, a moved baseline) creates,
 				 * refreshes and adopts no table. */
 				...(tables.length > 0 && {
-					projectDataWrite: ({ tx }) => writeProjectData(tx),
+					projectDataWrite: ({ tx }) =>
+						writeProjectData(tx, answer?.committed ?? targetDoc),
 				}),
 				inTransaction: async ({ tx, seq: at }) => {
 					await recordHqChangesTaken(

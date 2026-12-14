@@ -450,6 +450,14 @@ reader uses the same rule with the table definitions of the reading. This
 includes a column reached through a Hidden Value, even if only its
 calculation or starting answer changed.
 
+The internal `reservedName: "lookup"` records a held opening day supplied
+through a Hidden Value that reads a table. Editors see the same read-only
+mark as for other held writes. Earlier commands settled a true mark
+implicitly without knowing a Hidden Value's column type. The reducer
+reproduces those commands and the commit gate adds a patch only when the
+Project calls for a different decision. An older unmarked answer can
+still be read. Editing it to supply Text now fails the assignment check.
+
 Marked Save to Case writes of `date_opened`, `last_modified`, `case_id` and
 `status` cannot set the types of those standard properties
 (`standardCaseProperties.ts::isSavedCaseMetadataWrite`). Different forms can

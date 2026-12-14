@@ -89,6 +89,55 @@ function unmarkedHiddenLookup() {
 	return historical;
 }
 
+it.each(["date", "text"] as const)(
+	"checks a %s lookup captured after moving its starting answer ahead of the opening day",
+	(type) => {
+		const doc = unmarkedHiddenLookup();
+		const source = testUuid("visit-reference-day");
+		doc.fields[CLOSED_FIELD] = {
+			uuid: CLOSED_FIELD,
+			kind: "hidden",
+			id: "visit_day",
+			answerType: "untyped",
+			default_value: term(formField(source)),
+		};
+		doc.fields[source] = {
+			uuid: source,
+			kind: "hidden",
+			id: "starting_value",
+			answerType: "untyped",
+			default_value: lookup(type === "date" ? valueColumnId : labelColumnId),
+		};
+		doc.fieldOrder[FORM].push(source);
+		doc.fieldParent[source] = FORM;
+		const context = tables("text");
+		expectAdmittedDoc(doc, context);
+		// At first the copy runs before its source and captures a blank.
+		// The move changes which value it captures without editing a formula.
+		const result = mutationCommitVerdict(
+			doc,
+			[
+				{
+					kind: "moveField",
+					uuid: CLOSED_FIELD,
+					toParentUuid: FORM,
+					after: source,
+				},
+			],
+			context,
+		);
+		if (type === "date") {
+			if (!result.ok) throw new Error(JSON.stringify(result.findings));
+			expect(write(result.nextDoc)?.reservedName).toBeUndefined();
+		} else {
+			if (result.ok) throw new Error("The earlier answer supplied text.");
+			expect(result.findings.map(({ code }) => code)).toContain(
+				"CASE_OPERATION_EXPRESSION_TYPE",
+			);
+		}
+	},
+);
+
 function withoutOpeningMark(doc: BlueprintDoc) {
 	const expected = structuredClone(toPersistableDoc(doc));
 	const opening = write(expected);

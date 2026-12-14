@@ -114,6 +114,11 @@ so returning to a Text or Time value restores a needed mark. A peer
 changing a column or question type can also change that verdict.
 An edit to a Hidden Value that supplies the opening day counts even
 when the case write still refers to exactly the same question.
+The builder gives `commitDoc` the lookup definitions used for the edit.
+For an older unmarked Hidden Value that reads Text, history remembers the
+exact assignment the edit replaced. Undo can restore its exception only
+if the inverse still restores that assignment after any intervening edits.
+The current gate judges the result and records the commands peers replay.
 
 The public `Mutation` union has one strict `mutationSchema`, used identically by builder, SA/MCP, commit, accepted rows, events, streams, diffs, undo, and replay from the canonical baseline. Mutation rows before that baseline are archived audit data and never parse through the current schema. There is no `replaceForm`: a whole-form result decomposes into `updateForm` plus granular field changes. There are no `notify*` mutations or reducer metadata channels.
 

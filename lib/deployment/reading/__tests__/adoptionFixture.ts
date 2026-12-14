@@ -26,6 +26,12 @@ import {
 } from "@/__tests__/helpers/retainedHqReads";
 import type { AdoptedAppReceipt } from "@/lib/db/appGenesis";
 import { getAppDb } from "@/lib/db/pg";
+import {
+	createLookupRow,
+	createLookupTable,
+	getLookupFixtureData,
+} from "@/lib/lookup/service";
+import type { LookupScope } from "@/lib/lookup/types";
 import { createFromReview } from "../create";
 import { authorizeBringIn, readHqAppForReview } from "../read";
 import type {
@@ -62,6 +68,28 @@ export function fixtureKey(projectId: string): ReadingKey {
 		domain: FIXTURE_DOMAIN,
 		remoteAppId: FIXTURE_REMOTE_APP_ID,
 	};
+}
+
+/** A Project table with the same names as HQ's district table. The name
+ * column holds dates in Nova and plain text in CommCare HQ. */
+export async function projectDistrictDays(scope: LookupScope) {
+	const table = await createLookupTable(scope, {
+		name: "Districts",
+		tag: "district",
+		columns: [
+			{ wireName: "code", label: "Code", dataType: "text" },
+			{ wireName: "name", label: "Day", dataType: "date" },
+		],
+	});
+	const [code, day] = table.columns;
+	await createLookupRow(scope, {
+		tableId: table.id,
+		expectedTableRevision: table.tableRevision,
+		toIndex: 0,
+		values: { [code.id]: "east", [day.id]: "2026-05-08" },
+	});
+	const lookup = await getLookupFixtureData(scope, [table.id]);
+	return { table, code, day, lookup };
 }
 
 type Body = Record<string, unknown>;

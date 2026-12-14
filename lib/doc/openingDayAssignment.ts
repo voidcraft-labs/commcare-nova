@@ -101,7 +101,9 @@ export function openingDayRestores(
 				if (
 					unchanged &&
 					before.fields === after.fields &&
-					before.fieldOrder === after.fieldOrder
+					before.fieldOrder === after.fieldOrder &&
+					before.forms[form]?.openingAssignments ===
+						after.forms[form]?.openingAssignments
 				)
 					continue;
 				types ??= lookupTypeIndex(context);

@@ -879,6 +879,7 @@ async function checkOpeningDaysOnAdoption(
 	projectId: string,
 	tableId: LookupTableId,
 	retyped: readonly LookupColumnId[],
+	replacement?: BlueprintDoc,
 ): Promise<void> {
 	const readers = await tx
 		.selectFrom("lookup_column_references")
@@ -896,7 +897,10 @@ async function checkOpeningDaysOnAdoption(
 			.where("app.id", "=", appId)
 			.executeTakeFirst();
 		if (!row) continue;
-		const doc = hydrateReferenceApp(row);
+		// The app being replaced still has its old edges until the commit
+		// installs the reviewed document. Only its surviving writes matter.
+		const doc =
+			replacement?.appId === appId ? replacement : hydrateReferenceApp(row);
 		const days = [...tableOpeningDays(doc)];
 		if (!days.length) continue;
 		const snapshot = await readLookupDefinitionsInTransaction(
@@ -1001,6 +1005,8 @@ export async function refreshManagedLookupTableInTransaction(
 				/** The table becomes managed in CommCare HQ. */
 				readonly mode: "adopt";
 				readonly reviewed: ManagedTableReviewed;
+				/** The reader this transaction replaces, if any. */
+				readonly replacement?: BlueprintDoc;
 		  }
 	),
 ): Promise<ManagedRefreshReceipt> {
@@ -1260,7 +1266,7 @@ export async function refreshManagedLookupTableInTransaction(
 	// Text, in adopt mode, for every column that stays. Nothing stored is
 	// coerced: the rows below are CommCare HQ's strings, and a kept column
 	// holds no cells.
-	if (mode === "adopt") {
+	if (input.mode === "adopt") {
 		const retyped = stored
 			.filter(
 				(column) =>
@@ -1269,7 +1275,13 @@ export async function refreshManagedLookupTableInTransaction(
 			)
 			.map((column) => column.id);
 		if (retyped.length > 0) {
-			await checkOpeningDaysOnAdoption(tx, scope.projectId, tableId, retyped);
+			await checkOpeningDaysOnAdoption(
+				tx,
+				scope.projectId,
+				tableId,
+				retyped,
+				input.replacement,
+			);
 			await tx
 				.updateTable("lookup_columns")
 				.set({ data_type: "text" })

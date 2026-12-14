@@ -31,8 +31,14 @@ import {
 	read as placementRead,
 } from "@/lib/commcare/__tests__/placementFixture";
 import { expandDoc } from "@/lib/commcare/expander";
+import { wireTable } from "@/lib/commcare/lookup/__tests__/lookupWireCorpus";
 import { planPlacements } from "@/lib/commcare/placement";
 import { runValidation } from "@/lib/commcare/validator/runner";
+import {
+	lookupContextOf,
+	readBackInput,
+	servedExport,
+} from "@/lib/deployment/reading/__tests__/novaReading";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { planDatetimeSplit } from "@/lib/doc/datetimeSplit";
 import {
@@ -44,18 +50,31 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import { applyMutations } from "@/lib/doc/mutations";
 import type {
 	BlueprintDoc,
+	CaseOperation,
 	CaseOperationWrite,
 	CasePropertyDataType,
 } from "@/lib/domain";
 import { NEW_APP_SETTINGS } from "@/lib/domain";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
-import { dateCoerce, formField, literal, term } from "@/lib/domain/expression";
+import {
+	dateCoerce,
+	eq,
+	formField,
+	ifExpr,
+	literal,
+	matchAll,
+	now,
+	tableLookup,
+	term,
+} from "@/lib/domain/expression";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { proseText } from "@/lib/domain/prose";
+import { parseLookupRevision } from "@/lib/lookup/schema";
 import { type LaneReadInput, readForLane } from "@/proof/reader/laneReading";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { heldAppOf } from "../../held";
-import { readHqApp } from "./heldReading";
+import { readHqApp as readWithLookup } from "../../index";
+import { gateRefusal, readHqApp } from "./heldReading";
 
 type Modules = {
 	forms: {
@@ -475,6 +494,122 @@ it.each(["relevant", "default", "preload"])(
 				"/data/observed",
 			);
 		}
+	},
+);
+
+// Both blocks read the same calculated answer. Its clock bind can be
+// automatic only if the opening day supplies it through the earlier save.
+it.each(["copy", "typed note", "clock or text"] as const)(
+	"settles a lookup shared by two Save to Case blocks (%s)",
+	async (variant) => {
+		const mixed = variant === "clock or text";
+		const explicit = variant !== "copy";
+		const table = wireTable("visits", [
+			{ name: "arrival", type: mixed ? "text" : "date" },
+		]);
+		const lookup = {
+			projectId: "project",
+			projectRevision: parseLookupRevision("1"),
+			definitions: [table],
+			rowsByTable: new Map([[table.id, []]]),
+		};
+		const form = testUuid("opening-visit");
+		const name = testUuid("opening-name");
+		const input = testUuid("opening-input");
+		const seen = testUuid("opening-seen");
+		const copy = term(formField(input));
+		const value = term(formField(seen));
+		const create = (id: string, write: CaseOperationWrite): CaseOperation => ({
+			uuid: testUuid(id),
+			id,
+			action: "create",
+			caseType: id,
+			target: { kind: "new" },
+			name: term(formField(name)),
+			placement: { kind: "save-to-case", path: ["nova_operations", id] },
+			writes: [write],
+		});
+		const note = create("record", {
+			property: "arrival_note",
+			value,
+			...(explicit && { untypedAnswer: true }),
+		});
+		const opening = create("visit", {
+			property: "date_opened",
+			value,
+			...(mixed && { reservedName: "lookup" }),
+		});
+		const doc = buildDoc(
+			{
+				caseTypes: [
+					{ name: "patient", properties: [] },
+					{ name: "visit", properties: [] },
+					{
+						name: "record",
+						properties: [
+							{
+								name: "arrival_note",
+								label: "Arrival note",
+								...(variant === "typed note" && { data_type: "text" as const }),
+							},
+						],
+					},
+				],
+				modules: [
+					{
+						name: "Patients",
+						caseType: "patient",
+						forms: [
+							{
+								uuid: form,
+								name: "Arrival",
+								type: "followup",
+								fields: [
+									f({ kind: "text", uuid: name, id: "case_name" }),
+									f({
+										kind: "hidden",
+										uuid: input,
+										id: "arrival",
+										calculate: tableLookup(
+											table.id,
+											table.columns[0].id,
+											matchAll(),
+										),
+									}),
+									f({
+										kind: "hidden",
+										uuid: seen,
+										id: "seen",
+										...(explicit && { answerType: "datetime" }),
+										calculate: mixed
+											? ifExpr(eq(formField(name), literal("now")), now(), copy)
+											: copy,
+									}),
+								],
+							},
+						],
+					},
+				],
+			},
+			(built) => {
+				built.forms[form].caseOperations = [note, opening];
+			},
+		);
+		const sent = servedExport(doc, { lookup });
+		const back = readWithLookup(await readBackInput(doc, sent, { lookup }));
+		expect(back.defects).toEqual([]);
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(gateRefusal(back, lookupContextOf(lookup))).toEqual([]);
+		const result = back.draft.doc;
+		const field = result.fields[seen];
+		if (field.kind !== "hidden") throw new Error("Missing hidden answer.");
+		expect(field.answerType).toBe(explicit ? "datetime" : undefined);
+		expect(
+			result.forms[form].caseOperations?.flatMap((op) => op.writes ?? []),
+		).toEqual([...(note.writes ?? []), ...(opening.writes ?? [])]);
+		expect(source(servedExport(result, { lookup }).body)).toBe(
+			source(sent.body),
+		);
 	},
 );
 

@@ -130,7 +130,9 @@ export type BlueprintDocState = BlueprintDoc & {
 	 * gated-dispatch twin of `applyMany`, called only by
 	 * `useBlueprintMutations`' gate with a verdict's `nextDoc` (produced
 	 * by the same reducer). See the implementation note for why this
-	 * exists instead of a second `applyMany` run.
+	 * exists instead of a second `applyMany` run. The gate's lookup snapshot
+	 * lets history recognize older unmarked Hidden Values. No table or
+	 * column definition stays in the history.
 	 */
 	commitDoc: (
 		next: BlueprintDoc,

@@ -26,14 +26,20 @@ import {
 	type ProseTemplate,
 	type Uuid,
 } from "@/lib/domain";
+import {
+	caseWriteValueField,
+	formCaseWriteViews,
+} from "@/lib/domain/caseWriteViews";
 import { and } from "@/lib/domain/expression/builders";
 import {
+	type ExpressionFacts,
 	expressionFacts,
 	type LookupTypeIndex,
 	referencedCountResults,
 	slotContext,
 } from "@/lib/domain/expression/context";
 import { formStructure } from "@/lib/domain/expression/formStructure";
+import { openingDayAnswerFacts } from "@/lib/domain/expression/inference";
 import type {
 	Expression,
 	ExpressionSlotRef,
@@ -45,6 +51,7 @@ import {
 } from "@/lib/domain/localization";
 import { expressionSlotValue } from "@/lib/domain/referenceSlots";
 import { planRepeatCountCarriers } from "@/lib/domain/repeatCount";
+import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
 import { TriggerDag } from "@/lib/preview/engine/triggerDag";
 import { availableCasesNodeset, caseOptionsNodeset } from "../../caseOptions";
 
@@ -1192,6 +1199,129 @@ function emittedHiddenBind(
 			writes,
 		) ?? undefined
 	);
+}
+
+/** A provisional metadata mark hides the opening date from the automatic
+ * bind. Try the automatic answer and the final marks together. Otherwise
+ * an explicit clock chosen while the mark stood can itself affect the
+ * judgment of a starting answer or a copy.
+ *
+ * A bare sibling update may have acquired untypedAnswer from that same
+ * clock. Recalculate.wrapData keeps calculated strings even under a clock
+ * bind. Only a proven string day going to an otherwise untyped property
+ * can lose that annotation. A real clock branch needs its conversion. */
+export function settleOpeningDayBindings(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	tables: LookupTypeIndex,
+	settle: (candidate: BlueprintDoc) => BlueprintDoc,
+): BlueprintDoc {
+	const blocks = new Set(
+		(doc.forms[formUuid]?.caseOperations ?? [])
+			.filter(
+				(op) =>
+					op.placement?.kind === "save-to-case" &&
+					!op.typeExpression &&
+					!op.retypeExpression &&
+					!(op.action === "create" && op.typeChoice),
+			)
+			.map((op) => op.uuid),
+	);
+	if (!blocks.size) return settle(doc);
+	const automatic = new Set<Uuid>();
+	const writes = formCaseWriteViews(doc, formUuid);
+	let outputs: ExpressionFacts["submittedOutputs"];
+	for (const [uuid, views] of writes) {
+		const field = doc.fields[uuid];
+		if (
+			field?.kind !== "hidden" ||
+			field.answerType !== "datetime" ||
+			!views.some(
+				(view) =>
+					view.property === CASE_OPENED_DAY_PROPERTY &&
+					blocks.has(view.operationUuid) &&
+					!view.via,
+			) ||
+			views.some((view) => view.calendarDay)
+		)
+			continue;
+		const bare = views.filter((view) => view.untypedAnswer);
+		if (bare.length) {
+			if (
+				bare.some(
+					(view) =>
+						view.via ||
+						view.fromLinkedRecord ||
+						view.destination === "worker-record" ||
+						!blocks.has(view.operationUuid),
+				)
+			)
+				continue;
+			outputs ??= openingDayAnswerFacts(doc, tables).submittedOutputs;
+			const results = outputs?.get(uuid);
+			if (
+				!results?.some((result) => !result.blank) ||
+				results.some(
+					(result) =>
+						!result.blank &&
+						(result.clockLost ||
+							result.held !== "string" ||
+							(result.type !== "date" && !result.isoDateText)),
+				)
+			)
+				continue;
+		}
+		automatic.add(uuid);
+	}
+	// One proposal per form. If some answers still need their chosen bind,
+	// put them back and check the others against that catalog too.
+	while (automatic.size) {
+		const trial = settle(
+			withCandidate(doc, (draft) => {
+				for (const uuid of automatic) {
+					const field = draft.fields[uuid];
+					if (field?.kind === "hidden") delete field.answerType;
+				}
+				for (const op of draft.forms[formUuid].caseOperations ?? []) {
+					if (!blocks.has(op.uuid)) continue;
+					for (const write of op.writes ?? []) {
+						if (!write.untypedAnswer) continue;
+						const read = caseWriteValueField(write.value);
+						if (read && automatic.has(read.field)) delete write.untypedAnswer;
+					}
+				}
+			}),
+		);
+		const types = effectiveCaseTypes(trial);
+		const count = automatic.size;
+		for (const uuid of automatic) {
+			const views = fieldCaseWriteViews(trial, uuid);
+			if (
+				!views.some(
+					(view) =>
+						view.property === CASE_OPENED_DAY_PROPERTY &&
+						blocks.has(view.operationUuid) &&
+						!view.savedMetadata,
+				) ||
+				hiddenAnswerTypeOf(
+					emittedHiddenBind(trial, trial.fields[uuid], views),
+				) !== "datetime" ||
+				writes
+					.get(uuid)
+					?.some(
+						(view) =>
+							view.untypedAnswer &&
+							types
+								.find((type) => type.name === view.caseType)
+								?.properties.find((property) => property.name === view.property)
+								?.data_type !== undefined,
+					)
+			)
+				automatic.delete(uuid);
+		}
+		if (automatic.size === count) return trial;
+	}
+	return settle(doc);
 }
 
 /** An intermediate clock can also supply a name or an owner. These

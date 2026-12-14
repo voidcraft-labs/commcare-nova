@@ -790,7 +790,14 @@ export function settleLookupCaseWrites(
 					!openingDayInputs(doc, write.value).indirect
 				)
 					continue;
-				if (openingDayWriteNeedsMark(doc, form, operation, write, types)) {
+				const needed = openingDayWriteNeedsMark(
+					doc,
+					form,
+					operation,
+					write,
+					types,
+				);
+				if (needed !== false) {
 					const implicit = pending.implicitClears
 						?.get(form)
 						?.find(
@@ -802,10 +809,12 @@ export function settleLookupCaseWrites(
 						// Only a previously marked answer can have an implicit
 						// clear. Keep its exception under the Project's types.
 						const list = restored.get(form) ?? [];
-						list.push({ ...implicit, held: "lookup" });
+						list.push({ ...implicit, held: needed ? "lookup" : true });
 						restored.set(form, list);
 						continue;
 					}
+					// The structural check reports a missing table or column.
+					if (needed === undefined) continue;
 					const oldOperation = pending.before.forms[form]?.caseOperations?.find(
 						(op) => op.uuid === operation.uuid,
 					);

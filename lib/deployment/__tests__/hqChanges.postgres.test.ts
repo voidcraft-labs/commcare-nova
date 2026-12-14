@@ -53,7 +53,12 @@ import {
 	retainedReadingRead,
 } from "@/__tests__/helpers/retainedHqReads";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	caseListConfig,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { withProjectContext } from "@/lib/case-store";
 import { PostgresCaseStore } from "@/lib/case-store/postgres/store";
 import { HeuristicCaseGenerator } from "@/lib/case-store/sample/heuristic";
@@ -73,7 +78,12 @@ import {
 import { applyBlueprintChangeProposal } from "@/lib/db/__tests__/admittedWriterTestHelpers";
 import { setupAppStateTestDb } from "@/lib/db/__tests__/appStateTestDb";
 import type { ApplyBlueprintChangeArgs } from "@/lib/db/applyBlueprintChange";
-import { loadApp, restoreApp, softDeleteApp } from "@/lib/db/apps";
+import {
+	loadApp,
+	repairLookupReferenceEdges,
+	restoreApp,
+	softDeleteApp,
+} from "@/lib/db/apps";
 import {
 	hydratePersistedBlueprint,
 	toPersistableDoc,
@@ -92,8 +102,10 @@ import {
 	formField,
 	gt,
 	literal,
+	matchAll,
 	sessionContext,
 	sessionUser,
+	tableLookup,
 	term,
 } from "@/lib/domain/expression";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
@@ -105,7 +117,13 @@ import {
 	readManagedTableReview,
 	takeOverManagedLookupTableInTransaction,
 } from "@/lib/lookup/managed";
-import { getLookupTable, updateLookupTableTag } from "@/lib/lookup/service";
+import {
+	createLookupRow,
+	createLookupTable,
+	getLookupFixtureData,
+	getLookupTable,
+	updateLookupTableTag,
+} from "@/lib/lookup/service";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
 import { continueAppTest, startAppTest } from "@/lib/preview/app-tests/service";
 import { webAppsDevice } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
@@ -130,6 +148,7 @@ import {
 	HQ_CHANGES_OWNER_RULE_NOT_OFFERED,
 	hqChangesPublishingStoppedLine,
 } from "@/lib/publish/hqChangesCopy";
+import { READING_REFUSAL_COPY } from "@/lib/publish/hqReadingCopy";
 import { PLAN_FEATURE_IDS } from "@/lib/publish/planFeatures";
 import { downloadAssetBytes } from "@/lib/storage/media";
 import {
@@ -174,6 +193,7 @@ import {
 	serveFixtureTables,
 	withIcons,
 } from "../reading/__tests__/adoptionFixture";
+import { servedExport } from "../reading/__tests__/novaReading";
 import {
 	EMITTED_KEYED_PREFIX,
 	keyedCreateApp,
@@ -3840,6 +3860,146 @@ describe("a bring-in of changes made in CommCare HQ to a case app", () => {
 				.execute(),
 		};
 	}
+
+	it("adopts a table when discarding the opening day edit removes its last Date dependency", async () => {
+		const appId = await broughtIn(clinic({}));
+		const actor = scope(appId);
+		const author = { projectId: E2E_PROJECT, actorId: MEMBER, role: "owner" };
+		const table = await createLookupTable(author, {
+			name: "Districts",
+			tag: "district",
+			columns: [
+				{ wireName: "code", label: "Code", dataType: "text" },
+				{ wireName: "name", label: "Day", dataType: "date" },
+			],
+		});
+		const [code, day] = table.columns;
+		await createLookupRow(author, {
+			tableId: table.id,
+			expectedTableRevision: table.tableRevision,
+			toIndex: 0,
+			values: { [code.id]: "east", [day.id]: "2026-05-08" },
+		});
+		const visit = Object.values((await headDocOf(appId)).forms).find(
+			(form) => form.type === "followup",
+		);
+		if (!visit) throw new Error("Expected a follow-up form.");
+		const operation = testUuid("local-opening-day");
+		const edit = (id: string, add: boolean) =>
+			applyBlueprintChangeProposal({
+				appId: id,
+				userId: MEMBER,
+				expectedProjectId: E2E_PROJECT,
+				batchId: crypto.randomUUID(),
+				kind: "autosave",
+				guard: {
+					mutations: [
+						{
+							kind: "updateForm",
+							uuid: visit.uuid,
+							patch: {},
+							caseOperationChange: add
+								? {
+										operation: "add",
+										value: {
+											uuid: operation,
+											id: "visit_day",
+											action: "update",
+											caseType: "patient",
+											target: { kind: "session" },
+											writes: [
+												{
+													property: "date_opened",
+													value: tableLookup(table.id, day.id, matchAll()),
+												},
+											],
+										},
+									}
+								: { operation: "remove", uuid: operation },
+						},
+					],
+				},
+			});
+		await edit(appId, true);
+		const sibling = await h.seedAppWithBlueprint(await headDocOf(appId), {
+			owner: MEMBER,
+			projectId: E2E_PROJECT,
+		});
+		await repairLookupReferenceEdges(sibling);
+
+		// HQ introduced the same table as a choice list. That app can take
+		// text labels once its unpublished Date opened edit is discarded.
+		const remote = clinic({});
+		addFixtureField(remote, testUuid("emission-visit"), {
+			uuid: testUuid("visit-district"),
+			id: "district",
+			kind: "single_select",
+			label: proseText("District"),
+			optionsSource: {
+				kind: "lookup",
+				tableId: table.id,
+				valueColumnId: code.id,
+				labelColumnId: day.id,
+			},
+		});
+		const lookup = await getLookupFixtureData(author, [table.id]);
+		const served = summarizeServedHqApp({
+			...servedExport(remote, { lookup }).body,
+			version: 3,
+		});
+		const take = () =>
+			withHttpPeer(async (peer) => {
+				serveEmission(peer, served, 2, false);
+				serveFixtureTables(peer, 2);
+				const review = await reviewHqChanges(actor, KEY_TARGET, {
+					onEvent: () => {},
+				});
+				if (review.kind !== "changes") throw new Error(JSON.stringify(review));
+				expect(review.novaChanges.length).toBeGreaterThan(0);
+				return bringInHqChanges(
+					actor,
+					KEY_TARGET,
+					{
+						readingId: review.readingId,
+						reviewDigest: review.reviewDigest,
+						discardNovaChanges: true,
+						tableChoices: { district: "use-commcare-hq" },
+					},
+					{ onEvent: () => {} },
+				);
+			});
+		const before = await everythingTaken(appId);
+		const original = await getLookupTable(author, table.id);
+		expect(await take()).toEqual({
+			kind: "refused",
+			message: READING_REFUSAL_COPY.table_opening_day,
+		});
+		expect(await everythingTaken(appId)).toEqual(before);
+		expect(await getLookupTable(author, table.id)).toEqual(original);
+
+		await edit(sibling, false);
+		expect(await take()).toMatchObject({ kind: "brought-in", discarded: true });
+		const taken = await headDocOf(appId);
+		expect(
+			taken.forms[visit.uuid].caseOperations?.some(
+				(change) => change.uuid === operation,
+			),
+		).toBe(false);
+		expect(Object.values(taken.fields)).toContainEqual(
+			expect.objectContaining({
+				id: "district",
+				optionsSource: expect.objectContaining({
+					tableId: table.id,
+					labelColumnId: day.id,
+				}),
+			}),
+		);
+		const adopted = await getLookupTable(author, table.id);
+		expect(adopted.hq?.managedBy).toBe("commcare-hq");
+		expect(
+			adopted.columns.find((column) => column.id === day.id)?.dataType,
+		).toBe("text");
+	});
 
 	it("answers the gate's refusal with each finding's own sentence, and writes nothing", async () => {
 		const appId = await broughtIn(clinic({ households: true }));

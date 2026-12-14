@@ -92,7 +92,10 @@ import { readExpansionSteps, readProjectionInputs } from "../projectionInputs";
 import { provisionalDocument } from "../provisional";
 import { sameXPathText } from "../syntaxCompare";
 import type { DraftField, ReadXForm } from "../xform";
-import { clockBindingTrial } from "../xform/afterBinding";
+import {
+	clockBindingTrial,
+	settleOpeningDayBindings,
+} from "../xform/afterBinding";
 import { absolutePath } from "../xform/generated";
 import {
 	advancedCaseNameReads,
@@ -1049,15 +1052,18 @@ function settleHeldOpeningDays(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 ): BlueprintDoc {
-	const flips = caseWriteMarkFlips(
-		doc,
-		formUuid,
-		(operation) => operation.placement?.kind === "save-to-case",
-		lookupTypes({ lookup: ctx.input.lookup.definitions }),
-	);
-	if (flips.length === 0) return doc;
-	return withCandidate(doc, (draft) => {
-		applyCaseWriteMarkFlips(draft.forms[formUuid]?.caseOperations, flips);
+	const tables = lookupTypes({ lookup: ctx.input.lookup.definitions });
+	return settleOpeningDayBindings(doc, formUuid, tables, (candidate) => {
+		const flips = caseWriteMarkFlips(
+			candidate,
+			formUuid,
+			(operation) => operation.placement?.kind === "save-to-case",
+			tables,
+		);
+		if (flips.length === 0) return candidate;
+		return withCandidate(candidate, (draft) => {
+			applyCaseWriteMarkFlips(draft.forms[formUuid]?.caseOperations, flips);
+		});
 	});
 }
 

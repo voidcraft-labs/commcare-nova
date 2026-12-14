@@ -4,7 +4,12 @@ import { produce } from "immer";
 import { sql } from "kysely";
 import { expect, it, vi } from "vitest";
 import { testUuid as profileUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import {
+	buildDoc,
+	caseListConfig,
+	type FieldSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import { getWorkSnapshot } from "@/lib/agent/authoring/session";
 import { readCheckpointReceipt } from "@/lib/agent/change-set/commit";
 import { canonicalJsonDigest } from "@/lib/agent/change-set/digest";
@@ -33,7 +38,13 @@ import type {
 	CaseOperationWrite,
 	PersistableDoc,
 } from "@/lib/domain";
-import { matchAll, tableLookup } from "@/lib/domain/expression/builders";
+import {
+	formField,
+	literal,
+	matchAll,
+	tableLookup,
+	term,
+} from "@/lib/domain/expression/builders";
 import { proseText } from "@/lib/domain/prose";
 import { log } from "@/lib/logger";
 import { createLookupTable } from "@/lib/lookup/service";
@@ -1042,6 +1053,7 @@ function heldReservedDoc(
 		reservedName: true,
 		value: { kind: "term", term: { kind: "literal", value: "reviewed" } },
 	},
+	...fields: FieldSpec[]
 ): {
 	readonly doc: BlueprintDoc;
 	readonly moduleUuid: string;
@@ -1079,6 +1091,7 @@ function heldReservedDoc(
 								id: "nickname",
 								label: proseText("Nickname"),
 							}),
+							...fields,
 						],
 					},
 				],
@@ -1112,9 +1125,9 @@ function heldReservedDoc(
 	return { doc, moduleUuid, formUuid, operationUuid, answer };
 }
 
-it("reopens and saves the same private edit when a Date column replaces a Text lookup for the opening day", async () => {
+async function visitTable() {
 	await h.seedProjectMember("creator", PROJECT, "owner");
-	const table = await createLookupTable(
+	return createLookupTable(
 		{ actorId: "creator", projectId: PROJECT, role: "owner" },
 		{
 			name: "Visits",
@@ -1125,6 +1138,20 @@ it("reopens and saves the same private edit when a Date column replaces a Text l
 			],
 		},
 	);
+}
+
+function openingDayWrite(
+	app: PersistableDoc | undefined,
+	formUuid: string,
+	operationUuid: string,
+) {
+	return app?.forms[formUuid].caseOperations
+		?.find((op) => op.uuid === operationUuid)
+		?.writes?.find((write) => write.property === "date_opened");
+}
+
+it("reopens and saves the same private edit when a Date column replaces a Text lookup for the opening day", async () => {
+	const table = await visitTable();
 	const [note, day] = table.columns;
 	const property = "date_opened";
 	const held = {
@@ -1135,9 +1162,7 @@ it("reopens and saves the same private edit when a Date column replaces a Text l
 	const { doc, formUuid, operationUuid } = heldReservedDoc(held);
 	await seedCanonical(doc);
 	const opening = (app: PersistableDoc | undefined) =>
-		app?.forms[formUuid].caseOperations
-			?.find((op) => op.uuid === operationUuid)
-			?.writes?.find((write) => write.property === property);
+		openingDayWrite(app, formUuid, operationUuid);
 	await withMcpClient(register, async (client) => {
 		const { work_id } = await begin(client, doc.appId);
 		const edit = {
@@ -1226,6 +1251,77 @@ it("reopens and saves the same private edit when a Date column replaces a Text l
 		]);
 		expect((await loadApp(doc.appId))?.blueprint).toEqual(candidate);
 	});
+});
+
+it("saves a resumed Hidden Value edit whose single command already cleared the opening day exception", async () => {
+	const table = await visitTable();
+	const fieldUuid = profileUuid("visit-day");
+	const write = { property: "date_opened", value: term(formField(fieldUuid)) };
+	const held = { ...write, reservedName: true as const };
+	const { doc, formUuid, operationUuid } = heldReservedDoc(held, {
+		uuid: fieldUuid,
+		kind: "hidden",
+		id: "visit_day",
+		calculate: term(literal("later")),
+	});
+	await seedCanonical(doc);
+	const staged = await withMcpClient(register, async (client) => {
+		const { work_id } = await begin(client, doc.appId);
+		return call(client, "edit_field", {
+			work_id,
+			request_id: "use-visit-day",
+			fieldUuid,
+			updates: {
+				calculate: "instance('visits')/visits_list/visits[true()][1]/day",
+			},
+		});
+	});
+	expect(staged).toMatchObject({ ok: true, saved: false });
+	const before = await loadApp(doc.appId);
+	expect(openingDayWrite(before?.blueprint, formUuid, operationUuid)).toEqual(
+		held,
+	);
+
+	// Before the gate knew column types, changing this calculation cleared
+	// the mark in the reducer. That private step had no case write patch.
+	const { candidateId } = parseWorkRevision(staged.revision);
+	const calculate = tableLookup(table.id, table.columns[1].id, matchAll());
+	const command = {
+		kind: "updateField",
+		uuid: fieldUuid,
+		targetKind: "hidden",
+		patch: { calculate },
+	};
+	const [step] = await loadChangeSetSteps(candidateId);
+	expect(step.mutations).toEqual([command]);
+	await withMcpClient(register, async (client) => {
+		const resumed = await call(client, "get_work", { work_id: staged.work_id });
+		expect(resumed).toMatchObject({
+			revision: staged.revision,
+			pending_changes: 1,
+			diagnostics: {
+				candidateDigest: staged.diagnostics.candidateDigest,
+				canCommit: true,
+			},
+		});
+		const saved = await call(client, "save_work", {
+			work_id: staged.work_id,
+			request_id: "save-visit-day",
+			expected_revision: resumed.revision,
+		});
+		expect(saved.success).toBe(true);
+	});
+	const after = await loadApp(doc.appId);
+	expect(after?.blueprint.fields[fieldUuid]).toMatchObject({ calculate });
+	expect(openingDayWrite(after?.blueprint, formUuid, operationUuid)).toEqual(
+		write,
+	);
+	expect(canonicalJsonDigest(after?.blueprint)).toBe(
+		staged.diagnostics.candidateDigest,
+	);
+	expect((await changes(doc.appId)).map((row) => row.mutations)).toEqual([
+		[command],
+	]);
 });
 
 it("keeps a reserved leaf brought in from CommCare HQ and refuses one an author adds", async () => {

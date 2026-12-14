@@ -290,7 +290,12 @@ would break exact retries, and recording only the changed document would
 leave peers and the history fold with a different app. A new undo of an
 older edit gets the same check against current column types, even if the
 original write kept an unnecessary mark. Replaying an accepted row uses
-the recorded commands alone.
+the recorded commands alone. A Hidden Value could once lose the mark
+implicitly, even when its lookup supplied Text. Preserve that reduction
+for old rows. An already saved unmarked Text assignment stays readable.
+Changing the assignment has to pass the current column check. A held
+answer whose exception depends on that lookup now records the decision
+in the write, so replay never needs a historical table snapshot.
 
 **`app_changes` is permanent history.** It is the durable edit log and realtime
 catch-up source; there is no TTL or prune. Its closed kind set is `autosave`,
