@@ -476,8 +476,10 @@ If the indexed fields change, Nova stops the publish. Changing an index
 through an HQ workbook replaces the table and its rows, even when the
 workbook includes every saved row ID. Other apps can use the same table.
 You can keep the existing index settings to publish your other changes.
-If you need a different index, you can review which apps use the table
-before planning a replacement in HQ.
+If some apps need a different index, **Create a separate table** in
+Project data lets you choose which apps use the copy. You can change
+the index on the copy before publishing it. The other apps keep using
+the original table.
 
 For some tables brought in before Nova read full row details, **Manage in Nova** checks the details before it can transfer management. The current copy remains available while it checks. You can resume from **Manage in Nova** and review the refreshed table before confirming the transfer. If HQ cannot list the rows, **Check source access** can verify them with a fresh workbook downloaded for that table. After the inventory is refreshed, you can open a new workbook review in **Manage in Nova** to confirm the transfer. If the transfer pauses, reopen the workbook review in **Manage in Nova** with the same sign-in to continue with the file you already confirmed. If the table changed in HQ, you can restart the review and download a fresh workbook.
 
