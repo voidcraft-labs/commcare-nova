@@ -26,8 +26,8 @@ export type Expectation =
 			 * and a choice alone, never the text of a number or a date
 			 * (`ruleSets.ts::isWriteAssignable`'s allowance into text). */
 			readonly identifierText?: true;
-			/** A Basic update can take the digits of a Whole Number question directly. */
-			readonly integerAnswer?: true;
+			/** A Basic update can take the submitted text of a question directly. */
+			readonly basicAnswer?: true;
 			/** A write in a block whose own type change may leave its case
 			 * under a type that declares the property a number beside one
 			 * that holds it as text (`caseTypeFormula.ts::

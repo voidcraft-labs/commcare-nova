@@ -25,16 +25,17 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Compare snapshot clocks, case names and first assignments
-        run: npm test -- --maxWorkers=2 lib/deployment/hqChanges/__tests__/plan.test.ts lib/commcare/reader/caseManagement/__tests__/{catalog,datetimeSavedStraight}.test.ts -t "a Hidden Value bound as a date and time|keeps the clock of an intermediate calculation|first yes or no answer|first HQ writes to an unused|saved through the parent link|checks a first|keeps a calculated Hidden Value"
+      - uses: ./.github/actions/pull-test-image
+      - name: Check fixed columns, worker casts and adopted declarations
+        run: npm test -- --maxWorkers=2 lib/deployment/hqChanges/__tests__/plan.test.ts lib/commcare/reader/caseManagement/__tests__/basicActions.hqShapes.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "first calendar answers|Basic follow-up answer writers|saves direct Basic question|keeps the supplied day and moves only the clock"
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the old writer against the new controls
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=772173e14737398ce2209f23179793a7f986faf3 --worktree -- lib ':!**/__tests__/**'
+          git restore --source=1699ecb3d74a7deecd7fadcf4c475bdea97421ba --worktree -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/deployment/hqChanges/__tests__/plan.test.ts lib/commcare/reader/caseManagement/__tests__/{catalog,datetimeSavedStraight}.test.ts -t "a Hidden Value bound as a date and time|keeps the clock of an intermediate calculation|first yes or no answer|first HQ writes to an unused|saved through the parent link|checks a first|keeps a calculated Hidden Value" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/deployment/hqChanges/__tests__/plan.test.ts lib/commcare/reader/caseManagement/__tests__/basicActions.hqShapes.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "first calendar answers|Basic follow-up answer writers|saves direct Basic question|keeps the supplied day and moves only the clock" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-320 | head -85
           grep -q ' FAIL ' "$RUNNER_TEMP/controls"

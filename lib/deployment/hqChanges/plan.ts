@@ -694,13 +694,17 @@ function narrowed(
 			// the label, order or other annotations Nova already holds.
 			if (read === undefined) {
 				const writers = after.writerOpinions.get(type.name)?.get(property.name);
-				if (held?.data_type === undefined || writers === undefined) continue;
-				if (writers.size === 0 && property.data_type === undefined)
-					untyped.push({ caseType: type.name, property: held });
-				if (writers.size === 0 || property.data_type === undefined) continue;
+				if (held === undefined || writers === undefined) continue;
+				if (held.data_type !== undefined && writers.size === 0) {
+					if (property.data_type === undefined)
+						untyped.push({ caseType: type.name, property: held });
+					continue;
+				}
+				if (property.data_type === undefined) continue;
 				// The canonical app omitted this unused property. It receives
-				// the reader's new declaration through addCaseProperty, including
-				// an omitted type where the new writers supply it by inference.
+				// the reader's declaration through addCaseProperty. Even a label
+				// alone suppresses that add here, so take the same declaration
+				// without turning a type supplied only by inference into one.
 				const incoming = catalogProperty(T, type.name, property.name);
 				// A linked answer alone can leave the property out of the
 				// reader's catalog. Keep a compatible annotation only if it
@@ -708,6 +712,7 @@ function narrowed(
 				// a full moment into a day. A day already reads as date.
 				if (
 					incoming === undefined &&
+					held.data_type !== undefined &&
 					!joined &&
 					!(property.data_type === "datetime" && held.data_type === "date") &&
 					declaredTypeHolds(property.data_type, held.data_type)

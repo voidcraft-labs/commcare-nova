@@ -1135,7 +1135,7 @@ function fixedTextGuard(step: ProgramStep, write: CaseOperationWrite) {
 		!step.blankSavesNothing &&
 		!write.via &&
 		!write.fromLinkedRecord &&
-		step.basicIntegerAnswers?.has(write.property)
+		step.basicDirectAnswers?.has(write.property)
 	)
 		return false;
 	return (
@@ -1172,8 +1172,8 @@ function guardedFacet(
 	if (facet === "rename" && step.nativeRenameSource !== undefined)
 		return step.nativeRenameSource === "trimmed";
 	if (
-		(facet === "rename" && step.basicIntegerAnswers?.has("case_name")) ||
-		(facet === "owner" && step.basicIntegerAnswers?.has("owner_id"))
+		(facet === "rename" && step.basicDirectAnswers?.has("case_name")) ||
+		(facet === "owner" && step.basicDirectAnswers?.has("owner_id"))
 	)
 		return false;
 	if (writesFromBasicUserProperties(step) || step.advancedWorkerLoad)
@@ -4837,11 +4837,17 @@ async function resolveOperationProgram(
 			};
 			valuesByInstance.set(slot.instance, bag);
 		}
+		// Save only if changed compares the question before wrapData
+		// narrows a Decimal for the untyped name or owner update.
+		const raw = valueResults[slotIndex];
+		if (slot.kind === "rename" || slot.kind === "owner") {
+			bag[slot.kind] = raw;
+			continue;
+		}
 		// A selected branch can supply a number even when the form
 		// declares a text result. A raw case scalar receives the same
 		// spelling as a later read of that leaf. A trim guard already
 		// applied string(), and properties have their own storage rules.
-		const raw = valueResults[slotIndex];
 		const value =
 			typeof raw === "number" &&
 			slot.kind !== "modifiedAt" &&
@@ -4849,8 +4855,6 @@ async function resolveOperationProgram(
 				? calculatedCaseLeafText(raw)
 				: raw;
 		if (slot.kind === "name") bag.name = value;
-		else if (slot.kind === "rename") bag.rename = value;
-		else if (slot.kind === "owner") bag.owner = value;
 		else if (slot.kind === "laterOwner") bag.laterOwner = value;
 		else if (slot.kind === "modifiedAt") bag.modifiedAt = value;
 		else if (slot.kind === "modifiedBy") bag.modifiedBy = value;
@@ -5900,6 +5904,7 @@ async function resolveOperationProgram(
 		// trimming. Boolean false equals that empty child, but the text "0"
 		// differs. A skipped edit leaves a new case's create owner intact.
 		const ownerAnswer = caseWriteValueField(operation.owner);
+		const ownerText = calculatedCaseLeafText(bag?.owner);
 		const ownerKept =
 			operation.ownerOnlyIfChanged === true &&
 			caseUpdateIsUnchanged(
@@ -5914,7 +5919,7 @@ async function resolveOperationProgram(
 				program,
 				viewerZone(),
 				bag?.owner,
-				evaluatedText(bag?.owner),
+				ownerText,
 			);
 		let preparedOwner: string | undefined;
 		const omittedCreateOwner =
@@ -5939,14 +5944,14 @@ async function resolveOperationProgram(
 			// A Vellum owner leaf can be absent or irrelevant. A present
 			// default owner bind reads the submitting worker from the form.
 			const ownerValue = explicitUpdate
-				? evaluatedText(bag?.owner)
+				? ownerText
 				: (ownerFromRelationship ??
 					(omittedCreateOwner
 						? (attribution?.deviceWorker ?? host.actingUserId)
 						: (groupOwner ??
 							(operation.owner === undefined
 								? host.actingUserId
-								: evaluatedText(bag?.owner)))));
+								: ownerText))));
 			preparedOwner =
 				(ownerKept && operation.ownerCondition === undefined) ||
 				(instance.envelope.ownerInUpdate && skippedOwners.has(index))
@@ -5973,14 +5978,14 @@ async function resolveOperationProgram(
 					instance.envelope,
 					"owner_id",
 					operation.owner,
-					bag?.owner,
+					ownerText,
 				)
 			)
 		) {
 			const nativeOwner = usesNativeUpdateOwner(instance.envelope);
 			preparedOwner = prepareText(
 				"owner",
-				evaluatedText(bag?.owner),
+				ownerText,
 				nativeOwner ||
 					instance.envelope.blankSavesNothing ||
 					(updateOwner !== undefined && !updateOwner.guarded)
@@ -6001,7 +6006,7 @@ async function resolveOperationProgram(
 			operation.owner !== undefined &&
 			!skippedOwners.has(index) &&
 			!ownerKept
-				? prepareText("owner", evaluatedText(bag?.owner), "allow", "native-raw")
+				? prepareText("owner", ownerText, "allow", "native-raw")
 				: undefined;
 		const preparedLaterOwner =
 			operation.ownerAfterCreate === undefined || skippedLaterOwners.has(index)
@@ -6021,6 +6026,7 @@ async function resolveOperationProgram(
 			operation.placement?.kind === "save-to-case"
 				? operation.placement
 				: undefined;
+		const renameText = calculatedCaseLeafText(bag?.rename);
 		let preparedRename =
 			operation.rename === undefined ||
 			skippedRenames.has(index) ||
@@ -6029,12 +6035,12 @@ async function resolveOperationProgram(
 					instance.envelope,
 					"case_name",
 					operation.rename,
-					bag?.rename,
+					renameText,
 				))
 				? undefined
 				: prepareText(
 						"rename",
-						evaluatedText(bag?.rename),
+						renameText,
 						writesFromBasicUserProperties(instance.envelope) ||
 							instance.envelope.advancedWorkerLoad ||
 							instance.envelope.basicOwnNameDay ||
@@ -6644,13 +6650,13 @@ async function resolveOperationProgram(
 					instance.envelope,
 					"case_name",
 					operation.rename,
-					bag?.rename,
+					renameText,
 				) ||
 				sharedAnswerPresent(
 					instance.envelope,
 					"owner_id",
 					operation.owner,
-					bag?.owner,
+					ownerText,
 				) ||
 				(operation.writes ?? []).some(
 					(write, writeIndex) =>

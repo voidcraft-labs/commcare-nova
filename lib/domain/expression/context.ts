@@ -1028,11 +1028,10 @@ function caseCalculationSlot(
 		CASE_LOADING_FORM_TYPES.has(form.type) &&
 		module !== undefined &&
 		caseSelectionCardinality(module) === "multiple";
-	// A Basic update saves the digits as text, but the calculation on
-	// the case node still holds the question's number. Before first
-	// publish the planner decides whether the update gets that slot.
-	const readsInteger = (view: FieldCaseWriteView | undefined) =>
-		view?.integerText &&
+	// A Basic update stores text. The calculation on the case node
+	// can still hold the question's number or date.
+	const readsDirectAnswer = (view: FieldCaseWriteView | undefined) =>
+		view?.basicScalar === "direct" &&
 		(source.placement !== undefined || usesBasicOwnSlot(doc, uuid));
 	if (via.length === 0) {
 		if (
@@ -1047,7 +1046,7 @@ function caseCalculationSlot(
 					?.find((one) =>
 						isViewAt(one, { ...base.member, slot: "name" }, facet.name),
 					);
-			if ((shared && !name) || readsInteger(view))
+			if ((shared && !name) || readsDirectAnswer(view))
 				return { slot: { ...base, slot: "case_operation_name" } };
 			if (source.rename && managedCaseAction(doc, form, source)) {
 				const answer = caseWriteValueField(source.rename);
@@ -1123,9 +1122,8 @@ function caseCalculationSlot(
 		if (shared) {
 			if (answer) return;
 		} else if (managed) {
-			// A different action can trim this answer while this update
-			// still names the Whole Number question itself.
-			if (answer && !readsInteger(view) && hasTrimmedSibling(answer.field))
+			// Another action can trim the same question's answer.
+			if (answer && !readsDirectAnswer(view) && hasTrimmedSibling(answer.field))
 				return;
 		} else if (write.nativeScalar !== "raw") return;
 	}
@@ -2007,7 +2005,7 @@ function resolveSlotContext(
 												basicOwnUpdate(saved.type, operation) &&
 												(operation.placement !== undefined ||
 													usesBasicOwnSlot(doc, slot.uuid)) && {
-													integerAnswer: true as const,
+													basicAnswer: true as const,
 												}),
 										}),
 										...(textBesideNumber && {

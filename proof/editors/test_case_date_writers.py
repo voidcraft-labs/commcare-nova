@@ -555,29 +555,57 @@ def _saved_values(unit, core_runner, run, database, expected, case_id=HOUSEHOLD)
 
 
 def test_basic_integer_and_text_answers_keep_name_and_case_ids(hq, core_runner, editor_driver, tmp_path):
-    """A Whole Number compares numerically before the untyped update. Text keeps its leading zeroes."""
+    """Numbers compare numerically. Choice codes, days, times and coordinates share the same text IDs."""
+    from corehq.apps.app_manager.xform_builder import XFormBuilder
+    from proof.matrix.bases.hq_questions import _question
+
     prior = "007"
     text = {"name": "007", "external_id": "0008", "location_id": "0009", "owner_id": "0010"}
     questions = {key: f"reported_{key}" for key in text}
+    answers = {field: text[key] for key, field in questions.items()}
+    submitted = answers.copy()
+
+    def visit(field, label, kind, entry, value, *, choices=None, mode="edit", writes=None):
+        """One answer supplies all four updates. Its own submitted value can differ from the case's."""
+        def source(name):
+            xform = XFormBuilder(name)
+            # XFormBuilder writes xsd:decimal for decimal and no bind for geopoint.
+            # Use the actual Form Builder types, as in hq_questions.kinds_source.
+            if kind in {"decimal", "geopoint"}:
+                _question(xform, field, label, bind_type="xsd:double" if kind == "decimal" else "geopoint")
+            else:
+                control = {"single_select": "select1", "multi_select": "select"}.get(kind, kind)
+                xform.new_question(field, label, control, choices=choices)
+            return xform.tostring(xml_declaration=True).decode("utf-8")
+
+        answers[field] = entry
+        submitted[field] = value
+        return source, dict.fromkeys(text, field), kind, mode, dict.fromkeys(text, value) if writes is None else writes
+
+    reported = _source(*[(field, label, "string") for field, label in zip(
+        questions.values(), ("Household name", "Reference", "Location", "Owner"), strict=True,
+    )])
     # HQ compares each child of the case. Only the owner is an attribute without
     # a matching child, so the owner update survives even when the digits agree.
     visits = (
-        (dict.fromkeys(text, "visit_number"), "int", "always", dict.fromkeys(text, "7")),
-        (questions, "text", "always", text),
-        (dict.fromkeys(text, "same_number"), "int", "edit", {"owner_id": "7"}),
-        (dict.fromkeys(text, "new_number"), "int", "edit", dict.fromkeys(text, "8")),
+        visit("visit_number", "Visit number", "int", "007", "7", mode="always"),
+        (reported, questions, "text", "always", text),
+        visit("same_number", "Confirm number", "int", "7", "7", writes={"owner_id": "7"}),
+        visit("new_number", "Change number", "int", "008", "8"),
+        visit("same_decimal", "Confirm reference", "decimal", "7.0", "7.0", writes={"owner_id": "7"}),
+        visit("new_decimal", "Change reference", "decimal", "007.25", "7.25"),
+        visit("zone", "Zone", "single_select", "2", "7", choices={"5": "West", "7": "East"}),
+        visit("shifts", "Shifts", "multi_select", "2 1", "evening morning",
+              choices={"morning": "Morning", "evening": "Evening"}),
+        visit("visit_day", "Visit date", "date", "2024-02-29", "2024-02-29"),
+        visit("visit_time", "Visit time", "time", "06:15:18.125", "06:15:18.125"),
+        visit("visit_point", "Visit location", "geopoint", "1.5 -2.75 0 4.259", "1.5 -2.75 0.0 4.25"),
     )
+    guarded = {"text", "single_select", "multi_select", "geopoint"}
     with hq_check(Configuration(flags={"SAVE_ONLY_EDITED_FORM_FIELDS"})) as (unit, record):
         author = Authoring(unit, {}, "basic-household-identifiers", editor_driver, unit.operation)
-        app_id = _households(
-            author, _source(("visit_number", "Visit number", "int")),
-            _source(*[(field, label, "string") for field, label in zip(
-                questions.values(), ("Household name", "Reference", "Location", "Owner"), strict=True,
-            )]),
-            _source(("same_number", "Confirm number", "int")),
-            _source(("new_number", "Change number", "int")),
-        )
-        for index, (fields, _, mode, _) in enumerate(visits, 1):
+        app_id = _households(author, *(source for source, *_ in visits))
+        for index, (_, fields, _, mode, _) in enumerate(visits, 1):
             _pages.save_case_management(author, app_id, 0, index, diff={"update_case": {"add": {
                 key: [{"question_path": f"/data/{field}", "update_mode": mode}] for key, field in fields.items()
             }}})
@@ -598,27 +626,24 @@ def test_basic_integer_and_text_answers_keep_name_and_case_ids(hq, core_runner, 
             forms = operations.held_app(unit, app_id).get_module(0).forms
             built = compare.build(unit, app_id, record)
             assert not built.errors, built.errors
-            answers = {field: text[key] for key, field in questions.items()}
             runs = _followups(
                 unit, core_runner, built, tmp_path / stage, forms, replace(SEED, user_id=prior, cases=()),
-                fixtures=[_sync_block(initial_case())], visit_number="007", same_number="7", new_number="008", **answers,
+                fixtures=[_sync_block(initial_case())], **answers,
             )
             evidence = []
-            for form, run, (fields, kind, mode, writes) in zip(forms[1:], runs, visits, strict=True):
+            for form, run, (_, fields, kind, mode, writes) in zip(forms[1:], runs, visits, strict=True):
                 updates = form.actions.update_case.update
                 assert set(updates) == set(fields)
                 assert {row.update_mode for row in updates.values()} == {mode}
-                if stage == "source" or kind == "int":
-                    assert {key: row.question_path for key, row in updates.items()} == {
-                        key: f"/data/{field}" for key, field in fields.items()
-                    }
                 submission, _ = unmarked_submission(run)
                 payload = etree.fromstring(submission)
                 [block] = payload.iter(f"{CASE}case")
                 assert block.get("case_id") == HOUSEHOLD
                 for key, field in fields.items():
-                    answer = text[key] if kind == "text" else writes["owner_id"]
-                    assert payload.findtext(f"{{*}}{field}") == answer
+                    trim = stage != "source" and kind in guarded and key != "owner_id"
+                    path = f"/data/nova_trimmed_{field}" if trim else f"/data/{field}"
+                    assert updates[key].question_path == path
+                    assert payload.findtext(f"{{*}}{field}") == submitted[field], submission
                     leaf = "case_name" if key == "name" else key
                     written = block.findall(f"{CASE}update/{CASE}{leaf}")
                     assert [item.text for item in written] == ([writes[key]] if key in writes else []), submission
@@ -642,11 +667,10 @@ def test_basic_integer_and_text_answers_keep_name_and_case_ids(hq, core_runner, 
                 evidence.append({"submission": submission.decode(), "device": local, "hq": received, **row})
             write_evidence(f"basic-household-identifiers-{stage}", evidence)
 
-        for doc in _round_trip(
-            author, app_id, "visit_number", observe, case_management=True, checked_names=("0.0", "0.2"),
-        ):
+        checked = ["0.0", *(f"0.{i}" for i, (_, _, kind, _, _) in enumerate(visits, 1) if kind in guarded)]
+        for doc in _round_trip(author, app_id, "visit_number", observe, case_management=True, checked_names=checked):
             followups = doc["formOrder"][doc["moduleOrder"][0]][1:]
-            for form, (fields, kind, mode, _) in zip(followups, visits, strict=True):
+            for form, (_, fields, kind, mode, _) in zip(followups, visits, strict=True):
                 [own] = doc["forms"][form]["caseOperations"]
                 assert own["action"] == "own" and own["placement"] == {"kind": "basic", "slot": "own"}
                 assert own.get("nameOnlyIfChanged", False) == (mode == "edit")

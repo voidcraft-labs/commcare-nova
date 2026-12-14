@@ -291,9 +291,9 @@ function deriveFormCaseScalarText(
 				continue;
 			}
 			if (!isCaseScalarTextProperty(view.property)) continue;
-			// A Whole Number fits the length limit and cannot have boundary
-			// whitespace. HQ compares this answer numerically before saving.
-			if (view.integerText) continue;
+			// A bounded answer needs no trim. Comparing the original
+			// question keeps the numeric comparison for edited answers.
+			if (view.basicScalar === "direct") continue;
 			if (readingSibling?.has(view.operationUuid) ?? true)
 				siblings.add(fieldUuid);
 			if (view.property === "case_name") {

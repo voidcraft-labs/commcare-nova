@@ -17,7 +17,7 @@ import {
 	type CasePropertyDataType,
 	NUMERIC_DATA_TYPES,
 } from "../casePropertyTypes";
-import { caseDataTypeForFieldKind } from "../caseTypes";
+import { basicScalarAnswer, caseDataTypeForFieldKind } from "../caseTypes";
 import { reachedPropertyType } from "../columnRelation";
 import { COMMCARE_DATE_PATTERN_REGEX } from "../commCareDatePattern";
 import {
@@ -6079,7 +6079,7 @@ function assignmentErrors(
 						isoDateText,
 						output === expression &&
 							ctx.profile.expectation.kind === "assignment" &&
-							ctx.profile.expectation.integerAnswer === true,
+							ctx.profile.expectation.basicAnswer === true,
 					)
 				)
 					errors.push({
@@ -6113,7 +6113,7 @@ function assignmentOutputFits(
 	ctx: ExpressionContext,
 	identifierText: boolean,
 	isoDateText = isIsoDateText(output),
-	integerAnswer = false,
+	basicAnswer = false,
 ): boolean {
 	// A question's answer saved as it is (`ruleSets.ts::isAnswerWriteAssignable`):
 	// a date-and-time question saved to a day.
@@ -6127,10 +6127,11 @@ function assignmentOutputFits(
 	if (identifierText)
 		return (
 			isValueStorageAssignable(type, destination) ||
-			(integerAnswer &&
+			(basicAnswer &&
 				destination === "text" &&
-				answerKind === "int" &&
-				type === "int")
+				answerKind !== undefined &&
+				basicScalarAnswer(answerKind) !== undefined &&
+				type === caseDataTypeForFieldKind(answerKind))
 		);
 	const answerType =
 		answerKind === undefined || answerKind === "hidden"

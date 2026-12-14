@@ -22,6 +22,7 @@ import { entryOperationCaseType } from "./advancedEntryDatums";
 import type { BlueprintDoc, CaseType } from "./blueprint";
 import { isAdvancedCaseIndexIdentifier } from "./caseOperationIdentifiers";
 import type { CasePropertyDataType } from "./casePropertyTypes";
+import { basicScalarAnswer } from "./caseTypes";
 import { columnPropertyScope } from "./columnRelation";
 import { copiesRestoredCalendarDay } from "./expression/chosenCase";
 import { isClockKeepingDate } from "./expression/datePattern";
@@ -196,9 +197,9 @@ export interface FieldCaseWriteView {
 	readonly link: boolean;
 	/** An explicit projection of the question's calendar day. */
 	readonly calendarDay?: true;
-	/** Direct Whole Number answer for a fixed text column. The gate also
-	 * verifies the Basic slot before a placement has been recorded. */
-	readonly integerText?: true;
+	/** A Basic question supplying a fixed text column. The gate checks
+	 * the physical slot before the first publish records its placement. */
+	readonly basicScalar?: "direct" | "guarded";
 	readonly untypedAnswer?: true;
 	/** A marked update leaf whose name also identifies case metadata. */
 	readonly savedMetadata?: true;
@@ -504,8 +505,8 @@ export function caseNameCalendarDayRead(
 	return caseWriteCalendarDayRead(doc, value.date);
 }
 
-/** A Basic update can compare a Whole Number answer numerically before
- * saving its digits. An unplaced update also needs usesBasicOwnSlot. */
+/** A Basic update compares the source question before storing the submitted
+ * text. An unplaced update also needs usesBasicOwnSlot. */
 export function basicOwnUpdate(
 	form: FormType,
 	operation: CaseOperation,
@@ -577,8 +578,9 @@ function deriveFormViews(
 							? operation.nameOnlyIfChanged
 							: operation.ownerOnlyIfChanged) === true,
 					link: read.link,
-					...(basic &&
-						doc.fields[read.field]?.kind === "int" && { integerText: true }),
+					...(basic && {
+						basicScalar: basicScalarAnswer(doc.fields[read.field]?.kind),
+					}),
 					...(day !== undefined && { calendarDay: true }),
 					destination,
 				},
@@ -618,8 +620,9 @@ function deriveFormViews(
 					link: read.link,
 					...(basic &&
 						key.via === undefined &&
-						isWritableStandardCaseProperty(write.property) &&
-						doc.fields[read.field]?.kind === "int" && { integerText: true }),
+						isWritableStandardCaseProperty(write.property) && {
+							basicScalar: basicScalarAnswer(doc.fields[read.field]?.kind),
+						}),
 					...(day !== undefined && { calendarDay: true }),
 					...(write.untypedAnswer && { untypedAnswer: true }),
 					...(isSavedCaseMetadataWrite(write) && { savedMetadata: true }),

@@ -3556,20 +3556,21 @@ function* deriveCaseOperationProgram(
 		entryUuid,
 	);
 	const ownSaveToCase = own !== undefined && authoredCaseChanges.has(own.uuid);
-	// The same question can also supply a trimmed sibling. Inspect the
-	// path chosen by this particular update before comparing as a number.
-	const basicIntegerAnswers = new Set<string>();
+	// The same question can also supply a trimmed sibling. Follow the path
+	// chosen by this update for both the edit comparison and the saved value.
+	const basicDirectAnswers = new Set<string>();
 	if (caseWire.kind === "basic" && own && basicOwnUpdate(form.type, own)) {
 		const updates = caseWire.actions.update_case.update;
 		let locations: ReturnType<typeof collectFieldLocations> | undefined;
 		for (const [field, views] of formCaseWriteViews(doc, formUuid)) {
 			for (const view of views) {
-				if (!view.integerText || view.operationUuid !== own.uuid) continue;
+				if (view.basicScalar !== "direct" || view.operationUuid !== own.uuid)
+					continue;
 				const key = view.property === "case_name" ? "name" : view.property;
 				const path = updates[key]?.question_path;
 				locations ??= collectFieldLocations(doc, formUuid);
 				if (path && path === locations.get(field)?.path.toXPath())
-					basicIntegerAnswers.add(view.property);
+					basicDirectAnswers.add(view.property);
 			}
 		}
 	}
@@ -4008,7 +4009,7 @@ function* deriveCaseOperationProgram(
 				}),
 			...(operation.action === "own" && sharedLeaves),
 			...(operation.action === "own" &&
-				basicIntegerAnswers.size > 0 && { basicIntegerAnswers }),
+				basicDirectAnswers.size > 0 && { basicDirectAnswers }),
 			...(boundOperation.action === "own" &&
 				(ownSaveToCase ||
 					boundOperation.name !== undefined ||

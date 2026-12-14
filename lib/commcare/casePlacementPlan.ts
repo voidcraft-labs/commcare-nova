@@ -506,7 +506,7 @@ function buildPlan(
 				? undefined
 				: views.find((one) => isViewAt(one, at, property));
 		// Another action can still need a trimmed copy of the same answer.
-		if (view?.integerText) return path.toXPath();
+		if (view?.basicScalar === "direct") return path.toXPath();
 		if (isCaseScalarTextProperty(property) && guarded.has(source.field))
 			return trimmedValuePath(nodes, source.field, path).toXPath();
 		// A date and time's moment is read from its sibling; a date-and-time

@@ -3,6 +3,10 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, type FormSpec, f } from "@/lib/__tests__/docHelpers";
+import {
+	readerSourceOfEmission,
+	readingEmission,
+} from "@/lib/deployment/reading/emission";
 import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
@@ -36,6 +40,8 @@ import { namingFromHqPages } from "../../__tests__/hqPageNames";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { entriesAt } from "../../__tests__/readerInput";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
+import { heldAppOf } from "../../held";
+import { matchingResolver } from "../../identity";
 import {
 	codesOf,
 	readMenusOf as readMenusOfUnheld,
@@ -213,6 +219,8 @@ function ownWrites(reading: Awaited<ReturnType<typeof readCases>>) {
 }
 
 describe("Basic follow-up answer writers", () => {
+	const keys = ["name", "owner_id", "external_id", "location_id"];
+
 	it("compares a Whole Number directly for changed names and IDs without accepting calculated owners", async () => {
 		const body = exportedBody(
 			app([
@@ -223,7 +231,6 @@ describe("Basic follow-up answer writers", () => {
 				},
 			]),
 		) as AppJson;
-		const keys = ["name", "owner_id", "external_id", "location_id"];
 		const row = { question_path: "/data/code", update_mode: "edit" };
 		actionsOf(body).update_case.update = Object.fromEntries(
 			keys.map((key) => [key, { doc_type: "ConditionalCaseUpdate", ...row }]),
@@ -321,6 +328,144 @@ describe("Basic follow-up answer writers", () => {
 			expect(verdict.findings.map((one) => one.code)).toContain(
 				"CASE_OPERATION_EXPRESSION_TYPE",
 			);
+	});
+
+	// HQ compares the actual question for an edit. A generated text question
+	// in place of a numeric answer would compare "007" and 7 as different.
+	it.each([
+		["int", false],
+		["decimal", false],
+		["date", false],
+		["time", false],
+		["geopoint", true],
+		["single_select", true],
+		["multi_select", true],
+	] as const)(
+		"keeps text and %s answers on the same case through both save modes and a second read",
+		async (kind, guarded) => {
+			const visits = [
+				{ kind: "text", mode: "always", guarded: true },
+				{ kind, mode: "always", guarded },
+				{ kind, mode: "edit", guarded },
+			] as const;
+			const body = exportedBody(
+				app(
+					visits.map((visit, index) => ({
+						name: `Visit ${index + 1}`,
+						type: "followup",
+						fields: keys.map((key) =>
+							f({
+								id: `code_${key}`,
+								kind: visit.kind,
+								...((visit.kind === "single_select" ||
+									visit.kind === "multi_select") && {
+									options: [
+										{ value: "alpha", label: "Alpha" },
+										{ value: "beta", label: "Beta" },
+									],
+								}),
+							}),
+						),
+					})),
+				),
+			) as AppJson;
+			for (const [index, visit] of visits.entries()) {
+				actionsOf(body, 0, index).update_case.update = Object.fromEntries(
+					keys.map((key) => [
+						key,
+						{
+							doc_type: "ConditionalCaseUpdate",
+							question_path: `/data/code_${key}`,
+							update_mode: visit.mode,
+						},
+					]),
+				);
+			}
+			const input = await inputFor(body, { saveOnlyEditedApplied: true });
+			const first = readHqApp(input);
+			expect(first.defects).toEqual([]);
+			if (first.kind !== "read")
+				throw new Error(JSON.stringify(first.findings));
+			const { doc, identities } = first.draft;
+			const emission = readingEmission({
+				doc,
+				source: input.source,
+				draft: first.draft,
+				reader: input,
+				lookupDefinitions: [],
+				files: [],
+			});
+			const again = readHqApp({
+				...input,
+				...readerSourceOfEmission(emission, input.source, input.modules),
+				resolver: matchingResolver(input.appId, identities.entries),
+				held: heldAppOf(doc),
+			});
+			expect(again.defects).toEqual([]);
+			if (again.kind !== "read")
+				throw new Error(JSON.stringify(again.findings));
+			expect(again.draft.doc.formOrder).toEqual(doc.formOrder);
+			expect(again.draft.doc.fieldOrder).toEqual(doc.fieldOrder);
+			for (const read of [doc, again.draft.doc]) {
+				const patient = effectiveCaseTypes(read).find(
+					(type) => type.name === "patient",
+				);
+				for (const key of keys) {
+					const property = key === "name" ? "case_name" : key;
+					expect(
+						patient?.properties.find((one) => one.name === property)?.data_type,
+					).toBe("text");
+				}
+				const forms = read.formOrder[read.moduleOrder[0]];
+				expect(forms).toHaveLength(visits.length);
+				for (const [index, visit] of visits.entries()) {
+					const form = forms[index];
+					const plan = planFormCaseWire(read, form);
+					if (plan.kind !== "basic") throw new Error("Expected a basic form");
+					const guards = caseScalarTextGuards(read, form);
+					for (const [position, key] of keys.entries()) {
+						const field = read.fields[read.fieldOrder[form][position]];
+						expect(field).toMatchObject({
+							kind: visit.kind,
+							id: `code_${key}`,
+						});
+						const trim = visit.guarded && key !== "owner_id";
+						expect(guards.get(field.uuid)).toBe(
+							trim ? (key === "name" ? "reject" : "allow") : undefined,
+						);
+						expect(plan.actions.update_case.update[key]).toMatchObject({
+							question_path: `/data/${trim ? "nova_trimmed_" : ""}code_${key}`,
+							update_mode: visit.mode,
+						});
+					}
+				}
+			}
+		},
+	);
+
+	it("still refuses a Date and time answer as the owner", async () => {
+		const body = exportedBody(
+			app([
+				{
+					name: "Visit",
+					type: "followup",
+					fields: [f({ kind: "datetime", id: "when" })],
+				},
+			]),
+		) as AppJson;
+		actionsOf(body).update_case.update = {
+			owner_id: {
+				doc_type: "ConditionalCaseUpdate",
+				question_path: "/data/when",
+				update_mode: "always",
+			},
+		};
+		const result = readHqApp(await inputFor(body));
+		expect(result.defects).toEqual([]);
+		if (result.kind !== "account") throw new Error("Expected a refusal");
+		expect(caseCodes(result.findings)).toEqual([
+			`${F}/basic-case-owner-written-from-a-datetime-answer`,
+		]);
 	});
 
 	// HQ's XFormCaseBlock.add_case_updates copies the named answer into an
