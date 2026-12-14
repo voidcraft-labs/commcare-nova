@@ -880,25 +880,28 @@ standalone Search or supplied by an automatic form link. Web Apps checks
 the original list again. A Search choice has to match the signed step,
 the submitted Search, the returned rows and the worker's restore. Keep
 earlier rows and answers intact when a claim adds a newly restored case.
-An automatic link can bypass the Android list only when the last receipt
-in this device journal proves which ID supplied the choice. Match the
-entry's original declared types in order, even when the case changed type.
-Use the menu from the signed opening. A receipt without it needs a
-unique route. For a child, read the verified ID supplied by the deep link
-or derive the ID from the entry key and the exact session datum.
-The receipt must show that its create ran, or that a Save to Case block
-created the case by reading that same datum. A skipped child action can
-still supply the ID. A matching value from a question or another case in
-the saved patch cannot prove which action supplied it. A condition can
-still read the allocated ID when every create that uses it was skipped.
-An explicit link can copy the primary or the created child directly.
-Android checks the link's ID and type guard on the submitted rows.
-Web Apps can restart the exact choice that no longer offers that ID.
-When the choice depends on a parent, the replacement must still belong
-to the parent the worker chose.
-When every link condition depends only on those IDs and stable operations,
-replay the projected conditions, including Otherwise. Only the first
-command reached can use this receipt. When Otherwise returns to Previous,
+An automatic link can bypass the Android list only when this device's
+journal proves which ID supplied the choice. Use the menu from the
+signed opening, or a unique route if the receipt has none. A survey or
+registration can receive a named selection without an own case.
+An explicit link can copy an entire ID, including a copy wrapped in
+`string()`. Matching the result of a literal or a partial ID is insufficient.
+For a Basic list with parents, bind each supplied choice to its position
+in the signed path and verify the parent indices.
+
+For a child, use the ID from the verified entry point or derive it
+from the entry key and the exact session datum. The receipt must show
+that its create ran or that a Save to Case block created the child
+using that datum. A skipped child action can still supply the ID.
+A condition can read an allocated ID even if no create used it.
+When every link condition depends only on submitted IDs and stable operations,
+replay the projected conditions, including Otherwise. An empty dispatch
+can uncover a pending Android form. Walk the journal back from its tip,
+matching each intervening submission to the form and cases the popped
+frame supplied. An unknown dispatch, changed path or stale tip cannot
+revive an earlier choice. Previous and a parent menu without any frame
+steps push nothing, so an earlier link can run immediately. An explicit
+return to the first menu still pushes its frame. When Otherwise returns to Previous,
 verify that the fallback ran before reusing the menu choice or earlier
 choices from the signed opening. A current worker value or a fresh
 restore cannot stand in for the value when the form was submitted.
@@ -912,6 +915,20 @@ When a worker picks a sibling form after Previous on Android, check
 its display condition against the submitted case in the saved snapshot.
 The menu must already supply the case the condition reads. A later
 question or case picker cannot supply it early.
+Read the frame's steps to distinguish a Home screen that keeps its
+selection from a fresh Home. The menu that supplied the choice, a
+menu that lists its forms and a child that inherits it can be distinct.
+Verify the actual route, including the first-menu supplier when one is
+present. A list's Register button can also install a return to the case
+the form created. Sign the list at launch and check its return against
+the submission. The same form opened outside the list has no such return.
+
+Web Apps checks a supplied case against the destination list in the
+worker's time zone. A survey or a parent list can supply that choice
+even when the submitting form's own case is different or absent.
+The scalar source datum in the submitted session must supply the ID
+that reached the destination. A literal with the same text cannot
+identify the picker.
 
 An entry that reads case or lookup values keeps its authorized opening projection through the running form. The signed manifest binds the app, Project, signed-in member and session, effective worker and persona, device, preview run, physical route, form, entry and committed revision. Manual choices and automatic values are ordered by their supplying identities. An initial case-form opening checks the ordered bound and parent selection counts before loading lookup rows or the worker's case snapshot. SQL evaluates case expressions and finds indexed destinations in that view, then verifies the current target's type and worker access under its write lock. Returning to an in-memory checkpoint uses its original entry. A full page reload starts a new preview session and device. Nova has no persisted worker-form draft. Durable submission receipts survive the entry and answer identical retries before the old data is consulted.
 

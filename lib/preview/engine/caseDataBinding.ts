@@ -57,6 +57,10 @@ import {
 import { resolveViewerTimeZone } from "@/lib/case-store/sql/viewerTimeZone";
 import { adjudicateSubmissionReceipt } from "@/lib/case-store/submission";
 import { requireExpressionContext } from "@/lib/commcare/expressionContext";
+import {
+	entrySelectionDatumSources,
+	formLinkProjectionContext,
+} from "@/lib/commcare/formLinkProjection";
 import { excludedOwnerClauseWritten } from "@/lib/commcare/suite/case-list/nodesetFilter";
 import { readAndroidPreviewCallout } from "@/lib/db/androidPreviewCallouts";
 import { AppAccessError } from "@/lib/db/appAccess";
@@ -88,6 +92,7 @@ import {
 	afterEmptySearchRegistrationFormOf,
 	caseListConfigSchema,
 	effectiveAppLocalization,
+	formLinkEntries,
 	ownRecordValue,
 	personasOf,
 	recordFromEntries,
@@ -245,13 +250,14 @@ import {
 	type ResolvedPreviewIdentity,
 	withoutWorkerProfileRecords,
 } from "./identity";
+import { canQueueLinks } from "./pendingLinks";
 import {
 	defaultPreviewDevice,
 	type PreviewDevice,
 	previewDeviceInput,
 	withRecordedWorkerRestore,
 } from "./previewDevice";
-import { previousTaskRecordChoices } from "./previousTask";
+import { mayReturnToPrevious, previousTaskRecordChoices } from "./previousTask";
 import {
 	previewCaseStoreBindings,
 	type SearchInputValues,
@@ -4520,6 +4526,38 @@ async function submitFormWithinRequest(
 						opening.choices,
 					)
 				: undefined;
+		const source = committed.forms[projection.formUuid];
+		const stacked = !!(
+			generation &&
+			run &&
+			!recordSelection &&
+			previewPlatformRules(admitted.device.platform).afterSubmitFrames ===
+				"stack" &&
+			canQueueLinks(committed)
+		);
+		const selections =
+			opening &&
+			binding &&
+			!recordSelection &&
+			generation &&
+			run &&
+			(source.formLinks?.length ||
+				stacked ||
+				opening.registrationHost ||
+				mayReturnToPrevious(committed, source))
+				? entrySelectionDatumSources(
+						committed,
+						formLinkProjectionContext(committed, { entryMetadataOnly: true }),
+						binding.module,
+						projection.formUuid,
+					).map(({ id }) => opening.sessionData[id] || null)
+				: undefined;
+		// A later form can change a case before Android returns to the
+		// link. Preserve only the inputs to HQ's ID and type guards.
+		const guardIds =
+			stacked && formLinkEntries(source).some(({ link }) => link.datums?.length)
+				? new Set(selections)
+				: undefined;
 		const result = await store.applySubmission({
 			...envelope,
 			...(opening?.boundedFlatClose && ({ boundedFlatClose: true } as const)),
@@ -4552,6 +4590,17 @@ async function submitFormWithinRequest(
 					binding && {
 						openingModuleUuid: binding.module,
 					}),
+				openingSelections: selections,
+				...(opening?.registrationHost && {
+					registrationHost: opening.registrationHost,
+				}),
+				...(guardIds && {
+					linkGuardTypes: (opening?.cases.rows ?? []).flatMap((row) =>
+						guardIds.has(row.case_id)
+							? [[row.case_id, row.case_type] as const]
+							: [],
+					),
+				}),
 				openingCarryScope: run
 					? openingCarryScope({
 							...receiptAudience,

@@ -23,6 +23,7 @@ import {
 	type BlueprintDoc,
 	CASE_LOADING_FORM_TYPES,
 	type CaseListConfig,
+	caseListRegistrationReturnOf,
 	caseSelectionCanFlowBetweenModules,
 	caseSelectionMaximum,
 	creationLaunchSchema,
@@ -87,6 +88,7 @@ import type {
 	ParentCaseSelection,
 } from "./caseDataBindingTypes";
 import { overlayCaseDatabasePatch } from "./caseDatabasePatch";
+import { previewRegisterAction } from "./caseListRegisterAction";
 import { deviceReceiptRangeSchema } from "./deviceJournal";
 import { readRetainedEndpointCaseFixture } from "./endpointCaseFixture";
 import {
@@ -199,6 +201,7 @@ const requestSchema = z.strictObject({
 	bound: z.array(z.string().min(1)).optional(),
 	recordSelection: sealedPreviewSelectionSchema.optional(),
 	firstMenuSupplier: uuidSchema.optional(),
+	registrationHost: uuidSchema.optional(),
 	boundedFlatClose: z.literal(true).optional(),
 	parentChoices: z.record(uuidSchema, z.array(z.string().min(1))).optional(),
 	androidLookup: z.array(lookupChoiceSchema).optional(),
@@ -398,6 +401,29 @@ async function readOpening(
 			canonicalJsonDigest(toPersistableDoc(doc)) !== args.blueprintDigest
 		)
 			return reopen;
+		if (args.registrationHost) {
+			const launch = previewRegisterAction(
+				doc,
+				args.registrationHost,
+				context.device.platform,
+			);
+			const destination = caseListRegistrationReturnOf(
+				doc,
+				args.registrationHost,
+			);
+			if (
+				args.previous ||
+				args.androidEntryPoint ||
+				args.entrySupplies ||
+				platformRules.automaticChoiceRewind !== "keep-result" ||
+				launch?.arm !== "always" ||
+				launch.formUuid !== args.form ||
+				launch.formModuleUuid !== args.module ||
+				!destination ||
+				destination.kind === "own"
+			)
+				return reopen;
+		}
 		const audience: FormOpeningAudience = {
 			app: args.app,
 			project: context.scope.projectId,
@@ -1046,13 +1072,14 @@ async function readOpening(
 			context.device,
 		);
 		const menuSelections: Record<string, PreviewMenuCaseSelection> = {};
+		type CaseCarry = "submitted" | "linked" | undefined;
 		async function available(
 			module: Uuid,
 			ids: readonly string[],
 			parentCase: ParentCaseSelection | undefined,
 			explicit: boolean,
 			chosenCaseIds: Readonly<Record<string, string>> | undefined,
-			boundAfterSubmit: boolean,
+			carry: CaseCarry,
 			selectionSourceUuid: Uuid | undefined,
 			listFilter: "left-out" | "as-chosen",
 		) {
@@ -1084,15 +1111,18 @@ async function readOpening(
 				})
 			)
 				return false;
-			// An older receipt range can retain an unfiltered local record
-			// after it leaves the restore. A changed row alone never proves
-			// that a link supplied this datum or that a filter accepts it.
+			// A verified Android link keeps the exact chain after closure.
+			// Each step still needs the right type and its direct parent.
+			// Older receipt ranges retain only unfiltered submitted rows.
 			const carried =
-				boundAfterSubmit &&
-				!receiptRange?.generation &&
-				listedWithFilter.modules[module]?.caseListConfig?.filter === undefined
-					? ids.filter((id) => submittedCaseIds.has(id))
-					: [];
+				carry === "linked"
+					? ids
+					: carry === "submitted" &&
+							!receiptRange?.generation &&
+							listedWithFilter.modules[module]?.caseListConfig?.filter ===
+								undefined
+						? ids.filter((id) => submittedCaseIds.has(id))
+						: [];
 			if (
 				carried.length &&
 				parentCase &&
@@ -1124,6 +1154,7 @@ async function readOpening(
 				appId: args.app,
 				caseType: list.caseType,
 				moduleUuid: module,
+				viewerTimeZone: args.viewerTimeZone,
 				caseIds: toChoose,
 				...(journal && { deviceJournal: journal }),
 				blueprint: listed,
@@ -1169,7 +1200,7 @@ async function readOpening(
 			parentCase?: ParentCaseSelection,
 			explicit = false,
 			chosenCaseIds?: Readonly<Record<string, string>>,
-			boundAfterSubmit = false,
+			carry?: CaseCarry,
 			selectionSourceUuid?: Uuid,
 		): Promise<true | false | { readonly filterDraws: boolean }> {
 			const check = (listFilter: "left-out" | "as-chosen") =>
@@ -1179,7 +1210,7 @@ async function readOpening(
 					parentCase,
 					explicit,
 					chosenCaseIds,
-					boundAfterSubmit,
+					carry,
 					selectionSourceUuid,
 					listFilter,
 				);
@@ -1215,6 +1246,56 @@ async function readOpening(
 			args.module;
 		const chain = previewCaseSelectionPath(doc, selectingMenu).slice(0, -1);
 		const advancedEntry = menuEmittedAdvanced(doc, args.module);
+		const implicit = entrySelectionSettings(owner) === undefined;
+		const keepsResult = platformRules.automaticChoiceRewind === "keep-result";
+		// An inline query still checks its bound ID, but never offers a
+		// local picker just because the form needs a signed opening.
+		const inline = moduleOwnFormsReadSearch(doc.modules[args.module]);
+		const automatic =
+			receiptRange &&
+			!args.androidEntryPoint &&
+			!prior.androidEndpointBlankCases &&
+			!entrySupplies &&
+			!sealedRecords &&
+			(!args.firstMenuSupplier || (implicit && keepsResult)) &&
+			!args.androidLookup?.length &&
+			(implicit
+				? !previous &&
+					(keepsResult || (!chain.length && !inline)) &&
+					!args.carried?.length &&
+					bound.length === 1
+				: (args.carried ?? prior.carried)?.length && !args.bound?.length)
+				? await verifiedAutomaticCaseCarry(
+						doc,
+						audience,
+						receiptRange,
+						keepsResult
+							? {
+									session,
+									caseDatabase: snapshot,
+									lookupData,
+									firstMenuSupplier: args.firstMenuSupplier,
+								}
+							: undefined,
+						!previous &&
+							!args.bound &&
+							!Object.keys(parentChoices).length &&
+							!args.carried?.some((choice) => choice.androidLookup)
+							? args.carried
+							: undefined,
+					)
+				: undefined;
+		// A child can belong to several households. Keep the linked route
+		// only when every choice matches the same submitted frame.
+		const matchedBound =
+			automatic?.bound !== undefined &&
+			automatic.bound === bound[0] &&
+			rows.has(bound[0]) &&
+			chain.every(({ detail }) => {
+				const ids = parentChoices[detail];
+				return ids?.length === 1 && automatic.parents?.get(detail) === ids[0];
+			});
+		const keepBound = matchedBound && keepsResult;
 		for (const [index, { detail: menu, source }] of chain.entries()) {
 			const ids = parentChoices[menu];
 			if (!ids?.length) continue;
@@ -1233,7 +1314,7 @@ async function readOpening(
 					under,
 					advancedEntry,
 					undefined,
-					false,
+					keepBound ? "linked" : undefined,
 					source,
 				));
 			if (kept === false) return reopen;
@@ -1256,41 +1337,6 @@ async function readOpening(
 			)
 		)
 			return reopen;
-		const implicit = entrySelectionSettings(owner) === undefined;
-		const keepsResult = platformRules.automaticChoiceRewind === "keep-result";
-		// An inline query still checks its bound ID, but never offers a
-		// local picker just because the form needs a signed opening.
-		const inline = moduleOwnFormsReadSearch(doc.modules[args.module]);
-		const automatic =
-			receiptRange &&
-			!args.androidEntryPoint &&
-			!prior.androidEndpointBlankCases &&
-			!entrySupplies &&
-			!sealedRecords &&
-			!args.firstMenuSupplier &&
-			!args.androidLookup?.length &&
-			(implicit
-				? !previous &&
-					!chain.length &&
-					(keepsResult || !inline) &&
-					!args.carried?.length &&
-					bound.length === 1
-				: (args.carried ?? prior.carried)?.length && !args.bound?.length)
-				? await verifiedAutomaticCaseCarry(
-						doc,
-						audience,
-						receiptRange,
-						keepsResult
-							? { session, caseDatabase: snapshot, lookupData }
-							: undefined,
-						!previous &&
-							!args.bound &&
-							!Object.keys(parentChoices).length &&
-							!args.carried?.some((choice) => choice.androidLookup)
-							? args.carried
-							: undefined,
-					)
-				: undefined;
 		const own = ownFormChoice(doc, args.form);
 		// A restart-only receipt names both the case and the picker, even
 		// when a link supplied the picker as a bound ID. It cannot select
@@ -1305,8 +1351,8 @@ async function readOpening(
 			if (keepsResult || kept === true) return false;
 			if (walks && (automaticCarry || (receiptRange && kept !== false)))
 				return true;
-			// Only a matched primary or child can restart an ordinary
-			// list, and only for that choice and the exact submitted ID.
+			// A linked case may supply several choices. Only restart
+			// the list that rejected this exact submitted ID.
 			return (
 				selection !== undefined &&
 				automatic?.rechecks?.get(selection)?.has(caseId) === true &&
@@ -1362,27 +1408,23 @@ async function readOpening(
 			)
 				return unavailable;
 			if (!sealedRecords) {
-				const automaticCarry =
-					automatic?.bound !== undefined &&
-					automatic.bound === bound[0] &&
-					rows.has(bound[0]);
 				// A case the list's filter alone refuses on Web Apps says so; any
 				// other the list no longer holds is unavailable.
 				const kept =
-					(automaticCarry && keepsResult) ||
+					(keepBound && !under) ||
 					(await chosenAvailable(
 						selectingMenu,
 						bound,
 						under,
 						advancedEntry,
 						undefined,
-						!automaticCarry,
+						keepBound ? "linked" : "submitted",
 					));
 				if (kept !== true) {
 					if (
 						restartRefusedChoice(
 							kept,
-							automaticCarry,
+							matchedBound,
 							own?.uuid,
 							bound[0],
 							entryWalksChoices(doc, args.form),
@@ -1708,7 +1750,7 @@ async function readOpening(
 					under,
 					!implicit || menuEntriesAreAdvanced(doc, args.module),
 					next.chosenCaseIds,
-					manual === undefined && !automaticCarry,
+					manual === undefined && !automaticCarry ? "submitted" : undefined,
 				));
 			if (
 				manual === undefined &&
@@ -1891,6 +1933,7 @@ async function readOpening(
 				startedAt: prior.startedAt ?? new Date().toISOString(),
 			}),
 			...(args.recordSelection && { recordSelection: args.recordSelection }),
+			...(args.registrationHost && { registrationHost: args.registrationHost }),
 			...(args.firstMenuSupplier && {
 				firstMenuSupplier: args.firstMenuSupplier,
 			}),

@@ -527,15 +527,20 @@ function chainSelectionCases(
 	return cases;
 }
 
-/** The selections of a frame's route, one step per module. */
+/** One step per selected datum. A collection replaces its scalar projection. */
 function routeSelectionCases(
 	caseSelections: readonly TargetCaseSelection[],
 	collection: PreviewTargetCaseCollection | undefined,
 ): AfterSubmitPathCases[] {
-	const cases: AfterSubmitPathCases[] = caseSelections.map((selection) => ({
-		moduleUuid: selection.moduleUuid,
-		caseIds: selection.caseId === "" ? [] : [selection.caseId],
-	}));
+	const cases: AfterSubmitPathCases[] = caseSelections
+		.filter(
+			(row) => row.selectionUuid || row.moduleUuid !== collection?.moduleUuid,
+		)
+		.map(({ moduleUuid, selectionUuid, caseId }) => ({
+			moduleUuid,
+			...(selectionUuid && { selectionUuid }),
+			caseIds: caseId === "" ? [] : [caseId],
+		}));
 	if (collection !== undefined)
 		cases.unshift({
 			moduleUuid: collection.moduleUuid,
@@ -612,10 +617,24 @@ export function afterSubmitFrameLanding(args: {
 	}
 }
 
-/** A normal list supplies its case as a bound ID. When a link carries the
- * submitted primary or a child the form created, Web Apps checks that list.
- * Named choices, a parent's list and a case supplied by the first menu
- * have their own paths.
+/** A survey has no primary. Another form can also pass a different
+ * choice. Only a copy from the exact picker proves where its ID came from. */
+export function carriesNamedChoice(
+	target: Extract<AfterSubmitRoute, { kind: "form" }>,
+): boolean {
+	if (target.carried.kind !== "carried" || !target.carried.caseId) return false;
+	const { caseId } = target.carried;
+	return target.caseSelections.some(
+		(row) =>
+			row.moduleUuid === target.moduleUuid &&
+			row.caseId === caseId &&
+			row.sourceSelectionUuid !== undefined,
+	);
+}
+
+/** Web Apps checks a bound ID against its destination list when a link
+ * carries a case the form selected or created. Named destination choices,
+ * a parent's list and a case supplied by the first menu have their own paths.
  * A browser opening has to prove the match again from the signed receipt. */
 export function rechecksLinkedCase(
 	doc: BlueprintDoc,
@@ -625,12 +644,16 @@ export function rechecksLinkedCase(
 ): boolean {
 	if (
 		rules.automaticChoiceRewind !== "recheck-list" ||
-		verifiedIds.length !== 1 ||
 		target.carried.kind !== "carried" ||
 		target.carried.caseId === "" ||
-		target.carried.caseId !== verifiedIds[0] ||
 		entrySelectionSettings(doc.forms[target.formUuid]) !== undefined ||
 		target.caseSelections.some((row) => row.firstMenuConsumers)
+	)
+		return false;
+	const { caseId } = target.carried;
+	if (
+		!(verifiedIds.length === 1 && verifiedIds[0] === caseId) &&
+		!carriesNamedChoice(target)
 	)
 		return false;
 	const own = ownFormChoice(doc, target.formUuid);

@@ -237,6 +237,9 @@ allocated by the submitting entry. Even on an ordinary case list,
 Android keeps that choice and its saved type when Save to Case used
 the ID and changed the type. A Basic list includes its additional
 case types when Web Apps checks the ID and offers a replacement.
+The same check applies to a case selected on another list, including
+a survey's named case and a patient form's earlier household selection.
+Match the choice against the session datum that actually supplied it.
 Web Apps walks the target choices in order and stops at the first
 missing record. On that submission response the local list opens empty.
 Formplayer checks the full list but leaves the screen partly initialized
@@ -278,6 +281,10 @@ again on Web Apps too. If the save closed the case, Android can still
 offer the other forms for it while Web Apps asks for another case.
 On Android the ID belongs to that menu even when a link supplied the
 case to a form that automatically opens a single match.
+An ordinary linked form also keeps the specific choice its source
+passed, including a record of another type found through Search.
+The selection must supply the destination ID on this link. Matching
+the text of an unrelated answer does not establish that choice.
 The requesting menu determines the browse list even when no command
 has been chosen. An Advanced menu's local choice stays on the load's
 case type, including Details and the replacement list. A menu parent

@@ -2328,6 +2328,7 @@ function ReadyFormScreen({
 					doc: submitted.doc,
 					moduleUuid: submitted.moduleUuid,
 					formUuid: submitted.formUuid,
+					reachedCaseIds: submitted.entrySession?.reachedCaseIds,
 					caseIdsOf: (moduleUuid) =>
 						current[moduleUuid]?.cases.map((choice) => choice.caseId) ?? [],
 				}),
@@ -2346,6 +2347,7 @@ function ReadyFormScreen({
 			submitted.links === undefined &&
 			submitted.destination !== undefined &&
 			submitted.destination !== "previous" &&
+			submitted.destination !== "parentMenu" &&
 			session.getState().previewAfterSubmitStack.pending.length === 0
 		) {
 			retireCompletedTask();
@@ -2681,6 +2683,7 @@ function ReadyFormScreen({
 					doc,
 					moduleUuid: sourceModuleUuid,
 					formUuid: sourceFormUuid,
+					reachedCaseIds: submitted.entrySession?.reachedCaseIds,
 					caseIdsOf: (moduleUuid) =>
 						moduleUuid === sourceModuleUuid
 							? (submitted.caseIds ?? [])
@@ -2723,10 +2726,11 @@ function ReadyFormScreen({
 			// A read-only visit still passes the type of the case it opened.
 			// For a registration's own ID, only the submitted rows can prove
 			// the form actually created the case.
-			const linkedRows =
-				result.kind === "registration" && linkedCase?.caseId === result.caseId
-					? caseDatabasePatch.rows
-					: refreshedCaseDatabase.rows;
+			const linkedRegistration =
+				result.kind === "registration" && linkedCase?.caseId === result.caseId;
+			const linkedRows = linkedRegistration
+				? caseDatabasePatch.rows
+				: refreshedCaseDatabase.rows;
 			const linkedType =
 				linkedCase &&
 				linkedRows.find((row) => row.case_id === linkedCase.caseId)?.case_type;
@@ -2754,7 +2758,7 @@ function ReadyFormScreen({
 				linkedCase !== undefined &&
 				route.kind === "form" &&
 				// A registration can mint an ID and then skip the create.
-				(result.kind !== "registration" || linkedType !== undefined) &&
+				(!linkedRegistration || linkedType !== undefined) &&
 				rechecksLinkedCase(
 					doc,
 					route,

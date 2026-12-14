@@ -72,6 +72,9 @@ with no destinations goes:
   next form can use that case straight away.
   If a form asks for two records and changes the first record’s type,
   Web Apps can ask for a replacement before showing the second list.
+  When two forms on the first screen share a case choice, Android
+  can keep that choice after the first form closes the case. Opening
+  the list again starts a new choice.
 - **Another form or module**: open a form, or a module's form list. For a
   form with no destinations it opens the destinations screen, where you add
   one; for the Otherwise it is a link of its own.
@@ -198,9 +201,12 @@ describes for each case.
 
 ## On a device
 
-On Android every destination that applies runs in order; in Web Apps the
-first does. Passing a case automatically can take workers to different
-screens on the two platforms.
+Android follows the destinations that apply in the order shown. Web Apps
+follows the first one. For example, closing a ticket can open a shift
+report and then a review of the same ticket. On Android the review can
+still open on the closed ticket after the report. Leaving that path to
+work on another ticket drops the pending review. In Web Apps the worker
+finishes after the report.
 
 For example, a worker picks a clinic on a list that also shows visits.
 A link automatically carries the clinic to a form that asks for a visit.
@@ -212,6 +218,8 @@ visits. In Preview, press Enter in the empty filter to see them.
 The same difference applies when a form closes an existing case or
 opens and closes a case in one submission. Android can carry the case
 into the next form. Web Apps checks whether it still appears on the list.
+This also applies when a survey or registration asks the worker to select
+a case from another menu.
 
 A form can also create a child case and change its type. For example,
 a household form opens an episode and immediately marks it as reviewed.
@@ -226,8 +234,10 @@ In Web Apps Preview, the browser’s **Back** button returns to that picker
 so you can try a different visit.
 
 In Android Preview, a case outside the list can travel with the link when
-Preview can confirm the destination from the saved case ID. For a child,
-Preview also checks that the submitted form created that child. A condition
+Preview can confirm the destination from the saved case ID. For a new
+child case, Preview checks that the form created it. When the worker
+selects a household and then a patient, Preview checks that the patient
+still belongs to that household. A condition
 that depends on a worker’s role or a table can change after submission.
 If Preview can’t confirm which link ran, it checks the list and may ask
 you to reopen the form. An App Test can follow the link

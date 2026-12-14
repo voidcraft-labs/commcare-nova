@@ -22,7 +22,7 @@ import {
 	ownFormChoice,
 } from "@/lib/domain/advancedEntryDatums";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
-import { formRouteUuids } from "@/lib/domain/listedForms";
+import { formRouteUuids, routeContainsForm } from "@/lib/domain/listedForms";
 import {
 	menuOffersRecordType,
 	moduleOwnFormsReadSearch,
@@ -252,6 +252,7 @@ function previousMenuChoice(
 }
 
 export interface PreviousTaskMenuData {
+	readonly firstMenuSupplier?: Uuid;
 	readonly session: PreviewSearchSessionValues;
 	readonly caseDatabase: CaseDatabaseSnapshot;
 	readonly lookupData: PreviewLookupData;
@@ -298,6 +299,23 @@ export function previousTaskCaseCarry(
 		kept.selection,
 	);
 	if (!selection) return;
+	return menuChoiceCarry(doc, module, form, selection, caseId, data, implicit);
+}
+
+/** A selection can reach several visible commands on one menu or on
+ * Home. A hidden command cannot be chosen on that screen. */
+export function menuChoiceCarry(
+	doc: BlueprintDoc,
+	module: Uuid,
+	form: Uuid,
+	selection: Uuid,
+	caseId: string,
+	data: PreviousTaskMenuData | undefined,
+	implicit: boolean,
+) {
+	const target = doc.forms[form];
+	if (!target || target.hiddenFromMenu || !routeContainsForm(doc, module, form))
+		return;
 	const condition = target.displayCondition;
 	if (condition && condition.kind !== "match-all") {
 		if (!data) return;

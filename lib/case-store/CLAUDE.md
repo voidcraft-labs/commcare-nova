@@ -106,18 +106,27 @@ list. Form calculations continue to use the signed opening they received.
 Dates for a local write use the worker's zone. A fresh restore uses HQ's
 calendar day, and the storage timestamps retain their instant.
 
-The receipt keeps the menu from the signed opening, including on a
-single-case form listed in multiple menus. If the form opened through a
-deep link that supplied IDs for new cases, it also keeps those validated
-IDs by creation operation. A supplied ID records the allocation. Only an
-executed create records that the worker saved the case.
-
-When Previous keeps an earlier choice for the same form,
+When Previous on Android keeps an earlier choice for the same form,
 the receipt records a digest of the menu and the ordered choices from
 the submitted opening. Only the matching prefix on the current device
-journal can supply those records again on Android. Web Apps uses that
-prefix to restart a list that no longer offers the case. Earlier
-receipts without that digest keep the ordinary list checks.
+journal can supply those records again. Earlier receipts without that
+digest keep the ordinary list checks.
+
+When a form can pass along a choice or Android can queue another form,
+a signed submission records the menu and the case IDs in selection
+order, including two choices from the same list. Preview matches each
+intervening entry to the landing that preceded it. For a simple entry
+without saved choices, its unambiguous route and submitted primary ID can
+establish the same path. A changed row alone never proves a form link.
+For explicit links in Android apps with queued destinations, the receipt
+keeps the selected or submitted IDs and their types after the device
+applies that form. Only the generated ID and type checks use those types.
+An intervening form can change a type before the worker reaches the
+destination. The destination itself sees the updated case.
+The signed opening also names the host list when an Android Register
+button supplies the return. Keep that menu ID on this receipt so the
+next opening can verify which button led to the new case. The form's
+own menu alone cannot identify it.
 
 On a form-initiated type change, the transaction preserves each untouched
 case value. Where a numeric property's declaration changes, it stores the
