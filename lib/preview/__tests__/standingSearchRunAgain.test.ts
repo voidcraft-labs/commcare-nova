@@ -19,6 +19,7 @@ import {
 	type BlueprintDoc,
 	type Expression,
 	NEW_APP_SETTINGS,
+	type SearchInputDef,
 	simpleSearchInputDef,
 } from "@/lib/domain";
 import { eq, prop, sessionUser } from "@/lib/domain/expression";
@@ -311,7 +312,6 @@ describe("after an edit, the standing Search runs again", () => {
 			"=observed:patient_name": observed,
 		};
 		expect(rerun(answers)).toMatchObject({ run: [{ answers }], changed: [] });
-		expect(rerun({ "=blank:patient_name": "true" }).changed).toEqual([]);
 		for (const key of [
 			"=observed:previous_name",
 			"=blank:previous_name",
@@ -321,6 +321,99 @@ describe("after an edit, the standing Search runs again", () => {
 				run: [],
 				changed: [{ submission: "maya" }],
 			});
+	});
+
+	it("keeps a blank checkbox or range only while the edited prompt still takes it", () => {
+		const rerun = (
+			input: SearchInputDef,
+			answers: Completed["answers"],
+			automatic = false,
+		) => {
+			const host = doc.modules[HOST_MODULE];
+			const config = host.caseListConfig;
+			if (!config) throw new Error("Expected the Search settings.");
+			const edited = {
+				...doc,
+				modules: {
+					...doc.modules,
+					[HOST_MODULE]: {
+						...host,
+						caseListConfig: { ...config, searchInputs: [input] },
+					},
+				},
+			};
+			return standingSearchesToRunAgain(
+				edited,
+				{
+					[HOST_MODULE]: {
+						...empty,
+						answers,
+						...(automatic && { automatic: true as const }),
+					},
+				},
+				() => "doc-after",
+				worker,
+			);
+		};
+		const name = "patient_name";
+		const uuid = testUuid("name");
+		const field = simpleSearchInputDef(
+			uuid,
+			name,
+			"Patient name",
+			"text",
+			"case_name",
+		);
+		const range = simpleSearchInputDef(
+			uuid,
+			name,
+			"Visit dates",
+			"date-range",
+			"visit_date",
+		);
+		for (const key of ["=blank:patient_name", "patient_name:blank"]) {
+			const answers = { [key]: "true" };
+			expect(rerun({ ...field, allowBlank: true }, answers)).toMatchObject({
+				run: [{ answers }],
+				changed: [],
+			});
+			expect(rerun(field, answers)).toMatchObject({
+				run: [],
+				changed: [{ submission: "maya" }],
+			});
+		}
+		const bounds = {
+			"=from:patient_name": "2026-04-01",
+			"=to:patient_name": "2026-04-02",
+		};
+		expect(rerun(range, bounds)).toMatchObject({
+			run: [{ answers: bounds }],
+			changed: [],
+		});
+		expect(rerun(field, bounds)).toMatchObject({
+			run: [],
+			changed: [{ submission: "maya" }],
+		});
+		expect(rerun(range, { patient_name: "Maya" })).toMatchObject({
+			run: [],
+			changed: [{ submission: "maya" }],
+		});
+		const address = {
+			uuid,
+			kind: "address",
+			type: "address",
+			name,
+			label: "Address",
+		} as const;
+		const start = { patient_name: "Portland" };
+		expect(rerun(address, start, true)).toMatchObject({
+			run: [{ answers: start, automatic: true }],
+			changed: [],
+		});
+		expect(rerun(address, start)).toMatchObject({
+			run: [],
+			changed: [{ submission: "maya" }],
+		});
 	});
 
 	it("leaves Search again where the edited Search cannot take the answers", () => {
@@ -367,21 +460,6 @@ describe("after an edit, the standing Search runs again", () => {
 				worker,
 			),
 		).toMatchObject({ run: [], changed: [{ submission: "maya" }] });
-		// A range's bounds and search for blank name parts of a field the
-		// Search still has.
-		expect(
-			standingSearchesToRunAgain(
-				doc,
-				{
-					[HOST_MODULE]: {
-						...empty,
-						answers: { "patient_name:blank": "true" },
-					},
-				},
-				() => "doc-after",
-				worker,
-			).changed,
-		).toEqual([]);
 	});
 
 	/* The device worked its values out from the Search's rows and the

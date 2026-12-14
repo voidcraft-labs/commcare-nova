@@ -25,54 +25,16 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: ./.github/actions/pull-test-image
-      - name: Retained Search after edits and Web Apps visibility on direct links
-        run: |
-          npm test -- --maxWorkers=2 lib/preview/__tests__/{standingSearchRunAgain,searchStanding}.test.ts lib/preview/engine/__tests__/{searchRunState,serverSearchRead}.test.ts
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/__tests__/entryPointClaims.postgres.test.ts -t 'signs the rebuilt Search before opening a form from its link|evaluates form visibility after the Web Apps claim'
+      - name: Preserve exact Search prompts on replay after an edit
+        run: npm test -- --maxWorkers=2 lib/preview/__tests__/{standingSearchRunAgain,searchStanding}.test.ts lib/preview/engine/__tests__/{searchRunState,serverSearchRead}.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check the same edits and links on the previous sources
+      - name: A removed criterion used to admit a broader Search
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=ff75add8 --worktree -- lib/preview/{entryPointLaunchAction,standingSearchRunAgain}.ts
+          git restore --source=c982d52a --worktree -- lib/preview/standingSearchRunAgain.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/__tests__/entryPointClaims.postgres.test.ts lib/preview/__tests__/standingSearchRunAgain.test.ts -t 'signs the rebuilt Search before opening a form from its link \(14\)|evaluates form visibility after the Web Apps claim|keeps only the readings' > "$RUNNER_TEMP/prior" 2>&1;then tail -27 "$RUNNER_TEMP/prior";exit 1;fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|message:|hidden|reading' "$RUNNER_TEMP/prior"|cut -c1-300|head -36
+          if npm test -- --maxWorkers=2 lib/preview/__tests__/standingSearchRunAgain.test.ts -t 'keeps a blank checkbox' > "$RUNNER_TEMP/prior" 2>&1;then tail -27 "$RUNNER_TEMP/prior";exit 1;fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|message:' "$RUNNER_TEMP/prior" |cut -c1-300|head -36
           grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/prior"
-
-  standing-search:
-    runs-on: ubuntu-latest
-    timeout-minutes: 32
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 42
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - uses: actions/cache/restore@v6
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-${{ runner.os }}-
-      - run: |
-          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
-          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
-          npm ci
-      - uses: ./.github/actions/pull-test-image
-      - uses: actions/cache/restore@v6
-        if: ${{ !cancelled() }}
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-        if: ${{ !cancelled() }}
-      - name: Continue a registration from Search after an edit in another tab
-        env:
-          SMOKE_LANE: app
-          SMOKE_WORKERS: 1
-        run: npm run test:smoke -- --project=authed --fail-on-flaky-tests --retries=0 e2e/tests/app/form-search-again.spec.ts
