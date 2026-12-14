@@ -74,6 +74,7 @@ import {
 	chosenCaseDoc,
 	chosenCaseProperty,
 } from "@/lib/domain/__tests__/chosenCaseFixture";
+import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
 import {
 	automaticCarryInputs,
 	caseOperationsWithLinkTypes,
@@ -3430,6 +3431,182 @@ describe("incremental maintenance", () => {
 		});
 		expect(plan.previousRelationEvidence?.has(parent.uuid)).toBe(false);
 	});
+
+	it.each(["followup", "registration"] as const)(
+		"renaming a choice moves the referral and refreshes the linked column (%s)",
+		(type) => {
+			const formUuid = testUuid("visit-form");
+			const fieldUuid = testUuid("decision");
+			const reviewed = testUuid("reviewed-list");
+			const option = {
+				uuid: testUuid("archive"),
+				value: "archive",
+				label: proseText("Archive"),
+			};
+			const skip = {
+				uuid: testUuid("skip"),
+				value: "skip",
+				label: proseText("Skip"),
+			};
+			const types = ["visit", "reviewed", "village"];
+			const doc = buildDoc({
+				caseTypes: types.map((name) => ({
+					name,
+					properties: [{ name: "region", label: "Region" }],
+				})),
+				modules: [
+					{
+						name: "Visits",
+						caseType: "visit",
+						caseListConfig: caseListConfig([
+							{ field: "case_name", header: "Name" },
+						]),
+						forms: [
+							{ uuid: formUuid, name: "Visit", type, postSubmit: "app_home" },
+						],
+					},
+					{
+						uuid: reviewed,
+						name: "Reviewed",
+						caseType: "reviewed",
+						caseListMenuItem: {},
+						caseListConfig: {
+							columns: [
+								plainColumn(testUuid("village-region"), "region", "Region", {
+									via: [{ identifier: "referral" }],
+								}),
+							],
+							searchInputs: [],
+						},
+					},
+				],
+			});
+			addFixtureField(doc, formUuid, {
+				uuid: fieldUuid,
+				id: "decision",
+				kind: "single_select",
+				label: proseText("Decision"),
+				optionsSource: { kind: "inline", options: [option, skip] },
+			});
+			const decision = formField(fieldUuid);
+			const whenChosen = eq(decision, {
+				kind: "choice",
+				field: fieldUuid,
+				options: [option.uuid],
+			});
+			const referral = {
+				identifier: "referral",
+				relationship: "child",
+				targetType: "village",
+			} as const;
+			const connect = {
+				uuid: testUuid("connect"),
+				id: "connect",
+				caseType: "visit",
+				condition: eq(decision, literal("link")),
+				links: [
+					{
+						...referral,
+						target: {
+							kind: "expression" as const,
+							expr: term(literal("village-1")),
+						},
+						nativeIndex: "lookup" as const,
+					},
+				],
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "nova_condition_connect", "connect"],
+				} satisfies SaveToCasePlacement,
+			};
+			const form = doc.forms[formUuid];
+			if (type === "followup") {
+				form.caseOperations?.push(
+					{
+						...connect,
+						action: "update",
+						target: { kind: "session" },
+						placement: { ...connect.placement, noImplicitUpdate: true },
+					},
+					{
+						uuid: testUuid("review"),
+						id: "review",
+						action: "update",
+						target: { kind: "session" },
+						caseType: "visit",
+						retype: "reviewed",
+						retypeCondition: whenChosen,
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "review"],
+						},
+					},
+				);
+			} else {
+				// The connection uses the ID allocated on entry. Case Management
+				// opens that same ID as a visit after the saved block runs.
+				const name = testUuid("visit-name");
+				addFixtureField(doc, formUuid, {
+					uuid: name,
+					kind: "text",
+					id: "visit_name",
+					label: proseText("Visit name"),
+					required: { kind: "match-all" },
+				});
+				form.openCondition = whenChosen;
+				form.caseOperations = [
+					{
+						uuid: testUuid("register"),
+						id: "register",
+						action: "own",
+						name: term(formField(name)),
+					},
+					{
+						...connect,
+						action: "create",
+						name: term(formField(name)),
+						target: {
+							kind: "new",
+							expr: term({
+								kind: "session-datum",
+								datum: { kind: "new-case" },
+							}),
+						},
+						retype: "reviewed",
+					},
+				];
+			}
+			doc.refIndex = buildReferenceIndex(doc);
+			const check = (current: BlueprintDoc, onReviewed: boolean) => {
+				assertAdmittedDoc(current);
+				const graph = appCaseRelationCatalog(current);
+				expect(graph.edges("visit", "referral")).toEqual(
+					onReviewed ? [] : [referral],
+				);
+				expect(graph.edges("reviewed", "referral")).toEqual(
+					onReviewed ? [referral] : [],
+				);
+				// Without a known destination the column can read any case
+				// type. A referral on Reviewed narrows it to villages.
+				const owners = types.filter((name) =>
+					referencingCarrierUuids(
+						current,
+						casePropertyTargetKey(name, "region"),
+					).includes(reviewed),
+				);
+				expect(owners).toEqual(onReviewed ? ["village"] : types);
+				expect(current.refIndex).toEqual(buildReferenceIndex(current));
+			};
+			check(doc, type === "registration");
+			const renamed = edit(doc, {
+				kind: "updateOption",
+				fieldUuid,
+				uuid: option.uuid,
+				option: { ...option, value: "link" },
+			});
+			check(renamed, type === "followup");
+		},
+	);
 
 	it("checks a parent selection only when a new question can change how a case is carried", () => {
 		const doc = chosenCaseDoc();

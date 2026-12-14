@@ -222,7 +222,7 @@ export function sharedMenuChoice(doc: BlueprintDoc, formUuid: Uuid) {
 		};
 }
 
-/** Only a Previous that actually ended on the menu can retain its primary
+/** Only a Previous that ended on the menu can retain its common picker
  * there. A retained form command keeps its choices on the entry instead. */
 function previousMenuChoice(
 	doc: BlueprintDoc,
@@ -232,19 +232,30 @@ function previousMenuChoice(
 	if (destination.kind !== "menu" || retainedSelections.length !== 1) return;
 	const menu = destination.moduleUuid;
 	if (menu !== moduleUuidOfForm(doc, formUuid)) return;
-	const own = ownFormChoice(doc, formUuid);
 	const [kept] = retainedSelections;
 	if (
-		own?.source.kind === "choose" &&
-		!own.source.under &&
-		own.source.module === menu &&
-		kept.moduleUuid === menu &&
-		kept.cardinality === "one" &&
-		kept.caseType === own.caseType &&
-		kept.selectionUuids?.length === 1 &&
-		kept.selectionUuids[0] === own.uuid
+		kept.moduleUuid !== menu ||
+		kept.cardinality !== "one" ||
+		kept.selectionUuids?.length !== 1
 	)
-		return { menu, selection: own.uuid };
+		return;
+	const [selection] = kept.selectionUuids;
+	const choice = formCaseSelections(doc, formUuid).find(
+		(row) => row.uuid === selection,
+	);
+	if (
+		choice?.source.kind === "choose" &&
+		!choice.source.under &&
+		choice.source.module === menu &&
+		kept.caseType === choice.caseType
+	)
+		return {
+			menu,
+			selection,
+			primary:
+				CASE_LOADING_FORM_TYPES.has(doc.forms[formUuid].type) &&
+				ownFormChoice(doc, formUuid)?.uuid === selection,
+		};
 }
 
 export interface PreviousTaskMenuData {
@@ -254,17 +265,18 @@ export interface PreviousTaskMenuData {
 	readonly lookupData: PreviewLookupData;
 }
 
-/** Reuse a submitted primary ID only on its retained menu. The caller
- * proves the submission, source route and worker from the device journal.
- * A menu selection alone never grants this exception. */
+/** The journal proves the submitting route and its selected records. A
+ * survey or registration can share a picker without submitting that ID as
+ * its primary. Only that picker's signed opening can supply it. */
 export function previousTaskCaseCarry(
 	doc: BlueprintDoc,
 	source: Uuid,
 	module: Uuid,
 	form: Uuid,
-	caseId: string,
+	primaryId: string | undefined,
 	data?: PreviousTaskMenuData,
 	fallback?: Extract<AfterSubmitFrameChoice, { kind: "otherwise" }>,
+	openingChoices?: ReadonlyMap<Uuid, string>,
 ): { bound?: string; choices: ReadonlyMap<Uuid, string> } | undefined {
 	if (fallback) {
 		if (
@@ -286,6 +298,10 @@ export function previousTaskCaseCarry(
 		projectPreviousTask(doc, source),
 	);
 	if (kept?.menu !== module) return;
+	const opened = openingChoices?.get(kept.selection);
+	if (kept.primary && opened && opened !== primaryId) return;
+	const caseId = kept.primary ? primaryId : opened;
+	if (!caseId) return;
 	const implicit = entrySelectionSettings(target) === undefined;
 	const selection = sharedFormMenuSelection(
 		doc,
@@ -593,14 +609,14 @@ export function resolvePreviousTask(args: {
 								opened.case_id === walked.caseId &&
 								opened.case_type === row.case_type,
 						)));
-			// Surveys may ask for a case of the menu's own type, but they
-			// never submit a primary case ID.
+			// Only the form's own loaded choice must match the submitted
+			// primary. A survey can also ask for the menu's case type.
 			const own = ownFormChoice(args.doc, args.formUuid);
 			const primary =
-				CASE_LOADING_FORM_TYPES.has(form.type) &&
-				(common ||
-					((rechecksBeforeCommand || retainedChoice) &&
-						own?.uuid === walked.selectionUuid));
+				(common && kept?.primary) ||
+				(CASE_LOADING_FORM_TYPES.has(form.type) &&
+					(rechecksBeforeCommand || retainedChoice) &&
+					own?.uuid === walked.selectionUuid);
 			const rechecksAfterCommand =
 				!keepsSession &&
 				primary &&
@@ -661,6 +677,10 @@ export function resolvePreviousTask(args: {
 				};
 			continue;
 		}
+		// A missing named choice cannot be reconstructed from the case
+		// a registration created or from an unrelated submitted primary.
+		if (shared && !kept?.primary)
+			throw new Error("The preceding task's selected records are unavailable.");
 		const formMenu = moduleUuidOfForm(args.doc, args.formUuid);
 		const suppliedBy = formMenu && args.selections[formMenu]?.firstMenuSupplier;
 		const current: PreviewMenuCaseSelection | undefined =

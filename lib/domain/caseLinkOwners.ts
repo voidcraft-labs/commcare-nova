@@ -1888,12 +1888,11 @@ type DirectLinkEffect = {
 	readonly incoming: ReadonlySet<string>;
 };
 
-/** A direct write can use the case Android passed in. An unplaced
- * change still needs its placement plan to decide if it uses Save to Case. */
+/** A Case Management action or a Save to Case block can write the
+ * same case Android passed in. Both must fit the record that opens. */
 function canWriteOpeningCase(op: CaseOperation): boolean {
 	return (
 		!!op.writes?.length &&
-		(!op.placement || op.placement.kind === "save-to-case") &&
 		(op.action === "own" || op.target?.kind === "session" || directChoice(op))
 	);
 }

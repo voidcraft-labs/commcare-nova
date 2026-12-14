@@ -176,7 +176,7 @@ function artifacts(doc: ReturnType<typeof buildDoc>, published = true) {
 		],
 	};
 }
-it("keeps an unmarked shared lookup when a saved app opens and its formula changes", () => {
+it("keeps an unmarked shared lookup through formula edits and a connection rename", () => {
 	const first = testUuid("shared-old-contact");
 	const next = testUuid("shared-new-contact");
 	const source = fixture("followup", [
@@ -234,13 +234,43 @@ it("keeps an unmarked shared lookup when a saved app opens and its formula chang
 		LOOKUP_CONTEXT_UNAVAILABLE,
 	);
 	if (!edit.ok) throw new Error(JSON.stringify(edit.findings));
-	for (const [version, answer] of [
-		[doc, "contact"],
-		[edit.nextDoc, "alternate"],
+	const renamed = { ...own.links[0], identifier: "alternate_home" };
+	const rename = { ...own, links: [renamed] };
+	expect(caseOperationEditVerdict(doc, formUuid, rename)).toEqual({ ok: true });
+	const renaming = planCaseOperationUpdate(doc, formUuid, rename);
+	if (!renaming.ok) throw new Error(renaming.reason);
+	const result = mutationCommitVerdict(
+		doc,
+		renaming.mutations,
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	if (!result.ok) throw new Error(JSON.stringify(result.findings));
+	expect(result.nextDoc.forms[formUuid].caseOperations?.[0].links).toEqual([
+		{ ...renamed, nativeIndex: "lookup" },
+	]);
+	// Adding another connection or changing both the name and the
+	// calculation is not a rename. Neither can inherit the old lookup.
+	for (const links of [
+		[...own.links, renamed],
+		[
+			{
+				...renamed,
+				target: { kind: "expression" as const, expr: term(formField(next)) },
+			},
+		],
+	]) {
+		expect(
+			caseOperationEditVerdict(doc, formUuid, { ...own, links }),
+		).toMatchObject({ ok: false });
+	}
+	for (const [version, answer, name] of [
+		[doc, "contact", "home"],
+		[edit.nextDoc, "alternate", "home"],
+		[result.nextDoc, "contact", "alternate_home"],
 	] as const) {
 		for (const form of artifacts(version).forms) {
 			const calculate = form.bind(
-				`${scope}/${UPDATE}/case/index/home`,
+				`${scope}/${UPDATE}/case/index/${name}`,
 			).calculate;
 			expect(calculate).toContain("@case_type");
 			expect(calculate).toContain(`/data/${answer}`);

@@ -32,6 +32,7 @@ import {
 	buildDoc,
 	caseListConfig,
 } from "@/lib/__tests__/docHelpers";
+import { planPlacements } from "@/lib/commcare/placement";
 import {
 	readBackInput,
 	servedExport,
@@ -968,6 +969,28 @@ describe("the case Android keeps on Previous", () => {
 		delete changed.forms[inspect].caseOperations?.[0].links;
 		expectDateConflict(changed, inspect, "inspect");
 	});
+
+	it.each(["planned", "held"])(
+		"checks the carried clinic on a %s Advanced load",
+		(mode) => {
+			for (const type of ["date", "text"] as const) {
+				const changed = visits("shared tag", type);
+				const own = changed.forms[inspect].caseOperations?.[0];
+				if (own?.action !== "own")
+					throw new Error("Inspect needs its own case.");
+				delete own.links;
+				delete own.placement;
+				const choice = planPlacements(
+					structuredClone(changed),
+					inspect,
+				).placements.get(own.uuid)?.placement;
+				expect(choice?.kind).toBe("advanced");
+				if (mode === "held") own.placement = choice;
+				if (type === "date") expectDateConflict(changed, inspect, "inspect");
+				else expect(codes(changed)).toEqual([]);
+			}
+		},
+	);
 
 	it.each(["a parent survey", "a calculated load before Inspect's visit"])(
 		"reopens Finish's picker when %s breaks the shared prefix",

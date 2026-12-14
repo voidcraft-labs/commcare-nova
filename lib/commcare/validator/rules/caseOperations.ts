@@ -310,28 +310,43 @@ export function sharedEntryWriteFindings(
 	const shared = entry.shadowOf;
 	const parent = shared && doc.forms[shared.form];
 	if (!parent || parent.shadowOf) return [];
+	return entryWriteFindings(doc, parent, entry, () =>
+		operationRuleContext(
+			doc,
+			entry,
+			doc.modules[menuUuid],
+			parent.uuid,
+			menuUuid,
+			lookupTables,
+		),
+	);
+}
+
+/** On either the original form or a shared entry an automatic choice
+ * checks that the ID exists. Its label cannot protect a worker record
+ * or prevent another case from becoming one. Only direct targets take
+ * the chosen ID without a further case type check. */
+function entryWriteFindings(
+	doc: BlueprintDoc,
+	parent: Form,
+	entry: Form,
+	context: () => OperationRuleContext,
+): ValidationError[] {
 	const choices = caseEntryTypes(doc, parent.uuid, entry.uuid);
 	const changed = orderedCaseOperations(parent).flatMap((op) => {
 		const declared = operationCaseType(doc, parent.uuid, op);
-		const label = entryOperationCaseType(doc, entry.uuid, op);
 		const types = new Set<string>();
-		if (label !== undefined && label !== declared) types.add(label);
-		// A calculated choice checks that the ID exists. Its label can't
-		// protect a worker record or prevent another case from becoming one.
+		if (entry.shadowOf) {
+			const label = entryOperationCaseType(doc, entry.uuid, op);
+			if (label !== undefined && label !== declared) types.add(label);
+		}
 		for (const type of choices.get(op.uuid) ?? [])
 			if ((type === USERCASE_CASE_TYPE) !== (declared === USERCASE_CASE_TYPE))
 				types.add(type);
 		return types.size ? [{ op, declared, types }] : [];
 	});
 	if (!changed.length) return [];
-	const ctx = operationRuleContext(
-		doc,
-		entry,
-		doc.modules[menuUuid],
-		parent.uuid,
-		menuUuid,
-		lookupTables,
-	);
+	const ctx = context();
 	const errors: ValidationError[] = [];
 	for (const { op, declared, types } of changed) {
 		const worker = types.has(USERCASE_CASE_TYPE);
@@ -367,8 +382,8 @@ export function sharedEntryWriteFindings(
 							op,
 							"CASE_OPERATION_TARGET_INVALID",
 							worker
-								? `“${entry.name}” would change the worker record’s case type. You can choose a list with the original form’s case type.`
-								: `“${entry.name}” would turn the selected case into a worker record. You can choose a list with the original form’s case type.`,
+								? `“${entry.name}” would change the worker record’s case type. You can choose a case with the type this change expects.`
+								: `“${entry.name}” would turn the selected case into a worker record. You can choose a worker record for this change.`,
 						),
 					);
 			}
@@ -569,6 +584,7 @@ export function validateCaseOperations(
 	const priorCreates = new Map<Uuid, CaseOperation>();
 	errors.push(...ownCaseIndependenceFindings(ctx, operations));
 	errors.push(...workerRecordFindings(ctx, operations));
+	errors.push(...entryWriteFindings(doc, form, form, () => ctx));
 	const targetOrder = analyzeCaseOperationTargetOrder(
 		doc,
 		formUuid,
@@ -2863,10 +2879,10 @@ function savedWriteTargets(
 ): ReadonlyMap<Uuid, ReadonlySet<string>> {
 	if (!savedWriteTypesDependOnLayout(ctx.doc, ctx.formUuid, operations))
 		return order.directTargetTypes;
+	// A plain answer can use a Case Management load before or after
+	// publish. It writes the same carried ID as a Save to Case block.
 	const saved = operations.filter(
-		(op) =>
-			op.writes?.length &&
-			placements.get(op.uuid)?.placement.kind === "save-to-case",
+		(op) => op.writes?.length && placements.has(op.uuid),
 	);
 	if (!saved.length) return order.directTargetTypes;
 	const targets = new Map<Uuid, ReadonlySet<string>>(order.directTargetTypes);

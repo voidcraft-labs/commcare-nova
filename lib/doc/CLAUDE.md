@@ -69,7 +69,11 @@ A repeat's row id and index are generated coordinates owned by that repeat's UUI
 `implicitSharedLookupChange` compares a batch's result to its starting
 document. A saved shared update can hold a calculated connection with
 no lookup marker. The same connection can keep its calculation or edit
-it. New calculations that need a guard belong on a separate case change.
+it. A rename removes the old key. When only one key changes and all
+authored link slots match, the planner preserves the direct ID, lookup
+or empty calculation even if the client cannot send those slots. It
+makes an earlier shared lookup explicit on the new key.
+New calculations that need a guard belong on a separate case change.
 Changing menu selection cannot silently switch how the form responds
 to a missing case. When Undo restores a removed lookup or its whole
 form, the recorded inverse gives that connection its explicit

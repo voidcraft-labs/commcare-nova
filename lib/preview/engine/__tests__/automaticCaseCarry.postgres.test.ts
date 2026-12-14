@@ -174,7 +174,16 @@ type Route =
 	| "retyped primary"
 	| "prefix"
 	| "survey"
+	| "registration with a shared picker"
+	| "survey with a shared picker"
 	| "survey on its own list";
+
+function sharesReviewPicker(route: string) {
+	return (
+		route === "survey with a shared picker" ||
+		route === "registration with a shared picker"
+	);
+}
 
 function closesVisit(route: Route): route is keyof typeof closedVisitLinks {
 	return Object.hasOwn(closedVisitLinks, route);
@@ -317,7 +326,12 @@ function linkedVisits(route: Route, visitFilter?: Expression) {
 		basicRegistration(route) ||
 		route === "automatic registration" ||
 		route === "automatic clinic";
-	const survey = route === "survey" || route === "survey on its own list";
+	const sharedPicker = sharesReviewPicker(route);
+	const registerReview = route === "registration with a shared picker";
+	const survey =
+		route === "survey with a shared picker" ||
+		route === "survey" ||
+		route === "survey on its own list";
 	const previous =
 		route === "previous" || route === "previous with a missing visit";
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
@@ -428,18 +442,23 @@ function linkedVisits(route: Route, visitFilter?: Expression) {
 						{
 							uuid: review,
 							name: "Review visit",
-							type: survey
-								? "survey"
-								: route === "ordinary previous"
-									? "close"
-									: "followup",
+							type: registerReview
+								? "registration"
+								: survey
+									? "survey"
+									: route === "ordinary previous"
+										? "close"
+										: "followup",
 							fields: [
 								f({
 									uuid: reviewNote,
 									kind: "text",
 									id: "review_note",
 									...(!survey && {
-										caseWrite: { caseType: "visit", property: "review_note" },
+										caseWrite: {
+											caseType: "visit",
+											property: registerReview ? "case_name" : "review_note",
+										},
 									}),
 								}),
 							],
@@ -606,7 +625,8 @@ function linkedVisits(route: Route, visitFilter?: Expression) {
 				retyped ||
 				route === "closed primary" ||
 				route === "ordinary previous" ||
-				survey
+				survey ||
+				registerReview
 			) {
 				// A link to Review cannot supply an extra household choice.
 				delete doc.forms[shared].formLinks;
@@ -636,9 +656,9 @@ function linkedVisits(route: Route, visitFilter?: Expression) {
 					source: { kind: "choose", module: doc.moduleOrder[0] },
 				});
 			}
-			if (route === "prefix" || survey) {
+			if (route === "prefix" || survey || registerReview) {
 				doc.appSettings.runsOnlyOn = "android";
-				const records = doc.modules[visits];
+				const records = doc.modules[sharedPicker ? reviews : visits];
 				records.caseSearchConfig = { workflow: "listFirst" };
 				records.caseListConfig = {
 					...list(),
@@ -648,39 +668,44 @@ function linkedVisits(route: Route, visitFilter?: Expression) {
 				const form = doc.forms[review];
 				delete form.formLinks;
 				form.postSubmit = "previous";
-				form.caseSelections = [
-					{
-						uuid: firstSearch,
-						name: "Search visits",
-						tag: "searched",
-						caseType: "visit",
-						source: { kind: "choose", module: visits },
-					},
-					{
-						uuid: second,
-						name: "Prior record",
-						tag: "prior",
-						caseType:
-							route === "survey on its own list" ? "household" : "visit",
-						source: {
-							kind: "choose",
-							module:
-								route === "survey on its own list"
-									? doc.moduleOrder[0]
-									: visits,
-						},
-					},
-					...(survey ? [] : (form.caseSelections ?? [])),
-				];
-				doc.modules[shortcut] = {
-					uuid: shortcut,
-					id: "review_shortcut",
-					name: "Review shortcut",
-					formsFromMenu: { menuUuid: reviews },
-					caseListConfig: list(),
+				const choice = {
+					uuid: firstSearch,
+					name: "Search visits",
+					tag: "searched",
+					caseType: "visit",
+					source: { kind: "choose" as const, module: records.uuid },
 				};
-				doc.moduleOrder.push(shortcut);
-				doc.formOrder[shortcut] = [];
+				if (sharedPicker) {
+					form.caseSelections = [choice];
+					doc.forms[doc.formOrder[reviews][1]].caseSelections = [
+						{ ...choice, uuid: reviewChoice },
+					];
+				} else {
+					const household = route === "survey on its own list";
+					form.caseSelections = [
+						choice,
+						{
+							uuid: second,
+							name: "Prior record",
+							tag: "prior",
+							caseType: household ? "household" : "visit",
+							source: {
+								kind: "choose",
+								module: household ? doc.moduleOrder[0] : visits,
+							},
+						},
+						...(survey ? [] : (form.caseSelections ?? [])),
+					];
+					doc.modules[shortcut] = {
+						uuid: shortcut,
+						id: "review_shortcut",
+						name: "Review shortcut",
+						formsFromMenu: { menuUuid: reviews },
+						caseListConfig: list(),
+					};
+					doc.moduleOrder.push(shortcut);
+					doc.formOrder[shortcut] = [];
+				}
 			}
 			doc.forms[parent].caseSelections = [
 				{
@@ -796,6 +821,7 @@ async function seedOpening(
 	if (
 		route !== "prefix" &&
 		route !== "survey" &&
+		!sharesReviewPicker(route) &&
 		route !== "survey on its own list"
 	) {
 		expect(contentRunsOn(doc)).toEqual(PLATFORMS);
@@ -4366,8 +4392,11 @@ it.each([
 	["survey", false],
 	["survey on its own list", false],
 	["survey", true],
+	["survey with a shared picker", false],
+	["survey with a shared picker", true],
+	["registration with a shared picker", false],
 ] as const)(
-	"resumes Android Previous from a %s without a submitted primary case (fallback %s)",
+	"resumes Android Previous from a %s with a named Search choice (fallback %s)",
 	async (route, fallback) => {
 		const device = androidDevice();
 		const { doc, blueprintDigest, run, generation } = await seedVisits(
@@ -4384,7 +4413,9 @@ it.each([
 			entry: testUuid("survey-entry"),
 		};
 		// Standalone Search offers clinics. The ordinary visit picker cannot
-		// accept a clinic, so resuming here requires the survey's exact receipt.
+		// accept a clinic, so resuming here requires the exact receipt.
+		const sharedPicker = sharesReviewPicker(route);
+		const register = route === "registration with a shared picker";
 		const clinic = { selection: firstSearch, caseId: "clinic-1" };
 		const other = {
 			selection: second,
@@ -4396,12 +4427,12 @@ it.each([
 			{
 				...clinic,
 				search: {
-					moduleUuid: visits,
+					moduleUuid: sharedPicker ? reviews : visits,
 					caseType: "clinic",
 					answers: [{ name: "case_id", value: clinic.caseId }],
 				},
 			},
-			other,
+			...(sharedPicker ? [] : [other]),
 		]) {
 			expect(opened.next?.selectionUuid).toBe(choice.selection);
 			opened = await readFormOpeningAction(
@@ -4411,14 +4442,22 @@ it.each([
 			if (opened.kind !== "opening") throw new Error(JSON.stringify(opened));
 		}
 		expect(opened.projection).toMatchObject({
-			choices: [clinic, other],
+			choices: sharedPicker ? [clinic] : [clinic, other],
 			complete: true,
 		});
 		if (route === "survey")
 			expect(opened.projection.primaryCaseIds).toEqual([]);
 		const result = await submitFormAction(
 			{
-				kind: "survey",
+				...(register
+					? {
+							kind: "registration" as const,
+							operationAnswers: {
+								root: [{ fieldUuid: reviewNote, value: "New visit" }],
+								repeats: [],
+							},
+						}
+					: { kind: "survey" as const }),
 				entryKey: request.entry,
 				formUuid: review,
 				formOpening: { run, module: reviews, evidence: opened.evidence },
@@ -4435,17 +4474,77 @@ it.each([
 			undefined,
 			generation,
 		);
-		if (result.kind !== "survey") throw new Error(JSON.stringify(result));
+		if (result.kind !== "survey" && result.kind !== "registration")
+			throw new Error(JSON.stringify(result));
+		expect(result.kind).toBe(register ? "registration" : "survey");
 		expect(result.deviceJournal).toBeDefined();
+		const opening = restoreOpeningCases(opened.projection.cases);
+		if (result.kind === "registration") {
+			expect(result.caseDatabasePatch?.rows).toContainEqual(
+				expect.objectContaining({
+					case_id: result.caseId,
+					case_type: "visit",
+					case_name: "New visit",
+				}),
+			);
+		}
 		const task = resolvePreviousTask({
 			doc,
 			formUuid: review,
 			platform: device.platform,
-			submittedCaseIds: [],
+			submittedCaseIds: result.kind === "registration" ? [result.caseId] : [],
+			submittedRows: result.caseDatabasePatch?.rows,
+			openingRows: opening.rows,
 			selections: {},
 			entryChoices: openingEntryChoices(opened.projection),
-			caseDatabase: restoreOpeningCases(opened.projection.cases),
+			caseDatabase: result.caseDatabasePatch
+				? overlayCaseDatabasePatch(opening, result.caseDatabasePatch)
+				: opening,
 		});
+		if (sharedPicker) {
+			expect(task.destination).toMatchObject({
+				kind: "menu",
+				moduleUuid: reviews,
+			});
+			const form = doc.formOrder[reviews][1];
+			const choices = previousTaskFormChoices(
+				doc,
+				form,
+				task.selections,
+				task.sourceFormUuid,
+			);
+			expect(choices).toEqual([
+				{ selectionUuid: reviewChoice, caseId: clinic.caseId },
+			]);
+			const sibling = {
+				...request,
+				form,
+				entry: testUuid("survey-sibling"),
+				carried: choices.map(({ selectionUuid, caseId }) => ({
+					selection: selectionUuid,
+					caseId,
+				})),
+				receiptRange: { generation, last: request.entry },
+			};
+			expect(await readFormOpeningAction(sibling, device)).toMatchObject({
+				kind: "opening",
+				projection: {
+					complete: true,
+					choices: sibling.carried,
+					primaryCaseIds: [clinic.caseId],
+				},
+			});
+			for (const change of [
+				{ carried: [{ selection: reviewChoice, caseId: "clinic-2" }] },
+				{ receiptRange: undefined },
+				{ receiptRange: { generation, last: testUuid("another-survey") } },
+			])
+				expect(
+					await readFormOpeningAction({ ...sibling, ...change }, device),
+					JSON.stringify(change),
+				).toMatchObject({ kind: "reopen" });
+			return;
+		}
 		expect(task.destination).toMatchObject({
 			kind: "record-selection",
 			formUuid: review,
