@@ -5,14 +5,13 @@ on:
 permissions:
   contents: read
 jobs:
-  browser:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 22
-    env:
-      SMOKE_LANE: browser
-      SMOKE_WORKERS: 1
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -26,31 +25,8 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-shell-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: playwright-shell-webkit-${{ runner.os }}-
-      - uses: ./.github/actions/install-playwright
-      - name: Verify the browser interaction
-        run: npm run test:smoke -- --project=browser --fail-on-flaky-tests e2e/tests/browser/{publishing,hq-changes}.spec.ts -g 'a plain Upload after|an unanswered Stop|recording an unchanged HQ app|a save in CommCare HQ that changed nothing|publish over'
+      - uses: ./.github/actions/pull-test-image
+      - name: Review the companion lookup after an HQ edit
+        run: npm test -- --maxWorkers=1 lib/deployment/__tests__/hqChanges.postgres.test.ts -t "HQ removes a case lookup"
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: browser-report
-          path: |
-            e2e/playwright-report
-            e2e/test-results
-          if-no-files-found: ignore
-
-      - name: Check the earlier retry after a lost reply
-        if: ${{ !cancelled() }}
-        run: |
-          before=b4c7f79b62f45a35f2bfbacc6753b3ff8280832b
-          git fetch --depth=1 --no-tags origin "$before"
-          git restore -s "$before" -- components/builder/PublishDialogBody.tsx
-          if npm run test:smoke -- --project=browser --retries=0 e2e/tests/browser/{publishing,hq-changes}.spec.ts -g 'a plain Upload after' > "$RUNNER_TEMP/earlier" 2>&1; then exit 1; fi
-          grep -E 'failed|passed|Error|Timeout|Stop settles|leaves Upload available|Expected|Received' "$RUNNER_TEMP/earlier" | tail -30 | cut -c1-210
-          grep -q '1 failed' "$RUNNER_TEMP/earlier"
