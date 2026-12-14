@@ -333,9 +333,18 @@ export function withRetainedLookupTypes(
 			!retained.has(standing.table.id)
 		)
 			return table;
-		const source = data.lookups.definitions.get(standing.table.id);
+		const { read, binding } = table;
+		if (read.kind !== "read" || !binding) return table;
+		// A missing cell is one blank child on restore. Keep the presence
+		// information on HQ's rows without discarding the Project type.
 		const scalar = new Set(
-			source?.columns.filter((column) => !column.repeated).map(({ id }) => id),
+			Object.entries(lookupSourceFieldDetails(read.table, read.rows))
+				.filter(
+					([, detail]) =>
+						!detail.repeated ||
+						(detail.singleValue && !detail.properties.length),
+				)
+				.map(([name]) => binding.columns[name]),
 		);
 		const retainedTypes = new Map(
 			standing.table.columns

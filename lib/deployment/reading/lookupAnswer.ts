@@ -1,6 +1,8 @@
+import { withCandidate } from "@/lib/commcare/reader/candidate";
 import { lookupTypes } from "@/lib/commcare/reader/expressions/readExpression";
 import { projectOpeningDayBindings } from "@/lib/commcare/reader/xform/afterBinding";
-import type { BlueprintDoc } from "@/lib/domain";
+import { deepEqual } from "@/lib/doc/deepEqual";
+import type { BlueprintDoc, Uuid } from "@/lib/domain";
 import { openingDayInputs } from "@/lib/domain/caseWriteMark";
 import { lookupReadTypes } from "@/lib/domain/lookupRead";
 import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
@@ -57,16 +59,62 @@ export function lookupAnswerDigest(
 				});
 			}
 		}
-		// Never settle an unrelated historical mark on a form that already
-		// differed from the reader's judgment before the table was chosen.
-		if (
-			readsSelection &&
-			projectOpeningDayBindings(reviewed.doc, uuid, before) === reviewed.doc
-		)
-			expected = projectOpeningDayBindings(expected, uuid, after);
+		if (!readsSelection) continue;
+		const prior = projectOpeningDayBindings(expected, uuid, before);
+		const chosen = projectOpeningDayBindings(expected, uuid, after);
+		expected =
+			prior === expected
+				? chosen
+				: changedBindings(expected, uuid, prior, chosen);
 	}
 	if (expected === reviewed.doc) return answered;
 	return reviewed.digest(expected) === answered
 		? reviewed.digest(reviewed.doc)
 		: null;
+}
+
+/** A form can also hold an older, unmarked assignment. Project both
+ * alternatives over exactly the same questions and writes. Copy only
+ * changes caused by the answer, where the original matched the first
+ * projection. This keeps unrelated historical spellings in the digest. */
+function changedBindings(
+	doc: BlueprintDoc,
+	form: Uuid,
+	before: BlueprintDoc,
+	after: BlueprintDoc,
+): BlueprintDoc {
+	return withCandidate(doc, (draft) => {
+		for (const [i, operation] of (
+			draft.forms[form].caseOperations ?? []
+		).entries()) {
+			const prior = before.forms[form].caseOperations?.[i].writes;
+			const chosen = after.forms[form].caseOperations?.[i].writes;
+			for (const [j, write] of (operation.writes ?? []).entries()) {
+				const from = prior?.[j];
+				const to = chosen?.[j];
+				if (!from || !to || deepEqual(from, to) || !deepEqual(write, from))
+					continue;
+				if (to.reservedName) write.reservedName = to.reservedName;
+				else delete write.reservedName;
+				if (to.untypedAnswer) write.untypedAnswer = true;
+				else delete write.untypedAnswer;
+			}
+		}
+		for (const id of Object.keys(doc.fields)) {
+			const from = before.fields[id];
+			const to = after.fields[id];
+			if (
+				from === to ||
+				from.kind !== "hidden" ||
+				to.kind !== "hidden" ||
+				from.answerType === to.answerType
+			)
+				continue;
+			const field = draft.fields[id];
+			if (field.kind !== "hidden" || field.answerType !== from.answerType)
+				continue;
+			if (to.answerType) field.answerType = to.answerType;
+			else delete field.answerType;
+		}
+	});
 }

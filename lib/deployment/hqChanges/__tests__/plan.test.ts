@@ -74,7 +74,10 @@ import { documentDifferences } from "@/lib/doc/documentDifferences";
 import { parseFormExpressionForSlot } from "@/lib/doc/expressionText";
 import { planFieldRemoval } from "@/lib/doc/fieldRemovalMutations";
 import { planKindConversion } from "@/lib/doc/kindConversionCascade";
-import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
+import {
+	LOOKUP_CONTEXT_UNAVAILABLE,
+	lookupTypeIndex,
+} from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { readPlacementHolds } from "@/lib/doc/placementHolds";
 import type { Mutation } from "@/lib/doc/types";
@@ -405,25 +408,51 @@ it("keeps an old unmarked opening day until HQ changes its Hidden Value calculat
 	const base = await read(0, "Visits");
 	expect(opening(base).reservedName).toBe("lookup");
 	// Older versions could hold this same assignment unmarked.
-	const ref = structuredClone(base);
-	delete opening(ref).reservedName;
-	for (const changed of [false, true]) {
-		const theirs = await read(changed ? 1 : 0, "Renamed in HQ");
+	const plan = (ref: BlueprintDoc, theirs: BlueprintDoc) => {
 		expect(opening(theirs).reservedName).toBe("lookup");
 		const { batch, target } = changesOf(
-			planFromDocuments({ ref, now: ref, base, theirs, renamesSince: [] }),
+			planFromDocuments({
+				ref,
+				now: ref,
+				base,
+				theirs,
+				renamesSince: [],
+				lookupTables: lookupTypeIndex(context),
+			}),
 		);
 		const result = mutationCommitVerdict(
 			ref,
 			admitMutationBatch(JSON.parse(JSON.stringify(batch))),
 			context,
 		);
-		expect(result.ok ? [] : result.findings).toEqual([]);
-		expect(result.nextDoc).toEqual(target);
-		expect(target.appName).toBe(theirs.appName);
-		expect(target.fields[CLOSED_FIELD]).toEqual(theirs.fields[CLOSED_FIELD]);
-		expect(opening(target).reservedName).toBe(changed ? "lookup" : undefined);
+		return { target, result };
+	};
+	const renamed = await read(0, "Renamed in HQ");
+	const edited = await read(1, "Renamed in HQ");
+	for (const automatic of [false, true]) {
+		const ref = structuredClone(base);
+		delete opening(ref).reservedName;
+		const field = ref.fields[CLOSED_FIELD];
+		if (field.kind !== "hidden") throw new Error("Missing the Hidden Value.");
+		if (automatic) delete field.answerType;
+		for (const theirs of [renamed, edited]) {
+			const { result, target } = plan(ref, theirs);
+			expect(result.ok ? [] : result.findings).toEqual([]);
+			expect(result.nextDoc).toEqual(target);
+			expect(target.appName).toBe(theirs.appName);
+			expect(target.fields[CLOSED_FIELD]).toEqual(
+				theirs === renamed ? field : edited.fields[CLOSED_FIELD],
+			);
+			expect(opening(target).reservedName).toBe(
+				theirs === renamed ? undefined : "lookup",
+			);
+		}
 	}
+	const other = structuredClone(await read(2, "Visits"));
+	delete opening(other).reservedName;
+	const unrelated = plan(other, edited);
+	expect(opening(unrelated.target).reservedName).toBeUndefined();
+	expect(unrelated.result.ok).toBe(false);
 });
 
 /* Each case reads a retained CommCare HQ source through the production reader

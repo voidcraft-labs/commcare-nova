@@ -664,17 +664,27 @@ export function* prepareMutationCandidateSteps(
 	let results: MutationResult[] = [];
 	let pending: Set<Uuid> | undefined;
 	let implicitClears: Map<Uuid, CaseWriteMarkFlip[]> | undefined;
+	let staleOpeningRestore = false;
 	const nextDoc = produce(prevDoc, (draft) => {
-		results = applyMutations(draft, mutations, (form, implicit) => {
-			pending ??= new Set();
-			pending.add(form);
-			if (implicit) {
-				implicitClears ??= new Map();
-				const list = implicitClears.get(form) ?? [];
-				list.push(implicit);
-				implicitClears.set(form, list);
-			}
-		});
+		results = applyMutations(
+			draft,
+			mutations,
+			(form, implicit) => {
+				pending ??= new Set();
+				pending.add(form);
+				if (implicit) {
+					implicitClears ??= new Map();
+					const list = implicitClears.get(form) ?? [];
+					list.push(implicit);
+					implicitClears.set(form, list);
+				}
+			},
+			(doc, form, operation, key, digest) => {
+				const assignment = openingAssignment(doc, form, operation, key);
+				if (!assignment || openingAssignmentDigest(assignment) !== digest)
+					staleOpeningRestore = true;
+			},
+		);
 	});
 	const refusedAt = results.findIndex((result) => result !== undefined);
 	const refusal = results[refusedAt];
@@ -685,27 +695,15 @@ export function* prepareMutationCandidateSteps(
 			results: [],
 			refusedMutation: { mutationIndex: refusedAt, refusal },
 		};
+	if (staleOpeningRestore)
+		return {
+			mutations,
+			nextDoc: prevDoc,
+			results: [],
+			targetAdmissionIssue: true,
+		};
 	for (const mutation of mutations) {
 		if (mutation.kind !== "updateForm") continue;
-		const patch = mutation.caseOperationPatch;
-		if (patch?.operation === "update-write" && patch.openingAssignmentDigest) {
-			const assignment = openingAssignment(
-				nextDoc,
-				mutation.uuid,
-				patch.uuid,
-				patch.key,
-			);
-			if (
-				!assignment ||
-				openingAssignmentDigest(assignment) !== patch.openingAssignmentDigest
-			)
-				return {
-					mutations,
-					nextDoc: prevDoc,
-					results: [],
-					targetAdmissionIssue: true,
-				};
-		}
 		// An operation added whole can introduce a form's first mark without
 		// a write patch. Check it here without changing old rows' replay.
 		const added = mutation.caseOperationChange;

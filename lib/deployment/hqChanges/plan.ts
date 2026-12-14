@@ -33,7 +33,9 @@ import {
 } from "@/lib/commcare/reader/canon";
 import { withKnownWriterTypes } from "@/lib/commcare/reader/caseManagement/catalog";
 import { knownCaseTypesOf } from "@/lib/commcare/reader/caseManagement/knownCaseTypes";
+import { lookupTypes } from "@/lib/commcare/reader/expressions/readExpression";
 import { unprintedSearchWording } from "@/lib/commcare/reader/search/guardSplit";
+import { projectOpeningDayBindings } from "@/lib/commcare/reader/xform/afterBinding";
 import { rethrowWorkStop } from "@/lib/commcare/workMeter";
 import {
 	preparedCandidateHasAdmissionIssue,
@@ -59,6 +61,10 @@ import {
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
 import { applyMutations } from "@/lib/doc/mutations";
 import { mutationTargetsInvalid } from "@/lib/doc/mutationTargetAdmission";
+import {
+	openingAssignment,
+	openingAssignmentDigest,
+} from "@/lib/doc/openingDayAssignment";
 import type { DeclarationChoice } from "@/lib/doc/platformDeclaration";
 import { staleSourceTranslation } from "@/lib/doc/sourceLanguage";
 import type { Mutation } from "@/lib/doc/types";
@@ -71,11 +77,14 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import { declaredTypeHolds } from "@/lib/domain/casePropertyTypes";
+import { openingDayInputs } from "@/lib/domain/caseWriteMark";
 import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { entryPointByUuid } from "@/lib/domain/entryPoints";
+import type { LookupTypeIndex } from "@/lib/domain/expression/context";
 import { inferExpressionTypes } from "@/lib/domain/expression/inference";
 import { isProseSlotRef } from "@/lib/domain/expression/types";
 import { CONNECT_ROLES } from "@/lib/domain/fields/connectActivity";
+import { caseWriteKeyOf, sameCaseWriteKey } from "@/lib/domain/forms";
 import { resolvedLanguageDisplayLabel } from "@/lib/domain/languageRegistry/names";
 import {
 	effectiveAppLocalization,
@@ -95,6 +104,7 @@ import {
 	expressionSlotKey,
 	expressionSlotValues,
 } from "@/lib/domain/referenceSlots";
+import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
 import {
 	calculatedSortForLabel,
 	hasGeneratedWording,
@@ -792,6 +802,90 @@ function narrowed(
 }
 
 /**
+ * An older document could save an opening day without knowing the Project
+ * column type. Both current readings may agree on a mark the document never
+ * held, so their diff changes only the Hidden Value. Carry the reader's
+ * verdict only for a changed assignment, from the exact old value to the
+ * exact new one. Leave untouched writes in their historical spelling.
+ */
+function changedOpeningDayMarks(
+	base: BlueprintDoc,
+	theirs: BlueprintDoc,
+	doc: BlueprintDoc,
+	tables: LookupTypeIndex,
+): Mutation[] {
+	const changes: Mutation[] = [];
+	for (const form of Object.values(doc.forms)) {
+		let projected: BlueprintDoc | undefined;
+		for (const op of form.caseOperations ?? []) {
+			if (op.placement?.kind !== "save-to-case") continue;
+			for (const write of op.writes ?? []) {
+				if (write.property !== CASE_OPENED_DAY_PROPERTY) continue;
+				const key = caseWriteKeyOf(write);
+				const read = (source: BlueprintDoc) =>
+					source.forms[form.uuid]?.caseOperations
+						?.find(
+							(candidate) =>
+								candidate.uuid === op.uuid &&
+								candidate.placement?.kind === "save-to-case",
+						)
+						?.writes?.find((candidate) => sameCaseWriteKey(candidate, key));
+				const next = read(theirs);
+				if (!next || next.reservedName === write.reservedName) continue;
+				const prior = read(base);
+				if (
+					!prior ||
+					prior.reservedName !== next.reservedName ||
+					!openingDayInputs(theirs, next.value).readsTable
+				)
+					continue;
+				const assignment = (source: BlueprintDoc) =>
+					openingAssignment(source, form.uuid, op.uuid, key);
+				const after = assignment(theirs);
+				const before = assignment(base);
+				if (!after || !before || deepEqual(before, after)) continue;
+				if (!deepEqual(before, assignment(doc))) {
+					// A Hidden Value could take its bind automatically from
+					// the old destination. The mark can make that same bind
+					// explicit. Only the reader's own projection can prove it.
+					projected ??= projectOpeningDayBindings(doc, form.uuid, tables);
+					if (!deepEqual(before, assignment(projected))) continue;
+					for (const { uuid, answerType } of before.sources) {
+						const field = doc.fields[uuid];
+						if (
+							field?.kind === "hidden" &&
+							field.answerType !== answerType &&
+							after.sources.some(
+								(s) => s.uuid === uuid && s.answerType === answerType,
+							)
+						)
+							changes.push({
+								kind: "updateField",
+								uuid,
+								targetKind: "hidden",
+								patch: { answerType: answerType ?? null },
+							});
+					}
+				}
+				changes.push({
+					kind: "updateForm",
+					uuid: form.uuid,
+					patch: {},
+					caseOperationPatch: {
+						operation: "update-write",
+						uuid: op.uuid,
+						key,
+						openingAssignmentDigest: openingAssignmentDigest(after),
+						patch: { reservedName: next.reservedName ?? null },
+					},
+				});
+			}
+		}
+	}
+	return changes;
+}
+
+/**
  * `add` placed after a property `held` names: its own anchor where `held`
  * names it, else the nearest property before it in `T`'s catalog of its type
  * that `held` names, else first.
@@ -1370,6 +1464,7 @@ interface DocumentsInput {
 	readonly base: BlueprintDoc;
 	readonly theirs: BlueprintDoc;
 	readonly renamesSince: readonly CasePropertyRename[];
+	readonly lookupTables?: LookupTypeIndex;
 	/** The only change is newly understood wording on still-active routes. */
 	readonly recoverWordingOnHead?: true;
 }
@@ -1614,6 +1709,8 @@ function* plannedFromDocuments(
 	yield;
 
 	/* 7. Narrowed. */
+	if (input.lookupTables?.size)
+		H.push(...changedOpeningDayMarks(B, theirs, D, input.lookupTables));
 	const Hn = narrowed(H, B, theirs, D);
 	yield;
 
@@ -2070,6 +2167,9 @@ export function* planHqChangesSteps(input: PlanInput): Steps<HqChangePlan> {
 		now: input.now,
 		base: onCurrentPlatform(claimedBase),
 		theirs: T,
+		lookupTables: lookupTypes({
+			lookup: readings.inputs.now.lookup.definitions,
+		}),
 		renamesSince: reference.renamesSince,
 	});
 	return plan.kind === "nothing" || plan.kind === "changes"

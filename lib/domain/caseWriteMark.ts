@@ -98,7 +98,7 @@ export function openingDayInputs(
 			},
 		});
 	}
-	return { readsTable, indirect, incomplete, sources };
+	return { readsTable, indirect, incomplete, sources, fields: seen };
 }
 
 /** The field's own writer rule only knows the document. Where a Hidden

@@ -1370,7 +1370,7 @@ describe("readingLookupSnapshot", () => {
 		const retained = withRetainedLookupTypes(data, selectDoc(binding));
 		const snapshot = readingLookupSnapshot(retained, PLAIN_READS);
 		const columns = [
-			{ wireName: "name", dataType: "text", repeated: true },
+			{ wireName: "name", dataType: "date", repeated: true },
 			{ wireName: "code", dataType: "int", id: existing.table.columns[0].id },
 			{ wireName: "extra", dataType: "text" },
 		];

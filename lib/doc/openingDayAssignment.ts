@@ -18,6 +18,7 @@ import {
 	openingDayInputs,
 	openingDayWriteNeedsMark,
 } from "@/lib/domain/caseWriteMark";
+import { descendantFieldUuids } from "@/lib/domain/fieldWalk";
 import {
 	type CaseWriteKey,
 	caseWriteKeyOf,
@@ -38,9 +39,27 @@ export function openingAssignment(
 		?.find((op) => op.uuid === operation)
 		?.writes?.find((candidate) => sameCaseWriteKey(candidate, key));
 	if (!write) return;
+	const { sources, fields } = openingDayInputs(doc, write.value);
+	// A starting answer can capture a calculation before or after the
+	// source receives its own starting answer. Bind only the relative
+	// order of the inputs, so moving unrelated questions is harmless.
+	const starts = sources.some((field) => field.default_value !== undefined)
+		? [...descendantFieldUuids(doc, form)].flatMap((uuid) => {
+				if (!fields.has(uuid)) return [];
+				const field = doc.fields[uuid];
+				return "default_value" in field && field.default_value !== undefined
+					? [{ uuid, value: field.default_value }]
+					: [];
+			})
+		: undefined;
+	const loads = doc.forms[form].openingAssignments?.filter(({ field }) =>
+		fields.has(field),
+	);
 	return {
 		value: write.value,
-		sources: openingDayInputs(doc, write.value).sources,
+		sources,
+		starts,
+		loads: loads?.length ? loads : undefined,
 	};
 }
 
@@ -105,8 +124,9 @@ export function openingDayRestores(
 					continue;
 				const inputs = openingDayInputs(before, write.value);
 				if (!inputs.indirect) continue;
-				const assignment = { value: write.value, sources: inputs.sources };
 				const key = caseWriteKeyOf(write);
+				const assignment = openingAssignment(before, form, operation.uuid, key);
+				if (!assignment) continue;
 				const unchanged = deepEqual(
 					assignment,
 					openingAssignment(after, form, operation.uuid, key),

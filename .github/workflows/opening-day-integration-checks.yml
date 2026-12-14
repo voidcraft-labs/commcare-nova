@@ -27,6 +27,6 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Check the reader, history and durable changes
-        run: npm test -- --maxWorkers=2 lib/deployment/hqChanges/__tests__/plan.test.ts lib/routing/__tests__/openingDayHistory.test.ts lib/deployment/__tests__/hqChanges.postgres.test.ts -t 'answer captured for the opening day|joins Undo and Redo|old unmarked opening day until|one missing HQ day'
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/routing/__tests__/openingDayHistory.test.ts lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts lib/deployment/reading/__tests__/birth.postgres.test.ts lib/deployment/__tests__/hqChanges.postgres.test.ts lib/mcp/__tests__/sharedToolAdapter.postgres.test.ts lib/deployment/reading/projectData/__tests__/lookupTables.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts lib/deployment/__tests__/managedTables.postgres.test.ts lib/deployment/hqChanges/__tests__/plan.test.ts lib/deployment/reading/__tests__/lookupAnswer.test.ts -t 'opening day|opening-day|lookup shared|starting answer ahead|hidden lookup|older unmarked|whole document|retains scalar types|placement recovery|redo|undo|peer|one missing HQ day'
       - if: ${{ !cancelled() }}
         run: npm run typecheck

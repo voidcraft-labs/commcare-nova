@@ -43,6 +43,7 @@ import {
 	caseWriteMarkFlips,
 	type PendingCaseWrite,
 } from "@/lib/domain/caseWriteMark";
+import type { CaseWriteKey } from "@/lib/domain/forms";
 import {
 	submissionLayout,
 	submitsWithoutQuestion,
@@ -421,6 +422,13 @@ export function applyMutations(
 	draft: Draft<BlueprintDoc>,
 	muts: readonly Mutation[],
 	onUntypedCaseWrite?: PendingCaseWrite,
+	onOpeningRestore?: (
+		doc: BlueprintDoc,
+		form: Uuid,
+		operation: Uuid,
+		key: CaseWriteKey,
+		digest: string,
+	) => void,
 ): MutationResult[] {
 	const fieldTopologyChanged = muts.some((mutation) => {
 		switch (mutation.kind) {
@@ -466,6 +474,19 @@ export function applyMutations(
 	const above = new MenusAbove();
 	for (const mut of reductionMutations) {
 		results.push(applyOne(draft, mut, batch, above));
+		// Placement recovery joins previously separate batches. Check each
+		// restoration as it lands, before a later edit can replace it.
+		if (onOpeningRestore && mut.kind === "updateForm") {
+			const patch = mut.caseOperationPatch;
+			if (patch?.operation === "update-write" && patch.openingAssignmentDigest)
+				onOpeningRestore(
+					draft as unknown as BlueprintDoc,
+					mut.uuid,
+					patch.uuid,
+					patch.key,
+					patch.openingAssignmentDigest,
+				);
+		}
 	}
 	dropUncheckedGuardTypeExpressions(draft, muts, batch);
 	if (draft.appSettings.retainedMenuOrder !== undefined) {
