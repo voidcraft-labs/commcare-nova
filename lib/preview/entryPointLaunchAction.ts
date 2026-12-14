@@ -521,7 +521,11 @@ export async function launchEntryPointAction(input: {
 			selections.some((selection) =>
 				selection.caseIds.some((caseId) => !held.has(caseId)),
 			);
-		let result = prepareEntryPointLaunch({
+		// Web Apps can check menu and form visibility immediately, or
+		// after the claim changes the worker's set of records.
+		const prepare = (input: Parameters<typeof prepareEntryPointLaunch>[0]) =>
+			evaluateInDeviceZone(viewerZone, () => prepareEntryPointLaunch(input));
+		let result = prepare({
 			...launchInput,
 			...((waitForClaim || verifyBrowseDatums) && {
 				waitForClaimBeforeVisibility: true,
@@ -942,7 +946,7 @@ export async function launchEntryPointAction(input: {
 			if (stopped) return stopped;
 		}
 		if (result.kind === "ready" && (waitForClaim || verifyBrowseDatums)) {
-			const visible = prepareEntryPointLaunch({
+			const visible = prepare({
 				...launchInput,
 				database: rebuildDatabase,
 				...(verifyBrowseDatums && { verifyParentInBrowseDatum: true }),

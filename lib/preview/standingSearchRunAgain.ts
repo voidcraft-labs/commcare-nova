@@ -44,6 +44,8 @@ import type {
 import { SEARCH_RAN_ON_EARLIER_APP } from "./engine/formOpeningMessages";
 import type { PreviewSearchSessionValues } from "./engine/identity";
 import { searchDeviceValuesSource } from "./engine/searchCsqlRuntime";
+import { readSearchAnswerKey, searchDraftPart } from "./engine/searchDraftKeys";
+import { promptObservationKey } from "./engine/searchPromptObservations";
 
 type CompletedSearch = Extract<PreviewSearchState, { kind: "completed" }>;
 
@@ -153,16 +155,19 @@ export interface StandingSearchToRunAgain extends StandingSearchRunAgain {
 	readonly automatic?: true;
 }
 
-/** Whether every answer names a field the menu's Search still has: the field
- *  itself, or one of its parts (a range's bounds, search for blank). */
+/** A retained answer, range, blank choice or device reading belongs to
+ * its original prompt. Keep exact names, including colons and the address
+ * used by an automatic Search. */
 function answersFitSearch(
 	answers: PreviewSearchAnswers,
 	names: ReadonlySet<string>,
 ): boolean {
-	return Object.keys(answers).every((key) => {
-		const part = key.indexOf(":");
-		return names.has(part === -1 ? key : key.slice(0, part));
-	});
+	const observations = new Set(Array.from(names, promptObservationKey));
+	return Object.keys(answers).every(
+		(key) =>
+			observations.has(key) ||
+			names.has(searchDraftPart(readSearchAnswerKey(key, names))?.name ?? key),
+	);
 }
 
 /**

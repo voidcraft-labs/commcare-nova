@@ -297,6 +297,32 @@ describe("after an edit, the standing Search runs again", () => {
 		]);
 	});
 
+	it("keeps only the readings and answer parts of prompts that are still present", () => {
+		const rerun = (answers: Completed["answers"]) =>
+			standingSearchesToRunAgain(
+				doc,
+				{ [HOST_MODULE]: { ...empty, answers } },
+				() => "doc-after",
+				worker,
+			);
+		const observed = '[{"name":"now","value":1789257600000}]';
+		const answers = {
+			patient_name: "Maya",
+			"=observed:patient_name": observed,
+		};
+		expect(rerun(answers)).toMatchObject({ run: [{ answers }], changed: [] });
+		expect(rerun({ "=blank:patient_name": "true" }).changed).toEqual([]);
+		for (const key of [
+			"=observed:previous_name",
+			"=blank:previous_name",
+			"patient_name:unknown",
+		])
+			expect(rerun({ [key]: observed })).toMatchObject({
+				run: [],
+				changed: [{ submission: "maya" }],
+			});
+	});
+
 	it("leaves Search again where the edited Search cannot take the answers", () => {
 		// The field the worker answered is gone from the Search.
 		const renamed = noMatchesDoc();

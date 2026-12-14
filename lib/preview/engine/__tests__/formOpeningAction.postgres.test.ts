@@ -75,7 +75,6 @@ import {
 	concat,
 	count,
 	dateCoerce,
-	dateLiteral,
 	eq,
 	formatDate,
 	formField,
@@ -91,7 +90,6 @@ import {
 	switchExpr,
 	tableLookup,
 	term,
-	today,
 } from "@/lib/domain/expression";
 import { formOfField } from "@/lib/domain/fieldForm";
 import {
@@ -174,6 +172,7 @@ import {
 import { openingCarryScope, signFormOpening } from "../signedFormOpening";
 import { packSubmissionWorkerHistory } from "../workerHistoryTransport";
 import { caseDatabaseXPathInstance } from "../xpathInstances";
+import { endpointWorkerCalendar } from "./fixtures/endpointWorkerCalendar";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
 const member = vi.hoisted(() => ({
@@ -16461,25 +16460,6 @@ it.each(["form", "linked", "menu"] as const)(
 	},
 );
 
-/** The two offsets put the same instant a day apart, at least an hour from
- * midnight. Pick the day the server isn't on, whatever its own zone. */
-function endpointWorkerCalendar() {
-	const at = new Date();
-	const west = at.getUTCHours() < 11 ? -12 : -10;
-	const shifted = (hours: number) => new Date(at.getTime() + hours * 3_600_000);
-	const offset = shifted(west).getUTCDate() === at.getDate() ? west + 24 : west;
-	const day = shifted(offset).toISOString().slice(0, 10);
-	return {
-		viewerTimeZone: `${offset < 0 ? "-" : "+"}${Math.abs(offset)}:00`,
-		value: (local: string, other: string) =>
-			ifExpr(
-				eq(today(), dateLiteral(day)),
-				term(literal(local)),
-				term(literal(other)),
-			),
-	};
-}
-
 it.each([
 	{ caseIds: ["outside"] },
 	{ caseIds: ["outside"], hiddenButton: true },
@@ -16495,6 +16475,7 @@ it.each([
 	{ caseIds: ["control"], calendar: "id", initialStop: true },
 	{ caseIds: ["outside"], calendar: "id" },
 	{ caseIds: ["held"], calendar: "owner", initialStop: true },
+	{ caseIds: ["outside"], calendar: "menu" },
 ])(
 	"signs the rebuilt Search before opening a form from its link (%#)",
 	async ({
@@ -16534,6 +16515,10 @@ it.each([
 					{
 						name: "Visit",
 						caseType: "person",
+						...(worker &&
+							calendar === "menu" && {
+								displayCondition: worker.onWorkerDay(),
+							}),
 						caseSearchConfig: {
 							formsReadSearch: true,
 							...(worker &&
@@ -16710,11 +16695,11 @@ it.each([
 			viewerTimeZone: worker?.viewerTimeZone,
 			selections: [{ moduleUuid, caseIds }],
 		});
-		if (filter !== undefined || savedCaseId !== undefined || initialStop) {
-			const droppedBeforeReplay =
-				initialStop ||
-				savedCaseId !== undefined ||
-				(!several && filter === "results");
+		const droppedBeforeReplay =
+			initialStop ||
+			savedCaseId !== undefined ||
+			(!several && filter === "results");
+		if (filter !== undefined || droppedBeforeReplay) {
 			if (launched.kind !== "ready")
 				throw new Error(JSON.stringify(launched), {
 					cause: vi.mocked(log.error).mock.lastCall?.[1],
@@ -16772,6 +16757,20 @@ it.each([
 			entry: testUuid("inline-snapshot-preview-form"),
 			blueprintDigest: await blueprintRevisionDigest(doc),
 		};
+		if (worker) {
+			const opened = await readFormOpeningAction(
+				{ ...request, recordSelection, viewerTimeZone: worker.viewerTimeZone },
+				linkDevice,
+			);
+			expect(opened).toMatchObject({
+				kind: "opening",
+				projection: {
+					primaryCaseIds: ["outside"],
+					endpointSearches: [{ results: { rows: [{ case_id: "outside" }] } }],
+				},
+			});
+			return;
+		}
 		expect(
 			await readFormOpeningAction(
 				{
