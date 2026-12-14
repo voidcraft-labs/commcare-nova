@@ -67,6 +67,7 @@ import {
 	XPathNodesetCardinalityError,
 } from "@/lib/preview/xpath/runtimeValues";
 import { dayNumberEpochOf, type EvalContext } from "@/lib/preview/xpath/types";
+import type { ObserveVolatile } from "@/lib/preview/xpath/volatileValues";
 import { snapshotXPathWorkerInstances } from "@/lib/preview/xpath/workerProjection";
 import type { XPathWorkerInstances } from "@/lib/preview/xpath/workerProtocol";
 import { PreviewDataRefusal } from "./dataRefusal";
@@ -84,6 +85,7 @@ import {
 } from "./lookupEvaluation";
 import type { SearchInputValues } from "./runtimeBindings";
 import { searchInputInstanceValues } from "./runtimeBindings";
+import { withPromptObservations } from "./searchPromptObservations";
 import { setStartingRangeValues } from "./searchRangeAnswer";
 import {
 	type CaseDatabaseSnapshot,
@@ -96,6 +98,8 @@ import {
 /** Bulk helpers evaluate several different slots. Each one obtains its own
  * context from the same saved module and held lookup snapshot. */
 export interface PreviewSearchEnvironment {
+	/** Only the running Search screen and its result claim exchange device observations. */
+	readonly promptObservations?: "capture" | SearchInputValues;
 	readonly doc: BlueprintDoc;
 	readonly moduleUuid: Uuid;
 	readonly lookup?: PreviewLookupData;
@@ -318,6 +322,7 @@ export function evaluatePreviewSearchExpression(
 	lookupData?: PreviewLookupData,
 	sessionData?: Readonly<Record<string, string>>,
 	environment?: Pick<PreviewSearchEnvironment, "doc" | "caseDatabase">,
+	observeVolatile?: ObserveVolatile,
 ): string {
 	const instances = searchScreenXPathInstances({
 		session,
@@ -331,7 +336,7 @@ export function evaluatePreviewSearchExpression(
 			printSearchScreenTree(
 				searchScreenTree(expression, types, session, lookupData),
 			),
-			searchScreenEvalContext(instances, session),
+			{ ...searchScreenEvalContext(instances, session), observeVolatile },
 		),
 	);
 }
@@ -552,12 +557,12 @@ export function resolveSearchInputDefaults(
 			continue;
 		if (input.kind === "hidden") {
 			if (session.hiddenSearchField === "editable") {
-				const start = resolveSearchHiddenValues(
+				const entries = resolveSearchHiddenValues(
 					[input],
 					session,
 					environment,
-				).get(input.name);
-				if (start !== undefined) values.set(input.name, start);
+				);
+				for (const [key, value] of entries) values.set(key, value);
 			}
 			continue;
 		}
@@ -625,7 +630,19 @@ export function resolveSearchInputDefaults(
 		);
 		const context = evaluation;
 		const value = evaluateInDeviceZone(deviceTimeZone, () =>
-			xpathToString(evaluate(xpath, context)),
+			withPromptObservations(
+				isRange ? undefined : environment.promptObservations,
+				input.name,
+				dayNumberEpochOf(session),
+				values,
+				(observeVolatile) =>
+					xpathToString(
+						evaluate(
+							xpath,
+							observeVolatile ? { ...context, observeVolatile } : context,
+						),
+					),
+			),
 		);
 		if (isRange) {
 			setStartingRangeValues(
@@ -672,15 +689,27 @@ export function resolveSearchHiddenValues(
 			!expressionLookupsCovered(starting, lookupData)
 		)
 			continue;
-		const value = evaluatePreviewSearchExpression(
-			starting,
-			searchInputContext(environment, input.uuid, "search_input_hidden_value"),
-			session,
-			undefined,
-			undefined,
-			lookupData,
-			environment.sessionData,
-			environment,
+		const value = withPromptObservations(
+			environment.promptObservations,
+			input.name,
+			dayNumberEpochOf(session),
+			values,
+			(observe) =>
+				evaluatePreviewSearchExpression(
+					starting,
+					searchInputContext(
+						environment,
+						input.uuid,
+						"search_input_hidden_value",
+					),
+					session,
+					undefined,
+					undefined,
+					lookupData,
+					environment.sessionData,
+					environment,
+					observe,
+				),
 		);
 		values.set(input.name, value);
 	}

@@ -674,6 +674,7 @@ it("keeps a Web Apps Search choice across midnight when the hidden day never fil
 			openSearchRunState(moduleUuid, searchInputs, session, {
 				doc,
 				moduleUuid,
+				promptObservations: "capture",
 			}),
 		);
 		const draft = new Map(screen.widgetAnswers(screen.draft));

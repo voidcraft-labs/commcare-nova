@@ -109,6 +109,7 @@ export interface ServerSearchRequest {
 	/** A result carries the completed answers for a membership check. */
 	readonly submittedForChoice?: boolean;
 	readonly openedRanges?: SearchEvaluationInput["openedRanges"];
+	readonly promptObservations?: SearchEvaluationInput["promptObservations"];
 	/** The case a no-matches form registered, which Results then show alone. */
 	readonly registeredCaseId?: string;
 	/** The return frame ended on this search: Results show no row
@@ -194,11 +195,13 @@ export async function serverRecordsRead(
 			listPurpose,
 			registeredResult: request.registeredCaseId !== undefined,
 			language: world.language,
+			viewerTimeZone: world.timeZone,
 			submitted: request.submitted,
 			entry: request.entry,
 			answers: request.answers,
 			submittedForChoice: request.submittedForChoice,
 			openedRanges: request.openedRanges,
+			promptObservations: request.promptObservations,
 			completeForForm: request.completeForForm,
 		},
 		{
@@ -276,6 +279,7 @@ export async function serverRecordsRead(
 					moduleUuid: request.moduleUuid,
 					caseListConfig: searchConfig,
 					answers: search.inputValues,
+					viewerTimeZone: world.timeZone,
 					session,
 					sessionData: request.formEntry?.sessionData ?? step.data,
 					caseDatabase: world.deviceCases,

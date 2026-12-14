@@ -153,7 +153,7 @@ export function useSearchInputRunState(args: {
 								args.scopeKey,
 								args.searchInputs,
 								args.session,
-								args.environment,
+								{ ...args.environment, promptObservations: "capture" },
 								ranges.opened,
 							),
 						),

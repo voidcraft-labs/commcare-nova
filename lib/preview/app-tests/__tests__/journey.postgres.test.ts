@@ -7180,19 +7180,24 @@ it("Web Apps rechecks a linked Basic parent against the next household list", as
 
 it.each([
 	["web-apps", "survey", "automatic", "visit"],
+	["web-apps", "same-type survey", "explicit", "visit"],
 	["web-apps", "registration", "explicit", "visit"],
 	["web-apps", "followup", "automatic", "visit"],
 	["android", "survey", "automatic", "clinic"],
+	["android", "same-type survey", "explicit", "visit"],
 	["android", "registration", "automatic", "clinic"],
 	["android", "followup", "automatic", "clinic"],
 	["android", "registration", "explicit", "clinic"],
 	["android", "registration", "explicit", "visit"],
 ] as const)(
 	"%s checks a linked %s choice on an ordinary Basic form with an %s link and a %s",
-	async (platform, type, link, selectedType) => {
+	async (platform, entry, link, selectedType) => {
 		const android = platform === "android";
-		const start = testUuid("household-review");
+		const sameType = entry === "same-type survey";
+		const type = sameType ? "survey" : entry;
+		const start = testUuid("review-menu");
 		const review = testUuid("review-visit");
+		const decision = testUuid("review-decision");
 		const all = testUuid("all-visits");
 		const selection = testUuid("visit-to-review");
 		const eligible = testUuid("eligible-visits");
@@ -7220,8 +7225,8 @@ it.each([
 				modules: [
 					{
 						uuid: start,
-						name: "Households",
-						caseType: "household",
+						name: sameType ? "Visit reviews" : "Households",
+						caseType: sameType ? "visit" : "household",
 						caseListConfig: list(),
 						forms: [
 							{
@@ -7231,6 +7236,7 @@ it.each([
 								fields: [
 									f({
 										kind: "text",
+										uuid: decision,
 										id: "name",
 										...(type === "registration" && {
 											caseWrite: {
@@ -7251,7 +7257,7 @@ it.each([
 								],
 							},
 							{
-								name: "View household",
+								name: sameType ? "Check visit" : "View household",
 								type: "followup",
 								fields: [f({ kind: "text", id: "check_note" })],
 							},
@@ -7337,6 +7343,20 @@ it.each([
 						caseType: "household",
 						source: { kind: "choose", module: start },
 					});
+				if (sameType && form.formLinks) {
+					form.caseSelections.push({
+						uuid: testUuid("prior-visit"),
+						name: "Prior visit",
+						tag: "prior",
+						caseType: "visit",
+						source: { kind: "choose", module: start },
+					});
+					form.formLinks[0].condition = eq(
+						term(formField(decision)),
+						literal("Reviewed"),
+					);
+					form.otherwise = { kind: "destination", destination: "previous" };
+				}
 				if (link === "explicit" && form.formLinks)
 					form.formLinks[0].datums = [
 						{
@@ -7371,6 +7391,7 @@ it.each([
 							name: "Excluded",
 						},
 						{ id: "b", caseType: "visit", name: "Eligible" },
+						...(sameType ? [{ id: "c", caseType: "visit", name: "Old" }] : []),
 						{ id: "home", caseType: "household", name: "Home" },
 					],
 				},
@@ -7404,10 +7425,32 @@ it.each([
 		if (current.observation.screen === "details")
 			await step({ kind: "continue" });
 		if (type === "followup") await step({ kind: "select", caseIds: ["home"] });
+		if (sameType) {
+			// Previous keeps A from All visits and asks only for the prior
+			// visit again. Replacing C with B must leave the link pointing to A.
+			expect(
+				await step(
+					{ kind: "select", caseIds: ["c"] },
+					{ kind: "answer", answers: [{ path: "name", value: "Again" }] },
+					{ kind: "submit" },
+				),
+			).toMatchObject({
+				savedInTest: true,
+				effects: { primaryCaseIds: [] },
+				screen: "browse",
+				route: { moduleUuid: start },
+			});
+			expect(await step({ kind: "select", caseIds: ["b"] })).toMatchObject({
+				screen: "form",
+				route: { formUuid: review, selectedRecordIds: [] },
+			});
+		}
 		const linked = await step(
 			{ kind: "answer", answers: [{ path: "name", value: "Reviewed" }] },
 			{ kind: "submit" },
 		);
+		if (type === "survey")
+			expect(linked.effects).toMatchObject({ primaryCaseIds: [] });
 		// An explicit assignment checks the destination's type on the
 		// device. The same ID on an automatic link has no such guard.
 		if (link === "explicit" && selectedType === "clinic") {

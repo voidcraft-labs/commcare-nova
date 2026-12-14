@@ -25,7 +25,20 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Check a claim after the date changed
-        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/evaluateSearch.test.ts -t 'keeps a Web Apps Search choice across midnight|rechecks cleared prompts and generated'
+      - uses: ./.github/actions/pull-test-image
+      - name: Web Apps Search claims and retained survey choices
+        run: |
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/evaluateSearch.test.ts lib/preview/engine/__tests__/serverSearchRead.test.ts lib/preview/engine/__tests__/{searchExpressionEvaluation,searchRunState,searchCsqlRuntime,savedSearchRanges}.test.ts lib/preview/hooks/__tests__/useSearchInputRunState.test.tsx lib/preview/__tests__/searchStanding.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'checks a linked .*choice on an ordinary Basic form'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
+      - name: Compare the same selections with earlier sources
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=5a6245f5 --worktree -- lib/preview/app-tests/navigation.ts lib/preview/engine/{searchClaimSelection,searchCsqlRuntime,formEvaluation.worker,searchExpressionEvaluation,searchRunState,serverSearchRead,searchEvaluation,runtimeBindings}.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts lib/preview/engine/__tests__/evaluateSearch.test.ts lib/preview/engine/__tests__/serverSearchRead.test.ts -t "checks a linked same-type survey choice|keeps a Web Apps Search choice across midnight|day for both a hidden Search" > "$RUNNER_TEMP/prior" 2>&1;then tail -27 "$RUNNER_TEMP/prior";exit 1;fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|message:' "$RUNNER_TEMP/prior" |cut -c1-320 |head -48
+          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/prior"

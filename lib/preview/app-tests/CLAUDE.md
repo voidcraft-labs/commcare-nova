@@ -241,6 +241,10 @@ case types when Web Apps checks the ID and offers a replacement.
 The same check applies to a case selected on another list, including
 a survey's named case and a patient form's earlier household selection.
 Match the choice against the session datum that actually supplied it.
+A survey can choose a case of its own menu's type. Keep the choice under
+its selection identity for links and Previous. Pass a primary case ID to
+the evaluator only when `formEntryRecord` requires one.
+
 Web Apps walks the target choices in order and stops at the first
 missing record. On that submission response the local list opens empty.
 Formplayer checks the full list but leaves the screen partly initialized

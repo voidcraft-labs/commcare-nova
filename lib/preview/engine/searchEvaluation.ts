@@ -72,6 +72,8 @@ import {
 import { readingSurfaceNow, surfacedRefusal } from "./surfacedDataRefusal";
 
 export interface SearchEvaluationInput {
+	readonly viewerTimeZone?: string;
+	readonly promptObservations?: ReadonlyMap<string, string>;
 	/** Complete the preceding Search when a form reads its Results. */
 	completeForForm?: boolean;
 	readonly listPurpose?: WorkerListPurpose;
@@ -185,6 +187,7 @@ async function searchSnapshot(
 	const environment = {
 		doc,
 		moduleUuid: input.moduleUuid,
+		promptObservations: input.promptObservations,
 		lookup,
 		caseDatabase: context.cases,
 		earlierSearchAnswers: context.earlierSearchAnswers,
