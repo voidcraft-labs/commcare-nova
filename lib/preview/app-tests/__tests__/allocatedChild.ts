@@ -1,16 +1,41 @@
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
-import { formField, literal, matchNone, term } from "@/lib/domain/expression";
+import {
+	concat,
+	type Expression,
+	formField,
+	literal,
+	matchNone,
+	term,
+} from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 
-/** The link asks for an episode. Its ID names a reviewed case by the
- * time the worker leaves the household form. */
+export function wholeChildId(id: Expression): Expression {
+	return { kind: "call", fn: "substr", args: [id, term(literal(0))] };
+}
+
+export function nestedChildId(id: Expression): Expression {
+	return concat(term(literal("")), {
+		kind: "call",
+		fn: "substr",
+		args: [
+			concat(term(literal("🌲")), wholeChildId(id), term(literal("-x"))),
+			term(literal(2)),
+			term(literal(-2)),
+		],
+	});
+}
+
+/** Save to Case uses the child's allocated ID. The automatic link sees
+ * a reviewed case, while the manual link sees a closed episode. */
 export function allocatedChildDoc(
 	appId: string,
 	options: {
 		autoSelectSingle?: boolean;
 		skipCreate?: boolean;
-		literalId?: string;
+		createId?: (childId: Expression) => Expression;
+		manualLink?: { literalId?: string };
+		underHousehold?: boolean;
 	} = {},
 ) {
 	const households = testUuid("households-menu");
@@ -20,6 +45,16 @@ export function allocatedChildDoc(
 	const inspect = testUuid("inspect-episode-form");
 	const note = testUuid("episode-note");
 	const child = testUuid("allocated-episode");
+	const childId = term({
+		kind: "session-datum",
+		datum: { kind: "new-child-case", caseType: "episode", operation: child },
+	});
+	const parent = {
+		identifier: "parent",
+		targetType: "household",
+		target: { kind: "session" },
+		relationship: "child",
+	} as const;
 	const name = testUuid("episode-name");
 	const list = () => {
 		const config = caseListConfig([{ field: "case_name", header: "Name" }]);
@@ -107,6 +142,17 @@ export function allocatedChildDoc(
 		(doc) => {
 			if (options.autoSelectSingle)
 				doc.modules[episodes].autoSelectSingle = true;
+			if (options.manualLink) {
+				const [link] = doc.forms[start].formLinks ?? [];
+				link.datums = [
+					{
+						name: { kind: "selected-case", module: episodes },
+						xpath: options.manualLink.literalId
+							? term(literal(options.manualLink.literalId))
+							: childId,
+					},
+				];
+			}
 			// The Basic child allocates a session ID even though its own
 			// create never runs. Save to Case makes the record with that ID.
 			doc.forms[start].caseOperations = [
@@ -119,21 +165,18 @@ export function allocatedChildDoc(
 					target: { kind: "new" },
 					condition: matchNone(),
 					placement: { kind: "basic", slot: "subcase", index: 0 },
-					links: [
-						{
-							identifier: "parent",
-							targetType: "household",
-							target: { kind: "session" },
-							relationship: "child",
-						},
-					],
+					links: [parent],
 				},
 				{
 					uuid: testUuid("review-episode"),
 					id: "review",
 					action: "create",
 					caseType: "episode",
-					retype: "reviewed",
+					// A manual link checks the case's type before opening the list.
+					...(options.manualLink
+						? { closeAfter: true as const }
+						: { retype: "reviewed" }),
+					...(options.underHousehold && { links: [parent] }),
 					placement: {
 						kind: "save-to-case",
 						path: ["nova_operations", "review"],
@@ -142,16 +185,7 @@ export function allocatedChildDoc(
 					...(options.skipCreate && { condition: matchNone() }),
 					target: {
 						kind: "new",
-						expr: options.literalId
-							? term(literal(options.literalId))
-							: term({
-									kind: "session-datum",
-									datum: {
-										kind: "new-child-case",
-										caseType: "episode",
-										operation: child,
-									},
-								}),
+						expr: options.createId?.(childId) ?? childId,
 					},
 				},
 			];

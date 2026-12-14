@@ -8,11 +8,16 @@ import {
 	menuScreenOf,
 	menuTileScreenOf,
 } from "@/lib/domain";
+import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
+import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import {
 	menuWithInheritedCaseSettings,
 	routeContainsForm,
 } from "@/lib/domain/listedForms";
-import { menuOffersRecordType } from "@/lib/domain/modules";
+import {
+	menuOffersRecordType,
+	moduleOwnFormsReadSearch,
+} from "@/lib/domain/modules";
 import type {
 	PreviewCaseChoice,
 	PreviewEntryChoice,
@@ -83,7 +88,10 @@ import {
 	type ResolvedPreviewIdentity,
 	samePreviewIdentity,
 } from "./engine/identity";
-import type { PreviousTask } from "./engine/previousTask";
+import {
+	type PreviousTask,
+	previousTaskShortcutPicker,
+} from "./engine/previousTask";
 import type { PreviewLookupStatus } from "./engine/useLookupPreviewData";
 import type { PreviewPlatformRules } from "./platform";
 
@@ -314,6 +322,7 @@ export interface PreviewRegistrationReturnFrame {
 
 export interface PreviewAfterSubmitFrame {
 	readonly route: AfterSubmitRoute | PreviewRegistrationReturnFrame;
+	readonly entryKey?: string;
 	readonly collection?: PreviewTargetCaseCollection;
 }
 
@@ -522,15 +531,20 @@ function chainSelectionCases(
 	return cases;
 }
 
-/** The selections of a frame's route, one step per module. */
+/** One step per selected datum. A collection replaces its scalar projection. */
 function routeSelectionCases(
 	caseSelections: readonly TargetCaseSelection[],
 	collection: PreviewTargetCaseCollection | undefined,
 ): AfterSubmitPathCases[] {
-	const cases: AfterSubmitPathCases[] = caseSelections.map((selection) => ({
-		moduleUuid: selection.moduleUuid,
-		caseIds: selection.caseId === "" ? [] : [selection.caseId],
-	}));
+	const cases: AfterSubmitPathCases[] = caseSelections
+		.filter(
+			(row) => row.selectionUuid || row.moduleUuid !== collection?.moduleUuid,
+		)
+		.map(({ moduleUuid, selectionUuid, caseId }) => ({
+			moduleUuid,
+			...(selectionUuid && { selectionUuid }),
+			caseIds: caseId === "" ? [] : [caseId],
+		}));
 	if (collection !== undefined)
 		cases.unshift({
 			moduleUuid: collection.moduleUuid,
@@ -548,6 +562,7 @@ function routeSelectionCases(
  * menu's chain and the selections its static frame keeps.
  */
 export function afterSubmitFrameLanding(args: {
+	readonly entryKey?: string;
 	readonly doc: Pick<BlueprintDoc, "modules" | "moduleOrder">;
 	readonly route: AfterSubmitRoute;
 	readonly collection?: PreviewTargetCaseCollection;
@@ -561,7 +576,11 @@ export function afterSubmitFrameLanding(args: {
 		case "form":
 			return afterSubmitPath(
 				doc,
-				{ moduleUuid: route.moduleUuid, formUuid: route.formUuid },
+				{
+					moduleUuid: route.moduleUuid,
+					formUuid: route.formUuid,
+					entryKey: args.entryKey,
+				},
 				routeSelectionCases(route.caseSelections, args.collection),
 			);
 		case "module":
@@ -605,6 +624,75 @@ export function afterSubmitFrameLanding(args: {
 		case "pending":
 			return [];
 	}
+}
+
+/** A survey has no primary. Another form can also pass a different
+ * choice. Only a copy from the exact picker proves where its ID came from. */
+export function carriesNamedChoice(
+	target: Extract<AfterSubmitRoute, { kind: "form" }>,
+	listModuleUuid = target.moduleUuid,
+): boolean {
+	if (target.carried.kind !== "carried" || !target.carried.caseId) return false;
+	const { caseId } = target.carried;
+	return target.caseSelections.some(
+		(row) =>
+			row.moduleUuid === listModuleUuid &&
+			row.caseId === caseId &&
+			row.sourceSelectionUuid !== undefined,
+	);
+}
+
+/** Web Apps checks a bound ID against its destination list when a link
+ * carries a case the form selected or created. Named destination choices,
+ * a parent's list and a case supplied by the first menu have their own paths.
+ * A browser opening has to prove the match again from the signed receipt. */
+export function linkedCaseReplay(
+	doc: BlueprintDoc,
+	target: Extract<AfterSubmitRoute, { kind: "form" }>,
+	verifiedIds: readonly string[],
+	rules: Pick<PreviewPlatformRules, "automaticChoiceRewind">,
+): { entryChoices: readonly PreviewEntryChoice[] } | undefined {
+	if (
+		rules.automaticChoiceRewind !== "recheck-list" ||
+		target.carried.kind !== "carried" ||
+		target.carried.caseId === "" ||
+		entrySelectionSettings(doc.forms[target.formUuid]) !== undefined ||
+		target.caseSelections.some((row) => row.firstMenuConsumers)
+	)
+		return;
+	const own = ownFormChoice(doc, target.formUuid);
+	if (
+		own?.source.kind !== "choose" ||
+		own.source.under ||
+		(own.source.module !== target.moduleUuid &&
+			own.source.module !==
+				doc.modules[target.moduleUuid]?.formsFromMenu?.menuUuid)
+	)
+		return;
+	const picker = previousTaskShortcutPicker(
+		doc,
+		target.moduleUuid,
+		target.formUuid,
+	);
+	const list = picker?.moduleUuid ?? target.moduleUuid;
+	const { caseId } = target.carried;
+	if (
+		!(verifiedIds.length === 1 && verifiedIds[0] === caseId) &&
+		!carriesNamedChoice(target, list)
+	)
+		return;
+	// HQ's WorkflowQueryMeta.to_stack_datum supplies an inline Search
+	// with this case ID. Only a local list needs a browse check. An
+	// Advanced menu can retain the inline setting without using it.
+	if (moduleOwnFormsReadSearch(doc.modules[list])) return;
+	// A Basic link binds a case to the shortcut's own list. An Advanced
+	// link walks the owner's physical picker. Keep the case on the target
+	// for the breadcrumb and Clear form. Only the request omits the binding.
+	return picker
+		? {
+				entryChoices: [{ selectionUuid: picker.selectionUuid, caseId }],
+			}
+		: { entryChoices: [] };
 }
 
 /** Keep the destination form's supplied choices in physical datum order, even

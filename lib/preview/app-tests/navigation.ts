@@ -17,8 +17,8 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
-	formCaseSelections,
-	ownFormSelectionIndex,
+	formEntryRecord,
+	ownFormChoice,
 } from "@/lib/domain/advancedEntryDatums";
 import { resolveCaseFormContext } from "@/lib/domain/caseFormContext";
 import { generatedWordingId } from "@/lib/domain/generatedWording";
@@ -58,6 +58,7 @@ import {
 import {
 	previousTaskFormChoices,
 	previousTaskFormSelectors,
+	previousTaskSelectionMenu,
 } from "../engine/previousTask";
 import {
 	combineNavigationVisibility,
@@ -618,11 +619,11 @@ export function appTestFormOpening(
 			},
 			...(scoped && { taskCases: scoped }),
 		};
-	const own = ownFormSelectionIndex(context.doc, formUuid);
-	const ownChoice =
-		own === undefined
-			? undefined
-			: formCaseSelections(context.doc, formUuid)[own];
+	// A survey can choose a case of its own menu's type for a link
+	// without loading it as the form's primary record.
+	const ownChoice = formEntryRecord(context.doc, formUuid).requiresCase
+		? ownFormChoice(context.doc, formUuid)
+		: undefined;
 	const caseId = ownChoice && entry.reachedCaseIds.get(ownChoice.uuid);
 	return {
 		kind: "form",
@@ -665,6 +666,7 @@ export function enterAppTestForm(
 					formUuid,
 					state.selections,
 					state.screen.sharedFormUuid,
+					moduleUuid,
 				)
 			: [];
 	/* A form that keeps its own choices, or whose entry opens a single match
@@ -685,6 +687,7 @@ export function enterAppTestForm(
 			selection
 				? { ...state.selections, [moduleUuid]: selection }
 				: state.selections,
+			moduleUuid,
 		);
 		if (first !== undefined)
 			return {
@@ -814,12 +817,18 @@ export function selectAppTestRecords(
 			caseProperties: Object.fromEntries(caseRowToFormPreload(row)),
 		})),
 	};
+	const menu = screen.formEntry?.opensMenu
+		? screen.formEntry.moduleUuid
+		: previousTaskSelectionMenu(
+				context.doc,
+				screen.moduleUuid,
+				screen.returnModules?.length
+					? undefined
+					: screen.retainedFormTarget?.moduleUuid,
+			);
 	if (selectsForMenu) {
-		selections[screen.moduleUuid] = selection;
-		for (const uuid of dependentMenuSelectionUuids(
-			context.doc,
-			screen.moduleUuid,
-		))
+		selections[menu] = selection;
+		for (const uuid of dependentMenuSelectionUuids(context.doc, menu))
 			delete selections[uuid];
 	}
 	if (screen.formEntry?.opensMenu)
@@ -828,7 +837,7 @@ export function selectAppTestRecords(
 			selections,
 			screen: {
 				kind: "menu",
-				moduleUuid: screen.moduleUuid,
+				moduleUuid: menu,
 				sharedFormUuid: screen.formEntry.formUuid,
 				taskCases: screen.taskCases,
 			},
@@ -838,7 +847,7 @@ export function selectAppTestRecords(
 		selections,
 		screen: {
 			kind: "menu",
-			moduleUuid: screen.moduleUuid,
+			moduleUuid: menu,
 			selection,
 			taskCases: screen.taskCases,
 		},

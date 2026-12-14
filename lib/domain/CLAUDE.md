@@ -661,9 +661,13 @@ its connection even if the form always writes the index.
 When another connection in the same change requires that very lookup
 to succeed, the change cannot save a missing result. The ID calculation
 must be stable and both connections must look in the same case type.
-The possible types after the change and its last saved guard determine
-which child cases can receive the connection or lose it. A conditional
-retype can do either under its original and its new type. When an answer
+Use the type at the time of a write to check its properties. For a
+connection, follow the same case ID through the rest of the submission.
+Later changes to its type, including a saved guard, preserve its indexes.
+Count creates without a connection under their final types too when
+checking whether one name reaches a parent for every child. A conditional
+type change keeps both outcomes unless the condition on the connection
+proves which one applies. When an answer
 can supply the type, `caseOperationLinkTypes` keeps the declared type and
 each known formula outcome for link reads. Checks that require a complete
 set of result types still treat that formula as open.
@@ -688,6 +692,11 @@ exists. Only the worker record lookup also checks its type. Follow each
 reachable branch to the earlier choice that supplies its ID, including
 an ID passed in by another form. A saved calculation that uses the
 selected case’s ID directly follows that same case across type changes.
+Use the planned placement before the first publish and the recorded
+placement afterwards. An Advanced load can use the ID directly even
+when a calculation names a different case type. Apply the worker
+record restrictions in ordinary forms too. A change cannot close the
+worker's record or turn it into an ordinary case through that ID.
 Empty text leaves the ID intact. So does removing exactly the fixed
 prefix and suffix around an ID with `substr`. The offsets count UTF-16
 units, as they do in Core. A formula that can return part of an ID
@@ -740,8 +749,33 @@ new opening type. An incoming link to one choice leaves the other choices’
 lists intact. A manual assignment has a separate type check on the case
 it carries. The link catalog and reference index use the same evidence
 (`automaticCarryInputs`), including a source with no case writes.
+
+An explicit link checks the case when Android queues its destination.
+If an earlier destination changes that case before the waiting form
+opens, check the later writes against the new type too. A form can
+write the waiting case by ID even if it has no case picker or
+selects an unrelated record. Follow every intervening form, including
+its own destinations. A waiting form proves an earlier link's identical
+case checks passed at dispatch. An extra check can still skip that link.
+Keep the waiting ID separate from the form's
+selections and allocations unless they can identify that same record.
+This analysis never supplies the form a new selection.
+
+A form can address the ID of a newly allocated child through a Hidden Value. A
+create that captures a starting answer can use a different ID from an
+update that reads the calculation at submission.
+
+`retainedCaseChoices.ts` follows the selections Android keeps on
+Previous. A return to the form menu can supply a sibling with the same
+selection key. A return to a picker keeps only the earlier choices.
+The selections before the first command can also survive Back to Home
+and reach a different menu. Include these types and those selected in
+standalone Search when checking a saved answer even without a link.
 Every saved property write must fit the types the receiving choice can
 supply, even when the write changes no connections.
+For a Basic or Advanced load, check a linked save at the destination
+each possible case reaches. Check direct saves in the same change
+separately. A file link can still go to a plain Text property.
 Match selections first, then IDs allocated for a registration or a
 child outside a repeat. Each ID keeps its place even if its own
 creation is disabled. A saved block can write under that ID before

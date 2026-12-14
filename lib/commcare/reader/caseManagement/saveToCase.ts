@@ -40,8 +40,10 @@ import {
 	isCaseOperationProperty,
 	isCaseScalarTextProperty,
 	isHeldOnlyCaseWriteName,
+	isSavedCaseMetadataWrite,
 	isSavedCasePropertySharingMetadata,
 	isSavedFormReservedCaseUpdateProperty,
+	isWritableStandardCaseOperationProperty,
 	MAX_AUTHORED_CASE_KEY_LENGTH,
 	operationWithSharedLookups,
 	ownCaseOperationId,
@@ -175,10 +177,11 @@ import {
 	sourceAdvancedLoadIds,
 } from "./advancedActions";
 import {
+	BASIC_CLAIMS,
 	basicCaseReading,
 	boundDateTime,
 	dropCreateNameRequired,
-	hiddenClockCalculation,
+	hiddenClockAnswer,
 	nameBasicOperationsPast,
 	refusedCaseManagement,
 } from "./basicActions";
@@ -993,7 +996,7 @@ interface ProposedRow {
 				readonly readsField?: DraftField;
 		  }
 		| { readonly kind: "capture"; readonly field: DraftField }
-		/** A child's direct answer or a date and time saved as a day. No
+		/** A child's direct answer or a bare read of a date and time. No
 		 *  expression reading binds these, so keep the path spelling here. */
 		| {
 				readonly kind: "answer";
@@ -1001,6 +1004,7 @@ interface ProposedRow {
 				readonly site: ClaimSite;
 				readonly spelling?: "relative";
 				readonly calendarDay?: true;
+				readonly untypedAnswer?: true;
 		  };
 	readonly condition?: { readonly text: string; readonly site: ClaimSite };
 	/**
@@ -3094,25 +3098,33 @@ function readBlock(
 			);
 			const requiresPresentAnswer =
 				hasEntryTarget && condition !== bind.attribs.relevant;
-			// A date-and-time answer read bare into the row's untyped leaf keeps
-			// its day: Core wraps the `Date` there as `DateData`
-			// (`Recalculate.java::wrapData`). So does a Hidden Value bound
-			// `xsd:dateTime` whose calculation holds a date (the date-and-time
-			// split's join among them), read as HQ's basic update reads it
-			// (`basicActions.ts::hiddenClockCalculation`).
-			const hiddenDay =
-				readsField?.kind === "hidden" &&
-				boundDateTime(form, readsField) &&
-				hiddenClockCalculation(form, readsField) === "day";
-			const rawDay =
+			// At a bare update leaf Core wraps a Date as DateData but keeps
+			// a calculated string intact, even under an xsd:dateTime bind.
+			// An explicit format or a fixed column has its own conversion.
+			const bare =
 				!fixedText &&
 				readsField !== undefined &&
-				(readsField.kind === "datetime" || hiddenDay) &&
 				sameXPathText(text, value.text, { ruleSet: "form" });
-			// The source bind holds the instant though the leaf saves its day,
-			// so the Hidden Value keeps its chosen date-and-time type, as the
-			// split writes it and HQ's basic update reads it.
-			if (rawDay && hiddenDay && readsField !== undefined) {
+			const clockAnswer =
+				bare && boundDateTime(form, readsField)
+					? hiddenClockAnswer(form, readsField)
+					: undefined;
+			const ordinaryClock =
+				bare &&
+				clockAnswer !== undefined &&
+				!isWritableStandardCaseOperationProperty(property) &&
+				!isSavedCaseMetadataWrite({ property, reservedName: true }) &&
+				xform.binds.get(readsField.node)?.logic.calculate !== undefined;
+			if (ordinaryClock && clockAnswer.result === "invalid")
+				return fail(BASIC_CLAIMS.invalidClockConversion);
+			if (ordinaryClock && clockAnswer.result === "unknown")
+				return fail(BASIC_CLAIMS.datetimeStraight);
+			const rawUntyped = ordinaryClock && !clockAnswer.calendar;
+			const rawDay =
+				bare &&
+				(readsField.kind === "datetime" ||
+					(clockAnswer?.result === "day" && !rawUntyped));
+			if ((rawDay || rawUntyped) && clockAnswer !== undefined) {
 				const clock = readsField;
 				ctx.writeDraft(() => {
 					clock.field.answerType = "datetime";
@@ -3129,6 +3141,7 @@ function readBlock(
 						spelling: "relative" as const,
 					}),
 				...(rawDay && { calendarDay: true as const }),
+				...(rawUntyped && { untypedAnswer: true as const }),
 			});
 			let answerAsIs: ProposedRow["answerAsIs"];
 			if (
@@ -3173,7 +3186,7 @@ function readBlock(
 				property,
 				...(requiresPresentAnswer && { requiresPresentAnswer: true as const }),
 				value: value.value ??
-					(rawDay ? directAnswer(readsField) : undefined) ?? {
+					(rawDay || rawUntyped ? directAnswer(readsField) : undefined) ?? {
 						kind: "text",
 						text: earlierId ?? value.text,
 						site: { element: bind, attribute: "calculate" },
@@ -4194,6 +4207,21 @@ function sameAtGeneratedBinds(
 	return !invalid && sameSyntax(atGuard, atOperation, { ruleSet: "form" });
 }
 
+/** The case_type leaf a generated guard reads instead of a literal
+ * (xform/caseOps.ts::computedGuardTypePath). */
+function guardTypeSource(
+	operation: NonNullable<BlockRead["proposal"]>,
+): "update" | "create" | undefined {
+	if (operation.retypeExpression !== undefined) return "update";
+	if (
+		operation.retype === undefined &&
+		(operation.typeExpression !== undefined ||
+			(operation.typeChoice !== undefined &&
+				!operation.typeChoice.reapplyPrimaryAtEnd))
+	)
+		return "create";
+}
+
 /** A guard can keep a calculation of its own, including a choice unrelated
  * to the condition on the preceding type write. Generated copies and the
  * older literal fallback stay in their existing representation. */
@@ -4226,15 +4254,8 @@ function independentGuardType(
 		);
 	const generatedValue = (node: FormSyntax | undefined) => {
 		const value = ungroup(node);
-		if (operation.retypeExpression !== undefined)
-			return readsType(value, "update");
-		if (
-			operation.retype === undefined &&
-			(operation.typeExpression !== undefined ||
-				(operation.typeChoice !== undefined &&
-					!operation.typeChoice.reapplyPrimaryAtEnd))
-		)
-			return readsType(value, "create");
+		const source = guardTypeSource(operation);
+		if (source !== undefined) return readsType(value, source);
 		return (
 			value?.kind === "string" &&
 			value.value === (operation.retype ?? operation.caseType)
@@ -5149,74 +5170,6 @@ export function readSaveToCaseBlocks(
 			!guardBeside(xform, proposal.block, guards, "type")
 		)
 			proposal = markIndexLookups(proposal, new Set());
-		let finalGuardType: string | undefined;
-		if (proposal.kind === "update" || proposal.kind === "create") {
-			const typeByGuard = GUARD_KINDS.flatMap((kind) =>
-				guardsBeside(xform, proposal.block, guards, kind).map((guard) => {
-					const formula = independentGuardType(xform, guard, proposal);
-					return {
-						kind,
-						type:
-							formula === undefined
-								? heldRetypeGuardType(xform, guard)
-								: undefined,
-						formula,
-					};
-				}),
-			);
-			const lastGuard = typeByGuard.at(-1)?.kind;
-			if (lastGuard !== undefined) proposal = { ...proposal, lastGuard };
-			const guardTypeExpressions = typeByGuard.flatMap(({ kind, formula }) =>
-				formula === undefined ? [] : [{ guard: kind, ...formula }],
-			);
-			if (guardTypeExpressions.length > 0)
-				proposal = { ...proposal, guardTypeExpressions };
-			const firstType = typeByGuard[0]?.type;
-			const lastType = typeByGuard.at(-1)?.type;
-			if (lastType?.kind === "fixed") finalGuardType = lastType.caseType;
-			if (
-				firstType !== undefined &&
-				typeByGuard.every(
-					({ type }) =>
-						type?.kind === firstType.kind &&
-						type.caseType === firstType.caseType,
-				)
-			) {
-				if (
-					firstType.kind === "fixed" &&
-					(proposal.retypeCondition !== undefined ||
-						firstType.caseType !== (proposal.retype ?? proposal.caseType))
-				)
-					proposal = { ...proposal, fixedRetypeGuardType: firstType.caseType };
-				else if (
-					firstType.kind === "skipped" &&
-					proposal.retypeCondition !== undefined
-				)
-					proposal = {
-						...proposal,
-						skippedRetypeGuardType: firstType.caseType,
-					};
-			} else if (typeByGuard.length > 1) {
-				const fixedGuardTypes: Partial<Record<GuardKind, string>> = {};
-				const skippedGuardTypes: Partial<Record<GuardKind, string>> = {};
-				for (const { kind, type } of typeByGuard) {
-					if (type?.kind === "skipped") skippedGuardTypes[kind] = type.caseType;
-					if (
-						type?.kind === "fixed" &&
-						(proposal.typeExpression !== undefined ||
-							proposal.typeChoice !== undefined ||
-							proposal.retypeExpression !== undefined ||
-							proposal.retypeCondition !== undefined ||
-							type.caseType !== (proposal.retype ?? proposal.caseType))
-					)
-						fixedGuardTypes[kind] = type.caseType;
-				}
-				if (Object.keys(fixedGuardTypes).length > 0)
-					proposal = { ...proposal, fixedGuardTypes };
-				if (Object.keys(skippedGuardTypes).length > 0)
-					proposal = { ...proposal, skippedGuardTypes };
-			}
-		}
 		const reach = selectedReach(proposal.target, earlierCreates);
 		if (proposal.kind === "create")
 			earlierCreates.set(
@@ -5341,9 +5294,83 @@ export function readSaveToCaseBlocks(
 			proposal.writes.some((row) => row.property === CASE_OPENED_DAY_PROPERTY)
 				? caseTypesAfterChanges(xform, listedTypes, block, openingEffects)
 				: [];
-		// Keep the physical type writes before normalizing the editor label
-		// or dropping a same-label ordering write. Even a rename guard can
-		// restore the selected type after an earlier alias changed it.
+		proposal = withTargetTypes(
+			retainUntypedSelectedLinks(
+				xform,
+				proposal,
+				proposed,
+				module.json.peek("doc_type") === "Module" ? listedTypes : [],
+			),
+			reachableTypes,
+			openingTypes,
+		);
+		// Compare a fixed assignment with the guard this operation would
+		// generate after resolving the ID. A literal matching the editor
+		// label can override an earlier change or a calculated type.
+		let finalGuardType: string | undefined;
+		if (proposal.kind === "update" || proposal.kind === "create") {
+			const defaultLiteral =
+				proposal.retypeCondition === undefined &&
+				guardTypeSource(proposal) === undefined
+					? (proposal.retype ?? proposal.caseType)
+					: undefined;
+			const typeByGuard = GUARD_KINDS.flatMap((kind) =>
+				guardsBeside(xform, proposal.block, guards, kind).map((guard) => {
+					const formula = independentGuardType(xform, guard, proposal);
+					return {
+						kind,
+						type:
+							formula === undefined
+								? heldRetypeGuardType(xform, guard)
+								: undefined,
+						formula,
+					};
+				}),
+			);
+			const lastGuard = typeByGuard.at(-1)?.kind;
+			if (lastGuard !== undefined) proposal = { ...proposal, lastGuard };
+			const guardTypeExpressions = typeByGuard.flatMap(({ kind, formula }) =>
+				formula === undefined ? [] : [{ guard: kind, ...formula }],
+			);
+			if (guardTypeExpressions.length > 0)
+				proposal = { ...proposal, guardTypeExpressions };
+			const firstType = typeByGuard[0]?.type;
+			const lastType = typeByGuard.at(-1)?.type;
+			if (lastType?.kind === "fixed") finalGuardType = lastType.caseType;
+			if (
+				firstType !== undefined &&
+				typeByGuard.every(
+					({ type }) =>
+						type?.kind === firstType.kind &&
+						type.caseType === firstType.caseType,
+				)
+			) {
+				if (firstType.kind === "fixed" && firstType.caseType !== defaultLiteral)
+					proposal = { ...proposal, fixedRetypeGuardType: firstType.caseType };
+				else if (
+					firstType.kind === "skipped" &&
+					proposal.retypeCondition !== undefined
+				)
+					proposal = {
+						...proposal,
+						skippedRetypeGuardType: firstType.caseType,
+					};
+			} else if (typeByGuard.length > 1) {
+				const fixedGuardTypes: Partial<Record<GuardKind, string>> = {};
+				const skippedGuardTypes: Partial<Record<GuardKind, string>> = {};
+				for (const { kind, type } of typeByGuard) {
+					if (type?.kind === "skipped") skippedGuardTypes[kind] = type.caseType;
+					if (type?.kind === "fixed" && type.caseType !== defaultLiteral)
+						fixedGuardTypes[kind] = type.caseType;
+				}
+				if (Object.keys(fixedGuardTypes).length > 0)
+					proposal = { ...proposal, fixedGuardTypes };
+				if (Object.keys(skippedGuardTypes).length > 0)
+					proposal = { ...proposal, skippedGuardTypes };
+			}
+		}
+		// Keep the last physical type assignment before removing an ordering
+		// write. A rename guard can restore a type an earlier alias changed.
 		if (
 			reach !== "distinct" &&
 			(proposal.kind === "create" ||
@@ -5359,21 +5386,11 @@ export function readSaveToCaseBlocks(
 					fixedRetypeGuardType: finalGuardType,
 				}),
 			});
-		const typed = withTargetTypes(
-			retainUntypedSelectedLinks(
-				xform,
-				proposal,
-				proposed,
-				module.json.peek("doc_type") === "Module" ? listedTypes : [],
-			),
-			reachableTypes,
-			openingTypes,
-		);
 		proposed.push({
 			read:
 				reachableTypes.length === 1 && advancedTarget === undefined
-					? withoutOrderingTypeWrite(xform, typed, guards)
-					: typed,
+					? withoutOrderingTypeWrite(xform, proposal, guards)
+					: proposal,
 		});
 	}
 	for (const candidate of proposed) {
@@ -6979,6 +6996,8 @@ function operationOf(
 			...(write.nativeScalar !== undefined && {
 				nativeScalar: write.nativeScalar,
 			}),
+			...(write.value.kind === "answer" &&
+				write.value.untypedAnswer && { untypedAnswer: true as const }),
 			// A leaf of a name CommCare keeps for a case's own information is
 			// held as this block saves it, and only here: no editor can mark a
 			// write (`CaseOperationWrite.reservedName`). The recorded opening

@@ -5,9 +5,13 @@ import {
 } from "./advancedEntryDatums";
 import type { BlueprintDoc } from "./blueprint";
 import { formSelectsSeveralCases } from "./caseEffectLayout";
+import { createsFreshCaseId } from "./caseIdentityCalculation";
 import { sameCaseOperationTargetIdentity } from "./caseOperationDependencies";
 import { normalizeCaseScalarTextValue } from "./caseScalarText";
-import { caseOperationExpressionSnapshotTypes } from "./caseTargetOrder";
+import {
+	caseOperationExpressionSnapshotTypes,
+	fieldsOutsideRepeats,
+} from "./caseTargetOrder";
 import { caseWriteValueField } from "./caseWriteViews";
 import { entrySelections, rootSelectionAlignment } from "./entryDatumSupplies";
 import { entryPointAt, listedFormLinkPause } from "./entryPoints";
@@ -213,11 +217,10 @@ function testedAnswer(value: Expression, test: Expression): boolean {
 	return matches(test.left, test.right) || matches(test.right, test.left);
 }
 
-/** The index and the guard evaluate separate copies of the formula.
- * Every branch and test must use only inputs shared by both binds in
- * this row. A relative path can start on a candidate case and a wildcard
- * can miss a concrete answer change. */
-function sharedLookupInput(value: ExpressionNode): boolean {
+/** The index and its guard evaluate separate formulas. Both binds must
+ * see the same inputs in this row. A relative path can start on a
+ * candidate case and a wildcard can miss a concrete answer change. */
+function sharedBindInput(value: ExpressionNode): boolean {
 	if (isTerm(value))
 		return (
 			value.kind === "literal" ||
@@ -240,14 +243,14 @@ function sharedLookupInput(value: ExpressionNode): boolean {
 		return (
 			value.fn !== "position" &&
 			functionRow(value.fn)?.effect === "pure" &&
-			value.args.every(sharedLookupInput)
+			value.args.every(sharedBindInput)
 		);
 	const children = expressionChildren(value);
 	// Other leaves, including now() and today(), supply their own input.
 	if (!children.length)
 		return value.kind === "match-all" || value.kind === "match-none";
 	return children.every(
-		(child) => child.kind !== "relation" && sharedLookupInput(child.value),
+		(child) => child.kind !== "relation" && sharedBindInput(child.value),
 	);
 }
 
@@ -261,7 +264,7 @@ function lookupHasGuard(
 	link: CaseOperationLink,
 ): boolean {
 	const { target } = link;
-	if (target?.kind !== "expression" || !sharedLookupInput(target.expr))
+	if (target?.kind !== "expression" || !sharedBindInput(target.expr))
 		return false;
 	let opening: ReadonlyMap<number, string> | undefined;
 	for (const [index, other] of (operation.links ?? []).entries()) {
@@ -333,6 +336,7 @@ export function caseLinkCanClear(
 			}
 			return alternatives(possible);
 		}
+		if (output.kind === "call" && createsFreshCaseId(output)) return "id";
 		if (output.kind !== "term") return "unchecked";
 		const term = output.term;
 		switch (term.kind) {
@@ -364,6 +368,17 @@ export function caseLinkCanClear(
 				// wildcard read. Even a required answer can leave the index
 				// holding the blank value calculated when the form opened.
 				if (term.role || term.filters || term.rootWildcard) return "unchecked";
+				// An update skipped by its condition leaves the old link alone.
+				// When it runs, a tested form-wide answer has the nonblank ID
+				// required by the condition, even if the question is optional.
+				if (
+					operation.condition?.kind === "eq" &&
+					testedAnswer(output, operation.condition) &&
+					sharedBindInput(term) &&
+					sharedBindInput(operation.condition) &&
+					fieldsOutsideRepeats(doc, formUuid).has(term.uuid)
+				)
+					return "id";
 				return answerSupply(
 					doc,
 					formUuid,

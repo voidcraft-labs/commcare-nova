@@ -727,6 +727,7 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 											menuCaseSelections,
 											shared?.formUuid ??
 												(continuedWorld && taskContinuation?.previousFormUuid),
+											formModuleUuid,
 										)
 									: [];
 							if (continuedWorld || entryChoices.length > 0) {
@@ -734,6 +735,7 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 									docApi.getState(),
 									form.uuid,
 									menuCaseSelections,
+									formModuleUuid,
 								);
 								if (continuedWorld)
 									setTaskContinuation({
@@ -752,7 +754,14 @@ export function ModuleScreen({ screen, current }: ModuleScreenProps) {
 										menuChoiceOnRewind: shared && entryChoices[0].selectionUuid,
 									}),
 									...(launch.kind === "select-case-first"
-										? formMenuCase && { cases: formMenuCase.cases }
+										? formMenuCase && {
+												cases: formMenuCase.cases,
+												formChosenAfterCase: previewMenuScreenChoice(
+													menuSource,
+													formModuleUuid,
+													menuCaseSelections,
+												),
+											}
 										: { cases: [] }),
 									caseDatabase: continuedWorld,
 									caseData:

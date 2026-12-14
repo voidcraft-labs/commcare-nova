@@ -30,6 +30,7 @@ import {
 	searchDraftKey,
 	searchDraftPart,
 } from "./searchDraftKeys";
+import { isPromptObservation } from "./searchPromptObservations";
 import { serverPreviewDataRefusalOf } from "./serverDataRefusal";
 import {
 	type ServerSearchRequest,
@@ -149,6 +150,9 @@ async function selectionMembership(
 	);
 	if (source.answers && submitted.size !== source.answers.length)
 		throw new SearchChoiceUnavailable();
+	const observations = new Map(
+		[...submitted].filter(([key]) => isPromptObservation(key)),
+	);
 	// A browser opening captures the answer at the time Search was opened.
 	// Keep just those signed fields, so a later clock or lookup change cannot
 	// change the query or authorize other caller-supplied defaults.
@@ -192,6 +196,7 @@ async function selectionMembership(
 			formEntry,
 			submittedForChoice,
 			openedRanges,
+			...(observations.size && { promptObservations: observations }),
 		},
 		() => new SearchChoiceUnavailable(),
 	);
@@ -209,7 +214,10 @@ async function selectionMembership(
 	// Recheck generated values for every submitted Search, including a
 	// parent choice or an inline Search. A pending form datum also keeps
 	// the opening answers of a default Search.
-	if ((formEntry || submittedForChoice) && source.answers) {
+	if (
+		(formEntry || submittedForChoice || observations.size) &&
+		source.answers
+	) {
 		const values = prepared.search.inputValues;
 		if (
 			submitted.size !== values.size ||

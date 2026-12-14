@@ -27,13 +27,24 @@ import {
 } from "./deepLinksSeed";
 import { buildFormLinksBlueprint, FORM_LINKS_SEED } from "./formLinksSeed";
 import {
+	buildJobNoteBlueprint,
 	buildPreviousSharedCaseBlueprint,
 	buildPreviousTaskBlueprint,
+	buildQueuedReportBlueprint,
 	PREVIOUS_TASK_SEED,
 } from "./previousTaskSeed";
 
 const SEEDS: ReadonlyArray<readonly [string, BlueprintDoc]> = [
 	["form links", buildFormLinksBlueprint("form-links-app")],
+	["job note link", buildJobNoteBlueprint("job-note-link")],
+	["repair to job note", buildJobNoteBlueprint("job-repair-link", "mixed")],
+	["filtered job link", buildJobNoteBlueprint("job-filtered-link", "filtered")],
+	[
+		"form-only job note",
+		buildJobNoteBlueprint("job-form-only-link", "filtered-form-only"),
+	],
+	["job self-link", buildJobNoteBlueprint("job-self-link", "this-form")],
+	["queued report", buildQueuedReportBlueprint("queued-report")],
 	["previous task", buildPreviousTaskBlueprint("previous-task-app")],
 	[
 		"previous shared case",

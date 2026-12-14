@@ -1462,7 +1462,10 @@ function collectCatalogFacts(
 							property: write.property,
 							...(severalTypes !== undefined && { severalTypes }),
 							...(field !== undefined && { field }),
-							...(boundDateTime(form, field) && { dateTime: true }),
+							...(!(
+								write.value.kind === "answer" && write.value.untypedAnswer
+							) &&
+								boundDateTime(form, field) && { dateTime: true }),
 							...(write.value.kind === "answer" &&
 								write.value.calendarDay && { day: true, explicitDay: true }),
 						});

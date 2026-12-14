@@ -1646,7 +1646,9 @@ stops the whole submission on a miss. **A case lookup** checks the cases
 available when the form opened. If the ID and type have no match, a successful
 submission removes the existing connection. Another required match can still
 stop the whole form. `useCaseLinkUsesLookup` includes earlier shared updates
-of several selected cases. A direct calculation uses its ID as given and a
+of several selected cases. Renaming a connection keeps that lookup,
+even on a shared update saved before the lookup had its own marker.
+A direct calculation uses its ID as given and a
 blank ID removes the connection. **Remove this connection** works by name,
 including with no case type saved. The saved outcome stays visible while a
 replacement calculation is a local draft. A saved lookup-carrier-bearing operation is

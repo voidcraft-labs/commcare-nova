@@ -13,6 +13,7 @@ import {
 	plainColumn,
 } from "@/lib/domain";
 import { caseCreateNameFields } from "@/lib/domain/caseScalarTextGuard";
+import { effectiveCaseTypes } from "@/lib/domain/effectiveCaseTypes";
 import { formField, term } from "@/lib/domain/expression";
 import {
 	clockKeepingJoin,
@@ -29,6 +30,7 @@ import {
 	requiredPlanPrivileges,
 } from "../../../planPrivileges";
 import { namingFromHqPages } from "../../__tests__/hqPageNames";
+import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { entriesAt } from "../../__tests__/readerInput";
 import { READER_CANONICAL_CHOICES } from "../../assemble";
 import {
@@ -42,6 +44,7 @@ import {
 	readCasesOfBody,
 	readFields,
 } from "./caseReading";
+import { readHqApp } from "./heldReading";
 
 const F = "forms-and-case-writes";
 
@@ -205,6 +208,71 @@ function ownWrites(reading: Awaited<ReturnType<typeof readCases>>) {
 			?.writes ?? []
 	);
 }
+
+describe("Basic follow-up answer writers", () => {
+	// HQ's XFormCaseBlock.add_case_updates copies the named answer into an
+	// untyped leaf. A lone number can type a custom property, while a case's
+	// identifiers and name stay text even before another form saves text.
+	for (const key of [
+		"external_id",
+		"location_id",
+		"name",
+		"owner_id",
+		"visit_code",
+	]) {
+		for (const kinds of [["int"], ["text"], ["int", "text"]] as const) {
+			it(`keeps ${kinds.join(" and ")} answers saved to ${key}`, async () => {
+				const body = exportedBody(
+					app(
+						kinds.map((kind) => ({
+							name: kind === "int" ? "Number visit" : "Text visit",
+							type: "followup" as const,
+							fields: [f({ kind, id: `code_${kind}` })],
+						})),
+					),
+				) as AppJson;
+				for (const [index, kind] of kinds.entries()) {
+					actionsOf(body, 0, index).update_case.update = {
+						[key]: {
+							doc_type: "ConditionalCaseUpdate",
+							question_path: `/data/code_${kind}`,
+							update_mode: "always",
+						},
+					};
+				}
+
+				const result = readHqApp(await inputFor(body));
+				if (result.kind !== "read")
+					throw new Error(
+						JSON.stringify({
+							findings: result.findings,
+							defects: result.defects,
+						}),
+					);
+				expect(result.defects).toEqual([]);
+				const doc = result.draft.doc;
+				const property = key === "name" ? "case_name" : key;
+				expect(
+					effectiveCaseTypes(doc)
+						.find((type) => type.name === "patient")
+						?.properties.find((one) => one.name === property)?.data_type,
+				).toBe(key === "visit_code" && kinds.length === 1 ? kinds[0] : "text");
+				const forms = doc.formOrder[doc.moduleOrder[0]];
+				expect(forms).toHaveLength(kinds.length);
+				for (const [index, kind] of kinds.entries()) {
+					const form = doc.forms[forms[index]];
+					const field = doc.fields[doc.fieldOrder[form.uuid][0]];
+					expect(field).toMatchObject({ id: `code_${kind}`, kind });
+					const value = term(formField(field.uuid));
+					const own = form.caseOperations?.find((op) => op.action === "own");
+					if (key === "name") expect(own?.name).toEqual(value);
+					else if (key === "owner_id") expect(own?.owner).toEqual(value);
+					else expect(own?.writes).toEqual([{ property, value }]);
+				}
+			});
+		}
+	}
+});
 
 describe("CommCare HQ's spellings of a basic form's case actions", () => {
 	it("reads `update_case.condition: if` as always, and records the respelling", async () => {

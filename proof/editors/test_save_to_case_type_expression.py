@@ -778,8 +778,9 @@ def test_a_following_guard_keeps_the_resolved_create_type_on_device_and_hq(
                 assert observed[:3] == (expected,) * 3
 
 
-def test_saved_lookup_belongs_to_the_type_written_by_the_text_guard(hq, core_runner, editor_driver, tmp_path):
-    """Only the text guard names archive. The new case keeps its selected patient when its type changes."""
+@pytest.mark.parametrize("later", [False, True], ids=["create", "later-rename"])
+def test_saved_lookup_belongs_to_the_type_written_by_the_text_guard(hq, core_runner, editor_driver, tmp_path, later):
+    """The new case keeps its selected patient when a text guard changes its type, even after a separate rename."""
     from corehq.apps.app_manager.xform_builder import XFormBuilder
     from proof.editors import test_retained_case_links as links
     from proof.editors.conftest import write_evidence
@@ -803,6 +804,8 @@ def test_saved_lookup_belongs_to_the_type_written_by_the_text_guard(hq, core_run
         f"string-length({photo}/create/{leaf}) > 0 and string-length({photo}/create/{leaf}) <= 255"
         for leaf in ("case_name", "owner_id")
     )
+    first_type = "photo" if later else "archive"
+    witness = "lookup-later-text-guard" if later else "lookup-text-guard"
     actions = [
         {"type": "SaveToCase", "id": "photo", "properties": {
             "useCreate": True, "case_type": "photo", "case_id": "uuid()", "user_id": "/data/meta/userID",
@@ -812,9 +815,28 @@ def test_saved_lookup_belongs_to_the_type_written_by_the_text_guard(hq, core_run
         {"type": "SaveToCase", "id": "nova_guard_photo_text", "properties": {
             "useUpdate": True, "case_type": "photo", "user_id": "/data/meta/userID",
             "case_id": f"if({valid}, {photo}/@case_id, '')",
-            "updateProperty": {"case_type": {"calculate": "'archive'"}},
+            "updateProperty": {"case_type": {"calculate": f"'{first_type}'"}},
         }},
     ]
+    expected_blocks = [("photo", "photo"), ("nova_guard_photo_text", "photo")]
+    if later:
+        # The editor calls the case an archive, but it is still a photo. Only
+        # the rename's guard writes archive. Neither later block writes a link.
+        rename = "current()/../../../rename/case"
+        length = f"string-length({rename}/update/case_name)"
+        actions.extend([
+            {"type": "SaveToCase", "id": "rename", "properties": {
+                "useUpdate": True, "case_type": "archive", "user_id": "/data/meta/userID",
+                "case_id": f"{photo}/@case_id",
+                "updateProperty": {"case_name": {"calculate": "'Reviewed photo'"}},
+            }},
+            {"type": "SaveToCase", "id": "nova_guard_rename_text", "properties": {
+                "useUpdate": True, "case_type": "photo", "user_id": "/data/meta/userID",
+                "case_id": f"if({length} > 0 and {length} <= 255, {rename}/@case_id, '')",
+                "updateProperty": {"case_type": {"calculate": "'archive'"}},
+            }},
+        ])
+        expected_blocks.extend([("rename", "archive"), ("nova_guard_rename_text", "photo")])
     patient = "patient-one"
     seed = _case(patient, _create("patient", "Selected patient"))
     restore = etree.fromstring(TEMPLATE_RESTORE.read_bytes())
@@ -838,9 +860,7 @@ def test_saved_lookup_belongs_to_the_type_written_by_the_text_guard(hq, core_run
             source = etree.fromstring(saved.stored_source.encode())
             assert label in source.xpath("//*[local-name()='value']/text()")
             blocks = [row for row in source.iter() if row.get(f"{{{VELLUM}}}role") == "SaveToCase"]
-            assert [(etree.QName(row).localname, row.get(f"{{{VELLUM}}}case_type")) for row in blocks] == [
-                ("photo", "photo"), ("nova_guard_photo_text", "photo"),
-            ]
+            assert [(etree.QName(row).localname, row.get(f"{{{VELLUM}}}case_type")) for row in blocks] == expected_blocks
             held = operations.held_app(state, app_id).get_module(0).get_form(0)
             assert (held.unique_id, held.xmlns) == (original.unique_id, original.xmlns)
             with admitted(core_runner, _built_archive(state, app_id, record, tmp_path / stage)) as opened:
@@ -849,12 +869,21 @@ def test_saved_lookup_belongs_to_the_type_written_by_the_text_guard(hq, core_run
                                   restore=etree.tostring(restore))
             assert run["end"] == "submitted", run
             step = form_step(run)
-            created, guard = etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case")
+            created, guard, *following = etree.fromstring(step["submission"].encode()).iter(f"{{{CASE}}}case")
             key = created.get("case_id")
             assert guard.get("case_id") == key
             assert created.findtext("{*}create/{*}case_type") == "photo"
             assert links._xml_links(created.find("{*}index")) == expected
-            assert guard.findtext("{*}update/{*}case_type") == "archive"
+            assert guard.findtext("{*}update/{*}case_type") == first_type
+            if later:
+                renamed, final = following
+                assert renamed.get("case_id") == final.get("case_id") == key
+                assert renamed.findtext("{*}update/{*}case_name") == "Reviewed photo"
+                assert renamed.find("{*}update/{*}case_type") is None
+                assert final.findtext("{*}update/{*}case_type") == "archive"
+                assert all(block.find("{*}index") is None for block in following)
+            else:
+                assert not following
             [device] = etree.fromstring(step["caseDb"].encode()).xpath("case[@case_id=$key]", key=key)
             before = operations.process_case_blocks(state, _submission(seed))
             assert before.refusal is None, before.refusal
@@ -863,24 +892,36 @@ def test_saved_lookup_belongs_to_the_type_written_by_the_text_guard(hq, core_run
             assert result.refusal is None, result.refusal
             server = result.touched[generated.get(key, key)].case
             assert server.type == device.get("case_type") == "archive"
+            assert server.name == device.findtext("case_name") == ("Reviewed photo" if later else patient)
             assert links._xml_links(device.find("index")) == links._server_links(server) == expected
-            write_evidence(f"lookup-text-guard-{stage}", {
-                "source": saved.stored_source, "worker": step, "hqType": server.type, "links": links._server_links(server),
+            write_evidence(f"{witness}-{stage}", {
+                "source": saved.stored_source, "worker": step, "hqType": server.type,
+                "hqName": server.name, "links": links._server_links(server),
             })
 
         def read(stage, **extra):
             source = capture()
             [reading] = retain.run_bundle([{
-                "id": f"lookup-text-guard-{stage}", "mode": "first-read", "input": source,
+                "id": f"{witness}-{stage}", "mode": "first-read", "input": source,
                 "holds": [{"key": "app", "pointer": "", "value": None}], **extra,
             }])
             assert reading["kind"] == "read", reading.get("findings") or reading.get("offered")
             links._assert_link_claims(source, reading, "photo", "selected")
             doc = reading["held"][0]["found"]
             [form] = doc["forms"].values()
-            [operation] = form["caseOperations"]
+            operation, *following = form["caseOperations"]
             assert (operation["action"], operation["caseType"]) == ("create", "photo")
-            assert operation["placement"]["fixedRetypeGuardType"] == "archive"
+            if later:
+                assert "fixedRetypeGuardType" not in operation["placement"]
+                [update] = following
+                assert (update["action"], update["caseType"]) == ("update", "photo")
+                assert update["target"] == {"kind": "op", "opUuid": operation["uuid"]}
+                assert update["placement"]["editorCaseType"] == "archive"
+                assert update["placement"]["fixedRetypeGuardType"] == "archive"
+                assert update["rename"] and not update.get("links")
+            else:
+                assert not following
+                assert operation["placement"]["fixedRetypeGuardType"] == "archive"
             [link] = operation["links"]
             assert link["target"]["kind"] == "expression"
             assert link["nativeIndex"] == "lookup" and {k: link[k] for k in relation} == relation
@@ -888,7 +929,7 @@ def test_saved_lookup_belongs_to_the_type_written_by_the_text_guard(hq, core_run
             assert catalog["archive"] == [relation] and not catalog["photo"], catalog
             if "emitApplication" in extra:
                 application = reading["application"]
-                with author.step(f"publish-lookup-text-guard-{stage}"):
+                with author.step(f"publish-{witness}-{stage}"):
                     upload = nova_shaped_upload(application, application["name"], app_id=app_id)
                     reply = operations.apply_upload(state, upload)
                 assert reply.status == 200 and reply.response["success"], reply

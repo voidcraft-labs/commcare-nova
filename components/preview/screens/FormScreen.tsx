@@ -69,6 +69,7 @@ import {
 	loadedSearchModules,
 } from "@/lib/domain/entryDatumSupplies";
 import { unhandledKindMessage } from "@/lib/domain/expression/errors";
+import { datumRefKey } from "@/lib/domain/expression/types";
 import { formSubmissionConfirmation } from "@/lib/domain/formSubmissionConfirmation";
 import {
 	formSubmitWordingId,
@@ -85,6 +86,7 @@ import {
 	automaticLinkedCaseCollection,
 	carriedCasesFromPatch,
 	carriedFormChoices,
+	linkedCaseReplay,
 	type PreviewAfterSubmitFrame,
 	type PreviewRegistrationReturnFrame,
 	previewMenuSelectionsAfterTargetCases,
@@ -133,6 +135,7 @@ import {
 	createFormLinkWorkerWorld,
 	evaluateAfterSubmitAsync,
 	frameChoiceEntry,
+	linkedAllocationEntryKey,
 	type PostSubmissionCaseData,
 	projectTargetCaseSelectionsAsync,
 	submittedEntryPath,
@@ -539,6 +542,7 @@ interface SubmittedContextSnapshot extends SubmissionContextSnapshot {
 
 interface FormScreenProps {
 	draft?: PreviewDraft;
+	linkedEntryKey?: string;
 	opening?: FormOpeningState;
 	projection?: FormOpeningProjection;
 	onReopen?: () => void;
@@ -817,6 +821,7 @@ function SelectedCaseEffectNotice({
 function ReadyFormScreen({
 	screen,
 	draft,
+	linkedEntryKey,
 	onSubmittedActivities,
 	opening,
 	projection,
@@ -1462,7 +1467,7 @@ function ReadyFormScreen({
 							routeModuleUuid: moduleUuid,
 							boundCases: effectiveCases ?? [],
 							heldEntryValues,
-							openedEntryKey: opening?.entry,
+							openedEntryKey: opening?.entry ?? linkedEntryKey,
 							openingCheckpoint: opening?.projection.openingCheckpoint,
 							openingIdentity: opening?.projection.workerIdentity,
 							openingLookup: openedLookup,
@@ -1485,6 +1490,7 @@ function ReadyFormScreen({
 			effectiveCases,
 			heldEntryValues,
 			opening?.entry,
+			linkedEntryKey,
 			opening?.projection.openingCheckpoint,
 			opening?.projection.caseListLookupCounts,
 			opening?.projection.workerIdentity,
@@ -2324,8 +2330,10 @@ function ReadyFormScreen({
 				session.getState().previewAfterSubmitStack,
 				submittedEntryPath({
 					doc: submitted.doc,
+					entryKey: submitted.entryKey,
 					moduleUuid: submitted.moduleUuid,
 					formUuid: submitted.formUuid,
+					reachedCaseIds: submitted.entrySession?.reachedCaseIds,
 					caseIdsOf: (moduleUuid) =>
 						current[moduleUuid]?.cases.map((choice) => choice.caseId) ?? [],
 				}),
@@ -2344,6 +2352,7 @@ function ReadyFormScreen({
 			submitted.links === undefined &&
 			submitted.destination !== undefined &&
 			submitted.destination !== "previous" &&
+			submitted.destination !== "parentMenu" &&
 			session.getState().previewAfterSubmitStack.pending.length === 0
 		) {
 			retireCompletedTask();
@@ -2588,7 +2597,10 @@ function ReadyFormScreen({
 								platform: previewDevice.platform,
 								doc,
 								formUuid: sourceFormUuid,
+								routeModuleUuid: sourceModuleUuid,
 								submittedCaseIds: resultCaseIds,
+								submittedRows: caseDatabasePatch.rows,
+								openingRows: submitted.caseDatabase.rows,
 								selections: menuCaseSelections,
 								...(entryChoices !== undefined && { entryChoices }),
 								caseDatabase: refreshedCaseDatabase,
@@ -2654,13 +2666,25 @@ function ReadyFormScreen({
 					);
 					return;
 				}
+				const link = frameChoiceEntry(choice);
+				const allocatedEntry =
+					mode !== "top" && link && frameRoute.kind === "form"
+						? linkedAllocationEntryKey(
+								doc,
+								sourceEntryKey,
+								link.link.uuid,
+								frameRoute.formUuid,
+							)
+						: undefined;
 				pushed.push({
 					route: {
 						route: frameRoute,
+						entryKey: allocatedEntry,
 						...(collection === undefined ? {} : { collection }),
 					},
 					landing: afterSubmitFrameLanding({
 						doc,
+						entryKey: allocatedEntry,
 						route: frameRoute,
 						collection,
 						sourceModuleUuid,
@@ -2675,8 +2699,10 @@ function ReadyFormScreen({
 				session.getState().previewAfterSubmitStack,
 				submittedEntryPath({
 					doc,
+					entryKey: sourceEntryKey,
 					moduleUuid: sourceModuleUuid,
 					formUuid: sourceFormUuid,
+					reachedCaseIds: submitted.entrySession?.reachedCaseIds,
 					caseIdsOf: (moduleUuid) =>
 						moduleUuid === sourceModuleUuid
 							? (submitted.caseIds ?? [])
@@ -2713,19 +2739,51 @@ function ReadyFormScreen({
 				route.carried.kind === "carried"
 					? route.carried
 					: undefined;
+			const linkedChange =
+				linkedCase &&
+				submission.childCases.find((row) => row.caseId === linkedCase.caseId);
+			// A read-only visit still passes the type of the case it opened.
+			// For a registration's own ID, only the submitted rows can prove
+			// the form actually created the case.
+			const linkedRegistration =
+				result.kind === "registration" && linkedCase?.caseId === result.caseId;
+			const linkedRows = linkedRegistration
+				? caseDatabasePatch.rows
+				: refreshedCaseDatabase.rows;
 			const linkedType =
 				linkedCase &&
-				(result.kind === "registration" && linkedCase.caseId === result.caseId
-					? caseDatabasePatch.rows.find(
-							(row) => row.case_id === linkedCase.caseId,
-						)?.case_type
-					: submission.childCases.find(
-							(row) => row.caseId === linkedCase.caseId,
-						)?.caseType);
+				linkedRows.find((row) => row.case_id === linkedCase.caseId)?.case_type;
+			// The patch includes updates to other cases too. Ask to recheck
+			// a child only when the entry allocated its ID. The signed opening
+			// verifies that a create actually used that allocation.
+			const linkedChild =
+				linkedChange &&
+				entryDatumSupplies(doc, {
+					kind: "form",
+					module: sourceModuleUuid,
+					form: sourceFormUuid,
+				}).refs.some(
+					({ ref, scalar }) =>
+						scalar &&
+						ref.kind === "new-child-case" &&
+						submitted.entrySession?.datumsByRef?.[datumRefKey(ref)] ===
+							linkedChange.caseId,
+				);
 			/* Web Apps replays the common choice before either command. A link's
 			 * signed opening checks its choice. Previous ends on the menu, so it
 			 * has to check the list here without opening a form. */
 			const rechecks = platformRules.automaticChoiceRewind === "recheck-list";
+			const linkedReplay =
+				linkedCase !== undefined &&
+				route.kind === "form" &&
+				// A registration can mint an ID and then skip the create.
+				(!linkedRegistration || linkedType !== undefined) &&
+				linkedCaseReplay(
+					doc,
+					route,
+					linkedChild ? [linkedCase.caseId] : resultCaseIds,
+					platformRules,
+				);
 			// Only the first arrival replays the frame. A signed opening keeps
 			// just its accepted prefix, so remember which pickers the frame
 			// tried to answer, independently of the answers it kept.
@@ -2749,7 +2807,7 @@ function ReadyFormScreen({
 				| { moduleUuid: Uuid; formUuid: Uuid; selectionUuid: Uuid }
 				| undefined;
 			if (rechecks && route.kind === "form") {
-				const shared = sharedMenuChoice(doc, route.formUuid);
+				const shared = sharedMenuChoice(doc, route.formUuid, route.moduleUuid);
 				if (shared?.menu === route.moduleUuid) {
 					// A menu's implicit picker receives its case as the form's
 					// bound ID. A newly created case can need this picker again
@@ -2758,8 +2816,7 @@ function ReadyFormScreen({
 					if (shared.implicit) {
 						if (
 							linkedCase?.caseId &&
-							(linkedType !== undefined ||
-								entryWalksChoices(doc, route.formUuid))
+							(linkedReplay || entryWalksChoices(doc, route.formUuid))
 						)
 							caseId = linkedCase.caseId;
 					} else
@@ -2808,7 +2865,7 @@ function ReadyFormScreen({
 				const checked = await readSharedMenuCase({
 					appId: submitted.appId,
 					doc,
-					moduleUuid,
+					moduleUuid: previousChoice.listModuleUuid ?? moduleUuid,
 					caseId,
 					chosenCaseIds,
 					implicit: previousChoice.kind === "implicit",
@@ -2837,9 +2894,13 @@ function ReadyFormScreen({
 					return;
 				}
 				if (checked.kind === "missing") {
-					if (previousChoice.kind === "implicit") {
+					if (
+						previousChoice.kind === "implicit" &&
+						!previousChoice.listModuleUuid
+					) {
 						// An ordinary case-first menu chooses a record before
-						// the worker reaches any form.
+						// the worker reaches any form. A shortcut using another
+						// menu's picker must reopen it under the original command.
 						retireCompletedTask();
 						announceWrite();
 						setPreviewSelectedCase(undefined);
@@ -3030,7 +3091,8 @@ function ReadyFormScreen({
 						/* A form that walks its own choices reopens at its next
 						 * list with the choices its preceding frame keeps, as a
 						 * link carries them. */
-						const shared = rechecks && sharedMenuChoice(doc, next.formUuid);
+						const shared =
+							rechecks && sharedMenuChoice(doc, next.formUuid, next.moduleUuid);
 						setPreviewCaseTarget({
 							formUuid: next.formUuid,
 							caseDatabase: refreshedCaseDatabase,
@@ -3114,10 +3176,13 @@ function ReadyFormScreen({
 									},
 								}
 							: undefined;
-					const carried = carriedFormChoices(route.caseSelections);
+					const carried =
+						linkedReplay || carriedFormChoices(route.caseSelections);
 					setPreviewCaseTarget({
 						formUuid: route.formUuid,
-						...carried,
+						// A link to this same form can leave the screen mounted.
+						// The entry named on its receipt has already submitted.
+						formEntryKey: next.entryKey ?? uuidv4(),
 						menuChoiceOnRewind: linkChoice,
 						...(recordSelection && { recordSelection }),
 						openedByLink: true,
@@ -3142,6 +3207,9 @@ function ReadyFormScreen({
 											: { caseData: targetFormCaseData }),
 									}
 								: {}),
+						// A physical picker supplies the ID in the signed walk,
+						// even when this submission changed no local rows.
+						...carried,
 						caseDatabase: refreshedCaseDatabase,
 					});
 					settleAttempt({ kind: "idle" });
@@ -3150,7 +3218,10 @@ function ReadyFormScreen({
 						carried.entryChoices ||
 						(route.carried.kind === "carried" && route.carried.caseId !== "")
 					)
-						recordFrameChoices(route.moduleUuid, carried.entryChoices);
+						recordFrameChoices(
+							route.moduleUuid,
+							carried.entryChoices?.length ? carried.entryChoices : undefined,
+						);
 					return;
 				}
 				/* Neither is ever pushed: each fails as its frame is routed. */

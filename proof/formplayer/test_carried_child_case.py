@@ -1,12 +1,15 @@
 """An inactive Basic child allocates the ID used by a separate Save to Case create.
 
 EntriesHelper.get_new_case_id_datums_meta supplies the episode ID even with
-the condition Never. WorkflowHelper matches it by type before Save to Case
-changes that type to reviewed. MenuSessionFactory.rebuildSessionFromFrame
-checks the destination list again. Android follows the same frame directly.
+the condition Never. One link matches it automatically before a type change.
+The other passes it explicitly after the form closes the episode. The guard
+checks the ID and type. MenuSessionFactory.rebuildSessionFromFrame checks
+the destination's open episodes again. Android follows the frame directly.
 """
 
+import json
 from dataclasses import replace
+from functools import partial
 
 from lxml import etree
 
@@ -36,6 +39,7 @@ NOTE = "Ready"
 LABEL = "Referral note"
 EDITED = "What should the household know?"
 CHILD_ID = SESSION + "case_id_new_episode_0"
+HELD_EPISODE = f"count(instance('casedb')/casedb/case[@case_id = {CHILD_ID} and @case_type = 'episode']) > 0"
 LOOKUP = "instance('casedb')/casedb/case[@case_id = /data/referral_id and @case_type = 'household']/@case_id"
 DATABASE = _worker_database(
     _worker_case(HOME, "household", "Household"),
@@ -44,14 +48,16 @@ DATABASE = _worker_database(
 )
 
 
-def _review(_root, form):
-    block = _block(
-        "review", "episode", STC_CREATE + "<update><case_type/></update>", CHILD_ID,
-        [("create/case_type", "calculate=\"'episode'\""),
-         ("create/case_name", f'calculate="replace(/data/episode_name, {TRIM})"'),
-         ("create/owner_id", f'calculate="replace(/data/meta/userID, {TRIM})"'),
-         ("update/case_type", "calculate=\"'reviewed'\"")],
-    )
+def _review(_root, form, *, closed):
+    binds = [
+        ("create/case_type", "calculate=\"'episode'\""),
+        ("create/case_name", f'calculate="replace(/data/episode_name, {TRIM})"'),
+        ("create/owner_id", f'calculate="replace(/data/meta/userID, {TRIM})"'),
+    ]
+    if not closed:
+        binds.append(("update/case_type", "calculate=\"'reviewed'\""))
+    action = "<close/>" if closed else "<update><case_type/></update>"
+    block = _block("review", "episode", STC_CREATE + action, CHILD_ID, binds)
     text = _with_blocks(
         form.source, [block], data_before="<episode_name />", binds_before="<itext>", group_after="<h:body>",
     )
@@ -79,12 +85,12 @@ def _refer(_root, form):
     )
 
 
-def _author(author):
+def _author(author, *, closed):
     app_id = _pages.new_app(author)
     _pages.turn_web_apps_on(author, app_id)
     for menu, (title, kind, fields, edit) in enumerate((
         ("Episodes", "episode", [("note", LABEL, "string"), ("referral_id", "Household ID", "string")], _refer),
-        ("Households", "household", [("episode_name", "Episode name", "string")], _review),
+        ("Households", "household", [("episode_name", "Episode name", "string")], partial(_review, closed=closed)),
     )):
         _pages.new_case_module(author, app_id, name=title, case_type=kind)
         _pages.delete_form(author, app_id, menu, 0)
@@ -97,30 +103,41 @@ def _author(author):
     child["condition"]["type"] = "never"
     ops.set_json(author, app_id, "/modules/1/forms/0/actions/subcases", [child])
     target = operations.held_app(author.state, app_id).get_module(0)
+    datums = [{"name": "case_id", "xpath": CHILD_ID}] if closed else []
     _pages.save_form_attributes(author, app_id, 1, 0, [
-        ("name", REVIEW), ("post_form_workflow", "form"), ("form_links_xpath_expressions", "true()"),
+        ("name", REVIEW), ("post_form_workflow", "form"),
+        ("form_links_xpath_expressions", HELD_EPISODE if closed else "true()"),
         ("form_links_form_ids", f"{target.unique_id}.{target.get_form(0).unique_id}"),
-        ("datums_json", "[]"), ("post_form_workflow_fallback", "default"),
+        ("datums_json", json.dumps(datums)), ("post_form_workflow_fallback", "default"),
     ], "refer the newly allocated episode")
     return app_id
 
 
-def _check_doc(doc):
+def _check_doc(doc, *, closed):
     assert not doc["appSettings"].get("runsOnlyOn")
     episodes, homes = doc["moduleOrder"]
     [refer], [review] = (doc["formOrder"][menu] for menu in (episodes, homes))
     source = doc["forms"][review]
     [destination] = source["formLinks"]
     assert destination["target"] == {"type": "form", "moduleUuid": episodes, "formUuid": refer}
-    assert "datums" not in destination, destination
     child, create = [op for op in source["caseOperations"] if op["action"] == "create"]
     assert child["caseType"] == create["caseType"] == "episode"
     assert child["condition"] == {"kind": "match-none"}
     assert child["placement"] == {"kind": "basic", "slot": "subcase", "index": 0}
-    assert create["placement"]["kind"] == "save-to-case" and create["retype"] == "reviewed"
+    assert create["placement"]["kind"] == "save-to-case"
     assert create["target"] == {"kind": "new", "expr": {"kind": "term", "term": {
         "kind": "session-datum", "datum": {"kind": "new-child-case", "caseType": "episode", "operation": child["uuid"]},
     }}}
+    if closed:
+        assert create["closeAfter"] is True and "closeCondition" not in create, create
+        assert "retype" not in create and "retypeExpression" not in create, create
+        assert destination["datums"] == [{
+            "name": {"kind": "selected-case", "module": episodes}, "xpath": create["target"]["expr"],
+        }], destination
+        assert "condition" not in destination, destination
+    else:
+        assert create["retype"] == "reviewed" and not create.get("closeAfter"), create
+        assert "datums" not in destination, destination
     [update] = doc["forms"][refer]["caseOperations"]
     assert update["action"] == "own" and update["placement"]["kind"] == "save-to-case", update
     [link] = update["links"]
@@ -128,14 +145,15 @@ def _check_doc(doc):
     referrals = [(row["name"], edge) for row in doc["caseTypes"]
                  for edge in row.get("relations", []) if edge["identifier"] == "referral"]
     expected = {"identifier": "referral", "targetType": "household", "relationship": "child"}
-    assert sorted(referrals) == [("episode", expected), ("reviewed", expected)], referrals
+    owners = ["episode"] if closed else ["episode", "reviewed"]
+    assert sorted(referrals) == [(kind, expected) for kind in owners], referrals
 
 
-def _journey(editor_driver, evidence, walk):
+def _journey(editor_driver, evidence, walk, *, closed):
     config = carried.BASE.configuration
     with hq_check(replace(config, privileges=config.privileges | {"CHILD_CASES"})) as (state, _):
         author = Authoring(state, {}, "carried-child-case", editor_driver, state.operation)
-        app_id = _author(author)
+        app_id = _author(author, closed=closed)
         original = carried._identities(state, app_id)
         (menu, refer, refer_xmlns), (_, review, review_xmlns) = original
         assert refer_xmlns != review_xmlns
@@ -156,20 +174,26 @@ def _journey(editor_driver, evidence, walk):
                 "episode", "never", "/data/episode_name" if stage == "original" else "/data/nova_trimmed_episode_name",
             )
             [link] = source.form_links
-            assert source.post_form_workflow == "form" and not link.datums
+            assert source.post_form_workflow == "form"
+            if closed:
+                [datum] = link.datums
+                assert (datum.name, datum.xpath) == ("case_id", CHILD_ID)
+                assert link.xpath == HELD_EPISODE, link.xpath
+            else:
+                assert not link.datums
             assert (link.form_module_id, link.form_id) == (menu, refer)
             assert _frame(state, app_id, "m1-f0") == [("case_id", CHILD_ID)]
             walk(state, app_id, stage, label, review_xmlns, refer_xmlns)
 
         observe("original", LABEL)
         carried._publish_twice(
-            author, app_id, original, observe, evidence, check_doc=_check_doc,
+            author, app_id, original, observe, evidence, check_doc=partial(_check_doc, closed=closed),
             question="note", label=LABEL, edited=EDITED, link=("nova_operations/episode", "referral"),
             new_case_name="episode_name",
         )
 
 
-def _submission(xml, namespace, *, review):
+def _submission(xml, namespace, *, review, closed):
     root = etree.fromstring(xml)
     assert etree.QName(root).namespace == namespace, xml
     # HQ also appends an empty transaction for the selected case on a Basic follow-up.
@@ -178,10 +202,14 @@ def _submission(xml, namespace, *, review):
     assert key and len(selected) == 0 and selected.get("case_id") == (HOME if review else key), xml
     if review:
         assert key not in EPISODES | {HOME}
-        create, update = block
-        assert create.tag == f"{CASE_NS}create" and update.tag == f"{CASE_NS}update"
+        create, action = block
+        assert create.tag == f"{CASE_NS}create"
         assert create.findtext(f"{CASE_NS}case_type") == "episode" and create.findtext(f"{CASE_NS}case_name") == NAME
-        assert [(node.tag, node.text) for node in update] == [(f"{CASE_NS}case_type", "reviewed")]
+        if closed:
+            assert action.tag == f"{CASE_NS}close" and len(action) == 0, xml
+        else:
+            assert action.tag == f"{CASE_NS}update"
+            assert [(node.tag, node.text) for node in action] == [(f"{CASE_NS}case_type", "reviewed")]
     else:
         update, index = block
         assert update.tag == f"{CASE_NS}update" and index.tag == f"{CASE_NS}index"
@@ -190,16 +218,16 @@ def _submission(xml, namespace, *, review):
     return key, root.findtext("{*}meta/{*}instanceID")
 
 
-def _check_case(case, kind, *, referred=False):
-    assert case["type"] == kind and not case["closed"], case
-    if kind == "reviewed":
+def _check_case(case, kind, *, closed=False, referred=False):
+    assert case["type"] == kind and case["closed"] is closed, case
+    if kind == "reviewed" or closed:
         assert case["name"] == NAME, case
     assert case["properties"].get("note") == (NOTE if referred else None), case
     link = {"type": "household", "target": HOME, "relationship": "child"}
     assert case["indices"] == ({"referral": link} if referred else {}), case
 
 
-def _submit(web, served, form, namespace, *, label=None):
+def _submit(web, served, form, namespace, *, label=None, closed=False):
     from corehq.form_processor.models import CaseTransaction, XFormInstance
 
     assert screen_kind(form) == "form", form
@@ -213,7 +241,7 @@ def _submit(web, served, form, namespace, *, label=None):
     reply = web.submit(form["session_id"], {fields[path]["ix"]: value for path, value in answers.items()})
     assert reply["status"] == "success", reply
     [receipt] = served.hq.submissions[before:]
-    key, instance = _submission(receipt.instance, namespace, review=label is None)
+    key, instance = _submission(receipt.instance, namespace, review=label is None, closed=closed)
     stored = XFormInstance.objects.get_form(instance, served.domain)
     assert stored.is_normal and stored.xmlns == namespace
     assert [row.form_id for row in CaseTransaction.objects.get_transactions(key)].count(instance) == 1
@@ -221,6 +249,14 @@ def _submit(web, served, form, namespace, *, label=None):
 
 
 def test_formplayer_rechecks_the_child_id_after_its_type_changes(hq, editor_driver, formplayer_runner, evidence):
+    _formplayer(editor_driver, formplayer_runner, evidence, closed=False)
+
+
+def test_formplayer_rechecks_the_explicitly_linked_closed_child(hq, editor_driver, formplayer_runner, evidence):
+    _formplayer(editor_driver, formplayer_runner, evidence, closed=True)
+
+
+def _formplayer(editor_driver, formplayer_runner, evidence, *, closed):
     from corehq.form_processor.models import CommCareCase
 
     def walk(state, app_id, stage, label, review_xmlns, refer_xmlns):
@@ -229,7 +265,7 @@ def test_formplayer_rechecks_the_child_id_after_its_type_changes(hq, editor_driv
         ) as served, served.run(stage):
             web = apps.web(formplayer_runner, served)
             source = carried._choose(web, web.navigate(["1"]), {HOME}, HOME, REVIEW)
-            created, reply, review = _submit(web, served, source, review_xmlns)
+            created, reply, review = _submit(web, served, source, review_xmlns, closed=closed)
             evidence(f"{stage}-landing", {"response": reply, "instance": review})
             screen = reply["nextScreen"]
             assert screen_kind(screen) == "entities", screen
@@ -238,11 +274,12 @@ def test_formplayer_rechecks_the_child_id_after_its_type_changes(hq, editor_driv
             chosen, result, referral = _submit(web, served, form, refer_xmlns, label=label)
             assert chosen == SECOND
             cases = {}
-            for key, kind in ((created, "reviewed"), (HOME, "household"), (FIRST, "episode"), (SECOND, "episode")):
+            created_type = "episode" if closed else "reviewed"
+            for key, kind in ((created, created_type), (HOME, "household"), (FIRST, "episode"), (SECOND, "episode")):
                 case = CommCareCase.objects.get_case(key, state.domain)
                 cases[key] = {"name": case.name, "type": case.type, "closed": case.closed,
                               "properties": case.case_json, "indices": live_indices(case)}
-                _check_case(cases[key], kind, referred=key == SECOND)
+                _check_case(cases[key], kind, closed=closed and key == created, referred=key == SECOND)
             evidence(stage, {"response": result, "instance": referral, "cases": cases})
 
-    _journey(editor_driver, evidence, walk)
+    _journey(editor_driver, evidence, walk, closed=closed)

@@ -31,7 +31,7 @@
  * leaves the search without `resultReceipt` (`engine/searchPhase.ts`).
  */
 
-import type { BlueprintDoc, Uuid } from "@/lib/domain";
+import type { BlueprintDoc, SearchInputDef, Uuid } from "@/lib/domain";
 import { moduleFormsReadSearch } from "@/lib/domain/modules";
 import type { Location } from "@/lib/routing/types";
 import type { StandingSearchRunAgain } from "@/lib/session/previewSearchState";
@@ -44,6 +44,8 @@ import type {
 import { SEARCH_RAN_ON_EARLIER_APP } from "./engine/formOpeningMessages";
 import type { PreviewSearchSessionValues } from "./engine/identity";
 import { searchDeviceValuesSource } from "./engine/searchCsqlRuntime";
+import { readSearchAnswerKey } from "./engine/searchDraftKeys";
+import { searchPromptKeys } from "./engine/searchRunState";
 
 type CompletedSearch = Extract<PreviewSearchState, { kind: "completed" }>;
 
@@ -153,16 +155,23 @@ export interface StandingSearchToRunAgain extends StandingSearchRunAgain {
 	readonly automatic?: true;
 }
 
-/** Whether every answer names a field the menu's Search still has: the field
- *  itself, or one of its parts (a range's bounds, search for blank). */
+/** Check the actual answer parts the edited prompt can still take. A
+ * range replaced by a single field, or a disabled blank checkbox, would
+ * otherwise lose the worker's filter while keeping the same name. */
 function answersFitSearch(
 	answers: PreviewSearchAnswers,
-	names: ReadonlySet<string>,
+	inputs: readonly SearchInputDef[],
+	automatic: boolean,
 ): boolean {
-	return Object.keys(answers).every((key) => {
-		const part = key.indexOf(":");
-		return names.has(part === -1 ? key : key.slice(0, part));
-	});
+	const names = new Set(inputs.map(({ name }) => name));
+	const keys = searchPromptKeys(inputs);
+	// Only an automatic Search carries the address picker's starting value.
+	if (automatic)
+		for (const input of inputs)
+			if (input.kind === "address") keys.add(input.name);
+	return Object.keys(answers).every((key) =>
+		keys.has(readSearchAnswerKey(key, names)),
+	);
 }
 
 /**
@@ -213,14 +222,15 @@ export function standingSearchesToRunAgain(
 				search.automatic && { automatic: true as const }),
 		};
 		const menu = doc.modules[moduleUuid];
-		const names = new Set(
-			(menu?.caseListConfig?.searchInputs ?? []).map((input) => input.name),
-		);
 		if (
 			menu === undefined ||
 			!moduleFormsReadSearch(menu) ||
 			answers === undefined ||
-			!answersFitSearch(answers, names) ||
+			!answersFitSearch(
+				answers,
+				menu.caseListConfig?.searchInputs ?? [],
+				entry.automatic === true,
+			) ||
 			(deviceValues !== undefined &&
 				deviceValues.source !==
 					searchDeviceValuesSource(doc, moduleUuid as Uuid, session))

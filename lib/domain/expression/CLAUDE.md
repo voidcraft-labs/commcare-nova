@@ -209,8 +209,16 @@ and starting answers through the receiving answer's cast. Each different
 result travels over a copy once, even when several branches use it or
 the calculations form a cycle. A field with no source stays blank. A
 nonblank result of unknown type cannot certify text as an ISO day.
-Writer agreement uses those same results wherever a case write returns
-the answer, including a branch of `if`, `cond`, `coalesce` or `switch`.
+For list storage, a calculation that gets its choice type from a choice
+answer can return another Hidden Value with no single read type. The
+calculation supplies one choice answer, including through direct copies.
+A type borrowed from the first property the answer writes gives no such
+evidence. Keep the original alternatives and held classes for other casts
+and for `selected()`, which checks its own operand. A real text writer
+can still require text storage. Text inferred before the choice branch
+settles cannot decide the final type on its own.
+Writer agreement uses the same storage results wherever a case write
+returns the answer, including a branch of `if`, `cond`, `coalesce` or `switch`.
 The tests that choose a branch supply no stored values. If one branch
 returns a Hidden Value that can give a number or text, a numeric fallback
 alone cannot make the property a number. A date question and a yes or

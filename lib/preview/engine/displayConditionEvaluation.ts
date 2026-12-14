@@ -192,10 +192,14 @@ export function navigationSelectedCase(
 	if (datum === undefined) return undefined;
 	const ids = entryDatumIds(doc, context, moduleUuid, formUuid);
 	const selections = entrySelectionSettings(doc.forms[formUuid]);
+	// A shortcut can share its source menu's picker before the command.
+	const owner = doc.modules[moduleUuid]?.formsFromMenu?.menuUuid;
 	const held =
 		selections && selections.length > 1
 			? formMenuFrame(doc, context, moduleUuid, formUuid)?.choices.filter(
-					(choice) => choice.selectionSourceModuleUuid === moduleUuid,
+					(choice) =>
+						choice.selectionSourceModuleUuid === moduleUuid ||
+						(owner !== undefined && choice.selectionSourceModuleUuid === owner),
 				)
 			: undefined;
 	return {

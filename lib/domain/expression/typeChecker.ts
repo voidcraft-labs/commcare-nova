@@ -93,6 +93,7 @@ import { formNodeGraph } from "./formNodes";
 import {
 	FITTED_PROPERTY_TYPES,
 	isBlankLiteral,
+	storageOutput,
 	submitsBoolean,
 } from "./inference";
 import {
@@ -6019,7 +6020,8 @@ function assignmentValues(
 				// For a partial list keep checking both the known branches and
 				// the original read, as for a wholly unresolved answer.
 				let complete = true;
-				for (const result of results) {
+				for (const submitted of results) {
+					const result = storageOutput(submitted, destination);
 					if (result.blank) continue;
 					if (result.type === undefined) complete = false;
 					else

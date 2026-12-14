@@ -585,6 +585,11 @@ its own case columns and filters. When both menus have a parent selection, the
 listing menu can also supply the screen for that immediate parent. Preview uses
 the cases chosen on the route the worker opened.
 
+An app from CommCare HQ can also open a shared form through an entry
+with its own case choices. For example, one entry might ask for a clinic
+and another for a household. Try each route in Preview to see which
+records the same questions and case changes use.
+
 Use several-case selection only when a follow-up or close form can run over the
 complete set. That form can belong to the module itself. A parent menu that is
 only its case list can also carry the set into a child that uses the same case type, also chooses
@@ -1087,11 +1092,14 @@ what it finds, and a form opens on
 those results without searching again. If the case the worker chose is no
 longer in them, the form says so and offers **Back to results**. If a search
 that found nothing now finds cases, its **Register** form says so and offers
-the same. Where the search can't run again as it was, because a search field
-the worker answered is gone, the menu's forms no longer read the search, the
-change alters a value the search worked out on the device (a search filter's
-value, or a worker property it reads), or the changed search refuses the
-answers, the form says so and offers **Search again**.
+the same.
+
+Changing a form's title keeps the worker's answers, including the time the
+search used. If you remove a field the worker answered, turn off a blank
+checkbox they used, or replace a date range they entered with a single date,
+the form offers **Search again**. It also offers **Search again** if the
+menu's forms no longer read the search, the edit changes a value the device
+worked out for a filter, or the search can no longer use the answers.
 
 [Where workers use your app](./where-workers-use-your-app.mdx) lists what each
 platform runs.
@@ -1387,7 +1395,11 @@ case before adding a new one. In Results, under **Form button on the list**,
 choose a registration form. It stays in the menu where it was created. You
 can choose where people go after registering from the list: **Back to this
 list**, or **Continue with the new case**, which goes on to this menu's forms
-for it. Back to this list returns to the list, where the new case now shows, or
+for it. On Android, the next form can use that case even if registration
+closed it. Opening the registration from its own menu follows the form’s
+usual After submit setting.
+
+Back to this list returns to the list, where the new case now shows, or
 to the menu's forms where people choose a form first there. A form that has its
 own After submit goes there instead. A menu can offer Register even when it
 also has forms that open without a case, including its own registration. HQ

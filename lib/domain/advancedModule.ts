@@ -332,7 +332,12 @@ function linkFactsOf(doc: BlueprintDoc): LinkFacts {
 				for (const childType of types) {
 					if (creating)
 						creates.set(childType, (creates.get(childType) ?? 0) + 1);
-					if (operation.links?.length) {
+					// A disabled update still declares its links, but never
+					// supplies a stable target or clears one another change wrote.
+					const skippedUpdate =
+						operation.action === "update" &&
+						operation.condition?.kind === "match-none";
+					if (operation.links?.length && !skippedUpdate) {
 						const changes = writes.get(childType) ?? [];
 						changes.push({ formUuid, operation });
 						writes.set(childType, changes);

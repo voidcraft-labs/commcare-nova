@@ -61,6 +61,7 @@ import {
 } from "../engine/caseDatabasePatch";
 import { evaluateForm } from "../engine/evaluateForm";
 import { appReadsPlaces } from "../engine/expressionCaseReads";
+import { allocatesEntryCases } from "../engine/formLinkEvaluation";
 import { previewNavigationMedia } from "../engine/navigationMedia";
 import { searchInputInstanceValues } from "../engine/runtimeBindings";
 import {
@@ -69,7 +70,7 @@ import {
 	searchClaimMemberships,
 	searchClaimSelection,
 } from "../engine/searchClaimSelection";
-import { drawnSearchInputs } from "../engine/searchRunState";
+import { drawnSearchInputs, hasNonEmptyValue } from "../engine/searchRunState";
 import { availablePages } from "../engine/sectionPaging";
 import {
 	recordsReadSearch,
@@ -145,6 +146,7 @@ import { retainSubmittedCases } from "./retainedState";
 import { submitAppTest } from "./submission";
 import type {
 	AppTestAction,
+	AppTestCaseSnapshot,
 	AppTestScreen,
 	AppTestSessionState,
 } from "./types";
@@ -553,8 +555,13 @@ async function observeScreen(
 					recordsAvailable:
 						menuWithInheritedCaseSettings(context.doc, screen.moduleUuid)
 							?.caseType !== undefined,
-					selected: appTestMenuSelection(context, state, screen.moduleUuid)
-						?.cases,
+					// Search answers and replay inputs belong to the private
+					// choice, not to the case a worker sees on the menu.
+					selected: appTestMenuSelection(
+						context,
+						state,
+						screen.moduleUuid,
+					)?.cases.map(({ searchSource: _searchSource, ...row }) => row),
 				},
 			};
 		case "after-submit":
@@ -1006,6 +1013,36 @@ async function observeAppTestWithEvaluation(
 	};
 }
 
+/** A choice can continue a task that holds the submitting form's cases.
+ * Keep those earlier answers and add the records restored by the claim. */
+function afterSearchClaim(
+	prior: AppTestCaseSnapshot,
+	restored: AppTestCaseSnapshot,
+	selected: readonly PreviewCaseChoice[],
+	refreshed: boolean,
+) {
+	// A Sync while a form was open may have learned unrelated records.
+	// Keep its own snapshot when every choice was already available.
+	if (
+		prior === restored ||
+		(!refreshed && !missingSearchChoice(prior, selected))
+	)
+		return prior;
+	return retainSubmittedCases(
+		overlayCaseDatabasePatch(restored, prior),
+		prior,
+		restored.submittedCaseIds,
+	);
+}
+
+function missingSearchChoice(
+	cases: AppTestCaseSnapshot,
+	selected: readonly PreviewCaseChoice[],
+) {
+	const known = new Set(cases.rows.map((row) => row.case_id));
+	return selected.some(({ caseId }) => !known.has(caseId));
+}
+
 /**
  * Post the claims CommCare posts at this step, as the browser's Preview does
  * (`lib/preview/searchClaims.ts`): a search action's claim when its result is
@@ -1051,8 +1088,9 @@ async function postAppTestClaims(
 					selections: next.selections,
 				})
 			: [];
-	const posted = claimableCaseIds([...atResult, ...atForm]);
-	if (posted.length === 0) return { context, state: next };
+	const selected = [...atResult, ...atForm];
+	if (!selected.length) return { context, state: next };
+	const posted = claimableCaseIds(selected);
 	if (
 		context.rules.inlineSearchCaseNotHeld === "refresh-required" &&
 		claimableCaseIds(atForm).length > 0
@@ -1078,7 +1116,7 @@ async function postAppTestClaims(
 						frame.searchAnswers !== undefined,
 				);
 	const bySource = new Map<Uuid, SearchClaimSource>();
-	for (const choice of [...atResult, ...atForm]) {
+	for (const choice of selected) {
 		if (!choice.claimable) continue;
 		// A choice posted at Results still has its source screen. A later
 		// form claim uses the Search retained with each selected record.
@@ -1151,30 +1189,51 @@ async function postAppTestClaims(
 			throw error;
 		}
 	}
-	const { created } = await context.store.claimCases({
-		appId: scope.appId,
-		caseIds: posted,
-		fromSearches: memberships,
-	});
-	/* Android follows every claim with a sync, so a claim of a case the
-	 * worker already claimed still reads its device again there. */
-	if (created.length === 0 && !context.rules.claimThenSync)
-		return { context, state: next };
-	const deviceCases = await context.store.readDeviceCaseDatabase({
-		appId: scope.appId,
-		restoreScope: context.restoreScope,
-	});
-	return {
-		context,
-		state: {
-			...next,
-			deviceCases,
-			screen:
-				screen.kind === "form" && screen.entryCases === before.deviceCases
-					? { ...screen, entryCases: deviceCases }
-					: screen,
-		},
-	};
+	const claim = posted.length
+		? await context.store.claimCases({
+				appId: scope.appId,
+				caseIds: posted,
+				fromSearches: memberships,
+			})
+		: undefined;
+	// A sibling session may have claimed a result since this device's
+	// last restore. After Back the device can also hold a result that
+	// the earlier task doesn't yet have, with no second claim to post.
+	const refresh =
+		Boolean(claim && (claim.created.length || context.rules.claimThenSync)) ||
+		missingSearchChoice(next.deviceCases, selected);
+	const deviceCases = refresh
+		? await context.store.readDeviceCaseDatabase({
+				appId: scope.appId,
+				restoreScope: context.restoreScope,
+			})
+		: next.deviceCases;
+	let resumed = screen;
+	if (screen.kind === "form")
+		resumed = {
+			...screen,
+			entryCases:
+				screen.entryCases === before.deviceCases
+					? deviceCases
+					: afterSearchClaim(screen.entryCases, deviceCases, selected, refresh),
+		};
+	else if (
+		(screen.kind === "menu" || screen.kind === "records") &&
+		screen !== resultSource &&
+		screen.taskCases
+	)
+		// A named picker resumes in selectAppTestEntryRecord below. A
+		// menu choice can lead to another list or a form menu first.
+		resumed = {
+			...screen,
+			taskCases: afterSearchClaim(
+				screen.taskCases,
+				deviceCases,
+				selected,
+				refresh,
+			),
+		};
+	return { context, state: { ...next, deviceCases, screen: resumed } };
 }
 
 /** Finish an Advanced choice only after the Search action's claim and
@@ -1190,32 +1249,23 @@ async function selectAppTestEntryRecord(
 	const atList = { ...state, screen: source };
 	let current: AppTestSessionState = atList;
 	if (appTestEntrySearch(context, source)) {
+		const selected = [previewCaseChoiceOf(row)];
 		const claimed = await postAppTestClaims(
 			context,
 			scope,
 			atList,
 			atList,
-			[previewCaseChoiceOf(row)],
+			selected,
 			source,
 		);
-		// A sibling session may already have claimed the result. Its claim
-		// need not be in this session's last restore. Retain the earlier
-		// choices' data while adding the newly restored cases.
 		const priorCases = source.taskCases ?? state.deviceCases;
-		let deviceCases = claimed.state.deviceCases;
-		if (
-			deviceCases === state.deviceCases &&
-			!deviceCases.rows.some(({ case_id }) => case_id === row.case_id)
-		)
-			deviceCases = await readAppTestDeviceCaseDatabase(context, scope.appId);
-		const taskCases =
-			priorCases === deviceCases
-				? priorCases
-				: retainSubmittedCases(
-						overlayCaseDatabasePatch(deviceCases, priorCases),
-						priorCases,
-						deviceCases.submittedCaseIds,
-					);
+		const deviceCases = claimed.state.deviceCases;
+		const taskCases = afterSearchClaim(
+			priorCases,
+			deviceCases,
+			selected,
+			deviceCases !== state.deviceCases,
+		);
 		const held = taskCases.rows.find(({ case_id }) => case_id === row.case_id);
 		if (!held || normalizeCaseScalarTextValue(held.case_type) !== row.case_type)
 			throw new AppTestActionError(new SearchChoiceUnavailable().message);
@@ -1524,6 +1574,19 @@ async function advanceAppTestOnScreen(
 		case "routeBack":
 		case "back": {
 			next = appTestStepBack(state);
+			// Back leaves the frame's allocated IDs behind. Even the same
+			// registration opened a second time has a different ID.
+			if (
+				screen.kind === "form" &&
+				state.afterSubmitStack.snapshot?.some(
+					(step) =>
+						step.kind === "form" &&
+						step.formUuid === screen.formUuid &&
+						step.moduleUuid === screen.moduleUuid,
+				) &&
+				allocatesEntryCases(context.doc, screen.formUuid)
+			)
+				next = { ...next, afterSubmitStack: EMPTY_AFTER_SUBMIT_STACK };
 			break;
 		}
 		case "routeContinue":
@@ -1810,23 +1873,30 @@ async function advanceAppTestOnScreen(
 		}
 		case "form": {
 			if (screen.kind === "menu" || screen.kind === "home") {
-				/* A form the screen lists, its own menu's or that of a menu
-				 * showing its forms here, opens from its own menu. */
-				const listed = appTestScreenForms(
+				// The same form can appear on this screen through two menus.
+				// Only a single visible route identifies the worker's list.
+				const routes = appTestScreenForms(
 					context,
 					state,
 					screen.kind === "home" ? null : screen.moduleUuid,
-				).find((item) => item.form.uuid === action.formUuid);
+				).filter(
+					(item) =>
+						item.form.uuid === action.formUuid && item.visibility === "shown",
+				);
+				const [listed] = routes;
 				if (listed === undefined)
 					throw new AppTestActionError(
 						"This form is not available on the current menu.",
 					);
-				if (listed.visibility === "shown")
-					requireAndroidChoiceIcon(
-						context,
-						state.platform,
-						context.doc.forms[action.formUuid],
+				if (routes.some((item) => item.moduleUuid !== listed.moduleUuid))
+					throw new AppTestActionError(
+						"This form appears more than once on this screen. App Tests can’t tell which menu to open it from.",
 					);
+				requireAndroidChoiceIcon(
+					context,
+					state.platform,
+					context.doc.forms[action.formUuid],
+				);
 				next = {
 					...state,
 					screen: enterAppTestForm(
@@ -2141,7 +2211,12 @@ async function advanceAppTestOnScreen(
 			const current = await prepareAppTestRecords(context, scope, state);
 			if (
 				!current.search.relevant ||
-				(!current.search.hasSubmitted && current.search.draft.length === 0)
+				(!current.search.hasSubmitted &&
+					!hasNonEmptyValue(
+						new Map(
+							current.search.draft.map(({ name, value }) => [name, value]),
+						),
+					))
 			)
 				throw new AppTestActionError("This screen has no search to clear.");
 			const module = menuWithInheritedCaseSettings(

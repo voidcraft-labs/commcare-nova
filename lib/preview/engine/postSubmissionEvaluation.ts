@@ -33,7 +33,7 @@ import {
 	evaluateAfterSubmitAsync,
 	type FormLinkAsyncEvaluator,
 	frameChoiceEntry,
-	projectTargetCaseSelectionsAsync,
+	projectTargetCaseFrameAsync,
 } from "./formLinkEvaluation";
 import { previewSessionValues } from "./identity";
 import { previewLookupData } from "./lookupEvaluation";
@@ -52,10 +52,14 @@ export interface PostSubmissionFrame {
 	readonly route: AfterSubmitRoute;
 	readonly selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
 	readonly collection: PreviewTargetCaseCollection | undefined;
+	/** Bind the implicit case as a choice of the destination form. */
+	readonly replayChoice?: true;
 }
 
 export interface PostSubmissionEvaluationInput {
 	formUuid: Uuid;
+	/** Pre-save types of the choices the entry walked. */
+	openingRows?: Parameters<typeof resolvePreviousTask>[0]["openingRows"];
 	mutation: SubmissionMutation;
 	result: SubmissionEnvelopeResult;
 	selections: Readonly<Record<string, PreviewMenuCaseSelection>>;
@@ -197,20 +201,28 @@ export async function evaluatePostSubmissionSnapshot(
 					}))
 				: [];
 		const frames: PostSubmissionFrame[] = [];
+		const primary =
+			rules.automaticChoiceRewind === "keep-result" &&
+			ids.length === 1 &&
+			submittedCases.length === 1 &&
+			submittedCases[0].caseId === ids[0]
+				? ids[0]
+				: undefined;
 		/* Every frame reads the one post-submit world, each with its own
 		 * selections, as Core pushes each frame with its own datums. */
 		for (const choice of choices) {
 			const entry = frameChoiceEntry(choice);
-			const projected =
+			const frame =
 				entry === undefined
-					? []
-					: await projectTargetCaseSelectionsAsync(
+					? undefined
+					: await projectTargetCaseFrameAsync(
 							input,
 							args.formUuid,
 							entry,
 							evaluate,
 							world,
 						);
+			const projected = frame?.selections ?? [];
 			const collection = automaticLinkedCaseCollection({
 				choice,
 				doc,
@@ -228,7 +240,10 @@ export async function evaluatePostSubmissionSnapshot(
 						platform: context.device.platform,
 						doc,
 						formUuid: args.formUuid,
+						routeModuleUuid,
 						submittedCaseIds: ids,
+						submittedRows: args.result.caseDatabasePatch?.rows,
+						openingRows: args.openingRows,
 						selections: args.selections,
 						entryChoices: context.session?.entryChoices,
 						caseDatabase: context.cases,
@@ -306,6 +321,14 @@ export async function evaluatePostSubmissionSnapshot(
 							: undefined;
 			frames.push({
 				route,
+				// A pending Android frame belongs to the submission that
+				// pushed it. A later form may submit a different primary.
+				...(primary &&
+					!collection &&
+					route.kind === "form" &&
+					route.carried.kind === "carried" &&
+					route.carried.caseId === primary &&
+					frame?.carriesPrimary() && { replayChoice: true as const }),
 				selections:
 					moduleDestination === undefined
 						? selections

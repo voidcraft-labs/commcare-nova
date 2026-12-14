@@ -4446,6 +4446,24 @@ export class PostgresCaseStore implements CaseStore {
 			// The bounded budget limits selected case data. An all-unchanged
 			// marker is fixed receipt metadata, even for a large selection.
 			if (prepared.flatClose) assertFlatCloseCaseBytes(combined);
+			const guards = args.submissionReceipt.linkGuardTypes;
+			const linkGuardTypes = guards && new Map(guards);
+			if (linkGuardTypes) {
+				const supplied = new Set([
+					...(args.submissionReceipt.openingSelections ?? []),
+					...effects.primaryCaseIds,
+					...effects.operations.flatMap((effect) =>
+						effect.iteration === 0 && effect.selection === 0 && effect.executed
+							? [effect.caseId]
+							: [],
+					),
+				]);
+				for (const id of patch.unsyncedReceivedCaseIds ?? [])
+					linkGuardTypes.delete(id);
+				for (const row of patch.rows)
+					if (supplied.has(row.case_id))
+						linkGuardTypes.set(row.case_id, row.case_type);
+			}
 			const result: SubmissionEnvelopeResult = {
 				...effects,
 				...(args.submissionLocation !== undefined && {
@@ -4462,12 +4480,22 @@ export class PostgresCaseStore implements CaseStore {
 				...(args.submissionReceipt.openingModuleUuid && {
 					openingModuleUuid: args.submissionReceipt.openingModuleUuid,
 				}),
+				...(args.submissionReceipt.registrationHost && {
+					registrationHost: args.submissionReceipt.registrationHost,
+				}),
+				...(args.operations?.suppliedCaseIds?.size && {
+					suppliedCaseIds: [...args.operations.suppliedCaseIds],
+				}),
 				...(args.submissionReceipt.openingCarryScope && {
 					openingCarryScope: args.submissionReceipt.openingCarryScope,
 				}),
 				...(args.submissionReceipt.previousChoicesDigest && {
 					previousChoicesDigest: args.submissionReceipt.previousChoicesDigest,
 				}),
+				...(args.submissionReceipt.openingSelections?.length && {
+					openingSelections: args.submissionReceipt.openingSelections,
+				}),
+				...(linkGuardTypes && { linkGuardTypes: [...linkGuardTypes] }),
 				caseDatabasePatch: {
 					...patch,
 					rows: markUnrestoredCaseRows(patch, restored),

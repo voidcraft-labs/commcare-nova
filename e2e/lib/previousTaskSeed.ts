@@ -1,4 +1,4 @@
-/** Previous tasks over saved real records. */
+/** Previous tasks and linked forms over saved real records. */
 import { testUuid } from "@/__tests__/helpers/uuid";
 import {
 	buildDoc,
@@ -7,7 +7,13 @@ import {
 	type ModuleSpec,
 } from "@/lib/__tests__/docHelpers";
 import type { BlueprintDoc } from "@/lib/domain";
-import { eq, literal, matchAll, prop } from "@/lib/domain/expression/builders";
+import {
+	eq,
+	literal,
+	matchAll,
+	neq,
+	prop,
+} from "@/lib/domain/expression/builders";
 import { buildUrl } from "@/lib/routing/location";
 
 export const PREVIOUS_TASK_SEED = {
@@ -179,6 +185,186 @@ export function previousTaskRoutes(appId: string) {
 			moduleUuid: PREVIOUS_TASK_SEED.caseFirst.moduleUuid,
 		}),
 	};
+}
+
+/** Start queues both forms without writing any cases. Register report
+ *  allocates the first case on this device. */
+export function buildQueuedReportBlueprint(appId: string): BlueprintDoc {
+	const moduleUuid = testUuid("reports-menu");
+	const register = testUuid("register-report");
+	const review = testUuid("review-report");
+	return buildDoc({
+		appId,
+		appName: "Field reports",
+		caseTypes: [{ name: "report", properties: [] }],
+		modules: [
+			{
+				uuid: moduleUuid,
+				name: "Reports",
+				caseType: "report",
+				caseListConfig: caseListConfig([
+					{ field: "case_name", header: "Name" },
+				]),
+				forms: [
+					{
+						name: "Start",
+						type: "survey",
+						fields: [f({ kind: "text", id: "site", label: "Site" })],
+						formLinks: [register, review].map((formUuid) => ({
+							target: { type: "form" as const, moduleUuid, formUuid },
+						})),
+					},
+					{
+						uuid: register,
+						name: "Register report",
+						type: "registration",
+						postSubmit: "app_home",
+						fields: [
+							f({
+								kind: "text",
+								id: "name",
+								label: "Report name",
+								caseWrite: { caseType: "report", property: "case_name" },
+							}),
+						],
+					},
+					{
+						uuid: review,
+						name: "Review report",
+						type: "survey",
+						postSubmit: "app_home",
+						fields: [f({ kind: "text", id: "note", label: "Review note" })],
+					},
+				],
+			},
+		],
+	});
+}
+
+/** Check job passes its existing case to Add note or starts itself again.
+ * Inspect can save a local change before the worker starts the self-link. */
+export function buildJobNoteBlueprint(
+	appId: string,
+	link:
+		| "implicit"
+		| "explicit"
+		| "mixed"
+		| "this-form"
+		| "filtered"
+		| "filtered-form-only" = "implicit",
+): BlueprintDoc {
+	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
+	const filtered = link === "filtered" || link === "filtered-form-only";
+	const readOnlyCheck = filtered || link === "mixed";
+	const jobsList = list();
+	const noteList = list();
+	if (link === "mixed") jobsList.additionalCaseTypes = ["repair"];
+	if (filtered) {
+		noteList.filter = neq(prop("job", "case_name"), literal("Valve"));
+		noteList.columns[0].visibleInDetail = false;
+	}
+	// Reading the job signs the opening without changing the device's cases.
+	const check = readOnlyCheck
+		? f({
+				kind: "label",
+				id: "current_note",
+				label: {
+					parts: [{ kind: "value", expression: "concat('Check ', #job/note)" }],
+				},
+			})
+		: f({ kind: "text", id: "done", label: "Done" });
+	return buildDoc(
+		{
+			appId,
+			appName: "Job notes",
+			caseTypes: ["job", ...(jobsList.additionalCaseTypes ?? [])].map(
+				(name) => ({ name, properties: [{ name: "note", label: "Note" }] }),
+			),
+			modules: [
+				{
+					name: "Jobs",
+					caseType: "job",
+					caseListConfig: jobsList,
+					forms: [
+						{
+							name: "Check job",
+							type: readOnlyCheck ? "followup" : "close",
+							closeCondition: readOnlyCheck ? undefined : "#form/done = 'yes'",
+							fields: [check],
+						},
+						{
+							name: "Inspect",
+							type: "followup",
+							postSubmit: link === "this-form" ? "module" : undefined,
+							fields: [
+								f({
+									kind: "text",
+									id: "inspection",
+									...(link === "this-form" && {
+										label: "Inspection",
+										caseWrite: { caseType: "job", property: "note" },
+									}),
+								}),
+							],
+						},
+					],
+				},
+				{
+					name: "Notes",
+					caseType: "job",
+					caseListConfig: noteList,
+					forms: [
+						{
+							name: "Add note",
+							type: "followup",
+							postSubmit: readOnlyCheck ? "app_home" : undefined,
+							fields: [
+								f({
+									kind: "text",
+									id: "note",
+									label: "Note",
+									// A case preload would sign this form even without its link.
+									...(readOnlyCheck && { default_value: "'New note'" }),
+									...(link !== "filtered-form-only" && {
+										caseWrite: { caseType: "job", property: "note" },
+									}),
+								}),
+							],
+						},
+					],
+				},
+			],
+		},
+		(candidate) => {
+			const [jobs, notes] = candidate.moduleOrder;
+			const [note] = candidate.formOrder[notes];
+			if (filtered) {
+				// Browse asks for a different case, so the command comes first.
+				candidate.modules[notes].heldKind = "advanced";
+				candidate.modules[notes].caseListMenuItem = { label: "Browse" };
+			}
+			if (link === "explicit") {
+				candidate.forms[note].caseSelections = [
+					{
+						uuid: testUuid("job-choice"),
+						tag: "job",
+						name: "Job",
+						caseType: "job",
+						source: { kind: "choose", module: notes },
+					},
+				];
+			}
+			candidate.forms[candidate.formOrder[jobs][0]].formLinks = [
+				{
+					uuid: testUuid("add-job-note"),
+					target:
+						link === "this-form"
+							? { type: "this-form" }
+							: { type: "form", moduleUuid: notes, formUuid: note },
+				},
+			];
+		},
+	);
 }
 
 export const PREVIOUS_VISIT_NOTE = testUuid("previous-visit-note");

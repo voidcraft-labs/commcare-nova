@@ -151,9 +151,24 @@ export interface HiddenWriterOutput {
  * its native truth in the form and submits the digits 1 or 0. */
 interface SubmittedOutput extends HiddenWriterOutput {
 	readonly held: ScalarHeld | undefined;
+	/** A choice calculation can supply an answer even when this branch
+	 * has no read type. Keep the actual submitted alternative too. */
+	readonly choice?: "single_select" | "multi_select";
 }
 
 type SubmittedOutputs = ReadonlyMap<Uuid, readonly SubmittedOutput[]>;
+
+/** A list stores a returned choice answer as its tokens. Other casts
+ * still have to accept the value the worker actually submitted. */
+export function storageOutput(
+	output: SubmittedOutput,
+	destination?: CasePropertyDataType,
+): SubmittedOutput {
+	return output.choice &&
+		(destination === undefined || destination === "multi_select")
+		? { ...output, type: output.choice, isoDateText: false }
+		: output;
+}
 
 /** A calculated truth value has no case type of its own. For a write of
  * the whole answer, use the digit Core submits even if the first property
@@ -808,8 +823,9 @@ function submittedOutputs(
 	const results = new Map<Uuid, SubmittedOutput[]>();
 	const copies = new Map<
 		Uuid,
-		{ field: Uuid; path: CheckPath; clockLost: boolean }[]
+		{ field: Uuid; path: CheckPath; clockLost: boolean; unknown: boolean }[]
 	>();
+	const choices = new Map<Uuid, "single_select" | "multi_select">();
 	const pending: [Uuid, SubmittedOutput][] = [];
 	const seen = new Map<Uuid, Set<string>>();
 	const add = (field: Uuid, result: SubmittedOutput) => {
@@ -824,6 +840,7 @@ function submittedOutputs(
 			result.isoDateText,
 			result.clockLost,
 			result.held,
+			result.choice,
 		]);
 		if (known.has(key)) return;
 		known.add(key);
@@ -831,13 +848,31 @@ function submittedOutputs(
 		pending.push([field, result]);
 	};
 	for (const [field, analysis] of analyses) {
-		for (const { copy, path, clockLost } of analysis.outputs) {
-			if (copy === undefined) continue;
+		for (const { copy, path, clockLost, type } of analysis.outputs) {
+			if (copy === undefined) {
+				// Only an independently typed choice can supply a list
+				// answer. A type borrowed from a case destination cannot.
+				if (
+					(type === "single_select" || type === "multi_select") &&
+					analysis.expressionType === type &&
+					analysis.opinion === type
+				)
+					choices.set(field, type);
+				continue;
+			}
 			const uses = copies.get(copy) ?? [];
-			uses.push({ field, path, clockLost });
+			uses.push({ field, path, clockLost, unknown: type === undefined });
 			copies.set(copy, uses);
 		}
 	}
+	// A copy can be the choice branch of a later calculation. Visit
+	// each independently typed answer once, including newly added ones.
+	for (const [source, type] of choices)
+		for (const { field } of copies.get(source) ?? []) {
+			const target = analyses.get(field);
+			if (target?.expressionType === type && target.opinion === type)
+				choices.set(field, type);
+		}
 	for (const [field, analysis] of analyses) {
 		for (const { node: _node, copy, ...output } of analysis.outputs) {
 			if (copy !== undefined) continue;
@@ -855,14 +890,26 @@ function submittedOutputs(
 	function propagate() {
 		while (cursor < pending.length) {
 			const [source, result] = pending[cursor++];
-			for (const { field, path, clockLost } of copies.get(source) ?? []) {
+			for (const { field, path, clockLost, unknown } of copies.get(source) ??
+				[]) {
 				const target = analyses.get(field);
 				const bind = target?.bind;
 				const starting = target?.source === "default_value";
 				const startingType = bind === "text" ? "text" : result.type;
+				const transparent =
+					bind === undefined ||
+					bind === "untyped" ||
+					(!starting && bind === "text");
 				add(field, {
 					...result,
 					path,
+					choice:
+						transparent &&
+						!result.blank &&
+						result.type !== undefined &&
+						result.held !== "boolean"
+							? ((unknown ? choices.get(field) : undefined) ?? result.choice)
+							: undefined,
 					// SetValueAction casts the submitted text through the target's
 					// bind. Only string and untyped starting answers copy results.
 					held: starting ? "string" : calculatedHeld(bind, result.held),
@@ -1385,14 +1432,21 @@ class Inference {
 		for (const site of this.hiddenSites) {
 			if (site.write === undefined) continue;
 			const analysis = analyses.get(site.field.uuid);
-			const outputs = submitted.get(site.field.uuid) ?? [];
+			const destination = state.properties.get(
+				propertyKey(site.write.caseType, site.write.property),
+			)?.type;
+			const outputs = (submitted.get(site.field.uuid) ?? []).map((output) =>
+				storageOutput(output, destination),
+			);
 			const { opinion, outputsDisagree } = storageOpinion(outputs);
 			hiddenOpinions.set(site.field.uuid, {
 				field: site.field.uuid,
 				form: site.form,
 				...site.write,
 				source: site.source,
-				outputs: outputs.map(({ held: _held, ...output }) => output),
+				outputs: outputs.map(
+					({ held: _held, choice: _choice, ...output }) => output,
+				),
 				holdsCalendarValues:
 					analysis !== undefined && holdsCalendarValues(analysis),
 				opinion,
@@ -1791,6 +1845,13 @@ class Inference {
 		const outputs: StorageOutput[] = [];
 		const fitted =
 			destination !== undefined && FITTED_PROPERTY_TYPES.has(destination);
+		// A copy may acquire its choice type a pass after a mixed branch
+		// provisionally inferred text. Let the real writers settle it anew.
+		const inferredText =
+			destination === "text" &&
+			!isWritableStandardCaseProperty(write.property) &&
+			this.declared(write.caseType, write.property)?.data_type === undefined;
+		let reconsiderText = false;
 		let usesSubmitted = false;
 		let everyIsoDateText = true;
 		visitAssignmentOutputs(write.value, [], (output) => {
@@ -1803,6 +1864,7 @@ class Inference {
 				output.term.role === undefined
 					? submitted.get(output.term.uuid)
 					: undefined;
+			const choice = inferredText && results?.some((result) => result.choice);
 			if (
 				results?.length &&
 				// A single choice receives a returned Hidden Value as a
@@ -1811,6 +1873,7 @@ class Inference {
 				// to discover storage when none has been chosen yet.
 				((type === undefined && destination !== "single_select") ||
 					destination === undefined ||
+					choice ||
 					fitted ||
 					submitsBoolean(results)) &&
 				// A copied case value already has its numeric destination's
@@ -1818,7 +1881,9 @@ class Inference {
 				!(copiedInto && copiedNumericOutput(output, context, copiedInto))
 			) {
 				usesSubmitted = true;
-				for (const result of results) outputs.push(result);
+				if (choice) reconsiderText = true;
+				for (const result of results)
+					outputs.push(storageOutput(result, choice ? undefined : destination));
 				return;
 			}
 			outputs.push({ type, blank: false, isoDateText });
@@ -1849,6 +1914,11 @@ class Inference {
 				resolved = opinion;
 			}
 		}
+		if (
+			reconsiderText &&
+			(resolved === "single_select" || resolved === "multi_select")
+		)
+			return resolved;
 		return resolved === undefined
 			? undefined
 			: assignedType(resolved, everyIsoDateText);
@@ -1940,8 +2010,9 @@ class Inference {
 			}
 		>();
 		for (const site of this.hiddenSites) {
-			const outputs = submitted.get(site.field.uuid);
-			if (site.write === undefined || outputs === undefined) continue;
+			const submittedValues = submitted.get(site.field.uuid);
+			if (site.write === undefined || submittedValues === undefined) continue;
+			const outputs = submittedValues.map((output) => storageOutput(output));
 			const { types } = storageOpinion(outputs);
 			if (types.length === 0) continue;
 			const key = propertyKey(site.write.caseType, site.write.property);
@@ -2279,7 +2350,14 @@ class Inference {
 			else add(writer.caseType, writer.property, undefined);
 		}
 		this.operationWrites.forEach((write, index) => {
-			add(write.caseType, write.property, state.operations[index]);
+			const type = state.operations[index];
+			// Where an independent writer really does require text, a
+			// choice contributes the text the device submits.
+			const asText =
+				(type === "multi_select" || type === "single_select") &&
+				state.properties.get(propertyKey(write.caseType, write.property))
+					?.type === "text";
+			add(write.caseType, write.property, asText ? "text" : type);
 		});
 		return result;
 	}

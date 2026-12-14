@@ -7,12 +7,17 @@ import { Button } from "@/components/shadcn/button";
 import { useReconcilerContext } from "@/lib/collab/context";
 import { useBlueprintDocApi } from "@/lib/doc/hooks/useBlueprintDoc";
 import { toRscSerializableDoc } from "@/lib/doc/ownRecords";
-import { CASE_LOADING_FORM_TYPES } from "@/lib/domain";
+import {
+	CASE_LOADING_FORM_TYPES,
+	caseListRegistrationReturnOf,
+	type Uuid,
+} from "@/lib/domain";
 import { authoredBoundedFlatSelection } from "@/lib/domain/boundedFlatClose";
 import type { ActivityFact } from "@/lib/domain/connectSubmissionFacts";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
 import { menuOffersRecordType } from "@/lib/domain/modules";
+import { previewRegisterAction } from "@/lib/preview/caseListRegistration";
 import {
 	parentCaseConstraint,
 	previewCaseSelectionPath,
@@ -37,7 +42,11 @@ import {
 	restoreOpeningCases,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
-import { openingEntryChoices } from "@/lib/preview/engine/previousTask";
+import {
+	openingEntryChoices,
+	previousTaskShortcutPicker,
+	shortcutOpeningChoice,
+} from "@/lib/preview/engine/previousTask";
 import { readSharedMenuCase } from "@/lib/preview/engine/sharedMenuCase";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
@@ -66,6 +75,7 @@ import {
 	startingSearchRequest,
 } from "@/lib/preview/registrationReturnSearch";
 import { runtimeMessage } from "@/lib/preview/runtimeMessages";
+import { previewCaseChoiceOf } from "@/lib/preview/searchClaims";
 import { standingSearchResponseStatus } from "@/lib/preview/standingSearchRunAgain";
 import { searchResultsDocument } from "@/lib/preview/workerModule";
 import { useNavigate } from "@/lib/routing/hooks";
@@ -78,6 +88,7 @@ import {
 	useAccessPhase,
 	useAppId,
 	useEditMode,
+	usePreviewCaseListRegistrationEntry,
 	usePreviewCaseTarget,
 	usePreviewDevice,
 	usePreviewEntryPointLaunch,
@@ -145,9 +156,9 @@ export function FormEntryScreen({
 		screen.moduleUuid,
 		menus,
 	).selectedCase;
-	// A new case may already have changed type when its ID reaches the
-	// next form. Even if the local and restored rows agree, the signed
-	// opening must check the link before accepting an unlisted type.
+	// The previous menu may offer an additional type, or a case may
+	// have changed type. Even if the local and restored rows agree, the
+	// signed opening must check the link before accepting an unlisted type.
 	const linkedType =
 		target?.formUuid === screen.formUuid &&
 		(target.openedByLink || target.opening) &&
@@ -163,11 +174,43 @@ export function FormEntryScreen({
 				linkedType,
 			));
 	const hasLocalCases = usePreviewHasLocalCases();
+	const rules = previewPlatformRules(device.platform);
+	// Android can keep a case the registration immediately closes. Sign
+	// the list's return only for the entry opened by its Register button.
+	const launch = usePreviewCaseListRegistrationEntry();
+	let registrationHost: Uuid | undefined;
+	if (
+		rules.automaticChoiceRewind === "keep-result" &&
+		launch?.moduleUuid === screen.moduleUuid &&
+		launch.formUuid === screen.formUuid
+	) {
+		const host = launch.hostModuleUuid;
+		const action = previewRegisterAction(doc, host, device.platform);
+		if (
+			action?.arm === "always" &&
+			action.formModuleUuid === screen.moduleUuid &&
+			action.formUuid === screen.formUuid
+		) {
+			const destination = caseListRegistrationReturnOf(doc, host);
+			if (destination && destination.kind !== "own") registrationHost = host;
+		}
+	}
+	// A Basic form can link to a parent it never reads. Android can
+	// also reach a pending link after this form finishes.
+	const carriesParents =
+		(rules.afterSubmitFrames === "stack" ||
+			!!doc.forms[screen.formUuid]?.formLinks?.length) &&
+		previewCaseSelectionPath(doc, screen.moduleUuid).length > 1;
 	const walks =
 		target?.formUuid === screen.formUuid &&
-		(target.menuChoiceOnRewind !== undefined ||
+		// Restore the picker while a choice is pending. A completed
+		// selection alone must not reuse an earlier submission's entry.
+		((target.opening?.next !== undefined &&
+			target.opening.binding.run === run &&
+			target.opening.binding.module === screen.moduleUuid) ||
+			target.menuChoiceOnRewind !== undefined ||
 			(target.entryChoices !== undefined &&
-				entryWalksChoices(doc, screen.formUuid)));
+				(target.openedByLink || entryWalksChoices(doc, screen.formUuid))));
 	const noMatchesAdmission = useCaseListRegistrationAdmission(
 		screen.moduleUuid,
 		screen.formUuid,
@@ -249,6 +292,14 @@ export function FormEntryScreen({
 				moduleUuid={screen.moduleUuid}
 			/>
 		);
+	// A form link can allocate the next entry before it opens, even
+	// when a plain registration needs no signed case selection.
+	const linkedEntryKey =
+		mode === "preview" &&
+		target?.formUuid === screen.formUuid &&
+		target.openedByLink
+			? target.formEntryKey
+			: undefined;
 	if (
 		mode !== "preview" ||
 		!(
@@ -256,6 +307,8 @@ export function FormEntryScreen({
 			(target?.formUuid === screen.formUuid &&
 				target.recordSelection !== undefined) ||
 			hasCarriedSelection ||
+			registrationHost !== undefined ||
+			carriesParents ||
 			hasLocalCases ||
 			authoredBoundedFlatSelection(doc, screen.moduleUuid, screen.formUuid) ||
 			formNeedsOpeningEvidence(doc, screen.formUuid)
@@ -263,6 +316,8 @@ export function FormEntryScreen({
 	)
 		return (
 			<FormScreen
+				key={linkedEntryKey}
+				linkedEntryKey={linkedEntryKey}
 				screen={screen}
 				onSubmittedActivities={onSubmittedActivities}
 			/>
@@ -278,9 +333,10 @@ export function FormEntryScreen({
 		taskEntry;
 	return (
 		<ConfiguredFormEntry
-			key={`${screen.moduleUuid}/${screen.formUuid}/${run}/${continuedEntry ?? ""}`}
+			key={`${screen.moduleUuid}/${screen.formUuid}/${run}/${continuedEntry ?? ""}/${registrationHost ?? ""}`}
 			screen={screen}
 			run={run}
+			registrationHost={registrationHost}
 			continuedEntry={continuedEntry}
 			onSubmittedActivities={onSubmittedActivities}
 		/>
@@ -290,9 +346,14 @@ export function FormEntryScreen({
 function ConfiguredFormEntry({
 	screen,
 	run,
+	registrationHost,
 	continuedEntry,
 	onSubmittedActivities,
-}: FormEntryScreenProps & { run: string; continuedEntry?: string }) {
+}: FormEntryScreenProps & {
+	run: string;
+	registrationHost?: Uuid;
+	continuedEntry?: string;
+}) {
 	const menuSource = usePreviewMenuSource();
 	const docApi = useBlueprintDocApi();
 	const { doc } = menuSource;
@@ -365,7 +426,8 @@ function ConfiguredFormEntry({
 	);
 	const stored =
 		target?.opening?.binding.run === run &&
-		target.opening.binding.module === screen.moduleUuid
+		target.opening.binding.module === screen.moduleUuid &&
+		target.opening.projection.registrationHost === registrationHost
 			? target.opening
 			: undefined;
 	const [entry, setEntry] = useState(() => continuedEntry ?? uuidv4());
@@ -398,6 +460,7 @@ function ConfiguredFormEntry({
 	 * holds, as `FormScreen` does for a form that needs no opening. A
 	 * rewound menu is waiting for the worker to choose a replacement. */
 	const autoSelect =
+		!stored &&
 		held === undefined &&
 		target?.menuChoiceOnRewind === undefined &&
 		!ownChoices &&
@@ -459,8 +522,33 @@ function ConfiguredFormEntry({
 	const firstMenuSupplier = menuCaseContext.selectedCase?.firstMenuSupplier;
 	const recordSelection =
 		target?.recordSelection ?? menuCaseContext.selectedCase?.recordSelection;
+	// A retained command may just have asked for the case on its
+	// original menu. Replay that exact picker. A fresh shortcut launch
+	// binds its own list's choice, as does Android's retained receipt.
+	const walkedPicker =
+		!endpointOpenedForm &&
+		!recordSelection &&
+		!firstMenuSupplier &&
+		held?.length === 1
+			? shortcutOpeningChoice(
+					doc,
+					screen.moduleUuid,
+					screen.formUuid,
+					held[0].caseId,
+					linkedChoices,
+					task,
+					device.platform,
+				)
+			: undefined;
+	const carried =
+		walkedPicker && held
+			? [{ selectionUuid: walkedPicker.selectionUuid, caseId: held[0].caseId }]
+			: linkedChoices;
 	const selectingMenu =
-		recordSelection?.sourceModule ?? firstMenuSupplier ?? screen.moduleUuid;
+		recordSelection?.sourceModule ??
+		firstMenuSupplier ??
+		walkedPicker?.moduleUuid ??
+		screen.moduleUuid;
 	const parentChoices = useMemo(() => {
 		const chosen: Record<string, string[]> = {};
 		for (const { detail } of previewCaseSelectionPath(doc, selectingMenu).slice(
@@ -504,6 +592,7 @@ function ConfiguredFormEntry({
 			autoSettled,
 			parentChoices,
 			firstMenuSupplier,
+			selectionUuid: walkedPicker?.selectionUuid,
 			recordSelection,
 			linkedChoices,
 			androidEntryPoint,
@@ -523,6 +612,7 @@ function ConfiguredFormEntry({
 			autoSettled,
 			parentChoices,
 			firstMenuSupplier,
+			walkedPicker?.selectionUuid,
 			recordSelection,
 			linkedChoices,
 			androidEntryPoint,
@@ -725,8 +815,11 @@ function ConfiguredFormEntry({
 								: {
 										...(recordSelection
 											? { recordSelection }
-											: { bound: bound?.map((choice) => choice.caseId) }),
+											: !walkedPicker && {
+													bound: bound?.map((choice) => choice.caseId),
+												}),
 										firstMenuSupplier,
+										...(registrationHost && { registrationHost }),
 										parentChoices,
 										...(androidLookup.length && { androidLookup }),
 										calculationSearches,
@@ -735,7 +828,7 @@ function ConfiguredFormEntry({
 											...entrySupplies,
 											creations: [...entrySupplies.creations],
 										},
-										carried: linkedChoices?.map((row) => ({
+										carried: carried?.map((row) => ({
 											selection: row.selectionUuid,
 											caseId: row.caseId,
 										})),
@@ -779,6 +872,20 @@ function ConfiguredFormEntry({
 			? loaded
 			: undefined;
 	const projection = opening?.projection;
+	// A separate Browse command puts the choice after the form command.
+	// The link's rejected record must disappear from the trail. Back
+	// restores the signed picker without launching the link again.
+	const linkedPicker =
+		opening?.next &&
+		previousTaskShortcutPicker(doc, screen.moduleUuid, screen.formUuid);
+	const retriesOwner =
+		linkedPicker &&
+		opening?.next?.moduleUuid === linkedPicker.moduleUuid &&
+		opening.next.selectionUuid === linkedPicker.selectionUuid;
+	const retryingLinkedCase =
+		(target?.openedByLink || stored?.next !== undefined) &&
+		!ownChoices &&
+		(opening?.next?.moduleUuid === screen.moduleUuid || retriesOwner);
 	/* Each opening this entry loads is saved on the session once. A later
 	 * session change that drops it (a submission's next task, a new case)
 	 * leaves it dropped, rather than handing the next entry of this form the
@@ -794,9 +901,14 @@ function ConfiguredFormEntry({
 		) {
 			savedOpening.current = opening.binding.evidence.signature;
 			const rewound =
-				opening.next &&
-				opening.next.selectionUuid === target?.menuChoiceOnRewind;
-			if (rewound) setMenuSelection(screen.moduleUuid, undefined);
+				retryingLinkedCase ||
+				(opening.next &&
+					opening.next.selectionUuid === target?.menuChoiceOnRewind);
+			if (rewound) {
+				setMenuSelection(screen.moduleUuid, undefined);
+				if (retriesOwner && opening.next)
+					setMenuSelection(opening.next.moduleUuid, undefined);
+			}
 			setTarget({
 				...target,
 				...(rewound && { cases: undefined, caseData: undefined }),
@@ -808,6 +920,8 @@ function ConfiguredFormEntry({
 	}, [
 		opening,
 		stored,
+		retryingLinkedCase,
+		retriesOwner,
 		session,
 		run,
 		setTarget,
@@ -816,6 +930,7 @@ function ConfiguredFormEntry({
 		screen.formUuid,
 		screen.moduleUuid,
 	]);
+	const resetSelection = walkedPicker?.selectionUuid;
 	const restart = useCallback(() => {
 		setFailedChoice(undefined);
 		setEntry(uuidv4());
@@ -823,10 +938,18 @@ function ConfiguredFormEntry({
 			...target,
 			formUuid: screen.formUuid,
 			opening: undefined,
-			entryChoices: [],
+			entryChoices:
+				resetSelection && bound
+					? [
+							{
+								selectionUuid: resetSelection,
+								caseId: bound[0].caseId,
+							},
+						]
+					: [],
 			cases: bound,
 		});
-	}, [target, screen.formUuid, setTarget, bound]);
+	}, [target, screen.formUuid, setTarget, bound, resetSelection]);
 	// Back can restore an earlier choice at this same form address. Forward
 	// can revisit the same signed opening, with its Search still standing.
 	const choiceFailure =
@@ -1150,8 +1273,15 @@ function ConfiguredFormEntry({
 				issuedHere.current = result.evidence.signature;
 				if (!automatic) pushBuilderHistory(window.location.href, false);
 				else session.getState().resolvePreviewFrame(picker, "selected");
+				const replacement = retryingLinkedCase
+					? result.projection.cases.rows.find(
+							(record) =>
+								record.case_id === result.projection.primaryCaseIds[0],
+						)
+					: undefined;
 				setTarget({
 					...target,
+					...(replacement && { cases: [previewCaseChoiceOf(replacement)] }),
 					formUuid: screen.formUuid,
 					entryChoices: openingEntryChoices(result.projection),
 					opening: {

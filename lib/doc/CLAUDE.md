@@ -69,7 +69,11 @@ A repeat's row id and index are generated coordinates owned by that repeat's UUI
 `implicitSharedLookupChange` compares a batch's result to its starting
 document. A saved shared update can hold a calculated connection with
 no lookup marker. The same connection can keep its calculation or edit
-it. New calculations that need a guard belong on a separate case change.
+it. A rename removes the old key. When only one key changes and all
+authored link slots match, the planner preserves the direct ID, lookup
+or empty calculation even if the client cannot send those slots. It
+makes an earlier shared lookup explicit on the new key.
+New calculations that need a guard belong on a separate case change.
 Changing menu selection cannot silently switch how the form responds
 to a missing case. When Undo restores a removed lookup or its whole
 form, the recorded inverse gives that connection its explicit
@@ -157,6 +161,13 @@ A Save to Case calculation can return the selected case’s ID. When the menu sw
 When the question supplying a case ID arrives after its changes, refresh
 the form’s link evidence too. Its position can establish that two changes
 use the same answer in the same row and narrow the types a column follows.
+
+Follow a starting answer or calculation through each Hidden Value that
+can supply a case ID. For a sequence of linked forms, compare the cases
+the waiting forms actually receive. The first form can still offer the
+same set of case types after an edit while changing which one reaches
+the next form. A sibling choice or a change to the first menu can also
+change which case Android keeps after Previous or Back.
 
 Index maintenance compares the affected forms when the menu kind, available types or Search settings change, including when the first Search input or filter appears or the last one disappears. For automatic matches it tracks the source’s choices, changes to their types, and both conditional and otherwise destinations. A source can change a later form’s link even when it writes no link itself. Where several choices have the same type, their allocated tags determine which choices remain available. The index rechecks matches when root question IDs reserve or release a generated name, when saved tags change and when a root menu’s first form supplies a new tag to a child. Changing whether the app runs on Android refreshes all readers of the case relationships.
 

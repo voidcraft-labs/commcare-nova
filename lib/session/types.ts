@@ -141,7 +141,8 @@ export interface PreviewCaseTarget {
 	opening?: import("@/lib/preview/engine/formOpeningSnapshot").FormOpeningState;
 	entryChoices?: readonly PreviewEntryChoice[];
 	/** A new command on a shared menu starts a fresh signed opening, even
-	 * when browser history returned the menu without a task continuation. */
+	 * when browser history returned the menu without a task continuation.
+	 * A link's allocated IDs belong to this entry even on a direct form. */
 	readonly formEntryKey?: string;
 	/** Web Apps stopped before a shared menu's command if its opening asks
 	 * for this choice. A replacement goes on to the menu, not into the form. */

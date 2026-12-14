@@ -18,11 +18,21 @@ import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	blueprintDocSchema,
 	type CaseOperation,
+	type Field,
 	NEW_APP_SETTINGS,
 } from "@/lib/domain";
 import { appCaseRelationCatalog } from "@/lib/domain/appCaseRelations";
+import { automaticCarryInputs } from "@/lib/domain/caseLinkOwners";
 import { CaseRelationCatalog } from "@/lib/domain/caseRelations";
-import { concat, formField, literal, term } from "@/lib/domain/expression";
+import {
+	concat,
+	type Expression,
+	eq,
+	formField,
+	ifExpr,
+	literal,
+	term,
+} from "@/lib/domain/expression";
 import { proseText } from "@/lib/domain/prose";
 import { exportedBody, inputFor } from "../../__tests__/novaExport";
 import { readHqApp } from "./heldReading";
@@ -38,6 +48,11 @@ const VISIT = testUuid("visit");
 const NAME = testUuid("episode-name");
 const NOTE = testUuid("note");
 const REFERRAL = testUuid("referral-id");
+const COPIED = testUuid("copied-episode-id");
+const allocated = term({
+	kind: "session-datum",
+	datum: { kind: "new-child-case", caseType: "episode", operation: CHILD },
+});
 const referral = {
 	identifier: "referral",
 	targetType: "household",
@@ -55,7 +70,7 @@ function episodeDoc(
 		| "interleaved"
 		| "closed-visit"
 		| "extension",
-	separate = false,
+	conversionId?: Expression,
 ) {
 	const copyId = typeof scenario === "number";
 	const repeated = scenario === "repeat" || scenario === "interleaved";
@@ -185,10 +200,6 @@ function episodeDoc(
 			id: "first_episode",
 			placement: { kind: "basic", slot: "subcase", index: 0 },
 		});
-	const allocated = term({
-		kind: "session-datum",
-		datum: { kind: "new-child-case", caseType: "episode", operation: CHILD },
-	});
 	source.push(
 		copyId ? { ...child, condition: { kind: "match-none" as const } } : child,
 		{
@@ -198,7 +209,7 @@ function episodeDoc(
 			caseType: "episode",
 			target: copyId ? { kind: "new", expr: allocated } : { kind: "new" },
 			name: term(formField(NAME)),
-			...(!separate && { retype: "reviewed" }),
+			...(!conversionId && { retype: "reviewed" }),
 			placement: { kind: "save-to-case", path: ["nova_operations", "review"] },
 		},
 	);
@@ -236,16 +247,13 @@ function episodeDoc(
 			placement: { kind: "basic", slot: "subcase-row" },
 		});
 	}
-	if (separate)
+	if (conversionId)
 		source.push({
 			action: "update",
 			uuid: testUuid("retype-episode"),
 			id: "convert",
 			caseType: "episode",
-			target: {
-				kind: "expression",
-				expr: concat(allocated, term(literal(""))),
-			},
+			target: { kind: "expression", expr: conversionId },
 			retype: "reviewed",
 			placement: {
 				kind: "save-to-case",
@@ -281,13 +289,22 @@ function projectedDatums(doc: ReturnType<typeof episodeDoc>) {
 	return link?.links[0]?.children.filter((child) => child.type === "datum");
 }
 
-function linkedEpisodes(slot: 0 | 1, separate = false) {
-	const doc = episodeDoc(slot, separate);
+function expectFirstEpisode(doc: ReturnType<typeof episodeDoc>) {
 	expect(projectedDatums(doc)).toContainEqual({
 		type: "datum",
 		id: "case_id",
 		value: sessionDataRef("case_id_new_episode_0"),
 	});
+}
+
+function linkedEpisodes(
+	slot: 0 | 1,
+	conversionId?: Expression,
+	...fields: Field[]
+) {
+	const doc = episodeDoc(slot, conversionId);
+	for (const field of fields) addFixtureField(doc, SOURCE, field);
+	expectFirstEpisode(doc);
 	return doc;
 }
 
@@ -337,13 +354,174 @@ it("keeps the referral on both the listed episode and the reviewed case Android 
 	expect(stored.edges("reviewed", "referral")).toEqual([referral]);
 });
 
-it("follows a raw update of the child ID before passing it to the next form", async () => {
-	const doc = linkedEpisodes(0, true);
-	const graph = appCaseRelationCatalog(doc);
-	expect(graph.edges("reviewed", "referral")).toEqual([referral]);
+function carriedEpisodeTypes(doc: ReturnType<typeof episodeDoc>) {
+	return automaticCarryInputs(doc, SOURCE)
+		?.choices.find((choice) => choice.uuid === CHILD)
+		?.types.sort();
+}
+
+const copiedId = {
+	kind: "hidden",
+	uuid: COPIED,
+	id: "copied_episode_id",
+	calculate: allocated,
+} as const;
+
+it.each([
+	{ via: "concat", id: concat(allocated, term(literal(""))), fields: [] },
+	{ via: "a Hidden Value", id: term(formField(COPIED)), fields: [copiedId] },
+])(
+	"follows a raw update that reads the child ID through $via",
+	async ({ id, fields }) => {
+		const doc = linkedEpisodes(0, id, ...fields);
+		expect(carriedEpisodeTypes(doc)).toEqual(["reviewed"]);
+		const graph = appCaseRelationCatalog(doc);
+		expect(graph.edges("reviewed", "referral")).toEqual([referral]);
+		const read = await readEpisodes(doc);
+		const stored = new CaseRelationCatalog(read.caseTypes ?? []);
+		expect(stored.edges("reviewed", "referral")).toEqual([referral]);
+	},
+);
+
+it("keeps both episode types when a second Hidden Value can choose another ID", async () => {
+	const choice = testUuid("episode-choice");
+	const doc = linkedEpisodes(0, term(formField(choice)), copiedId, {
+		kind: "hidden",
+		uuid: choice,
+		id: "episode_choice",
+		calculate: ifExpr(
+			eq(formField(NAME), literal("new")),
+			term(formField(COPIED)),
+			term(formField(NAME)),
+		),
+	});
+	expect(carriedEpisodeTypes(doc)).toEqual(["episode", "reviewed"]);
 	const read = await readEpisodes(doc);
 	const stored = new CaseRelationCatalog(read.caseTypes ?? []);
 	expect(stored.edges("reviewed", "referral")).toEqual([referral]);
+});
+
+it.each([
+	"conditional group",
+	"conditional repeat",
+	"possibly empty repeat",
+	"required group",
+])("follows a calculated ID suffix inside a %s", (container) => {
+	const suffix = testUuid("episode-suffix");
+	const outer = testUuid("episode-details");
+	const inner = testUuid("episode-codes");
+	const doc = episodeDoc(0, concat(allocated, term(formField(suffix))));
+	const optional = container !== "required group";
+	const show = eq(formField(NAME), literal("other"));
+	const mayHaveNoRow = container === "possibly empty repeat";
+	addFixtureField(doc, SOURCE, {
+		uuid: outer,
+		id: "details",
+		label: proseText("Details"),
+		...(optional && !mayHaveNoRow && { relevant: show }),
+		...(container === "conditional repeat" || mayHaveNoRow
+			? {
+					kind: "repeat" as const,
+					repeat_mode: "count_bound" as const,
+					repeat_count: mayHaveNoRow
+						? ifExpr(show, term(literal(1)), term(literal(0)))
+						: term(literal(1)),
+				}
+			: { kind: "group" as const }),
+	});
+	addFixtureField(doc, outer, { uuid: inner, id: "codes", kind: "group" });
+	addFixtureField(doc, inner, {
+		uuid: suffix,
+		id: "suffix",
+		kind: "hidden",
+		calculate: term(literal("-other")),
+	});
+	expectFirstEpisode(doc);
+	// The suffix is blank when Details is skipped. Only then can the
+	// raw update reach the original episode passed to Refer.
+	expect(carriedEpisodeTypes(doc)).toEqual(
+		optional ? ["episode", "reviewed"] : ["episode"],
+	);
+	const graph = appCaseRelationCatalog(doc);
+	expect(graph.edges("reviewed", "referral")).toEqual(
+		optional ? [referral] : [],
+	);
+});
+
+it("allows the worker to replace a Text question’s starting episode ID", () => {
+	const doc = linkedEpisodes(0, term(formField(COPIED)), {
+		kind: "text",
+		uuid: COPIED,
+		id: "episode_id",
+		label: proseText("Episode ID"),
+		default_value: allocated,
+	});
+	expect(carriedEpisodeTypes(doc)).toEqual(["episode", "reviewed"]);
+});
+
+it("refuses a date property that Refer can reach with a text answer after conversion", () => {
+	const doc = linkedEpisodes(0, term(formField(COPIED)), copiedId);
+	const verdict = mutationCommitVerdict(
+		doc,
+		[
+			{
+				kind: "setCaseProperty",
+				caseType: "reviewed",
+				property: { name: "note", label: proseText("Note"), data_type: "date" },
+			},
+		],
+		LOOKUP_CONTEXT_UNAVAILABLE,
+	);
+	expect(verdict).toMatchObject({
+		ok: false,
+		findings: [
+			{
+				code: "CASE_OPERATION_TARGET_TYPE_MISMATCH",
+				location: { formUuid: FOLLOWUP },
+				details: { reason: "type-change" },
+			},
+		],
+	});
+});
+
+it("ignores an overwritten starting ID and an ID used only in a test", () => {
+	const doc = linkedEpisodes(0, term(formField(COPIED)), {
+		...copiedId,
+		default_value: allocated,
+		calculate: ifExpr(
+			eq(allocated, literal("other")),
+			term(literal("another")),
+			term(formField(NAME)),
+		),
+	});
+	expect(carriedEpisodeTypes(doc)).toEqual(["episode"]);
+	expect(appCaseRelationCatalog(doc).edges("reviewed", "referral")).toEqual([]);
+});
+
+it("keeps the starting ID that a root create captures before the Hidden Value recalculates", () => {
+	const doc = episodeDoc(0);
+	addFixtureField(doc, SOURCE, {
+		...copiedId,
+		default_value: allocated,
+		calculate: term(formField(NAME)),
+	});
+	const form = doc.forms[SOURCE];
+	const create = form.caseOperations?.find((op) => op.uuid === REVIEW);
+	if (create?.target?.kind !== "new") throw new Error("Expected Review.");
+	create.target.expr = term(formField(COPIED));
+	// Core runs the Hidden Value's starting answer before Review captures
+	// the ID. The worker then enters the name and the calculation changes.
+	form.caseChangeGroups = [
+		{
+			group: "nova_operations",
+			defaultPosition: "first",
+			beforeDataField: "end",
+		},
+	];
+	expectFirstEpisode(doc);
+	expect(appCaseRelationCatalog(doc).edges("reviewed", "referral")).toEqual([
+		referral,
+	]);
 });
 
 it("leaves the referral off the reviewed case when the link carries its earlier sibling", () => {

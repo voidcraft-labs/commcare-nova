@@ -8,15 +8,24 @@ import {
 	registrationNestedDoc,
 } from "@/lib/commcare/__tests__/nestedMenuWireFixture";
 import { simpleSearchInputDef, type Uuid } from "@/lib/domain";
+import { eq, literal, prop } from "@/lib/domain/expression";
+import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
 import { afterSubmitRoute } from "@/lib/preview/afterSubmitRouting";
-import { ANDROID_RULES } from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
+import {
+	ANDROID_RULES,
+	androidDevice,
+	webAppsDevice,
+} from "@/lib/preview/engine/__tests__/fixtures/previewDevices";
 import { independentChoicesBlueprint } from "@/proof/targeted/documents/independentFormChoices";
 import type { CaseRow } from "../caseDataBindingTypes";
+import { previewAsMe, previewSessionValues } from "../identity";
+import { previewLookupData } from "../lookupEvaluation";
 import { formNavigation } from "../navigationProjection";
 import {
 	previousTaskCaseCarry,
 	previousTaskFormChoices,
 	previousTaskFormSelectors,
+	previousTaskMenuChoice,
 	previousTaskRecordChoices,
 	resolvePreviousTask,
 	selectionsForModuleTask,
@@ -145,6 +154,111 @@ describe("the first menu and the parent module as a form's destination", () => {
 });
 
 describe("the native preceding task", () => {
+	it.each(["Basic", "Advanced"] as const)(
+		"keeps the submitted case on a shortcut to ordinary %s follow-ups",
+		(kind) => {
+			const shortcut = testUuid("record-shortcut");
+			const sibling = testUuid("inspect-record");
+			const list = () =>
+				caseListConfig([{ field: "case_name", header: "Name" }]);
+			const blueprint = buildDoc({
+				caseTypes: [{ name: "record", properties: [] }],
+				modules: [
+					{
+						uuid: MODULE,
+						name: "Records",
+						caseType: "record",
+						caseListConfig: list(),
+						forms: [
+							{
+								uuid: FORM,
+								type: "followup",
+								name: "Visit",
+								postSubmit: "previous",
+								fields: [f({ kind: "text", id: "note" })],
+							},
+							{
+								uuid: sibling,
+								type: "followup",
+								name: "Inspect",
+								displayCondition: eq(prop("record", "case_name"), literal("a")),
+								fields: [f({ kind: "text", id: "inspection" })],
+							},
+						],
+					},
+				],
+			});
+			if (kind === "Advanced") blueprint.modules[MODULE].heldKind = "advanced";
+			blueprint.modules[shortcut] = {
+				uuid: shortcut,
+				id: "shortcut",
+				name: "Shortcut",
+				formsFromMenu: { menuUuid: MODULE },
+				caseListConfig: list(),
+			};
+			blueprint.formOrder[shortcut] = [];
+			blueprint.moduleOrder.push(shortcut);
+			const picker = kind === "Basic" ? shortcut : MODULE;
+			expect(projectPreviousTask(blueprint, FORM, shortcut)).toMatchObject({
+				retainedSelections: [
+					{
+						moduleUuid: picker,
+						selectionUuids: [implicitFormSelectionId(FORM, picker)],
+					},
+				],
+			});
+			const caseDatabase = { rows: [row("a"), row("b")], indices: [] };
+			for (const device of [androidDevice(), webAppsDevice()]) {
+				const task = resolvePreviousTask({
+					doc: blueprint,
+					formUuid: FORM,
+					routeModuleUuid: shortcut,
+					platform: device.platform,
+					submittedCaseIds: ["a"],
+					selections: {},
+					caseDatabase,
+				});
+				expect(task.destination).toEqual({
+					kind: "menu",
+					moduleUuid: shortcut,
+				});
+				expect(Object.keys(task.selections)).toEqual([shortcut]);
+				expect(task.selections[shortcut].cases).toMatchObject([
+					{ caseId: "a" },
+				]);
+				const session = previewSessionValues(
+					previewAsMe({ id: "worker" }),
+					device,
+				);
+				const check = previousTaskMenuChoice(blueprint, task, session);
+				if (device.platform === "web-apps") {
+					expect(check).toMatchObject({
+						kind: "implicit",
+						moduleUuid: shortcut,
+						selectionUuid: implicitFormSelectionId(FORM, MODULE),
+						caseId: "a",
+					});
+					expect(check?.listModuleUuid ?? check?.moduleUuid).toBe(picker);
+				} else {
+					expect(check).toBeUndefined();
+					const data = {
+						session,
+						caseDatabase,
+						lookupData: previewLookupData({
+							projectRevision: "records",
+							definitions: [],
+							rowsByTable: new Map(),
+						}),
+					};
+					const carry = (id: string) =>
+						previousTaskCaseCarry(blueprint, FORM, shortcut, sibling, id, data);
+					expect(carry("a")).toMatchObject({ bound: "a" });
+					expect(carry("b")).toBeUndefined();
+				}
+			}
+		},
+	);
+
 	it("retires a module's leaf selection without discarding its owner-retained parent", () => {
 		const blueprint = followupNestedDoc({ parentSelect: true });
 		const { root, child } = nestSecondModule(blueprint);

@@ -45,22 +45,28 @@ import type { CompletedFormSearch } from "./xpathInstances";
 import { homeSelectionConsumers } from "@/lib/commcare";
 import {
 	entryDatumIdResolver,
+	entryDatumIds,
 	entryFrameDatums,
 	entrySelectionDatumSources,
 	type FormLinkProjectionContext,
+	type FrameChild,
 	formLinkProjectionContext,
 	formLinkTargetDatumIds,
 	matchFrameToSource,
+	moduleFrameChildren,
 	owningModuleOf,
 	type ProjectedFormLink,
+	previousEntryFrameChildren,
 	projectAfterSubmit,
 	projectFormLinkSessionExpression,
 	selectedCaseDatumId,
 	targetFrameChildren,
 } from "@/lib/commcare/formLinkProjection";
 import { serializeWire } from "@/lib/commcare/xpath/wire/serialize";
+import type { WireExpr } from "@/lib/commcare/xpath/wire/tree";
 import {
 	type BlueprintDoc,
+	CASE_LOADING_FORM_TYPES,
 	effectivePostSubmit,
 	type FormLink,
 	type FormLinkDatum,
@@ -69,11 +75,15 @@ import {
 	formLinkEntries,
 	guardedLinkDatums,
 	materializableCaseTypes,
+	menuScreenOf,
 	type OtherwiseDestination,
 	type PostSubmitDestination,
 	resolveFormLinkTarget,
 	type Uuid,
 } from "@/lib/domain";
+import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
+import { copiedIdExpression } from "@/lib/domain/copiedIdExpression";
+import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import type {
 	Expression,
 	FormExpressionSlotRef,
@@ -243,6 +253,28 @@ export type AfterSubmitFrameChoice =
 			readonly destination: PostSubmitDestination;
 	  };
 
+/** The pushed frame already owns its new case IDs. Bind them to the
+ * source entry and the exact link, even if another form runs first.
+ * A fresh visit to the same form gets its own entry and new IDs. */
+export function linkedAllocationEntryKey(
+	doc: BlueprintDoc,
+	sourceEntry: string,
+	link: Uuid,
+	form: Uuid,
+): string | undefined {
+	return allocatesEntryCases(doc, form)
+		? entryDatumCaseId(doc.appId, sourceEntry, `linked-entry:${link}`)
+		: undefined;
+}
+
+export function allocatesEntryCases(doc: BlueprintDoc, form: Uuid): boolean {
+	return (
+		formLinkProjectionContext(doc, { entryMetadataOnly: true }).newCaseDatums(
+			form,
+		).length > 0
+	);
+}
+
 /** The link a frame follows, as every link reader reads it; `undefined` for
  *  a built-in destination. */
 export function frameChoiceEntry(
@@ -279,17 +311,45 @@ interface CandidateFrame {
 	readonly choice: AfterSubmitFrameChoice;
 }
 
+/** As in derivePostSubmitStack, a childless Previous or parent menu
+ * pushes nothing. An explicit first menu pushes an empty frame. Keep the
+ * actual steps for Android's replay of pending links. */
+export function builtInFrame(
+	input: FormLinkEvaluationInput,
+	destination: PostSubmitDestination,
+	context?: FormLinkProjectionContext,
+): readonly FrameChild[] | undefined {
+	if (destination === "app_home") return;
+	if (destination === "firstMenu") return [];
+	const { doc, formUuid } = input;
+	const ctx =
+		context ?? formLinkProjectionContext(doc, { entryMetadataOnly: true });
+	const menu = input.routeMenuUuid ?? owningModuleOf(ctx, formUuid);
+	if (!menu) throw new Error("The submitted form's menu is unavailable.");
+	if (destination === "previous") {
+		const previous = previousEntryFrameChildren(doc, ctx, menu, formUuid);
+		return previous.length ? previous : undefined;
+	}
+	// The module frame is the parent's frame followed by this menu's
+	// command, when it has one.
+	const frame = moduleFrameChildren(doc, ctx, menu);
+	if (destination === "module") return frame;
+	if (menuScreenOf(doc, menu).kind === "menu") frame.pop();
+	return frame.length ? frame : undefined;
+}
+
 /**
  * Every frame this submission can push, in emitted order, each with the
- * `xpath` the projection prints for it. A form without destinations pushes
- * its after-submit's frame, which holds, and none for `app_home` (HQ's
- * `default`, which builds no frame,
- * `suite_xml/post_process/workflow.py::_get_static_stack_frame`).
+ * `xpath` the projection prints for it. A plain after-submit destination
+ * and a built-in Otherwise use the same static frame.
  */
 function candidateFrames(
 	input: FormLinkEvaluationInput,
-	canReplay?: (predicate: NonNullable<ProjectedFormLink["xpath"]>) => boolean,
-): readonly CandidateFrame[] {
+	canReplay?: (
+		value: NonNullable<ProjectedFormLink["xpath"]>,
+		use: "condition" | "assignment",
+	) => boolean,
+): readonly CandidateFrame[] | undefined {
 	const { doc, formUuid } = input;
 	const form = doc.forms[formUuid];
 	if (form === undefined)
@@ -298,46 +358,60 @@ function candidateFrames(
 		);
 	if (form.formLinks === undefined) {
 		const destination = effectivePostSubmit(doc, formUuid);
-		return destination === undefined || destination === "app_home"
+		return destination === undefined || !builtInFrame(input, destination)
 			? []
 			: [{ source: undefined, choice: { kind: "post-submit", destination } }];
 	}
-	// The destination may have none of the tables read by the source.
-	// Projection also prints manual assignments on unchosen routes.
-	// Neither is part of a receipt for an automatic match.
-	if (
-		canReplay &&
-		formLinkEntries(form).some(
-			(entry) =>
-				entry.link.datums?.length ||
-				(entry.role === "destination" &&
-					entry.link.condition &&
-					!expressionLookupsCovered(entry.link.condition, undefined)),
-		)
-	)
-		return [];
-	const projected = projectAfterSubmit(
-		doc,
-		// For receipt replay, keep worker-record reads as paths. A
-		// fallback from the current identity would turn them into
-		// apparent literals before the replay check could see them.
-		canReplay
-			? formLinkProjectionContext(doc, { entryMetadataOnly: true })
-			: formLinkEvaluationProjectionContext(input),
-		formUuid,
-		input.routeMenuUuid,
-	);
-	if (projected === undefined) return [];
-	// A receipt may know less than the worker who submitted. Decide
-	// whether the whole dispatch can be replayed before evaluating any
-	// condition, including the negations used to choose Otherwise.
-	if (
-		canReplay &&
-		(projected.links.some(({ xpath }) => xpath && !canReplay(xpath)) ||
-			(projected.fallback.kind === "built-in" &&
-				!canReplay(projected.fallback.xpath)))
-	)
-		return [];
+	// Keep worker reads as paths during replay. Substituting the current
+	// worker would make a value we did not record look like a literal.
+	const ctx = canReplay
+		? formLinkProjectionContext(doc, { entryMetadataOnly: true })
+		: formLinkEvaluationProjectionContext(input);
+	if (canReplay) {
+		// Check all authored inputs before evaluating the dispatch, even
+		// those on an unchosen link. The only additional reads in the
+		// emitted conditions are HQ's ID/type guards on these exact
+		// assignments. Evaluate those on the device's submitted rows.
+		for (const entry of formLinkEntries(form)) {
+			const { link } = entry;
+			if (entry.role === "destination" && entry.link.condition) {
+				const condition = entry.link.condition;
+				if (
+					!expressionLookupsCovered(condition, undefined) ||
+					!canReplay(
+						projectFormLinkSessionExpression(doc, ctx, formUuid, condition, {
+							entity: "form",
+							uuid: formUuid,
+							slot: "form_link_condition",
+							member: { linkUuid: link.uuid },
+						}),
+						"condition",
+					)
+				)
+					return;
+			}
+			for (const { name, xpath } of link.datums ?? []) {
+				const copy = copiedLinkDatum(xpath);
+				if (
+					!input.caseDatabase ||
+					!copy ||
+					!expressionLookupsCovered(xpath, undefined) ||
+					!canReplay(
+						projectFormLinkSessionExpression(doc, ctx, formUuid, copy, {
+							entity: "form",
+							uuid: formUuid,
+							slot: "form_link_datum_xpath",
+							member: { linkUuid: link.uuid, datum: name },
+						}),
+						"assignment",
+					)
+				)
+					return;
+			}
+		}
+	}
+	const projected = projectAfterSubmit(doc, ctx, formUuid, input.routeMenuUuid);
+	if (projected === undefined) return canReplay ? undefined : [];
 	const print = (link: { readonly xpath?: ProjectedFormLink["xpath"] }) =>
 		link.xpath === undefined
 			? undefined
@@ -367,7 +441,10 @@ function candidateFrames(
 			choice: { kind: "destination", link: authored, index },
 		};
 	});
-	if (projected.fallback.kind === "built-in")
+	if (
+		projected.fallback.kind === "built-in" &&
+		builtInFrame(input, projected.fallback.destination, ctx)
+	)
 		frames.push({
 			source: serializeWire(projected.fallback.xpath, { target: "preview" })
 				.text,
@@ -398,6 +475,9 @@ export type CarriedCase =
  * visible so the target form's own carried-case datum can be identified
  * without re-running HQ's matching algorithm. */
 export interface TargetCaseSelection {
+	/** Named scalar choice that supplied this ID. A literal with the
+	 * same value as a choice does not carry its identity. */
+	readonly sourceSelectionUuid?: Uuid;
 	readonly firstMenuConsumers?: readonly Uuid[];
 	readonly destinationConsumers?: readonly Uuid[];
 	readonly selectionUuid?: Uuid;
@@ -510,12 +590,64 @@ export function createFormLinkWorkerWorld(
  */
 export function evaluateAfterSubmit(args: {
 	readonly input: FormLinkEvaluationInput;
+}): readonly AfterSubmitFrameChoice[] {
+	return replayAfterSubmit(args) ?? [];
+}
+
+/** Project both the held-case guards and the carried values from the
+ * proven supplier. A delay belongs to the live dispatch and must never
+ * run again when replaying a receipt or popping an earlier frame. */
+function replayInput(input: FormLinkEvaluationInput) {
+	const { doc, formUuid } = input;
+	const form = doc.forms[formUuid];
+	if (!form?.formLinks) return input;
+	let changed = false;
+	const normalize = <T extends FormLink | FormOtherwiseLink>(link: T): T => {
+		if (!link.datums) return link;
+		const datums = link.datums.map((datum) => {
+			const copy = copiedLinkDatum(datum.xpath);
+			if (
+				!copy ||
+				copy === datum.xpath ||
+				!expressionLookupsCovered(datum.xpath, undefined)
+			)
+				return datum;
+			changed = true;
+			return { ...datum, xpath: copy };
+		});
+		return { ...link, datums };
+	};
+	const formLinks = form.formLinks.map(normalize);
+	const otherwise =
+		form.otherwise?.kind === "link"
+			? normalize(form.otherwise)
+			: form.otherwise;
+	if (!changed) return input;
+	return {
+		...input,
+		doc: {
+			...doc,
+			forms: { ...doc.forms, [formUuid]: { ...form, formLinks, otherwise } },
+		},
+	};
+}
+
+/** An empty dispatch lets Android pop a pending frame. An unknown
+ * dispatch cannot justify opening any earlier frame. */
+export function replayAfterSubmit(args: {
+	readonly input: FormLinkEvaluationInput;
 	readonly canReplay?: (
 		predicate: NonNullable<ProjectedFormLink["xpath"]>,
+		use: "condition" | "assignment",
 	) => boolean;
-}): readonly AfterSubmitFrameChoice[] {
+}): readonly AfterSubmitFrameChoice[] | undefined {
+	const frames = candidateFrames(
+		args.canReplay ? replayInput(args.input) : args.input,
+		args.canReplay,
+	);
+	if (!frames) return;
 	const evalCtx = formLinkEvalContext(args.input);
-	return candidateFrames(args.input, args.canReplay).flatMap((frame) =>
+	return frames.flatMap((frame) =>
 		frame.source === undefined || toBoolean(evaluate(frame.source, evalCtx))
 			? [frame.choice]
 			: [],
@@ -528,7 +660,7 @@ export async function evaluateAfterSubmitAsync(args: {
 	readonly world?: FormLinkWorkerWorld;
 }): Promise<readonly AfterSubmitFrameChoice[]> {
 	const pushed: AfterSubmitFrameChoice[] = [];
-	for (const frame of candidateFrames(args.input)) {
+	for (const frame of candidateFrames(args.input) ?? []) {
 		if (frame.source === undefined) {
 			pushed.push(frame.choice);
 			continue;
@@ -656,6 +788,24 @@ export function carriedCaseFromSelections(
 			};
 }
 
+// HQ's own case_id can read back as a case property. Only the exact
+// session path needs no case database and proves a direct copy.
+export function sessionDatumId(node: WireExpr): string | undefined {
+	const path = node.k === "expansion" && node.of === "case" ? node.expr : node;
+	if (
+		path.k === "path" &&
+		path.root.k === "instance" &&
+		path.root.decl.id === "commcaresession" &&
+		path.steps.length === 3 &&
+		path.steps.every(
+			(step) => step.axis === "child" && step.predicates.length === 0,
+		) &&
+		path.steps[0].name === "session" &&
+		path.steps[1].name === "data"
+	)
+		return path.steps[2].name;
+}
+
 /** The selection datums a frame's target installs, and the automatic match
  *  of each to a source datum when the link names no datums. */
 function targetSelectionPlan(
@@ -663,8 +813,8 @@ function targetSelectionPlan(
 	formUuid: Uuid,
 	entry: FormLinkEntry,
 	routeMenuUuid?: Uuid,
+	ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true }),
 ) {
-	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
 	const sourceModuleUuid = owningModuleOf(ctx, formUuid);
 	if (sourceModuleUuid === undefined) {
 		throw new Error(
@@ -694,17 +844,127 @@ function targetSelectionPlan(
 			? new Map(
 					matchFrameToSource(
 						targetChildren,
-						entryFrameDatums(doc, ctx, sourceModuleUuid, formUuid),
+						entryFrameDatums(
+							doc,
+							ctx,
+							routeMenuUuid ?? sourceModuleUuid,
+							formUuid,
+						),
 					).matched.map((match) => [match.id, match.sourceId]),
 				)
 			: undefined;
+	const sourceOf = (to: string) => {
+		if (automaticMatches) return automaticMatches.get(to);
+		const manual = entry.link.datums?.find(
+			({ name }) => targetDatumId(name) === to,
+		);
+		if (!manual) return;
+		const copy = copiedLinkDatum(manual.xpath);
+		if (!copy) return;
+		const value = projectFormLinkSessionExpression(doc, ctx, formUuid, copy, {
+			entity: "form",
+			uuid: formUuid,
+			slot: "form_link_datum_xpath",
+			member: { linkUuid: entry.link.uuid, datum: manual.name },
+		});
+		return sessionDatumId(value);
+	};
+	const sourceRows = entryDatumIds(
+		doc,
+		ctx,
+		routeMenuUuid ?? sourceModuleUuid,
+		formUuid,
+	);
+	const sourceChoices = new Map(
+		sourceRows
+			.filter((row) => row.scalar)
+			.map((row) => [
+				row.id,
+				row.refs.find((ref) => ref.kind === "form-selection")?.selection,
+			]),
+	);
+	const sourceChoice = (
+		id: string,
+		held: SessionDatumValue,
+		submitted: FormLinkEvaluationInput["sessionDatums"],
+	) => {
+		const from = sourceOf(id);
+		if (!from || !held.value || submitted.get(from)?.value !== held.value)
+			return {};
+		const choice = sourceChoices.get(from);
+		const primary =
+			CASE_LOADING_FORM_TYPES.has(doc.forms[formUuid].type) &&
+			ownFormChoice(doc, formUuid)?.uuid;
+		return choice && choice !== primary ? { sourceSelectionUuid: choice } : {};
+	};
 	return {
+		ctx,
+		sourceModuleUuid,
+		target,
+		targetChildren,
 		targetDatumId,
 		targetSelections,
+		sourceRows,
+		sourceOf,
+		sourceChoice,
 		choices,
 		automaticMatches,
 		home: homeSelectionConsumers(doc, ctx, targetChildren),
 	};
+}
+
+/** Signed replay uses the same physical source as live projection. Keep
+ * only selections that have a single, identifiable supplier. */
+export function linkedCaseSources(
+	doc: BlueprintDoc,
+	ctx: FormLinkProjectionContext,
+	menu: Uuid,
+	form: Uuid,
+	entry: FormLinkEntry,
+) {
+	const plan = targetSelectionPlan(doc, form, entry, menu, ctx);
+	const sources = new Map<string, string>();
+	for (const datum of plan.targetSelections) {
+		const id = plan.sourceOf(datum.id);
+		if (id && datum.maximum === undefined && !datum.query)
+			sources.set(datum.id, id);
+	}
+	return { target: plan.target, children: plan.targetChildren, sources };
+}
+
+/** Only a copy that preserves the complete session ID proves its supplier.
+ * The live link still evaluates the authored expression and its guards. */
+export function copiedLinkDatum(xpath: Expression) {
+	const copy = copiedIdExpression(xpath);
+	return copy?.kind === "term" &&
+		(copy.term.kind === "session-datum" || copy.term.kind === "form-case")
+		? copy
+		: undefined;
+}
+
+/** The carried ID may also be a literal or come from a different picker.
+ * Match the two forms' own selection datums on this exact link. */
+function carriesPrimarySelection(
+	input: FormLinkEvaluationInput,
+	plan: ReturnType<typeof targetSelectionPlan>,
+): boolean {
+	const { doc, formUuid } = input;
+	const submitted = ownFormChoice(doc, formUuid);
+	if (submitted?.source.kind !== "choose") return false;
+	const { ctx, target, sourceOf, sourceRows } = plan;
+	if (target.type !== "form") return false;
+	const own = ownFormChoice(doc, target.formUuid);
+	if (own?.source.kind !== "choose" || own.source.under) return false;
+	const to = selectedCaseDatumId(doc, ctx, target.moduleUuid, target.formUuid);
+	const from = sourceRows.find(
+		(row) =>
+			row.scalar &&
+			row.refs.some(
+				(ref) =>
+					ref.kind === "form-selection" && ref.selection === submitted.uuid,
+			),
+	);
+	return !!to && !!from && sourceOf(to) === from.id;
 }
 
 function firstMenuRecipients(
@@ -747,8 +1007,14 @@ export function projectTargetCaseSelections(
 	formUuid: Uuid,
 	entry: FormLinkEntry,
 ): readonly TargetCaseSelection[] {
-	const { targetDatumId, targetSelections, automaticMatches, home, choices } =
-		targetSelectionPlan(input.doc, formUuid, entry, input.routeMenuUuid);
+	const {
+		targetDatumId,
+		targetSelections,
+		automaticMatches,
+		home,
+		choices,
+		sourceChoice,
+	} = targetSelectionPlan(input.doc, formUuid, entry, input.routeMenuUuid);
 	const { link } = entry;
 	return targetSelections.flatMap((datum) => {
 		const moduleUuid = datum.selectionSourceModuleUuid;
@@ -770,6 +1036,7 @@ export function projectTargetCaseSelections(
 		return [
 			{
 				datumId: datum.id,
+				...sourceChoice(datum.id, held, input.sessionDatums),
 				...firstMenuRecipients(home.get(datum)),
 				...(choices.get(datum.id) && { selectionUuid: choices.get(datum.id) }),
 				moduleUuid,
@@ -782,14 +1049,27 @@ export function projectTargetCaseSelections(
 }
 
 export async function projectTargetCaseSelectionsAsync(
+	...args: Parameters<typeof projectTargetCaseFrameAsync>
+): Promise<readonly TargetCaseSelection[]> {
+	return (await projectTargetCaseFrameAsync(...args)).selections;
+}
+
+/** The frame and its source match use the same physical datum plan. */
+export async function projectTargetCaseFrameAsync(
 	input: FormLinkEvaluationInput,
 	formUuid: Uuid,
 	entry: FormLinkEntry,
 	evaluateAsync: FormLinkAsyncEvaluator,
 	world?: FormLinkWorkerWorld,
-): Promise<readonly TargetCaseSelection[]> {
+) {
+	const plan = targetSelectionPlan(
+		input.doc,
+		formUuid,
+		entry,
+		input.routeMenuUuid,
+	);
 	const { targetDatumId, targetSelections, automaticMatches, home, choices } =
-		targetSelectionPlan(input.doc, formUuid, entry, input.routeMenuUuid);
+		plan;
 	const { link } = entry;
 	const projected: TargetCaseSelection[] = [];
 	for (const datum of targetSelections) {
@@ -819,6 +1099,7 @@ export async function projectTargetCaseSelectionsAsync(
 		}
 		projected.push({
 			datumId: datum.id,
+			...plan.sourceChoice(datum.id, held, input.sessionDatums),
 			...firstMenuRecipients(home.get(datum)),
 			...(choices.get(datum.id) && { selectionUuid: choices.get(datum.id) }),
 			moduleUuid,
@@ -827,7 +1108,10 @@ export async function projectTargetCaseSelectionsAsync(
 			...(held.caseName !== undefined && { caseName: held.caseName }),
 		});
 	}
-	return projected;
+	return {
+		selections: projected,
+		carriesPrimary: () => carriesPrimarySelection(input, plan),
+	};
 }
 
 export async function carriedCaseForAsync(
@@ -854,8 +1138,11 @@ export async function carriedCaseForAsync(
  */
 export function submittedEntryPath(args: {
 	readonly doc: BlueprintDoc;
+	readonly entryKey?: string;
 	readonly moduleUuid: Uuid;
 	readonly formUuid: Uuid;
+	/** A named choice belongs to the entry, even on a survey with no primary. */
+	readonly reachedCaseIds: ReadonlyMap<Uuid, string> | undefined;
 	/** The case ids the entry held for a menu's selection. */
 	readonly caseIdsOf: (moduleUuid: Uuid) => readonly string[];
 }): readonly AfterSubmitPathStep[] {
@@ -867,10 +1154,16 @@ export function submittedEntryPath(args: {
 	);
 	return afterSubmitPath(
 		args.doc,
-		{ moduleUuid: args.moduleUuid, formUuid: args.formUuid },
-		sources.map((source) => ({
-			moduleUuid: source.moduleUuid,
-			caseIds: args.caseIdsOf(source.moduleUuid),
-		})),
+		{
+			moduleUuid: args.moduleUuid,
+			formUuid: args.formUuid,
+			entryKey: args.entryKey,
+		},
+		sources.map(({ moduleUuid, selectionUuid }) => {
+			if (!selectionUuid)
+				return { moduleUuid, caseIds: args.caseIdsOf(moduleUuid) };
+			const id = args.reachedCaseIds?.get(selectionUuid);
+			return { moduleUuid, selectionUuid, caseIds: id ? [id] : [] };
+		}),
 	);
 }

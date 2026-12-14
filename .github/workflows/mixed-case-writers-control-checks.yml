@@ -26,17 +26,16 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Check every opening and update path against mixed case writes
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__ lib/commcare/reader/__tests__/defects.test.ts lib/commcare/validator/__tests__/{caseOperations,hiddenValueWriterAgreement}.test.ts lib/preview/engine/__tests__/{submissionProgramAcceptance.postgres,submissionProgramAuthority,formOpeningAction.postgres}.test.ts lib/deployment/hqChanges/__tests__/plan.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/doc/__tests__/{caseOperationWriteTypes,referenceIndex}.test.ts lib/commcare/reader/expressions/__tests__
+      - name: Compare bare answers, signed writes and inferred types
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.keys,datetimeSavedStraight,typeChangeMet,basicActions.hqShapes,saveToCase.priorGuardLinks}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check the previous mixed opening-day verdict
+      - name: Check the old writer against the new controls
         if: ${{ !cancelled() }}
         run: |
-          git fetch --no-tags --depth=1 origin cf0f2133b73ba9e79e2cbf9e6a456b3b442685cc
-          git restore --source=cf0f2133b73ba9e79e2cbf9e6a456b3b442685cc --worktree -- lib ':!**/__tests__/**'
+          git restore --source=cdda06b3a8dfacd56d4b7dee9f986026dcb3a135 --worktree -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts -t "binds a relative opening day" > "$RUNNER_TEMP/controls" 2>&1; then cat "$RUNNER_TEMP/controls" | tail -25; exit 1; fi
-          grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-280 | head -65
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.keys,datetimeSavedStraight,typeChangeMet,basicActions.hqShapes,saveToCase.priorGuardLinks}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts -t "bare clock or literal in Save to Case|bare Save to Case clock|signed mixed clock or literal|signed Hidden Value in a multi-select property|keeps a copied list answer|keeps a copied text answer|binds a relative opening day" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
+          grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-320 | head -85
           grep -q ' FAIL ' "$RUNNER_TEMP/controls"

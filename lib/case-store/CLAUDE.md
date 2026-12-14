@@ -121,6 +121,22 @@ the submitted opening. Only the matching prefix on the current device
 journal can supply those records again. Earlier receipts without that
 digest keep the ordinary list checks.
 
+When a form can pass along a choice or Android can queue another form,
+a signed submission records the menu and the case IDs in selection
+order, including two choices from the same list. Preview matches each
+intervening entry to the landing that preceded it. For a simple entry
+without saved choices, its unambiguous route and submitted primary ID can
+establish the same path. A changed row alone never proves a form link.
+For explicit links in Android apps with queued destinations, the receipt
+keeps the selected or submitted IDs and their types after the device
+applies that form. Only the generated ID and type checks use those types.
+An intervening form can change a type before the worker reaches the
+destination. The destination itself sees the updated case.
+The signed opening also names the host list when an Android Register
+button supplies the return. Keep that menu ID on this receipt so the
+next opening can verify which button led to the new case. The form's
+own menu alone cannot identify it.
+
 On a form-initiated type change, the transaction preserves each untouched
 case value. Where a numeric property's declaration changes, it stores the
 source type's lexical value, such as integer `7` or decimal `7.0`. New
@@ -405,6 +421,14 @@ through successive copies. Keep each distinct from a number or Text that
 submits the same digits. A conditional returns the selected value, so a
 later comparison or calculation still uses its type. An empty leaf counts
 as one node, and an omitted update as none.
+
+`submissionEnvelope.ts::savedUpdateReader` projects a marked answer for
+both its write and a later calculation reading the generated update.
+An ordinary `untypedAnswer` must copy a calculated Hidden Value with its
+verified answer class. A saved metadata leaf may also use an ordinary
+question. A date contributes the worker's day. Text with the same clock
+and offset keeps its spelling in the form and on the device. HQ normalizes
+a timestamp on receipt after the form's calculations have run.
 
 A case ID calculated in a repeat has both a stored ID and a value for
 expressions that read the attribute. Keep both on the same allocation,

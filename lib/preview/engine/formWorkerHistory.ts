@@ -197,9 +197,9 @@ export function caseCalculationRoots(
 	return roots;
 }
 
-/** A calculated Hidden Value on a marked update leaf can produce a
- * date on one visit and text on another, even under a date and time
- * bind. Only its actual answer class determines what the leaf sends. */
+/** A marked ordinary update copies a calculated Hidden Value directly.
+ * A saved metadata update can also select one in a branch. Both need
+ * the actual answer class even under a date and time bind. */
 export function savedCalculationSources(
 	doc: BlueprintDoc,
 	form: Form,
@@ -207,7 +207,7 @@ export function savedCalculationSources(
 	const sources = new Set<Uuid>();
 	for (const operation of form.caseOperations ?? []) {
 		for (const write of operation.writes ?? []) {
-			if (!isSavedCaseMetadataWrite(write)) continue;
+			if (!write.untypedAnswer && !isSavedCaseMetadataWrite(write)) continue;
 			visitAssignmentOutputs(write.value, [], (output) => {
 				const read = caseWriteValueField(output);
 				if (read?.link !== false) return;

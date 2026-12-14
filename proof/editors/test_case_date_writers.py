@@ -25,7 +25,7 @@ from proof.matrix.bases import _pages
 from proof.matrix.bases.hq_case_management import BASE, _child, _condition, _source
 from proof.observe import casedata
 from proof.observe.build import arrange
-from proof.observe.sessions import admitted, unmarked_submission
+from proof.observe.sessions import _replace_all, admitted, unmarked_submission
 
 CASE = "{http://commcarehq.org/case/transaction/v2}"
 HOUSEHOLD = "selected-household"
@@ -50,7 +50,7 @@ def _households(author, *followups):
     return app_id
 
 
-def _round_trip(author, app_id, question, observe, *, case_management=False, check_claims=None):
+def _round_trip(author, app_id, question, observe, *, case_management=False, check_claims=None, observe_upload=False):
     """Publish to the source app, read after the editors save, then edit in Nova and publish again."""
     from corehq import privileges
 
@@ -101,6 +101,9 @@ def _round_trip(author, app_id, question, observe, *, case_management=False, che
         with author.step(f"upload-{stage}"):
             sent = operations.apply_upload(unit, nova_shaped_upload(application, application["name"], app_id=app_id))
         assert sent.status == 200 and sent.response["success"], sent
+        if observe_upload:
+            assert identities() == original
+            observe(f"{stage}-uploaded")
         save_writers()
         observe(stage)
 
@@ -524,6 +527,104 @@ def _saved_values(unit, core_runner, run, database, expected, case_id=HOUSEHOLD)
     evidence.update({"submission": submission.decode(), "device": local, "opened": server.opened_on,
                      "properties": server.case_json})
     return payload, server, restored, evidence
+
+
+def test_mixed_hidden_clock_and_offset_text_reach_the_generated_case_read(hq, core_runner, editor_driver, tmp_path):
+    """Only the clock becomes a day. A second write reads the generated leaf before HQ normalizes timestamps."""
+    from proof.matrix.variants.questions import MENU_CASE, _block, _replaced, _with_blocks
+
+    offset = "2025-04-06T04:54:47.125+05:30"
+    normalized = "2025-04-05T23:24:47.125000Z"
+    assert datetime.fromisoformat(offset) == datetime.fromisoformat(CLOCK)
+    with hq_check(Configuration(privileges={"VELLUM_SAVE_TO_CASE"})) as (unit, record):
+        author = Authoring(unit, {}, "mixed-visit-clock", editor_driver, unit.operation)
+        app_id = _households(author, _source(("note", "Visit note", "string")))
+        original = operations.held_app(unit, app_id).get_module(0).get_form(1).source
+        calculation = "if(/data/note = 'clock', now(), /data/note)"
+
+        def visit_source(_name):
+            seen = "concat('seen=', /data/nova_operations/visit/case/update/visit_mark)"
+            block = _block(
+                "visit", "household", "<update><visit_mark/><seen_copy/></update>", MENU_CASE,
+                [
+                    ("update/visit_mark", 'calculate="/data/recorded_at"'),
+                    ("update/seen_copy", f'calculate="{seen}"'),
+                ],
+            )
+            source = _with_blocks(
+                original, [block], data_before="<note />", binds_before="<itext>", group_after="<h:body>",
+            )
+            hidden = f'<bind nodeset="/data/recorded_at" type="xsd:dateTime" calculate="{calculation}"/>'
+            return _replaced(source, [
+                ("<note />", "<note /><recorded_at />", 1),
+                ("<itext>", hidden + "<itext>", 1),
+            ])
+
+        # Require an actual form-page upload. An imported attachment alone cannot prove HQ accepted this source.
+        ops.upload_form_source(author, app_id, 0, 1, visit_source, "mixed-visit-clock")
+
+        def observe(stage):
+            forms = operations.held_app(unit, app_id).get_module(0).forms
+            if stage == "source":
+                source = etree.fromstring(forms[1].source.encode())
+                [bind] = source.xpath("//*[local-name()='bind'][@nodeset='/data/recorded_at']")
+                assert (bind.get("type"), bind.get("calculate")) == ("xsd:dateTime", calculation)
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            evidence = []
+            for branch, answer, local_value, received in (
+                ("clock", "clock", DAY, DAY),
+                ("text", offset, offset, normalized),
+            ):
+                [run] = _followups(unit, core_runner, built, tmp_path / stage / branch, forms, SEED, note=answer)
+                submission, tokens = unmarked_submission(run)
+                payload = etree.fromstring(submission)
+                assert payload.findtext("{*}note") == answer
+                hidden = payload.findtext("{*}recorded_at")
+                if branch == "clock":
+                    assert datetime.fromisoformat(hidden) == datetime.fromisoformat(CLOCK)
+                else:
+                    assert hidden == offset
+                [block] = [case for case in payload.iter(f"{CASE}case")
+                           if case.find(f"{CASE}update/{CASE}visit_mark") is not None]
+                assert block.get("case_id") == HOUSEHOLD
+                local = form_step(run)["caseDb"]
+                [device] = etree.fromstring(local.encode()).findall(f"case[@case_id='{HOUSEHOLD}']")
+                copy = f"seen={local_value}"
+                for key, value in {"visit_mark": local_value, "seen_copy": copy}.items():
+                    [leaf] = block.findall(f"{CASE}update/{CASE}{key}")
+                    assert leaf.text == value, submission
+                    [stored] = device.findall(key)
+                    assert _replace_all(stored.text, tokens) == value, local
+
+                applied = operations.process_case_blocks(unit, submission, cases=casedata.hq_cases(SEED, unit.domain))
+                assert applied.refusal is None and set(applied.touched) == {HOUSEHOLD}, applied.refusal
+                server = applied.touched[HOUSEHOLD].case
+                assert server.case_json == {"visit_mark": received, "seen_copy": copy}
+                sent, restored, row = _fresh_restore(unit, core_runner, server)
+                for key, value in server.case_json.items():
+                    assert sent.findtext(f"{CASE}update/{CASE}{key}") == restored.findtext(key) == value
+                evidence.append({"answer": answer, "submission": submission.decode(), "device": local,
+                                 "properties": server.case_json, **row})
+            write_evidence(f"mixed-visit-clock-{stage}-worker", evidence)
+
+        for doc in _round_trip(author, app_id, "note", observe, observe_upload=True):
+            [clock] = [field for field in doc["fields"].values() if field["id"] == "recorded_at"]
+            assert (clock["kind"], clock["answerType"]) == ("hidden", "datetime")
+            [writer] = [op for form in doc["forms"].values() for op in form.get("caseOperations", [])
+                        if any(write["property"] == "visit_mark" for write in op.get("writes", []))]
+            writes = {write["property"]: write for write in writer["writes"]}
+            assert len(writer["writes"]) == 2 and set(writes) == {"visit_mark", "seen_copy"}
+            assert writes["visit_mark"]["untypedAnswer"] is True
+            assert writes["visit_mark"]["value"] == {
+                "kind": "term", "term": {"kind": "field", "uuid": clock["uuid"]},
+            }
+            # Reading the clock directly in concat() would also print a day. Require the actual transaction read.
+            copy = writes["seen_copy"]["value"]
+            assert copy["kind"] == "concat"
+            node = copy["parts"][1]["term"]["node"]
+            assert node["kind"] == "form-case-effect" and node["operation"] == writer["uuid"]
+            assert node["facet"] == {"role": "property", "name": "visit_mark"}
 
 
 def _shared_visit(author):

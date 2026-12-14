@@ -15,7 +15,7 @@ import type { BlueprintDoc } from "./blueprint";
 import { formLinkTargetSupplies } from "./entryDatumSupplies";
 import { datumRefKey } from "./expression/types";
 import { resolveFormLinkTarget } from "./formLinkTargets";
-import type { FormLink, FormLinkDatum } from "./forms";
+import type { Form, FormLink, FormLinkDatum } from "./forms";
 import { effectivePostSubmit } from "./postSubmit";
 import type { Uuid } from "./uuid";
 
@@ -63,6 +63,16 @@ export function formLinkMayNotRun(
 	return (
 		link.condition !== undefined ||
 		guardedLinkDatums(doc, sourceFormUuid, link).length > 0
+	);
+}
+
+/** An explicit always-true test still contributes a negation to the
+ * fallback. A held-case check can make that same destination fail. */
+export function otherwiseMayRun(doc: BlueprintDoc, form: Form): boolean {
+	return !form.formLinks?.some(
+		(link) =>
+			link.condition?.kind === "match-all" &&
+			guardedLinkDatums(doc, form.uuid, link).length === 0,
 	);
 }
 

@@ -203,16 +203,24 @@ export async function resumeAppTestEntry(
 					delete selections[row.source.module];
 			// Even a frame retaining the command for a later picker can
 			// stop before it when the shared choice no longer qualifies.
-			const common = sharedMenuChoice(context.doc, target.formUuid);
+			const common = sharedMenuChoice(
+				context.doc,
+				target.formUuid,
+				target.moduleUuid,
+			);
 			if (
 				target.kind === "menu" ||
 				(common?.menu === target.moduleUuid &&
 					common.selection === choice.selectionUuid)
-			)
+			) {
+				// A shortcut keeps this choice on the listing menu, even
+				// when the picker belongs to the menu that owns the forms.
+				delete selections[target.moduleUuid];
 				retry.formEntry = {
 					...entry,
 					opensMenu: true,
 				};
+			}
 			return { ...state, screen: retry, selections };
 		}
 		pending.delete(choice.selectionUuid);
@@ -332,6 +340,7 @@ export async function prepareAppTestRecords(
 					: { listPurpose: appTestListPurpose(context, screen) }),
 				submitted: screen.searchAnswers,
 				entry: screen.searchEntry,
+				promptObservations: "capture",
 				answers,
 				registeredCaseId,
 				...(listsNoRow !== undefined && { listsNoRow }),
@@ -395,7 +404,7 @@ export async function appTestStartingSearch(
 	return readingSurface("search", () =>
 		serverRecordsRead(
 			appTestSearchWorld(context, scope, state),
-			{ moduleUuid, completeForForm: true },
+			{ moduleUuid, completeForForm: true, promptObservations: "capture" },
 			(reason) =>
 				new AppTestActionError(
 					reason === "parent-required"

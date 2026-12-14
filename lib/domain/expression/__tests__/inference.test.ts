@@ -19,6 +19,7 @@ import type { BlueprintDoc, CaseOperation } from "@/lib/domain";
 import { fieldCaseWriteViews } from "../../caseWriteViews";
 import { effectiveCaseTypes } from "../../effectiveCaseTypes";
 import { fieldValueType } from "../../fieldValueType";
+import { eq, ifExpr } from "../builders";
 import {
 	hiddenWriterVerdicts,
 	inferExpressionTypes,
@@ -618,6 +619,113 @@ describe("Hidden Value writer opinions", () => {
 });
 
 describe("writer opinions beside a case operation's write", () => {
+	it.each(["direct", "operation"] as const)(
+		"keeps a copied list answer through a %s write while its aliases settle",
+		(writer) => {
+			const build = (declared: boolean, textWriter = false) => {
+				const property = "picked_codes";
+				const built = doc({
+					properties: [
+						{
+							name: property,
+							label: "Picked codes",
+							...(declared && { data_type: "multi_select" as const }),
+						},
+					],
+					register: textWriter
+						? [
+								f({
+									kind: "text",
+									id: "description",
+									label: "Description",
+									caseWrite: { caseType: "patient", property },
+								}),
+							]
+						: [],
+					followUp: [
+						f({ kind: "text", id: "mode", uuid: uuid("mode") }),
+						f({
+							kind: "multi_select",
+							id: "codes",
+							uuid: uuid("codes"),
+							label: "Codes",
+							options: [
+								{ value: "one", label: "One" },
+								{ value: "two", label: "Two" },
+							],
+						}),
+						hidden("padded", {
+							calculate: "if(#form/note = 'pad', ' one ', #form/codes)",
+						}),
+						// The choice arm is itself a copy. Its type arrives after
+						// the first pass has already seen text beside the list.
+						hidden("original", { calculate: "#form/codes" }),
+						hidden("mixed", {
+							calculate:
+								"if(#form/note = 'keep', #form/original, #form/padded)",
+						}),
+						hidden("copy", { calculate: "#form/mixed" }),
+						hidden(
+							"result",
+							{ calculate: "#form/copy" },
+							writer === "direct" ? property : undefined,
+						),
+					],
+				});
+				return writer === "direct"
+					? built
+					: withFollowUpWrites(built, [
+							{
+								property,
+								value: ifExpr(
+									eq(fieldValue("mode"), literalValue("save")),
+									fieldValue("result"),
+									fieldValue("codes"),
+								),
+							},
+						]);
+			};
+			for (const declared of [false, true]) {
+				const built = build(declared);
+				const facts = inferExpressionTypes(built);
+				expect(facts.hiddenTypes.get(uuid("result"))).toBe("multi_select");
+				expect(propertyType(built, "picked_codes")).toBe("multi_select");
+				expect(
+					facts.writerOpinions.get("patient")?.get("picked_codes"),
+				).toEqual(new Set(["multi_select"]));
+				expect(
+					facts.submittedOutputs.get(uuid("result"))?.map(({ type }) => type),
+				).toContain("text");
+				expect(validate(built)).toEqual([]);
+			}
+			const mixed = build(false, true);
+			expect(propertyType(mixed, "picked_codes")).toBe("text");
+			expect(validate(mixed)).toEqual([]);
+			expect(validate(build(true, true))).toContainEqual(
+				expect.objectContaining({ code: "FIELD_KIND_PROPERTY_TYPE_MISMATCH" }),
+			);
+		},
+	);
+
+	it("keeps a copied text answer out of a list when only its destination gives it a choice type", () => {
+		const built = doc({
+			properties: [
+				{ name: "stage", label: "Stage", data_type: "single_select" },
+				{ name: "codes", label: "Codes", data_type: "multi_select" },
+			],
+			followUp: [
+				hidden("source", { calculate: "'blue sky'" }, "stage"),
+				hidden("copy", { calculate: "#form/source" }, "codes"),
+			],
+		});
+		expect(inferExpressionTypes(built).hiddenTypes.get(uuid("source"))).toBe(
+			"single_select",
+		);
+		expect(hiddenWriterVerdicts(built)[0]?.findings).toEqual([
+			{ reason: "type", path: [], type: "text" },
+		]);
+	});
+
 	const status = f({
 		kind: "single_select",
 		id: "stage",

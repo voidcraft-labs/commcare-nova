@@ -1260,14 +1260,7 @@ function clockStartingValue(form: DraftForm, field: DraftField) {
 	)?.value;
 }
 
-export function hiddenClockCalculation(
-	form: DraftForm,
-	field: DraftField,
-): ClockAnswer["result"] {
-	return hiddenClockAnswer(form, field).result;
-}
-
-function hiddenClockAnswer(
+export function hiddenClockAnswer(
 	form: DraftForm,
 	field: DraftField,
 	known = new Map<DraftField, ClockAnswer>(),

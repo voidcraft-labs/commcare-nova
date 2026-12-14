@@ -35,6 +35,12 @@ condition is true, or **When the case it carries is on the worker's device**
 for a [case check](#carry-values). Two destinations can both apply at the
 same time, so order is part of what you are saying.
 
+On Android, two destinations can carry the same visit. The first form
+can change the visit's type before the second form opens. Even a
+registration that creates a household can update that visit by its ID.
+Nova checks that the second form can save its answers on the visit
+after the change.
+
 Add one with **Go somewhere every time** or **Go somewhere when a condition is
 true**. Drag a destination by its handle, or focus the handle and use the arrow
 keys (**Home** and **End** jump to the ends). Any destination can go in any
@@ -44,9 +50,10 @@ position.
 
 The **Otherwise** row is always last. Choose **Otherwise, go somewhere else**
 once a destination has a condition or a case check. If none of those
-destinations applies, Otherwise opens before any destination that runs
-every time. A link that carries a case automatically can still run after
-Otherwise on Android.
+destinations applies, the app checks Otherwise before any destination
+that runs every time. Otherwise can have its own case check. If that
+check fails, the app skips it. A link that carries a case automatically
+can still run after Otherwise on Android.
 
 With no Otherwise, the app goes home when no destination runs, and the row
 reads **Otherwise, back to the app home**. The same choices say where a form
@@ -68,6 +75,17 @@ with no destinations goes:
   form closed the record or it no longer matches the list, Web Apps
   can show an empty list even when other records are available. The worker
   can search the list or reopen it, then choose a record and a form.
+  In an App Test, if the worker claims a case through Search here, the
+  next form can use that case straight away.
+  If a form asks for two records and changes the first record’s type,
+  Web Apps can ask for a replacement before showing the second list.
+  When two forms on the first screen share a case choice, Android
+  can keep that choice after the first form closes the case. Opening
+  the list again starts a new choice. If a menu lists another module's
+  forms, **Previous screen** returns to the menu the worker used.
+  A survey or registration can share a choice with the next form there.
+  For example, after registering a patient at a clinic, the next form
+  can open the clinic the worker chose before registration.
 - **Another form or module**: open a form, or a module's form list. For a
   form with no destinations it opens the destinations screen, where you add
   one; for the Otherwise it is a link of its own.
@@ -194,19 +212,25 @@ describes for each case.
 
 ## On a device
 
-On Android every destination that applies runs in order; in Web Apps the
-first does. Passing a case automatically can take workers to different
-screens on the two platforms.
+Android follows the destinations that apply in the order shown. Web Apps
+follows the first one. For example, closing a ticket can open a shift
+report and then a review of the same ticket. On Android the review can
+still open on the closed ticket after the report. Leaving that path to
+work on another ticket drops the pending review. In Web Apps the worker
+finishes after the report.
 
 For example, a worker picks a clinic on a list that also shows visits.
 A link automatically carries the clinic to a form that asks for a visit.
-Android can open the form on the clinic. Web Apps checks the visit list
-again. If the list opens empty, a search with no text shows the available
+Android can open the form on the clinic, even if the first form only
+read the clinic’s details. Web Apps checks the visit list again.
+If the list opens empty, a search with no text shows the available
 visits. In Preview, press Enter in the empty filter to see them.
 
-The same difference applies if a registration form opens and closes a
-case in one submission. Android can carry the new case into the next
-form. Web Apps checks whether the case still appears on the list.
+The same difference applies when a form closes an existing case or
+opens and closes a case in one submission. Android can carry the case
+into the next form. Web Apps checks whether it still appears on the list.
+This also applies when a survey or registration asks the worker to select
+a case from another menu.
 
 A form can also create a child case and change its type. For example,
 a household form opens an episode and immediately marks it as reviewed.
@@ -217,10 +241,14 @@ to choose another episode.
 If the menu asks for a visit before a form, choosing a replacement brings
 up the menu’s forms, even if the link named a particular one. If the form
 was already chosen, the worker continues in that form with the new visit.
+In Web Apps Preview, the browser’s **Back** button returns to that picker
+so you can try a different visit.
 
 In Android Preview, a case outside the list can travel with the link when
-Preview can confirm the destination from the saved case ID. For a child,
-Preview also checks that the submitted form created that child. A condition
+Preview can confirm the destination from the saved case ID. For a new
+child case, Preview checks that the form created it. When the worker
+selects a household and then a patient, Preview checks that the patient
+still belongs to that household. A condition
 that depends on a worker’s role or a table can change after submission.
 If Preview can’t confirm which link ran, it checks the list and may ask
 you to reopen the form. An App Test can follow the link

@@ -1,6 +1,9 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { CaptureSubmissionRejectedError } from "@/lib/case-store/errors";
-import { resolveDeviceTimeZone } from "@/lib/domain/deviceTimeZone";
+import {
+	resolveDeviceTimeZone,
+	unreadableViewerTimeZoneMessage,
+} from "@/lib/domain/deviceTimeZone";
 import {
 	evaluateInDeviceZone,
 	evaluateInIsolatedDeviceZone,
@@ -43,10 +46,25 @@ async function verifiedCalculationIndexes(
 	});
 }
 
+const evaluateWorkerSearch: typeof evaluateSearchSnapshot = (
+	doc,
+	input,
+	context,
+) => {
+	const run = () => evaluateSearchSnapshot(doc, input, context);
+	if (input.viewerTimeZone === undefined) return run();
+	const zone = resolveDeviceTimeZone(input.viewerTimeZone);
+	if (zone === undefined)
+		throw new FormEvaluationInputError(
+			unreadableViewerTimeZoneMessage(input.viewerTimeZone),
+		);
+	return evaluateInIsolatedDeviceZone(zone, run);
+};
+
 try {
 	const evaluate =
 		workerData.kind === "search"
-			? evaluateSearchSnapshot
+			? evaluateWorkerSearch
 			: workerData.kind === "after-submit"
 				? evaluatePostSubmissionSnapshot
 				: evaluateFormSnapshot;
