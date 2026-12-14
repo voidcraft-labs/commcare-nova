@@ -1,4 +1,3 @@
-import { lookupReadTypes } from "@/lib/domain/lookupRead";
 /**
  * Rows-free lookup types shared by every Predicate / ValueExpression
  * validation surface.
@@ -10,33 +9,12 @@ import { lookupReadTypes } from "@/lib/domain/lookupRead";
  * those two responsibilities explicit.
  */
 
-import type { LookupValidationContext } from "@/lib/doc/lookupReferences";
-import type {
-	ExpressionContext,
-	LookupTypeIndex,
-} from "@/lib/domain/expression/context";
+import type { ExpressionContext } from "@/lib/domain/expression/context";
 import type { CheckError } from "@/lib/domain/expression/typeChecker";
 
+export { lookupTypeIndex } from "@/lib/doc/lookupReferences";
 export type { LookupTypeIndex } from "@/lib/domain/expression/context";
 export { semanticCheckErrors } from "@/lib/domain/expression/typeChecker";
-
-/**
- * Materialize one immutable-by-contract table -> column -> scalar-type index
- * from the exact rows-free snapshot the structural validator received.
- *
- * An unavailable context intentionally becomes an empty index: the structural
- * validator emits `LOOKUP_CONTEXT_UNAVAILABLE` per occurrence, while semantic
- * checks that do not need a column type (field order, repeat scope, nested
- * lookup rejection) still run.
- */
-export function lookupTypeIndex(
-	context: LookupValidationContext,
-): LookupTypeIndex {
-	if (context.kind === "unavailable") return new Map();
-	return new Map(
-		context.definitions.map((table) => [table.id, lookupReadTypes(table)]),
-	);
-}
 
 /** Typed semantic identity survives the user-facing projection. A refused
  * comparison between moments also carries whether it is an ordering or an

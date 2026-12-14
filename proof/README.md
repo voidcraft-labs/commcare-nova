@@ -264,7 +264,12 @@ On a targeted document the value-level checks run too: each expectation in its
 `expected.json` names an export, a form, a request Core's `evaluate` runs
 there (answers, constraint checks, expressions, instances, a session and a
 restore) and the values Core must give, fixed by hand from the document's
-authored meaning. The session gives every datum the form reads (a case the
+authored meaning. Use `B` to check the unchanged republish and `B-edit`
+to check the edited app. An edited expectation needs a publish for that
+configuration and uses the edited form order. For example, in
+`targeted-lookup-opening-day` the original question reads a text column.
+Both A and B give February 29. B-edit reads the date column and gives
+March 1. The session gives every datum the form reads (a case the
 form creates, the worker's own case, the cases a several-case list chose), and
 a label whose itext id one state spells otherwise than another is read as Core
 shows it in the request's locale (an answer's or a check's `label`), since an

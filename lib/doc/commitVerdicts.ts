@@ -75,6 +75,7 @@ import {
 	type CasePropertyRenamePlanIssue,
 	planCasePropertyRenames,
 } from "@/lib/doc/casePropertyRenames";
+import { deepEqual } from "@/lib/doc/deepEqual";
 import { incrementalValidationScope } from "@/lib/doc/incrementalValidationScope";
 import {
 	type LookupValidationContext,
@@ -83,6 +84,7 @@ import {
 import {
 	type AdmittedMutationBatch,
 	admitMutationBatch,
+	concatAdmittedMutationBatches,
 	MutationWireCanonicalityError,
 } from "@/lib/doc/mutationAdmission";
 import {
@@ -104,16 +106,24 @@ import type {
 import { offeredChoiceRefusal } from "@/lib/doc/userFacingErrors";
 import {
 	type BlueprintDoc,
+	type CaseOperationWrite,
 	type Column,
 	MODULE_REFERENCE_SLOTS,
 	orderedColumns,
 	type Uuid,
 	uuidSchema,
 } from "@/lib/domain";
+import {
+	applyCaseWriteMarkFlips,
+	caseWriteMarkFlips,
+} from "@/lib/domain/caseWriteMark";
 import type { ExpressionContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import type { Expression, MatchMode } from "@/lib/domain/expression/types";
+import { walkExpressionNodes } from "@/lib/domain/expression/walk";
+import { sameCaseWriteKey } from "@/lib/domain/forms";
 import type { Platform, PlatformFeatureId } from "@/lib/domain/platforms";
+import { CASE_OPENED_DAY_PROPERTY } from "@/lib/domain/standardCaseProperties";
 
 /** Where a refused edit names a platform the app runs on: the checker's
  * `CheckError.platform`, which a picker turns into its picker line. */
@@ -502,6 +512,13 @@ export interface PreparedMutationCandidate {
 	readonly mutations: AdmittedMutationBatch;
 	readonly nextDoc: BlueprintDoc;
 	readonly results: MutationResult[];
+	/** Forms with a held write the reducer could not type without the Project. */
+	readonly pendingCaseWrites?: {
+		readonly before: BlueprintDoc;
+		readonly forms: ReadonlySet<Uuid>;
+	};
+	/** The suffix added when the gate finished the Project-dependent writes. */
+	readonly caseWriteClears?: AdmittedMutationBatch;
 	readonly detailTabMoveIssue?: Uuid;
 	readonly sharedLookupIssue?: ValidationError;
 	readonly identityAdmissionIssue?: MutationIdentityAdmissionIssue;
@@ -637,8 +654,12 @@ export function* prepareMutationCandidateSteps(
 	yield;
 
 	let results: MutationResult[] = [];
+	let pending: Set<Uuid> | undefined;
 	const nextDoc = produce(prevDoc, (draft) => {
-		results = applyMutations(draft, mutations);
+		results = applyMutations(draft, mutations, (form) => {
+			pending ??= new Set();
+			pending.add(form);
+		});
 	});
 	const refusedAt = results.findIndex((result) => result !== undefined);
 	const refusal = results[refusedAt];
@@ -649,6 +670,19 @@ export function* prepareMutationCandidateSteps(
 			results: [],
 			refusedMutation: { mutationIndex: refusedAt, refusal },
 		};
+	for (const mutation of mutations) {
+		if (mutation.kind !== "updateForm") continue;
+		// An operation added whole can introduce a form's first mark without
+		// a write patch. Check it here without changing old rows' replay.
+		const added = mutation.caseOperationChange;
+		if (
+			added?.operation === "add" &&
+			added.value.writes?.some(markedLookupOpeningDay)
+		) {
+			pending ??= new Set();
+			pending.add(mutation.uuid);
+		}
+	}
 	const moveIssue = implicitTabMembershipChange(prevDoc, nextDoc, mutations);
 	if (moveIssue)
 		return {
@@ -669,9 +703,101 @@ export function* prepareMutationCandidateSteps(
 		mutations,
 		nextDoc,
 		results,
+		...(pending !== undefined && {
+			pendingCaseWrites: { before: prevDoc, forms: pending },
+		}),
 		...(renamePlan !== undefined && {
 			casePropertyRenamePlan: renamePlan.plan,
 		}),
+	};
+}
+
+function markedLookupOpeningDay(write: CaseOperationWrite): boolean {
+	if (!write.reservedName || write.property !== CASE_OPENED_DAY_PROPERTY)
+		return false;
+	let readsTable = false;
+	walkExpressionNodes(write.value, (node) => {
+		if (node.kind === "table-lookup" || node.kind === "table-rows")
+			readsTable = true;
+	});
+	return readsTable;
+}
+
+/**
+ * Finish only writes that needed Project types. A peer, a history step and
+ * the permanent fold all replay without those types. Give them the same
+ * decision in an ordinary patch, in the batch that made the mark redundant.
+ * Leave unrelated old marks alone: a publish records placements only and
+ * a rename stands alone. Neither edits the opening day to read a column.
+ */
+export function settleLookupCaseWrites(
+	prepared: PreparedMutationCandidate,
+	lookupContext: LookupValidationContext,
+): PreparedMutationCandidate {
+	const pending = prepared.pendingCaseWrites;
+	if (
+		pending === undefined ||
+		lookupContext.kind === "unavailable" ||
+		prepared.casePropertyRenamePlan !== undefined ||
+		prepared.mutations.every(({ kind }) => kind === "holdPlacements")
+	)
+		return prepared;
+	const types = lookupTypeIndex(lookupContext);
+	const clears: Mutation[] = [];
+	const doc = prepared.nextDoc;
+	const nextDoc = produce(doc, (draft) => {
+		for (const form of pending.forms) {
+			const flips = caseWriteMarkFlips(doc, form, () => false, types);
+			if (flips.length === 0) continue;
+			const prior = caseWriteMarkFlips(
+				pending.before,
+				form,
+				() => false,
+				types,
+			);
+			const changed = flips.filter(({ operation, key }) => {
+				// Undo restores the value like any other edit. The Project
+				// definitions decide whether it still needs the old mark.
+				const value = (from: BlueprintDoc) =>
+					from.forms[form]?.caseOperations
+						?.find((op) => op.uuid === operation)
+						?.writes?.find((write) => sameCaseWriteKey(write, key))?.value;
+				return (
+					!deepEqual(value(pending.before), value(doc)) ||
+					!prior.some(
+						(old) =>
+							old.operation === operation && sameCaseWriteKey(old.key, key),
+					)
+				);
+			});
+			if (changed.length === 0) continue;
+			applyCaseWriteMarkFlips(draft.forms[form]?.caseOperations, changed);
+			for (const { operation, key } of changed)
+				clears.push({
+					kind: "updateForm",
+					uuid: form,
+					patch: {},
+					caseOperationPatch: {
+						operation: "update-write",
+						uuid: operation,
+						key,
+						patch: { reservedName: null },
+					},
+				});
+		}
+	});
+	if (clears.length === 0) return prepared;
+	const { pendingCaseWrites: _pending, ...settled } = prepared;
+	const caseWriteClears = admitMutationBatch(clears);
+	return {
+		...settled,
+		nextDoc,
+		caseWriteClears,
+		mutations: concatAdmittedMutationBatches(
+			prepared.mutations,
+			caseWriteClears,
+		),
+		results: [...prepared.results, ...clears.map(() => undefined)],
 	};
 }
 
@@ -708,10 +834,12 @@ export function evaluatePreparedMutationCandidate(
 ): MutationCommitVerdict {
 	const admission = admissionIssueVerdict(prepared);
 	if (admission !== undefined) return admission;
+	const settled = settleLookupCaseWrites(prepared, lookupContext);
 	const verdict =
-		options?.validationScope === undefined
+		options?.validationScope === undefined ||
+		settled.caseWriteClears !== undefined
 			? evaluateCommit({
-					nextDoc: prepared.nextDoc,
+					nextDoc: settled.nextDoc,
 					lookupContext,
 				})
 			: evaluateScopedCommit({
@@ -719,7 +847,7 @@ export function evaluatePreparedMutationCandidate(
 					lookupContext,
 					scope: options.validationScope,
 				});
-	return candidateVerdict(prepared, verdict);
+	return candidateVerdict(settled, verdict);
 }
 
 /** The verdict of a candidate whose preparation stopped at an admission issue
@@ -947,11 +1075,12 @@ export function* evaluatePreparedMutationCandidateSteps(
 ): Generator<void, SteppedCommitVerdict, void> {
 	const admission = admissionIssueVerdict(prepared);
 	if (admission !== undefined) return { verdict: admission };
+	const settled = settleLookupCaseWrites(prepared, lookupContext);
 	const { verdict, boundary } = yield* evaluateCommitAndBoundarySteps({
-		nextDoc: prepared.nextDoc,
+		nextDoc: settled.nextDoc,
 		lookupContext,
 	});
-	const candidate = candidateVerdict(prepared, verdict);
+	const candidate = candidateVerdict(settled, verdict);
 	return candidate.ok
 		? { verdict: candidate, readiness: boundary }
 		: { verdict: candidate };
@@ -1027,12 +1156,13 @@ export function preparedCommitVerdictWithPrevalidation(
 		return evaluatePreparedMutationCandidate(prepared, lookupContext);
 	}
 	if (prevalidated) {
+		const settled = settleLookupCaseWrites(prepared, lookupContext);
 		return {
 			ok: true,
-			nextDoc: prepared.nextDoc,
-			results: prepared.results,
-			mutations: prepared.mutations,
-			prepared,
+			nextDoc: settled.nextDoc,
+			results: settled.results,
+			mutations: settled.mutations,
+			prepared: settled,
 		};
 	}
 	const footprint = incrementalValidationScope(

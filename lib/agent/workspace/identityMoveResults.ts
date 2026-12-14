@@ -53,6 +53,16 @@ export function plannedStageSlices(
 	return [...slices.slice(0, -1), { ...last, end: last.end + 1 }];
 }
 
+/** The commit gate's opening-day clears follow the edit in its last stage. */
+export function settledStageSlices(
+	slices: readonly AdmittedMutationStageSlice[],
+	mutations: AdmittedMutationBatch,
+): readonly AdmittedMutationStageSlice[] {
+	const last = slices.at(-1);
+	if (last === undefined || last.end === mutations.length) return slices;
+	return [...slices.slice(0, -1), { ...last, end: mutations.length }];
+}
+
 /**
  * A tool's return with the invocation's moves added to the result a model
  * reads, as `identityMoves`. A result with no moves, a refusal, and a value

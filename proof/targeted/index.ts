@@ -128,6 +128,10 @@ import { listedForms } from "./documents/listedForms";
 import { loadTimeValues } from "./documents/loadTimeValues";
 import { lookupNames } from "./documents/lookupNames";
 import { lookupNonAsciiNames } from "./documents/lookupNonAsciiNames";
+import {
+	lookupOpeningDay,
+	lookupOpeningDayHidden,
+} from "./documents/lookupOpeningDay";
 import { lookupReservedTags } from "./documents/lookupReservedTags";
 import { mediaSlots } from "./documents/mediaSlots";
 import { menuBadges } from "./documents/menuBadges";
@@ -368,6 +372,8 @@ export const TARGETED_DOCUMENTS: readonly (() => CorpusDocument)[] = [
 	lookupNames,
 	qualifiedLookupValues,
 	lookupNonAsciiNames,
+	lookupOpeningDay,
+	lookupOpeningDayHidden,
 	searchFieldNames,
 	caseWriteNames,
 	connectDeliverHyphenIds,

@@ -18,7 +18,8 @@ import { sql } from "kysely";
 import { Client } from "pg";
 import { beforeEach, describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc } from "@/lib/__tests__/docHelpers";
+import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
+import { mutationCommitVerdict } from "@/lib/doc/commitVerdicts";
 import { setModuleDisplayConditionMutation } from "@/lib/doc/displayConditionMutations";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import {
@@ -28,12 +29,15 @@ import {
 	normalizeLookupReferenceTargetSet,
 } from "@/lib/doc/lookupReferences";
 import { admitMutationBatch } from "@/lib/doc/mutationAdmission";
+import { createBlueprintDocStore } from "@/lib/doc/store";
 import type { LookupOptionsSource, Uuid } from "@/lib/domain";
 import {
 	eq,
+	formField,
 	literal,
 	matchAll,
 	tableLookup,
+	term,
 } from "@/lib/domain/expression/builders";
 import {
 	type LookupColumnId,
@@ -43,6 +47,7 @@ import {
 } from "@/lib/domain/lookupIds";
 import { proseText } from "@/lib/domain/prose";
 import { applyLookupAuthoringBatchInTransaction } from "@/lib/lookup/authoringBatch";
+import { readLookupDefinitionsInTransaction } from "@/lib/lookup/definitionSnapshot";
 import { applyLookupSchemaGovernanceInTransaction } from "@/lib/lookup/schemaGovernance";
 import {
 	createLookupTable,
@@ -52,6 +57,8 @@ import {
 } from "@/lib/lookup/service";
 import type { LookupTableSnapshot } from "@/lib/lookup/types";
 import { authorizeLookupWriteInTransaction } from "@/lib/lookup/writerTransaction";
+import { runHistoryStep } from "@/lib/routing/historyStep";
+import { replayCanonicalAppChangeSuffix } from "../canonicalMutationFold";
 import {
 	lockLookupTablesForReferenceWrite,
 	readStoredLookupReferenceTargets,
@@ -584,6 +591,265 @@ describe("atomic creation", () => {
 		expect(streamRows).toEqual([{ seq: "1" }]);
 	});
 });
+
+async function openingDayApp(source: "time" | "hidden" | "historical-date") {
+	const table = await createLookupTable(
+		{ projectId: PROJECT_A, actorId: ACTOR, role: "owner" },
+		{
+			name: "Visits",
+			tag: "visits",
+			columns: [
+				{ wireName: "day", label: "Day", dataType: "date" },
+				{ wireName: "note", label: "Note", dataType: "text" },
+			],
+		},
+	);
+	const [column, note] = table.columns;
+	if (!column || !note) throw new Error("Missing the visit columns.");
+	const form = testUuid("visit-form");
+	const question = testUuid("visit-answer");
+	const operation = testUuid("visit-own");
+	const day = tableLookup(table.id, column.id, matchAll());
+	const answer = term(formField(question));
+	const field =
+		source === "hidden"
+			? f({
+					uuid: question,
+					kind: "hidden",
+					id: "visit_lookup",
+					calculate: tableLookup(table.id, note.id, matchAll()),
+				})
+			: f({ uuid: question, kind: "time", id: "visit_time" });
+	const doc = buildDoc(
+		{
+			caseTypes: [
+				{
+					name: "patient",
+					properties: [{ name: "case_name", label: proseText("Name") }],
+				},
+			],
+			modules: [
+				{
+					name: "Patients",
+					caseType: "patient",
+					caseListConfig: caseListConfig([
+						{ field: "case_name", header: "Name" },
+					]),
+					forms: [
+						{
+							uuid: form,
+							name: "Visit",
+							type: "followup",
+							fields: [field],
+						},
+					],
+				},
+			],
+		},
+		(built) => {
+			const visit = built.forms[form];
+			if (visit === undefined) throw new Error("Missing the visit form.");
+			visit.caseOperations = [
+				{
+					uuid: operation,
+					id: "patient",
+					action: "own",
+					placement: {
+						kind: "save-to-case",
+						path: ["nova_operations", "patient"],
+					},
+					writes: [
+						{
+							property: "date_opened",
+							value: source === "historical-date" ? day : answer,
+							reservedName: true,
+						},
+					],
+				},
+			];
+		},
+	);
+	const appId = await h.seedAppWithBlueprint(doc, {
+		projectId: PROJECT_A,
+		owner: ACTOR,
+	});
+	const base = await loadApp(appId);
+	if (!base) throw new Error("Missing the saved app.");
+	const context = {
+		kind: "available" as const,
+		...(await h.withTransaction((tx) =>
+			readLookupDefinitionsInTransaction(tx, PROJECT_A, [table.id]),
+		)),
+	};
+	const edit = (value: typeof day | typeof answer, mark = false) =>
+		admitMutationBatch([
+			{
+				kind: "updateForm",
+				uuid: form,
+				patch: {},
+				caseOperationPatch: {
+					operation: "update-write",
+					uuid: operation,
+					key: { property: "date_opened" },
+					patch: { value, ...(mark && { reservedName: true }) },
+				},
+			},
+		]);
+	return { appId, base, context, form, question, day, answer, edit };
+}
+
+it.each([
+	["the case write", "time"],
+	["only the Hidden Value calculation", "hidden"],
+] as const)(
+	"saves and replays the opening day after changing %s to read a Date column",
+	async (_change, source) => {
+		const { appId, base, context, form, question, day, answer, edit } =
+			await openingDayApp(source);
+		const doc = hydratePersistedBlueprint(base.blueprint);
+		expect(mutationCommitVerdict(doc, [], context).ok).toBe(true);
+		// For a Hidden Value only the calculation changes. The write still
+		// reads the same question, whose type comes from the Project column.
+		const raw =
+			source === "hidden"
+				? admitMutationBatch([
+						{
+							kind: "updateField",
+							uuid: question,
+							targetKind: "hidden",
+							patch: { calculate: day },
+						},
+					])
+				: edit(day);
+		const verdict = mutationCommitVerdict(doc, raw, context);
+		if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+		const request = {
+			appId,
+			expectedProjectId: PROJECT_A,
+			batchId: crypto.randomUUID(),
+			actorUserId: ACTOR,
+			kind: "autosave" as const,
+			mutations: verdict.mutations,
+		};
+		// A stale writer that omitted the clear must not advance the log with
+		// commands that cannot reproduce the document the locked gate judged.
+		await expect(
+			commitGuardedBatchOpaque({ ...request, mutations: raw }),
+		).rejects.toThrow(BlueprintCommitRejectedError);
+		expect(await readSeq(appId)).toBe(base.mutation_seq);
+		const saved = await commitGuardedBatchOpaque(request);
+		expect((await commitGuardedBatchOpaque(request)).deduped).toBe(true);
+		const head = await loadApp(appId);
+		if (source === "hidden")
+			expect(head?.blueprint.fields[question]).toEqual({
+				...base.blueprint.fields[question],
+				calculate: day,
+			});
+		expect(head?.blueprint.forms[form]?.caseOperations?.[0]?.writes).toEqual([
+			{ property: "date_opened", value: source === "hidden" ? answer : day },
+		]);
+		expect(await foldOpeningDays(appId, base, context, saved.seq)).toEqual(
+			head?.blueprint,
+		);
+	},
+);
+
+it("folds a restored Date without its obsolete mark and a redone Time with its needed mark", async () => {
+	const {
+		appId,
+		base,
+		context,
+		form,
+		day,
+		answer: time,
+		edit,
+	} = await openingDayApp("historical-date");
+	const store = createBlueprintDocStore();
+	store.getState().load(hydratePersistedBlueprint(base.blueprint));
+	store.getState().startTracking();
+	const verdict = mutationCommitVerdict(store.getState(), edit(time), context);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	store.getState().commitDoc(verdict.nextDoc, verdict.mutations);
+	const save = (mutations: ReturnType<typeof admitMutationBatch>) =>
+		commitGuardedBatchOpaque({
+			appId,
+			expectedProjectId: PROJECT_A,
+			batchId: crypto.randomUUID(),
+			actorUserId: ACTOR,
+			kind: "autosave",
+			mutations,
+		});
+	const saveQueued = () => {
+		const batches = store.getState().takeCommandBatches();
+		expect(batches).toHaveLength(1);
+		return save(admitMutationBatch(JSON.parse(JSON.stringify(batches[0]))));
+	};
+	await saveQueued();
+	// The time answer still needed the mark. Merely stating it explicitly
+	// in an ordinary edit to the date column cannot restore the exception.
+	await expect(save(edit(day, true))).rejects.toThrow(
+		BlueprintCommitRejectedError,
+	);
+	const undo = store.getState().undoBatch();
+	if (undo === undefined) throw new Error("Missing the opening day inverse.");
+	// The inverse on its own would keep a mark the column no longer needs.
+	// Only the command batch the history gate finishes may enter the log.
+	await expect(save(undo)).rejects.toThrow(BlueprintCommitRejectedError);
+	for (const action of ["undo", "redo", "undo"] as const) {
+		expect(
+			runHistoryStep(store.getState(), action, {
+				canEdit: true,
+				lookupCommitState: { kind: "ready", lookupContext: context },
+			}),
+		).toMatchObject({ kind: "applied" });
+		const saved = await saveQueued();
+		const head = await loadApp(appId);
+		expect(head?.blueprint.forms[form]?.caseOperations?.[0]?.writes).toEqual([
+			{
+				property: "date_opened",
+				value: action === "undo" ? day : time,
+				...(action === "redo" && { reservedName: true }),
+			},
+		]);
+		expect(await foldOpeningDays(appId, base, context, saved.seq)).toEqual(
+			head?.blueprint,
+		);
+	}
+});
+
+async function foldOpeningDays(
+	appId: string,
+	base: Awaited<ReturnType<typeof openingDayApp>>["base"],
+	context: Awaited<ReturnType<typeof openingDayApp>>["context"],
+	seq: number,
+) {
+	const suffix = await h
+		.db()
+		.selectFrom("app_changes")
+		.select([
+			"seq",
+			"batch_id",
+			"run_id",
+			"actor_id",
+			"kind",
+			"from_project_id",
+			"to_project_id",
+		])
+		.select(sql<string>`mutations::text`.as("mutationsText"))
+		.where("app_id", "=", appId)
+		.orderBy("seq")
+		.execute();
+	const folded = replayCanonicalAppChangeSuffix({
+		baselineSnapshotText: JSON.stringify(base.blueprint),
+		baselineSeq: base.mutation_seq,
+		baselineProjectId: PROJECT_A,
+		expectedHeadSeq: seq,
+		expectedFinalProjectId: PROJECT_A,
+		suffix,
+		finalLookupContext: context,
+	});
+	return folded.snapshot;
+}
 
 describe("lookup materialization versus resource deletion", () => {
 	it("backfills exact edges from a hydrated historical carrier and clears them when the carrier is removed", async () => {

@@ -1,0 +1,41 @@
+name: Targeted opening-day-integration-checks tests
+on:
+  push:
+    branches: [step7/opening-day-integration-checks]
+permissions:
+  contents: read
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 20
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+      - run: |
+          npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
+          (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
+          npm ci
+      - uses: ./.github/actions/pull-test-image
+      - name: Check the reader, history and durable changes
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/routing/__tests__/openingDayHistory.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts lib/agent/workspace/__tests__/canonicalWorkspace.test.ts lib/mcp/__tests__/sharedToolAdapter.postgres.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Compare the unchanged parent with the column edits
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=a106102ac71e71711e0b37afa8cf3c9f60f9bc46 --worktree -- lib ':!**/__tests__/**'
+          export NO_COLOR=1
+          unset FORCE_COLOR
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/routing/__tests__/openingDayHistory.test.ts lib/db/__tests__/authoritativeLookupWriters.postgres.test.ts lib/agent/workspace/__tests__/canonicalWorkspace.test.ts lib/mcp/__tests__/sharedToolAdapter.postgres.test.ts -t 'column type when a Hidden Value|replay a Hidden Value|saves and replays the opening day|same private edit when a Date column|opening day clear in the same stage' > "$RUNNER_TEMP/parent" 2>&1; then cat "$RUNNER_TEMP/parent"; exit 1; fi
+          grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/parent" | cut -c1-450 | head -95
+          grep -q ' FAIL ' "$RUNNER_TEMP/parent"

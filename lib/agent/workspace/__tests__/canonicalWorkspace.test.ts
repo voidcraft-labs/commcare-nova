@@ -31,6 +31,7 @@ import {
 	lookupTableIdSchema,
 } from "@/lib/domain/lookupIds";
 import { parseLookupRevision } from "@/lib/lookup/schema";
+import { openingDayExample } from "@/proof/targeted/documents/lookupOpeningDay";
 import type { ToolInvocationContext, WorkspaceMutationOutcome } from "../types";
 
 function renameBatch(name: string): Mutation[] {
@@ -326,6 +327,32 @@ function makeLookupHarness() {
 }
 
 describe("CanonicalMutationWorkspace — lookup context", () => {
+	it("records the opening day clear in the same stage as the new date", async () => {
+		const { doc, lookup, edit, editMutations } = openingDayExample();
+		const h = makeToolWorkspaceHarness(doc, {
+			lookupDefinitions: echoLookupDefinitions(lookup.definitions),
+		});
+		const result = await h.workspace.invoke({
+			toolName: "updateCaseOperation",
+			execute: (ctx) =>
+				ctx.applyStages({
+					stages: [
+						{ stage: "title", mutations: renameBatch("New name") },
+						{ stage: "value", mutations: editMutations },
+					],
+				}),
+		});
+		if (!result.ok) throw new Error(result.error);
+		expect(h.currentDoc().forms).toEqual(edit.forms);
+		const stages: AdmittedMutationStages | undefined =
+			h.recordMutationStages.mock.calls[0]?.[1];
+		expect(stages?.batch).toEqual(result.mutations);
+		expect(stages?.slices).toEqual([
+			{ stage: "title", start: 0, end: 1 },
+			{ stage: "value", start: 1, end: 3 },
+		]);
+	});
+
 	it("applyBatch resolves definitions for the union of the snapshot's and the candidate's tables", async () => {
 		const { h, lookupDefinitions } = makeLookupHarness();
 
