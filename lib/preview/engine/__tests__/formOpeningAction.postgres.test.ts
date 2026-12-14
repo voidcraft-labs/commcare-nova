@@ -139,6 +139,7 @@ import { overlayCaseDatabasePatch } from "../caseDatabasePatch";
 import {
 	caseListActionReturns,
 	registeredCaseOnDevice,
+	selectionsAfterRegistrationReturn,
 } from "../caseListRegisterAction";
 import { EngineController } from "../engineController";
 import { caseListStepSession } from "../entrySessionData";
@@ -9849,6 +9850,14 @@ it.each([
 );
 
 it("keeps the Android Register return after closing a patient only on the list that opened the form", async () => {
+	await signedRegisterReturn("list");
+});
+
+it("keeps the Android Register return after closing a patient through Back to a sibling form on Home", async () => {
+	await signedRegisterReturn("home");
+});
+
+async function signedRegisterReturn(route: "list" | "home") {
 	const app = "signed-register-return";
 	const list = () => caseListConfig([{ field: "case_name", header: "Name" }]);
 	const doc = buildDoc({
@@ -9876,7 +9885,7 @@ it("keeps the Android Register return after closing a patient only on the list t
 					},
 				],
 			},
-			...["Visits", "Reviews"].map((name) => ({
+			...["Visits", "Reviews", "Check-ins"].map((name) => ({
 				name,
 				caseType: "patient",
 				caseListConfig: list(),
@@ -9897,10 +9906,15 @@ it("keeps the Android Register return after closing a patient only on the list t
 			})),
 		],
 	});
-	const [intake, visits, reviews] = doc.moduleOrder;
+	const [intake, visits, reviews, checkIns] = doc.moduleOrder;
+	doc.modules[checkIns].parentModuleUuid = visits;
+	if (route === "home") {
+		doc.modules[visits].formsInMenuAbove = true;
+		doc.modules[reviews].formsInMenuAbove = true;
+	}
 	const [form] = doc.formOrder[intake];
 	const [fieldUuid] = doc.fieldOrder[form];
-	for (const host of [visits, reviews])
+	for (const host of route === "home" ? [checkIns] : [visits, reviews])
 		doc.modules[host].caseListRegistrationForm = {
 			kind: "always",
 			formUuid: form,
@@ -9966,9 +9980,19 @@ it("keeps the Android Register return after closing a patient only on the list t
 					type,
 				)?.caseId,
 		);
-		return { entry, caseId: saved.caseId, frames };
+		return {
+			entry,
+			caseId: saved.caseId,
+			frames,
+			patch: saved.caseDatabasePatch,
+		};
 	};
-	const followUp = (module: Uuid, last: string, caseId: string) =>
+	const followUp = (
+		module: Uuid,
+		last: string,
+		caseId: string,
+		firstMenuSupplier?: Uuid,
+	) =>
 		readFormOpeningAction(
 			{
 				...request,
@@ -9976,15 +10000,65 @@ it("keeps the Android Register return after closing a patient only on the list t
 				form: committed.formOrder[module][0],
 				entry: v7(),
 				bound: [caseId],
+				firstMenuSupplier,
 				receiptRange: { generation, last },
 			},
 			device,
 		);
+	const unavailable = { kind: "record-unavailable" };
+	if (route === "home") {
+		const { entry, caseId, frames, patch } = await register(checkIns);
+		expect(frames).toMatchObject([
+			{ landing: { screen: { kind: "menu", moduleUuid: checkIns } } },
+		]);
+		const [{ landing, hostModuleUuid, caseType }] = frames;
+		const returned = selectionsAfterRegistrationReturn(
+			{},
+			landing,
+			hostModuleUuid,
+			caseType,
+			registeredCaseOnDevice(patch, caseId, caseType),
+		);
+		// Register lands in Check-ins under Visits. Back exposes the Reviews
+		// form on Home with the same patient originally supplied by Visits.
+		expect(returned[reviews]).toBeUndefined();
+		const home = firstMenuSelections(
+			landing.firstMenuCases,
+			returned,
+			previewPlatformRules(device.platform),
+		);
+		const selected = previewMenuCaseContext(
+			{ ...committed, caseTypes: committed.caseTypes ?? [] },
+			reviews,
+			home ?? {},
+		).selectedCase;
+		if (!selected) throw new Error("Expected the registered patient on Home.");
+		expect(selected).toMatchObject({
+			firstMenuSupplier: visits,
+			cases: [{ caseId }],
+		});
+		expect(await followUp(reviews, entry, caseId)).toMatchObject(unavailable);
+		expect(
+			await followUp(
+				reviews,
+				entry,
+				selected.cases[0].caseId,
+				selected.firstMenuSupplier,
+			),
+		).toMatchObject({
+			kind: "opening",
+			projection: {
+				complete: true,
+				firstMenuSupplier: visits,
+				primaryCaseIds: [caseId],
+			},
+		});
+		return;
+	}
 	// The same form is available from Intake and from two Register buttons.
 	// Only the button pressed supplies a return with the newly created ID.
 	const direct = await register();
 	expect(direct.frames).toEqual([]);
-	const unavailable = { kind: "record-unavailable" };
 	expect(await followUp(visits, direct.entry, direct.caseId)).toMatchObject(
 		unavailable,
 	);
@@ -10001,11 +10075,17 @@ it("keeps the Android Register return after closing a patient only on the list t
 	expect(await followUp(visits, entry, direct.caseId)).toMatchObject(
 		unavailable,
 	);
+	// A submenu can inherit its parent's selection. An unrelated list
+	// with an identical Register action above cannot.
+	expect(await followUp(checkIns, entry, caseId)).toMatchObject({
+		kind: "opening",
+		projection: { complete: true, primaryCaseIds: [caseId] },
+	});
 	expect(await followUp(visits, entry, caseId)).toMatchObject({
 		kind: "opening",
 		projection: { complete: true, primaryCaseIds: [caseId] },
 	});
-});
+}
 
 it("submits the case retained before the first command after Back on Android", async () => {
 	vi.stubEnv("BETTER_AUTH_SECRET", "synthetic first menu case secret");

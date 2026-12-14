@@ -42,6 +42,7 @@ import { moduleParent } from "@/lib/domain/moduleHierarchy";
 import { effectivePostSubmit, moduleUuidOfForm } from "@/lib/domain/postSubmit";
 import type { PreviewMenuCaseSelection } from "@/lib/session/types";
 import { safePersistedSequence } from "@/lib/utils/persistedSequence";
+import { previewMenuCaseContext } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
 import {
 	caseListActionReturns,
@@ -59,7 +60,7 @@ import type {
 	FormOpeningAudience,
 	FormOpeningProjection,
 } from "./formOpeningSnapshot";
-import { screenOfFrame } from "./frameLanding";
+import { firstMenuSelections, screenOfFrame } from "./frameLanding";
 import { canQueueLinks, pendingFormLink } from "./pendingLinks";
 import {
 	mayReturnToPrevious,
@@ -338,7 +339,28 @@ function registeredMenuCase(
 		},
 	);
 	const own = ownFormChoice(doc, audience.form);
-	const kept = held[audience.module];
+	// The list can put the new case on Home as well as in the menu it
+	// opens. Back keeps Home's bindings, including other consumers.
+	const home =
+		data.firstMenuSupplier &&
+		firstMenuSuppliesForm(
+			doc,
+			audience.module,
+			audience.form,
+			data.firstMenuSupplier,
+			true,
+		)
+			? firstMenuSelections(
+					landing.firstMenuCases,
+					held,
+					previewPlatformRules(audience.device.platform),
+				)
+			: undefined;
+	const kept = previewMenuCaseContext(
+		{ ...doc, caseTypes: doc.caseTypes ?? [] },
+		audience.module,
+		home ?? held,
+	).selectedCase;
 	if (
 		own?.source.kind !== "choose" ||
 		!kept ||
@@ -358,7 +380,7 @@ function registeredMenuCase(
 	);
 	if (!visible) return;
 	const parents = new Map<Uuid, string>();
-	for (const [module, row] of Object.entries(held))
+	for (const [module, row] of Object.entries(home ?? held))
 		if (row.cases.length === 1)
 			parents.set(module as Uuid, row.cases[0].caseId);
 	return { bound, parents, choices: visible.choices };

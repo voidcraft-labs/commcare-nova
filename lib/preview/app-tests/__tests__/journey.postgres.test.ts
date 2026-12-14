@@ -7021,6 +7021,163 @@ it.each([
 	},
 );
 
+it("Web Apps rechecks a linked Basic parent against the next household list", async () => {
+	const all = testUuid("all-households");
+	const patients = testUuid("patients");
+	const review = testUuid("review-patient");
+	const eligible = testUuid("eligible-households");
+	const followUp = testUuid("follow-up-household");
+	const list = () => {
+		const config = caseListConfig([{ field: "case_name", header: "Name" }]);
+		config.columns[0].visibleInDetail = false;
+		return config;
+	};
+	const view = (name: string) => ({
+		name,
+		type: "followup" as const,
+		fields: [f({ kind: "text", id: "comment" })],
+	});
+	const doc = buildDoc({
+		appId: scope.appId,
+		caseTypes: [
+			{ name: "household", properties: [{ name: "note", label: "Note" }] },
+			{ name: "patient", parent_type: "household", properties: [] },
+		],
+		modules: [
+			{
+				uuid: all,
+				name: "All households",
+				caseType: "household",
+				caseListConfig: list(),
+				forms: [view("View household")],
+			},
+			{
+				uuid: patients,
+				name: "Patients",
+				caseType: "patient",
+				parentCaseModuleUuid: all,
+				caseListConfig: list(),
+				forms: [
+					{
+						...view("Review patient"),
+						uuid: review,
+						formLinks: [
+							{
+								target: {
+									type: "form",
+									moduleUuid: eligible,
+									formUuid: followUp,
+								},
+							},
+						],
+					},
+					view("View patient"),
+				],
+			},
+			{
+				uuid: eligible,
+				name: "Eligible households",
+				caseType: "household",
+				caseListConfig: {
+					...list(),
+					filter: eq(prop("household", "case_name"), literal("Eligible")),
+				},
+				forms: [
+					{
+						uuid: followUp,
+						name: "Follow up",
+						type: "followup",
+						fields: [
+							f({
+								kind: "text",
+								id: "note",
+								caseWrite: { caseType: "household", property: "note" },
+							}),
+						],
+					},
+					view("Inspect household"),
+				],
+			},
+		],
+	});
+	const verdict = mutationCommitVerdict(doc, [], LOOKUP_CONTEXT_UNAVAILABLE);
+	if (!verdict.ok) throw new Error(JSON.stringify(verdict.findings));
+	await h.seedProjectMember(scope.actorUserId, scope.projectId, "viewer");
+	await h.seedAppWithBlueprint(verdict.nextDoc, {
+		id: scope.appId,
+		owner: scope.actorUserId,
+		projectId: scope.projectId,
+	});
+	let current = await startAppTest(scope, {
+		requestId: "review-patient",
+		expectedBlueprintSeq: 0,
+		input: {
+			platform: "web-apps",
+			purpose: "Check the household offered after reviewing a patient",
+			scenario: {
+				records: [
+					{ id: "h", caseType: "household", name: "Excluded" },
+					{ id: "b", caseType: "household", name: "Eligible" },
+					{ id: "p", caseType: "patient", name: "Pat", parentId: "h" },
+					{ id: "q", caseType: "patient", name: "Quinn", parentId: "b" },
+				],
+			},
+		},
+	});
+	const step = async (...actions: AppTestAction[]) => {
+		current = await continueAppTest(scope, {
+			testId: current.testId,
+			requestId: `patient-${current.step}`,
+			expectedStep: current.step,
+			actions: actions.map((action) => ({ action })),
+		});
+		expect(current.observation.error).toBeUndefined();
+		return current.observation;
+	};
+	// The parent comes from the menu path. The form has no named pickers.
+	expect(
+		await step(
+			{ kind: "menu", moduleUuid: patients },
+			{ kind: "select", caseIds: ["h"] },
+		),
+	).toMatchObject({
+		screen: "browse",
+		results: { totalCount: 1, rows: [{ case_id: "p" }] },
+	});
+	expect(
+		await step(
+			{ kind: "select", caseIds: ["p"] },
+			{ kind: "form", formUuid: review },
+			{ kind: "answer", answers: [{ path: "comment", value: "Reviewed" }] },
+			{ kind: "submit" },
+		),
+	).toMatchObject({
+		savedInTest: true,
+		screen: "browse",
+		route: { moduleUuid: eligible },
+		results: { kind: "empty" },
+	});
+	expect(await step({ kind: "page", offset: 0 })).toMatchObject({
+		results: { totalCount: 1, rows: [{ case_id: "b" }] },
+	});
+	expect(
+		await step(
+			{ kind: "select", caseIds: ["b"] },
+			{ kind: "form", formUuid: followUp },
+			{ kind: "answer", answers: [{ path: "note", value: "Done" }] },
+			{ kind: "submit" },
+		),
+	).toMatchObject({
+		savedInTest: true,
+		effects: {
+			caseDatabasePatch: {
+				rows: [{ case_id: "b", properties: { note: "Done" } }],
+			},
+		},
+	});
+	await step({ kind: "finish" });
+});
+
 it.each(["survey", "registration", "followup"] as const)(
 	"Web Apps rechecks a linked %s choice against the destination's Basic list",
 	async (type) => {
