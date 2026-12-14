@@ -1,5 +1,7 @@
 name: Targeted shared-entry-verification tests
-on: workflow_dispatch
+on:
+  push:
+    branches: [step7/shared-entry-verification]
 permissions:
   contents: read
 jobs:
@@ -26,9 +28,18 @@ jobs:
       - uses: ./.github/actions/pull-test-image
       - name: Resume queued visits only after the original selection
         run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts
+          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/__tests__/afterSubmitStack.test.ts
       - if: ${{ !cancelled() }}
         run: npm run typecheck
+      - name: Show the reopened registration previously resumed Finish
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --source=14071748 --worktree -- lib/preview/engine/pendingLinks.ts lib/preview/afterSubmitStack.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts lib/preview/__tests__/afterSubmitStack.test.ts -t "signed automatic links keep a pending Android visit|checks the allocated ID" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360| head -60
+          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"
       - name: Check the same behavior on earlier sources
         if: ${{ !cancelled() }}
         run: |

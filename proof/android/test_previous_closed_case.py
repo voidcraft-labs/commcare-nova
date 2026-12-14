@@ -90,12 +90,17 @@ def test_pending_link_survives_registration(hq, android_walk_evidence):
     assert [step["session"]["command"] for step in forms] == ["m0-f0", "m1-f0", "m1-f1"], steps
     assert [step["list"]["chose"] for step in steps if "list" in step] == [tickets.FIRST], steps
     tickets.written_note(close, tickets.FIRST, closed=True)
-    created = tickets.registered_report(report)
+    created, name = tickets.registered_report(report)
     assert created and created not in (tickets.FIRST, tickets.OTHER), report
     after_report = {row["id"]: row for row in forms[1]["form"]["saved"]["cases"]}
-    assert created in after_report and not after_report[created]["closed"], after_report
+    # Cases.java names each newly created case in the device snapshot.
+    # The submission above has its actual ID. Exactly one report was made.
+    assert set(after_report) == {tickets.FIRST, tickets.OTHER, "@device-case:1"}, after_report
+    saved = after_report["@device-case:1"]
+    assert saved["type"] == "report" and saved["name"] == name.strip() and not saved["closed"], saved
     note = tickets.written_note(review, tickets.FIRST, closed=False, field="review")
     after_review = {row["id"]: row for row in forms[2]["form"]["saved"]["cases"]}
+    assert after_review["@device-case:1"] == saved, after_review
     assert after_review[tickets.FIRST]["closed"], after_review
     assert after_review[tickets.FIRST]["properties"]["review"] == note.strip(), after_review
     assert "review" not in after_review[tickets.OTHER]["properties"], after_review

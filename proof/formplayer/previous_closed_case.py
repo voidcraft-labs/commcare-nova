@@ -182,4 +182,4 @@ def registered_report(xml):
     assert create.findtext(f"{CASE_NS}case_type") == "report", xml
     name = root.findtext("{*}report")
     assert name and create.findtext(f"{CASE_NS}case_name") == name, xml
-    return case.get("case_id")
+    return case.get("case_id"), name

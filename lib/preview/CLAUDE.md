@@ -887,7 +887,9 @@ replay the projected conditions, including Otherwise. An empty dispatch
 can uncover a pending Android form. Walk the journal back from its tip,
 matching each intervening submission to the form and cases the popped
 frame supplied. For a registration or child case, check the receiving
-form’s own allocation in its receipt. A generated ID proves that step
+form’s own allocation in its receipt. Bind the receiving entry to the
+source entry and link, so that reopening the same form with a fresh
+allocation drops the pending frames. A generated ID proves that step
 of the path even when the child create was skipped. It cannot stand in
 for a selected case or prove an arbitrary calculation. An unknown
 dispatch, changed path or stale tip cannot

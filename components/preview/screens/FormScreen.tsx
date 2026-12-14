@@ -135,6 +135,7 @@ import {
 	createFormLinkWorkerWorld,
 	evaluateAfterSubmitAsync,
 	frameChoiceEntry,
+	linkedAllocationEntryKey,
 	type PostSubmissionCaseData,
 	projectTargetCaseSelectionsAsync,
 	submittedEntryPath,
@@ -2326,6 +2327,7 @@ function ReadyFormScreen({
 				session.getState().previewAfterSubmitStack,
 				submittedEntryPath({
 					doc: submitted.doc,
+					entryKey: submitted.entryKey,
 					moduleUuid: submitted.moduleUuid,
 					formUuid: submitted.formUuid,
 					reachedCaseIds: submitted.entrySession?.reachedCaseIds,
@@ -2660,13 +2662,25 @@ function ReadyFormScreen({
 					);
 					return;
 				}
+				const link = frameChoiceEntry(choice);
+				const allocatedEntry =
+					mode !== "top" && link && frameRoute.kind === "form"
+						? linkedAllocationEntryKey(
+								doc,
+								sourceEntryKey,
+								link.link.uuid,
+								frameRoute.formUuid,
+							)
+						: undefined;
 				pushed.push({
 					route: {
 						route: frameRoute,
+						entryKey: allocatedEntry,
 						...(collection === undefined ? {} : { collection }),
 					},
 					landing: afterSubmitFrameLanding({
 						doc,
+						entryKey: allocatedEntry,
 						route: frameRoute,
 						collection,
 						sourceModuleUuid,
@@ -2681,6 +2695,7 @@ function ReadyFormScreen({
 				session.getState().previewAfterSubmitStack,
 				submittedEntryPath({
 					doc,
+					entryKey: sourceEntryKey,
 					moduleUuid: sourceModuleUuid,
 					formUuid: sourceFormUuid,
 					reachedCaseIds: submitted.entrySession?.reachedCaseIds,
@@ -3157,7 +3172,7 @@ function ReadyFormScreen({
 						formUuid: route.formUuid,
 						// A link to this same form can leave the screen mounted.
 						// The entry named on its receipt has already submitted.
-						formEntryKey: uuidv4(),
+						formEntryKey: next.entryKey ?? uuidv4(),
 						// Start a signed walk even if this submission changed
 						// no local rows. The bound ID is checked on opening.
 						...(recheckLinked && { entryChoices: [] }),

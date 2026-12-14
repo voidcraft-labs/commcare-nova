@@ -31,7 +31,10 @@ import {
 } from "../afterSubmitStack";
 import { androidDevice } from "../engine/__tests__/fixtures/previewDevices";
 import { entrySessionData } from "../engine/entrySessionData";
-import { submittedEntryPath } from "../engine/formLinkEvaluation";
+import {
+	linkedAllocationEntryKey,
+	submittedEntryPath,
+} from "../engine/formLinkEvaluation";
 import { previewSessionValues } from "../engine/identity";
 import { previewPlatformRules } from "../platform";
 
@@ -199,6 +202,66 @@ describe("completeAfterSubmit", () => {
 });
 
 describe("a queued Android link after a linked form", () => {
+	it.each(["registration", "survey"] as const)(
+		"checks the allocated ID only when the linked %s allocates one",
+		(formType) => {
+			const { doc, moduleUuid, formUuid } = advancedFixture({ formType });
+			const link = testUuid("go-to-review");
+			const entryKey = linkedAllocationEntryKey(doc, "closed", link, formUuid);
+			const landing = afterSubmitFrameLanding({
+				doc,
+				entryKey,
+				sourceModuleUuid: SOURCE_MENU,
+				selections: {},
+				route: {
+					kind: "form",
+					moduleUuid,
+					formUuid,
+					carried: { kind: "none" },
+					caseSelections: [],
+				},
+			});
+			const { state } = completeAfterSubmit(
+				EMPTY_AFTER_SUBMIT_STACK,
+				SOURCE_PATH,
+				[twoDestinations[0], { route: "review", landing }],
+				stackMode,
+			);
+			const finish = (key: string) =>
+				completeAfterSubmit(
+					state,
+					submittedEntryPath({
+						doc,
+						moduleUuid,
+						formUuid,
+						entryKey: key,
+						caseIdsOf: () => [],
+					}),
+					[],
+					stackMode,
+				).next;
+			expect(finish(entryKey ?? "opened")).toBe("second");
+			expect(finish("reopened")).toBe(
+				formType === "registration" ? undefined : "second",
+			);
+			if (formType === "registration") {
+				expect(
+					finish(linkedAllocationEntryKey(doc, "other", link, formUuid) ?? ""),
+				).toBeUndefined();
+				expect(
+					finish(
+						linkedAllocationEntryKey(
+							doc,
+							"closed",
+							testUuid("other-link"),
+							formUuid,
+						) ?? "",
+					),
+				).toBeUndefined();
+			}
+		},
+	);
+
 	it.each([
 		{ formType: "survey", lists: [VISITS] },
 		{ formType: "followup", lists: [VISITS, HOUSEHOLDS] },

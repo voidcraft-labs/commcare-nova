@@ -83,6 +83,7 @@ import {
 } from "@/lib/domain";
 import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
 import { copiedIdExpression } from "@/lib/domain/copiedIdExpression";
+import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import type {
 	Expression,
 	FormExpressionSlotRef,
@@ -251,6 +252,28 @@ export type AfterSubmitFrameChoice =
 			readonly kind: "post-submit";
 			readonly destination: PostSubmitDestination;
 	  };
+
+/** The pushed frame already owns its new case IDs. Bind them to the
+ * source entry and the exact link, even if another form runs first.
+ * A fresh visit to the same form gets its own entry and new IDs. */
+export function linkedAllocationEntryKey(
+	doc: BlueprintDoc,
+	sourceEntry: string,
+	link: Uuid,
+	form: Uuid,
+): string | undefined {
+	return allocatesEntryCases(doc, form)
+		? entryDatumCaseId(doc.appId, sourceEntry, `linked-entry:${link}`)
+		: undefined;
+}
+
+export function allocatesEntryCases(doc: BlueprintDoc, form: Uuid): boolean {
+	return (
+		formLinkProjectionContext(doc, { entryMetadataOnly: true }).newCaseDatums(
+			form,
+		).length > 0
+	);
+}
 
 /** The link a frame follows, as every link reader reads it; `undefined` for
  *  a built-in destination. */
@@ -1115,6 +1138,7 @@ export async function carriedCaseForAsync(
  */
 export function submittedEntryPath(args: {
 	readonly doc: BlueprintDoc;
+	readonly entryKey?: string;
 	readonly moduleUuid: Uuid;
 	readonly formUuid: Uuid;
 	/** A named choice belongs to the entry, even on a survey with no primary. */
@@ -1130,7 +1154,11 @@ export function submittedEntryPath(args: {
 	);
 	return afterSubmitPath(
 		args.doc,
-		{ moduleUuid: args.moduleUuid, formUuid: args.formUuid },
+		{
+			moduleUuid: args.moduleUuid,
+			formUuid: args.formUuid,
+			entryKey: args.entryKey,
+		},
 		sources.map(({ moduleUuid, selectionUuid }) => {
 			if (!selectionUuid)
 				return { moduleUuid, caseIds: args.caseIdsOf(moduleUuid) };
