@@ -158,7 +158,7 @@ jq -rs '[.[][] | select(.disposition == "HELD-NEW")] | sort_by(.owner, .id) | .[
 - **Changing an index while keeping a table in CommCare HQ.** This needs
   an HQ write that preserves the table and row IDs. The JSON resources
   cannot set an index. The workbook upload replaces the table and its
-  rows when only the index changes (`proof/hq/test_lookup_upload.py`).
+  rows when only the index changes (`proof/hq/test_indexed_lookup.py`).
   Keep the publish stop in `retainedLookupIndexDiffers` until HQ offers
   a way to preserve those identities and all readers can be checked.
 - **Names only newer Android reads.** A connection or property name outside
