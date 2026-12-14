@@ -11,6 +11,7 @@ import {
 	afterSubmitFrameLanding,
 	appHomeLanding,
 	carriedFormChoices,
+	carriesNamedChoice,
 	rechecksLinkedCase,
 } from "../afterSubmitRouting";
 import {
@@ -502,7 +503,7 @@ export async function submitAppTest(
 				mutation.kind === "registration" ? [] : result.primaryCaseIds;
 			const replay =
 				context.rules.automaticChoiceRewind === "keep-result"
-					? created
+					? created || carriesNamedChoice(target)
 					: rechecksLinkedCase(
 							context.doc,
 							target,

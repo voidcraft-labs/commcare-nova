@@ -617,6 +617,21 @@ export function afterSubmitFrameLanding(args: {
 	}
 }
 
+/** A survey has no primary. Another form can also pass a different
+ * choice. Only a copy from the exact picker proves where its ID came from. */
+export function carriesNamedChoice(
+	target: Extract<AfterSubmitRoute, { kind: "form" }>,
+): boolean {
+	if (target.carried.kind !== "carried" || !target.carried.caseId) return false;
+	const { caseId } = target.carried;
+	return target.caseSelections.some(
+		(row) =>
+			row.moduleUuid === target.moduleUuid &&
+			row.caseId === caseId &&
+			row.sourceSelectionUuid !== undefined,
+	);
+}
+
 /** Web Apps checks a bound ID against its destination list when a link
  * carries a case the form selected or created. Named destination choices,
  * a parent's list and a case supplied by the first menu have their own paths.
@@ -635,17 +650,10 @@ export function rechecksLinkedCase(
 		target.caseSelections.some((row) => row.firstMenuConsumers)
 	)
 		return false;
-	// A survey has no primary. Another form can also pass a different
-	// choice. Only a copy from the exact picker proves where its ID came from.
 	const { caseId } = target.carried;
 	if (
 		!(verifiedIds.length === 1 && verifiedIds[0] === caseId) &&
-		!target.caseSelections.some(
-			(row) =>
-				row.moduleUuid === target.moduleUuid &&
-				row.caseId === caseId &&
-				row.sourceSelectionUuid !== undefined,
-		)
+		!carriesNamedChoice(target)
 	)
 		return false;
 	const own = ownFormChoice(doc, target.formUuid);

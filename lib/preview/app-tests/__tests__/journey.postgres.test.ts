@@ -7178,9 +7178,17 @@ it("Web Apps rechecks a linked Basic parent against the next household list", as
 	await step({ kind: "finish" });
 });
 
-it.each(["survey", "registration", "followup"] as const)(
-	"Web Apps rechecks a linked %s choice against the destination's Basic list",
-	async (type) => {
+it.each([
+	["web-apps", "survey"],
+	["web-apps", "registration"],
+	["web-apps", "followup"],
+	["android", "survey"],
+	["android", "registration"],
+	["android", "followup"],
+] as const)(
+	"%s carries a linked %s choice to an ordinary Basic form",
+	async (platform, type) => {
+		const android = platform === "android";
 		const start = testUuid("household-review");
 		const review = testUuid("review-visit");
 		const all = testUuid("all-visits");
@@ -7198,6 +7206,14 @@ it.each(["survey", "registration", "followup"] as const)(
 				caseTypes: [
 					{ name: "household", properties: [] },
 					{ name: "visit", properties: [{ name: "note", label: "Note" }] },
+					...(android
+						? [
+								{
+									name: "clinic",
+									properties: [{ name: "note", label: "Note" }],
+								},
+							]
+						: []),
 				],
 				modules: [
 					{
@@ -7284,6 +7300,24 @@ it.each(["survey", "registration", "followup"] as const)(
 			},
 			(doc) => {
 				const form = doc.forms[review];
+				if (android) {
+					doc.appSettings.runsOnlyOn = "android";
+					const visits = doc.modules[all];
+					visits.caseSearchConfig = { workflow: "listFirst" };
+					visits.caseListConfig = {
+						...list(),
+						additionalCaseTypes: ["clinic"],
+						searchInputs: [
+							simpleSearchInputDef(
+								testUuid("visit-id"),
+								"case_id",
+								"Visit ID",
+								"text",
+								"case_id",
+							),
+						],
+					};
+				}
 				form.caseSelections = [
 					{
 						uuid: selection,
@@ -7326,11 +7360,15 @@ it.each(["survey", "registration", "followup"] as const)(
 			requestId: "review",
 			expectedBlueprintSeq: 0,
 			input: {
-				platform: "web-apps",
-				purpose: "Choose a replacement visit before adding a note",
+				platform,
+				purpose: "Check which record gets the note",
 				scenario: {
 					records: [
-						{ id: "a", caseType: "visit", name: "Excluded" },
+						{
+							id: "a",
+							caseType: android ? "clinic" : "visit",
+							name: "Excluded",
+						},
 						{ id: "b", caseType: "visit", name: "Eligible" },
 						{ id: "home", caseType: "household", name: "Home" },
 					],
@@ -7347,33 +7385,52 @@ it.each(["survey", "registration", "followup"] as const)(
 			expect(current.observation.error).toBeUndefined();
 			return current.observation;
 		};
+		if (android) await step({ kind: "continue" });
 		await step(
 			{ kind: "menu", moduleUuid: start },
 			{ kind: "form", formUuid: review },
-			{ kind: "select", caseIds: ["a"] },
 		);
+		if (android) {
+			// Advanced Browse sees only visits. Standalone Search also finds clinics.
+			expect(
+				await step({
+					kind: "search",
+					answers: [{ name: "case_id", value: "a" }],
+				}),
+			).toMatchObject({ results: { rows: [{ case_id: "a" }] } });
+		}
+		await step({ kind: "select", caseIds: ["a"] });
+		if (current.observation.screen === "details")
+			await step({ kind: "continue" });
 		if (type === "followup") await step({ kind: "select", caseIds: ["home"] });
+		const linked = await step(
+			{ kind: "answer", answers: [{ path: "name", value: "Reviewed" }] },
+			{ kind: "submit" },
+		);
+		if (android) {
+			expect(linked).toMatchObject({
+				savedInTest: true,
+				screen: "form",
+				route: { formUuid: finish, selectedRecordIds: ["a"] },
+			});
+		} else {
+			expect(linked).toMatchObject({
+				savedInTest: true,
+				screen: "browse",
+				route: { moduleUuid: eligible },
+				results: { kind: "empty" },
+			});
+			expect(await step({ kind: "page", offset: 0 })).toMatchObject({
+				results: { totalCount: 1, rows: [{ case_id: "b" }] },
+			});
+			expect(await step({ kind: "select", caseIds: ["b"] })).toMatchObject({
+				screen: "menu",
+				route: { moduleUuid: eligible },
+			});
+			await step({ kind: "form", formUuid: finish });
+		}
 		expect(
 			await step(
-				{ kind: "answer", answers: [{ path: "name", value: "Reviewed" }] },
-				{ kind: "submit" },
-			),
-		).toMatchObject({
-			savedInTest: true,
-			screen: "browse",
-			route: { moduleUuid: eligible },
-			results: { kind: "empty" },
-		});
-		expect(await step({ kind: "page", offset: 0 })).toMatchObject({
-			results: { totalCount: 1, rows: [{ case_id: "b" }] },
-		});
-		expect(await step({ kind: "select", caseIds: ["b"] })).toMatchObject({
-			screen: "menu",
-			route: { moduleUuid: eligible },
-		});
-		expect(
-			await step(
-				{ kind: "form", formUuid: finish },
 				{ kind: "answer", answers: [{ path: "note", value: "Done" }] },
 				{ kind: "submit" },
 			),
@@ -7381,7 +7438,9 @@ it.each(["survey", "registration", "followup"] as const)(
 			savedInTest: true,
 			effects: {
 				caseDatabasePatch: {
-					rows: [{ case_id: "b", properties: { note: "Done" } }],
+					rows: [
+						{ case_id: android ? "a" : "b", properties: { note: "Done" } },
+					],
 				},
 			},
 		});

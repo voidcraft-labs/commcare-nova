@@ -9885,7 +9885,7 @@ async function signedRegisterReturn(route: "list" | "home") {
 					},
 				],
 			},
-			...["Visits", "Reviews", "Check-ins"].map((name) => ({
+			...["Visits", "Check-ins", "Reviews"].map((name) => ({
 				name,
 				caseType: "patient",
 				caseListConfig: list(),
@@ -9906,7 +9906,7 @@ async function signedRegisterReturn(route: "list" | "home") {
 			})),
 		],
 	});
-	const [intake, visits, reviews, checkIns] = doc.moduleOrder;
+	const [intake, visits, checkIns, reviews] = doc.moduleOrder;
 	doc.modules[checkIns].parentModuleUuid = visits;
 	if (route === "home") {
 		doc.modules[visits].formsInMenuAbove = true;

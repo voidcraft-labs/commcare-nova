@@ -278,6 +278,10 @@ again on Web Apps too. If the save closed the case, Android can still
 offer the other forms for it while Web Apps asks for another case.
 On Android the ID belongs to that menu even when a link supplied the
 case to a form that automatically opens a single match.
+An ordinary linked form also keeps the specific choice its source
+passed, including a record of another type found through Search.
+The selection must supply the destination ID on this link. Matching
+the text of an unrelated answer does not establish that choice.
 The requesting menu determines the browse list even when no command
 has been chosen. An Advanced menu's local choice stays on the load's
 case type, including Details and the replacement list. A menu parent
