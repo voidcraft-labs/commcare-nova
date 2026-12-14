@@ -1,7 +1,7 @@
 // The cases an Android frame can keep when the worker goes back. Match
 // choices by the physical keys the entries share, never by form-local UUID.
 import { advancedKindTriggers, advancedLoadTags } from "./advancedEntryDatums";
-import type { PersistableDoc } from "./blueprint";
+import type { BlueprintDoc, PersistableDoc } from "./blueprint";
 import { orderCaseSelections } from "./caseSelectionIdentity";
 import { entrySelections } from "./entryDatumSupplies";
 import { firstModuleListingForm } from "./formMembership";
@@ -25,7 +25,7 @@ interface Frame {
 	readonly choices: readonly FrameChoice[];
 }
 
-function frameOf(doc: PersistableDoc, entry: Uuid): Frame {
+function frameOf(doc: BlueprintDoc | PersistableDoc, entry: Uuid): Frame {
 	const owner = firstModuleListingForm(doc.formOrder, entry);
 	const menu = owner === undefined ? undefined : doc.modules[owner];
 	if (!menu || !doc.forms[entry]) return { keys: [], choices: [] };
@@ -209,11 +209,13 @@ export function caseFrames(doc: PersistableDoc) {
 		for (const route of previous.get(entry) ?? []) supply(route, false);
 		return links;
 	}
+	const firstSupplier = () => root?.common[0];
 	return {
 		indexReturns,
 		kept,
+		firstSupplier,
 		choices: (entry: Uuid) => frame(entry).choices,
 		canReturn: (entry: Uuid) =>
-			previous.has(entry) || root?.common[0] === entry,
+			previous.has(entry) || firstSupplier() === entry,
 	};
 }

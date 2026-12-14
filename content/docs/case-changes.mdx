@@ -755,6 +755,12 @@ whose name starts with a letter and holds no dots, so a column offers only
 those. Nova and an MCP agent add or remove one such link
 with `set_case_type_parent` and its `link` setting.
 
+On Android, several forms can use the same case in turn. For example,
+a review form can change a visit to a reviewed visit before the next
+form saves a note. Nova checks that the note fits both kinds of visit.
+This check also covers a case the worker keeps when returning to a menu
+or chooses through Search.
+
 When forms use several link names for the same parent type, a formula that
 reads that parent needs one name it can follow on every linked case. For
 example, if a visit uses both `home` and `guardian` to link to a household,

@@ -1074,6 +1074,54 @@ describe("the case Android keeps on Previous", () => {
 		},
 	);
 
+	it("keeps a conversion on Back from a linked form, before submitting that form", () => {
+		const doc = firstMenuVisits("Back", "text");
+		doc.forms[begin].caseOperations?.push({
+			uuid: OP("convert"),
+			id: "convert",
+			action: "update",
+			caseType: "clinic",
+			target: { kind: "session" },
+			retype: "reviewed",
+		});
+		expect(codes(doc)).toEqual([]);
+		expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual([
+			district,
+		]);
+		delete doc.forms[begin].formLinks;
+		doc.forms[begin].postSubmit = "app_home";
+		expect(codes(doc)).toEqual([]);
+		expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual(
+			[],
+		);
+	});
+
+	it("checks a saved type guard on a plain menu with Previous and no form links", () => {
+		const doc = visits("home");
+		delete doc.forms[begin].formLinks;
+		delete doc.modules[doc.moduleOrder[0]].caseListConfig?.additionalCaseTypes;
+		delete doc.modules[completion].autoSelectSingle;
+		for (const uuid of [finish, inspect]) delete doc.forms[uuid].caseSelections;
+		doc.forms[finish].postSubmit = "previous";
+		doc.forms[finish].caseOperations?.push({
+			uuid: OP("review"),
+			id: "review",
+			action: "update",
+			caseType: "visit",
+			target: { kind: "session" },
+			rename: term(literal("Reviewed")),
+			placement: {
+				kind: "save-to-case",
+				path: ["nova_operations", "review"],
+				fixedRetypeGuardType: "reviewed",
+			},
+		});
+		expect(codes(doc)).toEqual([]);
+		expect(appCaseRelationCatalog(doc).edges("reviewed", "district")).toEqual([
+			district,
+		]);
+	});
+
 	it("checks Finish's first write when Previous can reopen Finish after its own type change", () => {
 		for (const destination of ["app_home", "previous"] as const) {
 			const doc = visits("retyped");

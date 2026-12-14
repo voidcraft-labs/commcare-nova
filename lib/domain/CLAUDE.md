@@ -726,6 +726,20 @@ new opening type. An incoming link to one choice leaves the other choices’
 lists intact. A manual assignment has a separate type check on the case
 it carries. The link catalog and reference index use the same evidence
 (`automaticCarryInputs`), including a source with no case writes.
+
+An explicit link checks the case when Android queues its destination.
+If an earlier destination changes that case before the waiting form
+opens, check the later writes against the new type too. A form can
+address the ID of a newly allocated child through a Hidden Value. A
+create that captures a starting answer can use a different ID from an
+update that reads the calculation at submission.
+
+`retainedCaseChoices.ts` follows the selections Android keeps on
+Previous. A return to the form menu can supply a sibling with the same
+selection key. A return to a picker keeps only the earlier choices.
+The selections before the first command can also survive Back to Home
+and reach a different menu. Include these types and those selected in
+standalone Search when checking a saved answer even without a link.
 Every saved property write must fit the types the receiving choice can
 supply, even when the write changes no connections.
 Match selections first, then IDs allocated for a registration or a

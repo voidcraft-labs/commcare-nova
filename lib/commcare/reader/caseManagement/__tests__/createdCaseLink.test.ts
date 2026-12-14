@@ -289,6 +289,14 @@ function projectedDatums(doc: ReturnType<typeof episodeDoc>) {
 	return link?.links[0]?.children.filter((child) => child.type === "datum");
 }
 
+function expectFirstEpisode(doc: ReturnType<typeof episodeDoc>) {
+	expect(projectedDatums(doc)).toContainEqual({
+		type: "datum",
+		id: "case_id",
+		value: sessionDataRef("case_id_new_episode_0"),
+	});
+}
+
 function linkedEpisodes(
 	slot: 0 | 1,
 	conversionId?: Expression,
@@ -296,11 +304,7 @@ function linkedEpisodes(
 ) {
 	const doc = episodeDoc(slot, conversionId);
 	for (const field of fields) addFixtureField(doc, SOURCE, field);
-	expect(projectedDatums(doc)).toContainEqual({
-		type: "datum",
-		id: "case_id",
-		value: sessionDataRef("case_id_new_episode_0"),
-	});
+	expectFirstEpisode(doc);
 	return doc;
 }
 
@@ -397,6 +401,47 @@ it("keeps both episode types when a second Hidden Value can choose another ID", 
 	expect(stored.edges("reviewed", "referral")).toEqual([referral]);
 });
 
+it.each(["conditional group", "conditional repeat", "required group"])(
+	"follows a calculated ID suffix inside a %s",
+	(container) => {
+		const suffix = testUuid("episode-suffix");
+		const outer = testUuid("episode-details");
+		const inner = testUuid("episode-codes");
+		const doc = episodeDoc(0, concat(allocated, term(formField(suffix))));
+		const optional = container !== "required group";
+		addFixtureField(doc, SOURCE, {
+			uuid: outer,
+			id: "details",
+			label: proseText("Details"),
+			...(optional && { relevant: eq(formField(NAME), literal("other")) }),
+			...(container === "conditional repeat"
+				? {
+						kind: "repeat" as const,
+						repeat_mode: "count_bound" as const,
+						repeat_count: term(literal(1)),
+					}
+				: { kind: "group" as const }),
+		});
+		addFixtureField(doc, outer, { uuid: inner, id: "codes", kind: "group" });
+		addFixtureField(doc, inner, {
+			uuid: suffix,
+			id: "suffix",
+			kind: "hidden",
+			calculate: term(literal("-other")),
+		});
+		expectFirstEpisode(doc);
+		// The suffix is blank when Details is skipped. Only then can the
+		// raw update reach the original episode passed to Refer.
+		expect(carriedEpisodeTypes(doc)).toEqual(
+			optional ? ["episode", "reviewed"] : ["episode"],
+		);
+		const graph = appCaseRelationCatalog(doc);
+		expect(graph.edges("reviewed", "referral")).toEqual(
+			optional ? [referral] : [],
+		);
+	},
+);
+
 it("allows the worker to replace a Text question’s starting episode ID", () => {
 	const doc = linkedEpisodes(0, term(formField(COPIED)), {
 		kind: "text",
@@ -467,11 +512,7 @@ it("keeps the starting ID that a root create captures before the Hidden Value re
 			beforeDataField: "end",
 		},
 	];
-	expect(projectedDatums(doc)).toContainEqual({
-		type: "datum",
-		id: "case_id",
-		value: sessionDataRef("case_id_new_episode_0"),
-	});
+	expectFirstEpisode(doc);
 	expect(appCaseRelationCatalog(doc).edges("reviewed", "referral")).toEqual([
 		referral,
 	]);

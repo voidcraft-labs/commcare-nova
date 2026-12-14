@@ -4,6 +4,7 @@ import {
 	isUnplacedSessionGuard,
 	unplacedSessionGuardBlocks,
 } from "./advancedEntryDatums";
+import { formLinkMayNotRun } from "./afterSubmit";
 import {
 	registrationMintsOwnCaseId,
 	rootBasicSubcaseCreates,
@@ -102,7 +103,15 @@ export function linkTypesDependOnLayout(
 
 /** A menu command does not supply its forms with a selected case. */
 function destinations(form: Form) {
-	return formLinkEntries(form).flatMap(({ link, role }) => {
+	// HQ reverses the regular links, then pushes Otherwise on top.
+	// On Android that puts the fallback before unconditional links.
+	const entries = formLinkEntries(form);
+	const fallback = entries.at(-1);
+	const ordered =
+		fallback?.role === "otherwise"
+			? [fallback, ...entries.slice(0, -1)]
+			: entries;
+	return ordered.flatMap(({ link, role }) => {
 		if (link.target.type === "module") return [];
 		const condition = "condition" in link ? link.condition : undefined;
 		if (condition?.kind === "match-none") return [];
@@ -111,7 +120,7 @@ function destinations(form: Form) {
 				target: link.target,
 				datums: link.datums,
 				otherwise: role === "otherwise",
-				conditional: !!condition && condition.kind !== "match-all",
+				link,
 			},
 		];
 	});
@@ -157,7 +166,15 @@ function entryRoutes(doc: PersistableDoc): Routes {
 	for (const entry of Object.values(doc.forms)) {
 		if (entry.shadowOf) add(routes.shared, entry.shadowOf.form, entry.uuid);
 		if (!android) continue;
-		if (entry.caseOperations?.some((op) => op.retype || op.retypeExpression))
+		if (
+			entry.caseOperations?.some(
+				(op) =>
+					op.action === "create" ||
+					op.action === "update" ||
+					op.retype ||
+					op.retypeExpression,
+			)
+		)
 			canChange = true;
 		if (!entry.formLinks && entry.otherwise?.kind !== "link") continue;
 		const links = destinations(entry);
@@ -174,6 +191,10 @@ function entryRoutes(doc: PersistableDoc): Routes {
 		);
 	if (isDeeplySettled(doc)) routesByDoc.set(doc, routes);
 	return routes;
+}
+
+export function firstMenuCaseSupplier(doc: PersistableDoc) {
+	return entryRoutes(doc).frames.firstSupplier();
 }
 
 export function hasAndroidCarry(doc: PersistableDoc, entry: Uuid) {
@@ -378,7 +399,7 @@ interface Handoff {
 	guard?: string;
 	target: Uuid;
 	choice: Uuid;
-	earlier?: { entry: Uuid; choice: Uuid }[];
+	earlier?: Handoff[];
 }
 
 function namesChoice(name: FormLinkDatumName, choice: FrameChoice) {
@@ -398,7 +419,7 @@ function handoffs(
 	frames: Routes["frames"],
 ) {
 	const links: Handoff[] = [];
-	const earlier: { binding: Handoff; conditional: boolean }[] = [];
+	const earlier: { binding: Handoff; otherwise: boolean }[] = [];
 	for (const link of destinations(doc.forms[entry])) {
 		const dest = link.target;
 		if (
@@ -437,8 +458,9 @@ function handoffs(
 				unused = unused.filter((other) => other.key !== choice.key);
 				from = frameId(match);
 			}
-			const via = earlier.flatMap(({ binding, conditional }) => {
-				if (link.otherwise && conditional) return [];
+			const via = earlier.flatMap(({ binding, otherwise }) => {
+				if (otherwise && formLinkMayNotRun(frameDoc(doc), entry, link.link))
+					return [];
 				if (
 					literal !== undefined &&
 					binding.literal !== undefined &&
@@ -448,12 +470,14 @@ function handoffs(
 				if (
 					from !== undefined &&
 					binding.from !== undefined &&
-					from !== binding.from
+					from !== binding.from &&
+					(!from.startsWith("selection:") ||
+						!binding.from.startsWith("selection:"))
 				)
 					return [];
 				if (binding.guard && link.datums && binding.guard !== choice.caseType)
 					return [];
-				return [{ entry: binding.target, choice: binding.choice }];
+				return [{ ...binding, earlier: undefined }];
 			});
 			const binding = {
 				from,
@@ -464,10 +488,10 @@ function handoffs(
 				earlier: via,
 			};
 			supplied.push(binding);
-			if (!link.datums || via.length) links.push(binding);
+			links.push(binding);
 		}
 		for (const binding of supplied)
-			earlier.push({ binding, conditional: link.conditional });
+			earlier.push({ binding, otherwise: link.otherwise });
 	}
 
 	for (const { source, target, choice, opening } of frames.kept(entry))
@@ -590,11 +614,66 @@ export function automaticCarriedTypes(
 	return joined ?? carried;
 }
 
-/** HQ matches the first remaining source of the declared type and consumes
- * the destination's key, which can differ from the source's. Android keeps
- * that ID on the new frame. Find the incoming routes first, then pass each
- * choice's submitted types forward. Even in a cycle, a source only needs
- * another pass when one of its choices gains a new opening type. */
+/** A submission can put more forms above an already waiting frame.
+ * Follow the same ID through those forms. Each choice and incoming type
+ * is evaluated once, including when a link leads back to the same form.
+ * A queued guard has already run, so it does not run again on return. */
+function interveningTypes(
+	steps: readonly Handoff[],
+	initial: ReadonlySet<string>,
+	final: ReadonlyMap<FrameId, ReadonlySet<string>>,
+	source: (entry: Uuid) => Carry | undefined,
+) {
+	const result = new Set(initial);
+	const pending: { step: Handoff; types: ReadonlySet<string> }[] = [];
+	const seen = new Map<Uuid, Map<Uuid, Set<string>>>();
+	const enqueue = (step: Handoff, possible: ReadonlySet<string>) => {
+		if (!possible.size) return;
+		const choices = seen.get(step.target) ?? new Map<Uuid, Set<string>>();
+		const types = choices.get(step.choice) ?? new Set<string>();
+		const fresh = new Set<string>();
+		for (const type of possible) {
+			if (types.has(type)) continue;
+			types.add(type);
+			fresh.add(type);
+		}
+		if (!fresh.size) return;
+		choices.set(step.choice, types);
+		seen.set(step.target, choices);
+		pending.push({ step, types: fresh });
+	};
+	for (const earlier of steps) {
+		// Different pickers can select the same visit. Their possible
+		// types must overlap at dispatch, before the first conversion.
+		const original = earlier.guard
+			? [earlier.guard]
+			: earlier.from && final.get(earlier.from);
+		if (original && ![...original].some((type) => initial.has(type))) continue;
+		enqueue(earlier, result);
+		for (const { step, types } of pending) {
+			const via = source(step.target);
+			if (!via) continue;
+			const submitted = via.after(new Map(), { choice: step.choice, types });
+			const id: FrameId = `selection:${step.choice}`;
+			const changed = submitted.get(id);
+			if (!changed) continue;
+			for (const type of changed) result.add(type);
+			for (const next of via.targets) {
+				if (next.opening || (next.from !== undefined && next.from !== id))
+					continue;
+				if (step.literal && next.literal && step.literal !== next.literal)
+					continue;
+				if (next.guard && !changed.has(next.guard)) continue;
+				enqueue(next, next.guard ? new Set([next.guard]) : changed);
+			}
+		}
+		pending.length = 0;
+	}
+	return result;
+}
+
+/** Find sources first, then propagate submitted types forward until
+ * no new opening type reaches any choice in this part of the app. */
 function carriedTypes(
 	doc: PersistableDoc,
 	entry: Uuid,
@@ -642,32 +721,30 @@ function carriedTypes(
 				: undefined;
 			const delivered = new Set(
 				root?.list
-					? [root.caseType, ...additionalTypes(doc, source)(root.list)]
+					? [
+							root.caseType,
+							...additionalTypes(doc, source)(root.list),
+							...(incoming.get(source)?.get(root.uuid) ?? []),
+						]
 					: guard
 						? [guard]
 						: from === undefined
 							? []
 							: final.get(from),
 			);
-			for (const step of earlier ?? []) {
-				const via =
-					sources.get(step.entry) ??
-					automaticSource(doc, step.entry, unbound, routes);
-				if (!via) continue;
-				sources.set(step.entry, via);
-				// A queued form may be skipped. If it runs, its other
-				// browse types cannot replace the ID already on the frame.
-				const after = via.after(new Map(), {
-					choice: step.choice,
-					types: delivered,
-				});
-				for (const type of after.get(`selection:${step.choice}`) ?? [])
-					delivered.add(type);
-			}
+			const reached = earlier?.length
+				? interveningTypes(earlier, delivered, final, (entry) => {
+						const via =
+							sources.get(entry) ??
+							automaticSource(doc, entry, unbound, routes);
+						if (via) sources.set(entry, via);
+						return via;
+					})
+				: delivered;
 			const inputs = incoming.get(target) ?? new Map<Uuid, Set<string>>();
 			const types = inputs.get(choice) ?? new Set<string>();
 			const before = types.size;
-			for (const type of delivered) types.add(type);
+			for (const type of reached) types.add(type);
 			if (types.size === before) continue;
 			inputs.set(choice, types);
 			incoming.set(target, inputs);
@@ -744,6 +821,7 @@ function allocatedIdSources(
 	doc: PersistableDoc,
 	formUuid: Uuid,
 	allocations: readonly Allocation[],
+	pendingGroups?: ReadonlySet<Uuid>,
 ) {
 	const capturesOnOpen = (op: CaseOperation) =>
 		op.action === "create" &&
@@ -753,8 +831,33 @@ function allocatedIdSources(
 			formSelectsSeveralCases(doc, formUuid)
 		);
 	const suppliedBy = (node: Expression) => allocatedId(node, allocations);
+	// Core reads a skipped answer as empty. Relevance follows the submitted
+	// value's ancestors. Outside a repeat even its only row can be absent.
+	let parents: ReadonlyMap<Uuid, Uuid> | undefined;
+	const mayBeAbsent = (answer: Uuid, context?: Uuid) => {
+		parents ??= submissionLayout(formUuid, doc.fields, doc.fieldOrder).parents;
+		let at: Uuid | undefined = answer;
+		let row = context;
+		while (at && at !== formUuid) {
+			const field = doc.fields[at];
+			if (!field || pendingGroups?.has(at)) return true;
+			if (
+				"relevant" in field &&
+				field.relevant &&
+				field.relevant.kind !== "match-all"
+			)
+				return true;
+			if (field.kind === "repeat") {
+				while (row && row !== at) row = parents.get(row);
+				if (!row) return true;
+			}
+			at = parents.get(at);
+		}
+		return at !== formUuid;
+	};
 	const copiedCreateId = (op: CaseOperation, value: Expression) => {
 		let copy = copiedIdExpression(value);
+		let context = op.forEach?.repeat;
 		let visited: Set<Uuid> | undefined;
 		while (copy?.kind === "term" && copy.term.kind === "field") {
 			const { uuid, role, filters, rootWildcard } = copy.term;
@@ -767,7 +870,7 @@ function allocatedIdSources(
 				filters ||
 				rootWildcard ||
 				field?.kind !== "hidden" ||
-				field.relevant ||
+				mayBeAbsent(uuid, context) ||
 				(field.answerType &&
 					field.answerType !== "text" &&
 					field.answerType !== "untyped") ||
@@ -777,11 +880,18 @@ function allocatedIdSources(
 				return;
 			visited ??= new Set();
 			visited.add(uuid);
+			context = uuid;
 			copy = copiedIdExpression(field.calculate);
 		}
 		return copy && suppliedBy(copy);
 	};
-	return { fields: doc.fields, capturesOnOpen, suppliedBy, copiedCreateId };
+	return {
+		fields: doc.fields,
+		capturesOnOpen,
+		suppliedBy,
+		mayBeAbsent,
+		copiedCreateId,
+	};
 }
 
 // Nested entries can read one choice through their own menu or the
@@ -824,6 +934,7 @@ function openingChoices(
 		doc,
 		formUuid,
 		frameAllocations(doc, entry, operations),
+		unbound?.groups,
 	),
 	carriedChoices?: readonly Uuid[],
 	queued?: QueuedChoice,
@@ -1339,7 +1450,12 @@ function generatedIdAlternatives(
 	operations: readonly CaseOperation[],
 	choice: ReturnType<typeof openingChoices>["choice"],
 	freshIds: ReadonlyMap<Uuid, Uuid>,
-	{ fields, capturesOnOpen, suppliedBy }: ReturnType<typeof allocatedIdSources>,
+	{
+		fields,
+		capturesOnOpen,
+		suppliedBy,
+		mayBeAbsent,
+	}: ReturnType<typeof allocatedIdSources>,
 ) {
 	const created = new Map<Uuid, IdText>();
 	for (const [op, id] of freshIds) created.set(op, wholeIdText(id));
@@ -1349,14 +1465,18 @@ function generatedIdAlternatives(
 	// settle. At submission a calculation supersedes its starting answer.
 	const starting = new Map<Uuid, IdText | undefined>();
 	const settled = new Map<Uuid, IdText | undefined>();
-	const sourceOf = (node: Expression, opening: boolean): IdText | undefined => {
+	const sourceOf = (
+		node: Expression,
+		opening: boolean,
+		context?: Uuid,
+	): IdText | undefined => {
 		const supplied = suppliedBy(node);
 		if (supplied !== undefined) return created.get(supplied);
 		if (node.kind !== "term" || node.term.kind !== "field" || node.term.role)
 			return;
 		const { uuid, filters, rootWildcard } = node.term;
 		const text = answerText(uuid, opening);
-		return text && (filters || rootWildcard)
+		return text && (filters || rootWildcard || mayBeAbsent(uuid, context))
 			? { ...text, nonempty: false, containsWhole: false }
 			: text;
 	};
@@ -1371,10 +1491,12 @@ function generatedIdAlternatives(
 		const initial =
 			(opening || !calc) && "default_value" in field && field.default_value;
 		let text = calc
-			? calculatedIdText(calc, (part) => sourceOf(part, opening))
+			? calculatedIdText(calc, (part) => sourceOf(part, opening, uuid))
 			: undefined;
 		if (initial) {
-			const seed = calculatedIdText(initial, (part) => sourceOf(part, true));
+			const seed = calculatedIdText(initial, (part) =>
+				sourceOf(part, true, uuid),
+			);
 			text = text
 				? {
 						sources: text.sources.union(seed.sources),
@@ -1385,8 +1507,8 @@ function generatedIdAlternatives(
 					}
 				: seed;
 		}
-		// An editable or skipped answer can disappear from a concatenation.
-		if (text && (opening || !calc || ("relevant" in field && field.relevant)))
+		// An editable answer can disappear from a concatenation.
+		if (text && (opening || !calc))
 			text = { ...text, nonempty: false, containsWhole: false };
 		cache.set(uuid, text);
 		return text;
@@ -1407,7 +1529,7 @@ function generatedIdAlternatives(
 		if (id === undefined) continue;
 		const opening = capturesOnOpen(op);
 		const text = calculatedIdText(op.target.expr, (node) =>
-			sourceOf(node, opening),
+			sourceOf(node, opening, op.forEach?.repeat),
 		);
 		created.set(op.uuid, text);
 		for (const source of text.matches) {
@@ -1699,7 +1821,12 @@ function linkedCaseTypes(
 	// An exact id-of can create again under a generated ID. Keep that
 	// identity local to its original row, distinct from all opening IDs.
 	const freshIds = new Map<Uuid, Uuid>();
-	const allocated = allocatedIdSources(doc, formUuid, allocations);
+	const allocated = allocatedIdSources(
+		doc,
+		formUuid,
+		allocations,
+		unbound?.groups,
+	);
 	const conditional = new Map<Uuid, Expression>();
 	const pendingChanges = unbound?.changes?.get(formUuid);
 	const pendingRetypes = unbound?.retypes?.get(formUuid);

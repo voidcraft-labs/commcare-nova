@@ -114,6 +114,7 @@ import { subcaseBlockName } from "@/lib/domain/basicCaseSlots";
 import {
 	automaticCarriedTypes,
 	automaticCarryInputs,
+	firstMenuCaseSupplier,
 	hasAndroidCarry,
 	hasAutomaticCarry,
 	linkTypesDependOnLayout,
@@ -550,6 +551,7 @@ function makeSink(
 // Relation-dependent carriers are re-extracted when a writer or typed load
 // elsewhere changes the destinations, or an open read gains a declaration.
 const RELATION_CATALOG_TARGET = "case-relation-catalog";
+const FIRST_MENU_SUPPLIER = "first-menu-case-supplier";
 
 // Changing a sibling can make this menu Advanced. That can move a guard
 // onto a load or narrow the types available to a form through browse.
@@ -1754,7 +1756,7 @@ function queuedReceivers(doc: BlueprintDoc, entry: Uuid) {
 			return;
 		const inputs = automaticCarryInputs(doc, source.uuid);
 		for (const { target, earlier } of inputs?.targets ?? [])
-			if (earlier?.some((step) => step.entry === entry)) targets.add(target);
+			if (earlier?.some((step) => step.target === entry)) targets.add(target);
 	};
 	// A link to this same form has no inbound entity edge.
 	const form = doc.forms[entry];
@@ -1778,6 +1780,7 @@ function relationEvidence(
 	carrier: string,
 	batch: ReferenceIndexBatch,
 ): string {
+	if (carrier === FIRST_MENU_SUPPLIER) return firstMenuCaseSupplier(doc) ?? "";
 	const uuid = uuidSchema.safeParse(carrier);
 	if (!uuid.success) return "";
 	const form = ownRecordValue(doc.forms, carrier);
@@ -2477,12 +2480,22 @@ export function planReferenceIndexMaintenance(
 			before.set(uuid, relationEvidence(doc, uuid, batch));
 		else watchLayout(uuid);
 	};
+	// Back can keep Home's first choice for a form on a different screen.
+	// Compare both the supplier and what it offers. A survey can break the
+	// common prefix, and the first supplier can appear on this very edit.
+	const watchHome = () => {
+		if (!declaresAndroid(doc) || before.has(FIRST_MENU_SUPPLIER)) return;
+		const supplier = firstMenuCaseSupplier(doc);
+		before.set(FIRST_MENU_SUPPLIER, supplier ?? "");
+		watchEntry(supplier);
+	};
 	// Previous keeps the choices common to the forms on this screen.
 	// An entry that writes nothing can shorten that prefix or restore it
 	// when removed or given the same first choice.
 	const screens = new Set<string>();
 	const watchScreen = (menu: Uuid) => {
 		if (!declaresAndroid(doc)) return;
+		if (doc.modules[menu]?.formsInMenuAbove) watchHome();
 		const screen = menuScreenOf(doc, menu);
 		const key = menuScreenKey(screen);
 		if (screens.has(key)) return;
@@ -2593,13 +2606,16 @@ export function planReferenceIndexMaintenance(
 				watchLoadTags(mut.uuid);
 			break;
 		case "holdPlacements":
-			for (const hold of mut.holds)
-				if (
+			for (const hold of mut.holds) {
+				if (hold.target === "module-kind") watchSelections(hold.moduleUuid);
+				else if (
 					hold.target === "form-selection" ||
 					hold.target === "case-operation" ||
-					hold.target === "own-close"
+					hold.target === "own-close" ||
+					hold.target === "basic-opening"
 				)
 					watchLoadTags(hold.formUuid);
+			}
 			break;
 		case "addField":
 			watchLayout(addedTo);
@@ -2628,7 +2644,9 @@ export function planReferenceIndexMaintenance(
 				"default_value" in mut.patch ||
 				"askForConfirmation" in mut.patch ||
 				"banner" in mut.patch ||
-				((mut.targetKind === "group" || mut.targetKind === "hidden") &&
+				((mut.targetKind === "group" ||
+					mut.targetKind === "hidden" ||
+					mut.targetKind === "repeat") &&
 					"relevant" in mut.patch)
 			)
 				watchLayout(findContainingForm(doc, mut.uuid));
@@ -2647,6 +2665,7 @@ export function planReferenceIndexMaintenance(
 			break;
 		}
 		case "addModule":
+			if (mut.module.formsInMenuAbove) watchHome();
 			watchSelections(mut.module.uuid);
 			break;
 		case "removeModule":
@@ -2667,10 +2686,12 @@ export function planReferenceIndexMaintenance(
 			break;
 		case "updateModule": {
 			const parent = doc.modules[mut.uuid]?.parentModuleUuid;
+			if (mut.patch.formsInMenuAbove) watchHome();
 			if (parent && mut.patch.formsInMenuAbove) watchScreen(parent);
 			if (
 				mut.listedForm ||
 				"caseListRegistrationForm" in mut.patch ||
+				"autoSelectSingle" in mut.patch ||
 				"caseType" in mut.patch ||
 				"parentCaseModuleUuid" in mut.patch ||
 				"hiddenFromMenu" in mut.patch ||

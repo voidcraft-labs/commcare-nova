@@ -254,7 +254,11 @@ it("keeps the Basic list’s selected type on an automatic Android form link", (
 	check(false);
 });
 
-function queuedVisit(link: "automatic" | "explicit", note: "text" | "date") {
+function queuedVisit(
+	link: "automatic" | "explicit",
+	note: "text" | "date",
+	...otherMenus: ReturnType<typeof visitMenu>["menu"][]
+) {
 	const first = visitMenu("Start");
 	const review = visitMenu("Review");
 	const finish = visitMenu("Finish");
@@ -267,7 +271,7 @@ function queuedVisit(link: "automatic" | "explicit", note: "text" | "date") {
 			},
 			{ name: "village", properties: [] },
 		],
-		modules: [first.menu, review.menu, finish.menu],
+		modules: [first.menu, review.menu, finish.menu, ...otherMenus],
 	});
 	doc.appSettings.runsOnlyOn = "android";
 	if (link === "explicit")
@@ -403,6 +407,85 @@ it.each(["Web Apps", "Finish first", "Review disabled", "direct link"])(
 		expect(graph.edges("reviewed", "referral")).toEqual([]);
 	},
 );
+
+it("allows two choices queued for Review and Finish to name the same visit", () => {
+	const { doc, start, finish } = queuedVisit("explicit", "text");
+	const choice = (tag: string): FormCaseSelection => ({
+		uuid: testUuid(tag),
+		name: tag,
+		tag,
+		caseType: "visit",
+		source: { kind: "choose", module: doc.moduleOrder[0] },
+	});
+	const second = choice("second");
+	start.caseSelections = [choice("first"), second];
+	// Review automatically takes the first visit. Finish requests the second.
+	finish.link.datums = [
+		{
+			name: { kind: "selected-case", module: finish.moduleUuid },
+			xpath: term({
+				kind: "session-datum",
+				datum: { kind: "form-selection", selection: second.uuid },
+			}),
+		},
+	];
+	assertAdmittedDoc(doc);
+	const graph = appCaseRelationCatalog(doc);
+	expect(graph.edges("visit", "referral")).toEqual([referral]);
+	expect(graph.edges("reviewed", "referral")).toEqual([referral]);
+});
+
+it("carries Review's type change through a link from Plain while Finish waits", () => {
+	const plain = visitMenu("Plain");
+	const { doc, start, review, finish } = queuedVisit(
+		"automatic",
+		"text",
+		plain.menu,
+	);
+	start.formLinks = [plain.link, finish.link];
+	doc.forms[plain.formUuid].formLinks = [review.link];
+	assertAdmittedDoc(doc);
+	const graph = appCaseRelationCatalog(doc);
+	expect(graph.edges("visit", "referral")).toEqual([referral]);
+	expect(graph.edges("reviewed", "referral")).toEqual([referral]);
+});
+
+it("opens Otherwise Review before an unconditional Finish on Android", () => {
+	const { doc, start, review, finish } = queuedVisit("automatic", "text");
+	// Only the menu has a condition. Its failure leaves both forms on the stack.
+	start.formLinks = [
+		finish.link,
+		{
+			uuid: testUuid("disabled-menu"),
+			target: { type: "module", moduleUuid: review.moduleUuid },
+			condition: { kind: "match-none" },
+		},
+	];
+	start.otherwise = { kind: "link", ...review.link };
+	assertAdmittedDoc(doc);
+	const graph = appCaseRelationCatalog(doc);
+	expect(graph.edges("visit", "referral")).toEqual([referral]);
+	expect(graph.edges("reviewed", "referral")).toEqual([referral]);
+});
+
+it("keeps a guarded Review separate from its Otherwise Finish", () => {
+	const { doc, start, review, finish } = queuedVisit("automatic", "date");
+	review.link.datums = [
+		{
+			name: { kind: "selected-case", module: review.moduleUuid },
+			xpath: term({
+				kind: "session-datum",
+				datum: { kind: "selected-case", module: doc.moduleOrder[0] },
+			}),
+		},
+	];
+	start.formLinks = [review.link];
+	start.otherwise = { kind: "link", ...finish.link };
+	assertAdmittedDoc(doc);
+	const graph = appCaseRelationCatalog(doc);
+	expect(graph.edges("visit", "referral")).toEqual([referral]);
+	expect(graph.edges("reviewed", "referral")).toEqual([]);
+});
 
 it("assigns the menu type only when a shared row saves links without answers", () => {
 	const { doc, last, check } = linkedVisits();

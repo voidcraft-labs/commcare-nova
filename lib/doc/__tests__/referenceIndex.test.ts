@@ -1598,6 +1598,9 @@ describe("incremental maintenance", () => {
 
 	function sharedVisit(conditions?: "text" | "choice" | "constant") {
 		const { doc, parent, household, member, check } = linkedVillageColumn();
+		// Compare conditions on one submission. Returning to the form
+		// with Previous lets the worker give a different answer next time.
+		parent.postSubmit = "app_home";
 		parent.caseSelections = [household, member];
 		const fieldUuid = uuidByFieldId(doc, "member_note");
 		const answer = formField(fieldUuid);
@@ -1686,6 +1689,7 @@ describe("incremental maintenance", () => {
 				id: "other_entry",
 				type: "followup",
 				name: "Other entry",
+				postSubmit: "app_home",
 				shadowOf: {
 					form: parent.uuid,
 					selections: [
@@ -2361,6 +2365,54 @@ describe("incremental maintenance", () => {
 				LOOKUP_CONTEXT_UNAVAILABLE,
 			),
 		).toEqual(full);
+	});
+
+	it("refreshes a linked column when Back keeps a different case from Home on Android", () => {
+		const { doc, parent, own, check } = memberUpdate("link");
+		doc.appSettings.runsOnlyOn = "android";
+		delete parent.caseSelections;
+		delete own.writes;
+		own.placement = {
+			kind: "save-to-case",
+			path: ["nova_operations", "save_guardian"],
+			noImplicitUpdate: true,
+		};
+		for (const form of Object.values(doc.forms)) form.postSubmit = "app_home";
+		// Members saves the link. The first choice at Home can supply its
+		// ID after Back even though Members still has a separate screen.
+		doc.moduleOrder = [chosen.households, chosen.villages, chosen.members];
+		doc.modules[chosen.villages].formsInMenuAbove = true;
+		doc.refIndex = buildReferenceIndex(doc);
+		check(doc, false);
+		const changed = edit(doc, {
+			kind: "updateModule",
+			uuid: chosen.households,
+			patch: { formsInMenuAbove: true },
+		});
+		check(changed, true);
+		const reordered = edit(changed, {
+			kind: "moveModule",
+			uuid: chosen.households,
+			parentModuleUuid: null,
+			after: chosen.villages,
+		});
+		check(reordered, false);
+		// An Advanced load in the other menu breaks the shared first choice.
+		check(
+			edit(reordered, {
+				kind: "updateModule",
+				uuid: chosen.households,
+				patch: { autoSelectSingle: true },
+			}),
+			true,
+		);
+		check(
+			edit(doc, {
+				kind: "setAppSettings",
+				settings: { runsOnlyOn: "web-apps" },
+			}),
+			true,
+		);
 	});
 
 	it("refreshes a linked column when Previous can keep a choice across sibling forms", () => {
@@ -3289,6 +3341,19 @@ describe("incremental maintenance", () => {
 		const plan = planReferenceIndexMaintenance(empty, add);
 		expect(plan.previousRelationEvidence?.has(parent.uuid)).toBe(false);
 		check(edit(empty, add), true);
+	});
+
+	it("allows another answer when Previous reopens the shared visit on the converted case", () => {
+		const { shared, uuid, check } = sharedVisit("text");
+		check(shared, true);
+		check(
+			edit(shared, {
+				kind: "updateForm",
+				uuid,
+				patch: { postSubmit: "previous" },
+			}),
+			false,
+		);
 	});
 
 	it("rules out a shared ID again when the answer separating two changes arrives", () => {
