@@ -86,11 +86,11 @@ import {
 	automaticLinkedCaseCollection,
 	carriedCasesFromPatch,
 	carriedFormChoices,
+	linkedCaseReplay,
 	type PreviewAfterSubmitFrame,
 	type PreviewRegistrationReturnFrame,
 	previewMenuSelectionsAfterTargetCases,
 	previewTargetHasSelectedCase,
-	rechecksLinkedCase,
 	settleAfterSubmitRoute,
 } from "@/lib/preview/afterSubmitRouting";
 import {
@@ -2773,12 +2773,12 @@ function ReadyFormScreen({
 			 * signed opening checks its choice. Previous ends on the menu, so it
 			 * has to check the list here without opening a form. */
 			const rechecks = platformRules.automaticChoiceRewind === "recheck-list";
-			const recheckLinked =
+			const linkedReplay =
 				linkedCase !== undefined &&
 				route.kind === "form" &&
 				// A registration can mint an ID and then skip the create.
 				(!linkedRegistration || linkedType !== undefined) &&
-				rechecksLinkedCase(
+				linkedCaseReplay(
 					doc,
 					route,
 					linkedChild ? [linkedCase.caseId] : resultCaseIds,
@@ -2816,7 +2816,7 @@ function ReadyFormScreen({
 					if (shared.implicit) {
 						if (
 							linkedCase?.caseId &&
-							(recheckLinked || entryWalksChoices(doc, route.formUuid))
+							(linkedReplay || entryWalksChoices(doc, route.formUuid))
 						)
 							caseId = linkedCase.caseId;
 					} else
@@ -3176,16 +3176,13 @@ function ReadyFormScreen({
 									},
 								}
 							: undefined;
-					const carried = carriedFormChoices(route.caseSelections);
+					const carried =
+						linkedReplay || carriedFormChoices(route.caseSelections);
 					setPreviewCaseTarget({
 						formUuid: route.formUuid,
 						// A link to this same form can leave the screen mounted.
 						// The entry named on its receipt has already submitted.
 						formEntryKey: next.entryKey ?? uuidv4(),
-						// Start a signed walk even if this submission changed
-						// no local rows. The bound ID is checked on opening.
-						...(recheckLinked && { entryChoices: [] }),
-						...carried,
 						menuChoiceOnRewind: linkChoice,
 						...(recordSelection && { recordSelection }),
 						openedByLink: true,
@@ -3210,6 +3207,9 @@ function ReadyFormScreen({
 											: { caseData: targetFormCaseData }),
 									}
 								: {}),
+						// A physical picker supplies the ID in the signed walk,
+						// even when this submission changed no local rows.
+						...carried,
 						caseDatabase: refreshedCaseDatabase,
 					});
 					settleAttempt({ kind: "idle" });
@@ -3218,7 +3218,10 @@ function ReadyFormScreen({
 						carried.entryChoices ||
 						(route.carried.kind === "carried" && route.carried.caseId !== "")
 					)
-						recordFrameChoices(route.moduleUuid, carried.entryChoices);
+						recordFrameChoices(
+							route.moduleUuid,
+							carried.entryChoices?.length ? carried.entryChoices : undefined,
+						);
 					return;
 				}
 				/* Neither is ever pushed: each fails as its frame is routed. */

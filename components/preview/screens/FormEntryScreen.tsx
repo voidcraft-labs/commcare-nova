@@ -42,7 +42,11 @@ import {
 	restoreOpeningCases,
 } from "@/lib/preview/engine/formOpeningSnapshot";
 import { withNavigationWidth } from "@/lib/preview/engine/previewDevice";
-import { openingEntryChoices } from "@/lib/preview/engine/previousTask";
+import {
+	openingEntryChoices,
+	previousTaskShortcutPicker,
+	shortcutOpeningChoice,
+} from "@/lib/preview/engine/previousTask";
 import { readSharedMenuCase } from "@/lib/preview/engine/sharedMenuCase";
 import type { PreviewScreen } from "@/lib/preview/engine/types";
 import { useCaseListRegistrationAdmission } from "@/lib/preview/hooks/useCaseListRegistrationAdmission";
@@ -518,8 +522,33 @@ function ConfiguredFormEntry({
 	const firstMenuSupplier = menuCaseContext.selectedCase?.firstMenuSupplier;
 	const recordSelection =
 		target?.recordSelection ?? menuCaseContext.selectedCase?.recordSelection;
+	// A retained command may just have asked for the case on its
+	// original menu. Replay that exact picker. A fresh shortcut launch
+	// binds its own list's choice, as does Android's retained receipt.
+	const walkedPicker =
+		!endpointOpenedForm &&
+		!recordSelection &&
+		!firstMenuSupplier &&
+		held?.length === 1
+			? shortcutOpeningChoice(
+					doc,
+					screen.moduleUuid,
+					screen.formUuid,
+					held[0].caseId,
+					linkedChoices,
+					task,
+					device.platform,
+				)
+			: undefined;
+	const carried =
+		walkedPicker && held
+			? [{ selectionUuid: walkedPicker.selectionUuid, caseId: held[0].caseId }]
+			: linkedChoices;
 	const selectingMenu =
-		recordSelection?.sourceModule ?? firstMenuSupplier ?? screen.moduleUuid;
+		recordSelection?.sourceModule ??
+		firstMenuSupplier ??
+		walkedPicker?.moduleUuid ??
+		screen.moduleUuid;
 	const parentChoices = useMemo(() => {
 		const chosen: Record<string, string[]> = {};
 		for (const { detail } of previewCaseSelectionPath(doc, selectingMenu).slice(
@@ -563,6 +592,7 @@ function ConfiguredFormEntry({
 			autoSettled,
 			parentChoices,
 			firstMenuSupplier,
+			selectionUuid: walkedPicker?.selectionUuid,
 			recordSelection,
 			linkedChoices,
 			androidEntryPoint,
@@ -582,6 +612,7 @@ function ConfiguredFormEntry({
 			autoSettled,
 			parentChoices,
 			firstMenuSupplier,
+			walkedPicker?.selectionUuid,
 			recordSelection,
 			linkedChoices,
 			androidEntryPoint,
@@ -784,7 +815,9 @@ function ConfiguredFormEntry({
 								: {
 										...(recordSelection
 											? { recordSelection }
-											: { bound: bound?.map((choice) => choice.caseId) }),
+											: !walkedPicker && {
+													bound: bound?.map((choice) => choice.caseId),
+												}),
 										firstMenuSupplier,
 										...(registrationHost && { registrationHost }),
 										parentChoices,
@@ -795,7 +828,7 @@ function ConfiguredFormEntry({
 											...entrySupplies,
 											creations: [...entrySupplies.creations],
 										},
-										carried: linkedChoices?.map((row) => ({
+										carried: carried?.map((row) => ({
 											selection: row.selectionUuid,
 											caseId: row.caseId,
 										})),
@@ -842,10 +875,17 @@ function ConfiguredFormEntry({
 	// A separate Browse command puts the choice after the form command.
 	// The link's rejected record must disappear from the trail. Back
 	// restores the signed picker without launching the link again.
+	const linkedPicker =
+		opening?.next &&
+		previousTaskShortcutPicker(doc, screen.moduleUuid, screen.formUuid);
+	const retriesOwner =
+		linkedPicker &&
+		opening?.next?.moduleUuid === linkedPicker.moduleUuid &&
+		opening.next.selectionUuid === linkedPicker.selectionUuid;
 	const retryingLinkedCase =
 		(target?.openedByLink || stored?.next !== undefined) &&
 		!ownChoices &&
-		opening?.next?.moduleUuid === screen.moduleUuid;
+		(opening?.next?.moduleUuid === screen.moduleUuid || retriesOwner);
 	/* Each opening this entry loads is saved on the session once. A later
 	 * session change that drops it (a submission's next task, a new case)
 	 * leaves it dropped, rather than handing the next entry of this form the
@@ -864,7 +904,11 @@ function ConfiguredFormEntry({
 				retryingLinkedCase ||
 				(opening.next &&
 					opening.next.selectionUuid === target?.menuChoiceOnRewind);
-			if (rewound) setMenuSelection(screen.moduleUuid, undefined);
+			if (rewound) {
+				setMenuSelection(screen.moduleUuid, undefined);
+				if (retriesOwner && opening.next)
+					setMenuSelection(opening.next.moduleUuid, undefined);
+			}
 			setTarget({
 				...target,
 				...(rewound && { cases: undefined, caseData: undefined }),
@@ -877,6 +921,7 @@ function ConfiguredFormEntry({
 		opening,
 		stored,
 		retryingLinkedCase,
+		retriesOwner,
 		session,
 		run,
 		setTarget,
@@ -885,6 +930,7 @@ function ConfiguredFormEntry({
 		screen.formUuid,
 		screen.moduleUuid,
 	]);
+	const resetSelection = walkedPicker?.selectionUuid;
 	const restart = useCallback(() => {
 		setFailedChoice(undefined);
 		setEntry(uuidv4());
@@ -892,10 +938,18 @@ function ConfiguredFormEntry({
 			...target,
 			formUuid: screen.formUuid,
 			opening: undefined,
-			entryChoices: [],
+			entryChoices:
+				resetSelection && bound
+					? [
+							{
+								selectionUuid: resetSelection,
+								caseId: bound[0].caseId,
+							},
+						]
+					: [],
 			cases: bound,
 		});
-	}, [target, screen.formUuid, setTarget, bound]);
+	}, [target, screen.formUuid, setTarget, bound, resetSelection]);
 	// Back can restore an earlier choice at this same form address. Forward
 	// can revisit the same signed opening, with its Search still standing.
 	const choiceFailure =

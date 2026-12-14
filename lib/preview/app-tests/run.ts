@@ -1873,23 +1873,30 @@ async function advanceAppTestOnScreen(
 		}
 		case "form": {
 			if (screen.kind === "menu" || screen.kind === "home") {
-				/* A form the screen lists, its own menu's or that of a menu
-				 * showing its forms here, opens from its own menu. */
-				const listed = appTestScreenForms(
+				// The same form can appear on this screen through two menus.
+				// Only a single visible route identifies the worker's list.
+				const routes = appTestScreenForms(
 					context,
 					state,
 					screen.kind === "home" ? null : screen.moduleUuid,
-				).find((item) => item.form.uuid === action.formUuid);
+				).filter(
+					(item) =>
+						item.form.uuid === action.formUuid && item.visibility === "shown",
+				);
+				const [listed] = routes;
 				if (listed === undefined)
 					throw new AppTestActionError(
 						"This form is not available on the current menu.",
 					);
-				if (listed.visibility === "shown")
-					requireAndroidChoiceIcon(
-						context,
-						state.platform,
-						context.doc.forms[action.formUuid],
+				if (routes.some((item) => item.moduleUuid !== listed.moduleUuid))
+					throw new AppTestActionError(
+						"This form appears more than once on this screen. App Tests can’t tell which menu to open it from.",
 					);
+				requireAndroidChoiceIcon(
+					context,
+					state.platform,
+					context.doc.forms[action.formUuid],
+				);
 				next = {
 					...state,
 					screen: enterAppTestForm(

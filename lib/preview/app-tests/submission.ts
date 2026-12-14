@@ -15,7 +15,7 @@ import {
 	appHomeLanding,
 	carriedFormChoices,
 	carriesNamedChoice,
-	rechecksLinkedCase,
+	linkedCaseReplay,
 } from "../afterSubmitRouting";
 import {
 	afterSubmitPath,
@@ -507,7 +507,7 @@ export async function submitAppTest(
 			const replay =
 				context.rules.automaticChoiceRewind === "keep-result"
 					? created || carriesNamedChoice(target)
-					: rechecksLinkedCase(
+					: linkedCaseReplay(
 							context.doc,
 							target,
 							created ? [linkedId] : selected,

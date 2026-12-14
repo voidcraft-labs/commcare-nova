@@ -133,7 +133,7 @@ import {
 } from "./openingSearchAnswers";
 import { resolveAuthorizedPreviewContext } from "./previewAuthorization";
 import { atNavigationWidth, type PreviewDevice } from "./previewDevice";
-import { sharedMenuChoice } from "./previousTask";
+import { previousTaskShortcutPicker, sharedMenuChoice } from "./previousTask";
 import {
 	SearchChoiceUnavailable,
 	searchClaimFailure,
@@ -1239,16 +1239,22 @@ async function readOpening(
 			args.parentChoices ?? prior.parentChoices ?? {};
 		const implicit = entrySelectionSettings(owner) === undefined;
 		const advancedEntry = menuEntriesAreAdvanced(doc, args.module);
-		const shortcutList =
-			implicit && advancedEntry
-				? doc.modules[args.module]?.formsFromMenu?.menuUuid
+		// A bound case came from the shortcut's own browse list. Only
+		// a walk of its original picker checks the owning menu's list.
+		const picker = previousTaskShortcutPicker(doc, args.module, args.form);
+		const walkedPicker =
+			picker &&
+			!bound.length &&
+			args.carried?.length === 1 &&
+			args.carried[0].selection === picker.selectionUuid
+				? picker
 				: undefined;
 		const selectingMenu =
 			args.recordSelection?.sourceModule ??
 			prior.recordSelection?.sourceModule ??
 			args.firstMenuSupplier ??
 			prior.firstMenuSupplier ??
-			shortcutList ??
+			walkedPicker?.moduleUuid ??
 			args.module;
 		const chain = previewCaseSelectionPath(doc, selectingMenu).slice(0, -1);
 		const keepsResult = platformRules.automaticChoiceRewind === "keep-result";
@@ -1266,8 +1272,8 @@ async function readOpening(
 			(implicit
 				? !previous &&
 					(keepsResult || (!chain.length && !inline)) &&
-					!args.carried?.length &&
-					bound.length === 1
+					((!args.carried?.length && bound.length === 1) ||
+						(!keepsResult && walkedPicker))
 				: (args.carried ?? prior.carried)?.length && !args.bound?.length)
 				? await verifiedAutomaticCaseCarry(
 						doc,
@@ -1388,8 +1394,9 @@ async function readOpening(
 			const walks =
 				bound.length === 0 &&
 				(entryWalksChoices(doc, args.form) ||
+					walkedPicker ||
 					(!keepsResult &&
-						shortcutList &&
+						picker &&
 						args.carried?.length === 0 &&
 						sharedMenuChoice(doc, args.form, args.module)?.implicit));
 			if (
@@ -1505,7 +1512,10 @@ async function readOpening(
 				...chain
 					.map(({ detail }) => detail)
 					.filter((menu) => parentChoices[menu]?.length),
-				...(bound.length > 0 ? [selectingMenu] : []),
+				// A retained command on a shortcut can ask on the owner's
+				// list. Its companion ran on that list before the form opened,
+				// even though the choice now travels with the entry walk.
+				...(bound.length > 0 || walkedPicker ? [selectingMenu] : []),
 			];
 			const receipts = new Map(
 				args.androidLookup.map((receipt) => [receipt.moduleUuid, receipt]),
@@ -1518,6 +1528,25 @@ async function readOpening(
 			for (const menu of listOrder) {
 				const receipt = receipts.get(menu);
 				if (!receipt) continue;
+				if (walkedPicker && menu === selectingMenu) {
+					const command = receipt.command;
+					const target = command?.kind === "search" ? command.forForm : command;
+					const matches =
+						target &&
+						"form" in target &&
+						target.module === args.module &&
+						target.form === args.form;
+					const fromList =
+						command?.kind === "search"
+							? command.module === menu && (!command.forForm || matches)
+							: matches;
+					if (
+						menu !== walkedPicker.moduleUuid ||
+						args.carried?.[0].androidLookup ||
+						!fromList
+					)
+						return unavailable;
+				}
 				const earlier = caseListStepSession(doc, menu, {
 					menuSelections,
 					caseDatabase: snapshot,
