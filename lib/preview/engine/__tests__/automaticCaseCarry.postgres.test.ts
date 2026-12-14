@@ -176,11 +176,13 @@ type Route =
 	| "survey"
 	| "registration with a shared picker"
 	| "survey with a shared picker"
+	| "survey with a shared picker on a shortcut"
 	| "survey on its own list";
 
 function sharesReviewPicker(route: string) {
 	return (
 		route === "survey with a shared picker" ||
+		route === "survey with a shared picker on a shortcut" ||
 		route === "registration with a shared picker"
 	);
 }
@@ -329,7 +331,7 @@ function linkedVisits(route: Route, visitFilter?: Expression) {
 	const sharedPicker = sharesReviewPicker(route);
 	const registerReview = route === "registration with a shared picker";
 	const survey =
-		route === "survey with a shared picker" ||
+		(sharedPicker && !registerReview) ||
 		route === "survey" ||
 		route === "survey on its own list";
 	const previous =
@@ -696,6 +698,11 @@ function linkedVisits(route: Route, visitFilter?: Expression) {
 						},
 						...(survey ? [] : (form.caseSelections ?? [])),
 					];
+				}
+				if (
+					!sharedPicker ||
+					route === "survey with a shared picker on a shortcut"
+				) {
 					doc.modules[shortcut] = {
 						uuid: shortcut,
 						id: "review_shortcut",
@@ -4394,6 +4401,8 @@ it.each([
 	["survey", true],
 	["survey with a shared picker", false],
 	["survey with a shared picker", true],
+	["survey with a shared picker on a shortcut", false],
+	["survey with a shared picker on a shortcut", true],
 	["registration with a shared picker", false],
 ] as const)(
 	"resumes Android Previous from a %s with a named Search choice (fallback %s)",
@@ -4404,11 +4413,12 @@ it.each([
 			route,
 			{ fallback },
 		);
+		const viaShortcut = route === "survey with a shared picker on a shortcut";
 		const request = {
 			app,
 			blueprintDigest,
 			run,
-			module: reviews,
+			module: viaShortcut ? shortcut : reviews,
 			form: review,
 			entry: testUuid("survey-entry"),
 		};
@@ -4460,7 +4470,7 @@ it.each([
 					: { kind: "survey" as const }),
 				entryKey: request.entry,
 				formUuid: review,
-				formOpening: { run, module: reviews, evidence: opened.evidence },
+				formOpening: { run, module: request.module, evidence: opened.evidence },
 				attachmentRefs: [],
 			},
 			app,
@@ -4488,9 +4498,10 @@ it.each([
 				}),
 			);
 		}
-		const task = resolvePreviousTask({
+		const previous = {
 			doc,
 			formUuid: review,
+			routeModuleUuid: request.module,
 			platform: device.platform,
 			submittedCaseIds: result.kind === "registration" ? [result.caseId] : [],
 			submittedRows: result.caseDatabasePatch?.rows,
@@ -4500,11 +4511,16 @@ it.each([
 			caseDatabase: result.caseDatabasePatch
 				? overlayCaseDatabasePatch(opening, result.caseDatabasePatch)
 				: opening,
-		});
+		};
+		if (register)
+			expect(() =>
+				resolvePreviousTask({ ...previous, entryChoices: [] }),
+			).toThrow("The preceding task's selected records are unavailable.");
+		const task = resolvePreviousTask(previous);
 		if (sharedPicker) {
 			expect(task.destination).toMatchObject({
 				kind: "menu",
-				moduleUuid: reviews,
+				moduleUuid: request.module,
 			});
 			const form = doc.formOrder[reviews][1];
 			const choices = previousTaskFormChoices(
@@ -4512,6 +4528,7 @@ it.each([
 				form,
 				task.selections,
 				task.sourceFormUuid,
+				request.module,
 			);
 			expect(choices).toEqual([
 				{ selectionUuid: reviewChoice, caseId: clinic.caseId },
@@ -4536,6 +4553,7 @@ it.each([
 			});
 			for (const change of [
 				{ carried: [{ selection: reviewChoice, caseId: "clinic-2" }] },
+				...(viaShortcut ? [{ module: reviews }] : []),
 				{ receiptRange: undefined },
 				{ receiptRange: { generation, last: testUuid("another-survey") } },
 			])

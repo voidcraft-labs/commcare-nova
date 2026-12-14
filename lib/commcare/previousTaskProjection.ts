@@ -7,6 +7,7 @@ import {
 	type NavigationReadFinding,
 	type Uuid,
 } from "@/lib/domain";
+import { routeContainsForm } from "@/lib/domain/listedForms";
 import { CASE_TYPE_REGEX } from "./constants";
 import { emissionPlan } from "./emissionPlan";
 import {
@@ -87,10 +88,12 @@ export function projectModuleTaskSelectionUuids(
 export function projectTaskFormSelections(
 	sourceDoc: BlueprintDoc,
 	formUuid: Uuid,
+	routeModuleUuid?: Uuid,
 ): readonly Omit<PreviousTaskSelection, "source">[] {
 	const doc = emissionPlan(sourceDoc).doc;
-	const moduleUuid = moduleUuidOfForm(doc, formUuid);
-	if (!moduleUuid) throw new Error("The next task's form is unavailable.");
+	const moduleUuid = routeModuleUuid ?? moduleUuidOfForm(doc, formUuid);
+	if (!moduleUuid || !routeContainsForm(doc, moduleUuid, formUuid))
+		throw new Error("The next task's form is unavailable.");
 	return entryFrameDatums(
 		doc,
 		formLinkProjectionContext(doc, { entryMetadataOnly: true }),
@@ -205,13 +208,20 @@ export function readPreviousTaskProjection(
 export function previousTaskFrame(
 	sourceDoc: BlueprintDoc,
 	formUuid: Uuid,
+	routeModuleUuid?: Uuid,
 ): {
 	readonly context: FormLinkProjectionContext;
 	readonly children: readonly FrameChild[];
 } {
 	const doc = emissionPlan(sourceDoc).doc;
-	const moduleUuid = moduleUuidOfForm(doc, formUuid);
-	if (!moduleUuid || !doc.forms[formUuid])
+	// A menu listing another menu's forms has its own command and
+	// common prefix. Use the same route as the submitted suite entry.
+	const moduleUuid = routeModuleUuid ?? moduleUuidOfForm(doc, formUuid);
+	if (
+		!moduleUuid ||
+		!doc.forms[formUuid] ||
+		!routeContainsForm(doc, moduleUuid, formUuid)
+	)
 		throw new Error("The preceding task's form is unavailable.");
 	const context = formLinkProjectionContext(doc, { entryMetadataOnly: true });
 	return {
@@ -324,10 +334,15 @@ export function homeSelectionConsumers(
 export function projectPreviousTask(
 	sourceDoc: BlueprintDoc,
 	formUuid: Uuid,
+	routeModuleUuid?: Uuid,
 ): PreviousTaskProjection {
-	const { context, children } = previousTaskFrame(sourceDoc, formUuid);
+	const { context, children } = previousTaskFrame(
+		sourceDoc,
+		formUuid,
+		routeModuleUuid,
+	);
 	const doc = context.expressionDoc;
-	const moduleUuid = moduleUuidOfForm(doc, formUuid);
+	const moduleUuid = routeModuleUuid ?? moduleUuidOfForm(doc, formUuid);
 	if (!moduleUuid) throw new Error("The preceding task's form is unavailable.");
 	const ownSelectionId = selectedCaseDatumId(
 		doc,

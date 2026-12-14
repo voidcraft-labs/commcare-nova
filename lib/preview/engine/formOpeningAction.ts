@@ -1708,7 +1708,8 @@ async function readOpening(
 				expected !== undefined &&
 				expected !== choice.caseId &&
 				(keepsResult ||
-					sharedMenuChoice(doc, args.form)?.selection !== choice.selection)
+					sharedMenuChoice(doc, args.form, args.module)?.selection !==
+						choice.selection)
 			)
 				return reopen;
 			let automaticCarry =

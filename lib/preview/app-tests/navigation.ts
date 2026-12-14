@@ -665,6 +665,7 @@ export function enterAppTestForm(
 					formUuid,
 					state.selections,
 					state.screen.sharedFormUuid,
+					moduleUuid,
 				)
 			: [];
 	/* A form that keeps its own choices, or whose entry opens a single match
@@ -685,6 +686,7 @@ export function enterAppTestForm(
 			selection
 				? { ...state.selections, [moduleUuid]: selection }
 				: state.selections,
+			moduleUuid,
 		);
 		if (first !== undefined)
 			return {

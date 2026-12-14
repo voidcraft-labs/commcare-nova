@@ -203,7 +203,11 @@ export async function resumeAppTestEntry(
 					delete selections[row.source.module];
 			// Even a frame retaining the command for a later picker can
 			// stop before it when the shared choice no longer qualifies.
-			const common = sharedMenuChoice(context.doc, target.formUuid);
+			const common = sharedMenuChoice(
+				context.doc,
+				target.formUuid,
+				target.moduleUuid,
+			);
 			if (
 				target.kind === "menu" ||
 				(common?.menu === target.moduleUuid &&

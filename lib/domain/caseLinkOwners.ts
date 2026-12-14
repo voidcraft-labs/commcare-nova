@@ -1491,16 +1491,19 @@ function openingChoices(
 
 /** Opening choices for a directly addressed case, before any change
  * executes. Even a single calculated choice can differ from its label.
- * Check one entry for a finding, or all entries for the app's links. */
+ * Check one entry for a finding, or all entries for the app's links.
+ * The gate supplies planned operations before the first publish. */
 export function caseEntryTypes(
 	doc: PersistableDoc,
 	formUuid: Uuid,
 	entryUuid?: Uuid,
+	operations: readonly CaseOperation[] = orderedCaseOperations(
+		doc.forms[formUuid],
+	),
 ): ReadonlyMap<Uuid, ReadonlySet<string>> {
 	const menu = firstModuleListingForm(doc.formOrder, formUuid);
 	const moduleType =
 		menu === undefined ? undefined : doc.modules[menu]?.caseType;
-	const operations = orderedCaseOperations(doc.forms[formUuid]);
 	const result = new Map<Uuid, Set<string>>();
 	const entries =
 		entryUuid === undefined ? caseLinkEntriesOf(doc, formUuid) : [entryUuid];
@@ -1924,9 +1927,11 @@ export function directLinkEffects(
 	moduleType: string | undefined,
 	order: Order,
 	entryUuid = formUuid,
+	operations: readonly CaseOperation[] = orderedCaseOperations(
+		doc.forms[formUuid],
+	),
 ): ReadonlyMap<Uuid, DirectLinkEffect> {
 	const effects = new Map<Uuid, DirectLinkEffect>();
-	const operations = orderedCaseOperations(doc.forms[formUuid]);
 	const incoming = operations.some(canWriteOpeningCase)
 		? automaticCarriedTypes(doc, entryUuid)
 		: undefined;

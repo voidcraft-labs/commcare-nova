@@ -4524,6 +4524,8 @@ async function submitFormWithinRequest(
 						committed,
 						projection.formUuid,
 						opening.choices,
+						undefined,
+						binding?.module,
 					)
 				: undefined;
 		const source = committed.forms[projection.formUuid];

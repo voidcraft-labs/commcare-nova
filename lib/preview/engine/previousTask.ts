@@ -22,7 +22,11 @@ import {
 } from "@/lib/domain/advancedEntryDatums";
 import { otherwiseMayRun } from "@/lib/domain/afterSubmit";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
-import { formRouteUuids, routeContainsForm } from "@/lib/domain/listedForms";
+import {
+	formRouteUuids,
+	menuWithInheritedCaseSettings,
+	routeContainsForm,
+} from "@/lib/domain/listedForms";
 import {
 	menuOffersRecordType,
 	moduleOwnFormsReadSearch,
@@ -98,7 +102,8 @@ export function previousTaskMenuChoice(
 	if (
 		!step ||
 		!held ||
-		step.moduleUuid !== moduleUuid ||
+		(step.moduleUuid !== moduleUuid &&
+			step.moduleUuid !== doc.modules[moduleUuid]?.formsFromMenu?.menuUuid) ||
 		(recheckMenuChoice === "shared" &&
 			(step.selectionUuid !== task.entryChoices[0]?.selectionUuid ||
 				held.caseId !== task.entryChoices[0]?.caseId))
@@ -107,6 +112,7 @@ export function previousTaskMenuChoice(
 	return {
 		kind: recheckMenuChoice,
 		moduleUuid,
+		...(step.moduleUuid !== moduleUuid && { listModuleUuid: step.moduleUuid }),
 		formUuid,
 		selectionUuid: step.selectionUuid,
 		caseId: held.caseId,
@@ -148,15 +154,17 @@ export function previousTaskRecordChoices(
 	formUuid: Uuid,
 	choices: FormOpeningProjection["choices"],
 	plan?: PreviousTaskProjection,
+	routeModuleUuid?: Uuid,
 ): FormOpeningProjection["choices"] | undefined {
 	if (choices.length < 2 || !mayReturnToPrevious(doc, doc.forms[formUuid]))
 		return;
 	const { destination, retainedSelections } =
-		plan ?? projectPreviousTask(doc, formUuid);
+		plan ?? projectPreviousTask(doc, formUuid, routeModuleUuid);
 	if (
 		destination.kind !== "record-selection" ||
 		destination.formUuid !== formUuid ||
-		destination.moduleUuid !== moduleUuidOfForm(doc, formUuid) ||
+		destination.moduleUuid !==
+			(routeModuleUuid ?? moduleUuidOfForm(doc, formUuid)) ||
 		!retainedSelections.length ||
 		retainedSelections.length >= choices.length ||
 		!retainedSelections.every(
@@ -174,14 +182,18 @@ export function previousTaskRecordChoices(
 /** A link reaches a menu's common choice before its form command. A form
  * with more pickers after the command still shares that choice, even though
  * its own Previous would pop just the last picker. */
-export function sharedMenuChoice(doc: BlueprintDoc, formUuid: Uuid) {
+export function sharedMenuChoice(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	routeModuleUuid?: Uuid,
+) {
 	const form = doc.forms[formUuid];
 	if (!form) return;
 	// Both named and implicit choices can precede the form command.
 	// Core keys the common step by datum ID, even across different forms.
 	const implicit = entrySelectionSettings(form) === undefined;
-	const menu = moduleUuidOfForm(doc, formUuid);
-	if (!menu) return;
+	const menu = routeModuleUuid ?? moduleUuidOfForm(doc, formUuid);
+	if (!menu || !routeContainsForm(doc, menu, formUuid)) return;
 	const ctx = formLinkProjectionContext(doc, { entryMetadataOnly: true });
 	const frame = formMenuFrame(doc, ctx, menu, formUuid);
 	if (!frame) return;
@@ -196,7 +208,9 @@ export function sharedMenuChoice(doc: BlueprintDoc, formUuid: Uuid) {
 	if (
 		choices.length !== 1 ||
 		choice.maximum !== undefined ||
-		choice.selectionSourceModuleUuid !== menu
+		(choice.selectionSourceModuleUuid !== menu &&
+			choice.selectionSourceModuleUuid !==
+				doc.modules[menu]?.formsFromMenu?.menuUuid)
 	)
 		return;
 	// The primary may be a later choice of exactly the same type.
@@ -211,7 +225,7 @@ export function sharedMenuChoice(doc: BlueprintDoc, formUuid: Uuid) {
 	if (
 		selection?.source.kind === "choose" &&
 		!selection.source.under &&
-		selection.source.module === menu &&
+		selection.source.module === choice.selectionSourceModuleUuid &&
 		selection.caseType === choice.caseType
 	)
 		return {
@@ -228,13 +242,15 @@ function previousMenuChoice(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	{ destination, retainedSelections }: PreviousTaskProjection,
+	routeModuleUuid?: Uuid,
 ) {
 	if (destination.kind !== "menu" || retainedSelections.length !== 1) return;
 	const menu = destination.moduleUuid;
-	if (menu !== moduleUuidOfForm(doc, formUuid)) return;
+	if (menu !== (routeModuleUuid ?? moduleUuidOfForm(doc, formUuid))) return;
 	const [kept] = retainedSelections;
 	if (
-		kept.moduleUuid !== menu ||
+		(kept.moduleUuid !== menu &&
+			kept.moduleUuid !== doc.modules[menu]?.formsFromMenu?.menuUuid) ||
 		kept.cardinality !== "one" ||
 		kept.selectionUuids?.length !== 1
 	)
@@ -246,7 +262,7 @@ function previousMenuChoice(
 	if (
 		choice?.source.kind === "choose" &&
 		!choice.source.under &&
-		choice.source.module === menu &&
+		choice.source.module === kept.moduleUuid &&
 		kept.caseType === choice.caseType
 	)
 		return {
@@ -289,13 +305,15 @@ export function previousTaskCaseCarry(
 	if (
 		!target ||
 		target.hiddenFromMenu ||
-		moduleUuidOfForm(doc, form) !== module
+		!routeContainsForm(doc, module, source) ||
+		!routeContainsForm(doc, module, form)
 	)
 		return;
 	const kept = previousMenuChoice(
 		doc,
 		source,
-		projectPreviousTask(doc, source),
+		projectPreviousTask(doc, source, module),
+		module,
 	);
 	if (kept?.menu !== module) return;
 	const opened = openingChoices?.get(kept.selection);
@@ -374,14 +392,14 @@ function sharedFormMenuSelection(
 ): Uuid | undefined {
 	const target = doc.forms[form];
 	if (!target || target.hiddenFromMenu) return;
-	const kept = sharedMenuChoice(doc, source);
+	const kept = sharedMenuChoice(doc, source, module);
 	if (
 		!kept ||
 		kept.menu !== module ||
 		(supplier && kept.selection !== supplier)
 	)
 		return;
-	const next = sharedMenuChoice(doc, form);
+	const next = sharedMenuChoice(doc, form, module);
 	if (next?.menu !== module || next.datumId !== kept.datumId) return;
 	return next.selection;
 }
@@ -393,12 +411,16 @@ export function previousTaskFormChoices(
 	formUuid: Uuid,
 	selections: Readonly<Record<string, PreviewMenuCaseSelection>>,
 	sourceFormUuid?: Uuid,
+	routeModuleUuid?: Uuid,
 ): readonly PreviewEntryChoice[] {
 	if (!sourceFormUuid) return [];
-	const menu = moduleUuidOfForm(doc, formUuid);
+	const menu = routeModuleUuid ?? moduleUuidOfForm(doc, formUuid);
 	if (!menu) return [];
 	const held = selections[menu];
-	if (held?.cases.length !== 1 || held.caseType !== doc.modules[menu]?.caseType)
+	if (
+		held?.cases.length !== 1 ||
+		held.caseType !== menuWithInheritedCaseSettings(doc, menu)?.caseType
+	)
 		return [];
 	if (held.sharedChoice && held.sharedChoice.formUuid !== sourceFormUuid)
 		return [];
@@ -484,6 +506,7 @@ export function previousTaskFormSelectors(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	selections: Readonly<Record<string, PreviewMenuCaseSelection>>,
+	routeModuleUuid?: Uuid,
 ): readonly Uuid[] {
 	if (!moduleUuidOfForm(doc, formUuid))
 		throw new Error("The next task's form is unavailable.");
@@ -491,20 +514,22 @@ export function previousTaskFormSelectors(
 	// even use the same list as the first without sharing its selected ID.
 	if (entrySelectionSettings(doc.forms[formUuid]) !== undefined) return [];
 	const source = { ...doc, caseTypes: doc.caseTypes ?? [] };
-	return projectTaskFormSelections(doc, formUuid).flatMap((required) => {
-		const held = previewMenuCaseContext(
-			source,
-			required.moduleUuid,
-			selections,
-		).selectedCase;
-		if (held === undefined) return [required.moduleUuid];
-		if (
-			held.caseType !== required.caseType ||
-			held.cases.length > required.maximum
-		)
-			throw new Error("The next task's selected records are unavailable.");
-		return [];
-	});
+	return projectTaskFormSelections(doc, formUuid, routeModuleUuid).flatMap(
+		(required) => {
+			const held = previewMenuCaseContext(
+				source,
+				required.moduleUuid,
+				selections,
+			).selectedCase;
+			if (held === undefined) return [required.moduleUuid];
+			if (
+				held.caseType !== required.caseType ||
+				held.cases.length > required.maximum
+			)
+				throw new Error("The next task's selected records are unavailable.");
+			return [];
+		},
+	);
 }
 
 /** Resolve against the submitting entry plus its transaction receipt. No
@@ -513,6 +538,7 @@ export function previousTaskFormSelectors(
 export function resolvePreviousTask(args: {
 	readonly doc: BlueprintDoc;
 	readonly formUuid: Uuid;
+	readonly routeModuleUuid?: Uuid;
 	readonly submittedCaseIds: readonly string[];
 	/** Android can keep an earlier choice through successive submissions.
 	 * Its type may have changed either on this save or before this entry. */
@@ -527,17 +553,26 @@ export function resolvePreviousTask(args: {
 	readonly entryChoices?: readonly PreviewEntryChoice[];
 	readonly caseDatabase: CaseDatabaseSnapshot;
 }): PreviousTask {
-	const plan = projectPreviousTask(args.doc, args.formUuid);
+	const plan = projectPreviousTask(
+		args.doc,
+		args.formUuid,
+		args.routeModuleUuid,
+	);
 	const selections: Record<string, PreviewMenuCaseSelection> = {};
 	const entryChoices: PreviewEntryChoice[] = [];
 	const rowById = new Map(
 		args.caseDatabase.rows.map((row) => [row.case_id, row]),
 	);
 	const form = args.doc.forms[args.formUuid];
-	const kept = previousMenuChoice(args.doc, args.formUuid, plan);
+	const kept = previousMenuChoice(
+		args.doc,
+		args.formUuid,
+		plan,
+		args.routeModuleUuid,
+	);
 	const shared =
 		kept && entrySelectionSettings(form) !== undefined
-			? sharedMenuChoice(args.doc, args.formUuid)
+			? sharedMenuChoice(args.doc, args.formUuid, args.routeModuleUuid)
 			: undefined;
 	const keepsSession =
 		previewPlatformRules(args.platform).poppedEntrySelections === "session";
@@ -553,7 +588,7 @@ export function resolvePreviousTask(args: {
 		args.submittedCaseIds.length === 1;
 	const beforeCommand =
 		!keepsSession && plan.destination.kind === "record-selection"
-			? sharedMenuChoice(args.doc, args.formUuid)
+			? sharedMenuChoice(args.doc, args.formUuid, args.routeModuleUuid)
 			: undefined;
 	const priorChoices =
 		plan.destination.kind === "record-selection" && args.entryChoices
@@ -565,6 +600,7 @@ export function resolvePreviousTask(args: {
 						caseId,
 					})),
 					plan,
+					args.routeModuleUuid,
 				)
 			: undefined;
 	// Formplayer resets and replays choices from the first menu. Without a
@@ -657,8 +693,10 @@ export function resolvePreviousTask(args: {
 				caseId: walked.caseId,
 				caseName: row.case_name || "Case",
 			});
+			// The picker can read the original menu's list while the form
+			// command and retained choice belong to the listing menu.
 			if (common)
-				selections[retained.moduleUuid] = {
+				selections[shared.menu] = {
 					caseType: retained.caseType,
 					...(!keepsSession && {
 						sharedChoice: {
@@ -681,7 +719,8 @@ export function resolvePreviousTask(args: {
 		// a registration created or from an unrelated submitted primary.
 		if (shared && !kept?.primary)
 			throw new Error("The preceding task's selected records are unavailable.");
-		const formMenu = moduleUuidOfForm(args.doc, args.formUuid);
+		const formMenu =
+			args.routeModuleUuid ?? moduleUuidOfForm(args.doc, args.formUuid);
 		const suppliedBy = formMenu && args.selections[formMenu]?.firstMenuSupplier;
 		const current: PreviewMenuCaseSelection | undefined =
 			retained.source === "form-records"
@@ -736,7 +775,12 @@ export function resolvePreviousTask(args: {
 			);
 	}
 	return {
-		destination: previousTaskDestination(args.doc, args.formUuid, plan),
+		destination: previousTaskDestination(
+			args.doc,
+			args.formUuid,
+			plan,
+			args.routeModuleUuid,
+		),
 		...((implicitMenu || (shared && entryChoices.length > 0)) && {
 			sourceFormUuid: args.formUuid,
 			...(!keepsSession && {
@@ -759,8 +803,13 @@ export function previousTaskDestination(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	plan: PreviousTaskProjection,
+	routeModuleUuid?: Uuid,
 ): PreviousTaskProjection["destination"] {
-	const { context, children } = previousTaskFrame(doc, formUuid);
+	const { context, children } = previousTaskFrame(
+		doc,
+		formUuid,
+		routeModuleUuid,
+	);
 	const landing = screenOfFrame(context, children);
 	if (landing.formUuid !== undefined) {
 		if (

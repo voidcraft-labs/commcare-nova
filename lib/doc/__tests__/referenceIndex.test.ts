@@ -3564,6 +3564,11 @@ describe("incremental maintenance", () => {
 					{
 						...connect,
 						action: "create",
+						// A create carries its condition on the block itself.
+						placement: {
+							kind: "save-to-case",
+							path: ["nova_operations", "connect"],
+						},
 						name: term(formField(name)),
 						target: {
 							kind: "new",

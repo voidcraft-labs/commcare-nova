@@ -992,6 +992,62 @@ describe("the case Android keeps on Previous", () => {
 		},
 	);
 
+	it.each(["linked", "mixed", "missing parent", "file", "file on date"])(
+		"checks the actual destination on a carried Advanced load (%s)",
+		(mode) => {
+			const file = mode.startsWith("file");
+			const changed = visits(
+				"shared tag",
+				mode === "mixed" || mode === "file on date" ? "date" : "text",
+			);
+			const own = changed.forms[inspect].caseOperations?.[0];
+			if (own?.action !== "own") throw new Error("Missing Inspect");
+			delete own.links;
+			delete own.placement;
+			if (file) {
+				addFixtureField(changed, inspect, {
+					uuid: U("photo"),
+					id: "photo",
+					kind: "image",
+					label: proseText("Photo"),
+				});
+				own.writes = [
+					{
+						property: "note",
+						value: term({ kind: "capture-link", field: U("photo") }),
+					},
+				];
+			} else {
+				for (const type of changed.caseTypes ?? []) {
+					if (
+						type.name === "visit" ||
+						(type.name === "clinic" && mode !== "missing parent")
+					)
+						type.parent_type = "district";
+					if (type.name === "district")
+						type.properties.push({ name: "note", label: "Note" });
+				}
+				own.writes = [
+					{
+						property: "note",
+						value: read("note"),
+						via: [{ identifier: "parent" }],
+					},
+					...(mode === "mixed"
+						? [{ property: "note", value: read("note") }]
+						: []),
+				];
+			}
+			expect(
+				planPlacements(changed, inspect).placements.get(own.uuid)?.placement
+					.kind,
+			).toBe("advanced");
+			if (mode === "linked" || mode === "file")
+				expect(codes(changed)).toEqual([]);
+			else expectDateConflict(changed, inspect, "inspect");
+		},
+	);
+
 	it.each(["a parent survey", "a calculated load before Inspect's visit"])(
 		"reopens Finish's picker when %s breaks the shared prefix",
 		(reason) => {

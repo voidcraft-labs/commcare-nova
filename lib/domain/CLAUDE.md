@@ -678,6 +678,11 @@ exists. Only the worker record lookup also checks its type. Follow each
 reachable branch to the earlier choice that supplies its ID, including
 an ID passed in by another form. A saved calculation that uses the
 selected case’s ID directly follows that same case across type changes.
+Use the planned placement before the first publish and the recorded
+placement afterwards. An Advanced load can use the ID directly even
+when a calculation names a different case type. Apply the worker
+record restrictions in ordinary forms too. A change cannot close the
+worker's record or turn it into an ordinary case through that ID.
 Empty text leaves the ID intact. So does removing exactly the fixed
 prefix and suffix around an ID with `substr`. The offsets count UTF-16
 units, as they do in Core. A formula that can return part of an ID
@@ -754,6 +759,9 @@ and reach a different menu. Include these types and those selected in
 standalone Search when checking a saved answer even without a link.
 Every saved property write must fit the types the receiving choice can
 supply, even when the write changes no connections.
+For a Basic or Advanced load, check a linked save at the destination
+each possible case reaches. Check direct saves in the same change
+separately. A file link can still go to a plain Text property.
 Match selections first, then IDs allocated for a registration or a
 child outside a repeat. Each ID keeps its place even if its own
 creation is disabled. A saved block can write under that ID before
