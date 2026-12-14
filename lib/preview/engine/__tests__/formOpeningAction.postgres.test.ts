@@ -75,6 +75,7 @@ import {
 	concat,
 	count,
 	dateCoerce,
+	dateLiteral,
 	eq,
 	formatDate,
 	formField,
@@ -90,6 +91,7 @@ import {
 	switchExpr,
 	tableLookup,
 	term,
+	today,
 } from "@/lib/domain/expression";
 import { formOfField } from "@/lib/domain/fieldForm";
 import {
@@ -16459,6 +16461,25 @@ it.each(["form", "linked", "menu"] as const)(
 	},
 );
 
+/** The two offsets put the same instant a day apart, at least an hour from
+ * midnight. Pick the day the server isn't on, whatever its own zone. */
+function endpointWorkerCalendar() {
+	const at = new Date();
+	const west = at.getUTCHours() < 11 ? -12 : -10;
+	const shifted = (hours: number) => new Date(at.getTime() + hours * 3_600_000);
+	const offset = shifted(west).getUTCDate() === at.getDate() ? west + 24 : west;
+	const day = shifted(offset).toISOString().slice(0, 10);
+	return {
+		viewerTimeZone: `${offset < 0 ? "-" : "+"}${Math.abs(offset)}:00`,
+		value: (local: string, other: string) =>
+			ifExpr(
+				eq(today(), dateLiteral(day)),
+				term(literal(local)),
+				term(literal(other)),
+			),
+	};
+}
+
 it.each([
 	{ caseIds: ["outside"] },
 	{ caseIds: ["outside"], hiddenButton: true },
@@ -16471,6 +16492,9 @@ it.each([
 	{ caseIds: [...Array<string>(100).fill("outside"), "held"] },
 	{ caseIds: ["outside", "held", "outside"], filter: "request" },
 	{ caseIds: ["outside", "held", "outside"], filter: "results" },
+	{ caseIds: ["control"], calendar: "id", initialStop: true },
+	{ caseIds: ["outside"], calendar: "id" },
+	{ caseIds: ["held"], calendar: "owner", initialStop: true },
 ])(
 	"signs the rebuilt Search before opening a form from its link (%#)",
 	async ({
@@ -16480,12 +16504,15 @@ it.each([
 		startingCasePrompt,
 		defaultResults,
 		savedCaseId,
+		calendar,
+		initialStop,
 	}) => {
 		vi.stubEnv("BETTER_AUTH_SECRET", "synthetic inline endpoint");
 		const app = `signed-case-fixture-${filter ?? caseIds.length}-${caseIds[0]}-${hiddenButton ? "hidden" : startingCasePrompt ? "prompt" : (savedCaseId ?? "ordinary")}-${defaultResults ? "default" : "ask"}`;
 		const several = caseIds.length > 1;
 		const seesHeld = several || startingCasePrompt;
 		const endpoint = testUuid("inline-case-fixture-entry-point");
+		const worker = calendar ? endpointWorkerCalendar() : undefined;
 		const doc = buildDoc(
 			{
 				appId: app,
@@ -16509,6 +16536,10 @@ it.each([
 						caseType: "person",
 						caseSearchConfig: {
 							formsReadSearch: true,
+							...(worker &&
+								calendar === "owner" && {
+									excludedOwnerIds: worker.value(member.id, "unrelated"),
+								}),
 							...(defaultResults && { workflow: "skipToResults" }),
 							...(hiddenButton && {
 								searchButtonDisplayCondition: { kind: "match-none" },
@@ -16517,6 +16548,23 @@ it.each([
 						caseListConfig: {
 							...caseListConfig([{ field: "case_name", header: "Name" }]),
 							...(several && { selection: { kind: "multiple", maximum: 2 } }),
+							// Both northern cases would match a replay that adds the
+							// supplied ID. Only "outside" passes the worker's first lookup.
+							...(worker &&
+								calendar === "id" && {
+									searchFilters: [
+										{
+											uuid: testUuid("inline-case-fixture-day-id"),
+											target: { kind: "record-id" },
+											value: worker.value("outside", "control"),
+										},
+										{
+											uuid: testUuid("inline-case-fixture-day-region"),
+											target: { kind: "property", property: "region" },
+											value: worker.value("north", "south"),
+										},
+									],
+								}),
 							...(filter === "request" && {
 								searchFilters: [
 									{
@@ -16591,6 +16639,8 @@ it.each([
 				};
 			},
 		);
+		if (worker)
+			expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		await h.seedAppWithBlueprint(doc, {
 			id: app,
 			owner: member.id,
@@ -16620,7 +16670,7 @@ it.each([
 		const device = webAppsDevice();
 		const searchTarget = { kind: "local" } as const;
 		const configuration =
-			filter === "request"
+			filter === "request" || calendar === "id"
 				? await setPreviewSearchSettings(
 						{ appId: app, projectId: project },
 						member.id,
@@ -16657,11 +16707,14 @@ it.each([
 			entryPointUuid: endpoint,
 			expectedSeq,
 			device: linkDevice,
+			viewerTimeZone: worker?.viewerTimeZone,
 			selections: [{ moduleUuid, caseIds }],
 		});
-		if (filter !== undefined || savedCaseId !== undefined) {
+		if (filter !== undefined || savedCaseId !== undefined || initialStop) {
 			const droppedBeforeReplay =
-				savedCaseId !== undefined || (!several && filter === "results");
+				initialStop ||
+				savedCaseId !== undefined ||
+				(!several && filter === "results");
 			if (launched.kind !== "ready")
 				throw new Error(JSON.stringify(launched), {
 					cause: vi.mocked(log.error).mock.lastCall?.[1],

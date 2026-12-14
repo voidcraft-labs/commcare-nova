@@ -26,17 +26,16 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Web Apps Search claims and retained survey choices
-        run: |
-          npm test -- --maxWorkers=2 lib/preview/engine/__tests__/evaluateSearch.test.ts lib/preview/engine/__tests__/serverSearchRead.test.ts lib/preview/engine/__tests__/{searchExpressionEvaluation,searchRunState,searchCsqlRuntime,savedSearchRanges}.test.ts lib/preview/hooks/__tests__/useSearchInputRunState.test.tsx lib/preview/__tests__/searchStanding.test.ts
-      - if: ${{ !cancelled() }}
-        run: npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'clears a completed search|replays a hidden clock value|checks a linked same-type survey choice'
+      - name: Follow direct case links on the worker calendar
+        run: npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts lib/preview/engine/__tests__/serverSearchRead.test.ts -t 'signs the rebuilt Search before opening a form from its link|day for both a hidden Search'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Observe the previous menu after Continue
+      - name: Check earlier direct links on the same dates
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=9d33113e --worktree -- lib/preview/app-tests/run.ts
-          if NO_COLOR=1 npm test -- --maxWorkers=1 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'replays a hidden clock value' > "$RUNNER_TEMP/prior" 2>&1;then tail -12 "$RUNNER_TEMP/prior"; exit 1;fi
-          grep -E ' FAIL |Tests  |AssertionError|Expected:|Received:|message:|=observed:' "$RUNNER_TEMP/prior"|cut -c1-310|head -26
-          grep -q '=observed:' "$RUNNER_TEMP/prior"
+          git restore --source=4a60a9dc --worktree -- lib/preview/entryPointLaunchAction.ts
+          unset FORCE_COLOR
+          export NO_COLOR=1
+          if npm test -- --maxWorkers=1 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'signs the rebuilt Search before opening a form from its link \(1[123]\)' > "$RUNNER_TEMP/prior" 2>&1;then tail -25 "$RUNNER_TEMP/prior";exit 1;fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected|Received|location|caseIds|formTarget|searchRecovery|selectedRecordIds|unavailableEndpointCaseId|kind": "cases' "$RUNNER_TEMP/prior" |cut -c1-298|head -44
+          grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/prior"
