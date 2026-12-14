@@ -7865,6 +7865,7 @@ it.each([
 	["web-apps", "filtered implicit form link"],
 	["android", "form link then Previous"],
 	["web-apps", "form link then Previous"],
+	["web-apps", "form link then Previous on a shortcut"],
 	["web-apps", "form link then Previous with an Open visit"],
 	["web-apps", "form link then extra visit"],
 ] as const)(
@@ -7872,7 +7873,12 @@ it.each([
 	async (platform, route) => {
 		const stillOpen = route === "form link then Previous with an Open visit";
 		const longer = route === "form link then extra visit";
-		const previous = route === "form link then Previous" || stillOpen || longer;
+		const shortcut =
+			route === "form link then Previous on a shortcut"
+				? testUuid("visit-shortcut")
+				: undefined;
+		const previous =
+			route === "form link then Previous" || !!shortcut || stillOpen || longer;
 		const filtered = route === "filtered implicit form link";
 		const implicit = route === "implicit form link" || filtered;
 		const linkedSearch = route === "form link then default Search";
@@ -8025,10 +8031,25 @@ it.each([
 					});
 				}
 				if (linked) {
+					if (shortcut) {
+						candidate.modules[shortcut] = {
+							uuid: shortcut,
+							id: "shortcut",
+							name: "Shortcut",
+							formsFromMenu: { menuUuid: target },
+							caseListConfig: list(),
+						};
+						candidate.moduleOrder.push(shortcut);
+						candidate.formOrder[shortcut] = [];
+					}
 					candidate.forms[candidate.formOrder[source][0]].formLinks = [
 						{
 							uuid: testUuid("open-visit"),
-							target: { type: "form", moduleUuid: target, formUuid: shared },
+							target: {
+								type: "form",
+								moduleUuid: shortcut ?? target,
+								formUuid: shared,
+							},
 						},
 					];
 					if (previous) {
@@ -8125,7 +8146,7 @@ it.each([
 		const expectVisitMenu = (caseId: string) => {
 			expect(current.observation).toMatchObject({
 				screen: "menu",
-				route: { moduleUuid: target },
+				route: { moduleUuid: shortcut ?? target },
 				selected: [{ caseId }],
 				forms: [
 					{ uuid: shared, visibility: "shown" },
@@ -8236,7 +8257,8 @@ it.each([
 			const chooseAgain = platform === "web-apps" && !stillOpen;
 			if (chooseAgain) {
 				// Seen removed the submitted visit from the shared list.
-				// Previous must return there before listing either form.
+				// Previous must clear the old choice even on a shortcut and
+				// ask on the original list before listing either form.
 				expect(current.observation).toMatchObject({
 					screen: "browse",
 					route: { moduleUuid: target, ancestorSelections: [] },
@@ -8258,7 +8280,11 @@ it.each([
 			}
 			expect(current.observation).toMatchObject({
 				screen: "form",
-				route: { formUuid: sibling, selectedRecordIds: [nextVisit] },
+				route: {
+					moduleUuid: shortcut ?? target,
+					formUuid: sibling,
+					selectedRecordIds: [nextVisit],
+				},
 			});
 			await step({
 				kind: "answer",

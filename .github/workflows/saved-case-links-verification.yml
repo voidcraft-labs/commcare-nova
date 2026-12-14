@@ -26,30 +26,20 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Assemble targeted documents under the reader and export contracts
-        if: ${{ !cancelled() }}
-        run: |
-          node --conditions=react-server --import ./proof/corpus/entropy.mts --import tsx --input-type=module <<'JS'
-          import * as docs from './proof/targeted/index.ts'
-          const builders = docs.TARGETED_DOCUMENTS ?? docs.default.TARGETED_DOCUMENTS
-          Error.stackTraceLimit = 50
-          for (const make of builders) {
-            try { make() } catch(error) { console.error(make.name, error.stack); process.exitCode = 1 }
-          }
-          if (!process.exitCode) console.log("Assembled", builders.length, "targeted documents")
-          JS
       - if: ${{ !cancelled() }}
         name: Check case properties and connections when returning to a waiting form
         run: |
-          npm test -- --maxWorkers=2 lib/commcare/__tests__/{multiSelectEmission,sharedEntryNavigation,menuFormRoutes}.test.ts lib/preview/engine/__tests__/{formOpeningAction.postgres,linkedPrimary.postgres,displayConditionEvaluation,caseDataBinding.postgres}.test.ts lib/preview/app-tests/__tests__/{records,listedForms,journey.postgres,platformSessions.postgres}.test.ts components/preview/__tests__/formScreenAfterSubmit.test.ts components/preview/screens/__tests__/moduleScreenNavigation.test.ts lib/preview/__tests__/afterSubmitScreens.test.ts lib/agent/tools/case-operations/__tests__/caseOperationTools.test.ts lib/doc/__tests__/{caseOperationMutations,caseOperationIntents}.test.ts lib/preview/engine/__tests__/{automaticCaseCarry.postgres,previousTask}.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/validator/__tests__/sharedSearchWrites.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/commcare/reader/caseManagement/__tests__/createdCaseLink.test.ts lib/domain/expression/__tests__/inference.test.ts lib/commcare/validator/__tests__/nestedMenus.test.ts lib/doc/__tests__/caseOperationWriteTypes.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts lib/commcare/reader/caseManagement/__tests__/catalog.test.ts lib/domain/__tests__/afterSubmit.test.ts lib/commcare/reader/caseManagement/__tests__/{blockGateRefusals,saveToCase.priorGuardLinks,saveToCase.boundary,executionOrderGuard}.test.ts
+          npm test -- --maxWorkers=3 lib/preview/engine/__tests__/{displayConditionEvaluation,previousTask,automaticCaseCarry.postgres}.test.ts lib/preview/app-tests/__tests__/{listedForms,records}.test.ts lib/preview/engine/__tests__/{entrySessionData,formEntryChoices}.test.ts lib/commcare/__tests__/menuFormRoutes.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=2 lib/preview/app-tests/__tests__/journey.postgres.test.ts -t 'form link then Previous|shared menu|Previous screen'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Check the same behavior on earlier sources
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=81e4bfea --worktree -- lib ':!**/__tests__/**' components ':!components/**/__tests__/**'
+          git restore --source=2daaaf04 --worktree -- lib ':!**/__tests__/**' components ':!components/**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/__tests__/multiSelectEmission.test.ts lib/agent/tools/case-operations/__tests__/caseOperationTools.test.ts lib/commcare/validator/__tests__/{formCaseReadLinkNames,sharedSearchWrites}.test.ts lib/doc/__tests__/referenceIndex.test.ts lib/preview/engine/__tests__/automaticCaseCarry.postgres.test.ts -t "ordinary survey closes an Advanced|answer saved directly by the shared entry|actual destination on a carried Advanced|shared picker on a shortcut" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{previousTask,displayConditionEvaluation}.test.ts lib/preview/app-tests/__tests__/journey.postgres.test.ts -t "ordinary|shortcut|shared menu's first visit" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|❯ lib/' "$RUNNER_TEMP/controls" |cut -c1-360| head -80
           grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"

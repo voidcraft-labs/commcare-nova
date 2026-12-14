@@ -49,6 +49,7 @@ import {
 	selectionsAfterRegistrationReturn,
 } from "./caseListRegisterAction";
 import type { DeviceReceiptRange } from "./deviceJournal";
+import { entrySelectionsById } from "./entrySessionData";
 import {
 	type AfterSubmitFrameChoice,
 	builtInFrame,
@@ -950,13 +951,19 @@ function primaryDatum(
 		return;
 	const submitted = ownFormChoice(doc, form);
 	if (!registration && submitted?.source.kind !== "choose") return;
+	const routed =
+		!registration && doc.modules[menu]?.formsFromMenu
+			? entrySelectionsById(doc, form, menu)
+			: undefined;
 	return entryDatumIds(doc, ctx, menu, form).find(
 		(row) =>
 			row.scalar &&
 			row.refs.some((ref) =>
 				registration
 					? ref.kind === "new-case"
-					: ref.kind === "form-selection" && ref.selection === submitted?.uuid,
+					: ref.kind === "form-selection" &&
+						(routed?.get(ref.selection)?.uuid ?? ref.selection) ===
+							submitted?.uuid,
 			),
 	);
 }

@@ -212,11 +212,15 @@ export async function resumeAppTestEntry(
 				target.kind === "menu" ||
 				(common?.menu === target.moduleUuid &&
 					common.selection === choice.selectionUuid)
-			)
+			) {
+				// A shortcut keeps this choice on the listing menu, even
+				// when the picker belongs to the menu that owns the forms.
+				delete selections[target.moduleUuid];
 				retry.formEntry = {
 					...entry,
 					opensMenu: true,
 				};
+			}
 			return { ...state, screen: retry, selections };
 		}
 		pending.delete(choice.selectionUuid);

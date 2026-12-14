@@ -2,7 +2,10 @@ import { hasReceivedCaseTypeSpelling } from "@/lib/case-store/receivedDatetime";
 import { workerLookupSchemas } from "@/lib/case-store/sql/compileLookup";
 import type { AppTestScope } from "@/lib/db/appTests";
 import { formContentUuid, type Uuid } from "@/lib/domain";
-import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
+import {
+	menuEntriesAreAdvanced,
+	ownFormChoice,
+} from "@/lib/domain/advancedEntryDatums";
 import { isParentUserWritePath } from "@/lib/domain/caseWriteViews";
 import { entryDatumCaseId } from "@/lib/domain/entryCaseIdentity";
 import { menuWithInheritedCaseSettings } from "@/lib/domain/listedForms";
@@ -595,6 +598,28 @@ export async function submitAppTest(
 					const { moduleUuid } = destination;
 					const selections = { ...nextState.selections };
 					const [held] = selections[moduleUuid].cases;
+					// An Advanced shortcut still asks the source form's
+					// picker. Keep the command's route for a replacement.
+					if (
+						sourceFormUuid &&
+						context.doc.modules[moduleUuid]?.formsFromMenu &&
+						menuEntriesAreAdvanced(context.doc, moduleUuid)
+					) {
+						const own = ownFormChoice(context.doc, sourceFormUuid);
+						if (own?.source.kind !== "choose")
+							throw new AppTestActionError(
+								"The preceding record selector is unavailable.",
+							);
+						nextState = await resumeAppTestEntry(
+							{ ...context, identity },
+							scope,
+							nextState,
+							{ ...destination, formUuid: sourceFormUuid },
+							[{ selectionUuid: own.uuid, caseId: held.caseId }],
+							cases,
+						);
+						break;
+					}
 					delete selections[moduleUuid];
 					const retry = await recheckAppTestEntryChoice(
 						{ ...context, identity },

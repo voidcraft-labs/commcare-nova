@@ -816,12 +816,14 @@ export function selectAppTestRecords(
 			caseProperties: Object.fromEntries(caseRowToFormPreload(row)),
 		})),
 	};
+	// A replacement on the original list still opens the menu that
+	// supplied the command, which can be a shortcut to those forms.
+	const menu = screen.formEntry?.opensMenu
+		? screen.formEntry.moduleUuid
+		: screen.moduleUuid;
 	if (selectsForMenu) {
-		selections[screen.moduleUuid] = selection;
-		for (const uuid of dependentMenuSelectionUuids(
-			context.doc,
-			screen.moduleUuid,
-		))
+		selections[menu] = selection;
+		for (const uuid of dependentMenuSelectionUuids(context.doc, menu))
 			delete selections[uuid];
 	}
 	if (screen.formEntry?.opensMenu)
@@ -830,7 +832,7 @@ export function selectAppTestRecords(
 			selections,
 			screen: {
 				kind: "menu",
-				moduleUuid: screen.moduleUuid,
+				moduleUuid: menu,
 				sharedFormUuid: screen.formEntry.formUuid,
 				taskCases: screen.taskCases,
 			},

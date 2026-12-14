@@ -2894,9 +2894,13 @@ function ReadyFormScreen({
 					return;
 				}
 				if (checked.kind === "missing") {
-					if (previousChoice.kind === "implicit") {
+					if (
+						previousChoice.kind === "implicit" &&
+						!previousChoice.listModuleUuid
+					) {
 						// An ordinary case-first menu chooses a record before
-						// the worker reaches any form.
+						// the worker reaches any form. A shortcut using another
+						// menu's picker must reopen it under the original command.
 						retireCompletedTask();
 						announceWrite();
 						setPreviewSelectedCase(undefined);

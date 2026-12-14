@@ -508,14 +508,23 @@ describe("formDisplayVisibility", () => {
 		const doc = buildPreviousSharedCaseBlueprint("app-1", "Another note");
 		const visits = doc.moduleOrder[1];
 		const [first, later] = doc.formOrder[visits];
+		const shortcut = testUuid("visit-shortcut");
+		doc.modules[shortcut] = {
+			uuid: shortcut,
+			id: "shortcut",
+			name: "Shortcut",
+			formsFromMenu: { menuUuid: visits },
+		};
+		doc.formOrder[shortcut] = [];
+		doc.moduleOrder.push(shortcut);
 		const cases = deviceCase(
 			{ note: "Finished" },
 			"visit",
 			doc.caseTypes ?? [],
 		);
-		const command = (uuid: Uuid) => ({
+		const command = (uuid: Uuid, route = visits) => ({
 			session: SESSION,
-			selectedCase: navigationSelectedCase(doc, visits, uuid, "p1"),
+			selectedCase: navigationSelectedCase(doc, route, uuid, "p1"),
 			deviceCases: cases,
 			lookup: NO_LOOKUP,
 			types: previewExpressionContext(doc, {
@@ -529,10 +538,12 @@ describe("formDisplayVisibility", () => {
 			evaluateFormDisplayVisibility({ ...command(first), condition: finished }),
 		).toBe("shown");
 		const compare = command(later);
-		expect(compare.selectedCase).toMatchObject({
-			datumId: "case_id_destination",
-			commandDatumId: "case_id_second",
-		});
+		const viaShortcut = command(later, shortcut);
+		for (const entry of [compare, viaShortcut])
+			expect(entry.selectedCase).toMatchObject({
+				datumId: "case_id_destination",
+				commandDatumId: "case_id_second",
+			});
 		const worker = eq(sessionContext("username"), literal("ada"));
 		expect(
 			evaluateFormDisplayVisibility({
@@ -547,11 +558,12 @@ describe("formDisplayVisibility", () => {
 				reason: { kind: "empty-instance", instanceId: "commcaresession" },
 			},
 		};
-		expect(
-			readPreviewScreen(() =>
-				evaluateFormDisplayVisibility({ ...compare, condition: finished }),
-			),
-		).toMatchObject(refused);
+		for (const entry of [compare, viaShortcut])
+			expect(
+				readPreviewScreen(() =>
+					evaluateFormDisplayVisibility({ ...entry, condition: finished }),
+				),
+			).toMatchObject(refused);
 		expect(
 			readPreviewScreen(() =>
 				navigationBadgeValue({

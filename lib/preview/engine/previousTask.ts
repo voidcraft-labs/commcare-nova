@@ -16,10 +16,7 @@ import {
 	moduleUuidOfForm,
 	screenChoosesCaseFirst,
 } from "@/lib/domain";
-import {
-	formCaseSelections,
-	ownFormChoice,
-} from "@/lib/domain/advancedEntryDatums";
+import { ownFormChoice } from "@/lib/domain/advancedEntryDatums";
 import { otherwiseMayRun } from "@/lib/domain/afterSubmit";
 import { entrySelectionSettings } from "@/lib/domain/formEntryCases";
 import {
@@ -46,7 +43,7 @@ import {
 	formMenuFrame,
 	navigationSelectedCase,
 } from "./displayConditionEvaluation";
-import { entrySessionData } from "./entrySessionData";
+import { entrySelectionsById, entrySessionData } from "./entrySessionData";
 import { previewExpressionContext } from "./expressionContext";
 import type {
 	AfterSubmitFrameChoice,
@@ -217,11 +214,9 @@ export function sharedMenuChoice(
 	const datum = entryDatumIds(doc, ctx, menu, formUuid).find(
 		(row) => row.id === choice.id && row.scalar,
 	);
-	const selection = formCaseSelections(doc, formUuid).find((row) =>
-		datum?.refs.some(
-			(ref) => ref.kind === "form-selection" && ref.selection === row.uuid,
-		),
-	);
+	const ref = datum?.refs.find((row) => row.kind === "form-selection");
+	const selection =
+		ref && entrySelectionsById(doc, formUuid, menu).get(ref.selection);
 	if (
 		selection?.source.kind === "choose" &&
 		!selection.source.under &&
@@ -255,9 +250,8 @@ function previousMenuChoice(
 		kept.selectionUuids?.length !== 1
 	)
 		return;
-	const [selection] = kept.selectionUuids;
-	const choice = formCaseSelections(doc, formUuid).find(
-		(row) => row.uuid === selection,
+	const choice = entrySelectionsById(doc, formUuid, menu).get(
+		kept.selectionUuids[0],
 	);
 	if (
 		choice?.source.kind === "choose" &&
@@ -267,10 +261,10 @@ function previousMenuChoice(
 	)
 		return {
 			menu,
-			selection,
+			selection: choice.uuid,
 			primary:
 				CASE_LOADING_FORM_TYPES.has(doc.forms[formUuid].type) &&
-				ownFormChoice(doc, formUuid)?.uuid === selection,
+				ownFormChoice(doc, formUuid)?.uuid === choice.uuid,
 		};
 }
 
@@ -352,10 +346,19 @@ export function menuChoiceCarry(
 		// Core lists the form commands again after the write. A later
 		// picker can have the same type, but its datum is not on this menu.
 		const selectedCase = navigationSelectedCase(doc, module, form, caseId);
+		if (!selectedCase) return;
+		const supplies = (id: Uuid) =>
+			selectedCase.datumIds?.({ kind: "form-selection", selection: id }) ===
+			selectedCase.datumId;
 		if (
-			!selectedCase ||
-			selectedCase.datumIds?.({ kind: "form-selection", selection }) !==
-				selectedCase.datumId
+			!supplies(selection) &&
+			!(
+				implicit &&
+				doc.modules[module]?.formsFromMenu &&
+				[...entrySelectionsById(doc, form, module)].some(
+					([id, choice]) => choice.uuid === selection && supplies(id),
+				)
+			)
 		)
 			return;
 		const visibility = formDisplayVisibility({
@@ -516,9 +519,15 @@ export function previousTaskFormSelectors(
 	const source = { ...doc, caseTypes: doc.caseTypes ?? [] };
 	return projectTaskFormSelections(doc, formUuid, routeModuleUuid).flatMap(
 		(required) => {
+			const menu =
+				routeModuleUuid &&
+				doc.modules[routeModuleUuid]?.formsFromMenu?.menuUuid ===
+					required.moduleUuid
+					? routeModuleUuid
+					: required.moduleUuid;
 			const held = previewMenuCaseContext(
 				source,
-				required.moduleUuid,
+				menu,
 				selections,
 			).selectedCase;
 			if (held === undefined) return [required.moduleUuid];
@@ -740,7 +749,10 @@ export function resolvePreviousTask(args: {
 			current.cases.length > retained.maximum
 		)
 			throw new Error("The preceding task's selected records are unavailable.");
-		selections[retained.moduleUuid] = {
+		// An Advanced shortcut loads from the owner's list but returns
+		// to the shortcut. The next command reads the choice on that menu.
+		const menu = implicitMenu ? kept.menu : retained.moduleUuid;
+		selections[menu] = {
 			...(current.firstMenuSupplier && {
 				firstMenuSupplier: current.firstMenuSupplier,
 			}),
@@ -751,9 +763,10 @@ export function resolvePreviousTask(args: {
 					!row ||
 					(!implicitMenu &&
 						!menuOffersRecordType(
-							args.doc.modules[
-								current.firstMenuSupplier ?? retained.moduleUuid
-							],
+							menuWithInheritedCaseSettings(
+								args.doc,
+								current.firstMenuSupplier ?? menu,
+							),
 							row.case_type,
 						))
 				)
@@ -769,10 +782,7 @@ export function resolvePreviousTask(args: {
 			}),
 		};
 		for (const recipient of retained.alsoSupplies ?? [])
-			selections[recipient] = carriedFirstMenuSelection(
-				selections[retained.moduleUuid],
-				retained.moduleUuid,
-			);
+			selections[recipient] = carriedFirstMenuSelection(selections[menu], menu);
 	}
 	return {
 		destination: previousTaskDestination(

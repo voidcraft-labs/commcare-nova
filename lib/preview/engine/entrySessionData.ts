@@ -49,7 +49,10 @@ import {
 } from "@/lib/domain/entryCaseIdentity";
 import { type DatumRef, datumRefKey } from "@/lib/domain/expression/types";
 import { implicitFormSelectionId } from "@/lib/domain/formEntryCases";
-import { routeContainsForm } from "@/lib/domain/listedForms";
+import {
+	basicMenuSelectionPath,
+	routeContainsForm,
+} from "@/lib/domain/listedForms";
 import type {
 	PreviewAndroidLookupReceipt,
 	PreviewCaseChoice,
@@ -144,6 +147,35 @@ export interface EntrySessionData {
 	readonly searches?: readonly CompletedFormSearch[];
 }
 
+/** A Basic shortcut supplies its own detail and filter, but the form
+ * still reads its original choice. Index that choice under the routed
+ * datum too. Advanced loads and explicit choices name their own lists. */
+export function entrySelectionsById(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	moduleUuid: Uuid,
+	explicit = explicitFormCaseSelections(doc, formUuid),
+) {
+	const choices =
+		explicit ??
+		formCaseSelections(doc, formUuid).filter(
+			(row) => row.source.kind === "choose",
+		);
+	const byId = new Map(choices.map((row) => [row.uuid, row] as const));
+	if (!explicit && doc.modules[moduleUuid]?.formsFromMenu) {
+		for (const { source, detail } of basicMenuSelectionPath(doc, moduleUuid)) {
+			if (source === detail) continue;
+			const choice = byId.get(implicitFormSelectionId(formUuid, source));
+			if (choice?.source.kind === "choose")
+				byId.set(implicitFormSelectionId(formUuid, detail), {
+					...choice,
+					source: { ...choice.source, module: detail },
+				});
+		}
+	}
+	return byId;
+}
+
 /**
  * Build one entry's session map. Every datum of the entry is visited in
  * order; a datum Preview has no value for (a several-case selection, which
@@ -208,16 +240,10 @@ export function entrySessionData(
 	// ones a worker chooses from a list: Core asks for each at its own step,
 	// and one that opens its single match automatically never shows the list.
 	const explicit = explicitFormCaseSelections(doc, formUuid);
-	const selectionsById = new Map(
-		(
-			explicit ??
-			(args.entryChoices === undefined
-				? []
-				: formCaseSelections(doc, formUuid).filter(
-						(row) => row.source.kind === "choose",
-					))
-		).map((row) => [row.uuid, row] as const),
-	);
+	const selectionsById =
+		explicit || args.entryChoices !== undefined
+			? entrySelectionsById(doc, formUuid, moduleUuid, explicit)
+			: undefined;
 	const reached = new Map<Uuid, string>();
 	const newCaseKey = entryNewCaseKeyNumbering();
 	const hold = (id: string, value: SessionDatumValue) => {
@@ -243,7 +269,7 @@ export function entrySessionData(
 			);
 		if (datum.query !== undefined) continue;
 		const supply = row.refs.find((ref) => ref.kind === "form-selection");
-		let choice = supply && selectionsById.get(supply.selection);
+		let choice = supply && selectionsById?.get(supply.selection);
 		// A menu's own choice the running session already holds (the case the
 		// menu or a link bound) is that case, as it is outside the walk.
 		if (

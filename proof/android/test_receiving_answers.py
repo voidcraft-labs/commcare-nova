@@ -52,7 +52,17 @@ def test_android_keeps_the_answer_and_processes_the_household(android_documents,
     assert kept["form"]["normal"] and kept["form"]["xmlns"] == etree.QName(root).namespace, kept
     hq_root = etree.fromstring(kept["form"]["xml"].encode())
     assert {k: hq_root.findtext("{*}visit/{*}" + k) for k in expected} == expected
-    assert kept["cases"] == {case.get("case_id"): {"name": "Chen", "type": "household", "forms": [kept["instanceID"]]}}
+    assert kept["cases"] == {
+        case.get("case_id"): {
+            "name": "Chen",
+            "type": "household",
+            "external_id": None,
+            "closed": False,
+            "properties": {},
+            "indices": {},
+            "forms": [kept["instanceID"]],
+        }
+    }
 
 
 @pytest.mark.parametrize("name", ["case", "Case"], ids=["lowercase", "capitalized"])
