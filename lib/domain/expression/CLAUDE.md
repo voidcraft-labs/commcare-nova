@@ -220,14 +220,19 @@ through the receiving answer's cast, including an automatic date and
 time bind. A later starting answer can capture an earlier field's
 starting answer before the calculation settles. The assignment immediately
 triggers dependent calculations. A later starting answer can see their
-values too. When a starting answer captures one, it keeps the result for
-its own case write, and other defaults can read it only after that
-assignment. Keep temporary results separate from the settled calculation
-a case write reads. For each distinct result, only an earlier starting
-event can reach additional defaults. Repeated references and cycles
-cannot make the same event precede itself. A field with no source
-stays blank. A nonblank result of unknown type cannot certify text as an
-ISO day.
+values too. A field's own default can replace a triggered calculation
+and a later assignment upstream can trigger a fresh calculation. A
+default can capture a value only between its assignment and replacement.
+When it does, it keeps the result for its own case write, and later
+defaults can read it in turn. Compare assignment order within a form
+opening or within one row insertion. A row the worker adds sees the
+settled answers of the enclosing form or row, even if its repeat comes
+first on the form. Keep temporary results separate from the settled
+calculation a case write reads. For the same result and expiry, only
+an earlier assignment can reach additional defaults. Repeated references
+and cycles cannot make an assignment precede itself. A field with no
+source stays blank. A nonblank result of unknown type cannot certify
+text as an ISO day.
 For list storage, a calculation that gets its choice type from a choice
 answer can return another Hidden Value with no single read type. The
 calculation supplies one choice answer, including through direct copies.

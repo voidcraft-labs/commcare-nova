@@ -130,8 +130,9 @@ def _round_trip(author, app_id, question, observe, *, case_management=False, che
     if checked_names:
         places = {row["id"]: row["places"] for row in first["firstPublishPlaces"]}
         assert set(places) == set(changes) and "owner-rule-given-to-worker" not in changes, changes
-        for position in checked_names:
-            assert f"/form/{position}/actions" in places["case-names-checked"], places
+        expected = {f"/form/{position}/actions" for position in checked_names}
+        actual = {path for path in places["case-names-checked"] if path.endswith("/actions")}
+        assert actual == expected, places
     write_evidence(f"{author.base}-first-publish", first["firstPublishPlaces"])
     publish("published", first["application"])
     adopted = first["document"]
@@ -203,13 +204,17 @@ def _additional_writer(_root, form):
     return source.replace(anchor, anchor + fields, 1).replace("<itext>", binds + "<itext>", 1)
 
 
-def _fresh_restore(unit, core_runner, case, case_id=HOUSEHOLD, *, user_id=casedata.USER_ID):
-    """Run HQ's V2 sync writer and a fresh Core sandbox over the case HQ actually processed."""
+def _sync_block(case):
     from casexml.apps.case.xml import V2
     from casexml.apps.phone.data_providers.case.utils import CaseSyncUpdate
     from casexml.apps.phone.xml import get_case_element
 
-    block = get_case_element(case, CaseSyncUpdate(case, None).required_updates, V2)
+    return get_case_element(case, CaseSyncUpdate(case, None).required_updates, V2)
+
+
+def _fresh_restore(unit, core_runner, case, case_id=HOUSEHOLD, *, user_id=casedata.USER_ID):
+    """Run HQ's V2 sync writer and a fresh Core sandbox over the case HQ actually processed."""
+    block = _sync_block(case)
     restore = casedata.restore(replace(SEED, user_id=user_id, cases=()), unit.domain, [block])
     [sent] = etree.fromstring(restore).findall(f"{CASE}case")
     assert sent.get("case_id") == case_id
@@ -503,14 +508,14 @@ def test_basic_close_and_child_keep_the_day_of_the_hidden_clock(hq, core_runner,
         _round_trip(author, app_id, "reason", observe, case_management=True)
 
 
-def _worker_runs(unit, core_runner, built, directory, database, **answers):
+def _worker_runs(unit, core_runner, built, directory, database, *, fixtures=(), **answers):
     """Run each command independently from the same restore on this build."""
     table = load_answer_table()
     table["novaKinds"].update({name: [value] for name, value in answers.items()})
     with admitted(core_runner, arrange(built.files, directory)) as installed:
         assert installed["admitted"], installed["problems"]
         trace = core_runner.session(
-            installed["app"], restore=casedata.restore(database, unit.domain), clock=CLOCK, answer_table=table,
+            installed["app"], restore=casedata.restore(database, unit.domain, fixtures), clock=CLOCK, answer_table=table,
             question_kinds={f"/data/{name}": name for name in answers},
         )
     return trace["runs"]
@@ -550,22 +555,38 @@ def _saved_values(unit, core_runner, run, database, expected, case_id=HOUSEHOLD)
 
 
 def test_basic_integer_and_text_answers_keep_name_and_case_ids(hq, core_runner, editor_driver, tmp_path):
-    """An integer can supply all four identifiers. Text from the other form keeps its leading zeroes."""
+    """A Whole Number compares numerically before the untyped update. Text keeps its leading zeroes."""
+    prior = "007"
     text = {"name": "007", "external_id": "0008", "location_id": "0009", "owner_id": "0010"}
     questions = {key: f"reported_{key}" for key in text}
-    number = dict.fromkeys(text, "visit_number")
-    with hq_check(Configuration()) as (unit, record):
+    # HQ compares each child of the case. Only the owner is an attribute without
+    # a matching child, so the owner update survives even when the digits agree.
+    visits = (
+        (dict.fromkeys(text, "visit_number"), "int", "always", dict.fromkeys(text, "7")),
+        (questions, "text", "always", text),
+        (dict.fromkeys(text, "same_number"), "int", "edit", {"owner_id": "7"}),
+        (dict.fromkeys(text, "new_number"), "int", "edit", dict.fromkeys(text, "8")),
+    )
+    with hq_check(Configuration(flags={"SAVE_ONLY_EDITED_FORM_FIELDS"})) as (unit, record):
         author = Authoring(unit, {}, "basic-household-identifiers", editor_driver, unit.operation)
         app_id = _households(
             author, _source(("visit_number", "Visit number", "int")),
             _source(*[(field, label, "string") for field, label in zip(
                 questions.values(), ("Household name", "Reference", "Location", "Owner"), strict=True,
             )]),
+            _source(("same_number", "Confirm number", "int")),
+            _source(("new_number", "Change number", "int")),
         )
-        for index, fields in enumerate((number, questions), 1):
-            _pages.save_case_actions(author, app_id, 0, index, updates={
-                key: f"/data/{field}" for key, field in fields.items()
-            })
+        for index, (fields, _, mode, _) in enumerate(visits, 1):
+            _pages.save_case_management(author, app_id, 0, index, diff={"update_case": {"add": {
+                key: [{"question_path": f"/data/{field}", "update_mode": mode}] for key, field in fields.items()
+            }}})
+
+        def initial_case():
+            # location_id lives on HQ's case itself, outside the custom properties.
+            [case] = casedata.hq_cases(SEED, unit.domain)
+            case.name = case.external_id = case.location_id = case.owner_id = prior
+            return case
 
         def device_values(case):
             return {
@@ -577,15 +598,17 @@ def test_basic_integer_and_text_answers_keep_name_and_case_ids(hq, core_runner, 
             forms = operations.held_app(unit, app_id).get_module(0).forms
             built = compare.build(unit, app_id, record)
             assert not built.errors, built.errors
-            answers = {"visit_number": "007", **{field: text[key] for key, field in questions.items()}}
-            runs = _followups(unit, core_runner, built, tmp_path / stage, forms, SEED, **answers)
+            answers = {field: text[key] for key, field in questions.items()}
+            runs = _followups(
+                unit, core_runner, built, tmp_path / stage, forms, replace(SEED, user_id=prior, cases=()),
+                fixtures=[_sync_block(initial_case())], visit_number="007", same_number="7", new_number="008", **answers,
+            )
             evidence = []
-            for form, run, fields, expected in zip(
-                forms[1:], runs, (number, questions), (dict.fromkeys(text, "7"), text), strict=True,
-            ):
+            for form, run, (fields, kind, mode, writes) in zip(forms[1:], runs, visits, strict=True):
                 updates = form.actions.update_case.update
                 assert set(updates) == set(fields)
-                if stage == "source":
+                assert {row.update_mode for row in updates.values()} == {mode}
+                if stage == "source" or kind == "int":
                     assert {key: row.question_path for key, row in updates.items()} == {
                         key: f"/data/{field}" for key, field in fields.items()
                     }
@@ -594,15 +617,17 @@ def test_basic_integer_and_text_answers_keep_name_and_case_ids(hq, core_runner, 
                 [block] = payload.iter(f"{CASE}case")
                 assert block.get("case_id") == HOUSEHOLD
                 for key, field in fields.items():
-                    assert payload.findtext(f"{{*}}{field}") == expected[key]
+                    answer = text[key] if kind == "text" else writes["owner_id"]
+                    assert payload.findtext(f"{{*}}{field}") == answer
                     leaf = "case_name" if key == "name" else key
-                    [written] = block.findall(f"{CASE}update/{CASE}{leaf}")
-                    assert written.text == expected[key], submission
+                    written = block.findall(f"{CASE}update/{CASE}{leaf}")
+                    assert [item.text for item in written] == ([writes[key]] if key in writes else []), submission
+                expected = {**dict.fromkeys(text, prior), **writes}
                 local = form_step(run)["caseDb"]
                 [device] = etree.fromstring(local.encode()).findall(f"case[@case_id='{HOUSEHOLD}']")
                 assert device_values(device) == expected, local
 
-                applied = operations.process_case_blocks(unit, submission, cases=casedata.hq_cases(SEED, unit.domain))
+                applied = operations.process_case_blocks(unit, submission, cases=[initial_case()])
                 assert applied.refusal is None and set(applied.touched) == {HOUSEHOLD}, applied.refusal
                 server = applied.touched[HOUSEHOLD].case
                 received = {key: getattr(server, key) for key in expected}
@@ -618,12 +643,15 @@ def test_basic_integer_and_text_answers_keep_name_and_case_ids(hq, core_runner, 
             write_evidence(f"basic-household-identifiers-{stage}", evidence)
 
         for doc in _round_trip(
-            author, app_id, "visit_number", observe, case_management=True, checked_names=("0.1", "0.2"),
+            author, app_id, "visit_number", observe, case_management=True, checked_names=("0.0", "0.2"),
         ):
             followups = doc["formOrder"][doc["moduleOrder"][0]][1:]
-            for form, fields, kind in zip(followups, (number, questions), ("int", "text"), strict=True):
+            for form, (fields, kind, mode, _) in zip(followups, visits, strict=True):
                 [own] = doc["forms"][form]["caseOperations"]
                 assert own["action"] == "own" and own["placement"] == {"kind": "basic", "slot": "own"}
+                assert own.get("nameOnlyIfChanged", False) == (mode == "edit")
+                assert own.get("ownerOnlyIfChanged", False) == (mode == "edit")
+                assert all(write.get("onlyIfChanged", False) == (mode == "edit") for write in own["writes"])
                 values = {write["property"]: write["value"] for write in own["writes"]}
                 assert set(values) == {"external_id", "location_id"}
                 values.update(name=own["name"], owner_id=own["owner"])

@@ -21,7 +21,12 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
-import { buildDoc, type FormSpec, f } from "@/lib/__tests__/docHelpers";
+import {
+	addFixtureField,
+	buildDoc,
+	type FormSpec,
+	f,
+} from "@/lib/__tests__/docHelpers";
 import {
 	ROUTE,
 	twoMenus,
@@ -53,6 +58,7 @@ import {
 	ifExpr,
 	literal,
 	matchNone,
+	now,
 	or,
 	prop,
 	relationStep,
@@ -2036,7 +2042,7 @@ describe("case property types learned after calculations bind", () => {
 });
 
 describe("a Hidden Value bound as a date and time", () => {
-	it("joins an instant with a calculated Save to Case update on first import and readback", async () => {
+	function instantWithNote() {
 		const review = testUuid("review");
 		const note = concat(term(literal("n")), term(literal("ote")));
 		const source = hiddenSeen("now()", {
@@ -2063,6 +2069,11 @@ describe("a Hidden Value bound as a date and time", () => {
 				writes: [{ property: "seen_at", value: note }],
 			});
 		});
+		return { doc, note };
+	}
+
+	it("joins an instant with a calculated Save to Case update on first import and readback", async () => {
+		const { doc, note } = instantWithNote();
 		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
 		const first = readHqApp(await inputFor(exportedBody(doc)));
 		if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
@@ -2104,6 +2115,68 @@ describe("a Hidden Value bound as a date and time", () => {
 		).toEqual([]);
 	});
 
+	it("keeps the instant when a second calculation saves a snapshot", async () => {
+		const snapshot = (answer: Uuid, seen: Uuid) =>
+			ifExpr(
+				eq(term(formField(answer)), literal("yes")),
+				term(formField(seen)),
+				now(),
+			);
+		const doc = produce(instantWithNote().doc, (draft) => {
+			const [visit] = draft.formOrder[draft.moduleOrder[0]];
+			const [seen] = draft.fieldOrder[visit];
+			const answer = testUuid("use-seen");
+			addFixtureField(draft, visit, {
+				uuid: answer,
+				id: "answer",
+				kind: "text",
+				label: proseText("Use the visit time?"),
+			});
+			draft.caseTypes?.[0].properties.push({
+				name: "snapshot",
+				label: proseText("Snapshot"),
+			});
+			draft.forms[visit].caseOperations?.push({
+				uuid: testUuid("take-snapshot"),
+				id: "take_snapshot",
+				action: "update",
+				caseType: "patient",
+				target: { kind: "session" },
+				writes: [{ property: "snapshot", value: snapshot(answer, seen) }],
+			});
+		});
+		expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+		const first = readHqApp(await inputFor(exportedBody(doc)));
+		if (first.kind !== "read") throw new Error(JSON.stringify(first.findings));
+		expect(first.defects).toEqual([]);
+		const read = first.draft.doc;
+		const [visit] = read.formOrder[read.moduleOrder[0]];
+		const [seen, answer] = read.fieldOrder[visit];
+		expect(read.fields[seen]).toMatchObject({
+			id: "seen",
+			kind: "hidden",
+			answerType: "datetime",
+		});
+		expect(read.forms[visit].caseOperations).toContainEqual(
+			expect.objectContaining({
+				placement: expect.objectContaining({ kind: "save-to-case" }),
+				writes: [{ property: "snapshot", value: snapshot(answer, seen) }],
+			}),
+		);
+		expect(effectiveCaseTypes(read)[0].properties).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ name: "seen_at", data_type: "text" }),
+				expect.objectContaining({ name: "snapshot", data_type: "datetime" }),
+			]),
+		);
+		const back = readHqApp(await readBackInput(read, servedExport(read)));
+		if (back.kind !== "read") throw new Error(JSON.stringify(back.findings));
+		expect(back.defects).toEqual([]);
+		expect(
+			readBackDifferences(read, { doc: back.draft.doc, choices: null }),
+		).toEqual([]);
+	});
+
 	it("types the property it alone writes from its bind, where its value gives no type", async () => {
 		const doc = hiddenSeen("#patient/seen_at");
 		const outcome = readHqApp(await inputFor(exportedBody(doc)));
@@ -2136,6 +2209,13 @@ describe("a Hidden Value bound as a date and time", () => {
 		expect(told.kind === "account" ? told.findings : []).toEqual([]);
 		if (told.kind !== "read") throw new Error("The export did not read.");
 		expect(plain(told.draft.doc.caseTypes)).toEqual(plain(catalogAsRead(doc)));
+		for (const { draft } of [first, told]) {
+			const clock = Object.values(draft.doc.fields).find(
+				({ id }) => id === "seen",
+			);
+			if (clock?.kind !== "hidden") throw new Error("Expected a Hidden Value.");
+			expect(clock.answerType).toBeUndefined();
+		}
 	});
 });
 

@@ -196,7 +196,8 @@ export interface FieldCaseWriteView {
 	readonly link: boolean;
 	/** An explicit projection of the question's calendar day. */
 	readonly calendarDay?: true;
-	/** A Basic update copies a Whole Number answer into a fixed text column. */
+	/** Direct Whole Number answer for a fixed text column. The gate also
+	 * verifies the Basic slot before a placement has been recorded. */
 	readonly integerText?: true;
 	readonly untypedAnswer?: true;
 	/** A marked update leaf whose name also identifies case metadata. */
@@ -503,8 +504,8 @@ export function caseNameCalendarDayRead(
 	return caseWriteCalendarDayRead(doc, value.date);
 }
 
-/** A saved Case Management update can compare a Whole Number answer
- * numerically before saving its digits as the name or an identifier. */
+/** A Basic update can compare a Whole Number answer numerically before
+ * saving its digits. An unplaced update also needs usesBasicOwnSlot. */
 export function basicOwnUpdate(
 	form: FormType,
 	operation: CaseOperation,
@@ -512,8 +513,9 @@ export function basicOwnUpdate(
 	return (
 		(form === "followup" || form === "close") &&
 		operation.action === "own" &&
-		operation.placement?.kind === "basic" &&
-		operation.placement.slot === "own"
+		(operation.placement === undefined ||
+			(operation.placement.kind === "basic" &&
+				operation.placement.slot === "own"))
 	);
 }
 

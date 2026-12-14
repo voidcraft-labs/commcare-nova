@@ -1251,6 +1251,123 @@ describe("clock loss", () => {
 		},
 	);
 
+	it.each(["before", "after", "triggered again"] as const)(
+		"checks a relay captured between starting assignments (%s)",
+		(order) => {
+			const stage = f({
+				kind: "hidden",
+				id: "stage",
+				default_value: order === "triggered again" ? "7" : "'blue'",
+				calculate: "7",
+			});
+			const relay = f({
+				kind: "hidden",
+				id: "relay",
+				uuid: uuid("relay"),
+				default_value: order === "triggered again" ? "'blue'" : "7",
+				calculate: "#form/stage",
+			});
+			const captured = hidden(
+				"captured",
+				{ default_value: "#form/relay" },
+				"count",
+			);
+			const built = doc({
+				register:
+					order === "before"
+						? [stage, captured, relay]
+						: order === "after"
+							? [stage, relay, captured]
+							: [relay, stage, captured],
+				properties: [{ name: "count", label: "Count", data_type: "int" }],
+			});
+			// A relay's own default can overwrite a triggered calculation,
+			// and a subsequent trigger can overwrite its default.
+			expect(
+				inferExpressionTypes(built).submittedOutputs.get(uuid("relay")),
+			).toMatchObject([{ type: "int" }]);
+			expect(hiddenWriterVerdicts(built)).toMatchObject(
+				order === "before"
+					? [
+							{
+								writer: { field: uuid("captured") },
+								findings: [{ reason: "type", path: [], type: "text" }],
+							},
+						]
+					: [],
+			);
+		},
+	);
+
+	it.each(["root", "outer row", "settled relay"] as const)(
+		"checks a row default against the settled %s answer",
+		(mode) => {
+			const stage = f({
+				kind: "hidden",
+				id: "stage",
+				default_value: "'blue'",
+				...(mode === "settled relay" && { calculate: "7" }),
+			});
+			const rows = f({
+				kind: "repeat",
+				id: "rows",
+				uuid: uuid("rows"),
+				repeat_mode: "user_controlled",
+				children: [
+					hidden("captured", {
+						default_value:
+							mode === "outer row"
+								? "#form/visits/stage"
+								: mode === "root"
+									? "#form/stage"
+									: "#form/relay",
+					}),
+				],
+			});
+			const built = doc({
+				register:
+					mode === "outer row"
+						? [
+								f({
+									kind: "repeat",
+									id: "visits",
+									repeat_mode: "user_controlled",
+									children: [rows, stage],
+								}),
+							]
+						: mode === "root"
+							? [rows, stage]
+							: [stage, hidden("relay", { calculate: "#form/stage" }), rows],
+				properties: [{ name: "count", label: "Count", data_type: "int" }],
+			});
+			built.forms[REGISTER].caseOperations = [
+				...(built.forms[REGISTER].caseOperations ?? []),
+				{
+					uuid: uuid("create"),
+					id: "open_child",
+					action: "create",
+					caseType: "patient",
+					target: { kind: "new" },
+					forEach: { repeat: uuid("rows") },
+					name: literalValue("Child"),
+					writes: [{ property: "count", value: fieldValue("captured") }],
+				},
+			];
+			// A worker inserts a row after the enclosing form or row has
+			// finished opening, regardless of the order of the fields.
+			expect(hiddenWriterVerdicts(built)).toMatchObject(
+				mode === "settled relay"
+					? []
+					: [
+							{
+								writer: { field: uuid("captured") },
+								findings: [{ reason: "type", path: [], type: "text" }],
+							},
+						],
+			);
+		},
+	);
+
 	it("follows now() through two Hidden Values into a date-and-time write", () => {
 		const built = doc({
 			register: [

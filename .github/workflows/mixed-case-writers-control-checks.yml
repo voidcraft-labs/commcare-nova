@@ -26,26 +26,16 @@ jobs:
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
       - uses: ./.github/actions/pull-test-image
-      - name: Compare declared and calculated values
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.keys,datetimeSavedStraight,typeChangeMet,basicActions.hqShapes,saveToCase.priorGuardLinks,catalog,sharedWriters,saveToCase.roundTrip}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/reader/expressions/__tests__/{secondLevel,operationIdPaths}.test.ts -t "Basic follow-up answer writers|direct Basic question digits|a Hidden Value bound as a date and time|keeps a text property for a saved day|keeps text search on an untyped property|saves a Boolean Hidden Value and its copy|keeps a bare clock or literal|relative date and time read|default answer spelling|keeps calculated case writes|joins an instant with a calculated|current.*(answer|day|write|save|case|opening|form|read)|automatic starting clock|starting answer captured|an unmarked opening day|keeps a copied text answer|binds a current opening day|relative .*answer|root Save to Case|checks a default captured|yes or no starting answer copied under|starting answer.*choice|a calculated Save to Case update"
+      - name: Check admitted placements, opening order and clocks
+        run: npm test -- --maxWorkers=2 lib/domain/expression/__tests__/{inference,recordCoercions}.test.ts lib/commcare/reader/caseManagement/__tests__/{basicActions.hqShapes,catalog,sharedWriters}.test.ts -t "Basic follow-up answer writers|checks a relay captured between starting assignments|checks a row default against the settled|checks both selection operands against the Basic update|keeps the instant when a second calculation saves a snapshot|a Hidden Value bound as a date and time|keeps calculated case writes|joins an instant with a calculated|checks a default captured|starting answer captured|a text property for a saved day"
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Check opening order against the prior writer
+      - name: Check the old writer against the new controls
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=ba95f74e201f0dced0569813619a487146996a10 --worktree -- lib ':!**/__tests__/**'
+          git restore --source=0b42199999cee344fc97adaafee881e19d052515 --worktree -- lib ':!**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.keys,datetimeSavedStraight,typeChangeMet,basicActions.hqShapes,saveToCase.priorGuardLinks,catalog,sharedWriters,saveToCase.roundTrip}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/reader/expressions/__tests__/{secondLevel,operationIdPaths}.test.ts -t "Basic follow-up answer writers|direct Basic question digits|a Hidden Value bound as a date and time|keeps a text property for a saved day|keeps text search on an untyped property|saves a Boolean Hidden Value and its copy|keeps a bare clock or literal|relative date and time read|default answer spelling|keeps calculated case writes|joins an instant with a calculated|current.*(answer|day|write|save|case|opening|form|read)|automatic starting clock|starting answer captured|an unmarked opening day|keeps a copied text answer|binds a current opening day|relative .*answer|root Save to Case|checks a default captured|yes or no starting answer copied under|starting answer.*choice|a calculated Save to Case update" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/domain/expression/__tests__/{inference,recordCoercions}.test.ts lib/commcare/reader/caseManagement/__tests__/{basicActions.hqShapes,catalog,sharedWriters}.test.ts -t "Basic follow-up answer writers|checks a relay captured between starting assignments|checks a row default against the settled|checks both selection operands against the Basic update|keeps the instant when a second calculation saves a snapshot|a Hidden Value bound as a date and time|keeps calculated case writes|joins an instant with a calculated|checks a default captured|starting answer captured|a text property for a saved day" > "$RUNNER_TEMP/controls" 2>&1; then tail -25 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/controls" | cut -c1-320 | head -85
           grep -q ' FAIL ' "$RUNNER_TEMP/controls"
-      - name: Check mixed case writers against main
-        if: ${{ !cancelled() }}
-        run: |
-          git fetch --no-tags --depth=1 origin a53a919e921630472368ea4c16ed69fcba545778
-          git restore --source=a53a919e921630472368ea4c16ed69fcba545778 --worktree -- lib ':!**/__tests__/**'
-          unset FORCE_COLOR
-          export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/{saveToCase.keys,datetimeSavedStraight,typeChangeMet,basicActions.hqShapes,saveToCase.priorGuardLinks,catalog,sharedWriters,saveToCase.roundTrip}.test.ts lib/domain/expression/__tests__/{inference,typeChecker}.test.ts lib/preview/engine/__tests__/submissionProgramAcceptance.postgres.test.ts lib/commcare/reader/expressions/__tests__/{secondLevel,operationIdPaths}.test.ts -t "saves direct Basic question digits|an instant with a calculated|keeps calculated case writes|a Hidden Value bound as a date and time|keeps a text property for a saved day|Basic follow-up answer writers|keeps a current.*day|binds a .* opening day beside an absolute text|reads a signed current|a direct clock|the default answer spelling|a current date and time read" > "$RUNNER_TEMP/main-controls" 2>&1; then tail -25 "$RUNNER_TEMP/main-controls"; exit 1; fi
-          grep -E ' FAIL |AssertionError|Error:|Tests  ' "$RUNNER_TEMP/main-controls" | cut -c1-320 | head -100
-          grep -q ' FAIL ' "$RUNNER_TEMP/main-controls"

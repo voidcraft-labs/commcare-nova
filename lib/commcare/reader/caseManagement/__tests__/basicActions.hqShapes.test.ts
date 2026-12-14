@@ -238,6 +238,46 @@ describe("Basic follow-up answer writers", () => {
 		if (plan.kind !== "basic") throw new Error("Expected a basic form");
 		for (const key of keys)
 			expect(plan.actions.update_case.update[key]).toMatchObject(row);
+		// A duplicate starts without a recorded placement. The same Basic
+		// action must still be admitted before the first publish records it.
+		const unplaced = produce(doc, (draft) => {
+			const own = draft.forms[form].caseOperations?.find(
+				(op) => op.action === "own",
+			);
+			if (!own) throw new Error("Expected the selected case");
+			delete own.placement;
+		});
+		expect(
+			mutationCommitVerdict(unplaced, [], LOOKUP_CONTEXT_UNAVAILABLE),
+		).toMatchObject({ ok: true });
+		const duplicate = planFormCaseWire(unplaced, form);
+		if (duplicate.kind !== "basic")
+			throw new Error("Expected a Basic duplicate");
+		for (const key of keys)
+			expect(duplicate.actions.update_case.update[key]).toMatchObject(row);
+		// The unplaced action would need a block for a conditional write.
+		// That block does not have Basic's direct numeric comparison.
+		const conditional = produce(unplaced, (draft) => {
+			const own = draft.forms[form].caseOperations?.find(
+				(op) => op.action === "own",
+			);
+			const first = own?.writes?.[0];
+			if (!first) throw new Error("Expected an identifier");
+			first.condition = { kind: "match-none" };
+		});
+		const refused = mutationCommitVerdict(
+			conditional,
+			[],
+			LOOKUP_CONTEXT_UNAVAILABLE,
+		);
+		expect(refused.ok).toBe(false);
+		if (!refused.ok)
+			expect(refused.findings.map((one) => one.code)).toEqual(
+				expect.arrayContaining([
+					"CASE_OPERATION_EXPRESSION_TYPE",
+					"FIELD_KIND_PROPERTY_TYPE_MISMATCH",
+				]),
+			);
 		const changed = produce(doc, (draft) => {
 			const own = draft.forms[form].caseOperations?.find(
 				(op) => op.action === "own",

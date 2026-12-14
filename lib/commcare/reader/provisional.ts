@@ -44,6 +44,7 @@ import { rootInstance } from "../xpath/formSyntax";
 import type { ClaimSite } from "./accounting";
 import { withCandidate } from "./candidate";
 import {
+	initialWriterDeclarations,
 	rememberReadParents,
 	settleLinkOwners,
 } from "./caseManagement/catalog";
@@ -1372,7 +1373,12 @@ export function* bindExpressionsSteps(
 ): Generator<void, void, void> {
 	yield* resolveFilteredChoices(ctx);
 	registerAttributeUses(ctx);
-	const env = expressionEnvOf(ctx);
+	// Only the full reading can test provisional types against all writers.
+	// Partial readings such as filtered choices still hold placeholder values.
+	const env = {
+		...expressionEnvOf(ctx),
+		initialWriterDeclarations: initialWriterDeclarations(ctx),
+	};
 	const pending = ctx.pending.list();
 	const firstDoc = provisionalDocument(ctx);
 	// Validate the source suite slot once. Reprinted candidate expressions

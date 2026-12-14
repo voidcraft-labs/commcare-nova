@@ -1705,6 +1705,8 @@ When Basic Case Management saves a Whole Number question directly to
 the selected case's name, owner, external ID or location ID, the action
 names the question itself. A Whole Number already fits the length limit
 and cannot contain spaces, so this use adds no text check.
+Before a publish records the placement, a duplicate must still qualify
+for Basic Case Management to carry these answers.
 Passing through a trimmed sibling would change the comparison used by
 Save only if edited, even when the digits themselves stayed the same.
 

@@ -4,6 +4,7 @@ import {
 	entryOperationCaseType,
 	formCaseSelections,
 	menuEntriesAreAdvanced,
+	usesBasicOwnSlot,
 } from "../advancedEntryDatums";
 import { ancestorWalk } from "../advancedModule";
 import {
@@ -1031,7 +1032,20 @@ function caseCalculationSlot(
 			facet.name === "case_name" &&
 			(source.rename || source.action === "own")
 		) {
-			if (shared && caseWriteValueField(source.name) === undefined)
+			const name = caseWriteValueField(source.name);
+			// A Basic update saves the digits as text, but the calculation
+			// on the case node still holds the question's number.
+			if (
+				(shared && !name) ||
+				(name &&
+					formCaseWriteViews(doc, uuid)
+						.get(name.field)
+						?.some(
+							(view) =>
+								view.integerText &&
+								isViewAt(view, { ...base.member, slot: "name" }, facet.name),
+						))
+			)
 				return { slot: { ...base, slot: "case_operation_name" } };
 			if (source.rename && managedCaseAction(doc, form, source)) {
 				const answer = caseWriteValueField(source.rename);
@@ -1089,6 +1103,17 @@ function caseCalculationSlot(
 	if (day && managed) return { slot, answer: day };
 	const answer = caseWriteValueField(write.value);
 	if (answer?.link) return;
+	const field = answer && doc.fields[answer.field];
+	const views = field
+		? (formCaseWriteViews(doc, uuid).get(field.uuid) ?? [])
+		: [];
+	const view = views.find((one) =>
+		isViewAt(
+			one,
+			{ operationUuid: operation, slot: "write", via: write.via },
+			write.property,
+		),
+	);
 	if (
 		writesFixedTextColumn(write) ||
 		(isFacetWriteThroughIndex(write) && write.property === "case_name")
@@ -1096,23 +1121,15 @@ function caseCalculationSlot(
 		if (shared) {
 			if (answer) return;
 		} else if (managed) {
-			if (answer && hasTrimmedSibling(answer.field)) return;
+			// A different action can trim this answer while this update
+			// still names the Whole Number question itself.
+			if (answer && !view?.integerText && hasTrimmedSibling(answer.field))
+				return;
 		} else if (write.nativeScalar !== "raw") return;
 	}
-	const field = answer && doc.fields[answer.field];
-	const views = field
-		? (formCaseWriteViews(doc, uuid).get(field.uuid) ?? [])
-		: [];
 	if (managed || shared || via.length) {
 		// A managed update reads the sibling of a date and time answer,
 		// including when the update belongs to the selected case's parent.
-		const view = views.find((one) =>
-			isViewAt(
-				one,
-				{ operationUuid: operation, slot: "write", via: write.via },
-				write.property,
-			),
-		);
 		return {
 			slot,
 			formatsInstant: !!(
@@ -1985,7 +2002,9 @@ function resolveSlotContext(
 											identifierText: true as const,
 											...((slot.slot === "case_operation_name" ||
 												slot.slot === "case_operation_owner") &&
-												basicOwnUpdate(saved.type, operation) && {
+												basicOwnUpdate(saved.type, operation) &&
+												(operation.placement !== undefined ||
+													usesBasicOwnSlot(doc, slot.uuid)) && {
 													integerAnswer: true as const,
 												}),
 										}),

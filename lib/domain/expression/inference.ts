@@ -819,14 +819,19 @@ interface OperationWrite {
 	readonly operationIds: ReadonlySet<Uuid>;
 	readonly textBesideNumber?: true;
 }
+/** Setvalues run in order within one form opening or one inserted row. */
+interface OpeningPosition {
+	readonly scope: Uuid;
+	readonly at: number;
+}
+
 /** One Hidden Value typed over one set of provisional facts. */
 interface HiddenAnalysis {
 	readonly bind?: HiddenField["answerType"];
 	readonly source?: HiddenValueSource;
 	/** An earlier starting answer visible to a later setvalue only. */
 	readonly opening?: HiddenAnalysis;
-	/** Position of this setvalue in its form's ready actions. */
-	readonly startsAt?: number;
+	readonly position?: OpeningPosition;
 	readonly startingHeld?: ScalarHeld;
 	readonly expressionType: CasePropertyDataType | undefined;
 	readonly whole: NodeType | undefined;
@@ -860,9 +865,36 @@ function submittedOutputs(
 		{ field: Source; path: CheckPath; clockLost: boolean; unknown: boolean }[]
 	>();
 	const choices = new Map<Source, "single_select" | "multi_select">();
-	// A starting answer can be both final for submission and unavailable
-	// to earlier defaults. A calculation it triggers keeps both facts.
-	type Assignment = { readonly at: number; readonly temporary: boolean };
+	// A setvalue can be seen by later defaults in its own event, until
+	// another assignment replaces the same answer. A dependent calculation
+	// is triggered immediately and can itself be overwritten.
+	type Assignment = OpeningPosition & {
+		readonly temporary: boolean;
+		readonly until?: number;
+	};
+	// A later setvalue fires a direct copy even when the copy had a
+	// starting answer of its own. Follow unambiguous copies only.
+	const overwritten = new Map<HiddenAnalysis, number>();
+	for (const analysis of analyses.values()) {
+		const start = analysis.opening;
+		if (!start?.position) continue;
+		const walked = new Set<Uuid>();
+		let current = analysis;
+		while (current.source === "calculate" && current.outputs.length === 1) {
+			const source = current.outputs[0].copy;
+			if (!source || walked.has(source)) break;
+			walked.add(source);
+			const before = analyses.get(source);
+			if (before?.position?.scope !== start.position.scope) break;
+			if (
+				(before.opening || before.source === "default_value") &&
+				before.position.at > start.position.at &&
+				before.position.at < (overwritten.get(start) ?? Infinity)
+			)
+				overwritten.set(start, before.position.at);
+			current = before;
+		}
+	}
 	const pending: [Source, SubmittedOutput, Assignment | undefined][] = [];
 	const seen = new Map<Source, Map<string, number>>();
 	const add = (
@@ -873,10 +905,24 @@ function submittedOutputs(
 		// Every setvalue starts a new cascade, even when it captures an
 		// earlier cascade's temporary result. Only a field with its own
 		// calculation will replace its starting answer on recalculation.
-		const at = nodes.get(field)?.startsAt;
-		if (typeof field !== "string" && at === undefined) return;
-		const event =
-			at === undefined ? trigger : { at, temporary: typeof field !== "string" };
+		const node = nodes.get(field);
+		let event = trigger;
+		if (node?.source === "default_value" && node.position) {
+			event = {
+				...node.position,
+				temporary: typeof field !== "string",
+				until: overwritten.get(node),
+			};
+		} else if (typeof field !== "string") return;
+		else if (
+			event &&
+			node?.opening?.position &&
+			node.position?.scope === event.scope &&
+			event.at < node.position.at &&
+			node.position.at < (event.until ?? Infinity)
+		) {
+			event = { ...event, until: node.position.at };
+		}
 		if (typeof field === "string" && !event?.temporary) {
 			const values = results.get(field) ?? [];
 			values.push(result);
@@ -893,9 +939,11 @@ function submittedOutputs(
 			result.truthDigit,
 			result.choice,
 			event?.temporary === true,
+			event?.scope,
+			event?.until,
 		]);
-		// The earliest occurrence reaches every default a later copy
-		// could reach. A cycle with the same starting event adds nothing.
+		// With the same scope and expiry, the earliest occurrence reaches
+		// every default a later copy could reach. Cycles add nothing.
 		const prior = known.get(key);
 		if (prior !== undefined && prior <= (event?.at ?? -1)) return;
 		known.set(key, event?.at ?? -1);
@@ -955,13 +1003,26 @@ function submittedOutputs(
 				const target = nodes.get(field);
 				const bind = target?.bind;
 				const starting = target?.source === "default_value";
+				// A row inserted after the parent event reads the parent's
+				// settled answers. Its local field order starts afresh.
+				const sameScope = event?.scope === target?.position?.scope;
+				if (event?.temporary && !sameScope) continue;
+				const active = sameScope ? event : undefined;
 				if (
 					starting &&
-					event &&
-					(target.startsAt === undefined || target.startsAt <= event.at)
+					active &&
+					target.position &&
+					target.position.at > (active.until ?? Infinity)
+				)
+					continue;
+				if (
+					starting &&
+					active &&
+					target.position &&
+					target.position.at <= active.at
 				) {
 					// An answer first assigned later is still blank here.
-					if (!event.temporary)
+					if (!active.temporary)
 						add(field, {
 							path,
 							type: undefined,
@@ -1006,7 +1067,7 @@ function submittedOutputs(
 						type,
 						clockLost: result.clockLost || clockLost,
 					},
-					event,
+					active,
 				);
 			}
 		}
@@ -1090,7 +1151,10 @@ class Inference {
 	/** The Hidden Values whose value may read the case catalog: every one
 	 * except those built only from answers, literals and pure operations. */
 	private readonly readsCatalog: ReadonlySet<Uuid>;
-	private readonly startingOrder = new Map<Uuid, ReadonlyMap<Uuid, number>>();
+	private readonly startingOrder = new Map<
+		Uuid,
+		ReadonlyMap<Uuid, OpeningPosition>
+	>();
 	/** The analyses of the latest pass, each with the facts it read, so a
 	 * pass analyses again only a Hidden Value whose facts moved. */
 	private readonly passAnalyses = new Map<
@@ -1658,13 +1722,23 @@ class Inference {
 		);
 	}
 
-	private startsAt(form: Uuid, field: Uuid): number | undefined {
+	private openingPosition(
+		form: Uuid,
+		field: Uuid,
+	): OpeningPosition | undefined {
 		let order = this.startingOrder.get(form);
 		if (!order) {
-			order = new Map(
-				[...descendantFieldUuids(this.doc, form)].map((field, i) => [field, i]),
-			);
-			this.startingOrder.set(form, order);
+			const positions = new Map<Uuid, OpeningPosition>();
+			for (const child of descendantFieldUuids(this.doc, form)) {
+				const parent = this.doc.fieldParent[child];
+				const scope =
+					this.doc.fields[parent]?.kind === "repeat"
+						? parent
+						: (positions.get(parent)?.scope ?? form);
+				positions.set(child, { at: positions.size, scope });
+			}
+			order = positions;
+			this.startingOrder.set(form, positions);
 		}
 		return order.get(field);
 	}
@@ -1842,10 +1916,9 @@ class Inference {
 			bind: site.field.answerType,
 			source: site.source,
 			startingHeld,
-			...(site.source === "default_value" &&
-				site.form !== undefined && {
-					startsAt: this.startsAt(site.form, site.field.uuid),
-				}),
+			...(site.form !== undefined && {
+				position: this.openingPosition(site.form, site.field.uuid),
+			}),
 			...(site.source === "calculate" &&
 				isExpression(site.field.default_value) && {
 					opening: this.analyse(
