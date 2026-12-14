@@ -25,16 +25,20 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Check changed case types and shared answer calculations
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/agent/authoring/__tests__/operationSemantics.test.ts lib/commcare/validator/__tests__/sharedSearchWrites.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts lib/domain/__tests__/{caseLinkOwners,caseSelectionIdentity}.test.ts lib/commcare/reader/caseManagement/__tests__/{saveToCase.priorGuardLinks,createdCaseLink,saveToCase.hqShapes,operationReadBack}.test.ts lib/commcare/__tests__/{sharedEntryNavigation,sharedFormEntries}.test.ts lib/agent/tools/case-operations/__tests__/caseOperationTools.test.ts lib/doc/__tests__/{caseChangeFacts,referenceIndex}.test.ts
+      - uses: ./.github/actions/pull-test-image
+      - name: Check the original picker behind a replaced parent list
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/{previousTask,entrySessionData,formEntryChoices}.test.ts lib/preview/__tests__/afterSubmitScreens.test.ts lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/agent/authoring/__tests__/operationSemantics.test.ts lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/sharedSearchWrites.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=2 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t 'listed Basic form|listed Advanced|implicit visit link|form link then Previous on a shortcut|verifies the Android lookup on the original|parent menu|Previous on Home|retained menu case after Previous|linked Basic patient|shortcut Search|Home selection after Previous'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
-      - name: Verify the regressions on the earlier source
-        if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() }}
+        name: Confirm an earlier source lost the replacement parent
         run: |
           git restore --source=6c6a0ad5 --worktree -- lib ':!**/__tests__/**' components ':!components/**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/agent/authoring/__tests__/operationSemantics.test.ts > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
-          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|❯ lib/' "$RUNNER_TEMP/controls" |cut -c1-340| head -80
-          grep -Eq 'Tests +17 failed' "$RUNNER_TEMP/controls"
+          if npm test -- --maxWorkers=2 lib/preview/engine/__tests__/formOpeningAction.postgres.test.ts -t "replacement screen with a different type" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          grep -E ' FAIL |Tests  |❯ lib/|Could not reach the listed visit' "$RUNNER_TEMP/controls" |cut -c1-160| head -20
+          grep -q 'Could not reach the listed visit' "$RUNNER_TEMP/controls"
+          grep -Eq 'Tests +1 failed' "$RUNNER_TEMP/controls"

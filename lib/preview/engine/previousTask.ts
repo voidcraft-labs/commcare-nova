@@ -41,6 +41,7 @@ import type {
 } from "@/lib/session/types";
 import { previewMenuCaseContext } from "../menuProjection";
 import { previewPlatformRules } from "../platform";
+import { searchSelectionSource } from "../workerModule";
 import { caseRowToFormPreload } from "./caseDataBindingClient";
 import {
 	formDisplayVisibility,
@@ -594,6 +595,7 @@ export function previousTaskFormSelectors(
 				source,
 				menu,
 				selections,
+				routeModuleUuid,
 			).selectedCase;
 			if (held === undefined) return [required.moduleUuid];
 			if (
@@ -807,6 +809,7 @@ export function resolvePreviousTask(args: {
 						{ ...args.doc, caseTypes: args.doc.caseTypes ?? [] },
 						retained.moduleUuid,
 						args.selections,
+						formMenu,
 					).selectedCase;
 		if (
 			current === undefined ||
@@ -817,6 +820,10 @@ export function resolvePreviousTask(args: {
 		// An Advanced shortcut loads from the owner's list but returns
 		// to the shortcut. The next command reads the choice on that menu.
 		const menu = implicitMenu ? kept.menu : retained.moduleUuid;
+		const supplier =
+			current.firstMenuSupplier ??
+			searchSelectionSource(args.doc, menu, formMenu) ??
+			menu;
 		selections[menu] = {
 			...(current.firstMenuSupplier && {
 				firstMenuSupplier: current.firstMenuSupplier,
@@ -828,10 +835,7 @@ export function resolvePreviousTask(args: {
 					!row ||
 					(!implicitMenu &&
 						!menuOffersRecordType(
-							menuWithInheritedCaseSettings(
-								args.doc,
-								current.firstMenuSupplier ?? menu,
-							),
+							menuWithInheritedCaseSettings(args.doc, supplier),
 							row.case_type,
 						))
 				)

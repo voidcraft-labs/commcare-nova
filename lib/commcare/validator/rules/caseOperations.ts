@@ -2966,8 +2966,18 @@ function savedWriteTargets(
 					declared,
 					placements,
 				).directTargetTypes.get(operation.uuid);
+				// The order analysis includes every type on the menu. An
+				// Advanced list offers only its primary type until Search.
+				const searchTypes =
+					operation.placement?.kind === "advanced"
+						? ctx.module.caseListConfig?.additionalCaseTypes
+						: undefined;
 				if (
-					[...incoming].every((type) => type === declared || local?.has(type))
+					[...incoming].every(
+						(type) =>
+							type === declared ||
+							(local?.has(type) && !searchTypes?.includes(type)),
+					)
 				)
 					continue;
 			}
