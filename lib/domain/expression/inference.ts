@@ -126,9 +126,10 @@ import {
 	visitAssignmentOutputs,
 } from "./typeChecker";
 import { type Expression, isExpression } from "./types";
+import { walkExpressionTerms } from "./walk";
 
-/** Which slot a Hidden Value's value comes from; it has at most one
- * (the calculation supplies the eventual answer when both are present). */
+/** The primary slot for typing. When both exist, also account for a
+ * starting answer a setvalue can capture or a row insertion can keep. */
 export type HiddenValueSource = "calculate" | "default_value";
 
 /** One value a Hidden Value can end with: a branch of `if`, `switch` or
@@ -823,13 +824,90 @@ interface OperationWrite {
 interface OpeningPosition {
 	readonly scope: Uuid;
 	readonly at: number;
+	readonly until?: number;
+	readonly survivesInsert?: true;
+}
+
+/** Timing depends on every field a calculation reads, including a visible
+ * answer in an if condition. Its result branches alone cannot tell us
+ * which setvalues trigger it (Core XPathConditional and FormDef). */
+function openingPositions(doc: BlueprintDoc, form: Uuid) {
+	const positions = new Map<Uuid, OpeningPosition>();
+	const defaults = new Set<Uuid>();
+	const dual = new Set<Uuid>();
+	for (const child of descendantFieldUuids(doc, form)) {
+		const parent = doc.fieldParent[child];
+		const scope =
+			doc.fields[parent]?.kind === "repeat"
+				? parent
+				: (positions.get(parent)?.scope ?? form);
+		positions.set(child, { at: positions.size, scope });
+		const field = doc.fields[child];
+		if ("default_value" in field && isExpression(field.default_value)) {
+			defaults.add(child);
+			if (field.kind === "hidden" && isExpression(field.calculate))
+				dual.add(child);
+		}
+	}
+	// Index each calculation once, outside the typing passes. Follow only
+	// dependencies in this opening event. An enclosing row has settled.
+	const reads = new Map<Uuid, ReadonlySet<Uuid>>();
+	for (const target of dual) {
+		const start = positions.get(target);
+		if (!start) continue;
+		let until: number | undefined;
+		let survivesInsert = start.scope !== form;
+		// Growing the set visits each upstream calculation at most once
+		// for this default, even through diamonds and cycles.
+		const upstream = new Set([target]);
+		for (const current of upstream) {
+			let sources = reads.get(current);
+			if (!sources) {
+				const field = doc.fields[current];
+				if (field.kind !== "hidden" || !isExpression(field.calculate)) continue;
+				const found = new Set<Uuid>();
+				walkExpressionTerms(field.calculate, (term) => {
+					if (term.kind === "field" && term.role === undefined)
+						found.add(term.uuid);
+				});
+				sources = found;
+				reads.set(current, sources);
+			}
+			let direct = false;
+			for (const source of sources) {
+				if (source === start.scope) survivesInsert = false;
+				const position = positions.get(source);
+				if (position?.scope !== start.scope) continue;
+				if (defaults.has(source)) {
+					direct = true;
+					if (position.at > start.at && position.at < (until ?? Infinity))
+						until = position.at;
+				}
+				const field = doc.fields[source];
+				if (field.kind === "hidden" && isExpression(field.calculate))
+					upstream.add(source);
+			}
+			// Even a blank jr-insert assignment fires its direct readers.
+			// Core skips them in the final rooted pass, but rerunning any
+			// upstream calculation still cascades to this one.
+			if (!direct) survivesInsert = false;
+			if (until === start.at + 1) break;
+		}
+		positions.set(target, {
+			...start,
+			until,
+			...(survivesInsert &&
+				until === undefined && { survivesInsert: true as const }),
+		});
+	}
+	return positions;
 }
 
 /** One Hidden Value typed over one set of provisional facts. */
 interface HiddenAnalysis {
 	readonly bind?: HiddenField["answerType"];
 	readonly source?: HiddenValueSource;
-	/** An earlier starting answer visible to a later setvalue only. */
+	/** A starting answer seen by a later setvalue or retained on insert. */
 	readonly opening?: HiddenAnalysis;
 	readonly position?: OpeningPosition;
 	readonly startingHeld?: ScalarHeld;
@@ -854,11 +932,15 @@ function submittedOutputs(
 	analyses: ReadonlyMap<Uuid, HiddenAnalysis>,
 ): SubmittedOutputs {
 	// A start and a calculation of the same field are distinct nodes.
-	// Only the latter is the answer available to a case write.
+	// A start that survives row initialization can also reach a case write.
 	type Source = Uuid | HiddenAnalysis;
 	const nodes = new Map<Source, HiddenAnalysis>(analyses);
-	for (const analysis of analyses.values())
-		if (analysis.opening) nodes.set(analysis.opening, analysis.opening);
+	const retained = new Map<HiddenAnalysis, Uuid>();
+	for (const [field, { opening }] of analyses) {
+		if (!opening) continue;
+		nodes.set(opening, opening);
+		if (opening.position?.survivesInsert) retained.set(opening, field);
+	}
 	const results = new Map<Uuid, SubmittedOutput[]>();
 	const copies = new Map<
 		Source,
@@ -870,31 +952,7 @@ function submittedOutputs(
 	// is triggered immediately and can itself be overwritten.
 	type Assignment = OpeningPosition & {
 		readonly temporary: boolean;
-		readonly until?: number;
 	};
-	// A later setvalue fires a direct copy even when the copy had a
-	// starting answer of its own. Follow unambiguous copies only.
-	const overwritten = new Map<HiddenAnalysis, number>();
-	for (const analysis of analyses.values()) {
-		const start = analysis.opening;
-		if (!start?.position) continue;
-		const walked = new Set<Uuid>();
-		let current = analysis;
-		while (current.source === "calculate" && current.outputs.length === 1) {
-			const source = current.outputs[0].copy;
-			if (!source || walked.has(source)) break;
-			walked.add(source);
-			const before = analyses.get(source);
-			if (before?.position?.scope !== start.position.scope) break;
-			if (
-				(before.opening || before.source === "default_value") &&
-				before.position.at > start.position.at &&
-				before.position.at < (overwritten.get(start) ?? Infinity)
-			)
-				overwritten.set(start, before.position.at);
-			current = before;
-		}
-	}
 	const pending: [Source, SubmittedOutput, Assignment | undefined][] = [];
 	const seen = new Map<Source, Map<string, number>>();
 	const add = (
@@ -903,15 +961,14 @@ function submittedOutputs(
 		trigger?: Assignment,
 	) => {
 		// Every setvalue starts a new cascade, even when it captures an
-		// earlier cascade's temporary result. Only a field with its own
-		// calculation will replace its starting answer on recalculation.
+		// earlier cascade's temporary result.
 		const node = nodes.get(field);
+		const submitted = typeof field === "string" ? field : retained.get(field);
 		let event = trigger;
 		if (node?.source === "default_value" && node.position) {
 			event = {
 				...node.position,
-				temporary: typeof field !== "string",
-				until: overwritten.get(node),
+				temporary: submitted === undefined,
 			};
 		} else if (typeof field !== "string") return;
 		else if (
@@ -923,10 +980,10 @@ function submittedOutputs(
 		) {
 			event = { ...event, until: node.position.at };
 		}
-		if (typeof field === "string" && !event?.temporary) {
-			const values = results.get(field) ?? [];
+		if (submitted !== undefined && !event?.temporary) {
+			const values = results.get(submitted) ?? [];
 			values.push(result);
-			results.set(field, values);
+			results.set(submitted, values);
 		}
 		if (!copies.has(field)) return;
 		const known = seen.get(field) ?? new Map<string, number>();
@@ -1728,17 +1785,8 @@ class Inference {
 	): OpeningPosition | undefined {
 		let order = this.startingOrder.get(form);
 		if (!order) {
-			const positions = new Map<Uuid, OpeningPosition>();
-			for (const child of descendantFieldUuids(this.doc, form)) {
-				const parent = this.doc.fieldParent[child];
-				const scope =
-					this.doc.fields[parent]?.kind === "repeat"
-						? parent
-						: (positions.get(parent)?.scope ?? form);
-				positions.set(child, { at: positions.size, scope });
-			}
-			order = positions;
-			this.startingOrder.set(form, positions);
+			order = openingPositions(this.doc, form);
+			this.startingOrder.set(form, order);
 		}
 		return order.get(field);
 	}

@@ -37,6 +37,7 @@ import {
 	caseNameCalendarDayRead,
 	caseWriteCalendarDayRead,
 	caseWriteValueField,
+	type FieldCaseWriteView,
 	formCaseWriteViews,
 	isViewAt,
 	rawCaseFacetSlot,
@@ -1027,25 +1028,26 @@ function caseCalculationSlot(
 		CASE_LOADING_FORM_TYPES.has(form.type) &&
 		module !== undefined &&
 		caseSelectionCardinality(module) === "multiple";
+	// A Basic update saves the digits as text, but the calculation on
+	// the case node still holds the question's number. Before first
+	// publish the planner decides whether the update gets that slot.
+	const readsInteger = (view: FieldCaseWriteView | undefined) =>
+		view?.integerText &&
+		(source.placement !== undefined || usesBasicOwnSlot(doc, uuid));
 	if (via.length === 0) {
 		if (
 			facet.name === "case_name" &&
 			(source.rename || source.action === "own")
 		) {
 			const name = caseWriteValueField(source.name);
-			// A Basic update saves the digits as text, but the calculation
-			// on the case node still holds the question's number.
-			if (
-				(shared && !name) ||
-				(name &&
-					formCaseWriteViews(doc, uuid)
-						.get(name.field)
-						?.some(
-							(view) =>
-								view.integerText &&
-								isViewAt(view, { ...base.member, slot: "name" }, facet.name),
-						))
-			)
+			const view =
+				name &&
+				formCaseWriteViews(doc, uuid)
+					.get(name.field)
+					?.find((one) =>
+						isViewAt(one, { ...base.member, slot: "name" }, facet.name),
+					);
+			if ((shared && !name) || readsInteger(view))
 				return { slot: { ...base, slot: "case_operation_name" } };
 			if (source.rename && managedCaseAction(doc, form, source)) {
 				const answer = caseWriteValueField(source.rename);
@@ -1123,7 +1125,7 @@ function caseCalculationSlot(
 		} else if (managed) {
 			// A different action can trim this answer while this update
 			// still names the Whole Number question itself.
-			if (answer && !view?.integerText && hasTrimmedSibling(answer.field))
+			if (answer && !readsInteger(view) && hasTrimmedSibling(answer.field))
 				return;
 		} else if (write.nativeScalar !== "raw") return;
 	}

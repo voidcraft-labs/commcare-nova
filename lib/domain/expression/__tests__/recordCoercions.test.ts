@@ -842,17 +842,22 @@ it("checks the generated Save to Case name and owner on a create", () => {
 });
 
 it.each([
-	["age", false],
-	["age", true],
-	["name", false],
+	["age", "placed"],
+	["age", "unplaced"],
+	["age", "with child"],
+	["name", "placed"],
 ] as const)(
-	"checks both selection operands against the Basic update's %s answer (child also uses it: %s)",
-	(question, child) => {
+	"checks both selection operands against the Basic update's %s answer (%s)",
+	(question, mode) => {
 		const answer = read(U(question));
+		const numeric = question === "age";
+		const child = mode === "with child";
 		const { doc, formUuid } = placementFixture("followup", {
 			operations: (type) => [
 				placementOwn({
-					placement: { kind: "basic", slot: "own" },
+					...(mode !== "unplaced" && {
+						placement: { kind: "basic" as const, slot: "own" as const },
+					}),
 					name: answer,
 					owner: answer,
 					writes: ["external_id", "location_id"].map((property) => ({
@@ -860,7 +865,13 @@ it.each([
 						value: answer,
 					})),
 				}),
-				...(child ? [childCreate("child", type, { name: answer })] : []),
+				...(child
+					? [
+							childCreate("child", type, {
+								writes: [{ property: "hq_user_id", value: answer }],
+							}),
+						]
+					: []),
 				{
 					uuid: OPERATION,
 					action: "create",
@@ -871,12 +882,24 @@ it.each([
 				},
 			],
 		});
+		if (child) {
+			// HQ also copies this ordinary property into the child's external
+			// ID. Only the child update should read a trimmed copy of age.
+			const kid = doc.caseTypes?.find((type) => type.name === "kid");
+			if (!kid) throw new Error("Missing kid case type.");
+			kid.properties.push({
+				name: "hq_user_id",
+				label: proseText("User ID"),
+				data_type: "int",
+			});
+			expectAdmittedDoc({ ...doc });
+		}
 		const plan = planFormCaseWire(doc, formUuid);
 		if (plan.kind !== "basic") throw new Error("Expected a Basic update.");
 		if (child)
-			expect(plan.actions.subcases[0]?.name_update.question_path).toBe(
-				"/data/nova_trimmed_age",
-			);
+			expect(
+				plan.actions.subcases[0]?.case_properties.hq_user_id?.question_path,
+			).toBe("/data/nova_trimmed_age");
 		const context = slotContext(
 			doc,
 			{ ...CONDITION_SLOT, uuid: formUuid },
@@ -891,7 +914,6 @@ it.each([
 			"location_id",
 		]) {
 			const key = name === "case_name" ? "name" : name;
-			const numeric = question === "age";
 			expect(plan.actions.update_case.update[key]?.question_path).toBe(
 				numeric || name === "owner_id"
 					? `/data/${question}`

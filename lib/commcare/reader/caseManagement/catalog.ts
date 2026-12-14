@@ -1898,7 +1898,12 @@ function claimMixedOpeningWriters(
 				if (!row?.reservedName || row.condition !== undefined) continue;
 				const source = caseWriteValueField(row.value);
 				if (!source || source.link) continue;
-				const kind = doc.fields[source.field]?.kind;
+				const field = doc.fields[source.field];
+				// The callout itself has an intent bind. Only its other
+				// questions can supply a string or integer bind here.
+				if (field?.kind === "text" && field.androidApp?.kind === "open-app")
+					continue;
+				const kind = field?.kind;
 				if (kind !== "int" && kind !== "text") continue;
 				const { element } = proposal.block;
 				const attribute = attributeNameIn(

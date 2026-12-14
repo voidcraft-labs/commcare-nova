@@ -126,6 +126,26 @@ const literalValue = (value: string | number) =>
 	({ kind: "term", term: { kind: "literal", value } }) as const;
 const fieldValue = (name: string) =>
 	({ kind: "term", term: { kind: "field", uuid: uuid(name) } }) as const;
+function saveCountPerRow(register: FieldSpec[], name: string) {
+	const built = doc({
+		register,
+		properties: [{ name: "count", label: "Count", data_type: "int" }],
+	});
+	built.forms[REGISTER].caseOperations = [
+		...(built.forms[REGISTER].caseOperations ?? []),
+		{
+			uuid: uuid("create"),
+			id: "open_child",
+			action: "create",
+			caseType: "patient",
+			target: { kind: "new" },
+			forEach: { repeat: uuid("rows") },
+			name: literalValue("Child"),
+			writes: [{ property: "count", value: fieldValue(name) }],
+		},
+	];
+	return built;
+}
 const validate = (built: BlueprintDoc) =>
 	runValidation(built, LOOKUP_CONTEXT_UNAVAILABLE);
 function propertyType(built: BlueprintDoc, property: string) {
@@ -1299,6 +1319,104 @@ describe("clock loss", () => {
 		},
 	);
 
+	it.each(["hidden", "visible", "indirect", "later"] as const)(
+		"uses a condition to trigger a replacement before capture (%s)",
+		(mode) => {
+			const stage =
+				mode === "visible"
+					? f({
+							kind: "text",
+							id: "stage",
+							label: "Stage",
+							default_value: "'yes'",
+						})
+					: hidden("stage", { default_value: "'yes'" });
+			const captured = hidden(
+				"captured",
+				{ default_value: "#form/relay" },
+				"count",
+			);
+			const built = doc({
+				register: [
+					f({
+						kind: "hidden",
+						id: "relay",
+						default_value: "'blue'",
+						calculate:
+							mode === "indirect"
+								? "if(#form/operand = 'yes', 1, 2)"
+								: "if(#form/stage = 'yes', 1, 2)",
+					}),
+					...(mode === "indirect"
+						? [hidden("operand", { calculate: "#form/stage" })]
+						: []),
+					...(mode === "later" ? [captured, stage] : [stage, captured]),
+				],
+				properties: [{ name: "count", label: "Count", data_type: "int" }],
+			});
+			expect(hiddenWriterVerdicts(built)).toMatchObject(
+				mode === "later"
+					? [
+							{
+								writer: { field: uuid("captured") },
+								findings: [{ reason: "type", path: [], type: "text" }],
+							},
+						]
+					: [],
+			);
+		},
+	);
+
+	it.each(["blank", "number", "indirect", "later"] as const)(
+		"checks the row answer after insert actions (%s)",
+		(mode) => {
+			const stage = hidden("stage", {
+				default_value: mode === "blank" ? "#form/rows/later" : "7",
+			});
+			const relay = f({
+				kind: "hidden",
+				uuid: uuid("relay"),
+				id: "relay",
+				default_value: "'blue'",
+				calculate:
+					mode === "indirect" ? "#form/rows/operand" : "#form/rows/stage",
+			});
+			const built = saveCountPerRow(
+				[
+					f({
+						kind: "repeat",
+						id: "rows",
+						uuid: uuid("rows"),
+						repeat_mode: "user_controlled",
+						children: [
+							...(mode === "indirect"
+								? [hidden("operand", { calculate: "#form/rows/stage" })]
+								: []),
+							...(mode === "later" ? [relay, stage] : [stage, relay]),
+							...(mode === "blank"
+								? [hidden("later", { default_value: "'blue'" })]
+								: []),
+						],
+					}),
+				],
+				"relay",
+			);
+			// Stage triggers a direct reader even with a blank assignment.
+			// A subsequent default on that reader survives the rooted pass.
+			// A later trigger or a reader reached only indirectly reruns it.
+			expect(hiddenWriterVerdicts(built)).toMatchObject(
+				mode === "blank" || mode === "number"
+					? [
+							{
+								writer: { field: uuid("relay") },
+								findings: [{ reason: "type", path: [], type: "text" }],
+							},
+						]
+					: [],
+			);
+		},
+	);
+
 	it.each(["root", "outer row", "settled relay"] as const)(
 		"checks a row default against the settled %s answer",
 		(mode) => {
@@ -1324,35 +1442,21 @@ describe("clock loss", () => {
 					}),
 				],
 			});
-			const built = doc({
-				register:
-					mode === "outer row"
-						? [
-								f({
-									kind: "repeat",
-									id: "visits",
-									repeat_mode: "user_controlled",
-									children: [rows, stage],
-								}),
-							]
-						: mode === "root"
-							? [rows, stage]
-							: [stage, hidden("relay", { calculate: "#form/stage" }), rows],
-				properties: [{ name: "count", label: "Count", data_type: "int" }],
-			});
-			built.forms[REGISTER].caseOperations = [
-				...(built.forms[REGISTER].caseOperations ?? []),
-				{
-					uuid: uuid("create"),
-					id: "open_child",
-					action: "create",
-					caseType: "patient",
-					target: { kind: "new" },
-					forEach: { repeat: uuid("rows") },
-					name: literalValue("Child"),
-					writes: [{ property: "count", value: fieldValue("captured") }],
-				},
-			];
+			const built = saveCountPerRow(
+				mode === "outer row"
+					? [
+							f({
+								kind: "repeat",
+								id: "visits",
+								repeat_mode: "user_controlled",
+								children: [rows, stage],
+							}),
+						]
+					: mode === "root"
+						? [rows, stage]
+						: [stage, hidden("relay", { calculate: "#form/stage" }), rows],
+				"captured",
+			);
 			// A worker inserts a row after the enclosing form or row has
 			// finished opening, regardless of the order of the fields.
 			expect(hiddenWriterVerdicts(built)).toMatchObject(

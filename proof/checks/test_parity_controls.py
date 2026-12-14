@@ -804,7 +804,7 @@ def _opening_date_variant(monkeypatch):
 
 
 @pytest.mark.parametrize("control", [
-    None, "same-kind", "other-case", "other-case-type", "other-property", "multiple-choice",
+    None, "same-kind", "other-case", "other-case-type", "other-property", "multiple-choice", "callout",
     "type", "constraint", "relevant", "calculate", "retype",
     "commcare-user", "user-owner-mapping-case", "commcare-case-claim",
 ])
@@ -823,13 +823,22 @@ def test_opening_date_writers_need_both_selected_case_updates(monkeypatch, contr
             block.set(f"{{{manifest_usage.VELLUM}}}case_type", control)
             variant["_attachments"][filename] = etree.tostring(xml, encoding="unicode")
     elif control:
-        index = 2 if control == "multiple-choice" else 1
+        index = 2 if control in ("multiple-choice", "callout") else 1
         filename = variant["modules"][0]["forms"][index]["unique_id"] + ".xml"
         xml = etree.fromstring(variant["_attachments"][filename].encode())
         path = "/data/nova_operations/opened/case"
         if control == "multiple-choice":
             [answer] = xml.xpath("//*[local-name()='input' and @ref='/data/visit_note']")
             answer.tag = "{http://www.w3.org/2002/xforms}select"
+        elif control == "callout":
+            [answer] = xml.xpath("//*[local-name()='input' and @ref='/data/visit_note']")
+            answer.set("appearance", "intent:visit_note")
+            [bind] = xml.xpath("//*[@nodeset='/data/visit_note']")
+            bind.set("type", "intent")
+            [head] = xml.xpath("//*[local-name()='head']")
+            etree.SubElement(head, "{http://opendatakit.org/xforms}intent", {
+                "id": "visit_note", "class": "org.example.SCAN",
+            })
         elif control == "same-kind":
             [answer] = xml.xpath("//*[@nodeset='/data/members']")
             answer.set("type", "xsd:string")

@@ -194,6 +194,8 @@ export interface ExpressionReadEnv {
 	readonly knownCaseTypes?: ReaderKnownCaseTypes;
 	/** Case Management facts before provisional types from Search and lists. */
 	readonly initialWriterDeclarations?: InitialWriterDeclarations;
+	/** Restore the source's clock binds on the document being checked. */
+	readonly withSourceClocks?: (doc: BlueprintDoc) => BlueprintDoc;
 	/** The properties the search stage typed `date` only for a date range field over them
 	 *  (`search/dateRangeGuesses.ts`), by `guessKey`, which a record slot's comparison types
 	 *  as it compares them. */
@@ -1236,6 +1238,16 @@ export function* readExpressionsSteps(
 	const refusedTrees = new WeakSet<Expression>();
 	const treesOf = (): Map<number, Expression> =>
 		new Map([...boundTrees()].filter(([, tree]) => !refusedTrees.has(tree)));
+	// A writer's property may now hold text. Another calculation reading
+	// that writer's Hidden Value still reads the original clock.
+	const forChecking = (bound: BlueprintDoc) => {
+		const typed = withKnownWriterTypes(
+			bound,
+			env.knownCaseTypes,
+			env.initialWriterDeclarations,
+		);
+		return env.withSourceClocks?.(typed) ?? typed;
+	};
 	/** `over` holding every tree of `of` the checker admits over it: each
 	 *  tree is checked over the document written so far, and a refused one
 	 *  is left out of it and recorded in `left`, until none more is. Only a
@@ -1257,14 +1269,7 @@ export function* readExpressionsSteps(
 			const bound = written(over, pending, sites, trees);
 			// The staging pass holds only the Hidden Values. Wait until the
 			// case operations also have their calculated values.
-			const doc =
-				left === refusedTrees
-					? withKnownWriterTypes(
-							bound,
-							env.knownCaseTypes,
-							env.initialWriterDeclarations,
-						)
-					: bound;
+			const doc = left === refusedTrees ? forChecking(bound) : bound;
 			let more = false;
 			for (const [index, tree] of trees) {
 				const context = contextOf(
@@ -1590,10 +1595,8 @@ export function* readExpressionsSteps(
 	}
 	yield;
 	const circumstances: ExpressionReading["circumstances"][number][] = [];
-	const checked = withKnownWriterTypes(
+	const checked = forChecking(
 		written(base, pending, sites, new Map([...boundTrees(), ...leveled])),
-		env.knownCaseTypes,
-		env.initialWriterDeclarations,
 	);
 
 	yield;

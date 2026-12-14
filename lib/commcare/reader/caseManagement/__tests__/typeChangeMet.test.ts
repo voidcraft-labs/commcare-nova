@@ -1244,6 +1244,34 @@ describe("selected case opening date claims", () => {
 		},
 	);
 
+	it("keeps an Android app answer without claiming a free text opening date", async () => {
+		const doc = produce(
+			app([own, opening("by_note", NOTE), opening("by_count", COUNT)]),
+			(draft) => {
+				draft.appSettings.runsOnlyOn = "android";
+				const note = draft.fields[NOTE];
+				if (note.kind !== "text") throw new Error("Expected a text question");
+				note.androidApp = {
+					kind: "open-app",
+					action: "org.example.SCAN",
+					send: [],
+					receive: [],
+				};
+			},
+		);
+		const outcome = await expectOpeningClaims(doc, false);
+		if (outcome.kind !== "read")
+			throw new Error(JSON.stringify(outcome.findings));
+		expect(
+			Object.values(outcome.draft.doc.fields).find(
+				(field) => field.id === "note",
+			),
+		).toMatchObject({
+			kind: "text",
+			androidApp: { kind: "open-app", action: "org.example.SCAN" },
+		});
+	});
+
 	it("refuses current() on an unplaced answer or a separate write condition", () => {
 		const current = term({ kind: "field", uuid: NOTE, spelling: "current" });
 		for (const update of [
