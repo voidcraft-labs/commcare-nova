@@ -25,19 +25,16 @@ jobs:
           npm_version="$(node -p "require('./package.json').devEngines.packageManager.version")"
           (cd "$RUNNER_TEMP" && npm install --global "npm@$npm_version" --ignore-scripts)
           npm ci
-      - name: Locate duplicate work in a converging answer graph
+      - name: Check changed case types and shared answer calculations
+        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/agent/authoring/__tests__/operationSemantics.test.ts lib/commcare/validator/__tests__/sharedSearchWrites.test.ts lib/commcare/validator/__tests__/caseOperations.test.ts lib/domain/__tests__/{caseLinkOwners,caseSelectionIdentity}.test.ts lib/commcare/reader/caseManagement/__tests__/{saveToCase.priorGuardLinks,createdCaseLink,saveToCase.hqShapes,operationReadBack}.test.ts lib/commcare/__tests__/{sharedEntryNavigation,sharedFormEntries}.test.ts lib/agent/tools/case-operations/__tests__/caseOperationTools.test.ts lib/doc/__tests__/{caseChangeFacts,referenceIndex}.test.ts
+      - if: ${{ !cancelled() }}
+        run: npm run typecheck
+      - name: Verify the regressions on the earlier source
+        if: ${{ !cancelled() }}
         run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          const file = "lib/agent/authoring/__tests__/operationSemantics.test.ts";
-          const s = fs.readFileSync(file,"utf8")
-            .replace("let fieldReads = 0;","Error.stackTraceLimit=16; const calls = new Map<string,number>();let fieldReads = 0;")
-            .replace("fieldReads++;", "{fieldReads++;const where=new Error().stack!.split('\\n').slice(2,11).map(line=>line.replaceAll(process.cwd(),'').trim()).join(' <- ');calls.set(where,1+(calls.get(where)??0));}")
-            .replace("expect(fieldReads).toBeLessThan","console.log('COUNTS',fieldReads); for(const [s,n] of [...calls].sort((a,b)=>b[1]-a[1]).slice(0,20)) console.log('SITES',n,s);expect(fieldReads).toBeLessThan");
-          fs.writeFileSync(file,s)
-          JS
+          git restore --source=6c6a0ad5 --worktree -- lib ':!**/__tests__/**' components ':!components/**/__tests__/**'
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=1 lib/agent/authoring/__tests__/operationSemantics.test.ts -t 'converging admitted' > "$RUNNER_TEMP/probe" 2>&1; then cat "$RUNNER_TEMP/probe"; exit 1; fi
-          grep -E 'COUNTS|SITES|Tests +|expected [0-9]+ to be less' "$RUNNER_TEMP/probe"
-          grep -q "expected 2979 to be less" "$RUNNER_TEMP/probe"
+          if npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/typeChangeMet.test.ts lib/agent/authoring/__tests__/operationSemantics.test.ts > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:|❯ lib/' "$RUNNER_TEMP/controls" |cut -c1-340| head -80
+          grep -Eq 'Tests +17 failed' "$RUNNER_TEMP/controls"

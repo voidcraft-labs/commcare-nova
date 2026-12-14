@@ -110,12 +110,18 @@ export function operationSemantics(
 	const form = doc.forms[formUuid];
 	const record = formEntryRecord(doc, entryUuid);
 	const module = record.menu;
-	const caseTypes = effectiveCaseTypes(doc);
 	const selectedType =
 		form && (form.type === "followup" || form.type === "close")
 			? record.caseType
 			: undefined;
-	const ancestors = reachableCaseTypes(selectedType, caseTypes);
+	// A read of the selected case already names its record. Only a walk
+	// through a connection needs the app's inferred catalog.
+	const relations = {
+		get caseTypes() {
+			return effectiveCaseTypes(doc);
+		},
+	};
+	let ancestors: ReturnType<typeof reachableCaseTypes> | undefined;
 	const ordered = orderedCaseOperations(form ?? {});
 	const operations = [
 		...ordered.filter((operation) => operation.action === "own"),
@@ -128,15 +134,15 @@ export function operationSemantics(
 	const creates = new Map(
 		operations.map((operation) => [operation.uuid, operation]),
 	);
-	const inherited = caseOperationConditionalGuardUuids(
-		doc,
-		formUuid,
-		operations,
-	);
+	const inherited = operations.some((op) => op.condition !== undefined)
+		? caseOperationConditionalGuardUuids(doc, formUuid, operations)
+		: undefined;
 
 	function selectedOrAncestor(caseType: string): OperationRecordScope {
+		if (caseType === selectedType) return { kind: "selected-record" };
+		if (!selectedType) return { kind: "runtime-record" };
+		ancestors ??= reachableCaseTypes(selectedType, relations.caseTypes);
 		const depth = ancestors.find((entry) => entry.name === caseType)?.depth;
-		if (depth === 0) return { kind: "selected-record" };
 		if (depth !== undefined)
 			return { kind: "related-record", indexPath: Array(depth).fill("parent") };
 		return { kind: "runtime-record" };
@@ -272,7 +278,7 @@ export function operationSemantics(
 			) {
 				if (term.kind === "prop")
 					reads.push({
-						caseType: relationPropertyDestinationCaseType(term, { caseTypes }),
+						caseType: relationPropertyDestinationCaseType(term, relations),
 						property: term.property,
 						record: propertyRecord(term, path, projectedRow),
 						slot,
@@ -362,7 +368,7 @@ export function operationSemantics(
 					condition(form?.closeCondition, "close-condition");
 			}
 			const target = operationTarget(operation, formType);
-			for (const uuid of inherited.get(operation.uuid) ?? [])
+			for (const uuid of inherited?.get(operation.uuid) ?? [])
 				condition(creates.get(uuid)?.condition, `inherited:${uuid}`);
 			if (target.kind === "expression") value(target.expr, "target");
 			if (target.kind === "new" && target.idFrom)

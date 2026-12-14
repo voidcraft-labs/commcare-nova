@@ -13,6 +13,7 @@ import {
 	ownCaseOperationFindings,
 } from "@/lib/commcare/ownCaseOperationFindings";
 import {
+	isManagedSelectedCasePlacement,
 	placementIneligibility,
 	planPlacements,
 } from "@/lib/commcare/placement";
@@ -2878,6 +2879,35 @@ function validateCreateTypeChoice(
 		);
 }
 
+/** HQ appends the managed own change after the authored blocks. Its
+ * local destinations are those of a final update of the selected case. */
+function ownSubmissionOrder(
+	ctx: OperationRuleContext,
+	own: CaseOperation,
+	ownType: string,
+	placements: ReturnType<typeof planPlacements>["placements"],
+) {
+	const asUpdate: CaseOperation = {
+		uuid: own.uuid,
+		id: own.id,
+		action: "update",
+		caseType: ownType,
+		target: { kind: "session" },
+		writes: own.writes ?? [],
+	};
+	return analyzeCaseOperationTargetOrder(
+		ctx.doc,
+		ctx.formUuid,
+		[
+			...orderedCaseOperations(ctx.form).filter(
+				({ uuid }) => uuid !== own.uuid,
+			),
+			asUpdate,
+		],
+		new Map([...placements].filter(([uuid]) => uuid !== own.uuid)),
+	);
+}
+
 /** The generated block keeps the types that fixed its wire shape. A required
  * link can make an earlier conversion conditional, though, so a later saved
  * property must also fit the case left behind when the conversion skips.
@@ -2912,6 +2942,35 @@ function savedWriteTargets(
 			if (!incoming?.size) continue;
 			const prior = targets.get(operation.uuid);
 			const declared = operationCaseType(ctx.doc, ctx.formUuid, operation);
+			// Previous can return the very type this form's appended update
+			// already reaches. The reader checks its keyed creates separately.
+			// Widen only for a new destination. A connection or file still
+			// needs checking from every origin, even on the original entry.
+			if (
+				operation.action === "own" &&
+				entry === ctx.formUuid &&
+				declared !== undefined &&
+				CASE_LOADING_FORM_TYPES.has(ctx.form.type) &&
+				isManagedSelectedCasePlacement(operation.placement) &&
+				!operation.writes?.some(
+					(write) =>
+						write.via ||
+						(write.value.kind === "term" &&
+							write.value.term.kind === "capture-link"),
+				)
+			) {
+				if (incoming.size === 1 && incoming.has(declared)) continue;
+				const local = ownSubmissionOrder(
+					ctx,
+					operation,
+					declared,
+					placements,
+				).directTargetTypes.get(operation.uuid);
+				if (
+					[...incoming].every((type) => type === declared || local?.has(type))
+				)
+					continue;
+			}
 			targets.set(
 				operation.uuid,
 				new Set([...(prior ?? (declared ? [declared] : [])), ...incoming]),
@@ -3154,22 +3213,11 @@ export function changesHeldAcrossUnlikeDeclarations(
 		!CASE_LOADING_FORM_TYPES.has(form.type)
 	)
 		return found;
-	// The own change submits the chosen case's id after every authored block
-	// (`app_manager/xform.py::XForm._create_casexml`), as an update of the
-	// session case at the end of the form would.
-	const asUpdate = {
-		uuid: own.uuid,
-		id: own.id,
-		action: "update",
-		caseType: ownType,
-		target: { kind: "session" },
-		writes: own.writes ?? [],
-	} as CaseOperation;
-	const ownMet = analyzeCaseOperationTargetOrder(
-		doc,
-		formUuid,
-		[...operations.filter(({ uuid }) => uuid !== own.uuid), asUpdate],
-		new Map([...placements].filter(([uuid]) => uuid !== own.uuid)),
+	const ownMet = ownSubmissionOrder(
+		ctx,
+		own,
+		ownType,
+		placements,
 	).typeChangesMet.get(own.uuid);
 	if (ownMet === undefined) return found;
 	if (
