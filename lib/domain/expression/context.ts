@@ -2002,6 +2002,7 @@ function resolveSlotContext(
 											identifierText: true as const,
 											...((slot.slot === "case_operation_name" ||
 												slot.slot === "case_operation_owner") &&
+												saved.type !== "registration" &&
 												basicOwnUpdate(saved.type, operation) &&
 												(operation.placement !== undefined ||
 													usesBasicOwnSlot(doc, slot.uuid)) && {

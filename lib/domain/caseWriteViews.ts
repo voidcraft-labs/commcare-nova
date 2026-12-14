@@ -512,7 +512,7 @@ export function basicOwnUpdate(
 	operation: CaseOperation,
 ): boolean {
 	return (
-		(form === "followup" || form === "close") &&
+		(form === "registration" || form === "followup" || form === "close") &&
 		operation.action === "own" &&
 		(operation.placement === undefined ||
 			(operation.placement.kind === "basic" &&
@@ -558,6 +558,10 @@ function deriveFormViews(
 		if (operationType === undefined) continue;
 		const destination = operationDestination(operation, form.type, ownUuid);
 		const basic = basicOwnUpdate(form.type, operation);
+		const scalarOf = (field: Uuid) => {
+			const basicScalar = basicScalarAnswer(doc.fields[field]?.kind);
+			return basicScalar && { basicScalar };
+		};
 		const slotView = (
 			slot: "name" | "owner",
 			value: Expression | undefined,
@@ -578,9 +582,9 @@ function deriveFormViews(
 							? operation.nameOnlyIfChanged
 							: operation.ownerOnlyIfChanged) === true,
 					link: read.link,
-					...(basic && {
-						basicScalar: basicScalarAnswer(doc.fields[read.field]?.kind),
-					}),
+					// A registration updates the external ID with the same
+					// action, but creates the case with its own name and owner.
+					...(basic && form.type !== "registration" && scalarOf(read.field)),
 					...(day !== undefined && { calendarDay: true }),
 					destination,
 				},
@@ -620,9 +624,8 @@ function deriveFormViews(
 					link: read.link,
 					...(basic &&
 						key.via === undefined &&
-						isWritableStandardCaseProperty(write.property) && {
-							basicScalar: basicScalarAnswer(doc.fields[read.field]?.kind),
-						}),
+						isWritableStandardCaseProperty(write.property) &&
+						scalarOf(read.field)),
 					...(day !== undefined && { calendarDay: true }),
 					...(write.untypedAnswer && { untypedAnswer: true }),
 					...(isSavedCaseMetadataWrite(write) && { savedMetadata: true }),

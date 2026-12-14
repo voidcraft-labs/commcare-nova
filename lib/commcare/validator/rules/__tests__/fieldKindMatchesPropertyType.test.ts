@@ -1,3 +1,4 @@
+import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { type FieldSpec, f } from "@/lib/__tests__/docHelpers";
@@ -187,9 +188,21 @@ describe("case writer type admission", () => {
 					},
 				},
 			});
-			expect(findings(candidate).map((error) => error.code)).toEqual([
+			// The create name must still be text. A Basic registration
+			// copies the external ID from an untyped update leaf, just
+			// like a follow-up. Save to Case retains the assignment check.
+			expect(findings(candidate).map((error) => error.code)).toEqual(
+				property === "external_id" ? [] : [mismatch],
+			);
+			const block = produce(candidate, (draft) => {
+				const form = draft.forms[draft.formOrder[draft.moduleOrder[0]][0]];
+				const own = form.caseOperations?.find(({ action }) => action === "own");
+				if (!own) throw new Error("Expected a registration.");
+				own.placement = { kind: "save-to-case", path: ["registration"] };
+			});
+			expect(findings(checked(block)).map((error) => error.code)).toContain(
 				mismatch,
-			]);
+			);
 		},
 	);
 	// Writers agree on the one of their types that holds every other: an

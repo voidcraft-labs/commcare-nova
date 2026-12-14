@@ -50,7 +50,9 @@ def _households(author, *followups):
     return app_id
 
 
-def _round_trip(author, app_id, question, observe, *, case_management=False, check_claims=None, checked_names=()):
+def _round_trip(
+    author, app_id, question, observe, *, case_management=False, check_claims=None, checked_names=(), check_places=None,
+):
     """Publish to the source app, read after the editors save, then edit in Nova and publish again."""
     from corehq import privileges
 
@@ -127,12 +129,14 @@ def _round_trip(author, app_id, question, observe, *, case_management=False, che
     changes = first["firstPublish"]
     assert "case-names-checked" in changes, changes
     assert "date-and-time-saved-as-hq-stores-it" not in changes, changes
+    places = {row["id"]: row["places"] for row in first["firstPublishPlaces"]}
     if checked_names:
-        places = {row["id"]: row["places"] for row in first["firstPublishPlaces"]}
         assert set(places) == set(changes) and "owner-rule-given-to-worker" not in changes, changes
         expected = {f"/form/{position}/actions" for position in checked_names}
         actual = {path for path in places["case-names-checked"] if path.endswith("/actions")}
         assert actual == expected, places
+    if check_places is not None:
+        check_places(places)
     write_evidence(f"{author.base}-first-publish", first["firstPublishPlaces"])
     publish("published", first["application"])
     adopted = first["document"]
@@ -593,6 +597,9 @@ def test_basic_integer_and_text_answers_keep_name_and_case_ids(hq, core_runner, 
         visit("same_number", "Confirm number", "int", "7", "7", writes={"owner_id": "7"}),
         visit("new_number", "Change number", "int", "008", "8"),
         visit("same_decimal", "Confirm reference", "decimal", "7.0", "7.0", writes={"owner_id": "7"}),
+        # XPathEqExpr sees a change at 1e-10, then Recalculate.wrapData stores an integer.
+        visit("near_decimal", "Adjust reference", "decimal", "7.0000000001", "7.0000000001",
+              writes=dict.fromkeys(text, "7")),
         visit("new_decimal", "Change reference", "decimal", "007.25", "7.25"),
         visit("zone", "Zone", "single_select", "2", "7", choices={"5": "West", "7": "East"}),
         visit("shifts", "Shifts", "multi_select", "2 1", "evening morning",
@@ -683,6 +690,110 @@ def test_basic_integer_and_text_answers_keep_name_and_case_ids(hq, core_runner, 
                     [field] = [item for item in doc["fields"].values() if item["id"] == field_id]
                     assert field["kind"] == kind
                     assert values[key] == {"kind": "term", "term": {"kind": "field", "uuid": field["uuid"]}}
+
+
+def test_basic_registration_and_text_followup_share_external_id(hq, core_runner, editor_driver, tmp_path):
+    """Both registration mappings save the ID to the new case's update. A follow-up keeps leading zeroes."""
+    def opening_reference(actions):
+        # The current Case Management tab only maps the name under open_case.
+        # HQ still keeps this earlier spelling through a fresh save in both editors.
+        actions["open_case"]["external_id"] = "/data/parts"
+
+    with hq_check(Configuration()) as (unit, record):
+        author = Authoring(unit, {}, "registration-identifiers", editor_driver, unit.operation)
+        app_id = _households(author, _source(("reported", "Reported reference", "string")))
+        _pages.save_case_actions(author, app_id, 0, 1, updates={"external_id": "/data/reported"})
+        for index, source in enumerate((
+            _source(("numbered", "Household name", "string"), ("number", "Reference", "int")),
+            _source(("tagged", "Household name", "string"),
+                    ("parts", "Tags", "select", {"lake": "Lakeside", "hill": "Hilltop"})),
+        ), 2):
+            _pages.new_form(author, app_id, 0, case_action="open")
+            ops.upload_form_source(author, app_id, 0, index, source, f"registration-reference-{index}")
+            ops.builder_save(author, app_id, 0, index)
+        _pages.save_case_actions(
+            author, app_id, 0, 2, name_path="/data/numbered", updates={"external_id": "/data/number"},
+        )
+        _pages.save_case_management(author, app_id, 0, 3, change=opening_reference, diff={
+            "open_case": {"add": [{"question_path": "/data/tagged", "update_mode": "always"}]},
+        })
+        writers = (
+            ("reported", "text", "007", SEED.cases[0].name),
+            ("number", "int", "7", "Numbered home"),
+            ("parts", "multi_select", "hill lake", "Tagged home"),
+        )
+
+        def observe(stage):
+            forms = operations.held_app(unit, app_id).get_module(0).forms
+            built = compare.build(unit, app_id, record)
+            assert not built.errors, built.errors
+            runs = _followups(
+                unit, core_runner, built, tmp_path / stage, forms, SEED,
+                reported="007", numbered="Numbered home", number="007", tagged="Tagged home", parts="2 1",
+            )
+            evidence = []
+            for form, run, (field, _, expected, name) in zip(forms[1:], runs, writers, strict=True):
+                actions = form.actions
+                updates = actions.update_case.update
+                if stage == "source" and field == "parts":
+                    assert actions.open_case.external_id == "/data/parts" and "external_id" not in updates
+                else:
+                    assert not actions.open_case.external_id and set(updates) == {"external_id"}
+                    direct = stage == "source" or field == "number"
+                    path = f"/data/{field}" if direct else f"/data/nova_trimmed_{field}"
+                    assert updates["external_id"].question_path == path
+                submission, tokens = unmarked_submission(run)
+                payload = etree.fromstring(submission)
+                assert payload.findtext(f"{{*}}{field}") == expected
+                [block] = payload.iter(f"{CASE}case")
+                case_id = block.get("case_id")
+                if field == "reported":
+                    assert case_id == HOUSEHOLD and block.find(f"{CASE}create") is None
+                else:
+                    assert case_id and case_id != HOUSEHOLD
+                    assert block.findtext(f"{CASE}create/{CASE}case_name") == name
+                    assert block.find(f"{CASE}create/{CASE}external_id") is None
+                [leaf] = block.findall(f"{CASE}update/{CASE}external_id")
+                assert leaf.text == expected, submission
+                local = form_step(run)["caseDb"]
+                [device] = [row for row in etree.fromstring(local.encode()).findall("case")
+                            if tokens.get(row.get("case_id"), row.get("case_id")) == case_id]
+                assert device.get("external_id") == expected, local
+                applied = operations.process_case_blocks(unit, submission, cases=casedata.hq_cases(SEED, unit.domain))
+                assert applied.refusal is None and set(applied.touched) == {case_id}, applied.refusal
+                server = applied.touched[case_id].case
+                assert (server.name, server.external_id, server.case_json) == (name, expected, {})
+                sent, restored, row = _fresh_restore(unit, core_runner, server, case_id)
+                assert sent.findtext(f"{CASE}update/{CASE}external_id") == restored.get("external_id") == expected
+                evidence.append({"submission": submission.decode(), "device": local, "hq": server.external_id, **row})
+            write_evidence(f"registration-identifiers-{stage}", evidence)
+
+        def check_places(places):
+            checked = places["case-names-checked"]
+            assert "/form/0.2/xform/data/number" not in checked
+            assert "/form/0.3/xform/data/parts" in checked
+            assert "/form/0.3/xform/data/nova_trimmed_parts" in checked
+            assert "/form/0.3/actions/open_case/external_id" in places["case-settings-respelled"]
+
+        for doc in _round_trip(
+            author, app_id, "parts", observe, case_management=True,
+            checked_names=("0.0", "0.1", "0.2", "0.3"), check_places=check_places,
+        ):
+            forms = doc["formOrder"][doc["moduleOrder"][0]][1:]
+            for form_id, (field, kind, _, _) in zip(forms, writers, strict=True):
+                form = doc["forms"][form_id]
+                assert form["type"] == ("followup" if field == "reported" else "registration")
+                [own] = form["caseOperations"]
+                assert own["action"] == "own" and own["placement"] == {"kind": "basic", "slot": "own"}
+                if form["type"] == "registration":
+                    name = doc["fields"][own["name"]["term"]["uuid"]]
+                    assert name["kind"] == "text" and name["id"] == ("numbered" if field == "number" else "tagged")
+                [question] = [item for item in doc["fields"].values() if item["id"] == field]
+                assert question["kind"] == kind
+                assert own["writes"] == [{
+                    "property": "external_id",
+                    "value": {"kind": "term", "term": {"kind": "field", "uuid": question["uuid"]}},
+                }]
 
 
 def test_mixed_hidden_clock_and_offset_text_reach_the_generated_case_read(hq, core_runner, editor_driver, tmp_path):

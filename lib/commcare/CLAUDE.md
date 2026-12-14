@@ -1701,14 +1701,18 @@ A marked Save to Case leaf takes its own submitted scalar. The datetime
 type of the case metadata sharing its name never sends that leaf through
 the instant formatter or gives its source an automatic date and time bind.
 
-When Basic Case Management saves a Whole Number question directly to
-the selected case's name, owner, external ID or location ID, the action
-names the question itself. A Whole Number already fits the length limit
-and cannot contain spaces, so this use adds no text check.
+When Basic Case Management saves a Whole Number, Decimal, Date or Time
+question directly to the selected case's name, owner, external ID or
+location ID, the action names the question itself. Those answers fit the
+length limit without a text check. Choices and GPS coordinates retain
+the usual guard on a name, external ID or location ID.
+Both `open_case.external_id` and `update_case.update.external_id`
+on a registration build the same external ID update. This does not
+change what a registration can name its new case.
 Before a publish records the placement, a duplicate must still qualify
 for Basic Case Management to carry these answers.
-Passing through a trimmed sibling would change the comparison used by
-Save only if edited, even when the digits themselves stayed the same.
+Passing through a trimmed sibling would change the numeric comparison
+used by Save only if edited, even when the digits stayed the same.
 
 A write to an effective datetime property, by the operation's destination type
 after retyping, is an untyped leaf whose calculate is

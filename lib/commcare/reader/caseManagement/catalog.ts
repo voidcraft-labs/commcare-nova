@@ -40,7 +40,10 @@ import {
 	possibleCaseTypeFormulaOutputs,
 	textHeldBesideNumber,
 } from "@/lib/domain/caseTypeFormula";
-import { caseWriteValueField } from "@/lib/domain/caseWriteViews";
+import {
+	caseWriteCalendarDayRead,
+	caseWriteValueField,
+} from "@/lib/domain/caseWriteViews";
 import { columnPropertyCaseType } from "@/lib/domain/columnRelation";
 import {
 	effectiveCaseTypes,
@@ -1565,19 +1568,13 @@ function collectCatalogFacts(
 	return { caseTypes, links, writes, linkedWrites, unheldNamed };
 }
 
-/** The catalog settled from what `collectCatalogFacts` gave, written into the draft. */
-function finishCaseCatalog(
-	ctx: ReadContext,
-	app: DraftApp,
-	caseTypes: Catalog,
-	links: ReadLink[],
-	writes: CatalogWrite[],
-	linkedWrites: readonly CatalogWrite[],
-): void {
-	const allWrites = [...writes, ...linkedWrites];
-	const told = ctx.input.held?.caseTypes;
-	// A linked writer participates where its destination has another writer
-	// or needs an explicit calendar-day declaration.
+/** Collect direct writers first, whatever the menu order. A linked answer
+ * contributes its type and choices where another writer names the property.
+ * A saved calendar day needs a declaration even on its own. */
+function appendLinkedWriters<
+	T extends Pick<CatalogWrite, "caseType" | "property" | "read" | "day">,
+>(caseTypes: Catalog, writes: T[], linkedWrites: readonly T[]): void {
+	if (linkedWrites.length === 0) return;
 	const cataloguedDestinations = new Set(
 		[
 			...writes.filter((write) => write.read !== true),
@@ -1594,7 +1591,20 @@ function finishCaseCatalog(
 		noteType(caseTypes, write.caseType);
 		writes.push(write);
 	}
+}
 
+/** The catalog settled from what `collectCatalogFacts` gave, written into the draft. */
+function finishCaseCatalog(
+	ctx: ReadContext,
+	app: DraftApp,
+	caseTypes: Catalog,
+	links: ReadLink[],
+	writes: CatalogWrite[],
+	linkedWrites: readonly CatalogWrite[],
+): void {
+	const allWrites = [...writes, ...linkedWrites];
+	const told = ctx.input.held?.caseTypes;
+	appendLinkedWriters(caseTypes, writes, linkedWrites);
 	const selections: SelectedRelation[] = [];
 	for (const module of app.modules) {
 		const parent = app.modules.find(
@@ -2337,10 +2347,12 @@ export function catalogAsRead(
 	const writes: {
 		caseType: string;
 		property: string;
+		day?: true;
 		options?: readonly { value: string; label: ProseTemplate }[];
 		/** The writing question's kind, or `expression` for any other value. */
 		kind: string;
 	}[] = [];
+	const linkedWrites: typeof writes = [];
 	const selections: SelectedRelation[] = [];
 	const reads: { caseType: string; property: string }[] = [];
 	for (const uuid of doc.moduleOrder)
@@ -2421,18 +2433,40 @@ export function catalogAsRead(
 				);
 				for (const type of destinations) noteType(caseTypes, type);
 				for (const write of op.writes ?? []) {
-					// A write through an index saves to a case above; its type is the
-					// expression stage's to note, by the read it binds.
-					if (write.via !== undefined) continue;
+					if (write.fromLinkedRecord) continue;
 					const value = write.value;
 					const field =
 						value.kind === "term" && value.term.kind === "field"
 							? doc.fields[value.term.uuid]
 							: undefined;
-					for (const type of destinations)
-						writes.push({
+					let targets = destinations;
+					let collection = writes;
+					let day = false;
+					if (write.via !== undefined) {
+						const reached = resolveRelationDestination(
+							{ kind: "ancestor", via: write.via },
+							caseType,
+							doc.caseTypes ?? [],
+						);
+						if (!reached.ok) continue;
+						targets = [reached.caseType];
+						collection = linkedWrites;
+						day =
+							caseWriteCalendarDayRead(doc, value) !== undefined ||
+							((field?.kind === "datetime" ||
+								(field?.kind === "hidden" &&
+									field.answerType === "datetime")) &&
+								!write.untypedAnswer &&
+								doc.caseTypes
+									?.find(({ name }) => name === reached.caseType)
+									?.properties.find(({ name }) => name === write.property)
+									?.data_type === "date");
+					}
+					for (const type of targets)
+						collection.push({
 							caseType: type,
 							property: write.property,
+							...(day && { day: true }),
 							kind: field?.kind ?? "expression",
 							...(field !== undefined &&
 								isSelect(field.kind) && {
@@ -2480,6 +2514,7 @@ export function catalogAsRead(
 			}
 		}
 	}
+	appendLinkedWriters(caseTypes, writes, linkedWrites);
 	noteParents(
 		caseTypes,
 		links,
