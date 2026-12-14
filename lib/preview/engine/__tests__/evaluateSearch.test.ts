@@ -48,6 +48,7 @@ import type { SearchEvaluationInput } from "../searchEvaluation";
 import { resolveSearchInputChoices } from "../searchExpressionEvaluation";
 import {
 	changeSearchRunDraft,
+	hasNonEmptyValue,
 	openSearchRunState,
 	refreshSearchChoices,
 	webSearchOpeningState,
@@ -639,8 +640,8 @@ it.each(["day", "blank", "filter"])(
 						"day",
 						"Day",
 						"date",
-						"visit_day",
-						{ hidden: true, default: today() },
+						"day",
+						{ hidden: true, matching: "project-space", default: today() },
 					)
 				: hiddenSearchInputDef(
 						testUuid("search-day"),
@@ -668,9 +669,7 @@ it.each(["day", "blank", "filter"])(
 			caseTypes: [
 				{
 					name: "person",
-					properties: [
-						{ name: "visit_day", label: "Visit day", data_type: "date" },
-					],
+					properties: [{ name: "day", label: "Visit day", data_type: "date" }],
 				},
 			],
 			modules: [
@@ -725,6 +724,15 @@ it.each(["day", "blank", "filter"])(
 		else expect(day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 		const submittedDay = answers.find(({ name }) => name === "=observed:day");
 		expect(submittedDay).toBeDefined();
+		expect(
+			hasNonEmptyValue(
+				new Map(
+					answers
+						.filter((a) => a === submittedDay)
+						.map((a) => [a.name, a.value]),
+				),
+			),
+		).toBe(false);
 		const instance = searchInputInstanceValues(
 			searchInputs,
 			new Map(answers.map(({ name, value }) => [name, value])),
@@ -786,7 +794,7 @@ it.each(["day", "blank", "filter"])(
 		const [checked] = await claim(answers);
 		expect(checked.query.searchPopulation?.request?.parameters).toMatchObject([
 			{ key: "case_name", values: ["Maya"] },
-			...(kind === "filter" ? [{ key: "visit_day", values: [day] }] : []),
+			...(kind === "filter" ? [{ key: "day", values: [day] }] : []),
 		]);
 	},
 	12_000,

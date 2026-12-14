@@ -70,7 +70,7 @@ import {
 	searchClaimMemberships,
 	searchClaimSelection,
 } from "../engine/searchClaimSelection";
-import { drawnSearchInputs } from "../engine/searchRunState";
+import { drawnSearchInputs, hasNonEmptyValue } from "../engine/searchRunState";
 import { availablePages } from "../engine/sectionPaging";
 import {
 	recordsReadSearch,
@@ -555,8 +555,13 @@ async function observeScreen(
 					recordsAvailable:
 						menuWithInheritedCaseSettings(context.doc, screen.moduleUuid)
 							?.caseType !== undefined,
-					selected: appTestMenuSelection(context, state, screen.moduleUuid)
-						?.cases,
+					// Search answers and replay inputs belong to the private
+					// choice, not to the case a worker sees on the menu.
+					selected: appTestMenuSelection(
+						context,
+						state,
+						screen.moduleUuid,
+					)?.cases.map(({ searchSource: _searchSource, ...row }) => row),
 				},
 			};
 		case "after-submit":
@@ -2199,7 +2204,12 @@ async function advanceAppTestOnScreen(
 			const current = await prepareAppTestRecords(context, scope, state);
 			if (
 				!current.search.relevant ||
-				(!current.search.hasSubmitted && current.search.draft.length === 0)
+				(!current.search.hasSubmitted &&
+					!hasNonEmptyValue(
+						new Map(
+							current.search.draft.map(({ name, value }) => [name, value]),
+						),
+					))
 			)
 				throw new AppTestActionError("This screen has no search to clear.");
 			const module = menuWithInheritedCaseSettings(

@@ -8296,10 +8296,16 @@ it("replays a hidden clock value when claiming a Web Apps manual Search result",
 		results: { rows: [{ case_id: "p-bob", heldOnDevice: false }] },
 	});
 	expect(JSON.stringify(found.search)).not.toContain("=observed:");
-	await advance([
+	const continued = await advance([
 		{ action: { kind: "select", caseIds: ["p-bob"] } },
 		{ action: { kind: "continue" } },
 	]);
+	expect(continued).toMatchObject({
+		screen: "menu",
+		selected: [{ caseId: "p-bob" }],
+	});
+	expect(JSON.stringify(continued)).not.toContain("=observed:");
+	expect(continued).not.toHaveProperty("selected.0.searchSource");
 	expect(await claimRows()).toEqual([]);
 	// The inline claim must replay the Search clock when the form opens.
 	expect(
