@@ -320,21 +320,20 @@ function queuedVisit(
 
 function checkWaitingVisit(
 	{ doc, finish }: ReturnType<typeof queuedVisit>,
-	reviewed: boolean,
+	changed: boolean,
+	caseType = "reviewed",
 ) {
 	assertAdmittedDoc(doc);
 	const graph = appCaseRelationCatalog(doc);
 	expect(graph.edges("visit", "referral")).toEqual([referral]);
-	expect(graph.edges("reviewed", "referral")).toEqual(
-		reviewed ? [referral] : [],
-	);
-	if (!reviewed) return;
+	expect(graph.edges(caseType, "referral")).toEqual(changed ? [referral] : []);
+	if (!changed) return;
 	const result = mutationCommitVerdict(
 		doc,
 		[
 			{
 				kind: "setCaseProperty",
-				caseType: "reviewed",
+				caseType,
 				property: {
 					name: "note",
 					label: proseText("Note"),
@@ -373,14 +372,18 @@ function chooseVisit(destination: ReturnType<typeof visitMenu>, id: string) {
 	];
 }
 
-function reviewById(id: string, caseType = "visit"): CaseOperation {
+function reviewById(
+	id: string,
+	caseType = "visit",
+	retype = "reviewed",
+): CaseOperation {
 	return {
-		uuid: testUuid("review-by-id"),
+		uuid: testUuid(`review-by-id-${retype}`),
 		id: "review_by_id",
 		action: "update",
 		caseType,
 		target: { kind: "expression", expr: term(literal(id)) },
-		retype: "reviewed",
+		retype,
 		placement: {
 			kind: "save-to-case",
 			path: ["nova_operations", "review_by_id"],
@@ -447,10 +450,38 @@ it.each(["visit-1", "visit-2"])(
 		const { doc, review, finish } = queue;
 		chooseVisit(finish, "visit-1");
 		chooseVisit(review, "visit-2");
-		doc.forms[review.formUuid].caseOperations?.push(reviewById(id));
+		// Save the answer on the visit Review received. Only the separate
+		// lookup can change a visit's type, so its opening type still fits.
+		const note = formField(doc.fieldOrder[review.formUuid][0]);
+		doc.forms[review.formUuid].caseOperations = [
+			{
+				uuid: testUuid("note-on-received-visit"),
+				id: "record_note",
+				action: "own",
+				placement: {
+					kind: "save-to-case",
+					path: ["nova_operations", "record_note"],
+				},
+				writes: [{ property: "note", value: term(note) }],
+			},
+			reviewById(id),
+		];
 		checkWaitingVisit(queue, reviewed);
 	},
 );
+
+function unboundSurvey(
+	doc: ReturnType<typeof queuedVisit>["doc"],
+	survey: ReturnType<typeof visitMenu>,
+) {
+	const menu = doc.modules[survey.moduleUuid];
+	delete menu.caseType;
+	delete menu.caseListConfig;
+	const form = doc.forms[survey.formUuid];
+	form.type = "survey";
+	delete form.caseOperations;
+	return form;
+}
 
 it.each(["visit-1", "visit-2"])(
 	"follows a survey to Review of %s while Finish waits for visit-1",
@@ -466,14 +497,48 @@ it.each(["visit-1", "visit-2"])(
 		chooseVisit(finish, "visit-1");
 		chooseVisit(review, id);
 		start.formLinks = [survey.link, finish.link];
-		const menu = doc.modules[survey.moduleUuid];
-		delete menu.caseType;
-		delete menu.caseListConfig;
-		const form = doc.forms[survey.formUuid];
-		form.type = "survey";
-		delete form.caseOperations;
-		form.formLinks = [review.link];
+		unboundSurvey(doc, survey).formLinks = [review.link];
 		checkWaitingVisit(queue, reviewed);
+	},
+);
+
+it.each([
+	["direct", "visit-1"],
+	["direct", "visit-2"],
+	["nested", "visit-1"],
+	["nested", "visit-2"],
+] as const)(
+	"tracks the waiting visit through %s sibling surveys when the second looks up %s",
+	(route, id) => {
+		const confirm = visitMenu("Confirm");
+		const survey = visitMenu("Survey");
+		const nested = route === "nested";
+		const queue = queuedVisit(
+			nested ? "explicit" : "automatic",
+			"text",
+			confirm.menu,
+			...(nested ? [survey.menu] : []),
+		);
+		const { doc, start, review, finish } = queue;
+		const same = id === "visit-1";
+		doc.caseTypes?.push({
+			name: "final",
+			properties: [
+				{ name: "note", label: "Note", data_type: same ? "text" : "date" },
+			],
+		});
+		// Only visit-1 can acquire the reviewed type before Confirm runs.
+		// A different ID cannot combine that change with Confirm's lookup.
+		unboundSurvey(doc, review).caseOperations = [reviewById("visit-1")];
+		unboundSurvey(doc, confirm).caseOperations = [
+			reviewById(id, "reviewed", "final"),
+		];
+		if (nested) {
+			chooseVisit(finish, "visit-1");
+			start.formLinks = [survey.link, finish.link];
+			unboundSurvey(doc, survey).formLinks = [review.link, confirm.link];
+		} else start.formLinks = [review.link, confirm.link, finish.link];
+		checkWaitingVisit(queue, same, "final");
 	},
 );
 

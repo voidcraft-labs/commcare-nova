@@ -35,6 +35,12 @@ condition is true, or **When the case it carries is on the worker's device**
 for a [case check](#carry-values). Two destinations can both apply at the
 same time, so order is part of what you are saying.
 
+On Android, two destinations can carry the same visit. The first form
+can change the visit's type before the second form opens. Even a
+registration that creates a household can update that visit by its ID.
+Nova checks that the second form can save its answers on the visit
+after the change.
+
 Add one with **Go somewhere every time** or **Go somewhere when a condition is
 true**. Drag a destination by its handle, or focus the handle and use the arrow
 keys (**Home** and **End** jump to the ends). Any destination can go in any
@@ -44,9 +50,10 @@ position.
 
 The **Otherwise** row is always last. Choose **Otherwise, go somewhere else**
 once a destination has a condition or a case check. If none of those
-destinations applies, Otherwise opens before any destination that runs
-every time. A link that carries a case automatically can still run after
-Otherwise on Android.
+destinations applies, the app checks Otherwise before any destination
+that runs every time. Otherwise can have its own case check. If that
+check fails, the app skips it. A link that carries a case automatically
+can still run after Otherwise on Android.
 
 With no Otherwise, the app goes home when no destination runs, and the row
 reads **Otherwise, back to the app home**. The same choices say where a form

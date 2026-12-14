@@ -896,6 +896,7 @@ describe("a block the emitter would write otherwise, read through every stage", 
 		["type", "photo"],
 		["type", "patient"],
 		["type", "separate"],
+		["type", "rename only"],
 	] as const)(
 		"follows the last guard on a direct update of a new case (%s then %s)",
 		async (first, last) => {
@@ -916,7 +917,9 @@ describe("a block the emitter would write otherwise, read through every stage", 
 						...(id === "alternate" &&
 							rename && {
 								editorCaseType: "patient",
-								...(last === "patient" && { fixedRetypeGuardType: "patient" }),
+								...((last === "patient" || last === "rename only") && {
+									fixedRetypeGuardType: "patient",
+								}),
 								...(last === "separate" && {
 									fixedGuardTypes: { text: "patient" },
 								}),
@@ -924,14 +927,19 @@ describe("a block the emitter would write otherwise, read through every stage", 
 					},
 					target: { kind: "op", opUuid: create.uuid },
 					...(rename && { rename: term(formField(NOTE)) }),
-					links: [
-						{
-							...selected,
-							identifier: id,
-							target: { kind: "expression", expr: term(formField(NOTE)) },
-							...(!checkLink && { nativeIndex: "lookup" as const }),
-						},
-					],
+					...((id === "contact" || last !== "rename only") && {
+						links: [
+							{
+								...selected,
+								identifier: id,
+								target: {
+									kind: "expression" as const,
+									expr: term(formField(NOTE)),
+								},
+								...(!checkLink && { nativeIndex: "lookup" as const }),
+							},
+						],
+					}),
 				};
 			};
 			doc.forms[FORM].caseOperations = [
@@ -949,10 +957,12 @@ describe("a block the emitter would write otherwise, read through every stage", 
 			if (read.kind !== "read") throw new Error(JSON.stringify(read.findings));
 			expect(read.defects).toEqual([]);
 			const adopted = read.draft.doc;
-			const names = ["alternate", "contact"];
+			const names =
+				last === "rename only" ? ["contact"] : ["alternate", "contact"];
 			// The first check leaves a photo. A later rename can put this
 			// very ID back on patient, even though that is its editor label.
-			const patient = last === "patient" || last === "separate";
+			const patient =
+				last === "patient" || last === "separate" || last === "rename only";
 			if (last !== "none") {
 				const alternate = Object.values(adopted.forms)[0]?.caseOperations?.find(
 					(op) => op.id === "alternate",
@@ -962,24 +972,25 @@ describe("a block the emitter would write otherwise, read through every stage", 
 				expect(alternate).toMatchObject({ caseType: "photo" });
 				expect(alternate.placement.editorCaseType).toBe("patient");
 				expect(alternate.placement.fixedRetypeGuardType).toBe(
-					last === "patient" ? "patient" : undefined,
+					last === "patient" || last === "rename only" ? "patient" : undefined,
 				);
 				expect(alternate.placement.fixedGuardTypes).toEqual(
 					last === "separate" ? { text: "patient" } : undefined,
 				);
 			}
-			for (const graph of [
-				appCaseRelationCatalog(doc),
-				new CaseRelationCatalog(adopted.caseTypes ?? []),
-				new CaseRelationCatalog(catalogAsRead(adopted)),
-			]) {
-				expect(graph.edges("photo").map((edge) => edge.identifier)).toEqual(
-					patient ? [] : names,
-				);
-				expect(graph.edges("patient").map((edge) => edge.identifier)).toEqual(
-					patient || first === "none" ? names : [],
-				);
-			}
+			const links = (graph: CaseRelationCatalog) => ({
+				photo: graph.edges("photo").map((edge) => edge.identifier),
+				patient: graph.edges("patient").map((edge) => edge.identifier),
+			});
+			const expected = {
+				photo: patient ? [] : names,
+				patient: patient || first === "none" ? names : [],
+			};
+			expect({
+				authored: links(appCaseRelationCatalog(doc)),
+				adopted: links(new CaseRelationCatalog(adopted.caseTypes ?? [])),
+				rebuilt: links(new CaseRelationCatalog(catalogAsRead(adopted))),
+			}).toEqual({ authored: expected, adopted: expected, rebuilt: expected });
 		},
 	);
 

@@ -34,9 +34,9 @@ jobs:
       - name: Check the same behavior on earlier sources
         if: ${{ !cancelled() }}
         run: |
-          git restore --source=69764d65 --worktree -- lib/domain/{caseLinkOwners,caseEffectLayout,retainedCaseChoices,afterSubmit}.ts lib/preview/engine/previousTask.ts lib/commcare/reader/caseManagement/saveToCase.ts
+          git restore --source=79c05671 --worktree -- lib/domain/{caseLinkOwners,caseEffectLayout,retainedCaseChoices,afterSubmit}.ts lib/preview/engine/previousTask.ts lib/commcare/reader/caseManagement/saveToCase.ts
           unset FORCE_COLOR
           export NO_COLOR=1
-          if npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts -t "keeps a conversion on Back|while Finish waits|keeps the waiting ID|checks whether Otherwise|follows the last guard|keeps a fixed guard beside a calculated case type" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
+          if npm test -- --maxWorkers=2 lib/domain/__tests__/caseLinkOwners.test.ts lib/commcare/validator/__tests__/formCaseReadLinkNames.test.ts lib/commcare/reader/caseManagement/__tests__/saveToCase.boundary.test.ts -t "waiting visit through|while Finish waits|follows the last guard|keeps a fixed guard beside a calculated case type" > "$RUNNER_TEMP/controls" 2>&1; then tail -30 "$RUNNER_TEMP/controls"; exit 1; fi
           grep -E ' FAIL |Tests  |AssertionError|Error:|Expected:|Received:' "$RUNNER_TEMP/controls" |cut -c1-360| head -80
           grep -Eq 'Tests +[0-9]+ failed' "$RUNNER_TEMP/controls"

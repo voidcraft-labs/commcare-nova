@@ -730,6 +730,13 @@ it carries. The link catalog and reference index use the same evidence
 An explicit link checks the case when Android queues its destination.
 If an earlier destination changes that case before the waiting form
 opens, check the later writes against the new type too. A form can
+write the waiting case by ID even if it has no case picker or
+selects an unrelated record. Follow every intervening form, including
+its own destinations. Keep the waiting ID separate from the form's
+selections and allocations unless they can identify that same record.
+This analysis never supplies the form a new selection.
+
+A form can
 address the ID of a newly allocated child through a Hidden Value. A
 create that captures a starting answer can use a different ID from an
 update that reads the calculation at submission.

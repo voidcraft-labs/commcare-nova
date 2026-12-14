@@ -437,6 +437,8 @@ interface Binding {
 interface QueuedForm {
 	target: Uuid;
 	bindings: Binding[];
+	otherwise: boolean;
+	checked: boolean;
 }
 
 interface Handoff extends Binding {
@@ -517,7 +519,12 @@ function handoffs(
 			supplied.push(binding);
 			links.push({ ...binding, target, earlier });
 		}
-		const frame = { target, bindings: supplied };
+		const frame = {
+			target,
+			bindings: supplied,
+			otherwise: link.otherwise,
+			checked: formLinkMayNotRun(frameDoc(doc), entry, link.link),
+		};
 		queued.push(frame);
 		if (link.otherwise) fallback = frame;
 	}
@@ -597,7 +604,7 @@ interface QueuedChoice {
 	choice?: Uuid;
 	literal?: string;
 	separate: ReadonlySet<SelectionId>;
-	fresh: boolean;
+	discover?: Set<string | undefined>;
 	types: ReadonlySet<string>;
 }
 
@@ -661,118 +668,161 @@ function isAllocation(id?: FrameId): id is Uuid {
 	);
 }
 
-/** A submission can put more forms above an already waiting frame.
- * A queued guard ran at dispatch, so it does not run again on return.
- * The next form can write the waiting case through a supplied choice
- * or independently, even if it never asked the worker to pick a case. */
+type WaitingOrigin = Pick<Binding, "literal" | "from">;
+
+/** Compare assignments at dispatch, before any of the forms can change
+ * the case. Even when a different case supplies each choice, a saved
+ * update by ID can still reach the case waiting for a later form. */
+function waitingAssignments(
+	frame: QueuedForm,
+	current: WaitingOrigin,
+	opening: ReadonlySet<string>,
+	submitted: ReadonlyMap<FrameId, ReadonlySet<string>>,
+	fresh: boolean,
+	distinct?: ReadonlySet<SelectionId>,
+) {
+	const separate = new Set<SelectionId>();
+	const matches: Uuid[] = [];
+	let assigned = false;
+	for (const { from, literal, guard, choice } of frame.bindings) {
+		const same =
+			(from !== undefined && from === current.from) ||
+			(literal !== undefined && literal === current.literal);
+		if (same && guard && !opening.has(guard)) return [];
+		const offered = guard ? new Set([guard]) : from && submitted.get(from);
+		if (
+			!same &&
+			((literal !== undefined && current.literal !== literal) ||
+				(from !== undefined &&
+					(isAllocation(from) || fresh || distinct?.has(from))) ||
+				offered?.isDisjointFrom(opening))
+		) {
+			separate.add(`selection:${choice}`);
+			continue;
+		}
+		matches.push(choice);
+		if (same) assigned = true;
+	}
+	const alternatives: Pick<QueuedChoice, "choice" | "separate">[] = matches.map(
+		(choice) => ({ choice, separate }),
+	);
+	if (!assigned) {
+		const others = new Set(separate);
+		for (const choice of matches) others.add(`selection:${choice}`);
+		alternatives.push({ separate: others });
+	}
+	return alternatives;
+}
+
+/** A nested link can queue several forms above the waiting one. Propagate
+ * each form's results to its next sibling before returning to its caller.
+ * A cycle revisits a caller only when a new type can reach it. */
 function interveningTypes(
 	steps: readonly QueuedForm[],
-	waiting: Pick<Binding, "literal" | "from">,
+	waiting: WaitingOrigin,
 	initial: ReadonlySet<string>,
 	final: ReadonlyMap<FrameId, ReadonlySet<string>>,
 	source: (entry: Uuid) => Carry | undefined,
 ) {
+	type Follow = () => void;
+	interface Path {
+		types: Set<string>;
+		callers: Set<Follow>;
+	}
 	const result = new Set(initial);
-	const pending: { target: Uuid; record: QueuedChoice }[] = [];
-	const seen = new Map<string, Set<string>>();
-	const enqueue = (target: Uuid, record: QueuedChoice) => {
-		const key = JSON.stringify([
-			target,
-			record.choice,
-			record.literal,
-			record.fresh,
-			[...record.separate],
-		]);
-		const types = seen.get(key) ?? new Set<string>();
-		const added = new Set<string>();
-		for (const type of record.types) {
-			if (types.has(type)) continue;
-			types.add(type);
-			added.add(type);
-		}
-		if (!added.size) return;
-		seen.set(key, types);
-		pending.push({ target, record: { ...record, types: added } });
-	};
-	// Compare assignments at the time these forms are queued together,
-	// before the first of them can change the waiting case's type.
-	const visit = (
-		frame: QueuedForm,
-		current: Pick<Binding, "literal" | "from">,
+	const pending = new Set<Follow>();
+	const paths = new Map<string, Path>();
+	const fresh = isAllocation(waiting.from);
+	// Keep one path per literal this queue can address. For a picker,
+	// undefined covers all other IDs. A change to visit-1 can never
+	// supply a subsequent lookup of visit-2 with its new type.
+	const ids = new Set([waiting.literal]);
+	const discover = waiting.literal === undefined && !fresh ? ids : undefined;
+	const follow = (
+		frames: readonly QueuedForm[],
+		current: WaitingOrigin,
 		opening: ReadonlySet<string>,
 		submitted: ReadonlyMap<FrameId, ReadonlySet<string>>,
-		possible: ReadonlySet<string>,
-		fresh: boolean,
 		distinct?: ReadonlySet<SelectionId>,
-	) => {
-		const separate = new Set<SelectionId>();
-		const matches: Binding[] = [];
-		let assigned = false;
-		for (const binding of frame.bindings) {
-			const { from, literal, guard, choice } = binding;
-			const same =
-				(from !== undefined && from === current.from) ||
-				(literal !== undefined && literal === current.literal);
-			if (same && guard && !opening.has(guard)) return;
-			const offered = guard ? new Set([guard]) : from && submitted.get(from);
-			if (
-				!same &&
-				((literal !== undefined &&
-					(fresh ||
-						(current.literal !== undefined && current.literal !== literal))) ||
-					(from !== undefined &&
-						(isAllocation(from) || fresh || distinct?.has(from))) ||
-					offered?.isDisjointFrom(opening))
-			) {
-				separate.add(`selection:${choice}`);
-				continue;
-			}
-			matches.push(binding);
-			if (same) assigned = true;
-		}
-		for (const binding of matches)
-			enqueue(frame.target, {
-				choice: binding.choice,
-				literal: current.literal ?? binding.literal,
-				types: possible,
-				separate,
-				fresh,
-			});
-		if (!assigned) {
-			// In this path the supplied choices name other cases. A saved
-			// update by expression can still name the waiting case.
-			const others = new Set(separate);
-			for (const { choice } of matches) others.add(`selection:${choice}`);
-			enqueue(frame.target, {
-				literal: current.literal,
-				types: possible,
-				separate: others,
-				fresh,
-			});
-		}
-	};
-	for (const earlier of steps) {
-		visit(earlier, waiting, initial, final, result, isAllocation(waiting.from));
-		for (const { target, record } of pending) {
-			const via = source(target);
-			if (!via) continue;
-			const submitted = via.after(new Map(), record);
-			const id = queuedId(record);
-			const changed = submitted.get(id);
-			if (!changed) continue;
-			for (const type of changed) result.add(type);
-			for (const next of via.queued)
-				visit(
-					next,
-					{ from: id, literal: record.literal },
-					changed,
+	): Path => {
+		const path: Path = { types: new Set(opening), callers: new Set() };
+		if (!frames.length || !opening.size) return path;
+		const run = () => {
+			const reached = new Set(opening);
+			const fallback = new Set(opening);
+			for (const frame of frames) {
+				for (const { literal } of frame.bindings)
+					if (literal !== undefined) discover?.add(literal);
+				const alternatives = waitingAssignments(
+					frame,
+					current,
+					opening,
 					submitted,
-					changed,
-					record.fresh,
-					record.separate,
+					fresh,
+					distinct,
 				);
+				const via = source(frame.target);
+				if (!via) continue;
+				// Otherwise can precede an unconditional destination, but
+				// never one whose own condition or case check succeeded.
+				const groups = frame.otherwise
+					? [fallback]
+					: frame.checked
+						? [reached]
+						: [reached, fallback];
+				for (const group of groups) {
+					const arrived = [...group];
+					for (const { choice, separate } of alternatives) {
+						for (const type of arrived) {
+							const key = JSON.stringify([
+								frame.target,
+								choice,
+								current.literal,
+								[...separate],
+								type,
+							]);
+							let next = paths.get(key);
+							if (!next) {
+								const record = {
+									choice,
+									separate,
+									literal: current.literal,
+									discover,
+									types: new Set([type]),
+								};
+								const saved = via.after(new Map(), record);
+								const id = queuedId(record);
+								next = follow(
+									via.queued,
+									{ from: id, literal: current.literal },
+									saved.get(id) ?? new Set(),
+									saved,
+									separate,
+								);
+								paths.set(key, next);
+							}
+							next.callers.add(run);
+							for (const changed of next.types) group.add(changed);
+						}
+					}
+				}
+			}
+			const before = path.types.size;
+			for (const type of reached) path.types.add(type);
+			for (const type of fallback) path.types.add(type);
+			if (path.types.size !== before)
+				for (const caller of path.callers) pending.add(caller);
+		};
+		pending.add(run);
+		return path;
+	};
+	for (const literal of ids) {
+		const path = follow(steps, { from: waiting.from, literal }, initial, final);
+		for (const run of pending) {
+			pending.delete(run);
+			run();
 		}
-		pending.length = 0;
+		for (const type of path.types) result.add(type);
 	}
 	return result;
 }
@@ -1738,12 +1788,14 @@ function openingAliases(
 			if (queued && other === queuedId(queued)) {
 				if (id && queued.separate.has(id)) continue;
 				if (
-					queued.fresh &&
 					identity?.kind === "expression" &&
 					identity.expr.kind === "term" &&
-					identity.expr.term.kind === "literal"
-				)
-					continue;
+					identity.expr.term.kind === "literal" &&
+					typeof identity.expr.term.value === "string"
+				) {
+					queued.discover?.add(identity.expr.term.value);
+					if (queued.literal !== identity.expr.term.value) continue;
+				}
 			}
 			if (snapshot && !initial.has(snapshot)) continue;
 			const candidate = identities.get(other);
