@@ -522,7 +522,7 @@ export interface PreparedMutationCandidate {
 		readonly implicitClears?: ReadonlyMap<Uuid, readonly CaseWriteMarkFlip[]>;
 	};
 	/** The suffix added when the gate finished the Project-dependent writes. */
-	readonly caseWriteClears?: AdmittedMutationBatch;
+	readonly caseWritePatches?: AdmittedMutationBatch;
 	readonly openingDayIssue?: ValidationError;
 	readonly detailTabMoveIssue?: Uuid;
 	readonly sharedLookupIssue?: ValidationError;
@@ -778,7 +778,7 @@ export function settleLookupCaseWrites(
 	)
 		return prepared;
 	const types = lookupTypeIndex(lookupContext);
-	const clears: Mutation[] = [];
+	const patches: Mutation[] = [];
 	const doc = prepared.nextDoc;
 	const restored = new Map<Uuid, CaseWriteMarkFlip[]>();
 	for (const form of pending.forms) {
@@ -886,7 +886,7 @@ export function settleLookupCaseWrites(
 			if (changed.length === 0) continue;
 			applyCaseWriteMarkFlips(draft.forms[form]?.caseOperations, changed);
 			for (const { operation, key, held } of changed)
-				clears.push({
+				patches.push({
 					kind: "updateForm",
 					uuid: form,
 					patch: {},
@@ -899,18 +899,18 @@ export function settleLookupCaseWrites(
 				});
 		}
 	});
-	if (clears.length === 0) return prepared;
+	if (patches.length === 0) return prepared;
 	const { pendingCaseWrites: _pending, ...settled } = prepared;
-	const caseWriteClears = admitMutationBatch(clears);
+	const caseWritePatches = admitMutationBatch(patches);
 	return {
 		...settled,
 		nextDoc,
-		caseWriteClears,
+		caseWritePatches,
 		mutations: concatAdmittedMutationBatches(
 			prepared.mutations,
-			caseWriteClears,
+			caseWritePatches,
 		),
-		results: [...prepared.results, ...clears.map(() => undefined)],
+		results: [...prepared.results, ...patches.map(() => undefined)],
 	};
 }
 
@@ -950,7 +950,7 @@ export function evaluatePreparedMutationCandidate(
 	const settled = settleLookupCaseWrites(prepared, lookupContext);
 	const verdict =
 		options?.validationScope === undefined ||
-		settled.caseWriteClears !== undefined
+		settled.caseWritePatches !== undefined
 			? evaluateCommit({
 					nextDoc: settled.nextDoc,
 					lookupContext,

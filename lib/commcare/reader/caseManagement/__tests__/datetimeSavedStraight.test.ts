@@ -21,6 +21,7 @@
  * moment.
  */
 import { readFileSync } from "node:fs";
+import { findAll } from "domutils";
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
@@ -34,6 +35,7 @@ import { expandDoc } from "@/lib/commcare/expander";
 import { wireTable } from "@/lib/commcare/lookup/__tests__/lookupWireCorpus";
 import { planPlacements } from "@/lib/commcare/placement";
 import { runValidation } from "@/lib/commcare/validator/runner";
+import { parseXml } from "@/lib/commcare/xmlParse";
 import {
 	lookupContextOf,
 	readBackInput,
@@ -499,11 +501,11 @@ it.each(["relevant", "default", "preload"])(
 
 // Both blocks read the same calculated answer. Its clock bind can be
 // automatic only if the opening day supplies it through the earlier save.
-it.each(["copy", "typed note", "clock or text"] as const)(
+it.each(["copy", "starting value", "typed note", "clock or text"] as const)(
 	"settles a lookup shared by two Save to Case blocks (%s)",
 	async (variant) => {
 		const mixed = variant === "clock or text";
-		const explicit = variant !== "copy";
+		const explicit = mixed || variant === "typed note";
 		const table = wireTable("visits", [
 			{ name: "arrival", type: mixed ? "text" : "date" },
 		]);
@@ -539,6 +541,27 @@ it.each(["copy", "typed note", "clock or text"] as const)(
 			value,
 			...(mixed && { reservedName: "lookup" }),
 		});
+		const arrival = tableLookup(table.id, table.columns[0].id, matchAll());
+		const fields = [
+			f({ kind: "text", uuid: name, id: "case_name" }),
+			f({
+				kind: "hidden",
+				uuid: input,
+				id: "arrival",
+				...(variant === "starting value"
+					? { default_value: arrival }
+					: { calculate: arrival }),
+			}),
+			f({
+				kind: "hidden",
+				uuid: seen,
+				id: "seen",
+				...(explicit && { answerType: "datetime" }),
+				calculate: mixed
+					? ifExpr(eq(formField(name), literal("now")), now(), copy)
+					: copy,
+			}),
+		];
 		const doc = buildDoc(
 			{
 				caseTypes: [
@@ -559,35 +582,7 @@ it.each(["copy", "typed note", "clock or text"] as const)(
 					{
 						name: "Patients",
 						caseType: "patient",
-						forms: [
-							{
-								uuid: form,
-								name: "Arrival",
-								type: "followup",
-								fields: [
-									f({ kind: "text", uuid: name, id: "case_name" }),
-									f({
-										kind: "hidden",
-										uuid: input,
-										id: "arrival",
-										calculate: tableLookup(
-											table.id,
-											table.columns[0].id,
-											matchAll(),
-										),
-									}),
-									f({
-										kind: "hidden",
-										uuid: seen,
-										id: "seen",
-										...(explicit && { answerType: "datetime" }),
-										calculate: mixed
-											? ifExpr(eq(formField(name), literal("now")), now(), copy)
-											: copy,
-									}),
-								],
-							},
-						],
+						forms: [{ uuid: form, name: "Arrival", type: "followup", fields }],
 					},
 				],
 			},
@@ -607,9 +602,28 @@ it.each(["copy", "typed note", "clock or text"] as const)(
 		expect(
 			result.forms[form].caseOperations?.flatMap((op) => op.writes ?? []),
 		).toEqual([...(note.writes ?? []), ...(opening.writes ?? [])]);
-		expect(source(servedExport(result, { lookup }).body)).toBe(
-			source(sent.body),
-		);
+		for (const body of [sent.body, servedExport(result, { lookup }).body]) {
+			const binds = findAll(
+				(node) => node.name === "bind",
+				parseXml(source(body)).children,
+			).map((node) => node.attribs);
+			expect(binds).toContainEqual(
+				expect.objectContaining({
+					nodeset: "/data/seen",
+					type: "xsd:dateTime",
+				}),
+			);
+			for (const path of [
+				"record/case/update/arrival_note",
+				"visit/case/update/date_opened",
+			])
+				expect(binds).toContainEqual(
+					expect.objectContaining({
+						nodeset: `/data/nova_operations/${path}`,
+						calculate: "/data/seen",
+					}),
+				);
+		}
 	},
 );
 

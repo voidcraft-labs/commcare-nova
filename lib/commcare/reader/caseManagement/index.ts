@@ -23,10 +23,6 @@ import {
 	caseScalarTextGuardIsChecked,
 	caseScalarTextGuards,
 } from "@/lib/domain/caseScalarTextGuard";
-import {
-	applyCaseWriteMarkFlips,
-	caseWriteMarkFlips,
-} from "@/lib/domain/caseWriteMark";
 import { and } from "@/lib/domain/expression/builders";
 import type { Expression } from "@/lib/domain/expression/types";
 import { ownCaseOperationHasEffects } from "@/lib/domain/forms";
@@ -94,7 +90,7 @@ import { sameXPathText } from "../syntaxCompare";
 import type { DraftField, ReadXForm } from "../xform";
 import {
 	clockBindingTrial,
-	settleOpeningDayBindings,
+	settleHeldOpeningDays,
 } from "../xform/afterBinding";
 import { absolutePath } from "../xform/generated";
 import {
@@ -1035,38 +1031,6 @@ function walkedBesideAdvancedWorkerLoad(
 	);
 }
 
-/**
- * `doc` with the reading's mark (`CaseOperationWrite.reservedName`) on each
- * write of `formUuid` exactly where it needs one
- * (`domain/caseWriteMark.ts::caseWriteMarkFlips`, the rule the reducer
- * settles every batch by): the block reads every write of the recorded
- * opening day marked (`saveToCase.ts::operationOf`), so its value is read as
- * the block saves it, and this drops the mark where it changes no verdict
- * (judged with the reading's own data table types, as the commit gate is),
- * so a write Nova's emission prints reads back as it was. Only a change
- * written as a Save to Case block gains one. `doc` itself where every mark
- * already stands as it should.
- */
-function settleHeldOpeningDays(
-	ctx: ReadContext,
-	doc: BlueprintDoc,
-	formUuid: Uuid,
-): BlueprintDoc {
-	const tables = lookupTypes({ lookup: ctx.input.lookup.definitions });
-	return settleOpeningDayBindings(doc, formUuid, tables, (candidate) => {
-		const flips = caseWriteMarkFlips(
-			candidate,
-			formUuid,
-			(operation) => operation.placement?.kind === "save-to-case",
-			tables,
-		);
-		if (flips.length === 0) return candidate;
-		return withCandidate(candidate, (draft) => {
-			applyCaseWriteMarkFlips(draft.forms[formUuid]?.caseOperations, flips);
-		});
-	});
-}
-
 function settleCaseChanges(
 	ctx: ReadContext,
 	doc: BlueprintDoc,
@@ -1450,6 +1414,7 @@ function* settleCaseManagementForms(
 			for (const form of module.forms) settleSaveToCase(ctx, form);
 		return;
 	}
+	const tables = lookupTypes({ lookup: ctx.input.lookup.definitions });
 	let settled = 0;
 	for (const module of app.modules) {
 		settleAdvancedMenu(ctx, doc, module);
@@ -1471,7 +1436,7 @@ function* settleCaseManagementForms(
 			// Compare the stored block with the emission of the actual
 			// assignment. A provisional mark would print an instant written
 			// through Nova's datetime formatter as a bare answer instead.
-			ctx.doc = settleHeldOpeningDays(ctx, ctx.doc ?? doc, form.uuid);
+			ctx.doc = settleHeldOpeningDays(ctx.doc ?? doc, form.uuid, tables);
 			settleSaveToCase(ctx, form);
 			settlePreloads(ctx, form);
 		}
@@ -1492,7 +1457,7 @@ function* settleCaseManagementForms(
 	// The writers' types settle the catalog a value's type reads, so each
 	// opening day is judged again on the settled document.
 	for (const formUuid of Object.keys((ctx.doc ?? doc).forms) as Uuid[])
-		ctx.doc = settleHeldOpeningDays(ctx, ctx.doc ?? doc, formUuid);
+		ctx.doc = settleHeldOpeningDays(ctx.doc ?? doc, formUuid, tables);
 	claimParentIndicesAgainstSelections(ctx, ctx.doc ?? doc);
 	claimUnlikeDeclarations(ctx, app, ctx.doc ?? doc);
 	for (const module of app.modules)

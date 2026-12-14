@@ -144,6 +144,7 @@ export { Pieces } from "./pieces";
 import { readingAppStrings } from "./appStrings";
 import { reviewDigestOf } from "./digest";
 import { birthPublishSubjects } from "./firstPublishChanges";
+import { lookupAnswerDigest } from "./lookupAnswer";
 import { reviewMediaId } from "./mediaIds";
 import { claimDetail } from "./picker";
 import {
@@ -1781,6 +1782,7 @@ export async function checkFetched(input: {
 	readonly key: ReadingKey;
 	readonly fetched: Fetched;
 	readonly media: ReadingMediaPlan;
+	readonly reviewed?: Gathered;
 	readonly first?: ReadOutcome;
 	readonly actorUserId?: string;
 	readonly actorRole?: string;
@@ -1816,6 +1818,7 @@ async function checkWith(
 		readonly key: ReadingKey;
 		readonly fetched: Fetched;
 		readonly media: ReadingMediaPlan;
+		readonly reviewed?: Gathered;
 		readonly first?: ReadOutcome;
 		/** How the reader, where it runs once more, keeps its claim log. */
 		readonly claims?: "counts" | "full";
@@ -2072,9 +2075,25 @@ async function checkWith(
 		}),
 	);
 	const reviewDigest = await pieces.at("the review digest").run(() => {
-		const contentId = new Map<MediaAssetId, MediaAssetId>(
-			mediaFiles.map((file) => [file.assetId, reviewMediaId(file.contentHash)]),
+		const digest = (doc: BlueprintDoc, files: readonly AdoptedMediaFile[]) => {
+			const contentId = new Map<MediaAssetId, MediaAssetId>(
+				files.map((file) => [file.assetId, reviewMediaId(file.contentHash)]),
+			);
+			return canonicalJsonDigest(
+				remapAssetRefs(toPersistableDoc(doc), contentId),
+			);
+		};
+		const { reviewed } = input;
+		const document = lookupAnswerDigest(
+			digest(draft.doc, mediaFiles),
+			data,
+			reviewed && {
+				doc: reviewed.draft.doc,
+				data: reviewed.fetched.data,
+				digest: (doc) => digest(doc, reviewed.mediaFiles),
+			},
 		);
+		if (document === null) return null;
 		/* The record the birth writes, each file named by its content: the
 		 * one rule over the same observation, with two media documents of one
 		 * content (two provisional ids at the read, one published file at the
@@ -2131,9 +2150,7 @@ async function checkWith(
 				},
 			}),
 			review,
-			document: canonicalJsonDigest(
-				remapAssetRefs(toPersistableDoc(draft.doc), contentId),
-			),
+			document,
 			targetIdentity: canonicalTargetIdentity(
 				resolveTargetIdentity(
 					EMPTY_TARGET_IDENTITY,
@@ -2143,6 +2160,13 @@ async function checkWith(
 			),
 		});
 	});
+	if (reviewDigest === null)
+		return none(
+			readerFault(scope, "contract", appName, true, {
+				why: "The document differs after applying the lookup table choices.",
+			}),
+			judgedPlan.claims,
+		);
 	return none(
 		{
 			kind: "clean",

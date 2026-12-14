@@ -35,6 +35,7 @@ import {
 	caseWriteKeyOf,
 	sameCaseWriteKey,
 } from "./forms";
+import type { LookupTableId } from "./lookupIds";
 import { lookupReadType } from "./lookupRead";
 import {
 	CASE_OPENED_DAY_PROPERTY,
@@ -49,6 +50,7 @@ export function openingDayInputs(
 	doc: BlueprintDoc,
 	value: Expression,
 	tables?: LookupTypeIndex,
+	onTable?: (id: LookupTableId) => void,
 ) {
 	const seen = new Set<Uuid>();
 	const sources: Pick<
@@ -63,6 +65,7 @@ export function openingDayInputs(
 		walkExpression(expression, {
 			visitExpression(node) {
 				if (node.kind !== "table-lookup" && node.kind !== "table-rows") return;
+				onTable?.(node.tableId);
 				readsTable = true;
 				if (expression !== value) indirect = true;
 				const columns = tables?.get(node.tableId);

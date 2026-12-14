@@ -11,7 +11,8 @@
  * an error's message, a lookup store refusal's tag among them; a removed
  * file answered as Nova's defect, or a retry
  * that fails forever on a dead asset id; a table that changed under the birth
- * answered with a stale review; a claim that does not serialize births; the
+ * answered with a stale review; an opening day checked against the wrong
+ * table after a choice; a claim that does not serialize births; the
  * cycle a Project-state-before-gate order closes; and a deleted app holding
  * its HQ app against a bring-in.
  */
@@ -48,10 +49,12 @@ import { diffDocsToMutations } from "@/lib/doc/diffDocsToMutations";
 import { hydratePersistedBlueprint } from "@/lib/doc/fieldParent";
 import { readPlacementHolds } from "@/lib/doc/placementHolds";
 import { emptyBlueprintDoc } from "@/lib/doc/scaffolds";
-import type { BlueprintDoc } from "@/lib/domain";
+import type { BlueprintDoc, Expression } from "@/lib/domain";
 import {
 	formField,
+	literal,
 	matchAll,
+	tableColumn,
 	tableLookup,
 	term,
 } from "@/lib/domain/expression/builders";
@@ -62,7 +65,6 @@ import { LookupError } from "@/lib/lookup/errors";
 import {
 	createLookupRow,
 	createLookupTable,
-	getLookupFixtureData,
 	getLookupTable,
 } from "@/lib/lookup/service";
 import type { LookupScope } from "@/lib/lookup/types";
@@ -107,8 +109,8 @@ import { authorizeBringIn, readHqAppForReview } from "../read";
 import type { BringInInput, CreateAnswer } from "../types";
 import {
 	adoptFixtureApp,
-	changedAnswer,
 	createInputFor,
+	districtDayRows,
 	FIXTURE_DOMAIN,
 	FIXTURE_HOST,
 	FIXTURE_PATHS,
@@ -116,6 +118,7 @@ import {
 	FIXTURE_SERVER,
 	fixtureKey,
 	fixtureSource,
+	projectDistrictDays,
 	reviewOf,
 	seedFixtureConnection,
 	serveAnswer,
@@ -471,21 +474,7 @@ async function bringIn(
 /** One Save to Case block reads the same column under both answers. Its
  * dates are Text in CommCare HQ and Date in the Project. */
 async function districtOpening(viaHidden: boolean) {
-	const table = await createLookupTable(SCOPE, {
-		name: "Districts",
-		tag: "district",
-		columns: [
-			{ wireName: "code", label: "Code", dataType: "text" },
-			{ wireName: "name", label: "Opening day", dataType: "date" },
-		],
-	});
-	const [code, day] = table.columns;
-	await createLookupRow(SCOPE, {
-		tableId: table.id,
-		expectedTableRevision: table.tableRevision,
-		toIndex: 0,
-		values: { [code.id]: "east", [day.id]: "2026-05-08" },
-	});
+	const { table, day, lookup } = await projectDistrictDays(SCOPE);
 	const read = tableLookup(table.id, day.id, matchAll());
 	const remote = historicalOpening(
 		viaHidden ? term(formField(CLOSED_FIELD)) : read,
@@ -498,21 +487,11 @@ async function districtOpening(viaHidden: boolean) {
 			kind: "hidden",
 			calculate: read,
 		};
-	const lookup = await getLookupFixtureData(SCOPE, [table.id]);
 	const served = summarizeServedHqApp({
 		...servedExport(remote, { lookup }).body,
 		version: 3,
 	});
-	const rows = (date: string) =>
-		changedAnswer(
-			retainedGroupRead("targeted-hq-side-lookup/fixture-rows-district"),
-			(body) => {
-				for (const row of body.objects as { fields: { name: string } }[])
-					row.fields.name = date;
-				return body;
-			},
-		);
-	return { served, rows, read, day, table };
+	return { served, read, day, table };
 }
 
 /** Wait, by asking Postgres, until some backend waits on a lock. */
@@ -895,15 +874,15 @@ describe("adoptHqAppInTransaction", () => {
 	});
 
 	it.each([
-		["directly", false, "use-project"],
-		["through a Hidden Value", true, "use-project"],
-		["directly", false, "use-commcare-hq"],
-		["through a Hidden Value", true, "use-commcare-hq"],
+		["directly", "use-project"],
+		["through a Hidden Value", "use-project"],
+		["directly", "use-commcare-hq"],
+		["through a Hidden Value", "use-commcare-hq"],
 	] as const)(
-		"brings in an opening day read %s (hidden %s) under %s",
-		async (_source, viaHidden, district) => {
-			const { served, rows, read, day, table } =
-				await districtOpening(viaHidden);
+		"brings in an opening day read %s under %s",
+		async (source, district) => {
+			const viaHidden = source === "through a Hidden Value";
+			const { served, read, day, table } = await districtOpening(viaHidden);
 			const answer = await bringIn(
 				(key, review) => {
 					const [offered] = review.review.tables;
@@ -913,7 +892,7 @@ describe("adoptHqAppInTransaction", () => {
 				(peer) =>
 					serveFixtureApp(peer, {
 						...served,
-						rows: rows("2026-05-09"),
+						rows: districtDayRows("2026-05-09"),
 						times: 2,
 					}),
 			);
@@ -930,13 +909,23 @@ describe("adoptHqAppInTransaction", () => {
 					),
 				),
 			);
-			let value = read as (typeof writes)[number]["value"];
+			let value: Expression = read;
 			if (viaHidden) {
 				const hidden = Object.values(doc.fields).find(
 					(field) => field.id === "visit_day",
 				);
-				if (!hidden) throw new Error("Missing the opening day calculation.");
-				expect(hidden).toMatchObject({ kind: "hidden", calculate: read });
+				if (hidden?.kind !== "hidden")
+					throw new Error("Missing the opening day calculation.");
+				// Form calculations read an unfiltered lookup as the first row's column.
+				expect(hidden.calculate).toEqual({
+					kind: "project",
+					of: {
+						kind: "table-rows",
+						tableId: table.id,
+						where: [term(literal(1))],
+					},
+					value: tableColumn(table.id, day.id),
+				} satisfies Expression);
 				value = term(formField(hidden.uuid));
 			}
 			const project = district === "use-project";
@@ -951,19 +940,28 @@ describe("adoptHqAppInTransaction", () => {
 			expect(
 				saved.columns.find((column) => column.id === day.id)?.dataType,
 			).toBe(project ? "date" : "text");
+			expect(saved.rows[0]?.values[day.id]).toBe(
+				project ? "2026-05-08" : "2026-05-09",
+			);
 		},
 	);
 
 	it("requires a new review if HQ changes the opening day before Use Project", async () => {
-		const { served, rows } = await districtOpening(false);
+		const { served } = await districtOpening(false);
 		const answer = await bringIn(
 			(key, review) =>
 				createInputFor(key, review, {
 					tableChoices: { district: "use-project" },
 				}),
 			(peer) => {
-				serveFixtureApp(peer, { ...served, rows: rows("2026-05-09") });
-				serveFixtureApp(peer, { ...served, rows: rows("2026-05-10") });
+				serveFixtureApp(peer, {
+					...served,
+					rows: districtDayRows("2026-05-09"),
+				});
+				serveFixtureApp(peer, {
+					...served,
+					rows: districtDayRows("2026-05-10"),
+				});
 			},
 		);
 		expect(answer).toMatchObject({ kind: "changed", now: { kind: "review" } });

@@ -27,6 +27,10 @@ import {
 	type Uuid,
 } from "@/lib/domain";
 import {
+	applyCaseWriteMarkFlips,
+	caseWriteMarkFlips,
+} from "@/lib/domain/caseWriteMark";
+import {
 	caseWriteValueField,
 	formCaseWriteViews,
 } from "@/lib/domain/caseWriteViews";
@@ -1201,7 +1205,11 @@ function emittedHiddenBind(
 	);
 }
 
-/** A provisional metadata mark hides the opening date from the automatic
+/** The block reader marks every opening day so it can first read the
+ * submitted value intact. Settle those marks by the commit gate's rule,
+ * with the reading's own table types. Only a Save to Case block can gain one.
+ *
+ * A provisional metadata mark hides the opening date from the automatic
  * bind. Try the automatic answer and the final marks together. Otherwise
  * an explicit clock chosen while the mark stood can itself affect the
  * judgment of a starting answer or a copy.
@@ -1210,12 +1218,23 @@ function emittedHiddenBind(
  * clock. Recalculate.wrapData keeps calculated strings even under a clock
  * bind. Only a proven string day going to an otherwise untyped property
  * can lose that annotation. A real clock branch needs its conversion. */
-export function settleOpeningDayBindings(
+export function settleHeldOpeningDays(
 	doc: BlueprintDoc,
 	formUuid: Uuid,
 	tables: LookupTypeIndex,
-	settle: (candidate: BlueprintDoc) => BlueprintDoc,
 ): BlueprintDoc {
+	const settle = (candidate: BlueprintDoc) => {
+		const flips = caseWriteMarkFlips(
+			candidate,
+			formUuid,
+			(operation) => operation.placement?.kind === "save-to-case",
+			tables,
+		);
+		if (flips.length === 0) return candidate;
+		return withCandidate(candidate, (draft) => {
+			applyCaseWriteMarkFlips(draft.forms[formUuid]?.caseOperations, flips);
+		});
+	};
 	const blocks = new Set(
 		(doc.forms[formUuid]?.caseOperations ?? [])
 			.filter(
@@ -1322,6 +1341,30 @@ export function settleOpeningDayBindings(
 		if (automatic.size === count) return trial;
 	}
 	return settle(doc);
+}
+
+/** A table choice rejudges the opening day on an already reviewed reading.
+ * Its current bind is the source bind. Preserve it just as finishForms
+ * does when the new destination changes the automatic answer type. */
+export function projectOpeningDayBindings(
+	doc: BlueprintDoc,
+	formUuid: Uuid,
+	tables: LookupTypeIndex,
+): BlueprintDoc {
+	const settled = settleHeldOpeningDays(doc, formUuid, tables);
+	if (settled === doc) return doc;
+	const binds = new Map<Uuid, "text" | "datetime">();
+	for (const [uuid, writes] of formCaseWriteViews(doc, formUuid)) {
+		const field = doc.fields[uuid];
+		if (
+			field?.kind !== "hidden" ||
+			!writes.some((write) => write.property === CASE_OPENED_DAY_PROPERTY)
+		)
+			continue;
+		const source = hiddenAnswerTypeOf(emittedHiddenBind(doc, field));
+		if (source === "text" || source === "datetime") binds.set(uuid, source);
+	}
+	return withHiddenAnswerTypes(settled, binds, "all");
 }
 
 /** An intermediate clock can also supply a name or an owner. These

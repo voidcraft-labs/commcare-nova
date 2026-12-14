@@ -477,6 +477,7 @@ async function createInRoom(
 		const checked = await checkFetched({
 			appId,
 			key,
+			reviewed: gathered,
 			fetched: { ...gathered.fetched, data: answeredData },
 			media: plan,
 			actorRole: actor.role,

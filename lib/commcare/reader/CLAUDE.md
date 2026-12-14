@@ -1250,6 +1250,11 @@ A change that holds one removes its line.
   as literal text to a marked property keeps its exact spelling. Settle the
   opening-day mark before comparing a Save to Case block to its export. A
   provisional mark would bypass the instant formatter for a stored timestamp.
+  The mark also hides the opening date from a Hidden Value's automatic bind.
+  `xform/afterBinding.ts::settleHeldOpeningDays` tries the automatic answer
+  with the settled marks. Keep it only if an ordinary opening day remains
+  and the source date and time bind still prints. A Project table choice
+  reuses that judgment and preserves the reviewed bind.
   When one follow-up writes a whole number and another writes free text to
   the selected case's opening date, both Save to Case blocks claim the
   mixed-writer relation alongside their individual updates. A missing day
@@ -1266,7 +1271,13 @@ A change that holds one removes its line.
   the typed source, the question identity and any relative path. A
   calendar answer saves its day. Where the calculation can return a
   scalar instead, the write carries `untypedAnswer` and contributes text
-  to the catalog. An explicit instant formatter, fixed column or saved
+  to the catalog. A second Save to Case block can read the same answer
+  as an opening day. Where every nonblank result through copies and
+  starting assignments is a day held as a string, an ordinary sibling
+  that stays untyped without the annotation already copies that string
+  intact. The automatic answer and the plain sibling then read together.
+  Keep a real clock branch, calendar projection or typed sibling intact.
+  An explicit instant formatter, fixed column or saved
   metadata write retains its own conversion.
 - **A Basic close or child update that names a hidden clock directly saves its day.**
   `caseManagement/basicActions.ts` records that projection on each write. Only the plain

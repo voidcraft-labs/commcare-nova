@@ -92,6 +92,18 @@ export async function projectDistrictDays(scope: LookupScope) {
 	return { table, code, day, lookup };
 }
 
+/** HQ supplies the same column as text that spells a day. */
+export function districtDayRows(date: string): RetainedHqAnswer {
+	return changedAnswer(
+		retainedGroupRead("targeted-hq-side-lookup/fixture-rows-district"),
+		(body) => {
+			for (const row of body.objects as { fields: { name: string } }[])
+				row.fields.name = date;
+			return body;
+		},
+	);
+}
+
 type Body = Record<string, unknown>;
 
 /** A retained answer whose JSON body `change` rewrote. */

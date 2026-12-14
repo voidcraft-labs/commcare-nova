@@ -645,6 +645,8 @@ async function bringChangesIn(
 			},
 			answeredData,
 			pieces,
+			undefined,
+			first,
 		);
 		if (
 			again.kind !== "checked" ||

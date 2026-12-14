@@ -167,6 +167,7 @@ import {
 	Pieces,
 	readerLookupContext,
 } from "../reading/gather";
+import { lookupAnswerDigest } from "../reading/lookupAnswer";
 import { reviewMediaId } from "../reading/mediaIds";
 import {
 	projectDataReadsOf,
@@ -1976,6 +1977,8 @@ export async function checkHqChanges(
 	pieces: Pieces,
 	/** The readings over exactly these files and this data, where the caller holds them. */
 	known?: HqChangeReadings,
+	/** The verified review before applying the person's table choices. */
+	first?: CheckedHqChanges,
 ): Promise<CheckResult> {
 	const { scope, reference } = fetched;
 	const appId = scope.appId;
@@ -2350,6 +2353,26 @@ export async function checkHqChanges(
 						resolverOf(fetched, data),
 					)
 				: [];
+		const target =
+			plan.kind === "changes"
+				? lookupAnswerDigest(
+						contentNamedDocument(plan.target, targetFiles, ownContent),
+						data,
+						first?.plan.kind === "changes"
+							? {
+									doc: first.plan.target,
+									data: first.data,
+									digest: (doc) =>
+										contentNamedDocument(
+											doc,
+											adoptedMediaFiles(first.media.now),
+											ownContent,
+										),
+								}
+							: undefined,
+					)
+				: null;
+		if (plan.kind === "changes" && target === null) return null;
 		const reviewDigest = hqChangesReviewDigest({
 			identity: receipt,
 			stillLowersCoreComparison: plan.stillLowersCoreComparison,
@@ -2398,15 +2421,18 @@ export async function checkHqChanges(
 						: [],
 				),
 			],
-			target:
-				plan.kind === "changes"
-					? contentNamedDocument(plan.target, targetFiles, ownContent)
-					: null,
+			target,
 			tables,
 			ownerRules,
 		});
 		return { pendingTags, tables, ownerRules, reviewDigest };
 	});
+	if (built === null)
+		return {
+			kind: "answer",
+			review: unavailable("nova-defect", fetched.since),
+			defect: { check: "lookup-choices", signature: "different-document" },
+		};
 	const checked: CheckedHqChanges = {
 		removedFiles: unused.map((file) => file.digest),
 		...(installations?.length && {

@@ -943,11 +943,11 @@ export class ChangeSetMutationWorkspace implements ToolWorkspace {
 		if (prepared.openingDayIssue)
 			return reject("TARGET_INVALID", prepared.openingDayIssue.message);
 		const mutations =
-			prepared.caseWriteClears === undefined
+			prepared.caseWritePatches === undefined
 				? args.mutations
 				: concatAdmittedMutationBatches(
 						args.mutations,
-						prepared.caseWriteClears,
+						prepared.caseWritePatches,
 					);
 		const slices = settledStageSlices(args.slices, mutations);
 		const nextSnapshot = toPersistableDoc(prepared.nextDoc);

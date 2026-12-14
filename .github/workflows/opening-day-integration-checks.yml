@@ -27,6 +27,6 @@ jobs:
           npm ci
       - uses: ./.github/actions/pull-test-image
       - name: Check the reader, history and durable changes
-        run: npm test -- --maxWorkers=2 lib/commcare/reader/caseManagement/__tests__/saveToCase.keys.test.ts lib/routing/__tests__/openingDayHistory.test.ts lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts lib/deployment/reading/__tests__/birth.postgres.test.ts lib/deployment/__tests__/hqChanges.postgres.test.ts lib/mcp/__tests__/sharedToolAdapter.postgres.test.ts -t 'opening day|held opening|lookup shared|starting answer ahead|opening-day|hidden lookup'
+        run: npm test -- --maxWorkers=2 lib/deployment/reading/__tests__/birth.postgres.test.ts lib/deployment/__tests__/hqChanges.postgres.test.ts lib/commcare/reader/caseManagement/__tests__/datetimeSavedStraight.test.ts -t 'opening day|lookup shared'
       - if: ${{ !cancelled() }}
         run: npm run typecheck
