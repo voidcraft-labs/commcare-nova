@@ -128,6 +128,7 @@ import { NUMERIC_DATA_TYPES } from "@/lib/domain/casePropertyTypes";
 import {
 	possibleCaseOperationWriteTypes,
 	preservesAuthoredCreateType,
+	severalTypesOfBlockWrites,
 	textHeldBesideNumber,
 	textHoldDeclaration,
 } from "@/lib/domain/caseTypeFormula";
@@ -2942,6 +2943,25 @@ function savedWriteTargets(
 			if (!incoming?.size) continue;
 			const prior = targets.get(operation.uuid);
 			const declared = operationCaseType(ctx.doc, ctx.formUuid, operation);
+			// A conditional retype already checks its answers against both
+			// outcomes. Returning through Previous with one of those types
+			// adds no destination for this block, though it can for others.
+			if (
+				operation.action === "update" &&
+				entry === ctx.formUuid &&
+				prior === undefined
+			) {
+				const local = severalTypesOfBlockWrites(operation, declared);
+				if (
+					local &&
+					[...incoming].every((type) => local.has(type)) &&
+					operation.writes?.every(
+						(write) =>
+							!write.via && caseWriteValueField(write.value)?.link === false,
+					)
+				)
+					continue;
+			}
 			// Previous can return the very type this form's appended update
 			// already reaches. The reader checks its keyed creates separately.
 			// Widen only for a new destination. A connection or file still

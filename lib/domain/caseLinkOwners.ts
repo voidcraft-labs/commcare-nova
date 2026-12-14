@@ -2553,7 +2553,16 @@ export function* caseOperationsWithLinkTypes(
 	const form = doc.forms[formUuid];
 	const operations = orderedCaseOperations(form);
 	const observed = new Map<Uuid, CaseTypeFlow>();
-	if (linkTypesDependOnLayout(operations)) {
+	const createsCase = (op: CaseOperation) =>
+		op.action === "create" ||
+		(op.action === "own" && form.type === "registration");
+	// A create without a link still counts when checking a parent path.
+	// With only ordinary updates there is no connection to trace here.
+	// Saved properties have their own analysis in directLinkEffects.
+	if (
+		operations.some((op) => op.links?.length || createsCase(op)) &&
+		linkTypesDependOnLayout(operations)
+	) {
 		const order = analyzeCaseOperationTargetOrder(doc, formUuid, operations);
 		for (const entryUuid of caseLinkEntriesOf(doc, formUuid)) {
 			const route = linkedCaseTypes(
@@ -2578,9 +2587,6 @@ export function* caseOperationsWithLinkTypes(
 		const types =
 			observed.get(operation.uuid) ??
 			linkOutcomes(operation, initial, unbound?.retypes?.get(formUuid));
-		const creating =
-			operation.action === "create" ||
-			(operation.action === "own" && form.type === "registration");
-		yield { operation, declared, creating, types };
+		yield { operation, declared, creating: createsCase(operation), types };
 	}
 }
