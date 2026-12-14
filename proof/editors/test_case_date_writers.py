@@ -5,6 +5,7 @@ import json
 from dataclasses import replace
 from datetime import datetime
 
+import pytest
 from lxml import etree
 
 from proof.core.client import load_answer_table
@@ -894,27 +895,30 @@ def test_mixed_hidden_clock_and_offset_text_reach_the_generated_case_read(hq, co
             assert node["facet"] == {"role": "property", "name": "visit_mark"}
 
 
-def _shared_visit(author):
+def _shared_visit(author, same_menu):
     """The same Advanced form updates a member or a household. Only households have another writer."""
     from corehq.apps.app_manager.models import ConditionalCaseUpdate, LoadUpdateAction
     from proof.matrix.bases.hq_advanced import new_advanced_module
 
     app_id = _households(author, _source(("reported", "Visit as reported", "string")))
     _pages.save_case_actions(author, app_id, 0, 1, updates={"seen_on": "/data/reported"})
-    # Separate menus let Core ask for different case lists under the same datum id.
     new_advanced_module(author, app_id, "Member visits")
-    new_advanced_module(author, app_id, "Shared visits")
+    if not same_menu:
+        new_advanced_module(author, app_id, "Shared visits")
+    menu, index = (1, 1) if same_menu else (2, 0)
     parent = ops.upload_form_source(
         author, app_id, 1, 0, _source(("recorded", "Visit time", "dateTime")), "member-visit",
     )
-    _pages.new_form(author, app_id, 2, form_type="shadow")
-    _pages.delete_form(author, app_id, 2, 0)
-    _pages.save_form_attributes(author, app_id, 2, 0, [
+    _pages.new_form(author, app_id, menu, form_type="shadow")
+    if not same_menu:
+        _pages.delete_form(author, app_id, menu, 0)
+    _pages.save_form_attributes(author, app_id, menu, index, [
         ("name", "Visit a household"), ("shadow_parent", parent),
     ], "shared household visit")
 
     def configure(app):
-        households, members, shared = app.get_modules()
+        households, members = app.get_module(0), app.get_module(1)
+        shared = app.get_module(menu)
         members.case_type = shared.case_type = "member"
         members.get_form(0).actions.load_update_cases = [
             LoadUpdateAction(
@@ -923,7 +927,7 @@ def _shared_visit(author):
             ),
         ]
         # ShadowForm._merge_actions inherits the write by tag from the parent.
-        shared.get_form(0).extra_actions.load_update_cases = [
+        shared.get_form(index).extra_actions.load_update_cases = [
             LoadUpdateAction(case_tag="load_member0", case_type="household", details_module=households.unique_id),
         ]
 
@@ -931,7 +935,8 @@ def _shared_visit(author):
     return app_id
 
 
-def test_shared_visit_saves_a_day_beside_a_household_timestamp(hq, core_runner, editor_driver, tmp_path):
+@pytest.mark.parametrize("same_menu", [False, True], ids=["separate", "siblings"])
+def test_shared_visit_saves_a_day_beside_a_household_timestamp(hq, core_runner, editor_driver, tmp_path, same_menu):
     """Only the replacement load shares its property with a form that saves the full timestamp."""
     member = replace(SEED.cases[0], case_id="selected-member", case_type="member", name="Selected member")
     database = replace(SEED, cases=(*SEED.cases, member))
@@ -939,14 +944,16 @@ def test_shared_visit_saves_a_day_beside_a_household_timestamp(hq, core_runner, 
     reported = "2024-09-08T16:12:03.125000Z"  # The same instant in HQ's stored spelling.
     day = "2024-09-08"
     with hq_check(Configuration()) as (unit, record):
-        author = Authoring(unit, {}, "shared-visit-dates", editor_driver, unit.operation)
-        app_id = _shared_visit(author)
+        label = "sibling-visit-dates" if same_menu else "shared-visit-dates"
+        author = Authoring(unit, {}, label, editor_driver, unit.operation)
+        app_id = _shared_visit(author, same_menu)
 
         def observe(stage):
-            households, members, shared = operations.held_app(unit, app_id).get_modules()
+            app = operations.held_app(unit, app_id)
+            households, members = app.get_module(0), app.get_module(1)
             ordinary = households.get_form(1)
             parent = members.get_form(0)
-            entry = shared.get_form(0)
+            entry = members.get_form(1) if same_menu else app.get_module(2).get_form(0)
             assert entry.shadow_parent_form_id == parent.unique_id and entry.xmlns == parent.xmlns
             assert ordinary.actions.update_case.update["seen_on"].question_path == "/data/reported"
             [original] = parent.actions.load_update_cases
@@ -959,9 +966,12 @@ def test_shared_visit_saves_a_day_beside_a_household_timestamp(hq, core_runner, 
             assert not built.errors, built.errors
             runs = _worker_runs(unit, core_runner, built, tmp_path / stage, database, recorded=moment, reported=reported)
             evidence = []
+            # CommCareSession.getDataNeededByAllEntries asks for the shared datum before
+            # either command when they are siblings. The first entry supplies the list.
+            replacement_case = member if same_menu else SEED.cases[0]
             for command, form, question, case, expected in (
                 ("m1-f0", parent, "recorded", member, day),
-                ("m2-f0", entry, "recorded", SEED.cases[0], day),
+                ("m1-f1" if same_menu else "m2-f0", entry, "recorded", replacement_case, day),
                 ("m0-f1", ordinary, "reported", SEED.cases[0], reported),
             ):
                 [run] = [one for one in runs if command in commands(one)]
@@ -972,7 +982,7 @@ def test_shared_visit_saves_a_day_beside_a_household_timestamp(hq, core_runner, 
                 assert datetime.fromisoformat(payload.findtext(f"{{*}}{question}")) == datetime.fromisoformat(moment)
                 assert server.type == case.case_type and server.case_json == {"seen_on": expected}
                 evidence.append({"command": command, "script": run["script"], **row})
-            write_evidence(f"shared-visit-dates-{stage}-worker", evidence)
+            write_evidence(f"{label}-{stage}-worker", evidence)
 
         for doc in _round_trip(author, app_id, "recorded", observe, case_management=True):
             types = {case["name"]: prop.get("data_type", "text") for case in doc["caseTypes"]

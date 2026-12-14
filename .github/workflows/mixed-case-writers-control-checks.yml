@@ -1,7 +1,6 @@
 name: Targeted mixed-case-writers-control-checks tests
 on:
-  push:
-    branches: [step7/mixed-case-writers-control-checks]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
