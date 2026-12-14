@@ -117,7 +117,7 @@
 		"entities": "^9.0.0",
 		"file-type": "^22.3.0",
 		"fumadocs-core": "^16.19.11",
-		"fumadocs-mdx": "^15.6.6",
+		"fumadocs-mdx": "^16.0.1",
 		"fumadocs-ui": "^16.19.11",
 		"fuse.js": "^7.5.0",
 		"gpt-tokenizer": "^4.1.2",
