@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { testUuid } from "@/__tests__/helpers/uuid";
 import { choiceRow } from "@/lib/__tests__/caseChoiceFixture";
 import { buildDoc, caseListConfig, f } from "@/lib/__tests__/docHelpers";
@@ -7,6 +7,8 @@ import {
 	promptLookupContext,
 	promptLookupRows,
 } from "@/lib/commcare/__tests__/searchPromptFixture";
+import { runValidation } from "@/lib/commcare/validator/runner";
+import { LOOKUP_CONTEXT_UNAVAILABLE } from "@/lib/doc/lookupReferences";
 import {
 	advancedSearchInputDef,
 	hiddenSearchInputDef,
@@ -30,18 +32,25 @@ import {
 	sessionContext,
 	tableColumn,
 	term,
+	today,
 } from "@/lib/domain/expression";
 import { slotContext } from "@/lib/domain/expression/context";
 import { checkExpression } from "@/lib/domain/expression/typeChecker";
 import { evaluateSearch } from "../evaluateForm";
-import { previewAsMe } from "../identity";
+import { previewAsMe, previewSessionValues } from "../identity";
 import {
 	SearchChoiceUnavailable,
 	searchClaimMemberships,
 } from "../searchClaimSelection";
 import type { SearchEvaluationInput } from "../searchEvaluation";
 import { resolveSearchInputChoices } from "../searchExpressionEvaluation";
-import { refreshSearchChoices } from "../searchRunState";
+import {
+	changeSearchRunDraft,
+	openSearchRunState,
+	refreshSearchChoices,
+	webSearchOpeningState,
+	withHiddenValues,
+} from "../searchRunState";
 import { caseDatabaseRequirements } from "../useCaseDatabaseSnapshot";
 import { androidDevice, webAppsDevice } from "./fixtures/previewDevices";
 
@@ -610,6 +619,108 @@ it("checks a Web Apps Search choice with hidden address answers after a pick or 
 	expect(changed.inputValues.get("team")).toBe("East");
 	expect(changed.inputValues.get("old_location")).toBe("Start");
 }, 12_000);
+
+it("keeps a Web Apps Search choice across midnight when the hidden day never filters Results", async () => {
+	const searchInputs = [
+		simpleSearchInputDef(
+			testUuid("search-name"),
+			"case_name",
+			"Name",
+			"text",
+			"case_name",
+		),
+		hiddenSearchInputDef(testUuid("search-day"), "day", "Day", today()),
+		hiddenSearchInputDef(
+			testUuid("search-team"),
+			"team",
+			"Team",
+			term(literal("East")),
+		),
+	];
+	const doc = buildDoc({
+		caseTypes: [{ name: "person", properties: [] }],
+		modules: [
+			{
+				name: "People",
+				caseType: "person",
+				caseListConfig: {
+					...caseListConfig([{ field: "case_name", header: "Name" }]),
+					searchInputs,
+				},
+				forms: [
+					{
+						name: "Visit",
+						type: "followup",
+						fields: [f({ id: "note", kind: "text" })],
+					},
+				],
+			},
+		],
+	});
+	expect(runValidation(doc, LOOKUP_CONTEXT_UNAVAILABLE)).toEqual([]);
+	const moduleUuid = doc.moduleOrder[0];
+	const identity = previewAsMe({ id: "worker", name: "Worker" }, doc);
+	if (!identity) throw new Error("Missing worker.");
+	const device = webAppsDevice();
+	const session = previewSessionValues(identity, device);
+	// Only the browser's clock moves. The claim runs in its own worker today.
+	const opening = new Date();
+	opening.setHours(0, 0, 0, -1);
+	let answers: { name: string; value: string }[];
+	vi.useFakeTimers({ toFake: ["Date"], now: opening });
+	try {
+		const screen = webSearchOpeningState(
+			searchInputs,
+			openSearchRunState(moduleUuid, searchInputs, session, {
+				doc,
+				moduleUuid,
+			}),
+		);
+		const draft = new Map(screen.widgetAnswers(screen.draft));
+		draft.set("case_name", "Maya");
+		const run = changeSearchRunDraft(screen, screen, draft, true);
+		answers = [...withHiddenValues(run.submitted, run.submittedHidden)].map(
+			([name, value]) => ({ name, value }),
+		);
+	} finally {
+		vi.useRealTimers();
+	}
+	expect(answers).toContainEqual({ name: "day", value: expect.any(String) });
+	const claim = (submitted: typeof answers) =>
+		searchClaimMemberships(
+			{
+				doc: { ...doc, caseTypes: doc.caseTypes ?? [] },
+				language: "eng",
+				appId: doc.appId,
+				projectId: "project",
+				identity,
+				device,
+				deviceCases: { rows: [], indices: [] },
+				lookup: {
+					projectRevision: "0",
+					definitions: [],
+					rowsByTable: new Map(),
+				},
+				caseTypeSchemas: buildCaseTypeMap(doc),
+				timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+				restoreScope: { ownerIds: ["worker"] },
+				selections: {},
+			},
+			[{ moduleUuid, caseIds: ["person"], answers: submitted }],
+			[],
+		);
+	await expect(
+		claim(
+			answers.map((answer) =>
+				answer.name === "team" ? { ...answer, value: "West" } : answer,
+			),
+		),
+	).rejects.toThrow(SearchChoiceUnavailable);
+	const [checked] = await claim(answers);
+	expect(checked.query.searchPopulation?.request?.parameters).toMatchObject([
+		{ key: "case_name", values: ["Maya"] },
+	]);
+});
 
 it("rechecks cleared prompts and generated answers for both a parent choice and an inline Search", async () => {
 	const parent = testUuid("choice-parent");
