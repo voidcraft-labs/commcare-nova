@@ -7389,8 +7389,19 @@ it.each([
 		await step(
 			{ kind: "menu", moduleUuid: start },
 			{ kind: "form", formUuid: review },
-			{ kind: "select", caseIds: ["a"] },
 		);
+		if (android) {
+			// Advanced Browse sees only visits. Standalone Search also finds clinics.
+			expect(
+				await step({
+					kind: "search",
+					answers: [{ name: "case_id", value: "a" }],
+				}),
+			).toMatchObject({ results: { rows: [{ case_id: "a" }] } });
+		}
+		await step({ kind: "select", caseIds: ["a"] });
+		if (current.observation.screen === "details")
+			await step({ kind: "continue" });
 		if (type === "followup") await step({ kind: "select", caseIds: ["home"] });
 		const linked = await step(
 			{ kind: "answer", answers: [{ path: "name", value: "Reviewed" }] },
