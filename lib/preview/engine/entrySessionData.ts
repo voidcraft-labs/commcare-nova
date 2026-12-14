@@ -251,13 +251,17 @@ export function entrySessionData(
 		values.set(id, value);
 	};
 	/* The entry's main selection supplies the bound cases under the route
-	 * and the form's owner identity. Parent selections use the entry's own
-	 * route-specific datum references. */
+	 * and the form's owner identity. A Basic shortcut can show the parent's
+	 * cases on a replacement screen whose own case type is different. */
 	const chosenCases = (module: Uuid): readonly PreviewCaseChoice[] =>
 		module === moduleUuid || module === owner
 			? args.boundCases
-			: (previewMenuCaseContext(menuSource, module, args.menuSelections)
-					.selectedCase?.cases ?? []);
+			: (previewMenuCaseContext(
+					menuSource,
+					module,
+					args.menuSelections,
+					moduleUuid,
+				).selectedCase?.cases ?? []);
 	const caseNameOf = (caseId: string, chosen?: PreviewCaseChoice) =>
 		chosen?.caseName ?? rowsById.get(caseId)?.case_name;
 
@@ -607,8 +611,8 @@ export function caseListStepSession(
 		});
 	};
 	const chosenCases = (module: Uuid): readonly PreviewCaseChoice[] =>
-		previewMenuCaseContext(menuSource, module, args.menuSelections).selectedCase
-			?.cases ?? [];
+		previewMenuCaseContext(menuSource, module, args.menuSelections, moduleUuid)
+			.selectedCase?.cases ?? [];
 	for (const { datum, row } of caseListPriorDatums(doc, moduleUuid)) {
 		if (datum.query !== undefined) continue;
 		const selection = row.refs.filter(
